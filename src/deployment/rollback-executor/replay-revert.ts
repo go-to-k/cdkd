@@ -63,8 +63,14 @@ import {
   updateWithRollbackRetry,
   recordAfterRollbackUpdate,
 } from './replay-retry.js';
-import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
+import {
+  maskRestoredNoEchoRecord,
+  runAgainWhereOwing,
+  keptValueNote,
+  substituteMarkedNoEchoLeaves,
+} from './replay-noecho.js';
 import { markedReplayDelete } from './replay-delete-marks.js';
+import { markLeftAsHeld } from './restored-producers.js';
 import { replayInUpdateRepoint } from './in-update-repoint.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
@@ -514,7 +520,8 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       secrets,
       ctx,
       op.logicalId,
-      sending
+      sending,
+      true
     ),
     baseline: sending,
     live: current,
@@ -587,10 +594,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       : current.physicalId;
   const owed = owedMarks();
   let keptRecord: typeof restored | undefined;
+  const leftAsHeld = new Set(noEcho.substituted.map(({ coordinate }) => String(coordinate[0])));
   const inUpdate = replayInUpdateRepoint({
     ...{ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? restored },
     ...{ ctx, hooks: s.movedIdCleanups, afterOp, secrets, stackName },
     inlinePolicyClaimed: revertClaimed,
+    finish: (record) => markLeftAsHeld(op, record, leftAsHeld, s.result.putBack, current),
   });
   const sendRevert = (desired: Record<string, unknown>) =>
     inOriginalPrefix(() =>
@@ -719,7 +728,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     noEcho.substituted
   );
   stateResources[op.logicalId] = await withUnprovenUnsettled(
-    stateResources[op.logicalId]!,
+    runAgainWhereOwing(stateResources[op.logicalId]!, op.logicalId),
     {
       provider,
       logicalId: op.logicalId,
@@ -764,7 +773,23 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
   } else {
-    logger.info(`  Rollback: ${safe(op.logicalId)} restored successfully`);
+    if (leftAsHeld.size > 0) (s.result.leftAsHeld ??= new Map()).set(op.logicalId, leftAsHeld);
+    else (s.result.putBack ??= new Set()).add(op.logicalId);
+    const left = markLeftAsHeld(
+      op,
+      stateResources[op.logicalId]!,
+      leftAsHeld,
+      s.result.putBack,
+      current
+    );
+    const behind = left !== stateResources[op.logicalId];
+    stateResources[op.logicalId] = left;
+    const note = keptValueNote(noEcho.substituted);
+    if (behind) {
+      logger.warn(
+        safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} restored except for a secret${asIsMessage(note)}. The next deploy sends the earlier one, or says where it cannot`
+      );
+    } else logger.info(`  Rollback: ${safe(op.logicalId)} restored successfully${note}`);
   }
   await afterOp?.(op.logicalId);
   ctx.recordEvent?.({

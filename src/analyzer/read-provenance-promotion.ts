@@ -7,6 +7,10 @@ import {
 } from '../deployment/reference-provenance-record.js';
 import { asGivenNow } from '../deployment/intrinsic-resolver/recorded-reference-routes.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../deployment/secret-redaction/nested-stack/parameter-tables.js';
+import type { MaskedSource } from '../types/state/resource-state.js';
+import { takenFnIfArms } from '../deployment/recreate-target-readers.js';
+import { comparableSourcesOf } from '../deployment/secret-redaction/masked-sources.js';
+import { crossStackNodes, readsMovedInput } from '../deployment/moved-source-reads.js';
 import { TemplateParser } from './template-parser.js';
 
 export interface ReadProvenanceSources {
@@ -18,6 +22,14 @@ export interface ReadProvenanceSources {
   crossStackOutputs?: (
     value: unknown
   ) => Promise<ReadonlyArray<Record<string, ReferenceProvenance>>>;
+  /** What the masked outputs `value` reads are built from. The same conditions apply. */
+  maskedOutputs?: (value: unknown) => Promise<readonly MaskedSource[]>;
+  /** What each parameter that brings a secret is built from. */
+  parameterSources?: ReadonlyMap<string, MaskedSource> | undefined;
+  /** Properties whose value was found to differ from the one recorded in the clear. */
+  respelledMoves?: ReadonlyMap<string, ReadonlySet<string>> | undefined;
+  /** An earlier run may have passed other values, whose sends no record shows. */
+  parametersInDoubt?: boolean | undefined;
 }
 
 export interface ReadProvenancePromotion {
@@ -66,6 +78,7 @@ export async function readProvenancePromotions(args: {
   desiredTemplate: CloudFormationTemplate;
   sources: ReadProvenanceSources | undefined;
   parser?: TemplateParser;
+  conditions?: Readonly<Record<string, boolean>> | undefined;
 }): Promise<ReadProvenancePromotion[]> {
   const { currentState, desiredTemplate, sources } = args;
   const parser = args.parser ?? new TemplateParser();
@@ -73,6 +86,12 @@ export async function readProvenancePromotions(args: {
   const parameters = isPlainObject(desiredTemplate.Parameters)
     ? desiredTemplate.Parameters
     : undefined;
+  const passed = sources?.parameterSources ?? new Map<string, MaskedSource>();
+  const hidesInput =
+    passed.size > 0 ||
+    Object.values(records).some(
+      (record) => record?.maskedSources !== undefined || record?.referenceProvenance !== undefined
+    );
   const out: ReadProvenancePromotion[] = [];
   for (const { logicalId, changeType } of args.rows) {
     if (changeType !== 'NO_CHANGE' && changeType !== 'UPDATE') continue;
@@ -80,7 +99,9 @@ export async function readProvenancePromotions(args: {
       ? records[logicalId]
       : undefined;
     const readVersions = recordedReadVersions(record);
-    if (readVersions === undefined) continue;
+    const masked = record !== undefined && comparableSourcesOf(record).length > 0;
+    const respelled = sources?.respelledMoves?.get(logicalId);
+    if (readVersions === undefined && !masked && !hidesInput && !respelled) continue;
     const resource = Object.hasOwn(desiredTemplate.Resources, logicalId)
       ? desiredTemplate.Resources[logicalId]
       : undefined;
@@ -98,8 +119,32 @@ export async function readProvenancePromotions(args: {
     }
     if (reads.length === 0) continue;
 
+    const keys: ReadProvenancePromotion['keys'] = [];
+    for (const { key, value, resources: upstreams, parameters, crossStack } of hidesInput && record
+      ? reads
+      : []) {
+      const outputsOf = crossStack && masked ? sources?.maskedOutputs : undefined;
+      if (upstreams.length === 0 && !parameters && !outputsOf) continue;
+      const taken = takenFnIfArms(value, args.conditions ?? {});
+      const names = new Set(
+        [...parser.extractReferences(taken)].filter((name) => passed.has(name))
+      );
+      const inDoubt = sources?.parametersInDoubt === true && names.size > 0;
+      const outputs = new Map<string, readonly MaskedSource[]>();
+      for (const node of outputsOf ? crossStackNodes(taken) : []) {
+        outputs.set(JSON.stringify(node), await outputsOf!(node));
+      }
+      const inputs = { records, parameters: passed, names, outputs };
+      if (inDoubt || readsMovedInput(record!, key, taken, inputs)) keys.push({ key, upstreams });
+    }
+    for (const { key, resources: upstreams } of respelled ? reads : []) {
+      if (respelled!.has(key) && !keys.some((found) => found.key === key)) {
+        keys.push({ key, upstreams });
+      }
+    }
+
     let crossStackBags: ReadonlyArray<Record<string, ReferenceProvenance>> = [];
-    if (sources?.crossStackOutputs !== undefined) {
+    if (readVersions !== undefined && sources?.crossStackOutputs !== undefined) {
       const crossValues = reads.filter((r) => r.crossStack).map((r) => r.value);
       if (crossValues.length > 0) crossStackBags = await sources.crossStackOutputs(crossValues);
     }
@@ -107,7 +152,7 @@ export async function readProvenancePromotions(args: {
     const readsAnyParameter = reads.some((r) => r.parameters);
 
     const moved: string[] = [];
-    for (const [token, recorded] of readVersions) {
+    for (const [token, recorded] of readVersions ?? []) {
       const domain = new Set<string>();
       let member = false;
       const join = (versions: readonly string[] | undefined): void => {
@@ -131,11 +176,10 @@ export async function readProvenancePromotions(args: {
       if (!member) continue;
       if (recorded.some((version) => !domain.has(version))) moved.push(token);
     }
-    if (moved.length === 0) continue;
 
     const recordProperties = isPlainObject(record?.properties) ? record.properties : {};
-    const keys: ReadProvenancePromotion['keys'] = [];
     for (const r of reads) {
+      if (keys.some(({ key }) => key === r.key)) continue;
       if (!Object.hasOwn(recordProperties, r.key)) continue;
       const held = referenceTokensIn(recordProperties[r.key]);
       if (!moved.some((token) => held.has(token))) continue;

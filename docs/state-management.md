@@ -380,12 +380,14 @@ record it. [`cdkd export`](cli-export.md) rebuilds a template from
 
 A record can also carry bookkeeping fields that no command asks you to read or
 edit: `noEchoLeaves`, `noEchoAttributeNames`, `noEchoExactEchoLeaves`, `observedMaskedLeaves`,
+`derivedSecretLeaves`,
 `maskedPropertyFingerprints`, `maskedPropertyInputFingerprints`,
 `maskedPropertyReferenceFingerprints`, `maskedPropertySpelledFingerprints`,
+`maskedSources`,
 `acceptedCreateOnlyDrops`, `observedBaselineRefusalReason`,
 `referenceProvenance`, `secretNamedAttributes`, `undeclaredWrittenKeys`,
-`unsettledReplacedKeys`, `attributesReadAfterApply`, and the stack's `conditionVerdicts` and
-`outputReferenceProvenance`. The contributor page
+`unsettledReplacedKeys`, `attributesReadAfterApply`, and the stack's `conditionVerdicts`,
+`outputMaskedSources` and `outputReferenceProvenance`. The contributor page
 [State schema internals](state-schema-internals.md#schema-reference) documents
 each one.
 

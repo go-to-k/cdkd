@@ -81,7 +81,9 @@ function hides(value: unknown, readsOf: ReadsOf, echoes: Echoes): boolean {
 export function secretEchoOracle(
   template: CloudFormationTemplate,
   readsOf: ReadsOf,
-  conditions: Readonly<Record<string, boolean>> = {}
+  conditions: Readonly<Record<string, boolean>> = {},
+  /** Whether the record of an attribute under another name holds one. */
+  recordHides: Echoes = () => false
 ): Echoes {
   const verdicts = new Map<string, boolean>();
   const echoes = (ownerId: string, attribute: string): boolean => {
@@ -93,7 +95,7 @@ export function secretEchoOracle(
     const owner = template.Resources[ownerId]!;
     if (isLogRedactedAttribute(owner.Type, attribute)) return true;
     const property = attribute.split('.')[0]!;
-    if (!Object.hasOwn(owner.Properties ?? {}, property)) return false;
+    if (!Object.hasOwn(owner.Properties ?? {}, property)) return recordHides(ownerId, attribute);
     const site = `${ownerId}.${property}`;
     const known = verdicts.get(site);
     if (known !== undefined) return known;

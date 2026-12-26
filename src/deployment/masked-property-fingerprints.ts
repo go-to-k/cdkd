@@ -20,6 +20,9 @@ export {
   maskedInputProof,
   maskedInputWalk,
   classifyPassedParameters,
+  notePassedVersions,
+  notePassedInDoubt,
+  isPassedInDoubt,
   recordPassedParameterClasses,
   passedParameterTextsFor,
   passedParameterTextsOf,
@@ -45,12 +48,14 @@ export {
   isWrittenFromDeployedTemplate,
   markWrittenFromDeployedTemplate,
   withMaskedPropertyFingerprints,
+  withUnprovenMasks,
   backfillMaskedPropertyFingerprints,
 } from './masked-property-fingerprints/records.js';
 export type {
   BindingFingerprinter,
   InputFingerprinter,
   UnverifiedPassedSecret,
+  UnverifiedValue,
 } from './masked-property-fingerprints/records.js';
 export {
   staleLeafInputsVerdict,
@@ -58,10 +63,15 @@ export {
 } from './masked-property-fingerprints/stale-noecho-cover.js';
 export type { StaleLeafInputsVerdict } from './masked-property-fingerprints/stale-noecho-cover.js';
 export {
+  lacksValueText,
   maskedSpelledFingerprintsFor,
   provesSameReferences,
   readsOtherInputs,
   spelledReferencesVerdict,
+  holdsSameReferenceText,
+  passedTextVerdict,
+  passedVersionsOf,
+  valueTextVerdict,
   withSpelledBackfill,
   unrecordedReferencesNote,
 } from './masked-property-fingerprints/spelled-references.js';

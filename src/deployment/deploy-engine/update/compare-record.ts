@@ -1,5 +1,11 @@
+import { readsAnyInput } from '../../../analyzer/diff-calculator/redaction-masks.js';
+import { noteRewrittenParameters } from '../../moved-source-reads.js';
 import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
-import { isMaskLeaf, holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  isMaskLeaf,
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
 import { convertScalars } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { type DeployEngine } from '../../deploy-engine.js';
@@ -71,7 +77,22 @@ import {
   redactionRewrittenPaths,
   readsProducerReplacedThisRun,
 } from './helpers.js';
+import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
+import { takenFnIfArms } from '../../recreate-target-readers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
+import {
+  unprovenSecretCoordinates,
+  holdReplayValues,
+  repairRepeatedSecretReads,
+} from './repeated-secret-repair.js';
+import { readsPropertyOf } from '../producer-moves.js';
+import { readsSentMove, unsentProducers, type SecretMove } from '../sent-verdicts.js';
+import { settleSplitPieces } from './settle-split-pieces.js';
+import { maskedReferenceTokens } from '../../secret-redaction/derived-secret-leaves.js';
+import { referenceProvenanceOf } from '../../reference-provenance-record.js';
+import { suppliesSentReader } from '../owed-readers.js';
+import { withUnreadComposedLeaves } from './unread-composed.js';
+import { maskedSourcesOf, sourceOf } from '../../secret-redaction/masked-sources.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -95,19 +116,38 @@ export async function compareWithRecord(
     noEchoSources,
     parameterCoordinates,
     attributeCoordinates,
+    embeddedCoordinates,
     staleCoordinates,
     comparisonCoordinates,
     movedMasked,
   } = resolved;
-  const desiredForSkipCheck = maskAtCoordinates(
-    redactForState(resolvedProps, {
-      provenance: 'template-derived',
-      secrets: updateSecrets,
-      source: desiredProps,
-      generation: 'same-generation',
-    }),
-    comparisonCoordinates
-  );
+  // Before the repairs below hide what an older cdkd recorded in the clear.
+  const asRecorded = structuredClone(currentResource.properties);
+  const keptMasks = new Set<string>();
+  const desiredForSkipCheck = await withUnreadComposedLeaves({
+    keptKeys: keptMasks,
+    desired: maskAtCoordinates(
+      redactForState(resolvedProps, {
+        provenance: 'template-derived',
+        secrets: updateSecrets,
+        source: desiredProps,
+        generation: 'same-generation',
+      }),
+      comparisonCoordinates
+    ),
+    recorded: currentProps,
+    templateProps: desiredProps,
+    context: resolved.context,
+    inputsUnmoved: resolved.inputsUnmoved,
+  });
+  if (resourceType === 'AWS::CloudFormation::Stack') {
+    noteRewrittenParameters(
+      updateSecrets,
+      currentProps['Parameters'],
+      desiredForSkipCheck['Parameters'],
+      desiredProps['Parameters']
+    );
+  }
   // Repair legacy physical-id copies stored in `{{resolve:` form before anything compares or sends
   // them, else they read as moved and can force a replacement.
   const legacyDesired = withoutPhysicalNameCopies(updateSecrets, () =>
@@ -242,6 +282,23 @@ export async function compareWithRecord(
       }
     }
   }
+  const repeatedRepairs = repairRepeatedSecretReads({
+    record: currentResource,
+    bags: new Set(repairable),
+    templateProps: desiredProps,
+    resolvedProps,
+    desired: desiredForSkipCheck,
+    secrets: updateSecrets,
+    inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
+    repairKey,
+    hold: (key, value) =>
+      holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, value),
+    passedSecrets: new Set(
+      [...(engine.options.passedParameterClasses ?? [])].flatMap(([name, cls]) =>
+        cls === 'secret' ? [name] : []
+      )
+    ),
+  });
   const literalRewrites = secretRerenderPairs(updateSecrets);
   if (literalRewrites.length > 0) {
     for (const bag of new Set(repairable)) {
@@ -255,6 +312,17 @@ export async function compareWithRecord(
       }
     }
   }
+  const splitPieces = settleSplitPieces({
+    record: currentResource,
+    recorded: currentProps,
+    templateProps: desiredProps,
+    resolvedProps,
+    desired: desiredForSkipCheck,
+    secrets: updateSecrets,
+    inherited: engine.options.inheritedSecrets,
+    inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
+    planned: change.propertyChanges ?? [],
+  });
   // Mutate in place: the journal's previousState is a shallow copy of this record.
   const attributes = currentResource.attributes;
   if (attributes !== undefined && attributes !== null && embeddedRewrites.length > 0) {
@@ -276,7 +344,7 @@ export async function compareWithRecord(
   const allowedForRecord = allowedSdkUnwired ?? new Set<string>();
   const createOnlyEvidence = acceptedCreateOnlyDropsOf(currentResource);
   const currentPropsConverted = (
-    await convertScalars(resourceType, currentProps, {
+    await convertScalars(resourceType, splitPieces.compared, {
       secretCorpora: deploySecretCorpora(engine, updateSecrets),
     })
   ).properties;
@@ -357,16 +425,44 @@ export async function compareWithRecord(
       keyOrderFreeJson(stored) === keyOrderFreeJson(valueAtCoordinate(todayAsWritten, full))
     );
   };
+  const readsMove = (key: string): boolean =>
+    readsSentMove(engine, desiredProps[key], noEchoSources?.conditions);
+  const unprovenCoordinates = unprovenSecretCoordinates(
+    desiredProps,
+    resolvedProps,
+    desiredForSkipCheck,
+    updateSecrets,
+    readsMove
+  );
+  // The same reference, which its producer was sent at another version.
+  const readsMovedVersion = Object.keys(desiredProps).some(
+    (key) =>
+      readsMove(key) &&
+      tokenVersionMoved(currentResource, tokensIn(desiredForSkipCheck[key]), updateSecrets)
+  );
+  /** The record shows the very text, or the source of it with the same versions. */
+  const heldAsSent = (key: string, { path, plaintext }: FreshNoEchoLeaf): boolean => {
+    if (typeof plaintext !== 'string') return false;
+    if (valueAtCoordinate(asRecorded, [key, ...path]) === plaintext) return true;
+    const at = JSON.stringify(['properties', key, ...path]);
+    const held = maskedSourcesOf(currentResource).find((e) => JSON.stringify(e.path) === at);
+    const now = held && sourceOf(plaintext, updateSecrets);
+    return now !== undefined && JSON.stringify(now) === JSON.stringify(held!.source);
+  };
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
     const leaves = freshNoEchoLeafPositions(resolvedProps[key], updateSecrets, 'other');
-    for (const leaf of positionalLeavesAt(attributeCoordinates, key)) {
+    for (const leaf of positionalLeavesAt(
+      [...attributeCoordinates, ...embeddedCoordinates, ...unprovenCoordinates],
+      key
+    )) {
       if (!leaves.some((known) => keyOrderFreeJson(known.path) === keyOrderFreeJson(leaf.path))) {
         leaves.push(leaf);
       }
     }
-    return leaves.filter((leaf) => !witnessConfirms(key, leaf));
+    return leaves.filter((leaf) => !witnessConfirms(key, leaf) && !heldAsSent(key, leaf));
   };
   const pendingParameterLeaves = new Map<string, FreshNoEchoLeaf[]>();
+  const onlyThroughProducers = new Set<string>();
   const addParameterLeaf = (key: string, leaf: FreshNoEchoLeaf): void => {
     if (witnessConfirms(key, leaf)) return;
     const list = pendingParameterLeaves.get(key) ?? [];
@@ -385,7 +481,9 @@ export async function compareWithRecord(
           coordinate.length - 1 <= leaf.path.length &&
           coordinate.slice(1).every((segment, i) => segment === leaf.path[i])
       );
-      if (!covered) addParameterLeaf(key, leaf);
+      if (covered) continue;
+      if (!pendingParameterLeaves.has(key)) onlyThroughProducers.add(key);
+      addParameterLeaf(key, leaf);
     }
   }
   const witnessCauseAt = (key: string): 'parameter' | 'position' | undefined => {
@@ -421,9 +519,6 @@ export async function compareWithRecord(
         : safeMsg`${logicalId}.${key} is a create-only property, and the value at its NoEcho position changed since the last deploy: ${logicalId} is replaced.`
     );
   };
-  const suppliesFreshMaskOnlyValue =
-    pendingParameterLeaves.size > 0 ||
-    Object.keys(resolvedProps).some((key) => otherFreshAt(key).length > 0);
   // If a producer was replaced this run, an equal `{{resolve:}}` form can hide a value AWS lacks:
   // send the resource, never skip.
   const rewrittenPaths = readsProducerReplacedThisRun(engine, template, logicalId, stateResources)
@@ -443,6 +538,14 @@ export async function compareWithRecord(
       })
   );
   for (const path of provenanceMoved.paths) rewrittenPaths.add(path);
+  /** Whether a value read from another resource holds a secret at another version than the one sent. */
+  const readAtOtherVersion = (key: string): boolean => {
+    if (provenanceMoved.paths.has(key)) return true;
+    const spelled = new Set(tokensIn(desiredProps[key]));
+    const read = [...tokensIn(desiredForSkipCheck[key])].filter((token) => !spelled.has(token));
+    return tokenVersionMoved(currentResource, read, updateSecrets);
+  };
+  for (const path of splitPieces.stale) rewrittenPaths.add(path);
   if (provenanceMoved.paths.size > 0) {
     engine.logger.info(
       safeMsg`${logicalId} is sent: ${[...provenanceMoved.paths].sort().join(', ')} read a secret-derived value at a newer version than ${logicalId} was deployed with (its upstream changed since then)`
@@ -452,12 +555,93 @@ export async function compareWithRecord(
     movedMasked.size === 0 &&
     rewrittenPaths.size === 0 &&
     keyOrderFreeJson(desiredForSkipCheckAsWritten) === keyOrderFreeJson(currentPropsAsWritten);
+  // The value is known in this run only because an unchanged child ran: it is what was sent before.
+  let suppliesSent: boolean | undefined;
+  // A resource that is not sent leaves only the mask to a reader that is.
+  const unsentProducersOf = (key: string): ReadonlySet<string> => {
+    const { unchangedChildRuns } = engine.secretsRun;
+    suppliesSent ??= suppliesSentReader(
+      logicalId,
+      engine.replacementRun.plan,
+      template,
+      noEchoSources?.conditions
+    );
+    return suppliesSent
+      ? unchangedChildRuns
+      : new Set([
+          ...unchangedChildRuns,
+          ...unsentProducers(engine, (move) => move !== 'unknown'),
+          ...unsentProducers(engine, (move) => move === 'unknown').filter(
+            (id) => !readsPropertyOf(desiredProps[key], id, stateResources[id]?.properties)
+          ),
+        ]);
+  };
+  const readsOnlyUnsent = (key: string): boolean =>
+    recordMatchesDesired &&
+    readsOnlyUnchangedChildren(
+      takenFnIfArms(desiredProps[key], noEchoSources?.conditions ?? {}),
+      unsentProducersOf(key),
+      engine.replacementRun.plan
+    );
+  for (const key of onlyThroughProducers) {
+    if (readsOnlyUnsent(key)) pendingParameterLeaves.delete(key);
+  }
+  const suppliesFreshMaskOnlyValue =
+    pendingParameterLeaves.size > 0 ||
+    Object.keys(resolvedProps).some((key) => otherFreshAt(key).length > 0 && !readsOnlyUnsent(key));
   const unsettledNames = unsettledPropertiesOf(currentResource);
   const movedAsWritten = (key: string): boolean =>
     movedMasked.has(key) ||
     rewrittenPaths.has(key) ||
     keyOrderFreeJson(desiredForSkipCheckAsWritten[key]) !==
       keyOrderFreeJson(currentPropsAsWritten[key]);
+  const heldNow = engine.secretsRun.replayHeldValues.get(logicalId);
+  engine.secretsRun.writtenMoves.set(
+    logicalId,
+    Object.keys(currentProps).filter(
+      (key) =>
+        movedAsWritten(key) ||
+        (repeatedRepairs.has(key) &&
+          keyOrderFreeJson(heldNow?.get(key)) !== keyOrderFreeJson(resolvedProps[key]))
+    )
+  );
+  const secretKeys = Object.keys(resolvedProps).filter(
+    (key) =>
+      holdsMaskLeaf(desiredForSkipCheck[key]) ||
+      valueMentionsDynamicReference(desiredForSkipCheck[key])
+  );
+  const unprovenKeys = new Set(
+    secretKeys.filter(
+      (key) =>
+        movedAsWritten(key) || pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0
+    )
+  );
+  /** A public edit sends the whole resource, with a secret rotated since. */
+  const versionMoveOf = (key: string, valueProven = false): SecretMove => {
+    if (resolved.sentAgain.has(key)) return 'same';
+    const stored = desiredForSkipCheck[key];
+    const tokens = new Set([
+      ...maskedReferenceTokens({ [key]: desiredProps[key] }, { [key]: stored }, updateSecrets),
+      ...tokensIn(stored),
+    ]);
+    if (tokenVersionMoved(currentResource, tokens, updateSecrets)) return 'moved';
+    // An older record names no version of a reference it holds as a mask, and none names what a
+    // parameter passes.
+    const recorded = referenceProvenanceOf(currentResource);
+    return holdsMaskLeaf(stored) &&
+      ((tokens.size === 0 && !valueProven && readsAnyInput(desiredProps[key])) ||
+        [...tokens].some((token) => recorded?.[token]?.versions === undefined))
+      ? 'unknown'
+      : 'same';
+  };
+  /** What the secrets of a value did, where it is written another way than the one sent. */
+  const rotationOf = (key: string): Promise<SecretMove | undefined> =>
+    resolved.rotationOf(
+      key,
+      keyOrderFreeJson(desiredForSkipCheckAsWritten[key]) !==
+        keyOrderFreeJson(currentPropsAsWritten[key]),
+      () => versionMoveOf(key)
+    );
   const applyAttributeOnlyUpdate = (
     attributeChanges: NonNullable<typeof change.attributeChanges>
   ): void => {
@@ -552,8 +736,12 @@ export async function compareWithRecord(
     );
   }
   return {
+    splitPieces,
     desiredForSkipCheck,
+    keptMasks,
     desiredForSkipCheckAsWritten,
+    readsMovedVersion,
+    readAtOtherVersion,
     allowedForRecord,
     createOnlyEvidence,
     witness,
@@ -565,6 +753,14 @@ export async function compareWithRecord(
     suppliesFreshMaskOnlyValue,
     provenanceUnchanged,
     recordMatchesDesired,
+    unprovenKeys,
+    secretKeys,
+    versionMoveOf,
+    rotationOf,
+    repairedRepeats: repeatedRepairs.size > 0,
+    newlyHidden: Object.keys(asRecorded ?? {}).filter(
+      (key) => holdsMaskLeaf(desiredForSkipCheck[key]) && !holdsMaskLeaf(asRecorded[key])
+    ),
     unsettledNames,
     movedAsWritten,
     applyAttributeOnlyUpdate,

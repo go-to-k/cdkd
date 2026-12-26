@@ -1,3 +1,4 @@
+import type { JournaledSecretMove } from './secret-moves.js';
 import type { ReplacementAttempt } from '../../types/rollback-journal.js';
 import type { OtherStackMembers } from '../other-stack-members.js';
 import type { CcCreateHistory } from '../cc-create-keys.js';
@@ -44,6 +45,11 @@ export interface CompletedOperation {
    * previousState.resourceType.
    */
   previousResourceType?: string | undefined;
+  /**
+   * The masked properties of `previousState` this update may have changed. Written, empty included,
+   * whenever it holds one: absent means an older journal.
+   */
+  secretMoves?: Record<string, JournaledSecretMove> | undefined;
   /**
    * false = updated in place even if physicalId changed (SQS QueuePolicy, SNS TopicPolicy);
    * absent: a changed id means replacement.
@@ -128,6 +134,10 @@ export interface FailedOperation {
    * is empty.
    */
   attemptedProperties?: Record<string, unknown> | undefined;
+  /** As on `CompletedOperation`. */
+  secretMoves?: Record<string, JournaledSecretMove> | undefined;
+  /** AWS refused the update: it holds the secrets from before. */
+  refusedByAws?: true | undefined;
   /**
    * attemptedProperties were for a replacement copy: the resource physicalId names never got them,
    * so a revert must not read them as what AWS holds.
@@ -156,6 +166,7 @@ export interface RollbackExecutorContext {
   ownsEveryAttempt?: ((logicalId: string) => boolean) | undefined;
   deleteMarks?: ReplayDeleteMarks | undefined;
   beforeRevert?: ((logicalId: string) => Promise<void>) | undefined;
+  revertFailed?: ((logicalId: string) => void) | undefined;
   /** Set ONLY on an explicit --remove-protection flag, never by a deploy's automatic rollback. */
   removeProtection?: boolean | undefined;
   removeProtectionCommand?: 'destroy' | 'rollback' | undefined;
@@ -180,6 +191,8 @@ export interface RollbackExecutorContext {
   producerRegionsIncomplete?: boolean | undefined;
   nestedChildRevert?: boolean | undefined;
   nestedChildStack?: string | undefined;
+  /** Set only for the rollback of the running deploy: values its records hold as `***`. */
+  heldValuesFor?: ((logicalId: string) => ReadonlyMap<string, unknown> | undefined) | undefined;
   logOnlyNeedlesFor?: ((logicalId: string) => RecordedSecretValues | undefined) | undefined;
   maskStackSecretNames?:
     | ((own: ReadonlyArray<RecordedSecretValues | undefined>) => (text: string) => string)
@@ -258,6 +271,12 @@ export interface RollbackReplayResult {
   /** Callers must persist these onto StackState.orphans so the next deploy re-adopts them. */
   orphaned: StackOrphanRecord[];
   rolledBackCreates: RolledBackCreate[];
+  /** Updates whose restore sent every earlier value, a secret included. */
+  putBack?: Set<string>;
+  /** Per resource, the properties a revert left with what AWS held, the value the deploy sent. */
+  leftAsHeld?: Map<string, ReadonlySet<string>>;
+  /** Set where a reader left behind was marked after the last save. */
+  marked?: true;
   /** Addresses of secrets whose regenerating restore failed. */
   unrestoredSecrets?: ReadonlySet<string>;
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
@@ -272,3 +291,10 @@ export type OldTypeSources = Pick<
   CompletedOperation,
   'resourceType' | 'previousResourceType' | 'previousState'
 >;
+
+export function holdsReplayValues(
+  ctx: Pick<RollbackExecutorContext, 'heldValuesFor'>,
+  logicalId: string
+): boolean {
+  return (ctx.heldValuesFor?.(logicalId)?.size ?? 0) > 0;
+}

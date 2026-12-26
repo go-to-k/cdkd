@@ -6,7 +6,8 @@ import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
 /**
  * The `Fn::Base64` encoding of a secret reaches the deploy's masked-read
- * refusal (issue #2881), and the refusal names that cause with a remedy that
+ * refusal (issue #2881) when the encoded property cannot be evaluated again,
+ * and the refusal names that cause with a remedy that
  * applies to it.
  *
  * `resolveBase64` registers the encoding as a mask-only needle (issue #2759),
@@ -27,13 +28,17 @@ vi.mock('../../../src/utils/logger.js', () => ({
     child: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
   }),
 }));
+const H = vi.hoisted(() => ({ denied: false }));
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({
     sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
     ssm: {
-      send: vi
-        .fn()
-        .mockResolvedValue({ Parameter: { Value: 'pw-secret-value', Type: 'SecureString' } }),
+      send: async () => {
+        if (H.denied) {
+          throw Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' });
+        }
+        return { Parameter: { Value: 'pw-secret-value', Type: 'SecureString', Version: 1 } };
+      },
     },
   }),
 }));
@@ -52,7 +57,11 @@ const CONSUMER_PROPS = {
 const encoded = Buffer.from('pw=pw-secret-value').toString('base64');
 
 describe('DeployEngine - a Base64-encoded secret read back out of attributes (issue #2881)', () => {
-  it('persists the encoding as the mask in the attribute, then refuses a later reader naming the Fn::Base64 cause', async () => {
+  it.each([
+    ['sends a later reader the encoding, evaluated again', false],
+    ['refuses a later reader naming the Fn::Base64 cause when the secret cannot be read', true],
+  ])('persists the encoding as the mask in the attribute, then %s', async (_title, denied) => {
+    H.denied = false;
     const provider = {
       // The SSM provider's own create() shape: the `Value` attribute echoes
       // the value it was sent.
@@ -157,6 +166,7 @@ describe('DeployEngine - a Base64-encoded secret read back out of attributes (is
         Copy: { Type: 'AWS::SSM::Parameter', Properties: CONSUMER_PROPS },
       },
     };
+    H.denied = denied;
     const failure = await makeEngine()
       .deploy('s', second)
       .then(
@@ -164,6 +174,14 @@ describe('DeployEngine - a Base64-encoded secret read back out of attributes (is
         (e: unknown) => e as Error & { cause?: Error }
       );
 
+    if (!denied) {
+      expect(failure).toBeUndefined();
+      expect(provider.create.mock.calls[1]![2]).toMatchObject({ Value: encoded });
+      const saved = saveState.mock.calls.at(-1)![2] as StackState;
+      expect(saved.resources['Copy']!.properties['Value']).toBe('***');
+      expect(JSON.stringify(saved)).not.toContain(encoded);
+      return;
+    }
     // The consumer was never created with the mask (nor with anything).
     expect(provider.create).toHaveBeenCalledTimes(1);
     expect(failure).toBeInstanceOf(Error);

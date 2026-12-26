@@ -32,7 +32,17 @@ import { importableOutputKeys } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { producerRecordKey } from '../state/record-keys.js';
 import { SECRET_MASK } from './secret-redaction/pairs.js';
+import { holdsUnsourcedProperty, isHiddenUnsourced } from './secret-redaction/masked-sources.js';
+import { cutsPastTheFirst } from './moved-source-reads.js';
 import type { ResourceChange, StackState } from '../types/state.js';
+import type { MaskedSource } from '../types/state/resource-state.js';
+import {
+  type ExportPlan,
+  maskedExportVerdict,
+  publishedParts,
+  type PublishedState,
+} from './masked-exports.js';
+import { movedParts, partsOf } from './moved-source-reads.js';
 import type { CloudFormationTemplate, TemplateOutput } from '../types/resource.js';
 
 export interface AffectedExport {
@@ -40,6 +50,14 @@ export interface AffectedExport {
   reason: 'removed' | 'changed' | 'deferred';
   value?: unknown;
   respelledRefs?: ReadonlyArray<readonly [string, string]>;
+  /** What a value that holds a secret was built from; its text cannot be compared. */
+  parts?: readonly MaskedSource[];
+  /** Only a rotated secret can still move it. */
+  versionsOnly?: true;
+  /** The update of what it reads cannot be rolled back, so it must be judged before. */
+  oneWay?: true;
+  /** Only what a resource further up answers can move it, which no plan knows. */
+  upstreamOnly?: true;
 }
 
 /** An export the plan does not move, so only a replacement decided during the deploy can. */
@@ -74,7 +92,8 @@ export async function findAffectedExports({
   template: CloudFormationTemplate;
   conditions: Record<string, boolean>;
   changes: ReadonlyMap<string, ResourceChange>;
-  currentState: Pick<StackState, 'outputs' | 'exportNames'> &
+  currentState: PublishedState &
+    Pick<StackState, 'exportNames'> &
     Partial<Pick<StackState, 'resources'>>;
   resolve: (value: unknown) => Promise<unknown>;
   replaces: (logicalId: string) => boolean;
@@ -114,7 +133,8 @@ export async function findAffectedExports({
       continue;
     }
     const respelledRefs: Array<readonly [string, string]> = [];
-    const compared = { equal: false };
+    const compared: Compared = { equal: false };
+    const parts = publishedParts(currentState, exportName);
     const verdict = await valueMayChange(
       output,
       currentState.outputs[exportName],
@@ -125,7 +145,13 @@ export async function findAffectedExports({
       legacyMaskedReads,
       currentState.resources,
       respelledRefs,
-      compared
+      compared,
+      parts,
+      (id) =>
+        takenFnIfArms(template.Resources?.[id]?.Properties, conditions) as
+          | Record<string, unknown>
+          | undefined,
+      isHiddenUnsourced(currentState, exportName)
     );
     if (verdict !== 'changed') {
       unmoved?.push({
@@ -147,10 +173,21 @@ export async function findAffectedExports({
         reason: 'deferred',
         value: output.Value,
         ...(respelledRefs.length > 0 ? { respelledRefs } : {}),
+        ...(parts !== undefined && { parts }),
+        ...(compared.versionsOnly === true && { versionsOnly: true }),
+        ...(compared.oneWay === true && { oneWay: true }),
+        ...(compared.upstreamOnly === true && { upstreamOnly: true }),
       });
     }
   }
   return affected;
+}
+
+interface Compared {
+  equal: boolean;
+  versionsOnly?: boolean;
+  oneWay?: boolean;
+  upstreamOnly?: boolean;
 }
 
 async function valueMayChange(
@@ -163,7 +200,11 @@ async function valueMayChange(
   legacyMaskedReads: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
   resources: StackState['resources'] | undefined,
   respelledRefs: Array<readonly [string, string]>,
-  compared: { equal: boolean }
+  compared: Compared,
+  parts: readonly MaskedSource[] | undefined,
+  propertiesOf: ExportPlan['propertiesOf'],
+  /** Published as `***` with nothing that says what it is built from. */
+  hidden: boolean
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
@@ -222,6 +263,29 @@ async function valueMayChange(
     if (verdict === 'changed') return 'changed';
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
   }
+  if (parts !== undefined) {
+    const verdict = maskedExportVerdict(parts, read, refs, {
+      changes,
+      records: resources ?? {},
+      propertiesOf,
+      answersFreely: (id) => {
+        const type = resources?.[id]?.resourceType ?? '';
+        return isCustomResourceType(type) || type === 'AWS::CloudFormation::Stack';
+      },
+    });
+    compared.versionsOnly = verdict === 'versions';
+    compared.oneWay = [...refs.keys()].some((id) => {
+      const record = resources?.[id];
+      return (
+        changes.get(id)?.changeType === 'UPDATE' &&
+        record !== undefined &&
+        holdsUnsourcedProperty(record)
+      );
+    });
+    compared.upstreamOnly = verdict === 'upstream';
+    return verdict === 'versions' || verdict === 'upstream' ? 'deferred' : verdict;
+  }
+  if (hidden && touchesChangedResource) return 'changed';
   if (isMaskLeaf(publishedValue)) return readsUpdatedCustomResource ? 'changed' : 'unchanged';
   // A masked published value would compare unequal to the real one after the update, so judge it
   // now.
@@ -241,7 +305,9 @@ async function valueMayChange(
   } catch {
     return touchesChangedResource ? 'changed' : 'unchanged';
   }
-  if (desired === undefined) return touchesChangedResource ? 'changed' : 'unchanged';
+  // The cut of a mask says nothing about a value that an older cdkd published in the clear.
+  if (desired === undefined || (mentionsMask(desired) && cutsPastTheFirst(read)))
+    return touchesChangedResource ? 'changed' : 'unchanged';
   if (onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)) return 'unchanged';
   for (const logicalId of anomalyDetectorReads) {
     const respelled = await anomalyDetectorRespelling(logicalId, resources, resolve);
@@ -347,13 +413,28 @@ export async function findChangedDeferredExports(
   currentState: Pick<StackState, 'outputs'>,
   resolve: (value: unknown) => Promise<unknown>,
   /** The records after the updates. */
-  resources?: StackState['resources']
+  resources?: StackState['resources'],
+  /** What this run built a value that holds a secret from. */
+  sourceOfValue?: (value: string) => MaskedSource | undefined
 ): Promise<AffectedExport[]> {
   const changed: AffectedExport[] = [];
   for (const entry of deferred) {
     if (entry.reason !== 'deferred') continue;
     const publishedValue = currentState.outputs[entry.exportName];
     let value: unknown;
+    if (entry.parts !== undefined) {
+      try {
+        value = await resolve(entry.value);
+      } catch {
+        value = undefined;
+      }
+      const source = typeof value === 'string' ? sourceOfValue?.(value) : undefined;
+      if (source === undefined || movedParts(partsOf(source), entry.parts)) {
+        const { exportName, upstreamOnly } = entry;
+        changed.push({ exportName, reason: 'changed', ...(upstreamOnly && { upstreamOnly }) });
+      }
+      continue;
+    }
     try {
       value = await holdVersion(
         entry.value,

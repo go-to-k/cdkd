@@ -166,13 +166,16 @@ export class ProvenanceCapture {
 }
 
 export function provenanceBaselineOf(
-  state: Pick<StackState, 'outputs' | 'outputReferenceProvenance'>,
+  state: Pick<StackState, 'outputs' | 'outputReferenceProvenance' | 'outputMaskedSources'>,
   tokenFree: boolean
 ): NonNullable<DeployEngine['provenanceBaseline']> {
   return {
     outputs: state.outputs,
     ...(state.outputReferenceProvenance !== undefined && {
       outputReferenceProvenance: state.outputReferenceProvenance,
+    }),
+    ...(state.outputMaskedSources !== undefined && {
+      outputMaskedSources: state.outputMaskedSources,
     }),
     tokenFree,
   };

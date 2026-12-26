@@ -5,6 +5,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { rollbackStepSaves } from '../../../src/deployment/deploy-engine/execute/rollback-step-save.js';
+import { rollbackStepHooks } from '../../../src/deployment/deploy-engine/rollback/step-saves.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import type {
   ResourceState,
@@ -116,6 +117,17 @@ describe('a step save of the automatic rollback (#9242)', () => {
     steps.reverts.done('U');
     await steps.save(progress());
     expect(bodies()[1]!.resources['U']).not.toHaveProperty('unsettledProperties');
+  });
+
+  it('drops the marks of a revert that failed before it was sent, and keeps those of one sent', async () => {
+    for (const sent of [false, true]) {
+      const { steps, bodies } = setup();
+      const { beforeRevert, revertFailed } = rollbackStepHooks(steps, progress());
+      if (sent) await beforeRevert('U');
+      revertFailed('U');
+      await steps.save(progress());
+      expect(bodies().at(-1)!.resources['U']?.unsettledProperties).toEqual(sent ? ['Tag'] : undefined);
+    }
   });
 
   it('answers false on a write that did not land, and never throws', async () => {

@@ -4,6 +4,7 @@ import { tryGetTopLevelWriteOnlyProperties } from '../../../provisioning/write-o
 import { generatedNameInScope } from '../../../provisioning/resource-name.js';
 import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize-properties.js';
 import { resolvedCreateOnlyMove } from '../../../analyzer/diff-calculator/resolved-create-only-move.js';
+import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
 import { containsIntrinsic } from '../../../analyzer/diff-calculator/shared.js';
 import {
   mentionsMask,
@@ -82,6 +83,12 @@ export function filledInByDeploy(
   );
 }
 
+/** A record that holds another plain value moves, whatever its producer did. */
+export const followsItsReads = (recorded: unknown, resolved: unknown): boolean =>
+  mentionsMask(recorded) ||
+  valueMentionsDynamicReference(recorded) ||
+  keyOrderFreeJson(recorded) === keyOrderFreeJson(resolved);
+
 async function verdictOf(inputs: ResolvedCreateOnlyInputs, key: string) {
   const { engine, resourceType, logicalId } = inputs;
   const { current, desired } = canonicalBagsOf(inputs);
@@ -121,6 +128,81 @@ function canonicalBagsOf(inputs: ResolvedCreateOnlyInputs) {
   }
   return bags;
 }
+
+/** `proven` keys were compared by value: such a row replaces only where a create-only path moved. */
+export async function withoutUnmovedCreateOnly(
+  inputs: ResolvedCreateOnlyInputs,
+  rows: readonly PropertyChange[],
+  proven: ReadonlySet<string>
+): Promise<PropertyChange[]> {
+  const out: PropertyChange[] = [];
+  for (const pc of rows) {
+    const lowered =
+      pc.requiresReplacement &&
+      proven.has(pc.path) &&
+      isPlainTemplateDiffRow(pc) &&
+      (await verdictOf(inputs, pc.path)).verdict === 'keep';
+    out.push(lowered ? { ...pc, requiresReplacement: false } : pc);
+  }
+  return out;
+}
+
+/**
+ * Adds a row for each create-only key that holds the same reference or mask as before, but reads a
+ * producer this run sent another secret: no plan sees that. Returns the check to run once those
+ * rows are judged; it asks before a replacement the plan did not name.
+ */
+export async function addUnplannedSecretMoves(
+  inputs: ResolvedCreateOnlyInputs,
+  change: ResourceChange,
+  readsMove: (key: string) => boolean,
+  approve: (
+    rows: readonly PropertyChange[],
+    alsoReplaced: () => Promise<readonly ResourceChange[]>
+  ) => Promise<boolean>,
+  declinedError: (paths: string) => Error
+): Promise<() => Promise<void>> {
+  const { engine, logicalId, resourceType, current, desired } = inputs;
+  const listed = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
+  const rules = rulesOf(engine);
+  const added: PropertyChange[] = [];
+  for (const key of Object.keys(desired)) {
+    if (listed.has(key) || !Object.hasOwn(current, key)) continue;
+    if (!mentionsMask(desired[key]) && !valueMentionsDynamicReference(desired[key])) continue;
+    if (!readsMove(key)) continue;
+    const classified = rules.isClassified(resourceType, key);
+    const paths = classified
+      ? []
+      : (await getCreateOnlyPropertyPaths(resourceType)).filter((path) => path[0] === key);
+    const replaces = classified
+      ? rules.requiresReplacement(resourceType, key, current[key], SECRET_THAT_MOVED)
+      : paths.length > 0;
+    if (!replaces) continue;
+    added.push({
+      path: key,
+      oldValue: current[key],
+      newValue: desired[key],
+      requiresReplacement: true,
+      inPlacePropagated: true,
+      ...(!classified &&
+        paths.every((path) => path.length > 1) && { nestedCreateOnlyCeiling: true as const }),
+    });
+  }
+  if (added.length === 0) return () => Promise.resolve();
+  change.propertyChanges = [...(change.propertyChanges ?? []), ...added];
+  const keys = new Set(added.map((pc) => pc.path));
+  return async () => {
+    const replacing = (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement);
+    const rows = replacing.filter((pc) => keys.has(pc.path));
+    if (rows.length === 0 || rows.length < replacing.length) return;
+    if (!(await approve(rows, () => readersReplacedWith(inputs, change, rows)))) {
+      throw declinedError(rows.map((pc) => pc.path).join(', '));
+    }
+    engine.replacementRun.replacedFromInPlaceRow.add(logicalId);
+  };
+}
+
+const SECRET_THAT_MOVED = '<another secret>';
 
 export async function readersReplacedWith(
   inputs: ResolvedCreateOnlyInputs,

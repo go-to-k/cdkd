@@ -23,6 +23,7 @@ import type { SettledRead } from '../../../analyzer/moved-grants.js';
 import type { SecurityDiff } from '../../../analyzer/security-diff.js';
 import type { AllowedChange, ChangeAllowance } from '../../../analyzer/allow-change.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
+import type { MaskedSource } from '../../../types/state/resource-state.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
 import type { MayWriteSsm } from './run-written-ssm.js';
 
@@ -187,6 +188,8 @@ export interface ComputeStackDiffOptions {
   inheritedInputs?: PassedInputs;
   nestedTemplates?: Readonly<Record<string, string>>;
   refusalRecovery?: LockRecoveryContext;
+  /** What each parameter passed a secret is built from, as the records of the parent say. */
+  inheritedParameterSources?: ReadonlyMap<string, MaskedSource> | undefined;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
   /** What an earlier cdkd's diff handed the nested stack. */
   earlier?: EarlierInputs;

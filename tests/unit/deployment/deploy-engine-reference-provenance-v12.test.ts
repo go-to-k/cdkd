@@ -535,7 +535,7 @@ describe('the recording seam and the persist writer (written records)', () => {
     expect(provenance(run, 'SecretQueue')).toEqual({ [REF]: { region: 'us-east-1' } });
   });
 
-  it('a record the update re-check SKIPPED keeps its previous entry (the same-generation gate)', async () => {
+  it('a record the update re-check SKIPPED names the version its value was proven equal at', async () => {
     const first = await deploy({ state: undefined });
     // A JSON key elsewhere in the secret changed: same value, new VersionId.
     secret.version = V2;
@@ -545,7 +545,9 @@ describe('the recording seam and the persist writer (written records)', () => {
     expect(run.thrown).toBeUndefined();
     expect(run.calls).toContain('update:SecretQueue');
     expect(run.calls).not.toContain('update:Reader');
-    expect(provenance(run, 'Reader')).toEqual(provenance(first, 'Reader'));
+    expect(provenance(run, 'Reader')).toEqual({
+      [REF]: { region: 'us-east-1', versions: [V2], readVersions: [V2] },
+    });
   });
 
   it('mixed token: a create-only QueueName keeps both generations after an in-place update', async () => {
@@ -943,7 +945,7 @@ describe('a recorded reference re-resolved at its recorded version (go-to-k/cdkd
     });
   });
 
-  it("CONTROL: the same rotation with no field takes today's path (served as recorded, with the warning)", async () => {
+  it("CONTROL: the same rotation with no field is refused by name, not sent the text of the reference", async () => {
     const first = await deploy({ state: undefined, readerSpellsSecret: false });
     secret.queue = 'sdin-q-2';
     secret.version = V2;
@@ -953,7 +955,8 @@ describe('a recorded reference re-resolved at its recorded version (go-to-k/cdkd
       readerSpellsSecret: false,
       readerDescription: 'b',
     });
-    expect(run.sent['Reader']?.['Value']).toBe(RECORDED_ARN);
+    expect(run.sent['Reader']).toBeUndefined();
+    expect(String((run.thrown as Error).cause)).toMatch(/Cannot resolve \S+ for Reader/);
     expect(log.warn.some((w) => w.includes('as recorded'))).toBe(true);
   });
 });

@@ -1,6 +1,12 @@
+import { injectiveKey } from '../../state/record-keys.js';
 import { passProvenanceFor } from '../secret-redaction/reference-provenance.js';
 import type { ResourceState } from '../../types/state.js';
-import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  isMaskLeaf,
+  mentionsDynamicReference,
+  mentionsMask,
+} from '../secret-redaction/recorded-secrecy.js';
 import {
   cdkdRemedy,
   commandHole,
@@ -23,10 +29,16 @@ import { safeMsg } from '../../utils/display-safe.js';
 import {
   dynamicReferenceTokens,
   MIN_NEEDLE_LENGTH,
+  recordDerivedMaskOnlyValue,
   SECRET_MASK,
   type NoEchoCoordinate,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import {
+  maskedSourceAt,
+  noteSecretSource,
+  rebuildText,
+} from '../secret-redaction/masked-sources.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
 import {
   ReplayResolvers,
@@ -48,9 +60,14 @@ export async function resolveReplayProps(
   secrets: RecordedSecretValues,
   execCtx: RollbackExecutorContext,
   logicalId: string,
-  record?: unknown
+  record?: unknown,
+  /**
+   * For the baseline side only: the current side keeps its mask, which may stand for another value.
+   */
+  rebuildMasked = false
 ): Promise<Record<string, unknown> | undefined> {
   if (props === undefined) return undefined;
+  const held = rebuildMasked ? execCtx.heldValuesFor?.(logicalId) : undefined;
   const recordedRegions = recordedReferenceRegions(record);
   const resolverContext: ResolverContext = {
     template: { Resources: {} },
@@ -58,8 +75,32 @@ export async function resolveReplayProps(
     recordedSecretValues: secrets,
   };
   const pins = new ReplayPins(record, resolvers, execCtx, logicalId);
-  const walk = async (v: unknown, path: string): Promise<unknown> => {
+  const rebuild = async (at: readonly (string | number)[]): Promise<string | undefined> => {
+    const source = !rebuildMasked ? undefined : maskedSourceAt(record, ['properties', ...at]);
+    if (source === undefined) return undefined;
+    try {
+      const text = await rebuildText(source, ({ ref, version, region }) =>
+        pins.read(ref, version, region)
+      );
+      if (text.length < MIN_NEEDLE_LENGTH) return undefined;
+      recordDerivedMaskOnlyValue(secrets, text);
+      noteSecretSource(text, source);
+      return text;
+    } catch (err) {
+      if (isDeliberateResolutionRefusal(err)) throw err;
+      getLogger().warn(
+        safeMsg`Rollback of ${logicalId} could not read a secret at the version its record names (it may have been deprecated or deleted).`
+      );
+      return undefined;
+    }
+  };
+  const walk = async (
+    v: unknown,
+    path: string,
+    at: readonly (string | number)[] = []
+  ): Promise<unknown> => {
     if (typeof v === 'string') {
+      if (mentionsMask(v)) return (await rebuild(at)) ?? v;
       if (!mentionsDynamicReference(v)) return v;
       // Decide the region of every reference in this leaf before fetching any of them.
       refuseUnprovenReplaySecret(v, path, logicalId, execCtx, recordedRegions);
@@ -76,7 +117,7 @@ export async function resolveReplayProps(
     }
     if (Array.isArray(v)) {
       const out: unknown[] = new Array(v.length) as unknown[];
-      for (let i = 0; i < v.length; i++) out[i] = await walk(v[i], `${path}[${i}]`);
+      for (let i = 0; i < v.length; i++) out[i] = await walk(v[i], `${path}[${i}]`, [...at, i]);
       return out;
     }
     if (v !== null && typeof v === 'object') {
@@ -84,12 +125,54 @@ export async function resolveReplayProps(
       // prototype, since providers receive this object.
       const out: Record<string, unknown> = {};
       for (const [k, val] of Object.entries(v))
-        defineOwnKey(out, k, await walk(val, path === '' ? k : `${path}.${k}`));
+        defineOwnKey(out, k, await walk(val, path === '' ? k : `${path}.${k}`, [...at, k]));
       return out;
     }
     return v;
   };
-  return (await walk(props, '')) as Record<string, unknown>;
+  const resolved = (await walk(props, '')) as Record<string, unknown>;
+  for (const [key, value] of held ?? []) {
+    if (!Object.hasOwn(resolved, key)) continue;
+    defineOwnKey(resolved, key, withHeldLeaves(resolved[key], value, secrets));
+  }
+  return resolved;
+}
+
+/**
+ * `held` only where the record is masked. Another shape, or a value too short to be masked again
+ * in the restored record, is left for the refusal.
+ */
+function withHeldLeaves(value: unknown, held: unknown, secrets: RecordedSecretValues): unknown {
+  if (isMaskLeaf(value)) {
+    if (
+      typeof held !== 'string' ||
+      held.length < MIN_NEEDLE_LENGTH ||
+      holdsMaskLeaf(held) ||
+      mentionsDynamicReference(held)
+    ) {
+      return value;
+    }
+    recordDerivedMaskOnlyValue(secrets, held);
+    return held;
+  }
+  if (Array.isArray(value)) {
+    return Array.isArray(held) && held.length === value.length
+      ? value.map((item, i) => withHeldLeaves(item, held[i], secrets))
+      : value;
+  }
+  if (value === null || typeof value !== 'object') return value;
+  if (held === null || typeof held !== 'object' || Array.isArray(held)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    defineOwnKey(
+      out,
+      key,
+      Object.hasOwn(held, key)
+        ? withHeldLeaves(item, (held as Record<string, unknown>)[key], secrets)
+        : item
+    );
+  }
+  return out;
 }
 
 function readsRegenerated(
@@ -115,8 +198,12 @@ export function withRegeneratedVersions(
   region: string
 ): ResourceState {
   const field = referenceProvenanceOf(record) ?? {};
-  const stale = Object.keys(field).filter((token) =>
-    readsRegenerated(token, field[token]!.region, resolvers, region)
+  const stale = Object.keys(field).filter(
+    (token) =>
+      readsRegenerated(token, field[token]!.region, resolvers, region) ||
+      (field[token]!.versions ?? []).some((version) =>
+        resolvers.unusableVersions.has(injectiveKey(token, version))
+      )
   );
   if (stale.length === 0) return record;
   const out = { ...field };
@@ -153,6 +240,26 @@ class ReplayPins {
     for (const [token, entry] of Object.entries(field ?? {})) {
       if (entry.versions?.length === 1) this.recorded.set(token, entry.versions[0]!);
     }
+  }
+
+  /** The secret at the version the deploy that sent it read. */
+  async read(ref: string, version: string, region: string | undefined): Promise<string> {
+    if (readsRegenerated(ref, region, this.resolvers, this.execCtx.region)) {
+      throw new Error('the secret was regenerated');
+    }
+    const text = await resolveDynamicReferences(
+      region === undefined ? this.resolvers.primary : this.resolvers.forRecordedRegion(region),
+      ref,
+      {
+        template: { Resources: {} },
+        resources: {},
+        recordedSecretValues: new Map(),
+        provenanceSuppressed: true,
+        referencePins: new Map([[ref, version]]),
+      }
+    );
+    if (text === ref) throw new Error('the reference was not resolved');
+    return text;
   }
 
   async forLeaf(
@@ -214,18 +321,21 @@ class ReplayPins {
         referencePins: new Map([[token, pin]]),
       });
       ok = mentionsDynamicReference(served) || served.length >= MIN_NEEDLE_LENGTH;
-      if (!ok) {
+      if (!ok && this.resolvers.warnsFirst('short', this.logicalId, token, pin)) {
         getLogger().warn(
           safeMsg`Rollback of ${this.logicalId} restores a secret reference at its current version, not the version its record names: that value is shorter than four characters, so cdkd could not keep it out of state.`
         );
       }
     } catch (err) {
       if (isDeliberateResolutionRefusal(err)) throw err;
-      getLogger().warn(
-        safeMsg`Rollback of ${this.logicalId} could not read a secret at the version its record names (it may have been deprecated or deleted); restoring the current value instead.`
-      );
+      if (this.resolvers.warnsFirst('gone', this.logicalId, token, pin)) {
+        getLogger().warn(
+          safeMsg`Rollback of ${this.logicalId} could not read a secret at the version its record names (it may have been deprecated or deleted); restoring the current value instead.`
+        );
+      }
       ok = false;
     }
+    if (!ok) this.resolvers.unusableVersions.add(injectiveKey(token, pin));
     this.verdicts.set(token, ok);
     return ok;
   }

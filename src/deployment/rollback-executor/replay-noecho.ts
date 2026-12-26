@@ -1,3 +1,7 @@
+import { getNestedRevertRun } from '../nested-child-journal.js';
+import { derivedSecretLeavesOf } from '../secret-redaction/derived-secret-leaves.js';
+import type { SecretResend } from '../../types/state/resource-state.js';
+import { runAgainForOwed, secretResendOf, withSecretResends } from '../secret-resends.js';
 import { holdsMaskLeaf, isMaskRun } from '../secret-redaction/recorded-secrecy.js';
 import { underDeclaredKeys } from '../../provisioning/readback-key-aliases.js';
 import { isMaskedPlaceholderAt } from '../../provisioning/cloud-control/read-masked-members.js';
@@ -29,7 +33,7 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { shownLogicalId } from './messages.js';
 import { type ReadDenial, grantSentence, readDenialOf } from '../deploy-value-equality.js';
-import type { RollbackExecutorContext } from './types.js';
+import type { FailedOperation, RollbackExecutorContext } from './types.js';
 import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
@@ -77,6 +81,11 @@ function shownPaths(coordinates: readonly NoEchoCoordinate[]): string {
     .join(', ');
 }
 
+const RETURNED_ONCE =
+  `If the value is one a resource returns only while it is created or updated (a NoEcho attribute ` +
+  `of a custom resource, the secret of an access key), change a property of that resource in the ` +
+  `same deploy (a nonce, the key's Serial), or the deploy cannot read the value either.`;
+
 function unreadableNoEchoLeafRefusal(
   logicalId: string,
   coordinates: readonly NoEchoCoordinate[],
@@ -96,11 +105,19 @@ function unreadableNoEchoLeafRefusal(
       `Cannot roll ${shownLogicalId(logicalId)} back: its recorded baseline holds a NoEcho value ` +
         `only as the redaction mask ('${SECRET_MASK}') at ${shownPaths(coordinates)}, and ${why}. ` +
         `cdkd sent nothing rather than write the mask to the live resource. Restore the property ` +
-        `with ${proseQuoted(cdkdRemedy('cdkd deploy'))}, which sends the NoEcho parameter's value again (a NoEcho attribute ` +
-        `of a custom resource is sent again only when that custom resource updates in the same ` +
-        `deploy).`,
+        `with ${proseQuoted(cdkdRemedy('cdkd deploy'))}, which sends the NoEcho parameter's value again. ${RETURNED_ONCE}`,
       'ROLLBACK_REDACTED_BASELINE'
     )
+  );
+}
+
+/** What a restore line adds for properties that were sent the value AWS holds now. */
+export function keptValueNote(kept: readonly Pick<SubstitutedLeaf, 'coordinate'>[]): string {
+  const paths = [...new Set(kept.map(({ coordinate }) => shownPaths([coordinate])))].sort();
+  if (paths.length === 0) return '';
+  return (
+    `; ${paths.join(', ')} ${paths.length === 1 ? 'keeps' : 'keep'} the value AWS holds now, ` +
+    `because state records the earlier one only as '${SECRET_MASK}'`
   );
 }
 
@@ -269,9 +286,15 @@ export async function substituteMarkedNoEchoLeaves(input: {
     substituted: [],
   };
   if (desired === undefined) return identity;
-  const pending = (noEchoLeavesOf(baseline) ?? []).filter((coordinate) =>
-    holdsMaskLeaf(valueAtCoordinate(desired, coordinate))
+  const masked = (coordinate: NoEchoCoordinate): boolean =>
+    holdsMaskLeaf(valueAtCoordinate(desired, coordinate));
+  const marked = (noEchoLeavesOf(baseline) ?? []).filter(masked);
+  // Of a value cdkd derived from a secret: one that cannot be read stays for the caller's refusal.
+  const derived: readonly NoEchoCoordinate[] = (derivedSecretLeavesOf(baseline) ?? []).filter(
+    masked
   );
+  const pending: readonly NoEchoCoordinate[] =
+    marked.length === 0 ? derived : [...marked, ...derived];
   if (pending.length === 0) return identity;
   // Substituting a whole list would copy the current response codes over the old ones, silently
   // keeping additions and removals.
@@ -310,7 +333,8 @@ export async function substituteMarkedNoEchoLeaves(input: {
   }
   const read = await readLive(live, baseline, pending, logicalId, ctx);
   if ('failure' in read) {
-    throw unreadableNoEchoLeafRefusal(logicalId, pending, read.failure, read.denied);
+    if (marked.length === 0) return identity;
+    throw unreadableNoEchoLeafRefusal(logicalId, marked, read.failure, read.denied);
   }
   const values: Array<{ coordinate: NoEchoCoordinate; value: unknown }> = [];
   const unreadable: NoEchoCoordinate[] = [];
@@ -326,7 +350,7 @@ export async function substituteMarkedNoEchoLeaves(input: {
       holdsPlaceholder(value) ||
       (path !== undefined && isMaskedPlaceholderAt(live.resourceType, path.map(String), value))
     ) {
-      unreadable.push(coordinate);
+      if (!derived.includes(coordinate)) unreadable.push(coordinate);
       continue;
     }
     values.push({ coordinate, value });
@@ -386,14 +410,56 @@ function declaredNoEchoAttributeNames(record: ResourceState): string[] {
 }
 
 /**
+ * AWS may have applied a failed update, so the next deploy sends what was left as it holds it. A
+ * refused one keeps its mark: the property is behind for as long as its producers moved.
+ */
+export function marksAfterFailure(
+  op: FailedOperation,
+  current: ResourceState
+): (substituted: ReadonlySet<string>) => Array<[string, SecretResend]> {
+  const revert = getNestedRevertRun();
+  return (substituted) =>
+    Object.keys(op.secretMoves ?? {}).flatMap((key): Array<[string, SecretResend]> => {
+      if (
+        op.refusedByAws === true ||
+        op.replacementAttempt === 'old-untouched' ||
+        revert?.undone.has(op.logicalId) === true
+      ) {
+        const kept = secretResendOf(current, key);
+        const undone = kept?.producers?.every((id) => revert?.restored.has(id) === true);
+        return kept === undefined || undone === true ? [] : [[key, kept]];
+      }
+      // Its own journal shows that something in the nested stack still holds what the deploy sent.
+      const owed =
+        op.resourceType === 'AWS::CloudFormation::Stack' ? secretResendOf(current, key) : undefined;
+      if (owed !== undefined) return [[key, owed]];
+      return substituted.has(key) ? [[key, { move: 'unknown' }]] : [];
+    });
+}
+
+/** So that the next deploy runs a nested stack that still owes one of its resources a secret. */
+export function runAgainWhereOwing(record: ResourceState, logicalId: string): ResourceState {
+  return getNestedRevertRun()?.owing.has(logicalId) === true ? runAgainForOwed(record) : record;
+}
+
+/**
  * Masks by position: the value arm cannot mask numbers or short values, and providers can return
  * what AWS holds.
  */
 export function maskRestoredNoEchoRecord(
-  record: ResourceState,
+  restored: ResourceState,
   baseline: ResourceState,
-  substituted: readonly SubstitutedLeaf[] = []
+  substituted: readonly SubstitutedLeaf[] = [],
+  marksOf: (substituted: ReadonlySet<string>) => Array<[string, SecretResend]> = () => []
 ): ResourceState {
+  const record = withSecretResends(
+    restored,
+    marksOf(new Set(substituted.map(({ coordinate }) => String(coordinate[0]))))
+  );
+  const derived = new Set((derivedSecretLeavesOf(baseline) ?? []).map(canonicalJson));
+  const derivedNow = substituted.flatMap(({ coordinate }) =>
+    derived.has(canonicalJson(coordinate)) ? [coordinate] : []
+  );
   const marked = noEchoLeavesOf(baseline) ?? [];
   const names = declaredNoEchoAttributeNames(baseline);
   if (marked.length === 0 && names.length === 0 && substituted.length === 0) return record;
@@ -423,7 +489,7 @@ export function maskRestoredNoEchoRecord(
     // reshaped-list arm may widen a mask.
     return target && target.length === coordinate.length ? target : coordinate;
   });
-  const byIndex = maskAtCoordinates(record.properties, positioned);
+  const byIndex = maskAtCoordinates(record.properties, [...positioned, ...derivedNow]);
   const reshaped = marked.filter((coordinate) => {
     const list = coordinate.findIndex((segment) => typeof segment === 'number');
     if (list < 0) return false;

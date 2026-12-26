@@ -17,6 +17,7 @@ import {
   secretNamePrintingBags,
   stateSecretNameNeedles,
 } from '../../../deployment/secret-name-needles.js';
+import { holdsSplit } from '../../../deployment/masked-property-fingerprints/split-reads.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -98,6 +99,27 @@ export function changedChildParameters(change: ResourceChange | undefined): Set<
     }
   }
   return changed;
+}
+
+/**
+ * Unbinds each parameter the parent's row leaves as written because it is an unread piece of a
+ * secret: bound to the whole reference, its readers would show no change.
+ */
+export function unbindUnreadPieces(
+  change: ResourceChange | undefined,
+  parameters: Record<string, unknown>,
+  unresolved: Set<string>,
+  moved: Set<string>
+): void {
+  for (const { path, newValue } of change?.propertyChanges ?? []) {
+    if (path !== 'Parameters' || newValue === null || typeof newValue !== 'object') continue;
+    for (const [name, value] of Object.entries(newValue)) {
+      if (!holdsSplit(value) || !Object.hasOwn(parameters, name)) continue;
+      delete parameters[name];
+      unresolved.add(name);
+      moved.add(name);
+    }
+  }
 }
 
 /** List values are joined on `,`; must stay in sync with NestedStackProvider.extractParameters. */

@@ -258,7 +258,9 @@ export class DeployEngine {
 
   /** @internal */
   provenanceBaseline:
-    | (Pick<StackState, 'outputs' | 'outputReferenceProvenance'> & { tokenFree: boolean })
+    | (Pick<StackState, 'outputs' | 'outputReferenceProvenance' | 'outputMaskedSources'> & {
+        tokenFree: boolean;
+      })
     | undefined = undefined;
 
   /** @internal */
@@ -446,9 +448,10 @@ export class DeployEngine {
   /** @internal */
   outputReferenceProvenanceFor(
     outputs: Record<string, unknown>,
-    redacted: Record<string, unknown>
+    redacted: Record<string, unknown>,
+    resources?: Readonly<Record<string, ResourceState>>
   ): Record<string, Record<string, ReferenceProvenance>> | undefined {
-    return outputReferenceProvenanceFor.call(this, outputs, redacted);
+    return outputReferenceProvenanceFor.call(this, outputs, redacted, resources);
   }
 
   /** @internal */

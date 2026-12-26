@@ -599,6 +599,32 @@ unset SECRET_1F
 assert_state_keyless "Phase 1f" "${STATE_KEY}" "${CHILD_STATE_KEY}"
 echo "    OK: diff warned, deploy refused before any write; the parameter does not exist, key and secret unchanged"
 
+echo "==> Phase 1f: a new reader of the nested child's key (CDKD_TEST_LATE_READER=nested) is refused with no operation (go-to-k/cdkd#9160)"
+child_state_etag() {
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}" --region "${REGION}" \
+    --query ETag --output text
+}
+CHILD_ETAG_1F="$(child_state_etag)" || { echo "FAIL: Phase 1f: could not read the child state's ETag" >&2; exit 1; }
+rc=0
+"${NO_MODES[@]}" CDKD_TEST_LATE_READER=nested node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${CMD_OUT}" 2>&1 || rc=$?
+print_if_keyless "Phase 1f nested deploy" "${CMD_OUT}"
+[ "${rc}" -ne 0 ] || { echo "FAIL: Phase 1f: the deploy adding a late reader of the nested key succeeded" >&2; exit 1; }
+assert_refusal "Phase 1f: cdkd deploy, nested key" \
+  "Cannot create a resource that reads a nested stack output its row holds only as ***:" \
+  "- LateNestedReaderParam reads NestedKeyChild" 'change its Serial property' 'LateNestedReaderParam.*NestedKeyChild'
+if grep -qE 'Updating (nested stack|NestedKeyChild)|Creating LateNestedReaderParam' "${CMD_SHOWN}"; then
+  echo "FAIL: Phase 1f: the refused deploy ran the nested stack or the new reader (go-to-k/cdkd#9160)" >&2
+  exit 1
+fi
+CHILD_ETAG_1F_AFTER="$(child_state_etag)" || { echo "FAIL: Phase 1f: could not read the child state's ETag" >&2; exit 1; }
+[ "${CHILD_ETAG_1F_AFTER}" = "${CHILD_ETAG_1F}" ] ||
+  { echo "FAIL: Phase 1f: the refused deploy wrote the nested child's state (go-to-k/cdkd#9160)" >&2; exit 1; }
+assert_gone "Phase 1f: ${LATE_PARAM} exists after the refused nested deploy" \
+  aws ssm get-parameter --name "${LATE_PARAM}" --region "${REGION}"
+assert_state_keyless "Phase 1f nested" "${STATE_KEY}" "${CHILD_STATE_KEY}"
+echo "    OK: the deploy was refused before any operation; the nested stack did not run"
+
 # Every later deploy must keep CDKD_TEST_ROTATE: dropping it reverts the Serial and rotates again.
 echo "==> Phase 1g: rotate the key (CDKD_TEST_ROTATE=true, Serial 2, no --force-stateful-recreation)"
 run_guarded "Phase 1g deploy" "${NO_MODES[@]}" CDKD_TEST_ROTATE=true node "${LOCAL_DIST}" deploy "${STACK}" \

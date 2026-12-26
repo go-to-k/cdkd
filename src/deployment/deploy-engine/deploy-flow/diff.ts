@@ -6,8 +6,12 @@ import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { healLegacyLiteralSpellings } from '../legacy-literal-heal.js';
 import { healZonelessDbInstanceRecords } from '../../zoneless-db-instance-heal.js';
+import { healRespelledReads } from '../../respelled-reads.js';
+import type { RecordedSecretValues } from '../../secret-redaction.js';
+import { withFingerprints } from '../../earlier-comparison.js';
 import { healUnsentReferences } from '../../unsent-reference-heal.js';
 import { settleEarlierInputs } from '../../earlier-masked-inputs.js';
+import { parameterSourcesOf } from '../../moved-source-reads.js';
 import { standsForInheritedSecret } from '../../secret-redaction/nested-stack/reread.js';
 import { healMovedCcIdentifiers } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -25,8 +29,9 @@ import {
 import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize-properties.js';
 import { recreateTargetIdsFor } from '../../recreate-target-promotion.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
+import { memoizeCrossStackStateReads } from '../../../cli/commands/scrub/cross-stack-refusals.js';
 import { prefixRenameIdsForPlan } from '../../../cli/commands/prefix-migration-check.js';
-import { crossStackOutputProvenanceSource } from '../../read-provenance-sources.js';
+import { crossStackSources } from '../../read-provenance-sources.js';
 import { heldNoEchoReadBy } from '../../held-noecho-references.js';
 import {
   changesSinceEarlier,
@@ -88,6 +93,9 @@ export async function calculateDeployDiff(
   // diff forever and fetch plaintext.
   diffResolverContext.skipDynamicReferences = true;
   const crossStackReads = new Map<string, CrossStackRead>();
+  // The comparisons before the plan resolve the same values as the plan.
+  const stateBackend = memoizeCrossStackStateReads(engine.stateBackend);
+  diffResolverContext.stateBackend = stateBackend;
   diffResolverContext.crossStackReads = crossStackReads;
   const diffResolveFn = (value: unknown) => engine.resolver.resolve(value, diffResolverContext);
   if (!engine.asEarlier) {
@@ -137,6 +145,49 @@ export async function calculateDeployDiff(
       warn: (line) => engine.logger.warn(line),
     });
   }
+  const crossStack = crossStackSources(crossStackReads, engine.recordedImports, stateBackend);
+  const respelledMoves = engine.asEarlier
+    ? undefined
+    : await healRespelledReads({
+        resources: currentState.resources,
+        template: effectiveTemplate,
+        conditions,
+        resolve: (value) => withLogMuted(() => diffResolveFn(value)),
+        outputSources: crossStack.maskedOutputs,
+        hidesUnsourced: crossStack.hidesUnsourced,
+        read: async (node) => {
+          const context = buildResolverContext(
+            engine.resolverContextDeps(),
+            {
+              template: effectiveTemplate,
+              resources: currentState.resources,
+              parameters: parameterValues,
+              conditions,
+            },
+            stackName
+          );
+          const secrets: RecordedSecretValues = new Map();
+          context.recordedSecretValues = secrets;
+          context.stateBackend = stateBackend;
+          return {
+            value: await withLogMuted(() => engine.resolver.resolve(node, context)),
+            secrets,
+          };
+        },
+        recorded: (record, logicalId, key) =>
+          withFingerprints(
+            {
+              sources: maskedInputSourcesForDiff,
+              publicReferences: () => undefined,
+              template: effectiveTemplate,
+            },
+            record,
+            logicalId,
+            key,
+            effectiveTemplate.Resources[logicalId]!.Properties![key]
+          ),
+        warn: (line) => engine.logger.warn(line),
+      });
   const maskedInputsFor = () =>
     maskedInputSourcesForDiff && {
       sources: maskedInputSourcesForDiff,
@@ -207,11 +258,10 @@ export async function calculateDeployDiff(
         ...(engine.options.inheritedReferenceProvenance && {
           inherited: engine.options.inheritedReferenceProvenance,
         }),
-        crossStackOutputs: crossStackOutputProvenanceSource(
-          crossStackReads,
-          engine.recordedImports,
-          engine.stateBackend
-        ),
+        parameterSources: parameterSourcesOf(parameterValues, engine.options.inheritedSecrets),
+        parametersInDoubt: engine.options.passedInDoubt,
+        respelledMoves,
+        ...crossStack,
       },
       unionOfRows(forcedNestedChildRuns, unfinishedChildren),
       engine.options.updatePolicy === true,

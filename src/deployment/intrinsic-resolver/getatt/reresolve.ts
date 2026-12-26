@@ -57,7 +57,7 @@ async function reresolveRecordedReferencesUnstamped(
     );
   const servingAsRecordedLine = (): void =>
     resolver.logger.warn(
-      safeMsg`Serving ${displayMasked(resolver, origin, context)} as recorded, with its {{resolve:...}} reference(s) unresolved: cdkd cannot confirm the secret still holds the value ${displayMasked(resolver, logicalId, context)} was deployed with, because its physical id does not contain it. Either the secret changed since then (update ${displayMasked(resolver, logicalId, context)} so cdkd deploys it with the new value), or the value is not part of its name (a custom resource's Data, a name shorter than four characters), and cdkd sends the recorded reference as before.`
+      safeMsg`Serving ${displayMasked(resolver, origin, context)} as recorded, with its {{resolve:...}} reference(s) unresolved: cdkd cannot confirm the secret still holds the value ${displayMasked(resolver, logicalId, context)} was deployed with, because its physical id does not contain it. Either the secret changed since then (update ${displayMasked(resolver, logicalId, context)} so cdkd deploys it with the new value), or the value is not part of its name (a custom resource's Data, a name shorter than four characters), and cdkd refuses a resource whose property is still the reference after Fn::Sub and Fn::Join are resolved, because AWS would take the text of the reference as the value.`
     );
   const record = Object.hasOwn(context.resources, logicalId)
     ? context.resources[logicalId]

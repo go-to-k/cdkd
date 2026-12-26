@@ -23,6 +23,7 @@ import {
   carryLogOnlyValues,
   type RecordedSecretValues,
   noEchoOutputsComparison,
+  outputValuesOf,
 } from '../../../deployment/secret-redaction.js';
 import type {
   CrossStackRead,
@@ -51,13 +52,14 @@ import {
   type MaskedInputSources,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
+import { nestedOutputGiver } from '../../../deployment/nested-output-reads.js';
 import { movedPermissionReads, withoutInputs } from './moved-permissions.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import { producerStatesFrom } from './producer-states-from.js';
 import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
 import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
-import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
+import { crossStackSources } from '../../../deployment/read-provenance-sources.js';
 import { logger } from './logger.js';
 import { warnLegacySpelling } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
 import {
@@ -73,6 +75,7 @@ import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
 import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
+import { classifyPassedSsmTokens } from './passed-ssm-tokens.js';
 import {
   standInTokensOf,
   credentialAttributeNeedles,
@@ -107,6 +110,7 @@ import {
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
 import { memoizeCrossStackStateReads } from '../scrub/cross-stack-refusals.js';
+import { readsAcrossStacks } from '../../../analyzer/read-provenance-promotion.js';
 import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import {
   holdsUnknownSsmWrite,
@@ -131,9 +135,9 @@ export async function computeStackDiff(
   diffCalculator: DiffCalculator,
   options: ComputeStackDiffOptions = {}
 ): Promise<StackDiffResult> {
-  // Only those are compared twice: the second one reads no producer again.
   const comparesTwice =
     options.earlier !== undefined ||
+    readsAcrossStacks(template.Resources) ||
     valueMentionsDynamicReference([options.parameters, template.Parameters, template.Mappings]);
   return (await stackDiffOf(
     loadedState,
@@ -367,6 +371,8 @@ async function stackDiffOf(
     options.parentSecretParameters
   );
 
+  // A plain `ssm` token names its parameter's type only once this run looked it up.
+  const secretTokens = new Set(secretStandInTokens);
   const resolveRecordingInto =
     (
       bag: RecordedSecretValues,
@@ -406,11 +412,14 @@ async function stackDiffOf(
         // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
         // resolving would print plaintext.
         skipDynamicReferences: true,
+        skippedSecretReferences: secretTokens,
         ...(asEarlier && { keepHeldText: 'as-sent' as const }),
         ...(attributeHealer && { attributeHealer }),
       };
       try {
-        return await intrinsicResolver.resolve(value, context);
+        return await classifyPassedSsmTokens(value, secretTokens, (node) =>
+          intrinsicResolver.resolve(node, context)
+        );
       } catch (error) {
         const {
           movedInputs: _moved,
@@ -456,6 +465,8 @@ async function stackDiffOf(
   const stateForDiff = asEarlier
     ? loadedForDiff
     : await previewUnsentReferenceHeal(loadedForDiff, {
+        outputSources: crossStackSources(crossStackReads, crossStackReads, stateBackend)
+          .maskedOutputs,
         stateVersion: currentState.version,
         template: effectiveTemplate,
         parameters: mergedParameters,
@@ -592,11 +603,8 @@ async function stackDiffOf(
         ...(options.inheritedReferenceProvenance && {
           inherited: options.inheritedReferenceProvenance,
         }),
-        crossStackOutputs: crossStackOutputProvenanceSource(
-          crossStackReads,
-          crossStackReads,
-          stateBackend
-        ),
+        ...crossStackSources(crossStackReads, crossStackReads, stateBackend),
+        parameterSources: options.inheritedParameterSources,
       },
       unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren),
       options.updatePolicy === true,
@@ -740,14 +748,11 @@ async function stackDiffOf(
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
     knownConditions,
     parameters: mergedParameters,
-    resolveForRedactedReads: (node, reads) =>
-      resolveRecordingInto(
-        new Map(),
-        undefined,
-        undefined,
-        reads,
-        producerStatesFrom(crossStackReads, stateBackend)
-      )(node),
+    givesOutput: nestedOutputGiver(stateForDiff.resources, maskedInputs.sources),
+    resolveForRedactedReads: (node, reads) => {
+      const producers = producerStatesFrom(crossStackReads, stateBackend);
+      return resolveRecordingInto(new Map(), undefined, undefined, reads, producers)(node);
+    },
   })) {
     const certain = flagRefusalsBlock && !uncertainRefusals.has(reason);
     const flagged = certain
@@ -808,13 +813,7 @@ async function stackDiffOf(
     (!everyConditionKnown && templateHasSecretDynamicReference(template));
   // An output served by a `NoEcho` source persists as `***`, so compare it as `***` on both sides;
   // an unchanged one is no change.
-  const outputTemplateValues: Record<string, unknown> = Object.create(null) as Record<
-    string,
-    unknown
-  >;
-  for (const [name, definition] of Object.entries(effectiveTemplate.Outputs ?? {})) {
-    outputTemplateValues[name] = (definition as { Value?: unknown } | undefined)?.Value;
-  }
+  const outputTemplateValues = outputValuesOf(effectiveTemplate);
   const compareNoEchoOutputs = noEchoOutputsComparison(outputTemplateValues, {
     parameters: noEchoParametersOf(effectiveTemplate),
     attributeIsNoEcho: recordDeclaresNoEchoAttribute,
@@ -929,6 +928,7 @@ async function stackDiffOf(
     printing,
     // The logger would mask the refusals that otherwise warn; its needles are gone once they print.
     maskLine: options.preflight?.withoutFlags ? currentLogLineMasker() : undefined,
+    secretTokens,
     holdsSecret: secretReaders.holds,
   });
 

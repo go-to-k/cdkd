@@ -1,3 +1,8 @@
+import { heldValuesOfChildRun } from './child-run-held-values.js';
+import { owesSecret } from './secret-resends.js';
+import { outputGenerationsOf, unprovenGenerations } from './deploy-engine/output-generations.js';
+import { returnsOtherText } from './moved-source-reads.js';
+import { leavesHiddenMoves, leavesSecretInDoubt } from './rollback-executor/restored-producers.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
@@ -130,7 +135,10 @@ export function nestedChildStackName(parentStackName: string, logicalId: string)
 }
 
 export function nestedPendingSnapshot(
-  state: Pick<StackState, 'outputs' | 'exportNames' | 'imports' | 'outputReads'>,
+  state: Pick<
+    StackState,
+    'outputs' | 'exportNames' | 'imports' | 'outputReads' | 'outputMaskedSources'
+  >,
   /**
    * Omit a refused export name (key and export), so a child revert cannot republish an alias
    * spelling a NoEcho value.
@@ -150,6 +158,9 @@ export function nestedPendingSnapshot(
     previousOutputs: {
       outputs,
       ...(exportNames !== undefined && { exportNames }),
+      ...(state.outputMaskedSources !== undefined && {
+        outputMaskedSources: state.outputMaskedSources,
+      }),
     },
     previousCrossStackReads: {
       ...(Array.isArray(state.imports) && { imports: [...state.imports] }),
@@ -258,6 +269,12 @@ export type SettledNestedRows = Map<string, SettledNestedRows>;
 export interface NestedRevertRun {
   readonly runId: string | undefined;
   readonly settled: SettledNestedRows;
+  /** The updated resources this revert put back. */
+  readonly restored: Set<string>;
+  /** The nested stacks it put back, but for updates AWS refused. */
+  readonly undone: Set<string>;
+  /** The nested stacks that keep a resource still owed a secret. */
+  readonly owing: Set<string>;
   /** Whether every stack above has a journal that can replay the row again. */
   readonly journaled: boolean;
   warnings: number;
@@ -273,6 +290,9 @@ export function withNestedRevertRun<T>(
   const run: NestedRevertRun = {
     runId,
     settled: new Map(),
+    restored: new Set(),
+    undone: new Set(),
+    owing: new Set(),
     journaled: journaled && (revertRunStorage.getStore()?.journaled ?? true),
     warnings: 0,
   };
@@ -618,7 +638,7 @@ async function revertNestedChildScoped(args: {
     let restoring = false;
     let reverts: RevertWriteMarks | undefined;
     const { skippedOutputs: _dropped, ...carried } = withoutSuperseded(base);
-    const next = (): StackState => ({
+    const built = (): StackState => ({
       ...carried,
       ...stackInstanceIdCarriedFrom(withoutSuperseded(base)),
       ...keyHolds.apply(
@@ -640,11 +660,28 @@ async function revertNestedChildScoped(args: {
         restoredOutputs?.exportNames && { exportNames: [...restoredOutputs.exportNames] }),
       lastModified: Date.now(),
     });
+    const next = (): StackState => reverts?.reported(built()) ?? built();
+    // The stack above may take the outputs before this rollback ends.
+    const putBack = unprovenGenerations(outputGenerationsOf(base.outputGenerations));
     const nextState = (): StackState => {
       const state = next();
+      if (
+        Object.keys(putBack).length > 0 &&
+        Object.keys(stateResources).some((id) => stateResources[id] !== base.resources[id])
+      ) {
+        state.outputGenerations = { ...putBack };
+      }
+      // The outputs may have been read before a resource was put back. The next run reads them again.
+      if (!restoring && reverts !== undefined) {
+        delete state.outputReferenceProvenance;
+        if (state.outputMaskedSources !== undefined) state.outputMaskedSources = [];
+      }
       if (!restoring) return state;
       if (restoredOutputs && !restoredOutputs.exportNames) delete state.exportNames;
-      if (restoredOutputs) delete state.outputReferenceProvenance;
+      if (restoredOutputs) {
+        delete state.outputReferenceProvenance;
+        state.outputMaskedSources = restoredOutputs.outputMaskedSources;
+      }
       if (restoredReads && !restoredReads.imports) delete state.imports;
       if (restoredReads && !restoredReads.outputReads) delete state.outputReads;
       return state;
@@ -705,6 +742,7 @@ async function revertNestedChildScoped(args: {
       importedProducerRegions: producerRegions.regions,
       producerRegionsIncomplete: !producerRegions.complete,
       nestedChildRevert: true,
+      heldValuesFor: (id) => heldValuesOfChildRun(runId ?? '', childStackName, region)?.get(id),
       otherStacks: new OtherStackMembers({
         stateBackend: ctx.stateBackend,
         logger,
@@ -736,6 +774,7 @@ async function revertNestedChildScoped(args: {
       },
       childStackName
     );
+    execCtx.revertFailed = (id) => reverts?.failed(id);
     execCtx.beforeRevert = revertGate(
       () => reverts,
       async () => {
@@ -751,6 +790,8 @@ async function revertNestedChildScoped(args: {
     const noteFailures = trackNestedRevert(childStackName, region);
     let failures = 0;
     let warnings = 0;
+    /** What stays as the failed deploy left it, but for updates AWS refused. */
+    let left = 0;
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
     const settledBelow: SettledNestedRows = new Map();
     const childLedger = ledgerForStack(ctx.stateBackend, childStackName, region);
@@ -779,7 +820,7 @@ async function revertNestedChildScoped(args: {
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
-      reverts = new RevertWriteMarks(split.replay, stateResources);
+      reverts = new RevertWriteMarks(split.replay, stateResources, execCtx);
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
@@ -837,6 +878,15 @@ async function revertNestedChildScoped(args: {
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);
+                  const hidden = leavesHiddenMoves(split.replay, replayed.putBack);
+                  if (hidden) run.owing.add(logicalId);
+                  left +=
+                    replayed.failures +
+                    replayed.warnings +
+                    inner.warnings +
+                    (below?.warnings ?? 0) +
+                    (below?.remainingFailedOps ?? []).filter(leavesSecretInDoubt).length +
+                    Number(hidden);
                   return {
                     ...replayed,
                     failures: replayed.failures + (below?.failures ?? 0),
@@ -850,6 +900,7 @@ async function revertNestedChildScoped(args: {
       );
       failures += result.failures;
       warnings += result.warnings + split.displaced.length;
+      left += split.displaced.length;
       recordDisplacedSkips(execCtx.recordEvent, childStackName, split.displaced);
       for (const op of split.displaced) {
         logger.warn(
@@ -858,6 +909,15 @@ async function revertNestedChildScoped(args: {
             'not reverted, check that resource by hand'
         );
       }
+    }
+    if (left === 0 && !failedOps.left.some(leavesSecretInDoubt)) {
+      run.undone.add(logicalId);
+    }
+    if (
+      owesSecret(stateResources) ||
+      segments.some(({ operations }) => returnsOtherText(operations, stateResources))
+    ) {
+      run.owing.add(logicalId);
     }
     warnings += failedOps.left.length;
     for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));

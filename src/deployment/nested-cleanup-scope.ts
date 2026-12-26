@@ -17,6 +17,8 @@ export interface QueuedNestedCleanup {
 export type CleanupAbandonCause = 'failed' | 'interrupted' | 'consumer-failed';
 
 export interface NestedCleanupContext {
+  /** The resources above that may still hold a secret the stack returned before. */
+  readonly owedReaders?: readonly string[];
   readonly interrupted: () => boolean;
   readonly removalsSettled?: (stackName: string, settled: number) => void;
   readonly rowsSettled?: ReadonlyMap<string, number>;
@@ -49,6 +51,8 @@ interface CleanupLogger {
 
 export class NestedCleanupQueue {
   private readonly entries: QueuedNestedCleanup[] = [];
+  /** By nested stack. */
+  readonly owedReaders = new Map<string, readonly string[]>();
   private open = true;
   private abandonCause: CleanupAbandonCause | undefined;
 
@@ -66,13 +70,22 @@ export class NestedCleanupQueue {
     return this.entries.length;
   }
 
+  private owedReadersAbove(stackName: string): string[] {
+    return [...this.owedReaders].flatMap(([stack, readers]) =>
+      stack === stackName || isDescendantStack(stackName, stack) ? readers : []
+    );
+  }
+
   drainInto(other: NestedCleanupQueue): void {
     this.open = false;
     const inThisScope = AsyncLocalStorage.snapshot();
     for (const entry of this.entries.splice(0)) {
       const moved: QueuedNestedCleanup = {
         ...entry,
-        run: (context) => inThisScope(() => entry.run(context)),
+        run: (context) =>
+          inThisScope(() =>
+            entry.run({ ...context, owedReaders: this.owedReadersAbove(entry.stackName) })
+          ),
       };
       if (!other.enqueue(moved)) entry.abandon('failed');
     }
@@ -114,6 +127,7 @@ export class NestedCleanupQueue {
       let outcome: NestedCleanupOutcome;
       try {
         outcome = await entry.run({
+          owedReaders: this.owedReadersAbove(entry.stackName),
           ...passContext,
           removalsSettled: recordSettled,
           rowsSettled: rowsSettledFor(entry.stackName),

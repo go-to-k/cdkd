@@ -2,6 +2,7 @@ import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand, logRender, maskValueLeaves } from './masking-display.js';
 import type { ResourceState } from '../../types/state.js';
+import { hideRepeatedSecretFromLines, maskWhole } from './getatt/secret-echo.js';
 import {
   AccountIdUnavailableError,
   IntrinsicResolutionRefusalError,
@@ -15,7 +16,13 @@ import {
   embedsAccountId,
   getAccountInfo,
   isStructured,
+  NESTED_STACK_RESOURCE_TYPE,
 } from './support.js';
+import { cachedCreateOnlyPropertyPaths } from '../../provisioning/create-only-properties.js';
+import { isCreateOnlyCredentialAttribute } from '../../provisioning/create-only-credential-attributes.js';
+import { derivedSecretLeavesOf } from '../secret-redaction/derived-secret-leaves.js';
+import { noEchoLeavesOf } from '../secret-redaction/noecho-leaves.js';
+import { propertyNamedBy } from '../secret-redaction/repeated-property.js';
 import {
   type RecordedSecretValues,
   SECRET_MASK,
@@ -190,6 +197,7 @@ export function serveHealedAttribute(
 ): unknown {
   // Note secrecy BEFORE the log line.
   const noted = noteAttributeSecrecy(resolver, logicalId, attributeName, value, context);
+  hideRepeatedSecretFromLines(resolver, logicalId, attributeName, value, context);
   resolver.logger.debug(
     `Resolved Fn::GetAtt from a re-read of AWS (the state record lacked it): ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resourceType, attributeName) })}`
   );
@@ -436,6 +444,37 @@ export function healStaleShapeAttribute(
   })();
 }
 
+/**
+ * Whether the mask stands for text AWS composed around a piece of a reference. AWS returns it again,
+ * so a reader is served; a `NoEcho` value is declared as one and is not.
+ */
+function isComposedSecretAttribute(resource: ResourceState, attributeName: string): boolean {
+  const names = resource.noEchoAttributeNames as unknown;
+  return (
+    (derivedSecretLeavesOf(resource)?.length ?? 0) > 0 &&
+    !(Array.isArray(names) && names.includes(attributeName)) &&
+    (noEchoLeavesOf(resource)?.length ?? 0) === 0 &&
+    propertyNamedBy(resource.properties, attributeName) === undefined &&
+    resource.resourceType !== NESTED_STACK_RESOURCE_TYPE &&
+    !isCreateOnlyCredentialAttribute(resource.resourceType, attributeName)
+  );
+}
+
+/** Such an attribute is never a copy of the physical ID, which no in-place update changes. */
+async function repeatsMutableProperty(
+  resource: ResourceState,
+  attributeName: string
+): Promise<boolean> {
+  if (propertyNamedBy(resource.properties, attributeName) === undefined) return false;
+  const createOnly = await cachedCreateOnlyPropertyPaths(resource.resourceType)?.catch(
+    () => undefined
+  );
+  // An empty list is also what an unknown schema gives.
+  if (createOnly === undefined || createOnly.length === 0) return false;
+  const property = attributeName.split('.')[0];
+  return !createOnly.some((path) => path[0] === property);
+}
+
 export function healMaskedOwnIdAttribute(
   resolver: IntrinsicFunctionResolver,
   logicalId: string,
@@ -445,11 +484,20 @@ export function healMaskedOwnIdAttribute(
   context: ResolverContext
 ): Promise<unknown> | undefined {
   if (stored !== SECRET_MASK || context.attributeHealer === undefined) return undefined;
+  const composed = isComposedSecretAttribute(resource, attributeName);
+  // The comparison takes the mask as it is.
+  if (composed && context.skipDynamicReferences === true) return undefined;
   return (async () => {
+    if (await repeatsMutableProperty(resource, attributeName)) return undefined;
     const outcome = await healStaleAttributes(resolver, logicalId, resource, context);
     const healed = usableHealedAttribute(resolver, outcome, attributeName);
     const producer = context.producerSecrets?.(logicalId);
-    if (!isMaskedOwnIdCopy(resource, attributeName, stored, healed, producer)) return undefined;
+    if (!isMaskedOwnIdCopy(resource, attributeName, stored, healed, producer)) {
+      if (!composed || healed === undefined || context.recordedSecretValues === undefined) {
+        return undefined;
+      }
+      maskWhole(resolver, healed, context.recordedSecretValues, context);
+    }
     return serveHealedAttribute(
       resolver,
       logicalId,

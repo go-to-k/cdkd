@@ -1,7 +1,9 @@
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import type { IntrinsicFunctionResolver } from '../../../deployment/intrinsic-function-resolver.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
-import { maskDiffValue } from './printing.js';
+import { dynamicReferenceTokens } from '../../../deployment/secret-redaction.js';
+import type { ResourceChange } from '../../../types/state.js';
+import { holdsSecret, maskDiffValue } from './printing.js';
 
 const READS: ReadonlySet<string> = new Set([
   'Ref',
@@ -81,7 +83,7 @@ export function createSecretReaders(
     let verdict = verdicts.get(key);
     if (verdict === undefined) {
       verdict = resolver.resolve(reads, context).then(
-        (value) => maskDiffValue(value, mask) !== value,
+        (value) => holdsSecret(value) || maskDiffValue(value, mask) !== value,
         () => false
       );
       verdicts.set(key, verdict);
@@ -108,4 +110,40 @@ export function createSecretReaders(
       return false;
     },
   };
+}
+
+const namesToken = (value: unknown, tokens: ReadonlySet<string>): boolean =>
+  typeof value === 'string'
+    ? dynamicReferenceTokens(value).some((token) => tokens.has(token))
+    : value !== null &&
+      typeof value === 'object' &&
+      Object.values(value).some((item) => namesToken(item, tokens));
+
+/**
+ * Whether a value reads a resource this diff moves to one of `secretTokens`, directly or through
+ * another reader: its recorded side repeats the stored text of that secret.
+ */
+export function readsNewSecret(
+  changes: ReadonlyMap<string, ResourceChange>,
+  secretTokens: ReadonlySet<string>
+): (value: unknown) => boolean {
+  if (secretTokens.size === 0) return () => false;
+  const secured = new Set<string>();
+  const reads = (value: unknown): boolean =>
+    [...referenceNodes(value)].some(({ reads: node }) => {
+      const target = Object.values(node as Record<string, unknown>)[0];
+      const id: unknown = Array.isArray(target) ? target[0] : target;
+      return typeof id === 'string' && secured.has(id.split('.')[0]!);
+    });
+  for (let size = -1; size !== secured.size;) {
+    size = secured.size;
+    for (const [id, { propertyChanges }] of changes) {
+      const holds = (propertyChanges ?? []).some(
+        ({ newValue, newValueTemplate }) =>
+          namesToken(newValue, secretTokens) || reads(newValue) || reads(newValueTemplate)
+      );
+      if (holds) secured.add(id);
+    }
+  }
+  return reads;
 }

@@ -1,9 +1,14 @@
+import {
+  outputsOfChild,
+  leftByRollback,
+} from '../../../deployment/deploy-engine/output-generations.js';
 import type { NestedStackProvider } from '../nested-stack-provider.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import { DeployEngine } from '../../../deployment/deploy-engine.js';
+import { DeployEngine, type DeployResult } from '../../../deployment/deploy-engine.js';
 import { getCurrentResourceSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { snapshotPassProvenance } from '../../../deployment/secret-redaction/reference-provenance.js';
 import {
+  isPassedInDoubt,
   passedParameterClassesOf,
   passedParameterTextsOf,
 } from '../../../deployment/masked-property-fingerprints.js';
@@ -76,6 +81,7 @@ export async function runChildDeploy(
       inheritedPhysicalNameCopies: inheritedPhysicalNameCopiesOf(inheritedSecrets),
       inheritedReferenceProvenance: snapshotPassProvenance(inheritedSecrets),
       ...(passedClasses && { passedParameterClasses: passedClasses }),
+      passedInDoubt: isPassedInDoubt(inheritedSecrets),
       passedParameterTexts: passedParameterTextsOf(inheritedSecrets),
       passedNoEchoParameters: passedNoEchoParametersOf(inheritedSecrets),
       passedHeldTexts: passedHeldTextsOf(inheritedSecrets),
@@ -110,19 +116,42 @@ export async function runChildDeploy(
   const outcome = await withChildJournalProbe(childStackName, () =>
     withNestedStackContext(childCtx, () => childEngine.deploy(childStackName, childTemplate))
   );
-  if ('error' in outcome) throw markStackBoundary(outcome.error, outcome.leftNothing);
-  const childResult = outcome.result;
-  // If a row ever runs the child twice, orphaned counts must ADD (the re-run reports 0); skipped
-  // DELETEs keep only the last.
-  const slot = parentCtx.childUnaddressed;
-  if (slot) {
-    slot.last = {
-      deleteSkipped: childResult.deleteSkipped,
-      updatePartial: (slot.last?.updatePartial ?? 0) + childResult.updatePartial,
-      ...((childResult.queuedRemovals ?? 0) > 0 && { queuedRemovals: childResult.queuedRemovals }),
-    };
+  if ('error' in outcome) {
+    throw markStackBoundary(outcome.error, outcome.leftNothing, leftByRollback(childEngine));
   }
+  const childResult = outcome.result;
+  noteChildRun(parentCtx, childResult, outputsOfChild(childEngine, childTemplate));
   return childResult.deleteSkipped + (childResult.queuedRemovals ?? 0);
+}
+
+/**
+ * If a row ever runs the child twice, orphaned counts must ADD (the re-run reports 0); skipped
+ * DELETEs keep only the last.
+ */
+export function noteChildRun(
+  parentCtx: Pick<NestedStackProviderContext, 'childUnaddressed'>,
+  result: DeployResult,
+  { quietRuns = 0, ...outputs }: Partial<ReturnType<typeof outputsOfChild>> = {}
+): void {
+  const slot = parentCtx.childUnaddressed;
+  if (!slot) return;
+  const queuedRemovals = result.queuedRemovals ?? 0;
+  const changed =
+    result.created +
+    result.updated -
+    quietRuns +
+    result.deleted +
+    result.updatePartial +
+    result.deleteSkipped;
+  const changedNothing =
+    changed + queuedRemovals === 0 && (slot.last ?? { changedNothing: true }).changedNothing;
+  slot.last = {
+    deleteSkipped: result.deleteSkipped,
+    updatePartial: (slot.last?.updatePartial ?? 0) + result.updatePartial,
+    ...(queuedRemovals > 0 && { queuedRemovals }),
+    ...(changedNothing === true && { changedNothing }),
+    ...outputs,
+  };
 }
 
 function inheritedPhysicalNameCopiesOf(

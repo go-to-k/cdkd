@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as events from 'aws-cdk-lib/aws-events';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
 
 /**
@@ -471,6 +472,14 @@ class SecretBearingChild extends cdk.NestedStack {
     });
     output.overrideLogicalId('ChildSecretOutput');
 
+    const pieceSource = new cdk.CfnParameter(this, 'PieceSource', { type: 'String' });
+    pieceSource.overrideLogicalId('PieceSource');
+    const pieceOutput = new cdk.CfnOutput(this, 'ChildPieceOutput', {
+      value: cdk.Fn.select(1, cdk.Fn.split(':', pieceSource.valueAsString)),
+      description: 'cdkd nested-stack-secret integ - a piece the child cuts, stored masked (issue #9160)',
+    });
+    pieceOutput.overrideLogicalId('ChildPieceOutput');
+
     // This literal must not overlap any secret value or parameter name in this fixture.
     const plainOutput = new cdk.CfnOutput(this, 'ChildPlainOutput', {
       value: names.plainOutputValue,
@@ -684,6 +693,7 @@ export class NestedStackSecretStack extends cdk.Stack {
           SubFloorPinJoin: pinJoinReference,
           SubFloorPinSsm: pinSsmReference,
           Mixed7077: mixed7077Reference,
+          PieceSource: `{{resolve:secretsmanager:${secretName}:SecretString:piece::}}`,
         },
       }
     );
@@ -741,6 +751,26 @@ export class NestedStackSecretStack extends cdk.Stack {
       ]),
     });
     ((embedSecretPair.node.defaultChild as ssm.CfnParameter)).overrideLogicalId('EmbedSecretPair');
+
+    // Only the description changes, so the parent builds the output's value again and the child does not run.
+    const pieceDescription = updateMode.includes('piece-fail')
+      ? 'failed'
+      : updateMode.includes('piece-edit')
+        ? 'edited'
+        : 'steady';
+    const pieceReader = new ssm.CfnParameter(this, 'PieceReader', {
+      name: `cdkd-nested-parent-piece-${account}`,
+      type: 'String',
+      value: updateMode.includes('piece-moved')
+        ? cdk.Fn.sub('moved/${Child.Outputs.ChildPieceOutput}')
+        : cdk.Fn.getAtt('Child', 'Outputs.ChildPieceOutput').toString(),
+      description: pieceDescription,
+    });
+    if (updateMode.includes('piece-fail')) {
+      // allow-mode-gated-drop: failure-injection queue that never succeeds at CREATE; the rollback and every later phase correctly omit it.
+      const failing = new sqs.CfnQueue(this, 'PieceFailQueue', { messageRetentionPeriod: 30 });
+      failing.addDependency(pieceReader);
+    }
 
     const multiOn = new cdk.CfnCondition(this, 'MultiOn', {
       expression: cdk.Fn.conditionEquals('on', 'on'),

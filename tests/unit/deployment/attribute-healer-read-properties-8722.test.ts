@@ -177,3 +177,23 @@ describe('the deploy engine context hands the property read on (#8722)', () => {
     expect(readProperties).toHaveBeenCalledWith('X', loaded, 'App');
   });
 });
+
+describe('AttributeHealer.readAfterReadiness', () => {
+  it('does not record a read attribute that repeats a hidden property', async () => {
+    const held = record({
+      resourceType: 'AWS::SSM::Parameter',
+      properties: { Value: '{{resolve:secretsmanager:s}}', Type: 'String' },
+    });
+    const provider = {
+      import: vi.fn(async () => ({
+        physicalId: 'i-1',
+        attributes: { Value: 'QZXWVUTSRP', Arn: 'arn:aws:ssm:us-east-1:123456789012:parameter/p' },
+      })),
+    };
+    const healer = healerOver(provider, { X: held });
+    await expect(healer.readAfterReadiness('X', held, 'App')).resolves.toMatchObject({ kind: 'read' });
+    expect(healer.withHealedAttributes('X', held).attributes).toEqual({
+      Arn: 'arn:aws:ssm:us-east-1:123456789012:parameter/p',
+    });
+  });
+});

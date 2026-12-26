@@ -427,7 +427,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           logicalId: 'Child',
           childStackName: 'Parent~Child',
           region: REGION,
-          run: { runId: 'run', settled: new Map(), journaled: true, warnings: 0 },
+          run: { runId: 'run', settled: new Map(), restored: new Set(), undone: new Set(), owing: new Set(), journaled: true, warnings: 0 },
           logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } as never,
         }).then(
           () => true,

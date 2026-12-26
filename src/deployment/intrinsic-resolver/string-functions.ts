@@ -28,10 +28,21 @@ import {
   type LogTwin,
   type ResolverContext,
   allSettledKeepingFirstRejection,
+  carriesDynamicReference,
   quotedRender,
   selectIndexPosition,
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { noteSplitReferences, openPartReads } from './getatt/unresolved-reads.js';
+import { resolvedPlaintextOf } from '../secret-redaction/pairs.js';
+import { noteSplitSources } from '../secret-redaction/masked-sources.js';
+import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
+import {
+  notePublicPiece,
+  noteSecretEcho,
+  secretEchoOf,
+  secretReferencesConsumedBy,
+} from '../secret-redaction/consumed-references.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
 import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
@@ -95,8 +106,13 @@ export async function resolveJoin(
   const [delimiter, rawValues] = joinArgs;
 
   let values: unknown = rawValues;
+  const listReads = openPartReads(resolver, context);
   if (!Array.isArray(values)) {
-    const { value: items, noEcho } = await resolveKeepingHeldText(resolver, values, context);
+    const { value: items, noEcho } = await resolveKeepingHeldText(
+      resolver,
+      values,
+      listReads.context
+    );
     values =
       noEcho === undefined
         ? items
@@ -114,11 +130,13 @@ export async function resolveJoin(
   // Drain every part before a rejection surfaces, and twin products only afterwards: a sibling can
   // record a secret later.
   const literalList = Array.isArray(rawValues);
+  const itemReads = values.map(() => openPartReads(resolver, context));
   const resolvedParts = await allSettledKeepingFirstRejection(
     () =>
       values.map(
         async (
-          v
+          v,
+          index
         ): Promise<
           LogTwin & {
             readonly product: boolean;
@@ -149,7 +167,7 @@ export async function resolveJoin(
               parameterSpans: [],
             };
           }
-          const raw = await resolver.resolveValue(v, context);
+          const raw = await resolver.resolveValue(v, itemReads[index]!.context);
           if (raw === AWS_NO_VALUE) {
             return {
               result: '',
@@ -207,6 +225,8 @@ export async function resolveJoin(
     substitutions.push(...joined.substitutions);
     complete &&= joined.complete;
   }
+  listReads.settle(values.map(String).join(delimiter), result);
+  itemReads.forEach((reads, index) => reads.settle(resolvedParts[index]!.result, result));
   recordLeafResolution(resolver, context, source, {
     input: keptParts.map((part) => part.input).join(delimiter),
     output: result,
@@ -263,7 +283,17 @@ export async function resolveSelect(
   }
 
   context.selectedPositions?.set(selectSource, position);
-  const { value: resolvedList, ...from } = await resolveKeepingHeldText(resolver, list, context);
+  const listReads = openPartReads(resolver, context);
+  let kept: Awaited<ReturnType<typeof resolveKeepingHeldText>>;
+  try {
+    kept = await resolveKeepingHeldText(resolver, list, listReads.context);
+  } catch (error) {
+    const before = isSplitCall(list) ? piecesBeforeReference.get(error as object) : undefined;
+    if (before === undefined || position >= before.length) throw error;
+    // allow-template-keyed-bag-read: a bounds-checked array index
+    return before[position];
+  }
+  const { value: resolvedList, ...from } = kept;
 
   if (!Array.isArray(resolvedList)) {
     // Deliberately a plain Error: `cdkd scrub` abandons only this key for it, but the whole
@@ -271,6 +301,13 @@ export async function resolveSelect(
     throw markNonRetryable(
       new Error(`Fn::Select: list must be an array, got ${typeof resolvedList}`)
     );
+  }
+
+  const maskedPieces = piecesOfMasked.get(resolvedList);
+  if (maskedPieces !== undefined) {
+    // allow-template-keyed-bag-read: an array index
+    const piece = maskedPieces[position];
+    return piece === undefined || piece.includes(SECRET_MASK) ? SECRET_MASK : piece;
   }
 
   const loggedPosition = displayMasked(resolver, String(position), context);
@@ -315,6 +352,13 @@ export async function resolveSelect(
       recordIntrinsicLeafResolutionAs(context.recordedSecretValues, selectSource, chosen);
     }
   }
+  if (context.recordedSecretValues) {
+    const found = publicPieces.get(resolvedList);
+    // allow-template-keyed-bag-read: a bounds-checked array index
+    const taken = found?.pieces[position] === true;
+    notePublicPiece(context.recordedSecretValues, taken, found?.besideReference === true);
+  }
+  listReads.settleItem(resolvedList, position);
   resolver.logger.debug(
     // Mask leaves before JSON.stringify: escaping defeats the literal needle match.
     `Resolved Fn::Select: index ${logOperand(resolver, String(position), context, { render: () => loggedPosition })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, result, context)), context, { structured: true })}`
@@ -415,17 +459,144 @@ export function describeSplitValueSource(
   return { label: 'Fn::GetAtt', kind: 'getatt' };
 }
 
-function splitValueResolvesReferences(value: unknown): boolean {
+/** Whether the deploy has put a secret in the place of its reference before it splits `value`. */
+export function splitValueResolvesReferences(value: unknown): boolean {
   if (typeof value === 'string') return true;
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const keys = Object.keys(value);
-  return keys.length === 1 && (keys[0] === 'Fn::Join' || keys[0] === 'Fn::Sub');
+  const [key, ...more] = Object.keys(value);
+  if (key === undefined || more.length > 0) return false;
+  if (key === 'Fn::Join' || key === 'Fn::Sub') return true;
+  // allow-template-keyed-bag-read: the key is an own key of the value itself
+  const args = (value as Record<string, unknown>)[key];
+  if (!Array.isArray(args)) return false;
+  if (key === 'Fn::Split') return splitValueResolvesReferences(args[1]);
+  if (key === 'Fn::If') return args.slice(1).every(splitValueResolvesReferences);
+  if (key !== 'Fn::Select') return false;
+  const list: unknown = args[1];
+  return Array.isArray(list)
+    ? list.every(splitValueResolvesReferences)
+    : splitValueResolvesReferences(list);
 }
 
 /**
  * Refuse arrays, as CloudFormation does. Mark non-retryable: the message carries template text
  * that the substring-matching retry classifier could match.
  */
+function readsRepeatedReference(value: unknown, context: ResolverContext): boolean {
+  const bag = context.recordedSecretValues;
+  return (
+    bag !== undefined &&
+    value !== null &&
+    typeof value === 'object' &&
+    secretEchoOf(bag, value) !== undefined
+  );
+}
+
+/**
+ * A child stack may cut a whole secret its parent handed down. The parent's pair places the whole
+ * text only, and no reference in the child's template marks the piece.
+ */
+function noteCutInheritedSecrets(
+  text: string,
+  delimiter: string,
+  pieces: readonly string[],
+  source: unknown,
+  context: ResolverContext
+): void {
+  // A public value can hold the same text.
+  const isPublic = context.holdsPublicParameter;
+  if (isPublic !== undefined && composedOfTemplateText(source, context.template, isPublic)) {
+    return;
+  }
+  const cut = [...(context.inheritedSecrets ?? [])].flatMap(([plaintext]) =>
+    plaintext !== '' && plaintext.includes(delimiter) && text.includes(plaintext) ? [plaintext] : []
+  );
+  if (cut.length === 0) return;
+  noteSecretEcho(
+    context.recordedSecretValues!,
+    pieces.filter((piece) => piece !== '' && cut.some((secret) => secret.includes(piece))),
+    cut
+  );
+}
+
+/**
+ * For a split over a masked read, the pieces its text gives. One after the mask is right only where
+ * the value holds no delimiter, so the record must agree with it.
+ */
+const piecesOfMasked = new WeakMap<readonly unknown[], readonly string[]>();
+
+/** For a split over text that holds a secret, whether each piece is public. */
+const publicPieces = new WeakMap<
+  readonly unknown[],
+  { pieces: readonly boolean[]; besideReference: boolean }
+>();
+
+/**
+ * A piece beside the value of an attribute is public. After a value that holds the delimiter none
+ * is, as the text with the mask in it would give another piece there.
+ */
+function notePublicPieces(
+  pieces: readonly string[],
+  text: string,
+  delimiter: string,
+  source: unknown,
+  secrets: RecordedSecretValues
+): void {
+  if (source === null || typeof source !== 'object') return;
+  const read = [...secretReferencesConsumedBy(secrets, source)].map((token) =>
+    resolvedPlaintextOf(secrets, token)
+  );
+  const echo = secretEchoOf(secrets, source);
+  if ((echo === undefined && read.length === 0) || read.includes(undefined)) return;
+  const spans: { start: number; end: number; cut: boolean }[] = [];
+  // The attribute may hold an earlier version than the one the reference has now.
+  const held = [...(echo?.derived ?? []), ...(echo?.whole ?? []), ...read, ...secrets.keys()];
+  for (const value of new Set(held)) {
+    if (value === undefined || value === '') continue;
+    for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
+      spans.push({ start: at, end: at + value.length, cut: value.includes(delimiter) });
+    }
+  }
+  if (spans.length === 0) return;
+  let start = 0;
+  publicPieces.set(pieces, {
+    pieces: pieces.map((piece) => {
+      const from = start;
+      const to = from + piece.length;
+      start = to + delimiter.length;
+      return !spans.some((span) => span.start < to && (span.end > from || span.cut));
+    }),
+    besideReference: read.length > 0,
+  });
+}
+
+/** What the refused split still gives: the text before the first reference, whatever it holds. */
+const piecesBeforeReference = new WeakMap<object, readonly string[]>();
+
+const isSplitCall = (value: unknown): boolean =>
+  value !== null &&
+  typeof value === 'object' &&
+  Object.keys(value).length === 1 &&
+  Object.hasOwn(value, 'Fn::Split');
+
+/**
+ * The pieces before the first one a masked attribute fills. Where the mask stands is known, how
+ * many pieces the value under it has is not.
+ */
+function piecesBeforeMask(
+  text: string,
+  delimiter: string,
+  context: ResolverContext
+): string[] | undefined {
+  const at = text.indexOf(SECRET_MASK);
+  if (at < 0) return undefined;
+  // Elsewhere nothing refuses to send the mask.
+  if (context.skipDynamicReferences !== true && !context.redactedAttributeReads?.length) {
+    return undefined;
+  }
+  return text.slice(0, at).split(delimiter).slice(0, -1);
+}
+
 export async function resolveSplit(
   resolver: IntrinsicFunctionResolver,
   splitArgs: [string, unknown],
@@ -476,6 +647,26 @@ export async function resolveSplit(
     );
   }
 
+  // A piece of a secret another resource's attribute repeats is unknown until a deploy reads it, so
+  // the property stays as written and its fingerprint decides.
+  if (
+    context.skipDynamicReferences === true &&
+    readsRepeatedReference(value, context) &&
+    carriesDynamicReference(resolvedValue)
+  ) {
+    const refusal = markNonRetryable(
+      new IntrinsicResolutionRefusalError(
+        `Fn::Split: the value to split is a secret read through Fn::GetAtt, which a comparison does not look up`
+      )
+    );
+    const at = resolvedValue.indexOf('{{resolve:');
+    piecesBeforeReference.set(
+      refusal,
+      resolvedValue.slice(0, at).split(String(delimiter)).slice(0, -1)
+    );
+    throw refusal;
+  }
+
   // Comparison passes hold secrets as tokens: keep a token whole only if the real pass resolves it
   // before splitting.
   const result =
@@ -490,10 +681,20 @@ export async function resolveSplit(
                 context.secretStandInTokens?.has(token) === true
         )
       : resolvedValue.split(delimiter);
+  const beforeMask = piecesBeforeMask(resolvedValue, String(delimiter), context);
+  if (beforeMask !== undefined) {
+    const known = [...beforeMask, SECRET_MASK];
+    piecesOfMasked.set(known, resolvedValue.split(String(delimiter)));
+    return known;
+  }
+  noteSplitReferences(result, resolvedValue, String(delimiter));
   // Record pieces of log-only needles BEFORE the debug line; keep them log-only so persist walks
   // never read them.
   let lineContext = context;
   if (context.recordedSecretValues) {
+    noteSplitSources(resolvedValue, String(delimiter), result, context.recordedSecretValues);
+    notePublicPieces(result, resolvedValue, String(delimiter), value, context.recordedSecretValues);
+    noteCutInheritedSecrets(resolvedValue, String(delimiter), result, value, context);
     recordPersistedSecretSplitFragments(
       context.recordedSecretValues,
       resolvedValue,

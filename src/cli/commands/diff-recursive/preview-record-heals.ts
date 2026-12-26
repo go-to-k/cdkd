@@ -3,6 +3,10 @@ import {
   type UnsentReferenceHealInput,
 } from '../../../deployment/unsent-reference-heal.js';
 import {
+  healRespelledReads,
+  type RespelledReadsInput,
+} from '../../../deployment/respelled-reads.js';
+import {
   healSlashedSsmParameterNames,
   slashedSsmNameHealNote,
   slashedSsmNameHealPendingNote,
@@ -64,9 +68,12 @@ export async function previewZonelessDbInstanceHeal(
 
 export async function previewUnsentReferenceHeal(
   state: StackState,
-  input: Omit<UnsentReferenceHealInput, 'resources' | 'warn'>
+  input: Omit<UnsentReferenceHealInput, 'resources' | 'warn'> &
+    Pick<RespelledReadsInput, 'outputSources'>
 ): Promise<StackState> {
   const resources = { ...state.resources };
-  await healUnsentReferences({ ...input, resources, warn: (line) => logger.warn(line) });
+  const warn = (line: string): void => logger.warn(line);
+  await healUnsentReferences({ ...input, resources, warn });
+  await healRespelledReads({ ...input, resources, warn });
   return { ...state, resources };
 }

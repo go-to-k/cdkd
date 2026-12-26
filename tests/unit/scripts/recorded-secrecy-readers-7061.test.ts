@@ -922,6 +922,18 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/rollback-executor/plan/classify.ts#movesHiddenByMasks#holdsMaskLeaf(current.properties[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: needs a moved key as well; a hit replays the operation where this process holds the earlier value, or names the property in a warning; it never unmasks',
+  },
+  'src/deployment/deploy-engine/rollback/adopt-orphans.ts#redactOperationsForJournal#holdsMaskLeaf(before)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit WRITES the names of the changed properties to the journal, never a value',
+  },
+  'src/deployment/deploy-engine/rollback/adopt-orphans.ts#redactOperationsForJournal#holdsMaskLeaf((before as Record<string, unknown>)[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit WRITES the name of a changed property to the journal, never a value',
+  },
   "src/analyzer/moved-grants.ts#comparedWith#mentionsMask(recorded)": {
     count: 1,
     why: "go-to-k/cdkd#9340: a masked record cannot show whether a secret moved; the verdict never holds the value",
@@ -1022,6 +1034,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     why: 'a journaled request bag, not a record: no provenance field is in hand',
   },
   'src/deployment/deploy-engine/noecho.ts#noEchoAttributeNamesFor#holdsMaskLeaf(attributes[name])': { count: 1, why: BOTH },
+  'src/deployment/deploy-engine/noecho.ts#isRestoredSecretRow#valueMentionsDynamicReference(record.properties)': {
+    count: 1,
+    why: 'a nested row a rollback put back and that names a reference keeps the outputs it held, as before; it never unmasks one',
+  },
   'src/deployment/deploy-engine/noecho.ts#noEchoAttributeOverridesFor#holdsMaskLeaf(record.attributes?.[attribute])': {
     count: 1,
     why: BOTH,
@@ -1129,10 +1145,6 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     why: 'a wider `masked` would SKIP the delete, leaving the resource in place, for a ServiceToken the record holds in plaintext; that needs its own decision',
   },
   'src/analyzer/diff-calculator/calculate-diff.ts#calculateDiff#holdsMaskLeaf(recordedProps[key])': { count: 1, why: BOTH },
-  'src/deployment/deploy-engine/update/hidden-outputs.ts#hidesA#holdsMaskLeaf(recorded)': {
-    count: 1,
-    why: 'asks where the record hides the value: a reference it names is compared, so only the mask itself needs the warning, and no value is printed',
-  },
   'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(recorded[key])': { count: 1, why: BOTH },
   'src/deployment/deploy-engine/noecho.ts#noEchoAttributeNamesFor#holdsMaskLeaf(attribute)': {
     count: 1,
@@ -1154,6 +1166,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'the helper sees only a recorded attribute value, not the record: a provenance answer needs the record threaded in, and would widen the refusal; that needs its own decision',
   },
+  'src/cli/commands/scrub/noecho.ts#holdsMaskedAttribute#isMaskLeaf(attributes[attribute])': {
+    count: 1,
+    why: 'asks whether a producer attribute IS the mask, so that a reader of it is masked too: it needs the marker KIND',
+  },
   'src/cli/commands/scrub/noecho.ts#persisted#holdsMaskLeaf(value)': {
     count: 1,
     why: 'asks whether a value IS a persisted marker (the mask or a whole reference token): it needs the marker KIND',
@@ -1174,6 +1190,26 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'WRITES the `maskedPropertyFingerprints` provenance from the keys the record holds as the mask: reading that provenance here would be circular',
   },
+  'src/deployment/masked-property-fingerprints/records.ts#fingerprintsReadWithInputs#holdsMaskLeaf(recorded[key])': {
+    count: 1,
+    why: 'picks which freshly WRITTEN fingerprints need an input binding: reading that provenance here would be circular',
+  },
+  'src/analyzer/diff-calculator/redaction-masks.ts#unmovedMaskedTextKeys#holdsMaskLeaf(record.properties?.[key])': {
+    count: 1,
+    why: 'keeps member-by-member mask settling to keys holding the MASK, now that a key holding a reference has a fingerprint too: it needs the marker KIND',
+  },
+  'src/analyzer/diff-calculator/unread-pieces.ts#keepUnreadPieces#valueMentionsDynamicReference(record.properties[key])': {
+    count: 1,
+    why: 'asks whether the record holds a REFERENCE, which a comparison keeps whole when the template splits it: it needs the marker KIND, and it never unmasks or prints a value',
+  },
+  'src/deployment/deploy-engine/update/settle-split-pieces.ts#settleSplitPieces#holdsMaskLeaf(record.properties?.[key])': {
+    count: 1,
+    why: 'two masks prove nothing about each other, so a key holding the MASK never lowers a replacement: it needs the marker KIND',
+  },
+  'src/deployment/deploy-engine/update/settle-split-pieces.ts#settleSplitPieces#valueMentionsDynamicReference(record.properties?.[key])': {
+    count: 1,
+    why: 'asks whether the record holds a REFERENCE, which a comparison keeps whole when the template splits it: it needs the marker KIND, and it never unmasks or prints a value',
+  },
   'src/deployment/nested-ssm-name-check.ts#holdsUnmarkedMask#mentionsMask(value)': { count: 1, why: BOTH },
   'src/deployment/rollback-executor/replay-secrets.ts#keepPersistedPlainLeaves#isMaskLeaf(redacted)': {
     count: 1,
@@ -1182,6 +1218,138 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/provisioning/providers/ssm-parameter/import.ts#importImpl#mentionsDynamicReference(declared)': {
     count: 1,
     why: "the import input's Value (the template's, or on the heal path the record's redacted properties): no provenance field arrives in the input",
+  },
+  "src/deployment/deploy-engine/owed-readers.ts#maskedReadersOf#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "a hit marks a reader for sending when its producer moved; it never unmasks",
+  },
+  'src/deployment/deploy-engine/output-generations.ts#noteChildOutputs#holdsMaskLeaf(attributes[name])': {
+    count: 1,
+    why: 'a hit also counts the move for readers an earlier run missed, so more of them are sent; it never unmasks',
+  },
+  'src/deployment/deploy-engine/state-persist.ts#newlyHidden#mentionsMask(record.properties?.[key])': {
+    count: 1,
+    why: 'asks whether this save is the one that hides the value: a key already masked gets no new mark; it never unmasks',
+  },
+  'src/deployment/deploy-engine/state-persist.ts#newlyHidden#mentionsMask(stored.properties?.[key])': {
+    count: 1,
+    why: 'a hit marks a key that nothing can rebuild for the next deploy; it never unmasks',
+  },
+  'src/deployment/deploy-engine/state-persist.ts#redactStateForPersist#mentionsMask(kept.properties?.[key])': {
+    count: 1,
+    why: 'a hit keeps the mark of a create-only property left as AWS holds it; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/compare-record.ts#compareWithRecord#holdsMaskLeaf(asRecorded[key])': {
+    count: 1,
+    why: 'a miss names a key that is masked now and was recorded in the clear, whose fingerprint is then stamped; no value is written',
+  },
+  'src/deployment/deploy-engine/update/resolve-inputs.ts#clearCopyVerdict#mentionsMask(record.properties?.[key])': {
+    count: 1,
+    why: 'a hit compares the value with the clear copy an older cdkd left in an attribute; it decides what is sent and stores nothing',
+  },
+  'src/deployment/deploy-engine/update/resolve-inputs.ts#readsOtherSecret#isMaskLeaf(record.properties?.[key])': {
+    count: 1,
+    why: 'a hit compares the recorded secret versions, so a key at another version is sent; it never unmasks',
+  },
+  'src/deployment/respelled-reads.ts#healOnce#mentionsMask(stored)': {
+    count: 1,
+    why: 'a hit takes the spelling of a producer that shows a reference, only where the versions are proven equal; no value is written',
+  },
+  'src/deployment/respelled-reads.ts#hides#mentionsMask(value)': {
+    count: 1,
+    why: 'a hit counts the text as hidden: it is compared by what it is built from, and stays masked',
+  },
+  'src/deployment/rollback-executor/revert-write-marks.ts#holdsSecret#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'a hit marks more readers of a restored secret as unsettled; it never unmasks',
+  },
+  'src/deployment/rollback-executor/revert-write-marks.ts#holdsSecret#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a hit marks more readers of a restored secret as unsettled; it never unmasks',
+  },
+  'src/deployment/rollback-executor/revert-write-marks.ts#reported#holdsMaskLeaf(record?.properties?.[key])': {
+    count: 1,
+    why: 'a hit turns an unsettled key that nothing rebuilds into a mark the next deploy reports; it never unmasks',
+  },
+  'src/deployment/deploy-engine/producer-moves.ts#textOf#mentionsMask(stored)': {
+    count: 1,
+    why: 'a hit leaves the output out of the comparison of two readable texts, so nothing is claimed about it; it never unmasks',
+  },
+  "src/deployment/deploy-engine/update/repeated-secret-repair.ts#stampRepairedKeys#holdsMaskLeaf(record.properties[key])": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit stamps the template's fingerprint for a key just proven equal; it never unmasks",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#carriesSecretMask(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#valueMentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withoutRepeatedSecrets#mentionsMask(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit keeps a value read from AWS out of the record, so the next deploy reads it again",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withoutRepeatedSecrets#valueMentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit keeps a value read from AWS out of the record, so the next deploy reads it again",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withRepeatedPropertiesMasked#holdsMaskLeaf(stored.value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the attribute that repeats the property; it never unmasks",
+  },
+  'src/deployment/deploy-engine/masking/noecho-attributes.ts#maskedReadsOf#holdsMaskLeaf(read)': {
+    count: 1,
+    why: 'a hit names the resource a refusal tells the user to change; it never unmasks',
+  },
+  'src/deployment/deploy-engine/noecho-macs.ts#dropFailedUpdateMacs#holdsMaskLeaf(recorded)': {
+    count: 2,
+    why: 'a hit marks a key whose failed update may have reached AWS for sending; it never unmasks',
+  },
+  'src/deployment/deploy-engine/noecho-macs.ts#dropFailedUpdateMacs#valueMentionsDynamicReference(recorded)': {
+    count: 1,
+    why: 'a hit marks a key whose failed update may have reached AWS for sending; it never unmasks',
+  },
+  'src/deployment/rollback-executor/restored-producers.ts#hidden#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'a hit keeps the mark of a nested stack whose failed update may have left another secret; it never unmasks',
+  },
+  'src/deployment/rollback-executor/restored-producers.ts#hidden#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'a hit keeps the mark of a nested stack whose failed update may have left another secret; it never unmasks',
+  },
+  'src/deployment/deploy-engine/output-generations.ts#noteChildOutputs#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: 'a hit leaves the output to the proof by generations; a miss needs the equal public value; it never unmasks',
+  },
+  'src/deployment/deploy-engine/output-generations.ts#noteChildOutputs#valueMentionsDynamicReference(recorded)': {
+    count: 1,
+    why: 'a hit leaves the output to the proof by generations; it never unmasks',
+  },
+  'src/deployment/deploy-engine/output-generations.ts#holdsMask#holdsMaskLeaf(record.attributes?.[name])': {
+    count: 1,
+    why: 'a hit keeps the output from being taken as unchanged; it never unmasks',
+  },
+  'src/deployment/deploy-engine/owed-readers.ts#withOwedReadsMarked#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: 'a hit marks a reader for sending when its producer moved; it never unmasks',
+  },
+  'src/deployment/deploy-engine/owed-readers.ts#withOwedReadsMarked#valueMentionsDynamicReference(recorded)': {
+    count: 1,
+    why: 'a hit marks a reader for sending when its producer moved; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#leavesUnresolvedReads#holdsMaskLeaf(recorded)': {
+    count: 1,
+    why: 'a hit marks a property left unsent, so the next deploy sends or names it; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#leavesUnresolvedReads#valueMentionsDynamicReference(recorded)': {
+    count: 1,
+    why: 'a hit marks a property left unsent, so the next deploy sends or names it; it never unmasks',
+  },
+  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#readersBehind#holdsMaskLeaf(resources[reader]?.properties)': {
+    count: 1,
+    why: 'a hit names one more reader in a warning; it never unmasks',
   },
 };
 

@@ -507,7 +507,7 @@ describe('withNoEchoValueMacs (the save)', () => {
     expect(
       withNoEchoValueMacs(prior, bag, templateProps, sources, current, new Set(['Value'])).noEchoValueMacs
     ).toEqual({ Value: { P: 'old', 'cdkd:passed': member } });
-    // No template to read: a dropped member is left.
+    // No template to read: one that proves nothing is left, and is not read as a failed send.
     expect(withNoEchoValueMacs(prior, bag, undefined, sources, current).noEchoValueMacs).toEqual({
       Value: { 'cdkd:passed': { fingerprint: 'cdkd:dropped' } },
       Other: { 'cdkd:passed': { fingerprint: 'cdkd:dropped' } },
@@ -547,7 +547,7 @@ describe('readsOnlyNoEchoParameters: which keys a MAC match may settle', async (
 describe('dropFailedUpdateMacs: a failed update loses only the handed keys\' MACs', async () => {
   const { dropFailedUpdateMacs } = await import('../../../src/deployment/deploy-engine/noecho-macs.js');
   it('keeps a key the update was not handed, and drops the field once nothing is left', () => {
-    const engine = { noEchoRun: { noEchoMacSent: new Map([['R', new Set(['Value'])]]) } } as never;
+    const engine = { noEchoRun: { noEchoMacSent: new Map([['R', new Set(['Value'])]]) }, secretsRun: { sentVerdicts: new Map() } } as never;
     const resources = {
       R: { physicalId: 'p', resourceType: 'T', properties: {}, noEchoValueMacs: { Value: { P: 'a' }, Other: { P: 'b' } } },
       S: { physicalId: 'q', resourceType: 'T', properties: {}, noEchoValueMacs: { Value: { P: 'c' } } },
@@ -556,20 +556,40 @@ describe('dropFailedUpdateMacs: a failed update loses only the handed keys\' MAC
     expect(resources['R']!.noEchoValueMacs).toEqual({ Other: { P: 'b' } });
     // S was handed nothing: untouched.
     expect(resources['S']!.noEchoValueMacs).toEqual({ Value: { P: 'c' } });
-    const only = { noEchoRun: { noEchoMacSent: new Map([['S', new Set(['Value'])]]) } } as never;
+    const only = { noEchoRun: { noEchoMacSent: new Map([['S', new Set(['Value'])]]) }, secretsRun: { sentVerdicts: new Map() } } as never;
     dropFailedUpdateMacs(only, resources, 'R');
     expect(resources['S']!.noEchoValueMacs).toEqual({ Value: { P: 'c' } });
     dropFailedUpdateMacs(only, resources);
     expect('noEchoValueMacs' in resources['S']!).toBe(false);
   });
   it('leaves a dropped passed-secret member, so the key never reads as one that had none (go-to-k/cdkd#7050 review)', () => {
-    const engine = { noEchoRun: { noEchoMacSent: new Map([['R', new Set(['Value'])]]) } } as never;
+    const engine = { noEchoRun: { noEchoMacSent: new Map([['R', new Set(['Value'])]]) }, secretsRun: { sentVerdicts: new Map() } } as never;
     const member = { fingerprint: 'inputs-sha256:a', macs: { X: 'kms-hmac-sha256:k:m' } };
     const resources = {
       R: { physicalId: 'p', resourceType: 'T', properties: {}, noEchoValueMacs: { Value: { P: 'a', 'cdkd:passed': member } } },
     } as unknown as Record<string, ResourceState>;
     dropFailedUpdateMacs(engine, resources);
     expect(resources['R']!.noEchoValueMacs).toEqual({ Value: { 'cdkd:passed': { fingerprint: 'cdkd:dropped' } } });
+  });
+  it.each([
+    ['moved', undefined, { Value: { move: 'moved' } }],
+    ['unknown', undefined, { Value: { move: 'unknown' } }],
+    ['same', { Value: { P: 'a' } }, undefined],
+  ] as const)('marks what AWS may hold, and nothing for a value proven %s', (move, macs, marks) => {
+    const engine = {
+      noEchoRun: { noEchoMacSent: new Map([['R', new Set(['Value'])]]) },
+      secretsRun: {
+        sentVerdicts: new Map([['R', { keys: new Map([['Value', move]]), rest: move, sent: true }]]),
+        refusedByAws: new Set(),
+      },
+      replacementRun: {},
+    } as never;
+    const resources = {
+      R: { physicalId: 'p', resourceType: 'T', properties: { Value: '***' }, noEchoValueMacs: { Value: { P: 'a' } } },
+    } as unknown as Record<string, ResourceState>;
+    dropFailedUpdateMacs(engine, resources);
+    expect(resources['R']!.noEchoValueMacs).toEqual(macs);
+    expect(resources['R']!.secretResends).toEqual(marks);
   });
 });
 

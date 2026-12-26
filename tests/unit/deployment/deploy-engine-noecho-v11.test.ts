@@ -1219,7 +1219,7 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
       expect(allSaved()).not.toContain(TOKEN);
     });
 
-    it('does not serve a read-back value that matches nothing the producer was given', async () => {
+    it('serves the value AWS was seen to hold for the producer, not a read-back that differs from it', async () => {
       const state = v11State({
         Param: { attributes: { Value: '***' }, noEchoAttributeNames: ['Value'] },
       });
@@ -1255,18 +1255,17 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
           () => 'ok',
           (e: unknown) => String(e)
         );
-      expect(callsFor(provider.update, 'Reader')).toHaveLength(0);
-      expect(outcome).not.toBe('ok');
-      const text = outcome + JSON.stringify(stateBackend.saveState.mock.calls) + lines(logger.error).join('\n');
-      expect(text).toContain('declared that attribute NoEcho');
+      expect(outcome).toBe('ok');
+      const sent = callsFor(provider.update, 'Reader');
+      expect(sent.map((call) => (call[3] as Record<string, unknown>)['Value'])).toEqual([TOKEN]);
+      expect(allSaved()).not.toContain(TOKEN);
       expect(JSON.stringify(stateBackend.saveState.mock.calls)).not.toContain('some-other-value');
-      expect(outcome).not.toContain('some-other-value');
       for (const channel of [logger.debug, logger.info, logger.warn, logger.error]) {
         expect(lines(channel!).join('\n')).not.toContain('some-other-value');
       }
     });
 
-    it('refuses the reader when the producer cannot report the attribute (not readable)', async () => {
+    it('serves the value AWS was seen to hold where the producer cannot report the attribute', async () => {
       const state = v11State({
         Param: { attributes: { Value: '***' }, noEchoAttributeNames: ['Value'] },
       });
@@ -1299,9 +1298,10 @@ describe('DeployEngine - NoEcho parameter persistence under schema v11', () => {
           () => 'ok',
           (e: unknown) => String(e)
         );
-      expect(callsFor(provider.update, 'Reader')).toHaveLength(0);
-      expect(outcome).not.toBe('ok');
-      expect(outcome + lines(logger.error).join('\n')).toContain('declared that attribute NoEcho');
+      expect(outcome).toBe('ok');
+      const sent = callsFor(provider.update, 'Reader');
+      expect(sent.map((call) => (call[3] as Record<string, unknown>)['Value'])).toEqual([TOKEN]);
+      expect(allSaved()).not.toContain(TOKEN);
     });
   });
 

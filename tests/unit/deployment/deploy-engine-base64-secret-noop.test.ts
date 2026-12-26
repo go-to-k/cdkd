@@ -1118,14 +1118,18 @@ describe('DeployEngine - a masked property reading a CLEAN nested-stack output i
     expect(h.saved().resources['R']!.maskedPropertyInputFingerprints!['Value']).toBe(inputTwo);
   });
 
-  it("an output built from the child's NoEcho parameter stays out of the hash: its new value is not sent", async () => {
+  it("an output built from the child's NoEcho parameter stays out of the hash: its new value is sent once", async () => {
     const outputs = { name: 'target-one', hidden: 'h-one' };
     const { deploy, sentTo } = nestedHarness(outputs);
     const created = await deploy(parent('u1'));
     expect(created.resources['S']!.properties['Value']).toBe('***');
-    outputs.hidden = 'h-two';
-    const after = await deploy(parent('u2'));
+    await deploy(parent('u2'));
     expect(sentTo('S')).toHaveLength(0);
+    outputs.hidden = 'h-two';
+    const after = await deploy(parent('u3'));
+    expect(sentTo('S')).toHaveLength(1);
+    const { Value } = sentTo('S')[0]![3] as { Value: string };
+    expect(Buffer.from(Value, 'base64').toString()).toContain('h-two');
     expect(after.resources['S']!.maskedPropertyInputFingerprints!['Value']).toBe(
       created.resources['S']!.maskedPropertyInputFingerprints!['Value']
     );
@@ -1135,13 +1139,15 @@ describe('DeployEngine - a masked property reading a CLEAN nested-stack output i
     expect(JSON.stringify(after.resources['S'])).not.toContain('h-one');
   });
 
-  it('with no assembly (no nested templates in the context) the output is kept as written, as before', async () => {
+  it('with no assembly (no nested templates in the context) the output is sent when it moves, and only then', async () => {
     const outputs = { name: 'target-one', hidden: 'h-one' };
     const { deploy, sentTo } = nestedHarness(outputs);
     await deploy(parent('u1'), {});
-    outputs.name = 'target-two';
     await deploy(parent('u2'), {});
     expect(sentTo('R')).toHaveLength(0);
+    outputs.name = 'target-two';
+    await deploy(parent('u3'), {});
+    expect(sentTo('R')).toHaveLength(1);
   });
 
   it("a sibling's clean output passed into another child is classified clean: sent once when it moves, skipped when it does not, secret with no assembly", async () => {

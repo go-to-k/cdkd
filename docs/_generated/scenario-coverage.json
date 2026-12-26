@@ -4265,6 +4265,13 @@
       "scenarios": []
     },
     {
+      "name": "secret-split-piece",
+      "annotated": true,
+      "scenarios": [
+        "dynamic-reference-resolution"
+      ]
+    },
+    {
       "name": "secret-substring-literal",
       "annotated": false,
       "scenarios": []
@@ -4962,6 +4969,7 @@
         "rollback-cross-region-secret",
         "rollback-nested-cross-region-secret",
         "scrub-nested-child",
+        "secret-split-piece",
         "secrets-array-nested",
         "secrets-dynamic-ref",
         "ssm-secure-dynamic-ref"

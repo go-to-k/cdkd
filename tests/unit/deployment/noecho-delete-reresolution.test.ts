@@ -29,6 +29,8 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import {
   maskedInputFingerprint,
+  maskedInputWalk,
+  type MaskedInputSources,
   maskedPropertyFingerprint,
   parameterInputsFor,
 } from '../../../src/deployment/masked-property-fingerprints.js';
@@ -525,6 +527,36 @@ describe('noEchoDeleteValuesFromResolved (a deploy replacing a resource still in
         record: record({ Token: SECRET_MASK }, [['Token']]),
       } as never)
     ).toBeUndefined();
+  });
+
+  it("accepts the form stamped before a repeated property's expression was hashed", async () => {
+    const config = { Token: { Ref: 'Secret' }, Also: { 'Fn::GetAtt': ['P', 'Value'] } };
+    const values = async (stamp: 'legacy' | 'fingerprint', held: string): Promise<unknown> => {
+      const sources = (value: string): MaskedInputSources => {
+        const t = template({}, { Resources: { P: { Type: 'AWS::SSM::Parameter', Properties: { Value: value } } } } as never);
+        return {
+          template: t,
+          parameterInput: parameterInputsFor({ template: t, values: { Secret: VALUE } }).parameterInput,
+          resolve: () => Promise.resolve({ value: '***', keepAsWritten: true }),
+        };
+      };
+      const old = (await maskedInputWalk(config, sources('{{resolve:secretsmanager:s}}')))!;
+      expect(old.legacy).not.toBe(old.fingerprint);
+      return noEchoDeleteValuesFromResolved({
+        ...base,
+        templateResource: { Type: 'Custom::Seed', Properties: { Config: config } },
+        resolvedProperties: { Config: { Token: VALUE, Also: 'v' } },
+        inputSources: sources(held),
+        record: {
+          ...record({ Config: { Token: SECRET_MASK, Also: '{{resolve:secretsmanager:s}}' } }, [['Config', 'Token']]),
+          maskedPropertyFingerprints: { Config: maskedPropertyFingerprint(config) },
+          maskedPropertyInputFingerprints: { Config: old[stamp]! },
+        },
+      });
+    };
+    expect(await values('legacy', '{{resolve:secretsmanager:s}}')).toBeDefined();
+    expect(await values('fingerprint', '{{resolve:secretsmanager:s}}')).toBeDefined();
+    expect(await values('fingerprint', '{{resolve:secretsmanager:t}}')).toBeUndefined();
   });
 });
 

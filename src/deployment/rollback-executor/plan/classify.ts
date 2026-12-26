@@ -1,4 +1,5 @@
-import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
+import { holdsMaskLeaf, mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
+import { hiddenPropertyMoves } from '../../secret-redaction/masked-sources.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
@@ -276,11 +277,18 @@ export function deepEqual(a: unknown, b: unknown): boolean {
   return true;
 }
 
+/** The properties whose move two equal records do not show: a mask looks the same for every value. */
+export function movesHiddenByMasks(op: CompletedOperation, current: ResourceState): string[] {
+  return Object.keys(op.secretMoves ?? {}).filter((key) => holdsMaskLeaf(current.properties[key]));
+}
+
 export function classifyRollbackOp(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
-  moves: ReplayMoves = NO_MOVES
+  moves: ReplayMoves = NO_MOVES,
+  /** Whether this process still has values the records mask: only then can such a move go back. */
+  holdsValues = false
 ): RollbackActionKind {
   const replacement = isReplacementOp(op);
 
@@ -353,7 +361,9 @@ export function classifyRollbackOp(
   if (
     op.previousState &&
     deepEqual(current.properties, op.previousState.properties) &&
-    unsettledPropertiesOf(current).size === 0
+    unsettledPropertiesOf(current).size === 0 &&
+    hiddenPropertyMoves(op.previousState, current).length === 0 &&
+    !(holdsValues && movesHiddenByMasks(op, current).length > 0)
   ) {
     if (templatePoliciesDiffer(current, op.previousState)) return 'restore-policies';
     return 'skip-already-done';

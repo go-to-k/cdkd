@@ -5,7 +5,10 @@ import {
   valueMentionsDynamicReference,
 } from '../../secret-redaction/recorded-secrecy.js';
 import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
-import { diffLogMasker } from '../masking.js';
+import { allRecordedSecrets, diffLogMasker } from '../masking.js';
+import { sourceOf } from '../../secret-redaction/masked-sources.js';
+import { secretsRead } from '../../moved-source-reads.js';
+import type { RecordedSecretValues } from '../../secret-redaction.js';
 import {
   findCreateOnlyCredentialReads,
   findMaskedCrossStackReads,
@@ -108,6 +111,7 @@ export async function refuseUnsafePlan(
     conditions,
     changes,
     diffResolverContext,
+    givesOutput,
   }: {
     stackName: string;
     ssmNameHeals?: readonly SlashedSsmNameHeal[];
@@ -118,6 +122,7 @@ export async function refuseUnsafePlan(
     conditions: Record<string, boolean>;
     changes: Map<string, ResourceChange>;
     diffResolverContext: ResolverContext;
+    givesOutput?: ((row: string, attribute: string) => boolean) | undefined;
   }
 ): Promise<{ deferredExports: AffectedExport[]; lateExports: LateExportWatch }> {
   for (const id of legacyIpv6EgressGroups(currentState)) {
@@ -202,6 +207,7 @@ export async function refuseUnsafePlan(
     template: effectiveTemplate,
     conditions,
     recreateTargets,
+    gives: givesOutput,
     resolve: (node, reads) =>
       engine.resolver.resolve(node, {
         ...diffResolverContext,
@@ -566,13 +572,33 @@ async function refuseInUseExportChanges(
   const deferrable = deferralIsReversible(changes, replaces, {
     replaceFlag: engine.options.replace === true || engine.options.forceStatefulRecreation === true,
   });
-  const deferred = deferrable ? found.filter((a) => a.reason === 'deferred') : [];
+  const movedNow = new Set<AffectedExport>();
+  for (const entry of deferrable ? found : []) {
+    if (entry.oneWay !== true || entry.versionsOnly !== true) continue;
+    if (!(await versionsStand(engine, entry, diffResolverContext))) movedNow.add(entry);
+  }
+  const deferred = found
+    .filter((a) => a.reason === 'deferred' && (deferrable || a.upstreamOnly === true))
+    .filter((a) => !movedNow.has(a))
+    // Where nothing undoes the deploy, a change found after it is only named.
+    .map((a) => {
+      const { upstreamOnly, ...rest } = a;
+      return deferrable && upstreamOnly ? rest : a;
+    });
+  // Nothing undoes this deploy, so it must know now. Its own update reads the same references.
+  const held = new Set<AffectedExport>();
+  for (const entry of deferrable ? [] : found) {
+    if (entry.upstreamOnly === true) held.add(entry);
+    if (entry.versionsOnly === true && (await versionsStand(engine, entry, diffResolverContext))) {
+      held.add(entry);
+    }
+  }
   try {
     await refuseInUseExports(
       engine,
       stackName,
       found
-        .filter((a) => a.reason !== 'deferred' || !deferrable)
+        .filter((a) => !held.has(a) && (a.reason !== 'deferred' || !deferrable || movedNow.has(a)))
         .map((a) =>
           a.reason === 'deferred' ? { exportName: a.exportName, reason: 'changed' } : a
         ),
@@ -591,6 +617,32 @@ async function refuseInUseExportChanges(
       replacedLate: false,
     },
   };
+}
+
+/** Whether each secret the export was built from is still at the version it was built from. */
+async function versionsStand(
+  engine: DeployEngine,
+  { parts }: AffectedExport,
+  context: ResolverContext
+): Promise<boolean> {
+  for (const read of secretsRead(parts ?? [])) {
+    const [ref, version, region] = JSON.parse(read) as [string, string | null, string | null];
+    if (version === null || (region !== null && region !== engine.stackRegion)) return false;
+    const secrets: RecordedSecretValues = new Map();
+    try {
+      const value = await engine.resolver.resolve(ref, {
+        ...context,
+        bestEffort: false,
+        skipDynamicReferences: false,
+        recordedSecretValues: secrets,
+      });
+      const source = typeof value === 'string' ? sourceOf(value, secrets) : undefined;
+      if (source === undefined || !secretsRead(source).has(read)) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -631,8 +683,29 @@ export async function refuseDeferredExportChanges(
   }
 ): Promise<void> {
   if (deferred.length === 0) return;
-  const changed = await findChangedDeferredExports(deferred, currentState, resolve, resources);
-  await refuseInUseExports(engine, stackName, changed, { afterProvisioning: true });
+  const secrets = allRecordedSecrets(engine.secretsRun, engine.maskingDeps());
+  const changed = await findChangedDeferredExports(
+    deferred,
+    currentState,
+    resolve,
+    resources,
+    (value) => sourceOf(value, secrets)
+  );
+  const named = changed.filter((entry) => entry.upstreamOnly === true);
+  await refuseInUseExports(
+    engine,
+    stackName,
+    changed.filter((entry) => !named.includes(entry)),
+    { afterProvisioning: true }
+  );
+  try {
+    await refuseInUseExports(engine, stackName, named, { afterProvisioning: true });
+  } catch (error) {
+    if (!(error instanceof ExportInUseError)) throw error;
+    engine.logger.warn(
+      safeMsg`Another value was published for ${named.map((entry) => entry.exportName).join(', ')}, which other stacks import. Deploy those stacks to send it to their resources.`
+    );
+  }
 }
 
 export async function refuseInUseExports(

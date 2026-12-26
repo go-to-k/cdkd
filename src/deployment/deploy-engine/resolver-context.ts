@@ -9,7 +9,11 @@ import {
   unionOfSecretBags,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
-import type { MaskedInputSources } from '../masked-property-fingerprints.js';
+import {
+  inputFingerprinter,
+  valueTextVerdict,
+  type MaskedInputSources,
+} from '../masked-property-fingerprints.js';
 import { passedSecretMacSources } from '../noecho-value-macs.js';
 import { noteSecretNamedRecord } from './masking.js';
 
@@ -98,6 +102,8 @@ export function buildResolverContext(
     ...(deps.options.inheritedSecrets &&
       carriesInheritedRedaction(deps.options.inheritedSecrets) && {
         inheritedSecrets: deps.options.inheritedSecrets,
+        holdsPublicParameter: (name: string) =>
+          deps.secretsRun().fingerprintParameters?.parameterInput(name).kind === 'value',
       }),
     ...(deps.options.inheritedPhysicalNameCopies && {
       inheritedPhysicalNameCopies: deps.options.inheritedPhysicalNameCopies,
@@ -118,7 +124,31 @@ export function buildResolverContext(
         Object.hasOwn(base.resources, logicalId) ? base.resources[logicalId] : undefined
       ),
     producerSecrets: (logicalId: string) => deps.secretsRun().perResourceSecrets.get(logicalId),
+    producerTemplateProperties: (logicalId: string) =>
+      deps.secretsRun().perResourceTemplateProps.get(logicalId),
     secretRegionEvidence: () => deps.runProducerRegionEvidence()?.(),
+    nestedOutputText: (logicalId: string, attribute: string) =>
+      deps.secretsRun().nestedOutputText?.(logicalId, attribute),
+    producerProvenHeld: (logicalId: string, property: string) =>
+      deps.secretsRun().provenHeldKeys.get(logicalId)?.has(property) === true,
+    producerHoldsTemplateValue: async (logicalId: string, property: string) => {
+      const definition = Object.hasOwn(base.template.Resources ?? {}, logicalId)
+        ? base.template.Resources[logicalId]
+        : undefined;
+      const sources = maskedInputSources(
+        deps,
+        base.template,
+        base.resources,
+        base.conditions,
+        stackName
+      );
+      if (definition?.Properties === undefined || sources === undefined) return false;
+      const fingerprints = inputFingerprinter(definition.Properties, sources);
+      const record = Object.hasOwn(base.resources, logicalId)
+        ? base.resources[logicalId]
+        : undefined;
+      return (await valueTextVerdict(record, property, fingerprints)) === 'same';
+    },
     producerPreRunPhysicalId: (logicalId: string) =>
       Object.hasOwn(deps.healBaseline(), logicalId)
         ? deps.healBaseline()[logicalId]?.physicalId

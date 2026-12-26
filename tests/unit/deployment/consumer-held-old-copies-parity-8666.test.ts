@@ -137,6 +137,7 @@ function engineOver(c: Case, atCleanup: boolean): DeployEngine {
     stackRegion: REGION,
     stateBackend: backend(c, atCleanup),
     logger: { info: vi.fn(), debug: vi.fn(), warn: vi.fn() },
+    replacementRun: { owedReadersAbove: [] },
     options: {
       inRunStacks: new Set([
         inRunStackKey('Prod', REGION),

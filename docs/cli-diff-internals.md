@@ -520,8 +520,10 @@ resolves that reference before handing the value down: one the parent's row
 spells, one its own parameter or mapping holds, or one it received itself.
 Text the child's own parameter or mapping holds is split as text first, and the
 references left in the pieces are resolved, those of a `NoEcho` parameter by the
-deploy only. A secret whose value itself holds the delimiter splits differently on the
-deploy, so a resource reading such a split reports a change on every run.
+deploy only. A secret whose value itself holds the delimiter splits differently
+on the deploy. While the record holds the whole reference,
+`maskedPropertyFingerprints` tells such a split from the unsplit value: a
+resource whose template gained the split reports a change, once.
 
 `cdkd diff` additionally warns for any parameter whose declared `Type` **could**
 lose the plaintext under coercion, because `cdkd deploy` refuses that parameter

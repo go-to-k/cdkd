@@ -13,13 +13,69 @@
  * `noEchoLeaves` or `noEchoAttributeNames` (the deploy persist, scrub, import,
  * the rollback replay, the drift revert) writes the mask at each position it
  * names in the same step, and `maskedPropertyFingerprints` stamps only keys
- * holding the mask. So a marked position holding a NoEcho plaintext is not a
+ * holding the mask or a dynamic reference. So a marked position holding a NoEcho plaintext is not a
  * state cdkd writes; a stale-leaf heal may leave a fingerprint over a settled,
  * no-longer-NoEcho value, which `recordedSecrecyOf` reads as MORE masked. A new reader
  * fails the fence until it is pinned here with its `why`, and so does an
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/deploy-engine/update/create-only-moves.ts#followsItsReads#mentionsMask(recorded)': {
+    count: 1,
+    why: 'a hit follows what the property reads: the replacement needs a proven move, else the property is kept with a warning',
+  },
+  'src/deployment/deploy-engine/update/create-only-moves.ts#followsItsReads#valueMentionsDynamicReference(recorded)': {
+    count: 1,
+    why: 'a hit follows what the property reads: the replacement needs a proven move, else the property is kept with a warning',
+  },
+  'src/deployment/deploy-engine/update/finish.ts#unmaskedUnchangedKeys#mentionsMask(previous[key] ?? null)': {
+    count: 1,
+    why: 'a hit fills the mask of a key this update does not change, in memory, for the provider call only',
+  },
+  'src/deployment/deploy-engine/update/rotated-only.ts#holdsReferenceText#mentionsDynamicReference(text)': {
+    count: 1,
+    why: 'the live value read from AWS, no record bag: a hit sends the property again',
+  },
+  'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(currentProps[key])': {
+    count: 2,
+    why: 'a hit lets the key count as moved when what it reads moved, so it is sent; it never unmasks',
+  },
+  'src/deployment/respelled-reads.ts#compare#mentionsMask(now.value)': {
+    count: 1,
+    why: 'the value read for the comparison: a hit means that it could not be read, and the reader is named and not sent',
+  },
+  'src/deployment/respelled-reads.ts#compare#mentionsMask(shown)': {
+    count: 2,
+    why: 'a hit lets a record in clear be compared with a producer that is masked now, and records what the mask is built from; the answer only masks the record or sends it',
+  },
+  'src/deployment/respelled-reads.ts#hidden#mentionsMask(spelled)': {
+    count: 1,
+    why: 'a hit stores the whole text as the mask, not only the part that a needle finds',
+  },
+  'src/deployment/respelled-reads.ts#respell#mentionsMask(spelled)': {
+    count: 1,
+    why: 'a hit records what the masked value is built from beside it; it never unmasks',
+  },
+  'src/deployment/rollback-executor/replay-props.ts#walk#mentionsMask(v)': {
+    count: 1,
+    why: 'a hit rebuilds the leaf from its recorded reference and version, or leaves the mask, which is refused where it is sent',
+  },
+  'src/deployment/masked-property-fingerprints/value-text.ts#expand#mentionsDynamicReference(found)': {
+    count: 1,
+    why: 'template text of a mapping entry, no record bag: a hit keeps the text apart as one a parameter would hold',
+  },
+  'src/deployment/masked-property-fingerprints/value-text.ts#referenceTextOfOutput#mentionsDynamicReference(canonicalJson(found.text))': {
+    count: 1,
+    why: 'text expanded from the template, no record bag: only text that names a reference is answered, and it is resolved again where it is sent',
+  },
+  'src/deployment/masked-property-fingerprints/split-reads.ts#recordsReferenceUnmasked#valueMentionsDynamicReference(value)': {
+    count: 1,
+    why: 'WRITES the `maskedPropertyFingerprints` provenance for a key holding a reference and no mask: reading that provenance here would be circular',
+  },
+  'src/deployment/masked-property-fingerprints/split-reads.ts#recordsReferenceUnmasked#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'WRITES the `maskedPropertyFingerprints` provenance for a key holding a reference and no mask: reading that provenance here would be circular',
+  },
   'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(declared)': {
     count: 1,
     why: 'a document declared as one text with a mask in it has a secret that no value tells (go-to-k/cdkd#9355); a wrong yes withholds more',
@@ -292,6 +348,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "fails safe (go-to-k/cdkd#7180): a hit makes a resolved intrinsic UNCERTAIN, so its list element pairs as before; the resolution is only compared, never written or printed",
   },
+  "src/deployment/secret-redaction/derived-secret-leaves.ts#maskedReferenceTokens#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "a hit records the version sent of the reference the masked property was made from; it never unmasks",
+  },
   "src/deployment/secret-redaction/recorded-literals.ts#collectRecorded#mentionsDynamicReference(node)": {
     count: 1,
     why: "go-to-k/cdkd#7353: a hit records the string as a token SPELLING of the path, which only stops a leaf from being put back, so a wider `masked` would restore fewer",
@@ -464,7 +524,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "the live readback (`readCurrentState`), not a record: a hit refuses the replay",
   },
-  "src/deployment/rollback-executor/replay-noecho.ts#substituteMarkedNoEchoLeaves#holdsMaskLeaf(valueAtCoordinate(desired, coordinate))": {
+  "src/deployment/rollback-executor/replay-noecho.ts#masked#holdsMaskLeaf(valueAtCoordinate(desired, coordinate))": {
     count: 1,
     why: "BOTH: the coordinates are the baseline's `noEchoLeaves`; a marked plaintext leaf is the real value to send, and a wider match would overwrite it with a live read",
   },
@@ -760,6 +820,178 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/deployment/rollback-executor/forward-leftovers.ts#visit#mentionsMask(earlier)": {
     count: 1,
     why: "go-to-k/cdkd#9067: a hit only withholds: the setting is not sent, and drift does not compare it",
+  },
+  "src/deployment/deploy-engine/update/repeated-secret-repair.ts#matchesTemplate#isMaskLeaf(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit keeps the old fingerprint, so the next deploy compares the key again",
+  },
+  "src/deployment/rollback-executor/replay-props.ts#withHeldLeaves#isMaskLeaf(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit substitutes the value this run held for the same resource and property; without one the leaf stays and the replay refuses it",
+  },
+  "src/deployment/rollback-executor/replay-props.ts#withHeldLeaves#holdsMaskLeaf(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads a value held in memory, not a record; a hit leaves the leaf for the refusal",
+  },
+  "src/deployment/rollback-executor/replay-props.ts#withHeldLeaves#mentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads a value held in memory, not a record; a hit leaves the leaf for the refusal",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#holdsPublicText#carriesSecretMask(stored)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the stored form this run just computed from the template source; a hit masks the reader",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#holdsPublicText#valueMentionsDynamicReference(stored)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the stored form this run just computed from the template source; a hit masks the reader",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#carriesSecretMask(evaluated.stored)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the stored form this run just computed from the template source; a hit masks the reader",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#valueMentionsDynamicReference(evaluated.stored)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the stored form this run just computed from the template source; a hit masks the reader",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#spellsReferencesOf#carriesSecretMask(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit evaluates the recorded reference again; the result is used only when its stored form equals the record",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#spellsReferencesOf#valueMentionsDynamicReference(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit evaluates the recorded reference again; the result is used only when its stored form equals the record",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#noteServedReferences#valueMentionsDynamicReference(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit notes the resolved secrets for the reader, so its cut of them is stored masked; nothing is unmasked",
+  },
+  "src/deployment/masked-property-fingerprints/value-text.ts#closedText#mentionsDynamicReferenceTo(canonicalJson(text), 'ssm')": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the template's text, not a record; a hit proves nothing by the text alone",
+  },
+  "src/deployment/masked-property-fingerprints/value-text.ts#withoutBareText#mentionsDynamicReference(canonicalJson(given.text))": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the text a parent's template passes, not a record; a miss keeps a bare NoEcho value out of the digest",
+  },
+  "src/analyzer/diff-calculator/redaction-masks.ts#settledSecretPieces#valueMentionsDynamicReference(source)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the template source of a piece, not a record",
+  },
+  "src/deployment/masked-property-fingerprints/value-text.ts#firstPiece#mentionsDynamicReference(part)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the template's text, not a record; a hit keeps the reference inside the cut",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#carriesReference#mentionsDynamicReference(canonicalJson(operand))": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#inputForm#mentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#repeatedPropertyInput#mentionsDynamicReference(canonicalJson(form))": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#spellsReference#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9182: reads a parameter, a mapping entry or an import, not a record bag; a hit hashes the text, and a mask is never hashed",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#spellsReference#mentionsDynamicReference(canonicalJson(value))": {
+    count: 1,
+    why: "go-to-k/cdkd#9182: reads a parameter, a mapping entry or an import, not a record bag; a hit hashes the text, and a mask is never hashed",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#subInput#mentionsDynamicReference(text)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
+  },
+  "src/deployment/masked-property-fingerprints/nested-outputs.ts#expressionClass#mentionsDynamicReference(text)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
+  },
+  "src/deployment/masked-property-fingerprints/nested-outputs.ts#expressionClass#mentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#publicValuesIn#mentionsDynamicReferenceTo(token, 'ssm')": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text; a hit adds the value of a public reference to a hash",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#publicValuesIn#mentionsDynamicReference(canonicalJson(read.form))": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text; a hit adds the value of a public reference to a hash",
+  },
+  "src/deployment/masked-property-fingerprints/input-walk.ts#publicValuesIn#mentionsDynamicReferenceTo(text, 'ssm')": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: reads the producer's template text; a hit adds the value of a public reference to a hash",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#leavesRepeatedReference#valueMentionsDynamicReference(served)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit refuses the resource unless an enclosing Fn::Sub or Fn::Join resolves the reference, so its text is never sent as a value",
+  },
+  "src/deployment/deploy-engine/update/repeated-secret-repair.ts#storedFormOf#isMaskLeaf(stored)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit replaces a recorded plaintext by the mask; nothing is sent or unmasked",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#noteFreshSecretEcho#carriesSecretMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: an attribute that is already stored text is left to the recorded path; it records no secret from it",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#holdsReferenceTextOnly#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: text that names a reference and holds no known secret is left to the recorded path; it records no secret from it",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#noteUnreadReference#carriesSecretMask(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: in the diff phase a piece cut from a recorded reference is noted as a masked one; it never unmasks",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#evaluateRecordedSecretEcho#carriesSecretMask(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit re-evaluates the producer property's template source, and the result is used only when its stored form equals the record",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#evaluateRecordedSecretEcho#valueMentionsDynamicReference(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit re-evaluates the producer property's template source, and the result is used only when its stored form equals the record",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#withRepeatedPropertiesMasked#holdsMaskLeaf(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the attribute that repeats the property; it never unmasks",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#namesSecretService#mentionsDynamicReferenceTo(text, service)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
+  },
+  'src/deployment/secret-redaction/repeated-property.ts#withOtherSecretsMasked#isMaskLeaf(stored)': {
+    count: 1,
+    why: 'a hit on the property masks the attribute read from AWS before it is recorded; it never unmasks',
+  },
+  'src/deployment/secret-redaction/repeated-property.ts#withOtherSecretsMasked#mentionsMask(held)': {
+    count: 1,
+    why: 'a hit keeps the attribute as it is held, which is already a mask or a reference; it never unmasks',
+  },
+  'src/deployment/secret-redaction/repeated-property.ts#withOtherSecretsMasked#valueMentionsDynamicReference(held)': {
+    count: 1,
+    why: 'a hit keeps the attribute as it is held, which is already a mask or a reference; it never unmasks',
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#builtFromSecretReference#mentionsMask(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
+  },
+  "src/deployment/secret-redaction/repeated-property.ts#builtFromSecretReference#valueMentionsDynamicReference(held)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#carriesSecretMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
+  "src/deployment/intrinsic-resolver/getatt/secret-echo.ts#settleLiveSecretEcho#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
+  },
+  "src/analyzer/diff-calculator/unread-pieces.ts#keepUnreadPieces#valueMentionsDynamicReference(args.resolved[key])": {
+    count: 1,
+    why: "reads the template value this comparison resolved, not a record; a hit plans the property as a change",
   },
   "src/provisioning/providers/dynamodb-globaltable/replica-secret-members.ts#recordHides#valueMentionsDynamicReference(text)": {
     count: 1,

@@ -2,14 +2,19 @@
 // is loading.
 export { maskedRecordRemedyFor } from './masking/remedy.js';
 import { DeployEngine, EMPTY_SECRETS } from '../deploy-engine.js';
+import type { RevertWriteMarks } from '../rollback-executor/revert-write-marks.js';
+import type { OutputGenerations } from './output-generations.js';
+import type { SecretMove, SentVerdict } from './sent-verdicts.js';
 import type { ChildTemplateLoader, parameterInputsFor } from '../masked-property-fingerprints.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
+import type { SecretResend } from '../../types/state/resource-state.js';
 import {
   ambientCredentialConfig,
   credentialFingerprint,
 } from '../../utils/ambient-client-defaults.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { carryAttributeExpressions } from '../secret-redaction/cross-stack.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import {
   type FreshNoEchoReadback,
@@ -47,7 +52,9 @@ import {
   storedSecretNameNeedles,
 } from '../secret-name-needles.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import type { OwedReaders } from './owed-readers.js';
 import { maskOutputsByPosition, type NoEchoDeps } from './noecho.js';
+import { hasRepeatedMaskStamp } from '../secret-redaction/consumed-references.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
 
 export { secretNameNeedlesOf };
@@ -69,6 +76,43 @@ export class SecretsRunState {
   conditionsPassSecrets: RecordedSecretValues | undefined;
   secretNameNeedles = new Map<string, RecordedSecretValues>();
   perResourceTemplateProps = new Map<string, Record<string, unknown>>();
+  /** Per resource and property, what a rollback in this run sends. Never written anywhere. */
+  replayHeldValues = new Map<string, Map<string, unknown>>();
+  /** Per resource, the properties this run's update changes. */
+  writtenMoves = new Map<string, readonly string[]>();
+  /** Per resource this run handled, whether the secrets it gives its readers moved. */
+  sentVerdicts = new Map<string, SentVerdict>();
+  /** Per resource this run updated, what its records prove of each attribute. */
+  attributeMoves = new Map<string, (attribute: string) => SecretMove | undefined>();
+  /** Of this nested stack: per output, a mark that changes when a resource it reads may have moved. */
+  outputGenerations: OutputGenerations = {};
+  /** Those of the state this run started from. */
+  startedOutputGenerations: OutputGenerations = {};
+  /** The `outputGenerations` of each nested stack this run deployed. */
+  childOutputGenerations = new Map<string, OutputGenerations>();
+  /** What a nested stack's output resolves from while that stack does not run. */
+  nestedOutputText: ((row: string, attribute: string) => unknown) | undefined;
+  owedReaders: OwedReaders = new Map();
+  /** Per nested stack, the outputs that moved in an earlier run of it that its row missed. */
+  missedOutputMoves = new Map<string, ReadonlyMap<string, SecretMove>>();
+  /** Per resource this run did not send, the keys proven to hold what the template gives them. */
+  provenHeldKeys = new Map<string, ReadonlySet<string>>();
+  /** Per resource, the masked keys whose mark every save of this run writes: not put back, or not sent. */
+  unrevertedReaders = new Map<string, ReadonlyMap<string, SecretResend>>();
+  /** The reverts of this run's own rollback. */
+  reverts?: Pick<RevertWriteMarks, 'reported'>;
+  /** Resources whose update AWS refused: they hold the secrets from before. */
+  refusedByAws = new Set<string>();
+  /** An update failed that AWS may have applied. */
+  updateInDoubt = false;
+  /** The automatic rollback put every update back, and AWS applied none of the failed ones. */
+  updatesUndone = false;
+  /** After it, a resource is still owed a secret. */
+  owing = false;
+  /** Nested stacks whose run changed nothing. */
+  unchangedChildRuns = new Set<string>();
+  /** Nested stacks that ran and sent nothing, though it may be unproven that no secret moved. */
+  quietChildRuns = new Set<string>();
   /**
    * Ids whose record may still be the previous generation; the save must not position them by
    * today's template.
@@ -199,6 +243,7 @@ export function absorbOutputsPassSecrets(deps: MaskingDeps): void {
   const outputsRun = deps.outputsRun();
   for (const passSecrets of outputsRun.outputsPassSecretMaps) {
     foldRecording(passSecrets, outputsRun.outputSecrets, OUTPUTS_PASS_FOLD);
+    carryAttributeExpressions(passSecrets, outputsRun.outputSecrets);
   }
 }
 
@@ -231,7 +276,11 @@ function redactOutputsBag(
   // Must run before the empty-bag return: a late recording may be the only needle.
   absorbOutputsPassSecrets(deps);
   const outputSecrets = deps.outputsRun().outputSecrets;
-  if (outputSecrets.size === 0 && !carriesSubFloorEvidence(outputSecrets)) {
+  if (
+    outputSecrets.size === 0 &&
+    !carriesSubFloorEvidence(outputSecrets) &&
+    !hasRepeatedMaskStamp(outputSecrets)
+  ) {
     return maskOutputsByPosition(deps.noEchoRun(), deps.noEchoDeps(), outputs);
   }
   // Not template-derived: the bag may be a previous deploy's, and array descent would write

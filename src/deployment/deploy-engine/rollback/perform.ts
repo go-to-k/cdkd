@@ -1,3 +1,4 @@
+import { secretResendOf } from '../../secret-resends.js';
 import { warnOfFailedReadersBehind } from '../../rollback-executor/readers-behind.js';
 import {
   regeneratedRevision,
@@ -58,6 +59,9 @@ import { outsideEnclosingDeadlines } from '../../resource-deadline.js';
 /** Each field needs a RESULT_FIELDS line in scripts/rollback-outcomes.ts. */
 export interface PerformRollbackResult {
   failures: number;
+  /** As on `RollbackReplayResult`. */
+  putBack?: ReadonlySet<string>;
+  leftAsHeld?: ReadonlyMap<string, ReadonlySet<string>>;
   warnings: number;
   /** Excludes a nested child's skips, which already keep the child's own journal segments. */
   skipped: number;
@@ -160,7 +164,11 @@ async function performRollbackBody(
     ]),
     liveRecordsInMemory: true as const,
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
-    ...(hooks && { deleteMarks: hooks.deleteMarks, beforeRevert: hooks.beforeRevert }),
+    ...(hooks && {
+      deleteMarks: hooks.deleteMarks,
+      beforeRevert: hooks.beforeRevert,
+      revertFailed: hooks.revertFailed,
+    }),
     ccCreateHistory: {
       state: previousState,
       segments: deps.ccCreateSegments?.(),
@@ -362,6 +370,10 @@ async function performRollbackBody(
             isInterrupted: () => deps.userInterrupted(),
             revisionMoves,
             reversalUpstreams: failedFirst?.movedUpstreams ?? [],
+            // An earlier run left that mark.
+            keepsMark: (id, key) =>
+              Object.hasOwn(previousState.resources, id) &&
+              secretResendOf(previousState.resources[id], key) !== undefined,
             heldReaders: heldFromSweep(lateAll, failedOperations, stateResources),
             ...(lateAll.length > 0 && {
               lateFailedOps: { ops: lateAll, run: runLate, awaits: awaitsHandler },
@@ -431,6 +443,8 @@ async function performRollbackBody(
   // untracked.
   return {
     failures: result.failures + (failed?.failures ?? 0),
+    ...(result.putBack && { putBack: result.putBack }),
+    ...(result.leftAsHeld && { leftAsHeld: result.leftAsHeld }),
     warnings: result.warnings + run.warnings + (failed?.warnings ?? 0) + unsettled.warnings,
     skipped: result.skipped + (failed?.skipped ?? 0),
     interrupted:

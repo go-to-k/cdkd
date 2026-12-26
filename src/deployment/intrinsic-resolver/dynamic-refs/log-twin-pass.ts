@@ -35,7 +35,12 @@ import {
   recordSecretResolution,
 } from '../../secret-redaction.js';
 import { classifyReplaySecretRegion } from '../../secret-region-classification.js';
-import { recordReferenceResolution } from '../../secret-redaction/reference-provenance.js';
+import { noteReferenceSource, noteResolvedText } from '../../secret-redaction/masked-sources.js';
+import {
+  noteServedInstead,
+  recordReferenceProvenanceEntry,
+  recordReferenceResolution,
+} from '../../secret-redaction/reference-provenance.js';
 
 import { resolveSSMReference, resolveSecretsManagerReference } from '../dynamic-ref-lookups.js';
 import { pinSecretVerdict } from '../cross-stack.js';
@@ -64,12 +69,29 @@ function recordProvenanceOfResolution(
   resolver: IntrinsicFunctionResolver,
   context: ResolverContext | undefined,
   token: string,
-  version: string | undefined
+  version: string | undefined,
+  plaintext: string
 ): void {
+  noteReferenceSource(plaintext, token, version, canonicalizeRegion(resolver.explicitRegion));
   if (context === undefined || context.provenanceSuppressed === true) return;
   const route = context.provenanceRoute ?? ('literal' as const);
   const region = canonicalizeRegion(resolver.explicitRegion);
   const recorded = route === 'read' ? context.recordedReadVersions?.get(token) : undefined;
+  if (recorded?.length && version !== undefined && !recorded.includes(version)) {
+    // The recorded version could not be read: the one of today is sent, and the producer holds the
+    // other. An entry may not name a version as read alone.
+    const entry = {
+      ...(region !== undefined && { region }),
+      versions: [...recorded, version],
+      readVersions: [...recorded],
+    };
+    for (const sink of [context.recordedSecretValues, context.provenanceSink]) {
+      if (sink === undefined) continue;
+      recordReferenceProvenanceEntry(sink, token, entry, 'literal');
+      noteServedInstead(sink, token, version);
+    }
+    return;
+  }
   const versions: ReadonlyArray<string | undefined> =
     recorded !== undefined && recorded.length > 0 ? recorded : [version];
   for (const one of versions) {
@@ -272,7 +294,7 @@ export async function resolveDynamicReferencesWithLogTwin(
           });
         }
         if (cached.secret && cached.value) {
-          recordProvenanceOfResolution(resolver, context, fullMatch, cached.version);
+          recordProvenanceOfResolution(resolver, context, fullMatch, cached.version, cached.value);
         }
         if (service === 'ssm' && !cached.secret && recorded && !resolver.producerRegionGuest) {
           recordProvenPublicExpression(recorded, fullMatch, cached.value);
@@ -427,7 +449,7 @@ export async function resolveDynamicReferencesWithLogTwin(
             pairEvidence: !pinnedGeneration,
           });
         }
-        recordProvenanceOfResolution(resolver, context, fullMatch, resolvedVersion);
+        recordProvenanceOfResolution(resolver, context, fullMatch, resolvedVersion, resolved);
         // Gate on spelling, not `isSecret`: pinning an unclassifiable ssm `Type` would stop the
         // next pass re-asking.
         if (service === 'secretsmanager' || service === 'ssm-secure') {
@@ -463,5 +485,6 @@ export async function resolveDynamicReferencesWithLogTwin(
   }
 
   if (context) rememberLogTwin(resolver, context, result, twin);
+  noteResolvedText(value, result, substitutions, context?.recordedSecretValues ?? new Map());
   return { result, twin, substitutions, complete };
 }

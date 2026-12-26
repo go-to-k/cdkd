@@ -149,6 +149,7 @@ const DIFF_RECURSIVE_ORDER = [
   'compute-stack-diff.ts',
   'producer-states-from.ts',
   'secret-readers.ts',
+  'passed-ssm-tokens.ts',
   'trust.ts',
   'child-parameters.ts',
   'passed-secret-display.ts',
@@ -5650,7 +5651,13 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
 
   const TEMPLATE_KEY_EXPRESSIONS: ReadonlyArray<readonly [string, number, string]> = [
     [
-      'src/deployment/deploy-engine/update/provision-update.ts',
+      'src/deployment/deploy-engine/owed-credential-copies.ts',
+      1,
+      'the name of the nested stack itself, `<stack>~<logicalId>`, as its state has it; an ' +
+        'in-memory map read back by that name, and a logical ID holds no `~`',
+    ],
+    [
+      'src/deployment/deploy-engine/update/settle-parameter-keys.ts',
       1,
       '`${logicalId}.${key}`, a Set of property names one deploy prints and never stores; a ' +
         'logical id holds no `.`, so it is injective',

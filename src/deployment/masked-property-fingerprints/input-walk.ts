@@ -1,15 +1,24 @@
-import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mentionsDynamicReference,
+  mentionsDynamicReferenceTo,
+} from '../secret-redaction/recorded-secrecy.js';
+import { dynamicReferenceSpans } from '../secret-redaction/redact-path.js';
 import { printingCorpusOf, type RecordedSecretValues } from '../secret-redaction.js';
 import { conditionsAssumedFalse } from '../assumed-conditions.js';
 import { selectIndexPosition } from '../intrinsic-resolver/context/refusals.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import { propertyNamedBy, unwalkedPropertyOf } from '../secret-redaction/repeated-property.js';
 import { canonicalJson } from './core.js';
+import { evaluatedString } from './public-references.js';
+import type { ValueText } from './value-text.js';
 import {
   getAttAttribute,
   isNestedStackRow,
   nestedOutputInput,
   type NestedOutputClass,
+  passedTextsOf,
   type PassedParameterClass,
 } from './nested-outputs.js';
 
@@ -19,8 +28,9 @@ export type ParameterInput =
   /**
    * `spelled`: the text of a public parameter that holds a reference; absent for any secret value.
    * `held`: a parent passes it, and an earlier cdkd passed the text of every reference in it.
+   * `from`: what the parent writes it from.
    */
-  | { kind: 'secret'; spelled?: unknown; passed?: true; held?: true }
+  | { kind: 'secret'; spelled?: unknown; passed?: true; held?: true; from?: ValueText }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -119,6 +129,14 @@ export function parameterInputsFor(args: {
   const values = args.values ?? {};
   const inputs = new Map<string, ParameterInput>();
   const bound: Record<string, unknown> = {};
+  const texts = passedTextsOf(args.passedClasses);
+  const writtenFrom = (name: string, noEcho: boolean): { from?: ValueText } => {
+    const passed = texts?.get(name);
+    // The digest of a short value could confirm it, so a `NoEcho` one counts by its references only.
+    return passed === undefined || (noEcho && !carriesReference(passed.text))
+      ? {}
+      : { from: passed };
+  };
   for (const name of Object.keys(declared)) {
     const definition = declared[name] as unknown;
     if (args.unbound?.has(name) || !Object.hasOwn(values, name)) {
@@ -144,19 +162,21 @@ export function parameterInputsFor(args: {
       const passed =
         args.nestedChild === true &&
         (args.supplied === undefined || Object.hasOwn(args.supplied, name));
+      const from = passed ? writtenFrom(name, noEcho) : {};
       if (!noEcho && passed && args.passedTexts?.has(name)) {
         inputs.set(name, {
           kind: 'secret',
           spelled: args.passedTexts.get(name),
           passed: true,
           ...(args.passedClasses?.get(name) === 'held' && { held: true as const }),
+          ...from,
         });
       } else {
         inputs.set(
           name,
           !noEcho && !passed && spellsReference(value)
             ? { kind: 'secret', spelled: value }
-            : { kind: 'secret', ...(!noEcho && passed && { passed: true as const }) }
+            : { kind: 'secret', ...(!noEcho && passed && { passed: true as const }), ...from }
         );
       }
     } else {
@@ -228,8 +248,17 @@ export interface Walk {
   stackChain: ReadonlySet<string>;
   shared: NestedShared;
   covered?: ReadonlySet<string> | undefined;
+  /** The properties whose expression a read's form took in. */
+  echoed?: RepeatedProperty[] | undefined;
+  /** Lets such a read be proven by what its producer's expression reads. */
+  provesRepeats?: true;
   /** Inside a function that builds a string: state can mask the whole of it. */
   joined?: true;
+}
+
+export interface RepeatedProperty {
+  logicalId: string;
+  property: string;
 }
 
 export interface NestedShared {
@@ -343,7 +372,7 @@ export function taintOf(logicalId: string, walk: Walk): Taint {
   return result;
 }
 
-function conditionInput(name: string, walk: Walk): boolean | 'secret' | 'unknown' {
+export function conditionInput(name: string, walk: Walk): boolean | 'secret' | 'unknown' {
   const closure = conditionClosure(name, walk);
   if (closure.unknown || closure.unread) return 'unknown';
   if (closure.secret) return 'secret';
@@ -480,6 +509,81 @@ export async function resolvedInput(
     return { form: node, concrete: false };
   }
   return { form: resolved.value, concrete: true };
+}
+
+/**
+ * A masked read compares equal whatever its producer now holds, so take in the producer's own
+ * expression where the attribute repeats a property built from a dynamic reference.
+ */
+async function repeatedPropertyInput(
+  target: string,
+  attribute: string | undefined,
+  walk: Walk
+): Promise<InputForm | undefined> {
+  if (walk.echoed === undefined || attribute === undefined) return undefined;
+  const definition = walk.resources[target];
+  const properties = isPlainObject(definition) ? definition['Properties'] : undefined;
+  const source =
+    propertyNamedBy(properties, attribute) ?? unwalkedPropertyOf(properties, attribute);
+  const step = `${target}.${attribute}`;
+  if (source === undefined || walk.inProgress.has(step)) return undefined;
+  walk.inProgress.add(step);
+  try {
+    const spelled = walk.spelled?.length;
+    const part = await inputForm(source.value, walk);
+    const { form } = part;
+    const readsSecret =
+      mentionsDynamicReference(canonicalJson(form)) ||
+      walk.spelled?.length !== spelled ||
+      (walk.sources.passedSecretMacs?.readBy(source.value).length ?? 0) > 0;
+    if (!readsSecret) return undefined;
+    walk.echoed.push({
+      logicalId: target,
+      property: Object.hasOwn(properties as object, attribute)
+        ? attribute
+        : attribute.split('.')[0]!,
+    });
+    return {
+      form: await publicValuesIn(form, walk),
+      concrete: false,
+      ...(walk.provesRepeats === true && proof(walk, () => isProven(part))),
+    };
+  } catch (error) {
+    if (error instanceof UnknownInput) return undefined;
+    throw error;
+  } finally {
+    walk.inProgress.delete(step);
+  }
+}
+
+/** The reader's own text never spells the producer's public references, so their values go in. */
+async function publicValuesIn(form: unknown, walk: Walk): Promise<unknown> {
+  if (typeof form === 'string') {
+    let out = '';
+    let from = 0;
+    for (const { start, end } of dynamicReferenceSpans(form)) {
+      const token = form.slice(start, end);
+      if (!mentionsDynamicReferenceTo(token, 'ssm')) continue;
+      const read = await resolvedInput(token, walk);
+      if (!read.concrete || mentionsDynamicReference(canonicalJson(read.form))) continue;
+      out += form.slice(from, start) + canonicalJson([token.slice(2, -2), read.form]);
+      from = end;
+    }
+    return out + form.slice(from);
+  }
+  if (Array.isArray(form)) {
+    const out: unknown[] = [];
+    for (const item of form) out.push(await publicValuesIn(item, walk));
+    return out;
+  }
+  if (!isPlainObject(form)) return form;
+  const text = intrinsicKey(form) === undefined ? undefined : evaluatedString(form);
+  if (text !== undefined && mentionsDynamicReferenceTo(text, 'ssm')) {
+    return publicValuesIn(text, walk);
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(form)) out[key] = await publicValuesIn(item, walk);
+  return out;
 }
 
 async function nameInput(name: string, node: unknown, walk: Walk): Promise<InputForm> {
@@ -677,13 +781,15 @@ export async function inputForm(value: unknown, from: Walk): Promise<InputForm> 
       ) {
         return { form: value, concrete: false };
       }
+      let named = getAttAttribute(operand, target);
       if (Array.isArray(operand) && operand.length > 1 && typeof operand[1] !== 'string') {
         const attribute = await inputForm(operand[1], walk);
         if (!attribute.concrete) {
           return { form: { [key]: [operand[0], attribute.form] }, concrete: false };
         }
+        if (typeof attribute.form === 'string') named = attribute.form;
       }
-      return nameInput(target, value, walk);
+      return (await repeatedPropertyInput(target, named, walk)) ?? nameInput(target, value, walk);
     }
     case 'Fn::If': {
       if (!Array.isArray(operand) || typeof operand[0] !== 'string') {
@@ -704,55 +810,16 @@ export async function inputForm(value: unknown, from: Walk): Promise<InputForm> 
       return inputForm(verdict ? operand[1] : operand[2], walk);
     }
     case 'Fn::Sub': {
-      const text = Array.isArray(operand) ? operand[0] : operand;
-      if (typeof text !== 'string') {
-        const args = await inputForm(operand, walk);
-        return { form: { [key]: args.form }, concrete: false };
+      const outer = walk.echoed;
+      if (outer === undefined) return subInput(operand, walk);
+      const own: RepeatedProperty[] = [];
+      walk.echoed = own;
+      try {
+        return await subInput(operand, walk);
+      } finally {
+        outer.push(...own);
+        walk.echoed = outer;
       }
-      const explicit = Array.isArray(operand) && isPlainObject(operand[1]) ? operand[1] : {};
-      const named = subPlaceholders(text);
-      const inner: Walk = { ...walk, joined: true };
-      const vars =
-        intrinsicKey(explicit) === undefined
-          ? await objectForm(explicit, inner, (name) => named.includes(name))
-          : await inputForm(explicit, inner);
-      const placeholders: Array<[string, unknown]> = [];
-      let concrete =
-        vars.concrete && (walk.tokensConcrete === true || !mentionsDynamicReference(text));
-      let proven = walk.covered !== undefined && isProven(vars) && !joinsReference(operand, walk);
-      for (const name of named) {
-        if (Object.hasOwn(explicit, name)) continue;
-        const dot = name.indexOf('.');
-        const part =
-          dot > 0 && !name.startsWith('AWS::') && isNestedStackRow(name.slice(0, dot), walk)
-            ? await nestedOutputInput(
-                name.slice(0, dot),
-                name.slice(dot + 1),
-                { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
-                walk
-              )
-            : dot > 0 && !name.startsWith('AWS::')
-              ? Object.hasOwn(walk.resources, name.slice(0, dot)) &&
-                !hasOpaqueAttributes(name.slice(0, dot), walk)
-                ? await nameInput(
-                    name.slice(0, dot),
-                    { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
-                    walk
-                  )
-                : {
-                    form: { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
-                    concrete: false,
-                  }
-              : await nameInput(name, { Ref: name }, walk);
-        placeholders.push([name, part.form]);
-        concrete &&= part.concrete;
-        proven &&= walk.covered !== undefined && isProven(part);
-      }
-      return {
-        form: { [key]: [text, vars.form, Object.fromEntries(placeholders)] },
-        concrete,
-        ...proof(walk, () => proven),
-      };
     }
     case 'Fn::ImportValue':
     case 'Fn::GetStackOutput':
@@ -801,6 +868,68 @@ export async function inputForm(value: unknown, from: Walk): Promise<InputForm> 
       };
     }
   }
+}
+
+async function subInput(operand: unknown, walk: Walk): Promise<InputForm> {
+  const text = Array.isArray(operand) ? operand[0] : operand;
+  if (typeof text !== 'string') {
+    const args = await inputForm(operand, walk);
+    return { form: { 'Fn::Sub': args.form }, concrete: false };
+  }
+  const explicit = Array.isArray(operand) && isPlainObject(operand[1]) ? operand[1] : {};
+  const named = subPlaceholders(text);
+  const inner: Walk = { ...walk, joined: true };
+  const vars =
+    intrinsicKey(explicit) === undefined
+      ? await objectForm(explicit, inner, (name) => named.includes(name))
+      : await inputForm(explicit, inner);
+  const placeholders: Array<[string, unknown]> = [];
+  let concrete = vars.concrete && (walk.tokensConcrete === true || !mentionsDynamicReference(text));
+  let proven = walk.covered !== undefined && isProven(vars) && !joinsReference(operand, walk);
+  for (const name of named) {
+    if (Object.hasOwn(explicit, name)) continue;
+    const dot = name.indexOf('.');
+    const part =
+      dot > 0 && !name.startsWith('AWS::') && isNestedStackRow(name.slice(0, dot), walk)
+        ? await nestedOutputInput(
+            name.slice(0, dot),
+            name.slice(dot + 1),
+            { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
+            walk
+          )
+        : dot > 0 && !name.startsWith('AWS::')
+          ? Object.hasOwn(walk.resources, name.slice(0, dot)) &&
+            !hasOpaqueAttributes(name.slice(0, dot), walk)
+            ? await inputForm({ 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] }, walk)
+            : {
+                form: { 'Fn::GetAtt': [name.slice(0, dot), name.slice(dot + 1)] },
+                concrete: false,
+              }
+          : await nameInput(name, { Ref: name }, walk);
+    placeholders.push([name, part.form]);
+    concrete &&= part.concrete;
+    proven &&= walk.covered !== undefined && isProven(part);
+  }
+  if ((walk.echoed?.length ?? 0) > 0) {
+    const forms = { ...Object.fromEntries(placeholders), ...(vars.form as object) };
+    return { form: joinOfSub(text, forms), concrete: false, ...proof(walk, () => proven) };
+  }
+  return {
+    form: { 'Fn::Sub': [text, vars.form, Object.fromEntries(placeholders)] },
+    concrete,
+    ...proof(walk, () => proven),
+  };
+}
+
+/** A `${` in the text of a `Fn::Sub` counts as a possible reference, and a joined list has none. */
+function joinOfSub(text: string, forms: Record<string, unknown>): unknown {
+  const parts = text.split(/(\$\{[^}]*\})/).map((part) => {
+    const name = /^\$\{([^}]*)\}$/.exec(part)?.[1];
+    if (name === undefined) return part;
+    if (name.startsWith('!')) return `\${${name.slice(1)}}`;
+    return Object.hasOwn(forms, name) ? forms[name] : { Ref: name };
+  });
+  return { 'Fn::Join': ['', parts] };
 }
 
 export function newWalk(

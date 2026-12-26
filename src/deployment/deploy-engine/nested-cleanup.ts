@@ -42,7 +42,8 @@ import { carryReadOutputs } from './state-persist.js';
 import { retiredNameGenerationsAfter } from '../../state/name-generation.js';
 import type { QueuedRemovalMode, RemovalCleanup } from './execute/cleanup-removals.js';
 import { withPendingChildDeletesSettled } from '../../provisioning/providers/nested-stack/shared.js';
-import { heldKeyUserNames } from './credential-held-superseded.js';
+import { noteOwedNestedStacks } from './owed-credential-copies.js';
+import { asHeld, heldKeyUserNames } from './credential-held-superseded.js';
 import { RemovalMarking } from './execute/removal-marker.js';
 
 export async function runCleanupPhase(
@@ -79,7 +80,7 @@ export async function runCleanupPhase(
   if (removals !== undefined && sendable.length < carried.length) {
     holdRemovalsOfKeptRows(keptRows, removals);
   }
-  keepUsersOfHeldKeys(engine, keptRows);
+  keepUsersOfHeldKeys(engine, asHeld(keptRows));
   const retryCarried =
     sendable.length === 0
       ? undefined
@@ -149,7 +150,7 @@ export function holdRemovalsOfKeptRows(
       if (namesRetainedTarget(retained, removal)) uses.push(removal.logicalId);
     }
     // A user owning a kept key is not deleted while that key exists.
-    for (const userName of heldKeyUserNames([row])) {
+    for (const userName of heldKeyUserNames(asHeld([row]))) {
       for (const removal of removals.removals) {
         if (
           removal.resourceType === 'AWS::IAM::User' &&
@@ -214,6 +215,7 @@ export async function runOrQueueCleanups(
   rootRecords?: Record<string, ResourceState>,
   queuedBelow = 0
 ): Promise<boolean> {
+  if (rootRecords !== undefined) noteOwedNestedStacks(stackName, rootRecords, nestedCleanups);
   const held =
     engine.options.parentStackInfo === undefined ? engine.options.consumerCleanupQueue : undefined;
   if (nestedCleanups !== undefined && held !== undefined && nestedCleanups.size > 0) {
@@ -342,6 +344,7 @@ async function runQueuedNestedCleanup(
   context: NestedCleanupContext,
   removals: RemovalCleanup | undefined
 ): Promise<NestedCleanupOutcome> {
+  engine.replacementRun.owedReadersAbove = context.owedReaders ?? [];
   const region = engine.stackRegion;
   const display = displayStackName(stackName);
   const kind = engine.options.parentStackInfo === undefined ? 'stack' : 'nested stack';

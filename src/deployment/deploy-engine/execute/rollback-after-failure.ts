@@ -1,3 +1,4 @@
+import type { SecretResend } from '../../../types/state/resource-state.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
   performRollback,
@@ -25,6 +26,14 @@ import { deleteKeptKeyCommand } from '../../stack-access-keys.js';
 import type { SettledNestedRows } from '../../nested-child-journal.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import type { RolledBackCreate } from '../../../state/name-generation.js';
+import { owesSecret, secretResendOf } from '../../secret-resends.js';
+import { returnsOtherText } from '../../moved-source-reads.js';
+import { settleChildOutputGenerations } from '../output-generations.js';
+import {
+  leavesHiddenMoves,
+  restoredProducers,
+  unrevertedMoves,
+} from '../../rollback-executor/restored-producers.js';
 import { dropUnsettledMarks, recordUnsettledMarks } from './helpers.js';
 import {
   journalOwnUpdateMarks,
@@ -234,6 +243,8 @@ export async function rollbackFailedDeploy(
           failedOperations
         )
       : failedOperations;
+    settleChildOutputGenerations(engine, newResources);
+    const beforeRollback = { ...newResources };
     const etag = { current: currentEtag };
     rollbackSteps = rollbackStepSaves(
       engine,
@@ -271,6 +282,28 @@ export async function rollbackFailedDeploy(
     currentEtag = etag.current;
     replayedClean =
       rollbackResult.failures === 0 && rollbackResult.skipped === 0 && !rollbackResult.interrupted;
+    engine.secretsRun.owing =
+      owesSecret(newResources) || returnsOtherText(completedOperations, newResources);
+    engine.secretsRun.updatesUndone =
+      replayedClean &&
+      !engine.secretsRun.updateInDoubt &&
+      !leavesHiddenMoves(completedOperations, rollbackResult.putBack);
+    for (const id of restoredProducers(
+      completedOperations,
+      beforeRollback,
+      newResources,
+      rollbackResult.putBack,
+      rollbackResult.leftAsHeld
+    )) {
+      engine.secretsRun.owedReaders.delete(id);
+    }
+    for (const op of completedOperations) {
+      const left = unrevertedMoves(op).flatMap(([key]): Array<[string, SecretResend]> => {
+        const mark = secretResendOf(newResources[op.logicalId], key);
+        return mark === undefined ? [] : [[key, mark]];
+      });
+      if (left.length > 0) engine.secretsRun.unrevertedReaders.set(op.logicalId, new Map(left));
+    }
     // A skipped op was not reverted, so its journal segment must be kept.
     autoRollbackClean =
       autoRollbackJournaled &&

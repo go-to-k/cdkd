@@ -1,5 +1,11 @@
 import { withRegeneratedSecrets } from './rollback-executor/regenerated-scope.js';
 import { replayProducerRegionEvidence } from './rollback-executor/replay-secrets.js';
+import { getNestedRevertRun } from './nested-child-journal.js';
+import { withoutRestoredResends } from './secret-resends.js';
+import {
+  markUnrevertedReaders,
+  restoredProducers,
+} from './rollback-executor/restored-producers.js';
 import { replayRollbackUnbound } from './rollback-executor/replay-completed.js';
 import { replayFailedOperationsUnbound } from './rollback-executor/replay-failed.js';
 import {
@@ -77,7 +83,39 @@ export async function replayRollback(
             completedOps: args[0],
             ...args[3].ccCreateHistory,
           }),
-          () => replayRollbackUnbound(...args)
+          async () => {
+            const [ops, records] = args;
+            const before = { ...records };
+            const result = await replayRollbackUnbound(...args);
+            const restored = restoredProducers(
+              ops,
+              before,
+              records,
+              result.putBack,
+              result.leftAsHeld
+            );
+            const replayed = { ...records };
+            markUnrevertedReaders(ops, before, records, restored, result.leftAsHeld);
+            const revert = getNestedRevertRun();
+            for (const id of restored) revert?.restored.add(id);
+            // Its own journal tells what a nested stack that failed still holds.
+            const inDoubt = new Set(
+              (args[4]?.failedOperations ?? []).flatMap((op) =>
+                op.resourceType === 'AWS::CloudFormation::Stack' &&
+                op.refusedByAws !== true &&
+                revert?.undone.has(op.logicalId) !== true
+                  ? [op.logicalId]
+                  : []
+              )
+            );
+            for (const [id, record] of restored.size > 0 ? Object.entries(records) : []) {
+              const kept = (key: string): boolean =>
+                inDoubt.has(id) || args[4]?.keepsMark?.(id, key) === true;
+              records[id] = withoutRestoredResends(record, restored, kept);
+            }
+            const marked = Object.keys(records).some((id) => records[id] !== replayed[id]);
+            return marked ? { ...result, marked: true } : result;
+          }
         )
     )
   );

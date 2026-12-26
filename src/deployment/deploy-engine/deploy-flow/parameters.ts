@@ -4,11 +4,18 @@ import { freshNoEchoParameters } from '../masking.js';
 import { noEchoValueAndSplitPieceBag } from '../masking.js';
 import { poisonRenderedSpellingsCollidingIn } from '../../intrinsic-resolver/parameter-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { isNoEchoDeclared } from '../../noecho-declared.js';
 import { parameterInputsFor } from '../../masked-property-fingerprints.js';
 import { childTemplateLoader } from '../../nested-output-templates.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
 import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
-import { carriesInheritedRedaction } from '../../secret-redaction.js';
+import {
+  carriesInheritedRedaction,
+  dynamicReferenceTokens,
+  MIN_NEEDLE_LENGTH,
+} from '../../secret-redaction.js';
+import { printingCorpusOf } from '../../secret-redaction/log-only.js';
+import { noteUnsourcedSecret } from '../../secret-redaction/masked-sources.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
@@ -73,6 +80,20 @@ export function settleParameters(
   );
   engine.secretsRun.fingerprintNoEchoValues = backfillNoEchoValues;
   engine.secretsRun.noEchoSplitPieces = noEchoValueAndSplitPieceBag(template, parameterValues);
+  for (const bag of [backfillNoEchoValues, engine.secretsRun.noEchoSplitPieces]) {
+    for (const value of bag === undefined ? [] : printingCorpusOf(bag).keys()) {
+      noteUnsourcedSecret(value);
+    }
+  }
+  // Text beside a reference in a parameter may be a password written out.
+  for (const [name, value] of Object.entries(parameterValues ?? {})) {
+    if (typeof value !== 'string' || !value.includes('{{resolve:')) continue;
+    const shortest = isNoEchoDeclared(template.Parameters?.[name]?.NoEcho) ? 1 : MIN_NEEDLE_LENGTH;
+    dynamicReferenceTokens(value)
+      .reduce((texts, token) => texts.flatMap((text) => text.split(token)), [value])
+      .filter((text) => text.length >= shortest)
+      .forEach(noteUnsourcedSecret);
+  }
   // Decide from the REAL values so the diff (redacted bag) and provisioning fingerprints agree.
   engine.secretsRun.fingerprintParameters = parameterInputsFor({
     template,
@@ -97,6 +118,8 @@ async function readHeldNoEcho(
   const values = new Map<string, unknown>();
   const failed = new Map<string, Error>();
   const secure: string[] = [];
+  // The text is hidden too, so no record may name it.
+  for (const text of own.values()) noteUnsourcedSecret(text);
   // A parameter that only a condition reads is compared as text.
   const read = heldNoEchoReadBy([template.Resources, template.Outputs], own, undefined);
   await Promise.all(

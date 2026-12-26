@@ -176,17 +176,17 @@ const KINDS: Record<string, Kind> = {
     secret: Buffer.from('alphaalpha-alphaone').toString('base64'),
     rotates: 'long',
   },
-  'NoEcho parameter': { value: { Ref: 'Pw' }, secret: 'noechopw-4242' },
+  'NoEcho parameter': { value: { Ref: 'Pw' }, secret: 'noechopw-wq42' },
   'short NoEcho parameter': { value: { Ref: 'Pin' }, secret: 'k9X' },
   'short piece': { value: piece(ref('shortpiece')), secret: 'w6V', rotates: 'shortpiece' },
   'short piece of a NoEcho parameter': { value: piece({ Ref: 'Pp' }), secret: 'j5U' },
   'value that ends its text': { value: ref('breaker'), secret: 'tail9999', rotates: 'breaker' },
   'NoEcho value that ends its text': { value: { Ref: 'Pb' }, secret: 'tail8888' },
-  'piece of a NoEcho parameter': { value: piece({ Ref: 'Pw' }), secret: '4242' },
+  'piece of a NoEcho parameter': { value: piece({ Ref: 'Pw' }), secret: 'wq42' },
 };
 const EXTRA = {
   Parameters: {
-    Pw: { Type: 'String', NoEcho: true, Default: 'noechopw-4242' },
+    Pw: { Type: 'String', NoEcho: true, Default: 'noechopw-wq42' },
     Pin: { Type: 'String', NoEcho: true, Default: 'k9X' },
     Pb: { Type: 'String', NoEcho: true, Default: 'q","leak":"tail8888' },
     Pe: { Type: 'String', NoEcho: true, Default: '' },

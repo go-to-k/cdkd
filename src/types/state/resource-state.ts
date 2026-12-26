@@ -6,6 +6,30 @@ export interface SameContentVersion {
   earlier: string[];
 }
 
+export interface SecretResend {
+  /** `moved`: the secret is proven another one than the resource was sent. */
+  move: 'moved' | 'unknown';
+  /** The producers whose rollback clears the mark; absent, only a send does. */
+  producers?: string[];
+}
+
+/**
+ * How a masked text is rebuilt: public text, a secret reference at the version it was read at, a
+ * piece of either, its Base64, or these in a row. Never holds a secret or a digest of one.
+ */
+export type MaskedSource =
+  | string
+  | { ref: string; version: string; region?: string }
+  | { cut: [delimiter: string, index: number]; of: MaskedSource }
+  | { base64: MaskedSource }
+  | MaskedSource[];
+
+export interface MaskedLeafSource {
+  /** The position in the record: `attributes` or `properties` first. */
+  path: (string | number)[];
+  source: MaskedSource;
+}
+
 export interface ResourceState {
   physicalId: string;
 
@@ -188,8 +212,8 @@ export interface ResourceState {
   acceptedCreateOnlyDrops?: string[] | undefined;
 
   /**
-   * Hash of template text only for masked properties; refused when the text holds a secret
-   * literal, so it is no oracle for the secret.
+   * Hash of template text only, for properties holding a mask or a dynamic reference; refused when
+   * the text holds a secret literal, so it is no oracle for the secret.
    */
   maskedPropertyFingerprints?: Record<string, string> | undefined;
 
@@ -207,6 +231,18 @@ export interface ResourceState {
    * resolved, `NoEcho` or parent-passed value.
    */
   maskedPropertySpelledFingerprints?: Record<string, string> | undefined;
+
+  /** A nested stack's `outputGenerations` when this row last took its outputs. Absent = unknown. */
+  nestedOutputGenerations?: Record<string, string> | undefined;
+
+  /**
+   * Masked keys whose secret AWS may not hold: a send that failed, or a producer that moved without
+   * this reader. The next send clears them. Holds no value and no digest of one.
+   */
+  secretResends?: Record<string, SecretResend> | undefined;
+
+  /** What rebuilds each value stored as `***`. Absent for one no reference gives. */
+  maskedSources?: MaskedLeafSource[] | undefined;
 
   /**
    * KMS HMACs of last-sent NoEcho values. A failed update must drop its keys' entries; a send

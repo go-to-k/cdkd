@@ -505,6 +505,7 @@ export async function deployRefusalWarnings(
     replaceResources?: ReadonlySet<string>;
     knownConditions?: Readonly<Record<string, boolean>> | undefined;
     parameters?: Readonly<Record<string, unknown>> | undefined;
+    givesOutput?: ((row: string, attribute: string) => boolean) | undefined;
     resolveForRedactedReads?: (node: unknown, reads: RedactedAttributeRead[]) => Promise<unknown>;
     /** Collects the returned reasons that a deploy without flags may still not hit. */
     uncertain?: Set<string>;
@@ -606,6 +607,7 @@ export async function deployRefusalWarnings(
       changes,
       template: options.template,
       conditions: options.knownConditions,
+      gives: options.givesOutput,
       resolve: options.resolveForRedactedReads,
     });
     if (crossStackReads.length > 0) {

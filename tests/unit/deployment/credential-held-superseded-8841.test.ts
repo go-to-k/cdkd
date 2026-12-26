@@ -47,6 +47,7 @@ describe('a kept rotated key at a later deploy (#8841)', () => {
   const engine = () =>
     (shared ??= {
       stackRegion: 'us-east-1',
+      replacementRun: { owedReadersAbove: [] },
       logger: { debug: vi.fn(), info, warn, error: vi.fn() },
       stateBackend: { listStacks, getState: vi.fn() },
       providerRegistry: {

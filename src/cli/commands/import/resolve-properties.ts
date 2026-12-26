@@ -1,3 +1,4 @@
+import { withRepeatedPropertiesMasked } from '../../../deployment/secret-redaction/repeated-property.js';
 import { conditionSectionRefusal } from '../../../deployment/intrinsic-resolver/condition-section-refusals.js';
 import { resolvedThroughParameter } from '../../../deployment/secret-redaction/reference-provenance.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
@@ -199,6 +200,7 @@ export async function resolveImportedProperties(
     const recordedSecretValues = new Map<string, string>();
     const unresolvedProperties = resource.properties ?? {};
     let threw = false;
+    let resolvedProperties: Record<string, unknown> = {};
     try {
       // Record schema scalar types as deploy does, for drift; a secret-served key stays as
       // resolved, since redaction finds it by its text.
@@ -216,6 +218,7 @@ export async function resolveImportedProperties(
           },
         })
       ).properties;
+      resolvedProperties = resolved;
       // The same-generation claim holds only because this bag was just resolved by the resolver
       // that recorded recordedSecretValues.
       resource.properties =
@@ -263,6 +266,12 @@ export async function resolveImportedProperties(
         provenance: 'value-scan',
         secrets: recordedSecretValues,
       });
+      if (!threw) {
+        resource.attributes = withRepeatedPropertiesMasked(
+          { physicalId: resource.physicalId, properties: resolvedProperties },
+          { properties: resource.properties, attributes: resource.attributes }
+        ).attributes!;
+      }
     }
 
     // A throw refuses unconditionally: any narrower test based on the bag's contents can persist

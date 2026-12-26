@@ -86,5 +86,13 @@ export interface RedactedAttributeRead {
   readonly logicalId?: string;
   readonly key?: string;
   readonly declaredNoEcho?: true;
+  /** The `{{resolve:...}}` references the record holds and cdkd could not resolve, not a mask. */
+  readonly unresolvedReferences?: readonly string[];
+  /** An `Fn::Split` cut one of them, so nothing can resolve it any more. */
+  readonly cutReference?: true;
   readonly display: string;
+  /** Another stack's record names what the value was made from, but that secret version could not be read. */
+  versionUnread?: boolean;
+  /** The other stack is in another account: no run of this one can supply the value. */
+  crossAccount?: true;
 }

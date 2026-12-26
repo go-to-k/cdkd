@@ -1,18 +1,20 @@
-import { createOnlyReadFailed, createOnlyUnconfirmed } from './create-only-messages.js';
+import { takenFnIfArms } from '../../recreate-target-readers.js';
 import {
   heldKeyVerdicts,
-  heldRotationNote,
-  heldTextCreateOnlyWarning,
   withHeldMacs,
   leavesCustomResource,
   unreadHeldNoEcho,
 } from '../held-noecho.js';
-import { unfinishedChildSkippedWarning } from '../../unfinished-nested-children.js';
-import { type DeployEngine } from '../../deploy-engine.js';
-import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
+import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
+import { createOnlySameSecret, createOnlyUnconfirmed } from './create-only-messages.js';
+import {
+  ceilingVerdict,
+  referenceTextReader,
+  settleParameterKeys,
+} from './settle-parameter-keys.js';
 import { refuseUnaddressableUpdate } from './unaddressable-refusal.js';
 import { takeCurrentVersions } from '../../same-content-versions.js';
 import {
@@ -22,39 +24,44 @@ import {
 } from '../../../provisioning/property-coverage.js';
 import { hasAddressablePhysicalId } from '../../../state/malformed-resources-bag.js';
 import { CdkdError } from '../../../utils/error-handler.js';
-import { readsChangedProperties } from '../../../provisioning/changed-properties-consumers.js';
-import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { recordedProtectionEvidence } from '../../../provisioning/recorded-protection.js';
 import { convertScalars } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import {
-  type PropertyChange,
-  type ResourceChange,
-  type ResourceState,
-} from '../../../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
 import {
-  type FreshNoEchoCeilingVerdict,
   isReplacementCeiling,
   keyOrderFreeJson,
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
-import { earlierSentOf } from '../earlier-run.js';
-import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
 import {
-  unrecordedReferencesNote,
-  withRebaselinedFingerprints,
-  withSpelledBackfill,
+  maskedPropertyFingerprint,
+  maskedPropertyFingerprintsOf,
 } from '../../masked-property-fingerprints.js';
-import { withRefreshedReadVersions } from '../read-provenance-moved.js';
-import { readsProducerReplacedThisRun, setAtCoordinate } from './helpers.js';
+import { holdsNoSecretText } from '../../secret-redaction/consumed-references.js';
+import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
+import { readsOnlyReferenceParameters } from '../producer-moves.js';
+import {
+  noteSentVerdict,
+  rewrittenMovesOf,
+  secretMoveReadBy,
+  secretMovesOf,
+  secretRotationOf,
+  worstMove,
+  type SecretMove,
+} from '../sent-verdicts.js';
+import { suppliesSentReader } from '../owed-readers.js';
+import { secretResendOf } from '../../secret-resends.js';
+import { readsProducerReplacedThisRun } from './helpers.js';
 import { resolveUpdateInputs } from './resolve-inputs.js';
+import { markRepairedRecord } from './repeated-secret-repair.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
+import { leavesUnresolvedReads } from './unsent-credential-reads.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
 import {
   askGrantsBeyondPlan,
@@ -64,18 +71,30 @@ import {
 import {
   emptiedKeys,
   filledInByDeploy,
+  followsItsReads,
   holdsHiddenCreateOnly,
   isUnreadableInPlaceCeiling,
   nestedCeilingMoved,
   raiseResolvedCreateOnlyReplacements,
+  addUnplannedSecretMoves,
   readersReplacedWith,
+  withoutUnmovedCreateOnly,
 } from './create-only-moves.js';
-import { warnOfHiddenOutputs } from './hidden-outputs.js';
-import { differsOnlyByRotation } from './rotated-only.js';
 import { settleAsEarlierUpdate } from './earlier-verdict.js';
-import { unwrittenCreateOnlyRefusal } from './refusal-text.js';
-import { macWriteOnlyKeys, noEchoMacVerdicts } from './noecho-macs.js';
+import { staleKeyWarning, unwrittenCreateOnlyRefusal, warnHealSkipped } from './refusal-text.js';
+import { noEchoMacVerdicts, withStaleHeldValues } from './noecho-macs.js';
 import { keptNoEchoMacSink } from '../noecho-macs.js';
+import {
+  heldReaderKeys,
+  mustSendHeld,
+  noteProvenHeld,
+  noteUnsentUpdate,
+  noteUnmovedReads,
+  readsMovedUnread,
+  recordUnsentUpdate,
+  unfinishedOwesOnly,
+  warnUnrecordedReferences,
+} from './record-unsent.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
 import {
   generatedNameInScope,
@@ -147,7 +166,10 @@ export async function provisionUpdate(
     parameterCoordinates,
   } = resolved;
   const {
+    splitPieces,
     desiredForSkipCheck,
+    readsMovedVersion,
+    readAtOtherVersion,
     desiredForSkipCheckAsWritten,
     allowedForRecord,
     createOnlyEvidence,
@@ -160,6 +182,12 @@ export async function provisionUpdate(
     suppliesFreshMaskOnlyValue,
     provenanceUnchanged,
     recordMatchesDesired,
+    unprovenKeys,
+    secretKeys,
+    versionMoveOf,
+    rotationOf,
+    repairedRepeats,
+    newlyHidden,
     unsettledNames,
     movedAsWritten,
     applyAttributeOnlyUpdate,
@@ -175,7 +203,11 @@ export async function provisionUpdate(
     template,
     counts,
   });
-  const approveReplacementOf = late.approve;
+  const readMoveOf = (key: string): SecretMove =>
+    secretMoveReadBy(engine, desiredProps[key], conditions) ?? 'same';
+  const readsOther = (key: string): boolean =>
+    readAtOtherVersion(key) || resolved.readsOtherSecret(key);
+  const readsMove = (key: string): boolean => readMoveOf(key) !== 'same' || readsOther(key);
   // The migration deploy must take the echo readback before the no-change skip below can return.
   if (
     witnessMigrates &&
@@ -185,15 +217,18 @@ export async function provisionUpdate(
   ) {
     await readOnce();
   }
+  const owesOnly = unfinishedOwesOnly(change, currentResource, desiredProps);
   const unchangedApartFromHeal =
     !typeChanged &&
     lostChild === undefined &&
     recreateDirectionFor(engine.options, stackName, logicalId) === undefined &&
-    recordMatchesDesired &&
+    (recordMatchesDesired || owesOnly) &&
     unsettledNames.size === 0 &&
     !engine.replacementRun.resentUpdates.has(logicalId);
   const mayTakeNoChangeSkip =
     unchangedApartFromHeal &&
+    !readsMovedVersion &&
+    !readsMovedUnread(resolved, readMoveOf) &&
     change.nestedChildHeal !== true &&
     change.nestedStackTagsChanged !== true &&
     !(change.providerReplacement !== undefined && change.propertyChanges?.length === 0);
@@ -204,40 +239,27 @@ export async function provisionUpdate(
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
-  if (healRowReadsRedacted && change.nestedChildUnfinished === true) {
-    engine.logger.warn(unfinishedChildSkippedWarning(stackName, logicalId));
-  } else if (healRowReadsRedacted) {
-    engine.logger.warn(
-      safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
-    );
-  }
-  const unrecordedReferences =
-    engine.secretsRun.unrecordedReferences.get(logicalId) ?? new Map<string, boolean>();
-  // Nothing is sent, so nothing else records them.
-  const recordSpelledReferences = (): void => {
-    for (const key of unrecordedReferences.keys()) {
-      engine.logger.warn(unrecordedReferencesNote(logicalId, key, false));
-    }
-    const spelled = engine.secretsRun.perResourceSpelledFingerprints.get(logicalId);
-    if (spelled === undefined) return;
-    const record = stateResources[logicalId] ?? currentResource;
-    stateResources[logicalId] = withSpelledBackfill(record, spelled);
+  if (healRowReadsRedacted) warnHealSkipped(engine, stackName, change);
+  const leftUnsent = (): void => {
+    noteSentVerdict(engine, logicalId, new Map(), false);
+    if (counts) counts.skipped++;
   };
-  const noteUnsent = async (warned: (key: string) => boolean = () => false): Promise<void> => {
-    recordSpelledReferences();
-    await engine.earlier?.warnOfHiddenText?.(stateResources, logicalId);
-    const rows = (change.propertyChanges ?? []).filter(({ path }) => !warned(path));
-    warnOfHiddenOutputs(engine, logicalId, rows, currentResource, desiredProps, template);
+  const unsent = {
+    logicalId,
+    record: currentResource,
+    stateResources,
+    desiredProps,
+    sentAgain: resolved.sentAgain,
+    newlyHidden,
+    provenanceUnchanged,
+    judgedSplits: splitPieces.judged,
   };
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
-    if (!healRowReadsRedacted) {
-      await noteUnsent();
-    }
-    if (provenanceUnchanged.length > 0) {
-      stateResources[logicalId] = withRefreshedReadVersions(
-        stateResources[logicalId] ?? currentResource,
-        provenanceUnchanged
-      );
+    if (repairedRepeats) markRepairedRecord(currentResource);
+    if (!healRowReadsRedacted) await noteUnsentUpdate(engine, unsent);
+    if (!owesOnly) {
+      recordUnsentUpdate(engine, unsent);
+      noteUnmovedReads(engine, currentResource, logicalId, desiredProps, conditions);
     }
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);
@@ -246,12 +268,10 @@ export async function provisionUpdate(
     engine.logger.debug(
       safeMsg`Skipping ${logicalId}: no actual changes after intrinsic function resolution`
     );
-    if (counts) counts.skipped++;
-    return;
+    return leftUnsent();
   }
 
-  const heldKeys = heldKeyVerdicts(engine, {
-    logicalId,
+  const macInputs = {
     record: currentResource,
     templateProperties: desiredProps,
     sources: noEchoSources,
@@ -260,7 +280,18 @@ export async function provisionUpdate(
     staleCoordinates,
     movedAsWritten,
     unsettledNames,
-  });
+    current: engine.noEchoRun.noEchoMacs?.settled(),
+    inputBindings: engine.noEchoRun.noEchoMacInputBindings.get(logicalId),
+  };
+  const parametersHeld = (key: string): boolean => {
+    if (!pendingParameterLeaves.has(key)) return true;
+    const { confirmed, readsOther } = noEchoMacVerdicts({
+      ...macInputs,
+      candidates: new Set([key]),
+    });
+    return confirmed.has(key) || readsOther.has(key);
+  };
+  const heldKeys = heldKeyVerdicts(engine, { logicalId, ...macInputs });
   if (
     leavesCustomResource(engine, {
       logicalId,
@@ -272,16 +303,8 @@ export async function provisionUpdate(
         Object.keys(resolvedProps).every((key) => otherFreshAt(key).length === 0),
       verdicts: heldKeys,
       changedKeys: noEchoMacVerdicts({
+        ...macInputs,
         candidates: new Set(pendingParameterLeaves.keys()),
-        record: currentResource,
-        templateProperties: desiredProps,
-        sources: noEchoSources,
-        pendingParameterLeaves,
-        parameterCoordinates,
-        staleCoordinates,
-        movedAsWritten,
-        unsettledNames,
-        current: engine.noEchoRun.noEchoMacs?.settled(),
       }).changed,
     })
   ) {
@@ -292,16 +315,38 @@ export async function provisionUpdate(
       noEchoSources,
       heldKeys.keys()
     );
-    if (counts) counts.skipped++;
-    return;
+    return leftUnsent();
   }
   const unread = unreadHeldNoEcho(engine, desiredProps, conditions);
   if (unread !== undefined && [...unread.keys].some((key) => heldKeys.get(key) !== 'sent')) {
     throw unread.error;
   }
 
+  if (
+    await leavesUnresolvedReads(engine, {
+      stackName,
+      logicalId,
+      change,
+      resolved,
+      unsettledNames,
+      readMoveOf,
+      parametersHeld,
+      conditions,
+      stateResources,
+    })
+  ) {
+    return leftUnsent();
+  }
+
   // Never send the mask; must stay AFTER the no-change skip.
-  refuseUpdateRedactedReads(engine, stackName, logicalId, change, resolved, compared);
+  const markedUnsent = refuseUpdateRedactedReads(
+    engine,
+    stackName,
+    logicalId,
+    change,
+    resolved,
+    compared
+  );
 
   // Keep below the no-change skip and above every arm that hands the record to a provider.
   refuseUnaddressableUpdate(engine, stackName, logicalId, currentResource, oldResourceType);
@@ -322,6 +367,7 @@ export async function provisionUpdate(
   // `requiresReplacement` may be only a ceiling; NoEcho is recorded as `***`, so only an AWS
   // readback proves such a value unmoved.
   const noEchoHeldPaths = new Set<string>();
+  const readHeldPaths = new Set<string>();
   // Take before the block below lowers them. Use the SCHEMA: the diff flag misses write-only keys
   // and failed lookups.
   const isSchemaCreateOnly = (key: string): boolean =>
@@ -341,43 +387,17 @@ export async function provisionUpdate(
       )
       .map((pc) => pc.path)
   );
-  for (const key of staleUnprovableKeys) {
-    engine.logger.warn(
-      parameterCreateOnlyPaths.has(key)
-        ? safeMsg`${logicalId}.${key} is recorded masked and reads a parameter whose NoEcho was removed, also outside the value it fed, so cdkd cannot prove the key unchanged and treats it as unchanged: a change to that parameter is not applied there. To apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
-        : safeMsg`${logicalId}.${key} is recorded masked and reads a parameter whose NoEcho was removed, also outside the value it fed, so cdkd cannot prove the key unchanged from its record: the readback decides this key.`
-    );
-  }
+  for (const key of staleUnprovableKeys)
+    engine.logger.warn(staleKeyWarning(logicalId, key, parameterCreateOnlyPaths.has(key)));
   // Never sent, so keep the previous NoEcho MAC: each MAC must describe what was last sent.
   const keepMac = keptNoEchoMacSink(engine, logicalId, parameterCreateOnlyPaths);
   for (const key of parameterCreateOnlyPaths) keepMac(key);
-  const earlierText = new Map<string, Promise<unknown>>();
-  /** Whether AWS holds what an earlier cdkd sent for today's template: a reference as text. */
-  const liveHoldsReferenceText = async (
-    live: Record<string, unknown>,
-    key: string,
-    leaves: Parameters<typeof liveHoldsFreshLeaves>[3]
-  ): Promise<boolean> => {
-    if (engine.earlier === undefined) return false;
-    if (!earlierText.has(key)) {
-      earlierText.set(
-        key,
-        earlierSentOf(engine.earlier, stateResources, stackName, desiredProps[key]).catch(
-          () => undefined
-        )
-      );
-    }
-    const sent = await earlierText.get(key);
-    return (
-      sent !== undefined &&
-      liveHoldsFreshLeaves(
-        live,
-        resolved,
-        key,
-        leaves.map((leaf) => ({ ...leaf, plaintext: valueAtCoordinate(sent, leaf.path) }))
-      )
-    );
-  };
+  const liveHoldsReferenceText = referenceTextReader(engine, {
+    stateResources,
+    stackName,
+    desiredProps,
+    resolved,
+  });
   const createOnlyInputs = {
     engine,
     logicalId,
@@ -389,6 +409,41 @@ export async function provisionUpdate(
   };
   const producerReplaced = (property: string): boolean =>
     readsProducerReplacedThisRun(engine, template, logicalId, stateResources, property);
+  if (!typeChanged && splitPieces.proven.size > 0 && change.propertyChanges !== undefined) {
+    change.propertyChanges = await withoutUnmovedCreateOnly(
+      createOnlyInputs,
+      change.propertyChanges,
+      splitPieces.proven
+    );
+  }
+  const sameTextAsRecorded = (key: string): boolean =>
+    maskedPropertyFingerprintsOf(currentResource).get(key) ===
+    maskedPropertyFingerprint(desiredProps[key]);
+  /** Public text beside a secret, written as before: only the secret can have moved. */
+  const readsPublicPiece = (key: string): boolean => {
+    const source = desiredProps[key];
+    return (
+      typeof source === 'object' &&
+      source !== null &&
+      holdsNoSecretText(updateSecrets, source) &&
+      (!movedAsWritten(key) || readsOnlyReferenceParameters(source, context.parameters)) &&
+      sameTextAsRecorded(key)
+    );
+  };
+  const askUnplanned =
+    typeChanged || recreateDirectionFor(engine.options, stackName, logicalId) !== undefined
+      ? undefined
+      : await addUnplannedSecretMoves(
+          createOnlyInputs,
+          change,
+          (key) => readsMove(key) || secretResendOf(currentResource, key) !== undefined,
+          late.approve,
+          late.declinedError
+        );
+  const readsTell = (key: string): boolean =>
+    followsItsReads(currentResource.properties?.[key], resolvedProps[key]);
+  /** Create-only keys left with what AWS holds: no reader sees them move. */
+  const keptKeys = new Set(markedUnsent);
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
@@ -397,6 +452,11 @@ export async function provisionUpdate(
     replaceResourceIdsFor(engine.options.replaceResources, stackName)?.has(logicalId) === true;
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) {
     const lowered: PropertyChange[] = [];
+    const keepWithWarning = (pc: PropertyChange): void => {
+      keptKeys.add(pc.path);
+      noEchoHeldPaths.add(pc.path);
+      lowered.push({ ...pc, requiresReplacement: false });
+    };
     for (const row of change.propertyChanges) {
       const { provisionalReplacement: _provisional, ...asked } = row;
       const pc = forced ? asked : row;
@@ -422,6 +482,15 @@ export async function provisionUpdate(
         ...otherFreshAt(pc.path),
         ...(pendingParameterLeaves.get(pc.path) ?? []),
       ];
+      if (
+        !forced &&
+        !typeChanged &&
+        (resolved.sentAgain.has(pc.path) || readsPublicPiece(pc.path))
+      ) {
+        noEchoHeldPaths.add(pc.path);
+        lowered.push({ ...pc, requiresReplacement: false });
+        continue;
+      }
       if (!isReplacementCeiling(pc) && freshLeaves.length === 0) {
         lowered.push(pc);
         continue;
@@ -447,31 +516,48 @@ export async function provisionUpdate(
               }
             )
           : undefined;
-      if (moved && conditionalVerdict !== false) {
+      const owed = secretResendOf(currentResource, pc.path);
+      // Only the mark says so, and AWS may show the value.
+      const markedOnly =
+        owed !== undefined &&
+        !resolved.movedMasked.has(pc.path) &&
+        !nested &&
+        freshLeaves.length > 0 &&
+        sameTextAsRecorded(pc.path);
+      if (moved && !markedOnly && conditionalVerdict !== false) {
         warnWitnessReplacement(pc.path);
         lowered.push(pc);
         continue;
       }
+      const hidden =
+        freshLeaves.length === 0 && !nested && !typeChanged && readsMove(pc.path)
+          ? readsOther(pc.path)
+            ? 'moved'
+            : versionMoveOf(pc.path)
+          : 'same';
+      if (hidden === 'moved') {
+        lowered.push(pc);
+        continue;
+      }
+      if (hidden === 'unknown') {
+        engine.logger.warn(unprovenProducerWarning(logicalId, pc.path));
+        keptKeys.add(pc.path);
+        noEchoHeldPaths.add(pc.path);
+      }
       if (freshLeaves.length > 0 && !nested) {
-        // A Type change replaces anyway, and the record's provider describes the OLD type: no
-        // read.
+        // A Type change replaces anyway, and the record's provider describes the OLD type.
         if (typeChanged) {
           lowered.push(pc);
           continue;
         }
         const read = await readOnce();
-        let verdict: FreshNoEchoCeilingVerdict;
-        if ('failure' in read) {
-          verdict = read.failure;
-        } else if (!Object.prototype.hasOwnProperty.call(read.live, pc.path)) {
-          verdict = 'not-readable';
-        } else {
-          verdict =
-            liveHoldsFreshLeaves(read.live, resolved, pc.path, freshLeaves) ||
-            (await liveHoldsReferenceText(read.live, pc.path, freshLeaves))
-              ? 'held'
-              : 'differs';
-        }
+        const verdict = await ceilingVerdict(
+          read,
+          pc.path,
+          async (live) =>
+            liveHoldsFreshLeaves(live, resolved, pc.path, freshLeaves) ||
+            (await liveHoldsReferenceText(live, pc.path, freshLeaves))
+        );
         const parameterLeaves = pendingParameterLeaves.get(pc.path) ?? [];
         if (
           verdict === 'differs' &&
@@ -479,11 +565,38 @@ export async function provisionUpdate(
           !('failure' in read) &&
           liveHoldsFreshLeaves(read.live, resolved, pc.path, otherFreshAt(pc.path))
         ) {
-          engine.logger.warn(
-            safeMsg`${logicalId}.${pc.path} is a create-only property fed by a NoEcho parameter, and cdkd cannot confirm AWS holds its current value (differs). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
-          );
+          engine.logger.warn(createOnlyUnconfirmed(logicalId, pc.path, verdict, false));
+          keepWithWarning(pc);
+          continue;
+        }
+        const unread = !/^(held|differs)$/.test(verdict) && !forced && readsTell(pc.path);
+        const sameText = unread && (await resolved.sameText(pc.path));
+        const readMove = secretMoveReadBy(
+          engine,
+          desiredProps[pc.path],
+          conditions,
+          sameText ? secretRotationOf : undefined
+        );
+        const move = owed === undefined ? readMove : worstMove([owed.move, readMove ?? 'same']);
+        if (unread && parameterLeaves.length === 0 && move === 'same') {
           noEchoHeldPaths.add(pc.path);
           lowered.push({ ...pc, requiresReplacement: false });
+          continue;
+        }
+        // An older record does not show what moved, and AWS may hold a secret rotated since.
+        const unshown =
+          verdict === 'differs' &&
+          !forced &&
+          move === 'unknown' &&
+          !moved &&
+          compared.keptMasks.has(pc.path);
+        if (unshown || (unread && (move === 'unknown' || (sameText && move !== 'moved')))) {
+          const text =
+            move === 'unknown'
+              ? unprovenProducerWarning(logicalId, pc.path)
+              : createOnlySameSecret(logicalId, pc.path, verdict);
+          engine.logger.warn(text);
+          keepWithWarning(pc);
           continue;
         }
         if (verdict !== 'held') {
@@ -498,11 +611,13 @@ export async function provisionUpdate(
           safeMsg`${logicalId}.${pc.path} carries a NoEcho value AWS already holds: not replaced.`
         );
         noEchoHeldPaths.add(pc.path);
+        readHeldPaths.add(pc.path);
       }
       lowered.push({ ...pc, requiresReplacement: false });
     }
     change.propertyChanges = lowered;
   }
+  await askUnplanned?.();
   if (!typeChanged && !forced) {
     for (const pc of change.propertyChanges ?? []) {
       if (
@@ -517,192 +632,66 @@ export async function provisionUpdate(
     }
   }
 
-  const parameterSettledPaths = new Set<string>();
-  const parameterHeldKeys = new Set<string>();
-  const parameterUnreadablePaths: string[] = [];
-  // Only unreported keys may be settled by MACs: replays never send unreadable ones, so AWS cannot
-  // diverge from a MAC.
-  const parameterUnreportedPaths = new Set<string>();
-  if (pendingParameterLeaves.size > 0 && !typeChanged) {
-    // Only opted-in types make this extra readback; others re-send (performance first).
-    const consumerReadsBack =
-      readsChangedProperties(resourceType, awsEndpointOverrideActive()) &&
-      currentResource.provisionedBy !== 'cc-api' &&
-      [...pendingParameterLeaves.keys()].some(
-        (key) => !parameterCreateOnlyPaths.has(key) && otherFreshAt(key).length === 0
-      );
-    const mustRead = parameterCreateOnlyPaths.size > 0 || recordMatchesDesired || consumerReadsBack;
-    const read = mustRead ? await readOnce() : undefined;
-    const verdictAt = (key: string): FreshNoEchoCeilingVerdict => {
-      if (read === undefined) return 'not-readable';
-      if ('failure' in read) return read.failure;
-      if (!Object.prototype.hasOwnProperty.call(read.live, key)) return 'not-readable';
-      return liveHoldsFreshLeaves(read.live, resolved, key, pendingParameterLeaves.get(key) ?? [])
-        ? 'held'
-        : 'differs';
-    };
-    const rotatedOnly = async (key: string): Promise<boolean> =>
-      read !== undefined &&
-      !('failure' in read) &&
-      (await differsOnlyByRotation(engine, {
-        logicalId,
-        stackName,
-        key,
-        record: currentResource,
-        resources: stateResources,
-        live: read.live,
-        leaves: pendingParameterLeaves.get(key) ?? [],
-        noEcho: noEchoSources,
-        template: context.template,
-        expression: desiredProps[key],
-      }));
-    const rotatedKeys: string[] = [];
-    const lowered: PropertyChange[] = [];
-    late.replacedAnyway =
-      recreateDirectionFor(engine.options, stackName, logicalId) !== undefined ||
-      lostWithParent !== undefined ||
-      (change.propertyChanges ?? []).some(
-        (other) =>
-          other.requiresReplacement &&
-          (!parameterCreateOnlyPaths.has(other.path) || movedAsWritten(other.path))
-      );
-    for (const pc of change.propertyChanges ?? []) {
-      if (!parameterCreateOnlyPaths.has(pc.path)) {
-        lowered.push(pc);
-        continue;
-      }
-      const moved = movedAsWritten(pc.path);
-      if (moved) {
-        if (pc.requiresReplacement) warnWitnessReplacement(pc.path);
-        lowered.push(pc);
-        continue;
-      }
-      let verdict = verdictAt(pc.path);
-      const held = heldKeys.get(pc.path);
-      if (
-        verdict === 'differs' &&
-        held === undefined &&
-        read !== undefined &&
-        !('failure' in read) &&
-        (await liveHoldsReferenceText(
-          read.live,
-          pc.path,
-          pendingParameterLeaves.get(pc.path) ?? []
-        ))
-      ) {
-        verdict = 'held';
-      }
-      if (held !== undefined && held !== 'changed' && verdict !== 'held') {
-        if (held === 'sent') {
-          if (verdict === 'differs') rotatedKeys.push(pc.path);
-        } else if (held === 'text' || verdict === 'differs') {
-          engine.logger.warn(heldTextCreateOnlyWarning(logicalId, pc.path, held === 'text'));
-        }
-        if (held === 'sent' || held === 'text' || verdict === 'differs') {
-          parameterSettledPaths.add(pc.path);
-          lowered.push({ ...pc, requiresReplacement: false });
-          continue;
-        }
-      }
-      if (verdict === 'read-failed') {
-        const denied = read !== undefined && 'failure' in read ? read.denied : undefined;
-        throw createOnlyReadFailed(logicalId, pc.path, denied);
-      }
-      if (verdict === 'held') {
-        parameterHeldKeys.add(pc.path);
-        engine.logger.debug(
-          safeMsg`${logicalId}.${pc.path} carries a NoEcho parameter value AWS already holds: not replaced.`
-        );
-      } else if (
-        verdict === 'differs' &&
-        provenChangedAt(pc.path, read) &&
-        !(await rotatedOnly(pc.path)) &&
-        (await approveReplacementOf(pc, () => readersReplacedWith(createOnlyInputs, change, [pc])))
-      ) {
-        // Log the id, path and cause only, never the value.
-        engine.logger.warn(
-          safeMsg`${logicalId}.${pc.path} is a create-only property fed by a NoEcho parameter, and AWS, which reports it exactly, holds a different value: ${logicalId} is replaced.`
-        );
-        lowered.push({ ...pc, requiresReplacement: true });
-        if (!late.replacedAnyway) engine.replacementRun.replacedFromInPlaceRow.add(logicalId);
-        continue;
-      } else {
-        // Never replace on a readback's word alone: a provider may normalize what it echoes.
-        const staleOnly = staleCoordinates.some((coordinate) => coordinate[0] === pc.path);
-        if (
-          verdict === 'differs' &&
-          provenChangedAt(pc.path, read) &&
-          !(await rotatedOnly(pc.path))
-        ) {
-          late.declined.add(pc.path);
-        }
-        const why = verdict === 'differs' ? late.differsWhy(pc.path) : verdict;
-        engine.logger.warn(createOnlyUnconfirmed(logicalId, pc.path, why, staleOnly));
-      }
-      parameterSettledPaths.add(pc.path);
-      lowered.push({ ...pc, requiresReplacement: false });
-    }
-    if (change.propertyChanges !== undefined) change.propertyChanges = lowered;
-    if (read !== undefined) {
-      for (const key of pendingParameterLeaves.keys()) {
-        if (parameterCreateOnlyPaths.has(key)) continue;
-        if (otherFreshAt(key).length > 0) continue;
-        const verdict = verdictAt(key);
-        const held = heldKeys.get(key);
-        if (verdict === 'held') {
-          parameterSettledPaths.add(key);
-          parameterHeldKeys.add(key);
-        } else if (verdict === 'differs' && held === undefined && (await rotatedOnly(key))) {
-          rotatedKeys.push(key);
-          parameterSettledPaths.add(key);
-        } else if (held === 'sent') {
-          if (verdict === 'differs') rotatedKeys.push(key);
-          parameterSettledPaths.add(key);
-        } else if (verdict === 'not-readable') {
-          if (held === 'no-mac') engine.noEchoRun.unprovenHeldKeys.add(`${logicalId}.${key}`);
-          parameterUnreadablePaths.push(key);
-          parameterUnreportedPaths.add(key);
-        }
-      }
-      if (rotatedKeys.length > 0 && unread === undefined) {
-        engine.logger.info(heldRotationNote(logicalId, rotatedKeys.sort()));
-      }
-    } else if (
-      engine.noEchoRun.noEchoMacs?.settled() !== undefined &&
-      currentResource.noEchoValueMacs !== undefined
-    ) {
-      const writeOnly = await macWriteOnlyKeys(resourceType, engine.noEchoRun.macWriteOnlyLookups);
-      for (const key of pendingParameterLeaves.keys()) {
-        if (parameterCreateOnlyPaths.has(key) || otherFreshAt(key).length > 0) continue;
-        if (writeOnly?.has(key) === true) parameterUnreportedPaths.add(key);
-      }
-    }
-  }
+  const mayHold =
+    mayTakeNoChangeSkip &&
+    !suppliesSentReader(logicalId, engine.replacementRun.plan, template, conditions);
+  const held = await heldReaderKeys(engine, logicalId, currentResource, resolved, {
+    source: (key) => takenFnIfArms(desiredProps[key], conditions ?? {}),
+    leavesAt: otherFreshAt,
+    settled: (key) => noEchoHeldPaths.has(key) || pendingParameterLeaves.has(key),
+    versionMoveOf,
+    readOnce,
+    mayHold,
+  });
+  if (mayHold) for (const key of [...held.byText, ...held.byRead]) noEchoHeldPaths.add(key);
+  for (const key of held.byRead) readHeldPaths.add(key);
+
+  const {
+    parameterSettledPaths,
+    parameterHeldKeys,
+    parameterUnreadablePaths,
+    readBackOther,
+    parameterUnreportedPaths,
+  } = await settleParameterKeys(engine, {
+    typeChanged,
+    stackName,
+    logicalId,
+    change,
+    resourceType,
+    currentResource,
+    stateResources,
+    desiredProps,
+    pendingParameterLeaves,
+    parameterCreateOnlyPaths,
+    otherFreshAt,
+    recordMatchesDesired,
+    readOnce,
+    resolved,
+    noEchoSources,
+    context,
+    late,
+    lostWithParent,
+    movedAsWritten,
+    warnWitnessReplacement,
+    heldKeys,
+    liveHoldsReferenceText,
+    provenChangedAt,
+    createOnlyInputs,
+    staleCoordinates,
+    keptKeys,
+    unread,
+  });
 
   const {
     confirmed: macConfirmedPaths,
     changed: macChangedPaths,
     readsOther: macReadsOther,
-  } = noEchoMacVerdicts({
-    candidates: parameterUnreportedPaths,
-    record: currentResource,
-    templateProperties: desiredProps,
-    sources: noEchoSources,
-    pendingParameterLeaves,
-    parameterCoordinates,
-    staleCoordinates,
-    movedAsWritten,
-    unsettledNames,
-    current: engine.noEchoRun.noEchoMacs?.settled(),
-    inputBindings: engine.noEchoRun.noEchoMacInputBindings.get(logicalId),
-  });
+  } = noEchoMacVerdicts({ ...macInputs, candidates: parameterUnreportedPaths });
   for (const key of macConfirmedPaths) parameterSettledPaths.add(key);
-  if (macConfirmedPaths.size > 0 || macChangedPaths.size > 0) {
-    const decided = parameterUnreadablePaths.filter(
-      (key) => !macConfirmedPaths.has(key) && !macChangedPaths.has(key)
-    );
-    parameterUnreadablePaths.splice(0, parameterUnreadablePaths.length, ...decided);
-  }
+  const undecided = parameterUnreadablePaths.filter(
+    (key) => !macConfirmedPaths.has(key) && !macChangedPaths.has(key)
+  );
+  parameterUnreadablePaths.splice(0, parameterUnreadablePaths.length, ...undecided);
   if (macConfirmedPaths.size > 0) {
     engine.logger.debug(
       safeMsg`${logicalId}: ${[...macConfirmedPaths].sort().join(', ')} carry the NoEcho parameter values they were last sent (their MACs match): not re-sent`
@@ -719,12 +708,50 @@ export async function provisionUpdate(
     );
   }
 
-  // Without this skip, a type with no update API (Lambda LayerVersion) gets replaced. Never skip a
-  // recreate target.
+  // Without this, a type with no update API (LayerVersion) is replaced. Not for a recreate target.
   const confirmedPaths = new Set([...noEchoHeldPaths, ...parameterSettledPaths]);
+  const fedByParameters = noEchoMacVerdicts({
+    ...macInputs,
+    candidates: new Set(pendingParameterLeaves.keys()),
+  });
+  const provenSame = new Set([...macConfirmedPaths, ...fedByParameters.confirmed, ...held.byText]);
+  for (const key of fedByParameters.readsOther) {
+    if (await resolved.inputsUnmoved(key)) provenSame.add(key);
+  }
+  const secretMoves = secretMovesOf(secretKeys, currentResource, {
+    kept: keptKeys,
+    unproven: unprovenKeys,
+    provenSame,
+    versionMoveOf,
+    movedAsWritten,
+    sameTextAsRecorded,
+    provenMoved: (key) =>
+      fedByParameters.changed.has(key) ||
+      readBackOther.has(key) ||
+      producerReplaced(key) ||
+      readMoveOf(key) === 'moved',
+  });
+  const rewritten = await rewrittenMovesOf(secretMoves, currentResource, {
+    rotationOf,
+    provenMoved: (key) => readBackOther.has(key) || producerReplaced(key),
+    readRotationOf: (key) =>
+      secretMoveReadBy(engine, desiredProps[key], conditions, secretRotationOf) ?? 'same',
+  });
+  noteSentVerdict(engine, logicalId, secretMoves, true, rewritten, keptKeys);
+  for (const key of parameterHeldKeys) engine.noEchoRun.noEchoMacKept.get(logicalId)?.delete(key);
+  const sentThoughHeld =
+    mayTakeNoChangeSkip &&
+    mustSendHeld(engine, logicalId, {
+      moves: [...confirmedPaths].map((key) => secretMoves.get(key) ?? 'same'),
+      byMac: macConfirmedPaths.size > 0,
+      resources: stateResources,
+      template,
+      conditions,
+    });
   if (
     confirmedPaths.size > 0 &&
     mayTakeNoChangeSkip &&
+    !sentThoughHeld &&
     Object.keys(resolvedProps).every(
       (key) =>
         confirmedPaths.has(key) ||
@@ -734,49 +761,32 @@ export async function provisionUpdate(
     engine.logger.debug(
       safeMsg`Skipping ${logicalId}: AWS already holds every NoEcho value it carries, and nothing else changed`
     );
-    // Keys in `staleUnprovableKeys` keep stale leaves, or every later deploy reads them as moved
-    // and refuses.
-    const staleHeld = staleCoordinates.filter(
-      (coordinate) =>
-        typeof coordinate[0] === 'string' &&
-        parameterHeldKeys.has(coordinate[0]) &&
-        !staleUnprovableKeys.has(coordinate[0])
+    const held = withStaleHeldValues(currentResource, resolvedProps, {
+      // Keys in `staleUnprovableKeys` keep stale leaves, or every later deploy reads them as moved
+      // and refuses.
+      coordinates: staleCoordinates.filter(
+        ([key]) =>
+          typeof key === 'string' && parameterHeldKeys.has(key) && !staleUnprovableKeys.has(key)
+      ),
+      unmovedKeys: [...staleUnmovedKeys].filter((key) => parameterHeldKeys.has(key)),
+      inputs: engine.secretsRun.perResourceInputFingerprints.get(logicalId) ?? {},
+    });
+    if (held !== undefined) stateResources[logicalId] = held;
+    recordUnsentUpdate(engine, unsent);
+    noteProvenHeld(engine, currentResource, logicalId, provenSame, [
+      ...parameterHeldKeys,
+      ...readHeldPaths,
+    ]);
+    // AWS holds these values, so its answer serves a reader of this resource.
+    const positioned = engine.noEchoRun.noEchoPositionedValues;
+    positioned.set(
+      logicalId,
+      new Set([
+        ...(positioned.get(logicalId) ?? []),
+        ...[...confirmedPaths].map((key) => keyOrderFreeJson(resolvedProps[key])),
+      ])
     );
-    if (staleHeld.length > 0) {
-      let properties = currentResource.properties;
-      for (const coordinate of staleHeld) {
-        properties = setAtCoordinate(
-          properties,
-          coordinate,
-          valueAtCoordinate(resolvedProps, coordinate)
-        );
-      }
-      const remaining = (noEchoLeavesOf(currentResource) ?? []).filter(
-        (coordinate) =>
-          !staleHeld.some((stale) => keyOrderFreeJson(stale) === keyOrderFreeJson(coordinate))
-      );
-      const { noEchoLeaves: _dropped, ...rest } = currentResource;
-      const today = engine.secretsRun.perResourceInputFingerprints.get(logicalId) ?? {};
-      const restamped = Object.fromEntries(
-        [...staleUnmovedKeys]
-          .filter((key) => parameterHeldKeys.has(key) && Object.hasOwn(today, key))
-          .map((key) => [key, today[key]!])
-      );
-      stateResources[logicalId] = withRebaselinedFingerprints(
-        {
-          ...rest,
-          properties,
-          ...(remaining.length > 0 && { noEchoLeaves: remaining.map((c) => [...c]) }),
-        },
-        restamped
-      );
-    }
-    if (provenanceUnchanged.length > 0) {
-      stateResources[logicalId] = withRefreshedReadVersions(
-        stateResources[logicalId] ?? currentResource,
-        provenanceUnchanged
-      );
-    }
+    noteSentVerdict(engine, logicalId, secretMoves, false);
     const confirmedNow = [...heldKeys.keys()].filter((key) => parameterHeldKeys.has(key));
     if (confirmedNow.length > 0) {
       stateResources[logicalId] = withHeldMacs(
@@ -788,7 +798,7 @@ export async function provisionUpdate(
       );
     }
     // One that AWS did not confirm has its own warning.
-    await noteUnsent((key) => pendingParameterLeaves.has(key) && !parameterHeldKeys.has(key));
+    await noteUnsentUpdate(engine, unsent);
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);
@@ -799,9 +809,7 @@ export async function provisionUpdate(
   }
 
   if (unread !== undefined) throw unread.error;
-  for (const [key, shown] of unrecordedReferences) {
-    if (!shown) engine.logger.warn(unrecordedReferencesNote(logicalId, key, true));
-  }
+  warnUnrecordedReferences(engine, logicalId);
 
   if (recordMatchesDesired && parameterUnreadablePaths.length > 0) {
     engine.logger.info(
@@ -825,7 +833,7 @@ export async function provisionUpdate(
         confirmedPaths.has(key) ||
         (!emptied.has(key) && (pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0)) ||
         unsettledNames.has(key),
-      approve: approveReplacementOf,
+      approve: late.approve,
       declinedError: late.declinedError,
     });
   }
@@ -838,7 +846,7 @@ export async function provisionUpdate(
     currentResource,
     resolvedProps,
     replacing: typeChanged || change.propertyChanges?.some((pc) => pc.requiresReplacement) === true,
-    approveLate: approveReplacementOf,
+    approveLate: late.approve,
     uncountCrossPrefixKept: () => {
       if (late.crossPrefixRefused && counts?.crossPrefixKept !== undefined)
         counts.crossPrefixKept--;

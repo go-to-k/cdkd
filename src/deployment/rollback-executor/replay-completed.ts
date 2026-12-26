@@ -53,6 +53,7 @@ import {
   revertReferences,
 } from './plan.js';
 import { isReplacementOp, withRecreatedId } from './plan/classify.js';
+import { holdsReplayValues } from './types.js';
 import { safe, shownLogicalId } from './messages.js';
 import {
   forwardRevisionValues,
@@ -102,6 +103,8 @@ export async function replayRollbackUnbound(
      */
     inlinePolicyWriters?: RollbackInlinePolicyWriters;
     failedOperations?: readonly FailedOperation[] | undefined;
+    /** Whether a mark stays though its producers are put back: this replay does not undo its cause. */
+    keepsMark?: (logicalId: string, key: string) => boolean;
     onSuperseded?: (entry: SupersededResourceRecord) => void;
     onSupersededSettled?: (entry: SupersededResourceRecord) => void;
     movedIdCleanups?: MovedIdCleanupQueue;
@@ -408,7 +411,13 @@ export async function replayRollbackUnbound(
           };
     const action =
       op.changeType === 'UPDATE'
-        ? classifyRollbackOp(replayed, stateResources, orphanLogicalIds, movedView)
+        ? classifyRollbackOp(
+            replayed,
+            stateResources,
+            orphanLogicalIds,
+            movedView,
+            holdsReplayValues(ctx, op.logicalId)
+          )
         : '';
     const reverses = REVERSAL_ACTIONS.has(action);
     noteEarlierReplayCopy(op, action, forwardRecord, stateResources, orphanLogicalIds, ctx);

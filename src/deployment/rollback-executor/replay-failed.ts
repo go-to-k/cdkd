@@ -75,12 +75,8 @@ import {
   skipUnaddressableReplay,
   keptForAnotherHolder,
 } from './messages.js';
-import {
-  resolveReplayProps,
-  refuseMaskedReplayBaseline,
-  withRegeneratedVersions,
-} from './replay-props.js';
-import { updateWithRollbackRetry, recordAfterRollbackUpdate } from './replay-retry.js';
+import { resolveReplayProps, refuseMaskedReplayBaseline, withRegeneratedVersions } from './replay-props.js'; // prettier-ignore
+import { deleteWithRollbackRetry, recordAfterRollbackUpdate, restoredOnUpdatedId, updateWithRollbackRetry } from './replay-retry.js'; // prettier-ignore
 import {
   earlierValuesOfRefusedRemovals,
   sendEarlierOrKeep,
@@ -92,7 +88,8 @@ import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-remo
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
-import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
+import { marksAfterFailure, maskRestoredNoEchoRecord,
+  runAgainWhereOwing, keptValueNote, substituteMarkedNoEchoLeaves } from './replay-noecho.js'; // prettier-ignore
 import { safeMsg } from '../../utils/display-safe.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
@@ -109,10 +106,9 @@ import {
 import { namesToConfirm } from '../confirmed-lists.js';
 import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
-import { assertOldResourceIntact, replacedOldResource } from '../deleted-outside-cdkd.js';
+import { assertOldResourceIntact, replacedOldResource, withNothingAttempted } from '../deleted-outside-cdkd.js'; // prettier-ignore
 import { settleFailedOpRevertError } from './replay-deleted-outside.js';
 import { noteRetainedResource } from '../../provisioning/providers/create-token-ledger.js';
-import { deleteWithRollbackRetry, restoredOnUpdatedId } from './replay-retry.js';
 import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-deleted.js';
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
@@ -623,7 +619,7 @@ export async function replayFailedOperationsUnbound(
           const asSent = sentOwn !== undefined;
           const neverAttempted = replacedOldResource(op);
           const attemptedBag = fromRecord || neverAttempted ? undefined : op.attemptedProperties;
-          const undoneOp = neverAttempted ? { ...op, attemptedProperties: undefined } : op;
+          const undoneOp = neverAttempted ? withNothingAttempted(op) : op;
           if (neverAttempted) await assertOldResourceIntact(ctx, op, current, fromRecord);
           // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
           const preWrite =
@@ -666,7 +662,8 @@ export async function replayFailedOperationsUnbound(
               secrets,
               ctx,
               op.logicalId,
-              sending
+              sending,
+              true
             ),
             baseline: sending,
             live: current,
@@ -730,7 +727,7 @@ export async function replayFailedOperationsUnbound(
           const undone = keysUndoneAsSent(op, sentOwn, attemptedProps, resolvedProps);
           let replacing = false;
           let keptRecord: Promise<ResourceState> | undefined;
-          const inUpdate = replayInUpdateRepoint({ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? prev, finish: (record) => withNameGenerationReached(record, op.logicalId, op.nameGeneration), ctx, hooks: options.movedIdCleanups, afterOp: options.afterOp, secrets, stackName, inlinePolicyClaimed: revertFailedClaimed, onReplace: () => (replacing = true) }); // prettier-ignore
+          const inUpdate = replayInUpdateRepoint({ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? prev, finish: (record) => maskRestoredNoEchoRecord(withNameGenerationReached(record, op.logicalId, op.nameGeneration), prev, noEcho.substituted, marksAfterFailure(op, current)), ctx, hooks: options.movedIdCleanups, afterOp: options.afterOp, secrets, stackName, inlinePolicyClaimed: revertFailedClaimed, onReplace: () => (replacing = true) }); // prettier-ignore
           const sendRevert = (desired: Record<string, unknown>) =>
             inOriginalPrefix(() =>
               undoSent(
@@ -868,10 +865,11 @@ export async function replayFailedOperationsUnbound(
               prev.attributes
             ),
             prev,
-            noEcho.substituted
+            noEcho.substituted,
+            marksAfterFailure(op, current)
           );
           stateResources[op.logicalId] = await withUnprovenUnsettled(
-            stateResources[op.logicalId]!,
+            runAgainWhereOwing(stateResources[op.logicalId]!, op.logicalId),
             {
               provider,
               logicalId: op.logicalId,
@@ -927,7 +925,7 @@ export async function replayFailedOperationsUnbound(
               )
             );
           } else {
-            logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
+            logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully${keptValueNote(noEcho.substituted)}`); // prettier-ignore
           }
           if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));
           await queueMovedIdCleanup(

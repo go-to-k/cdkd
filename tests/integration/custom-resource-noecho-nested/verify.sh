@@ -65,6 +65,7 @@ PARENT_PLAIN_PARAM="/cdkd-integ/cr-noecho-nested/parent/plain"
 PARENT_STATIC_PARAM="/cdkd-integ/cr-noecho-nested/parent/static"
 CONSUMER_NOECHO_PARAM="/cdkd-integ/cr-noecho-nested/consumer/noecho"
 PRODUCER_NOECHO_PARAM="/cdkd-integ/cr-noecho-nested/producer/noecho"
+PRODUCER_PIECE_PARAM="/cdkd-integ/cr-noecho-nested/producer/piece"
 CONSUMER_PLAIN_PARAM="/cdkd-integ/cr-noecho-nested/consumer/plain"
 CHILD_FUNCTION="cdkd-integ-crnoecho-nested-child"
 PRODUCER_FUNCTION="cdkd-integ-crnoecho-nested-producer"
@@ -145,7 +146,7 @@ cleanup() {
       done
     fi
     for p in "${PARENT_NOECHO_PARAM}" "${PARENT_PLAIN_PARAM}" "${PARENT_STATIC_PARAM}" \
-             "${CONSUMER_NOECHO_PARAM}" "${CONSUMER_PLAIN_PARAM}" "${PRODUCER_NOECHO_PARAM}" \
+             "${CONSUMER_NOECHO_PARAM}" "${CONSUMER_PLAIN_PARAM}" "${PRODUCER_NOECHO_PARAM}" "${PRODUCER_PIECE_PARAM}" \
              "${PARAM_CHILD_TOKEN_PARAM}" "${ID_REF_PARAM}" "${PARAMVALUE_CHILD_PARAM}" \
              "${PARAMVALUE_SAME_PARAM}" "${CONSUMER_PARAMVALUE_PARAM}"; do
       aws ssm delete-parameter --region "${REGION}" --name "${p}" >/dev/null 2>&1
@@ -211,6 +212,8 @@ cleanup
 DEPLOY_LOG="$(mktemp)"
 
 TOKENS="${CHILD_TOKEN_V1} ${CHILD_TOKEN_V2} ${PRODUCER_TOKEN} ${PRODUCER_TOKEN_V2} ${PARAM_TOKEN} ${PARAM_TOKEN_V2} ${PARAMVALUE_TOKEN}"
+# The piece ProducerPieceParam cuts, after the whole values so a redacted line loses those first.
+TOKENS="${TOKENS} ${PRODUCER_TOKEN#noecho-} ${PRODUCER_TOKEN_V2#noecho-}"
 
 assert_no_tokens() { # assert_no_tokens <what> <text>
   local t n=0
@@ -395,6 +398,7 @@ assert_import_arm() { # assert_import_arm <label> <token>
   echo "  -- ${label}: Fn::ImportValue arm, on AWS (the recovery)"
   assert_eq "consumer NoEchoParam on AWS" "$(ssm_value "${CONSUMER_NOECHO_PARAM}")" "${token}"
   assert_eq "producer ProducerNoEchoParam on AWS" "$(ssm_value "${PRODUCER_NOECHO_PARAM}")" "${token}"
+  assert_eq "producer ProducerPieceParam on AWS" "$(ssm_value "${PRODUCER_PIECE_PARAM}")" "${token#noecho-}"
   assert_eq "consumer PlainParam on AWS" "$(ssm_value "${CONSUMER_PLAIN_PARAM}")" "${PRODUCER_PLAIN}"
 
   echo "  -- ${label}: Fn::ImportValue arm, in cdkd state (non-disclosure)"
@@ -408,6 +412,13 @@ assert_import_arm() { # assert_import_arm <label> <token>
     "$(param_state_value "${consumer}" "${CONSUMER_NOECHO_PARAM}")" "${SECRET_MASK}"
   assert_eq "producer ProducerNoEchoParam properties.Value" \
     "$(param_state_value "${producer}" "${PRODUCER_NOECHO_PARAM}")" "${SECRET_MASK}"
+  assert_eq "producer ProducerPieceParam properties.Value" \
+    "$(param_state_value "${producer}" "${PRODUCER_PIECE_PARAM}")" "${SECRET_MASK}"
+  assert_eq "producer state.outputs.PieceOutput" \
+    "$(printf '%s' "${producer}" | jq -r '.outputs.PieceOutput // "<absent>"')" "${SECRET_MASK}"
+  if [[ "${producer}" == *"${token#noecho-}"* ]]; then
+    fail "${label}: the producer state blob holds a piece of the NoEcho value (value withheld)"
+  fi
 
   echo "  -- ${label}: Fn::ImportValue arm, NEGATIVE control"
   assert_eq "producer state.outputs.PlainValueExport" \
@@ -757,13 +768,13 @@ for k in "${PARENT_KEY}" "${CHILD_KEY}" "${PRODUCER_KEY}" "${CONSUMER_KEY}" \
 done
 pass "all eight state files are gone"
 for p in "${PARENT_NOECHO_PARAM}" "${PARENT_PLAIN_PARAM}" "${PARENT_STATIC_PARAM}" \
-         "${CONSUMER_NOECHO_PARAM}" "${CONSUMER_PLAIN_PARAM}" "${PRODUCER_NOECHO_PARAM}" \
+         "${CONSUMER_NOECHO_PARAM}" "${CONSUMER_PLAIN_PARAM}" "${PRODUCER_NOECHO_PARAM}" "${PRODUCER_PIECE_PARAM}" \
          "${PARAM_CHILD_TOKEN_PARAM}" "${ID_REF_PARAM}" "${PARAMVALUE_CHILD_PARAM}" \
          "${PARAMVALUE_SAME_PARAM}" "${CONSUMER_PARAMVALUE_PARAM}"; do
   assert_gone "SSM parameter ${p} still exists after destroy (orphan)" \
     aws ssm get-parameter --region "${REGION}" --name "${p}"
 done
-pass "all eleven SSM parameters are gone"
+pass "all twelve SSM parameters are gone"
 for f in "${CHILD_FUNCTION}" "${PRODUCER_FUNCTION}" "${PARAM_FUNCTION}"; do
   assert_gone "Lambda ${f} still exists after destroy (orphan)" \
     aws lambda get-function --region "${REGION}" --function-name "${f}"

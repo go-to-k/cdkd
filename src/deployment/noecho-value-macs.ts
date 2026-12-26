@@ -15,6 +15,11 @@ import {
 import type { PassedSecretMacSources } from './masked-property-fingerprints/input-walk.js';
 import { noEchoParametersReadBy, type NoEchoPositionSources } from './secret-redaction.js';
 import { declaresNoEcho } from './noecho-declared.js';
+import {
+  PASSED_SECRET_MACS,
+  rawPassedSecretMember,
+  DROPPED_PASSED_SECRET_MACS,
+} from './passed-secret-marks.js';
 
 import {
   ensureNoEchoMacKeyForDeploy,
@@ -24,6 +29,7 @@ import {
 } from './noecho-mac-key.js';
 
 export { NOECHO_MAC_KEY_ALIAS };
+export { PASSED_SECRET_MACS, rawPassedSecretMember } from './passed-secret-marks.js';
 
 const MAC_PREFIX = 'kms-hmac-sha256:';
 
@@ -102,9 +108,6 @@ export function noEchoMacInputBindingsOf(record: unknown): Map<string, string> {
   return read;
 }
 
-/** Must be an object under a name no parameter can spell, so older cdkd never reads it as a MAC. */
-export const PASSED_SECRET_MACS = 'cdkd:passed';
-
 export interface PassedSecretMacsMember {
   fingerprint: string;
   macs: Record<string, string>;
@@ -129,23 +132,6 @@ export function passedSecretMacsOf(
     read.set(key, { fingerprint, macs: new Map(values as Array<[string, string]>) });
   }
   return read;
-}
-
-/**
- * Reads as malformed, so a key whose passed-secret MACs were dropped never looks like one that had
- * none (which gets backfilled).
- */
-export const DROPPED_PASSED_SECRET_MACS: Readonly<{ fingerprint: string }> = Object.freeze({
-  fingerprint: 'cdkd:dropped',
-});
-
-export function rawPassedSecretMember(record: unknown, key: string): unknown {
-  if (!isPlainRecord(record)) return undefined;
-  const field = (record as { noEchoValueMacs?: unknown }).noEchoValueMacs;
-  if (!isPlainRecord(field) || !Object.hasOwn(field, key)) return undefined;
-  const entry = field[key];
-  if (!isPlainRecord(entry)) return DROPPED_PASSED_SECRET_MACS;
-  return Object.hasOwn(entry, PASSED_SECRET_MACS) ? entry[PASSED_SECRET_MACS] : undefined;
 }
 
 export type PassedSecretMacVerdict =

@@ -28,6 +28,8 @@ import {
   recoverMaskedOutput,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
+import { rebuildableOutput } from '../../secret-redaction/masked-sources.js';
+import { rebuildMaskedOutput } from '../getatt/rebuild-masked.js';
 import { physicalIdsOf, producerStateOnce } from './producer-state.js';
 import { noteCrossStackReadResolution } from './read-resolutions.js';
 import {
@@ -71,6 +73,7 @@ export async function reresolveCrossStackValue(
       region: producerOutput.region || resolver.resolverRegion || '',
       outputKey: producerOutput.outputKey,
       carriesToken: carriesDynamicReference(value),
+      masked: holdsMaskLeaf(value),
       ...(producerOutput.state !== undefined && { state: producerOutput.state }),
     });
   }
@@ -97,6 +100,22 @@ export async function reresolveCrossStackValue(
       }
       return recovered;
     }
+    // Never with another account's record: a same-named secret here would answer instead.
+    const leaves =
+      producerOutput === undefined || producerOutput.crossAccount === true
+        ? undefined
+        : rebuildableOutput(
+            await producerStateOnce(resolver.resolverRegion, context, producerOutput, () =>
+              resolver.logger.debug(
+                safeMsg`Could not read the state of producer ${displayMasked(resolver, producerOutput.stackName, context)} for what its masked output is made from`
+              )
+            ),
+            producerOutput.outputKey
+          );
+    const rebuilt = await rebuildMaskedOutput(resolver, origin, leaves, value, context, sourceKey);
+    if (rebuilt !== undefined) return rebuilt.value;
+    // `cdkd diff` reads no secret; the deploy rebuilds the value from the same record.
+    if (leaves !== undefined && context.skipDynamicReferences === true) return value;
     if (context.redactedAttributeReads !== undefined) {
       // Mask `origin` before the dedup, which compares `display`. No `logicalId` on purpose: `cdkd
       // import` here cannot reach the producer's record.
@@ -104,6 +123,8 @@ export async function reresolveCrossStackValue(
       pushRedactedAttributeRead(resolver, context, {
         kind: 'cross-stack',
         display: loggedOrigin,
+        ...(leaves !== undefined && { versionUnread: true }),
+        ...(producerOutput?.crossAccount === true && { crossAccount: true as const }),
       });
     }
   }

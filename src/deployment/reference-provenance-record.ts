@@ -333,6 +333,44 @@ export function provenanceForWrittenRecord(args: {
 }
 
 /**
+ * A nested stack's outputs come back as references: a reader in the same run takes the versions the
+ * child recorded for them, as it does from the saved record.
+ */
+export function withOutputVersionsRead(
+  record: ResourceState,
+  secrets: RecordedSecretValues | undefined
+): ResourceState {
+  if (!hasPassProvenance(secrets)) return record;
+  const read = [...referenceTokensIn(record.attributes)].flatMap((token) => {
+    const pass = passProvenanceFor(secrets, token);
+    return pass === undefined ? [] : [[token, persistable(token, pass)] as const];
+  });
+  if (read.length === 0) return record;
+  return {
+    ...record,
+    referenceProvenance: { ...record.referenceProvenance, ...Object.fromEntries(read) },
+  };
+}
+
+/** `field` with the versions sent of `tokens`, references that the record itself holds as a mask. */
+export function withSentVersions(
+  field: Record<string, ReferenceProvenance> | undefined,
+  tokens: readonly string[],
+  secrets: RecordedSecretValues
+): Record<string, ReferenceProvenance> | undefined {
+  let out = field;
+  for (const token of tokens) {
+    if (field !== undefined && Object.hasOwn(field, token)) continue;
+    const pass = passProvenanceFor(secrets, token);
+    if (pass?.versions === undefined) continue;
+    const { region, versions } = pass;
+    const entry = persistable(token, { ...(region !== undefined && { region }), versions });
+    if (entry.versions !== undefined) out = { ...out, [token]: entry };
+  }
+  return out;
+}
+
+/**
  * Only for a record that reads a reference through a parameter: AWS already holds the value, and
  * without the entry the next deploy would send it again. AWS's version is unknown, so none is kept.
  */

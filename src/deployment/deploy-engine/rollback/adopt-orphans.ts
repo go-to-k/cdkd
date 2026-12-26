@@ -23,6 +23,7 @@ import {
   maskAtCoordinates,
   noEchoCoordinatesOf,
 } from '../../secret-redaction.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { withDefinitionsMasked } from '../../secret-redaction/off-template-echo.js';
 import type { RollbackDeps } from './deps.js';
 
@@ -118,6 +119,16 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
       );
       // As a save does: an earlier version may have left a secret in the snapshot.
       next.previousState = withDefinitionsMasked({ own: redacted })['own']!;
+      const before: unknown = next.previousState.properties;
+      if (op.changeType !== 'UPDATE' || op.secretMoves === undefined || !holdsMaskLeaf(before)) {
+        delete next.secretMoves;
+      } else {
+        next.secretMoves = Object.fromEntries(
+          Object.entries(op.secretMoves).filter(([key]) =>
+            holdsMaskLeaf((before as Record<string, unknown>)[key])
+          )
+        );
+      }
     }
     return next as unknown as T;
   });

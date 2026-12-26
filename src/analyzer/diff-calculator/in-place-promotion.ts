@@ -4,7 +4,12 @@ import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.ge
 import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
-import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
+import { MIN_NEEDLE_LENGTH, splitGetAttStringForm } from '../../deployment/secret-redaction.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { propertyNamedBy } from '../../deployment/secret-redaction/repeated-property.js';
 import type { DiffCalculator } from '../diff-calculator.js';
 import { secretEchoOracle, usedParts, visibleMove } from './secret-echo.js';
 import {
@@ -20,13 +25,15 @@ import {
   raiseSyntheticRow,
   siblingsOf,
 } from './shared.js';
+import { dropOwedRow } from '../../deployment/owed-public-parts.js';
 
 /** Rows only a `NoEcho` parameter's re-check drives: they appear on every deploy. */
 const recheckRows = new WeakSet<PropertyChange>();
 
 export const isRecheckRow = (pc: PropertyChange): boolean => recheckRows.has(pc);
 
-function onlyRechecks(change: ResourceChange | undefined): boolean {
+/** Whether only a `NoEcho` value that may have moved unseen makes this row an update. */
+export function onlyRechecks(change: ResourceChange | undefined): boolean {
   const rows = change?.propertyChanges ?? [];
   return rows.length > 0 && rows.every((pc) => pc.noEchoPromoted === true || recheckRows.has(pc));
 }
@@ -67,9 +74,16 @@ export function promoteInPlaceAttributeDependents(
     return false;
   }
   let added = false;
-  const echoesSecret = secretEchoOracle(desiredTemplate, getAttRefsForPromotion, conditions);
+  const holdsSecret = (id: string, attr: string): boolean =>
+    hidesText(recordedAttributeOf(recordedAttributesOf?.(id), attr));
+  const echoesSecret = secretEchoOracle(
+    desiredTemplate,
+    getAttRefsForPromotion,
+    conditions,
+    holdsSecret
+  );
 
-  const moves = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+  const listedMove = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
     readsMovingAttribute(
       inPlaceUpdateTypeByUpstream.get(upstreamId),
       attrs,
@@ -77,6 +91,44 @@ export function promoteInPlaceAttributeDependents(
       (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
       () => recordedAttributesOf?.(upstreamId)
     );
+  /**
+   * No later plan compares what such an attribute showed before: its record is masked once this run
+   * sends the secret.
+   */
+  const turnsSecret = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+    [...(changedPropsByUpstream.get(upstreamId) ?? [])].some((path) => {
+      const was = changes.get(upstreamId)?.currentProperties?.[path];
+      return (
+        typeof was === 'string' &&
+        was.length >= MIN_NEEDLE_LENGTH &&
+        !hidesText(was) &&
+        echoesSecret(upstreamId, path) &&
+        [...attrs].some((attr) => {
+          const shown = recordedAttributeOf(recordedAttributesOf?.(upstreamId), attr);
+          return typeof shown === 'string' && shown.includes(was);
+        })
+      );
+    });
+  /** No table lists the attribute, but its record holds a secret, which the update may send anew. */
+  const hiddenMove = (
+    upstreamId: string,
+    attrs: ReadonlySet<string>
+  ): 'moved' | 'unknown' | undefined => {
+    if (!inPlaceUpdateTypeByUpstream.has(upstreamId)) return undefined;
+    if (turnsSecret(upstreamId, attrs)) return 'moved';
+    if (![...attrs].some((attr) => attr !== REF_READ && holdsSecret(upstreamId, attr))) {
+      return undefined;
+    }
+    const change = changes.get(upstreamId);
+    const changed = changedPropsByUpstream.get(upstreamId);
+    const hidden = Object.entries(change?.currentProperties ?? {}).filter(([, value]) =>
+      hidesText(value)
+    );
+    if (hidden.length === 0) return undefined;
+    return !onlyRechecks(change) && hidden.every(([key]) => changed?.has(key))
+      ? 'moved'
+      : 'unknown';
+  };
 
   for (const [dependentId, perProp] of rawGetAttRefs) {
     const resource = desiredTemplate.Resources[dependentId];
@@ -93,10 +145,16 @@ export function promoteInPlaceAttributeDependents(
       let matched = false;
       const matchedUpstreams: string[] = [];
       let matchedNoEcho = false;
+      let hidden: 'moved' | 'unknown' | undefined;
+      let listed = false;
       for (const [upstreamId, attrs] of getAttRefs) {
         if (upstreamId === dependentId) continue;
-        if (moves(upstreamId, attrs)) {
+        const isListed = listedMove(upstreamId, attrs);
+        const byRecord = isListed ? undefined : hiddenMove(upstreamId, attrs);
+        if (isListed || byRecord !== undefined) {
           matched = true;
+          listed ||= isListed;
+          if (byRecord !== undefined && hidden !== 'moved') hidden = byRecord;
           matchedUpstreams.push(upstreamId);
           continue;
         }
@@ -127,14 +185,16 @@ export function promoteInPlaceAttributeDependents(
               getAttRefsForPromotion,
               echoesSecret,
               (id, attr) =>
-                id !== dependentId && !onlyRechecks(changes.get(id)) && moves(id, new Set([attr]))
+                id !== dependentId &&
+                !onlyRechecks(changes.get(id)) &&
+                listedMove(id, new Set([attr]))
             ),
             recorded: change.currentProperties?.[propKey],
           },
           siblingsOf(change)
         );
+      const own = change.propertyChanges?.find((pc) => pc.path === propKey);
       if (ownChange && matched && !recheck) {
-        const own = change.propertyChanges?.find((pc) => pc.path === propKey);
         const wasRecheck = own !== undefined && recheckRows.delete(own);
         if (raiseSyntheticRow(change, propKey, ceiling) || wasRecheck) {
           added = true;
@@ -142,6 +202,13 @@ export function promoteInPlaceAttributeDependents(
         }
       }
       if (ownChange) {
+        const publicMove = [...getAttRefs].some(([id, attrs]) =>
+          [...attrs].some(
+            (attr) =>
+              id !== dependentId && !holdsSecret(id, attr) && listedMove(id, new Set([attr]))
+          )
+        );
+        if (own !== undefined && publicMove) dropOwedRow(own);
         if (matched) markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
         continue;
       }
@@ -174,6 +241,18 @@ export function promoteInPlaceAttributeDependents(
     }
   }
   return added;
+}
+
+const hidesText = (recorded: unknown): boolean =>
+  holdsMaskLeaf(recorded) || valueMentionsDynamicReference(recorded);
+
+function recordedAttributeOf(
+  attributes: Readonly<Record<string, unknown>> | undefined,
+  attribute: string
+): unknown {
+  if (attributes === undefined) return undefined;
+  if (Object.hasOwn(attributes, attribute)) return attributes[attribute];
+  return propertyNamedBy(attributes, attribute)?.value;
 }
 
 /** Stands for a `Fn::GetAtt` whose attribute name the plan does not know: it may read any. */

@@ -1,3 +1,10 @@
+import { withChildOutputGenerations } from './output-generations.js';
+import {
+  outputsOfOtherVersion,
+  outputsHiddenUnsourced,
+  outputsOfUnknownVersion,
+  withHeldVersions,
+} from './outputs/behind-records.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import { maskCreateOnlyCredentialCopies } from '../secret-redaction/create-only-credential-copies.js';
 import { timePhaseSync } from '../../utils/phase-timings.js';
@@ -22,10 +29,13 @@ import {
   provenanceForWrittenRecord,
   referenceTokensIn,
   withReferenceProvenance,
+  withSentVersions,
 } from '../reference-provenance-record.js';
+import { maskedReferenceTokens } from '../secret-redaction/derived-secret-leaves.js';
 import { writeOnlyKeysKeptWhenOmittedCandidates } from '../../provisioning/write-only-properties.js';
 import {
   isWrittenFromDeployedTemplate,
+  withUnprovenMasks,
   withMaskedPropertyFingerprints,
 } from '../masked-property-fingerprints.js';
 import {
@@ -40,6 +50,19 @@ import { constructPathOf, withConstructPath } from '../../analyzer/destructive-c
 import { injectiveKey } from '../../state/record-keys.js';
 import { absorbOutputsPassSecrets, allRecordedSecrets, redactOutputs } from './masking.js';
 import { applyNoEchoPersist, noEchoPositionSources, withNoEchoExactEchoes } from './noecho.js';
+import { withOwedReadsMarked } from './owed-readers.js';
+import { secretResendOf, withSecretResends } from '../secret-resends.js';
+import type { SecretResend } from '../../types/state/resource-state.js';
+import { isMaskLeaf, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
+import { eachAttributeRead } from '../nested-output-reads.js';
+import { readsAcrossStacks } from '../../analyzer/read-provenance-promotion.js';
+import {
+  comparableSourcesOf,
+  maskedTextFits,
+  outputMaskedSourcesFor,
+  withMaskedSources,
+  withVersionsOfReplacedText,
+} from '../secret-redaction/masked-sources.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
   isSupersededHeldBySameType,
@@ -148,6 +171,30 @@ function priorRecordOf(
   return [prior];
 }
 
+/**
+ * The properties read from another resource or stack that an older cdkd recorded in the clear and
+ * this save hides, with nothing that tells later what they were.
+ */
+function newlyHidden(
+  record: ResourceState,
+  stored: ResourceState,
+  nodes: Readonly<Record<string, unknown>> | undefined
+): string[] {
+  if (nodes === undefined) return [];
+  const sourced = new Set(
+    comparableSourcesOf(stored).flatMap(({ path }) => (path[0] === 'properties' ? [path[1]] : []))
+  );
+  return Object.keys(stored.properties ?? {}).filter((key) => {
+    if (!mentionsMask(stored.properties?.[key]) || mentionsMask(record.properties?.[key])) {
+      return false;
+    }
+    let reads = readsAcrossStacks(nodes[key]);
+    eachAttributeRead(nodes[key], () => (reads = true));
+    // A NoEcho value is compared by its own MAC.
+    return reads && !sourced.has(key) && !stored.noEchoLeaves?.some((path) => path[0] === key);
+  });
+}
+
 export function redactStateForPersist(this: DeployEngine, state: StackState): StackState {
   const resources: Record<string, ResourceState> = {};
   // Read even when MACs failed this run, so a key the provider left unsent keeps its entry.
@@ -218,11 +265,17 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       template === undefined ? undefined : templateGetAttNamesOf(template, logicalId),
       publicTokens
     );
-    resources[logicalId] = withReferenceProvenance(
+    const stamped = withReferenceProvenance(
       withConstructPath(
         withNoEchoValueMacs(
           withMaskedPropertyFingerprints(
-            noEchoScrubbed,
+            previousGeneration
+              ? withUnprovenMasks(
+                  noEchoScrubbed,
+                  record.properties,
+                  this.attemptedResolvedProps.get(logicalId)
+                )
+              : noEchoScrubbed,
             record.properties,
             templateProps,
             secrets,
@@ -234,7 +287,9 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
           record.properties,
           templateProps,
           macSources,
-          this.noEchoRun.noEchoMacs?.settled(),
+          (this.noEchoRun.readersToSend.get(logicalId)?.size ?? 0) > 0
+            ? undefined
+            : this.noEchoRun.noEchoMacs?.settled(),
           this.noEchoRun.noEchoMacKept.get(logicalId),
           this.noEchoRun.noEchoMacInputBindings.get(logicalId),
           this.noEchoRun.passedSecretMacEntries.get(logicalId)
@@ -242,6 +297,40 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
         constructPathOf(this.noEchoRun.constructPathTemplate, logicalId)
       ),
       this.referenceProvenanceToPersist(logicalId, record, noEchoScrubbed, secrets)
+    );
+    const owed = withOwedReadsMarked(this.secretsRun.owedReaders, logicalId, stamped);
+    const unreverted = this.secretsRun.unrevertedReaders.get(logicalId);
+    const loaded = Object.hasOwn(this.healBaseline, logicalId)
+      ? this.healBaseline[logicalId]
+      : undefined;
+    const kept = withVersionsOfReplacedText(
+      record,
+      withMaskedSources(
+        healed,
+        unreverted === undefined ? owed : withSecretResends(owed, unreverted),
+        secrets ?? new Map<string, string>(),
+        loaded
+      )
+    );
+    // A create-only property that was left as AWS holds it is still in doubt.
+    const doubted = [...(this.secretsRun.sentVerdicts.get(logicalId)?.kept ?? [])].flatMap(
+      (key): Array<readonly [string, SecretResend]> => {
+        const mark = loaded && secretResendOf(loaded, key);
+        return mark === undefined || !mentionsMask(kept.properties?.[key]) ? [] : [[key, mark]];
+      }
+    );
+    const hidden = isThisDeploysWrite(record)
+      ? []
+      : newlyHidden(healed, kept, template?.Resources?.[logicalId]?.Properties);
+    resources[logicalId] = withChildOutputGenerations(
+      this,
+      logicalId,
+      hidden.length + doubted.length === 0
+        ? kept
+        : withSecretResends(
+            kept,
+            new Map([...hidden.map((key) => [key, { move: 'unknown' }] as const), ...doubted])
+          )
     );
   }
   // `orphans` hold secrets too; use this deploy's secrets for a dropped record only if both
@@ -326,8 +415,18 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
   // Redact outputs FIRST: it fills `outputSecrets`, which the cross-stack redaction reads.
   const outputs = redactOutputs(this.maskingDeps(), state.outputs);
   const crossStackReads = this.redactCrossStackReads(state);
-  const { outputReferenceProvenance: _incoming, supersededResources: _superseded, ...rest } = state;
-  const outputReferenceProvenance = this.outputReferenceProvenanceFor(state.outputs, outputs);
+  const {
+    outputReferenceProvenance: _incoming,
+    outputMaskedSources: _recorded,
+    supersededResources: _superseded,
+    ...rest
+  } = state;
+  const outputMaskedSources = outputMaskedSourcesOfRun(this, state.outputs, outputs, resources);
+  const outputReferenceProvenance = this.outputReferenceProvenanceFor(
+    state.outputs,
+    outputs,
+    resources
+  );
   return maskCreateOnlyCredentialCopies(state.resources, {
     ...rest,
     ...stackInstanceIdCarriedFrom(withoutSuperseded(state)),
@@ -339,14 +438,65 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       : superseded.length > 0 && { supersededResources: superseded }),
     ...crossStackReads,
     ...(outputReferenceProvenance !== undefined && { outputReferenceProvenance }),
+    ...(outputMaskedSources !== undefined && { outputMaskedSources }),
   });
+}
+
+export function outputMaskedSourcesOfRun(
+  engine: DeployEngine,
+  outputs: Record<string, unknown>,
+  redacted: Record<string, unknown>,
+  /** The records these outputs were read from, as saved. */
+  resources: Readonly<Record<string, ResourceState>>
+): StackState['outputMaskedSources'] {
+  const { outputsRun, provenanceBaseline: baseline } = engine;
+  const { resolvedOutputsBag: resolved } = outputsRun;
+  const earlier =
+    baseline !== undefined && outputs === baseline.outputs
+      ? baseline
+      : (writtenBackReadFor(outputs, redacted) ?? baseline);
+  const built = outputMaskedSourcesFor(
+    resolved === undefined || outputs === baseline?.outputs
+      ? undefined
+      : { ...earlier?.outputs, ...resolved },
+    redacted,
+    allRecordedSecrets(engine.secretsRun, engine.maskingDeps()),
+    earlier
+  );
+  if (resolved === undefined || !mentionsMask(redacted)) return built;
+  const texts = outputsRun.maskedOutputTexts;
+  const sources = (built ?? []).filter(({ path: [name], source }) => {
+    const text = texts.get(String(name));
+    return text === undefined || maskedTextFits(text, source);
+  });
+  const values = outputsRun.outputsTemplateSource;
+  const unknown = outputsOfUnknownVersion(resources, values);
+  const other = outputsOfOtherVersion(sources, resources, values);
+  if (unknown.size === 0 && other.size === 0) return built && sources;
+  // An older record names the value that was sent, in the clear.
+  const known = ({ path: [name] }: (typeof sources)[number]): boolean =>
+    !other.has(String(name)) &&
+    (!unknown.has(String(name)) || baseline?.outputs?.[String(name)] === resolved[String(name)]);
+  const kept = sources.filter(known);
+  const unsourced = [...unknown].filter(
+    (name) => isMaskLeaf(redacted[name]) && !kept.some(({ path }) => path[0] === name)
+  );
+  const hidden = outputsHiddenUnsourced(new Set(unsourced), resources, values, baseline);
+  return hidden.length === 0
+    ? built && kept
+    : [...kept, ...hidden].sort((a, b) =>
+        JSON.stringify(a.path) < JSON.stringify(b.path) ? -1 : 1
+      );
 }
 
 export function outputReferenceProvenanceFor(
   this: DeployEngine,
   outputs: Record<string, unknown>,
-  redacted: Record<string, unknown>
+  redacted: Record<string, unknown>,
+  resources: Readonly<Record<string, ResourceState>> = {}
 ): Record<string, Record<string, ReferenceProvenance>> | undefined {
+  const held = (provenance: ReturnType<typeof outputProvenanceForPersist>) =>
+    withHeldVersions(provenance, resources, this.outputsRun.outputsTemplateSource);
   const sinkOf = (outputKey: string): RecordedSecretValues | undefined =>
     this.outputsRun.outputProvenanceSinks.get(outputKey);
   const baseline = this.provenanceBaseline;
@@ -359,28 +509,32 @@ export function outputReferenceProvenanceFor(
     this.outputsRun.resolvedOutputsBag !== undefined &&
     outputMapsEqual(redactOutputs(this.maskingDeps(), this.outputsRun.resolvedOutputsBag), redacted)
   ) {
-    return outputProvenanceForPersist({
-      outputs: redacted,
-      resolvedThisRun: true,
-      carriedFrom: undefined,
-      sinkOf,
-    });
+    return held(
+      outputProvenanceForPersist({
+        outputs: redacted,
+        resolvedThisRun: true,
+        carriedFrom: undefined,
+        sinkOf,
+      })
+    );
   }
-  return outputProvenanceForPersist({
-    outputs: redacted,
-    resolvedThisRun: this.outputsRun.outputsResolvedThisRun.has(outputs),
-    carriedFrom:
-      baseline !== undefined && outputs === baseline.outputs
-        ? baseline
-        : writtenBackReadFor(outputs, redacted),
-    sinkOf,
-  });
+  return held(
+    outputProvenanceForPersist({
+      outputs: redacted,
+      resolvedThisRun: this.outputsRun.outputsResolvedThisRun.has(outputs),
+      carriedFrom:
+        baseline !== undefined && outputs === baseline.outputs
+          ? baseline
+          : writtenBackReadFor(outputs, redacted),
+      sinkOf,
+    })
+  );
 }
 
 function writtenBackReadFor(
   outputs: Record<string, unknown>,
   redacted: Record<string, unknown>
-): Pick<StackState, 'outputs' | 'outputReferenceProvenance'> | undefined {
+): OutputsRead | undefined {
   const read = readsWrittenBack.get(outputs);
   return read !== undefined && outputMapsEqual(redacted, read.outputs) ? read : undefined;
 }
@@ -389,20 +543,23 @@ function writtenBackReadFor(
  * Without this, writing back an unchanged read bag counts as a merge and erases
  * `outputReferenceProvenance`.
  */
-const readsWrittenBack = new WeakMap<
-  object,
-  Pick<StackState, 'outputs' | 'outputReferenceProvenance'>
->();
+const readsWrittenBack = new WeakMap<object, OutputsRead>();
+
+type OutputsRead = Pick<
+  StackState,
+  'outputs' | 'outputReferenceProvenance' | 'outputMaskedSources'
+>;
 
 /** Call on the read every engine save rebuilds from, before the save. */
-export function carryReadOutputs(
-  read: Pick<StackState, 'outputs' | 'outputReferenceProvenance'>
-): void {
+export function carryReadOutputs(read: OutputsRead): void {
   if (read.outputs === null || typeof read.outputs !== 'object') return;
   readsWrittenBack.set(read.outputs, {
     outputs: structuredClone(read.outputs),
     ...(read.outputReferenceProvenance !== undefined && {
       outputReferenceProvenance: read.outputReferenceProvenance,
+    }),
+    ...(read.outputMaskedSources !== undefined && {
+      outputMaskedSources: read.outputMaskedSources,
     }),
   });
 }
@@ -443,7 +600,7 @@ export function referenceProvenanceToPersist(
             record.attributes !== undefined && record.attributes === previous.attributes,
         }
       : undefined;
-  return provenanceForWrittenRecord({
+  const written = provenanceForWrittenRecord({
     record: scrubbed,
     secrets,
     previous,
@@ -451,6 +608,22 @@ export function referenceProvenanceToPersist(
     walkWithoutPassProvenance: this.provenanceBaseline?.tokenFree !== true,
     ...(sameGeneration && { attest: sentWriteOnlySecretTokens(this, logicalId, scrubbed) }),
   });
+  const templateProps = this.secretsRun.perResourceTemplateProps.get(logicalId);
+  if (secrets === undefined || templateProps === undefined) return written;
+  // Only a reference the template spells: one a `NoEcho` value is part of is a secret itself.
+  const spelled = [...maskedReferenceTokens(templateProps, scrubbed.properties, secrets)].filter(
+    (token) => templateSpells(this.noEchoRun.constructPathTemplate, token)
+  );
+  return withSentVersions(written, spelled, secrets);
+}
+
+const templateTexts = new WeakMap<object, string>();
+
+function templateSpells(template: object | undefined, token: string): boolean {
+  if (template === undefined) return false;
+  const text = templateTexts.get(template) ?? JSON.stringify(template);
+  templateTexts.set(template, text);
+  return text.includes(token);
 }
 
 /**
@@ -515,14 +688,19 @@ export function crossStackReadKeyNormalizer(this: DeployEngine): (name: string) 
 
 /** Every `saveState` must wrap its state here: this is where secret plaintext is redacted. */
 export function withParentInfo(this: DeployEngine, state: StackState): StackState {
-  const redacted = timePhaseSync('state saves (every stack)', 'redact for persist', () =>
+  const masked = timePhaseSync('state saves (every stack)', 'redact for persist', () =>
     this.redactStateForPersist(state)
   );
+  // This reads the masks, so it follows the redaction.
+  const redacted = this.secretsRun.reverts?.reported(masked) ?? masked;
   if (!this.options.parentStackInfo) return redacted;
   const { parentStack, parentLogicalId, parentRegion } = this.options.parentStackInfo;
   return {
     ...redacted,
     ...stackInstanceIdCarriedFrom(redacted),
+    ...(Object.keys(this.secretsRun.outputGenerations).length > 0 && {
+      outputGenerations: { ...this.secretsRun.outputGenerations },
+    }),
     parentStack,
     parentLogicalId,
     parentRegion,

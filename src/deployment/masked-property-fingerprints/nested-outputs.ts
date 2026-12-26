@@ -36,11 +36,19 @@ import {
   type NestedShared,
   type NestedTemplate,
   type ParameterInput,
+  type RepeatedProperty,
   type Taint,
   type Walk,
   type SpelledInput,
   spellsReference,
 } from './input-walk.js';
+import {
+  passedValueTexts,
+  valueTextDigest,
+  valueTextOf,
+  type SentVersions,
+  type ValueText,
+} from './value-text.js';
 
 /**
  * `unread` (not readable this time) is neither compared nor hashed, so a transient read never
@@ -389,12 +397,21 @@ export interface SpelledTexts {
    * could not be named. Compare only; never record.
    */
   used: ReadonlyArray<{ digest: string; unnamed: string }>;
+  /** Digest of what the whole value is written from. */
+  value?:
+    | {
+        digest: string;
+        closed: boolean;
+        undecided: boolean;
+        passed: string | undefined;
+        versions: SentVersions | undefined;
+      }
+    | undefined;
 }
 
 const UNNAMED_DIGEST = '?';
 
 export const isUnnamed = (digest: string): boolean => digest.startsWith(UNNAMED_DIGEST);
-
 export async function maskedInputFingerprint(
   templateValue: unknown,
   sources: MaskedInputSources
@@ -402,8 +419,11 @@ export async function maskedInputFingerprint(
   return (await maskedInputWalk(templateValue, sources))?.fingerprint;
 }
 
-function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefined {
-  if (spelled.length === 0) return undefined;
+function spelledTexts(
+  spelled: readonly SpelledInput[],
+  text: ValueText | undefined
+): SpelledTexts | undefined {
+  if (spelled.length === 0 && text === undefined) return undefined;
   const hash = (value: object): string =>
     createHash('sha256')
       .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, ...value }))
@@ -413,8 +433,16 @@ function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefine
   const digests = spelled.map((input) =>
     input.text === undefined ? unnamed(input) : named(input)
   );
+  const value = text && {
+    digest: valueTextDigest(text),
+    closed: text.closed,
+    undecided: text.undecided === true,
+    passed: text.passed,
+    versions: text.versions,
+  };
   return {
-    entry: `${SPELLED_FINGERPRINT_PREFIX}${[...new Set(digests)].sort().join(',')}`,
+    entry: `${SPELLED_FINGERPRINT_PREFIX}${[...[...new Set(digests)].sort(), value?.digest, value?.passed].filter((digest) => digest !== undefined).join(',')}`,
+    value,
     used: spelled
       .filter((input) => input.used && input.text !== undefined)
       .map((input) => ({ digest: named(input), unnamed: unnamed(input) })),
@@ -428,6 +456,8 @@ export async function maskedInputWalk(
 ): Promise<
   | {
       fingerprint: string;
+      legacy?: string;
+      repeats: readonly RepeatedProperty[];
       form: unknown;
       proven: boolean;
       spelled: SpelledTexts | undefined;
@@ -435,18 +465,24 @@ export async function maskedInputWalk(
   | undefined
 > {
   let part: InputForm;
+  let legacy: InputForm | undefined;
+  const walk = (): Walk => newWalk(sources, undefined, covered);
+  const echoed: RepeatedProperty[] = [];
   const spelled: SpelledInput[] = [];
   try {
-    part = await inputForm(templateValue, { ...newWalk(sources, undefined, covered), spelled });
+    part = await inputForm(templateValue, { ...walk(), echoed, spelled });
+    if (echoed.length > 0) legacy = await inputForm(templateValue, walk());
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
     throw error;
   }
   return {
     fingerprint: inputFingerprintOf(part.form, templateValue),
+    ...(legacy !== undefined && { legacy: inputFingerprintOf(legacy.form, templateValue) }),
+    repeats: echoed,
     form: part.form,
     proven: covered !== undefined && isProven(part),
-    spelled: spelledTexts(spelled),
+    spelled: spelledTexts(spelled, valueTextOf(templateValue, sources)),
   };
 }
 
@@ -478,6 +514,8 @@ export async function everyOtherInputProven(
       await inputForm(templateValue, {
         ...newWalk(sources, undefined, covered),
         tokensConcrete: true,
+        echoed: [],
+        provesRepeats: true,
       })
     );
   } catch {
@@ -514,6 +552,29 @@ export async function maskedInputProof(
 /** `'held'`: a secret of which an earlier cdkd passed the text, so rotating it is no change. */
 export type PassedParameterClass = 'clean' | 'secret' | 'held' | 'unknown';
 
+const textsOfClasses = new WeakMap<object, Map<string, ValueText>>();
+
+/** What the parent wrote each parameter from; travels with the classes. */
+export function passedTextsOf(
+  classes: ReadonlyMap<string, PassedParameterClass> | undefined
+): ReadonlyMap<string, ValueText> | undefined {
+  return classes && textsOfClasses.get(classes);
+}
+
+/** `versionsOf` reads what the parent's record tells of the secrets a text names. */
+export function notePassedVersions(
+  classes: ReadonlyMap<string, PassedParameterClass>,
+  versionsOf: (text: unknown) => SentVersions | undefined
+): void {
+  const texts = textsOfClasses.get(classes);
+  for (const [name, text] of texts ?? []) {
+    const own = versionsOf(text.text);
+    const { versions: above, ...rest } = text;
+    const versions = own === 'moved' || above === 'moved' ? 'moved' : (own ?? above);
+    texts!.set(name, { ...rest, ...(versions && { versions }) });
+  }
+}
+
 export async function classifyPassedParameters(
   parameters: unknown,
   sources: MaskedInputSources
@@ -522,6 +583,7 @@ export async function classifyPassedParameters(
     stackChain: new Set(),
     shared: newShared(),
   });
+  textsOfClasses.set(classes, passedValueTexts(parameters, sources));
   for (const [name, passed] of classes) {
     if (passed !== 'secret') continue;
     const held = await inputForm((parameters as Record<string, unknown>)[name], {
@@ -618,6 +680,16 @@ export function passedParameterClassesOf(
 ): ReadonlyMap<string, PassedParameterClass> | undefined {
   return bag === undefined ? undefined : passedParameterClasses.get(bag);
 }
+
+const passedInDoubt = new WeakSet<object>();
+
+/** An earlier run may have passed the nested stack other secrets than its row records. */
+export function notePassedInDoubt(bag: object): void {
+  passedInDoubt.add(bag);
+}
+
+export const isPassedInDoubt = (bag: object | undefined): boolean =>
+  bag !== undefined && passedInDoubt.has(bag);
 
 const passedParameterTexts = new WeakMap<object, ReadonlyMap<string, unknown>>();
 

@@ -8,6 +8,7 @@ import {
   maskOutputChangeForDisplay,
   maskResourceChangeForDisplay,
 } from './printing.js';
+import { readsNewSecret } from './secret-readers.js';
 
 interface Shown {
   changes: Map<string, ResourceChange>;
@@ -23,36 +24,39 @@ export function maskedForDisplay({
   deployRefusals,
   printing,
   maskLine,
+  secretTokens,
   holdsSecret,
 }: Shown & {
   printing: ReturnType<typeof createDiffPrintingMasker>;
   maskLine: MaskerFn | undefined;
-  holdsSecret: Parameters<typeof maskResourceChangeForDisplay>[2];
+  secretTokens: ReadonlySet<string>;
+  holdsSecret: (value: unknown) => boolean;
 }): Shown {
-  let shownChanges = changes;
-  let shownOutputChanges = outputChanges;
   let shownBlocking = blocking;
   let shownDeployRefusals = deployRefusals;
   // Before the sanitizing below, which can break a needle, and again after it.
   if (maskLine) shownBlocking = shownBlocking.map(maskLine);
+  const mask: MaskerFn = printing.mask;
+  const readsSecured = readsNewSecret(changes, secretTokens);
+  const secret = (value: unknown): boolean => holdsSecret(value) || readsSecured(value);
+  // Always: a record can hold a secret in the clear that this diff never looked up.
+  const shownChanges = new Map(
+    [...changes].map(([logicalId, change]) => [
+      logicalId,
+      maskResourceChangeForDisplay(change, mask, secretTokens, secret),
+    ])
+  );
+  const nameCorpus = printingCorpusOf(printing.maskCorpus());
+  const shownOutputChanges = outputChanges.map((change) =>
+    maskOutputChangeForDisplay(change, mask, nameCorpus, secretTokens)
+  );
   if (hasMaskableValues(printing.maskCorpus())) {
-    const mask: MaskerFn = printing.mask;
     // Mask after each sanitizing step: stripping can assemble a secret that was not matchable
     // before.
     const maskReason = (reason: string): string =>
       mask(stripForDisplay(mask(stripControlChars(mask(reason)))));
     shownBlocking = shownBlocking.map(maskReason);
     shownDeployRefusals = deployRefusals.map(maskReason);
-    shownChanges = new Map(
-      [...changes].map(([logicalId, change]) => [
-        logicalId,
-        maskResourceChangeForDisplay(change, mask, holdsSecret),
-      ])
-    );
-    const nameCorpus = printingCorpusOf(printing.maskCorpus());
-    shownOutputChanges = outputChanges.map((change) =>
-      maskOutputChangeForDisplay(change, mask, nameCorpus)
-    );
   }
 
   if (maskLine) shownBlocking = shownBlocking.map(maskLine);

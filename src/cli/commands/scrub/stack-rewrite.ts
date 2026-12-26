@@ -1,3 +1,4 @@
+import { withRepeatedPropertiesMasked } from '../../../deployment/secret-redaction/repeated-property.js';
 import { mentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
 import {
@@ -42,6 +43,8 @@ import {
   type NestedChildScrubTarget,
   nestedChildRefusal,
   nestedChildParameters,
+  publicParameterTest,
+  publicRowParameters,
 } from './nested.js';
 import {
   allRecordedSecrets,
@@ -198,6 +201,10 @@ export async function scrubStackRewritePass({
         parameters,
         // Pass the row's OWN secrets bag, as `withCurrentResourceSecrets` binds it on deploy.
         inheritedSecrets: perResourceSecrets.get(logicalId) ?? new Map<string, string>(),
+        publicParameters: publicRowParameters(
+          templateResources[logicalId]?.Properties,
+          publicParameterTest(stack.template, nestedInput)
+        ),
         ...((): Pick<NestedChildScrubInput, 'noEchoParameters' | 'noEchoConditionalParameters'> => {
           const filled = noEchoFilledRowParameters(
             templateResources[logicalId]?.Properties,
@@ -408,7 +415,10 @@ export async function scrubStackRewritePass({
             observed: 'unproven',
           });
     const rewritten = finishStored(
-      keepHeldTokenProvenance(applyScrubNoEcho(migrated, record, plan)),
+      withRepeatedPropertiesMasked(
+        record,
+        keepHeldTokenProvenance(applyScrubNoEcho(migrated, record, plan))
+      ),
       new Map([...ownSecrets, ...(migrationNeedles ?? [])]),
       storedInput(logicalId, record)
     );

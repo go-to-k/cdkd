@@ -147,6 +147,18 @@ export function recordCrossStackExpression(
   storeAssociation(associations, key, expression, plaintext);
 }
 
+/** So an output that reads an attribute stores the spelling of that attribute's own record. */
+export function carryAttributeExpressions(
+  from: RecordedSecretValues,
+  to: RecordedSecretValues
+): void {
+  for (const [key, association] of crossStackAssociations.get(from) ?? []) {
+    if (typeof association === 'symbol') continue;
+    if (!key.startsWith(`Fn::GetAtt${CROSS_STACK_KEY_SEPARATOR}`)) continue;
+    recordCrossStackExpression(to, key, association.expression, association.plaintext);
+  }
+}
+
 export function storeAssociation(
   associations: CrossStackAssociations,
   key: string,

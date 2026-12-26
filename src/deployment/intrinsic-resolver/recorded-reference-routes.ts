@@ -16,6 +16,7 @@ import {
 } from '../secret-redaction.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { injectiveKey } from '../../state/record-keys.js';
+import { noteGivenNow } from '../secret-redaction/reference-provenance.js';
 import { isThrottlingError } from '../retryable-errors.js';
 import {
   type ResolverContext,
@@ -129,6 +130,13 @@ export async function reresolveByRecordedRoutes(
   defaults: RecordedRouteDefaults
 ): Promise<unknown> {
   const tokens = [...routes.keys()];
+  if (context.recordedSecretValues !== undefined) {
+    // Without a version each read gives the value of today.
+    for (const [token, { region, versions }] of routes) {
+      const given = region !== undefined && versions === undefined;
+      noteGivenNow(context.recordedSecretValues, token, given);
+    }
+  }
   const regionOf = (token: string): string | undefined =>
     routes.get(token)?.region ?? defaults.region;
   const unrouted = tokens.filter((token) => routes.get(token)?.region === undefined);
@@ -154,9 +162,15 @@ export async function reresolveByRecordedRoutes(
     if (pin === undefined) continue;
     const route = routeOf(token);
     const read = await readsPinnedVersion(token, pin, route);
+    const warning = injectiveKey(token, pin, origin);
     if (read === 'read') {
       pins.set(token, pin);
-    } else if (read === 'failed' && context.provenanceCapture !== true) {
+    } else if (
+      context.provenanceCapture !== true &&
+      (read === 'failed' ||
+        (read === 'known' && defaults.proofs === undefined && !warnedPins(resolver).has(warning)))
+    ) {
+      warnedPins(resolver).add(warning);
       resolver.logger.warn(
         safeMsg`Could not read the secret version ${displayMasked(resolver, logicalId, context)} was deployed with for ${displayMasked(resolver, origin, context)} (it may have been deprecated or deleted); ${defaults.proofs === undefined ? 'serving its current value instead' : 'checking its current value against the physical id instead'}.`
       );
@@ -215,6 +229,15 @@ export async function reresolveByRecordedRoutes(
       )
     )
   );
+}
+
+const warnedReads = new WeakMap<IntrinsicFunctionResolver, Set<string>>();
+
+/** Each read served today's value instead is named, not only the first of a secret. */
+function warnedPins(resolver: IntrinsicFunctionResolver): Set<string> {
+  let warned = warnedReads.get(resolver);
+  if (warned === undefined) warnedReads.set(resolver, (warned = new Set()));
+  return warned;
 }
 
 const failedPins = new WeakMap<IntrinsicFunctionResolver, Set<string>>();

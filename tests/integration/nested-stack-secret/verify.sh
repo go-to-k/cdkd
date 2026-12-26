@@ -99,6 +99,7 @@ PARENT_SUB_PARAM="cdkd-nested-parent-sub-${ACCOUNT_ID}"
 PARENT_SUBPAIR_PARAM="cdkd-nested-parent-subpair-${ACCOUNT_ID}"
 PARENT_EMBEDPAIR_PARAM="cdkd-nested-parent-embedpair-${ACCOUNT_ID}"
 PARENT_MULTIPAIR_PARAM="cdkd-nested-parent-multipair-${ACCOUNT_ID}"
+PARENT_PIECE_PARAM="cdkd-nested-parent-piece-${ACCOUNT_ID}"
 
 # Plaintexts are deliberately unusual so the wholesale "no plaintext" greps cannot collide with
 # ordinary text.
@@ -133,6 +134,8 @@ EMBED_PW_VALUE="embedpw2298"
 EMBED_EXPR_A="{{resolve:secretsmanager:${SECRET_NAME}:SecretString:embed::}}"
 EMBED_EXPR_B="{{resolve:secretsmanager:${SECRET_NAME}:SecretString:embed:AWSCURRENT:}}"
 MULTI_PW_VALUE="multipw4527"
+PIECE_HEAD_VALUE="piecehead9160"
+PIECE_TAIL_VALUE="piecetail9160"
 MULTI_EXPR_A="{{resolve:secretsmanager:${SECRET_NAME}:SecretString:multi::}}"
 MULTI_EXPR_B="{{resolve:secretsmanager:${SECRET_NAME}:SecretString:multi:AWSCURRENT:}}"
 # No comma in this value: the deploy refuses a secret that the CommaDelimitedList `,`-split would
@@ -227,7 +230,7 @@ esac
 
 # Self-skip compares NAMES, since equal values are what this catches. UNRELATED_LITERAL must
 # contain SECRET_STAGE_VALUE, so never compare those two.
-CDKD_2270_LITERALS="CHILD_PLAIN_OUTPUT_VALUE SHARED_PW_VALUE HANDOFF_PW_VALUE MIXED_PW_VALUE SPANS_PW_VALUE FALL_PW_VALUE FALL_USER_VALUE FALL2_PW_VALUE FALL2_USER_VALUE EMBED_PW_VALUE MULTI_PW_VALUE LIST_PW_VALUE LIST_PUBLIC_VALUE PIN_FRAMED_VALUE PIN_JOIN_FRAMED_VALUE PIN_SSM_FRAMED_VALUE PIN_TAG_FRAMED_VALUE PIN_TAG_JOIN_FRAMED_VALUE"
+CDKD_2270_LITERALS="CHILD_PLAIN_OUTPUT_VALUE SHARED_PW_VALUE HANDOFF_PW_VALUE MIXED_PW_VALUE SPANS_PW_VALUE FALL_PW_VALUE FALL_USER_VALUE FALL2_PW_VALUE FALL2_USER_VALUE EMBED_PW_VALUE MULTI_PW_VALUE PIECE_HEAD_VALUE PIECE_TAIL_VALUE LIST_PW_VALUE LIST_PUBLIC_VALUE PIN_FRAMED_VALUE PIN_JOIN_FRAMED_VALUE PIN_SSM_FRAMED_VALUE PIN_TAG_FRAMED_VALUE PIN_TAG_JOIN_FRAMED_VALUE"
 CDKD_ALL_LITERALS="SECRET_STAGE_VALUE SECURE_PW_VALUE UNRELATED_LITERAL ${CDKD_2270_LITERALS}"
 for mine_name in ${CDKD_2270_LITERALS}; do
   mine="${!mine_name}"
@@ -261,7 +264,7 @@ diag_output() {
   local text="$1"
   # List every plaintext. The bare PIN_VALUE is fine here (it only withholds output) but would
   # false-fail the FAIL scans.
-  if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${LIST_PW_VALUE}|${PIN_FRAMED_VALUE}|${PIN_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_JOIN_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_SSM_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}|${PIN_TAG_JOIN_VALUE}" <<<"${text}"; then
+  if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIECE_HEAD_VALUE}|${PIECE_TAIL_VALUE}|${LIST_PW_VALUE}|${PIN_FRAMED_VALUE}|${PIN_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_JOIN_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_SSM_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}|${PIN_TAG_JOIN_VALUE}" <<<"${text}"; then
     echo "      output: <WITHHELD - it carries a resolved secret, which is itself the bug>" >&2
     return 0
   fi
@@ -322,6 +325,10 @@ assert_child_state_carries_no_plaintext() { # $1 = label, $2 = child state json
     echo "FAIL: ${label}: the child's state.json carries the resolved #4527 multi plaintext" >&2
     exit 1
   fi
+  if grep -qF "${PIECE_HEAD_VALUE}" <<<"${scan}" || grep -qF "${PIECE_TAIL_VALUE}" <<<"${scan}"; then
+    echo "FAIL: ${label}: the child's state.json carries the resolved #9160 piece plaintext" >&2
+    exit 1
+  fi
   if grep -qF "${LIST_PW_VALUE}" <<<"${scan}"; then
     echo "FAIL: ${label}: the child's state.json carries the resolved list plaintext" >&2
     exit 1
@@ -345,6 +352,25 @@ assert_child_state_carries_no_plaintext() { # $1 = label, $2 = child state json
   echo "    OK: ${label}: no resolved plaintext anywhere else in the child's state.json"
 }
 
+scan_no_plaintext() { # scan_no_plaintext <label> <text>
+  local label="$1" text="$2"
+  if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIECE_HEAD_VALUE}|${PIECE_TAIL_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${text}"; then
+    echo "FAIL: ${label}: --verbose printed a resolved secret plaintext" >&2
+    exit 1
+  fi
+}
+
+# A deploy that edits only the parent runs no child engine, so the child's lines are absent.
+scan_parent_only_output() { # scan_parent_only_output <label> <text>
+  if grep -qF 'UPDATE: Child (' <<<"$2"; then
+    echo "FAIL: $1: the plan runs the nested stack, only to supply a value the parent can build (issue #9160)" >&2
+    diag_output "$2"
+    exit 1
+  fi
+  scan_no_plaintext "$1" "$2"
+  echo "    OK: $1: the nested stack is not run, and no line carries a plaintext"
+}
+
 scan_verbose_output() { # scan_verbose_output <label> <text>
   local label="$1" text="$2"
   # Use here-strings, not `printf | grep -q`: under pipefail, SIGPIPE causes false FAILs, or a
@@ -359,10 +385,7 @@ scan_verbose_output() { # scan_verbose_output <label> <text>
     echo "      the log format drifted, so the plaintext scan below proves nothing" >&2
     exit 1
   fi
-  if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${text}"; then
-    echo "FAIL: ${label}: --verbose printed a resolved secret plaintext" >&2
-    exit 1
-  fi
+  scan_no_plaintext "${label}" "${text}"
   if ! grep -q 'Resolved Fn::Join:' <<<"${text}"; then
     echo "FAIL: ${label}: no 'Resolved Fn::Join:' line in the --verbose output" >&2
     echo "      the log format drifted, so the plaintext scan above proves nothing for the framed pin" >&2
@@ -450,7 +473,7 @@ cleanup() {
              "${CHILD_FALLTHROUGH_PSEUDO_SUB_PARAM}" \
              "${CHILD_PIN_TWIN_PARAM}" "${CHILD_PIN_JOIN_PARAM}" "${PARENT_CONSUMER_PARAM}" \
              "${PARENT_SUB_PARAM}" "${PARENT_SUBPAIR_PARAM}" "${PARENT_EMBEDPAIR_PARAM}" \
-             "${PARENT_MULTIPAIR_PARAM}" \
+             "${PARENT_MULTIPAIR_PARAM}" "${PARENT_PIECE_PARAM}" \
              "${SECURE_PARAM_NAME}" "${PIN_SSM_PARAM_NAME}"; do
       aws ssm delete-parameter --name "${p}" --region "${REGION}" >/dev/null 2>&1
     done
@@ -499,7 +522,7 @@ cleanup
 
 echo "==> Creating the secretsmanager secret and the SecureString SSM parameter out of band"
 aws secretsmanager create-secret --name "${SECRET_NAME}" \
-  --secret-string "{\"stage\":\"${SECRET_STAGE_VALUE}\",\"shared\":\"${SHARED_PW_VALUE}\",\"handoff\":\"${HANDOFF_PW_VALUE}\",\"mixed\":\"${MIXED_PW_VALUE}\",\"spans\":\"${SPANS_PW_VALUE}\",\"fall\":\"${FALL_PW_VALUE}\",\"falluser\":\"${FALL_USER_VALUE}\",\"fall2\":\"${FALL2_PW_VALUE}\",\"fall2user\":\"${FALL2_USER_VALUE}\",\"embed\":\"${EMBED_PW_VALUE}\",\"multi\":\"${MULTI_PW_VALUE}\",\"list\":\"${LIST_PW_VALUE}\",\"pin\":\"${PIN_VALUE}\",\"pintwin\":\"${PIN_VALUE}\",\"pinjoin\":\"${PIN_JOIN_VALUE}\",\"pintag\":\"${PIN_TAG_VALUE}\",\"pintagjoin\":\"${PIN_TAG_JOIN_VALUE}\"}" \
+  --secret-string "{\"stage\":\"${SECRET_STAGE_VALUE}\",\"shared\":\"${SHARED_PW_VALUE}\",\"handoff\":\"${HANDOFF_PW_VALUE}\",\"mixed\":\"${MIXED_PW_VALUE}\",\"spans\":\"${SPANS_PW_VALUE}\",\"fall\":\"${FALL_PW_VALUE}\",\"falluser\":\"${FALL_USER_VALUE}\",\"fall2\":\"${FALL2_PW_VALUE}\",\"fall2user\":\"${FALL2_USER_VALUE}\",\"embed\":\"${EMBED_PW_VALUE}\",\"multi\":\"${MULTI_PW_VALUE}\",\"piece\":\"${PIECE_HEAD_VALUE}:${PIECE_TAIL_VALUE}\",\"list\":\"${LIST_PW_VALUE}\",\"pin\":\"${PIN_VALUE}\",\"pintwin\":\"${PIN_VALUE}\",\"pinjoin\":\"${PIN_JOIN_VALUE}\",\"pintag\":\"${PIN_TAG_VALUE}\",\"pintagjoin\":\"${PIN_TAG_JOIN_VALUE}\"}" \
   --region "${REGION}" >/dev/null
 aws ssm put-parameter --name "${SECURE_PARAM_NAME}" --type SecureString \
   --value "${SECURE_PW_VALUE}" --overwrite --region "${REGION}" >/dev/null
@@ -876,7 +899,7 @@ assert_eq "the parent's nested-stack row keeps SubFloorPinSsm as its FRAMED expr
   "$(jq_state "${PARENT_STATE}" '.resources.Child.properties.Parameters.SubFloorPinSsm')" \
   "port:{{resolve:ssm:${PIN_SSM_PARAM_NAME}}}"
 
-if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${LIST_PW_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${PARENT_STATE}"; then
+if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIECE_HEAD_VALUE}|${PIECE_TAIL_VALUE}|${LIST_PW_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${PARENT_STATE}"; then
   echo "FAIL: the parent's state.json carries a resolved secret plaintext" >&2
   exit 1
 fi
@@ -1331,7 +1354,7 @@ if [ "${DIFF_RC}" -ne 0 ]; then
   exit 1
 fi
 echo "    OK: cdkd diff --recursive --fail exited 0"
-if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${DIFF_OUT}"; then
+if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIECE_HEAD_VALUE}|${PIECE_TAIL_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${DIFF_OUT}"; then
   echo "FAIL: the diff output printed a resolved secret plaintext" >&2
   exit 1
 fi
@@ -1351,7 +1374,7 @@ if [ "${DEPLOY_RC_2B}" -ne 0 ]; then
 fi
 # No scan_verbose_output here: a no-op redeploy runs no child engine, so its expected lines never
 # print.
-if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${DEPLOY_OUT_2B}"; then
+if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIECE_HEAD_VALUE}|${PIECE_TAIL_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${DEPLOY_OUT_2B}"; then
   echo "FAIL: phase 2b redeploy: --verbose printed a resolved secret plaintext" >&2
   exit 1
 fi
@@ -1507,7 +1530,7 @@ if [ "${PIN_JOIN_STATE3}" = "${PIN_JOIN_FRAMED_VALUE}" ]; then
   exit 1
 fi
 assert_eq "PinJoinParam is STILL the framed expression after the UPDATE" "${PIN_JOIN_STATE3}" "${PIN_JOIN_FRAMED_EXPR}"
-if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${PARENT_STATE3}"; then
+if grep -qE "${SECRET_STAGE_VALUE}|${SECURE_PW_VALUE}|${SHARED_PW_VALUE}|${HANDOFF_PW_VALUE}|${MIXED_PW_VALUE}|${SPANS_PW_VALUE}|${FALL_PW_VALUE}|${FALL_USER_VALUE}|${FALL2_PW_VALUE}|${FALL2_USER_VALUE}|${EMBED_PW_VALUE}|${MULTI_PW_VALUE}|${PIECE_HEAD_VALUE}|${PIECE_TAIL_VALUE}|${PIN_FRAMED_VALUE}|${PIN_JOIN_FRAMED_VALUE}|${PIN_SSM_FRAMED_VALUE}|${PIN_TAG_FRAMED_VALUE}|${PIN_TAG_JOIN_FRAMED_VALUE}" <<<"${PARENT_STATE3}"; then
   echo "FAIL: the parent's state.json carries a resolved secret plaintext after the update" >&2
   exit 1
 fi
@@ -1532,7 +1555,7 @@ echo "    OK: the updated tree also converges"
 
 echo "==> Phase 2d: #4914, FallConnA2 split on ':' is not planned as a change by a child redeploy"
 DEPLOY_2D_OUT=""
-deploy_2d() { # deploy_2d <CDKD_TEST_UPDATE> <label> -- sets DEPLOY_2D_OUT
+deploy_2d() { # deploy_2d <CDKD_TEST_UPDATE> <label> [scan] -- sets DEPLOY_2D_OUT
   local rc
   set +e
   DEPLOY_2D_OUT="$(CDKD_TEST_UPDATE="$1" node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -1544,7 +1567,7 @@ deploy_2d() { # deploy_2d <CDKD_TEST_UPDATE> <label> -- sets DEPLOY_2D_OUT
     diag_output "${DEPLOY_2D_OUT}"
     exit 1
   fi
-  scan_verbose_output "phase 2d deploy (${2})" "${DEPLOY_2D_OUT}"
+  "${3:-scan_verbose_output}" "phase 2d deploy (${2})" "${DEPLOY_2D_OUT}"
 }
 colon_version() {
   aws ssm get-parameter --name "${CHILD_FALLTHROUGH_COLON_REV_PARAM}" --region "${REGION}" \
@@ -1606,6 +1629,114 @@ echo "    OK: FallthroughColonReversed kept SSM version ${COLON_VERSION_AFTER} a
 assert_child_state_carries_no_plaintext "after the #4914 arm's child redeploy" \
   "$(aws s3 cp "s3://${STATE_BUCKET}/${CHILD_KEY}" - --region "${REGION}")"
 
+echo "==> Phase 2e: #9160, a parent resource that reads a piece the child cut is edited, then rolled back"
+piece_live() {
+  aws ssm get-parameter --name "${PARENT_PIECE_PARAM}" --region "${REGION}" \
+    --query "Parameter.$1" --output text
+}
+# DescribeParameters lags a successful update, so the description read retries.
+piece_assert() { # piece_assert <label> <description>
+  local desc="" state
+  assert_eq "$1: PieceReader holds the real piece" "$(piece_live Value)" "${PIECE_TAIL_VALUE}"
+  for _ in $(seq 1 12); do
+    desc="$(aws ssm describe-parameters --region "${REGION}" \
+      --parameter-filters "Key=Name,Values=${PARENT_PIECE_PARAM}" \
+      --query 'Parameters[0].Description' --output text)" || return 1
+    [ "${desc}" = "$2" ] && break
+    sleep 5
+  done
+  assert_eq "$1: PieceReader's description" "${desc}" "$2"
+  state="$(aws s3 cp "s3://${STATE_BUCKET}/${PARENT_KEY}" - --region "${REGION}")" || return 1
+  if grep -qF -e "${PIECE_HEAD_VALUE}" -e "${PIECE_TAIL_VALUE}" <<<"${state}"; then
+    echo "FAIL: $1: the parent's state.json carries the resolved piece (issue #9160)" >&2
+    exit 1
+  fi
+  assert_eq "$1: the parent records the piece masked" \
+    "$(jq_state "${state}" '.resources.PieceReader.properties.Value')" '***'
+  assert_child_state_carries_no_plaintext "$1" \
+    "$(aws s3 cp "s3://${STATE_BUCKET}/${CHILD_KEY}" - --region "${REGION}")"
+}
+PIECE_BASE_MODE="child-property,colon-touch"
+piece_assert "before the edit" "steady"
+PIECE_COLON_VERSION="$(colon_version)"
+deploy_2d "${PIECE_BASE_MODE},piece-edit" "edit only PieceReader" scan_parent_only_output
+piece_assert "after the edit" "edited"
+if [[ "${DEPLOY_2D_OUT}" != *"UPDATE: PieceReader ("* ]]; then
+  echo "FAIL: premise: the plan has no 'UPDATE: PieceReader (' line (issue #9160)" >&2
+  exit 1
+fi
+if grep -F "UPDATE: " <<<"${DEPLOY_2D_OUT}" | grep -vF 'UPDATE: PieceReader (' | grep -q .; then
+  echo "FAIL: the edit of a reader of a nested output planned an update of another resource (issue #9160)" >&2
+  exit 1
+fi
+assert_eq "the child's resources kept their versions" "$(colon_version)" "${PIECE_COLON_VERSION}"
+
+PIECE_VERSION="$(piece_live Version)"
+set +e
+PIECE_OUT="$(CDKD_TEST_UPDATE="${PIECE_BASE_MODE},piece-edit" node "${LOCAL_DIST}" deploy "${STACK}"   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1)"
+PIECE_RC=$?
+set -e
+if [ "${PIECE_RC}" -ne 0 ]; then
+  echo "FAIL: the unchanged redeploy exited ${PIECE_RC} (issue #9160)" >&2
+  diag_output "${PIECE_OUT}"
+  exit 1
+fi
+scan_7077_arm "phase 2e unchanged redeploy" "${PIECE_OUT}" no-change
+assert_eq "an unchanged redeploy does not send PieceReader" "$(piece_live Version)" "${PIECE_VERSION}"
+
+set +e
+PIECE_OUT="$(CDKD_TEST_UPDATE="${PIECE_BASE_MODE},piece-fail" node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1)"
+PIECE_RC=$?
+set -e
+if [ "${PIECE_RC}" -eq 0 ]; then
+  echo "FAIL: premise: the deploy with an invalid SQS queue exited 0 (issue #9160)" >&2
+  exit 1
+fi
+scan_parent_only_output "phase 2e failing deploy" "${PIECE_OUT}"
+if [[ "${PIECE_OUT}" != *"Updating PieceReader"* ]] || [ "$(piece_live Version)" = "${PIECE_VERSION}" ]; then
+  echo "FAIL: premise: the failing deploy never updated PieceReader (issue #9160)" >&2
+  diag_output "${PIECE_OUT}"
+  exit 1
+fi
+if grep -qE 'Cannot (roll|revert) ' <<<"${PIECE_OUT}"; then
+  echo "FAIL: the rollback refused a resource (issue #9160)" >&2
+  diag_output "${PIECE_OUT}"
+  exit 1
+fi
+if ! grep -qE 'PieceReader restored successfully' <<<"${PIECE_OUT}"; then
+  echo "FAIL: the rollback did not restore PieceReader (issue #9160)" >&2
+  diag_output "${PIECE_OUT}"
+  exit 1
+fi
+piece_assert "after the rolled-back deploy" "edited"
+
+echo "==> Phase 2f: #9160, the property that holds the piece is itself changed by a deploy that fails"
+PIECE_VERSION="$(piece_live Version)"
+set +e
+PIECE_OUT="$(CDKD_TEST_UPDATE="${PIECE_BASE_MODE},piece-moved,piece-fail" node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1)"
+PIECE_RC=$?
+set -e
+if [ "${PIECE_RC}" -eq 0 ]; then
+  echo "FAIL: premise: the deploy with an invalid SQS queue exited 0 (issue #9160)" >&2
+  exit 1
+fi
+scan_parent_only_output "phase 2f failing deploy" "${PIECE_OUT}"
+if [ "$(piece_live Version)" = "${PIECE_VERSION}" ]; then
+  echo "FAIL: premise: the failing deploy never updated PieceReader (issue #9160)" >&2
+  diag_output "${PIECE_OUT}"
+  exit 1
+fi
+if [ "$(piece_live Value)" != "${PIECE_TAIL_VALUE}" ] ||
+  ! grep -qF 'PieceReader restored successfully' <<<"${PIECE_OUT}"; then
+  echo "FAIL: the rollback did not send the earlier piece again (issue #9160)" >&2
+  diag_output "${PIECE_OUT}"
+  exit 1
+fi
+deploy_2d "${PIECE_BASE_MODE},piece-edit" "the earlier template after the rollback" scan_parent_only_output
+piece_assert "after deploying the earlier template again" "edited"
+
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -1622,7 +1753,7 @@ for p in "${CHILD_STAGE_PARAM}" "${CHILD_SECURE_PARAM}" "${CHILD_UNRELATED_PARAM
          "${CHILD_FALLTHROUGH_PSEUDO_SUB_PARAM}" \
          "${CHILD_PIN_TWIN_PARAM}" "${CHILD_PIN_JOIN_PARAM}" \
          "${PARENT_CONSUMER_PARAM}" "${PARENT_SUB_PARAM}" "${PARENT_SUBPAIR_PARAM}" \
-         "${PARENT_EMBEDPAIR_PARAM}" "${PARENT_MULTIPAIR_PARAM}"; do
+         "${PARENT_EMBEDPAIR_PARAM}" "${PARENT_MULTIPAIR_PARAM}" "${PARENT_PIECE_PARAM}"; do
   assert_gone "SSM parameter '${p}' still exists after destroy" \
     aws ssm get-parameter --name "${p}" --region "${REGION}"
 done

@@ -140,6 +140,28 @@ export function markRefusedBeforeApplying<E extends Error>(error: E): E {
   return error;
 }
 
+/**
+ * Whether AWS answered the update with a refusal. A provider may have sent an earlier request of the
+ * same update, so this only decides whether a secret has to be sent again.
+ */
+export function isRefusedByAws(error: unknown, logicalId: string): boolean {
+  if (isRefusedBeforeApplying(error, logicalId)) return true;
+  let current: unknown = error;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && isBag(current); depth++) {
+    if ((current as Record<symbol, unknown>)[STACK_BOUNDARY] !== undefined) {
+      return updatesUndone.has(current);
+    }
+    const linkId = current['logicalId'];
+    if (typeof linkId === 'string' && linkId !== logicalId) return false;
+    const status = isBag(current['$metadata']) ? current['$metadata']['httpStatusCode'] : undefined;
+    if (typeof status === 'number') {
+      return status >= 400 && status < 500 && status !== 408 && status !== 429;
+    }
+    current = current['cause'];
+  }
+  return false;
+}
+
 interface ChildJournalProbe {
   stackName: string;
   recorded: boolean;
@@ -177,10 +199,33 @@ export function noteChildProgress(
   if (event === 'written') probe.segments += 1;
 }
 
+/** The failures of a nested stack that put every update back, and whose refused ones changed nothing. */
+const updatesUndone = new WeakSet<object>();
+
+/** Those whose nested stack still owes one of its resources a secret. */
+const owing = new WeakSet<object>();
+
+/** Whether the nested stack `error` comes from has to run again for a secret it owes. */
+export function nestedStackOwes(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && isBag(current); depth++) {
+    if ((current as Record<symbol, unknown>)[STACK_BOUNDARY] !== undefined)
+      return owing.has(current);
+    current = current['cause'];
+  }
+  return false;
+}
+
 const STACK_BOUNDARY = Symbol.for('cdkd.nestedStackBoundary');
 
-export function markStackBoundary<E>(error: E, childLeftNothing: boolean): E {
+export function markStackBoundary<E>(
+  error: E,
+  childLeftNothing: boolean,
+  left: { undone?: boolean; owing?: boolean } = {}
+): E {
   if (!(error instanceof Error) || !Object.isExtensible(error)) return error;
+  if (left.undone === true) updatesUndone.add(error);
+  if (left.owing === true) owing.add(error);
   Object.defineProperty(error, STACK_BOUNDARY, {
     value: childLeftNothing ? 'refused' : 'applied',
     enumerable: false,

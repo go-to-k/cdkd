@@ -100,7 +100,7 @@ export function diffTreeToJson(node: DiffTreeNode): DiffNodeJson {
       changeType: change.changeType,
       resourceType: change.resourceType,
       ...(change.propertyChanges && change.propertyChanges.length > 0
-        ? { propertyChanges: change.propertyChanges }
+        ? { propertyChanges: change.propertyChanges.map(({ unreadPiece: _internal, ...pc }) => pc) }
         : {}),
       ...(change.attributeChanges && change.attributeChanges.length > 0
         ? { attributeChanges: change.attributeChanges }

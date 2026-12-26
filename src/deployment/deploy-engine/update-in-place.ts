@@ -1,3 +1,7 @@
+import { noteChildOutputs } from './output-generations.js';
+import { NESTED_STACK_TYPE } from '../masked-property-fingerprints/input-walk.js';
+import { nestedInputsUnchanged } from '../nested-output-reads.js';
+import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
 import { dropMarksOfMissingResource } from './execute/own-update-marks.js';
@@ -53,7 +57,11 @@ import {
   withoutInjectedRemovals,
 } from '../../provisioning/update-removal.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
-import { type ResourceState, hasUnverifiableParameterRefusal } from '../../types/state.js';
+import {
+  type ResourceChange,
+  type ResourceState,
+  hasUnverifiableParameterRefusal,
+} from '../../types/state.js';
 import { customResourceStackIdField } from '../../provisioning/custom-resource-stack-id.js';
 import { recordedTypedPayloadLeavesOf } from '../../provisioning/custom-resource-payload-types.js';
 import { customResourcePayloadLeaves } from './custom-resource-payload-leaves.js';
@@ -106,6 +114,7 @@ import { takeCurrentVersions, versionsAfterUpdate } from '../same-content-versio
 export async function updateInPlace(
   engine: DeployEngine,
   {
+    change,
     changedProperties,
     noEchoOnlyChangedProperties,
     conditions,
@@ -130,6 +139,7 @@ export async function updateInPlace(
     reattach,
     askBeforeUpdateReplaces,
   }: {
+    change: ResourceChange;
     changedProperties: ReadonlySet<string>;
     noEchoOnlyChangedProperties?: ReadonlySet<string>;
     conditions: Record<string, boolean> | undefined;
@@ -474,6 +484,19 @@ export async function updateInPlace(
       undefined,
       resourceType
     );
+    if (resourceType === NESTED_STACK_TYPE && updateDecision.provisionedBy !== 'cc-api') {
+      const ran = getCurrentNestedStackContext()?.childUnaddressed?.last;
+      const settled = noteChildOutputs(
+        engine,
+        logicalId,
+        change,
+        currentResource,
+        result.attributes ?? {},
+        ran,
+        nestedInputsUnchanged(change, currentResource, noEchoHeldPaths)
+      );
+      if (settled) engine.secretsRun.unchangedChildRuns.add(logicalId);
+    }
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
     engine.replacementRun.acceptedWrites.delete(logicalId);

@@ -1,4 +1,7 @@
-import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  isMaskLeaf,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import {
   canonicalCoordinates,
@@ -31,6 +34,22 @@ export interface ScrubNoEchoPlan {
   readonly leaves: NoEchoCoordinate[];
   readonly stored: ReadonlyArray<{ coordinate: NoEchoCoordinate; value: unknown; needle: boolean }>;
   readonly attributeNames: readonly string[];
+}
+
+function holdsMaskedAttribute(
+  resources: StackState['resources'],
+  logicalId: string,
+  attribute: string
+): boolean {
+  const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+  const attributes = record?.attributes;
+  return (
+    attributes !== undefined &&
+    // The record says why it is masked.
+    [record?.noEchoLeaves, record?.derivedSecretLeaves].some((leaves) => !!leaves?.length) &&
+    Object.hasOwn(attributes, attribute) &&
+    isMaskLeaf(attributes[attribute])
+  );
 }
 
 /**
@@ -83,7 +102,7 @@ export function planScrubNoEcho(
       ...sources,
       parameters: params,
       attributeIsNoEcho: (id: string, attribute: string): boolean =>
-        names.get(id)?.has(attribute) === true,
+        names.get(id)?.has(attribute) === true || holdsMaskedAttribute(resources, id, attribute),
     };
     const leavesOf = new Map<string, NoEchoCoordinate[]>();
     for (let round = 0; round <= eligible.length; round++) {
@@ -104,7 +123,8 @@ export function planScrubNoEcho(
               },
               undefined,
               {
-                maskedAt: record.properties,
+                // Text built from a masked attribute is as secret as a whole copy of it.
+                maskedAt: maskWholeValue(record.properties),
               }
             )
         );

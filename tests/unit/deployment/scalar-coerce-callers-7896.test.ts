@@ -153,7 +153,7 @@ describe('every bag sent to a provider is converted through the one helper (go-t
     for (const [site, converter] of Object.entries(UPSTREAM)) {
       const text = files.find(({ file }) => file === converter)?.text ?? '';
       expect(text, `${site}: ${converter} no longer converts the record`).toMatch(
-        /const currentPropsConverted = \(\s*await convertScalars\(resourceType, currentProps,/
+        /const currentPropsConverted = \(\s*await convertScalars\(resourceType, splitPieces\.compared,/
       );
       expect(text).toMatch(/const currentPropsAsWritten =\s*witness === undefined \? recordedConverted/);
     }

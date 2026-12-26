@@ -44,6 +44,7 @@ export function rollbackExecutorContext(
       dropped: [previousState, ...droppedByThisRun],
     }),
     ...(deps.options.parentStackInfo && { nestedChildStack: stackName }),
+    heldValuesFor: (logicalId) => deps.secretsRun().replayHeldValues.get(logicalId),
     logOnlyNeedlesFor: (logicalId) => deps.secretsRun().perResourceSecrets.get(logicalId),
     maskStackSecretNames: (own) => (text) => stackSecretNameMasker(deps.secretsRun(), own)(text),
     importedProducerRegions: producerRegions.regions,

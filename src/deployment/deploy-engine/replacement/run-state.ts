@@ -26,6 +26,8 @@ export class ReplacementRunState {
   replacedDeleteSkips = new Map<string, string>();
   /** Old copies an access-key refusal kept: each one is an unaddressed delete (exit 2). */
   refusedOldCopies = 0;
+  /** For a nested stack's clean-up: the resources above that may hold a secret it returned before. */
+  owedReadersAbove: readonly string[] = [];
   /** Producers this deploy rotated whose credential a template reader reads. */
   rotatedCredentialProducers = new Map<string, CompletedOperation>();
   deferredReplacedDeletes: Map<string, DeferredReplacedDelete> | undefined = undefined;

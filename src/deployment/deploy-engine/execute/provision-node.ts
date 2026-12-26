@@ -1,3 +1,22 @@
+import {
+  builtAs,
+  provenAttributeMove,
+  unreadVersions,
+} from '../../secret-redaction/masked-sources.js';
+import { noteSentVerdict } from '../sent-verdicts.js';
+import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
+import { valueAtCoordinate } from '../../secret-redaction.js';
+import { withAddedMasksListed } from '../../secret-redaction/derived-secret-leaves.js';
+import {
+  maskedPropertyFingerprint,
+  maskedPropertyFingerprintsOf,
+} from '../../masked-property-fingerprints.js';
+import type { JournaledSecretMove } from '../../rollback-executor/secret-moves.js';
+import { buildResolverContext, maskedInputSources } from '../resolver-context.js';
+import { withOutputVersionsRead } from '../../reference-provenance-record.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../../secret-redaction/nested-stack/parameter-tables.js';
+import { runAgainForOwed } from '../../secret-resends.js';
+import { dropReadersOfARewrite, noteOwedReaders } from '../owed-readers.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
 import { markReaderStarted } from '../../rollback-executor/started-credential-readers.js';
 import { awaitCreationSignals, refuseUnservedSignalWait } from '../signal-receiver-run.js';
@@ -7,13 +26,17 @@ import {
   getCurrentStackInstanceId,
 } from '../../../provisioning/resource-name.js';
 import { timePhase } from '../../../utils/phase-timings.js';
+import { deepEqual } from '../../rollback-executor/plan/classify.js';
 import { type ResourceChange, type ResourceState } from '../../../types/state.js';
 import { DagExecutor } from '../../dag-executor.js';
 import { recordAfterMovedFailure } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { extractTemplateAttributes } from '../record-shape.js';
+import type { CompletedOperation } from '../../rollback-executor/types.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import {
   isRefusedBeforeApplying,
+  isRefusedByAws,
+  nestedStackOwes,
   markRefusedBeforeApplying,
   noteChildProgress,
 } from '../../prior-attempt-scope.js';
@@ -94,6 +117,10 @@ export async function provisionCreateUpdateNode(
   const previousState = currentState.resources[logicalId]
     ? withoutVersionAttestation({ ...currentState.resources[logicalId] })
     : undefined;
+  const recordedProperties = { properties: { ...previousState?.properties } };
+  /** The update masks an older record in place; only a listed mask is put back by a rollback. */
+  const journaledPrevious = (): ResourceState | undefined =>
+    previousState && withAddedMasksListed(recordedProperties, previousState);
 
   if (change.changeType === 'UPDATE') startedUpdates.add(logicalId);
   let settle!: (ok: boolean) => void;
@@ -145,6 +172,7 @@ export async function provisionCreateUpdateNode(
   markRotationsThisOpReads(run, logicalId);
   const signalWaitStart = Date.now();
   const physicalIdBefore = newResources[logicalId]?.physicalId;
+  const recordsBefore = { ...newResources };
   try {
     try {
       refuseUnservedSignalWait(engine, logicalId, change, template);
@@ -171,6 +199,63 @@ export async function provisionCreateUpdateNode(
         `${logicalId} ${change.resourceType}`
       );
       settledUpdates.add(logicalId);
+      for (const readers of engine.noEchoRun.readersToSend.values()) readers.delete(logicalId);
+      const replaced = physicalIdBefore !== newResources[logicalId]?.physicalId;
+      const before = Object.hasOwn(engine.healBaseline, logicalId)
+        ? engine.healBaseline[logicalId]
+        : undefined;
+      if (change.resourceType === NESTED_STACK_RESOURCE_TYPE && newResources[logicalId]) {
+        newResources[logicalId] = withOutputVersionsRead(
+          newResources[logicalId],
+          engine.secretsRun.perResourceSecrets.get(logicalId)
+        );
+      }
+      const now = newResources[logicalId];
+      if (before !== undefined && now !== undefined) {
+        const secrets = engine.secretsRun.perResourceSecrets.get(logicalId) ?? new Map();
+        const read =
+          template !== undefined &&
+          Object.values({ ...template.Resources, ...template.Outputs }).some((item) =>
+            engine.templateParser.extractReferences(item).has(logicalId)
+          );
+        if (read) {
+          await readVersionsToCompare(
+            engine.resolver,
+            unreadVersions(before, 'attributes', (path, source) =>
+              builtAs(source, valueAtCoordinate({ ...now.attributes }, path.slice(1)), secrets)
+            ),
+            buildResolverContext(
+              engine.resolverContextDeps(),
+              { template, resources: newResources },
+              stackName
+            )
+          );
+        }
+        engine.secretsRun.attributeMoves.set(logicalId, (attribute) =>
+          provenAttributeMove(before, now, attribute, secrets)
+        );
+      }
+      if (before === undefined && now !== undefined) {
+        // Its readers were built from a resource that the state no longer names.
+        const readBefore = Object.values(engine.healBaseline).some((record) =>
+          record.dependencies?.includes(logicalId)
+        );
+        if (readBefore) {
+          noteSentVerdict(engine, logicalId, new Map(), true);
+          engine.secretsRun.attributeMoves.set(logicalId, () => 'unknown');
+        }
+      }
+      noteOwedReaders(engine, logicalId, change, replaced, newResources, template, conditions);
+      if (!replaced)
+        await dropReadersOfARewrite(engine, logicalId, newResources, template, conditions, () =>
+          maskedInputSources(
+            engine.resolverContextDeps(),
+            template,
+            newResources,
+            conditions,
+            stackName
+          )
+        );
       succeeded = true;
     } finally {
       inFlightWrites.delete(logicalId);
@@ -182,7 +267,21 @@ export async function provisionCreateUpdateNode(
     engine.interruptCause ??= 'sibling-failure';
     // Must run before any later save, so a sibling's save persists what this update left
     // unsettled.
+    const refusedByAws =
+      change.changeType === 'UPDATE' &&
+      !engine.unsettledMarks.get(logicalId)?.size &&
+      isRefusedByAws(provisionError, logicalId);
+    if (refusedByAws) engine.secretsRun.refusedByAws.add(logicalId);
+    else if (
+      change.changeType === 'UPDATE' &&
+      engine.secretsRun.sentVerdicts.get(logicalId)?.keys.size !== 0
+    ) {
+      engine.secretsRun.updateInDoubt = true;
+    }
     if (change.changeType === 'UPDATE') recordUnsettledMarks(engine, newResources, logicalId);
+    if (nestedStackOwes(provisionError) && newResources[logicalId] !== undefined) {
+      newResources[logicalId] = runAgainForOwed(newResources[logicalId]!);
+    }
     if (change.changeType === 'UPDATE' && newResources[logicalId] !== undefined) {
       newResources[logicalId] = recordAfterMovedFailure(
         newResources[logicalId]!,
@@ -251,7 +350,7 @@ export async function provisionCreateUpdateNode(
           extractTemplateAttributes(template, logicalId).deletionPolicy
         ),
       }),
-      ...(previousState && { previousState }),
+      ...(previousState && { previousState: journaledPrevious()! }),
       physicalId: createdId ?? statePhysicalId,
       ...(createdId !== undefined && {
         physicalIdRecoveredFromError: true,
@@ -278,6 +377,8 @@ export async function provisionCreateUpdateNode(
           ? ('delete-first' as const)
           : ('create-first' as const),
       }),
+      ...secretMovesField(engine, logicalId, change, previousState),
+      ...(refusedByAws && { refusedByAws }),
       ...(!refused && {
         attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
       }),
@@ -401,7 +502,7 @@ export async function provisionCreateUpdateNode(
     changeType: change.changeType as 'CREATE' | 'UPDATE',
     resourceType: change.resourceType,
     provisionedBy: newResources[logicalId]?.provisionedBy ?? previousState?.provisionedBy,
-    previousState,
+    previousState: journaledPrevious(),
     physicalId: newResources[logicalId]?.physicalId,
     properties: newResources[logicalId]?.properties,
     // Set on every UPDATE, false included: an absent field means an old journal and triggers the
@@ -442,6 +543,7 @@ export async function provisionCreateUpdateNode(
       previousState !== undefined && {
         previousResourceType: previousState.resourceType,
       }),
+    ...secretMovesField(engine, logicalId, change, previousState),
     ...(change.changeType === 'UPDATE' &&
       engine.replacementRun.attemptedNameGeneration.has(logicalId) &&
       newResources[logicalId]?.nameGeneration !== undefined && {
@@ -477,7 +579,9 @@ export async function provisionCreateUpdateNode(
   );
   // The successor's record rides this save; until then the marker names the replaced one.
   if (change.changeType === 'UPDATE') engine.replacementRun.deleteMarking.settle(logicalId, true);
-  saveStateAfterResource(logicalId);
+  // An update found to send nothing leaves the records as they are: the save would only cost time.
+  const sent = engine.secretsRun.sentVerdicts.get(logicalId)?.sent !== false;
+  if (sent || recordsChanged(recordsBefore, newResources)) saveStateAfterResource(logicalId);
   if (engine.replacementRun.recreatedUnderSameId.has(logicalId))
     enqueueLostChildren(createUpdateExecutor);
   // Must run before this node completes, so no reader of the replaced resource has started.
@@ -486,6 +590,33 @@ export async function provisionCreateUpdateNode(
   const created =
     change.changeType === 'CREATE' || newResources[logicalId]?.physicalId !== physicalIdBefore;
   await awaitCreationSignals(engine, logicalId, signalWaitStart, created);
+}
+
+function secretMovesField(
+  engine: DeployRun['engine'],
+  logicalId: string,
+  change: ResourceChange,
+  previous: ResourceState | undefined
+): Pick<CompletedOperation, 'secretMoves'> {
+  const written = engine.secretsRun.writtenMoves.get(logicalId);
+  if (change.changeType !== 'UPDATE' || written === undefined) return {};
+  const verdict = engine.secretsRun.sentVerdicts.get(logicalId);
+  const fingerprints = maskedPropertyFingerprintsOf(previous ?? {});
+  const template = engine.secretsRun.perResourceTemplateProps.get(logicalId) ?? {};
+  const secretMoves: Record<string, JournaledSecretMove> = {};
+  for (const [key, move] of verdict?.sent === true ? verdict.keys : []) {
+    // The record in memory may still show a text the journal masks: its write drops what it shows.
+    if (move === 'same') continue;
+    secretMoves[key] = move === 'moved' ? 'producer' : 'unknown';
+  }
+  for (const key of written) {
+    // The two records show it only where the property's own text differs.
+    const shown =
+      !Object.hasOwn(template, key) ||
+      fingerprints.get(key) !== maskedPropertyFingerprint(template[key]);
+    if (shown || secretMoves[key] !== 'producer') secretMoves[key] = 'written';
+  }
+  return { secretMoves };
 }
 
 function journaledUpdatePolicyField(
@@ -605,4 +736,15 @@ export function pendingReplacementOpFor(
       attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
     }),
   };
+}
+
+function recordsChanged(
+  before: Readonly<Record<string, ResourceState>>,
+  now: Readonly<Record<string, ResourceState>>
+): boolean {
+  const ids = Object.keys(now);
+  return (
+    ids.length !== Object.keys(before).length ||
+    ids.some((id) => now[id] !== before[id] && !deepEqual(now[id], before[id]))
+  );
 }

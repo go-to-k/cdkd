@@ -1,4 +1,9 @@
-import { spelledReferencesVerdict } from '../../deployment/masked-property-fingerprints/spelled-references.js';
+import {
+  spelledReferencesVerdict,
+  valueTextVerdict,
+} from '../../deployment/masked-property-fingerprints/spelled-references.js';
+import { eachAttributeRead } from '../../deployment/nested-output-reads.js';
+import { secretResendOf } from '../../deployment/secret-resends.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
@@ -18,6 +23,7 @@ import {
   canonicalJson,
   maskedPropertyFingerprint,
   splitInputFingerprint,
+  unprovenInputFingerprint,
 } from '../../deployment/masked-property-fingerprints/core.js';
 import {
   isUnverifiedPassedSecret,
@@ -26,7 +32,7 @@ import {
   passedSecretVerdictOf,
   type BindingFingerprinter,
   type InputFingerprinter,
-  type UnverifiedPassedSecret,
+  type UnverifiedValue,
 } from '../../deployment/masked-property-fingerprints/records.js';
 import {
   intrinsicKey,
@@ -38,8 +44,11 @@ import {
   publicReferencesMoved,
   type PublicReferenceOf,
 } from '../../deployment/masked-property-fingerprints/public-references.js';
-import type { MaskedInputSources } from '../../deployment/masked-property-fingerprints/input-walk.js';
-import type { ResourceState } from '../../types/state.js';
+import type {
+  MaskedInputSources,
+  RepeatedProperty,
+} from '../../deployment/masked-property-fingerprints/input-walk.js';
+import type { ResourceChange, ResourceState } from '../../types/state.js';
 import type { MemberResolution } from './compare.js';
 
 /**
@@ -55,6 +64,7 @@ export async function maskUnmovedRedactionMasks(
     | (InputFingerprinter & {
         concrete?: (key: string, textsCompared: boolean) => Promise<boolean>;
         form?: (key: string) => Promise<unknown>;
+        legacy?: (key: string) => Promise<string | undefined>;
       })
     | undefined,
   publicReferences?: PublicReferenceOf,
@@ -82,6 +92,13 @@ export async function maskUnmovedRedactionMasks(
     }
     const fingerprint = fingerprints.get(key);
     if (fingerprint === undefined || fingerprint === REFUSED_FINGERPRINT) continue;
+    if (
+      secretResendOf(record, key) === undefined &&
+      (await valueTextVerdict(record, key, fingerprinter)) === 'same'
+    ) {
+      (out ??= { ...desired })[key] = current[key];
+      continue;
+    }
     if (maskedPropertyFingerprint(rawDesired[key]) !== fingerprint) continue;
     const bound = inputs.get(key);
     let now: string | undefined;
@@ -91,7 +108,12 @@ export async function maskUnmovedRedactionMasks(
       now = undefined;
     }
     const comparable = bound !== undefined && now !== undefined;
-    if (comparable && splitInputFingerprint(now!).input !== splitInputFingerprint(bound!).input) {
+    if (
+      comparable &&
+      !sameInputs(now, bound) &&
+      // An older cdkd stamped the form without the producer's expression.
+      !sameInputs(await fingerprinter.legacy?.(key).catch(() => undefined), bound)
+    ) {
       continue;
     }
     if (
@@ -130,6 +152,7 @@ export async function maskUnmovedRedactionMasks(
     if (
       unprovable &&
       !mentionsMask(desired[key]) &&
+      !(comparable && cutsAttribute(rawDesired[key])) &&
       (dynamicReferenceTokens(JSON.stringify(rawDesired[key]) ?? '').length === 0 ||
         holdsNoEchoLeafAt(record, key))
     ) {
@@ -147,6 +170,52 @@ export async function maskUnmovedRedactionMasks(
     (out ??= { ...desired })[key] = maskedWhere(current[key], desired[key]);
   }
   return out ?? desired;
+}
+
+/** Text beside a masked attribute: which piece of the value itself it stands for is not known. */
+function cutsAttribute(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false;
+  let reads = false;
+  if (Object.hasOwn(value, 'Fn::Split')) eachAttributeRead(value, () => (reads = true));
+  return reads || Object.values(value).some(cutsAttribute);
+}
+
+function sameInputs(now: string | undefined, bound: string | undefined): boolean {
+  if (now === undefined || bound === undefined) return false;
+  return splitInputFingerprint(now).input === splitInputFingerprint(bound).input;
+}
+
+export interface UnseenMove {
+  logicalId: string;
+  key: string;
+  fingerprint: string;
+  unseen: readonly RepeatedProperty[];
+}
+
+/**
+ * A stamp from an older cdkd does not show that a producer moved. Where this run changes one, mark
+ * the stamp unproven instead of renewing it: a run that stops before the reader leaves it to the
+ * next one.
+ */
+export function refuseUnseenRebaselines(
+  changes: ReadonlyMap<string, ResourceChange>,
+  moves: readonly UnseenMove[],
+  rebaselined: Map<string, Record<string, string>> | undefined
+): void {
+  for (const { logicalId, key, fingerprint, unseen } of moves) {
+    const moved = unseen.some(({ logicalId: producer, property }) => {
+      const change = changes.get(producer);
+      if (change === undefined || change.changeType === 'NO_CHANGE') return false;
+      const changed = change.propertyChanges;
+      return (
+        change.changeType !== 'UPDATE' ||
+        changed === undefined ||
+        changed.some(({ path }) => path === property || path === 'Type')
+      );
+    });
+    const stamps = rebaselined?.get(logicalId);
+    if (moved && stamps !== undefined) stamps[key] = unprovenInputFingerprint(fingerprint);
+  }
 }
 
 export interface MaskedDiffInputs {
@@ -205,7 +274,7 @@ export async function settleSecretPieces(
     if (bound === undefined || fingerprinter?.form === undefined) continue;
     const now = await fingerprinter(key).catch(() => undefined);
     if (now === undefined) continue;
-    if (splitInputFingerprint(now).input !== splitInputFingerprint(bound).input) continue;
+    if (!sameInputs(now, bound)) continue;
     const form = await fingerprinter.form(key);
     if (settle(form, 'form')) continue;
     if (
@@ -245,7 +314,7 @@ export function withSettledPieces(
   return out;
 }
 
-/** The keys whose record holds the fingerprint of today's template text. */
+/** The masked keys whose record holds the fingerprint of today's template text. */
 export function unmovedMaskedTextKeys(
   record: ResourceState,
   rawDesired: Record<string, unknown>
@@ -255,6 +324,7 @@ export function unmovedMaskedTextKeys(
     if (
       fingerprint !== REFUSED_FINGERPRINT &&
       Object.hasOwn(rawDesired, key) &&
+      holdsMaskLeaf(record.properties?.[key]) &&
       maskedPropertyFingerprint(rawDesired[key]) === fingerprint
     ) {
       unmoved.add(key);
@@ -400,7 +470,7 @@ function subReadsOutside(operand: unknown): boolean {
   return subPlaceholders(text).some((name) => !Object.hasOwn(own, name));
 }
 
-function readsAnyInput(value: unknown): boolean {
+export function readsAnyInput(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(readsAnyInput);
   if (value === null || typeof value !== 'object') return false;
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
@@ -436,10 +506,17 @@ export type PassedSecretBackfill = {
   ofText?: true;
 };
 
+const replacementFor = (logicalId: string): string =>
+  safeMsg`deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}`;
+
+export function unprovenProducerWarning(logicalId: string, key: string): string {
+  return safeMsg`${logicalId}: ${key} is create-only and reads a secret through another resource, and its record does not show whether that secret changed. It is not replaced: to apply a changed one, ${replacementFor(logicalId)}. If that deploy cannot read the value, it names the resource to change with it.`;
+}
+
 export async function reportUnverifiedPassedSecrets(args: {
   logicalId: string;
   record: ResourceState;
-  unverified: ReadonlyArray<readonly [string, UnverifiedPassedSecret | 'none']>;
+  unverified: ReadonlyArray<readonly [string, UnverifiedValue]>;
   fingerprinter: Partial<BindingFingerprinter> | undefined;
   backfills: Map<string, Record<string, PassedSecretBackfill>> | undefined;
   rebaselined?: ReadonlyMap<string, string>;
@@ -455,7 +532,13 @@ export async function reportUnverifiedPassedSecrets(args: {
       member = await fingerprinter?.passedSecretMember?.(key).catch(() => undefined);
     }
     const expected = inputs.get(key) ?? rebaselined?.get(key);
-    if (verdict === 'text') {
+    if (verdict === 'unproven') {
+      warn(unprovenProducerWarning(logicalId, key));
+    } else if (verdict === 'rewritten') {
+      warn(
+        safeMsg`${logicalId}: ${key} is create-only, and the parent stack now passes the secret it reads in another way that gives the same value unless the secret was rotated. It is not replaced: to apply a rotated secret, ${replacementFor(logicalId)}.`
+      );
+    } else if (verdict === 'text') {
       if (member !== undefined && member.fingerprint === expected) {
         stamped.push([key, { ...member, ofText: true }]);
       }

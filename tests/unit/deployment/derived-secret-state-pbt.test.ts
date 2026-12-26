@@ -29,6 +29,8 @@
  *   wrote holds the mask in `properties`, so `cdkd drift`
  *   (`partitionDerivedSecretChanges`) never skips a real comparison; the
  *   per-source cases pin that each derived position is recorded.
+ * EveryMaskListed -> every `***` in a saved record's `properties` stands at a position
+ *   `derivedSecretLeaves` or `noEchoLeaves` names, whatever masked it.
  *
  * Replay a failure with the printed `{ seed, path, endOnFailure: true }`.
  * CDKD_PBT_SEED explores another seed and CDKD_PBT_RUNS sets the run count.
@@ -327,6 +329,11 @@ function caseArb(maxDepth: number): fc.Arbitrary<Case> {
           .tuple(delimiterArb, fc.array(rec('str'), { minLength: 1, maxLength: 3 }))
           .map(([d, parts]) => ({ 'Fn::Join': [d, parts] })),
       },
+      // A parameter that holds a reference, then a reference the template spells.
+      {
+        weight: 2,
+        arbitrary: sourceArb.map((s) => ({ 'Fn::Join': ['/', [{ Ref: 'Pointed' }, s.leaf]] })),
+      },
       {
         weight: 3,
         arbitrary: fc
@@ -461,6 +468,7 @@ function templateOf(c: Case, sibling: string, extra?: unknown): CloudFormationTe
     Parameters: {
       Np: { Type: 'String', NoEcho: true },
       Plain: { Type: 'String' },
+      Pointed: { Type: 'String', Default: '{{resolve:secretsmanager:pbt-7844-ptr}}' },
     },
     Mappings: { Map: { top: { second: 'mapped-value' } } },
     Conditions: {
@@ -740,10 +748,30 @@ function unmaskedDerivedLeaves(state: StackState | null): string[] {
   return out;
 }
 
+/** `***` positions in `properties` that no list of the record names (EveryMaskListed). */
+function unlistedMasks(state: StackState | null): string[] {
+  const out: string[] = [];
+  for (const [id, record] of Object.entries(state?.resources ?? {})) {
+    const listed = [...(record.derivedSecretLeaves ?? []), ...(record.noEchoLeaves ?? [])].map((c) =>
+      JSON.stringify(c)
+    );
+    const walk = (node: unknown, path: (string | number)[]): void => {
+      if (listed.includes(JSON.stringify(path))) return;
+      if (node === '***') out.push(`${id}.${path.join('.')}`);
+      else if (Array.isArray(node)) node.forEach((item, i) => walk(item, [...path, i]));
+      else if (node !== null && typeof node === 'object') {
+        for (const [key, child] of Object.entries(node)) walk(child, [...path, key]);
+      }
+    };
+    walk(record.properties, []);
+  }
+  return out;
+}
+
 /** Does `value` read no secret source (no reference, no `NoEcho` parameter)? */
 function readsNoSource(value: unknown): boolean {
   const text = JSON.stringify(value ?? null);
-  return !text.includes('{{resolve:') && !text.includes('"Np"') && !text.includes('${Np}');
+  return !['{{resolve:', '"Np"', '${Np}', '"Pointed"'].some((source) => text.includes(source));
 }
 
 /**
@@ -788,6 +816,8 @@ interface CaseOutcome {
   readonly redeploy?: { creates: number; updates: number; before: string; after: string };
   /** `derivedSecretLeaves` coordinates the create wrote that hold no mask. */
   readonly unclassified: string[];
+  /** `***` positions a deploy of the case saved that no list names. */
+  readonly unlisted: string[];
   /** R's `derivedSecretLeaves` after the create, as dotted paths. */
   readonly derivedPaths: string[];
   /** Public values the create persisted other than as sent (NoPublicMask). */
@@ -803,6 +833,7 @@ async function runCase(c: Case): Promise<CaseOutcome> {
   let redeploy: CaseOutcome['redeploy'];
   let replayedR = false;
   const unclassified = created ? unmaskedDerivedLeaves(h.state()) : [];
+  const unlisted = created ? unlistedMasks(h.state()) : [];
   const derivedPathsOfCreate = created ? derivedPathsOf(h.state(), 'R') : [];
   const maskedPublic = created ? maskedPublicValues(c, h) : [];
   if (created) {
@@ -836,6 +867,7 @@ async function runCase(c: Case): Promise<CaseOutcome> {
     replayedR,
     maskedPublic,
     unclassified,
+    unlisted: [...new Set([...unlisted, ...unlistedMasks(h.state())])],
     derivedPaths: created ? derivedPathsOfCreate : [],
     created,
     ...(!created && { createError: causeChain(first.error) }),
@@ -905,6 +937,7 @@ describe('each source, bare and transformed, persists no secret text (go-to-k/cd
       expect(outcome.createError).toBeUndefined();
       expect(outcome.leaks).toEqual([]);
       expect(outcome.unclassified).toEqual([]);
+      expect(outcome.unlisted).toEqual([]);
       expect(outcome.maskedPublic).toEqual([]);
       // Each derived position is recorded for drift; the bare reference
       // (a token) is not. A `NoEcho` value's positions are `noEchoLeaves`.
@@ -929,6 +962,7 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
     const reachedShapes = new Map<string, number>();
     let replayedCases = 0;
     let multiKeyCases = 0;
+    let pointedCases = 0;
     const reachedPaths = new Map<string, number>();
     await fc.assert(
       fc.asyncProperty(caseArb(4), async (c) => {
@@ -944,6 +978,10 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
         if (outcome.unclassified.length > 0) {
           throw new Error(`a derived coordinate holds no mask: ${outcome.unclassified.join(', ')}`);
         }
+        if (outcome.unlisted.length > 0) {
+          throw new Error(`a masked position is in no list: ${outcome.unlisted.join(', ')}`);
+        }
+        if (JSON.stringify(c.properties).includes('"Pointed"')) pointedCases += 1;
         if (outcome.redeploy !== undefined) {
           createdCases += 1;
           if (outcome.replayedR) replayedCases += 1;
@@ -969,6 +1007,9 @@ describe('no secret reaches a persisted artifact through any composition (go-to-
     }
     // The partial-failure step really replays R (the restore path is written).
     expect(multiKeyCases, 'created cases holding a multi-key intrinsic').toBeGreaterThanOrEqual(
+      Math.floor(NUM_RUNS / 20)
+    );
+    expect(pointedCases, 'cases reading a parameter that holds a reference').toBeGreaterThanOrEqual(
       Math.floor(NUM_RUNS / 20)
     );
     expect(replayedCases, 'cases whose rollback replayed R').toBeGreaterThanOrEqual(

@@ -1,19 +1,29 @@
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayMasked } from '../masking-display.js';
 import { rememberLogTwin } from '../masking.js';
-import { type RedactedAttributeRead, type ResolverContext } from '../support.js';
+import {
+  NESTED_STACK_RESOURCE_TYPE,
+  type RedactedAttributeRead,
+  type ResolverContext,
+} from '../support.js';
 import {
   carriesSecretMask,
+  crossStackSourceKey,
   recordFreshNoEchoValuesIn,
   MIN_NEEDLE_LENGTH,
   recordLogOnlyValue,
   SECRET_MASK,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
+import { noteFreshSecretEcho } from './secret-echo.js';
+import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
+import { noteSecretEcho } from '../../secret-redaction/consumed-references.js';
 import { credentialAttributeLeavesOf } from '../../../provisioning/secret-physical-id.js';
 import {
   hasPassProvenance,
   passProvenanceFor,
+  isGivenNow,
+  noteGivenNow,
   recordReferenceProvenanceEntry,
 } from '../../secret-redaction/reference-provenance.js';
 
@@ -86,14 +96,7 @@ export function noteAttributeSecrecy(
   const served = override !== undefined && Object.hasOwn(override, attributeName);
   if (served) value = override[attributeName];
   recordSecretNamedRead(logicalId, value, context);
-  recordCredentialAttributeRead(
-    Object.hasOwn(context.resources, logicalId)
-      ? context.resources[logicalId]?.resourceType
-      : undefined,
-    attributeName,
-    value,
-    context
-  );
+  recordCredentialAttributeRead(resourceTypeOf(logicalId, context), attributeName, value, context);
   recordProducerSecretPairs(logicalId, value, context);
   const declared = context.noEchoAttributeResources?.get(logicalId);
   const attributeIsDeclared =
@@ -107,6 +110,24 @@ export function noteAttributeSecrecy(
         rememberLogTwin(resolver, context, leaf, SECRET_MASK);
       }
     }
+    // Masked by the `NoEcho` rules: the note is for a reader that cuts a piece of it.
+    const custom = isCustomResourceType(resourceTypeOf(logicalId, context));
+    const secret = [...wholeStringLeavesOf(value)].filter(
+      (leaf) => leaf !== '' && !(custom && publicTokens.has(leaf))
+    );
+    if (secret.length > 0 || !custom) {
+      noteSecretEcho(context.recordedSecretValues, secret, [], { repeats: false });
+    }
+  }
+  if (!attributeIsDeclared) {
+    noteFreshSecretEcho(
+      resolver,
+      logicalId,
+      attributeName,
+      value,
+      context,
+      sourceKeyOf(logicalId, attributeName)
+    );
   }
   if (context.redactedAttributeReads !== undefined && carriesSecretMask(value)) {
     // `logicalId` stays raw (it is the routing key and the `--resource` id); only `display` is
@@ -126,6 +147,16 @@ export function noteAttributeSecrecy(
     });
   }
   return value;
+}
+
+function resourceTypeOf(logicalId: string, context: ResolverContext): string | undefined {
+  return Object.hasOwn(context.resources, logicalId)
+    ? context.resources[logicalId]?.resourceType
+    : undefined;
+}
+
+export function sourceKeyOf(logicalId: string, attributeName: string): string | undefined {
+  return crossStackSourceKey({ 'Fn::GetAtt': [logicalId, attributeName] });
 }
 
 /**
@@ -149,6 +180,8 @@ function recordProducerSecretPairs(
       const entry = passProvenanceFor(producer, expression);
       if (entry === undefined) continue;
       recordReferenceProvenanceEntry(bag, expression, entry, 'read');
+      const child = context.resources[logicalId]?.resourceType === NESTED_STACK_RESOURCE_TYPE;
+      noteGivenNow(bag, expression, child && isGivenNow(producer, expression));
       if (context.provenanceSink !== undefined) {
         recordReferenceProvenanceEntry(context.provenanceSink, expression, entry, 'read');
       }

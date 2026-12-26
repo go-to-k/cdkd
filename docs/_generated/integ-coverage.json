@@ -14693,6 +14693,7 @@
         "nested-required-preflight",
         "nested-retained-child",
         "nested-stack-rollback",
+        "nested-stack-secret",
         "noecho-named-producer",
         "noecho-parameter-masking",
         "noecho-restapi-body-mac",
@@ -15143,6 +15144,9 @@
           "l1"
         ],
         "nested-stack-rollback": [
+          "l1"
+        ],
+        "nested-stack-secret": [
           "l1"
         ],
         "noecho-named-producer": [
@@ -15689,6 +15693,7 @@
         "scrub-nested-child",
         "sdk-ccapi-crossref",
         "secret-derived-immutable-names",
+        "secret-split-piece",
         "secret-substring-literal",
         "secrets-dynamic-ref",
         "select-out-of-bounds",
@@ -16061,6 +16066,7 @@
           "l1"
         ],
         "nested-stack-secret": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -16258,6 +16264,10 @@
           "l1"
         ],
         "secret-derived-immutable-names": [
+          "l1",
+          "literal"
+        ],
+        "secret-split-piece": [
           "l1",
           "literal"
         ],

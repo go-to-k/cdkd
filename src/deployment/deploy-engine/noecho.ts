@@ -1,8 +1,12 @@
+import type { ChildTemplateLoader } from '../masked-property-fingerprints/input-walk.js';
+import { derivedSecretTextOf } from '../secret-redaction/consumed-references.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
   type RecordedSecrecySource,
+  valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
+import { withRepeatedPropertiesMasked } from '../secret-redaction/repeated-property.js';
 import {
   derivedSecretCoordinatesOf,
   withAddedMasksListed,
@@ -76,6 +80,12 @@ export class NoEchoRunState {
    * are dropped.
    */
   noEchoMacSent = new Map<string, Set<string>>();
+
+  /**
+   * The planned readers of each nested stack that takes a `NoEcho` value. Until all are sent, its
+   * record gets no MACs, so a later deploy does not take the value as delivered.
+   */
+  readersToSend = new Map<string, Set<string>>();
   noEchoMacInputBindings = new Map<string, ReadonlyMap<string, string>>();
   passedSecretParameters: ReadonlySet<string> = new Set();
   passedSecretMacEntries = new Map<string, ReadonlyMap<string, PassedSecretMacsMember>>();
@@ -101,6 +111,9 @@ export interface NoEchoDeps {
   ) => Promise<FreshNoEchoReadback>;
   maskForResource: (logicalId: string, text: string) => string;
   pinnedToCcApi?: (stackName: string, logicalId: string) => boolean;
+  /** The properties this run left with what AWS holds. */
+  keptKeysOf?: (logicalId: string) => ReadonlySet<string> | undefined;
+  childTemplate?: ChildTemplateLoader;
 }
 
 export type NoEchoPositionSourcesFn = (
@@ -284,6 +297,18 @@ function templatePropertiesFor(
     : undefined;
 }
 
+/**
+ * A nested stack's row a rollback put back: its outputs came from the earlier secret, so a mask
+ * could never be rebuilt. One that takes a `NoEcho` parameter keeps the mask.
+ */
+function isRestoredSecretRow(deps: NoEchoDeps, logicalId: string, record: ResourceState): boolean {
+  if (record.resourceType !== 'AWS::CloudFormation::Stack') return false;
+  if (isWrittenFromDeployedTemplate(record.properties)) return false;
+  if (!valueMentionsDynamicReference(record.properties)) return false;
+  const child = deps.childTemplate?.(logicalId)?.template;
+  return child !== undefined && noEchoParameterNamesOf(child).size === 0;
+}
+
 function noEchoAttributeNamesFor(
   run: NoEchoRunState,
   logicalId: string,
@@ -428,6 +453,11 @@ export function applyNoEchoPersist(
   carried = false,
   markEmpty = false
 ): ResourceState {
+  const itemsMasked = withNoEchoItemsMasked(run, deps, logicalId, scrubbed);
+  const written =
+    templateProps !== undefined &&
+    secrets !== undefined &&
+    isWrittenFromDeployedTemplate(record.properties);
   return withDerivedSecretLeaves(
     record,
     withNoEchoMasked(
@@ -435,7 +465,13 @@ export function applyNoEchoPersist(
       deps,
       logicalId,
       record,
-      withNoEchoItemsMasked(run, deps, logicalId, scrubbed),
+      written
+        ? withRepeatedPropertiesMasked(
+            record,
+            itemsMasked,
+            (key) => deps.keptKeysOf?.(logicalId)?.has(key) === true
+          )
+        : itemsMasked,
       templateProps,
       resources,
       secrets,
@@ -470,7 +506,14 @@ function withNoEchoMasked(
     sources,
     scrubbed.properties
   );
-  const names = noEchoAttributeNamesFor(run, logicalId, record, carried, leaves, scrubbed);
+  const names = noEchoAttributeNamesFor(
+    run,
+    logicalId,
+    record,
+    carried || isRestoredSecretRow(deps, logicalId, record),
+    leaves,
+    scrubbed
+  );
   if (leaves === undefined && names === undefined) return scrubbed;
   const next: ResourceState = { ...scrubbed };
   if (leaves !== undefined) {
@@ -709,13 +752,18 @@ export async function noEchoAttributeOverridesFor(
     const secrets = deps.perResourceSecrets().get(logicalId)!;
     const fresh = noEchoParameterPlaintextsOf(secrets);
     const positioned = run.noEchoPositionedValues.get(logicalId) ?? new Set<string>();
+    // A piece the producer was sent, which its own pass knows as secret text.
+    const pieces = [...derivedSecretTextOf(secrets)].filter(
+      (piece) => piece.length >= MIN_NEEDLE_LENGTH && positioned.has(keyOrderFreeJson(piece))
+    );
     const served: Record<string, unknown> = {};
     for (const attribute of attributes) {
       if (!Object.hasOwn(live, attribute)) continue;
       const value = live[attribute];
       const matches =
         (typeof value === 'string' &&
-          fresh.some((needle) => value === needle || value.includes(needle))) ||
+          (fresh.some((needle) => value === needle || value.includes(needle)) ||
+            pieces.some((piece) => value.includes(piece)))) ||
         (value !== undefined && positioned.has(keyOrderFreeJson(value)));
       if (matches) served[attribute] = value;
     }

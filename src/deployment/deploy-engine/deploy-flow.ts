@@ -1,10 +1,14 @@
+import { owesSecret } from '../secret-resends.js';
+import { outputGenerationsOf } from './output-generations.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
+import { nestedOutputGiver } from '../nested-output-reads.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
 import { maskLegacyTaintedRowOutputs } from '../legacy-row-output-mask.js';
 import { armSignalReceiver, ensureSignalReceiver, settledAfter } from './signal-receiver-run.js';
 import { readRefactorMarker } from '../../state/refactor-marker.js';
 import { readGcMarkersForUsedAssets, settleUsedAssets } from './deploy-flow/used-assets-check.js';
+import { noteReadersToSend, unmovedNoEchoRows } from './noecho-macs.js';
 import { seedPersistedNoEchoAttributes } from './noecho.js';
 import {
   pruneStoppedSiblingMembersBestEffort,
@@ -47,6 +51,7 @@ import {
   withRebaselinedFingerprints,
   withSpelledBackfill,
 } from '../masked-property-fingerprints.js';
+import { referenceTextOfOutput } from '../masked-property-fingerprints/value-text.js';
 import { withPassedSecretBackfill } from '../noecho-value-macs.js';
 import { withProducerRegions } from '../producer-regions-scope.js';
 import {
@@ -219,6 +224,8 @@ export async function doDeployWithPrefetch(
     });
     nestedSsmCheck.catch(() => undefined);
     engine.rebaseline(currentState.resources ?? {});
+    engine.secretsRun.outputGenerations = outputGenerationsOf(currentState.outputGenerations);
+    engine.secretsRun.startedOutputGenerations = engine.secretsRun.outputGenerations;
     engine.runProducerRegionEvidence = () =>
       producerRegionEvidence(engine.rollbackDeps(), currentState);
     // Settle first-deploy identity before conditions, diff and approval resolve AWS::StackId; a
@@ -453,6 +460,11 @@ export async function doDeployWithPrefetch(
       currentState.resources[logicalId] = withPassedSecretBackfill(record, members);
     }
 
+    const inputSources = maskedInputs?.sources;
+    const referenceText = (row: string, attribute: string): unknown =>
+      inputSources && referenceTextOfOutput(row, attribute, inputSources);
+    engine.secretsRun.nestedOutputText = (row, attribute) =>
+      changes.get(row)?.changeType === 'NO_CHANGE' ? referenceText(row, attribute) : undefined;
     const { deferredExports, lateExports } = await refuseUnsafePlan(engine, {
       stackName,
       ssmNameHeals,
@@ -463,7 +475,18 @@ export async function doDeployWithPrefetch(
       conditions,
       changes,
       diffResolverContext,
+      givesOutput: nestedOutputGiver(currentState.resources, maskedInputs?.sources),
     });
+    if (engine.options.dryRun !== true) {
+      const unmoved = unmovedNoEchoRows(
+        engine,
+        changes,
+        currentState.resources,
+        effectiveTemplate,
+        conditions
+      );
+      await noteReadersToSend(engine, changes, effectiveTemplate, conditions, unmoved);
+    }
 
     if (firstDeployStateGate !== undefined) {
       const gate = firstDeployStateGate;
@@ -659,6 +682,10 @@ export async function doDeployWithPrefetch(
     ) {
       newState.nestedSsmNamesChecked = true;
     }
+    // A reader recorded in the clear takes no mark: its text differs by itself, once this stack runs.
+    engine.secretsRun.owing =
+      owesSecret(newState.resources) ||
+      [...engine.secretsRun.owedReaders.values()].some((readers) => readers.size > 0);
     recordNestedStackTags(newState, expectedChildTags);
     stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
 
@@ -692,6 +719,7 @@ export async function doDeployWithPrefetch(
     const settled = await settleSuccessfulDeploy(engine, {
       stackName,
       template: effectiveTemplate,
+      conditions,
       currentState,
       currentEtag,
       changes,

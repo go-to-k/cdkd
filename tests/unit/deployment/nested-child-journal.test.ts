@@ -267,7 +267,7 @@ function harness(opts: {
   // The scope the provider hands in: what the parent driver reads afterwards.
   const scope: NestedRevertRun = {
     runId: undefined,
-    settled: new Map(),
+    settled: new Map(), restored: new Set(), undone: new Set(), owing: new Set(),
     journaled: opts.journaled ?? true,
     warnings: 0,
   };

@@ -124,6 +124,9 @@ async function revertChild(): Promise<void> {
       settled: new Map(),
       journaled: true,
       warnings: 0,
+      restored: new Set(),
+      undone: new Set(),
+      owing: new Set(),
     };
     await revertNestedChildFromJournal({
       ctx: ctx as never,

@@ -101,6 +101,11 @@ export function replacedOldResource(
   return op.replacementAttempt !== undefined && op.physicalId === op.previousState?.physicalId;
 }
 
+/** The old copy still holds every earlier value, so none counts as moved. */
+export function withNothingAttempted(op: FailedOperation): FailedOperation {
+  return { ...op, attemptedProperties: undefined, secretMoves: {} };
+}
+
 export async function assertOldResourceIntact(
   deps: DeletedOutsideReadDeps,
   op: FailedOperation,

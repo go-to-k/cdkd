@@ -16,10 +16,43 @@ interface PassEntry {
   versions: Set<string>;
   versionUnknown: boolean;
   readVersions: Set<string>;
+  /** The versions of today, where the recorded one could not be read. */
+  servedInstead?: Set<string>;
   throughParameter?: true;
 }
 
 const passProvenanceOf = new WeakMap<RecordedSecretValues, Map<string, PassEntry>>();
+
+/** False once a producer's record named the version: the value moves with that producer. */
+const givenNow = new WeakMap<RecordedSecretValues, Map<string, boolean>>();
+
+/** `given`: a template spells the reference out, so its value is the one of today on every read. */
+export function noteGivenNow(secrets: RecordedSecretValues, token: string, given: boolean): void {
+  const table = givenNowTableFor(secrets);
+  table.set(token, given && table.get(token) !== false);
+}
+
+function givenNowTableFor(secrets: RecordedSecretValues): Map<string, boolean> {
+  let table = givenNow.get(secrets);
+  if (table === undefined) givenNow.set(secrets, (table = new Map()));
+  return table;
+}
+
+/** For a value of another resource: only a nested stack hands on what its template spells out. */
+export function carryGivenNow(
+  from: RecordedSecretValues,
+  to: RecordedSecretValues,
+  throughNestedStack: boolean
+): void {
+  for (const token of passProvenanceOf.get(from)?.keys() ?? []) {
+    noteGivenNow(to, token, throughNestedStack && isGivenNow(from, token));
+  }
+}
+
+/** Whether another version of the reference is a rotation alone, which sends nothing. */
+export function isGivenNow(secrets: RecordedSecretValues, token: string): boolean {
+  return givenNow.get(secrets)?.get(token) ?? passReadVersionsFor(secrets, token) === undefined;
+}
 
 export const MAX_REFERENCE_VERSIONS = 8;
 
@@ -37,6 +70,7 @@ export function shareReferenceProvenance(
   pass: RecordedSecretValues
 ): void {
   passProvenanceOf.set(view, provenanceTableFor(pass));
+  givenNow.set(view, givenNowTableFor(pass));
 }
 
 function entryFor(secrets: RecordedSecretValues, token: string): PassEntry {
@@ -95,6 +129,23 @@ export function recordReferenceProvenanceEntry(
   }
 }
 
+export function noteServedInstead(
+  secrets: RecordedSecretValues,
+  token: string,
+  version: string
+): void {
+  (entryFor(secrets, token).servedInstead ??= new Set()).add(version);
+}
+
+/** The versions of a secret that the values of this pass hold: what a comparison asks for. */
+export function versionsServedFor(
+  secrets: RecordedSecretValues | undefined,
+  token: string
+): readonly string[] | undefined {
+  const instead = secrets && passProvenanceOf.get(secrets)?.get(token)?.servedInstead;
+  return instead === undefined ? passProvenanceFor(secrets, token)?.versions : [...instead];
+}
+
 /** For a parameter handed on: the stack above took the token out of a parameter or a mapping. */
 export function markThroughParameter(secrets: RecordedSecretValues, token: string): void {
   entryFor(secrets, token).throughParameter = true;
@@ -104,6 +155,9 @@ export function mergeReferenceProvenance(
   from: RecordedSecretValues,
   to: RecordedSecretValues
 ): void {
+  if (from !== to) {
+    for (const [token, given] of givenNow.get(from) ?? []) noteGivenNow(to, token, given);
+  }
   const source = passProvenanceOf.get(from);
   if (source === undefined || from === to) return;
   for (const [token, entry] of source) {
@@ -113,6 +167,9 @@ export function mergeReferenceProvenance(
     for (const version of entry.versions) target.versions.add(version);
     target.versionUnknown ||= entry.versionUnknown;
     for (const version of entry.readVersions) target.readVersions.add(version);
+    for (const version of entry.servedInstead ?? []) {
+      (target.servedInstead ??= new Set()).add(version);
+    }
     if (entry.throughParameter === true) target.throughParameter = true;
   }
 }

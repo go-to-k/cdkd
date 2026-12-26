@@ -21,6 +21,7 @@ import {
   hasMaskableValues,
   redactForState,
 } from '../secret-redaction.js';
+import { withoutRepeatedSecrets } from '../secret-redaction/repeated-property.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import {
   type StaleAttributeHealOutcome,
@@ -239,7 +240,11 @@ export class AttributeHealer {
       ready.resourceType === record.resourceType &&
       ready.source === record.attributes
     ) {
-      const merged = mergeHealedAttributes(record.attributes, ready.attributes, () => false);
+      const merged = mergeHealedAttributes(
+        record.attributes,
+        withoutRepeatedSecrets(ready.attributes, record.properties),
+        () => false
+      );
       return merged === record.attributes || merged === undefined
         ? record
         : { ...record, attributes: merged };
@@ -257,7 +262,7 @@ export class AttributeHealer {
     const pending = new Set(healed.pendingKeys ?? []);
     const merged = mergeHealedAttributes(
       record.attributes,
-      healed.attributes,
+      withoutRepeatedSecrets(healed.attributes, record.properties),
       (key, value, healedValue) =>
         isStalePlaceholderArnAttribute(record.resourceType, key, value) ||
         isLegacyAnomalyDetectorIdAttribute(record.resourceType, key, value, record.physicalId) ||

@@ -20,7 +20,9 @@ import {
   recordFreshNoEchoValuesIn,
   recordLogOnlyValue,
 } from '../../secret-redaction.js';
+import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { noteBase64Source } from '../../secret-redaction/masked-sources.js';
 import { composedOfTemplateText } from '../../secret-redaction/public-provenance.js';
 import { attributionRefusedReadsOf } from '../../secret-redaction/nested-stack/refused-parameter-reads.js';
 import { literalTextHoldsSubFloorSecret } from '../../secret-redaction/positions.js';
@@ -57,7 +59,8 @@ export async function resolveBase64(
   // which must diff UPDATE.
   if (
     context.skipDynamicReferences === true &&
-    keepsSecretReferenceToken(resolvedValue) &&
+    (keepsSecretReferenceToken(resolvedValue) ||
+      (mentionsMask(resolvedValue) && !composedOfTemplateText(value))) &&
     !(
       context.keepHeldText === 'as-sent' &&
       yieldsHeldText(value) &&
@@ -75,6 +78,9 @@ export async function resolveBase64(
   }
 
   const result = Buffer.from(resolvedValue).toString('base64');
+  if (context.recordedSecretValues) {
+    noteBase64Source(resolvedValue, result, context.recordedSecretValues);
+  }
 
   // Needles match literally, so register the encoding. Template-only input ignores the position
   // twin: a literal may equal a masked piece.

@@ -12,6 +12,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { RevertWriteMarks } from '../../../src/deployment/rollback-executor/revert-write-marks.js';
+import { secretResendOf } from '../../../src/deployment/secret-resends.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
 import { driver, namedIds, nextDeploy, rec, OLD, TYPE } from './_replay-kill-driver.js';
@@ -156,6 +157,37 @@ describe('a killed revert whose update() replaces create-first leaves every copy
       inFlight: ['Topic'],
     });
   });
+
+  it.each([false, true])(
+    'a secret the revert could only send as AWS held it is marked on the copy, failed update %s',
+    async (failed) => {
+      const live = new Set([OLD]);
+      const masked = (name: string) => ({
+        ...rec(OLD, { properties: { DisplayName: name, Token: '***' } }),
+        derivedSecretLeaves: [['Token']],
+      });
+      const state = { Topic: masked('after') };
+      const d = driver(live, state);
+      replacing(d, live);
+      Object.assign(d.provider, {
+        readCurrentState: vi.fn(async () => ({ DisplayName: 'after', Token: 'held-token-value' })),
+      });
+      const op = { ...revertOp(), previousState: masked('before'), secretMoves: { Token: 'written' } };
+      if (failed) {
+        const attemptedProperties = { DisplayName: 'after', Token: '***' };
+        const one = { ...op, attemptedProperties } as FailedOperation;
+        await replayFailedOperations([one], state, 'S', d.ctx, {
+          afterOp: () => d.saveAgain(),
+          ...segmentCleanupOptions(false, d.pending, d.base),
+        });
+      } else await d.run([op as CompletedOperation]);
+      expect(d.deleted).toEqual([OLD]);
+      const { saved } = d.kills.find((k) => k.at === `before deleting ${OLD}`)!;
+      expect(saved.resources['Topic']).toMatchObject({ physicalId: COPY });
+      expect(secretResendOf(saved.resources['Topic'], 'Token')).toEqual({ move: 'unknown' });
+      expect(JSON.stringify(saved)).not.toContain('held-token-value');
+    }
+  );
 
   it("a failed update's revert (`--revert-failed`) re-points before the delete too", async () => {
     const live = new Set([OLD]);

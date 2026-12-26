@@ -15,6 +15,10 @@ import {
   wholeNoEchoEchoTest,
 } from '../../secret-redaction.js';
 import { noEchoPositionSources } from '../noecho.js';
+import { eachAttributeRead, recordedAttribute } from '../../nested-output-reads.js';
+import { takenFnIfArms } from '../../recreate-target-readers.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
 import type { MaskingDeps, SecretsRunState } from '../masking.js';
 
 /**
@@ -118,6 +122,53 @@ function echoedNoEchoAttributes(
   return echoed;
 }
 
+/**
+ * The resources that supply what `producers` hold: a change of one that only reads the value from
+ * another would be refused in turn.
+ */
+export function suppliersOf(
+  producers: readonly string[],
+  context: Pick<
+    import('../../intrinsic-function-resolver.js').ResolverContext,
+    'template' | 'resources' | 'conditions'
+  >
+): string[] {
+  const typeOf = (id: string): string | undefined =>
+    Object.hasOwn(context.template.Resources ?? {}, id)
+      ? context.template.Resources[id]?.Type
+      : undefined;
+  const maskedReadsOf = (id: string): string[] => {
+    const targets = new Set<string>();
+    eachAttributeRead(
+      takenFnIfArms(context.template.Resources[id]?.Properties, context.conditions ?? {}),
+      (target, attribute) => {
+        const record = Object.hasOwn(context.resources, target)
+          ? context.resources[target]
+          : undefined;
+        if (record === undefined) return;
+        const read =
+          attribute === undefined ? record.attributes : recordedAttribute(record, attribute);
+        if (holdsMaskLeaf(read)) targets.add(target);
+      }
+    );
+    return [...targets];
+  };
+  const from = (id: string, chain: readonly string[]): string[] => {
+    const type = typeOf(id);
+    if (type === undefined || chain.includes(id)) return [id];
+    const read = maskedReadsOf(id).flatMap((target) => from(target, [...chain, id]));
+    // A run of a custom resource gives the value, unless its own input is one no record gives.
+    if (isCustomResourceType(type)) {
+      const once = read.filter((target) => isCustomResourceType(typeOf(target) ?? ''));
+      return once.length > 0 ? once : [id];
+    }
+    // The producer inside may have to run again too, and nothing here can name it.
+    if (type === 'AWS::CloudFormation::Stack') return [id, ...read];
+    return read.length > 0 ? read : [id];
+  };
+  return [...new Set(producers.flatMap((id) => from(id, [])))];
+}
+
 /** Refuse: otherwise providers would write the literal `***` to the live resource. */
 export function refuseRedactedAttributeReads(
   logicalId: string,
@@ -162,6 +213,34 @@ export function refuseRedactedAttributeReads(
       logicalId
     );
   }
+  if (reads.every((read) => read.unresolvedReferences !== undefined)) {
+    const producers = [
+      ...new Set(reads.map((read) => read.logicalId).filter((id): id is string => !!id)),
+    ];
+    throw new ProvisioningError(
+      safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
+        safeMsg`cdkd's recorded state holds a {{resolve:...}} reference there, and cdkd cannot confirm that ${producers.map((id) => displayIdent(id)).join(', ')} still ` +
+        `holds the value the reference gives now, for example because the secret was rotated after ` +
+        `that resource was created. cdkd does not send the text of the reference to AWS. Remedy: ` +
+        safeMsg`deploy a change to ${producers.map((id) => displayIdent(id)).join(', ')} in the same run as ${logicalId}, so that it takes the value of ` +
+        `today, or use the {{resolve:...}} reference in this resource directly.`,
+      resourceType,
+      logicalId
+    );
+  }
+  if (reads.every((read) => read.versionUnread === true)) {
+    throw new ProvisioningError(
+      safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
+        `the other stack's state holds only the redaction mask there, and cdkd could not read ` +
+        `the secret version the value was made from. A warning above gives the reason. If the ` +
+        `version still exists, allow these credentials to read it. If it is gone, deploy a ` +
+        `change to the resource in the other stack that takes the secret, so that it holds the ` +
+        `value of today, and then deploy this stack. Or use the {{resolve:...}} reference in ` +
+        `this resource directly.`,
+      resourceType,
+      logicalId
+    );
+  }
   const isNestedOutputRead = (read: (typeof reads)[number]): boolean =>
     read.kind === 'attribute' &&
     read.logicalId !== undefined &&
@@ -170,6 +249,8 @@ export function refuseRedactedAttributeReads(
       ? context.resources[read.logicalId]?.resourceType
       : undefined) === 'AWS::CloudFormation::Stack';
   if (reads.every(isNestedOutputRead)) {
+    const rows = new Set(reads.flatMap((read) => read.logicalId ?? []));
+    const beside = suppliersOf([...rows], context).filter((id) => !rows.has(id));
     throw new ProvisioningError(
       safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
         `the nested stack's row holds only the redaction mask for this output, and this deploy ` +
@@ -178,7 +259,10 @@ export function refuseRedactedAttributeReads(
         `SecretAccessKey): change the key's Serial property inside the nested stack, so this ` +
         `deploy creates a new key and passes it on; the old key is then deleted, so everything ` +
         `that uses it must switch to the new one. Otherwise change a property of the nested ` +
-        `stack's producer so it supplies the value again in this deploy.`,
+        `stack's producer so it supplies the value again in this deploy` +
+        (beside.length === 0
+          ? '.'
+          : safeMsg`, and in the same deploy a property of ${beside.map((id) => displayIdent(id)).join(', ')}, which the nested stack's Parameters read.`),
       resourceType,
       logicalId
     );
@@ -199,17 +283,31 @@ export function refuseRedactedAttributeReads(
       safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
         safeMsg`${producers.map((id) => displayIdent(id)).join(', ')} declared ${reads.length === 1 ? 'that attribute' : 'those attributes'} NoEcho, ` +
         safeMsg`so cdkd's recorded state holds only the redaction mask for ${reads.length === 1 ? 'it' : 'them'}, ` +
-        `and cdkd does not re-run a producer to recover a value. Remedy: deploy a change to the ` +
-        safeMsg`producer in the SAME run as ${logicalId} (for a custom resource, change one of its ` +
+        `and cdkd does not re-run a producer to recover a value. Remedy: deploy a change to ` +
+        safeMsg`${suppliersOf(producers, context)
+          .map((id) => displayIdent(id))
+          .join(', ')} in the SAME run as ${logicalId} (for a custom resource, change one of its ` +
         `properties, e.g. a nonce / version property, so its handler runs again and supplies the ` +
         `value), or stop declaring the value NoEcho.`,
       resourceType,
       logicalId
     );
   }
+  const holders = reads.flatMap((read) =>
+    read.kind === 'attribute' && read.logicalId !== undefined ? [read.logicalId] : []
+  );
+  const firstStep =
+    holders.length === reads.length
+      ? safeMsg`Where the value comes from a secret or a custom resource, change a property of ${suppliersOf(
+          holders,
+          context
+        )
+          .map((id) => displayIdent(id))
+          .join(', ')} in the same deploy as ${logicalId}, so that it is supplied again. `
+      : '';
   throw new ProvisioningError(
     safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: cdkd's recorded state holds only the ` +
-      `redaction mask there, and the value is not recoverable from state. ${crossStackLead}There are four ways a ` +
+      `redaction mask there, and the value is not recoverable from state. ${crossStackLead}${firstStep}There are four ways a ` +
       `record comes to hold the mask. (1) A custom resource handler declared its response ` +
       `NoEcho: true — the value is generated by the handler, so cdkd has nothing to re-derive ` +
       `it from and must not write the literal mask to AWS. Remedies: force that custom resource ` +

@@ -136,7 +136,9 @@ export async function staleLeafInputsVerdict(args: {
     };
     const now = await maskedInputWalk(templateProps[key], asWritten).catch(() => undefined);
     if (now === undefined) return undefined;
-    return splitInputFingerprint(now.fingerprint).input === recorded;
+    return [now.fingerprint, now.legacy].some(
+      (form) => form !== undefined && splitInputFingerprint(form).input === recorded
+    );
   };
   // Each phase's whole set is tried first, outside the budget; all other re-hashes share one
   // budget, and past it the key reads moved.

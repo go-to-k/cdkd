@@ -19,6 +19,8 @@ import type { LockManager } from '../../../state/lock-manager.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-function-resolver.js';
 import type { RecordedSecretValues } from '../../../deployment/secret-redaction.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
+import { composedOfTemplateText } from '../../../deployment/secret-redaction/public-provenance.js';
+import { declaresNoEcho } from '../../../deployment/noecho-declared.js';
 import type { StackState } from '../../../types/state.js';
 import { stackInstanceIdCarriedFrom } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -34,11 +36,39 @@ export interface NestedChildScrubInput {
   /** Keys are secret plaintext: never enumerate or log them. */
   inheritedSecrets: RecordedSecretValues;
   noEchoParameters?: readonly string[];
+  /** Parameters the parent fills with template text alone. */
+  publicParameters?: readonly string[];
   /**
    * Not a migration needle: a plaintext stored under an `Fn::If` parameter may be the other
    * branch's literal.
    */
   noEchoConditionalParameters?: readonly string[];
+}
+
+/** Whether a parameter is known to hold no secret of a parent stack. */
+export function publicParameterTest(
+  template: CloudFormationTemplate,
+  input: NestedChildScrubInput | undefined
+): (name: string) => boolean {
+  const declared: Record<string, unknown> = template.Parameters ?? {};
+  return (name) =>
+    Object.hasOwn(declared, name) &&
+    !declaresNoEcho(declared[name]) &&
+    (input === undefined ||
+      !Object.hasOwn(input.parameters, name) ||
+      input.publicParameters?.includes(name) === true);
+}
+
+/** Names of a nested stack row's parameters built from template text and public parameters. */
+export function publicRowParameters(
+  rowProperties: unknown,
+  isPublic: (name: string) => boolean
+): string[] {
+  const passed = (rowProperties as { Parameters?: unknown } | undefined)?.Parameters;
+  if (passed === null || typeof passed !== 'object' || Array.isArray(passed)) return [];
+  return Object.entries(passed).flatMap(([name, value]) =>
+    composedOfTemplateText(value, undefined, isPublic) ? [name] : []
+  );
 }
 
 export interface NestedChildScrubTarget {

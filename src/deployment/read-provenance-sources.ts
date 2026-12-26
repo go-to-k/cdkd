@@ -9,33 +9,79 @@ import {
   referenceProvenanceOf,
   referenceTokensIn,
 } from './reference-provenance-record.js';
+import type { MaskedSource } from '../types/state/resource-state.js';
+import type { ReadProvenanceSources } from '../analyzer/read-provenance-promotion.js';
+import { isHiddenUnsourced, rebuildableOutput } from './secret-redaction/masked-sources.js';
+import { crossStackNodes, holdsSecretPart, referenceParts } from './moved-source-reads.js';
 import { crossStackSourceKey } from './secret-redaction.js';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function crossStackNodes(
-  value: unknown,
-  into: Record<string, unknown>[] = []
-): Record<string, unknown>[] {
-  if (Array.isArray(value)) {
-    for (const item of value) crossStackNodes(item, into);
-    return into;
-  }
-  if (!isPlainObject(value)) return into;
-  const keys = Object.keys(value);
-  if (keys.length === 1 && (keys[0] === 'Fn::ImportValue' || keys[0] === 'Fn::GetStackOutput')) {
-    into.push(value);
-  }
-  for (const item of Object.values(value)) crossStackNodes(item, into);
-  return into;
+type StateReader = Pick<NonNullable<ResolverContext['stateBackend']>, 'getState'> | undefined;
+
+export function crossStackSources(
+  reads: ReadonlyMap<string, CrossStackRead>,
+  scope: object,
+  stateBackend: StateReader
+): Pick<ReadProvenanceSources, 'crossStackOutputs' | 'maskedOutputs'> & {
+  /** Whether a producer hides an output that an earlier cdkd showed, and cannot say its source. */
+  hidesUnsourced: (value: unknown) => Promise<boolean>;
+} {
+  return {
+    crossStackOutputs: crossStackOutputProvenanceSource(reads, scope, stateBackend),
+    maskedOutputs: async (value) => {
+      const out: MaskedSource[] = [];
+      for (const node of crossStackNodes(value)) {
+        const read = reads.get(crossStackSourceKey(node) ?? '');
+        if (read?.masked !== true && read?.carriesToken !== true) continue;
+        const { stackName, region, state: inHand } = read;
+        const state = await readProducerStateOnce(
+          scope,
+          stateBackend,
+          stackName,
+          region,
+          () => undefined,
+          inHand
+        );
+        if (read.masked) {
+          for (const { source } of rebuildableOutput(state, read.outputKey) ?? []) out.push(source);
+          continue;
+        }
+        const text: unknown = state?.outputs?.[read.outputKey];
+        const parts =
+          typeof text === 'string'
+            ? referenceParts(text, outputReferenceProvenanceOf(state, read.outputKey))
+            : undefined;
+        if (parts !== undefined && holdsSecretPart(parts)) out.push([...parts]);
+      }
+      return out;
+    },
+    hidesUnsourced: async (value) => {
+      for (const node of crossStackNodes(value)) {
+        const read = reads.get(crossStackSourceKey(node) ?? '');
+        if (read?.masked !== true) continue;
+        const { stackName, region, state: inHand } = read;
+        const state = await readProducerStateOnce(
+          scope,
+          stateBackend,
+          stackName,
+          region,
+          () => undefined,
+          inHand
+        );
+        if (isHiddenUnsourced(state, read.outputKey)) return true;
+      }
+      return false;
+    },
+  };
 }
 
 export function crossStackOutputProvenanceSource(
   reads: ReadonlyMap<string, CrossStackRead>,
   scope: object,
-  stateBackend: Pick<NonNullable<ResolverContext['stateBackend']>, 'getState'> | undefined
+  stateBackend: StateReader
 ): (value: unknown) => Promise<ReadonlyArray<Record<string, ReferenceProvenance>>> {
   return async (value) => {
     const out: Array<Record<string, ReferenceProvenance>> = [];

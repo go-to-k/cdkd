@@ -115,6 +115,9 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
       'src/deployment/rollback-executor/prior-baseline.ts#withPriorSnapshot',
       'src/deployment/rollback-executor/replay-observed-refresh.ts#withRefreshedObservedBaseline',
       'src/cli/commands/scrub/twin-references.ts#withObservedTwinsPositioned',
+      'src/deployment/deploy-engine/update/compare-record.ts#compareWithRecord',
+      'src/deployment/deploy-engine/update/repeated-secret-repair.ts#repairRepeatedSecretReads',
+      'src/deployment/secret-redaction/off-template-echo.ts#withOffTemplateEchoesMasked',
     ]);
     // go-to-k/cdkd#8690: the drift load's Method rename is saved only by
     // --accept / --revert, each masking the baseline it writes.

@@ -1,4 +1,5 @@
 import { withCreateTokens } from '../create-token-scope.js';
+import { runAgainForOwed } from '../secret-resends.js';
 import { warnUnwaitedCreationPolicy } from './signal-receiver-run.js';
 import { markCreateNameTaken } from './execute/name-taken-create.js';
 import { noteFailureToDiagnose } from '../diagnosis/target.js';
@@ -200,6 +201,10 @@ export async function provisionResource(
             const deferred = engine.replacementRun.deferredReplacedDeletes?.get(logicalId);
             if (deferred !== undefined && updatePartial !== undefined) deferred.rowPartial = true;
             nestedChildUnaddressed = unaddressed;
+            const given = unaddressed?.outputGenerations;
+            if (given !== undefined) {
+              engine.secretsRun.childOutputGenerations.set(logicalId, given);
+            }
           } finally {
             // 'DELETE' even on an UPDATE row. physicalId skips the derived-name mask on purpose:
             // cleanup needs the real id.
@@ -252,6 +257,8 @@ export async function provisionResource(
       )
     );
     // Count only: the child already logged each survivor and recorded its RESOURCE_SKIPPED.
+    const row = stateResources[logicalId];
+    if (nestedChildUnaddressed?.owing && row) stateResources[logicalId] = runAgainForOwed(row);
     if (counts && nestedChildUnaddressed) {
       counts.deleteSkipped += nestedChildUnaddressed.deleteSkipped;
       counts.updatePartial += nestedChildUnaddressed.updatePartial;

@@ -1,4 +1,6 @@
-import { isPublicParameter } from '../../deployment/recreate-target-readers.js';
+import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
+import { noteOwedRow, publicPartsUnchanged } from '../../deployment/owed-public-parts.js';
+import { secretResendOf } from '../../deployment/secret-resends.js';
 import { plannableNameParameter, visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { getAttRefsForPromotion } from './in-place-promotion.js';
 import { heldVersionSources, holdVersions } from '../../deployment/same-content-versions.js';
@@ -37,10 +39,11 @@ import {
   movedMaskedProperties,
   publicReferencesMoved,
   maskedSpelledFingerprintsFor,
+  lacksValueText,
   unrecordedReferencesNote,
   spelledReferencesVerdict,
   type InputFingerprinter,
-  type UnverifiedPassedSecret,
+  type UnverifiedValue,
 } from '../../deployment/masked-property-fingerprints.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { displayStackName, safeMsg } from '../../utils/display-safe.js';
@@ -61,6 +64,7 @@ import { convertScalars, type DiffScalarConversion } from '../../deployment/scal
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
 import { markProvisionalSwitchOffs } from './provisional-switch-off.js';
+import { comparesByParts, keepUnreadPieces, withPublicPieces } from './unread-pieces.js';
 import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
@@ -69,7 +73,9 @@ import {
   unmovedMaskedTextKeys,
   settleSecretPieces,
   withSettledPieces,
+  refuseUnseenRebaselines,
   type MaskedDiffInputs,
+  type UnseenMove,
 } from './redaction-masks.js';
 import {
   type IntrinsicResolveFn,
@@ -144,6 +150,7 @@ export async function calculateDiff(
   this.logger.debug(`Desired resources: ${Object.keys(desiredResources).length}`);
 
   const processedLogicalIds = new Set<string>();
+  const unseenMoves: UnseenMove[] = [];
   const versionSources = heldVersionSources(currentResources);
 
   const nameOf = await attributeNameLookup(
@@ -168,6 +175,11 @@ export async function calculateDiff(
     shown: ReadonlySet<string>;
     /** Verified, or warned of, by the value a parent passed. */
     passed: ReadonlySet<string>;
+    fingerprinter: InputFingerprinter;
+  }> = [];
+  const withoutValueText: Array<{
+    logicalId: string;
+    key: string;
     fingerprinter: InputFingerprinter;
   }> = [];
   for (const [logicalId, desiredResource] of Object.entries(desiredResources)) {
@@ -296,18 +308,34 @@ export async function calculateDiff(
           noEchoCompared,
         };
       };
-      const resolvedProps = resolveFn
+      const maskedFingerprinter =
+        maskedInputs?.sources && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
+      const readProps = resolveFn
         ? await holdVersions(
             rawDesiredProps,
-            await this.resolveBestEffort(rawDesiredProps, resolveFn, {
-              keys: unmovedKeys,
-              members: maskedInputs?.members,
-              incomplete,
-            }),
+            withPublicPieces(
+              currentResource,
+              await this.resolveBestEffort(rawDesiredProps, resolveFn, {
+                keys: unmovedKeys,
+                members: maskedInputs?.members,
+                incomplete,
+              }),
+              scalarConversion?.conditions,
+              currentState.resources
+            ),
             currentResource.properties,
             versionSources,
             resolveFn
           )
+        : rawDesiredProps;
+      const resolvedProps = resolveFn
+        ? await keepUnreadPieces({
+            record: currentResource,
+            rawDesired: rawDesiredProps,
+            resolved: readProps,
+            resolveFn,
+            fingerprinter: maskedFingerprinter,
+          })
         : rawDesiredProps;
       const {
         desiredAfterDrops,
@@ -346,8 +374,6 @@ export async function calculateDiff(
 
       const currentCompared = noEchoCompared?.current ?? currentPropsForCompare;
       const desiredMasked = noEchoCompared?.desired ?? desiredPropsForCompare;
-      const maskedFingerprinter =
-        maskedInputs?.sources && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
       const maskWhole = (desired: Record<string, unknown>): Promise<Record<string, unknown>> =>
         maskUnmovedRedactionMasks(
           currentResource,
@@ -357,6 +383,13 @@ export async function calculateDiff(
           maskedFingerprinter,
           maskedInputs?.publicReferences,
           (key) =>
+            comparesByParts(
+              currentResource,
+              key,
+              rawDesiredProps[key],
+              scalarConversion?.conditions,
+              currentState.resources
+            ) ||
             this.logger.warn(
               safeMsg`${logicalId}: ${key} is recorded masked and reads an input cdkd keeps as written or cannot resolve here, so it cannot be proven unchanged and is treated as unchanged. No replacement is planned over it.`
             )
@@ -421,6 +454,15 @@ export async function calculateDiff(
         maskForLog,
         identity
       );
+      if (resolvedProps !== readProps) {
+        const read = await sidesOf(readProps);
+        const desired = read.noEchoCompared?.desired ?? read.desiredPropsForCompare;
+        const current = read.noEchoCompared?.current ?? read.currentPropsForCompare;
+        for (const pc of propertyChanges) {
+          if (resolvedProps[pc.path] === readProps[pc.path]) continue;
+          if (this.valuesEqual(current[pc.path], desired[pc.path])) pc.unreadPiece = true;
+        }
+      }
       markProvisionalSwitchOffs(
         desiredResource.Type,
         propertyChanges,
@@ -430,13 +472,13 @@ export async function calculateDiff(
       );
       const reported = new Set(propertyChanges.map((pc) => pc.path));
       const rebaselined: Array<[string, string]> = [];
-      const unverified: Array<[string, UnverifiedPassedSecret | 'none']> = [];
+      const unverified: Array<[string, UnverifiedValue]> = [];
       const moved = await movedMaskedProperties(
         currentResource,
         rawDesiredProps,
         maskedFingerprinter,
         maskedInputs?.rebaselined &&
-          ((key, fingerprint) => {
+          ((key, fingerprint, unseen) => {
             // A `NoEcho` leaf whose source is gone is decided by the deploy's readback, never
             // re-baselined unsent.
             if (
@@ -448,11 +490,20 @@ export async function calculateDiff(
             )
               return;
             rebaselined.push([key, fingerprint]);
+            if (unseen !== undefined) unseenMoves.push({ logicalId, key, fingerprint, unseen });
           }),
         (key, verdict) => {
           if (maskedInputs?.reportedKeys?.has(injectiveKey(logicalId, key)) === true) return;
           unverified.push([key, verdict]);
-        }
+        },
+        (key) =>
+          this.maskedEditRequiresReplacement(
+            desiredResource.Type,
+            key,
+            currentCompared[key],
+            desiredCompared[key],
+            { oldProperties: currentCompared, newProperties: desiredCompared, ...identity }
+          )
       );
       if (rebaselined.length > 0) {
         maskedInputs!.rebaselined!.set(logicalId, Object.fromEntries(rebaselined));
@@ -494,10 +545,16 @@ export async function calculateDiff(
             maskedFingerprinter || undefined
           );
           if (spelled === 'moved') moved.push(key);
-          if (spelled !== 'unrecorded') continue;
-          unrecorded.push(key);
-          if (maskedFingerprinter && (await maskedFingerprinter.passedSecretBinding(key))) {
-            passed.add(key);
+          else if (spelled === 'unrecorded') {
+            unrecorded.push(key);
+            if (maskedFingerprinter && (await maskedFingerprinter.passedSecretBinding(key))) {
+              passed.add(key);
+            }
+          } else if (
+            maskedFingerprinter &&
+            (await lacksValueText(currentResource, key, maskedFingerprinter))
+          ) {
+            withoutValueText.push({ logicalId, key, fingerprinter: maskedFingerprinter });
           }
         }
       }
@@ -536,6 +593,16 @@ export async function calculateDiff(
         this.logger.debug(
           safeMsg`${logicalId}: ${key} is recorded masked and its template expression or a resolved input changed`
         );
+      }
+      for (const pc of propertyChanges) {
+        if (secretResendOf(currentResource, pc.path) === undefined) continue;
+        const unchanged = publicPartsUnchanged(currentResource, pc.path, {
+          recorded: currentCompared[pc.path],
+          value: desiredMasked[pc.path],
+          template: takenFnIfArms(rawDesiredProps[pc.path], scalarConversion?.conditions ?? {}),
+          inputFingerprint: await maskedFingerprinter?.(pc.path),
+        });
+        if (unchanged) noteOwedRow(pc);
       }
       // A key left unsettled by a failed update may hold either value in AWS, so re-send it even
       // if template and record agree.
@@ -649,7 +716,8 @@ export async function calculateDiff(
     changes,
     currentState,
     desiredTemplate,
-    readProvenance
+    readProvenance,
+    scalarConversion?.conditions
   );
   const syntheticCreateOnlyPaths = await this.loadSyntheticCreateOnlyPaths(
     changes,
@@ -719,6 +787,7 @@ export async function calculateDiff(
   } while ([markRenames(), markImmutableTypes()].includes(true));
   // Must follow the replacement passes: a resource replaced anyway is not marked.
   dropSupersededProviderReplacements(changes);
+  refuseUnseenRebaselines(changes, unseenMoves, maskedInputs?.rebaselined);
 
   for (const { logicalId, keys, shown, passed, fingerprinter } of unrecordedSpelled) {
     const change = changes.get(logicalId);
@@ -741,6 +810,15 @@ export async function calculateDiff(
       logicalId,
       await maskedSpelledFingerprintsFor(keys, fingerprinter)
     );
+  }
+
+  // Only where nothing moves is today's text what the record was sent with.
+  const settled = [...changes.values()].every(({ changeType }) => changeType === 'NO_CHANGE');
+  for (const { logicalId, key, fingerprinter } of settled ? withoutValueText : []) {
+    maskedInputs?.spelledBackfills?.set(logicalId, {
+      ...maskedInputs.spelledBackfills.get(logicalId),
+      ...(await maskedSpelledFingerprintsFor([key], fingerprinter)),
+    });
   }
 
   const summary = this.getSummary(changes);

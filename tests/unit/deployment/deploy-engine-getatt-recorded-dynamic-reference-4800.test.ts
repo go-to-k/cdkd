@@ -194,14 +194,14 @@ describe('a reader of a NO_CHANGE secret-named queue (#4800)', () => {
     expect(run.persistedValue).toBe(RECORDED_ARN);
   });
 
-  it('holding the plaintext ARN an update of the queue wrote: updated once, with the resolved ARN', async () => {
+  it('holding the plaintext ARN AWS already has: the record takes the expression, nothing is sent', async () => {
     const run = await deploy({
       queueVisibility: 60,
       readerDescription: 'a',
       readerStoredValue: PLAIN_ARN,
     });
     expect(run.thrown).toBeUndefined();
-    expect(run.sent.map((p) => p['Value'])).toEqual([PLAIN_ARN]);
+    expect(run.sent).toEqual([]);
     expect(run.persistedValue).toBe(RECORDED_ARN);
   });
 

@@ -2,6 +2,8 @@ import {
   addDerivedSecretText,
   derivedSecretTextOf,
   hasSecretStamps,
+  isPublicPiece,
+  secretEchoOf,
   secretReferencesConsumedBy,
 } from './consumed-references.js';
 import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/reference-tokens.js';
@@ -16,6 +18,8 @@ import {
 } from './noecho-leaves.js';
 import { carriesHeldReference } from './held-lists.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
+import { holdsMaskLeaf } from './recorded-secrecy.js';
+import { selectedIndex } from './repeated-property.js';
 
 /**
  * Secret-derived text is found by provenance (resolver stamps), never by value: a transformed
@@ -48,21 +52,39 @@ function intrinsicKeyOf(value: object): string | undefined {
   return dispatchedIntrinsicKeyOf(value);
 }
 
+/** A call around the read is marked too, but holds it only where it selects that element. */
+function readsMaskedEcho(node: unknown, secrets: RecordedSecretValues): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  if (Array.isArray(node)) return node.some((item) => readsMaskedEcho(item, secrets));
+  const echo = secretEchoOf(secrets, node);
+  if (echo?.direct === true && echo.masked && echo.repeats) return true;
+  const args = (node as Record<string, unknown>)['Fn::Select'];
+  const at = Array.isArray(args) ? selectedIndex(args) : undefined;
+  if (at !== undefined) return readsMaskedEcho((args as unknown[][])[1]![at], secrets);
+  return Object.values(node).some((child) => readsMaskedEcho(child, secrets));
+}
+
 export function derivesTransformedSecret(source: unknown, secrets: RecordedSecretValues): boolean {
   if (!hasSecretStamps(secrets)) return false;
   if (source === null || typeof source !== 'object' || Array.isArray(source)) return false;
   if (intrinsicKeyOf(source) === undefined) return false;
+  if (isPublicPiece(secrets, source)) return false;
+  if (secretEchoOf(secrets, source)?.masked === true && readsMaskedEcho(source, secrets)) {
+    return true;
+  }
   const seen = new Set<object>();
   const walk = (node: unknown): boolean => {
     if (node === null || typeof node !== 'object' || seen.has(node)) return false;
     seen.add(node);
     if (Array.isArray(node)) return node.some(walk);
+    if (isPublicPiece(secrets, node)) return false;
     const key = intrinsicKeyOf(node);
     if (
       key !== undefined &&
       Object.hasOwn(SECRET_OPERAND_ROLES, key) &&
       SECRET_OPERAND_ROLES[key] === 'transforms' &&
-      secretReferencesConsumedBy(secrets, node).size > 0 &&
+      (secretReferencesConsumedBy(secrets, node).size > 0 ||
+        secretEchoOf(secrets, node) !== undefined) &&
       !((key === 'Fn::FindInMap' || key === 'Fn::Split') && carriesHeldReference(node, secrets))
     ) {
       return true;
@@ -70,6 +92,24 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
     return Object.values(node).some(walk);
   };
   return walk(source);
+}
+
+/** The secret references that the masked properties of `stored` were made from. */
+export function maskedReferenceTokens(
+  templateProps: Readonly<Record<string, unknown>>,
+  stored: unknown,
+  secrets: RecordedSecretValues
+): Set<string> {
+  const out = new Set<string>();
+  const walk = (node: unknown): void => {
+    if (node === null || typeof node !== 'object') return;
+    for (const token of secretReferencesConsumedBy(secrets, node)) out.add(token);
+    Object.values(node).forEach(walk);
+  };
+  for (const [key, value] of Object.entries((stored ?? {}) as Record<string, unknown>)) {
+    if (Object.hasOwn(templateProps, key) && holdsMaskLeaf(value)) walk(templateProps[key]);
+  }
+  return out;
 }
 
 export function holdsDerivedSecret(node: unknown, secrets: RecordedSecretValues): boolean {
@@ -115,7 +155,15 @@ export function recordDerivedSecretText(
   const noEchoNames = new Set(noEcho.keys());
   const readsNoEcho = (n: object): boolean =>
     noEchoNames.size > 0 && readsNoEchoSource(n, { parameters: noEchoNames });
-  if (secretReferencesConsumedBy(secrets, node).size === 0 && !readsNoEcho(node)) return;
+  const echo = secretEchoOf(secrets, node);
+  const echoed = [...(echo?.derived ?? []), ...(echo?.whole ?? [])];
+  if (
+    echoed.length === 0 &&
+    secretReferencesConsumedBy(secrets, node).size === 0 &&
+    !readsNoEcho(node)
+  ) {
+    return;
+  }
   if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   const plaintexts: Array<string | undefined> = [];
   const walkStamps = (n: unknown): void => {
@@ -130,23 +178,36 @@ export function recordDerivedSecretText(
   const encodes = containsIntrinsic(node, 'Fn::Base64');
   const carriesSecretText = (leaf: string): boolean =>
     encodes ||
+    echoed.some(
+      (text) => text.includes(leaf) || leaf.includes(text) || sharesFloorRun(leaf, text)
+    ) ||
     plaintexts.some(
       (plaintext) =>
         plaintext === undefined || plaintext.includes(leaf) || sharesFloorRun(leaf, plaintext)
     );
   // Template literals and public parameter values are never needles, or that public text gets
   // masked wherever it stands.
+  const own = templateLiteralsOf(node);
   const literals = [
-    ...templateLiteralsOf(node),
+    ...own,
     ...(template === undefined ? [] : wholeTemplateLiteralsOf(template)),
     ...publicInputs(),
   ];
+  // The author hid this value, so the same text elsewhere in the template does not make it public.
+  const hidden = [
+    ...(readsNoEcho(node) ? [...noEcho.values()].flat() : []),
+    ...(echo?.derived ?? []),
+  ];
+  const isPublicText = (text: string): boolean =>
+    (hidden.some((secret) => secret.includes(text)) ? own : literals).some((literal) =>
+      literal.includes(text)
+    );
   const walk = (value: unknown): void => {
     if (typeof value === 'string') {
       if (
         value.length >= MIN_NEEDLE_LENGTH &&
         dynamicReferenceTokens(value).length === 0 &&
-        !literals.some((literal) => literal.includes(value)) &&
+        !isPublicText(value) &&
         !plaintexts.includes(value) &&
         carriesSecretText(value)
       ) {
@@ -199,29 +260,45 @@ function sharesFloorRun(text: string, secret: string): boolean {
   return false;
 }
 
-export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretValues): T {
-  const texts = derivedSecretTextOf(secrets);
-  if (texts.size === 0) return value;
-  // Value arms run first, so the echo may already hold tokens: render them back to plaintext
-  // before comparing.
+interface RenderedLeaf {
+  text: string;
+  /** Where in `text` a whole reference stood: the record names what it holds. */
+  references: Array<[start: number, end: number]>;
+}
+
+/**
+ * Value arms run first, so an echo may already hold tokens: this renders them back to plaintext
+ * for a comparison.
+ */
+function tokenRenderer(secrets: RecordedSecretValues): (leaf: string) => RenderedLeaf {
   const plaintextOf = new Map<string, string>();
   for (const [plaintext, expression] of secrets) {
     if (expression !== SECRET_MASK) plaintextOf.set(expression, plaintext);
   }
-  const rendered = (leaf: string): string => {
-    let out = '';
+  return (leaf) => {
+    const references: RenderedLeaf['references'] = [];
+    let text = '';
     let cursor = 0;
     for (const span of dynamicReferenceSpans(leaf)) {
       const token = leaf.slice(span.start, span.end);
-      out += leaf.slice(cursor, span.start) + (plaintextOf.get(token) ?? token);
+      text += leaf.slice(cursor, span.start);
+      const start = text.length;
+      text += plaintextOf.get(token) ?? token;
+      references.push([start, text.length]);
       cursor = span.end;
     }
-    return out + leaf.slice(cursor);
+    return { text: text + leaf.slice(cursor), references };
   };
+}
+
+export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretValues): T {
+  const texts = derivedSecretTextOf(secrets);
+  if (texts.size === 0) return value;
+  const rendered = tokenRenderer(secrets);
   const holds = (leaf: string): boolean =>
     leaf !== SECRET_MASK &&
     !isSingleDynamicReferenceToken(leaf) &&
-    (texts.has(leaf) || texts.has(rendered(leaf)));
+    (texts.has(leaf) || texts.has(rendered(leaf).text));
   const walk = (node: unknown): unknown => {
     if (typeof node === 'string') return holds(node) ? SECRET_MASK : node;
     if (node === null || typeof node !== 'object') return node;
@@ -238,6 +315,65 @@ export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretVal
       out[key] = next;
     }
     return out ?? node;
+  };
+  return walk(value) as T;
+}
+
+const ARN_FRAME = /^arn:[^:]*:[^:]*:[^:]*:[^:]*:/;
+
+/**
+ * Whether a resource composed `text` around a piece of a secret it was sent. A piece inside its
+ * physical id is part of its public name.
+ */
+export function holdsDerivedPiece(
+  text: string,
+  secrets: RecordedSecretValues,
+  physicalIds: readonly unknown[],
+  references: RenderedLeaf['references'] = []
+): boolean {
+  const texts = derivedSecretTextOf(secrets);
+  if (texts.size === 0 || text === SECRET_MASK) return false;
+  const ids = physicalIds.flatMap((id) => (typeof id === 'string' ? [id.toLowerCase()] : []));
+  const frame = ARN_FRAME.exec(text)?.[0].length ?? 0;
+  const outsideReferences = (piece: string): boolean => {
+    for (let at = text.indexOf(piece, frame); at >= 0; at = text.indexOf(piece, at + 1)) {
+      if (!references.some(([start, end]) => start <= at && at + piece.length <= end)) return true;
+    }
+    return false;
+  };
+  return [...texts].some(
+    (piece) =>
+      piece.length >= MIN_NEEDLE_LENGTH &&
+      outsideReferences(piece) &&
+      !ids.some((id) => id.includes(piece.toLowerCase()))
+  );
+}
+
+/** Masks each leaf AWS composed around a piece of a secret. */
+export function flattenComposedSecretText<T>(
+  value: T,
+  secrets: RecordedSecretValues,
+  physicalIds: readonly unknown[]
+): T {
+  if (derivedSecretTextOf(secrets).size === 0) return value;
+  const rendered = tokenRenderer(secrets);
+  const walk = (node: unknown): unknown => {
+    if (typeof node === 'string') {
+      const { text, references } = rendered(node);
+      return holdsDerivedPiece(node, secrets, physicalIds) ||
+        (references.length > 0 && holdsDerivedPiece(text, secrets, physicalIds, references))
+        ? SECRET_MASK
+        : node;
+    }
+    if (node === null || typeof node !== 'object') return node;
+    if (Array.isArray(node)) {
+      const out = node.map(walk);
+      return out.some((item, i) => item !== node[i]) ? out : node;
+    }
+    const entries = Object.entries(node).map(([key, child]) => [key, walk(child)] as const);
+    return entries.some(([key, child]) => child !== (node as Record<string, unknown>)[key])
+      ? Object.fromEntries(entries)
+      : node;
   };
   return walk(value) as T;
 }
@@ -427,6 +563,8 @@ function secretTextWalk(
     const record = n as Record<string, unknown>;
     if (key === undefined) return Object.values(record).some((m) => walk(m, owner, mode));
     const args = record[key];
+    const echo = secrets === undefined ? undefined : secretEchoOf(secrets, n);
+    if (echo?.direct === true && (echo.masked || (mode === 'carries' && tokens))) return true;
     if (
       mode === 'carries' &&
       (key === 'Fn::Join' || key === 'Fn::Sub') &&

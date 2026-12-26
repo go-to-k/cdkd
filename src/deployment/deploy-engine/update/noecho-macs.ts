@@ -1,8 +1,18 @@
 import type { PseudoParameterName } from '../../intrinsic-resolver/pseudo-parameter-values.js';
 import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import type { ResourceState } from '../../../types/state.js';
-import type { FreshNoEchoLeaf, NoEchoPositionSources } from '../../secret-redaction.js';
-import { maskedPropertyFingerprintsOf } from '../../masked-property-fingerprints.js';
+import {
+  noEchoLeavesOf,
+  valueAtCoordinate,
+  type FreshNoEchoLeaf,
+  type NoEchoPositionSources,
+} from '../../secret-redaction.js';
+import { keyOrderFreeJson } from '../../deploy-value-equality.js';
+import { setAtCoordinate } from './helpers.js';
+import {
+  maskedPropertyFingerprintsOf,
+  withRebaselinedFingerprints,
+} from '../../masked-property-fingerprints.js';
 import { subPlaceholders } from '../../masked-property-fingerprints/input-walk.js';
 import { tryGetTopLevelWriteOnlyProperties } from '../../../provisioning/write-only-properties.js';
 import {
@@ -145,4 +155,42 @@ export function noEchoMacVerdicts(args: {
     } else if (verdict === 'changed') changed.add(key);
   }
   return none;
+}
+
+/** `record` with the value AWS holds at each of `coordinates`; `undefined` where there are none. */
+export function withStaleHeldValues(
+  record: ResourceState,
+  resolvedProps: Record<string, unknown>,
+  held: {
+    coordinates: readonly (readonly (string | number)[])[];
+    unmovedKeys: readonly string[];
+    inputs: Readonly<Record<string, string>>;
+  }
+): ResourceState | undefined {
+  if (held.coordinates.length === 0) return undefined;
+  let properties = record.properties;
+  for (const coordinate of held.coordinates) {
+    properties = setAtCoordinate(
+      properties,
+      coordinate,
+      valueAtCoordinate(resolvedProps, coordinate)
+    );
+  }
+  const remaining = (noEchoLeavesOf(record) ?? []).filter(
+    (coordinate) =>
+      !held.coordinates.some((stale) => keyOrderFreeJson(stale) === keyOrderFreeJson(coordinate))
+  );
+  const { noEchoLeaves: _dropped, ...rest } = record;
+  return withRebaselinedFingerprints(
+    {
+      ...rest,
+      properties,
+      ...(remaining.length > 0 && { noEchoLeaves: remaining.map((c) => [...c]) }),
+    },
+    Object.fromEntries(
+      held.unmovedKeys
+        .filter((key) => Object.hasOwn(held.inputs, key))
+        .map((key) => [key, held.inputs[key]!])
+    )
+  );
 }

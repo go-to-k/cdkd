@@ -36,6 +36,8 @@ export class OutputsRunState {
   outputsSourceUsable = true;
   outputProvenanceSinks = new Map<string, RecordedSecretValues>();
   maskReadOutputs = new Set<string>();
+  /** The text around the mask of outputs that stay masked whole, by name. */
+  maskedOutputTexts = new Map<string, string>();
   outputsResolvedThisRun = new WeakSet<object>();
   resolvedOutputsBag: Record<string, unknown> | undefined = undefined;
 

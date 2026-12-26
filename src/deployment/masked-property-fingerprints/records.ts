@@ -7,6 +7,9 @@ import {
   printingCorpusOf,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { secretResendOf } from '../secret-resends.js';
+import { passedTextVerdict, valueTextVerdict } from './spelled-references.js';
+import { holdsSplit, recordsReferenceUnmasked } from './split-reads.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
@@ -17,10 +20,11 @@ import {
   maskedPropertyFingerprint,
   REFERENCE_FINGERPRINT_PREFIX,
   REFUSED_FINGERPRINT,
+  isUnprovenInputFingerprint,
   splitInputFingerprint,
   templateCarriesNeedle,
 } from './core.js';
-import { isPlainObject, type MaskedInputSources } from './input-walk.js';
+import { isPlainObject, type MaskedInputSources, type RepeatedProperty } from './input-walk.js';
 import {
   everyOtherInputConcrete,
   everyOtherInputProven,
@@ -32,6 +36,10 @@ export type InputFingerprinter = (key: string) => Promise<string | undefined>;
 
 export type BindingFingerprinter = InputFingerprinter & {
   binding(key: string): Promise<string | undefined>;
+  /** The fingerprint an older cdkd stamped, where today's takes in more. */
+  legacy(key: string): Promise<string | undefined>;
+  /** The producer properties `legacy` does not cover. */
+  repeats(key: string): Promise<readonly RepeatedProperty[]>;
   form(key: string): Promise<unknown>;
   /** `textsCompared`: the caller knows the reference texts the property reads did not move. */
   concrete(key: string, textsCompared?: boolean): Promise<boolean>;
@@ -48,12 +56,19 @@ export type BindingFingerprinter = InputFingerprinter & {
 
 /**
  * `'none'` is a move only where the hashed inputs differ; an unverified verdict never is by
- * itself, or a stateful create-only key is refused on every deploy.
+ * itself, or a stateful create-only key is refused on every deploy. A key a failed update sent is
+ * `'changed'` whatever the MACs say.
  */
 export type PassedSecretVerdict = 'n/a' | 'confirmed' | 'changed' | 'none' | UnverifiedPassedSecret;
 
 /** `'text'`: the record's MAC is of the reference's text, which names the same reference. */
 export type UnverifiedPassedSecret = 'text' | 'absent' | 'unavailable' | 'unusable';
+
+/**
+ * `'unproven'`: an older cdkd's stamp does not tell whether the producer moved. `'rewritten'`: the
+ * parent stack writes the same text another way, and its record tells no secret version.
+ */
+export type UnverifiedValue = UnverifiedPassedSecret | 'none' | 'unproven' | 'rewritten';
 
 export function isUnverifiedPassedSecret(
   verdict: PassedSecretVerdict
@@ -64,6 +79,13 @@ export function isUnverifiedPassedSecret(
     verdict === 'unavailable' ||
     verdict === 'unusable'
   );
+}
+
+function propertyOf(
+  template: CloudFormationTemplate,
+  { logicalId, property }: RepeatedProperty
+): unknown {
+  return template.Resources?.[logicalId]?.Properties?.[property];
 }
 
 export function inputFingerprinter(
@@ -93,20 +115,23 @@ export function inputFingerprinter(
     let pending = passedMemo.get(key);
     if (pending === undefined) {
       const passed = sources.passedSecretMacs;
-      const parameters =
-        passed === undefined || !Object.hasOwn(templateProps, key)
-          ? []
-          : passed.readBy(templateProps[key]);
       pending =
-        parameters.length === 0
+        passed === undefined || !Object.hasOwn(templateProps, key)
           ? Promise.resolve(undefined)
-          : Promise.all([
-              walk(key),
-              everyOtherInputProven(templateProps[key], sources, new Set(parameters)),
-            ]).then(([walked, proven]) => ({
-              parameters,
-              fingerprint: proven ? walked?.fingerprint : undefined,
-            }));
+          : walk(key).then(async (walked) => {
+              const read = [
+                templateProps[key],
+                ...(walked?.repeats ?? []).map((repeat) => propertyOf(sources.template, repeat)),
+              ];
+              const parameters = [...new Set(read.flatMap((value) => passed.readBy(value)))].sort();
+              if (parameters.length === 0) return undefined;
+              const proven = await everyOtherInputProven(
+                templateProps[key],
+                sources,
+                new Set(parameters)
+              );
+              return { parameters, fingerprint: proven ? walked?.fingerprint : undefined };
+            });
       passedMemo.set(key, pending);
     }
     return pending;
@@ -114,6 +139,8 @@ export function inputFingerprinter(
   const fingerprinter = async (key: string) => (await walk(key))?.fingerprint;
   return Object.assign(fingerprinter, {
     form: async (key: string) => (await walk(key))?.form,
+    legacy: async (key: string) => (await walk(key))?.legacy,
+    repeats: async (key: string) => (await walk(key))?.repeats ?? [],
     spelled: async (key: string) => (await walk(key))?.spelled,
     binding: async (key: string) => {
       const walked = await walk(key);
@@ -124,6 +151,7 @@ export function inputFingerprinter(
       (await everyOtherInputConcrete(templateProps[key], sources, textsCompared)),
     passedSecretBinding,
     passedSecretVerdict: async (key: string, record: unknown): Promise<PassedSecretVerdict> => {
+      if (secretResendOf(record, key) !== undefined) return 'changed';
       const bound = await passedSecretBinding(key);
       if (bound === undefined) return 'n/a';
       if (bound.fingerprint === undefined || sources.passedSecretMacs === undefined) return 'none';
@@ -227,12 +255,19 @@ export async function maskedInputFingerprintsFor(
 /** Object.fromEntries: keys are template-controlled, and `__proto__` must stay an own key. */
 export function maskedPropertyFingerprintsFor(
   recordedProperties: Record<string, unknown>,
-  templateProps: Record<string, unknown>
+  templateProps: Record<string, unknown>,
+  /** False where the record may be older than the template: a plan must still see a new split. */
+  writtenFromTemplate = true
 ): Record<string, string> | undefined {
   const entries: Array<[string, string]> = [];
   for (const key of Object.keys(recordedProperties)) {
     if (!Object.hasOwn(templateProps, key)) continue;
-    if (!holdsMaskLeaf(recordedProperties[key])) continue;
+    if (
+      !holdsMaskLeaf(recordedProperties[key]) &&
+      !(writtenFromTemplate && recordsReferenceUnmasked(recordedProperties[key]))
+    ) {
+      continue;
+    }
     entries.push([key, maskedPropertyFingerprint(templateProps[key])]);
   }
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
@@ -326,8 +361,15 @@ export async function movedMaskedProperties(
   },
   templateProps: Record<string, unknown>,
   fingerprinter?: InputFingerprinter,
-  onRebaseline?: (key: string, fingerprint: string) => void,
-  onUnverified?: (key: string, verdict: UnverifiedPassedSecret | 'none') => void
+  onRebaseline?: (
+    key: string,
+    fingerprint: string,
+    /** Set where an older stamp says nothing about these producer properties. */
+    unseen?: readonly RepeatedProperty[]
+  ) => void,
+  onUnverified?: (key: string, verdict: UnverifiedValue) => void,
+  /** Such a key is never replaced on a move that is not proven. */
+  createOnly?: (key: string) => Promise<boolean>
 ): Promise<string[]> {
   const recorded = maskedPropertyFingerprintsOf(record);
   if (recorded.size === 0) return [];
@@ -335,28 +377,88 @@ export async function movedMaskedProperties(
   if (properties === null || typeof properties !== 'object') return [];
   const inputs = maskedPropertyInputFingerprintsOf(record);
   const moved: string[] = [];
+  const inputsDiffer = async (key: string, now: string, bound: string): Promise<boolean> => {
+    const was = splitInputFingerprint(bound).input;
+    if (splitInputFingerprint(now).input === was) return false;
+    const legacy = await (fingerprinter as Partial<BindingFingerprinter>).legacy?.(key);
+    if (legacy === undefined || splitInputFingerprint(legacy).input !== was) return true;
+    onRebaseline?.(key, now, await (fingerprinter as Partial<BindingFingerprinter>).repeats?.(key));
+    return false;
+  };
+  /** No producer is read, so the stamp differs only by a value that is recorded in the clear. */
+  const publicInputMoved = async (key: string): Promise<boolean> => {
+    const bound = inputs.get(key);
+    const now = await fingerprinter?.(key);
+    const repeats = await (fingerprinter as Partial<BindingFingerprinter>).repeats?.(key);
+    return (
+      bound !== undefined &&
+      now !== undefined &&
+      repeats?.length === 0 &&
+      splitInputFingerprint(now).input !== splitInputFingerprint(bound).input
+    );
+  };
+  const pushDiffering = async (key: string, bound: string | undefined): Promise<void> => {
+    if (
+      bound !== undefined &&
+      isUnprovenInputFingerprint(bound) &&
+      (await createOnly?.(key)) === true
+    ) {
+      onUnverified?.(key, 'unproven');
+    } else {
+      moved.push(key);
+    }
+  };
   for (const [key, fingerprint] of recorded) {
     if (!Object.hasOwn(templateProps, key) || !Object.hasOwn(properties, key)) continue;
-    if (!holdsMaskLeaf((properties as Record<string, unknown>)[key])) continue;
+    if (
+      !holdsMaskLeaf((properties as Record<string, unknown>)[key]) &&
+      secretResendOf(record, key) === undefined
+    ) {
+      continue;
+    }
+    const text = await valueTextVerdict(record, key, fingerprinter);
+    const passed = fingerprinter && (await passedSecretVerdictOf(fingerprinter, key, record));
+    if (passed === 'changed') {
+      if (
+        secretResendOf(record, key)?.move === 'unknown' &&
+        (text === 'same' || maskedPropertyFingerprint(templateProps[key]) === fingerprint) &&
+        (await createOnly?.(key)) === true
+      ) {
+        onUnverified?.(key, 'unproven');
+        continue;
+      }
+      const secret =
+        text === 'same' && secretResendOf(record, key) === undefined
+          ? await passedTextVerdict(record, key, fingerprinter)
+          : 'moved';
+      if (secret === 'moved' || (await createOnly?.(key)) !== true) moved.push(key);
+      else if (secret === 'rewritten') onUnverified?.(key, 'rewritten');
+      continue;
+    }
+    if (text === 'same') continue;
     if (maskedPropertyFingerprint(templateProps[key]) !== fingerprint) {
       moved.push(key);
       continue;
     }
-    if (fingerprinter === undefined) continue;
-    const passed = await passedSecretVerdictOf(fingerprinter, key, record);
-    if (passed === 'changed') {
-      moved.push(key);
+    if (fingerprinter === undefined || passed === undefined) continue;
+    if (text === 'moved' || text === 'moved-unproven') {
+      if (passed === 'confirmed') continue;
+      if (
+        text === 'moved-unproven' &&
+        !(await publicInputMoved(key)) &&
+        (await createOnly?.(key)) === true
+      ) {
+        onUnverified?.(key, 'none');
+      } else {
+        moved.push(key);
+      }
       continue;
     }
     const bound = inputs.get(key);
     if (passed === 'none') {
       const now = await fingerprinter(key);
-      if (
-        bound !== undefined &&
-        now !== undefined &&
-        splitInputFingerprint(now).input !== splitInputFingerprint(bound).input
-      ) {
-        moved.push(key);
+      if (bound !== undefined && now !== undefined && (await inputsDiffer(key, now, bound))) {
+        await pushDiffering(key, bound);
       } else {
         onUnverified?.(key, 'none');
         if (bound === undefined && now !== undefined) onRebaseline?.(key, now);
@@ -368,11 +470,8 @@ export async function movedMaskedProperties(
       if (now !== undefined && bound === undefined) {
         onRebaseline?.(key, now);
         onUnverified?.(key, passed);
-      } else if (
-        now === undefined ||
-        splitInputFingerprint(now).input !== splitInputFingerprint(bound!).input
-      ) {
-        moved.push(key);
+      } else if (now === undefined || (await inputsDiffer(key, now, bound!))) {
+        await pushDiffering(key, bound);
       } else {
         onUnverified?.(key, passed);
       }
@@ -382,7 +481,7 @@ export async function movedMaskedProperties(
     const now = await fingerprinter(key);
     if (now === undefined) continue;
     if (bound !== undefined) {
-      if (splitInputFingerprint(now).input !== splitInputFingerprint(bound).input) moved.push(key);
+      if (await inputsDiffer(key, now, bound)) await pushDiffering(key, bound);
     } else {
       onRebaseline!(key, now);
     }
@@ -443,6 +542,22 @@ export function markWrittenFromDeployedTemplate<T extends object>(bag: T): T {
   return bag;
 }
 
+/** An unmasked property is compared by its value unless it holds a split. */
+function fingerprintsReadWithInputs(
+  fingerprints: Record<string, string> | undefined,
+  recorded: Record<string, unknown>,
+  templateProps: Record<string, unknown>
+): Record<string, string> | undefined {
+  return (
+    fingerprints &&
+    Object.fromEntries(
+      Object.entries(fingerprints).filter(
+        ([key]) => holdsMaskLeaf(recorded[key]) || holdsSplit(templateProps[key])
+      )
+    )
+  );
+}
+
 export function withMaskedPropertyFingerprints(
   scrubbed: ResourceState,
   writtenBag: unknown,
@@ -474,8 +589,9 @@ export function withMaskedPropertyFingerprints(
   let spelled = isPlainObject(previousSpelled) ? previousSpelled : undefined;
   if (written) {
     fingerprints = maskedPropertyFingerprintsFor(scrubbed.properties, templateProps);
-    inputs = boundInputFingerprints(fingerprints, inputFingerprints);
-    references = boundReferenceFingerprints(fingerprints, inputs, referenceFingerprints);
+    const read = fingerprintsReadWithInputs(fingerprints, scrubbed.properties, templateProps);
+    inputs = boundInputFingerprints(read, inputFingerprints);
+    references = boundReferenceFingerprints(read, inputs, referenceFingerprints);
     spelled = spelledFingerprints;
   } else {
     if (!isPlainObject(previous)) return scrubbed;
@@ -530,6 +646,39 @@ export function withMaskedPropertyFingerprints(
   };
 }
 
+/** Matches no template text, so the next deploy sends the property. */
+const UNPROVEN_FINGERPRINT = `${FINGERPRINT_PREFIX}unproven`;
+
+/**
+ * A failed update keeps the bag AWS still holds. Masking a value it held in the clear would make
+ * the retry compare equal and leave the old value in place.
+ */
+export function withUnprovenMasks(
+  stored: ResourceState,
+  held: unknown,
+  attempted: Readonly<Record<string, unknown>> | undefined
+): ResourceState {
+  if (!isPlainObject(held) || !isPlainObject(stored.properties)) return stored;
+  const known = isPlainObject(stored.maskedPropertyFingerprints)
+    ? stored.maskedPropertyFingerprints
+    : {};
+  const unproven = Object.entries(stored.properties).filter(
+    ([key, value]) =>
+      holdsMaskLeaf(value) &&
+      Object.hasOwn(held, key) &&
+      !holdsMaskLeaf(held[key]) &&
+      canonicalJson(held[key]) !== canonicalJson(attempted?.[key])
+  );
+  if (unproven.length === 0) return stored;
+  return {
+    ...stored,
+    maskedPropertyFingerprints: {
+      ...known,
+      ...Object.fromEntries(unproven.map(([key]) => [key, UNPROVEN_FINGERPRINT])),
+    },
+  };
+}
+
 export function backfillMaskedPropertyFingerprints(
   resources: Record<string, ResourceState>,
   template: CloudFormationTemplate | undefined,
@@ -557,7 +706,8 @@ export function backfillMaskedPropertyFingerprints(
     }
     const fingerprints = maskedPropertyFingerprintsFor(
       properties as Record<string, unknown>,
-      definition.Properties ?? {}
+      definition.Properties ?? {},
+      false
     );
     if (fingerprints === undefined) continue;
     const templateProps = definition.Properties ?? {};

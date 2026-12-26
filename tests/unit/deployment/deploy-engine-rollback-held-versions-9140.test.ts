@@ -457,6 +457,83 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
     expect(recorded('Asg')).toBe('3');
   });
 
+  describe.each([
+    {
+      name: 'Cloud Control cannot update the type',
+      options: {},
+      error: () =>
+        Object.assign(new Error('Resource type AWS::EC2::LaunchTemplate does not support UPDATE action'), {
+          name: 'UnsupportedActionException',
+        }),
+    },
+    {
+      name: '--replace after a refused update',
+      options: { replace: true },
+      error: () => new ResourceUpdateNotSupportedError('AWS::EC2::LaunchTemplate', 'Lt'),
+    },
+  ])('a launch template with kept versions whose update is refused: $name', ({ options, error }) => {
+    async function refusedUpdate(answer: boolean) {
+      await rolledBack();
+      const before = structuredClone(state!.resources['Lt']!);
+      expect(before.sameContentVersions).toEqual({
+        LatestVersionNumber: { current: '3', earlier: ['1'] },
+      });
+      const update = provider.update!.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.update!.mockImplementation((logicalId: string, ...rest: unknown[]) =>
+        logicalId === 'Lt' ? Promise.reject(error()) : update(logicalId, ...rest)
+      );
+      const create = provider.create!.getMockImplementation() as (...args: unknown[]) => unknown;
+      provider.create!.mockImplementation((logicalId: string, ...rest: unknown[]) => {
+        if (logicalId === 'Lt') latest = 1;
+        return create(logicalId, ...rest);
+      });
+      const asked: string[][] = [];
+      const deployed = deploy(template('t3.small'), {
+        ...options,
+        forceStatefulRecreation: true,
+        requireApproval: 'destructive',
+        approveDeployment: (request: { destructiveChanges: { logicalId: string }[] }) => {
+          const ids = request.destructiveChanges.map((change) => change.logicalId);
+          asked.push(ids);
+          return Promise.resolve(answer || !ids.includes('Lt'));
+        },
+      });
+      return { before, deployed, asked };
+    }
+
+    it('approved: the replacement has no kept versions and every reader uses it', async () => {
+      const { before, deployed, asked } = await refusedUpdate(true);
+      await deployed;
+      expect(asked.filter((ids) => ids.includes('Lt'))).toHaveLength(1);
+      const replaced = idOf('Lt');
+      expect(replaced).not.toBe(before.physicalId);
+      expect(state!.resources['Lt']!.sameContentVersions).toBeUndefined();
+      for (const reader of ['Inst', 'Asg']) {
+        expect(state!.resources[reader]!.properties['LaunchTemplate']).toEqual({
+          LaunchTemplateId: replaced,
+          Version: '1',
+        });
+      }
+      expect(state!.outputs).toEqual({ Version: '1', LtVersion: '1' });
+    });
+
+    it('declined: the record and its kept versions stay, and going back changes no reader', async () => {
+      const { before, deployed, asked } = await refusedUpdate(false);
+      const readers = [idOf('Inst'), idOf('Asg')];
+      await expect(deployed).rejects.toMatchObject({
+        cause: { message: expect.stringContaining('Lt was not replaced') },
+      });
+      expect(asked.filter((ids) => ids.includes('Lt'))).toHaveLength(1);
+      expect(created['Lt']).toBe(1);
+      expect(state!.resources['Lt']).toEqual(before);
+      expect([idOf('Inst'), idOf('Asg')]).toEqual(readers);
+      await deploy(template('t3.micro'));
+      expect(updated).toEqual([]);
+      expect([idOf('Inst'), idOf('Asg')]).toEqual(readers);
+      expect([recorded('Inst'), recorded('Asg')]).toEqual(['1', '1']);
+    });
+  });
+
   it('keeps a reader served by the first read of a record without the attribute', async () => {
     await deploy(template('t3.micro'));
     state!.resources['Lt']!.attributes = {};

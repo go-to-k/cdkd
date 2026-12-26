@@ -6,9 +6,12 @@ import {
   getCreateOnlyPropertyPaths,
 } from '../provisioning/create-only-properties.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceChange, ResourceState } from '../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
+import { isRunAgainKey, secretResendOf } from './secret-resends.js';
+import { isOwedRow } from './owed-public-parts.js';
 import { displayIdent } from '../utils/display-safe.js';
 import {
+  maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
   maskedPropertyInputFingerprintsOf,
 } from './masked-property-fingerprints.js';
@@ -16,6 +19,7 @@ import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { containsCreateOnlyCredential } from './secret-redaction/create-only-credential-copies.js';
 import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
+import { eachAttributeRead } from './nested-output-reads.js';
 
 export interface CreateOnlyCredentialRead {
   consumer: string;
@@ -111,6 +115,10 @@ export async function findCreateOnlyCredentialReads(input: {
     if (masked.length === 0) continue;
     const record = Object.hasOwn(input.resources, consumer) ? input.resources[consumer] : undefined;
     const unsentKey = UNSENT_WHEN_UNCHANGED[change.resourceType];
+    // Nothing but a mark asks to send these: the update leaves them and warns.
+    const own =
+      recreated || record === undefined ? change : withoutOwedRows(change, record, definition);
+    if (own !== change && own.propertyChanges?.length === 0) continue;
     const allowed =
       change.changeType === 'UPDATE' &&
       !recreated &&
@@ -118,7 +126,7 @@ export async function findCreateOnlyCredentialReads(input: {
       unsentKey !== undefined &&
       readerUpdateLeavesUnsent({
         consumer,
-        change,
+        change: own,
         record,
         unsentKey,
         templateValue: isPlainRecord(definition.Properties)
@@ -135,6 +143,37 @@ export async function findCreateOnlyCredentialReads(input: {
     for (const site of masked) pushOnce(findings.unavailable, readOf(site));
   }
   return findings;
+}
+
+function withoutOwedRows(
+  change: ResourceChange,
+  record: ResourceState,
+  definition: { Properties?: Record<string, unknown> }
+): ResourceChange {
+  if (change.changeType !== 'UPDATE' || change.providerReplacement !== undefined) return change;
+  const rows = change.propertyChanges ?? [];
+  const left = rows.filter(
+    (pc) =>
+      !isOwedOnly(pc, record, definition.Properties) &&
+      !(pc.unsettled === true && isRunAgainKey(record.resourceType, pc.path))
+  );
+  return left.length === rows.length ? change : { ...change, propertyChanges: left };
+}
+
+/** Whether only a mark says that `pc` may have to be sent: all else in it is the recorded value. */
+export function isOwedOnly(
+  pc: PropertyChange,
+  record: ResourceState,
+  properties: Readonly<Record<string, unknown>> | undefined
+): boolean {
+  return (
+    isOwedRow(pc) &&
+    !pc.requiresReplacement &&
+    holdsMaskLeaf(pc.oldValue) &&
+    secretResendOf(record, pc.path) !== undefined &&
+    maskedPropertyFingerprintsOf(record).get(pc.path) ===
+      maskedPropertyFingerprint(properties?.[pc.path])
+  );
 }
 
 async function defaultCreateOnlyPaths(
@@ -483,6 +522,7 @@ export interface MaskedCrossStackRead {
   display: string;
   nestedRow?: string;
   identity?: true;
+  crossAccount?: true;
 }
 
 export async function findMaskedCrossStackReads(input: {
@@ -492,6 +532,8 @@ export async function findMaskedCrossStackReads(input: {
   conditions?: Readonly<Record<string, boolean>> | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
   createOnlyPaths?: (resourceType: string) => Promise<ReadonlyArray<readonly string[]>>;
+  /** A masked output whose value the deploy has is no finding. */
+  gives?: ((row: string, attribute: string) => boolean) | undefined;
 }): Promise<MaskedCrossStackRead[]> {
   const found: MaskedCrossStackRead[] = [];
   const definitions = input.template.Resources ?? {};
@@ -506,6 +548,9 @@ export async function findMaskedCrossStackReads(input: {
     }
     const definition = Object.hasOwn(definitions, consumer) ? definitions[consumer] : undefined;
     if (definition === undefined) continue;
+    const rows = change.changeType === 'UPDATE' ? (change.propertyChanges ?? []) : [];
+    // Only marks ask for it: the update goes without the read and warns.
+    if (rows.length > 0 && rows.every(isOwedRow) && !input.recreateTargets?.has(consumer)) continue;
     for (const { node, path } of crossStackReadNodes(definition.Properties, input.conditions)) {
       const reads: RedactedAttributeRead[] = [];
       let value: unknown;
@@ -515,7 +560,12 @@ export async function findMaskedCrossStackReads(input: {
         continue;
       }
       for (const read of reads) {
-        if (read.kind === 'cross-stack') found.push({ consumer, display: read.display });
+        if (read.kind !== 'cross-stack') continue;
+        found.push({
+          consumer,
+          display: read.display,
+          ...(read.crossAccount === true && { crossAccount: true as const }),
+        });
       }
       // A credential served by this run must not feed a create-only property: the secret would end
       // up in the physical id/ARN.
@@ -541,14 +591,35 @@ export async function findMaskedCrossStackReads(input: {
       } catch {
         continue;
       }
+      const supplied =
+        reads.length > 0 && input.gives !== undefined
+          ? suppliedRows(node, input.gives)
+          : new Set<string>();
       for (const read of reads) {
-        if (read.kind === 'attribute' && read.logicalId !== undefined) {
+        if (
+          read.kind === 'attribute' &&
+          read.logicalId !== undefined &&
+          !supplied.has(read.logicalId)
+        ) {
           found.push({ consumer, display: read.display, nestedRow: read.logicalId });
         }
       }
     }
   }
   return found;
+}
+
+function suppliedRows(
+  node: unknown,
+  gives: (row: string, attribute: string) => boolean
+): Set<string> {
+  const reads: Array<[string, string | undefined]> = [];
+  eachAttributeRead(node, (target, attribute) => reads.push([target, attribute]));
+  const rows = new Set(reads.map(([target]) => target));
+  for (const [target, attribute] of reads) {
+    if (attribute === undefined || !gives(target, attribute)) rows.delete(target);
+  }
+  return rows;
 }
 
 function isUntouchedNestedRow(
@@ -629,9 +700,13 @@ function nestedOutputReadNodes(
 export function renderMaskedCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
   const nested = reads.filter((read) => read.nestedRow !== undefined);
   const identity = reads.filter((read) => read.identity === true);
-  const crossStack = reads.filter((read) => read.nestedRow === undefined && read.identity !== true);
+  const crossAccount = reads.filter((read) => read.crossAccount === true);
+  const crossStack = reads.filter(
+    (read) => read.nestedRow === undefined && read.identity !== true && read.crossAccount !== true
+  );
   return [
     ...(identity.length > 0 ? [renderCrossStackIdentityReads(identity)] : []),
+    ...(crossAccount.length > 0 ? [renderCrossAccountReads(crossAccount)] : []),
     ...(crossStack.length > 0 ? [renderCrossStackReads(crossStack)] : []),
     ...(nested.length > 0 ? [renderNestedOutputReads(nested)] : []),
   ].join('\n');
@@ -657,7 +732,20 @@ function renderNestedOutputReads(reads: readonly MaskedCrossStackRead[]): string
     `created, such as an AWS::IAM::AccessKey's SecretAccessKey, or a NoEcho value), and this ` +
     `deploy does not run the nested stack, so nothing produces it again. Produce it again in ` +
     `the same deploy: for an access key, change its Serial property inside the nested stack. ` +
-    `The old key is then deleted, so everything that uses it must switch to the new one.`
+    `The old key is then deleted, so everything that uses it must switch to the new one. For ` +
+    `another value, change a property of the resource inside the nested stack that supplies it.`
+  );
+}
+
+function renderCrossAccountReads(reads: readonly MaskedCrossStackRead[]): string {
+  const lines = reads.map((read) => `  - ${displayIdent(read.consumer)} reads ${read.display}`);
+  return (
+    `Cannot create or update a resource that reads a value the state of a stack in another ` +
+    `account holds only as ***:\n${lines.join('\n')}\n` +
+    `The value is a secret or made from one, and cdkd does not read another account's secret ` +
+    `with these credentials. Output a value that is not secret instead (for example the ` +
+    `secret's ARN), let this account read the secret, and use its {{resolve:...}} reference in ` +
+    `this stack. Until then AWS keeps what it holds.`
   );
 }
 

@@ -933,6 +933,8 @@ describe('refuseDeferredExportChanges (#6865)', () => {
       lockManager: { listRetiringExports: vi.fn(async () => undefined) },
       stackRegion: 'us-east-1',
       logger: { debug: vi.fn(), warn: vi.fn() },
+      secretsRun: { perResourceSecrets: new Map() },
+      maskingDeps: () => ({ outputsRun: () => ({ outputSecrets: new Map() }) }),
     } as unknown as DeployEngine;
     return { engine, listStacks };
   }

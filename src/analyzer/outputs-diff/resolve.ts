@@ -1,6 +1,10 @@
 import type { CloudFormationTemplate, TemplateOutput } from '../../types/resource.js';
 import { getLogger } from '../../utils/logger.js';
-import { mentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  mentionsDynamicReference,
+  valueMentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
+import { readsSplitSecret } from '../diff-calculator/unread-pieces.js';
 import type { IntrinsicResolveFn } from '../diff-calculator.js';
 import {
   collectPublishedOutputNames,
@@ -11,6 +15,7 @@ import {
   secretSafeKeyDisplay,
 } from '../../deployment/outputs-export-alias.js';
 import {
+  SECRET_MASK,
   dynamicReferenceTokens,
   hasMaskableValues,
   printingCorpusOf,
@@ -245,6 +250,18 @@ export async function resolveTemplateOutputs(
       else failuresMirrorDeploy = false;
       await recordSkippedSecretExportName(output);
       continue;
+    }
+    const stored =
+      storedOutputs !== undefined && Object.hasOwn(storedOutputs, outputKey)
+        ? storedOutputs[outputKey]
+        : undefined;
+    if (
+      valueMentionsDynamicReference(stored) &&
+      valueMentionsDynamicReference(value) &&
+      (await readsSplitSecret(output.Value, resolveValue))
+    ) {
+      // The deploy looks the secret up and stores what a split leaves of it masked.
+      value = SECRET_MASK;
     }
     outputs[outputKey] = value;
     if (spellsToken(output.Value) && keepsTokenInLeaves(value)) passResolvesSecret = true;

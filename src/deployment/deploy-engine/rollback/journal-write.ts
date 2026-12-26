@@ -10,6 +10,7 @@ import { maskOutputsByPosition } from '../noecho.js';
 import type { RollbackDeps } from './deps.js';
 import { redactOperationsForJournal } from './adopt-orphans.js';
 import { trackJournalWrite } from '../../force-quit-journal.js';
+import { keepChildRunHeldValues } from '../../child-run-held-values.js';
 import { noteChildProgress } from '../../prior-attempt-scope.js';
 
 /**
@@ -39,13 +40,15 @@ export async function writeRollbackJournalSegment(
     return false;
   }
   noteChildProgress(stackName, 'written');
+  const runId = deps.options.eventRecorder?.runId;
+  if (nestedPending && runId !== undefined) {
+    keepChildRunHeldValues(runId, stackName, deps.stackRegion, deps.secretsRun().replayHeldValues);
+  }
   const redactedCompleted = redactOperationsForJournal(deps, completedOperations);
   const redactedFailed = redactOperationsForJournal(deps, failedOperations);
   try {
     const segment: RollbackJournalSegment = {
-      ...(deps.options.eventRecorder?.runId !== undefined && {
-        runId: deps.options.eventRecorder.runId,
-      }),
+      ...(runId !== undefined && { runId }),
       timestamp: Date.now(),
       reason,
       initialDeploy,

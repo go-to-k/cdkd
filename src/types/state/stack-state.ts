@@ -1,5 +1,5 @@
 import type { StateSchemaVersion } from '../state.js';
-import type { ResourceState } from './resource-state.js';
+import type { MaskedLeafSource, ResourceState } from './resource-state.js';
 
 export interface StateImportEntry {
   sourceStack: string;
@@ -57,6 +57,12 @@ export interface StackState {
    */
   skippedOutputs?: Record<string, string>;
 
+  /**
+   * Nested stacks only: per output, a random mark replaced in the save that records a resource it
+   * reads whose secret may have moved. Absent = unknown.
+   */
+  outputGenerations?: Record<string, string> | undefined;
+
   parentStack?: string;
 
   parentLogicalId?: string;
@@ -79,6 +85,9 @@ export interface StackState {
   conditionVerdicts?: Record<string, RecordedConditionVerdict>;
 
   outputReferenceProvenance?: Record<string, Record<string, ReferenceProvenance>>;
+
+  /** `maskedSources` for `outputs`: each path starts at the output or export name. */
+  outputMaskedSources?: MaskedLeafSource[] | undefined;
 
   /**
    * Random id of this stack lifetime; absent = legacy, never mint one for an existing record.

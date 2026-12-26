@@ -33,6 +33,12 @@ does not look the secret up:
           new: "{{resolve:secretsmanager:prod/db:SecretString:password::}}"
 ```
 
+Because the diff does not look the secret up, it cannot show a **piece** of
+one. A property changed to `Fn::Select [0, Fn::Split ["-", <reference>]]` is
+shown with that expression as its new value, and an output changed that way as
+`***`. The deploy looks the secret up. If the piece equals what the resource
+already holds, because the secret has no `-`, it sends and replaces nothing.
+
 A **`NoEcho` parameter** is a template parameter declared with
 `NoEcho: true`. Wherever its value is used, the diff prints `***`. That covers
 resource properties, outputs, export names, `--json`, and the `--verbose`
@@ -42,7 +48,7 @@ log.
 
 | You see | Meaning |
 | --- | --- |
-| `***` | A `NoEcho` parameter supplied the value. |
+| `***` | A `NoEcho` parameter supplied the value, or the template now names a secret here and the state record holds plain text as the old value. |
 | `(previous NoEcho value)` | The old value is hidden. |
 | A placeholder that points at `cdkd scrub` | An output's old value is withheld. |
 | `app-*** (name masked: it contains a secret)` | An export name contains a secret. |

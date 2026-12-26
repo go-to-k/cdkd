@@ -266,17 +266,15 @@ describe('DeployEngine - a NoEcho-named resource keeps copies of its own id (go-
     expect(lastSaved().resources['Topic']?.attributes).toEqual({ TopicArn: TOPIC_ARN });
   });
 
-  it('a key the record lacks, which the same re-read returns holding the value, lands masked', async () => {
+  it('a key the record lacks, which the same re-read returns holding the value, is not recorded', async () => {
     stateBackend.getState.mockResolvedValue(null);
     await makeEngine().deploy(STACK, template('a@example.com'));
     const first = JSON.parse(JSON.stringify(lastSaved())) as StackState;
     first.resources['Topic']!.attributes = { TopicArn: '***' };
     stateBackend.getState.mockResolvedValue({ state: first, etag: 'etag-2' });
     await makeEngine().deploy(STACK, template('b@example.com'));
-    expect(lastSaved().resources['Topic']?.attributes).toEqual({
-      TopicArn: TOPIC_ARN,
-      TopicName: '***',
-    });
+    // `TopicName` repeats a property the record masks: a reader takes it from AWS again.
+    expect(lastSaved().resources['Topic']?.attributes).toEqual({ TopicArn: TOPIC_ARN });
   });
 
   it('a masked attribute the producer declared NoEcho is not re-read into the record', async () => {

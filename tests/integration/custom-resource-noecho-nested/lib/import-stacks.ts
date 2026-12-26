@@ -36,6 +36,12 @@ export class ImportProducerStack extends cdk.Stack {
       stringValue: noEchoCr.getAttString('Value'),
     });
 
+    const pieceParam = new ssm.StringParameter(this, 'ProducerPieceParam', {
+      parameterName: '/cdkd-integ/cr-noecho-nested/producer/piece',
+      stringValue: cdk.Fn.select(1, cdk.Fn.split('noecho-', noEchoCr.getAttString('Value'))),
+    });
+    new cdk.CfnOutput(this, 'PieceOutput', { value: pieceParam.stringValue });
+
     noEchoLayer(
       this,
       'ProducerNoEchoLayer',

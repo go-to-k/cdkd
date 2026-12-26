@@ -139,6 +139,13 @@ export class IamAccessKeyStack extends cdk.Stack {
     }
 
     const child = new NestedKeyChild(this, 'NestedKeyChild');
+    if (process.env.CDKD_TEST_LATE_READER === 'nested') {
+      const late = new ssm.StringParameter(this, 'LateNestedReaderParam', {
+        parameterName: '/cdkd-iam-access-key/late-reader-8832',
+        stringValue: child.secretAccessKey,
+      });
+      (late.node.defaultChild as cdk.CfnResource).overrideLogicalId('LateNestedReaderParam');
+    }
     const nestedParam = new ssm.StringParameter(this, 'NestedKeyParam', {
       parameterName: '/cdkd-iam-access-key/nested-key-7409',
       stringValue: consumerSuffix(child.secretAccessKey),

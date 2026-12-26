@@ -22,6 +22,7 @@ interface StackState {
   outputReads?: StateOutputReadEntry[]; // v8+: Fn::GetStackOutput refs; see below
   exportNames?: string[]; // v9+: see below
   skippedOutputs?: Record<string, string>; // no bump
+  outputGenerations?: Record<string, string>; // no bump: nested stack: per secret output, a random mark (#9160)
   orphans?: StackOrphanRecord[]; // no bump: rollback-orphaned Retain records, verbatim; re-adopted on legacy stacks only
   supersededResources?: SupersededResourceRecord[]; // no bump: a replaced old copy to delete (scrubbed like orphans); retried at cleanup, deleted by destroy, dropped for good once a record holds it (#5111; `dropHeldSuperseded` before a record goes or moves, #8842); `heldForConsumers`: kept while an importer names it (#7017); `heldForCredentialReaders` (v19): a rotated key a started reader may hold, never deleted by a deploy, dropped unsent once IAM reports it gone (`credential-held-superseded.ts`, #8841); diff / `--require-approval` count each other entry as an `oldCopy` destructive change (#7235) unless an outside importer names it (#8666)
   conditionVerdicts?: Record<string, { verdict: boolean; fingerprint: string }>; // no bump: see below
@@ -29,6 +30,7 @@ interface StackState {
   parentLogicalId?: string; // v6+: the child's row logical id in the parent
   parentRegion?: string; // v6+: = `region`
   outputReferenceProvenance?: Record<string, Record<string, ReferenceProvenance>>; // v12+: key -> token
+  outputMaskedSources?: MaskedLeafSource[]; // no bump: `maskedSources` for `outputs` (#9160)
   stackInstanceId?: string; // v13+: this lifetime's id; absent = legacy
   stackIdFromInstance?: true; // v16+: see stackIdTailOf
   migratedStackName?: string; migratedStackId?: string; // no bump: migrated child's CFn AWS::StackName (#9357); migrated stack's CFn StackId = AWS::StackId (#9363)
@@ -78,10 +80,13 @@ interface ResourceState {
   secretNamedAttributes?: string[]; // no bump: nested-stack row's `Outputs.<Key>` holding a child's secret-derived name (#3869)
   acceptedCreateOnlyDrops?: string[]; // no bump: create-only keys in `properties` the SDK route was told to drop (#2790)
   constructPath?: string; // no bump: display only; `redactStateForPersist` stamps it (#4607)
-  maskedPropertyFingerprints?: Record<string, string>; // no bump: per property held as `***`, sha256 of template text (#4451)
+  maskedPropertyFingerprints?: Record<string, string>; // no bump: per property held as `***` or a reference, sha256 of template text (#4451)
   maskedPropertyInputFingerprints?: Record<string, string>; // no bump: non-secret inputs resolved, bound to that hash (#4543)
   maskedPropertySpelledFingerprints?: Record<string, string>; // no bump: reference TEXT of inputs kept as written, never a value, bound to the input hash (#9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string }>>; // v17+: key -> param -> KMS HMAC; `cdkd:inputs` (no bump, #6209)
+  maskedSources?: MaskedLeafSource[]; // no bump: rebuilds a `***` from references and public text; never a value or a digest (#9160)
+  secretResends?: Record<string, { move: 'moved' | 'unknown'; producers?: string[] }>; // no bump: masked keys whose secret AWS may not hold; a send clears them (#9176)
+  nestedOutputGenerations?: Record<string, string>; // no bump: nested row's copy of the child's `outputGenerations` (random marks, no value) (#9160)
   nameGeneration?: number; // v13+: absent = 0
   nameGenerationHigh?: number; // v13+: set by a rollback
   unsettledProperties?: string[]; // v14+: names a failed update had started changing (#5380)

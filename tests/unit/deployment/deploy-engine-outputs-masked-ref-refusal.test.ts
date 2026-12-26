@@ -121,7 +121,7 @@ function makeEngine(tableName: unknown, strictGetAtt?: boolean): DeployEngine {
     },
     {
       // No changes, so only the Outputs pass can refuse.
-      calculateDiff: vi.fn().mockReturnValue([]),
+      calculateDiff: vi.fn().mockReturnValue(new Map()),
       hasChanges: vi.fn().mockReturnValue(false),
       filterByType: vi.fn().mockReturnValue([]),
     },

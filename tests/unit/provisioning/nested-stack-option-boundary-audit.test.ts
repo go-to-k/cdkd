@@ -68,6 +68,7 @@ const AUDITED_MEMBERS = [
   'inheritedPhysicalNameCopies',
   'inheritedReferenceProvenance',
   'passedParameterClasses',
+  'passedInDoubt',
   'passedParameterTexts',
   'passedNoEchoParameters',
   // Set per child by its row, and only names of that child's own parameters.
@@ -204,6 +205,7 @@ describe('the parent→child option boundary audit stays complete (#2567)', () =
       'inheritedPhysicalNameCopies',
       'inheritedReferenceProvenance',
       'passedParameterClasses',
+      'passedInDoubt',
       'passedParameterTexts',
       'passedNoEchoParameters',
       'passedHeldTexts',

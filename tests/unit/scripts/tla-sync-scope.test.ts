@@ -129,6 +129,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'nested-detach/CdkdNestedDetach.tla',
       'observed-restore/CdkdObservedRestore.tla',
       'orphan-reader/CdkdOrphanReader.tla',
+      'owed-readers/CdkdOwedReaders.tla',
       'parent-slot/CdkdParentSlot.tla',
       'pending-id-add/CdkdPendingIdAdd.tla',
       'regenerated-secret/CdkdRegeneratedSecret.tla',

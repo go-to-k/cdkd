@@ -122,14 +122,16 @@ export class DiffCalculator {
     changes: Map<string, ResourceChange>,
     currentState: StackState,
     desiredTemplate: CloudFormationTemplate,
-    sources: ReadProvenanceSources | undefined
+    sources: ReadProvenanceSources | undefined,
+    conditions?: Readonly<Record<string, boolean>>
   ): Promise<Array<{ change: ResourceChange; pc: PropertyChange; upstreams: string[] }>> {
     return promoteReadProvenanceDependents.call(
       this,
       changes,
       currentState,
       desiredTemplate,
-      sources
+      sources,
+      conditions
     );
   }
 
