@@ -164,6 +164,15 @@ describe('cross-stack edges over computed names (go-to-k/cdkd#9250)', () => {
     expect([...(inferCrossStackDepsByStack([literal, c]).get(c) ?? [])]).toEqual([literal]);
   });
 
+  it('adds no edge from a computed import to a literal export of a conditional output', () => {
+    const p = producer('dev-QueueArn');
+    (p.template.Outputs as unknown as Record<string, Record<string, unknown>>)['Arn']![
+      'Condition'
+    ] = 'On';
+    const c = consumer({ 'Fn::Sub': '${Env}-QueueArn' }, { Env: { Type: 'String', Default: 'dev' } });
+    expect([...(inferCrossStackDepsByStack([p, c]).get(c) ?? [])]).toEqual([]);
+  });
+
   it('keeps the literal producer when a computed one exports the same name too', () => {
     const literal = { ...producer('Producer-QueueArn'), region: 'us-east-1' };
     const computed = { ...producer({ 'Fn::Sub': '${AWS::StackName}-QueueArn' }), region: 'us-west-2' };

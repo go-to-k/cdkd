@@ -44,24 +44,27 @@ export function inferCrossStackDepsByStack<
   const wantImportValue = kinds.includes('ImportValue');
   const wantGetStackOutput = kinds.includes('GetStackOutput');
   const exporters = new Map<string, T[]>();
+  // Per name: who exports it under a computed spelling, and who exports it from an output with no
+  // Condition (a conditional output may publish nothing).
   const computedExports = new Map<string, Set<T>>();
+  const alwaysExports = new Map<string, Set<T>>();
+  const mark = (index: Map<string, Set<T>>, name: string, stack: T): void => {
+    const set = index.get(name) ?? new Set<T>();
+    set.add(stack);
+    index.set(name, set);
+  };
   for (const stack of stacks) {
     const outputs = stack.template.Outputs;
     if (!outputs) continue;
     for (const output of Object.values(outputs)) {
       const raw = output?.Export?.Name;
-      // A conditional output may publish nothing: only a literal name keeps its old edge there.
-      if (typeof raw !== 'string' && output?.Condition !== undefined) continue;
       const name = staticCrossStackName(raw, stack);
       if (name !== undefined && name !== '') {
         const list = exporters.get(name) ?? [];
         if (!list.includes(stack)) list.push(stack);
         exporters.set(name, list);
-        if (typeof raw !== 'string') {
-          const computed = computedExports.get(name) ?? new Set<T>();
-          computed.add(stack);
-          computedExports.set(name, computed);
-        }
+        if (typeof raw !== 'string') mark(computedExports, name, stack);
+        if (output?.Condition === undefined) mark(alwaysExports, name, stack);
       }
     }
   }
@@ -82,10 +85,14 @@ export function inferCrossStackDepsByStack<
         const name = literal || unconditional ? staticCrossStackName(value, stack) : undefined;
         if (name !== undefined) {
           const computed = computedExports.get(name);
-          // A match through a computed name adds an edge only from a reference the deploy always
-          // takes (it can close a cycle with a declared dependency), and only to one producer.
+          const always = alwaysExports.get(name);
+          // A match through a computed name adds an edge only between a reference and an export the
+          // deploy always takes (else it can close a cycle with a declared dependency), and only to
+          // one producer. Literal to literal keeps the older, wider rule.
           const owners = (exporters.get(name) ?? []).filter(
-            (s) => s !== stack && (unconditional || (literal && computed?.has(s) !== true))
+            (s) =>
+              s !== stack &&
+              ((literal && computed?.has(s) !== true) || (unconditional && always?.has(s) === true))
           );
           found = preferRegion(owners, stack.region);
           if (found.length > 1) {
