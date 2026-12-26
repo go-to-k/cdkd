@@ -148,8 +148,8 @@ function mayHoldSecret(context: ResolverContext, name: string): boolean {
 }
 
 /**
- * CloudFormation reads an index given as `01` or `1.0` by its value. Only for public text: the
- * logged position must not spell out a secret's digits.
+ * CloudFormation reads an index given as `01` by its value, and a Number parameter by its number.
+ * Only for public text: the logged position must not spell out a secret's digits.
  */
 export function conditionIndexPosition(
   index: unknown,
@@ -158,14 +158,32 @@ export function conditionIndexPosition(
 ): number | undefined {
   if (context.conditionResolver === undefined || typeof value !== 'string') return undefined;
   if (!readsOnlyPublicText(index, context)) return undefined;
-  const ref = refOperandName(index);
-  if (ref !== undefined && heldConditionText(context, ref) === value) {
-    return selectIndexPosition(context.parameters?.[ref]);
-  }
-  const digits = /^([0-9]+)(?:\.0+)?$/.exec(value)?.[1];
-  if (digits === undefined) return undefined;
-  const n = Number(digits);
+  const bound = servedParameterValue(index, value, context);
+  if (bound !== undefined) return selectIndexPosition(bound);
+  if (!/^[0-9]+$/.test(value)) return undefined;
+  const n = Number(value);
   return Number.isSafeInteger(n) ? n : undefined;
+}
+
+/** The bound number behind a `Ref` to a served parameter, or a literal `Fn::Select` member of one. */
+function servedParameterValue(index: unknown, value: string, context: ResolverContext): unknown {
+  const ref = refOperandName(index);
+  if (ref !== undefined) {
+    return heldConditionText(context, ref) === value ? context.parameters?.[ref] : undefined;
+  }
+  const select =
+    index !== null && typeof index === 'object' && !Array.isArray(index)
+      ? (index as Record<string, unknown>)['Fn::Select']
+      : undefined;
+  if (!Array.isArray(select) || select.length !== 2 || typeof select[0] !== 'number') {
+    return undefined;
+  }
+  const name = refOperandName(select[1]);
+  const texts = name === undefined ? undefined : heldConditionText(context, name);
+  const bound = name === undefined ? undefined : context.parameters?.[name];
+  return Array.isArray(texts) && texts[select[0]] === value && Array.isArray(bound)
+    ? (bound as unknown[])[select[0]]
+    : undefined;
 }
 
 function refOperandName(node: unknown): string | undefined {

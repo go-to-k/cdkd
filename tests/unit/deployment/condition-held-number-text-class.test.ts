@@ -245,11 +245,28 @@ describe('an Fn::Select index in a condition', () => {
     }
   );
 
-  it.each([' 1 ', '1.', '+1'])('a literal index %j stays refused', async (literal) => {
+  it.each([' 1 ', '1.', '+1', '1.0'])('a literal index %j stays refused', async (literal) => {
     const { verdicts } = await evaluate({
       C: { 'Fn::Equals': [{ 'Fn::Select': [literal, LIST] }, 'v1'] },
     });
     expect(verdicts).toEqual({ C: false });
+  });
+
+  it('a List<Number> member given 1.0 reads its number', async () => {
+    const t = {
+      Parameters: { L: { Type: 'List<Number>' } },
+      Conditions: {
+        C: { 'Fn::Equals': [{ 'Fn::Select': [{ 'Fn::Select': [0, { Ref: 'L' }] }, ['a', 'b']] }, 'b'] },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, { L: '1.0, 0' }),
+      suppliedParameterTexts: { L: '1.0, 0' },
+    });
+    expect(verdicts).toEqual({ C: true });
   });
 
   it('the list beside the index keeps its texts', async () => {
