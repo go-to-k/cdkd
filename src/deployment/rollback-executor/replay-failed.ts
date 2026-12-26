@@ -18,6 +18,7 @@ import { identityWarner } from '../../provisioning/recorded-identity.js';
 import { revertUpdatePolicyContext } from '../deploy-engine/update-policy.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import {
+  failedOpSettledItsRecord,
   journaledOrphanKeepReason,
   nonEmptyOrUndefined,
   ownMarksLost,
@@ -45,6 +46,7 @@ import { updatePartialMessage, updatePartialReason } from '../update-outcome.js'
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
 import { markedReplayDelete } from './replay-delete-marks.js';
+import { refuseHeldBehindFailedOp } from './unrestored-replacements.js';
 import { replayInUpdateRepoint } from './in-update-repoint.js';
 import type { RollbackExecutorContext, FailedOperation, FailedOpReplayResult } from './types.js';
 import { ReplayResolvers, redactRollbackRecord } from './replay-secrets.js';
@@ -185,6 +187,7 @@ export async function replayFailedOperationsUnbound(
     const skippedBefore = result.skipped;
     try {
       addRecordNames(opMasker, op, stateResources[op.logicalId]);
+      refuseHeldBehindFailedOp(op, action, options.unrestoredReplacements, stackName, ctx);
       switch (action) {
         case 'skip-failed-noop':
           skipFailedNoop(skipScope, op, options);
@@ -973,16 +976,7 @@ export async function replayFailedOperationsUnbound(
     newCopies.noteOutcome(op, action, result.skipped > skippedBefore);
     inlinePolicyWriters.noteOutcome(
       op,
-      action === 'skip-failed-noop' ||
-        action === 'skip-failed-mismatch' ||
-        action === 'skip-failed-superseded' ||
-        action === 'skip-failed-replaced-deleted' ||
-        ownRecord(stateResources, op.logicalId) !== recordBefore ||
-        (recordUnderIdIsNotOwn(op, stateResources) &&
-          !pending.has(op) &&
-          (action === 'delete-failed-create' ||
-            action === 'delete-failed-create-with-final-snapshot' ||
-            action === 'orphan-failed-create-retain'))
+      failedOpSettledItsRecord(op, action, stateResources, recordBefore, pending)
     );
   }
   // No put-back here: the caller's `replayRollback` does it next. An interrupt returns before

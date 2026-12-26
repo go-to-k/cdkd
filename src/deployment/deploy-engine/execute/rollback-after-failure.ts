@@ -313,14 +313,19 @@ export async function rollbackFailedDeploy(
           `(see the warnings above; each is recorded as a ROLLBACK_RESOURCE_SKIPPED event).` +
           (autoRollbackJournaled ? ` The rollback journal keeps them.` : '')
       );
+      // A failed op held behind a replacement not restored waits for it, not for --revert-failed:
+      // the hold named its remedy, and it needs no read (#9401).
+      const revertable = rollbackResult.remainingFailedOps.filter(
+        (op) => rollbackResult.heldLogicalIds?.has(op.logicalId) !== true
+      );
       if (
         autoRollbackJournaled &&
         engine.options.parentStackInfo === undefined &&
-        rollbackResult.remainingFailedOps.some((op) => op.changeType !== 'DELETE')
+        revertable.some((op) => op.changeType !== 'DELETE')
       ) {
         const { gone, kept } = await partitionDeletedOutsideCdkd(
           deletedOutsideReadDeps(engine.rollbackDeps()),
-          rollbackResult.remainingFailedOps,
+          revertable,
           ownRunMarked
         );
         for (const op of gone) engine.logger.warn(deletedOutsideCdkdMessage(op, false));

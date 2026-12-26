@@ -112,7 +112,7 @@ export function splitDeferredReaders(
 
 export async function replayDeferredReaders(
   deferred: readonly FailedOperation[],
-  completed: Pick<RollbackReplayResult, 'unrestoredSecrets'>,
+  completed: Pick<RollbackReplayResult, 'unrestoredSecrets' | 'unrestoredReplacements'>,
   scope: {
     stateResources: Record<string, ResourceState>;
     stackName: string;
@@ -134,6 +134,7 @@ export async function replayDeferredReaders(
         ...options,
         emitEnvelope: false,
         unrestoredSecrets: completed.unrestoredSecrets,
+        unrestoredReplacements: completed.unrestoredReplacements,
       })
     )
   );
@@ -159,12 +160,21 @@ export function laterFailedOpPasses(
   completedOpsRemain: boolean,
   tally: (counts: { failures: number; warnings: number }) => void
 ): {
-  late: (ops: FailedOperation[]) => Promise<{ interrupted: boolean; movedUpstreams: string[] }>;
+  late: (
+    ops: FailedOperation[],
+    unrestored: NonNullable<RollbackReplayResult['unrestoredReplacements']>
+  ) => Promise<{ interrupted: boolean; movedUpstreams: string[] }>;
   deferred: (ops: FailedOperation[], completed: RollbackReplayResult) => Promise<boolean>;
 } {
   return {
-    late: async (ops) => {
-      const late = await replayDeferredReaders(ops, {}, scope, options, completedOpsRemain);
+    late: async (ops, unrestored) => {
+      const late = await replayDeferredReaders(
+        ops,
+        { unrestoredReplacements: unrestored },
+        scope,
+        options,
+        completedOpsRemain
+      );
       tally(late);
       return late;
     },
