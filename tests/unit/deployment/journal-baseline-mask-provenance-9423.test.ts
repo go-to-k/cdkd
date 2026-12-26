@@ -432,6 +432,47 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     expect((op as CompletedOperation).previousState!.noEchoLeaves).toEqual([[key]]);
   });
 
+  it('an observed list echoing the earlier public elements keeps them public', () => {
+    const type = 'AWS::Test::Thing9423';
+    const engine = engineFor(type, 'Keys');
+    engine.noEchoRun.constructPathTemplate = {
+      Parameters: { Tok: { Type: 'String', NoEcho: true } },
+      Resources: {
+        R: {
+          Type: type,
+          Properties: {
+            Keys: [
+              { AttributeName: 'id', KeyType: 'HASH' },
+              { AttributeName: { Ref: 'Tok' }, KeyType: 'RANGE' },
+            ],
+          },
+        },
+      },
+    } as never;
+    const earlier = [{ AttributeName: 'id', KeyType: 'HASH' }];
+    engine.attemptedResolvedProps.set('R', {
+      Keys: [...earlier, { AttributeName: SECRET, KeyType: 'RANGE' }],
+    });
+    const [op] = redactOperationsForJournal(engine.rollbackDeps(), [
+      {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: type,
+        physicalId: 'p',
+        previousState: {
+          physicalId: 'p',
+          resourceType: type,
+          properties: { Keys: earlier },
+          observedProperties: { Keys: earlier },
+          attributes: {},
+          dependencies: [],
+          noEchoLeaves: [],
+        },
+      } as unknown as CompletedOperation,
+    ]);
+    expect((op as CompletedOperation).previousState!.properties).toEqual({ Keys: earlier });
+  });
+
   it('an observed list AWS reordered is tested whole', () => {
     const type = 'AWS::Test::Thing9423';
     const engine = engineFor(type, 'Names');

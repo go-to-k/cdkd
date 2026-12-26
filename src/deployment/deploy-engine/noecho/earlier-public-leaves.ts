@@ -128,7 +128,9 @@ export function withoutEarlierPublicLeaves(
     if (!Object.hasOwn(observed, top)) return false;
     const subtree = (observed as Record<string | number, unknown>)[top];
     if (holdsMaskLeaf(subtree)) return true;
-    const sent = resolved === undefined ? [] : scalarTextsOf(resolved);
+    // Text the earlier bag already holds there (a key name, a shared literal) proves nothing.
+    const earlier = new Set(scalarTextsOf(valueAtCoordinate(record.properties, [top])));
+    const sent = scalarTextsOf(resolved).filter((text) => !earlier.has(text));
     return scalarTextsOf(subtree).some(
       (text) => sent.includes(text) || matchesNeedle(text, evidence.needles)
     );
