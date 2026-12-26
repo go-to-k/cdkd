@@ -64,7 +64,7 @@ import {
 } from './stepfunctions/delete-wait.js';
 import { waitForGoneAfterDelete } from '../delete-gone-wait.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { readCurrentState, importImpl, UNSET_TRACING } from './stepfunctions/read-state.js';
+import { readCurrentState, importImpl } from './stepfunctions/read-state.js';
 
 const STATE_MACHINE_READBACK_KEYS = [
   'EncryptionConfiguration',
@@ -460,10 +460,6 @@ export class StepFunctionsProvider implements ResourceProvider {
 
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return STATE_MACHINE_READBACK_KEYS;
-  }
-
-  readUnsetSpellings(): Readonly<Record<string, unknown>> {
-    return { TracingConfiguration: UNSET_TRACING };
   }
 
   readCurrentState(

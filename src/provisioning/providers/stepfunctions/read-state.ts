@@ -18,8 +18,6 @@ import type {
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { stateMachineRevisionId } from './shared.js';
 
-/** What the read spells for a state machine with tracing off, the value a removal leaves. */
-export const UNSET_TRACING: Readonly<{ Enabled: boolean }> = Object.freeze({ Enabled: false });
 export async function readCurrentState(
   this: StepFunctionsProvider,
   physicalId: string,
@@ -76,10 +74,7 @@ export async function readCurrentState(
     }
     result['LoggingConfiguration'] = lc;
   }
-  result['TracingConfiguration'] =
-    resp.tracingConfiguration?.enabled == null
-      ? { ...UNSET_TRACING }
-      : { Enabled: resp.tracingConfiguration.enabled };
+  result['TracingConfiguration'] = { Enabled: resp.tracingConfiguration?.enabled ?? false };
   {
     const ec: Record<string, unknown> = {};
     if (resp.encryptionConfiguration?.type !== undefined) {

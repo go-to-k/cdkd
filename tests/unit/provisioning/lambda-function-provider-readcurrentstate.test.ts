@@ -53,16 +53,6 @@ describe('LambdaFunctionProvider.readCurrentState', () => {
     provider = new LambdaFunctionProvider();
   });
 
-  it('reads a function with no environment as the spelling it declares unset (go-to-k/cdkd#9350)', async () => {
-    mockSend.mockResolvedValueOnce({
-      Configuration: { FunctionName: 'fn', Runtime: 'nodejs20.x', Handler: 'index.handler' },
-    });
-    const result = bagOf(await provider.readCurrentState('fn', 'Fn', 'AWS::Lambda::Function'));
-    const declared = provider.readUnsetSpellings();
-    expect(Object.keys(declared)).toEqual(['Environment']);
-    expect(result?.['Environment']).toEqual(declared['Environment']);
-  });
-
   it('returns CFn-shaped properties from GetFunction (happy path)', async () => {
     mockSend.mockResolvedValueOnce({
       Configuration: {

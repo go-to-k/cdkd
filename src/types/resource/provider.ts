@@ -332,7 +332,7 @@ export interface ResourceProvider {
 
   /**
    * Top-level keys `readCurrentState` spells as a placeholder when AWS holds nothing, by that
-   * spelling. Declare only a value AWS cannot hold as set: a read equal to it is read as unset.
+   * spelling. Declare only what removing the property leaves: a read equal to it is read as unset.
    */
   readUnsetSpellings?(resourceType: string): Readonly<Record<string, unknown>>;
 

@@ -17,11 +17,15 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
       send: mockEventBridgeSend,
       config: { region: () => Promise.resolve('us-east-1') },
     },
+    lambda: { send: vi.fn(), config: { region: () => Promise.resolve('us-east-1') } },
   }),
 }));
 
 const { EventBridgeBusProvider } = await import(
   '../../../src/provisioning/providers/eventbridge-bus-provider.js'
+);
+const { LambdaFunctionProvider } = await import(
+  '../../../src/provisioning/providers/lambda-function-provider.js'
 );
 const { sanitizeDeadLetterConfig } = await import(
   '../../../src/provisioning/providers/eventbridge-bus-dlq.js'
@@ -139,7 +143,7 @@ describe('an empty-valued map a provider does not declare (go-to-k/cdkd#9350)', 
       };
       const observed = { Environment: read };
       const target: ResourceState = { physicalId: 'fn', resourceType: lambda, properties: {} };
-      stampSdkRemovalShownKeys(target, prior, observed, {});
+      stampSdkRemovalShownKeys(target, prior, observed, new LambdaFunctionProvider());
       expect(target.sdkRemovalShownKeys).toEqual(['Environment']);
     }
   });
