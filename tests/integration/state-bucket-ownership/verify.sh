@@ -202,8 +202,9 @@ node "${LOCAL_DIST}" bootstrap --state-bucket "${NEW_BUCKET}" --region "${REGION
 expect_tag "${NEW_BUCKET}" "true"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${NEW_BUCKET}" --state-prefix "${CUSTOM_PREFIX}" \
   --region "${REGION}" --no-auto-asset-storage --yes
-# state destroy purges the record's history and keeps a retained.json tombstone, which is a cdkd
-# shape and proves the stack by itself. Remove it so deployment history alone must prove it.
+# state destroy keeps a retained.json tombstone, and state.json versions or delete markers can
+# remain; each is a cdkd shape that proves the stack by itself. Remove them so deployment history
+# alone must prove it.
 node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${NEW_BUCKET}" \
   --state-prefix "${CUSTOM_PREFIX}" --region "${REGION}" --yes
 N1_STACK_DIR="${CUSTOM_PREFIX}/${STACK}/"
@@ -227,8 +228,12 @@ if [ -n "${N1_UNEXPECTED}" ] ||
   jq -r '[.Versions[]? | select(.IsLatest) | .Key] | .[]' <<<"${N1_LISTING}" >&2
   exit 1
 fi
+echo "    state.json / retained.json versions and delete markers left by state destroy:"
+jq -r '(.Versions[]? | "      version " + .Key + (if .IsLatest then " (current)" else "" end)),
+  (.DeleteMarkers[]? | "      delete marker " + .Key)
+  | select(test("/(state|retained)\\.json"))' <<<"${N1_LISTING}"
 N1_RETAINED_BATCH=$(jq -c '{Objects: ([.Versions[]?, .DeleteMarkers[]?]
-  | map(select(.Key | endswith("/retained.json"))) | map({Key, VersionId})), Quiet: true}' <<<"${N1_LISTING}")
+  | map(select(.Key | endswith("/retained.json") or endswith("/state.json"))) | map({Key, VersionId})), Quiet: true}' <<<"${N1_LISTING}")
 case "${NEW_BUCKET}" in
   cdkd-sbo-new-?*-"${RUN_ID}") ;;
   *)
