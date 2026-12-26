@@ -1,4 +1,5 @@
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
+import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -338,26 +339,34 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           }
         )
       );
-    const readoptDelete = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
-      deleteWithRollbackRetry(newDeleteProvider, sendReadoptDelete, op.logicalId, s)
-    ).catch((error: unknown) => {
-      throw markRethrownDeleteFailure(error, current.physicalId);
-    });
-    // Must precede the state re-point, or a skipped delete leaves both resources alive with state
-    // naming only the old one.
-    throwIfDeleteSkipped(
-      readoptDelete,
-      op.logicalId,
-      current.physicalId,
-      `while reversing its replacement (re-adopting the ${oldKind} old resource)`,
-      {
-        ctx,
-        stackName,
-        resourceType: op.resourceType,
-        provisionedBy: newDeleteVia,
-        mask,
-      }
-    );
+    const repoint = await repointBeforeNewCopyDelete(s, current, prev, readoptClaimed);
+    try {
+      // The marker save throws when it does not land: the re-point above may not have.
+      const readoptDelete = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
+        deleteWithRollbackRetry(newDeleteProvider, sendReadoptDelete, op.logicalId, s)
+      ).catch((error: unknown) => {
+        throw markRethrownDeleteFailure(error, current.physicalId);
+      });
+      // Must precede the final state re-point, or a skipped delete leaves both resources alive with
+      // state naming only the old one.
+      throwIfDeleteSkipped(
+        readoptDelete,
+        op.logicalId,
+        current.physicalId,
+        `while reversing its replacement (re-adopting the ${oldKind} old resource)`,
+        {
+          ctx,
+          stackName,
+          resourceType: op.resourceType,
+          provisionedBy: newDeleteVia,
+          mask,
+        }
+      );
+    } catch (error) {
+      repoint?.undo();
+      throw error;
+    }
+    repoint?.settle();
   }
   stateResources[op.logicalId] = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);

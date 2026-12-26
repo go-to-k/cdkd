@@ -49,6 +49,23 @@ export class DestroyForceQuitInflightStack extends cdk.Stack {
       });
       bad.addDependency(queue.node.defaultChild as cdk.CfnResource);
     }
+    // CDKD_TEST_READOPT=true adds RaStream; CDKD_TEST_READOPT_RENAME=true renames it (a create-first
+    // replacement) and adds a queue AWS refuses, so the automatic rollback re-adopts the old stream.
+    if (process.env.CDKD_TEST_READOPT === 'true') {
+      const renamed = process.env.CDKD_TEST_READOPT_RENAME === 'true';
+      const raStream = new kinesis.CfnStream(this, 'RaStream', {
+        name: `${this.stackName}-ra-stream-${renamed ? 'v2' : 'v1'}`,
+        shardCount: 1,
+      });
+      raStream.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      if (renamed) {
+        const raBad = new sqs.CfnQueue(this, 'RaBad', {
+          queueName: `${this.stackName}-ra-bad`,
+          messageRetentionPeriod: 9999999,
+        });
+        raBad.addDependency(raStream);
+      }
+    }
     const role = new iam.Role(this, 'SchedRole', {
       roleName: `${this.stackName}-role`,
       assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com'),

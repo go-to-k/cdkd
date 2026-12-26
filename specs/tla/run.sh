@@ -221,13 +221,15 @@ BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-own-scope-prefix:NoCopySendPastLimit"
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-throttle-prefix:NoCopyLeftOverThrottle"
 # #9247: an awaited wait holds the process.
 BUG_CONFIGS="$BUG_CONFIGS deadline-retry/D-unref-prefix:NoRunCutOff"
-# superseded-entries/CdkdSupersededEntries.tla (#8842, #8977, #9244).
+# superseded-entries/CdkdSupersededEntries.tla (#8842, #8977, #9244, #9331).
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E superseded-entries/E-minted"
 CI_CONFIGS="$CI_CONFIGS superseded-entries/E-taken superseded-entries/E-renamed"
+CI_CONFIGS="$CI_CONFIGS superseded-entries/E-kill"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-prefix:NoForeignDelete superseded-entries/E-unrecorded:EveryCopyTracked"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-taken-prefix:NoEntryStuck"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-renamed-drop:NoRenamedCopyDropped"
 BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-held-prefix:ForwardCopiesTracked"
+BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-kill-prefix:ReadoptCopiesTracked"
 # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"

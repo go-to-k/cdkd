@@ -37,6 +37,10 @@
      src/deployment/rollback-executor/replay-reverse-replacement.ts
      src/deployment/rollback-executor/replay-reverse-replacement/finish.ts
      src/deployment/rollback-executor/replay-moved-id-cleanup.ts
+     src/deployment/rollback-executor/replay-revert.ts
+     src/deployment/rollback-executor/replay-delete-marks.ts
+     src/deployment/rollback-executor/plan/classify.ts
+     src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts
      src/deployment/deploy-engine/rollback/perform.ts
      src/deployment/deploy-engine/execute.ts
      src/deployment/nested-child-journal.ts
@@ -64,7 +68,17 @@
    OnTaken = "delete" is a type with no recorded identity, "keep" is every type
    before #8977 and a renameable one after it, "drop" the other types after it.
    HeldUnrecorded = TRUE is main before #9244 with a record of another type
-   holding every old copy's id (`recordSupersededForDeferral`). *)
+   holding every old copy's id (`recordSupersededForDeferral`).
+
+   go-to-k/cdkd#9331: with KillReadopt, the old copies are kept by
+   `UpdateReplacePolicy: Retain` (listed only in the journal) and the re-adopt runs
+   as its saves (RaStart, RaDelete, RaFinish), a kill between any two followed by
+   the next deploy (DeployKilled) or a re-run (RerunKilled, RaSkip). Before the fix
+   (ReadoptFirst replaced) the record moved only after the newer copy's delete, so
+   the next deploy dropped the record AWS reported gone and created the resource
+   again, leaving the re-adopted old copy unnamed. A kill between the delete and
+   RaFinish leaves an entry naming a deleted copy: an entry whose name another owner
+   then takes is #8977's (NoForeignDelete is not checked under KillReadopt). *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken, HeldUnrecorded
@@ -72,20 +86,33 @@ CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken, HeldUnreco
 ASSUME OutsideChange \in {"none", "deleted", "renamed"}
 ASSUME OnTaken \in {"delete", "keep", "drop"}
 
-VARIABLES phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped
+\* #9331: TRUE splits the re-adopt of a Retain-kept old copy at its saves, with a kill
+\* between any two; FALSE is the atomic Readopt the other configs check. Operators, so
+\* those configs need no new assignment; R-kill*.cfg replace them.
+KillReadopt == FALSE
+KillReadoptOn == TRUE
+\* #9331 fix: the record moves to the old copy before the newer copy's delete.
+ReadoptFirst == TRUE
+RepointAfterDelete == FALSE
 
-vars == <<phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped>>
+VARIABLES phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped,
+          pend, marked, readopted
+
+vars == <<phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped,
+          pend, marked, readopted>>
 
 Names == 1..(Deploys + 1)
 \* The id AWS mints when segment i's old copy is re-created.
 Fresh(i) == Deploys + 1 + i
-Ids == 1..(2 * Deploys + 1)
+\* The id the next deploy creates after dropping a record AWS reports gone.
+Recreated == 2 * Deploys + 2
+Ids == 1..(2 * Deploys + 2)
 
 \* What a save writes, from the entries the run carries.
 Saved == base \ {rec}
 
 TypeOK ==
-  /\ phase \in {"forward", "rollback", "undone", "deployed", "forwarded"}
+  /\ phase \in {"forward", "rollback", "readopting", "killed", "undone", "deployed", "forwarded"}
   /\ k \in 0..Deploys
   /\ olds \in Seq(Names)
   /\ rec \in Ids
@@ -95,6 +122,9 @@ TypeOK ==
   /\ foreignDeleted \in BOOLEAN
   /\ renamed \subseteq Ids
   /\ renamedDropped \in BOOLEAN
+  /\ pend \in {0} \cup Ids
+  /\ marked \in BOOLEAN
+  /\ readopted \subseteq Ids
 
 Init ==
   /\ phase = "forward"
@@ -107,6 +137,9 @@ Init ==
   /\ foreignDeleted = FALSE
   /\ renamed = {}
   /\ renamedDropped = FALSE
+  /\ pend = 0
+  /\ marked = FALSE
+  /\ readopted = {}
 
 Fail ==
   /\ phase = "forward"
@@ -116,19 +149,19 @@ Fail ==
   /\ \E new \in Names \ live :
        /\ rec' = new
        /\ live' = live \cup {new}
-  /\ base' = IF HeldUnrecorded THEN Saved ELSE Saved \cup {rec}
-  /\ UNCHANGED <<phase, other, foreignDeleted, renamed, renamedDropped>>
+  /\ base' = IF HeldUnrecorded \/ KillReadopt THEN Saved ELSE Saved \cup {rec}
+  /\ UNCHANGED <<phase, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
 HandDelete ==
   /\ phase = "forward"
   /\ \E i \in live \ {rec} : live' = live \ {i}
-  /\ UNCHANGED <<phase, k, olds, rec, base, other, foreignDeleted, renamed, renamedDropped>>
+  /\ UNCHANGED <<phase, k, olds, rec, base, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
 Start ==
   /\ phase = "forward"
   /\ k > 0
   /\ phase' = "rollback"
-  /\ UNCHANGED <<k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped>>
+  /\ UNCHANGED <<k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
 \* The old copy segment k's replacement recorded.
 Old == olds[k]
@@ -136,6 +169,7 @@ Old == olds[k]
 Popped == IF k = 1 THEN "undone" ELSE "rollback"
 
 Readopt ==
+  /\ ~KillReadopt
   /\ phase = "rollback"
   /\ Old \in live
   /\ rec' = Old
@@ -143,7 +177,7 @@ Readopt ==
   /\ base' = IF Fix THEN base \ {Old} ELSE base
   /\ k' = k - 1
   /\ phase' = Popped
-  /\ UNCHANGED <<olds, other, foreignDeleted, renamed, renamedDropped>>
+  /\ UNCHANGED <<olds, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
 Recreate ==
   /\ phase = "rollback"
@@ -157,17 +191,89 @@ Recreate ==
               /\ base' = IF Fix /\ RecordFailed THEN kept \cup {rec} ELSE kept
   /\ k' = k - 1
   /\ phase' = Popped
-  /\ UNCHANGED <<olds, other, foreignDeleted, renamed, renamedDropped>>
+  /\ UNCHANGED <<olds, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
+
+\* go-to-k/cdkd#9331: the re-adopt split at its saves (replay-revert.ts#replayReadopt), the
+\* old copy kept by `UpdateReplacePolicy: Retain` and so listed nowhere but the journal.
+\* RaStart is the marker save (replay-delete-marks.ts#markedReplayDelete) and, with
+\* ReadoptFirst, the re-point save before it:
+\* the record names the old copy and the newer copy is listed. RaDelete sends the newer
+\* copy's delete; RaFinish is the step's last save.
+RaStart ==
+  /\ KillReadopt
+  /\ phase = "rollback"
+  /\ Old \in live
+  /\ rec # Old
+  /\ pend' = rec
+  /\ marked' = TRUE
+  /\ phase' = "readopting"
+  /\ IF ReadoptFirst
+       THEN /\ rec' = Old
+            /\ base' = (base \ {Old}) \cup {rec}
+       ELSE UNCHANGED <<rec, base>>
+  /\ UNCHANGED <<k, olds, live, other, foreignDeleted, renamed, renamedDropped, readopted>>
+
+RaDelete ==
+  /\ phase = "readopting"
+  /\ pend \in live
+  /\ live' = live \ {pend}
+  /\ readopted' = readopted \cup {Old}
+  /\ UNCHANGED <<phase, k, olds, rec, base, other, foreignDeleted, renamed, renamedDropped, pend, marked>>
+
+RaFinish ==
+  /\ phase = "readopting"
+  /\ pend \notin live
+  /\ rec' = Old
+  /\ base' = base \ {pend, Old}
+  /\ marked' = FALSE
+  /\ pend' = 0
+  /\ k' = k - 1
+  /\ phase' = Popped
+  /\ UNCHANGED <<olds, live, other, foreignDeleted, renamed, renamedDropped, readopted>>
+
+\* A re-run finds the record naming the old copy (plan/classify.ts#recordNamesOldCopy).
+RaSkip ==
+  /\ KillReadopt
+  /\ phase = "rollback"
+  /\ rec = Old
+  /\ k' = k - 1
+  /\ phase' = Popped
+  /\ UNCHANGED <<olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
+
+Kill ==
+  /\ phase = "readopting"
+  /\ phase' = "killed"
+  /\ pend' = 0
+  /\ UNCHANGED <<k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped, marked, readopted>>
+
+RerunKilled ==
+  /\ phase = "killed"
+  /\ phase' = "rollback"
+  /\ base' = Saved
+  /\ UNCHANGED <<k, olds, rec, live, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
+
+\* The next deploy after the kill: a marked record AWS reports gone is dropped and created
+\* again (destroy-unsettled.ts#reconcileDestroyUnsettled); the success deletes every entry
+\* and clears the journal.
+DeployKilled ==
+  /\ phase = "killed"
+  /\ LET dropped == marked /\ rec \notin live
+     IN /\ rec' = IF dropped THEN Recreated ELSE rec
+        /\ live' = (live \ Saved) \cup (IF dropped THEN {Recreated} ELSE {})
+  /\ base' = {}
+  /\ marked' = FALSE
+  /\ phase' = "deployed"
+  /\ UNCHANGED <<k, olds, other, foreignDeleted, renamed, renamedDropped, pend, readopted>>
 
 Rerun ==
   /\ phase = "rollback"
   /\ base' = Saved
-  /\ UNCHANGED <<phase, k, olds, rec, live, other, foreignDeleted, renamed, renamedDropped>>
+  /\ UNCHANGED <<phase, k, olds, rec, live, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
 Take ==
   /\ phase = "undone"
   /\ \E i \in Names \ live : other' = other \cup {i}
-  /\ UNCHANGED <<phase, k, olds, rec, base, live, foreignDeleted, renamed, renamedDropped>>
+  /\ UNCHANGED <<phase, k, olds, rec, base, live, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
 Outside ==
   /\ phase = "undone"
@@ -175,7 +281,7 @@ Outside ==
   /\ \E i \in Saved \cap live :
        /\ live' = live \ {i}
        /\ renamed' = IF OutsideChange = "renamed" THEN renamed \cup {i} ELSE renamed
-  /\ UNCHANGED <<phase, k, olds, rec, base, other, foreignDeleted, renamedDropped>>
+  /\ UNCHANGED <<phase, k, olds, rec, base, other, foreignDeleted, renamedDropped, pend, marked, readopted>>
 
 \* The entries whose name another owner holds.
 TakenEntries == Saved \cap other
@@ -187,7 +293,7 @@ Deploy ==
   /\ base' = IF OnTaken = "keep" THEN TakenEntries ELSE {}
   /\ renamedDropped' = ((TakenEntries \cap renamed) \ base' # {})
   /\ phase' = "deployed"
-  /\ UNCHANGED <<k, olds, rec, other, renamed>>
+  /\ UNCHANGED <<k, olds, rec, other, renamed, pend, marked, readopted>>
 
 Forward ==
   /\ phase = "forward"
@@ -195,9 +301,10 @@ Forward ==
   /\ live' = live \ Saved
   /\ base' = {}
   /\ phase' = "forwarded"
-  /\ UNCHANGED <<k, olds, rec, other, foreignDeleted, renamed, renamedDropped>>
+  /\ UNCHANGED <<k, olds, rec, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
 Next == Fail \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Outside \/ Deploy \/ Forward
+        \/ RaStart \/ RaDelete \/ RaFinish \/ RaSkip \/ Kill \/ RerunKilled \/ DeployKilled
 
 Spec == Init /\ [][Next]_vars
 
@@ -218,4 +325,8 @@ ForwardCopiesTracked == phase = "forwarded" => live = {rec}
 
 \* An entry goes on a taken name only when its copy is gone.
 NoRenamedCopyDropped == ~renamedDropped
+
+\* An old copy a re-adopt deleted the newer copy for stays named once the journal is gone.
+ReadoptCopiesTracked ==
+  phase \in {"undone", "deployed"} => (readopted \cap live) \subseteq (Saved \cup {rec})
 ==============================================================================

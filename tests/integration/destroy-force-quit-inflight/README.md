@@ -96,5 +96,25 @@ the base template then removes the arm's resources.
 `CDKD_INTEG_DESTROY_STOP_MODES=none CDKD_INTEG_REMOVAL_STOP_MODES=none CDKD_INTEG_REPLACE_STOP_MODES=none`
 runs the rollback arm by itself.
 
+Then a re-adopt arm (issue [#9331](https://github.com/go-to-k/cdkd/issues/9331))
+deploys with `CDKD_TEST_READOPT=true` (adds a Kinesis stream `RaStream` named
+`...-ra-stream-v1`), then with `CDKD_TEST_READOPT_RENAME=true` too: the stream is
+renamed to `...-ra-stream-v2` (a create-first replacement whose old stream's
+delete waits for a success) and a queue `RaBad` AWS refuses is added. The
+automatic rollback re-adopts the old stream and deletes the new one; the arm
+waits for `Rollback: Reversing replacement of RaStream` and for AWS to report
+the new stream no longer `ACTIVE`, then stops the deploy with `kill -KILL`
+(exit `137`) before `Rollback: RaStream restored to the surviving old
+resource`. `state.json` must record `RaStream` as the old stream and list the
+new one in `supersededResources`. After the delete settles, a deploy of the
+template before the rename must succeed without re-creating `RaStream`: the
+old stream keeps its creation timestamp and its record, the new stream and
+`RaBad` are gone, and `state.json` lists no superseded copy and carries no
+marker. The record verdict is checked after that deploy, so a pre-fix run
+fails on its symptom: the deploy drops the record, creates the stream again
+and collides with the old stream's name. A deploy of the base template then
+removes the arm's stream. `CDKD_INTEG_READOPT_STOP_MODES` (`kill`, `none`)
+selects it.
+
 Finally a destroy runs to completion and every resource and `state.json` are
 asserted gone.
