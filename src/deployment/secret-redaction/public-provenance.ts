@@ -35,7 +35,7 @@ const PSEUDO_PARAMETER = /^AWS::/;
  */
 export function composedOfTemplateText(
   node: unknown,
-  template?: { Mappings?: unknown } | undefined,
+  template?: { Mappings?: unknown },
   isPublic: (parameter: string) => boolean = () => false
 ): boolean {
   const composed = (part: unknown): boolean => composedOfTemplateText(part, template, isPublic);
