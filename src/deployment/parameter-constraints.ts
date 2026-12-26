@@ -1,6 +1,7 @@
 /**
- * CloudFormation judges constraints on the bound string (supplied, else Default, trimmed), never
- * the coerced or SSM-resolved value. It trims `AllowedValues` entries the same way.
+ * CloudFormation judges constraints on the trimmed strings, never the coerced or SSM-resolved
+ * value: a declared Default first, even when a value is supplied, then the supplied value. It
+ * trims `AllowedValues` entries the same way.
  */
 
 import { displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
@@ -69,10 +70,40 @@ export function parentSuppliedNumbers(
 }
 
 function members(raw: string, type: string): string[] {
-  return isListParameterType(type) ? raw.split(',').map((item) => item.trim()) : [raw];
+  return isListParameterType(type) ? raw.split(',').map(boundParameterText) : [raw];
 }
 
 const isNumericType = (type: string): boolean => type === 'Number' || type === 'List<Number>';
+
+const INT_MIN = -2147483648n;
+const INT_MAX = 2147483647n;
+const DECIMAL = /^[+-]?(?:\p{Nd}+(?:\.(\p{Nd}*))?|\.(\p{Nd}+))(?:[eE]([+-]?\p{Nd}+))?$/u;
+const DIGIT = /\p{Nd}/u;
+
+// Unicode lays out every decimal digit run 0-9 contiguously, adjacent runs included.
+function digitValue(char: string): number {
+  const point = char.codePointAt(0)!;
+  let start = point;
+  while (DIGIT.test(String.fromCodePoint(start - 1))) start--;
+  return (point - start) % 10;
+}
+
+/** Java's `new BigDecimal(text)`: any Unicode digit, no hex, Infinity or NaN, an int scale. */
+export function isCloudFormationNumber(text: string): boolean {
+  const match = DECIMAL.exec(text);
+  if (!match) return false;
+  const exponent = match[3];
+  if (exponent === undefined) return true;
+  const sign = exponent.startsWith('-') ? -1n : 1n;
+  let value = 0n;
+  for (const char of exponent.replace(/^[+-]/, '')) {
+    value = value * 10n + BigInt(digitValue(char));
+    if (value > INT_MAX + 1n) return false;
+  }
+  const exp = sign * value;
+  const scale = BigInt([...(match[1] ?? match[2] ?? '')].length) - exp;
+  return exp >= INT_MIN && exp <= INT_MAX && scale >= INT_MIN && scale <= INT_MAX;
+}
 
 /**
  * Rules compare a Number parameter as the string given ("1.0" is not "1"), not the coerced number,
@@ -116,11 +147,9 @@ function violation(
 
   if (
     (definition.MinLength !== undefined || definition.MaxLength !== undefined) &&
-    !(spellingUnknown && type === 'String')
+    type === 'String' &&
+    !spellingUnknown
   ) {
-    const key = definition.MinLength !== undefined ? 'MinLength' : 'MaxLength';
-    if (type !== 'String')
-      return `Parameter '${label}' ${key} must be on a parameter of type String`;
     // Count UTF-16 units, as CloudFormation (Java String.length) does.
     const length = raw.length;
     if (definition.MinLength !== undefined && length < Number(definition.MinLength)) {
@@ -161,6 +190,13 @@ function violation(
     }
   }
   if (isNumericType(type)) {
+    if (!values.every(isCloudFormationNumber)) {
+      return constraint(
+        type === 'Number'
+          ? `Parameter '${label}' must be a number`
+          : `Parameter '${label}' must be a list of numbers`
+      );
+    }
     for (const value of values) {
       const number = Number(value);
       if (definition.MinValue !== undefined && !(number >= Number(definition.MinValue))) {
@@ -178,6 +214,26 @@ function violation(
   return undefined;
 }
 
+/** A constraint on a type it does not apply to refuses the template, whatever the value. */
+function placementViolation(name: string, definition: ParameterDefinition): string | undefined {
+  const type = definition.Type;
+  const label = displayIdent(name);
+  for (const key of ['MinLength', 'MaxLength'] as const) {
+    if (definition[key] !== undefined && type !== 'String') {
+      return `Parameter '${label}' ${key} must be on a parameter of type String`;
+    }
+  }
+  for (const key of ['MinValue', 'MaxValue'] as const) {
+    if (definition[key] !== undefined && !isNumericType(type)) {
+      return `Parameter '${label}' ${key} must be on a parameter of type Number`;
+    }
+  }
+  if (definition.AllowedPattern !== undefined && isNumericType(type)) {
+    return `Parameter '${label}' AllowedPattern must be on a parameter of type String or CommaDelimitedList`;
+  }
+  return undefined;
+}
+
 /** The refusal must never render a parameter value. */
 export function refuseParameterConstraintViolations(
   template: CloudFormationTemplate,
@@ -185,16 +241,19 @@ export function refuseParameterConstraintViolations(
   spellingUnknown: ReadonlySet<string> = new Set()
 ): void {
   const failures: string[] = [];
-  for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
+  for (const [name, declared] of Object.entries(template.Parameters ?? {})) {
+    if (!declared || typeof declared !== 'object') continue;
+    const definition = declared as ParameterDefinition;
+    if (typeof definition.Type !== 'string') continue;
     const value = raw.get(name);
-    if (value === undefined || !definition || typeof definition !== 'object') continue;
-    if (typeof (definition as ParameterDefinition).Type !== 'string') continue;
-    const message = violation(
-      name,
-      definition as ParameterDefinition,
-      value,
-      spellingUnknown.has(name)
-    );
+    const defaultText = 'Default' in definition ? rawString(definition.Default) : undefined;
+    if (value === undefined && defaultText === undefined) continue;
+    const message =
+      placementViolation(name, definition) ??
+      (defaultText !== undefined ? violation(name, definition, defaultText, false) : undefined) ??
+      (value !== undefined && value !== defaultText
+        ? violation(name, definition, value, spellingUnknown.has(name))
+        : undefined);
     if (message !== undefined) failures.push(message);
   }
   if (failures.length === 0) return;
