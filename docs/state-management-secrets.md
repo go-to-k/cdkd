@@ -103,11 +103,12 @@ is, names it and exits `2`.
 
 > [!WARNING]
 > Versions of cdkd without this rule stored these values in plain text. The
-> next `cdkd deploy` replaces them in the record of each stack it deploys,
-> without updating any resource. It does not run a nested stack whose row in
-> the parent did not change, so for nested stacks run
-> [`cdkd scrub`](cli-scrub.md), which finds and replaces the values in every
-> record. Rotate the secret afterwards: earlier object versions of `state.json` still
+> next `cdkd deploy` replaces those it can recognise from the template, without
+> updating any resource. A piece of a secret that a resource read under another
+> attribute name, or inside longer text, stays in the record until the deploy
+> updates both that resource and the one it reads. A nested stack whose row in
+> the parent did not change is not run. To replace the values in every record
+> now, run [`cdkd scrub`](cli-scrub.md). Rotate the secret afterwards: earlier object versions of `state.json` still
 > hold it. Repair the record first, because neither command can recognise the
 > old value after a rotation.
 
@@ -490,7 +491,11 @@ Public `Data` that another resource returns under a different attribute name is
 stored as `***` too, whole or inside longer text such as an `Fn::Join`. When the
 custom resource does not run, a reader of such an attribute that you did not
 change is left as it is, and one you changed is refused, as the reader of a
-secret is. An attribute named like the property it repeats is not affected.
+secret is. If the `Data` equals a property of the custom resource, longer text
+or a piece built from it is stored readable, and the next deploy that does not
+run the custom resource is refused even where you changed nothing. Read that
+property directly instead. An attribute named like the property it repeats is
+not affected.
 
 If a deploy with `--no-rollback` updates the custom resource and then fails
 before it updates a reader, the record keeps that the reader is behind. The next

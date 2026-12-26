@@ -228,6 +228,19 @@ export function refuseRedactedAttributeReads(
       logicalId
     );
   }
+  if (reads.every((read) => read.versionUnread === true)) {
+    throw new ProvisioningError(
+      safeMsg`Cannot resolve ${reads.map((read) => read.display).join(', ')} for ${logicalId}: ` +
+        `the other stack's state holds only the redaction mask there, and cdkd could not read ` +
+        `the secret version the value was made from. A warning above gives the reason. If the ` +
+        `version still exists, allow these credentials to read it. If it is gone, deploy a ` +
+        `change to the resource in the other stack that takes the secret, so that it holds the ` +
+        `value of today, and then deploy this stack. Or use the {{resolve:...}} reference in ` +
+        `this resource directly.`,
+      resourceType,
+      logicalId
+    );
+  }
   const isNestedOutputRead = (read: (typeof reads)[number]): boolean =>
     read.kind === 'attribute' &&
     read.logicalId !== undefined &&

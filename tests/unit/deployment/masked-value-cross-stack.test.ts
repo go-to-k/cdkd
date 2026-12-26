@@ -5,14 +5,24 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-const STORE = vi.hoisted(() => ({ current: 1, gone: false, reads: 0 }));
+const STORE = vi.hoisted(() => ({
+  current: 1,
+  gone: false,
+  denied: false,
+  reads: 0,
+  regions: [] as string[],
+}));
 const VALUES = vi.hoisted(() => ['', 'alphaalpha-alphaone', 'deltadelta-deltaone']);
-vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  const clients = (region: string) => ({
     sts: { send: async () => ({ Account: '123456789012' }) },
     secretsManager: {
       send: async ({ input }: { input: { VersionId?: string } }) => {
         STORE.reads += 1;
+        STORE.regions.push(region);
+        if (STORE.denied) {
+          throw Object.assign(new Error('denied'), { name: 'AccessDeniedException' });
+        }
         const version = input.VersionId ? Number(input.VersionId.slice(-1)) : STORE.current;
         if (STORE.gone && version === 1) {
           throw Object.assign(new Error('gone'), { name: 'ResourceNotFoundException' });
@@ -24,8 +34,14 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
         };
       },
     },
-  }),
-}));
+  });
+  const ambient = {
+    ...clients('us-east-1'),
+    configuredRegion: 'us-east-1',
+    withRegion: (region: string) => clients(region),
+  };
+  return { getAwsClients: () => ambient };
+});
 vi.mock('@aws-sdk/client-kms', async (actual) =>
   (await import('./_held-reference-doubles.js')).kmsModule(await actual<object>())
 );
@@ -152,6 +168,7 @@ function asMainWroteThem(row: Row, h: Harness): void {
 async function deployed(row: Row): Promise<Harness> {
   STORE.current = 1;
   STORE.gone = false;
+  STORE.denied = false;
   const h = secretSplitHarness();
   h.readsBack = true;
   h.echo = attributesOf;
@@ -235,7 +252,7 @@ describe.each(rows.filter((row) => !isRefusedExport(row)))('$form through $attri
     const error = await run(h, 'c', [consumer(row, 'b')]);
     if (row.form === 'whole') expect(error).toBe('');
     else {
-      expect(error).toMatch(/Cannot resolve .* for R/);
+      expect(error).toMatch(/Cannot resolve .* for R: the other stack's state .* then deploy this stack/);
       expectHeld(row, h, 1);
       expect(await run(h, 'q', producer(row, 'c'))).toBe('');
       expect(await run(h, 'c', [consumer(row, 'b')])).toBe('');
@@ -244,6 +261,53 @@ describe.each(rows.filter((row) => !isRefusedExport(row)))('$form through $attri
       expectHeld(row, h, 2);
     }
     expectHidden(h);
+  });
+});
+
+describe('a consumer that may not read the secret, or reads it in another Region', () => {
+  const row: Row = { form: 'piece', attribute: 'Url', read: 'output', writer: 'head' };
+  it('deploys unchanged, and is refused by name once edited', async () => {
+    const h = await deployed(row);
+    STORE.denied = true;
+    expect(await run(h, 'c', [consumer(row)])).toBe('');
+    expect(await run(h, 'c', [consumer(row, 'b')])).toMatch(
+      /Cannot resolve .* for R: .* allow these credentials to read it/
+    );
+    expect(h.sent).toEqual([]);
+    STORE.denied = false;
+    expect(await run(h, 'c', [consumer(row, 'b')])).toBe('');
+    expectHeld(row, h, 1);
+  });
+
+  it('reads the version in the Region the producer read it in', async () => {
+    const h = await deployed(row);
+    const { outputMaskedSources, ...rest } = h.states.get('q')!;
+    const moved = JSON.stringify(outputMaskedSources).replaceAll('us-east-1', 'eu-west-1');
+    expect(moved).toContain('eu-west-1');
+    h.states.set('q', { ...rest, outputMaskedSources: JSON.parse(moved) });
+    STORE.regions.length = 0;
+    expect(await run(h, 'c', [consumer(row, 'b')])).toBe('');
+    expect(new Set(STORE.regions)).toEqual(new Set(['eu-west-1']));
+    expectHeld(row, h, 1);
+  });
+
+  it('shows in `cdkd diff` what the deploy does, and no value', async () => {
+    const h = await deployed(row);
+    h.stack = 'c';
+    const same = await h.diff(consumer(row));
+    expect([...same.changes.values()].map((c) => c.changeType)).toEqual(['NO_CHANGE', 'NO_CHANGE']);
+    STORE.current = 2;
+    expect(await run(h, 'q', producer(row, 'b'))).toBe('');
+    h.stack = 'c';
+    STORE.reads = 0;
+    const moved = await h.diff(consumer(row));
+    expect(STORE.reads).toBe(0);
+    for (const hidden of HIDDEN) expect(moved.printed + moved.json).not.toContain(hidden);
+    expect(await run(h, 'c', [consumer(row)])).toBe('');
+    expect(h.sent.map((line) => line.split(' ')[1])).toEqual(
+      [...moved.changes].filter(([, c]) => c.changeType !== 'NO_CHANGE').map(([id]) => id)
+    );
+    expect(h.sent).toEqual(['update R', 'update Z']);
   });
 });
 

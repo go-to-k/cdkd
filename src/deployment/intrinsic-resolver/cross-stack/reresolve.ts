@@ -123,6 +123,7 @@ export async function reresolveCrossStackValue(
       pushRedactedAttributeRead(resolver, context, {
         kind: 'cross-stack',
         display: loggedOrigin,
+        ...(leaves !== undefined && { versionUnread: true }),
       });
     }
   }

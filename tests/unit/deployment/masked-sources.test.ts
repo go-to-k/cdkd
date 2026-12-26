@@ -38,6 +38,22 @@ beforeEach(() => {
   noteBase64Source(SECRET, base64(SECRET), NONE);
 });
 
+describe('what rebuilds an attribute', () => {
+  const list = (leaves: unknown[], known: number[]) => ({
+    attributes: { List: leaves },
+    maskedSources: known.map((at) => ({ path: ['attributes', 'List', at], source: whole })),
+  });
+  it('needs a source for each masked leaf', () => {
+    const masked = ['***', 'public', '***'];
+    expect(rebuildableLeaves(list(masked, [0, 2]) as never, 'List')).toHaveLength(2);
+    // The other leaf came from a NoEcho value.
+    expect(rebuildableLeaves(list(masked, [0]) as never, 'List')).toBeUndefined();
+    expect(rebuildableLeaves(list(masked, [2]) as never, 'List')).toBeUndefined();
+    expect(rebuildableLeaves(list(masked, []) as never, 'List')).toBeUndefined();
+    expect(rebuildableLeaves(list(['public'], []) as never, 'List')).toBeUndefined();
+  });
+});
+
 describe('what a record stores instead of a masked text', () => {
   it.each([
     ['the secret', SECRET],

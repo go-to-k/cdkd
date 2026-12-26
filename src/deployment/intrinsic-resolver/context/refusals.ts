@@ -91,4 +91,6 @@ export interface RedactedAttributeRead {
   /** An `Fn::Split` cut one of them, so nothing can resolve it any more. */
   readonly cutReference?: true;
   readonly display: string;
+  /** Another stack's record names what the value was made from, but that secret version could not be read. */
+  versionUnread?: boolean;
 }
