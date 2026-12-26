@@ -83,7 +83,8 @@ Out of scope:
   plaintext value in the primary identifier the same way and
   [advises against it](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references.html);
   see [Security and Best Practices](docs/state-management.md#security-and-best-practices).
-  This does not cover the resource's own `properties`, `attributes` or
+  This does not cover the resource's own `properties`, `attributes` (other
+  than one equal to its physical id, such as an SNS topic's `TopicArn`) or
   `observedProperties`, a different secret read through the same resource, or
   the name unmasked in any other CLI output, logs or a deployment event's
   text; reports of those remain welcome.

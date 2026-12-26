@@ -1215,7 +1215,7 @@ rn_unname() { # rn_unname <text>
 }
 set +e
 DEPLOY_OUT_P2A=$(CDKD_TEST_NOECHO_TOKEN="${TOKEN_RN}" CDKD_TEST_NOECHO_FAIL=true CDKD_TEST_NOECHO_RENAME=true \
-  node "${LOCAL_DIST}" deploy "${STACK}" \
+  node "${LOCAL_DIST}" deploy --force-stateful-recreation "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --no-rollback \
@@ -1251,8 +1251,9 @@ if [ "${P2A_ROLLBACK_RC}" -ne 0 ]; then
   echo "FAIL: the Phase 2a cdkd rollback exited ${P2A_ROLLBACK_RC}" >&2
   exit 1
 fi
-if [[ "$(rn_unname "${ROLLBACK_OUT_P2A}")" == *"${TOKEN_RN}"* ]]; then
-  echo "FAIL: the Phase 2a rollback output carries the NoEcho value outside the new topic's name (issue #9399)" >&2
+# The rollback masks the physical ids it prints, the new topic's included.
+if [[ "${ROLLBACK_OUT_P2A}" == *"${TOKEN_RN}"* ]]; then
+  echo "FAIL: the Phase 2a rollback output carries the NoEcho value (issue #9399)" >&2
   exit 1
 fi
 P2A_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")
