@@ -7,6 +7,10 @@ import {
   settleJournalAfterSuccess,
 } from '../../../src/deployment/deploy-engine/rollback.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import {
+  addRestoredMoves,
+  type RevisionMoves,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { buildProgram } from '../../../src/cli/program.js';
 import {
   setPasteableRunFlags,
@@ -1192,6 +1196,21 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     expect(journal.popRollbackJournalSegment).toHaveBeenCalledWith(stackName, 'us-east-1');
     expect(journal.deleteRollbackJournal).not.toHaveBeenCalled();
     expect(journal.appendRollbackJournalSegment).not.toHaveBeenCalled();
+  });
+
+  // go-to-k/cdkd#9435: the moves of reversals that ran ride the pop apart from the re-point moves.
+  it('clean auto-rollback carries the owned moves onto the older segment with the pop', async () => {
+    const engine = buildEngine({ changes: new Map([['A', makeChange('A')]]), deps: { A: [] }, currentEtag: 'e0' });
+    const moves: RevisionMoves = new Map([['A', new Map([['a-old-0001', 'a-new-0002']])]]);
+    addRestoredMoves(moves, undefined, { A: { 'a-old-0001': 'a-new-0002' } });
+    await settleJournalAfterCleanRollback(engine.rollbackDeps(), stackName, [], false, moves);
+    expect(journal.popRollbackJournalSegment).toHaveBeenCalledWith(
+      stackName,
+      'us-east-1',
+      { A: { 'a-old-0001': 'a-new-0002' } },
+      undefined,
+      { A: { 'a-old-0001': 'a-new-0002' } }
+    );
   });
 
   // go-to-k/cdkd#3338: a SKIPPED rollback op was never reverted, so the
