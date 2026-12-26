@@ -69,6 +69,11 @@ if [ "${#SPLIT_A}" -lt 20 ] || [ "${#SPLIT_B}" -lt 20 ]; then
   exit 1
 fi
 export CDKD_TEST_NOECHO_SPLIT_TOKEN="${SPLIT_A},${SPLIT_B}"
+# go-to-k/cdkd#9408: `Fn::Split ""` cuts it into characters; each is a needle a log line could print.
+CHAR_TOKEN="qzx7"
+export CDKD_TEST_NOECHO_CHAR_TOKEN="${CHAR_TOKEN}"
+CHAR_CHILD_NAME="cdkd-test-noecho-charchild-${ACCOUNT_ID}"
+CHAR_GATED_NAME="cdkd-test-noecho-chargated-${ACCOUNT_ID}"
 # Three characters on purpose: under the 4-character containment floor, so only the positional
 # refusal catches it.
 SHORT_TOKEN="q$(od -An -N1 -tx1 /dev/urandom | tr -d ' \n')"
@@ -226,7 +231,7 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GATED_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   failing_queue_url=$(aws sqs get-queue-url --queue-name "cdkd-test-noecho-failing-${ACCOUNT_ID:-}" \
     --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
   if [ -n "${failing_queue_url}" ]; then
@@ -757,6 +762,51 @@ if [ "${SPLIT_CHILD_VALUE}" != "${SPLIT_A}" ]; then
   echo "FAIL: ${SPLIT_CHILD_NAME} does not hold the first list element -- the value AWS received was altered (issue #4049)" >&2
   exit 1
 fi
+echo "==> Phase 1: a NoEcho value cut into characters by Fn::Split \"\" (go-to-k/cdkd#9408)"
+CHAR_SHAPE=$(jq -r --arg tok "${CHAR_TOKEN}" '
+  (.Parameters.NoEchoCharToken.NoEcho == true and .Parameters.NoEchoCharToken.Default == $tok)
+  and (.Conditions.NoEchoCharCut == {"Fn::Equals": [{"Fn::Select": [0, {"Fn::Split": ["", {"Ref": "NoEchoCharToken"}]}]}, "none"]})
+  and (.Resources.SplitChild.Properties.Parameters.CharIn == {"Fn::Select": [0, {"Fn::Split": ["", {"Ref": "NoEchoCharToken"}]}]})
+  and ([.Resources[] | select(.Condition == "NoEchoCharCut")] | length == 1)
+' "${SYNTH_TEMPLATE}")
+if [ "${CHAR_SHAPE}" != "true" ]; then
+  echo "FAIL: premise: the template does not cut NoEchoCharToken by Fn::Split \"\" into the NoEchoCharCut condition and SplitChild's CharIn" >&2
+  exit 1
+fi
+# Positive control: the cut's own line is printed, so the lines around it were logged.
+if [[ "${DEPLOY_OUT_P1}" != *'Resolved Fn::Split: split by "" resolved to ["***","***","***","***"]'* ]]; then
+  echo "FAIL: premise: the Phase 1 --verbose log carries no 'Resolved Fn::Split: split by \"\"' line for the 4-character value -- the arm did not run, or the line's wording drifted" >&2
+  exit 1
+fi
+CHAR_LINES=$(grep -E 'Resolved Fn::(Select|Equals):' <<< "${DEPLOY_OUT_P1}" || true)
+if [ -z "${CHAR_LINES}" ] || ! grep -q 'Resolved Fn::Equals:' <<< "${CHAR_LINES}"; then
+  echo "FAIL: premise: the Phase 1 --verbose log carries no 'Resolved Fn::Equals:' line -- NoEchoCharCut was not evaluated" >&2
+  exit 1
+fi
+for char in q z x 7; do
+  if grep -qF -- "\"${char}\"" <<< "${CHAR_LINES}"; then
+    echo "FAIL: a 'Resolved Fn::Select' / 'Resolved Fn::Equals' line prints the character \"${char}\" cut from the NoEcho value (go-to-k/cdkd#9408)" >&2
+    exit 1
+  fi
+done
+P1_CHARIN_LINE=$(grep -m1 -F 'Resolved Ref to parameter: CharIn resolved to' <<< "${DEPLOY_OUT_P1}" || true)
+if [ -z "${P1_CHARIN_LINE}" ]; then
+  echo "FAIL: premise: the Phase 1 --verbose log carries no 'Resolved Ref to parameter: CharIn' line -- SplitChild's character arm did not run" >&2
+  exit 1
+fi
+if [[ "${P1_CHARIN_LINE}" != *'Resolved Ref to parameter: CharIn resolved to ***' ]]; then
+  echo "FAIL: SplitChild's 'Resolved Ref to parameter: CharIn' line does not print the mask for the character its parent cut from a NoEcho value (go-to-k/cdkd#9408)" >&2
+  exit 1
+fi
+CHAR_CHILD_VALUE=$(aws ssm get-parameter --name "${CHAR_CHILD_NAME}" --region "${REGION}" \
+  --query 'Parameter.Value' --output text)
+if [ "${CHAR_CHILD_VALUE}" != "${CHAR_TOKEN:0:1}" ]; then
+  echo "FAIL: ${CHAR_CHILD_NAME} does not hold the first character -- the value AWS received was altered (go-to-k/cdkd#9408)" >&2
+  exit 1
+fi
+assert_gone "NoEchoCharGated was created although NoEchoCharCut is false (go-to-k/cdkd#9408)" \
+  aws ssm get-parameter --name "${CHAR_GATED_NAME}" --region "${REGION}"
+echo "    OK: no line prints a character cut from the NoEcho value, and AWS holds the real one"
 P1_CHILD_STATE=$(mktemp)
 SCRATCH_FILES+=("${P1_CHILD_STATE}")
 aws s3 cp "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" "${P1_CHILD_STATE}" --quiet
@@ -1858,6 +1908,8 @@ assert_gone "SSM parameter '${SPLIT_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${SPLIT_NAME}" --region "${REGION}"
 assert_gone "SSM parameter '${SPLIT_CHILD_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${SPLIT_CHILD_NAME}" --region "${REGION}"
+assert_gone "SSM parameter '${CHAR_CHILD_NAME}' still exists after destroy" \
+  aws ssm get-parameter --name "${CHAR_CHILD_NAME}" --region "${REGION}"
 assert_gone "child state file s3://${STATE_BUCKET}/${CHILD_STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
 assert_gone "SNS topic NoEchoRenamed still exists after destroy" \
