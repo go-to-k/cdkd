@@ -83,6 +83,8 @@ export interface Scenario {
   source: ListedSource;
   shape: ListedShape;
   automatic: boolean;
+  /** T's new copy holds a NoEcho value, so it cannot be listed (`canRecordSuperseded`). */
+  unlistableTarget?: boolean;
 }
 
 export const T_NEW = 't-new';
@@ -120,7 +122,10 @@ export async function runScenario(sc: Scenario) {
       live.add('r-1');
     }
   }
-  state['T'] = rec(T_NEW);
+  state['T'] = {
+    ...rec(T_NEW),
+    ...(sc.unlistableTarget === true && { noEchoLeaves: [['DisplayName']] }),
+  };
 
   const failFor = new Set<string>();
   let undoSaveFails = false;

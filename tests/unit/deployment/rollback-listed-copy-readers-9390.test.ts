@@ -62,6 +62,23 @@ describe('a kept new copy keeps the resource it depends on (#9390)', () => {
   });
 });
 
+describe('a re-adopt whose new copy cannot be listed (#9390)', () => {
+  it('refuses while a listed copy uses it, keeping the new copy', async () => {
+    const run = await runScenario({
+      arm: 'readopt',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      unlistableTarget: true,
+    });
+    expect(run.deleted).toEqual([]);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining('T yet: L did not revert and still uses its new resource (t-new)')
+    );
+  });
+});
+
 describe('listedCopyReaders', () => {
   const state = { L: rec('l-old'), T: rec('t-new') };
 
