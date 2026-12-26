@@ -1261,7 +1261,7 @@ describe('revertUnsettledFailedUpdates, called directly (go-to-k/cdkd#5505 revie
       new Set(),
       { emitEnvelope: false, inlinePolicyWriters: new RollbackInlinePolicyWriters(), hooks }
     );
-    expect(out).toEqual({ handled: [], warnings: 0, interrupted: false });
+    expect(out).toEqual({ handled: [], warnings: 0, interrupted: false, held: [] });
     expect(registry.getProviderFor).not.toHaveBeenCalled();
   });
 
