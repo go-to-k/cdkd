@@ -101,7 +101,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['getAttribute', identity, 'getAttribute', 3],
   ['readUnsettled', readState, 'readUnsettled', 4],
   ['unsettledInTransition', readState, 'unsettledInTransition', 4],
-  ['readCurrentState', readState, 'readCurrentState', 3],
+  ['readCurrentState', readState, 'readCurrentState', 5],
   ['import', identity, 'importImpl', 1],
   ['canonicalizeDriftPair', legacyBaseline, 'completeLegacyReadbackBaseline', 4],
 ];
@@ -128,8 +128,8 @@ describe('LambdaFunctionProvider delegators hand every argument to the moved bod
     );
     // The class's own non-delegator methods stay in the class.
     expect(Object.getOwnPropertyNames(LambdaFunctionProvider.prototype).length).toBe(
-      // + getDriftReadbackKeys (go-to-k/cdkd#8234)
-      own.length + 4 // constructor, sleep, getDriftUnknownPaths
+      // + getDriftReadbackKeys (go-to-k/cdkd#8234), readUnsetSpellings (go-to-k/cdkd#9359)
+      own.length + 5 // constructor, sleep, getDriftUnknownPaths
     );
     expect(own.sort()).toEqual(DELEGATORS.map(([name]) => name).sort());
   });

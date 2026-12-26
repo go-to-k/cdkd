@@ -8,12 +8,51 @@ import {
   GetFunctionScalingConfigCommand,
   ResourceNotFoundException,
   CodeSigningConfigNotFoundException,
+  type EnvironmentResponse,
 } from '@aws-sdk/client-lambda';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
-import type { ResourceNotFound } from '../../../types/resource.js';
+import type { ReadCurrentStateContext, ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { LATEST_PUBLISHED, SEPARATELY_APPLIED_KEYS } from './shared.js';
+import { normalizeArchitectures } from './code-source.js';
+import { noteUnreadKeys } from '../../unread-keys.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
+
+const UNSET_VPC_CONFIG = Object.freeze({
+  SubnetIds: [],
+  SecurityGroupIds: [],
+  Ipv6AllowedForDualStack: false,
+});
+
+/** `Error` set means GetFunction could not return the variables: never spelled as "none". */
+export function environmentRead(
+  environment: EnvironmentResponse | undefined
+): Record<string, unknown> {
+  const variables = { ...environment?.Variables };
+  if (environment?.Error === undefined) return { Variables: variables };
+  return { Variables: variables, Error: { ErrorCode: environment.Error.ErrorCode ?? '' } };
+}
+
+/**
+ * What `readCurrentState` spells for each top-level key once a removal applied: the value the
+ * removal sends, as the read reports it.
+ */
+export function unsetReadSpellings(
+  removalDefaults: ReadonlyMap<string, unknown> | undefined,
+  read: Readonly<Record<string, unknown>> | undefined
+): Record<string, unknown> {
+  if (removalDefaults === undefined) return {};
+  const out: Record<string, unknown> = Object.fromEntries(removalDefaults);
+  out['VpcConfig'] = UNSET_VPC_CONFIG;
+  out['Architectures'] = normalizeArchitectures(undefined);
+  out['RuntimeManagementConfig'] = { UpdateRuntimeOn: 'Auto' };
+  // AWS reports the default log group beside the format.
+  const name = read?.['FunctionName'];
+  if (typeof name === 'string' && Object.hasOwn(out, 'LoggingConfig')) {
+    out['LoggingConfig'] = { ...(out['LoggingConfig'] as object), LogGroup: `/aws/lambda/${name}` };
+  } else delete out['LoggingConfig'];
+  return out;
+}
 
 /**
  * Only ResourceNotFoundException means "not set"; other failures must throw, or drift reads the
@@ -120,7 +159,9 @@ export async function readCurrentState(
   this: LambdaFunctionProvider,
   physicalId: string,
   _logicalId: string,
-  _resourceType: string
+  _resourceType: string,
+  _properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   try {
     const resp = await this.lambdaClient.send(new GetFunctionCommand({ FunctionName: physicalId }));
@@ -136,7 +177,8 @@ export async function readCurrentState(
     if (cfg.Timeout !== undefined) result['Timeout'] = cfg.Timeout;
     if (cfg.MemorySize !== undefined) result['MemorySize'] = cfg.MemorySize;
     result['Description'] = cfg.Description ?? '';
-    result['Environment'] = { Variables: cfg.Environment?.Variables ?? {} };
+    result['Environment'] = environmentRead(cfg.Environment);
+    if (cfg.Environment?.Error !== undefined) noteUnreadKeys(context, ['Environment']);
     result['Layers'] = (cfg.Layers ?? []).map((l) => l.Arn).filter((arn): arn is string => !!arn);
     result['Architectures'] = cfg.Architectures ? [...cfg.Architectures] : [];
     if (cfg.PackageType !== undefined) result['PackageType'] = cfg.PackageType;
@@ -157,7 +199,8 @@ export async function readCurrentState(
     result['VpcConfig'] = {
       SubnetIds: cfg.VpcConfig?.SubnetIds ? [...cfg.VpcConfig.SubnetIds] : [],
       SecurityGroupIds: cfg.VpcConfig?.SecurityGroupIds ? [...cfg.VpcConfig.SecurityGroupIds] : [],
-      Ipv6AllowedForDualStack: cfg.VpcConfig?.Ipv6AllowedForDualStack ?? false,
+      Ipv6AllowedForDualStack:
+        cfg.VpcConfig?.Ipv6AllowedForDualStack ?? UNSET_VPC_CONFIG.Ipv6AllowedForDualStack,
     };
 
     // Emit these only when AWS reports them; a test pins the minimum-response key set.

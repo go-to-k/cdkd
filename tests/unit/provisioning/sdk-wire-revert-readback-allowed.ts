@@ -187,7 +187,6 @@ export const REVERT_PLACEHOLDER_ALLOWED: Record<string, string> = {
   'AWS::Lambda::EventSourceMapping#SourceAccessConfigurations': 'measured: a EventSourceMapping revert after an unrelated drift, with this member unset, succeeded (#7025, issuecomment-7189833531)',
   'AWS::Lambda::Function#CapacityProviderConfig': 'unreachable: AWS reports the block only on a capacity-provider function, never empty',
   'AWS::Lambda::Function#Description': REVERT_OK('Lambda function'),
-  'AWS::Lambda::Function#Environment.Variables': REVERT_OK('Lambda function'),
   'AWS::Lambda::Function#Layers': REVERT_OK('Lambda function'),
   'AWS::Lambda::Function#VpcConfig.SecurityGroupIds': REVERT_OK('Lambda function'),
   'AWS::Lambda::Function#VpcConfig.SubnetIds': REVERT_OK('Lambda function'),

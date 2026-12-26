@@ -123,6 +123,21 @@ if [ -z "${BUS_KEY_ARN}" ] || [ -z "${BUS_DLQ_ARN}" ]; then
 fi
 echo "    OK: EventBus KmsKeyIdentifier + DeadLetterConfig set on AWS"
 
+scheduled_fn() {
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+    | jq -er '.resources.ScheduledHandler566771D9.physicalId'
+}
+scheduled_env() {
+  aws lambda get-function-configuration --function-name "${SCHEDULED_FN}" --region "${REGION}" \
+    | jq -ec 'if .Environment.Error then error("Environment.Error is set: the variables are unreadable") else (.Environment.Variables // {}) end'
+}
+SCHEDULED_FN=$(scheduled_fn)
+PRE_ENV=$(scheduled_env)
+if [ "$(echo "${PRE_ENV}" | jq -r '.EVENT_BUS_NAME // empty')" != "${BUS_NAME}" ]; then
+  echo "FAIL: ${SCHEDULED_FN} Environment.Variables is '${PRE_ENV}' after create, expected EVENT_BUS_NAME=${BUS_NAME} (the issue #9359 arm would be vacuous)" >&2
+  exit 1
+fi
+
 assert_source_key() {
   local got
   got=$(aws lambda get-function --function-name "${SOURCE_KEY_FN}" --region "${REGION}" \
@@ -323,7 +338,7 @@ if [ "${RESTORED_DLQ}" != "${BUS_DLQ_ARN}" ]; then
 fi
 echo "    OK: DLQ re-attached"
 
-echo "==> Phase 1.75: removal (drop Description, KmsKeyIdentifier, LogConfig, DeadLetterConfig)"
+echo "==> Phase 1.75: removal (drop Description, KmsKeyIdentifier, LogConfig, DeadLetterConfig, and the Lambda Environment for issue #9359)"
 env -u CDKD_TEST_DLQ_EMPTY CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
@@ -348,6 +363,12 @@ if [ "${RM_CREATED}" != "${PRE_CREATED}" ]; then
   exit 1
 fi
 echo "    OK: removed Description / KmsKeyIdentifier / DeadLetterConfig cleared, LogConfig OFF/NONE, in place (issue #1160)"
+RM_ENV=$(scheduled_env)
+if [ "${RM_ENV}" != "{}" ]; then
+  echo "FAIL: ${SCHEDULED_FN} kept Environment.Variables '${RM_ENV}' after the template removed Environment" >&2
+  exit 1
+fi
+echo "    OK: removed Environment cleared on ${SCHEDULED_FN}"
 
 # CloudFormation keeps the old source key when an update drops SourceKMSKeyArn alongside a code
 # change, so the key must still be set here.
@@ -363,7 +384,7 @@ if [ "${RM_SOURCE_KEY}" != "${BUS_KEY_ARN}" ]; then
 fi
 echo "    OK: removal: ${SOURCE_KEY_FN} keeps the fixture key after UpdateFunctionCode without SourceKMSKeyArn, as CloudFormation does (issue #5300)"
 
-echo "==> Phase 1.8: attach a DLQ out of band, then drift --revert (issue #7779)"
+echo "==> Phase 1.8: attach a DLQ and add a Lambda variable out of band, then drift --revert (issues #7779, #9359)"
 if ! env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "${LOCAL_DIST}" drift "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
   echo "FAIL: the stack is not drift-clean before the out-of-band DLQ attach (output above); the issue #7779 arm needs a clean baseline" >&2
@@ -371,6 +392,13 @@ if ! env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_DLQ_EMPTY node "$
 fi
 aws events update-event-bus --name "${BUS_NAME}" --region "${REGION}" \
   --dead-letter-config "Arn=${BUS_DLQ_ARN}" >/dev/null
+aws lambda update-function-configuration --function-name "${SCHEDULED_FN}" --region "${REGION}" \
+  --environment 'Variables={CDKD_OOB_9359=x}' >/dev/null
+aws lambda wait function-updated-v2 --function-name "${SCHEDULED_FN}" --region "${REGION}"
+if [ "$(scheduled_env)" != '{"CDKD_OOB_9359":"x"}' ]; then
+  echo "FAIL: the out-of-band variable did not take on ${SCHEDULED_FN}: '$(scheduled_env)' (the issue #9359 arm would be vacuous)" >&2
+  exit 1
+fi
 OOB_DLQ=$(aws events describe-event-bus --name "${BUS_NAME}" --region "${REGION}" \
   --query 'DeadLetterConfig.Arn' --output text)
 if [ "${OOB_DLQ}" != "${BUS_DLQ_ARN}" ]; then
@@ -390,7 +418,12 @@ if [ "${REVERT_RC}" != "0" ]; then
   echo "FAIL: drift --revert removed the DLQ but exited ${REVERT_RC} (output above)" >&2
   exit 1
 fi
-echo "    OK: drift --revert removed the out-of-band DLQ, exit 0 (issue #7779)"
+REVERTED_ENV=$(scheduled_env)
+if [ "${REVERTED_ENV}" != "{}" ]; then
+  echo "FAIL: drift --revert left the out-of-band variables on ${SCHEDULED_FN} ('${REVERTED_ENV}'); the last deploy removed Environment and its read showed none (issue #9359)" >&2
+  exit 1
+fi
+echo "    OK: drift --revert removed the out-of-band DLQ (issue #7779) and the out-of-band variables (issue #9359), exit 0"
 
 echo "==> Phase 1.9: destroy refuses while a rule from outside the stack is on the bus (#6479)"
 aws events put-rule --name "${FOREIGN_RULE}" --event-bus-name "${BUS_NAME}" \

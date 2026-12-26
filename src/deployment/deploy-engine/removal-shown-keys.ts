@@ -32,7 +32,7 @@ function shownRemovals(
   more: (name: string) => boolean,
   reader: UnsetSpellingReader
 ): string[] {
-  const unset = reader?.readUnsetSpellings?.(target.resourceType) ?? {};
+  const unset = reader?.readUnsetSpellings?.(target.resourceType, observed) ?? {};
   const before = prior?.properties ?? {};
   const after = target.properties ?? {};
   const defaults = TOP_LEVEL_DEFAULTS.get(target.resourceType) ?? {};

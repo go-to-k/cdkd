@@ -136,6 +136,9 @@ permission of the protected resource's own service). When a secondary call fails
 because the credentials lack its permission, drift names the properties it could
 not read, compares every other one, and prints a warning naming the permission
 to allow. `cdkd drift --revert` leaves those properties as AWS holds them.
+A Lambda function's `Environment` is reported this way when GetFunction returns
+an error in place of its variables, usually because the function's KMS key
+cannot decrypt them.
 
 The call can also have failed earlier, when cdkd recorded the resource's drift
 baseline after a deploy or an import. A property the template sets is then
