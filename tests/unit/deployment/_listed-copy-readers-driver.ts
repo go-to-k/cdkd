@@ -29,7 +29,11 @@ import type {
 export const TYPE = 'AWS::SNS::Topic';
 
 /** How the failed deploy left `T`, the resource `L`'s listed copy reads. */
-export type TargetArm = 'create' | 'renamed' | 'readopt';
+/**
+ * `renamed` reverses in two steps, its new copy's delete deferred; `inline` in one, as when
+ * another record holds the old id.
+ */
+export type TargetArm = 'create' | 'renamed' | 'inline' | 'readopt';
 /**
  * How `L`'s copy came to be listed: loaded from the state (a re-run), a renamed reversal whose
  * new-copy delete fails, or a re-adopt whose delete and undo save both fail.
@@ -100,6 +104,7 @@ export async function runScenario(sc: Scenario) {
   } else {
     ops.push(replacementOp('T', 't', sc.arm === 'readopt'));
     if (sc.arm === 'readopt') live.add('t-old');
+    if (sc.arm === 'inline') state['Twin'] = rec('t-old');
   }
   state['T'] = rec(T_NEW);
 

@@ -1,6 +1,6 @@
 /**
- * Every way a rollback deletes a copy the failed deploy made (a created resource, a renamed
- * reversal's new copy, a re-adopt's new copy) keeps it while a copy listed in
+ * Every way a rollback deletes a copy the failed deploy made (a created resource, the new copy of a
+ * reversal in two steps or in one, a re-adopt's new copy) keeps it while a copy listed in
  * `supersededResources` and held by no record records a dependency on it, whichever way that copy
  * came to be listed, in both rollback drivers; and deletes it when no listed copy reads it.
  */
@@ -27,7 +27,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   AwsClients: vi.fn(),
 }));
 
-const ARMS: readonly TargetArm[] = ['create', 'renamed', 'readopt'];
+const ARMS: readonly TargetArm[] = ['create', 'renamed', 'inline', 'readopt'];
 const SOURCES: readonly ListedSource[] = ['loaded', 'recorded', 'residue'];
 
 describe('a listed copy keeps what it reads through the rollback (#9390)', () => {
