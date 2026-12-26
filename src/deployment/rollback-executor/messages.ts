@@ -468,6 +468,19 @@ export function rollbackRetainsNewResource(
   return record?.updateReplacePolicy === 'Retain';
 }
 
+/**
+ * The new copy's record as a reversal reads it: CloudFormation reverts a re-create it applies as
+ * an in-place update in place, so no `UpdateReplacePolicy` keeps that copy.
+ */
+export function reversedNewCopyRecord(
+  op: { cfnUpdatesInPlace?: true | undefined },
+  current: ResourceState
+): ResourceState {
+  if (op.cfnUpdatesInPlace !== true || current.updateReplacePolicy === undefined) return current;
+  const { updateReplacePolicy: _inPlace, ...record } = current;
+  return record;
+}
+
 export function retainedSurvivorMessages(
   logicalId: string,
   resourceType: string,
