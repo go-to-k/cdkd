@@ -9,6 +9,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { waitUnlessInterrupted } from '../../cloud-control/handler-settle.js';
 import { InterruptedWaitError } from '../../interrupt-watch.js';
+import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 
 export const ENDPOINT_CHANGE_WAIT_MS = 300_000;
 export const ENDPOINT_CHANGE_POLL_MS = 10_000;
@@ -53,6 +54,8 @@ export async function sendRestApiPatch(input: RestApiPatchInput): Promise<void> 
     op.path?.startsWith('/endpointConfiguration/') === true;
   const others = left.filter((op) => !isEndpoint(op));
   let restoredOthers = false;
+  const capMs = halfTimeoutWaitCapMs(resourceType, ENDPOINT_CHANGE_WAIT_MS);
+  const minutes = Number((capMs / 60_000).toFixed(1));
   if (input.restoring && others.length > 0) {
     throwIfDeadlineExpired(refusal);
     try {
@@ -64,10 +67,10 @@ export async function sendRestApiPatch(input: RestApiPatchInput): Promise<void> 
     }
   }
   input.warn(
-    safeMsg`${logicalId} (${resourceType}): API Gateway is still applying the previous endpoint type change and refuses this one; waiting up to ${ENDPOINT_CHANGE_WAIT_MS / 60_000} minutes for it`
+    safeMsg`${logicalId} (${resourceType}): API Gateway is still applying the previous endpoint type change and refuses this one; waiting up to ${minutes} minutes for it`
   );
   const start = now();
-  while (now() - start < ENDPOINT_CHANGE_WAIT_MS) {
+  while (now() - start < capMs) {
     const last = refusal;
     const waited = await waitUnlessInterrupted(
       (ms) => deadlineRetrySleep(ms, last, input.sleep),
@@ -86,7 +89,7 @@ export async function sendRestApiPatch(input: RestApiPatchInput): Promise<void> 
   }
   throw markNonRetryable(
     new ProvisioningError(
-      safeMsg`Failed to update API Gateway RestApi ${logicalId}: API Gateway is still applying the previous endpoint type change, and refused this one for ${ENDPOINT_CHANGE_WAIT_MS / 60_000} minutes. ${restoredOthers ? 'Every other setting was restored; the endpoint configuration was not. ' : ''}AWS can take more than 25 minutes; run the same command again later.`,
+      safeMsg`Failed to update API Gateway RestApi ${logicalId}: API Gateway is still applying the previous endpoint type change, and refused this one for ${minutes} minutes. ${restoredOthers ? 'Every other setting was restored; the endpoint configuration was not. ' : ''}AWS can take more than 25 minutes; run the same command again later, or with a longer --resource-timeout ${resourceType}=<duration> (cdkd waits half of it).`,
       resourceType,
       logicalId,
       physicalId,

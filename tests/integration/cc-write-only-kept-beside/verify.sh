@@ -106,7 +106,7 @@ fdl_id() {
 assert_domains_kept() { # usage: assert_domains_kept <when>
   local domains
   domains="$(aws route53resolver list-firewall-domains --firewall-domain-list-id "${FDL_ID}" --region "${REGION}" \
-    --query 'join(`,`, sort(Domains))' --output text)"
+    --query 'join(`,`, sort(Domains))' --output text)" || return 1
   [ "${domains}" = "b.example.com.,c.example.com." ] || { echo "FAIL: ${1}: the firewall domain list holds '${domains}'" >&2; exit 1; }
 }
 mdb_arn() {

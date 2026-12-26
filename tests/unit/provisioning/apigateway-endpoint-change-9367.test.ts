@@ -1,5 +1,9 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
 import fc from 'fast-check';
+import {
+  clearResolvedResourceTimeouts,
+  setResolvedResourceTimeouts,
+} from '../../../src/provisioning/resource-timeout-registry.js';
 import type { PatchOperation } from '@aws-sdk/client-api-gateway';
 import {
   ENDPOINT_CHANGE_POLL_MS,
@@ -102,6 +106,17 @@ describe('an endpoint change AWS refuses while it applies the previous one (#936
     const w = world(30_000, TYPE.path);
     await sendRestApiPatch(w.input([NAME, TYPE], true));
     expect([...w.applied]).toEqual([NAME.path, TYPE.path]);
+  });
+
+  it('waits half of an explicit --resource-timeout', async () => {
+    setResolvedResourceTimeouts({ globalMs: 40 * 60_000, perTypeMs: {} });
+    try {
+      const w = world(15 * 60_000);
+      await sendRestApiPatch(w.input([NAME, TYPE], true));
+      expect(w.applied.has(TYPE.path!)).toBe(true);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
   });
 
   // The property twin of the invariants in specs/tla/endpoint-change.
