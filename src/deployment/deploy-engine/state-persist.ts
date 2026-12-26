@@ -46,7 +46,10 @@ import { absorbOutputsPassSecrets, allRecordedSecrets, redactOutputs } from './m
 import { applyNoEchoPersist, noEchoPositionSources, withNoEchoExactEchoes } from './noecho.js';
 import { withOwedReadsMarked } from './owed-readers.js';
 import { withSecretResends } from '../secret-resends.js';
-import { withMaskedSources } from '../secret-redaction/masked-sources.js';
+import {
+  withMaskedSources,
+  withVersionsOfReplacedText,
+} from '../secret-redaction/masked-sources.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
   isSupersededHeldBySameType,
@@ -263,11 +266,14 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     resources[logicalId] = withChildOutputGenerations(
       this,
       logicalId,
-      withMaskedSources(
-        healed,
-        unreverted === undefined ? owed : withSecretResends(owed, unreverted),
-        secrets ?? new Map<string, string>(),
-        Object.hasOwn(this.healBaseline, logicalId) ? this.healBaseline[logicalId] : undefined
+      withVersionsOfReplacedText(
+        record,
+        withMaskedSources(
+          healed,
+          unreverted === undefined ? owed : withSecretResends(owed, unreverted),
+          secrets ?? new Map<string, string>(),
+          Object.hasOwn(this.healBaseline, logicalId) ? this.healBaseline[logicalId] : undefined
+        )
       )
     );
   }

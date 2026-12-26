@@ -10,6 +10,7 @@ import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../..
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
+import { createOnlySameSecret, createOnlyUnconfirmed } from './create-only-messages.js';
 import {
   ceilingVerdict,
   referenceTextReader,

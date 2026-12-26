@@ -284,6 +284,34 @@ interface Attributed {
 }
 
 /**
+ * An older cdkd stored the value itself: where `stored` now holds the reference instead, the value
+ * tells which version was sent.
+ */
+export function withVersionsOfReplacedText<T extends Attributed>(raw: Attributed, stored: T): T {
+  const found: NonNullable<ResourceState['referenceProvenance']> = {};
+  const visit = (was: unknown, now: unknown): void => {
+    if (typeof now === 'string') {
+      if (typeof was !== 'string' || was === now || was.includes('{{resolve:')) return;
+      const spans = dynamicReferenceSpans(now);
+      const tokens = new Set(spans.map(({ start, end }) => now.slice(start, end)));
+      if (tokens.size !== 1) return;
+      const [token] = tokens as Set<string>;
+      if (stored.referenceProvenance?.[token!] !== undefined) return;
+      for (const [key, text] of values) {
+        const [ref, version, region] = JSON.parse(key) as [string, string, string | null];
+        if (ref !== token || now.replaceAll(token, () => text) !== was) continue;
+        found[ref] = { versions: [version], ...(region !== null && { region }) };
+      }
+    } else if (now !== null && typeof now === 'object') {
+      for (const [key, item] of Object.entries(now)) visit(valueAt(was, [key]), item);
+    }
+  };
+  visit(raw.properties, stored.properties);
+  if (Object.keys(found).length === 0) return stored;
+  return { ...stored, referenceProvenance: { ...stored.referenceProvenance, ...found } };
+}
+
+/**
  * `stored` with what rebuilds each value it masks. `raw` is the record before it was masked;
  * where that already held the mask, the source `earlier` recorded stands.
  */

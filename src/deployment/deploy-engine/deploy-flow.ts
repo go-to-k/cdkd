@@ -687,7 +687,10 @@ export async function doDeployWithPrefetch(
     ) {
       newState.nestedSsmNamesChecked = true;
     }
-    engine.secretsRun.owing = owesSecret(newState.resources);
+    // A reader recorded in the clear takes no mark: its text differs by itself, once this stack runs.
+    engine.secretsRun.owing =
+      owesSecret(newState.resources) ||
+      [...engine.secretsRun.owedReaders.values()].some((readers) => readers.size > 0);
     recordNestedStackTags(newState, expectedChildTags);
     stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
 

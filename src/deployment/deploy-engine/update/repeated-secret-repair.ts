@@ -1,3 +1,4 @@
+import { withVersionsOfReplacedText } from '../../secret-redaction/masked-sources.js';
 import type { ResourceState } from '../../../types/state.js';
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import {
@@ -141,6 +142,7 @@ export function repairRepeatedSecretReads(args: {
         noEchoParametersReadBy(args.templateProps[key], { parameters: args.passedSecrets }).length >
           0)
   );
+  const before = { properties: { ...record.properties } };
   for (const key of keys) {
     for (const bag of args.bags) {
       if (!Object.hasOwn(bag, key)) continue;
@@ -159,6 +161,7 @@ export function repairRepeatedSecretReads(args: {
       target[key] = storedFormOf(target[key], resolved, desired[key]);
     }
   }
+  if (repaired.size > 0) Object.assign(record, withVersionsOfReplacedText(before, record));
   // A leaf the record already masked may have changed since: its old fingerprint tells.
   const proven = new Set([...repaired].filter((key) => !unproven.has(key)));
   stampRepairedKeys(record, proven, args.templateProps, args.inputFingerprints ?? {});
