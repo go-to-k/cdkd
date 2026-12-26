@@ -15,6 +15,8 @@ import {
  * text instead.
  * Longest key first.
  */
+const UNSHOWN_AWS_TEXT = `${SECRET_MASK} (AWS's text is not shown: it names a value cdkd masks)`;
+
 export function positionalNameMask(
   _resolver: IntrinsicFunctionResolver,
   pairs: readonly (readonly [string, string])[]
@@ -23,7 +25,7 @@ export function positionalNameMask(
   // one.
   const masking = pairs.filter(([raw, masked]) => raw !== '' && raw !== masked);
   // Where a key below the floor is masked out of a text, the masks spell it.
-  if (masking.some(([raw]) => raw.length < MIN_NEEDLE_LENGTH)) return () => SECRET_MASK;
+  if (masking.some(([raw]) => raw.length < MIN_NEEDLE_LENGTH)) return () => UNSHOWN_AWS_TEXT;
   const substitutions = masking
     .flatMap(([raw, masked]) => {
       // Each replacement must be at least as sanitized and as masked as its key.
