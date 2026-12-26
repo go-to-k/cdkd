@@ -324,6 +324,22 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     expect(journaled(engine, type, { [key]: 'old-bravo9423' }).properties?.[key]).toBe('***');
   });
 
+  it('a split piece cutting across two list elements stays masked', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const template = {
+      Parameters: { Tok: { Type: 'CommaDelimitedList', NoEcho: true } },
+      Resources: { R: { Type: type, Properties: { [key]: { 'Fn::Sub': `${PREFIX}\${Tok}` } } } },
+      Outputs: {
+        P: { Value: { 'Fn::Select': [0, { 'Fn::Split': ['X', { 'Fn::Join': [',', { Ref: 'Tok' }] }] }] } },
+      },
+    } as unknown as CloudFormationTemplate;
+    const engine = engineFor(type, key);
+    engine.noEchoRun.constructPathTemplate = template;
+    settleParameters(engine, template, { Tok: ['bravo9423X', 'Ycharlie9423'] });
+    engine.secretsRun.perResourceSecrets.set('R', new Map());
+    expect(journaled(engine, type, { [key]: 'old-bravo9423' }).properties?.[key]).toBe('***');
+  });
+
   it("a parent stack's secret handed to a nested child stays masked", () => {
     const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
     const parent = 'parent9423secret';
@@ -392,6 +408,28 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
       } as unknown as CompletedOperation,
     ]);
     expect(JSON.stringify(op)).not.toContain(encoded);
+  });
+
+  it('a mask in the observed property keeps the position listed', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const [op] = redactOperationsForJournal(engineFor(type, key).rollbackDeps(), [
+      {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: type,
+        physicalId: 'new-copy',
+        previousState: {
+          physicalId: 'old-copy',
+          resourceType: type,
+          properties: { [key]: `${PREFIX}a` },
+          observedProperties: { [key]: '***' },
+          attributes: {},
+          dependencies: [],
+          noEchoLeaves: [],
+        },
+      } as unknown as CompletedOperation,
+    ]);
+    expect((op as CompletedOperation).previousState!.noEchoLeaves).toEqual([[key]]);
   });
 
   it('an observed list AWS reordered is tested whole', () => {

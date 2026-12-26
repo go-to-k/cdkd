@@ -13,7 +13,7 @@ import { isWrittenFromDeployedTemplate } from '../../masked-property-fingerprint
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import type { NoEchoDeps } from '../noecho.js';
 
-/** Each value of the named parameters as sent, and its literal `Fn::Split` pieces. */
+/** Each value of the named parameters as sent, a list's join, and their literal `Fn::Split` pieces. */
 export function noEchoParameterTextsOf(
   template: CloudFormationTemplate,
   values: Readonly<Record<string, unknown>>,
@@ -37,8 +37,11 @@ export function noEchoParameterTextsOf(
   for (const name of names) {
     if (!Object.hasOwn(values, name)) continue;
     const value = values[name];
-    if (Array.isArray(value)) for (const element of value) add(element);
-    else add(value);
+    if (Array.isArray(value)) {
+      for (const element of value) add(element);
+      // A list joins as one text first, so a split can cut across two elements.
+      add(value.map((element: unknown) => String(element)).join(','));
+    } else add(value);
   }
   return texts;
 }
