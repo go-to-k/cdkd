@@ -308,8 +308,10 @@ earlier record that its own deploy found free of `NoEcho` values keeps that
 literal, in state and in the rollback journal, where only `NoEcho` parameters
 fill the position now and the value neither equals nor shares text with a
 `NoEcho` value the deploy holds. `cdkd rollback` restores it, so redeploying
-the earlier template replaces nothing. A value that holds a `NoEcho` value, or
-a position a `NoEcho` attribute fills, is stored as `***`: redeploying the
+the earlier template replaces nothing. The record only keeps text it already
+held in plain text. A value that holds a `NoEcho` value, or a position a
+`NoEcho` attribute or a `{{resolve:...}}`-valued parameter fills, is stored as
+`***`: redeploying the
 earlier template sends it again, and replaces the resource for a create-only
 property.
 

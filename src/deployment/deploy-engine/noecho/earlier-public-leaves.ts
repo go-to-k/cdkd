@@ -64,7 +64,10 @@ export function earlierGenerationEvidence(
   if (own === undefined || stack === undefined || resolved === undefined) return undefined;
   const needles = new Set<string>();
   for (const text of [...stack, ...own.keys()]) {
-    if (typeof text === 'string' && text !== '' && !isMaskLeaf(text)) needles.add(text);
+    if (typeof text !== 'string' || text === '' || isMaskLeaf(text)) continue;
+    needles.add(text);
+    // A JSON document stored as one string holds the value escaped.
+    needles.add(JSON.stringify(text).slice(1, -1));
   }
   return { needles: [...needles], resolved };
 }

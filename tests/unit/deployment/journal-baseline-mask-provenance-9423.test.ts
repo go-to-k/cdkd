@@ -328,6 +328,7 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     ['an object holding a secret that JSON escapes', 'q"uo\\te9423', { Doc: 'x-q"uo\\te9423-y' }],
     ['a number spelling the secret', '5432', 5432],
     ['an object keyed by the secret', 'key9423secret', { key9423secret: 'v' }],
+    ['a JSON text escaping the secret', 'q"uo9423', JSON.stringify({ k: 'x-q"uo9423' })],
   ])('%s stays masked', (_name, secret, previous) => {
     const type = 'AWS::Test::Thing9423';
     const engine = engineFor(type, 'Doc');
@@ -339,7 +340,7 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     engine.secretsRun.perResourceSecrets.set('R', new Map());
     engine.attemptedResolvedProps.set('R', { Doc: secret });
     const restored = journaled(engine, type, { Doc: previous });
-    expect(JSON.stringify(restored.properties)).not.toMatch(/te9423"|5432/);
+    expect(JSON.stringify(restored.properties)).not.toMatch(/te9423"|5432|uo9423/);
     expect(restored.noEchoLeaves?.length).toBe(1);
   });
 
