@@ -406,6 +406,18 @@ describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
     });
   }
 
+  it('a non-empty cut that only a twin knows is secret marks the nested parameter it feeds', async () => {
+    const node = { 'Fn::Select': [1, { 'Fn::Split': ['-', 'p-{{resolve:ssm-secure:/b}}'] }] };
+    const runs: Run[] = [];
+    for (const value of ['17', '24']) {
+      pin.value = value;
+      const result = await run('nested', 'unused', node);
+      expect(result.value).toBe(value);
+      runs.push(result);
+    }
+    expect(runs[1]!.lines).toEqual(runs[0]!.lines);
+  });
+
   it('a cut mark alone hands no bag on, so persisted state is unchanged', () => {
     const bag = new Map<string, string>();
     markCutSecretParameter(bag, 'P');
