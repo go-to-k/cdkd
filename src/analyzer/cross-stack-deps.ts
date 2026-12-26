@@ -44,9 +44,9 @@ export function inferCrossStackDepsByStack<
   const wantImportValue = kinds.includes('ImportValue');
   const wantGetStackOutput = kinds.includes('GetStackOutput');
   const exporters = new Map<string, T[]>();
-  // Per name: who exports it under a computed spelling, and who exports it from an output with no
+  // Per name: who exports it under a literal spelling, and who exports it from an output with no
   // Condition (a conditional output may publish nothing).
-  const computedExports = new Map<string, Set<T>>();
+  const literalExports = new Map<string, Set<T>>();
   const alwaysExports = new Map<string, Set<T>>();
   const mark = (index: Map<string, Set<T>>, name: string, stack: T): void => {
     const set = index.get(name) ?? new Set<T>();
@@ -63,7 +63,7 @@ export function inferCrossStackDepsByStack<
         const list = exporters.get(name) ?? [];
         if (!list.includes(stack)) list.push(stack);
         exporters.set(name, list);
-        if (typeof raw !== 'string') mark(computedExports, name, stack);
+        if (typeof raw === 'string') mark(literalExports, name, stack);
         if (output?.Condition === undefined) mark(alwaysExports, name, stack);
       }
     }
@@ -84,7 +84,7 @@ export function inferCrossStackDepsByStack<
         const literal = typeof value === 'string';
         const name = literal || unconditional ? staticCrossStackName(value, stack) : undefined;
         if (name !== undefined) {
-          const computed = computedExports.get(name);
+          const literalOwners = literalExports.get(name);
           const always = alwaysExports.get(name);
           // A match through a computed name adds an edge only between a reference and an export the
           // deploy always takes (else it can close a cycle with a declared dependency), and only to
@@ -92,11 +92,12 @@ export function inferCrossStackDepsByStack<
           const owners = (exporters.get(name) ?? []).filter(
             (s) =>
               s !== stack &&
-              ((literal && computed?.has(s) !== true) || (unconditional && always?.has(s) === true))
+              ((literal && literalOwners?.has(s) === true) ||
+                (unconditional && always?.has(s) === true))
           );
           found = preferRegion(owners, stack.region);
           if (found.length > 1) {
-            found = literal ? found.filter((s) => computed?.has(s) !== true) : [];
+            found = literal ? found.filter((s) => literalOwners?.has(s) === true) : [];
           }
         }
       } else {
@@ -180,7 +181,12 @@ function staticString(
   const entries = Object.entries(value as Record<string, unknown>);
   if (entries.length !== 1) return undefined;
   const [fn, arg] = entries[0]!;
-  if (fn === 'Ref') return typeof arg === 'string' ? staticRef(arg, scope) : undefined;
+  if (fn === 'Ref') {
+    if (typeof arg !== 'string') return undefined;
+    // A Number parameter is a number until Fn::Sub / Fn::Join turns it into text.
+    if (depth === 0 && parameterType(arg, scope) === 'Number') return undefined;
+    return staticRef(arg, scope);
+  }
   if (fn === 'Fn::Join') {
     if (!Array.isArray(arg) || arg.length !== 2 || typeof arg[0] !== 'string') return undefined;
     if (!Array.isArray(arg[1])) return undefined;
@@ -208,6 +214,14 @@ function staticString(
     return failed ? undefined : out;
   }
   return undefined;
+}
+
+function parameterType(name: string, scope: CrossStackNameScope): unknown {
+  const parameters = scope.template.Parameters as Record<string, unknown> | undefined;
+  const definition = parameters && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
+  return definition && typeof definition === 'object'
+    ? (definition as Record<string, unknown>)['Type']
+    : undefined;
 }
 
 function staticRef(name: string, scope: CrossStackNameScope): string | undefined {
@@ -288,7 +302,13 @@ function collectCrossStackRefs(
   }
 
   const below = unconditional && !('Fn::If' in obj);
-  for (const value of Object.values(obj)) {
+  const lookup = obj['Fn::FindInMap'];
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === 'Fn::FindInMap' && Array.isArray(lookup) && lookup.length > 3) {
+      // A found key leaves DefaultValue unevaluated.
+      lookup.forEach((arg, at) => collectCrossStackRefs(arg, onRef, below && at < 3));
+      continue;
+    }
     collectCrossStackRefs(value, onRef, below);
   }
 }

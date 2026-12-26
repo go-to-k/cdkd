@@ -31,7 +31,7 @@ const NAMES: unknown[] = [
   { 'Fn::Sub': ['${X}-Arn', { X: { Ref: 'Env' } }] },
   { 'Fn::Sub': '${!Literal}-${Env}' },
   { 'Fn::Join': ['-', [{ Ref: 'AWS::StackName' }, { Ref: 'Env' }, { Ref: 'Padded' }]] },
-  { Ref: 'Decimal' },
+  { Ref: 'Env' },
 ];
 
 describe('static cross-stack names agree with the deploy resolver (go-to-k/cdkd#9250)', () => {
@@ -48,6 +48,11 @@ describe('static cross-stack names agree with the deploy resolver (go-to-k/cdkd#
   it.each(NAMES.map((name) => [JSON.stringify(name), name]))('%s', async (_label, name) => {
     const expected = staticCrossStackName(name, { stackName: 'Producer', template });
     expect(expected).toBeDefined();
-    expect(String(await resolver.resolve(name, context))).toBe(expected);
+    expect(await resolver.resolve(name, context)).toBe(expected);
+  });
+
+  it('reads no name from a bare Ref to a Number parameter, which the deploy resolves to a number', async () => {
+    expect(staticCrossStackName({ Ref: 'Decimal' }, { stackName: 'Producer', template })).toBeUndefined();
+    expect(typeof (await resolver.resolve({ Ref: 'Decimal' }, context))).toBe('number');
   });
 });

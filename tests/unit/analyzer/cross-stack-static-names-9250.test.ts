@@ -173,6 +173,30 @@ describe('cross-stack edges over computed names (go-to-k/cdkd#9250)', () => {
     expect([...(inferCrossStackDepsByStack([p, c]).get(c) ?? [])]).toEqual([]);
   });
 
+  it('adds no edge from a computed name in a FindInMap DefaultValue, which a found key never evaluates', () => {
+    const p = producer({ 'Fn::Sub': '${AWS::StackName}-QueueArn' });
+    const c = consumer('x');
+    const props = (c.template.Resources as Record<string, { Properties: Record<string, unknown> }>)['P']!
+      .Properties;
+    props['Value'] = {
+      'Fn::FindInMap': ['M', 'k', 'v', { DefaultValue: { 'Fn::ImportValue': 'Producer-QueueArn' } }],
+    };
+    expect([...(inferCrossStackDepsByStack([p, c]).get(c) ?? [])]).toEqual([]);
+  });
+
+  it('keeps a literal edge when the same stack also exports the name under a computed spelling', () => {
+    const p = producer('Producer-QueueArn');
+    const outputs = p.template.Outputs as unknown as Record<string, Record<string, unknown>>;
+    outputs['Arn']!['Condition'] = 'On';
+    outputs['Other'] = {
+      Value: 'x',
+      Condition: 'Off',
+      Export: { Name: { 'Fn::Sub': '${AWS::StackName}-QueueArn' } },
+    };
+    const c = consumer('Producer-QueueArn');
+    expect([...(inferCrossStackDepsByStack([p, c]).get(c) ?? [])]).toEqual([p]);
+  });
+
   it('keeps the literal producer when a computed one exports the same name too', () => {
     const literal = { ...producer('Producer-QueueArn'), region: 'us-east-1' };
     const computed = { ...producer({ 'Fn::Sub': '${AWS::StackName}-QueueArn' }), region: 'us-west-2' };
