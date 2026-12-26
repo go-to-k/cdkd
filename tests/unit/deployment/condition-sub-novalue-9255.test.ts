@@ -5,7 +5,7 @@
  * conditions and plans from them: the resolver entry deploy calls, the deploy itself (no removal is
  * planned or sent) and `cdkd diff` (no DELETE, a warning naming the refusal).
  */
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
 
 const warns = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => {
@@ -144,33 +144,37 @@ describe('condition evaluation re-raises an AWS::NoValue Fn::Sub refusal (#9255)
 });
 
 describe('cdkd deploy plans no removal for a resource gated on such a condition (#9255)', () => {
-  const provider = {
-    create: vi.fn(),
-    update: vi.fn(),
-    delete: vi.fn(),
-    getAttribute: vi.fn(),
-    readCurrentState: vi.fn().mockResolvedValue(undefined),
-  };
-  const diffCalculator = {
-    calculateDiff: vi.fn(async () => new Map<string, ResourceChange>()),
-    hasChanges: vi.fn(() => true),
-    filterByType: vi.fn(() => []),
-  };
-  const stateBackend = {
-    getState: vi.fn(async () => ({ state: deployedState(), etag: 'etag-old' })),
-    saveState: vi.fn(async () => 'etag-new'),
-    loadRollbackJournal: vi.fn(async () => null),
-    purgeRollbackJournalVersions: vi.fn(async () => undefined),
-    rollbackJournalReadAbsent: vi.fn(() => false),
-    warmConnections: vi.fn(async () => undefined),
-    appendRollbackJournalSegment: vi.fn(async () => undefined),
-    deleteRollbackJournal: vi.fn(async () => undefined),
-  };
-
-  beforeEach(() => vi.clearAllMocks());
+  /** Built per test: a module-scope default would be wiped by `mockReset`. */
+  function doubles() {
+    return {
+      provider: {
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn(),
+        getAttribute: vi.fn(),
+        readCurrentState: vi.fn(async () => undefined),
+      },
+      diffCalculator: {
+        calculateDiff: vi.fn(async () => new Map<string, ResourceChange>()),
+        hasChanges: vi.fn(() => true),
+        filterByType: vi.fn(() => []),
+      },
+      stateBackend: {
+        getState: vi.fn(async () => ({ state: deployedState(), etag: 'etag-old' })),
+        saveState: vi.fn(async () => 'etag-new'),
+        loadRollbackJournal: vi.fn(async () => null),
+        purgeRollbackJournalVersions: vi.fn(async () => undefined),
+        rollbackJournalReadAbsent: vi.fn(() => false),
+        warmConnections: vi.fn(async () => undefined),
+        appendRollbackJournalSegment: vi.fn(async () => undefined),
+        deleteRollbackJournal: vi.fn(async () => undefined),
+      },
+    };
+  }
 
   for (const shape of SHAPES) {
     it(`deploy: ${shape.name}`, async () => {
+      const { provider, diffCalculator, stateBackend } = doubles();
       const engine = new DeployEngine(
         stateBackend as never,
         {
