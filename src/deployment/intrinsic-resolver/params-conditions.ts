@@ -20,6 +20,7 @@ import {
 import { displayMasked, logOperand, maskValueLeaves } from './masking-display.js';
 import { abandonedUnit } from './masking.js';
 import { isSelectOutOfBounds, isSubValueRefusal } from './string-functions.js';
+import { conditionSectionRefusal } from './condition-section-refusals.js';
 import {
   type AbandonedResolution,
   type ResolverContext,
@@ -200,6 +201,10 @@ export async function evaluateConditions(
 
   if (!templateConditions || typeof templateConditions !== 'object') {
     return conditions;
+  }
+  if (context.evaluateRefusedConditionSection !== true) {
+    const refusal = conditionSectionRefusal(context.template);
+    if (refusal !== undefined) throw refusal;
   }
 
   // Some callers pass no bag, and masking is a no-op without one. Keep the fallback bag private:

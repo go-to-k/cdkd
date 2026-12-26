@@ -63,7 +63,7 @@ if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/n
   echo "FAIL: state already exists at ${STATE_KEY} - clean up first." >&2
   exit 1
 fi
-for name in ReplicasIsZero RatioAsGiven RatioCanonical PaddedJoined PaddedMapped; do
+for name in ReplicasIsZero RatioAsGiven RatioCanonical PaddedJoined PaddedMapped UseBig ReadsBucket; do
   assert_gone "marker /cdkd-integ/${STACK}/${name} left by an earlier run - clean up first" \
     aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
 done
@@ -116,6 +116,53 @@ for name in PaddedJoined PaddedMapped; do
 done
 echo "    OK: Number parameter text served to Join / FindInMap"
 
+echo "==> Step 3d (LOAD-BEARING, #9391): a Conditions section CloudFormation refuses is refused, writing nothing"
+set +e
+CDKD_TEST_REFUSED_CONDITIONS=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
+REFUSED_RC=$?
+set -e
+if [ "${REFUSED_RC}" -eq 0 ]; then
+  echo "FAIL: deploy of a Conditions section using Fn::If and a resource reference exited 0" >&2
+  tail -60 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+for needle in 'condition UseBig uses Fn::If' 'condition ReadsBucket references resource'; do
+  if ! grep -qF "${needle}" "${DEPLOY_LOG}"; then
+    if grep -qF "Conditions section" "${DEPLOY_LOG}"; then
+      echo "FAIL: the refusal's wording drifted: '${needle}' not found" >&2
+    else
+      echo "FAIL: deploy failed for another reason than the Conditions refusal ('${needle}' not found)" >&2
+    fi
+    tail -60 "${DEPLOY_LOG}" >&2
+    exit 1
+  fi
+done
+for name in UseBig ReadsBucket; do
+  assert_gone "${name}Marker exists: the refused deploy provisioned a resource" \
+    aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
+done
+echo "    OK: deploy refused (rc ${REFUSED_RC}) naming both conditions; no marker written"
+
+echo "==> Step 3e: the stack still deploys once the refused conditions are gone"
+set +e
+node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes > "${DEPLOY_LOG}" 2>&1
+DEPLOY_RC=$?
+set -e
+if [ "${DEPLOY_RC}" -ne 0 ]; then
+  echo "FAIL: redeploy after the refused one exited ${DEPLOY_RC}" >&2
+  tail -60 "${DEPLOY_LOG}" >&2
+  exit 1
+fi
+for name in ReplicasIsZero RatioAsGiven PaddedJoined PaddedMapped; do
+  if ! aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}" >/dev/null 2>&1; then
+    echo "FAIL: ${name}Marker missing after the redeploy" >&2
+    exit 1
+  fi
+done
+echo "    OK: redeploy exited 0 with the earlier resources intact"
+
 echo "==> Step 4: destroy"
 set +e
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -134,7 +181,7 @@ assert_gone "state file still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "basic bucket ${BASIC_BUCKET} still exists after destroy" \
   aws s3api head-bucket --bucket "${BASIC_BUCKET}"
-for name in ReplicasIsZero RatioAsGiven PaddedJoined PaddedMapped; do
+for name in ReplicasIsZero RatioAsGiven PaddedJoined PaddedMapped UseBig ReadsBucket; do
   assert_gone "${name}Marker still exists after destroy" \
     aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
 done

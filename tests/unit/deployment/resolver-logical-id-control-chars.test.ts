@@ -428,7 +428,7 @@ describe('a template-declared PARAMETER or CONDITION name is sanitized too (#343
     expectSanitized(userLine ?? '', 'the parameter user-value debug line');
   });
 
-  it('sanitizes the undeclared-condition WARN, which prints at default verbosity', async () => {
+  it('sanitizes the undeclared-condition refusal (#9391)', async () => {
     resetAccountInfoCache();
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     const template = {
@@ -440,9 +440,10 @@ describe('a template-declared PARAMETER or CONDITION name is sanitized too (#343
       resolver.evaluateConditions({ template, resources: {} } as unknown as ResolverContext)
     );
 
-    const warn = got.lines.find((l) => l.includes('not found in template'));
-    expect(warn, `no undeclared-condition warn: ${JSON.stringify(got)}`).toBeDefined();
-    expectSanitized(warn ?? '', 'the undeclared-condition warn');
+    expect(got.error, `no undeclared-condition refusal: ${JSON.stringify(got)}`).toContain(
+      'references undeclared condition'
+    );
+    expectSanitized(got.error ?? '', 'the undeclared-condition refusal', 'il X');
   });
 
   it('sanitizes the condition-evaluated debug line', async () => {

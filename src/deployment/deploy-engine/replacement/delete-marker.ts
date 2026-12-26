@@ -17,6 +17,26 @@ export function isReplacementMarkerUnsaved(error: unknown): boolean {
   return error instanceof CdkdError && error.code === MARKER_UNSAVED;
 }
 
+/** The save naming the delete did not land, so no delete was sent. */
+export function replacementMarkerUnsaved(
+  by: 'replacement' | 'rollback',
+  stackName: string,
+  logicalId: string,
+  error: unknown
+): CdkdError {
+  const detail = asIsMessage(describeAwsFailure(error).detail);
+  return markDeleteChangedNothing(
+    markNonRetryable(
+      new CdkdError(
+        by === 'rollback'
+          ? safeMsg`Could not record in the state of ${stackName} that the rollback deletes a resource ${logicalId} names, so it was not deleted: ${detail}. State keeps its record.`
+          : safeMsg`Could not record in the state of ${stackName} that the replacement of ${logicalId} deletes its old resource, so it was not deleted: ${detail}. Re-run the deploy.`,
+        MARKER_UNSAVED
+      )
+    )
+  );
+}
+
 type MarkerHost = Pick<StackState, 'destroyUnsettled'>;
 
 /** `onStart` runs as the save builds its body: the ids pending then are the ones it writes. */
@@ -31,6 +51,7 @@ export class ReplacementDeleteMarking {
   private since: number | undefined;
   private readonly pending = new Set<string>();
   private readonly durable = new Set<string>();
+  private readonly repointed = new Set<string>();
   private readonly waiting = new Map<string, number>();
   private queued: Promise<void> | undefined;
   private readonly now: () => number;
@@ -79,22 +100,27 @@ export class ReplacementDeleteMarking {
         this.pending.delete(logicalId);
         this.apply();
       }
-      const detail = asIsMessage(describeAwsFailure(error).detail);
-      throw markDeleteChangedNothing(
-        markNonRetryable(
-          new CdkdError(
-            this.by === 'rollback'
-              ? safeMsg`Could not record in the state of ${this.stackName} that the rollback deletes a resource ${logicalId} names, so it was not deleted: ${detail}. State keeps its record.`
-              : safeMsg`Could not record in the state of ${this.stackName} that the replacement of ${logicalId} deletes its old resource, so it was not deleted: ${detail}. Re-run the deploy.`,
-            MARKER_UNSAVED
-          )
-        )
-      );
+      throw replacementMarkerUnsaved(this.by, this.stackName, logicalId, error);
     } finally {
       const left = (this.waiting.get(logicalId) ?? 1) - 1;
       if (left === 0) this.waiting.delete(logicalId);
       else this.waiting.set(logicalId, left);
     }
+  }
+
+  /** A saved record names the successor of `logicalId` while its old delete runs unmarked. */
+  noteRepointed(logicalId: string, repointed = true): void {
+    if (repointed) this.repointed.add(logicalId);
+    else this.repointed.delete(logicalId);
+  }
+
+  get canSave(): boolean {
+    return this.save !== undefined;
+  }
+
+  /** Resolves once the state as it stands is saved; `undefined` when no save is bound. */
+  saveNow(): Promise<void> | undefined {
+    return this.save?.(() => undefined);
   }
 
   /**
@@ -103,7 +129,8 @@ export class ReplacementDeleteMarking {
    * suspicion, which named the record replaced.
    */
   settle(logicalId: string, replaced = false): void {
-    if (!this.pending.delete(logicalId)) return;
+    const repointed = this.repointed.delete(logicalId);
+    if (!this.pending.delete(logicalId) && !repointed) return;
     this.durable.delete(logicalId);
     if (replaced) this.prior = withoutSuspect(this.prior, logicalId);
     this.apply();

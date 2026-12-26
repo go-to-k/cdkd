@@ -136,6 +136,7 @@ export async function parameterIndependentVerdicts(
       },
       resources: {},
       parameters: {},
+      evaluateRefusedConditionSection: true,
     });
     return Object.fromEntries(kept.map((name) => [name, evaluated[name]!]));
   } catch {

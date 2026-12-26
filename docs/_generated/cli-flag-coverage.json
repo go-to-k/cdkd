@@ -3853,6 +3853,7 @@
         "custom-resource-noecho-nested",
         "custom-resource-provider",
         "deletion-ordering-complex",
+        "destroy-force-quit-inflight",
         "destroy-interrupt",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",

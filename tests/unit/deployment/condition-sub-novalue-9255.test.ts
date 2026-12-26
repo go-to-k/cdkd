@@ -50,7 +50,8 @@ import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 
 const SSM = 'AWS::SSM::Parameter';
-const NO_VALUE_IF = { 'Fn::If': ['Never', 'x', { Ref: 'AWS::NoValue' }] };
+// Not an Fn::If selecting it: CloudFormation refuses any Fn::If inside Conditions (#9391).
+const NO_VALUE = { Ref: 'AWS::NoValue' };
 
 /** Each condition shape that reaches the refusal, directly or through another condition. */
 const SHAPES: ReadonlyArray<{ name: string; conditions: Record<string, unknown> }> = [
@@ -61,19 +62,17 @@ const SHAPES: ReadonlyArray<{ name: string; conditions: Record<string, unknown> 
     },
   },
   {
-    name: 'a variable-map value from an Fn::If selecting AWS::NoValue',
+    name: 'a variable-map value of AWS::NoValue',
     conditions: {
-      Never: { 'Fn::Equals': ['a', 'b'] },
-      Gate: { 'Fn::Equals': [{ 'Fn::Sub': ['v-${V}', { V: NO_VALUE_IF }] }, 'v-'] },
+      Gate: { 'Fn::Equals': [{ 'Fn::Sub': ['v-${V}', { V: NO_VALUE }] }, 'v-'] },
     },
   },
   {
     name: 'a list-valued variable before an AWS::NoValue one',
     conditions: {
-      Never: { 'Fn::Equals': ['a', 'b'] },
       Gate: {
         'Fn::Equals': [
-          { 'Fn::Sub': ['${L}-${V}', { L: { 'Fn::Split': [',', 'a,b'] }, V: NO_VALUE_IF }] },
+          { 'Fn::Sub': ['${L}-${V}', { L: { 'Fn::Split': [',', 'a,b'] }, V: NO_VALUE }] },
           'x',
         ],
       },

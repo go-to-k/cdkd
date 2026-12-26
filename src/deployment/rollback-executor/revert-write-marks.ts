@@ -35,6 +35,7 @@ export class RevertWriteMarks {
   /** Whether a revert puts a secret back: a nested stack may return it, or be passed it. */
   private movesSecret = false;
   private readonly nested = new Set<string>();
+  private readonly addressed = new Map<string, string>();
 
   /**
    * Read before the replay changes `resources`. `holds`: whether the replay still has values the
@@ -77,6 +78,7 @@ export class RevertWriteMarks {
       const held = this.pending.get(op.logicalId) ?? new Set<string>();
       for (const name of names) held.add(name);
       this.pending.set(op.logicalId, held);
+      this.addressed.set(op.logicalId, record.physicalId);
     }
   }
 
@@ -121,7 +123,11 @@ export class RevertWriteMarks {
     }
     for (const [logicalId, names] of this.pending) {
       const record = Object.hasOwn(out, logicalId) ? out[logicalId] : undefined;
-      if (record === undefined) continue;
+      // A record moved to a copy a replacing revert created names a resource holding these values.
+      if (record === undefined || record.physicalId !== this.addressed.get(logicalId)) {
+        this.marked.delete(logicalId);
+        continue;
+      }
       const earlier = unsettledPropertiesOf(record);
       this.marked.set(
         logicalId,

@@ -69,8 +69,9 @@ import {
   keptValueNote,
   substituteMarkedNoEchoLeaves,
 } from './replay-noecho.js';
-import { markedReplayDelete, replayReplaceHooks } from './replay-delete-marks.js';
+import { markedReplayDelete } from './replay-delete-marks.js';
 import { markLeftAsHeld } from './restored-producers.js';
+import { replayInUpdateRepoint } from './in-update-repoint.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import {
@@ -592,6 +593,14 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       ? await ccIdentifierFromSdkRecord(current)
       : current.physicalId;
   const owed = owedMarks();
+  let keptRecord: typeof restored | undefined;
+  const leftAsHeld = new Set(noEcho.substituted.map(({ coordinate }) => String(coordinate[0])));
+  const inUpdate = replayInUpdateRepoint({
+    ...{ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? restored },
+    ...{ ctx, hooks: s.movedIdCleanups, afterOp, secrets, stackName },
+    inlinePolicyClaimed: revertClaimed,
+    finish: (record) => markLeftAsHeld(op, record, leftAsHeld, s.result.putBack, current),
+  });
   const sendRevert = (desired: Record<string, unknown>) =>
     inOriginalPrefix(() =>
       updateWithRollbackRetry(
@@ -612,7 +621,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
             expectedRegion: ctx.region,
             replayingState: true,
             markAttempted: owed.markAttempted,
-            ...replayReplaceHooks(ctx.deleteMarks, op.logicalId),
+            ...inUpdate.hooks,
             ...restoredObservedContext(restored),
             ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
             recordedAttributes: current.attributes,
@@ -642,12 +651,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
     ...{ desired: resolvedProps, record: restored },
     ...{ isInterrupted, mask, logger },
-    send: sendRevert,
+    send: inUpdate.repoint.around(sendRevert),
     keep: (record) =>
-      keepRecordedCcRemovals({
+      (keptRecord = keepRecordedCcRemovals({
         ...{ logicalId: op.logicalId, resourceType: op.resourceType, restored: record, current },
         ...{ held: kept, viaCloudControl, warn: warnKept },
-      }),
+      })),
   }).catch((error: unknown) => {
     stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
     throw error;
@@ -764,7 +773,6 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
   } else {
-    const leftAsHeld = new Set(noEcho.substituted.map(({ coordinate }) => String(coordinate[0])));
     if (leftAsHeld.size > 0) (s.result.leftAsHeld ??= new Map()).set(op.logicalId, leftAsHeld);
     else (s.result.putBack ??= new Set()).add(op.logicalId);
     const left = markLeftAsHeld(

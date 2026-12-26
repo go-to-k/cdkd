@@ -104,7 +104,6 @@ const ENTRIES: Entry[] = [
   'recreate-flag',
   'update-unsupported-fallback',
   'provider-delete-first',
-  'provider-create-first',
 ];
 
 describe('a replacement deleting its old resource marks it first (go-to-k/cdkd#9227)', () => {
@@ -261,8 +260,9 @@ describe('a replacement deleting its old resource marks it first (go-to-k/cdkd#9
     expect(op).toMatchObject({ physicalId: 'Link-b', oldResourceMaySurvive: 'kept' });
   });
 
-  it('provider-create-first: an old copy a failed marker save kept journals as kept', async () => {
-    h.failSaveWhen = (state) => state.destroyUnsettled !== undefined;
+  it('provider-create-first: an old copy a failed re-point save kept journals as kept', async () => {
+    h.failSaveWhen = (state) =>
+      (state.supersededResources ?? []).some((entry) => entry.state.physicalId === 'Link-a');
     h.otherFailsAfter = true;
     await expect(h.deploy({ entry: 'provider-create-first' })).rejects.toThrow();
     expect(h.order).not.toContain('delete Link-a');

@@ -17,6 +17,7 @@ import fc from 'fast-check';
 import { CREDENTIAL_GETATT_ATTRIBUTES } from '../../../src/utils/credential-attributes.generated.js';
 import { MIN_NEEDLE_LENGTH } from '../../../src/deployment/secret-redaction/rules.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { conditionSectionRefusal } from '../../../src/deployment/intrinsic-resolver/condition-section-refusals.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 export const REGION = 'us-east-1';
@@ -478,6 +479,8 @@ export interface Case {
 export interface GenerateOptions {
   readonly sources: readonly Source[];
   readonly maxDepth: number;
+  /** The template's resources: a generated condition CloudFormation refuses is not generated. */
+  readonly resources: CloudFormationTemplate['Resources'];
 }
 
 /**
@@ -631,11 +634,25 @@ export function caseArb(opts: GenerateOptions): fc.Arbitrary<Case> {
     ),
   }));
 
+  // CloudFormation refuses a `Conditions` section using Fn::If, a cross-stack read, Fn::GetAZs or
+  // a resource reference (#9391); such a case would stop at that refusal and assert nothing.
+  const acceptedCond = tie.cond.filter(
+    (cond) =>
+      conditionSectionRefusal({
+        Conditions: {
+          IsYes: { 'Fn::Equals': ['a', 'a'] },
+          IsNo: { 'Fn::Equals': ['a', 'b'] },
+          Gen0: cond,
+          Gen1: cond,
+        },
+        Resources: opts.resources,
+      }) === undefined
+  );
   return fc
     .record({
       props: fc.array(fc.oneof(tie.str, tie.list), { minLength: 1, maxLength: 3 }),
-      gen0: tie.cond,
-      gen1: tie.cond,
+      gen0: acceptedCond,
+      gen1: acceptedCond,
     })
     .map(({ props, gen0, gen1 }) => ({
       properties: Object.fromEntries(props.map((p, i) => [`Prop${i}`, p])),

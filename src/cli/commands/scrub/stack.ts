@@ -1,3 +1,4 @@
+import { conditionSectionRefusal } from '../../../deployment/intrinsic-resolver/condition-section-refusals.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import type { getLogger } from '../../../utils/logger.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -348,11 +349,19 @@ export async function scrubStack(
     });
     // No cross-stack pre-pass over conditions: it needs `conditions` and could refuse the stack
     // over an untaken Fn::If branch.
+    // Scrub reads what an earlier deploy recorded, so it evaluates a refused section as before.
+    const sectionRefusal = conditionSectionRefusal(stack.template);
+    if (sectionRefusal !== undefined) {
+      logger.warn(
+        safeMsg`Stack ${shownStack}: ${sectionRefusal.message} cdkd deploy refuses this template.`
+      );
+    }
     try {
       const conditionContext: ResolverContext = {
         ...resolverContext(outputSecrets),
         recordedImports: [],
         recordedOutputReads: [],
+        evaluateRefusedConditionSection: true,
       };
       try {
         conditions = await resolver.evaluateConditions(conditionContext);

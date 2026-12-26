@@ -209,10 +209,8 @@ describe('computeStackDiff heals the resource diff and the Outputs pass (go-to-k
     expect(importCalls).toEqual([]);
   });
 
-  it('evaluates Conditions over the healed value, as the deploy engine does', async () => {
-    // CloudFormation itself refuses a resource attribute inside `Conditions`,
-    // but cdkd's evaluator resolves one, and the deploy engine puts its healer
-    // on the condition context too — so the preview must prune the same way.
+  it('refuses a resource attribute inside Conditions, as CloudFormation does (#9391)', async () => {
+    // CloudFormation: `Cannot reference resources in the Conditions block of the template`.
     const template: CloudFormationTemplate = {
       Conditions: {
         EndpointKnown: { 'Fn::Equals': [{ 'Fn::GetAtt': ['Db', 'Endpoint.Address'] }, ENDPOINT] },
@@ -226,12 +224,18 @@ describe('computeStackDiff heals the resource diff and the Outputs pass (go-to-k
         },
       },
     };
-    const run = (withHealer: boolean) =>
-      computeStackDiff(dbState(), template, 'us-east-1', 'S', fakeBackend({}), new DiffCalculator(), {
-        ...(withHealer && { attributeHealer: healerFor()('S', 'us-east-1') }),
-      });
-    expect((await run(true)).changes.get('Gated')?.changeType).toBe('CREATE');
-    expect((await run(false)).changes.get('Gated')).toBeUndefined();
+    const { changes, conditions } = await computeStackDiff(
+      dbState(),
+      template,
+      'us-east-1',
+      'S',
+      fakeBackend({}),
+      new DiffCalculator(),
+      { attributeHealer: healerFor()('S', 'us-east-1') }
+    );
+    expect(conditions).toBeUndefined();
+    expect(changes.get('Gated')?.changeType).toBe('CREATE');
+    expect(importCalls).toEqual([]);
   });
 
   // A record written before `AWS::SSM::Parameter.Arn` was recorded (#1824).

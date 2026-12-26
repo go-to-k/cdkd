@@ -296,6 +296,7 @@ interface Outcome {
   readonly captured: Captured[];
   /** The resolved properties per pass (undefined when the pass threw). */
   readonly values: Partial<Record<Pass, unknown>>;
+  readonly conditionsEvaluated: boolean;
 }
 
 async function runCase(c: Case, passes: readonly Pass[] = ['provisioning', 'comparison']): Promise<Outcome> {
@@ -345,7 +346,7 @@ async function runCase(c: Case, passes: readonly Pass[] = ['provisioning', 'comp
     captured.push({ pass, lines: run.lines });
     if (run.ok) values[pass] = run.result;
   }
-  return { captured, values };
+  return { captured, values, conditionsEvaluated: evaluated.ok };
 }
 
 interface Leak {
@@ -479,14 +480,18 @@ describe('no credential reaches a log line through any composition (go-to-k/cdkd
     const reachedIntrinsics = new Map<string, number>();
     const reachedSources = new Map<string, number>();
     let delivered = 0;
+    let sourcedConditions = 0;
     await fc.assert(
-      fc.asyncProperty(caseArb({ sources: world.sources, maxDepth: 4 }), async (c) => {
+      fc.asyncProperty(caseArb({ sources: world.sources, maxDepth: 4, resources: world.template.Resources }), async (c) => {
         intrinsicsOf(c, reachedIntrinsics);
         for (const s of sourcesOf(c, world.sources)) {
           reachedSources.set(s.kind, (reachedSources.get(s.kind) ?? 0) + 1);
         }
         const outcome = await runCase(c);
         if (world.sources.some((s) => carries(outcome, 'provisioning', s))) delivered += 1;
+        if (outcome.conditionsEvaluated && sourcesOf(c.conditions, world.sources).length > 0) {
+          sourcedConditions += 1;
+        }
         const leaks = leaksOf(outcome);
         if (leaks.length > 0) {
           throw new Error(`credential reached a log line:\n${JSON.stringify(leaks, null, 2)}`);
@@ -505,6 +510,8 @@ describe('no credential reaches a log line through any composition (go-to-k/cdkd
       expect(reachedSources.get(kind) ?? 0, `${kind} reached`).toBeGreaterThanOrEqual(5);
     }
     expect(delivered).toBeGreaterThanOrEqual(Math.floor(NUM_RUNS / 5));
+    // The condition evaluation saw a credential source, not only templates it refused (#9391).
+    expect(sourcedConditions).toBeGreaterThanOrEqual(Math.floor(NUM_RUNS / 40));
   }, SHRINK_BUDGET_MS);
 });
 

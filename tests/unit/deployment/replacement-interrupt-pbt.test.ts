@@ -123,7 +123,11 @@ describe('a killed replacement leaves no unmarked gone record (CdkdDestroyInterr
         numRuns: Number(process.env['CDKD_PBT_RUNS'] ?? 40),
       }
     );
-    // Every entry point reached a kill that left a record of a gone resource.
-    for (const entry of ENTRIES) expect(goneKept.get(entry) ?? 0, entry).toBeGreaterThanOrEqual(2);
+    // Every entry point reached a kill that left a record of a gone resource, but a provider's own
+    // create-first replacement, whose record names the copy before the old delete (#9386).
+    for (const entry of ENTRIES) {
+      if (entry === 'provider-create-first') expect(goneKept.get(entry) ?? 0, entry).toBe(0);
+      else expect(goneKept.get(entry) ?? 0, entry).toBeGreaterThanOrEqual(2);
+    }
   }, 120_000);
 });
