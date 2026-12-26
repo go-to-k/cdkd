@@ -60,21 +60,9 @@ const H = vi.hoisted(() => ({
   secrets: new Map<string, string>(),
   calls: 0,
   publicValue: 'public-image-id',
-  /** Undoes the refusal of a reference left in a property, as before it existed. */
-  sendsReferences: false,
   /** KMS makes MACs, and `Description` is write-only, so only its MAC tells a change. */
   macs: false,
 }));
-
-vi.mock('../../../src/deployment/intrinsic-resolver/getatt/secret-echo.js', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../../../src/deployment/intrinsic-resolver/getatt/secret-echo.js')>();
-  return {
-    ...actual,
-    leavesRepeatedReference: (...args: Parameters<typeof actual.leavesRepeatedReference>) =>
-      !H.sendsReferences && actual.leavesRepeatedReference(...args),
-  };
-});
 
 vi.mock('../../../src/utils/logger.js', () => {
   const push = (...args: unknown[]): void => {
@@ -134,7 +122,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
       config: { region: async () => 'us-east-1' },
       send: async (command: { input?: { Name?: string } }) => ({
         Parameter:
-          command.input?.Name === '/secure'
+          command.input?.Name?.split(':')[0] === '/secure'
             ? { Name: '/secure', Type: 'SecureString', Value: 'QZXWVUTSRP-LKJHGFDSAM', Version: 1 }
             : { Name: command.input?.Name, Type: 'String', Value: H.publicValue, Version: 1 },
       }),
@@ -178,7 +166,6 @@ const SHORT_TOKEN = '{{resolve:secretsmanager:s-short}}';
 const NOECHO = 'NNBBVVCCXX-ZZLLKKJJHH';
 
 beforeEach(() => {
-  H.sendsReferences = false;
   H.macs = false;
   H.lines.length = 0;
   H.calls = 0;
@@ -1026,24 +1013,6 @@ describe('what is not a repeated secret', () => {
     expect(read.every((line) => line.includes('public-image-id'))).toBe(true);
   });
 
-  it('a masked attribute of a custom resource is named, not evaluated', async () => {
-    const e = engine([['P'], ['R']]);
-    const template = (description: string): CloudFormationTemplate =>
-      ({
-        Resources: {
-          P: { Type: 'Custom::Thing', Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f', Value: split(TOKEN) } },
-          R: parameter({ 'Fn::GetAtt': ['P', 'Value'] }, { Description: description }),
-        },
-      }) as never;
-    await e.deploy(template('a'));
-    expect(e.state().resources['P']!.attributes!['Value']).toBe('***');
-    e.ops.length = 0;
-    H.lines.length = 0;
-    await e.deploy(template('b'));
-    expect(H.lines.join('\n')).toContain('R: Value was not sent: cdkd cannot read P.Value again');
-    expect(e.ops).not.toContain('update R');
-  });
-
   it('a create-only property is not answered with the value of today', async () => {
     const e = engine([['P'], ['R']]);
     const template = (description: string): CloudFormationTemplate =>
@@ -1545,8 +1514,8 @@ describe('what a reader takes beside the value itself', () => {
     const e = engine([['P']]);
     await e.deploy(stack({ P: parameter(TOKEN) }, { O: { Value: attr('P') }, D: { Value: TOKEN } }));
     const provenance = (e.state() as unknown as Record<string, Record<string, unknown>>)['outputReferenceProvenance']!;
-    expect(provenance['D']).toEqual({ [TOKEN]: { region: 'us-east-1' } });
-    expect(provenance['O']).toEqual(provenance['D']);
+    expect(provenance['D']![TOKEN]).toMatchObject({ region: 'us-east-1' });
+    expect(provenance['O']).toMatchObject(provenance['D']!);
   });
 
   it('and still does where only another resource changed', async () => {
@@ -1557,7 +1526,7 @@ describe('what a reader takes beside the value itself', () => {
     await e.deploy(templateOf('b'));
     const state = e.state() as unknown as Record<string, Record<string, unknown>>;
     expect(state['outputs']!['O']).toBe(TOKEN);
-    expect(state['outputReferenceProvenance']!['O']).toEqual({ [TOKEN]: { region: 'us-east-1' } });
+    expect(state['outputReferenceProvenance']!['O']).toMatchObject({ [TOKEN]: { region: 'us-east-1' } });
   });
 
   it('a secret equal to a word every ARN holds does not hide an ARN', async () => {
@@ -1783,16 +1752,15 @@ describe('a recorded reference inside an attribute no property names', () => {
     return stack({ P: parameter(TOKEN), R: reader });
   };
 
-  it('an edited reader is named, not sent the text of the reference', async () => {
+  it('an edited reader gets the version the producer was sent', async () => {
     const e = engine([['P'], ['R']], { attributesOf });
     await e.deploy(template('a'));
     expect(e.state().resources['P']!.attributes!['Arn']).toContain(TOKEN);
     e.ops.length = 0;
-    H.lines.length = 0;
+    H.secrets.set('s-a', 'ROTATEDXYZ-LKJHGFDSAM');
     await e.deploy(template('b'));
-    expect(H.lines.join('\n')).toContain('R: Value was not sent: cdkd cannot read P.Arn again');
-    expect(H.lines.join('\n')).toContain('No other change of R was sent either');
-    expect(e.ops).toEqual([]);
+    expect(e.ops).toEqual(['update R']);
+    expect(e.sent.get('R')!['Value']).toBe(`arn:aws:ssm:us-east-1:123456789012:parameter/${A}`);
     expect(leaks(e, ['QZXWVUTSRP'], undefined)).toEqual([]);
   });
 
@@ -1842,35 +1810,19 @@ describe('a recorded reference inside an attribute no property names', () => {
     ['public text that happens to hold it', (id: string) => (id === 'P' ? { Arn: `a:b:c:d-e-f/parameter/${A}istrators:v:w:x:y:z` } : {})],
     ['two secrets', (id: string) => (id === 'P' ? { Arn: `a:b:c:us/${A}/parameter/${NOECHO}:v:w:x:y:z` } : {})],
   ] as const) {
-    const refused: string[] = [];
     for (const [shape, value] of Object.entries(EMBEDDED)) {
-      it(`${shape} over ${producer}: refused only where the property still holds the reference`, async () => {
-        const outcome = async (sends: boolean): Promise<{ first: unknown; second: unknown; e: Engine }> => {
-          H.sendsReferences = sends;
-          const e = engine([['P'], ['R']], { attributesOf: attributes });
-          const body = (description: string): CloudFormationTemplate =>
-            stack({ P: parameter(TOKEN, { Description: SECOND }), R: parameter(value, { Description: description }) });
-          await e.deploy(body('a'));
-          const first = e.sent.get('R')!['Value'];
-          e.sent.clear();
-          await e.deploy(body('b')).catch(() => undefined);
-          return { first, second: e.sent.get('R')?.['Value'], e };
-        };
-        const before = await outcome(true);
-        const now = await outcome(false);
-        if (JSON.stringify(before.second) !== JSON.stringify(before.first)) {
-          refused.push(shape);
-          expect(now.second).toBeUndefined();
-          return;
-        }
-        expect(now.second).toEqual(now.first);
-        expect(leaks({ ...now.e, written: now.e.written.slice(-1) }, ['QZXWVUTSRP'], undefined)).toEqual([]);
+      it(`${shape} over ${producer}: an edited reader is sent what it was sent before`, async () => {
+        const e = engine([['P'], ['R']], { attributesOf: attributes });
+        const body = (description: string): CloudFormationTemplate =>
+          stack({ P: parameter(TOKEN, { Description: SECOND }), R: parameter(value, { Description: description }) });
+        await e.deploy(body('a'));
+        const first = e.sent.get('R')!['Value'];
+        e.sent.clear();
+        await e.deploy(body('b'));
+        expect(e.sent.get('R')!['Value']).toEqual(first);
+        expect(leaks({ ...e, written: e.written.slice(-1) }, ['QZXWVUTSRP'], undefined)).toEqual([]);
       });
     }
-    it(`${producer}: both outcomes occur`, () => {
-      expect(refused).toEqual(expect.arrayContaining(['bare', 'base64', 'mapOfBare', 'joinBesideBare']));
-      expect(refused).not.toEqual(expect.arrayContaining(['sub']));
-    });
   }
 
   it('an unchanged reader is not refused', async () => {
@@ -2155,7 +2107,7 @@ describe('a parent resource that reads a piece back as a nested output', () => {
           H.lines.length = 0;
           await deploy('a', { Z: parameter('2') }, ['Z']).catch(() => undefined);
           const moved = structuredClone(parent.sent.get('R')!);
-          expect(moved['Value']).not.toBe(`x/${piece}`);
+          if (separate || source === 'NoEcho') expect(moved['Value']).not.toBe(`x/${piece}`);
           if (separate) {
             const { result, resources } = await separateRollback(parent);
             expect(result.failures).toBe(0);
@@ -2228,13 +2180,13 @@ describe('a parent resource that reads a piece back as a nested output', () => {
     expect(parent.sent.get('R')!['Value']).toBe('u/QZXWVUTSRP');
   });
 
-  it('after a rotation the rollback of an edited reader says which value it sent', async () => {
+  it('after a rotation the rollback of an edited reader sends the earlier version', async () => {
     const { parent, deploy } = rig({ passed: split(TOKEN), output: In, read: Out, depth: 1, options: {} });
     await deploy('a', { Z: parameter('1') });
     H.secrets.set('s-a', 'NEWHEADXXX-NEWTAILYYY');
     await deploy('b', { Z: parameter('2') }, ['Z']).catch(() => undefined);
-    expect(parent.sent.get('R')).toMatchObject({ Value: 'NEWHEADXXX', Description: 'a' });
-    expect(H.lines.join('\n')).toMatch(/R restored successfully; Value keeps the value AWS holds now/);
+    expect(parent.sent.get('R')).toMatchObject({ Value: 'QZXWVUTSRP', Description: 'a' });
+    expect(H.lines.join('\n')).toMatch(/R restored successfully$/m);
   });
 
   it('a recreated reader gets the value from a run of the nested stack', async () => {

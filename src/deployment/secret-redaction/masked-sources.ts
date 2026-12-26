@@ -41,7 +41,9 @@ export function noteReferenceSource(
 ): void {
   if (text === '') return;
   whole.add(text);
-  if (version === undefined) return;
+  // A name part may be a short `NoEcho` value, which no needle finds.
+  if (version === undefined || ref.split(/[^A-Za-z0-9]+/).some((part) => unsourced.has(part)))
+    return;
   noteSecretSource(text, { ref, version, ...(region !== undefined && { region }) });
 }
 

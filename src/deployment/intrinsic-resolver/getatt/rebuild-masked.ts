@@ -16,8 +16,9 @@ import {
   type ResolverContext,
 } from '../context.js';
 import { resolveDynamicReferences } from '../dynamic-refs.js';
-import { logOperand } from '../masking-display.js';
-import { carryStoredForm } from './secret-echo.js';
+import { displayLeaf, logOperand } from '../masking-display.js';
+import { reresolveRecordedReferences } from './reresolve.js';
+import { carryStoredForm, leavesRepeatedReference } from './secret-echo.js';
 
 /**
  * The value of an attribute the record masks, from the secret version its producer was sent.
@@ -62,6 +63,14 @@ export async function rebuildMaskedAttribute(
       noteSecretSource(text, source);
       value = withLeaf(value, path.slice(2), text);
     }
+    value = await reresolveRecordedReferences(
+      resolver,
+      value,
+      logicalId,
+      { ...rest, recordedSecretValues: own },
+      `${logicalId}.${displayLeaf(resolver, attributeName, context)}`,
+      undefined
+    );
   } catch (error) {
     if (isDeliberateResolutionRefusal(error)) throw error;
     const shown = { ...rest, recordedSecretValues: own };
@@ -70,6 +79,7 @@ export async function rebuildMaskedAttribute(
     );
     return undefined;
   }
+  if (leavesRepeatedReference(value, context)) return undefined;
   carryStoredForm(resolver, value, recorded, undefined, own, bag, context, sourceKey, true);
   return { value };
 }
