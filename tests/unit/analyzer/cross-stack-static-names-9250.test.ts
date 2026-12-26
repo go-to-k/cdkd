@@ -150,6 +150,27 @@ describe('cross-stack edges over computed names (go-to-k/cdkd#9250)', () => {
     expect([...(inferCrossStackDepsByStack([east, west, pinned]).get(pinned) ?? [])]).toEqual([east]);
   });
 
+  it('adds no edge to a computed export of a conditional output, but keeps a literal one', () => {
+    const conditional = (name: unknown) => {
+      const p = producer(name);
+      const outputs = p.template.Outputs as unknown as Record<string, Record<string, unknown>>;
+      outputs['Arn']!['Condition'] = 'On';
+      return p;
+    };
+    const c = consumer('Producer-QueueArn');
+    const computed = conditional({ 'Fn::Sub': '${AWS::StackName}-QueueArn' });
+    expect([...(inferCrossStackDepsByStack([computed, c]).get(c) ?? [])]).toEqual([]);
+    const literal = conditional('Producer-QueueArn');
+    expect([...(inferCrossStackDepsByStack([literal, c]).get(c) ?? [])]).toEqual([literal]);
+  });
+
+  it('keeps the literal producer when a computed one exports the same name too', () => {
+    const literal = { ...producer('Producer-QueueArn'), region: 'us-east-1' };
+    const computed = { ...producer({ 'Fn::Sub': '${AWS::StackName}-QueueArn' }), region: 'us-west-2' };
+    const agnostic = { ...consumer('Producer-QueueArn'), region: undefined };
+    expect([...(inferCrossStackDepsByStack([literal, computed, agnostic]).get(agnostic) ?? [])]).toEqual([literal]);
+  });
+
   it('destroy hands its cross-stack scan each stack synthesized region', () => {
     const source = readFileSync(
       fileURLToPath(new URL('../../../src/cli/commands/destroy/select-targets.ts', import.meta.url)),

@@ -50,6 +50,8 @@ export function inferCrossStackDepsByStack<
     if (!outputs) continue;
     for (const output of Object.values(outputs)) {
       const raw = output?.Export?.Name;
+      // A conditional output may publish nothing: only a literal name keeps its old edge there.
+      if (typeof raw !== 'string' && output?.Condition !== undefined) continue;
       const name = staticCrossStackName(raw, stack);
       if (name !== undefined && name !== '') {
         const list = exporters.get(name) ?? [];
@@ -86,8 +88,9 @@ export function inferCrossStackDepsByStack<
             (s) => s !== stack && (unconditional || (literal && computed?.has(s) !== true))
           );
           found = preferRegion(owners, stack.region);
-          const viaComputed = !literal || found.some((s) => computed?.has(s) === true);
-          if (viaComputed && found.length > 1) found = [];
+          if (found.length > 1) {
+            found = literal ? found.filter((s) => computed?.has(s) !== true) : [];
+          }
         }
       } else {
         if (
