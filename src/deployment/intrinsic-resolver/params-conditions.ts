@@ -220,7 +220,7 @@ export async function evaluateConditions(
   const conditionContext: ResolverContext = {
     ...maskingContext,
     ...(conditionParameters !== context.parameters && { parameters: conditionParameters! }),
-    ...(heldTexts.size > 0 && { heldParameterTexts: heldTexts }),
+    heldParameterTexts: heldTexts,
   };
 
   const inProgress = new Set<string>();

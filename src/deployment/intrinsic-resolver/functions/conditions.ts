@@ -78,8 +78,8 @@ export async function resolveEquals(
 
   const held = context.heldParameterTexts;
   const result = sameConditionOperand(
-    heldOperandText(value1, held) ?? resolved1,
-    heldOperandText(value2, held) ?? resolved2
+    heldOperandText(value1, held, context.parameters) ?? resolved1,
+    heldOperandText(value2, held, context.parameters) ?? resolved2
   );
 
   resolver.logger.debug(

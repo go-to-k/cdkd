@@ -111,10 +111,19 @@ export function heldParameterTexts(
   return held;
 }
 
-/** A `Ref` to a held parameter, or a literal-index `Fn::Select` over one, compares by its text. */
+function indexPosition(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isInteger(value) && value >= 0 ? value : undefined;
+  return typeof value === 'string' && /^(0|[1-9]\d*)$/.test(value) ? Number(value) : undefined;
+}
+
+/**
+ * A `Ref` to a held parameter, or an `Fn::Select` over one at a literal or parameter index,
+ * compares by its text. Nothing is resolved again: an index read from AWS would be read twice.
+ */
 export function heldOperandText(
   operand: unknown,
-  held: ReadonlyMap<string, string | readonly string[]> | undefined
+  held: ReadonlyMap<string, string | readonly string[]> | undefined,
+  parameters: Readonly<Record<string, unknown>> | undefined
 ): string | readonly string[] | undefined {
   if (held === undefined || held.size === 0) return undefined;
   if (operand === null || typeof operand !== 'object' || Array.isArray(operand)) return undefined;
@@ -124,7 +133,13 @@ export function heldOperandText(
   const select = record['Fn::Select'];
   if (!Array.isArray(select) || select.length !== 2) return undefined;
   const [index, list] = select as [unknown, unknown];
-  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) return undefined;
-  const ref = heldOperandText(list, held);
-  return Array.isArray(ref) ? (ref as readonly string[])[index] : undefined;
+  const texts = heldOperandText(list, held, parameters);
+  if (!Array.isArray(texts)) return undefined;
+  const ref = (index as { Ref?: unknown } | null)?.Ref;
+  const at = indexPosition(
+    typeof ref === 'string' && parameters !== undefined && Object.hasOwn(parameters, ref)
+      ? parameters[ref]
+      : index
+  );
+  return at === undefined ? undefined : (texts as readonly string[])[at];
 }

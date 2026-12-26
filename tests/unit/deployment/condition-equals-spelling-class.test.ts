@@ -70,6 +70,8 @@ const KINDS: ReadonlyArray<readonly [string, unknown, string]> = [
   ['string "1.0"', '1.0', '1.0'],
   ['string "1"', '1', '1'],
   ['List<Number> member given "01"', { 'Fn::Select': [0, { Ref: 'NumsPad' }] }, '01'],
+  ['List<Number> member at a Ref index', { 'Fn::Select': [{ Ref: 'Str' }, { Ref: 'NumsPad' }] }, '01'],
+  ['List<Number> member at a string index', { 'Fn::Select': ['0', { Ref: 'NumsPad' }] }, '01'],
   ['String given "0"', { Ref: 'Str' }, '0'],
   ['List<Number> member', { 'Fn::Select': [0, { Ref: 'Nums' }] }, '1.50'],
   ['List<Number> member after a space', { 'Fn::Select': [1, { Ref: 'Nums' }] }, '2.50'],
