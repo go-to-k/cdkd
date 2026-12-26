@@ -92,6 +92,8 @@ export function driver(
     /** The automatic rollback's shape: one shared queue, no loaded superseded list. */
     automatic?: boolean;
     failSave?: boolean;
+    /** 1-based calls of the driver's throwing save that fail. */
+    failSaves?: number[];
   } = {}
 ) {
   const host: Pick<StackState, 'destroyUnsettled'> = {};
@@ -110,11 +112,15 @@ export function driver(
     store.saved = body();
     kills.push({ at, saved: store.saved, live: new Set(live) });
   };
+  let calls = 0;
   const marks = replayDeleteMarks(
     host,
     async (onStart) => {
       onStart();
-      if (opts.failSave === true) throw new Error('SlowDown: the state was not saved');
+      calls++;
+      if (opts.failSave === true || opts.failSaves?.includes(calls)) {
+        throw new Error('SlowDown: the state was not saved');
+      }
       save('marker save');
     },
     'S'
@@ -159,7 +165,9 @@ export function driver(
     opts.unlisted === true ? {} : segmentCleanupOptions(opts.automatic === true, pending, base);
   const run = (ops: CompletedOperation[]) =>
     replayRollback(ops, state, 'S', ctx, { afterOp, ...cleanup });
-  return { ctx, run, kills, deleted, provider, store, base, pending };
+  /** A later step's save of the same run. */
+  const saveAgain = (): void => save('later save');
+  return { ctx, run, kills, deleted, provider, store, base, pending, saveAgain };
 }
 
 export function namedIds(saved: Pick<StackState, 'resources' | 'supersededResources'>): Set<string> {

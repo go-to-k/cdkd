@@ -66,8 +66,12 @@ export async function repointBeforeNewCopyDelete(
     drop(entry);
     for (const row of oldCopyEntries) record(row);
   };
-  stateResources[op.logicalId] = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
-  record(entry);
+  const repointed = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
+  const repoint = (): void => {
+    stateResources[op.logicalId] = repointed;
+    record(entry);
+  };
+  repoint();
   const marks = ctx.deleteMarks;
   const saveNow = marks?.saveNow;
   if (saveNow === undefined) {
@@ -94,12 +98,14 @@ export async function repointBeforeNewCopyDelete(
     undo: async (error) => {
       putBack();
       if (marks === undefined || saveNow === undefined) return;
-      // The marker names the record again unless the delete changed nothing; a save that does not
-      // land leaves the re-point save, where both copies are named.
+      // The marker names the record again unless the delete changed nothing. A save that does not
+      // land leaves the re-point save in S3: keep it in memory too, so later saves name both copies.
       try {
         if (!deleteChangedNothing(error)) await marks.beforeDelete(op.logicalId);
         await saveNow();
       } catch (saveError) {
+        marks.settle(op.logicalId);
+        repoint();
         logger.warn(
           safeMsg`  Rollback: could not save the state of ${stackName} after ${shownLogicalId(op.logicalId)}'s new resource ` +
             safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}) was not deleted: ` +

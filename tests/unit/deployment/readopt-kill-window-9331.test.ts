@@ -121,6 +121,16 @@ describe('a killed re-adopt leaves every live copy named (#9331)', () => {
     });
   }
 
+  it('an undo save that does not land keeps both copies named in every later save', async () => {
+    const state = { Topic: rec(NEW) };
+    const d = driver(new Set([OLD, NEW]), state, { failSaves: [2, 3], deleteError: failing() });
+    const result = await d.run([readoptOp('kept')]);
+    expect(result.failures).toBe(1);
+    d.saveAgain();
+    expect(d.store.saved.resources['Topic']?.physicalId).toBe(OLD);
+    expect(supersededResourcesOf(d.store.saved).map((e) => e.state.physicalId)).toEqual([NEW]);
+  });
+
   it('a delete that changed nothing saves the record back unmarked', async () => {
     const d = driver(new Set([OLD, NEW]), { Topic: rec(NEW) }, {
       deleteError: markDeleteChangedNothing(failing()),
