@@ -44,15 +44,22 @@ export function inferCrossStackDepsByStack<
   const wantImportValue = kinds.includes('ImportValue');
   const wantGetStackOutput = kinds.includes('GetStackOutput');
   const exporters = new Map<string, T[]>();
+  const computedExports = new Map<string, Set<T>>();
   for (const stack of stacks) {
     const outputs = stack.template.Outputs;
     if (!outputs) continue;
     for (const output of Object.values(outputs)) {
-      const name = staticCrossStackName(output?.Export?.Name, stack);
+      const raw = output?.Export?.Name;
+      const name = staticCrossStackName(raw, stack);
       if (name !== undefined && name !== '') {
         const list = exporters.get(name) ?? [];
         if (!list.includes(stack)) list.push(stack);
         exporters.set(name, list);
+        if (typeof raw !== 'string') {
+          const computed = computedExports.get(name) ?? new Set<T>();
+          computed.add(stack);
+          computedExports.set(name, computed);
+        }
       }
     }
   }
@@ -69,15 +76,18 @@ export function inferCrossStackDepsByStack<
       let found: T[] = [];
       if (kind === 'ImportValue') {
         if (!wantImportValue) return;
-        // A computed name in a branch the deploy may not take must not add an edge: it can close a
-        // cycle with a declared dependency.
-        const name =
-          typeof value === 'string' || unconditional
-            ? staticCrossStackName(value, stack)
-            : undefined;
+        const literal = typeof value === 'string';
+        const name = literal || unconditional ? staticCrossStackName(value, stack) : undefined;
         if (name !== undefined) {
-          const owners = (exporters.get(name) ?? []).filter((s) => s !== stack);
+          const computed = computedExports.get(name);
+          // A match through a computed name adds an edge only from a reference the deploy always
+          // takes (it can close a cycle with a declared dependency), and only to one producer.
+          const owners = (exporters.get(name) ?? []).filter(
+            (s) => s !== stack && (unconditional || (literal && computed?.has(s) !== true))
+          );
           found = preferRegion(owners, stack.region);
+          const viaComputed = !literal || found.some((s) => computed?.has(s) === true);
+          if (viaComputed && found.length > 1) found = [];
         }
       } else {
         if (

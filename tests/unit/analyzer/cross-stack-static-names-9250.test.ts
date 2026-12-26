@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vite-plus/test';
 import {
   importedExportNames,
@@ -103,14 +105,59 @@ describe('cross-stack edges over computed names (go-to-k/cdkd#9250)', () => {
     expect(importedExportNames(c)).toEqual({ names: new Set(['dev-QueueArn']), unresolved: false });
   });
 
-  it('adds no edge for a computed import the deploy may not take, but counts it as possibly importing anything', () => {
-    const p = producer('dev-QueueArn');
-    const c = consumer(
-      { 'Fn::If': ['On', { 'Fn::Sub': '${Env}-QueueArn' }, 'Other'] },
-      { Env: { Type: 'String', Default: 'dev' } }
+  const branched = (imported: unknown, parameters?: Record<string, unknown>) => ({
+    stackName: 'Consumer',
+    region: 'us-east-1',
+    template: {
+      ...(parameters && { Parameters: parameters }),
+      Conditions: { On: { 'Fn::Equals': ['a', 'b'] } },
+      Resources: {
+        P: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: {
+            Type: 'String',
+            Value: { 'Fn::If': ['On', { 'Fn::ImportValue': imported }, 'x'] },
+          },
+        },
+      },
+    } as unknown as CloudFormationTemplate,
+  });
+
+  it('adds no edge for an import under Fn::If when either name is computed, but counts the import', () => {
+    const env = { Env: { Type: 'String', Default: 'dev' } };
+    const computedImport = branched({ 'Fn::Sub': '${Env}-QueueArn' }, env);
+    expect([...(inferCrossStackDepsByStack([producer('dev-QueueArn'), computedImport]).get(computedImport) ?? [])]).toEqual([]);
+    expect(importedExportNames(computedImport).names.has('dev-QueueArn')).toBe(true);
+
+    const literalImport = branched('Producer-QueueArn');
+    const computedExport = producer({ 'Fn::Sub': '${AWS::StackName}-QueueArn' });
+    expect([...(inferCrossStackDepsByStack([computedExport, literalImport]).get(literalImport) ?? [])]).toEqual([]);
+    expect(importedExportNames(literalImport).names.has('Producer-QueueArn')).toBe(true);
+  });
+
+  it('keeps the edge of a literal import under Fn::If to a literal export, as before', () => {
+    const p = producer('Producer-QueueArn');
+    const c = branched('Producer-QueueArn');
+    expect([...(inferCrossStackDepsByStack([p, c]).get(c) ?? [])]).toEqual([p]);
+  });
+
+  it('adds no edge through a computed name that two producers in other regions export', () => {
+    const east = { ...producer({ 'Fn::Sub': '${AWS::StackName}-QueueArn' }), region: 'us-east-1' };
+    const west = { ...producer({ 'Fn::Sub': '${AWS::StackName}-QueueArn' }), region: 'us-west-2' };
+    const agnostic = { ...consumer('Producer-QueueArn'), region: undefined };
+    expect([...(inferCrossStackDepsByStack([east, west, agnostic]).get(agnostic) ?? [])]).toEqual([]);
+    const pinned = consumer('Producer-QueueArn');
+    expect([...(inferCrossStackDepsByStack([east, west, pinned]).get(pinned) ?? [])]).toEqual([east]);
+  });
+
+  it('destroy hands its cross-stack scan each stack synthesized region', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../src/cli/commands/destroy/select-targets.ts', import.meta.url)),
+      'utf8'
     );
-    expect([...(inferCrossStackDepsByStack([p, c]).get(c) ?? [])]).toEqual([]);
-    expect(importedExportNames(c).unresolved).toBe(true);
+    expect(source).toMatch(
+      /synthScanStacks = result\.stacks\.map\(\(s\) => \(\{\s*stackName: s\.stackName,\s*template: s\.template,\s*\.\.\.\(s\.region && \{ region: s\.region \}\),\s*\}\)\);/
+    );
   });
 
   it('orders by a region-based name when the scan stacks carry their region, as destroy passes them', () => {

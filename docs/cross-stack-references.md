@@ -170,8 +170,9 @@ cdkd orders a consumer after a producer when the consumer depends on it
 (`addDependency`), or when the `Fn::ImportValue` name matches the producer's
 `Export.Name`. Either name may be a literal, or an `Fn::Sub` / `Fn::Join` over
 parameter defaults, `AWS::StackName`, and `AWS::Region` of a stack with an
-explicit env; a computed import orders only outside `Fn::If` and conditional
-resources. A name that needs anything else (an attribute, an SSM parameter, a
+explicit env. When either name is computed, only an import in the properties
+of a resource with no `Condition`, outside `Fn::If`, orders the pair, and only
+when one producer of the consumer's region exports that name. A name that needs anything else (an attribute, an SSM parameter, a
 dynamic reference, `AWS::AccountId`, the region of an env-agnostic stack) gives
 no order. A consumer
 of the run that nothing orders after the producer would deploy at the same time
