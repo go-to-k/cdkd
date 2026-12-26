@@ -185,15 +185,36 @@ describe('listedCopyReaders', () => {
     ).toEqual([]);
   });
 
-  it('counts a row sharing only its id with the old record: it carries the newer record', () => {
-    const forward = { ...row('R', 'r-1', ['T']), state: { ...rec('r-1', ['T']), properties: { DisplayName: 'r-forward' } } };
-    expect(listedCopyReaders('T', [forward], state, new Map([['R', rec('r-1')]]))).toEqual(['R']);
+  it('reads no dependency from a malformed list', () => {
+    expect(
+      listedCopyReaders('T', [row('L', 'l-new', 'T'), row('M', 'm-new', null)], state, new Map())
+    ).toEqual([]);
+  });
+});
+
+describe('which old copies a rollback takes back (#9390)', () => {
+  it("skips a replaced op's deferred old copy whose saved properties were rewritten", async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'deferred',
+      shape: 'restored',
+      automatic: false,
+      normalizedRow: true,
+    });
+    expect(run.deleted).toContain(T_NEW);
   });
 
-  it('reads no dependency from a malformed list', () => {
-    expect(listedCopyReaders('T', [row('L', 'l-new', 'T'), row('M', 'm-new', null)], state, new Map())).toEqual(
-      []
-    );
+  it("counts the id an in-place update kept, which the rollback moves off: it carries the forward record", async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      movedInPlace: true,
+    });
+    expect(run.state['L']?.physicalId).toBe('l-moved');
+    expect(run.deleted).not.toContain(T_NEW);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
   });
 });
 

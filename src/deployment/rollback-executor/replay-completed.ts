@@ -226,10 +226,11 @@ export async function replayRollbackUnbound(
   for (const [id, refs] of orphanedReaderRefs(operations, stateResources, orphanLogicalIds)) {
     orphanedReaders.set(id, new Set([...(orphanedReaders.get(id) ?? []), ...refs]));
   }
-  // The old copies this replay takes back: their entries are not left for the next deploy.
+  // The old copies a replacement this replay reverses takes back: they predate this deploy's copies.
+  // An in-place update's id the rollback moves off is not one: its entry carries the newer record.
   const restoredRecords = new Map(
     operations.flatMap((op) =>
-      op.changeType === 'UPDATE' && op.previousState !== undefined
+      isReplacementOp(op) && op.previousState !== undefined
         ? [[op.logicalId, op.previousState] as const]
         : []
     )

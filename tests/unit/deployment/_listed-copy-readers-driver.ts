@@ -94,6 +94,13 @@ export interface Scenario {
   deleteFirst?: boolean;
   /** With the `deferred` source: L's re-adopt cannot delete its new copy. */
   readoptFails?: boolean;
+  /** With the `deferred` source: the listed row's saved properties differ from the journal's. */
+  normalizedRow?: boolean;
+  /**
+   * With the `loaded` source: L's update kept its id `l-1`, whose listed row carries the forward
+   * record, and the rollback's update moves L to another id.
+   */
+  movedInPlace?: boolean;
 }
 
 export const T_NEW = 't-new';
@@ -153,7 +160,19 @@ export async function runScenario(sc: Scenario) {
   const failFor = new Set<string>();
   let undoSaveFails = false;
   let failNextSave = false;
-  if (sc.source === 'loaded') {
+  if (sc.source === 'loaded' && sc.movedInPlace === true) {
+    ops.unshift({
+      logicalId: 'L',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'l-1',
+      previousState: { ...rec('l-1'), properties: { DisplayName: 'l-before' } },
+    });
+    state['L'] = rec('l-1', ['T']);
+    baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-1', ['T']) });
+    live.add('l-1');
+  } else if (sc.source === 'loaded') {
     // A re-run after a first run kept L's new copy listed, its record back on the old copy.
     const listedId = sc.shape === 'held' ? 'l-old' : L_NEW;
     baseRows.push({
@@ -173,6 +192,7 @@ export async function runScenario(sc: Scenario) {
     state['L'] = rec(L_NEW);
     live.add(L_NEW).add('l-old');
     if (sc.readoptFails === true) failFor.add(L_NEW);
+    if (sc.normalizedRow === true) baseRows[0]!.state.properties = { DisplayName: 'l-old-saved' };
   } else {
     ops.push(replacementOp('L', 'l', sc.source === 'residue'));
     state['L'] = rec(L_NEW, ['T']);
@@ -223,7 +243,11 @@ export async function runScenario(sc: Scenario) {
       deleted.push(physicalId);
       live.delete(physicalId);
     }),
-    update: vi.fn(async (_l: string, physicalId: string) => ({ physicalId, wasReplaced: false })),
+    update: vi.fn(async (_l: string, physicalId: string) =>
+      physicalId === 'l-1'
+        ? { physicalId: 'l-moved', wasReplaced: true }
+        : { physicalId, wasReplaced: false }
+    ),
     readCurrentState: vi.fn(async (physicalId: string) =>
       live.has(physicalId) ? { DisplayName: physicalId.replace(/-2$/, '') } : RESOURCE_NOT_FOUND
     ),

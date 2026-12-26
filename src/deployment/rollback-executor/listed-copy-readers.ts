@@ -19,20 +19,8 @@ export function listedCopyReaders(
       return false;
     }
     const old = restored.get(row.logicalId);
-    if (old !== undefined && isRecordOf(old, row.state)) return false;
+    if (old !== undefined && namesSameResource(old, row.state)) return false;
     return supersededHolderOf(row, stateResources) === undefined;
   });
   return [...new Set(readers.map((row) => row.logicalId))].sort();
-}
-
-/**
- * The row is the pre-deploy record itself, whose references predate this deploy's copies. A row
- * sharing only its id (an in-place update's id a rollback moves off) carries the newer record.
- */
-function isRecordOf(old: ResourceState, row: ResourceState): boolean {
-  return (
-    namesSameResource(old, row) &&
-    JSON.stringify(old.properties ?? {}) === JSON.stringify(row.properties ?? {}) &&
-    JSON.stringify(old.dependencies ?? []) === JSON.stringify(row.dependencies ?? [])
-  );
 }
