@@ -214,6 +214,12 @@ export async function update(
     const createResult = await this.create(logicalId, resourceType, properties, {
       maskSecrets: log.mask,
     });
+    const base = {
+      physicalId: createResult.physicalId,
+      wasReplaced: true as const,
+      ...(createResult.attributes ? { attributes: createResult.attributes } : {}),
+    };
+    if (context?.retainOldOnReplace === true) return base;
 
     let orphanReason: string | undefined;
     try {
@@ -251,11 +257,6 @@ export async function update(
         );
     }
 
-    const base = {
-      physicalId: createResult.physicalId,
-      wasReplaced: true as const,
-      ...(createResult.attributes ? { attributes: createResult.attributes } : {}),
-    };
     return orphanReason !== undefined
       ? { ...base, outcome: 'partial' as const, reason: orphanReason }
       : base;

@@ -95,9 +95,10 @@ an ACM certificate, an API Gateway resource, when the plan did not show the
 replacement) creates the new copy first. Before the old delete, one state write
 points the record at the new copy and lists the old one in
 `supersededResources`, so a kill at any later point leaves the next deploy the
-new copy, and that deploy deletes the old one if AWS still has it. An old
-resource kept by `UpdateReplacePolicy: Retain`, or a new copy with `NoEcho`
-attributes, is recorded as above instead. A deploy killed before the
+new copy, and that deploy deletes the old one if AWS still has it. A new copy
+with `NoEcho` attributes is recorded as above instead. Under
+`UpdateReplacePolicy: Retain` the update sends no delete: the old resource stays,
+named by no record, as CloudFormation leaves it. A deploy killed before the
 new record is saved, or a failed one whose old resource is gone, leaves the
 next deploy checking it as above, the change reverted or not. It re-creates
 the resource when AWS reports the old one gone, with the same

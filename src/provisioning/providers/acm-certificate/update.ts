@@ -109,6 +109,12 @@ export async function update(
       properties,
       context?.maskSecrets ? { maskSecrets: context.maskSecrets } : undefined
     );
+    const base = {
+      physicalId: createResult.physicalId,
+      wasReplaced: true as const,
+      ...(createResult.attributes ? { attributes: createResult.attributes } : {}),
+    };
+    if (context?.retainOldOnReplace === true) return base;
     let orphanReason: string | undefined;
     let oldResourceSurvivor: 'kept' | 'unconfirmed' = 'unconfirmed';
     try {
@@ -148,11 +154,6 @@ export async function update(
           `The old certificate may be orphaned and require manual cleanup.`
       );
     }
-    const base = {
-      physicalId: createResult.physicalId,
-      wasReplaced: true as const,
-      ...(createResult.attributes ? { attributes: createResult.attributes } : {}),
-    };
     return orphanReason !== undefined
       ? {
           ...base,

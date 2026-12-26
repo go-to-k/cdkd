@@ -139,5 +139,19 @@ removes the role, and the secret is deleted. The OK line names where the stop
 landed (before or after the old role's delete).
 `CDKD_INTEG_IN_UPDATE_STOP_MODES` (`kill`, `none`) selects it.
 
+Then the in-update arm runs again under `UpdateReplacePolicy: Retain` (issue
+[#9397](https://github.com/go-to-k/cdkd/issues/9397)): with a fresh secret holding
+`v1` it deploys `IuRole` with `CDKD_TEST_IN_UPDATE_RETAIN=true`, sets the secret
+to `v2` and deploys the renamed template under `--verbose`. The provider's
+replacement line must print, and no line of that deploy may name either role
+(the two-character secret only the operation's own bags can find, issue
+[#9403](https://github.com/go-to-k/cdkd/issues/9403)); the deploy must warn that
+the old role is retained; `...-iu-role-v1` must keep its `RoleId`; and
+`state.json` must record `IuRole` as `...-iu-role-v2` with no superseded entry or
+marker naming the old one. After the final destroy, `...-iu-role-v2` must be
+gone and `...-iu-role-v1` still live, as CloudFormation leaves a Retain
+survivor; the fixture then deletes it and its policies itself, and the secret.
+`CDKD_INTEG_IN_UPDATE_RETAIN_MODES` (`retain`, `none`) selects it.
+
 Finally a destroy runs to completion and every resource and `state.json` are
 asserted gone.

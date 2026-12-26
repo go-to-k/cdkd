@@ -1,7 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { displaySafe } from '../../utils/display-safe.js';
-import { isSecretDerivedValue, type MaskerFn } from '../masked-retry-logger.js';
+import {
+  isSecretDerivedName,
+  isSecretDerivedValue,
+  type MaskerFn,
+} from '../masked-retry-logger.js';
 import {
   errorCauseChain,
   maskMatchSpans,
@@ -174,14 +178,14 @@ export function identifierCarriedBy(error: unknown): string | undefined {
 
 /** Past depth 64 answers true: withholding is the safe direction for logs. */
 export function holdsSecretDerivedLeaf(value: unknown, mask: MaskerFn, depth = 0): boolean {
-  if (typeof value === 'string') return isSecretDerivedValue(value, mask);
+  if (typeof value === 'string') return isSecretDerivedName(value, mask);
   if (value === null || typeof value !== 'object') return false;
   if (depth > 64) return true;
   if (Array.isArray(value))
     return value.some((entry) => holdsSecretDerivedLeaf(entry, mask, depth + 1));
   return Object.entries(value as Record<string, unknown>).some(
     ([key, entry]) =>
-      isSecretDerivedValue(key, mask) || holdsSecretDerivedLeaf(entry, mask, depth + 1)
+      isSecretDerivedName(key, mask) || holdsSecretDerivedLeaf(entry, mask, depth + 1)
   );
 }
 
