@@ -70,6 +70,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
+import { ListedCopies, listedCopyReaders } from './listed-copy-readers.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -101,6 +102,8 @@ export async function replayRollbackUnbound(
     revisionMoves?: RevisionMoves;
     reversalUpstreams?: readonly string[];
     heldReaders?: ReadonlySet<string>;
+    /** Every entry the run's saves list, loaded ones included, read live. */
+    listedCopies?: () => readonly SupersededResourceRecord[];
     orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
     lateFailedOps?: {
       ops: readonly FailedOperation[];
@@ -126,18 +129,28 @@ export async function replayRollbackUnbound(
 
   // Entries this replay records: a kept rotated key's IAM user must outlive it.
   const recordedSuperseded: SupersededResourceRecord[] = [];
+  const listed = new ListedCopies(options.listedCopies, ctx.supersededResources ?? []);
   const onSuperseded =
     options.onSuperseded === undefined
       ? undefined
       : (entry: SupersededResourceRecord): void => {
           recordedSuperseded.push(entry);
+          listed.noteRecorded(entry);
           options.onSuperseded!(entry);
+        };
+  const onSupersededSettled =
+    options.onSupersededSettled === undefined
+      ? undefined
+      : (entry: SupersededResourceRecord): unknown => {
+          listed.noteSettled(entry);
+          // The queue reads a segment hook's `true` as "an entry was dropped": pass it through.
+          return (options.onSupersededSettled as (row: SupersededResourceRecord) => unknown)(entry);
         };
   const movedIdCleanups =
     options.movedIdCleanups ??
     newMovedIdCleanupQueue({
       onSuperseded,
-      onSupersededSettled: options.onSupersededSettled,
+      onSupersededSettled,
     });
   const runCleanups = (): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
@@ -255,8 +268,12 @@ export async function replayRollbackUnbound(
         ...orphanedReadersOf(target),
         ...startedOf(target),
         ...heldKeysOf(target),
+        ...listedReadersOf(target),
       ]),
     ].sort();
+  }
+  function listedReadersOf(target: CompletedOperation): string[] {
+    return listedCopyReaders(target.logicalId, listed.rows(), stateResources);
   }
   function orphanedReadersOf(target: CompletedOperation): string[] {
     return [...orphanedReaders]
@@ -279,6 +296,7 @@ export async function replayRollbackUnbound(
       settledOrphaned: settled.filter((id) => orphaned.has(id)),
       settledStarted: started,
       settledHeldKeys: heldKeys,
+      settledListed: listedReadersOf(target),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
         credentialHoldFor(
@@ -630,7 +648,7 @@ export async function replayRollbackUnbound(
           if (typeof newId === 'string') pendingNewIds.add(newId);
         },
         onSuperseded,
-        onSupersededSettled: options.onSupersededSettled,
+        onSupersededSettled,
       });
       if (postponed) {
         recreatedAhead.delete(op);
@@ -645,7 +663,11 @@ export async function replayRollbackUnbound(
       if (pending?.keep !== undefined && usedByFailedRevert(op)) {
         const readers = newCopyReaders(op, true);
         const orphaned = readers.settledOrphaned ?? [];
-        const kept = [...(readers.settledStarted ?? []), ...(readers.settledHeldKeys ?? [])];
+        const kept = [
+          ...(readers.settledStarted ?? []),
+          ...(readers.settledHeldKeys ?? []),
+          ...(readers.settledListed ?? []),
+        ];
         await pending.keep(
           orphaned.length > 0
             ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`

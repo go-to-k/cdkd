@@ -60,6 +60,8 @@ export interface NewCopyReaders {
   readonly settledStarted?: readonly string[] | undefined;
   /** Kept rotated keys owned by this IAM user, which its delete refuses over. */
   readonly settledHeldKeys?: readonly string[] | undefined;
+  /** Logical ids whose copy listed in `supersededResources` records a dependency on this one. */
+  readonly settledListed?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   /** What a kept credential copy's entry must carry. */
   readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
@@ -70,6 +72,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   const orphaned = new Set(readers.settledOrphaned ?? []);
   const started = new Set(readers.settledStarted ?? []);
   const heldKeys = new Set(readers.settledHeldKeys ?? []);
+  const listed = new Set(readers.settledListed ?? []);
   const kinds = new Set(
     readers.settled.map((id) =>
       orphaned.has(id)
@@ -80,7 +83,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
             ? 'started'
             : lost.has(id)
               ? 'lost'
-              : 'later'
+              : listed.has(id)
+                ? 'listed'
+                : 'later'
     )
   );
   if (kinds.size === 1 && kinds.has('started')) {
@@ -95,12 +100,16 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   if (kinds.size === 1 && kinds.has('orphaned')) {
     return "left at the failed deploy's configuration by --orphan";
   }
+  if (kinds.size === 1 && kinds.has('listed')) {
+    return 'whose other copy state keeps for the next deploy to delete';
+  }
   return [
     ...(kinds.has('orphaned') ? ['left in place by --orphan'] : []),
     ...(kinds.has('started') ? ['maybe holding its new credential from the failed deploy'] : []),
     ...(kinds.has('held') ? ['a kept rotated access key'] : []),
     ...(kinds.has('later') ? ["left as a later attempt's"] : []),
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
+    ...(kinds.has('listed') ? ['with a copy the next deploy deletes'] : []),
   ].join(' or ');
 }
 
