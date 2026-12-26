@@ -101,9 +101,12 @@ describe('a reversal whose new copy cannot be listed (#9390)', () => {
       });
       expect(run.deleted).not.toContain(T_NEW);
       expect(run.state['T']?.physicalId).toBe(T_NEW);
+      // The listed copy stays on every re-run (#9393): the reversal is settled, not retried.
+      expect(run.result.failures).toBe(0);
+      expect(run.result.skipped).toBe(1);
       expect(run.warnings).toContainEqual(
         expect.stringContaining(
-          'Not reversing the replacement of T: L, whose other copy state keeps for the next deploy to delete, still uses its new resource (t-new)'
+          "not reversing the replacement of T: L, whose other copy state keeps for the next deploy to delete, still uses its new resource (t-new), which this reversal cannot keep, so it is left as the deploy made it. Run 'cdkd deploy S' to re-converge it."
         )
       );
     });
@@ -121,8 +124,9 @@ describe('a delete-first reversal (#9390)', () => {
     });
     expect(run.deleted).not.toContain(T_NEW);
     expect(run.state['T']?.physicalId).toBe(T_NEW);
+    expect(run.result.failures).toBe(0);
     expect(run.warnings).toContainEqual(
-      expect.stringContaining('Not reversing the replacement of T: L, whose other copy')
+      expect.stringContaining('not reversing the replacement of T: L, whose other copy')
     );
   });
 });

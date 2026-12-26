@@ -115,7 +115,7 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'UpdatePolicy and custom-named replacement semantics, not a handler verdict.',
   },
   'src/deployment/intrinsic-resolver/string-functions.ts': {
-    hits: 2,
+    hits: 4,
     reason: 'Fn::Select and Fn::Split are template-language semantics.',
   },
   'src/deployment/intrinsic-resolver/sub.ts': {
