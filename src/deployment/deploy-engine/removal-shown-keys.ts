@@ -10,10 +10,11 @@ import {
   showsMeasuredRemovedShape,
 } from '../../provisioning/cc-read-only-removal-proof.js';
 
-function holdsSomething(value: unknown): boolean {
+/** An SDK read spells an unset property as a placeholder (`{ Arn: '' }`), which holds nothing. */
+export function holdsReadValue(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false;
-  if (Array.isArray(value)) return value.length > 0;
-  if (typeof value === 'object') return Object.keys(value).length > 0;
+  if (Array.isArray(value)) return value.some(holdsReadValue);
+  if (typeof value === 'object') return Object.values(value).some(holdsReadValue);
   return true;
 }
 
@@ -33,7 +34,7 @@ function shownRemovals(
         before[name] != null &&
         !holdsOnlyReadOnlyMembers(target.resourceType, name, before[name]) &&
         after[name] == null &&
-        holdsSomething(observed[name]) &&
+        holdsReadValue(observed[name]) &&
         !(Object.hasOwn(defaults, name) && sameUncutValue(defaults[name], observed[name])) &&
         more(name)
     )
