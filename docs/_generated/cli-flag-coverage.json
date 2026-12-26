@@ -933,6 +933,7 @@
         "replacement-immutable-name",
         "replacement-rename-onto-holder",
         "rollback-command",
+        "rollback-deferred-old-gone",
         "rollback-recreated-connection-readers",
         "rollback-replacement-retain",
         "rollback-replay-effective-props",

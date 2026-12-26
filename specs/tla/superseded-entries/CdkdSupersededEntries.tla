@@ -78,7 +78,15 @@
    the next deploy dropped the record AWS reported gone and created the resource
    again, leaving the re-adopted old copy unnamed. A kill between the delete and
    RaFinish leaves an entry naming a deleted copy: an entry whose name another owner
-   then takes is #8977's (NoForeignDelete is not checked under KillReadopt). *)
+   then takes is #8977's (NoForeignDelete is not checked under KillReadopt).
+
+   go-to-k/cdkd#9390: with ListedReader, the failed deploys also create H (a custom
+   resource's handler), which every copy they make records a dependency on. The rollback
+   deletes H after the newer copy's delete (plan/replay-order.ts) unless an unheld
+   listed copy still reads it (HDelete, rollback-executor/listed-copy-readers.ts); the
+   next deploy cannot delete a listed copy whose H is gone and drops its entry
+   (custom-resource/delete.ts), leaving the copy untracked. Before the fix
+   (KeepListedReaders replaced) the reader checks read records and failed ops only. *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken, HeldUnrecorded
@@ -94,12 +102,20 @@ KillReadoptOn == TRUE
 \* #9331 fix: the record moves to the old copy before the newer copy's delete.
 ReadoptFirst == TRUE
 RepointAfterDelete == FALSE
+\* #9390: TRUE adds H, which the failed deploys create and every copy they make reads.
+ListedReader == FALSE
+ListedReaderOn == TRUE
+\* #9390 fix: the rollback keeps H while an unheld listed copy depends on it.
+KeepListedReaders == TRUE
+DeleteListedReaders == FALSE
 
 VARIABLES phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped,
-          pend, marked, readopted
+          pend, marked, readopted, hLive, readsH
+
+hvars == <<hLive, readsH>>
 
 vars == <<phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped,
-          pend, marked, readopted>>
+          pend, marked, readopted, hLive, readsH>>
 
 Names == 1..(Deploys + 1)
 \* The id AWS mints when segment i's old copy is re-created.
@@ -125,6 +141,8 @@ TypeOK ==
   /\ pend \in {0} \cup Ids
   /\ marked \in BOOLEAN
   /\ readopted \subseteq Ids
+  /\ hLive \in BOOLEAN
+  /\ readsH \subseteq Ids
 
 Init ==
   /\ phase = "forward"
@@ -140,6 +158,8 @@ Init ==
   /\ pend = 0
   /\ marked = FALSE
   /\ readopted = {}
+  /\ hLive = FALSE
+  /\ readsH = {}
 
 Fail ==
   /\ phase = "forward"
@@ -149,6 +169,8 @@ Fail ==
   /\ \E new \in Names \ live :
        /\ rec' = new
        /\ live' = live \cup {new}
+       /\ readsH' = IF ListedReader THEN readsH \cup {new} ELSE readsH
+  /\ hLive' = (hLive \/ ListedReader)
   /\ base' = IF HeldUnrecorded \/ KillReadopt THEN Saved ELSE Saved \cup {rec}
   /\ UNCHANGED <<phase, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
@@ -300,14 +322,30 @@ Outside ==
 \* The entries whose name another owner holds.
 TakenEntries == Saved \cap other
 
+\* #9390: the rollback's delete of H, after the newer copy's (`replayDelete` reading the
+\* reader checks of replay-completed.ts); `Saved` holds only the copies no record holds.
+HDelete ==
+  /\ ListedReader
+  /\ phase = "undone"
+  /\ hLive
+  /\ KeepListedReaders => Saved \cap readsH = {}
+  /\ hLive' = FALSE
+  /\ UNCHANGED <<phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped,
+                 pend, marked, readopted, readsH>>
+
+\* The entries whose delete needs H, gone: the delete drops the entry and leaves the copy.
+Unreachable == IF hLive THEN {} ELSE readsH
+
+\* Removed resources go after the entries that read them (deferred-deletes.ts).
 Deploy ==
   /\ phase = "undone"
   /\ foreignDeleted' = (OnTaken = "delete" /\ TakenEntries # {})
-  /\ live' = live \ Saved
+  /\ live' = live \ (Saved \ Unreachable)
   /\ base' = IF OnTaken = "keep" THEN TakenEntries ELSE {}
   /\ renamedDropped' = ((TakenEntries \cap renamed) \ base' # {})
   /\ phase' = "deployed"
-  /\ UNCHANGED <<k, olds, rec, other, renamed, pend, marked, readopted>>
+  /\ hLive' = FALSE
+  /\ UNCHANGED <<k, olds, rec, other, renamed, pend, marked, readopted, readsH>>
 
 Forward ==
   /\ phase = "forward"
@@ -317,8 +355,11 @@ Forward ==
   /\ phase' = "forwarded"
   /\ UNCHANGED <<k, olds, rec, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
-Next == Fail \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Outside \/ Deploy \/ Forward
-        \/ RaStart \/ RaDelete \/ RaFinish \/ RaFail \/ RaSkip \/ Kill \/ RerunKilled \/ DeployKilled
+Next == Fail \/ Deploy \/ HDelete
+        \/ (/\ \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Outside \/ Forward
+               \/ RaStart \/ RaDelete \/ RaFinish \/ RaFail \/ RaSkip \/ Kill \/ RerunKilled
+               \/ DeployKilled
+            /\ UNCHANGED hvars)
 
 Spec == Init /\ [][Next]_vars
 

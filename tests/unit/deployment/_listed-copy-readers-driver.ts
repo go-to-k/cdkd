@@ -1,0 +1,320 @@
+/**
+ * A rollback over a modelled AWS where `L`'s copy listed in `supersededResources` records a
+ * dependency on `T`, a resource the failed deploy created or replaced.
+ */
+import { vi } from 'vite-plus/test';
+import {
+  replayRollback,
+  type CompletedOperation,
+  type RollbackExecutorContext,
+} from '../../../src/deployment/rollback-executor.js';
+import {
+  replayDeleteMarks,
+  settlingAfterOp,
+} from '../../../src/deployment/rollback-executor/replay-delete-marks.js';
+import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
+import {
+  supersededAfterRollback,
+  supersededResourcesOf,
+} from '../../../src/deployment/superseded-resources.js';
+import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import type {
+  ResourceState,
+  StackState,
+  SupersededResourceRecord,
+} from '../../../src/types/state.js';
+
+export const TYPE = 'AWS::SNS::Topic';
+
+/** How the failed deploy left `T`, the resource `L`'s listed copy reads. */
+/**
+ * `renamed` reverses in two steps, its new copy's delete deferred; `inline` in one, as when
+ * another record holds the old id.
+ */
+export type TargetArm = 'create' | 'renamed' | 'inline' | 'readopt';
+/**
+ * How `L`'s copy came to be listed: loaded from the state (a re-run), a renamed reversal whose
+ * new-copy delete fails, a re-adopt whose delete and undo save both fail, or the failed deploy
+ * deferring L's old copy's delete (`deferred`), which this rollback re-adopts after T.
+ */
+export type ListedSource = 'loaded' | 'recorded' | 'residue' | 'deferred';
+/**
+ * `unheld` is a reader. Not readers: a loaded entry a record `held`s, a loaded rotated key kept
+ * for its readers (`credential`, never deleted by a deploy), a recorded entry whose delete then
+ * succeeds (`settled`), and an old copy the rollback takes back (`restored`).
+ */
+export type ListedShape = 'unheld' | 'held' | 'credential' | 'settled' | 'restored';
+
+export const SHAPES: Record<ListedSource, readonly ListedShape[]> = {
+  loaded: ['unheld', 'held', 'credential', 'settled'],
+  recorded: ['unheld', 'settled'],
+  residue: ['unheld', 'settled'],
+  deferred: ['restored'],
+};
+
+const recreated = (id: string): string => `${id}-2`;
+
+export function rec(physicalId: string, dependencies: string[] = []): ResourceState {
+  return {
+    physicalId,
+    resourceType: TYPE,
+    properties: { DisplayName: physicalId.replace(/-2$/, '') },
+    attributes: {},
+    dependencies,
+    provisionedBy: 'sdk',
+  };
+}
+
+function replacementOp(logicalId: string, prefix: string, readopt: boolean): CompletedOperation {
+  return {
+    logicalId,
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    provisionedBy: 'sdk',
+    physicalId: `${prefix}-new`,
+    previousState: rec(`${prefix}-old`),
+    oldResourceRetained: false,
+    ...(readopt && { oldResourceMaySurvive: 'kept' as const }),
+  };
+}
+
+export interface Scenario {
+  arm: TargetArm;
+  source: ListedSource;
+  shape: ListedShape;
+  automatic: boolean;
+  /** T's new copy holds a NoEcho value, so it cannot be listed (`canRecordSuperseded`). */
+  unlistableTarget?: boolean;
+  /** T's record depends on A, which the failed deploy also created. */
+  targetReadsCreated?: boolean;
+  /** T's replacement deleted the old copy before creating the new one. */
+  deleteFirst?: boolean;
+  /** With the `deferred` source: L's re-adopt cannot delete its new copy. */
+  readoptFails?: boolean;
+  /** With the `deferred` source: the listed row's saved properties differ from the journal's. */
+  normalizedRow?: boolean;
+  /**
+   * With the `loaded` source: L's update kept its id `l-1`, whose listed row carries the forward
+   * record, and the rollback's update moves L to another id.
+   */
+  movedInPlace?: boolean;
+  /**
+   * With the `loaded` source: L's delete-first replacement reused id `l-1`, whose forward copy an
+   * earlier run listed after re-creating L under `l-2`.
+   */
+  sameIdListed?: boolean;
+  /** With the `deferred` source: L's replacement changed its type and kept its id. */
+  typeChange?: boolean;
+}
+
+export const T_NEW = 't-new';
+export const L_NEW = 'l-new';
+
+export async function runScenario(sc: Scenario) {
+  const live = new Set<string>([T_NEW]);
+  const state: Record<string, ResourceState> = {};
+  const ops: CompletedOperation[] = [];
+  const baseRows: SupersededResourceRecord[] = [];
+
+  if (sc.arm === 'create') {
+    ops.push({
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+    });
+  } else {
+    ops.push({
+      ...replacementOp('T', 't', sc.arm === 'readopt'),
+      ...(sc.deleteFirst === true && { oldDeletedBeforeCreate: true }),
+    });
+    if (sc.arm === 'readopt') live.add('t-old');
+    if (sc.arm === 'inline') state['Twin'] = rec('t-old');
+    if (sc.arm === 'renamed') {
+      // A revert naming T sits between its re-create and its new copy's delete, so they stay apart.
+      ops.push({
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'r-1',
+        previousState: { ...rec('r-1', ['T']), properties: { DisplayName: 'r-before' } },
+      });
+      state['R'] = rec('r-1', ['T']);
+      live.add('r-1');
+    }
+  }
+  state['T'] = {
+    ...rec(T_NEW, sc.targetReadsCreated === true ? ['A'] : []),
+    ...(sc.unlistableTarget === true && { noEchoLeaves: [['DisplayName']] }),
+  };
+  if (sc.targetReadsCreated === true) {
+    ops.unshift({
+      logicalId: 'A',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'a-1',
+    });
+    state['A'] = rec('a-1');
+    live.add('a-1');
+  }
+
+  const failFor = new Set<string>();
+  let undoSaveFails = false;
+  let failNextSave = false;
+  if (sc.source === 'loaded' && sc.sameIdListed === true) {
+    ops.unshift({
+      logicalId: 'L',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'l-1',
+      previousState: rec('l-1'),
+      oldDeletedBeforeCreate: true,
+    });
+    state['L'] = rec('l-2');
+    baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-1', ['T']) });
+    live.add('l-1').add('l-2');
+  } else if (sc.source === 'loaded' && sc.movedInPlace === true) {
+    ops.unshift({
+      logicalId: 'L',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'l-1',
+      previousState: { ...rec('l-1'), properties: { DisplayName: 'l-before' } },
+    });
+    state['L'] = rec('l-1', ['T']);
+    baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-1', ['T']) });
+    live.add('l-1');
+  } else if (sc.source === 'loaded') {
+    // A re-run after a first run kept L's new copy listed, its record back on the old copy.
+    const listedId = sc.shape === 'held' ? 'l-old' : L_NEW;
+    baseRows.push({
+      logicalId: 'L',
+      supersededAt: 1,
+      state: rec(listedId, ['T']),
+      ...(sc.shape === 'credential' && { heldForCredentialReaders: { holders: [] } }),
+    });
+    state['L'] = rec('l-old');
+    live.add('l-old');
+    if (sc.shape !== 'settled') live.add(listedId);
+    if (sc.shape === 'settled') baseRows.pop();
+  } else if (sc.source === 'deferred') {
+    // L completed first, its new record no longer naming T; its old copy, which did, is listed.
+    ops.unshift({ ...replacementOp('L', 'l', true), previousState: rec('l-old', ['T']) });
+    baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-old', ['T']) });
+    state['L'] = rec(L_NEW);
+    live.add(L_NEW).add('l-old');
+    if (sc.readoptFails === true) failFor.add(L_NEW);
+    if (sc.normalizedRow === true) baseRows[0]!.state.properties = { DisplayName: 'l-old-saved' };
+    if (sc.typeChange === true) {
+      const OTHER = 'AWS::SQS::Queue';
+      ops[0] = { ...ops[0]!, resourceType: OTHER, physicalId: 'l-old' };
+      state['L'] = { ...rec('l-old'), resourceType: OTHER };
+      live.delete(L_NEW);
+    }
+  } else {
+    ops.push(replacementOp('L', 'l', sc.source === 'residue'));
+    state['L'] = rec(L_NEW, ['T']);
+    live.add(L_NEW);
+    if (sc.source === 'residue') live.add('l-old');
+    if (sc.shape !== 'settled') failFor.add(L_NEW);
+    // The re-point save lands; the undo save after the failed delete does not.
+    undoSaveFails = sc.source === 'residue';
+  }
+
+  const host: Pick<StackState, 'destroyUnsettled'> = {};
+  const base: Pick<StackState, 'supersededResources'> =
+    baseRows.length === 0 ? {} : { supersededResources: [...baseRows] };
+  const pending: Pick<StackState, 'supersededResources'> = {};
+  const saved = { body: {} as Pick<StackState, 'resources' | 'supersededResources'> };
+  const save = (): void => {
+    saved.body = structuredClone({
+      resources: state,
+      ...supersededAfterRollback(base, pending, state),
+    });
+  };
+  const marks = replayDeleteMarks(
+    host,
+    async (onStart) => {
+      onStart();
+      if (failNextSave) {
+        failNextSave = false;
+        throw new Error('SlowDown: the state was not saved');
+      }
+      save();
+    },
+    'S'
+  );
+  const deleted: string[] = [];
+  const provider = {
+    create: vi.fn(async (logicalId: string) => {
+      const id = recreated(`${logicalId.toLowerCase()}-old`);
+      live.add(id);
+      return { physicalId: id, attributes: {} };
+    }),
+    delete: vi.fn(async (logicalId: string, physicalId: string) => {
+      if (failFor.has(physicalId)) {
+        failNextSave = undoSaveFails;
+        throw markNonRetryable(
+          new ProvisioningError('InternalFailure: the delete failed', TYPE, logicalId, physicalId)
+        );
+      }
+      deleted.push(physicalId);
+      live.delete(physicalId);
+    }),
+    update: vi.fn(async (_l: string, physicalId: string) =>
+      physicalId === 'l-1'
+        ? { physicalId: 'l-moved', wasReplaced: true }
+        : { physicalId, wasReplaced: false }
+    ),
+    readCurrentState: vi.fn(async (physicalId: string) =>
+      live.has(physicalId) ? { DisplayName: physicalId.replace(/-2$/, '') } : RESOURCE_NOT_FOUND
+    ),
+  };
+  const logger = {
+    debug: () => undefined,
+    info: () => undefined,
+    warn: vi.fn(),
+    error: () => undefined,
+    setLevel: () => undefined,
+    child: () => logger,
+  };
+  const ctx: RollbackExecutorContext = {
+    region: 'us-east-1',
+    logger: logger as unknown as RollbackExecutorContext['logger'],
+    providerRegistry: {
+      getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      getProvider: () => provider,
+      getCloudControlProvider: () => provider,
+    } as unknown as RollbackExecutorContext['providerRegistry'],
+    deleteMarks: marks,
+    ...(!sc.automatic && { supersededResources: supersededResourcesOf(base) }),
+  };
+  const cleanup = segmentCleanupOptions(sc.automatic, pending, base);
+  const parts = replaySteps(ops, structuredClone(state))
+    .filter((step) => step.op.logicalId === 'T')
+    .map((step) => step.part);
+  const result = await replayRollback(ops, state, 'S', ctx, {
+    afterOp: settlingAfterOp(marks, save),
+    ...cleanup,
+  });
+  save();
+  const warnings = logger.warn.mock.calls.map((c) => String(c[0]));
+  return { result, deleted, live, state, saved: saved.body, warnings, parts };
+}
+
+/** Whether `T`'s copy the failed deploy made is still live and named by the saved state. */
+export function targetKept(run: Awaited<ReturnType<typeof runScenario>>): boolean {
+  const named = new Set([
+    ...Object.values(run.saved.resources).map((r) => r.physicalId),
+    ...supersededResourcesOf(run.saved).map((e) => e.state.physicalId),
+  ]);
+  return run.live.has(T_NEW) && named.has(T_NEW);
+}

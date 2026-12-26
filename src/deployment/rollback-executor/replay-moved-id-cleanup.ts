@@ -75,9 +75,13 @@ export function segmentCleanupOptions(
   onSuperseded: (entry: SupersededResourceRecord) => void;
   onSupersededSettled: (entry: SupersededResourceRecord) => boolean;
   supersededNaming: (state: ResourceState) => SupersededResourceRecord[];
+  listedCopies: () => SupersededResourceRecord[];
   movedIdCleanups?: MovedIdCleanupQueue;
 } {
   const lists = base === undefined ? [host] : [host, base];
+  const listedCopies = (): SupersededResourceRecord[] => [
+    ...new Set(lists.flatMap((list) => supersededResourcesOf(list))),
+  ];
   const hooks = {
     supersededNaming: (state: ResourceState) =>
       lists.flatMap((list) =>
@@ -96,7 +100,9 @@ export function segmentCleanupOptions(
       return removed;
     },
   };
-  return shared ? { ...hooks, movedIdCleanups: newMovedIdCleanupQueue(hooks) } : hooks;
+  return shared
+    ? { ...hooks, listedCopies, movedIdCleanups: newMovedIdCleanupQueue(hooks) }
+    : { ...hooks, listedCopies };
 }
 
 /**
