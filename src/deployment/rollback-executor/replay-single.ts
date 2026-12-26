@@ -1,6 +1,6 @@
 import { recordAfterMovedFailure } from '../../provisioning/cloud-control/moved-identifier.js';
 import { movesHiddenByMasks, type ReplayMoves } from './plan/classify.js';
-import { sentNowNote } from './replay-noecho.js';
+import { keptValueNote } from './replay-noecho.js';
 import { ownRecord } from './replay-failed-checks.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
@@ -128,7 +128,7 @@ export async function replaySingle(
         const kept = current === undefined ? [] : movesHiddenByMasks(op, current);
         if (kept.length > 0) {
           logger.warn(
-            safeMsg`  Rollback: ${safe(op.logicalId)} was not sent${sentNowNote(new Set(kept), [])}`
+            safeMsg`  Rollback: ${safe(op.logicalId)} was not sent${keptValueNote(kept.map((key) => ({ coordinate: [key] })))}`
           );
         } else logger.debug(`  Rollback: ${safe(op.logicalId)} already reverted, skipping`);
         return;

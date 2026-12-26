@@ -47,7 +47,6 @@ import {
 import { type RollbackExecutorContext } from './types.js';
 import { shownLogicalId } from './messages.js';
 import { masksOnlyAt } from './replay-noecho.js';
-import { canonicalJson } from '../secret-redaction/noecho-leaves.js';
 import { leafReadsSecret, namesSecretOf } from './regenerated-secrets.js';
 
 /**
@@ -62,13 +61,12 @@ export async function resolveReplayProps(
   logicalId: string,
   record?: unknown,
   /**
-   * Set for the baseline side only: the current side keeps its mask, which may stand for another
-   * value. Collects the properties filled with the value AWS holds now.
+   * For the baseline side only: the current side keeps its mask, which may stand for another value.
    */
-  sentNow?: Set<string>
+  rebuildMasked = false
 ): Promise<Record<string, unknown> | undefined> {
   if (props === undefined) return undefined;
-  const held = sentNow !== undefined ? execCtx.heldValuesFor?.(logicalId) : undefined;
+  const held = rebuildMasked ? execCtx.heldValuesFor?.(logicalId) : undefined;
   const recordedRegions = recordedReferenceRegions(record);
   const resolverContext: ResolverContext = {
     template: { Resources: {} },
@@ -77,8 +75,7 @@ export async function resolveReplayProps(
   };
   const pins = new ReplayPins(record, resolvers, execCtx, logicalId);
   const rebuild = async (at: readonly (string | number)[]): Promise<string | undefined> => {
-    const source =
-      sentNow === undefined ? undefined : maskedSourceAt(record, ['properties', ...at]);
+    const source = !rebuildMasked ? undefined : maskedSourceAt(record, ['properties', ...at]);
     if (source === undefined) return undefined;
     try {
       const text = await rebuildText(source, ({ ref, version, region }) =>
@@ -133,11 +130,9 @@ export async function resolveReplayProps(
     return v;
   };
   const resolved = (await walk(props, '')) as Record<string, unknown>;
-  for (const [key, { value, sentNow: isTodays }] of held ?? []) {
+  for (const [key, value] of held ?? []) {
     if (!Object.hasOwn(resolved, key)) continue;
-    const filled = withHeldLeaves(resolved[key], value, secrets);
-    if (isTodays && canonicalJson(filled) !== canonicalJson(resolved[key])) sentNow?.add(key);
-    defineOwnKey(resolved, key, filled);
+    defineOwnKey(resolved, key, withHeldLeaves(resolved[key], value, secrets));
   }
   return resolved;
 }

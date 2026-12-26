@@ -65,7 +65,7 @@ import {
 import {
   maskRestoredNoEchoRecord,
   runAgainWhereOwing,
-  sentNowNote,
+  keptValueNote,
   substituteMarkedNoEchoLeaves,
 } from './replay-noecho.js';
 import { markedReplayDelete, replayReplaceHooks } from './replay-delete-marks.js';
@@ -498,7 +498,6 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       (!unsettledPropertiesOf(current).has(name) ||
         Object.hasOwn(op.forwardUnsettledValues ?? {}, name))
   );
-  const sentNow = new Set<string>();
   const noEcho = await substituteMarkedNoEchoLeaves({
     desired: await resolveReplayProps(
       sending.properties,
@@ -507,7 +506,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       ctx,
       op.logicalId,
       sending,
-      sentNow
+      true
     ),
     baseline: sending,
     live: current,
@@ -751,10 +750,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       mask(`  Rollback: ${safe(op.logicalId)} restored, ${updatePartialMessage(rollbackPartial)}`)
     );
   } else {
-    const leftAsHeld = new Set([
-      ...sentNow,
-      ...noEcho.substituted.map(({ coordinate }) => String(coordinate[0])),
-    ]);
+    const leftAsHeld = new Set(noEcho.substituted.map(({ coordinate }) => String(coordinate[0])));
     if (leftAsHeld.size > 0) (s.result.leftAsHeld ??= new Map()).set(op.logicalId, leftAsHeld);
     else (s.result.putBack ??= new Set()).add(op.logicalId);
     const left = markLeftAsHeld(
@@ -766,7 +762,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     );
     const behind = left !== stateResources[op.logicalId];
     stateResources[op.logicalId] = left;
-    const note = sentNowNote(sentNow, noEcho.substituted);
+    const note = keptValueNote(noEcho.substituted);
     if (behind) {
       logger.warn(
         safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} restored except for a secret${asIsMessage(note)}. The next deploy sends the earlier one, or says where it cannot`

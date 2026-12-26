@@ -148,12 +148,6 @@ export interface FailedOperation {
   updatePolicy?: Record<string, unknown> | undefined;
 }
 
-export interface HeldValue {
-  readonly value: unknown;
-  /** The deploy sent this value too, so it is what AWS holds now, not proven to be the earlier one. */
-  readonly sentNow: boolean;
-}
-
 export interface RollbackExecutorContext {
   ccCreateHistory?: CcCreateHistory;
   providerRegistry: ProviderRegistry;
@@ -200,7 +194,7 @@ export interface RollbackExecutorContext {
   nestedChildRevert?: boolean | undefined;
   nestedChildStack?: string | undefined;
   /** Set only for the rollback of the running deploy: values its records hold as `***`. */
-  heldValuesFor?: ((logicalId: string) => ReadonlyMap<string, HeldValue> | undefined) | undefined;
+  heldValuesFor?: ((logicalId: string) => ReadonlyMap<string, unknown> | undefined) | undefined;
   logOnlyNeedlesFor?: ((logicalId: string) => RecordedSecretValues | undefined) | undefined;
   maskStackSecretNames?:
     | ((own: ReadonlyArray<RecordedSecretValues | undefined>) => (text: string) => string)

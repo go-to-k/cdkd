@@ -112,16 +112,8 @@ function unreadableNoEchoLeafRefusal(
 }
 
 /** What a restore line adds for properties that were sent the value AWS holds now. */
-export function sentNowNote(
-  keys: ReadonlySet<string>,
-  substituted: readonly SubstitutedLeaf[]
-): string {
-  const paths = [
-    ...new Set([
-      ...[...keys].map((key) => shownPaths([[key]])),
-      ...substituted.map(({ coordinate }) => shownPaths([coordinate])),
-    ]),
-  ].sort();
+export function keptValueNote(kept: readonly Pick<SubstitutedLeaf, 'coordinate'>[]): string {
+  const paths = [...new Set(kept.map(({ coordinate }) => shownPaths([coordinate])))].sort();
   if (paths.length === 0) return '';
   return (
     `; ${paths.join(', ')} ${paths.length === 1 ? 'keeps' : 'keep'} the value AWS holds now, ` +

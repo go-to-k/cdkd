@@ -3,7 +3,6 @@
 export { maskedRecordRemedyFor } from './masking/remedy.js';
 import { DeployEngine, EMPTY_SECRETS } from '../deploy-engine.js';
 import type { OutputGenerations } from './output-generations.js';
-import type { HeldValue } from '../rollback-executor/types.js';
 import type { SecretMove, SentVerdict } from './sent-verdicts.js';
 import type { ChildTemplateLoader, parameterInputsFor } from '../masked-property-fingerprints.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../types/resource.js';
@@ -78,7 +77,7 @@ export class SecretsRunState {
   secretNameNeedles = new Map<string, RecordedSecretValues>();
   perResourceTemplateProps = new Map<string, Record<string, unknown>>();
   /** Per resource and property, what a rollback in this run sends. Never written anywhere. */
-  replayHeldValues = new Map<string, Map<string, HeldValue>>();
+  replayHeldValues = new Map<string, Map<string, unknown>>();
   /** Per resource, the properties this run's update changes. */
   writtenMoves = new Map<string, readonly string[]>();
   /** Per resource this run handled, whether the secrets it gives its readers moved. */

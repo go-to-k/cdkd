@@ -1,4 +1,3 @@
-import type { HeldValue } from '../../rollback-executor/types.js';
 import type { ResourceState } from '../../../types/state.js';
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import {
@@ -51,14 +50,13 @@ export function unprovenSecretCoordinates(
 
 /** In memory only: what a rollback in this run sends back where the record holds the mask. */
 export function holdReplayValues(
-  held: Map<string, Map<string, HeldValue>>,
+  held: Map<string, Map<string, unknown>>,
   logicalId: string,
   key: string,
-  value: unknown,
-  sentNow: boolean
+  value: unknown
 ): void {
-  const values = held.get(logicalId) ?? new Map<string, HeldValue>();
-  if (!values.has(key)) values.set(key, { value: structuredClone(value), sentNow });
+  const values = held.get(logicalId) ?? new Map<string, unknown>();
+  if (!values.has(key)) values.set(key, structuredClone(value));
   held.set(logicalId, values);
 }
 

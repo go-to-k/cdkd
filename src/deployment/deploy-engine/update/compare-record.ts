@@ -76,13 +76,12 @@ import {
   redactionRewrittenPaths,
   readsProducerReplacedThisRun,
 } from './helpers.js';
-import { readsNestedOutput, readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
+import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
 import {
   unprovenSecretCoordinates,
   holdReplayValues,
-  readsRepeatedSecret,
   repairRepeatedSecretReads,
 } from './repeated-secret-repair.js';
 import { readsPropertyOf } from '../producer-moves.js';
@@ -279,7 +278,7 @@ export async function compareWithRecord(
     inputFingerprints: engine.secretsRun.perResourceInputFingerprints.get(logicalId),
     repairKey,
     hold: (key, value) =>
-      holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, value, false),
+      holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, value),
     passedSecrets: new Set(
       [...(engine.options.passedParameterClasses ?? [])].flatMap(([name, cls]) =>
         cls === 'secret' ? [name] : []
@@ -566,19 +565,6 @@ export async function compareWithRecord(
     rewrittenPaths.has(key) ||
     keyOrderFreeJson(desiredForSkipCheckAsWritten[key]) !==
       keyOrderFreeJson(currentPropsAsWritten[key]);
-  for (const key of Object.keys(currentProps)) {
-    if (!holdsMaskLeaf(currentProps[key]) || repeatedRepairs.has(key) || movedAsWritten(key))
-      continue;
-    const source = desiredProps[key];
-    if (
-      change.nestedOutputsRead !== true &&
-      !readsRepeatedSecret(source, updateSecrets) &&
-      !readsNestedOutput(source, stateResources)
-    ) {
-      continue;
-    }
-    holdReplayValues(engine.secretsRun.replayHeldValues, logicalId, key, resolvedProps[key], true);
-  }
   const heldNow = engine.secretsRun.replayHeldValues.get(logicalId);
   engine.secretsRun.writtenMoves.set(
     logicalId,
@@ -586,7 +572,7 @@ export async function compareWithRecord(
       (key) =>
         movedAsWritten(key) ||
         (repeatedRepairs.has(key) &&
-          keyOrderFreeJson(heldNow?.get(key)?.value) !== keyOrderFreeJson(resolvedProps[key]))
+          keyOrderFreeJson(heldNow?.get(key)) !== keyOrderFreeJson(resolvedProps[key]))
     )
   );
   const secretKeys = Object.keys(resolvedProps).filter(

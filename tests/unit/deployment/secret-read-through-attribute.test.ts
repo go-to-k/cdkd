@@ -30,6 +30,7 @@ import {
   recordSecretResolution,
   type RecordedSecretValues,
 } from '../../../src/deployment/secret-redaction.js';
+import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { clearRecoverableMaskedOutputs, recoverMaskedOutput } from '../../../src/deployment/secret-redaction.js';
 import { ambientCredentialConfig, credentialFingerprint } from '../../../src/utils/ambient-client-defaults.js';
 import {
@@ -63,8 +64,6 @@ const H = vi.hoisted(() => ({
   sendsReferences: false,
   /** KMS makes MACs, and `Description` is write-only, so only its MAC tells a change. */
   macs: false,
-  /** Secrets Manager gives each value a version id cdkd accepts. */
-  versions: false,
 }));
 
 vi.mock('../../../src/deployment/intrinsic-resolver/getatt/secret-echo.js', async (importOriginal) => {
@@ -106,7 +105,6 @@ vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => {
 vi.mock('../../../src/utils/aws-clients.js', () => {
   const versions = new Map<string, string[]>();
   const versionOf = (id: string, value: string): string => {
-    if (!H.versions) return 'v1';
     const held = versions.get(id) ?? [];
     versions.set(id, held);
     if (!held.includes(value)) held.push(value);
@@ -116,10 +114,12 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
     sts: { send: async () => ({ Account: '123456789012' }) },
     secretsManager: {
       config: { region: async () => 'us-east-1' },
-      send: async (command: { input?: { SecretId?: string } }) => {
+      send: async (command: { input?: { SecretId?: string; VersionId?: string } }) => {
         H.calls += 1;
         const id = command.input?.SecretId ?? '';
-        const value = H.secrets.get(id);
+        const asked = command.input?.VersionId;
+        const value =
+          asked === undefined ? H.secrets.get(id) : versions.get(id)?.[Number(asked.slice(-12)) - 1];
         if (value === undefined) {
           throw Object.assign(new Error('not found'), { name: 'ResourceNotFoundException' });
         }
@@ -180,7 +180,6 @@ const NOECHO = 'NNBBVVCCXX-ZZLLKKJJHH';
 beforeEach(() => {
   H.sendsReferences = false;
   H.macs = false;
-  H.versions = false;
   H.lines.length = 0;
   H.calls = 0;
   H.publicValue = 'public-image-id';
@@ -381,7 +380,10 @@ function engine(levels: string[][], given: EngineOptions = {}): Engine {
         'us-east-1',
         exportIndex as never
       );
-      return e.deploy((configured['stackName'] as string | undefined) ?? 'stack', structuredClone(template));
+      const stackName = (configured['stackName'] as string | undefined) ?? 'stack';
+      // Each command is a process of its own, and runs its nested stacks.
+      if (!stackName.includes('~')) clearRecordedSecretExpressions();
+      return e.deploy(stackName, structuredClone(template));
     },
     sent,
     ops,
@@ -2778,7 +2780,6 @@ describe('a piece of a secret an attribute returns', () => {
   function start(kind: Kind, shape: Shape, secret = HELD) {
     const held = { secret };
     H.secrets.set('s-a', secret);
-    H.versions = true;
     const options: { parameters: Record<string, string>; noRollback?: boolean } = { parameters: { Np: secret } };
     const e = engine([...kind.levels, ['Bad'], ['R'], ['Z']], {
       options,

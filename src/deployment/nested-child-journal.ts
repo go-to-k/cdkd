@@ -1,5 +1,4 @@
 import { owesSecret } from './secret-resends.js';
-import type { HeldValue } from './rollback-executor/types.js';
 import { leavesHiddenMoves, leavesSecretInDoubt } from './rollback-executor/restored-producers.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
@@ -271,7 +270,7 @@ export interface NestedRevertRun {
   warnings: number;
 }
 
-type HeldValues = ReadonlyMap<string, ReadonlyMap<string, HeldValue>>;
+type HeldValues = ReadonlyMap<string, ReadonlyMap<string, unknown>>;
 
 const heldByChildRun = new Map<string, HeldValues>();
 
