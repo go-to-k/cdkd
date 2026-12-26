@@ -31,6 +31,7 @@ interface StackState {
   outputReferenceProvenance?: Record<string, Record<string, ReferenceProvenance>>; // v12+: key -> token
   stackInstanceId?: string; // v13+: this lifetime's id; absent = legacy
   stackIdFromInstance?: true; // v16+: see stackIdTailOf
+  migratedStackName?: string; // no bump: migrated child's CFn name = AWS::StackName (#9357)
   retiredNameGenerations?: Record<string, number>; // v13+: logical id -> generation at exit
   pendingMovesOut?: PendingMoveOut[]; // no bump: unfinished `cdkd refactor` move out (ids); deploy/destroy refuse (#5212)
   terminationProtection?: true; // no bump: from synth (root only); destroy/state destroy refuse (#5238)
@@ -42,7 +43,7 @@ interface StackState {
   lastModified: number;
 }
 
-// sourceRegion is load-bearing (the producer's state key); REDACTED fields may hold a {{resolve:}} a MATCH must handle
+// sourceRegion is the producer's state key; REDACTED fields may hold a {{resolve:}} a MATCH must handle
 interface StateImportEntry { sourceStack: string; sourceRegion: string; exportName: string /* REDACTED */ }
 interface StateOutputReadEntry { sourceStack: string /* REDACTED */; sourceRegion: string; outputName: string /* Outputs.<Name>, NOT Export.Name; REDACTED */ }
 
@@ -97,13 +98,13 @@ Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no orac
 
 ## `exportNames` (v9+)
 
-`outputs` is keyed by output NAME, and an output carrying `Export:` is ADDITIONALLY aliased under its export name (`src/deployment/outputs-export-alias.ts`).
+`outputs` is keyed by output NAME; an `Export:` output is also aliased under its export name (`src/deployment/outputs-export-alias.ts`).
 
 Readers use ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpers.ts`): `exportNames` within the bag when present, else every key. The FIELD is the discriminator, not `version`: `undefined` = NOT KNOWN, `[]` = KNOWN to export nothing. A save that RE-RESOLVES outputs writes the set, `[]` included (unlike `imports` / `outputReads`); one that CARRIES a bag spreads `exportNamesCarriedFrom(previous)`.
 
 ## `stackInstanceId` and name generations (v13+, #5064)
 
-Minted at a stack's FIRST state write (first deploy: written to the `stack-instance.json` sibling before any create, reused on a re-run; or `cdkd import`). Absent = legacy forever. Writers spread `stackInstanceIdCarriedFrom` (`stack-instance-id-carriers.test.ts`), which carries `retiredNameGenerations` and `supersededResources` too; read via `stackInstanceIdOf`. Never logged. v16 `stackIdFromInstance` (#6170): a context resolving `AWS::StackId` passes `stackIdTail`, else `cdkd`.
+Minted at a stack's FIRST state write (deploy: the `stack-instance.json` sibling before any create, reused on a re-run; or `cdkd import`). Absent = legacy forever. Writers spread `stackInstanceIdCarriedFrom` (`stack-instance-id-carriers.test.ts`), carrying `retiredNameGenerations` and `supersededResources` too; read via `stackInstanceIdOf`. Never logged. v16 `stackIdFromInstance` (#6170): a context resolving `AWS::StackId` passes `stackIdTail`, else `cdkd`.
 
 Id stacks only: the generated-name suffix hashes the generation (`src/state/name-generation.ts`), a pure function of the record: a replacement creates at `nextNameGeneration`, a re-added id at retired+1. Every path whose record leaves retires its generation (`retiredNameGenerationsAfter` / `retiredAfterRollback`), a rollback's taken-back CREATE too. An id `StackScope` needs `nameGenerationsOf`'s map. Read via `nameGenerationOf` / `retiredNameGenerationsOf` (malformed, or successor past safe integer = refuse); writers spread `nameGenerationCarriedFrom`/`nameGenerationField`.
 
@@ -121,7 +122,7 @@ So an attribute-only flip is an UPDATE with no provider call.
 
 Via `shouldRetainResource`, `destroy` / `state destroy` read the RECORD (CFn: deployed policy; pre-v5 deletes all), bar a ledger-only create (template first); a deploy's removal falls back to the template.
 
-`Snapshot` is honored by final-snapshot gating at both sites (`src/provisioning/final-snapshot.ts`, [provider-delete-path.md](provider-delete-path.md)); an uncovered shape refuses, `--skip-final-snapshot` opts out. `UpdateReplacePolicy: Snapshot` applies to replacement / recreate deletes.
+`Snapshot` is gated at both sites (`src/provisioning/final-snapshot.ts`, [provider-delete-path.md](provider-delete-path.md)); an uncovered shape refuses, `--skip-final-snapshot` opts out. `UpdateReplacePolicy: Snapshot` applies to replacement / recreate deletes.
 
 ## `provisionedBy` (v7+)
 
@@ -164,7 +165,7 @@ Per member path (closed vocabulary: `GlobalSecondaryIndexes`, `Tags`, `DesiredSh
 
 ## `observedProperties` (v3+)
 
-Set per create/update/import by a fire-and-forget `readCurrentState`, drained at the final save; drift reads it, else `properties`.
+Fire-and-forget `readCurrentState` per create/update/import, drained at the final save; drift reads it, else `properties`.
 
 ## Rollback journal (NOT part of the state schema)
 

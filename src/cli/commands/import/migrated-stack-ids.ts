@@ -49,3 +49,11 @@ export function migratedStackIdFor(
 export function clearMigratedStackIds(): void {
   migratedStackIds.clear();
 }
+
+const STACK_ARN_NAME =
+  /^arn:[^:]+:cloudformation:[^:]*:[^:]*:stack\/([a-zA-Z][-a-zA-Z0-9]{0,127})\/[^/]+$/;
+
+/** A CloudFormation stack's name from its StackId; `undefined` for anything else. */
+export function cfnStackNameOfArn(stackId: string | undefined): string | undefined {
+  return stackId === undefined ? undefined : STACK_ARN_NAME.exec(stackId)?.[1];
+}

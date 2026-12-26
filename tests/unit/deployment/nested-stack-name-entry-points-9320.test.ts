@@ -93,6 +93,11 @@ import type { ResolverContextDeps } from '../../../src/deployment/deploy-engine/
 import type { CdkdStateStackTree } from '../../../src/cli/commands/export/render.js';
 
 const REGION = 'us-east-1';
+// Pinned, not derived through the helper under test: each entry point must serve the recorded name.
+const MIGRATED_NAMES: Record<string, string> = {
+  'Root~Mig': 'Root-Mig-1A2B3C4D5E6F7',
+  'Root~Mig~Leaf': 'Root-Mig-1A2B3C4D5E6F7-Leaf-QWERTY123456',
+};
 const RECORDS: Record<string, StackState> = {
   Root: stateOf('Root', {}),
   'Root~Kid': stateOf('Root~Kid', {
@@ -109,8 +114,39 @@ const RECORDS: Record<string, StackState> = {
     parentLogicalId: 'Grand',
     parentRegion: REGION,
   }),
+  // go-to-k/cdkd#9357: migrated from CloudFormation, so each keeps its CloudFormation name; a child
+  // added after the migration derives its name under the migrated one.
+  'Root~Mig': stateOf('Root~Mig', {
+    stackInstanceId: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff',
+    stackIdFromInstance: true,
+    migratedStackName: MIGRATED_NAMES['Root~Mig'],
+    parentStack: 'Root',
+    parentLogicalId: 'Mig',
+    parentRegion: REGION,
+  }),
+  'Root~Mig~Leaf': stateOf('Root~Mig~Leaf', {
+    stackInstanceId: 'cccccccc-dddd-4eee-8fff-000000000000',
+    stackIdFromInstance: true,
+    migratedStackName: MIGRATED_NAMES['Root~Mig~Leaf'],
+    parentStack: 'Root~Mig',
+    parentLogicalId: 'Leaf',
+    parentRegion: REGION,
+  }),
+  'Root~Mig~New': stateOf('Root~Mig~New', {
+    stackInstanceId: 'dddddddd-eeee-4fff-8000-111111111111',
+    stackIdFromInstance: true,
+    parentStack: 'Root~Mig',
+    parentLogicalId: 'New',
+    parentRegion: REGION,
+  }),
 };
-const NESTED = ['Root~Kid', 'Root~Kid~Grand'] as const;
+const NESTED = [
+  'Root~Kid',
+  'Root~Kid~Grand',
+  'Root~Mig',
+  'Root~Mig~Leaf',
+  'Root~Mig~New',
+] as const;
 
 function stateOf(stackName: string, extra: Partial<StackState>): StackState {
   return {
@@ -125,7 +161,8 @@ function stateOf(stackName: string, extra: Partial<StackState>): StackState {
 }
 
 const recordOf = (name: string): StackState | undefined => RECORDS[name];
-const expectedName = (recordName: string): string => resolvedStackNameFrom(recordName, recordOf);
+const expectedName = (recordName: string): string =>
+  MIGRATED_NAMES[recordName] ?? resolvedStackNameFrom(recordName, recordOf);
 const expectedId = (recordName: string): string =>
   `arn:aws:cloudformation:${REGION}:123456789012:stack/${expectedName(recordName)}/${stackIdTailOf(RECORDS[recordName], recordName)}`;
 
@@ -424,6 +461,14 @@ describe('a nested child resolves AWS::StackName / AWS::StackId to the one helpe
     expect(expectedName('Root~Kid~Grand')).toMatch(
       new RegExp(`^${expectedName('Root~Kid')}-Grand-[A-Z0-9]{12}$`)
     );
+  });
+
+  it('a migrated child keeps its CloudFormation name, and a later child nests under it (#9357)', () => {
+    expect(resolvedStackNameFrom('Root~Mig', recordOf)).toBe('Root-Mig-1A2B3C4D5E6F7');
+    expect(resolvedStackNameFrom('Root~Mig~Leaf', recordOf)).toBe(
+      'Root-Mig-1A2B3C4D5E6F7-Leaf-QWERTY123456'
+    );
+    expect(resolvedStackNameFrom('Root~Mig~New', recordOf)).toMatch(/^Root-Mig-1A2B3C4D5E6F7-New-[A-Z0-9]{12}$/);
   });
 
   it('the engine chain wiring (child-deploy, delete) yields the helper value', () => {

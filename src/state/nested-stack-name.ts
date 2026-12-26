@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
 import { stackInstanceIdOf } from './stack-instance-id.js';
 import { stackIdTailFromInstanceId, stackIdTailOf } from './stack-id-tail.js';
+import { displaySafe } from '../utils/display-safe.js';
 
 /** Separates a nested child's logical id in its state record name; never in a CFn stack name. */
 export const NESTED_RECORD_SEPARATOR = '~';
 
-type RecordIdentity = { stackInstanceId?: unknown } | null | undefined;
+type RecordIdentity = { stackInstanceId?: unknown; migratedStackName?: unknown } | null | undefined;
 
 const MAX_STACK_NAME_LENGTH = 128;
 const SUFFIX_LENGTH = 12;
@@ -39,19 +40,41 @@ export function nestedStackNameSuffix(
   return value.toString(36).toUpperCase().padStart(SUFFIX_LENGTH, '0');
 }
 
-/** CloudFormation's `<Parent>-<LogicalId>-<SUFFIX>`, its prefix cut to fit 128 characters. */
+/**
+ * The CloudFormation name a migrated child kept, else CloudFormation's `<Parent>-<LogicalId>-<SUFFIX>`,
+ * its prefix cut to fit 128 characters.
+ */
 export function resolvedChildStackName(
   parentResolvedName: string,
   logicalId: string,
-  childState: { stackInstanceId?: unknown } | null | undefined,
+  childState: RecordIdentity,
   recordName: string
 ): string {
+  const migrated = migratedStackNameOf(childState, recordName);
+  if (migrated !== undefined) return migrated;
   const suffix = nestedStackNameSuffix(childState, recordName);
   const prefix = `${parentResolvedName}-${logicalId}`.slice(
     0,
     MAX_STACK_NAME_LENGTH - SUFFIX_LENGTH - 1
   );
   return `${prefix}-${suffix}`;
+}
+
+const CFN_STACK_NAME = /^[a-zA-Z][-a-zA-Z0-9]{0,127}$/;
+
+/** A bad value must refuse, not fall back: the child's resources were named from it. */
+export function migratedStackNameOf(
+  childState: RecordIdentity,
+  recordName: string
+): string | undefined {
+  const name = childState?.migratedStackName;
+  if (name === undefined) return undefined;
+  if (typeof name === 'string' && CFN_STACK_NAME.test(name)) return name;
+  throw new Error(
+    `The state record of ${displaySafe(recordName)} holds a migratedStackName that is not a ` +
+      'CloudFormation stack name. cdkd does not derive another name, since resources may be named ' +
+      'from it; restore the field from an earlier version of state.json.'
+  );
 }
 
 /**
@@ -131,13 +154,17 @@ export function stateRecordReader(
  */
 export function previewStackNameResolverFor(
   recordName: string,
-  ownState: { stackInstanceId?: unknown; resources?: unknown } | null | undefined,
+  ownState:
+    | { stackInstanceId?: unknown; migratedStackName?: unknown; resources?: unknown }
+    | null
+    | undefined,
   readRecord: (recordName: string) => Promise<RecordIdentity> | RecordIdentity
 ): () => Promise<string> {
   const resources = ownState?.resources;
   const firstDeploy =
     isNestedRecordName(recordName) &&
     ownState?.stackInstanceId === undefined &&
+    ownState?.migratedStackName === undefined &&
     (resources === null ||
       typeof resources !== 'object' ||
       Object.keys(resources as object).length === 0);
@@ -151,6 +178,7 @@ export function previewStackPseudoFields(
   state: {
     stackInstanceId?: unknown;
     stackIdFromInstance?: unknown;
+    migratedStackName?: unknown;
     resources?: unknown;
     signalReceiverStackId?: string | undefined;
   },

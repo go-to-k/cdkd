@@ -38,6 +38,7 @@ CHILD_STATE_KEY="cdkd/${PARENT_STACK}~Child/${REGION}/state.json"
 
 PARENT_PARAM_NAME=""
 CHILD_PARAM_NAME=""
+CHILD_NAME_PARAM=""
 
 echo "[verify] region=${REGION} parent=${PARENT_STACK} state-bucket=${STATE_BUCKET}"
 
@@ -63,14 +64,14 @@ cleanup() {
     aws cloudformation delete-stack --stack-name "${PARENT_STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${PARENT_STACK}" --region "${REGION}" || true
   fi
-  for n in "${PARENT_PARAM_NAME}" "${CHILD_PARAM_NAME}"; do
+  for n in "${PARENT_PARAM_NAME}" "${CHILD_PARAM_NAME}" "${CHILD_NAME_PARAM}"; do
     [ -n "${n}" ] || continue
     echo "[verify] cleanup: aws ssm delete-parameter ${n}"
     aws ssm delete-parameter --name "${n}" --region "${REGION}" 2>/dev/null || true
   done
   # CloudFormation names these `CFN-<logicalId>-<rand>` (no stack name), and SSM `Contains` takes
   # one value per filter.
-  for token in ParentParam ChildParam; do
+  for token in ParentParam ChildParam ChildNameParam; do
     for p in $(aws ssm describe-parameters --region "${REGION}" \
       --parameter-filters "Key=Name,Option=Contains,Values=${token}" \
       --query 'Parameters[].Name' --output text 2>/dev/null || true); do
@@ -142,7 +143,28 @@ CHILD_PARAM_NAME=$(aws cloudformation describe-stack-resources \
   --region "${REGION}" \
   --query 'StackResources[?LogicalResourceId==`ChildParam`].PhysicalResourceId' \
   --output text)
-echo "[verify] step 6 ok: parent-param=${PARENT_PARAM_NAME} child-param=${CHILD_PARAM_NAME}"
+CHILD_NAME_PARAM=$(aws cloudformation describe-stack-resources \
+  --stack-name "${CHILD_PHYSICAL}" \
+  --region "${REGION}" \
+  --query 'StackResources[?LogicalResourceId==`ChildNameParam`].PhysicalResourceId' \
+  --output text)
+# The CloudFormation child's name, from its StackId `arn:...:stack/<name>/<id>`.
+CFN_CHILD_NAME="${CHILD_PHYSICAL#*:stack/}"
+CFN_CHILD_NAME="${CFN_CHILD_NAME%%/*}"
+case "${CFN_CHILD_NAME}" in
+  "${PARENT_STACK}-Child-"?*) ;;
+  *)
+    echo "[verify] FAIL: could not read the CloudFormation child name from '${CHILD_PHYSICAL}'"
+    exit 1
+    ;;
+esac
+CFN_NAME_VALUE=$(aws ssm get-parameter --name "${CHILD_NAME_PARAM}" --region "${REGION}" \
+  --query 'Parameter.Value' --output text)
+if [ "${CFN_NAME_VALUE}" != "${CFN_CHILD_NAME}" ]; then
+  echo "[verify] FAIL: ChildNameParam is '${CFN_NAME_VALUE}' under CloudFormation, expected '${CFN_CHILD_NAME}'"
+  exit 1
+fi
+echo "[verify] step 6 ok: parent-param=${PARENT_PARAM_NAME} child-param=${CHILD_PARAM_NAME} child-name=${CFN_CHILD_NAME}"
 
 echo "[verify] step 6b: cdkd import refuses a nested child CloudFormation would refuse, writing nothing (go-to-k/cdkd#7592)"
 for violation in undeclared required; do
@@ -223,6 +245,17 @@ if [ "${PARENT_LINK}" != "${EXPECTED_LINK}" ]; then
 fi
 echo "[verify] step 9 ok: child state parent-link=${PARENT_LINK}"
 
+echo "[verify] step 9a: the child records its CloudFormation name, and resolves AWS::StackName to it (go-to-k/cdkd#9357)"
+RECORDED_NAME=$(echo "${CHILD_STATE}" | python3 -c \
+  'import sys, json; print(json.load(sys.stdin).get("migratedStackName", ""))')
+RECORDED_VALUE=$(echo "${CHILD_STATE}" | python3 -c \
+  'import sys, json; print(json.load(sys.stdin)["resources"]["ChildNameParam"]["properties"].get("Value", ""))')
+if [ "${RECORDED_NAME}" != "${CFN_CHILD_NAME}" ] || [ "${RECORDED_VALUE}" != "${CFN_CHILD_NAME}" ]; then
+  echo "[verify] FAIL: child state migratedStackName='${RECORDED_NAME}', ChildNameParam.Value='${RECORDED_VALUE}', expected both '${CFN_CHILD_NAME}'"
+  exit 1
+fi
+echo "[verify] step 9a ok"
+
 echo "[verify] step 9b: both stacks' parameters record the stack tag CloudFormation applied (go-to-k/cdkd#6887)"
 record_tag() {
   python3 -c '
@@ -276,6 +309,16 @@ aws ssm get-parameter --name "${PARENT_PARAM_NAME}" --region "${REGION}" >/dev/n
 aws ssm get-parameter --name "${CHILD_PARAM_NAME}" --region "${REGION}" >/dev/null
 echo "[verify] step 11 ok: both SSM parameters still alive"
 
+echo "[verify] step 11b: the first cdkd deploy leaves the child's name-derived value as CloudFormation set it (go-to-k/cdkd#9357)"
+(cd "${TEST_DIR}" && ${CLI} deploy "${PARENT_STACK}" --state-bucket "${STATE_BUCKET}")
+DEPLOYED_VALUE=$(aws ssm get-parameter --name "${CHILD_NAME_PARAM}" --region "${REGION}" \
+  --query 'Parameter.Value' --output text)
+if [ "${DEPLOYED_VALUE}" != "${CFN_CHILD_NAME}" ]; then
+  echo "[verify] FAIL: ChildNameParam is '${DEPLOYED_VALUE}' after cdkd deploy, expected '${CFN_CHILD_NAME}' (unchanged)"
+  exit 1
+fi
+echo "[verify] step 11b ok"
+
 echo "[verify] step 12: cdkd destroy ${PARENT_STACK} --force"
 (cd "${TEST_DIR}" && ${CLI} destroy "${PARENT_STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -286,6 +329,7 @@ echo "[verify] step 12 ok: cdkd destroy exited 0"
 echo "[verify] step 13: assert AWS resources are GONE"
 assert_gone "parent SSM parameter ${PARENT_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PARENT_PARAM_NAME}" --region "${REGION}"
 assert_gone "child SSM parameter ${CHILD_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${CHILD_PARAM_NAME}" --region "${REGION}"
+assert_gone "child SSM parameter ${CHILD_NAME_PARAM} still exists after destroy" aws ssm get-parameter --name "${CHILD_NAME_PARAM}" --region "${REGION}"
 echo "[verify] step 13 ok: both SSM parameters gone"
 
 echo "[verify] step 14: assert cdkd state files GONE (both parent and child)"

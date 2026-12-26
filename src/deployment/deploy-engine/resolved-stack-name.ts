@@ -4,7 +4,7 @@ import { isNestedRecordName, resolvedChildStackName } from '../../state/nested-s
 /** `undefined` for a nested child whose parent's name is unknown, so the resolver refuses. */
 export function engineResolvedStackName(
   parent: DeployEngineOptions['parentStackInfo'],
-  identity: { stackInstanceId?: unknown } | null | undefined,
+  identity: { stackInstanceId?: unknown; migratedStackName?: unknown } | null | undefined,
   stackName: string
 ): string | undefined {
   if (parent === undefined) return isNestedRecordName(stackName) ? undefined : stackName;

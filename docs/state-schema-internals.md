@@ -1940,6 +1940,17 @@ to send the template's value again). The next capture by a newer binary rewrites
 both, and `--accept` of every change under the key clears its entry in
 `sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 
+`migratedStackName` (issue
+[#9357](https://github.com/go-to-k/cdkd/issues/9357)) needs no bump. `cdkd import
+--migrate-from-cloudformation` writes it on each nested child: the CloudFormation
+stack name read from the child's StackId. It is the child's `AWS::StackName`, and
+the prefix of any child added under it later, in place of the name cdkd derives.
+A value that is not a CloudFormation stack name refuses every name read rather
+than falling back, since resources were named from it. An older binary ignores
+it and resolves the derived name: its first deploy changes once every property
+built from the child's name, as on the first deploy after the migration before
+this field. Every writer carries it through `stackInstanceIdCarriedFrom`.
+
 
 
 ### `version: 17` adds `noEchoValueMacs` (written only with a MAC)

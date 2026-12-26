@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vite-plus/test';
 import {
   nestedStackNameSuffix,
+  previewStackNameResolverFor,
   resolvedChildStackName,
   resolvedStackNameFrom,
   resolvedStackNameOf,
   stackNameResolverFor,
 } from '../../../src/state/nested-stack-name.js';
 import { MalformedStackInstanceIdError } from '../../../src/state/stack-instance-id.js';
+import { stackInstanceIdCarriedFrom } from '../../../src/types/state/helpers.js';
 
 const ID_A = '11111111-2222-4333-8444-555555555555';
 const ID_B = '66666666-7777-4888-9999-aaaaaaaaaaaa';
@@ -107,5 +109,46 @@ describe('resolvedStackNameOf / resolvedStackNameFrom (#9320)', () => {
     expect(await resolve()).toBe(resolvedStackNameFrom('Root~Kid~Grand', recordOf));
     await resolve();
     expect(reads).toBe(1);
+  });
+});
+
+describe('a migrated child keeps its CloudFormation name (#9357)', () => {
+  const child = { stackInstanceId: ID_A, migratedStackName: 'Src-Kid-1ABCDEFGHIJK' };
+
+  it('serves the recorded name, never a derived one, whatever the parent resolves to', () => {
+    expect(resolvedChildStackName('Root', 'Kid', child, 'Root~Kid')).toBe('Src-Kid-1ABCDEFGHIJK');
+    expect(resolvedChildStackName('Other', 'Kid', child, 'Root~Kid')).toBe('Src-Kid-1ABCDEFGHIJK');
+  });
+
+  it('a child added under it later nests under the recorded name', () => {
+    const records: Record<string, object> = { 'Root~Kid': child, 'Root~Kid~New': { stackInstanceId: ID_B } };
+    expect(resolvedStackNameFrom('Root~Kid~New', (n) => records[n])).toMatch(
+      /^Src-Kid-1ABCDEFGHIJK-New-[A-Z0-9]{12}$/
+    );
+  });
+
+  it('refuses a malformed recorded name rather than deriving another', () => {
+    for (const bad of ['', 'Root~Kid', '1abc', 'a'.repeat(129), 7, null, {}]) {
+      expect(() =>
+        resolvedChildStackName('Root', 'Kid', { stackInstanceId: ID_A, migratedStackName: bad }, 'Root~Kid')
+      ).toThrow(/holds a migratedStackName that is not a CloudFormation stack name/);
+    }
+  });
+
+  it('a preview of a migrated child with no resources yet is not a first deploy', async () => {
+    const resolve = previewStackNameResolverFor('Root~Kid', { migratedStackName: 'Src-Kid-1ABCDEFGHIJK', resources: {} }, () => undefined);
+    expect(await resolve()).toBe('Src-Kid-1ABCDEFGHIJK');
+  });
+});
+
+describe('stackInstanceIdCarriedFrom and migratedStackName (go-to-k/cdkd#9357)', () => {
+  it('carries it verbatim, a malformed value too, so its reader refuses rather than renames', () => {
+    expect(stackInstanceIdCarriedFrom({ migratedStackName: 'Src-Kid-X' })).toEqual({
+      migratedStackName: 'Src-Kid-X',
+    });
+    expect(stackInstanceIdCarriedFrom({ migratedStackName: 7 } as never)).toEqual({
+      migratedStackName: 7,
+    });
+    expect(Object.hasOwn(stackInstanceIdCarriedFrom(undefined), 'migratedStackName')).toBe(false);
   });
 });
