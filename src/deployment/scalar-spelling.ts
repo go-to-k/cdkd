@@ -38,10 +38,14 @@ export function sameConditionOperand(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** An integer spelled `01` / `1.0` stays a number: `Fn::Select` reads it as an index by value. */
+function spelledMember(text: string, value: unknown): unknown {
+  return Number.isInteger(value) && text !== String(value) ? value : text;
+}
+
 /**
- * The values Conditions read: a Number / List<Number> parameter becomes its supplied (else
- * Default) text when that text binds to the bound value. Resources keep the bound number, and a
- * NoEcho one stays bound, as its text would be recorded as a secret.
+ * Conditions read a Number / List<Number> parameter as the text it was bound from. NoEcho ones
+ * stay bound: their text would be recorded as a secret.
  */
 export function conditionParameterValues(
   template: CloudFormationTemplate,
@@ -59,10 +63,14 @@ export function conditionParameterValues(
     if (declaresNoEcho(definition) || !Object.hasOwn(bound, name)) continue;
     const text = raw.get(name);
     if (text === undefined) continue;
-    if (!isDeepStrictEqual(coerceParameterTypedValue(text, type), bound[name])) continue;
+    const value = bound[name];
+    if (!isDeepStrictEqual(coerceParameterTypedValue(text, type), value)) continue;
     // Null prototype: a parameter may be named __proto__.
     spelled ??= Object.assign(Object.create(null) as Record<string, unknown>, bound);
-    spelled[name] = type === 'Number' ? text : text.split(',').map((item) => item.trim());
+    spelled[name] =
+      type === 'Number'
+        ? spelledMember(text, value)
+        : text.split(',').map((item, i) => spelledMember(item.trim(), (value as unknown[])[i]));
   }
   return spelled ?? bound;
 }

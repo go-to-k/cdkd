@@ -63,6 +63,10 @@ if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/n
   echo "FAIL: state already exists at ${STATE_KEY} - clean up first." >&2
   exit 1
 fi
+for name in ReplicasIsZero RatioAsGiven RatioCanonical; do
+  assert_gone "marker /cdkd-integ/${STACK}/${name} left by an earlier run - clean up first" \
+    aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
+done
 
 echo "==> Step 1: deploy (default params: Environment=Development, EnableVersioning=false)"
 set +e

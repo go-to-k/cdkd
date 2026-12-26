@@ -43,7 +43,11 @@ import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
-import { earlierRunOf } from '../../../src/deployment/deploy-engine/earlier-run.js';
+import {
+  earlierOptionsOf,
+  earlierRunOf,
+  passEarlierValues,
+} from '../../../src/deployment/deploy-engine/earlier-run.js';
 
 const EXPECTED = { Spelled: true, Canonical: false, Literal: true };
 
@@ -116,7 +120,6 @@ describe('every Conditions route reads a Number parameter as its given text (#92
   afterEach(() => vi.restoreAllMocks());
 
   it('deploy', async () => {
-    spyVerdicts();
     const engine = fakeEngine({ N: '1.50' });
     const t = template();
     const parameterValues = await engine.resolver.resolveParameters(t, { N: '1.50' });
@@ -149,6 +152,29 @@ describe('every Conditions route reads a Number parameter as its given text (#92
       conditions: { Spelled: false, Canonical: false, Literal: false },
     });
     expect(pick(run!.conditions)).toEqual(EXPECTED);
+  });
+
+  it("deploy's earlier run hands a nested stack the Number text, as the deploy does", async () => {
+    const engine = new DeployEngine(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { dryRun: false, parameters: { N: '2' }, earlier: { parameters: { N: '1.50' } } } as never,
+      'us-east-1'
+    );
+    const t = template();
+    engine.earlier = await earlierRunOf(engine, {
+      stackName: 'S',
+      template: t,
+      currentState: state('S'),
+      parameterValues: await engine.resolver.resolveParameters(t, { N: '2' }),
+      conditions: {},
+    });
+    const bag = {};
+    await passEarlierValues(engine, bag, { Parameters: { ChildN: { Ref: 'N' } } }, {}, 'S');
+    expect(earlierOptionsOf(bag)?.parameters).toEqual({ ChildN: '1.50' });
   });
 
   it('diff', async () => {

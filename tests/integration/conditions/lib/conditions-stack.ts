@@ -54,8 +54,8 @@ export class ConditionsStack extends cdk.Stack {
       expression: cdk.Fn.conditionAnd(isProduction, shouldEnableVersioning),
     });
 
-    // CloudFormation compares a Number parameter as the text it was given (go-to-k/cdkd#9253):
-    // the JSON Default 0 equals '0', and the Default '1.50' equals '1.50' but not '1.5'.
+    // CloudFormation compares a Number parameter as the text it was given: the JSON Default 0
+    // equals '0', and the Default '1.50' equals '1.50' but not '1.5'.
     const replicasParam = new cdk.CfnParameter(this, 'Replicas', { type: 'Number', default: 0 });
     const ratioParam = new cdk.CfnParameter(this, 'Ratio', { type: 'Number', default: '1.50' });
     const numberArms: Array<[string, cdk.CfnParameter, string]> = [

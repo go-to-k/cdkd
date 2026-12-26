@@ -8,6 +8,8 @@ import type { DeployEngine } from '../deploy-engine.js';
 import { withLogMuted } from '../../utils/log-mute.js';
 import { collecting, type SavedValue } from '../earlier-comparison.js';
 import { classifyPassedParameters } from '../masked-property-fingerprints.js';
+import { numberParameterText } from '../scalar-coerce.js';
+import { numberParameterTextOf } from '../../provisioning/schema-scalar-coerce.js';
 import {
   carriesInheritedRedaction,
   maskAtCoordinates,
@@ -299,10 +301,21 @@ async function resolveEarlierValues(
     conditions,
     stackName
   );
+  const text = numberParameterText(template, run.options.parameters);
+  const sent = (
+    parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters)
+      ? parameters
+      : {}
+  ) as Record<string, unknown>;
   passedOn.set(bag, {
-    // As the nested stack provider passes them.
+    // As the nested stack provider passes them, a Number parameter as the text it was given.
     parameters: Object.fromEntries(
-      Object.entries(resolved.Parameters ?? {}).map(([name, value]) => [name, String(value)])
+      Object.entries(resolved.Parameters ?? {}).map(([name, value]) => [
+        name,
+        (typeof value === 'number' && Object.hasOwn(sent, name)
+          ? numberParameterTextOf(sent[name], text, conditions)
+          : undefined) ?? String(value),
+      ])
     ),
     ...(carriesInheritedRedaction(secrets) && { inheritedSecrets: secrets }),
     inheritedReferenceProvenance: snapshotPassProvenance(secrets),

@@ -34,7 +34,7 @@ const SUPPLIED = {
   NumOverridden: '1.5',
   NumSecret: '0',
   Str: '0',
-  Nums: '1.50, 2',
+  Nums: '1.50, 2.50',
   Words: 'true,x',
 };
 
@@ -55,6 +55,8 @@ const KINDS: ReadonlyArray<readonly [string, unknown, string]> = [
   ['NoEcho Number given "0"', { Ref: 'NumSecret' }, '0'],
   ['String given "0"', { Ref: 'Str' }, '0'],
   ['List<Number> member', { 'Fn::Select': [0, { Ref: 'Nums' }] }, '1.50'],
+  ['List<Number> member after a space', { 'Fn::Select': [1, { Ref: 'Nums' }] }, '2.50'],
+  ['string "2.50"', '2.50', '2.50'],
   ['CommaDelimitedList member', { 'Fn::Select': [0, { Ref: 'Words' }] }, 'true'],
   ['Fn::Join over a Number', { 'Fn::Join': ['', [{ Ref: 'NumGiven' }]] }, '1.50'],
 ];
@@ -114,9 +116,27 @@ describe('Fn::Equals compares operand texts, as CloudFormation does (#9253)', ()
   });
 });
 
+describe('a Number parameter as an Fn::Select index in a condition', () => {
+  it.each(['1', '01', '1.0', ' 1'])('given %j selects by its value', async (given) => {
+    const template = {
+      Parameters: { I: { Type: 'Number' } },
+      Conditions: { C: { 'Fn::Equals': [{ 'Fn::Select': [{ Ref: 'I' }, ['a', 'b']] }, 'b'] } },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const got = await resolver.evaluateConditions({
+      template,
+      resources: {},
+      parameters: await resolver.resolveParameters(template, { I: given }),
+      suppliedParameterTexts: { I: given },
+    });
+    expect(got['C']).toBe(true);
+  });
+});
+
 describe('sameConditionOperand', () => {
   it.each([
     [['1', 2], ['1', '2'], true],
+    [['1', '2'], ['1', '3'], false],
     [['1', '2'], ['1'], false],
     [['1'], '1', false],
     [{ a: 1 }, { a: 1 }, true],
@@ -138,6 +158,22 @@ describe('conditionParameterValues', () => {
   it('never rebinds a NoEcho Number parameter', () => {
     const bound = { NumSecret: 0 };
     expect(conditionParameterValues(template, bound, SUPPLIED)).toBe(bound);
+  });
+
+  it('adds no parameter the bag does not bind', () => {
+    const bound = { Str: '0' };
+    expect(conditionParameterValues(template, bound, SUPPLIED)).toBe(bound);
+  });
+
+  it('keeps a parameter named __proto__ as an own value', () => {
+    const declared = {
+      Parameters: { ['__proto__']: { Type: 'Number' } },
+    } as unknown as CloudFormationTemplate;
+    const bound = Object.create(null) as Record<string, unknown>;
+    bound['__proto__'] = 1.5;
+    const spelled = conditionParameterValues(declared, bound, { ['__proto__']: '1.50' })!;
+    expect(Object.hasOwn(spelled, '__proto__')).toBe(true);
+    expect(spelled['__proto__']).toBe('1.50');
   });
 
   it('copies the bag, leaving the bound values for resources untouched', () => {
