@@ -40,6 +40,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 2,
     why: 'a hit lets the key count as moved when what it reads moved, so it is sent; it never unmasks',
   },
+  'src/deployment/respelled-reads.ts#compare#mentionsMask(now.value)': {
+    count: 1,
+    why: 'the value read for the comparison: a hit means that it could not be read, and the reader is named and not sent',
+  },
   'src/deployment/respelled-reads.ts#compare#mentionsMask(shown)': {
     count: 2,
     why: 'a hit lets a record in clear be compared with a producer that is masked now, and records what the mask is built from; the answer only masks the record or sends it',

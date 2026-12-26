@@ -2452,6 +2452,10 @@ same account, builds the value from it, and is sent the new value when the
 entry no longer equals the one its own record was made from. It is written and
 left out together with `outputs`. A rollback of a nested stack that was cut
 short leaves `[]`, and the next deploy of that stack writes the entries again.
+A `source` that is only `***` marks an output that an older cdkd stored in the
+clear and that is hidden now without knowing what it is built from: a consumer
+you did not change is named in a warning and not sent, and a change to what the
+output reads counts as a change of the export.
 
 ### `maskedPropertyFingerprints` / `maskedPropertyInputFingerprints` (no version bump)
 
