@@ -37,7 +37,7 @@ import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import {
   isSelectOutOfBounds,
-  isSubNoValueRefusal,
+  isSubValueRefusal,
 } from '../../../deployment/intrinsic-resolver/string-functions.js';
 
 export function collectRefTargets(value: unknown, refs: Set<string>): void {
@@ -439,7 +439,7 @@ export async function bindParametersAndConditions({
         : undefined;
     if (certain !== undefined) {
       refusals.push(certain.message);
-    } else if (isSelectOutOfBounds(error) || isSubNoValueRefusal(error)) {
+    } else if (isSelectOutOfBounds(error) || isSubValueRefusal(error)) {
       warnOfRefusal(
         logger,
         stackName,

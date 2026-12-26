@@ -1,6 +1,6 @@
 /**
- * A condition whose Fn::Sub substitutes AWS::NoValue is a template CloudFormation rejects at
- * validation (#9255). Condition evaluation re-raises that refusal instead of reading it as false,
+ * A condition whose Fn::Sub variable is no string (AWS::NoValue, or a list) is a template
+ * CloudFormation rejects at validation (#9255). Condition evaluation re-raises that refusal instead of reading it as false,
  * which would prune, and so delete, the resources gated on it. Pinned on each route that evaluates
  * conditions and plans from them: the resolver entry deploy calls, the deploy itself (no removal is
  * planned or sent) and `cdkd diff` (no DELETE, a warning naming the refusal).
@@ -43,7 +43,7 @@ import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-fun
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
-import { SubNoValueRefusalError } from '../../../src/utils/error-handler.js';
+import { SubValueRefusalError } from '../../../src/utils/error-handler.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
@@ -65,6 +65,24 @@ const SHAPES: ReadonlyArray<{ name: string; conditions: Record<string, unknown> 
     conditions: {
       Never: { 'Fn::Equals': ['a', 'b'] },
       Gate: { 'Fn::Equals': [{ 'Fn::Sub': ['v-${V}', { V: NO_VALUE_IF }] }, 'v-'] },
+    },
+  },
+  {
+    name: 'a list-valued variable before an AWS::NoValue one',
+    conditions: {
+      Never: { 'Fn::Equals': ['a', 'b'] },
+      Gate: {
+        'Fn::Equals': [
+          { 'Fn::Sub': ['${L}-${V}', { L: { 'Fn::Split': [',', 'a,b'] }, V: NO_VALUE_IF }] },
+          'x',
+        ],
+      },
+    },
+  },
+  {
+    name: 'a list-valued variable, which CloudFormation rejects as well',
+    conditions: {
+      Gate: { 'Fn::Equals': [{ 'Fn::Sub': ['${L}', { L: { 'Fn::Split': [',', 'a,b'] } }] }, 'x'] },
     },
   },
   {
@@ -111,7 +129,7 @@ describe('condition evaluation re-raises an AWS::NoValue Fn::Sub refusal (#9255)
       const template = templateFor(shape.conditions);
       await expect(
         new IntrinsicFunctionResolver('us-east-1').evaluateConditions({ template, resources: {} })
-      ).rejects.toBeInstanceOf(SubNoValueRefusalError);
+      ).rejects.toBeInstanceOf(SubValueRefusalError);
     });
   }
 
@@ -178,7 +196,7 @@ describe('cdkd deploy plans no removal for a resource gated on such a condition 
       );
 
       await expect(engine.deploy('S', templateFor(shape.conditions))).rejects.toThrow(
-        'resolves to AWS::NoValue'
+        /resolves to (AWS::NoValue|a list)/
       );
       expect(diffCalculator.calculateDiff).not.toHaveBeenCalled();
       expect(provider.delete).not.toHaveBeenCalled();
@@ -209,7 +227,7 @@ describe('cdkd diff shows no DELETE for a resource gated on such a condition (#9
       const deletes = [...changes.values()].filter((c) => c.changeType === 'DELETE');
       expect(deletes).toEqual([]);
       const line = warns.find((w) => w.includes('Diff condition evaluation for stack'));
-      expect(line).toContain('resolves to AWS::NoValue');
+      expect(line).toMatch(/resolves to (AWS::NoValue|a list)/);
       expect(line).toContain('`cdkd deploy` refuses this template.');
     });
   }

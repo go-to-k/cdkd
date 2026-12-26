@@ -24,12 +24,12 @@ export class SelectOutOfBoundsRefusalError extends IntrinsicResolutionRefusalErr
   }
 }
 
-/** `AWS::NoValue` in an Fn::Sub, re-raised like the above. */
-export class SubNoValueRefusalError extends IntrinsicResolutionRefusalError {
+/** An Fn::Sub variable that is no string (a list, `AWS::NoValue`); re-raised like the above. */
+export class SubValueRefusalError extends IntrinsicResolutionRefusalError {
   constructor(message: string) {
-    super(message, undefined, 'SUB_NO_VALUE');
-    this.name = 'SubNoValueRefusalError';
-    Object.setPrototypeOf(this, SubNoValueRefusalError.prototype);
+    super(message, undefined, 'INTRINSIC_RESOLUTION_REFUSAL_SUB_VALUE');
+    this.name = 'SubValueRefusalError';
+    Object.setPrototypeOf(this, SubValueRefusalError.prototype);
   }
 }
 

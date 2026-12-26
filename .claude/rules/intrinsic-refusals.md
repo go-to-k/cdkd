@@ -56,4 +56,4 @@ paths:
 - **Where the intrinsic SITS decides what the user sees.** In a resource
   property it fails the resource; in a stack Output `deploy` catches it
   per output, exits 0 (`--strict-getatt` fails the deploy); in `Conditions`, `evaluateConditions` downgrades it to `false`, bar
-  `SelectOutOfBoundsRefusalError` / `SubNoValueRefusalError` (re-raised, as in CFn).
+  `SelectOutOfBoundsRefusalError` / `SubValueRefusalError` (re-raised, as in CFn).

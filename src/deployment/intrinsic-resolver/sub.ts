@@ -11,7 +11,7 @@ import {
 } from './masking.js';
 import {
   IntrinsicResolutionRefusalError,
-  SubNoValueRefusalError,
+  SubValueRefusalError,
 } from '../../utils/error-handler.js';
 import {
   type ResolverContext,
@@ -108,7 +108,7 @@ export function subListRefusal(
 ): IntrinsicResolutionRefusalError | undefined {
   if (value === AWS_NO_VALUE) {
     return markNonRetryable(
-      new SubNoValueRefusalError(
+      new SubValueRefusalError(
         `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to AWS::NoValue, ` +
           `which has no text to substitute; CloudFormation rejects this template too. ` +
           `Remove the reference, or move the Fn::If that selects ` +
@@ -119,7 +119,7 @@ export function subListRefusal(
   if (!Array.isArray(value)) return undefined;
   const count = `${value.length} item${value.length === 1 ? '' : 's'}`;
   return markNonRetryable(
-    new IntrinsicResolutionRefusalError(
+    new SubValueRefusalError(
       `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to a list (an array of ${count}), ` +
         `not a string. CloudFormation rejects this template too, because every Fn::Sub ` +
         `variable must resolve to a string. Render the list with Fn::Join in the variable ` +
