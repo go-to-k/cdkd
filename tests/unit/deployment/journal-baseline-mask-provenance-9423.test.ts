@@ -363,6 +363,37 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     expect(journaled(engine, type, { [key]: `${PREFIX}a` }).properties?.[key]).toBe('***');
   });
 
+  it('an observed value derived from what this run sent keeps a list position masked', () => {
+    const type = 'AWS::Test::Thing9423';
+    const encoded = Buffer.from(SECRET).toString('base64');
+    const engine = engineFor(type, 'Names');
+    engine.noEchoRun.constructPathTemplate = {
+      Parameters: { Tok: { Type: 'String', NoEcho: true } },
+      Resources: {
+        R: { Type: type, Properties: { Names: { 'Fn::Split': [',', { 'Fn::Base64': { Ref: 'Tok' } }] } } },
+      },
+    } as never;
+    engine.attemptedResolvedProps.set('R', { Names: [encoded] });
+    const [op] = redactOperationsForJournal(engine.rollbackDeps(), [
+      {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: type,
+        physicalId: 'p',
+        previousState: {
+          physicalId: 'p',
+          resourceType: type,
+          properties: { Names: ['old-public'] },
+          observedProperties: { Names: [encoded] },
+          attributes: {},
+          dependencies: [],
+          noEchoLeaves: [],
+        },
+      } as unknown as CompletedOperation,
+    ]);
+    expect(JSON.stringify(op)).not.toContain(encoded);
+  });
+
   it('an observed list AWS reordered is tested whole', () => {
     const type = 'AWS::Test::Thing9423';
     const engine = engineFor(type, 'Names');

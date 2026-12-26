@@ -125,7 +125,7 @@ export function withoutEarlierPublicLeaves(
     if (!Object.hasOwn(observed, top)) return false;
     const subtree = (observed as Record<string | number, unknown>)[top];
     if (holdsMaskLeaf(subtree)) return true;
-    const sent = typeof resolved === 'string' ? [resolved] : [];
+    const sent = resolved === undefined ? [] : scalarTextsOf(resolved);
     return scalarTextsOf(subtree).some(
       (text) => sent.includes(text) || matchesNeedle(text, evidence.needles)
     );
