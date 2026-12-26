@@ -34,7 +34,7 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
-import { markSecretCutTainted, operandDisplayTainted } from './display-taint.js';
+import { markSecretCut, operandDisplayTainted } from './display-taint.js';
 import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
 import {
   splitOutsideDynamicReferences,
@@ -544,24 +544,25 @@ export async function resolveSplit(
       result
     );
   }
-  // An empty delimiter yields characters no needle can mask: if the value holds a masked needle,
-  // print `***`. Per-character log twins would move state.
   const holdsSecret =
     maskRenderedNeedlesForLog(resolver, resolvedValue, lineContext) !== resolvedValue;
-  const pieceTwins =
-    String(delimiter) === '' && holdsSecret
-      ? result.map(() => SECRET_MASK)
-      : splitLogTwins(resolver, resolvedValue, delimiter, result, context);
-  // A twin masks a piece's own text, not what an intrinsic computes from it (`Fn::Cidr`). A frame
-  // already tainted by what it reads cuts a secret too: a nested parameter reads the mark.
-  const cutsSecret =
-    holdsSecret ||
-    pieceTwins.some((twin, index) => twin !== result[index]) ||
-    operandDisplayTainted(context);
+  // An empty delimiter yields characters no needle can mask: print `***`. Per-character log twins
+  // would move state.
+  const characterCut = String(delimiter) === '' && holdsSecret;
+  const pieceTwins = characterCut
+    ? result.map(() => SECRET_MASK)
+    : splitLogTwins(resolver, resolvedValue, delimiter, result, context);
   resolver.logger.debug(
     `Resolved Fn::Split: split by ${logOperand(resolver, String(delimiter), lineContext, { render: (text) => splitDelimiterRender(resolver, text, lineContext) })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, pieceTwins, lineContext)), lineContext, { structured: true })}`
   );
-  if (cutsSecret) markSecretCutTainted();
+  // Twins mask the other pieces where they print; a nested parameter fed one reads the note.
+  if (
+    holdsSecret ||
+    pieceTwins.some((twin, index) => twin !== result[index]) ||
+    operandDisplayTainted(context)
+  ) {
+    markSecretCut(characterCut);
+  }
   return (await resolvePickedText(resolver, result, from, context, splitSource)) as unknown[];
 }
 
