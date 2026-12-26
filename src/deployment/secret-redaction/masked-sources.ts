@@ -38,6 +38,14 @@ export function noteSecretSource(text: string, source: MaskedSource): void {
   if (text !== '' && !sources.has(text)) sources.set(text, source);
 }
 
+/** A `NoEcho` parameter may hold the reference, or a name part no needle finds. */
+function isHiddenReference(ref: string): boolean {
+  return (
+    ref.split(/[^A-Za-z0-9]+/).some((part) => unsourced.has(part)) ||
+    [...unsourced].some((hidden) => hidden.includes(ref))
+  );
+}
+
 /** Call only for the value of a reference, with the version AWS answered. */
 export function noteReferenceSource(
   text: string,
@@ -47,9 +55,7 @@ export function noteReferenceSource(
 ): void {
   if (text === '') return;
   whole.add(text);
-  // A name part may be a short `NoEcho` value, which no needle finds.
-  if (version === undefined || ref.split(/[^A-Za-z0-9]+/).some((part) => unsourced.has(part)))
-    return;
+  if (version === undefined || isHiddenReference(ref)) return;
   const source = { ref, version, ...(region !== undefined && { region }) };
   values.set(referenceKey(source), text);
   noteSecretSource(text, source);
@@ -147,6 +153,7 @@ function sourceOfReferences(
     const ref = text.slice(start, end);
     const { versions, region } = record.referenceProvenance?.[ref] ?? {};
     if (versions?.length !== 1 || typeof versions[0] !== 'string') return undefined;
+    if (isHiddenReference(ref)) return undefined;
     if (start > at) parts.push(text.slice(at, start));
     parts.push({ ref, version: versions[0], ...(region !== undefined && { region }) });
     at = end;

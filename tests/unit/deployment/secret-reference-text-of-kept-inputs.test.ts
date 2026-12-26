@@ -493,7 +493,7 @@ describe('an input whose text must not be hashed', () => {
     ['a value the parent passed', { nestedChild: true, supplied: { Db: A } }, { passed: true }],
     ['a nested child whose supplied values are unknown', { nestedChild: true }, { passed: true }],
     ['a masked value', { values: { Db: `***` } }],
-  ] as const)('%s', (_name, args, more = {}) => {
+  ] as Array<[string, object, object?]>)('%s', (_name, args, more = {}) => {
     expect(kindOf(args as never)).toEqual({ kind: 'secret', ...more });
   });
 

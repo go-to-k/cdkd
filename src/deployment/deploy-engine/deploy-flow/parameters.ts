@@ -112,6 +112,8 @@ async function readHeldNoEcho(
   const values = new Map<string, unknown>();
   const failed = new Map<string, Error>();
   const secure: string[] = [];
+  // The text is hidden too, so no record may name it.
+  for (const text of own.values()) noteUnsourcedSecret(text);
   // A parameter that only a condition reads is compared as text.
   const read = heldNoEchoReadBy([template.Resources, template.Outputs], own, undefined);
   await Promise.all(

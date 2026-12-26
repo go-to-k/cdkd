@@ -72,6 +72,7 @@ import {
   evaluateRecordedSecretEcho,
   leavesRepeatedReference,
   noteFreshSecretEcho,
+  holdsShortSecret,
   noteServedReferences,
   sentAsReferenceText,
   settleLiveSecretEcho,
@@ -333,9 +334,11 @@ export async function resolveGetAtt(
               );
         // Which text of the output is the secret is known, as for any other attribute. Not where an
         // intrinsic names the output: two outputs may hold one value under different references.
-        const served = await (nestedSourceKey === undefined
-          ? read()
-          : withoutConsumptionStamps(read));
+        const placed =
+          nestedSourceKey === undefined ? undefined : await withoutConsumptionStamps(read);
+        // No needle finds a short secret in the output, so the call around it is masked whole.
+        const served =
+          placed === undefined || holdsShortSecret(flatValue, context) ? await read() : placed;
         noteServedReferences(flatValue, context);
         return served;
       }

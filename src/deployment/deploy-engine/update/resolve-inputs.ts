@@ -1,4 +1,5 @@
 import { noEchoMacParametersOf } from '../../noecho-value-macs.js';
+import { comparedBefore } from '../../earlier-comparison.js';
 import { readsMovedNestedOutput } from '../producer-moves.js';
 import { passEarlierValues } from '../earlier-run.js';
 import { passHeldTexts } from '../held-noecho.js';
@@ -470,7 +471,8 @@ export async function resolveUpdateInputs(
       const was = maskedPropertyInputFingerprintsOf(currentResource).get(key);
       const now = await fingerprints(key);
       return (
-        (text === 'same' || text === 'unmoved-text') &&
+        // An older cdkd recorded no text to compare.
+        (text === 'same' || text === 'unmoved-text' || !comparedBefore(currentResource, key)) &&
         was !== undefined &&
         now !== undefined &&
         splitInputFingerprint(now).input === splitInputFingerprint(was).input

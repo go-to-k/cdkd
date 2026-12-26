@@ -19,7 +19,6 @@ import {
   unrecordedReferencesNote,
   withSpelledBackfill,
 } from '../../masked-property-fingerprints.js';
-import { warnOfHiddenOutputs } from './hidden-outputs.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { withSplitTextRecorded } from './settle-split-pieces.js';
@@ -61,8 +60,7 @@ export function recordUnsentUpdate(
 /** Nothing is sent, so nothing else records or names these. */
 export async function noteUnsentUpdate(
   engine: DeployEngine,
-  { logicalId, change, record, stateResources, desiredProps, template }: UnsentUpdate,
-  warned: (key: string) => boolean = () => false
+  { logicalId, record, stateResources }: UnsentUpdate
 ): Promise<void> {
   for (const key of engine.secretsRun.unrecordedReferences.get(logicalId)?.keys() ?? []) {
     engine.logger.warn(unrecordedReferencesNote(logicalId, key, false));
@@ -72,8 +70,6 @@ export async function noteUnsentUpdate(
     stateResources[logicalId] = withSpelledBackfill(stateResources[logicalId] ?? record, spelled);
   }
   await engine.earlier?.warnOfHiddenText?.(stateResources, logicalId);
-  const rows = (change.propertyChanges ?? []).filter(({ path }) => !warned(path));
-  warnOfHiddenOutputs(engine, logicalId, rows, record, desiredProps, template);
 }
 
 /** Whether a read that gave only the mask is known to have moved: two equal masks prove nothing. */

@@ -2,11 +2,22 @@ import type { ResolverContext } from '../../intrinsic-function-resolver.js';
 import { eachAttributeRead } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
 import { dispatchedIntrinsicKeyOf } from '../../secret-redaction/dispatched-intrinsic.js';
-import { holdsMaskLeaf, isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  isMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
+import { isSingleDynamicReferenceToken } from '../../secret-redaction.js';
+
+const isMixedText = (value: unknown): boolean =>
+  typeof value === 'string' &&
+  valueMentionsDynamicReference(value) &&
+  !isSingleDynamicReferenceToken(value);
 
 /**
  * A producer this run did not send leaves its reader only the mask. Text composed around that mask
- * is no value to compare: where the inputs did not move, take the recorded mask.
+ * is no value to compare: where the inputs did not move, take the recorded mask. The same where an
+ * older cdkd masked a text that this one records with its references.
  */
 export async function withUnreadComposedLeaves(args: {
   desired: Record<string, unknown>;
@@ -21,7 +32,6 @@ export async function withUnreadComposedLeaves(args: {
       read.kind === 'attribute' && read.logicalId !== undefined ? [read.logicalId] : []
     )
   );
-  if (unread.size === 0) return desired;
   const readsUnread = (node: unknown): boolean => {
     let found = false;
     eachAttributeRead(takenFnIfArms(node, context.conditions ?? {}), (target) => {
@@ -32,7 +42,9 @@ export async function withUnreadComposedLeaves(args: {
   const walk = (node: unknown, now: unknown, was: unknown): unknown => {
     if (node === null || typeof node !== 'object') return now;
     if (!Array.isArray(node) && dispatchedIntrinsicKeyOf(node) !== undefined) {
-      return isMaskLeaf(was) && !isMaskLeaf(now) && readsUnread(node) ? was : now;
+      return isMaskLeaf(was) && !isMaskLeaf(now) && (isMixedText(now) || readsUnread(node))
+        ? was
+        : now;
     }
     if (now === null || typeof now !== 'object' || was === null || typeof was !== 'object') {
       return now;

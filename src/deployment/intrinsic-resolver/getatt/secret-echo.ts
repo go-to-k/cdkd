@@ -737,6 +737,17 @@ export function noteServedReferences(recorded: unknown, context: ResolverContext
   if (whole.length > 0) noteSecretEcho(bag, undefined, whole);
 }
 
+/** Whether a reference in `recorded` was served with a value too short for a needle. */
+export function holdsShortSecret(recorded: unknown, context: ResolverContext): boolean {
+  const bag = context.recordedSecretValues;
+  return (
+    bag !== undefined &&
+    [...referenceTokensIn(recorded)].some(
+      (token) => (resolvedPlaintextOf(bag, token)?.length ?? 0) < MIN_NEEDLE_LENGTH
+    )
+  );
+}
+
 /**
  * Whether the producer itself is sent the text of each reference `served` holds, as a `Ref` to a
  * parameter holding one sends it: AWS then returns that text, which is no secret.

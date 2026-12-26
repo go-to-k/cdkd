@@ -5,7 +5,9 @@ import { propertyNamedBy } from '../secret-redaction/repeated-property.js';
 import {
   isSingleDynamicReferenceToken as isSingleReference,
   redactForState,
+  type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { provenPublicValue } from '../secret-redaction/mask-only.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../secret-redaction/nested-stack/parameter-tables.js';
@@ -44,6 +46,15 @@ export function readsOnlyReferenceParameters(
   });
 }
 
+/** An earlier cdkd stored a public reference that a parameter holds as its text. */
+const withPublicValues = (value: unknown, secrets: RecordedSecretValues): unknown =>
+  typeof value !== 'string'
+    ? value
+    : value.replace(
+        /\{\{resolve:ssm:[^{}]*\}\}/g,
+        (token) => provenPublicValue(secrets, token) ?? token
+      );
+
 /**
  * Whether `source` reads an output of a nested stack whose recorded text, free of masks, is not the
  * text this run gives it.
@@ -63,7 +74,10 @@ export function readsMovedNestedOutput(
       if (record?.resourceType !== NESTED_STACK_RESOURCE_TYPE) return undefined;
       const { attributes } = record;
       if (attributes === undefined || !Object.hasOwn(attributes, name)) return undefined;
-      const stored = redactForState(attributes[name], { provenance: 'value-scan', secrets });
+      const stored = redactForState(withPublicValues(attributes[name], secrets), {
+        provenance: 'value-scan',
+        secrets,
+      });
       return stored === undefined || mentionsMask(stored) ? undefined : keyOrderFreeJson(stored);
     };
     const before = textOf(engine.healBaseline[child]);

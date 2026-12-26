@@ -520,7 +520,11 @@ export async function provisionUpdate(
       const owed = secretResendOf(currentResource, pc.path);
       // Only the mark says so, and AWS may show the value.
       const markedOnly =
-        owed !== undefined && !nested && freshLeaves.length > 0 && sameTextAsRecorded(pc.path);
+        owed !== undefined &&
+        !resolved.movedMasked.has(pc.path) &&
+        !nested &&
+        freshLeaves.length > 0 &&
+        sameTextAsRecorded(pc.path);
       if (moved && !markedOnly && conditionalVerdict !== false) {
         warnWitnessReplacement(pc.path);
         lowered.push(pc);
@@ -795,11 +799,7 @@ export async function provisionUpdate(
       );
     }
     // One that AWS did not confirm has its own warning.
-    await noteUnsentUpdate(
-      engine,
-      unsent,
-      (key) => pendingParameterLeaves.has(key) && !parameterHeldKeys.has(key)
-    );
+    await noteUnsentUpdate(engine, unsent);
     engine.attemptedResolvedProps.delete(logicalId);
     if (change.attributeChanges && change.attributeChanges.length > 0) {
       applyAttributeOnlyUpdate(change.attributeChanges);

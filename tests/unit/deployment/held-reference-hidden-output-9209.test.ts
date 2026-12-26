@@ -44,8 +44,6 @@ const rows = EVERY.filter(({ level }) => level === 'outread').flatMap((row) =>
 );
 const nameOf = (row: Row): string =>
   `${row.form} ${row.text}, reported ${row.reported}, key ${row.usable}`;
-const named = (lines: readonly string[]): string[] =>
-  lines.filter((line) => /(?:^|\W)F(?:\W|$)/.test(line));
 
 async function deploy(w: World, row: Row, move: Move): Promise<unknown> {
   const failure = await w.deploy(levelTemplate(w.nested.bind(w), row, move), {
@@ -58,23 +56,42 @@ const worldOf = (row: Row): World => new World(row.reported ? [] : [keyOf(row)])
 
 beforeEach(resetDoubles);
 
-let stale = 0;
+const hidden = (value: unknown): unknown => {
+  if (typeof value === 'string') return value.includes('{{resolve:secretsmanager') ? '***' : value;
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map(hidden);
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, hidden(item)]));
+};
+/** As a cdkd recorded the reader that masked an output holding a secret beside other text. */
+function asOlderRecord(w: World): void {
+  for (const state of w.states.values()) {
+    const record = state.resources['F'];
+    if (record === undefined) continue;
+    record.properties = hidden(record.properties) as Bag;
+    delete record.maskedSources;
+    delete record.referenceProvenance;
+    delete record.maskedPropertySpelledFingerprints;
+  }
+}
+
 describe.each(['y', 'yval', 'twin'] as const)('edit %s', (move) => {
   it.each(rows.map((row) => [nameOf(row), row] as const))('%s', async (_name, row) => {
     kms.usable = row.usable;
     if (row.text.startsWith('short')) aws.secret.short = SHORT_VALUE;
     Object.assign(aws.secret, { twin: aws.secret.long, shorttwin: aws.secret.short });
     const right = await deploy(worldOf(row), row, move);
-    const w = worldOf(row);
-    await deploy(w, row, 'same');
-    if (JSON.stringify(await deploy(w, row, move)) === JSON.stringify(right)) return;
-    stale++;
-    expect(named(logged.warn)).not.toEqual([]);
-    expect(logged.printed.join('\n')).not.toMatch(/plain-secret-value|plain-secure-value|q~7/);
+    for (const older of [false, true]) {
+      logged.printed.length = 0;
+      const w = worldOf(row);
+      await deploy(w, row, 'same');
+      if (older) asOlderRecord(w);
+      expect(await deploy(w, row, move), `older ${older}`).toEqual(right);
+      // This edit writes the value itself in the template.
+      if (move === 'yval') continue;
+      expect(logged.printed.join('\n')).not.toMatch(/plain-secret-value|plain-secure-value|q~7/);
+    }
   });
 });
-
-it('met edits that are not sent', () => expect(stale).toBeGreaterThan(300));
 
 describe('unchanged', () => {
   it.each(rows.map((row) => [nameOf(row), row] as const))('%s', async (_name, row) => {
@@ -110,11 +127,11 @@ describe('the stack whose output is read takes', () => {
       A: echo(w, { Ref: 'Y' }, { X: { Ref: 'X' } }, { X }),
     }),
   };
-  const notes = (): string[] => logged.warn.filter((l) => l.includes('output of a nested stack'));
-
   it.each(
-    Object.keys(CASES).flatMap((name) => [true, false].map((usable) => [name, usable] as const))
-  )('%s, key %s: a note for an edit only', async (name, usable) => {
+    Object.keys(CASES).flatMap((name) =>
+      [true, false].flatMap((usable) => [true, false].map((older) => [name, usable, older] as const))
+    )
+  )('%s, key %s, older record %s: only an edit replaces the reader', async (name, usable, older) => {
     kms.usable = usable;
     const w = new World();
     const template = (field: string): Bag => ({
@@ -127,15 +144,20 @@ describe('the stack whose output is read takes', () => {
         },
       },
     });
+    const user = (): unknown => (w.live.get('F') as Bag)['MasterUsername'];
     for (let i = 0; i < 4; i++) {
       expect(await w.deploy(template('long'))).toBeUndefined();
-      expect(notes()).toEqual([]);
+      if (older) asOlderRecord(w);
     }
-    expect(await w.deploy(template('short'))).toBeUndefined();
-    expect(notes()).toHaveLength(1);
-    for (let i = 0; i < 2; i++) {
-      expect(await w.deploy(template('short'))).toBeUndefined();
-      expect(notes()).toEqual([]);
+    const before = user();
+    if (!older) {
+      // The database is not lost without the user's word.
+      const refused = (await w.deploy(template('short'))) as Error;
+      expect(String(refused.cause)).toContain('--force-stateful-recreation');
+      expect(user()).toBe(before);
     }
+    expect(await w.deploy(template('short'), { forceStatefulRecreation: true })).toBeUndefined();
+    expect(user()).not.toBe(before);
+    for (let i = 0; i < 2; i++) expect(await w.deploy(template('short'))).toBeUndefined();
   });
 });
