@@ -15,7 +15,7 @@
                rollback only
      Again     the poll: what is left, every ENDPOINT_CHANGE_POLL_MS
      GiveUp    ENDPOINT_CHANGE_WAIT_MS passed
-     Stop      Ctrl-C or --resource-timeout
+     Stop      Ctrl-C or --resource-timeout, before Others or in the poll
    Not modelled: a refusal of `Others` because a setting needs the endpoint
    type, after which the poll sends the whole patch
    (unit-pinned: apigateway-endpoint-change-9367.test.ts); and the access
@@ -57,7 +57,7 @@ Again == /\ phase = "poll" /\ polls < Bound
 GiveUp == /\ phase = "poll" /\ polls = Bound
           /\ phase' = "failed" /\ UNCHANGED <<restoring, busy, others, endpoint, polls>>
 
-Stop == /\ phase = "poll" /\ phase' = "stopped"
+Stop == /\ phase \in {"others", "poll"} /\ phase' = "stopped"
         /\ UNCHANGED <<restoring, busy, others, endpoint, polls>>
 
 Done == phase \in {"done", "failed", "stopped"} /\ UNCHANGED vars
@@ -69,8 +69,8 @@ TypeOK == /\ restoring \in BOOLEAN /\ busy \in 0..MaxBusy /\ polls \in 0..Bound
           /\ others \in {"before", "sent"} /\ endpoint \in {"before", "sent"}
           /\ phase \in {"whole", "others", "poll", "done", "failed", "stopped"}
 
-\* A rollback never leaves the settings AWS would have taken.
-OthersRestored == restoring /\ phase \in {"done", "failed", "stopped"} => others = "sent"
+\* A rollback the user did not stop never leaves the settings AWS would have taken.
+OthersRestored == restoring /\ phase \in {"done", "failed"} => others = "sent"
 \* A window shorter than the wait fails nothing.
 ShortWindowPasses == phase = "failed" => busy > 0
 \* A deploy's update applies whole or not at all.
