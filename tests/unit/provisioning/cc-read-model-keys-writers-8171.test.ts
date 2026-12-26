@@ -57,6 +57,7 @@ const DECISIONS: Readonly<Record<string, string>> = {
     "the deploy-start refresh's install (go-to-k/cdkd#8661): no own write, so no key list",
   'src/deployment/deploy-engine/observed-capture-unapplied.ts':
     'puts the sent value at keys the stored read holds, after the drain listed the keys (go-to-k/cdkd#9094)',
+  'src/deployment/respelled-reads.ts': 'masks values of the same bag; keys unchanged',
   'src/deployment/earlier-comparison.ts':
     'puts what a save writes in place of a reference text at a key the bag already holds; keys unchanged',
   'src/provisioning/unread-keys.ts':

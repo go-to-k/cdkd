@@ -10,6 +10,7 @@ import {
   sourceOf,
 } from './secret-redaction/masked-sources.js';
 import { SECRET_MASK, type RecordedSecretValues } from './secret-redaction/pairs.js';
+import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { isGivenNow } from './secret-redaction/reference-provenance.js';
 import { dynamicReferenceSpans } from './secret-redaction/redact-path/reference-tokens.js';
 
@@ -218,6 +219,7 @@ function writtenParts(node: unknown, inputs: ReadInputs): Parts | undefined {
     const of = writtenParts(operand, inputs);
     return of && [{ base64: [...of] }];
   }
+  if (name === 'Fn::Sub') return substitutedParts(operand, inputs);
   if (!Array.isArray(operand)) return undefined;
   const [first, second] = operand as unknown[];
   if (name === 'Fn::Join' && typeof first === 'string' && Array.isArray(second)) {
@@ -244,6 +246,24 @@ function writtenParts(node: unknown, inputs: ReadInputs): Parts | undefined {
   return undefined;
 }
 
+function substitutedParts(operand: unknown, inputs: ReadInputs): Parts | undefined {
+  const [text, given]: unknown[] = Array.isArray(operand) ? operand : [operand];
+  if (typeof text !== 'string') return undefined;
+  const values = typeof given === 'object' && given !== null ? given : {};
+  const items = text.split(/(\$\{[^}]+\})/).map((piece) => {
+    const name = /^\$\{([^}]+)\}$/.exec(piece)?.[1];
+    if (name === undefined) return writtenParts(piece, inputs);
+    if (name.startsWith('!')) return partsOf(`\${${name.slice(1)}}`);
+    if (Object.hasOwn(values, name)) {
+      // allow-template-keyed-bag-read: guarded by hasOwn
+      return writtenParts((values as Record<string, unknown>)[name], inputs);
+    }
+    const read = name.includes('.') ? { 'Fn::GetAtt': name } : { Ref: name };
+    return writtenParts(read, inputs);
+  });
+  return items.includes(undefined) ? undefined : partsOf(items.flatMap((item) => [...item!]));
+}
+
 /** Whether public text that `node` cuts from a secret attribute differs from the text recorded. */
 function publicTextMoved(node: unknown, recorded: unknown, inputs: ReadInputs): boolean {
   if (typeof recorded === 'string') {
@@ -265,6 +285,36 @@ function publicTextMoved(node: unknown, recorded: unknown, inputs: ReadInputs): 
       Object.hasOwn(recorded, key) &&
       publicTextMoved(item, (recorded as Record<string, unknown>)[key], inputs)
   );
+}
+
+/** What each read of a secret in the template value `node` gives, where the records say. */
+function secretReadsIn(node: unknown, inputs: ReadInputs): MaskedSource[] {
+  const text = JSON.stringify(node) ?? '';
+  const read = [...(inputs.names ?? [])].flatMap((name) => {
+    const source = text.includes(name) ? inputs.parameters?.get(name) : undefined;
+    return source === undefined ? [] : [source];
+  });
+  eachAttributeRead(node, (target, attribute) => {
+    const parts = attribute && readParts(inputs, target, attribute);
+    if (parts && holdsSecretPart(parts)) read.push([...parts]);
+  });
+  for (const other of crossStackNodes(node)) {
+    read.push(...(inputs.outputs?.get(JSON.stringify(other)) ?? []));
+  }
+  return read;
+}
+
+/**
+ * For a template value that `builtParts` cannot build: whether each text with a secret that it reads
+ * stands in the recipe `held`. One that does not has moved.
+ */
+export function holdsWhatIsRead(
+  held: Parts,
+  node: unknown,
+  inputs: ReadInputs,
+  settled: (source: MaskedSource) => MaskedSource = (source) => source
+): boolean {
+  return secretReadsIn(node, inputs).every((parts) => holdsParts(held, partsOf(settled(parts))));
 }
 
 /**
@@ -312,6 +362,9 @@ function movedByTemplate(
     if (built !== undefined) {
       return partsMove(built.map(settled), partsOf(source), splitsText(node)) !== 'same';
     }
+    // Text that only the resolver knows, as a `Ref`: what is read from another record still has to
+    // stand in the recipe, with the text around it.
+    if (!holdsWhatIsRead(partsOf(source), node, inputs, settled)) return true;
     const reads = secretsRead(read.map(settled));
     const text = JSON.stringify(template);
     return refsOf(secretsRead(source)).some(
@@ -332,15 +385,7 @@ export function readsMovedInput(
   given: ReadInputs
 ): boolean {
   const inputs: ReadInputs = { ...given, marksGiven: true };
-  const read: MaskedSource[] = [...(inputs.names ?? [])].flatMap((name) => {
-    const source = inputs.parameters?.get(name);
-    return source === undefined ? [] : [source];
-  });
-  eachAttributeRead(template, (target, attribute) => {
-    const parts = attribute && readParts(inputs, target, attribute);
-    if (parts && holdsSecretPart(parts)) read.push([...parts]);
-  });
-  read.push(...[...(inputs.outputs?.values() ?? [])].flat());
+  const read = secretReadsIn(template, inputs);
   if (read.length === 0) return false;
   return (
     movedByTemplate(record, key, template, read, inputs) ||
@@ -367,7 +412,9 @@ export function returnsOtherText(
     return Object.keys(records[logicalId]!.attributes ?? {}).some((name) => {
       const now = attributeParts(records, logicalId, name);
       const was = attributeParts(before, logicalId, name);
-      if (now === undefined || was === undefined) return false;
+      if (now === undefined || was === undefined) {
+        return [records, before].some((bag) => mentionsMask(bag[logicalId]?.attributes?.[name]));
+      }
       if (!holdsSecretPart(now) && !holdsSecretPart(was)) return false;
       return JSON.stringify(now) !== JSON.stringify(was);
     });
@@ -438,10 +485,6 @@ export function parameterSourcesOf(
 
 /** `unknown`: the recipes cannot be compared, which is never taken as unmoved in silence. */
 export type PartsMove = 'same' | 'moved' | 'unknown';
-
-/** Whether two recipes are proven to give different values. */
-export const movedParts = (now: Parts, held: Parts, cuts = false): boolean =>
-  partsMove(now, held, cuts) === 'moved';
 
 /**
  * Whether two recipes give one value. The same value can be written in more than one way (a

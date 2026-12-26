@@ -47,7 +47,7 @@ import {
   publishedParts,
   type PublishedState,
 } from './masked-exports.js';
-import { movedParts, partsOf } from './moved-source-reads.js';
+import { partsMove, partsOf } from './moved-source-reads.js';
 import type { CloudFormationTemplate, TemplateOutput } from '../types/resource.js';
 
 export interface AffectedExport {
@@ -473,7 +473,7 @@ export async function findChangedDeferredExports(
         value = undefined;
       }
       const source = typeof value === 'string' ? sourceOfValue?.(value) : undefined;
-      if (source === undefined || movedParts(partsOf(source), entry.parts)) {
+      if (source === undefined || partsMove(partsOf(source), entry.parts) !== 'same') {
         const { exportName, upstreamOnly } = entry;
         changed.push({ exportName, reason: 'changed', ...(upstreamOnly && { upstreamOnly }) });
       }

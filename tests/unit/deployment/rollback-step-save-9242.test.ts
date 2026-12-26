@@ -27,6 +27,7 @@ function engineWith(saveState: (...args: unknown[]) => Promise<string>) {
     logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     recordedImports: [],
     recordedOutputReads: [],
+    secretsRun: {},
     crossStackReadKeyNormalizer: () => (name: string) => name,
     withParentInfo: (state: StackState) => state,
     stateBackend: {

@@ -3,7 +3,8 @@ import type { ReferenceProvenance, ResourceState, StackState } from '../../../ty
 import type { MaskedLeafSource } from '../../../types/state/resource-state.js';
 import { publishedParts, type PublishedState } from '../../masked-exports.js';
 import {
-  movedParts,
+  holdsWhatIsRead,
+  partsMove,
   attributeParts,
   builtParts,
   secretsRead,
@@ -68,10 +69,14 @@ export function outputsBehindResources(
     // Two masks look alike: what they are built from does not.
     if (!isMaskLeaf(state.outputs?.[output])) continue;
     const was = publishedParts(state, output);
-    const now = was && builtParts(takenFnIfArms(value, conditions), { records: state.resources });
-    if (was !== undefined && now !== undefined && movedParts(now, was, splitsText(value))) {
-      return true;
-    }
+    if (was === undefined) continue;
+    const node = takenFnIfArms(value, conditions);
+    const now = builtParts(node, { records: state.resources });
+    const stands =
+      now === undefined
+        ? holdsWhatIsRead(was, node, { records: state.resources })
+        : partsMove(now, was, splitsText(value)) === 'same';
+    if (!stands) return true;
   }
   for (const { output, record, attribute } of attributeReads(values, conditions, state.resources)) {
     const recorded = outputReferenceProvenanceOf(state, output);

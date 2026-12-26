@@ -1251,6 +1251,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a hit compares the recorded secret versions, so a key at another version is sent; it never unmasks',
   },
+  'src/deployment/moved-source-reads.ts#returnsOtherText#mentionsMask(bag[logicalId]?.attributes?.[name])': {
+    count: 1,
+    why: 'a hit runs the nested stack once more after a rollback; it never unmasks',
+  },
   'src/deployment/respelled-reads.ts#healOnce#mentionsMask(stored)': {
     count: 1,
     why: 'a hit takes the spelling of a producer that shows a reference, only where the versions are proven equal; no value is written',

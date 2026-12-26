@@ -1,7 +1,7 @@
 import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import { outputReferenceProvenanceOf } from './reference-provenance-record.js';
-import { rebuildableOutput } from './secret-redaction/masked-sources.js';
+import { holdsUnsourcedProperty, rebuildableOutput } from './secret-redaction/masked-sources.js';
 import { eachAttributeRead } from './nested-output-reads.js';
 import type { ReferenceProvenance } from '../types/state.js';
 import {
@@ -9,7 +9,8 @@ import {
   builtParts,
   holdsParts,
   holdsSecretPart,
-  movedParts,
+  holdsWhatIsRead,
+  partsMove,
   partsOf,
   propertyParts,
   referenceParts,
@@ -67,7 +68,11 @@ export function maskedExportVerdict(
 ): Verdict {
   const { changes, records } = plan;
   const built = builtParts(value, { records });
-  if (built !== undefined && movedParts(built, published)) return 'changed';
+  const stands =
+    built === undefined
+      ? holdsWhatIsRead(published, value, { records })
+      : partsMove(built, published) === 'same';
+  if (!stands) return 'changed';
   let verdict: Verdict = 'unchanged';
   for (const [id, attributes] of owners) {
     const change = changes.get(id);
@@ -78,6 +83,7 @@ export function maskedExportVerdict(
     const free = plan.answersFreely(id);
     const follows =
       free ||
+      holdsUnsourcedProperty(record) ||
       [...attributes].some(
         (name) =>
           Object.hasOwn(record.properties ?? {}, name) ||
@@ -109,7 +115,12 @@ function moveOf(published: Parts, id: string, key: string, plan: ExportPlan): Mo
   if (record === undefined || answersFreely(id)) return 'unknown';
   if (!change.propertyChanges?.some(({ path }) => path.split('.')[0] === key)) return 'same';
   const held = propertyParts(record, key).filter((parts) => holdsParts(published, parts));
-  if (held.length === 0) return 'same';
+  if (held.length === 0) {
+    // A mask that nothing sources may be the one that is published.
+    return holdsUnsourcedProperty({ ...record, properties: { [key]: record.properties?.[key] } })
+      ? 'unknown'
+      : 'same';
+  }
   const properties = propertiesOf(id);
   if (!properties || !Object.hasOwn(properties, key)) return 'unknown';
   const node = properties[key];
@@ -124,8 +135,9 @@ function moveOf(published: Parts, id: string, key: string, plan: ExportPlan): Mo
     held.length === 1 && reads.every(([, version]) => typeof version === 'string')
       ? builtParts(node, { records, versionOf })
       : undefined;
-  if (built !== undefined && movedParts(built, held[0]!)) return 'moved';
-  const moves: Move[] = [built === undefined ? 'unknown' : 'same'];
+  const own = built === undefined ? 'unknown' : partsMove(built, held[0]!);
+  if (own === 'moved') return 'moved';
+  const moves: Move[] = [own];
   eachAttributeRead(node, (target, attribute) => {
     const parts = attribute === undefined ? undefined : attributeParts(records, target, attribute);
     if (parts === undefined || !held.some((own) => holdsParts(own, parts))) return;

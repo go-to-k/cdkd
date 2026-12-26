@@ -146,6 +146,12 @@ export interface Exemption {
 
 export const EXEMPTIONS: readonly Exemption[] = [
   {
+    file: 'src/deployment/respelled-reads.ts',
+    fn: 'respell',
+    count: 1,
+    reason: 'masks or respells each text of the stored baseline that holds the secret its property was sent; it adds no value',
+  },
+  {
     file: 'src/deployment/earlier-comparison.ts',
     fn: 'settle',
     count: 1,
@@ -327,6 +333,13 @@ export interface BaselineWriter {
 }
 
 export const BASELINE_WRITERS: readonly BaselineWriter[] = [
+  {
+    file: 'src/deployment/respelled-reads.ts',
+    fn: 'respell',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'masks or respells each text of the stored baseline that holds the secret its property was sent; it adds no value',
+  },
   {
     file: 'src/deployment/deploy-engine/update/repeated-secret-repair.ts',
     fn: 'repairRepeatedSecretReads',

@@ -398,10 +398,14 @@ const BESIDE: Record<string, Member> = {
   literal: M('x', 'x'),
   NoEcho: HIDDEN_PARAMETER,
 };
-it.each(WHERE)('a piece of a parameter that holds a secret, beside every mix of members in a %s', async (where) => {
+const MIXES = 2 ** Object.keys(BESIDE).length;
+const PER_TEST = 8;
+it.each(
+  WHERE.flatMap((where) => Array.from({ length: MIXES / PER_TEST }, (_, i) => ({ where, first: i * PER_TEST })))
+)('a piece of a parameter that holds a secret, beside mix $first and up of members in a $where', async ({ where, first }) => {
   const names = Object.keys(BESIDE);
   const moved = TOKEN.replace(':db:', ':other:');
-  for (let mix = 0; mix < 2 ** names.length; mix++) {
+  for (let mix = first; mix < first + PER_TEST; mix++) {
     const beside = names.filter((_, i) => mix & (1 << i));
     const has = (...any: string[]) => any.some((name) => beside.includes(name));
     const rest = beside.map((name) => BESIDE[name]!);

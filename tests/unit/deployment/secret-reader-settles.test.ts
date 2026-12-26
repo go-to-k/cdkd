@@ -314,7 +314,7 @@ describe('an output of an older cdkd that is hidden without its source', () => {
       const proven = version === 1 && id.startsWith('joinPiece');
       if (!proven) {
         expect(warn.mock.calls.map(String).join('\n')).toMatch(
-          /R: Value reads a value that holds a secret/
+          /R: Value reads a value that holds a secret|Export shared was published by an older cdkd/
         );
       }
       for (let again = 0; again < 2; again++) expect((await run(h, stacks(row))).sent).toEqual([]);
@@ -322,18 +322,27 @@ describe('an output of an older cdkd that is hidden without its source', () => {
     }
   );
 
-  // That cdkd refuses this reader too, and its record still shows what a replacement is judged by.
-  it('goes on refusing the reader of an output that no cut keeps', async () => {
+  it('names the reader of a piece joined into a longer text, and leaves it unsent', async () => {
     const h = harnessOf('base64_Url_bare_bare_output_Name');
     const row = { secret: base64, attribute: 'Url', output: bare, shape: bare, route: 'output', prop: 'Name' };
-    expect(await failure(h, stacks(row))).toMatch(/holds only as \*\*\*/);
+    expect((await run(h, stacks(row))).sent).toEqual([]);
     STORE.current = 2;
     expect(await failure(h, stacks(row, 'b'))).toMatch(/requires replacement/);
   });
 
-  it.each(Object.entries(HIDDEN))('refuses an edited reader by name: %s', async (id, row) => {
+  it.each(Object.entries(HIDDEN))('sends an edited reader what its producer holds: %s', async (id, row) => {
     const h = harnessOf(id);
     await run(h, stacks(row));
+    const before = (h.live.get('R') as { Value: string }).Value;
+    expect((await run(h, stacks({ ...row, shape: join('x', '') }))).sent).toEqual(['update R']);
+    expect((h.live.get('R') as { Value: string }).Value).toBe(`x${before}`);
+  });
+
+  it.each(Object.entries(HIDDEN))('refuses an edited reader by name after a rotation: %s', async (id, row) => {
+    const h = harnessOf(id);
+    STORE.current = 2;
+    await run(h, stacks(row));
+    warn.mockClear();
     expect(await failure(h, stacks({ ...row, shape: join('x', '') }))).toMatch(/holds only as \*\*\*/);
   });
 
@@ -351,6 +360,17 @@ describe('an output of an older cdkd that is hidden without its source', () => {
     expect(await run(h, stacks(row, 'b'))).toEqual(NOTHING);
     expect(stateText(h)).not.toMatch(SECRET_TEXT);
   });
+
+  it.each(Object.entries(HIDDEN).filter(([, { route }]) => route === 'import'))(
+    'refuses to move an export that an older cdkd published: %s',
+    async (id, row) => {
+      const h = harnessOf(id);
+      STORE.current = 2;
+      expect(await failure(h, stacks(row, 'b'))).toMatch(/change or remove exports/);
+      const { Value } = h.live.get('P') as { Value: string };
+      expect(Value).toMatch(/alphaalpha|YWxwaGFhbHBoY/);
+    }
+  );
 });
 
 describe('a record that shows the secret', () => {
