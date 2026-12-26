@@ -33,6 +33,7 @@ export function clearMaskedSources(): void {
   unsourced.clear();
   whole.clear();
   values.clear();
+  partsByRoot.clear();
 }
 
 export function noteSecretSource(text: string, source: MaskedSource): void {
@@ -104,6 +105,21 @@ const MAX_ENCODINGS = 3;
 
 const hasWordCharacter = (text: string): boolean => /[A-Za-z0-9]/.test(text);
 
+/** Every part of a secret as long as the shortest needle. */
+const partsByRoot = new Map<string, Set<string>>();
+
+function partsOf(root: string): Set<string> {
+  let parts = partsByRoot.get(root);
+  if (parts === undefined) {
+    parts = new Set();
+    for (let at = 0; at + MIN_NEEDLE_LENGTH <= root.length; at++) {
+      parts.add(root.slice(at, at + MIN_NEEDLE_LENGTH));
+    }
+    partsByRoot.set(root, parts);
+  }
+  return parts;
+}
+
 /** Whether `literal` may hold a secret or a part of one, in the clear or encoded. */
 function doubtful(
   literal: string,
@@ -124,8 +140,9 @@ function doubtful(
     if (text.length > 1 && hasWordCharacter(text) && holds(text)) return true;
   }
   for (const root of roots) {
-    for (let at = 0; at + MIN_NEEDLE_LENGTH <= root.length; at++) {
-      if (literal.includes(root.slice(at, at + MIN_NEEDLE_LENGTH))) return true;
+    const parts = partsOf(root);
+    for (let at = 0; at + MIN_NEEDLE_LENGTH <= literal.length; at++) {
+      if (parts.has(literal.slice(at, at + MIN_NEEDLE_LENGTH))) return true;
     }
   }
   if (depth === MAX_ENCODINGS) return false;
