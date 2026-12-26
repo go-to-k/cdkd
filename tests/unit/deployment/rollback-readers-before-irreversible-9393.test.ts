@@ -107,6 +107,8 @@ describe('a delete-first reversal under a kept chain (#9393)', () => {
           'Not reversing the replacement of A: T, which this rollback keeps in state, still uses its new resource (a-new)'
         )
       );
+      // Nothing was re-created, so no reader is pointed at a new id.
+      expect(run.warnings.filter((w) => w.includes('Rollback re-created A'))).toEqual([]);
     });
   }
 
