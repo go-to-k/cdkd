@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { runScenario } from './_listed-copy-readers-driver.js';
-import { runHold } from './_unrestored-dependency-driver.js';
+import { rec, runHold } from './_unrestored-dependency-driver.js';
 import {
   replayRollback,
   type CompletedOperation,
@@ -117,6 +117,24 @@ describe('the hold converges', () => {
         expect(run.dependentWritten).toBe(false);
       }
     }
+  });
+
+  it("a T whose record a later attempt moved to a third id is not restored by L's revert either", async () => {
+    const state = {
+      T: rec('t-later'),
+      L: rec('l-1', ['T']),
+    };
+    const run = await runHold({
+      target: 'delete-first',
+      mode: 'restored',
+      dependent: 'inplace',
+      rerun: { state, live: new Set(['t-later', 'l-1']) },
+    });
+    expect(run.state['T']?.physicalId).toBe('t-later');
+    expect(run.dependentWritten).toBe(false);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining('Rollback: leaving L as the deploy left it')
+    );
   });
 
   it('`--orphan` for T leaves L as the deploy made it, naming the deploy that re-converges it', async () => {
