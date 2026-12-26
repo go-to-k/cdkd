@@ -19,6 +19,7 @@ import {
 } from '../../../src/deployment/secret-redaction.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
 import { recordSecretResolution } from '../../../src/deployment/secret-redaction/recording.js';
+import { plaintextIndexOf } from '../../../src/deployment/secret-redaction/certified-positions.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { refuseLiteralNoEcho } from '../../../src/synthesis/transient-stack-values.js';
@@ -316,5 +317,46 @@ describe('a resolved padded secret records the text AWS holds (#9406)', () => {
     recordSecretResolution(bag, EXPR, ' s3cret-value\n', { pairEvidence: true });
     expect(bag.get('s3cret-value')).toBe(EXPR);
     expect(redactSecretsForState({ Echo: 'v=s3cret-value' }, bag)).toEqual({ Echo: `v=${EXPR}` });
+  });
+});
+
+describe('two padded secrets trimming to one text (#9406)', () => {
+  it('refuses when they would pair it with different expressions', async () => {
+    const other = '{{resolve:secretsmanager:other:SecretString:::}}';
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(
+        tpl('String'),
+        { P: ' s3cret-value-s3cret-value\n' },
+        { inheritedSecrets: new Map([['s3cret-value\n', EXPR], [' s3cret-value', other]]) }
+      )
+    ).rejects.toThrow(/cannot map the trimmed text back to one/);
+  });
+});
+
+describe('a trimmed text below the needle floor (#9406)', () => {
+  it.each([
+    ['String', ' abc'],
+    ['CommaDelimitedList', ' abc:tail,abc'],
+  ])('%s %j: refused, as only the parent set up handling for the unpadded length', async (type, given) => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(tpl(type), { P: given }, { inheritedSecrets: new Map([[' abc', EXPR]]) })
+    ).rejects.toThrow(/NESTED_STACK_SECRET_PARAMETER_TYPE|cannot map|declared 'Type/);
+  });
+});
+
+describe('the trimmed alias stays out of positioning (#9406)', () => {
+  it('keeps two references resolving to one padded value apart', () => {
+    const a = '{{resolve:secretsmanager:a:SecretString:::}}';
+    const b = '{{resolve:secretsmanager:b:SecretString:::}}';
+    const bag: RecordedSecretValues = new Map();
+    recordSecretResolution(bag, a, ' s3cret-value\n', { pairEvidence: true });
+    recordSecretResolution(bag, b, ' s3cret-value\n', { pairEvidence: true });
+    const index = plaintextIndexOf(bag);
+    // As without the alias: the map keeps the last reference's pair, and nothing turns conflicting.
+    expect(index.has(a)).toBe(false);
+    expect(index.get(b)).toBe(' s3cret-value\n');
+    expect(bag.get('s3cret-value')).toBe(a);
   });
 });

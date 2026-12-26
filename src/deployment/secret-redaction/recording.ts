@@ -160,7 +160,8 @@ export function recordSecretResolution(
   const trimmed = boundParameterText(plaintext);
   if (trimmed === plaintext) return;
   recordLogOnlyValue(secrets, plaintext);
-  if (trimmed !== '' && trimmed !== expression && !secrets.has(trimmed)) {
+  // Only with pair evidence, which marks the entry an alias the positioners skip.
+  if (options.pairEvidence && trimmed !== '' && trimmed !== expression && !secrets.has(trimmed)) {
     secrets.set(trimmed, expression);
   }
 }

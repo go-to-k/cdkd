@@ -545,18 +545,25 @@ export function refuseCoercedInheritedSecret(
   );
   const count = (needle: string): number =>
     texts.reduce((sum, text) => sum + occurrences(text, needle), 0);
-  const pairs: Array<[string, string]> = [];
+  const pairs = new Map<string, string>();
   let lost = false;
   for (const [plaintext, expression] of carried) {
     const given = occurrences(userValue, plaintext);
     if (count(plaintext) >= given) continue;
     const pair = trimmedPairOf(plaintext, expression);
-    const held = pair === undefined ? undefined : inherited.get(pair[0]);
-    if (pair === undefined || count(pair[0]) < given || (held !== undefined && held !== pair[1])) {
+    const held = pair === undefined ? undefined : (pairs.get(pair[0]) ?? inherited.get(pair[0]));
+    // A trimmed text below the needle floor is matched only whole, and the parent set up no
+    // sub-floor handling for a plaintext above it.
+    if (
+      pair === undefined ||
+      (pair[0].length < MIN_NEEDLE_LENGTH && plaintext.length >= MIN_NEEDLE_LENGTH) ||
+      count(pair[0]) < given ||
+      (held !== undefined && held !== pair[1])
+    ) {
       lost = true;
       break;
     }
-    pairs.push(pair);
+    pairs.set(pair[0], pair[1]);
   }
   if (!lost) {
     for (const [plaintext, expression] of pairs) inherited.set(plaintext, expression);

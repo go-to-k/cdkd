@@ -1,6 +1,7 @@
 import { carryMaskOnlyMarks } from './mask-only.js';
 import { singleSpanFrame } from './positions.js';
 import { mergeReferenceProvenance } from './reference-provenance.js';
+import { boundParameterText } from '../../utils/parameter-types.js';
 
 export type RecordedSecretValues = Map<string, string>;
 
@@ -60,6 +61,18 @@ export function resolvedPlaintextOf(
 ): string | undefined {
   const recorded = resolvedPairsOf.get(secrets)?.get(expression);
   return typeof recorded === 'string' ? recorded : undefined;
+}
+
+/** The trimmed text a resolution records beside its padded plaintext: a needle, not a position. */
+export function isTrimmedAlias(
+  secrets: RecordedSecretValues,
+  plaintext: string,
+  expression: string
+): boolean {
+  const resolved = resolvedPlaintextOf(secrets, expression);
+  return (
+    resolved !== undefined && resolved !== plaintext && boundParameterText(resolved) === plaintext
+  );
 }
 
 export function resolvedExpressionsOf(secrets: RecordedSecretValues): string[] {
