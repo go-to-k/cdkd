@@ -13,6 +13,7 @@ import {
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResolverContext } from './intrinsic-resolver/context.js';
 import { selectIndexPosition } from './intrinsic-resolver/context/refusals.js';
+import { isNestedRecordName } from '../state/nested-stack-name.js';
 
 export function sameScalar(a: unknown, b: unknown): boolean {
   if (a instanceof SpellingUnknownNumber || b instanceof SpellingUnknownNumber) {
@@ -134,7 +135,6 @@ function mayHoldSecret(context: ResolverContext, name: string): boolean {
   if (declared != null && Object.hasOwn(declared, name) && declaresNoEcho(declared[name])) {
     return true;
   }
-  if (context.passedNoEchoParameters?.has(name) === true) return true;
   // Not supplied: the text is the template's Default.
   if (
     context.suppliedParameterTexts === undefined ||
@@ -142,8 +142,8 @@ function mayHoldSecret(context: ResolverContext, name: string): boolean {
   ) {
     return false;
   }
-  // Not per-parameter classes: `cdkd diff` has none, and must reach the deploy's verdict.
-  return context.inheritedSecrets !== undefined;
+  // A parent can pass a secret, and deploy and `cdkd diff` see different evidence of it there.
+  return context.inheritedSecrets !== undefined || isNestedRecordName(context.stackName ?? '');
 }
 
 /**
@@ -174,14 +174,14 @@ function servedParameterValue(index: unknown, value: string, context: ResolverCo
     index !== null && typeof index === 'object' && !Array.isArray(index)
       ? (index as Record<string, unknown>)['Fn::Select']
       : undefined;
-  if (!Array.isArray(select) || select.length !== 2 || typeof select[0] !== 'number') {
-    return undefined;
-  }
+  if (!Array.isArray(select) || select.length !== 2) return undefined;
+  const at = selectIndexPosition(select[0]);
+  if (at === undefined) return undefined;
   const name = refOperandName(select[1]);
   const texts = name === undefined ? undefined : heldConditionText(context, name);
   const bound = name === undefined ? undefined : context.parameters?.[name];
-  return Array.isArray(texts) && texts[select[0]] === value && Array.isArray(bound)
-    ? (bound as unknown[])[select[0]]
+  return Array.isArray(texts) && texts[at] === value && Array.isArray(bound)
+    ? (bound as unknown[])[at]
     : undefined;
 }
 
@@ -205,6 +205,7 @@ function readsOnlyPublicText(node: unknown, context: ResolverContext): boolean {
   const [key, args] = entries[0]!;
   if (key === 'Ref') {
     if (typeof args !== 'string') return false;
+    if (args.startsWith('AWS::')) return true;
     const declared = context.template.Parameters;
     if (declared == null || !Object.hasOwn(declared, args)) return false;
     return !mayHoldSecret(context, args);

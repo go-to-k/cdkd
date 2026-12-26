@@ -126,8 +126,6 @@ export interface ResolverContext {
     string,
     import('../masked-property-fingerprints/nested-outputs.js').PassedParameterClass
   >;
-  /** Plain parameters of a nested child that its parent passed a NoEcho value into. */
-  passedNoEchoParameters?: ReadonlySet<string>;
   /** Absent means `literal`: a token the template spells. */
   provenanceRoute?: 'read';
   /** Receives provenance only, never secret pairs. */

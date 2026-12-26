@@ -155,20 +155,31 @@ describe('every Conditions route reads a Number parameter as its given text (#92
     expect([...bag.keys()].filter((plaintext) => plaintext.includes('7'))).toEqual([]);
   });
 
-  it("deploy of a nested child keeps the number of a Number its parent passed a NoEcho value", async () => {
+  const nestedTemplate = {
+    Parameters: { P: { Type: 'Number' } },
+    Conditions: { Bound: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'P' }]] }, 'a7'] } },
+    Resources: {},
+  } as unknown as CloudFormationTemplate;
+
+  it('diff of a nested child keeps the number of a Number its parent passed', async () => {
+    spyVerdicts();
+    const backend = { getState: async () => null } as unknown as S3StateBackend;
+    const name = 'MyStack~Child';
+    await computeStackDiff(state(name), nestedTemplate, 'us-east-1', name, backend, new DiffCalculator(), {
+      parameters: { P: '007' },
+    });
+    const all = await evaluated();
+    expect(all.length).toBeGreaterThan(0);
+    for (const verdicts of all) expect(verdicts['Bound']).toBe(true);
+  });
+
+  it("deploy of a nested child keeps the number of a Number its parent passed", async () => {
     const engine = fakeEngine({ P: '007' });
-    (engine.options as { passedNoEchoParameters?: ReadonlySet<string> }).passedNoEchoParameters =
-      new Set(['P']);
-    const t = {
-      Parameters: { P: { Type: 'Number' } },
-      Conditions: { Bound: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'P' }]] }, 'a7'] } },
-      Resources: {},
-    } as unknown as CloudFormationTemplate;
     const { conditions } = await evaluateDeployConditions(engine, {
-      stackName: 'S',
-      template: t,
-      currentState: state('S'),
-      parameterValues: await engine.resolver.resolveParameters(t, { P: '007' }),
+      stackName: 'MyStack~Child',
+      template: nestedTemplate,
+      currentState: state('MyStack~Child'),
+      parameterValues: await engine.resolver.resolveParameters(nestedTemplate, { P: '007' }),
     });
     expect(conditions['Bound']).toBe(true);
   });

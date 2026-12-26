@@ -105,6 +105,7 @@ function cases(): Case[] {
 function template(conditions: Record<string, unknown>): CloudFormationTemplate {
   const mappings: Record<string, unknown> = {
     At: { '01': { I: '01' }, '1': { I: '0' }, '007': { I: 2 }, '7': { I: 3 } },
+    ByRegion: { 'us-east-1': { '007': '01', '7': '1' } },
   };
   for (const kind of KINDS) {
     const keys: Record<string, unknown> = {};
@@ -252,6 +253,35 @@ describe('an Fn::Select index in a condition', () => {
     expect(verdicts).toEqual({ C: false });
   });
 
+  it('a mapping keyed by a pseudo parameter and the text is read by that key', async () => {
+    const { verdicts } = await evaluate({
+      C: {
+        'Fn::Equals': [
+          { 'Fn::Select': [{ 'Fn::FindInMap': ['ByRegion', { Ref: 'AWS::Region' }, { Ref: 'PadMore' }] }, LIST] },
+          'v1',
+        ],
+      },
+    });
+    expect(verdicts).toEqual({ C: true });
+  });
+
+  it('a List<Number> member at a string position given 1.0 reads its number', async () => {
+    const t = {
+      Parameters: { L: { Type: 'List<Number>' } },
+      Conditions: {
+        C: { 'Fn::Equals': [{ 'Fn::Select': [{ 'Fn::Select': ['0', { Ref: 'L' }] }, ['a', 'b']] }, 'b'] },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, { L: '1.0, 0' }),
+      suppliedParameterTexts: { L: '1.0, 0' },
+    });
+    expect(verdicts).toEqual({ C: true });
+  });
+
   it('a List<Number> member given 1.0 reads its number', async () => {
     const t = {
       Parameters: { L: { Type: 'List<Number>' } },
@@ -290,14 +320,14 @@ describe('an Fn::Select index in a condition', () => {
   });
 });
 
-describe('a plain Number parameter that may hold a parent stack secret keeps its number', () => {
+describe('a supplied plain Number parameter of a nested stack keeps its number', () => {
   const C = { Joined: { 'Fn::Equals': [{ 'Fn::Join': ['', ['x', { Ref: 'PadMore' }]] }, 'x7'] } };
   const inheritedSecrets = new Map([['007', '{{resolve:secretsmanager:parent:SecretString}}']]);
 
   it.each<[string, Partial<ResolverContext>]>([
-    ['passed a NoEcho value', { passedNoEchoParameters: new Set(['PadMore']) }],
-    ['passed a secret', { inheritedSecrets, passedParameterClasses: new Map([['PadMore', 'secret']]) }],
-    ['of a child with no class for it', { inheritedSecrets }],
+    ['of a nested record', { stackName: 'Parent~Child' }],
+    ['of a stack carrying a parent secret', { inheritedSecrets }],
+    ['passed a clean value beside a secret', { inheritedSecrets, passedParameterClasses: new Map([['PadMore', 'clean']]) }],
   ])('%s', async (_label, extra) => {
     lines.length = 0;
     const { verdicts } = await evaluate(C, extra);
@@ -321,16 +351,8 @@ describe('a plain Number parameter that may hold a parent stack secret keeps its
     expect(verdicts).toEqual({ J: true });
   });
 
-  it('passed a clean value beside a secret, it keeps its number too, as cdkd diff has no classes', async () => {
-    const { verdicts } = await evaluate(C, {
-      inheritedSecrets,
-      passedParameterClasses: new Map([['PadMore', 'clean']]),
-    });
-    expect(verdicts).toEqual({ Joined: true });
-  });
-
-  it('of a child whose parent recorded no secret, it is its text', async () => {
-    const { verdicts } = await evaluate(C, { passedParameterClasses: new Map([['PadMore', 'clean']]) });
+  it('of a top-level stack, it is its text', async () => {
+    const { verdicts } = await evaluate(C, { stackName: 'TopLevel' });
     expect(verdicts).toEqual({ Joined: false });
   });
 });

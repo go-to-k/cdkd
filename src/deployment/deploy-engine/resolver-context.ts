@@ -108,9 +108,6 @@ export function buildResolverContext(
     ...(deps.options.passedParameterClasses && {
       passedParameterClasses: deps.options.passedParameterClasses,
     }),
-    ...(deps.options.passedNoEchoParameters && {
-      passedNoEchoParameters: deps.options.passedNoEchoParameters,
-    }),
     // Fresh per context, so each bag is redacted only with secrets from its own resolution.
     recordedSecretValues,
     noEchoAttributeResources: deps.noEchoRun().noEchoAttributeResources,
