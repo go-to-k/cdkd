@@ -6,8 +6,10 @@ import { passEarlierValues } from '../earlier-run.js';
 import { passHeldTexts } from '../held-noecho.js';
 import {
   holdsMaskLeaf,
+  isMaskLeaf,
   mentionsDynamicReference,
   mentionsMask,
+  valueMentionsDynamicReference,
 } from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
 import { childLostWithRecreatedParent } from '../../child-of-recreated-parent.js';
@@ -31,10 +33,12 @@ import {
 } from '../../secret-redaction.js';
 import {
   builtAs,
+  maskedSourcesOf,
   provenSentAgain,
   sourceOf,
   unreadVersions,
 } from '../../secret-redaction/masked-sources.js';
+import { secretsRead } from '../../moved-source-reads.js';
 import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
 import { secretResendOf } from '../../secret-resends.js';
 import { sentVersionsOf } from './legacy-spelling.js';
@@ -101,6 +105,45 @@ function clearCopyVerdict(
     (text): text is string => typeof text === 'string' && !hides(text)
   );
   return copy === undefined ? undefined : copy === value ? 'same' : 'moved';
+}
+
+/**
+ * Whether a value read from another resource or stack is known to be built from another version of
+ * its secret than the one recorded, or differs from the copy an older cdkd left in the clear.
+ */
+function readsOtherSecret(
+  record: ResourceState,
+  key: string,
+  template: unknown,
+  value: unknown,
+  secrets: RecordedSecretValues
+): boolean {
+  if (typeof value !== 'string' || valueMentionsDynamicReference(template)) return false;
+  const now = sourceOf(value, secrets);
+  if (now === undefined) return false;
+  const was = maskedSourcesOf(record).find(
+    ({ path }) => path.length === 2 && path[0] === 'properties' && path[1] === key
+  );
+  const versionOf = (secret: string): string[] => JSON.parse(secret) as string[];
+  if (was === undefined) {
+    return (
+      clearCopyVerdict(record, key, value, secrets) === 'moved' ||
+      // Masked without a source: the versions of its references are all the record tells.
+      (isMaskLeaf(record.properties?.[key]) &&
+        [...secretsRead(now)].map(versionOf).some(([ref, version]) => {
+          const sent = record.referenceProvenance?.[ref!]?.versions ?? [];
+          return sent.length > 0 && typeof version === 'string' && !sent.includes(version);
+        }))
+    );
+  }
+  const earlier = [...secretsRead(was.source)].map(versionOf);
+  return [...secretsRead(now)]
+    .map(versionOf)
+    .some(
+      ([ref, version]) =>
+        earlier.some(([name]) => name === ref) &&
+        !earlier.some(([name, held]) => name === ref && held === version)
+    );
 }
 
 /** A run that was cut short may have sent what no record of this stack shows. */
@@ -497,6 +540,9 @@ export async function resolveUpdateInputs(
     comparisonCoordinates,
     movedMasked,
     sentAgain,
+    /** Whether `key` reads a secret elsewhere at another version than the one sent. */
+    readsOtherSecret: (key: string): boolean =>
+      readsOtherSecret(currentResource, key, desiredProps[key], resolvedProps[key], updateSecrets),
     inputFingerprintOf: fingerprints,
     /** Whether the value is written from the same references and public text as the one sent. */
     sameText: async (key: string): Promise<boolean> =>

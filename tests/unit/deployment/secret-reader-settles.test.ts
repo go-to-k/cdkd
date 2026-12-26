@@ -60,12 +60,12 @@ const parameter = (Value: unknown, Description = 'a') => ({
   Properties: { Type: 'String', Value, Description },
 });
 const read = (id: string, attribute: string) => ({ 'Fn::GetAtt': [id, attribute] });
-const reader = (prop: string, value: unknown) => ({
+const reader = (prop: string, value: unknown, Description: string) => ({
   Type: PARAMETER,
   Properties: {
     Type: 'String',
     ...(prop === 'Name' ? { Name: value, Value: 'plain' } : { Value: value }),
-    Description: 'a',
+    Description,
   },
 });
 
@@ -78,10 +78,14 @@ interface Row {
   prop: string;
 }
 type Stack = [name: string, template: object, child?: object];
-function stacks({ secret, attribute, output, shape, route, prop }: Row, description = 'a'): Stack[] {
+function stacks(
+  { secret, attribute, output, shape, route, prop }: Row,
+  description = 'a',
+  readerDescription = 'a'
+): Stack[] {
   const P = parameter(secret(REF), description);
   const value = output(read('P', attribute));
-  if (route === 'flat') return [['q', { Resources: { P, R: reader(prop, shape(value)) } }]];
+  if (route === 'flat') return [['q', { Resources: { P, R: reader(prop, shape(value), readerDescription) } }]];
   if (route === 'nested') {
     const child = { Resources: { P }, Outputs: { O: { Value: value } } };
     const Child = {
@@ -91,7 +95,7 @@ function stacks({ secret, attribute, output, shape, route, prop }: Row, descript
         Parameters: {},
       },
     };
-    const R = reader(prop, shape(read('Child', 'Outputs.O')));
+    const R = reader(prop, shape(read('Child', 'Outputs.O')), readerDescription);
     return [['q', { Resources: { Child, R } }, child]];
   }
   const source =
@@ -100,7 +104,7 @@ function stacks({ secret, attribute, output, shape, route, prop }: Row, descript
       : { 'Fn::GetStackOutput': { StackName: 'q', OutputName: 'O' } };
   return [
     ['q', { Resources: { P }, Outputs: { O: { Value: value, Export: { Name: 'shared' } } } }],
-    ['c', { Resources: { R: reader(prop, shape(source)) } }],
+    ['c', { Resources: { R: reader(prop, shape(source), readerDescription) } }],
   ];
 }
 
@@ -136,17 +140,20 @@ const stateText = (h: Harness): string => JSON.stringify([...h.states]);
 
 const ROUTES = ['flat', 'output', 'import', 'nested'];
 const PROPS = ['Value', 'Name'];
+const NO_DELIMITER = 'a cut in the output that finds no delimiter';
 const READS: Record<string, Pick<Row, 'secret' | 'attribute' | 'output' | 'shape'>> = {
   'a cut that leaves exactly the secret': { secret: join('db=', ''), attribute: 'Value', output: bare, shape: cut('=', 1) },
   'the same, cut in the output': { secret: join('db=', ''), attribute: 'Value', output: cut('=', 1), shape: bare },
+  [NO_DELIMITER]: { secret: bare, attribute: 'Value', output: cut('@', 0), shape: bare },
   'a cut of an address': { secret: bare, attribute: 'Url', output: bare, shape: cut('//', 1) },
   'a piece of a piece': { secret: cut('-', 0), attribute: 'Url', output: cut('@', 0), shape: cut('//', 1) },
   'text that shares letters with the secret': { secret: cut('-', 0), attribute: 'Value', output: bare, shape: join('/alphax/by-', '') },
   'the base64 of a piece': { secret: cut('-', 0), attribute: 'Value', output: bare, shape: base64 },
 };
-const rows = Object.keys(READS).flatMap((what) =>
-  ROUTES.flatMap((route) => PROPS.map((prop) => ({ what, route, prop })))
-);
+const rows = Object.keys(READS)
+  .flatMap((what) => ROUTES.flatMap((route) => PROPS.map((prop) => ({ what, route, prop }))))
+  // Such an export is refused as changed even by an unchanged deploy, as before.
+  .filter(({ what, route }) => what !== NO_DELIMITER || route !== 'import');
 
 describe('an unchanged stack settles', () => {
   it.each(rows)('$what, $route, $prop', async ({ what, route, prop }) => {
@@ -154,8 +161,10 @@ describe('an unchanged stack settles', () => {
     const h = harness();
     await run(h, all);
     expect(await run(h, all)).toEqual(NOTHING);
+    const { saves } = h;
     STORE.current = 2;
     expect(await run(h, all)).toEqual(NOTHING);
+    expect(h.saves).toBe(saves);
     STORE.gone = true;
     expect(await run(h, all)).toEqual(NOTHING);
     expect(stateText(h)).not.toMatch(SECRET_TEXT);
@@ -195,6 +204,20 @@ describe('a producer edited after a rotation', () => {
       expect(await run(h, stacks(row, 'b'))).toEqual(NOTHING);
     }
     expect(stateText(h)).not.toMatch(SECRET_TEXT);
+  });
+});
+
+describe('a create-only name whose secret version is gone', () => {
+  const names = rows.filter(({ prop }) => prop === 'Name');
+  it.each(names)('is never sent another value: $what, $route', async ({ what, route, prop }) => {
+    const row = { ...READS[what]!, route, prop };
+    const h = harness();
+    await run(h, stacks(row));
+    const before = structuredClone(h.live.get('R')) as Record<string, unknown>;
+    STORE.current = 2;
+    STORE.gone = true;
+    await run(h, stacks(row, 'a', 'b')).catch(() => undefined);
+    expect((h.live.get('R') as Record<string, unknown>)['Name']).toBe(before['Name']);
   });
 });
 

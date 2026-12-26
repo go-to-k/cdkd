@@ -2,7 +2,13 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ReferenceProvenance, ResourceState, StackState } from '../../../types/state.js';
 import type { MaskedLeafSource } from '../../../types/state/resource-state.js';
 import { publishedParts, type PublishedState } from '../../masked-exports.js';
-import { movedParts, attributeParts, builtParts, secretsRead } from '../../moved-source-reads.js';
+import {
+  movedParts,
+  attributeParts,
+  builtParts,
+  secretsRead,
+  splitsText,
+} from '../../moved-source-reads.js';
 import { eachAttributeRead, recordedAttribute } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
 import {
@@ -58,7 +64,9 @@ export function outputsBehindResources(
     if (!isMaskLeaf(state.outputs?.[output])) continue;
     const was = publishedParts(state, output);
     const now = was && builtParts(takenFnIfArms(value, conditions), { records: state.resources });
-    if (was !== undefined && now !== undefined && movedParts(now, was)) return true;
+    if (was !== undefined && now !== undefined && movedParts(now, was, splitsText(value))) {
+      return true;
+    }
   }
   for (const { output, record, attribute } of attributeReads(values, conditions, state.resources)) {
     const recorded = outputReferenceProvenanceOf(state, output);
