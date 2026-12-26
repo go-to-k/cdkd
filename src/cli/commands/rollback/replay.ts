@@ -149,6 +149,8 @@ import {
 import {
   remainingAfterFailedReplay,
   addRestoredMoves,
+  noteJournaledKeptCreates,
+  withKeptCreatesRun,
   firstFailedOpPass,
   popCarryingMoves,
   laterFailedOpPasses,
@@ -177,7 +179,7 @@ export interface RollbackReplayContext {
 export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
   return withStackAccessKeys(
     false,
-    () => withRegeneratedSecrets(() => runRollbackReplayScoped(ctx)),
+    () => withRegeneratedSecrets(() => withKeptCreatesRun(() => runRollbackReplayScoped(ctx))),
     bucketKeyRecords(ctx.setup.stateBackend),
     keptAccessKeyWriter(ctx.setup.stateBackend, ctx.stackName, ctx.region)
   );
@@ -655,6 +657,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
         addRestoredMoves(revisionMoves, segment.restoredMoves);
+        noteJournaledKeptCreates(segment.keptCreates);
         noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;

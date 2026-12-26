@@ -309,7 +309,9 @@ export async function popRollbackJournalSegment(
   /** Moved ids are carried onto the next older segment in the same PUT as the pop. */
   restoredMoves?: Record<string, Record<string, string>>,
   /** Carried with them. */
-  regeneratedSecrets: Iterable<string> = []
+  regeneratedSecrets: Iterable<string> = [],
+  /** Per stack record name; carried with them. */
+  keptCreates: Readonly<Record<string, Iterable<string>>> = {}
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -327,6 +329,7 @@ export async function popRollbackJournalSegment(
       ...regeneratedSecrets,
     ]);
     if (regenerated.size > 0) older.regeneratedSecrets = [...regenerated];
+    carryKeptCreates(older, popped.keptCreates, keptCreates);
     const carried: Record<string, Record<string, string>> = Object.fromEntries([
       ...Object.entries(popped.restoredMoves ?? {}),
       ...Object.entries(restoredMoves ?? {}),
@@ -356,6 +359,24 @@ export async function popRollbackJournalSegment(
     JSON.stringify(journal, null, 2)
   );
   return journal.segments.length;
+}
+
+function carryKeptCreates(
+  older: RollbackJournalSegment,
+  ...sources: (Readonly<Record<string, Iterable<string>>> | undefined)[]
+): void {
+  const merged = new Map<string, Set<string>>();
+  for (const source of [older.keptCreates, ...sources]) {
+    for (const [recordName, ids] of Object.entries(source ?? {})) {
+      const into = merged.get(recordName) ?? new Set<string>();
+      for (const id of ids) into.add(id);
+      if (into.size > 0) merged.set(recordName, into);
+    }
+  }
+  if (merged.size === 0) return;
+  older.keptCreates = Object.fromEntries(
+    [...merged].map(([recordName, ids]) => [recordName, [...ids].sort()])
+  );
 }
 
 export async function markRollbackJournalSuperseded(
@@ -427,7 +448,11 @@ export async function dropRollbackJournalSegments(
   const kept: RollbackJournalSegment[] = [];
   for (const segment of journal.segments) {
     if (!drop(segment)) kept.push(segment);
-    else carrySupersededIds(segment, kept[kept.length - 1]);
+    else {
+      carrySupersededIds(segment, kept[kept.length - 1]);
+      const older = kept[kept.length - 1];
+      if (older !== undefined) carryKeptCreates(older, segment.keptCreates);
+    }
   }
   const removed = journal.segments.length - kept.length;
   if (removed === 0) return 0;

@@ -981,6 +981,32 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     );
   });
 
+  // go-to-k/cdkd#9400: what a popped newer segment's replay kept in state.
+  it('round-trips keptCreates and reads a segment without it', () => {
+    const keptCreates = { S: ['T'], 'S~Child': ['U', 'V'] };
+    expect(parseRollbackJournal(body({ keptCreates }), 'S').segments[0]).toMatchObject({ keptCreates });
+    expect(parseRollbackJournal(body({}), 'S').segments[0]).not.toHaveProperty('keptCreates');
+  });
+
+  it.each([
+    ['null', null],
+    ['an array', [['S', ['T']]]],
+    ['a string list', { S: 'T' }],
+    ['a non-string id', { S: [7] }],
+    ['an empty id', { S: [''] }],
+    ['an empty record name', { '': ['T'] }],
+    ['a __proto__ id', { S: ['__proto__'] }],
+  ])('refuses keptCreates as %s, by index and without its value', (_what, value) => {
+    let message = '';
+    try {
+      parseRollbackJournal(body({ keptCreates: value }), 'S');
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/segments\[0\]\.keptCreates must map stack record names/);
+    expect(message).not.toContain('__proto__');
+  });
+
   // go-to-k/cdkd#4402: the ids a removed newer segment superseded.
   it('round-trips supersededLogicalIds', () => {
     expect(

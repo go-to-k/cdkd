@@ -68,6 +68,7 @@ import {
 } from './rollback-executor.js';
 import { createOpMasker } from './rollback-executor/names.js';
 import { noteRegeneratedSecrets } from './rollback-executor/regenerated-scope.js';
+import { keptCreatesFor, noteJournaledKeptCreates } from './rollback-executor/kept-creates-run.js';
 import { makeForeignHolderScan } from './rollback-executor/journaled-orphans.js';
 import { snapshotSegmentSurvivors } from './rollback-executor/replaced-survivor.js';
 import { RollbackInlinePolicyWriters } from './inline-policy-claims.js';
@@ -774,9 +775,12 @@ async function revertNestedChildScoped(args: {
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
     const failedOps = nestedChildFailedOps(segments, stateResources);
+    const keptCreates = keptCreatesFor(childStackName);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
+      noteJournaledKeptCreates(segment.keptCreates);
+      for (const id of segment.keptCreates?.[childStackName] ?? []) keptCreates.add(id);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
       reverts = new RevertWriteMarks(split.replay, stateResources);
@@ -834,6 +838,7 @@ async function revertNestedChildScoped(args: {
                       replayRollback(split.replay, stateResources, childStackName, execCtx, {
                         ...options,
                         failedOperations: segment.failedOperations,
+                        keptCreates,
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);

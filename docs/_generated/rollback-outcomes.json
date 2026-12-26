@@ -658,6 +658,10 @@
       "meaning": "a Ctrl-C stopped the replay: every caller keeps the whole segment"
     },
     {
+      "field": "keptCreates",
+      "meaning": "per stack record, created resources the replay kept in state on the failed deploy's copy: carried to the segments left in the journal, whose replays count them as readers"
+    },
+    {
       "field": "leftInPlace",
       "meaning": "proven-orphan deletes that left part of what they wrote: handled, counted in warnings"
     },

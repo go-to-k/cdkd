@@ -176,6 +176,7 @@ import {
   withRegeneratedSecrets,
 } from '../../../src/deployment/rollback-executor/regenerated-scope.js';
 import { noteRetainedResource, noteTokenCreated } from '../../../src/provisioning/providers/create-token-ledger.js';
+import { withKeptCreatesRun } from '../../../src/deployment/rollback-executor/kept-creates-run.js';
 
 replay.readNested = getCurrentNestedStackContext;
 replay.readRun = getNestedRevertRun;
@@ -411,6 +412,44 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(handed).toHaveLength(2);
     expect(handed[0]).toBeInstanceOf(RollbackInlinePolicyWriters);
     expect(handed[1]).toBe(handed[0]);
+  });
+
+  it('hands every segment replay ONE kept-creates set, seeded from the journal (go-to-k/cdkd#9400)', async () => {
+    const h = harness({
+      segments: [seg('run-1', ['Old1'], { keptCreates: { [CHILD]: ['K'] } }), seg('run-1', ['New1'])],
+    });
+    vi.mocked(replayRollback).mockClear();
+
+    await h.run('run-1');
+
+    const handed = vi
+      .mocked(replayRollback)
+      .mock.calls.map((c) => (c[4] as { keptCreates?: Set<string> }).keptCreates);
+    expect(handed).toHaveLength(2);
+    expect(handed[0]).toBeInstanceOf(Set);
+    expect(handed[1]).toBe(handed[0]);
+    expect([...handed[1]!]).toEqual(['K']);
+  });
+
+  it("shares the run's set across the parent's segments, and seeds a grandchild's (go-to-k/cdkd#9400)", async () => {
+    const h = harness({
+      segments: [
+        seg('run-1', ['Old1'], { keptCreates: { [`${CHILD}~Grand`]: ['G'] } }),
+        seg('run-2', ['New1']),
+      ],
+    });
+    vi.mocked(replayRollback).mockClear();
+
+    await withKeptCreatesRun(async (run) => {
+      await h.run('run-2');
+      await h.run('run-1');
+      expect(run.get(`${CHILD}~Grand`)).toEqual(new Set(['G']));
+      const handed = vi
+        .mocked(replayRollback)
+        .mock.calls.map((c) => (c[4] as { keptCreates?: Set<string> }).keptCreates);
+      expect(handed[0]).toBe(run.get(CHILD));
+      expect(handed[1]).toBe(run.get(CHILD));
+    });
   });
 
   it("replays under the CHILD's own create-token ledger (go-to-k/cdkd#4438)", async () => {

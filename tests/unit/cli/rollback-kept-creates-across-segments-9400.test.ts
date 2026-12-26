@@ -1,0 +1,225 @@
+/**
+ * `cdkd rollback` over two journal segments, through the real command and executor: a created
+ * resource the newer segment keeps in state counts as a reader of the copy an older segment's
+ * delete-first reversal would delete, in one run and in a re-run after the newer segment popped.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import type { StackState } from '../../../src/types/state.js';
+import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import { readAtKeyRegion } from '../_state-read-double.js';
+
+const logger = vi.hoisted(() => {
+  const l: Record<string, unknown> = {};
+  Object.assign(l, {
+    debug: vi.fn(),
+    info: vi.fn(),
+    warn: vi.fn(),
+    error: vi.fn(),
+    setLevel: vi.fn(),
+    child: () => l,
+  });
+  return l;
+});
+vi.mock('../../../src/utils/logger.js', () => ({ getLogger: () => logger }));
+vi.mock('../../../src/provisioning/register-providers.js', () => ({
+  loadProviderClasses: vi.fn(async () => ({})),
+  registerAllProviders: vi.fn(),
+}));
+
+const provider = vi.hoisted(() => ({
+  create: vi.fn(),
+  update: vi.fn(),
+  delete: vi.fn(),
+  readCurrentState: vi.fn(),
+}));
+vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+  ProviderRegistry: vi.fn(() => ({
+    getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+    setCustomResourceResponseBucket: vi.fn(),
+  })),
+}));
+vi.mock('../../../src/cli/commands/deployment-events-run.js', () => ({
+  startRunRecorder: () => ({ record: vi.fn(), finalize: vi.fn().mockResolvedValue(undefined) }),
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  const clients = (region: string): Record<string, unknown> => ({
+    sts: { send: async () => ({ Account: '123456789012' }) },
+    credentialConfig: {},
+    withRegion: (target: string) => clients(target),
+    destroy: vi.fn(),
+  });
+  return {
+    AwsClients: vi.fn(() => clients('us-east-1')),
+    setAwsClients: vi.fn(),
+    runWithStackAwsClients: (_c: unknown, fn: () => unknown) => fn(),
+    getAwsClients: vi.fn(() => clients('us-east-1')),
+  };
+});
+vi.mock('../../../src/provisioning/nested-stack-context.js', () => ({
+  withNestedStackContext: (_ctx: unknown, fn: () => unknown) => fn(),
+}));
+
+const setupMock = vi.fn();
+vi.mock('../../../src/cli/commands/state.js', async () => {
+  const actual = await vi.importActual<typeof import('../../../src/cli/commands/state.js')>(
+    '../../../src/cli/commands/state.js'
+  );
+  return { ...actual, setupStateBackend: (...args: unknown[]) => setupMock(...args) };
+});
+
+import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+
+const REGION = 'us-east-1';
+const STACK = 'S';
+const TYPE = 'AWS::SNS::Topic';
+const rec = (physicalId: string, dependencies: string[] = []) => ({
+  physicalId,
+  resourceType: TYPE,
+  properties: { DisplayName: physicalId },
+  attributes: {},
+  dependencies,
+  provisionedBy: 'sdk' as const,
+});
+
+const older = (extra: Partial<RollbackJournalSegment> = {}): RollbackJournalSegment => ({
+  timestamp: 1,
+  reason: 'no-rollback-failure',
+  initialDeploy: false,
+  operations: [
+    {
+      logicalId: 'A',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'a-new',
+      previousState: rec('a-old'),
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: true,
+    },
+  ],
+  ...extra,
+});
+const newer: RollbackJournalSegment = {
+  timestamp: 2,
+  reason: 'no-rollback-failure',
+  initialDeploy: false,
+  operations: [
+    {
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 't-new',
+    },
+  ],
+};
+
+let live: Set<string>;
+
+function install(segments: RollbackJournalSegment[]) {
+  const record = {
+    version: 15,
+    stackName: STACK,
+    region: REGION,
+    resources: { A: rec('a-new'), T: rec('t-new', ['A']), L: rec('l-old') },
+    // An earlier run kept L's new copy listed; it reads T.
+    supersededResources: [{ logicalId: 'L', supersededAt: 1, state: rec('l-new', ['T']) }],
+    outputs: {},
+    lastModified: 1,
+  } as unknown as StackState;
+  const backend = {
+    getRegistryMarker: vi.fn().mockResolvedValue(null),
+    claimRegistryMarker: vi.fn().mockResolvedValue('claimed'),
+    lockUnderPrefix: vi.fn().mockResolvedValue(false),
+    listTopLevelPrefixes: vi.fn().mockResolvedValue([]),
+    recordUnderPrefix: vi.fn().mockResolvedValue('absent'),
+    listStacks: vi.fn().mockResolvedValue([{ stackName: STACK, region: REGION }]),
+    listRawKeys: vi.fn().mockResolvedValue([]),
+    getState: vi.fn().mockResolvedValue(readAtKeyRegion(record, REGION)),
+    loadRollbackJournal: vi.fn().mockResolvedValue({
+      journalVersion: 1,
+      stackName: STACK,
+      region: REGION,
+      segments,
+    }),
+    saveState: vi.fn(async (..._args: unknown[]) => 'etag-2'),
+    popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
+    setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
+    deleteState: vi.fn().mockResolvedValue(undefined),
+    deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
+  };
+  setupMock.mockResolvedValue({
+    stateBackend: { ...backend, prefix: 'cdkd' },
+    lockManager: {
+      acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      releaseLock: vi.fn().mockResolvedValue(undefined),
+    },
+    awsClients: {},
+    region: REGION,
+    bucket: 'b',
+    prefix: 'cdkd',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
+    dispose: vi.fn(),
+  });
+  return backend;
+}
+
+/** The settled refusal makes the rollback partial (exit 2); a clean one throws nothing. */
+const run = async (): Promise<string | undefined> => {
+  try {
+    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as unknown as Parameters<
+      typeof rollbackCommand
+    >[1]);
+    return undefined;
+  } catch (error) {
+    return (error as Error).name;
+  }
+};
+
+const deleted = (): string[] => provider.delete.mock.calls.map((c) => String(c[1]));
+const warned = (): string[] =>
+  (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+
+describe('cdkd rollback: a kept created resource across segments (#9400)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    live = new Set(['a-new', 't-new', 'l-old', 'l-new']);
+    provider.create.mockImplementation(async (logicalId: string) => {
+      const id = `${logicalId.toLowerCase()}-old-2`;
+      live.add(id);
+      return { physicalId: id, attributes: {} };
+    });
+    provider.delete.mockImplementation(async (_l: string, physicalId: string) => {
+      live.delete(physicalId);
+    });
+    provider.readCurrentState.mockImplementation(async (physicalId: string) =>
+      live.has(physicalId) ? { DisplayName: physicalId } : undefined
+    );
+  });
+
+  it('keeps the new copy the kept resource reads, and carries the kept id on the pop', async () => {
+    const backend = install([older(), newer]);
+    expect(await run()).toBe('PartialFailureError');
+    expect(deleted()).not.toContain('a-new');
+    expect(deleted()).not.toContain('t-new');
+    expect(warned()).toContainEqual(
+      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
+    );
+    expect(backend.popRollbackJournalSegment.mock.calls[0]![4]).toEqual({ S: ['T'] });
+  });
+
+  it('a re-run reads what the popped newer segment carried onto the older one', async () => {
+    install([older({ keptCreates: { S: ['T'] } })]);
+    expect(await run()).toBe('PartialFailureError');
+    expect(deleted()).not.toContain('a-new');
+    expect(warned()).toContainEqual(
+      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
+    );
+  });
+
+  it('reverses the older segment when the journal carries nothing', async () => {
+    install([older()]);
+    expect(await run()).toBeUndefined();
+    expect(deleted()).toContain('a-new');
+  });
+});

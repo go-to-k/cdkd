@@ -44,6 +44,11 @@ export interface RollbackJournalSegment {
    * name an older version. Saved like `restoredMoves`.
    */
   regeneratedSecrets?: string[];
+  /**
+   * Per stack record name, the logical ids a newer segment's rollback kept in state on the failed
+   * deploy's copy: what they read stays too. Saved like `restoredMoves`.
+   */
+  keptCreates?: Record<string, string[]>;
   importedResources?: ImportedResourceMark[];
 }
 
@@ -593,6 +598,24 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
       refuseMalformed(
         shownStack,
         `segments[${s}].restoredMoves must map logical ids to {from: to} string maps when present.`
+      );
+    }
+    const keptCreates = seg['keptCreates'];
+    if (
+      keptCreates !== undefined &&
+      (keptCreates === null ||
+        typeof keptCreates !== 'object' ||
+        Array.isArray(keptCreates) ||
+        !Object.entries(keptCreates).every(
+          ([recordName, ids]: [string, unknown]) =>
+            safeMoveKey(recordName) &&
+            Array.isArray(ids) &&
+            ids.every((id: unknown) => typeof id === 'string' && safeMoveKey(id))
+        ))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].keptCreates must map stack record names to arrays of logical ids when present.`
       );
     }
     if (

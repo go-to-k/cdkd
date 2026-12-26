@@ -26,6 +26,11 @@ import {
   type RevisionMoves,
 } from '../../../deployment/rollback-executor/revision-readers.js';
 import { backendErrorText } from './render.js';
+import {
+  keptCreatesRecord,
+  keptCreatesRunSoFar,
+  type KeptCreatesRun,
+} from '../../../deployment/rollback-executor/kept-creates-run.js';
 
 export interface FailedOpsJournal {
   segment: { failedOperations?: FailedOperation[] | undefined };
@@ -198,8 +203,8 @@ export async function firstFailedOpPass(
 }
 
 /**
- * Carry the moved ids and regenerated secrets to the older segment in the same write as the pop,
- * so a re-run after an interrupt still knows them.
+ * Carry the moved ids, regenerated secrets and kept creates to the older segment in the same write
+ * as the pop, so a re-run after an interrupt still knows them.
  */
 export async function popCarryingMoves(
   backend: {
@@ -207,20 +212,27 @@ export async function popCarryingMoves(
       stack: string,
       region: string,
       moves?: Record<string, Record<string, string>>,
-      regeneratedSecrets?: Iterable<string>
+      regeneratedSecrets?: Iterable<string>,
+      keptCreates?: Readonly<Record<string, Iterable<string>>>
     ) => Promise<number>;
   },
   stackName: string,
   region: string,
   moves: RevisionMoves,
-  regeneratedSecrets: ReadonlySet<string>
+  regeneratedSecrets: ReadonlySet<string>,
+  keptCreates: KeptCreatesRun = keptCreatesRunSoFar()
 ): Promise<void> {
   await backend.popRollbackJournalSegment(
     stackName,
     region,
     movesRecord(moves),
-    regeneratedSecrets
+    regeneratedSecrets,
+    keptCreatesRecord(keptCreates)
   );
 }
 
 export { addRestoredMoves } from '../../../deployment/rollback-executor/revision-readers.js';
+export {
+  noteJournaledKeptCreates,
+  withKeptCreatesRun,
+} from '../../../deployment/rollback-executor/kept-creates-run.js';

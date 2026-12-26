@@ -75,6 +75,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
+import { keptCreatesFor } from './kept-creates-run.js';
 import { copyDeletingSteps, listedCopyReaders } from './listed-copy-readers.js';
 import { namesSameResource } from '../superseded-resources.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
@@ -111,6 +112,8 @@ export async function replayRollbackUnbound(
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** Shared by every segment replayed over this record in one run, newest first. */
+    keptCreates?: Set<string>;
     lateFailedOps?: {
       ops: readonly FailedOperation[];
       run: (ops: FailedOperation[]) => Promise<LateFailedOpsRun>;
@@ -247,7 +250,7 @@ export async function replayRollbackUnbound(
         : []
     )
   );
-  const keptCreates = new Set<string>();
+  const keptCreates = options.keptCreates ?? keptCreatesFor(stackName);
   // The copies' own dependencies as the replay starts: a failed op's record may be its old one.
   const copyDeps = new Map(
     [...copyDeletingSteps(steps, stateResources, orphanLogicalIds, movedView)].map(
