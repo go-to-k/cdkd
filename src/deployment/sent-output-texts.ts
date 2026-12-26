@@ -121,8 +121,10 @@ function sendsOtherSecret(input: SentOutputInput, id: string): boolean {
   if (change?.changeType !== 'UPDATE') return false;
   const record = Object.hasOwn(input.resources, id) ? input.resources[id] : undefined;
   const desired = (propertiesOf(input, id) ?? {}) as Record<string, unknown>;
-  return (change.propertyChanges ?? []).some(({ path }) => {
+  return (change.propertyChanges ?? []).some(({ path, oldValue, inPlacePropagated }) => {
     const key = path.split('.')[0]!;
+    // It gives the references it gave before, and is planned only for the resource it reads.
+    if (inPlacePropagated === true && !mentionsMask(oldValue)) return false;
     if (record !== undefined && onlyReadsAttributes(record, key, desired)) return false;
     // allow-template-keyed-bag-read: guarded by hasOwn
     const sides = [desired, record?.properties ?? {}].map((bag) =>

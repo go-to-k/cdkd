@@ -261,6 +261,7 @@ describe('records of an older cdkd', () => {
     'one.none.Value.join.join.output.Value': { secret: cut('-', 1), attribute: 'Value', output: join('j', ''), shape: join('x', 'y'), edits: true },
     'whole.none.Value.bare.b64.output.Value': { secret: whole, attribute: 'Value', output: bare, shape: base64, edits: true },
     'eqzero.none.Value.eq.bare.output.Value': { secret: eqzero, attribute: 'Value', output: cut('=', 1), shape: bare, edits: true },
+    'whole.param.Url.bare.sl.import.Value': { secret: whole, attribute: 'Url', output: bare, shape: cut('//', 1), through: true, edits: true },
     'whole.none.Url.join.b64.import.Value': { secret: whole, attribute: 'Url', output: join('j', ''), shape: base64, edits: true },
   };
   const ids = Object.keys(ROWS) as Array<keyof typeof ROWS>;
