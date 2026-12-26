@@ -1,7 +1,7 @@
 /**
  * A rollback step that removes a new copy no later step can keep (a delete-first reversal, the
  * re-create of a reversal whose new copy no entry can list) runs only once the steps that may keep
- * a copy reading it have run, or refuses up front when they cannot run first.
+ * a copy reading it have run, and refuses when one of them kept such a copy.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
