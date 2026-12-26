@@ -121,7 +121,11 @@ export function heldConditionText(
   context: ResolverContext,
   name: string
 ): string | string[] | undefined {
-  if (context.conditionResolver === undefined || context.heldNoEcho?.own.has(name)) {
+  if (
+    context.conditionResolver === undefined ||
+    context.servesBoundNumbers === true ||
+    context.heldNoEcho?.own.has(name)
+  ) {
     return undefined;
   }
   const text = context.heldParameterTexts?.get(name);
@@ -155,8 +159,7 @@ export function boundValueScope(context: ResolverContext): ResolverContext {
   if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
     return context;
   }
-  const { heldParameterTexts: _held, ...rest } = context;
-  return rest;
+  return { ...context, servesBoundNumbers: true };
 }
 
 /**

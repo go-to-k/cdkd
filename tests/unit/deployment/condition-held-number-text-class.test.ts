@@ -213,6 +213,37 @@ describe('an Fn::Select index in a condition', () => {
     expect(verdicts).toEqual({ C: true, Member: true });
   });
 
+  it('an Fn::Equals inside an index still compares a Number by its text', async () => {
+    const t = {
+      Parameters: { S: { Type: 'Number', NoEcho: true }, P: { Type: 'Number' } },
+      Mappings: { M: { true: { K: '1' }, false: { K: '0' } } },
+      Conditions: {
+        Secret: {
+          'Fn::Equals': [
+            { 'Fn::Select': [{ 'Fn::FindInMap': ['M', { 'Fn::Equals': [{ Ref: 'S' }, '01'] }, 'K'] }, ['a', 'b']] },
+            'b',
+          ],
+        },
+        Plain: {
+          'Fn::Equals': [
+            { 'Fn::Select': [{ 'Fn::FindInMap': ['M', { 'Fn::Equals': [{ Ref: 'P' }, '01'] }, 'K'] }, ['a', 'b']] },
+            'b',
+          ],
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const supplied = { S: '01', P: '01' };
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, supplied),
+      suppliedParameterTexts: supplied,
+      stackName: 'TopLevel',
+    });
+    expect(verdicts).toEqual({ Secret: true, Plain: true });
+  });
+
   it('an index built from a Number parameter reads its number', async () => {
     const { verdicts } = await evaluate({
       Joined: { 'Fn::Equals': [{ 'Fn::Select': [{ 'Fn::Join': ['', [{ Ref: 'Pad' }]] }, LIST] }, 'v1'] },
