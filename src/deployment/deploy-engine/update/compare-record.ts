@@ -121,7 +121,7 @@ export async function compareWithRecord(
   } = resolved;
   const keptMasks = new Set<string>();
   const desiredForSkipCheck = await withUnreadComposedLeaves({
-    kept: keptMasks,
+    keptKeys: keptMasks,
     desired: maskAtCoordinates(
       redactForState(resolvedProps, {
         provenance: 'template-derived',

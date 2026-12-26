@@ -83,6 +83,12 @@ export function filledInByDeploy(
   );
 }
 
+/** A record that holds another plain value moves, whatever its producer did. */
+export const followsItsReads = (recorded: unknown, resolved: unknown): boolean =>
+  mentionsMask(recorded) ||
+  valueMentionsDynamicReference(recorded) ||
+  keyOrderFreeJson(recorded) === keyOrderFreeJson(resolved);
+
 async function verdictOf(inputs: ResolvedCreateOnlyInputs, key: string) {
   const { engine, resourceType, logicalId } = inputs;
   const { current, desired } = canonicalBagsOf(inputs);

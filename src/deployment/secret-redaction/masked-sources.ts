@@ -376,15 +376,58 @@ export function withVersionsOfReplacedText<T extends Attributed>(raw: Attributed
 }
 
 /**
+ * A producer may return text of another version than the one it was sent, as a handler that keeps
+ * the previous secret does. The text of a reference would name the wrong version, so it is masked.
+ */
+function withOtherVersionsMasked<T extends Attributed>(
+  raw: Attributed,
+  stored: T,
+  secrets: RecordedSecretValues
+): T {
+  const versionOf = (ref: string): string | undefined => {
+    const versions = stored.referenceProvenance?.[ref]?.versions;
+    return versions?.length === 1 ? versions[0] : undefined;
+  };
+  const isOther = (leaf: string, sent: string): boolean => {
+    const recorded = sourceOfReferences(leaf, stored, secrets);
+    const text = recorded === undefined ? undefined : knownText(recorded);
+    if (text !== undefined) return text !== sent;
+    const source = sourceOf(sent, secrets);
+    return referencesOf(source ?? '').some(({ ref, version }) => {
+      const named = versionOf(ref);
+      return named !== undefined && named !== version && leaf.includes(ref);
+    });
+  };
+  const walk = (leaf: unknown, sent: unknown): unknown => {
+    if (typeof leaf === 'string') {
+      if (typeof sent !== 'string' || leaf === sent || !leaf.includes('{{resolve:')) return leaf;
+      if (leaf.includes(SECRET_MASK) || sent.includes('{{resolve:')) return leaf;
+      return isOther(leaf, sent) ? SECRET_MASK : leaf;
+    }
+    if (leaf === null || typeof leaf !== 'object') return leaf;
+    if (sent === null || typeof sent !== 'object') return leaf;
+    const next = Object.entries(leaf).map(([key, item]): [string, unknown] => [
+      key,
+      walk(item, Object.hasOwn(sent, key) ? (sent as Record<string, unknown>)[key] : undefined),
+    ]);
+    if (next.every(([key, item]) => item === (leaf as Record<string, unknown>)[key])) return leaf;
+    return Array.isArray(leaf) ? next.map(([, item]) => item) : Object.fromEntries(next);
+  };
+  const attributes = walk(stored.attributes, raw.attributes) as T['attributes'];
+  return attributes === stored.attributes ? stored : { ...stored, attributes };
+}
+
+/**
  * `stored` with what rebuilds each value it masks. `raw` is the record before it was masked;
  * where that already held the mask, the source `earlier` recorded stands.
  */
 export function withMaskedSources<T extends Attributed>(
   raw: Attributed,
-  stored: T,
+  written: T,
   secrets: RecordedSecretValues,
   earlier: Attributed = raw
 ): T {
+  const stored = withOtherVersionsMasked(raw, written, secrets);
   const next: MaskedLeafSource[] = [];
   const masked = BAGS.flatMap((bag) => maskedPaths(stored[bag], [bag]));
   for (const path of [...masked, ...mixedOutputPaths(stored.attributes)]) {

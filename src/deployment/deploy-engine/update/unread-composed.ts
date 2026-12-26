@@ -26,7 +26,7 @@ export async function withUnreadComposedLeaves(args: {
   context: Pick<ResolverContext, 'redactedAttributeReads' | 'conditions'>;
   inputsUnmoved: (key: string) => Promise<boolean>;
   /** Takes the properties whose recorded mask is kept. */
-  kept: Set<string>;
+  keptKeys: Set<string>;
 }): Promise<Record<string, unknown>> {
   const { desired, recorded, templateProps, context } = args;
   const unread = new Set(
@@ -76,7 +76,7 @@ export async function withUnreadComposedLeaves(args: {
     if (JSON.stringify(next) === JSON.stringify(desired[key])) continue;
     if (!(await args.inputsUnmoved(key))) continue;
     out[key] = next;
-    args.kept.add(key);
+    args.keptKeys.add(key);
   }
   return out;
 }

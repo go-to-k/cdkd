@@ -72,6 +72,7 @@ import {
 import {
   emptiedKeys,
   filledInByDeploy,
+  followsItsReads,
   holdsHiddenCreateOnly,
   isUnreadableInPlaceCeiling,
   nestedCeilingMoved,
@@ -441,6 +442,8 @@ export async function provisionUpdate(
           approveReplacementOf,
           late.declinedError
         );
+  const readsTell = (key: string): boolean =>
+    followsItsReads(currentResource.properties?.[key], resolvedProps[key]);
   /** Create-only keys left with what AWS holds: no reader sees them move. */
   const keptKeys = new Set(markedUnsent);
   const ceilingKeys = new Set(
@@ -542,8 +545,7 @@ export async function provisionUpdate(
         noEchoHeldPaths.add(pc.path);
       }
       if (freshLeaves.length > 0 && !nested) {
-        // A Type change replaces anyway, and the record's provider describes the OLD type: no
-        // read.
+        // A Type change replaces anyway, and the record's provider describes the OLD type.
         if (typeChanged) {
           lowered.push(pc);
           continue;
@@ -567,7 +569,7 @@ export async function provisionUpdate(
           keepWithWarning(pc);
           continue;
         }
-        const unread = verdict !== 'held' && verdict !== 'differs' && !forced;
+        const unread = !/^(held|differs)$/.test(verdict) && !forced && readsTell(pc.path);
         const sameText = unread && (await resolved.sameText(pc.path));
         const readMove = secretMoveReadBy(
           engine,
@@ -706,8 +708,7 @@ export async function provisionUpdate(
     );
   }
 
-  // Without this skip, a type with no update API (Lambda LayerVersion) gets replaced. Never skip a
-  // recreate target.
+  // Without this, a type with no update API (LayerVersion) is replaced. Not for a recreate target.
   const confirmedPaths = new Set([...noEchoHeldPaths, ...parameterSettledPaths]);
   const fedByParameters = noEchoMacVerdicts({
     ...macInputs,

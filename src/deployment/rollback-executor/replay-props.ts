@@ -1,3 +1,4 @@
+import { injectiveKey } from '../../state/record-keys.js';
 import { passProvenanceFor } from '../secret-redaction/reference-provenance.js';
 import type { ResourceState } from '../../types/state.js';
 import {
@@ -197,8 +198,12 @@ export function withRegeneratedVersions(
   region: string
 ): ResourceState {
   const field = referenceProvenanceOf(record) ?? {};
-  const stale = Object.keys(field).filter((token) =>
-    readsRegenerated(token, field[token]!.region, resolvers, region)
+  const stale = Object.keys(field).filter(
+    (token) =>
+      readsRegenerated(token, field[token]!.region, resolvers, region) ||
+      (field[token]!.versions ?? []).some((version) =>
+        resolvers.unusableVersions.has(injectiveKey(token, version))
+      )
   );
   if (stale.length === 0) return record;
   const out = { ...field };
@@ -316,18 +321,21 @@ class ReplayPins {
         referencePins: new Map([[token, pin]]),
       });
       ok = mentionsDynamicReference(served) || served.length >= MIN_NEEDLE_LENGTH;
-      if (!ok) {
+      if (!ok && this.resolvers.warnsFirst('short', this.logicalId, token, pin)) {
         getLogger().warn(
           safeMsg`Rollback of ${this.logicalId} restores a secret reference at its current version, not the version its record names: that value is shorter than four characters, so cdkd could not keep it out of state.`
         );
       }
     } catch (err) {
       if (isDeliberateResolutionRefusal(err)) throw err;
-      getLogger().warn(
-        safeMsg`Rollback of ${this.logicalId} could not read a secret at the version its record names (it may have been deprecated or deleted); restoring the current value instead.`
-      );
+      if (this.resolvers.warnsFirst('gone', this.logicalId, token, pin)) {
+        getLogger().warn(
+          safeMsg`Rollback of ${this.logicalId} could not read a secret at the version its record names (it may have been deprecated or deleted); restoring the current value instead.`
+        );
+      }
       ok = false;
     }
+    if (!ok) this.resolvers.unusableVersions.add(injectiveKey(token, pin));
     this.verdicts.set(token, ok);
     return ok;
   }

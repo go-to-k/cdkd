@@ -1,3 +1,4 @@
+import { injectiveKey } from '../../state/record-keys.js';
 import { withAddedMasksListed } from '../secret-redaction/derived-secret-leaves.js';
 import { isMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
 import {
@@ -50,10 +51,21 @@ export class ReplayResolvers {
   private readonly stackRegion: string;
   readonly regeneratedSecrets: ReadonlySet<string> = regeneratedSecretsSoFar();
   private regeneratedAtBuild = regeneratedRevision();
+  /** Recorded versions that were not sent, as `injectiveKey(token, version)`. */
+  readonly unusableVersions = new Set<string>();
+  private readonly warned = new Set<string>();
 
   constructor(stackRegion: string) {
     this.stackRegion = stackRegion;
     this.current = new IntrinsicFunctionResolver(stackRegion);
+  }
+
+  /** Whether this is the first warning of its kind about this version for this resource. */
+  warnsFirst(kind: string, logicalId: string, token: string, version: string): boolean {
+    const key = injectiveKey(kind, logicalId, token, version);
+    if (this.warned.has(key)) return false;
+    this.warned.add(key);
+    return true;
   }
 
   /** Rebuilt once a secret was regenerated: the old one's cache holds its earlier value. */

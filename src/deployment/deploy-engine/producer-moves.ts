@@ -3,6 +3,7 @@ import { eachAttributeRead } from '../nested-output-reads.js';
 import { takenFnIfArms } from '../recreate-target-readers.js';
 import { propertyNamedBy } from '../secret-redaction/repeated-property.js';
 import {
+  dynamicReferenceTokens,
   isSingleDynamicReferenceToken as isSingleReference,
   redactForState,
   type RecordedSecretValues,
@@ -50,10 +51,10 @@ export function readsOnlyReferenceParameters(
 const withPublicValues = (value: unknown, secrets: RecordedSecretValues): unknown =>
   typeof value !== 'string'
     ? value
-    : value.replace(
-        /\{\{resolve:ssm:[^{}]*\}\}/g,
-        (token) => provenPublicValue(secrets, token) ?? token
-      );
+    : dynamicReferenceTokens(value).reduce((text, token) => {
+        const held = provenPublicValue(secrets, token);
+        return held === undefined ? text : text.split(token).join(held);
+      }, value);
 
 /**
  * Whether `source` reads an output of a nested stack whose recorded text, free of masks, is not the
