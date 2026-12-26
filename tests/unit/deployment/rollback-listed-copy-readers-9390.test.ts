@@ -218,8 +218,9 @@ describe('which old copies a rollback takes back (#9390)', () => {
   });
 
   it('skips the old copy of a type change that kept its id', async () => {
+    // T's re-adopt runs before L's, while L's old copy is still listed.
     const run = await runScenario({
-      arm: 'create',
+      arm: 'readopt',
       source: 'deferred',
       shape: 'restored',
       automatic: false,
