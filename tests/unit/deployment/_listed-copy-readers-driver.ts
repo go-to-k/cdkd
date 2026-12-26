@@ -154,7 +154,7 @@ export interface Scenario {
 }
 
 /**
- * `gone` is the control: T has no record left. The others leave T's record on the failed
+ * The controls: `gone` leaves T no record, `mismatch` a record a later attempt replaced. The others leave T's record on the failed
  * deploy's copy: a CREATE with no journaled id, an UPDATE with no previous state, an in-place
  * revert or a reversal with no previous properties, and a record with no usable id.
  */
@@ -164,7 +164,8 @@ export type TargetSkip =
   | 'absent-baseline'
   | 'replacement-absent-baseline'
   | 'unaddressable'
-  | 'gone';
+  | 'gone'
+  | 'mismatch';
 
 export const TARGET_SKIPS: readonly TargetSkip[] = [
   'create-no-id',
@@ -173,6 +174,7 @@ export const TARGET_SKIPS: readonly TargetSkip[] = [
   'replacement-absent-baseline',
   'unaddressable',
   'gone',
+  'mismatch',
 ];
 
 function skippedTarget(skip: TargetSkip): CompletedOperation {
@@ -195,6 +197,7 @@ function skippedTarget(skip: TargetSkip): CompletedOperation {
       return update({ ...rec('t-old'), properties: undefined as never });
     case 'unaddressable':
     case 'gone':
+    case 'mismatch':
       return update({ ...rec(T_NEW), properties: { DisplayName: 't-before' } });
   }
 }
@@ -379,6 +382,7 @@ export async function runScenario(sc: Scenario) {
     ops[at] = skippedTarget(sc.targetSkip);
     if (sc.targetSkip === 'unaddressable') state['T'] = { ...state['T']!, physicalId: '' };
     if (sc.targetSkip === 'gone') delete state['T'];
+    if (sc.targetSkip === 'mismatch') state['T'] = { ...state['T']!, physicalId: 't-later' };
   }
   const host: Pick<StackState, 'destroyUnsettled'> = {};
   const base: Pick<StackState, 'supersededResources'> =

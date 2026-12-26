@@ -153,7 +153,7 @@ describe('no record a newer segment skipped reads a new copy an older segment de
             });
             expect(run.result.failures).toBe(0);
             const namedIds = new Set(named(run).map((r) => r.physicalId));
-            if (skip === 'gone') {
+            if (skip === 'gone' || skip === 'mismatch') {
               expect(run.deleted).toContain('a-new');
             } else {
               expect(run.state['T']).toBeDefined();
@@ -171,7 +171,7 @@ describe('no record a newer segment skipped reads a new copy an older segment de
 
   it('sees the defect: replays that keep their own sets delete the copy a skipped record reads', async () => {
     let broken = 0;
-    for (const skip of TARGET_SKIPS.filter((s) => s !== 'gone')) {
+    for (const skip of TARGET_SKIPS.filter((s) => s !== 'gone' && s !== 'mismatch')) {
       for (const how of HOWS) {
         const run = await runScenario({
           arm: 'create',
@@ -186,6 +186,6 @@ describe('no record a newer segment skipped reads a new copy an older segment de
         if (!run.live.has('a-new')) broken++;
       }
     }
-    expect(broken).toBe((TARGET_SKIPS.length - 1) * HOWS.length);
+    expect(broken).toBe((TARGET_SKIPS.length - 2) * HOWS.length);
   });
 });
