@@ -66,6 +66,8 @@ import { scrubStackRewritePass } from './stack-rewrite.js';
 import { copiesOfParentRow } from './noecho.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { stackNameResolverFor, stateRecordReader } from '../../../state/nested-stack-name.js';
+import { resolvePseudoParameter } from '../../../deployment/intrinsic-resolver/functions/pseudo-parameter.js';
+import { scrubPseudoValues } from './pseudo-values.js';
 
 export async function scrubStack(
   stack: StackInfo,
@@ -449,6 +451,9 @@ export async function scrubStack(
       everyExportAliasReproduced,
       declaredAliasOf,
       nestedRowParameters,
+      pseudoValues: await scrubPseudoValues(stack.template.Outputs, (name) =>
+        resolvePseudoParameter(resolver, name, resolverContext())
+      ),
     });
   } catch (err) {
     // Masking boundary for escaping errors: callers print the whole cause chain and cannot mask
@@ -542,4 +547,5 @@ export interface ScrubStackRewriteInput {
   everyExportAliasReproduced: boolean;
   declaredAliasOf: Map<string, string>;
   nestedRowParameters: Map<string, { value: unknown; complete: boolean }>;
+  pseudoValues: ReadonlyMap<string, string>;
 }

@@ -31,6 +31,7 @@ vi.mock('../../../../src/utils/aws-clients.js', () => ({
 }));
 
 import { scrubStack } from '../../../../src/cli/commands/scrub.js';
+import { IntrinsicFunctionResolver } from '../../../../src/deployment/intrinsic-function-resolver.js';
 
 const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const SHORT = 'q~7';
@@ -160,10 +161,29 @@ describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text
     expect(saved!.outputs['Emb']).toBe('***-us-east-1');
   });
 
-  it('masks a pseudo parameter whose value scrub does not know', async () => {
+  // #9366: each pseudo parameter keeps the value the deploy resolver gives it.
+  it.each([
+    'AWS::AccountId',
+    'AWS::Partition',
+    'AWS::Region',
+    'AWS::StackId',
+    'AWS::StackName',
+    'AWS::URLSuffix',
+  ])('keeps %s as the deploy resolver gives it', async (name) => {
+    const tpl = template({ Emb: { Value: { 'Fn::Sub': `\${${name}}/\${Short}` } } });
+    const deployed = await new IntrinsicFunctionResolver('us-east-1').resolve(
+      { Ref: name },
+      { template: tpl, resources: {}, stackName: 'EmbeddedOutputStack' }
+    );
+    expect(typeof deployed).toBe('string');
+    const saved = await scrub(stateWith({ Emb: `${deployed as string}/${SHORT}` }), tpl);
+    expect(saved!.outputs['Emb']).toBe(`${deployed as string}/***`);
+  });
+
+  it('masks a pseudo parameter scrub cannot resolve', async () => {
     const saved = await scrub(
-      stateWith({ Emb: `123456789012/${SHORT}` }),
-      template({ Emb: { Value: { 'Fn::Sub': '${AWS::AccountId}/${Short}' } } })
+      stateWith({ Emb: `x/${SHORT}` }),
+      template({ Emb: { Value: { 'Fn::Sub': '${AWS::NotificationARNs}/${Short}' } } })
     );
     expect(saved!.outputs['Emb']).toBe('***/***');
   });
