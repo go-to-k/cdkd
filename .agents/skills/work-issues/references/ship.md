@@ -195,16 +195,16 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   (non-zero on anything but green CI; the verdict is still `CLEAN`, next bullet):
 
   ```bash
-  R=<owner>/<repo>; N=<n>; rc=1; i=0
+  R=<owner>/<repo>; N=<n>; S=<the pushed HEAD, 40 hex>; rc=1; i=0
   while [ $((i+=1)) -le 60 ]; do   # 15 min: past it, no workflow is coming
-    m=$(gh pr view $N -R $R --json state,mergeable -q '.state+" "+.mergeable') || m=ERR
-    case "$m" in
-      'OPEN MERGEABLE') [ "$(gh pr checks $N -R $R --json state -q length 2>/dev/null || echo 0)" -gt 0 ] \
+    m=$(gh pr view $N -R $R --json state,mergeable,headRefOid -q '.state+" "+.mergeable+" "+.headRefOid') || m=ERR
+    case "$m" in   # a previous head's checks read as this one's verdict until headRefOid = S
+      "OPEN MERGEABLE $S") [ "$(gh pr checks $N -R $R --json state -q length 2>/dev/null || echo 0)" -gt 0 ] \
         && { gh pr checks $N -R $R --watch; rc=$?   # a network error ends it early
              [ "$(gh pr checks $N -R $R --json bucket -q 'map(select(.bucket=="pending"))|length' 2>/dev/null || echo 1)" = 0 ] \
                && break; rc=1; } ;;
-      'OPEN CONFLICTING') echo 'CONFLICTING: CI never fires; rebase (above), push, arm --auto'; break ;;
-      'OPEN UNKNOWN'|ERR) ;;   # ERR to the end: a wrong N/R or dead auth
+      'OPEN CONFLICTING '*) echo 'CONFLICTING: CI never fires; rebase (above), push, arm --auto'; break ;;
+      'OPEN '*|ERR) ;;   # UNKNOWN or an old head; ERR to the end: a wrong N/R or dead auth
       *) echo "$m: not open"; break ;;
     esac; sleep 15
   done; echo "m=$m rc=$rc"; [ $rc = 0 ]

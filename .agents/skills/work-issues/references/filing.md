@@ -82,7 +82,7 @@ gh issue view <hit> --json body -q .body > "$U" \
 CI scan reads a `Severity:` key as the UMBRELLA's.
 
 On a MISS, resolve its PREMISE first (`triage.md` §3: read the code it calls a
-hole, a reviewer's too, #6175; a Cloud Control gap needs `describe-type --query
+hole, a reviewer's or diagnosis subagent's too, #6175, #9350; a Cloud Control gap needs `describe-type --query
 ProvisioningType` not `NON_PROVISIONABLE` (no record, #7394)), then file it:
 
 ```bash
