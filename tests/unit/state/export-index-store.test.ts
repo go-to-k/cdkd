@@ -675,7 +675,7 @@ describe('ExportIndexStore', () => {
         indexVersion: 1,
         region: 'us-east-1',
         exports: {
-          Shared: { value: 'theirs', producerStack: 'Other', producerRegion: 'us-west-2' },
+          Shared: { value: 'theirs', producerStack: 'Other', producerRegion: 'us-east-1' },
         },
         lastModified: 1,
       };
@@ -704,8 +704,39 @@ describe('ExportIndexStore', () => {
         producerRegion: 'us-east-1',
       });
       expect(warnings()).toHaveLength(1);
-      expect(warnings()[0]).toContain('Export Shared is published by both Other (us-west-2) and Mine (us-east-1)');
+      expect(warnings()[0]).toContain('Export Shared is published by both Other (us-east-1) and Mine (us-east-1)');
       expect(warnings()[0]).toContain('binds to whichever deployed last');
+    });
+
+    it('does not warn when another REGION publishes the name: CloudFormation scopes exports to a region (#9249)', async () => {
+      const indexFile: ExportIndexFile = {
+        indexVersion: 1,
+        region: 'us-east-1',
+        exports: {
+          Shared: { value: 'theirs', producerStack: 'Other', producerRegion: 'eu-west-1' },
+        },
+        lastModified: 1,
+      };
+      let put: ExportIndexFile | undefined;
+      const s3 = mockS3(async (cmd) => {
+        if (cmd.constructor.name === 'GetObjectCommand') {
+          return {
+            Body: { transformToString: async () => JSON.stringify(indexFile) },
+            ETag: '"e1"',
+          };
+        }
+        if (cmd.constructor.name === 'PutObjectCommand') {
+          put = JSON.parse(String((cmd.input as { Body: string }).Body)) as ExportIndexFile;
+          return { ETag: '"e2"' };
+        }
+        throw new Error('unexpected');
+      });
+      const store = new ExportIndexStore(s3, 'b', 'cdkd', 'us-east-1', mockBackend([]));
+
+      await store.updateForStack('Mine', 'us-east-1', { Shared: 'mine' });
+
+      expect(put!.exports['Shared']).toMatchObject({ producerStack: 'Mine', producerRegion: 'us-east-1' });
+      expect(warnings()).toEqual([]);
     });
 
     it('keeps every forging operand of the collision warning inside its own boundary (go-to-k/cdkd#3617)', async () => {
@@ -716,7 +747,7 @@ describe('ExportIndexStore', () => {
         indexVersion: 1,
         region: 'us-east-1',
         exports: {
-          [F('Shared')]: { value: 'theirs', producerStack: F('Other'), producerRegion: F('r1') },
+          [F('Shared')]: { value: 'theirs', producerStack: F('Other'), producerRegion: F('r2') },
         },
         lastModified: 1,
       };
@@ -735,7 +766,7 @@ describe('ExportIndexStore', () => {
       await store.updateForStack(F('Mine'), F('r2'), { [F('Shared')]: 'mine' });
 
       const said = warnings().join('\n');
-      const shown = ['Shared', 'Other', 'r1', 'Mine', 'r2'].map((t) => JSON.stringify(F(t)));
+      const shown = ['Shared', 'Other', 'r2', 'Mine', 'r2'].map((t) => JSON.stringify(F(t)));
       expect(said).toContain(
         `Export ${shown[0]} is published by both ${shown[1]} (${shown[2]}) and ${shown[3]} (${shown[4]})`
       );

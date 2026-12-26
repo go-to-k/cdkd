@@ -8,13 +8,12 @@ paths:
 # State and types
 
 - **state-prefix.ts** — `DEFAULT_STATE_PREFIX` (`'cdkd'`) and
-  `CUSTOM_RESOURCE_RESPONSE_PREFIX`, homed in the STATE layer and RE-EXPORTED by
-  `src/cli/commands/state-file-keys.ts` (the reverse inverts layers).
-  Only the DEFAULT: commands take `--state-prefix`, so whole-bucket listings
+  `CUSTOM_RESOURCE_RESPONSE_PREFIX`, homed in STATE, re-exported by
+  `src/cli/commands/state-file-keys.ts`. Only the DEFAULT (`--state-prefix` overrides it); whole-bucket listings
   do NOT scope to it.
-- **state-key-layout.ts** — every state-bucket key builder; the writers delegate
-  to it and the state-bucket ownership check derives its shapes from it, so a key
-  built elsewhere reads as foreign and refuses a teardown.
+- **state-key-layout.ts** — every state-bucket key builder; the ownership
+  check derives its shapes from it, so a key built elsewhere reads as foreign,
+  refusing a teardown.
 - **s3-noncurrent-version-purge.ts** / **s3-replication-purge-gap.ts**:
   [state-version-purge.md](state-version-purge.md).
   **lock-contention-message.ts**, **lock-holder-liveness.ts**:
@@ -23,8 +22,10 @@ paths:
   [state-malformed-containers.md](state-malformed-containers.md).
 - **state-bucket-lifecycle.ts** — merges the response expiry rule (#2353),
   never PUTs an unread config. **token-free-state.ts**: [state-schema.md](state-schema.md).
-- **state-save-conflict.ts** — the only retry a failed conditional `state.json`
-  save may make: it writes only over a body this process sent
+- **export-index-region.ts** — a cross-region index entry yields to ANY
+  producer of the consumer's region (#9249).
+- **state-save-conflict.ts** — a failed conditional `state.json` save's only
+  retry: it writes only over a body this process sent
   (`readOwnStateWrite`), never re-PUTs under a freshly read ETag (#7523).
 - **earlier-state-versions.ts** — READ-only noncurrent `state.json` versions.
   `stateVersionsBefore` leaves no gap: callers read "never changed since"
@@ -55,10 +56,9 @@ paths:
   and, fail-closed, by `deleteState`. **name-generation.ts**,
   **stack-id-tail.ts**: [state-schema.md](state-schema.md).
 
-  `parseRollbackJournal` validates the per-operation shape the executor keys on
-  and the records it dereferences, refusing by INDEX and TYPE with no value
-  echoed; not `provisionedBy` (refusing it locks `cdkd rollback` out of a
-  journal cdkd wrote).
+  `parseRollbackJournal` validates the op shape the executor keys on and the
+  records it dereferences, refusing by INDEX and TYPE, no value echoed; not
+  `provisionedBy` (it would lock `cdkd rollback` out of cdkd's own journal).
 
   Each segment records the deploy's `skipPrefix`; every replay of a segment
   runs inside `withSkipPrefix(<it>)`, or a re-create derives a different name

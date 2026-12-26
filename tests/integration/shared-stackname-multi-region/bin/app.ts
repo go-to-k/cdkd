@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
-import { ProducerStack, ConsumerStack } from '../lib/shared-stackname-multi-region-stack.ts';
+import { ProducerStack, ConsumerStack, NamedProducerStack } from '../lib/shared-stackname-multi-region-stack.ts';
 
 const app = new cdk.App();
 
@@ -17,9 +17,15 @@ for (const [stageId, region] of [
     stackName: 'CdkdSharedName5176',
     description: 'cdkd issue #5176: producer, one per region under a shared stackName',
   });
-  new ConsumerStack(stage, 'Consumer', {
+  // #9249: each region's producer of one export name has its own stackName.
+  const named = new NamedProducerStack(stage, 'NamedProducer', {
+    stackName: `CdkdNamedProducer9249${stageId}`,
+    description: 'cdkd issue #9249: producer of one export name, named per region',
+  });
+  const consumer = new ConsumerStack(stage, 'Consumer', {
     stackName: 'CdkdSharedConsumer5176',
     description: 'cdkd issue #5176: consumer, one per region under a shared stackName',
     producerParameterName: producer.parameter.parameterName,
   });
+  consumer.addDependency(named);
 }

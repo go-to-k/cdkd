@@ -1,7 +1,7 @@
 import { getLogger } from '../../utils/logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { describeLocalAwsFailureForWarn, redactedAwsCause } from '../../utils/local-aws-failure.js';
-import { displayIdent } from '../../utils/display-safe.js';
+import { displayIdent, safeMsg } from '../../utils/display-safe.js';
 import { CdkdError, StateError } from '../../utils/error-handler.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { emulatorDefaultRegion, namedEnvAwsRegion } from '../../utils/emulator-default-region.js';
@@ -9,6 +9,7 @@ import { AwsClients, resetAwsClients, setAwsClients } from '../../utils/aws-clie
 import { S3StateBackend } from '../../state/s3-state-backend.js';
 import type { LockRecoveryContext } from '../../state/lock-contention-message.js';
 import { ExportIndexStore } from '../../state/export-index-store.js';
+import { lookupExportForRegion } from '../../state/export-index-region.js';
 import { resolveStateBucketWithDefault } from '../config-loader.js';
 import {
   getBootstrapMarkerKey,
@@ -385,7 +386,18 @@ export async function buildCrossStackResolver(
   const judged: ProducerSecretCheck = {
     async resolveImportJudged(exportName: string): Promise<JudgedValue> {
       try {
-        const entry = await exportIndex.lookup(exportName);
+        const entry = await lookupExportForRegion(
+          exportIndex,
+          stateBackend,
+          exportName,
+          consumerRegion,
+          {
+            onReadFailure: (err) =>
+              logger.debug(
+                safeMsg`${prefix}: the exports index region check could not read a state record: ${describeAwsFailure(err).detail}`
+              ),
+          }
+        );
         if (entry) {
           const value = entry.value;
           const served = servedOutputValue(value);
@@ -415,6 +427,12 @@ export async function buildCrossStackResolver(
         return { value: undefined };
       }
       const canonicalConsumerRegion = canonicalizeRegion(consumerRegion);
+      // A record from before `exportNames` counts every output as an export, so a declared one wins.
+      let undeclared: { stackName: string; region: string; state: StackState } | undefined;
+      const judgedOf = async (stackName: string, region: string, state: StackState) => {
+        const served = servedOutputValue(state.outputs[exportName]);
+        return { value: served, ...(await secrets.judge(stackName, region, state, served)) };
+      };
       for (const ref of refs) {
         const region = ref.region ?? consumerRegion;
         if (canonicalizeRegion(region) !== canonicalConsumerRegion) continue;
@@ -424,11 +442,11 @@ export async function buildCrossStackResolver(
           // The outputs bag also holds non-exported Output names, so `in` would match stacks that
           // export nothing.
           if (importableOutputKeys(got.state).includes(exportName)) {
-            const served = servedOutputValue(got.state.outputs[exportName]);
-            return {
-              value: served,
-              ...(await secrets.judge(ref.stackName, region, got.state, served)),
-            };
+            if (got.state.exportNames === undefined) {
+              undeclared ??= { stackName: ref.stackName, region, state: got.state };
+              continue;
+            }
+            return await judgedOf(ref.stackName, region, got.state);
           }
         } catch (err) {
           logger.debug(
@@ -437,6 +455,8 @@ export async function buildCrossStackResolver(
           continue;
         }
       }
+      if (undeclared)
+        return await judgedOf(undeclared.stackName, undeclared.region, undeclared.state);
       return { value: undefined };
     },
     async resolveGetStackOutputJudged(
