@@ -37,6 +37,11 @@ import { NO_HELD_NOECHO, type HeldNoEchoReferences } from '../held-noecho-refere
 import { declaresNoEcho } from '../noecho-declared.js';
 import type { NoEchoMac, NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
 import { noEchoExactEchoLeavesOf } from './noecho/echo-fidelity.js';
+import {
+  earlierGenerationEvidence,
+  readsBeyondPlainParameters,
+  withoutEarlierPublicLeaves,
+} from './noecho/earlier-public-leaves.js';
 import { echoesPublicProperty } from '../secret-redaction/public-provenance.js';
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 
@@ -93,6 +98,9 @@ export interface NoEchoDeps {
   perResourceSecrets: () => SecretsRunState['perResourceSecrets'];
   perResourceTemplateProps: () => SecretsRunState['perResourceTemplateProps'];
   perResourceResolvedType: () => SecretsRunState['perResourceResolvedType'];
+  /** Every NoEcho value and split piece this run holds; absent, an earlier bag is masked whole. */
+  noEchoValueTexts?: () => Iterable<string> | undefined;
+  attemptedPropertiesOf?: (logicalId: string) => unknown;
   outputsRun: () => DeployEngine['outputsRun'];
   readReaderForFreshNoEchoCeiling: (
     logicalId: string,
@@ -173,8 +181,8 @@ export function noEchoPositionSources(
 }
 
 /**
- * Empty noEchoLeaves is recomputed like a missing one; over-masking only costs a re-send,
- * under-masking keeps plaintext.
+ * Empty noEchoLeaves is recomputed like a missing one, less an earlier bag's provably public leaves
+ * (over-masking a create-only one replaces it); under-masking keeps plaintext.
  */
 export function noEchoLeavesFor(
   run: NoEchoRunState,
@@ -185,7 +193,11 @@ export function noEchoLeavesFor(
   sources: NoEchoPositionSources,
   persisted?: unknown
 ): (string | number)[][] | undefined {
-  const positionsOf = (template: unknown, only = false): NoEchoCoordinate[] =>
+  const positionsOf = (
+    template: unknown,
+    only = false,
+    onCoordinate?: (coordinate: NoEchoCoordinate, node: unknown) => void
+  ): NoEchoCoordinate[] =>
     noEchoCoordinatesOf(
       template,
       record.properties,
@@ -194,7 +206,7 @@ export function noEchoLeavesFor(
         resourceType: record.resourceType,
         resolverOrder: isSameGenerationBag(record.properties),
       },
-      undefined,
+      onCoordinate,
       persisted === undefined ? undefined : { maskedAt: persisted, only }
     );
   if (templateProps !== undefined && isWrittenFromDeployedTemplate(record.properties)) {
@@ -228,7 +240,17 @@ export function noEchoLeavesFor(
     (templateProps !== undefined && resolvedAsSame ? templateProps : undefined) ??
     templatePropertiesFor(run, logicalId, record.resourceType);
   if (source === undefined) return undefined;
-  return canonicalCoordinates(positionsOf(source));
+  const sticky: NoEchoCoordinate[] = [];
+  const positions = canonicalCoordinates(
+    positionsOf(source, false, (coordinate, node) => {
+      if (readsBeyondPlainParameters(node, sources)) sticky.push(coordinate);
+    })
+  );
+  const evidence = earlierGenerationEvidence(deps, logicalId, record);
+  if (evidence === undefined || positions.length === 0) return positions;
+  return canonicalCoordinates(
+    withoutEarlierPublicLeaves(record, positions, sticky, evidence, persisted)
+  );
 }
 
 function uncoveredMaskKeysOf(bag: unknown, covered: readonly NoEchoCoordinate[]): Set<string> {
