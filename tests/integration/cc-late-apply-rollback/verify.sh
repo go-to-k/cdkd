@@ -72,6 +72,11 @@ cleanup() {
       --query "Configurations[?Name=='${STACK}-config'].Arn" --output text 2>/dev/null); do
     aws kafka delete-configuration --arn "${id}" --region "${REGION}" >/dev/null 2>&1 || true
   done
+  aws databrew delete-recipe-version --name "${STACK}-recipe" --recipe-version LATEST_WORKING --region "${REGION}" >/dev/null 2>&1 || true
+  for id in $(aws batch describe-job-definitions --job-definition-name "${STACK}-job" --status ACTIVE --region "${REGION}" \
+      --query 'jobDefinitions[].jobDefinitionArn' --output text 2>/dev/null); do
+    aws batch deregister-job-definition --job-definition "${id}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -210,6 +215,15 @@ config_unsettled() {
     | (.unsettledProperties // [])[]] | sort | join(",")'
 }
 
+respelled_unsettled() { # unsettled names of the recipe and the job definition
+  state_json | jq -r '[.resources[] | select(.resourceType == "AWS::DataBrew::Recipe" or .resourceType == "AWS::Batch::JobDefinition")
+    | (.unsettledProperties // [])[]] | sort | join(",")'
+}
+job_revisions() {
+  aws batch describe-job-definitions --job-definition-name "${STACK}-job" --region "${REGION}" \
+    --query 'length(jobDefinitions)' --output text
+}
+
 echo "==> Arm 1: deploy base values (A)"
 deploy_phase base
 assert_eq "AWS values after the base deploy" "${VALUES_A}" "$(mw_values)"
@@ -242,6 +256,20 @@ assert_eq "arm 2b: drift compared the application and the configuration, and fou
 rm -f "${DRIFT_JSON}"
 echo "    OK: no unsettled name and no drift on the application"
 
+echo "==> Arm 2d (respelled): values AWS reads back in its own spelling settle after the rollback"
+RESPELLED="$(aws cloudcontrol get-resource --type-name AWS::DataBrew::Recipe --identifier "${STACK}-recipe" \
+  --region "${REGION}" --query 'ResourceDescription.Properties' --output text \
+  | jq -r '.Steps[0].Action | "\(.Operation)|\(.Parameters | keys | join(","))"')"
+assert_eq "arm 2d: AWS holds the restored step under its own key (premise)" "LOWER_CASE|SourceColumn" "${RESPELLED}"
+UNSETTLED="$(respelled_unsettled)"
+assert_eq "arm 2d: record unsettledProperties after the rollback" "" "${UNSETTLED}"
+DRIFT_JSON="$(mktemp)"
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json >"${DRIFT_JSON}" || true
+assert_eq "arm 2d: drift compared the recipe and the job definition, and found none" "Job,Recipe" \
+  "$(jq -r '[.[] | .clean[]? | (.logicalId? // .) | select(. == "Job" or . == "Recipe")] | sort | join(",")' "${DRIFT_JSON}")"
+rm -f "${DRIFT_JSON}"
+echo "    OK: no unsettled name and no drift"
+
 echo "==> Arm 2c (versioned-description): one revision per change, read from the latest one"
 CONFIG_ARN="$(state_json | jq -r '[.resources[] | select(.resourceType == "AWS::MSK::Configuration") | .physicalId] | first // ""')"
 [ -n "${CONFIG_ARN}" ] || { echo "FAIL: arm 2c: no configuration ARN in state" >&2; exit 1; }
@@ -270,7 +298,9 @@ assert_holds "arm 4: AWS values after the deploy re-sent the unsettled propertie
 assert_eq "arm 4: record values after the deploy" "${VALUES_A}" "$(record_values)"
 assert_unsettled_cleared_or_lagged "arm 4: record unsettledProperties after the deploy"
 APP_UPDATED="$(aws emr-serverless get-application --application-id "${APP_ID}" --region "${REGION}" --query 'application.updatedAt' --output text)"
+JOB_REVISIONS="$(job_revisions)"
 deploy_phase base
+assert_eq "arm 4: an unchanged deploy registers no job definition revision" "${JOB_REVISIONS}" "$(job_revisions)"
 assert_eq "arm 4: an unchanged deploy does not update the application" "${APP_UPDATED}" \
   "$(aws emr-serverless get-application --application-id "${APP_ID}" --region "${REGION}" --query 'application.updatedAt' --output text)"
 assert_eq "arm 4: unchanged deploys add no configuration revision" \
@@ -773,6 +803,10 @@ case "${APP_STATE}" in
 esac
 assert_gone_within 120 "configuration ${CONFIG_ARN} still exists after destroy" \
   aws kafka describe-configuration --arn "${CONFIG_ARN}" --region "${REGION}"
+assert_gone "recipe ${STACK}-recipe still exists after destroy" aws databrew describe-recipe --name "${STACK}-recipe" \
+  --recipe-version LATEST_WORKING --region "${REGION}"
+assert_eq "active job definition revisions after destroy" "0" "$(aws batch describe-job-definitions \
+  --job-definition-name "${STACK}-job" --status ACTIVE --region "${REGION}" --query 'length(jobDefinitions)' --output text)"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    window and state removed"
 

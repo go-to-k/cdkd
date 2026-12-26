@@ -607,6 +607,7 @@ export async function updateInPlace(
         desired: updateProps,
         attemptedItems: unsettledItems,
         baseline: deployedBaseline(currentResource, updateProps, previousSettled),
+        heldNames: result.heldNames,
       });
   if (stillUnsettled.length > 0) {
     engine.logger.warn(

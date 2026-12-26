@@ -1,5 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import * as batch from 'aws-cdk-lib/aws-batch';
+import * as databrew from 'aws-cdk-lib/aws-databrew';
 import * as emrserverless from 'aws-cdk-lib/aws-emrserverless';
 import * as msk from 'aws-cdk-lib/aws-msk';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
@@ -11,6 +13,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
  * covers: AWS::SQS::Queue
  * covers: AWS::EMRServerless::Application
  * covers: AWS::MSK::Configuration
+ * covers: AWS::DataBrew::Recipe
+ * covers: AWS::Batch::JobDefinition
  */
 export class CcLateApplyRollbackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -101,6 +105,35 @@ export class CcLateApplyRollbackStack extends cdk.Stack {
       }),
     });
 
+    // AWS reads `sourceColumn` back as `SourceColumn` and adds `ConditionExpressions: []`.
+    const recipe = new databrew.CfnRecipe(this, 'Recipe', {
+      name: `${this.stackName}-recipe`,
+      steps: [
+        {
+          action: {
+            operation: phase === 'fail' ? 'UPPER_CASE' : 'LOWER_CASE',
+            parameters: { sourceColumn: 'd' },
+          },
+        },
+      ],
+    });
+    // AWS reads the retry actions back in lower case.
+    const job = new batch.CfnJobDefinition(this, 'Job', {
+      jobDefinitionName: `${this.stackName}-job`,
+      type: 'container',
+      containerProperties: {
+        image: 'public.ecr.aws/docker/library/busybox:stable',
+        resourceRequirements: [
+          { type: 'VCPU', value: '1' },
+          { type: 'MEMORY', value: '512' },
+        ],
+      },
+      retryStrategy: {
+        attempts: phase === 'fail' ? 3 : 2,
+        evaluateOnExit: [{ action: phase === 'fail' ? 'RETRY' : 'EXIT', onExitCode: '1' }],
+      },
+    });
+
     if (phase === 'taskfail') {
       const bad = new sqs.CfnQueue(this, 'Bad', { messageRetentionPeriod: 1 });
       bad.addDependency(task);
@@ -112,6 +145,8 @@ export class CcLateApplyRollbackStack extends cdk.Stack {
       bad.addDependency(mw);
       bad.addDependency(app);
       bad.addDependency(config);
+      bad.addDependency(recipe);
+      bad.addDependency(job);
     }
   }
 }

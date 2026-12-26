@@ -58,6 +58,7 @@ import {
   warnLostHeldTypes,
 } from './rest-api-held-binary-types.js';
 import type { KeepMode } from './removal-restore.js';
+import { sendRestApiPatch } from './rest-api-endpoint-change.js';
 import {
   createRestApiLatch,
   restApisCreatedByThisProcess,
@@ -701,9 +702,19 @@ export async function updateRestApi(
     );
     if (patchOperations.length > 0) {
       try {
-        await this.apiGatewayClient.send(
-          new UpdateRestApiCommand({ restApiId: physicalId, patchOperations })
-        );
+        await sendRestApiPatch({
+          logicalId,
+          resourceType,
+          physicalId,
+          operations: patchOperations,
+          restoring: keep.kind !== 'template',
+          send: (operations) =>
+            this.apiGatewayClient.send(
+              new UpdateRestApiCommand({ restApiId: physicalId, patchOperations: operations })
+            ),
+          sleep: (ms) => this.sleep(ms),
+          warn: (message) => log.warn(message),
+        });
       } catch (error) {
         warnLostHeldTypes(log, `${logicalId} (${resourceType})`, physicalId, held, patchOperations);
         throw error;

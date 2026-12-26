@@ -34,6 +34,7 @@ import {
 } from '../cc-read-model-aliases.js';
 import { sentListShown, withConfirmedLists } from './settled-lists.js';
 import { filledListNames } from './filled-list-members.js';
+import { respelledNames } from './respelled-values.js';
 import { neverAppliesUpdate, withNeverAppliedSettled } from './never-applied-updates.js';
 import { respelledWatch, type RespelledWatch } from './whole-object-resend.js';
 import { OMICS_WORKFLOW_FIELDS, omicsTagBaseline, omicsTagsHeld } from './omics-workflow-update.js';
@@ -379,7 +380,7 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS held the sent ${names.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s after ${resends} re-send(s) (go-to-k/cdkd#8098)`
         );
-        return withConfirmedLists(
+        const confirmed = withConfirmedLists(
           input.resourceType,
           withConfirmed(result, names, desired),
           names,
@@ -387,8 +388,17 @@ export async function confirmLateApplyRevert(
           [
             ...(input.respelled?.held(LATE_APPLY_STABLE_MS) ?? []),
             ...(await filledListNames(input.resourceType, names, desired, live, context)),
+            ...(await respelledNames(
+              input.resourceType,
+              names,
+              desired,
+              live,
+              context,
+              input.physicalId
+            )),
           ]
         );
+        return { ...confirmed, heldNames: names };
       }
     } else {
       heldSince = undefined;
