@@ -83,6 +83,7 @@ interface ResourceState {
   maskedPropertyInputFingerprints?: Record<string, string>; // no bump: non-secret inputs resolved, bound to that hash (#4543)
   maskedPropertySpelledFingerprints?: Record<string, string>; // no bump: reference TEXT of inputs kept as written, never a value, bound to the input hash (#9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string }>>; // v17+: key -> param -> KMS HMAC; `cdkd:inputs` (no bump, #6209)
+  maskedSources?: MaskedLeafSource[]; // no bump: rebuilds a `***` from references and public text; never a value or a digest (#9160)
   secretResends?: Record<string, { move: 'moved' | 'unknown'; producers?: string[] }>; // no bump: masked keys whose secret AWS may not hold; a send clears them (#9176)
   nestedOutputGenerations?: Record<string, string>; // no bump: nested row's copy of the child's `outputGenerations` (random marks, no value) (#9160)
   nameGeneration?: number; // v13+: absent = 0

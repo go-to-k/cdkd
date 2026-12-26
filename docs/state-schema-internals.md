@@ -2415,6 +2415,21 @@ stack with no instance id.
   spreads a record without sending (a no-change skip, an attribute-only
   update) leaves the MAC true.
 
+### `maskedSources` (no version bump)
+
+How to build each text the record stores as `***` again, where a
+`{{resolve:...}}` reference gives it. Each entry has the position (`path`,
+`attributes` or `properties` first) and a `source`: public text, a reference
+with the secret version it was read at (and its region), a piece cut from a
+source (`cut`), its Base64 (`base64`), or a list of these in a row. It never
+holds a secret or a digest of one: public text is stored only when no secret
+the run knows, nor a part of 4 characters or an encoding of one, is in it, and
+otherwise the entry is left out. An older record gets the entries with the save
+that masks it. A deploy reads them only for a reader it has to send, resolves
+the reference at that version and registers the result as a secret. A missing
+entry means that nothing rebuilds the value, and the reader is refused or named
+as before. An older cdkd ignores the field.
+
 ### `maskedPropertyFingerprints` / `maskedPropertyInputFingerprints` (no version bump)
 
 A property whose resolved value carries a secret in a form state cannot
@@ -3113,6 +3128,7 @@ interface ResourceState {
   maskedPropertyReferenceFingerprints?: Record<string, string> // optional, no bump: per such property spelling (or assembling) a plain `ssm` reference, a hash of each with its public value, bound to the input fingerprint or else the text hash (issue #7050)
   maskedPropertySpelledFingerprints?: Record<string, string> // optional, no bump: per such property, one hash per input kept as written, of the reference text it stands for, bound to the input fingerprint (issue #9182)
   noEchoValueMacs?: Record<string, Record<string, string | { fingerprint: string; macs?: Record<string, string> }>> // v17+, written only with a MAC: per property reading a NoEcho parameter, per parameter, a KMS HMAC of the value last sent (issue #6146); `cdkd:inputs` binds it to the input fingerprint it was sent with (no bump, issue #6209); `cdkd:passed` holds the MACs of passed-secret nested-child parameters a masked key reads (issue #7050; an entry holding only it still writes v17)
+  maskedSources?: { path: (string | number)[]; source: MaskedSource }[] // optional, no bump: what rebuilds each text stored as `***`, references and public text only (issue #9160)
   secretResends?: Record<string, { move: 'moved' | 'unknown'; producers?: string[] }> // optional, no bump: masked properties whose secret AWS may not hold (issue #9176)
   nestedOutputGenerations?: Record<string, string> // optional, no bump: on a nested-stack row, the nested stack's `outputGenerations` when the row last took its outputs (issue #9160)
   secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read only to mask log lines (issue #3869)

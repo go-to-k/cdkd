@@ -379,6 +379,7 @@ edit: `noEchoLeaves`, `noEchoAttributeNames`, `noEchoExactEchoLeaves`, `observed
 `derivedSecretLeaves`,
 `maskedPropertyFingerprints`, `maskedPropertyInputFingerprints`,
 `maskedPropertyReferenceFingerprints`, `maskedPropertySpelledFingerprints`,
+`maskedSources`,
 `acceptedCreateOnlyDrops`, `observedBaselineRefusalReason`,
 `referenceProvenance`, `secretNamedAttributes`, `undeclaredWrittenKeys`,
 `unsettledReplacedKeys`, `attributesReadAfterApply`, and the stack's `conditionVerdicts` and

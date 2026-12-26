@@ -44,19 +44,27 @@ page describes what follows from that.
 
 ### A secret read through another resource's attribute
 
-When a deploy has to send such a value again, cdkd evaluates the property it
-came from again, so the template is the only source of the value. After you
-rotate a secret, a reader that changes for another reason receives today's
-value, even if the resource it reads was not updated.
+When a deploy has to send a value the record holds as `***`, cdkd builds it
+again. Beside the mask the record keeps how: the public text around the secret,
+the `{{resolve:...}}` reference, the version of the secret that was read, and
+which piece was cut from it. It never holds the value or a hash of it. The
+reader gets the value of that version, which is the one the resource it reads
+holds. After you rotate a secret, a reader that spells the reference itself
+receives today's value when it is sent. A deploy that has nothing to send reads
+no secret for this.
 
 Where the record holds a reference and cdkd cannot confirm that the resource
 still holds the value the reference gives now, cdkd does not send the text of
-the reference. A new resource is refused: `Cannot resolve P.Arn for R: cdkd's
-recorded state holds a {{resolve:...}} reference there`. An existing one is
-left as it is, with none of its changes sent, and a warning names it. An
-`Fn::Sub` or `Fn::Join` around the read resolves the reference itself, so it is
-sent. Deploy a change to the resource that is read in the same run, or use
-the `{{resolve:...}}` reference directly.
+the reference. The same holds where the recorded version of the secret no
+longer exists, and where no reference gives the value. A new resource, and one
+you changed, is refused by name: `Cannot resolve P.Arn for R: cdkd's recorded
+state holds a {{resolve:...}} reference there`. A resource you did not change,
+which would be sent only because its secret may have moved, is left as it is
+and named in a warning on each deploy until the value is sent. An `Fn::Sub` or
+`Fn::Join` around a read of a whole reference, and a read of one through a
+nested stack's output, take today's value instead, with a warning.
+Deploy a change to the resource that is read in the same run, or use the
+`{{resolve:...}}` reference directly.
 
 An attribute the record does not hold is read from AWS. When it repeats a
 property built from a secret, cdkd does not add it to the record, and reads it
@@ -68,15 +76,13 @@ piece shorter than 4 characters: under another name it is stored in plain text.
 A piece that is part of the resource's own name stays in plain text too, so do
 not build a resource name from a piece of a secret.
 
-A nested stack's output that holds such a piece is stored as `***`, so its
-value is known only while that stack runs. When a deploy creates or updates a
-resource that reads the output, cdkd also runs the nested stack with its
-template and parameters unchanged. That run updates only what every run of it
-would send, such as a custom resource that reads a `NoEcho` parameter. The plan
-line counts it apart from the updates, `cdkd diff` does not list it, and an
-unchanged deploy does not start it. A run cannot give an output that AWS or a
-custom resource returned only once, such as an access key's secret, so cdkd
-refuses to create a resource that reads one.
+A nested stack's output that holds such a piece is stored as `***` too, and is
+built again in the same way, or from the `NoEcho` parameter the parent stack
+passes. Neither gives an output that AWS or a custom resource returned only
+once, such as an access key's secret, or one built from a `NoEcho` parameter
+passed down through two nested stacks. A deploy that creates or changes a
+resource that reads such an output is refused by name, unless it also changes
+the resource inside the nested stack that supplies the value.
 
 When a template moves a secret to another place without changing the value a
 resource gets, such as a cut that moves from a nested stack to its parent,
@@ -482,9 +488,9 @@ region or a property of the custom resource holds no secret and stays readable.
 
 Public `Data` that another resource returns under a different attribute name is
 stored as `***` too, whole or inside longer text such as an `Fn::Join`. When the
-custom resource does not run, cdkd refuses the reader of such an attribute as it
-refuses the reader of a secret. An attribute named like the property it repeats
-is not affected.
+custom resource does not run, a reader of such an attribute that you did not
+change is left as it is, and one you changed is refused, as the reader of a
+secret is. An attribute named like the property it repeats is not affected.
 
 If a deploy with `--no-rollback` updates the custom resource and then fails
 before it updates a reader, the record keeps that the reader is behind. The next
