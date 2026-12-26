@@ -50,11 +50,12 @@ rotate a secret, a reader that changes for another reason receives today's
 value, even if the resource it reads was not updated.
 
 Where the record holds a reference and cdkd cannot confirm that the resource
-still holds the value the reference gives now, a resource that would be sent
-the text of the reference is refused: `Cannot resolve P.Arn for R: cdkd's
-recorded state holds a {{resolve:...}} reference there`. An `Fn::Sub` or
-`Fn::Join` around the read resolves the reference itself, so it is not
-refused. Deploy a change to the resource that is read in the same run, or use
+still holds the value the reference gives now, cdkd does not send the text of
+the reference. A new resource is refused: `Cannot resolve P.Arn for R: cdkd's
+recorded state holds a {{resolve:...}} reference there`. An existing one is
+left as it is, with none of its changes sent, and a warning names it. An
+`Fn::Sub` or `Fn::Join` around the read resolves the reference itself, so it is
+sent. Deploy a change to the resource that is read in the same run, or use
 the `{{resolve:...}}` reference directly.
 
 An attribute the record does not hold is read from AWS. When it repeats a
