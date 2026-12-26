@@ -90,6 +90,7 @@ import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from '.
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { replaceFallbackFor } from './update-in-place/replace-fallback.js';
+import { forwardInUpdateRepoint } from './update-in-place/repoint-on-copy.js';
 import { clearExportsForReplacement } from './late-export-check.js';
 import { markReplacedFromInPlaceRow } from './update-in-place/replaced-readers-mark.js';
 import {
@@ -369,6 +370,12 @@ export async function updateInPlace(
   let attempts = 0;
   // The marker save failed, so the provider sent no delete of its old copy.
   let oldDeleteWithheld = false;
+  const repoint = forwardInUpdateRepoint(engine, {
+    ...{ logicalId, resourceType, stackName, currentResource, stateResources, resolvedProps },
+    ...{ dependencies, template, typedPayloadLeaves, updateReplacePolicy, inlinePolicyClaimed },
+    customResourceStackId: currentResource.customResourceStackId,
+    provisionedBy: updateDecision.provisionedBy,
+  });
   try {
     result = await engine.withRetry(
       () => {
@@ -419,9 +426,9 @@ export async function updateInPlace(
                   await engine.replacementRun.markBeforeOldDelete(logicalId);
                 }
               },
-              beforeOldDelete: async () => {
+              beforeOldDelete: async (copy) => {
                 try {
-                  await engine.replacementRun.markBeforeOldDelete(logicalId);
+                  await repoint.beforeOldDelete(copy);
                 } catch (error) {
                   oldDeleteWithheld = true;
                   throw error;
@@ -453,8 +460,10 @@ export async function updateInPlace(
               ...rollingSignalsFor(engine, logicalId),
             }
           );
-        return withCurrentResourceSecrets(updateSecrets, () =>
-          withAcceptedWrites(accepted.note, () => undoSent(undo, send))
+        return repoint.settling(
+          withCurrentResourceSecrets(updateSecrets, () =>
+            withAcceptedWrites(accepted.note, () => undoSent(undo, send))
+          )
         );
       },
       logicalId,

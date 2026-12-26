@@ -47,6 +47,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/deploy-engine/replacement/cleanup-old-id.ts': 2,
   'src/deployment/deploy-engine/replacement/create-first.ts': 8,
   'src/deployment/deploy-engine/replacement/delete-replaced.ts': 1,
+  'src/deployment/deploy-engine/replacement/in-update-repoint.ts': 1,
   'src/deployment/deploy-engine/replacement/run-state.ts': 2,
   'src/deployment/deploy-engine/update-in-place.ts': 1,
   'src/deployment/deploy-engine/update-in-place/replace-fallback.ts': 13,
@@ -109,6 +110,8 @@ const REVIEWED: Record<string, string> = {
     'callers keep the old key before calling it',
   'src/deployment/deploy-engine/replacement/delete-replaced.ts':
     'a handed-over delete, not a Retain decision',
+  'src/deployment/deploy-engine/replacement/in-update-repoint.ts':
+    'Retain only picks the marker save over a superseded listing; it drops or overwrites no record',
   'src/deployment/deploy-engine/replacement/run-state.ts': 'per-deploy sets',
   'src/deployment/deploy-engine/update-in-place.ts': 'names the set in a comment only',
   'src/deployment/kept-in-history.ts': 'history license reads',

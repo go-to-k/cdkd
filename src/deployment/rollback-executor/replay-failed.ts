@@ -44,7 +44,8 @@ import {
 import { updatePartialMessage, updatePartialReason } from '../update-outcome.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { restoreHeldInlinePolicies } from './replay-inline-policy-restore.js';
-import { markedReplayDelete, replayReplaceHooks } from './replay-delete-marks.js';
+import { markedReplayDelete } from './replay-delete-marks.js';
+import { replayInUpdateRepoint } from './in-update-repoint.js';
 import type { RollbackExecutorContext, FailedOperation, FailedOpReplayResult } from './types.js';
 import { ReplayResolvers, redactRollbackRecord } from './replay-secrets.js';
 import {
@@ -728,6 +729,8 @@ export async function replayFailedOperationsUnbound(
           const owed = owedMarks();
           const undone = keysUndoneAsSent(op, sentOwn, attemptedProps, resolvedProps);
           let replacing = false;
+          let keptRecord: Promise<ResourceState> | undefined;
+          const inUpdate = replayInUpdateRepoint({ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? prev, finish: (record) => withNameGenerationReached(record, op.logicalId, op.nameGeneration), ctx, hooks: options.movedIdCleanups, afterOp: options.afterOp, secrets, stackName, inlinePolicyClaimed: revertFailedClaimed, onReplace: () => (replacing = true) }); // prettier-ignore
           const sendRevert = (desired: Record<string, unknown>) =>
             inOriginalPrefix(() =>
               undoSent(
@@ -759,11 +762,7 @@ export async function replayFailedOperationsUnbound(
                         replayingState: true,
                         ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
                         markAttempted: owed.markAttempted,
-                        ...replayReplaceHooks(
-                          ctx.deleteMarks,
-                          op.logicalId,
-                          () => (replacing = true)
-                        ),
+                        ...inUpdate.hooks,
                         recordedAttributes: current.attributes,
                         recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                         ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
@@ -790,14 +789,15 @@ export async function replayFailedOperationsUnbound(
                   )
               )
             );
+          const sentOnce = inUpdate.repoint.around(sendRevert);
           const reverted = await sendEarlierOrKeep({
             ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
             ...{ desired: resolvedProps, record: prev },
-            ...{ isInterrupted: options.isInterrupted, mask, logger, send: sendRevert },
+            ...{ isInterrupted: options.isInterrupted, mask, logger, send: sentOnce },
             keep: (record) =>
-              keepLive(record, (message) => {
+              (keptRecord = keepLive(record, (message) => {
                 if (!keptWarnings.includes(message)) logger.warn(mask(message));
-              }),
+              })),
             refuseSecrets: (bag) => refuseKeptPlaintextSecrets(bag, kept, mask, op.logicalId),
           }).catch((error: unknown) => {
             stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);

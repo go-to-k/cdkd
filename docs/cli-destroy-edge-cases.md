@@ -85,12 +85,19 @@ A replacement can delete the old resource while its record still names it:
   over a held name, `--recreate-via-*`, a type that cannot be updated in place);
 - after creating the new one, when its delete cannot wait for the end of the
   deploy (an IAM inline policy, a new copy keeping the old physical id, or a
-  record holding `NoEcho` values);
-- inside the resource's own update (an IAM role or managed policy, an ACM
-  certificate, an API Gateway resource).
+  record holding `NoEcho` values).
 
 Before that delete the deploy records the resource in the state: one state
-write, shared by such deletes that start together. A deploy killed before the
+write, shared by such deletes that start together.
+
+A replacement inside the resource's own update (an IAM role or managed policy,
+an ACM certificate, an API Gateway resource, when the plan did not show the
+replacement) creates the new copy first. Before the old delete, one state write
+points the record at the new copy and lists the old one in
+`supersededResources`, so a kill at any later point leaves the next deploy the
+new copy, and that deploy deletes the old one if AWS still has it. An old
+resource kept by `UpdateReplacePolicy: Retain`, or a new copy with `NoEcho`
+attributes, is recorded as above instead. A deploy killed before the
 new record is saved, or a failed one whose old resource is gone, leaves the
 next deploy checking it as above, the change reverted or not. It re-creates
 the resource when AWS reports the old one gone, with the same
@@ -100,8 +107,8 @@ in the table when AWS cannot be read.
 A rollback saves the state after each step: the automatic one after a failed
 deploy, `cdkd rollback`, and the revert of a nested stack. Before it deletes a
 resource that a record still names, it records that resource the same way: a
-created resource, a replacement's new copy, or a revert whose update replaces
-the resource. A rollback killed or force-quit partway leaves the steps it took
+created resource or a replacement's new copy. A revert whose update replaces
+the resource points the record at the new copy first, as a deploy does. A rollback killed or force-quit partway leaves the steps it took
 recorded:
 
 | The step | The next deploy |
