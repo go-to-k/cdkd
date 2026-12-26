@@ -28,7 +28,10 @@ export function cfnStackIdTailOf(stackId: unknown): string | undefined {
   return typeof stackId === 'string' ? CFN_STACK_ID.exec(stackId)?.[1] : undefined;
 }
 
-/** A bad value or marker must refuse, not fall back: resources were named from the value. */
+/**
+ * The tail, or a migrated stack's whole CloudFormation StackId, which `stackIdArn` serves as it
+ * is. A bad value or marker must refuse, not fall back: resources were named from the value.
+ */
 export function stackIdTailOf(
   state:
     | { stackIdFromInstance?: unknown; stackInstanceId?: unknown; migratedStackId?: unknown }
@@ -38,8 +41,7 @@ export function stackIdTailOf(
 ): string | undefined {
   const migrated = state?.migratedStackId;
   if (migrated !== undefined) {
-    const tail = cfnStackIdTailOf(migrated);
-    if (tail !== undefined) return tail;
+    if (cfnStackIdTailOf(migrated) !== undefined) return migrated as string;
     throw new Error(
       `The state record of ${stackLabel} holds a migratedStackId that is not a CloudFormation ` +
         'StackId. cdkd does not derive another AWS::StackId, since resources may be named from ' +

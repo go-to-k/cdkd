@@ -1956,9 +1956,9 @@ migrated child met before this field, so it takes no bump.
 `migratedStackId` (issue
 [#9363](https://github.com/go-to-k/cdkd/issues/9363)) needs no bump for the
 same reason. `cdkd import --migrate-from-cloudformation` writes it on the root
-and on each nested child: the stack's CloudFormation StackId. Its tail is the
-stack's `AWS::StackId` tail, in place of the one cdkd derives or the legacy
-`cdkd`; the name segment stays the stack's `AWS::StackName`. A recorded signal
+and on each nested child: the stack's CloudFormation StackId. It is the
+stack's `AWS::StackId`, whole, in place of the value cdkd derives: a root
+migrated under another name keeps CloudFormation's name segment. A recorded signal
 receiver's StackId still answers first. A value that is not a CloudFormation
 StackId refuses every StackId read rather than falling back. A migration that
 cannot read a stack's StackId drops an earlier record's value and warns. Every

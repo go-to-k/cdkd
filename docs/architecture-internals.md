@@ -494,7 +494,7 @@ the `getatt-construct-*.ts` per-type handlers, `cross-stack.ts`, `cfn-fallback.t
   first deployed with state schema v16+, and the constant `cdkd` on every
   older stack, which keeps the value its resources were named from (#6170).
   A stack migrated from CloudFormation, root or nested child, keeps its
-  CloudFormation StackId's tail, recorded as `migratedStackId` (#9363).
+  CloudFormation StackId whole, recorded as `migratedStackId` (#9363).
   A custom resource's request `StackId` is this value at its create, recorded
   on its state record and re-sent verbatim on its update and delete; one an
   older cdkd created keeps the legacy `stack/cdkd-<logicalId>/cdkd` (#7400)

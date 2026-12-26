@@ -165,13 +165,12 @@ describe('migratedStackId (go-to-k/cdkd#9363)', () => {
     expect(Object.hasOwn(stackInstanceIdCarriedFrom(undefined), 'migratedStackId')).toBe(false);
   });
 
-  it("wins over the derived tail and the legacy one, and a malformed value refuses", () => {
-    const tail = '0a1b2c3d-1111-4222-8333-444455556666';
-    expect(stackIdTailOf({ migratedStackId: ARN }, 'Root~Kid')).toBe(tail);
+  it('answers whole over the derived tail and the legacy one, and a malformed value refuses', () => {
+    expect(stackIdTailOf({ migratedStackId: ARN }, 'Root~Kid')).toBe(ARN);
     expect(
       stackIdTailOf({ migratedStackId: ARN, stackInstanceId: ID_A, stackIdFromInstance: true }, 'Root~Kid')
-    ).toBe(tail);
-    expect(cfnStackIdTailOf(ARN)).toBe(tail);
+    ).toBe(ARN);
+    expect(cfnStackIdTailOf(ARN)).toBe('0a1b2c3d-1111-4222-8333-444455556666');
     for (const bad of [7, '', 'arn:aws:cloudformation:us-east-1:1:stack/Src', `${ARN}/x`, 'not-an-arn']) {
       expect(cfnStackIdTailOf(bad)).toBeUndefined();
       expect(() => stackIdTailOf({ migratedStackId: bad }, 'Root~Kid')).toThrow(

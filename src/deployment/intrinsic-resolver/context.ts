@@ -80,8 +80,8 @@ export interface ResolverContext {
   stateBackend?: S3StateBackend;
   stackName?: string;
   /**
-   * `undefined` keeps the legacy `cdkd` tail. A function, so a refusal fails only the resource
-   * that reads `AWS::StackId`.
+   * `undefined` keeps the legacy `cdkd` tail; a whole StackId (a migrated stack's) is served as
+   * is. A function, so a refusal fails only the resource that reads `AWS::StackId`.
    */
   stackIdTail?: () => string | undefined;
   stackIdOverride?: () => string | undefined;

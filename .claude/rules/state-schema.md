@@ -31,7 +31,7 @@ interface StackState {
   outputReferenceProvenance?: Record<string, Record<string, ReferenceProvenance>>; // v12+: key -> token
   stackInstanceId?: string; // v13+: this lifetime's id; absent = legacy
   stackIdFromInstance?: true; // v16+: see stackIdTailOf
-  migratedStackName?: string; migratedStackId?: string; // no bump: migrated child's CFn AWS::StackName (#9357); migrated stack's CFn StackId, tail kept (#9363)
+  migratedStackName?: string; migratedStackId?: string; // no bump: migrated child's CFn AWS::StackName (#9357); migrated stack's CFn StackId = AWS::StackId (#9363)
   retiredNameGenerations?: Record<string, number>; // v13+: logical id -> generation at exit
   pendingMovesOut?: PendingMoveOut[]; // no bump: unfinished `cdkd refactor` move out (ids); deploy/destroy refuse (#5212)
   terminationProtection?: true; // no bump: from synth (root only); destroy/state destroy refuse (#5238)

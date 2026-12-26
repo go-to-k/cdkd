@@ -113,9 +113,10 @@ const MIGRATED_NAMES: Record<string, string> = {
   'Root~Mig': 'Root-Mig-1A2B3C4D5E6F7',
   'Root~Mig~Leaf': 'Root-Mig-1A2B3C4D5E6F7-Leaf-QWERTY123456',
 };
-// Pinned: each entry point must serve the recorded CloudFormation StackId's tail (#9363).
+// Pinned: each entry point must serve the recorded CloudFormation StackId whole, under another
+// name too (a root migrated with `--migrate-from-cloudformation <name>`, #9363).
 const MIGRATED_IDS: Record<string, string> = {
-  Root: 'arn:aws:cloudformation:us-east-1:123456789012:stack/Root/0a1b2c3d-1111-4222-8333-444455556666',
+  Root: 'arn:aws:cloudformation:us-east-1:123456789012:stack/CfnRoot/0a1b2c3d-1111-4222-8333-444455556666',
   'Root~Mig': `arn:aws:cloudformation:us-east-1:123456789012:stack/${MIGRATED_NAMES['Root~Mig']}/1b2c3d4e-2222-4333-8444-555566667777`,
   'Root~Mig~Leaf': `arn:aws:cloudformation:us-east-1:123456789012:stack/${MIGRATED_NAMES['Root~Mig~Leaf']}/2c3d4e5f-3333-4444-8555-666677778888`,
 };
@@ -520,7 +521,7 @@ describe('a nested child resolves AWS::StackName / AWS::StackId to the one helpe
       migratedStackName: MIGRATED_NAMES['Root~Mig'],
       migratedStackId: MIGRATED_IDS['Root~Mig'],
     });
-    expect(stackIdTailOf(identity, 'Root~Mig')).toBe(MIGRATED_IDS['Root~Mig']!.split('/')[2]);
+    expect(stackIdTailOf(identity, 'Root~Mig')).toBe(MIGRATED_IDS['Root~Mig']);
     expect(engineResolvedStackName(
       { parentStack: 'Root', parentLogicalId: 'Mig', parentRegion: REGION },
       identity,
@@ -626,6 +627,32 @@ describe('a nested child resolves AWS::StackName / AWS::StackId to the one helpe
       .then(() => undefined, (e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
     expect(isMarkedNonRetryable(error)).toBe(true);
+  });
+
+  it('a malformed migratedStackId refuses non-retryably, Fn::Select out of bounds too (#9363)', async () => {
+    const context = {
+      template: { Resources: {} },
+      resources: {},
+      stackName: 'Root',
+      stackIdTail: () => stackIdTailOf({ migratedStackId: 'not-a-stack-id' }, 'Root'),
+    };
+    const select = { 'Fn::Select': [9, { 'Fn::Split': ['/', ID] }] };
+    // A signal receiver's override answers the StackId, so only the out-of-bounds arm reads the tail.
+    const overridden = {
+      ...context,
+      stackIdOverride: () => 'arn:aws:cloudformation:us-east-1:123456789012:stack/Signal/1234',
+    };
+    for (const [node, ctx] of [
+      [ID, context],
+      [select, overridden],
+    ] as const) {
+      resetAccountInfoCache();
+      const error = await new IntrinsicFunctionResolver(REGION)
+        .resolve(node, ctx as never)
+        .then(() => undefined, (e: unknown) => e);
+      expect(String((error as Error | undefined)?.message)).toMatch(/holds a migratedStackId/);
+      expect(isMarkedNonRetryable(error)).toBe(true);
+    }
   });
 
   it('ancestors are read read-only, so a newer schema never refuses a name read', async () => {
