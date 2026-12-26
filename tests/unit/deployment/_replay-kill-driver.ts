@@ -85,6 +85,8 @@ export function driver(
   opts: {
     base?: SupersededResourceRecord[];
     deleteError?: Error;
+    /** Only this physical id's delete fails. */
+    deleteErrorFor?: string;
     unlisted?: boolean;
     unmarked?: boolean;
     /** The automatic rollback's shape: one shared queue, no loaded superseded list. */
@@ -126,7 +128,12 @@ export function driver(
     }),
     delete: vi.fn(async (_logicalId: string, physicalId: string) => {
       kills.push({ at: `before deleting ${physicalId}`, saved: store.saved, live: new Set(live) });
-      if (opts.deleteError !== undefined) throw opts.deleteError;
+      if (
+        opts.deleteError !== undefined &&
+        (opts.deleteErrorFor === undefined || opts.deleteErrorFor === physicalId)
+      ) {
+        throw opts.deleteError;
+      }
       deleted.push(physicalId);
       live.delete(physicalId);
       kills.push({ at: `after deleting ${physicalId}`, saved: store.saved, live: new Set(live) });

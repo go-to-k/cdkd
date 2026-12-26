@@ -5,6 +5,7 @@
  * re-creates the resource or deletes the old copy.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import {
   supersededAfterRollback,
   supersededResourcesOf,
@@ -112,6 +113,25 @@ describe('a killed re-adopt leaves every live copy named (#9331)', () => {
       expect(rerun.deleted).toEqual([]);
     });
   }
+
+  it('a new copy whose delete failed keeps what it reads from the same rollback', async () => {
+    const FN = 'fn-1';
+    const state = { Topic: rec(NEW, { dependencies: ['Fn'] }), Fn: rec(FN) };
+    const d = driver(new Set([OLD, NEW, FN]), state, {
+      deleteErrorFor: NEW,
+      deleteError: markNonRetryable(
+        new ProvisioningError('InternalFailure: the delete failed', TYPE, 'Topic', NEW)
+      ),
+    });
+    const ops: CompletedOperation[] = [
+      { logicalId: 'Fn', changeType: 'CREATE', resourceType: TYPE, physicalId: FN },
+      readoptOp('kept'),
+    ];
+    await d.run(ops);
+    expect(state.Topic.physicalId).toBe(OLD);
+    expect(d.deleted).not.toContain(FN);
+    expect(state).toHaveProperty('Fn');
+  });
 
   it('a re-point save that does not land sends no delete', async () => {
     const state = { Topic: rec(NEW) };

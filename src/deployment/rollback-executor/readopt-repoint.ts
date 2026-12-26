@@ -32,7 +32,8 @@ export async function repointBeforeNewCopyDelete(
 ): Promise<ReadoptRepoint | undefined> {
   const { op, stateResources, ctx, afterOp, logger, mask, result, stackName } = s;
   const hooks = s.movedIdCleanups;
-  const record = hooks?.onSuperseded;
+  // The readers' hook also tells the replay which kept copy still reads what.
+  const record = s.readersOnNewCopy?.(true).recordSuperseded ?? hooks?.onSuperseded;
   const drop = hooks?.onSupersededSettled;
   if (record === undefined || drop === undefined) return undefined;
   const inlinePolicyClaimed = deleteContext.inlinePolicyClaimed || undefined;
@@ -69,7 +70,7 @@ export async function repointBeforeNewCopyDelete(
       throw markNonRetryable(
         new CdkdError(
           safeMsg`Could not save the state of ${stackName} naming the old ${shownLogicalId(op.logicalId)} before the rollback deletes its new resource (${shownNew}), so the delete was not sent: ` +
-            safeMsg`${asIsMessage(describeAwsFailure(error).detail)}. The next save records the old resource with the new one listed for the next ${'`cdkd deploy`'} to delete.`,
+            safeMsg`${asIsMessage(describeAwsFailure(error).detail)}. A later save of this rollback records the old resource with the new one listed for the next ${'`cdkd deploy`'} to delete; until then the rollback journal names the old one.`,
           'ROLLBACK_READOPT_UNSAVED'
         )
       );
