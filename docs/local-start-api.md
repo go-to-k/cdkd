@@ -233,7 +233,9 @@ SigV4 signature was made with your local AWS credentials.
 > with a valid signature reaches the handler. Test resource, action and
 > condition rules against the deployed API.
 
-Sign the request with the same credentials cdkd is running with:
+Sign the request with the same credentials cdkd is running with, for service
+`execute-api` on a REST v1 route or `lambda` on a Function URL, and for the
+stack's region:
 
 ```bash
 curl --aws-sigv4 "aws:amz:us-east-1:execute-api" \
@@ -259,8 +261,8 @@ At startup cdkd lists the routes this applies to:
 A request then has one of three outcomes:
 
 - A valid signature made with your credentials reaches the handler.
-- A missing `Authorization` header, or a signature that does not match, gets
-  HTTP 403.
+- A missing `Authorization` header, a signature that does not match, or one
+  made for another service or region gets HTTP 403.
 - A signature made with an access key you do not hold cannot be verified.
   cdkd lets the request through with a warning. Pass `--strict-sigv4` to deny
   it with a 403.

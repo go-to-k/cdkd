@@ -485,8 +485,8 @@ importers:
         specifier: ^8.0.0
         version: 8.0.0
       cdk-local:
-        specifier: ^0.175.0
-        version: 0.175.0(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@56.2.0)(aws-cdk-lib@2.279.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0)
+        specifier: ^0.175.1
+        version: 0.175.1(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@56.2.0)(aws-cdk-lib@2.279.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0)
       commander:
         specifier: ^15.1.0
         version: 15.1.0
@@ -3169,8 +3169,8 @@ packages:
   cdk-from-cfn@0.359.0:
     resolution: {integrity: sha512-B1YopbqRVWOvy1GGDiST0iNcqKjrAhy5S0PkR0YTX2D4E7ZUettY6OSf2kpM0tsUG3jNtLWbi09hkol47HCXCA==}
 
-  cdk-local@0.175.0:
-    resolution: {integrity: sha512-R+U/tzxYU2lEv+OjJwmfk+MJX7SZaF+ACTbZcg54Zrn5ANi7ldSaYdaL3JEY8BNd4SHDUZbzYhNFaoxmN2O3qw==}
+  cdk-local@0.175.1:
+    resolution: {integrity: sha512-FE6GeChQXC6am2NOvvSFToLF+hDqs+FEAVx5FzCkO/iMUmJV/sgI8BHN/o6r8phPYptD1I7y++iO/KDORiqyrA==}
     engines: {node: '>=22.12.0'}
     hasBin: true
     peerDependencies:
@@ -7834,7 +7834,7 @@ snapshots:
 
   cdk-from-cfn@0.359.0: {}
 
-  cdk-local@0.175.0(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@56.2.0)(aws-cdk-lib@2.279.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0):
+  cdk-local@0.175.1(@aws-cdk/cli-plugin-contract@2.182.2)(@aws-cdk/cloud-assembly-schema@56.2.0)(aws-cdk-lib@2.279.0(constructs@10.8.1))(constructs@10.8.1)(supports-color@7.2.0):
     dependencies:
       '@aws-cdk/cloud-assembly-api': 3.1.1(@aws-cdk/cloud-assembly-schema@56.2.0)
       '@aws-cdk/toolkit-lib': 1.48.1(@aws-cdk/cli-plugin-contract@2.182.2)
