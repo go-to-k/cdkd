@@ -1,8 +1,9 @@
 /**
  * Class closure for go-to-k/cdkd#9435: every `classifyRollbackOp` arm that
  * sends AWS a call for the record, or drops the record, needs id evidence that
- * the record names the copy the op touched: the op's own id, or a copy this
- * replay moved that id to. Walks CREATE, in-place UPDATE (same and changed id)
+ * the record names the copy the op touched: the op's own id, a copy this
+ * replay moved that id to, or (in place only) a copy holding exactly what the
+ * op wrote. Walks CREATE, in-place UPDATE (same and changed id)
  * and replacement UPDATE (create-first, delete-first) ops against records on
  * the op's id, another attempt's copy and a moved copy, with and without
  * moves, properties and policies. `orphan-flag` (the user's `--orphan`) and
@@ -118,10 +119,14 @@ function* cases(): Generator<Case> {
   }
 }
 
+/** An in-place op also owns a copy holding exactly what it wrote: a reversal re-created it. */
 const hasEvidence = (c: Case): boolean =>
   c.op.physicalId === undefined ||
   c.current.physicalId === c.op.physicalId ||
-  c.moves.movedTo(c.op.physicalId) === c.current.physicalId;
+  c.moves.movedTo(c.op.physicalId) === c.current.physicalId ||
+  (c.op.changeType === 'UPDATE' &&
+    c.op.wasReplaced === false &&
+    c.current.properties?.['DisplayName'] === FORWARD.DisplayName);
 
 describe('a rollback arm acts on a record only with id evidence (#9435 class)', () => {
   const all = [...cases()].map((c) => ({

@@ -82,6 +82,12 @@ describe('classifyRollbackOp: an in-place UPDATE needs id evidence for its recor
     );
   });
 
+  it("a copy holding exactly what the op wrote, its move not carried (a newer segment's reversal re-created it): revert", () => {
+    expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v2') }, new Set())).toBe('revert');
+    const otherType = { ...record(T_NEW, 'v2'), resourceType: 'AWS::SNS::TopicPolicy' };
+    expect(classifyRollbackOp(olderUpdate, { T: otherType }, new Set())).toBe('skip-mismatch');
+  });
+
   it('properties already equal to the previous state stay done whatever the id', () => {
     expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v1') }, new Set())).toBe(
       'skip-already-done'

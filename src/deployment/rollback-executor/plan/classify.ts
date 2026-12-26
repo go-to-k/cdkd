@@ -363,7 +363,11 @@ export function classifyRollbackOp(
   return 'revert';
 }
 
-/** The record names a copy a later attempt made, not the one this in-place update touched. */
+/**
+ * The record names a copy a later attempt made, not the one this in-place update touched: no move
+ * took the op's id there, and the copy does not hold what the op wrote, as a copy a newer
+ * segment's reversal re-created from it does even when its moves were not carried.
+ */
 function staleInPlaceId(
   op: CompletedOperation,
   current: ResourceState,
@@ -372,7 +376,15 @@ function staleInPlaceId(
   return (
     op.physicalId !== undefined &&
     current.physicalId !== op.physicalId &&
-    moves.movedTo(op.physicalId) !== current.physicalId
+    moves.movedTo(op.physicalId) !== current.physicalId &&
+    !(
+      op.properties !== undefined &&
+      current.resourceType === op.resourceType &&
+      deepEqual(
+        moves.withMoves(current),
+        moves.withMoves({ ...current, properties: op.properties })
+      )
+    )
   );
 }
 
