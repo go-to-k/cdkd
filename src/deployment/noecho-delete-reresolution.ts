@@ -482,6 +482,7 @@ export class TemplateNoEchoReresolver {
         template: this.options.template,
         resources: {},
         stackName: this.options.stackName,
+        resolvedStackName: () => this.options.resolvedStackName?.(),
         recordedSecretValues: secrets,
       });
     }

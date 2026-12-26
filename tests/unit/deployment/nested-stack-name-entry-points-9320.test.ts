@@ -55,6 +55,7 @@ const { IntrinsicFunctionResolver, resetAccountInfoCache } = await import(
 const { buildResolverContext } = await import(
   '../../../src/deployment/deploy-engine/resolver-context.js'
 );
+const { earlierSentOf } = await import('../../../src/deployment/deploy-engine/earlier-run.js');
 const { engineResolvedStackName } = await import(
   '../../../src/deployment/deploy-engine/resolved-stack-name.js'
 );
@@ -158,17 +159,59 @@ function engineChainName(recordName: string): string | undefined {
   return resolved;
 }
 
+function engineDeps(
+  recordName: string,
+  runResolvedStackName: () => (() => string | undefined) | undefined
+): ResolverContextDeps {
+  return {
+    options: {},
+    stateBackend: backend,
+    resolver: new IntrinsicFunctionResolver(REGION),
+    secretsRun: () => ({ perResourceSecrets: new Map() }),
+    noEchoRun: () => ({
+      heldReferences: { own: new Map(), texts: new Map(), secure: new Set() },
+    }),
+    healBaseline: () => ({}),
+    attributeHealer: () => ({}),
+    recordedImports: () => [],
+    recordedOutputReads: () => [],
+    runProducerRegionEvidence: () => undefined,
+    runStackIdTail: () => () => stackIdTailOf(RECORDS[recordName], recordName),
+    runResolvedStackName,
+    signalReceiverStackId: () => undefined,
+  } as unknown as ResolverContextDeps;
+}
+
 /** Each entry point reports the fields it resolves; a field it never resolves is left out. */
 type Resolved = { name?: unknown; sub?: unknown; id?: unknown };
 
 const ENTRY_POINTS: Record<string, (recordName: string) => Promise<Resolved>> = {
+  'deploy engine earlier-run comparison (earlierSentOf)': async (recordName) => {
+    // earlier-run.ts binds its run as Object.create(engine): the name is read off the prototype.
+    const engine = {
+      resolver: new IntrinsicFunctionResolver(REGION),
+      runResolvedStackName: () => engineChainName(recordName),
+      resolverContextDeps(this: { runResolvedStackName: () => string | undefined }) {
+        return engineDeps(recordName, () => this.runResolvedStackName);
+      },
+    };
+    const run = { engine: Object.create(engine), parameterValues: {}, conditions: {}, template: { Resources: {} } };
+    return {
+      name: await earlierSentOf(run as never, {}, recordName, NAME),
+      sub: await earlierSentOf(run as never, {}, recordName, SUB),
+      id: await earlierSentOf(run as never, {}, recordName, ID),
+    };
+  },
+
   'deploy engine resolver context': async (recordName) => {
     const deps = {
       options: {},
       stateBackend: backend,
       resolver: new IntrinsicFunctionResolver(REGION),
       secretsRun: () => ({ perResourceSecrets: new Map() }),
-      noEchoRun: () => ({}),
+      noEchoRun: () => ({
+        heldReferences: { own: new Map(), texts: new Map(), secure: new Set() },
+      }),
       healBaseline: () => ({}),
       attributeHealer: () => ({}),
       recordedImports: () => [],

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { stackInstanceIdOf } from './stack-instance-id.js';
-import { stackIdTailFromInstanceId } from './stack-id-tail.js';
+import { stackIdTailFromInstanceId, stackIdTailOf } from './stack-id-tail.js';
 
 /** Separates a nested child's logical id in its state record name; never in a CFn stack name. */
 export const NESTED_RECORD_SEPARATOR = '~';
@@ -143,6 +143,33 @@ export function previewStackNameResolverFor(
       Object.keys(resources as object).length === 0);
   if (!firstDeploy) return stackNameResolverFor(recordName, ownState, readRecord);
   return () => Promise.reject(new NestedStackNameNotYetKnownError());
+}
+
+/** A preview context's stack identity: the StackId tail, the resolved name, the override. */
+export function previewStackPseudoFields(
+  recordName: string,
+  state: {
+    stackInstanceId?: unknown;
+    stackIdFromInstance?: unknown;
+    resources?: unknown;
+    signalReceiverStackId?: string | undefined;
+  },
+  backend: Parameters<typeof stateRecordReader>[0],
+  region: string
+): {
+  stackIdTail: () => string | undefined;
+  resolvedStackName: () => Promise<string>;
+  stackIdOverride: () => string | undefined;
+} {
+  return {
+    stackIdTail: () => stackIdTailOf(state, recordName),
+    resolvedStackName: previewStackNameResolverFor(
+      recordName,
+      state,
+      stateRecordReader(backend, region)
+    ),
+    stackIdOverride: () => state.signalReceiverStackId,
+  };
 }
 
 export class NestedStackNameNotYetKnownError extends Error {
