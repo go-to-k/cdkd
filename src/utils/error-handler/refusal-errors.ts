@@ -24,6 +24,15 @@ export class SelectOutOfBoundsRefusalError extends IntrinsicResolutionRefusalErr
   }
 }
 
+/** A condition's index text CloudFormation refuses (`1.0`, ` 1`); re-raised like an out-of-bounds one. */
+export class SelectIndexRefusalError extends SelectOutOfBoundsRefusalError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SelectIndexRefusalError';
+    Object.setPrototypeOf(this, SelectIndexRefusalError.prototype);
+  }
+}
+
 /** An Fn::Sub variable that is no string (a list, `AWS::NoValue`); re-raised like the above. */
 export class SubValueRefusalError extends IntrinsicResolutionRefusalError {
   constructor(message: string) {

@@ -10683,6 +10683,7 @@
           "l2"
         ],
         "rollback-deferred-old-gone": [
+          "l1",
           "l2",
           "literal"
         ],

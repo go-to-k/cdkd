@@ -36,6 +36,7 @@ import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-sec
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import {
+  isSelectIndexRefusal,
   isSelectOutOfBounds,
   isSubValueRefusal,
 } from '../../../deployment/intrinsic-resolver/string-functions.js';
@@ -454,7 +455,7 @@ export async function bindParametersAndConditions({
       warnOfRefusal(
         logger,
         stackName,
-        `${message}. \`cdkd deploy\` refuses this template${deployBinds && isSelectOutOfBounds(error) ? ' unless a value it settles later changes the list' : ''}.`
+        `${message}. \`cdkd deploy\` refuses this template${deployBinds && isSelectOutOfBounds(error) ? ` unless a value it settles later changes the ${isSelectIndexRefusal(error) ? 'index' : 'list'}` : ''}.`
       );
     } else if (!isConditionSectionRefusal(error)) {
       logger.debug(message);

@@ -40,7 +40,7 @@ export function sameConditionOperand(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-/** An integer spelled `01` / `1.0` stays a number: `Fn::Select` reads it as an index by value. */
+/** An integer spelled `01` / `1.0` stays a number, which `Ref` serves as its held text in Conditions. */
 function spelledMember(text: string, value: unknown): unknown {
   return Number.isInteger(value) && text !== String(value) ? value : text;
 }
@@ -49,6 +49,11 @@ interface BoundText {
   readonly text: string | string[];
   readonly value: unknown;
   readonly noEcho: boolean;
+}
+
+/** Java's `String.trim`: only characters up to U+0020, not NBSP or a BOM. */
+function javaTrim(text: string): string {
+  return text.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
 }
 
 function boundTexts(
@@ -68,7 +73,8 @@ function boundTexts(
     const value = Object.hasOwn(bound, name) ? bound[name] : undefined;
     if (!isDeepStrictEqual(coerceParameterTypedValue(text, type), value)) continue;
     out.set(name, {
-      text: type === 'Number' ? text : text.split(',').map((item) => item.trim()),
+      // CloudFormation trims a parameter's value (#9406).
+      text: type === 'Number' ? javaTrim(text) : text.split(',').map((item) => item.trim()),
       value,
       noEcho: declaresNoEcho(definition),
     });
@@ -154,12 +160,103 @@ function mayHoldSecret(context: ResolverContext, name: string): boolean {
   );
 }
 
-/** `Fn::Select` reads its index over the bound numbers: `selectIndexPosition` refuses text like `01`. */
+/** An index `isPublicIndexText` refuses reads the bound numbers: a secret's text never decides it. */
 export function boundValueScope(context: ResolverContext): ResolverContext {
   if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
     return context;
   }
   return { ...context, servesBoundNumbers: true };
+}
+
+/** CloudFormation reads an `Fn::Select` index text as Java's `Integer.parseInt`: `01`, `+1`, `-0`. */
+export function cfnIndexOfText(text: string): number | undefined {
+  if (!/^[+-]?[0-9]+$/.test(text)) return undefined;
+  const n = Number(text);
+  return n >= -(2 ** 31) && n < 2 ** 31 ? n + 0 : undefined;
+}
+
+/**
+ * Whether an `Fn::Select` index's text can come only from template text and parameters
+ * `heldConditionText` serves, with no `{{resolve:...}}` to assemble. Map keys, inner indexes and
+ * conditions pick among such texts but are none of them. False keeps the index on bound numbers.
+ */
+export function isPublicIndexText(node: unknown, context: ResolverContext): boolean {
+  if (typeof node === 'number' || typeof node === 'boolean') return true;
+  if (typeof node === 'string') return !/[{}]/.test(node);
+  if (Array.isArray(node)) return node.every((item) => isPublicIndexText(item, context));
+  if (node === null || typeof node !== 'object') return false;
+  const entries = Object.entries(node as Record<string, unknown>);
+  if (entries.length !== 1) return false;
+  const [fn, args] = entries[0]!;
+  const list = Array.isArray(args) ? (args as unknown[]) : undefined;
+  switch (fn) {
+    case 'Ref':
+      return typeof args === 'string' && servesPublicText(args, context);
+    case 'Fn::FindInMap':
+      return list !== undefined && isPublicLookup(list, context);
+    case 'Fn::Join':
+    case 'Fn::Split':
+      return list?.length === 2 && isPublicIndexText(list, context);
+    case 'Fn::Select':
+      return list?.length === 2 && isPublicIndexText(list[1], context);
+    case 'Fn::Sub':
+      return isPublicSub(args, context);
+    default:
+      return false;
+  }
+}
+
+function isPublicLookup(args: readonly unknown[], context: ResolverContext): boolean {
+  const [mapName, , column, options] = args;
+  const maps = context.template.Mappings as Record<string, unknown> | undefined;
+  if (args.length < 3 || args.length > 4 || !isPublicIndexText(mapName, context)) return false;
+  if (typeof mapName !== 'string') return false;
+  if (maps == null || !Object.hasOwn(maps, mapName)) return false;
+  const map = maps[mapName];
+  if (map === null || typeof map !== 'object') return false;
+  // A literal second key reads one column; a column the lookup never reads cannot reach the index.
+  const values = Object.values(map as Record<string, unknown>).flatMap((keys) =>
+    keys === null || typeof keys !== 'object'
+      ? [keys]
+      : typeof column === 'string' && !/[{}]/.test(column)
+        ? Object.hasOwn(keys, column)
+          ? [(keys as Record<string, unknown>)[column]]
+          : []
+        : Object.values(keys)
+  );
+  if (!isPublicIndexText(values, context)) return false;
+  if (options === undefined) return true;
+  if (options === null || typeof options !== 'object' || Array.isArray(options)) return false;
+  const fallback = options as Record<string, unknown>;
+  return (
+    !Object.hasOwn(fallback, 'DefaultValue') || isPublicIndexText(fallback['DefaultValue'], context)
+  );
+}
+
+function isPublicSub(args: unknown, context: ResolverContext): boolean {
+  const [text, variables] = Array.isArray(args) ? (args as unknown[]) : [args];
+  if (typeof text !== 'string' || text.includes('${!')) return false;
+  const vars = variables ?? {};
+  if (vars === null || typeof vars !== 'object' || Array.isArray(vars)) return false;
+  const map = vars as Record<string, unknown>;
+  const names = [...text.matchAll(/\$\{([^}]*)\}/g)].map((match) => match[1] ?? '');
+  return (
+    !/[{}]/.test(text.replace(/\$\{[^}]*\}/g, '')) &&
+    names.every((name) =>
+      Object.hasOwn(map, name)
+        ? isPublicIndexText(map[name], context)
+        : !name.includes('.') && servesPublicText(name, context)
+    )
+  );
+}
+
+/** A pseudo parameter, or a parameter `heldConditionText` may serve whose value is plain text. */
+function servesPublicText(name: string, context: ResolverContext): boolean {
+  const declared = context.template.Parameters;
+  if (declared == null || !Object.hasOwn(declared, name)) return name.startsWith('AWS::');
+  if (context.heldNoEcho?.own.has(name) || mayHoldSecret(context, name)) return false;
+  const value = context.parameters?.[name];
+  return value === undefined || isPublicIndexText(value, context);
 }
 
 /**

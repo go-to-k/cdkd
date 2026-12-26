@@ -20,6 +20,7 @@ import {
 } from './masking.js';
 import {
   IntrinsicResolutionRefusalError,
+  SelectIndexRefusalError,
   SelectOutOfBoundsRefusalError,
   SubValueRefusalError,
 } from '../../utils/error-handler.js';
@@ -44,7 +45,7 @@ import {
 } from '../secret-redaction/consumed-references.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
-import { boundValueScope } from '../scalar-spelling.js';
+import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -255,8 +256,18 @@ export async function resolveSelect(
   }
   const [index, list] = selectArgs as [unknown, unknown];
 
-  const resolvedIndex = await resolver.resolveValue(index, boundValueScope(context));
-  const position = selectIndexPosition(resolvedIndex);
+  // A secret list keeps main's reading too: a newly read index must not pick a piece to print.
+  const publicText =
+    context.conditionResolver !== undefined &&
+    isPublicIndexText(index, context) &&
+    isPublicIndexText(list, context);
+  const resolvedIndex = await resolver.resolveValue(
+    index,
+    publicText ? context : boundValueScope(context)
+  );
+  const position = publicText
+    ? publicIndexPosition(resolver, resolvedIndex, context)
+    : selectIndexPosition(resolvedIndex);
   if (position === undefined) {
     const source = describeSplitValueSource(resolver, index);
     const sourceClause = source
@@ -353,6 +364,39 @@ export async function resolveSelect(
     `Resolved Fn::Select: index ${logOperand(resolver, String(position), context, { render: () => loggedPosition })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, result, context)), context, { structured: true })}`
   );
   return result;
+}
+
+/** A public index text read as CloudFormation reads it: `isPublicIndexText` held for its source. */
+function publicIndexPosition(
+  resolver: IntrinsicFunctionResolver,
+  resolvedIndex: unknown,
+  context: ResolverContext
+): number | undefined {
+  const text =
+    typeof resolvedIndex === 'number' && Number.isFinite(resolvedIndex)
+      ? String(resolvedIndex)
+      : resolvedIndex;
+  if (typeof text !== 'string') return undefined;
+  const read = cfnIndexOfText(text);
+  if (read !== undefined && read >= 0) return read;
+  // The render trims, so say what it hid.
+  const padded = text.trim() === text ? '' : ', padded with whitespace';
+  const shown = `${describeOperandShape(resolver, resolvedIndex, context)}${padded}`;
+  if (read === undefined) {
+    throw markNonRetryable(
+      new SelectIndexRefusalError(
+        `Fn::Select: the index (${shown}) is not ${/^[+-]?[0-9]+$/.test(text) ? 'a 32-bit integer' : 'an integer'}. CloudFormation refuses this template ` +
+          'too ("Fn::Select requires a list argument with two elements: an integer index and a ' +
+          'list"); give the index as decimal digits.'
+      )
+    );
+  }
+  throw markNonRetryable(
+    new SelectOutOfBoundsRefusalError(
+      `Fn::Select: the index (${shown}) is negative. CloudFormation refuses this template too ` +
+        '("Fn::Select cannot select nonexistent value"); select an index inside the list.'
+    )
+  );
 }
 
 export function renderGetAttArg(_resolver: IntrinsicFunctionResolver, arg: unknown): string {
@@ -723,6 +767,11 @@ function readsStackId(node: unknown): boolean {
   const subText = typeof sub === 'string' ? sub : Array.isArray(sub) ? sub[0] : undefined;
   if (typeof subText === 'string' && subText.includes('${AWS::StackId}')) return true;
   return Object.values(record).some(readsStackId);
+}
+
+/** An index text CloudFormation refuses; `cdkd diff` names the index, not the list, as what may change. */
+export function isSelectIndexRefusal(error: unknown): boolean {
+  return causedBy(error, SelectIndexRefusalError);
 }
 
 export function isSelectOutOfBounds(error: unknown): boolean {

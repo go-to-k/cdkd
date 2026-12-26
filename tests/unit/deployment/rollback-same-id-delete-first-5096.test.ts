@@ -215,7 +215,7 @@ describe('reversing a same-id delete-first replacement (go-to-k/cdkd#5096)', () 
       provisionedBy: 'sdk',
     };
     const fnRecord = { ...rec('id'), resourceType: 'AWS::Lambda::Function' };
-    // Created by the same segment: its CREATE pass deletes it afterwards.
+    // Created by the same segment: its delete runs first, so whether it stays is known.
     const created = tableModel();
     const createdState: Record<string, ResourceState> = { Fn: { ...fnRecord }, Perm: { ...perm } };
     const createOp: CompletedOperation = {
@@ -227,7 +227,7 @@ describe('reversing a same-id delete-first replacement (go-to-k/cdkd#5096)', () 
     };
     const r1 = await replayRollback([fnOp, createOp], createdState, 'X', created.ctx);
     expect(r1.failures).toBe(0);
-    expect(created.calls).toEqual([`delete ${NAME}`, 'create pk', 'delete perm-1']);
+    expect(created.calls).toEqual(['delete perm-1', `delete ${NAME}`, 'create pk']);
     // Orphaned by the user.
     const orphaned = tableModel();
     const orphanedState: Record<string, ResourceState> = { Fn: { ...fnRecord }, Perm: { ...perm } };

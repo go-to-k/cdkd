@@ -2819,6 +2819,7 @@
         "replace-delete-first-failed-rollback",
         "replace-squatter-refusal",
         "replacement-rename-onto-holder",
+        "rollback-deferred-old-gone",
         "rollback-same-id-recreate",
         "rollback-skip-delete-first",
         "schedule-group-rename-rollback",

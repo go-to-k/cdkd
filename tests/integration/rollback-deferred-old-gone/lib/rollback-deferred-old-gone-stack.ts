@@ -68,11 +68,28 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
    */
   private listedArm(fail: boolean): void {
     const suffix = fail ? 'b' : 'a';
+    // A custom-named role whose create-only Path changes, so `--replace` deletes it first; Reader
+    // names its ARN, so the rollback must not reverse it while it keeps Reader.
+    const readRole = new iam.CfnRole(this, 'ReadRole', {
+      roleName: `${this.stackName}-read-role`,
+      path: fail ? '/cdkd-9393/' : '/',
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'lambda.amazonaws.com' },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      },
+    });
+    readRole.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
     const reader = fail
       ? new ssm.CfnParameter(this, 'Reader', {
           name: `${this.stackName}-reader`,
           type: 'String',
-          value: 'read-by-the-listed-copy',
+          value: readRole.attrArn,
         })
       : undefined;
     const listed = new s3.CfnBucket(this, 'Listed', {
