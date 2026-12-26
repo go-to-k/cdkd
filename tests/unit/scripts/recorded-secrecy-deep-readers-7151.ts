@@ -40,6 +40,54 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'asks which positions of the snapshot are masked, to name them as not compared; a surviving reference is compared, so it must not count',
   },
+  'src/cli/commands/drift/redaction.ts#masksAReference#valueMentionsDynamicReference(at)': {
+    count: 1,
+    why: 'needs the KIND: a readable reference in `properties` where the snapshot is masked makes the change an uncertified baseline (exit 2), not a permanent mask; either way it is not compared, and nothing is printed or stored',
+  },
+  'src/deployment/unsent-reference-heal.ts#laterEdit#mentionsMask(text)': {
+    count: 1,
+    why: 'only chooses the more careful sentence of a warning; no value is printed',
+  },
+  'src/deployment/earlier-comparison.ts#withoutMasks#mentionsMask(value)': {
+    count: 1,
+    why: 'a hidden leaf becomes the bare opener in the drift baseline, so drift still reports it; it never unmasks',
+  },
+  'src/deployment/earlier-comparison.ts#withoutMasks#mentionsMask(seen)': {
+    count: 1,
+    why: 'a leaf hidden on both sides stays hidden; it never unmasks',
+  },
+  'src/deployment/earlier-comparison.ts#settle#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'needs the KIND: fingerprints are recorded for a masked property only; a hash of the inputs, never a value',
+  },
+  'src/deployment/earlier-comparison.ts#plain#mentionsMask(text)': {
+    count: 1,
+    why: 'a text that is not plain is compared by what was sent instead of by the record; nothing is printed or stored',
+  },
+  'src/deployment/earlier-comparison.ts#holdsHeldText#mentionsMask(text)': {
+    count: 1,
+    why: 'a hit only asks further whether AWS holds a text; nothing is printed or stored',
+  },
+  'src/deployment/earlier-comparison.ts#asRecorded#mentionsMask(stored)': {
+    count: 1,
+    why: 'a mask anywhere makes the whole leaf the mask, as a deploy records it: a hit hides more, never less',
+  },
+  'src/deployment/earlier-comparison.ts#asRecorded#mentionsMask(desired)': {
+    count: 1,
+    why: 'a mask anywhere makes the whole leaf the mask, as a deploy records it: a hit hides more, never less',
+  },
+  'src/cli/commands/diff-recursive/compute-stack-diff.ts#computeStackDiff#valueMentionsDynamicReference([options.parameters, template.Parameters, template.Mappings])': {
+    count: 1,
+    why: 'the parameters and mappings of the template, not a record: a hit only shares the reads of producers between two comparisons',
+  },
+  'src/cli/commands/diff-recursive/compute-stack-diff.ts#stackDiffOf#valueMentionsDynamicReference([mergedParameters, effectiveTemplate.Mappings])': {
+    count: 1,
+    why: 'the parameters and mappings of the template, not a record: a hit only runs the comparison of an earlier version too',
+  },
+  'src/deployment/unsent-reference-heal.ts#withMasksOf#mentionsMask(recorded)': {
+    count: 1,
+    why: 'keeps the mask on both sides of a comparison that only asks whether another leaf replaces the resource; nothing is printed or stored',
+  },
   "src/deployment/deploy-engine/earlier-secrets.ts#isSecretText#mentionsMask(text)": {
     count: 1,
     why: "go-to-k/cdkd#9001: a hit only makes the deploy take LESS of an earlier drift baseline (the key is compared with the template instead); it never unmasks, stores or prints a value",

@@ -1,3 +1,4 @@
+import { comparingQuietly } from '../../../deployment/earlier-comparison.js';
 import {
   unfinishedChildNote,
   unfinishedNestedChildrenInBackend,
@@ -14,6 +15,7 @@ import { ownNameHolderWarnings } from '../../../deployment/own-name-holder.js';
 import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
 import { deletedRowRecordTainted, maskDeletedSubtree } from './deleted-subtree-taint.js';
 import { childStackTags } from '../../../provisioning/stack-tags.js';
+import { previewResentUpdates } from './preview-resent-updates.js';
 import { hintSidesOf, rollbackOrphanIds } from '../../../analyzer/refactor-hints.js';
 import type { CreateRouteOf } from '../../../deployment/deploy-engine/update-policy.js';
 import { displayIdent, displayStackName } from '../../../utils/display-safe.js';
@@ -65,11 +67,20 @@ import {
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
 import { inheritedProvenanceForChildDiff } from '../../../deployment/read-provenance-sources.js';
+import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
+import {
+  nestedRowsHoldingSentText,
+  nestedSentTextNote,
+} from '../../../deployment/nested-unsent-references.js';
+import { withLogMuted } from '../../../utils/log-mute.js';
+import { withTokensThroughParameter } from '../../../deployment/unsent-reference-heal.js';
 import type {
   DiffTreeNode,
   ParentRowInputs,
+  PassedInputs,
   CcRouteUnavailableReason,
   StackDiffResult,
+  EarlierInputs,
   SecretTokensByParameter,
   NodePreflight,
 } from './types.js';
@@ -181,6 +192,8 @@ export async function buildDiffTree(args: {
   inheritedNoEchoParametersAnyVerdict?: ReadonlySet<string>;
   refusalRecovery?: LockRecoveryContext;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
+  earlier?: EarlierInputs;
+  inheritedInputs?: PassedInputs | undefined;
   inheritedSecretTokens?: SecretTokensByParameter;
   stackTags?: Readonly<Record<string, string>>;
   inheritedMixedSecretParameters?: ReadonlySet<string>;
@@ -231,12 +244,15 @@ export async function buildDiffTree(args: {
     inheritedNoEchoParametersAnyVerdict,
     refusalRecovery,
     inheritedReferenceProvenance,
+    earlier,
+    inheritedInputs,
     inheritedSecretTokens,
     stackTags,
     inheritedMixedSecretParameters,
     inheritedMixedSecretTagKeys,
     keptOldCopiesFor,
   } = args;
+  const handedDownTokens = isNestedChild ? referenceTokensIn(parameters) : undefined;
   const unboundHealer = attributeHealerFor?.(stackName, region);
   const stackTagged = applyStackTagsToTemplate(synthTemplate, stackTags, (line) =>
     logger.warn(line)
@@ -282,6 +298,18 @@ export async function buildDiffTree(args: {
         });
   for (const row of nestedSsmCheck?.forcedRows ?? []) logger.info(nestedSsmNameRowNote(row));
   for (const row of nestedSsmCheck?.deferredRows ?? []) logger.info(nestedSsmNameDeferredNote(row));
+  const sentTextRows = await nestedRowsHoldingSentText({
+    template,
+    resources: state.resources ?? {},
+    stackName,
+    region,
+    nestedTemplates,
+    readRecord: async (name, childRegion) =>
+      (await stateBackend.getState(name, childRegion, { readOnly: true }))?.state,
+    withoutMacs: false,
+    compareProperties: comparingQuietly(diffCalculator),
+  });
+  for (const row of sentTextRows) logger.info(nestedSentTextNote(row));
   const unfinishedChildren = await unfinishedRead;
   const ownSecretNames = taintedNamesOf(template, inheritedMixedSecretParameters);
   const passedSecretNames = crossStackPreview?.anyTainted()
@@ -305,6 +333,9 @@ export async function buildDiffTree(args: {
       ? withPrintingSecrets(passedSecretRecordNeedles, run)
       : run();
   const runComputeStackDiff = underPassedSecretNeedles<StackDiffResult>;
+  const planResent = found
+    ? previewResentUpdates(stateBackend, stackName, region, state)
+    : undefined;
   let stackDiff: StackDiffResult;
   try {
     stackDiff = await runComputeStackDiff(() =>
@@ -343,6 +374,8 @@ export async function buildDiffTree(args: {
           ...(inheritedNoEchoParameters && { inheritedNoEchoParameters }),
           ...(inheritedNoEchoParametersAnyVerdict && { inheritedNoEchoParametersAnyVerdict }),
           ...(inheritedReferenceProvenance && { inheritedReferenceProvenance }),
+          ...(earlier && { earlier }),
+          ...(inheritedInputs && { inheritedInputs }),
           ...(inheritedSecretTokens && { inheritedSecretTokens }),
           ...(attributeHealer && { attributeHealer }),
           ...(liveDbInstanceZoneReaderFor && {
@@ -352,7 +385,7 @@ export async function buildDiffTree(args: {
           inheritSecretBearingTemplate: false,
           previewMaskedInputs: !isNestedChild,
           ...(ssmNameHeal && { ssmNameHeal }),
-          ...(nestedSsmCheck && { forcedNestedChildRuns: nestedSsmCheck.forcedRows }),
+          forcedNestedChildRuns: new Set([...(nestedSsmCheck?.forcedRows ?? []), ...sentTextRows]),
           ...(unfinishedChildren && { unfinishedChildren }),
           ...(stackTags && { stackTags }),
           nestedTemplates,
@@ -382,6 +415,7 @@ export async function buildDiffTree(args: {
     settledConditions,
     trust,
   } = stackDiff;
+  await planResent?.(changes, effectiveTemplate);
   for (const row of unfinishedChildren ?? []) {
     if (changes.get(row)?.nestedChildUnfinished === true) logger.info(unfinishedChildNote(row));
   }
@@ -542,6 +576,7 @@ export async function buildDiffTree(args: {
     // Mask-only needles: never add them to the child's `inheritedSecrets`.
     const rowDerivedNames: RecordedSecretValues = new Map();
     const childSecretTokens = new Map<string, ReadonlySet<string>>();
+    const previewedSsm = ssmWriteLookup({ region, account: consumerAccount }, ssmWritesBefore);
     const childParameters = await underPassedSecretNeedles(() =>
       resolveChildStackParameters(
         resource,
@@ -570,7 +605,8 @@ export async function buildDiffTree(args: {
         { inherited: inheritedSecretTokens, child: childSecretTokens },
         crossStackPreview,
         childMovedParameters,
-        ssmWriteLookup({ region, account: consumerAccount }, ssmWritesBefore)
+        undefined,
+        previewedSsm
       )
     );
     const childMixedSecretParameters = mixedSecretRowKeys(
@@ -597,7 +633,7 @@ export async function buildDiffTree(args: {
       nodeStateNames,
       passedSecretNeedles,
     ]);
-    const childReferenceProvenance = inheritedProvenanceForChildDiff({
+    const recordedRowProvenance = inheritedProvenanceForChildDiff({
       row: resource,
       rowRecord: Object.hasOwn(stateAfterAdoption.resources, logicalId)
         ? stateAfterAdoption.resources[logicalId]
@@ -606,6 +642,56 @@ export async function buildDiffTree(args: {
       parentRecords: stateAfterAdoption.resources,
       parentTemplate: effectiveTemplate,
     });
+    const childReferenceProvenance = withTokensThroughParameter(
+      recordedRowProvenance,
+      resource.Properties?.['Parameters'],
+      childSecretTokens,
+      {
+        template: effectiveTemplate,
+        conditions: settledConditions,
+        isInheritedSecret: (token) => handedDownTokens?.has(token) === true,
+        inheritedProvenance: inheritedReferenceProvenance,
+      }
+    );
+    const childEarlier =
+      stackDiff.earlier &&
+      (await withLogMuted(async (): Promise<EarlierInputs> => {
+        const bound = await stackDiff.earlier!();
+        const unresolved = new Set<string>();
+        const tokens = new Map<string, ReadonlySet<string>>();
+        const passed = await underPassedSecretNeedles(() =>
+          resolveChildStackParameters(
+            resource,
+            bound.effectiveTemplate,
+            stateAfterAdoption,
+            region,
+            stackName,
+            stateBackend,
+            bound.mergedParameters,
+            bound.conditions,
+            cfnFallback,
+            printingSecrets,
+            undefined,
+            unresolved,
+            trust,
+            new Map(),
+            producerLookup,
+            consumerAccount,
+            { inherited: earlier?.inheritedSecretTokens ?? inheritedSecretTokens, child: tokens },
+            crossStackPreview,
+            undefined,
+            true,
+            previewedSsm
+          )
+        );
+        return {
+          parameters: passed,
+          parentUnresolvedParameters: unresolved,
+          inheritedSecretTokens: tokens,
+          ...(recordedRowProvenance && { inheritedReferenceProvenance: recordedRowProvenance }),
+        };
+      }));
+    const childInputs = await stackDiff.passedInputs?.(resource.Properties?.['Parameters']);
     // Unpruned: a condition this diff settles as false may hold on deploy.
     const rowsBesideMayWriteSsm = templatesMayWriteSsm(() => [
       template,
@@ -691,6 +777,8 @@ export async function buildDiffTree(args: {
         }),
         ...(refusalRecovery && { refusalRecovery }),
         ...(childReferenceProvenance && { inheritedReferenceProvenance: childReferenceProvenance }),
+        ...(childEarlier && { earlier: childEarlier }),
+        inheritedInputs: childInputs,
         ...(childSecretTokens.size > 0 && { inheritedSecretTokens: childSecretTokens }),
         stackTags: stackDiff.childStackTags?.get(logicalId) ?? childStackTags(stackTags, {}),
         ...(childMixedSecretParameters.size > 0 && {

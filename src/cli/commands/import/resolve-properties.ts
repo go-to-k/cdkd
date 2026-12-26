@@ -1,3 +1,6 @@
+import { resolvedThroughParameter } from '../../../deployment/secret-redaction/reference-provenance.js';
+import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { importedReferenceProvenance } from '../../../deployment/reference-provenance-record.js';
 import { subTarget } from '../../../utils/sub-target.js';
 import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -82,13 +85,19 @@ export async function resolveImportedProperties(
   let parameters: Record<string, unknown> = {};
   let conditions: Record<string, boolean> = {};
   try {
-    parameters = await resolver.resolveParameters(template);
+    parameters = await resolver.resolveParameters(template, undefined, { asDeployed: true });
   } catch (err) {
     logger.debug(
       `Template parameter resolution failed during import-time property resolution: ${describeAwsFailure(err).detail} — retrying with the template's 'Default'-carrying parameters only; resources referencing an unbindable parameter will still be skipped per-resource.`
     );
     try {
-      parameters = await resolver.resolveParameters(defaultOnlyParameterTemplate(template));
+      parameters = await resolver.resolveParameters(
+        defaultOnlyParameterTemplate(template),
+        undefined,
+        {
+          asDeployed: true,
+        }
+      );
     } catch (defaultsErr) {
       // Never throw here: the AWS import already succeeded, and a throw loses the state write.
       parameters = {};
@@ -202,6 +211,8 @@ export async function resolveImportedProperties(
               generation: 'same-generation',
             })
           : resolved;
+      const provenance = importedReferenceProvenance(resource.properties, recordedSecretValues);
+      if (provenance !== undefined) resource.referenceProvenance = provenance;
       // NoEcho is positioned after the loop: a GetAtt consumer resolved before its producer must
       // still see the producer's declaration.
       noEchoInputs.set(logicalId, {
@@ -269,6 +280,8 @@ export async function resolveImportedProperties(
       rawOpeners === undefined ||
       persistedOpeners === undefined ||
       persistedOpeners < rawOpeners ||
+      // The reference is not in the raw bag, so the count above cannot see that it was dropped.
+      (resolvedThroughParameter(recordedSecretValues) && holdsMaskLeaf(resource.properties)) ||
       discardsNonInertSubtree
     ) {
       unsafeObservedBaselineLogicalIds.add(logicalId);

@@ -1,5 +1,6 @@
 import {
   type RecordedSecretValues,
+  carryLeafResolutions,
   recordResolvedPair,
   mergePairTables,
   sharePairTable,
@@ -26,6 +27,7 @@ export const RECORDING_KINDS = [
   'physical-name-copies',
   'public-proofs',
   'secret-consumption',
+  'leaf-resolutions',
 ] as const;
 
 export type RecordingKind = (typeof RECORDING_KINDS)[number];
@@ -103,6 +105,7 @@ const SCOPE_SHARERS: Readonly<
   },
   'public-proofs': sharePublicProofs,
   'secret-consumption': shareSecretConsumption,
+  'leaf-resolutions': carryLeafResolutions,
 };
 
 export function isRecordingScope(secrets: RecordedSecretValues): boolean {
@@ -141,6 +144,7 @@ const FOLD_CARRIERS: Readonly<
   },
   'public-proofs': carryPublicProofs,
   'secret-consumption': carrySecretConsumption,
+  'leaf-resolutions': carryLeafResolutions,
 };
 
 export function recordSecretResolution(

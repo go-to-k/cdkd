@@ -1,6 +1,7 @@
 import { holdsMaskLeaf, mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { printingCorpusOf, type RecordedSecretValues } from '../secret-redaction.js';
 import { conditionsAssumedFalse } from '../assumed-conditions.js';
+import { selectIndexPosition } from '../intrinsic-resolver/context/refusals.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { canonicalJson } from './core.js';
@@ -13,8 +14,13 @@ import {
 } from './nested-outputs.js';
 
 export type ParameterInput =
-  | { kind: 'value'; value: unknown }
-  | { kind: 'secret' }
+  /** `spelled`: the text of the public reference whose value a parent passes. */
+  | { kind: 'value'; value: unknown; spelled?: unknown }
+  /**
+   * `spelled`: the text of a public parameter that holds a reference; absent for any secret value.
+   * `held`: a parent passes it, and an earlier cdkd passed the text of every reference in it.
+   */
+  | { kind: 'secret'; spelled?: unknown; passed?: true; held?: true }
   | { kind: 'unknown' };
 
 export interface MaskedInputSources {
@@ -27,6 +33,10 @@ export interface MaskedInputSources {
   ): Promise<{ value: unknown; secrets?: RecordedSecretValues; keepAsWritten?: boolean }>;
   childTemplate?: ChildTemplateLoader | undefined;
   passedSecretMacs?: PassedSecretMacSources | undefined;
+  /** Parameters whose parent passes the value of a public reference. */
+  passedPublic?: ReadonlySet<string> | undefined;
+  /** Keeps what an earlier cdkd kept as written where the text holds a public reference. */
+  asEarlier?: true;
 }
 
 export interface PassedSecretMacSources {
@@ -36,7 +46,7 @@ export interface PassedSecretMacSources {
     key: string;
     parameters: readonly string[];
     fingerprint: string;
-  }): Promise<'confirmed' | 'changed' | 'absent' | 'unavailable' | 'unusable'>;
+  }): Promise<'confirmed' | 'changed' | 'text' | 'absent' | 'unavailable' | 'unusable'>;
   member(
     parameters: readonly string[],
     fingerprint: string
@@ -71,7 +81,13 @@ export function carriesSecretValue(
   // cdkd writes the mask only as a whole leaf; `***` inside a cron or glob value is ordinary text.
   if (holdsMaskLeaf(value)) return true;
   const text = canonicalJson(value);
-  if (mentionsDynamicReference(text)) return true;
+  return mentionsDynamicReference(text) || holdsNeedle(text, corpora);
+}
+
+function holdsNeedle(
+  text: string,
+  corpora: ReadonlyArray<RecordedSecretValues | undefined>
+): boolean {
   for (const corpus of corpora) {
     if (corpus === undefined) continue;
     for (const needle of printingCorpusOf(corpus).keys()) {
@@ -80,6 +96,10 @@ export function carriesSecretValue(
     }
   }
   return false;
+}
+
+export function spellsReference(value: unknown): boolean {
+  return !holdsMaskLeaf(value) && mentionsDynamicReference(canonicalJson(value));
 }
 
 /**
@@ -93,6 +113,7 @@ export function parameterInputsFor(args: {
   nestedChild?: boolean;
   supplied?: Readonly<Record<string, unknown>> | undefined;
   passedClasses?: ReadonlyMap<string, PassedParameterClass> | undefined;
+  passedTexts?: ReadonlyMap<string, unknown> | undefined;
 }): { parameterInput: (name: string) => ParameterInput; bound: Record<string, unknown> } {
   const declared = isPlainObject(args.template.Parameters) ? args.template.Parameters : {};
   const values = args.values ?? {};
@@ -107,20 +128,43 @@ export function parameterInputsFor(args: {
     const value = values[name];
     const noEcho = isPlainObject(definition) && declaresNoEcho(definition);
     let secret = noEcho || carriesSecretValue(value, []);
-    if (!secret && args.nestedChild === true && args.supplied !== undefined) {
-      if (Object.hasOwn(args.supplied, name)) {
-        const passed = args.passedClasses?.get(name);
-        if (passed === 'unknown') {
-          inputs.set(name, { kind: 'unknown' });
-          continue;
-        }
-        if (passed !== 'clean') secret = true;
+    const fromParent =
+      args.nestedChild === true &&
+      args.supplied !== undefined &&
+      Object.hasOwn(args.supplied, name);
+    if (!secret && fromParent) {
+      const passed = args.passedClasses?.get(name);
+      if (passed === 'unknown') {
+        inputs.set(name, { kind: 'unknown' });
+        continue;
       }
+      if (passed !== 'clean') secret = true;
     }
     if (secret) {
-      inputs.set(name, { kind: 'secret' });
+      const passed =
+        args.nestedChild === true &&
+        (args.supplied === undefined || Object.hasOwn(args.supplied, name));
+      if (!noEcho && passed && args.passedTexts?.has(name)) {
+        inputs.set(name, {
+          kind: 'secret',
+          spelled: args.passedTexts.get(name),
+          passed: true,
+          ...(args.passedClasses?.get(name) === 'held' && { held: true as const }),
+        });
+      } else {
+        inputs.set(
+          name,
+          !noEcho && !passed && spellsReference(value)
+            ? { kind: 'secret', spelled: value }
+            : { kind: 'secret', ...(!noEcho && passed && { passed: true as const }) }
+        );
+      }
     } else {
-      inputs.set(name, { kind: 'value', value });
+      inputs.set(name, {
+        kind: 'value',
+        value,
+        ...(fromParent && args.passedTexts?.has(name) && { spelled: args.passedTexts.get(name) }),
+      });
       bound[name] = value;
     }
   }
@@ -155,9 +199,27 @@ export function isProven(part: InputForm): boolean {
 
 export type Taint = 'clean' | 'tainted' | 'unknown';
 
+/** `used` never reaches a record: it can follow the verdict of a condition over a secret. */
+export interface SpelledInput {
+  node: unknown;
+  /** Absent where a parent passes a secret whose reference it cannot name. */
+  text?: unknown;
+  used: boolean;
+}
+
 export interface Walk {
   /** Never set for a fingerprint. */
   tokensConcrete?: true;
+  /** Collects each kept input whose text holds a reference. */
+  spelled?: SpelledInput[];
+  /** Set below a part whose value the property does not take. */
+  unused?: true;
+  /** Counts such an input as concrete, for a caller that compares the collected texts. */
+  spelledConcrete?: true;
+  /** Counts a secret whose text an earlier cdkd sent as concrete. Never set for a fingerprint. */
+  heldConcrete?: true;
+  /** Puts the text in the form. Never set for the input fingerprint. */
+  spelledInForm?: true;
   sources: MaskedInputSources;
   resources: Record<string, unknown>;
   parameters: Record<string, unknown>;
@@ -166,6 +228,8 @@ export interface Walk {
   stackChain: ReadonlySet<string>;
   shared: NestedShared;
   covered?: ReadonlySet<string> | undefined;
+  /** Inside a function that builds a string: state can mask the whole of it. */
+  joined?: true;
 }
 
 export interface NestedShared {
@@ -382,7 +446,22 @@ export function mapReadClass(
   return carriesSecretValue(map, []) ? 'secret' : 'clean';
 }
 
-export async function resolvedInput(node: unknown, walk: Walk): Promise<InputForm> {
+function keptSpelled(node: unknown, text: unknown, walk: Walk): InputForm {
+  walk.spelled?.push({ node, text, used: walk.unused !== true });
+  return {
+    form: walk.spelledInForm === true ? text : node,
+    concrete: walk.spelledConcrete === true || walk.heldConcrete === true,
+  };
+}
+
+export async function resolvedInput(
+  node: unknown,
+  walk: Walk,
+  /** The value is recorded or template text, never an attribute the save may redact. */
+  isLookup = false,
+  /** The mapping entry as written: `value` has its public references resolved. */
+  entry?: unknown
+): Promise<InputForm> {
   let resolved: { value: unknown; secrets?: RecordedSecretValues; keepAsWritten?: boolean };
   try {
     resolved = await walk.sources.resolve(node);
@@ -390,6 +469,14 @@ export async function resolvedInput(node: unknown, walk: Walk): Promise<InputFor
     throw new UnknownInput();
   }
   if (resolved.keepAsWritten === true || carriesSecretValue(resolved.value, [resolved.secrets])) {
+    if (
+      isLookup &&
+      resolved.keepAsWritten !== true &&
+      spellsReference(resolved.value) &&
+      !holdsNeedle(canonicalJson(resolved.value), [resolved.secrets])
+    ) {
+      return keptSpelled(node, spellsReference(entry) ? entry : resolved.value, walk);
+    }
     return { form: node, concrete: false };
   }
   return { form: resolved.value, concrete: true };
@@ -408,11 +495,23 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
     const input = walk.sources.parameterInput(name);
     if (input.kind === 'unknown') throw new UnknownInput();
     if (input.kind === 'secret') {
-      return walk.covered?.has(name) === true
-        ? { form: node, concrete: false, proven: true }
-        : { form: node, concrete: false };
+      const part =
+        input.spelled !== undefined
+          ? keptSpelled(node, input.spelled, walk)
+          : { form: node, concrete: false };
+      if (input.passed === true && input.spelled === undefined) {
+        walk.spelled?.push({ node, used: walk.unused !== true });
+      }
+      if (input.passed === true) part.concrete = walk.heldConcrete === true && input.held === true;
+      return walk.covered?.has(name) === true ? { ...part, proven: true } : part;
     }
-    return { form: input.value, concrete: true };
+    if (input.spelled !== undefined) {
+      const kept = keptSpelled(node, input.spelled, walk);
+      if (walk.spelledInForm === true) return kept;
+    }
+    return walk.sources.asEarlier === true && walk.sources.passedPublic?.has(name) === true
+      ? { form: node, concrete: false }
+      : { form: input.value, concrete: true };
   }
   return { form: node, concrete: false };
 }
@@ -421,13 +520,120 @@ async function nameInput(name: string, node: unknown, walk: Walk): Promise<Input
  * Sequential on purpose: reads spend the shared step budget and memo, so they must run in template
  * order, not settle order.
  */
-async function inputForms(values: readonly unknown[], walk: Walk): Promise<InputForm[]> {
+async function inputForms(
+  values: readonly unknown[],
+  walk: Walk,
+  isUsed: (index: number) => boolean = () => true
+): Promise<InputForm[]> {
   const parts: InputForm[] = [];
-  for (const element of values) parts.push(await inputForm(element, walk));
+  for (const [i, element] of values.entries()) {
+    parts.push(await inputForm(element, isUsed(i) ? walk : { ...walk, unused: true }));
+  }
   return parts;
 }
 
-export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> {
+async function objectForm(
+  value: Record<string, unknown>,
+  walk: Walk,
+  isUsed?: (key: string) => boolean
+): Promise<InputForm> {
+  const keys = Object.keys(value);
+  const parts = await inputForms(
+    keys.map((k) => value[k]),
+    walk,
+    isUsed && ((i) => isUsed(keys[i]!))
+  );
+  return {
+    form: Object.fromEntries(keys.map((k, i) => [k, parts[i]!.form])),
+    concrete: parts.every((p) => p.concrete),
+    ...proof(walk, () => parts.every(isProven)),
+  };
+}
+
+/** The branch a condition over a secret takes; undefined counts both as used. */
+function secretVerdict(name: string, walk: Walk): boolean | undefined {
+  const conditions = walk.sources.conditions as Record<string, boolean> | undefined;
+  if (conditions === undefined || !Object.hasOwn(conditions, name)) return undefined;
+  if (conditionsAssumedFalse(conditions).has(name)) return undefined;
+  return typeof conditions[name] === 'boolean' ? conditions[name] : undefined;
+}
+
+async function selectArguments(operand: unknown, walk: Walk): Promise<InputForm> {
+  const [rawIndex, list] = Array.isArray(operand) && operand.length === 2 ? operand : [];
+  // `AWS::NoValue` drops an element, which moves the ones after it.
+  if (!Array.isArray(list) || canonicalJson(list).includes('AWS::NoValue')) {
+    return inputForm(operand, walk);
+  }
+  const index = await inputForm(rawIndex, walk);
+  const at = index.concrete ? selectIndexPosition(index.form) : undefined;
+  const elements = await inputForms(
+    list,
+    walk,
+    at === undefined || at >= list.length ? undefined : (i) => i === at
+  );
+  const parts = [index, ...elements];
+  return {
+    form: [index.form, elements.map((p) => p.form)],
+    concrete: parts.every((p) => p.concrete),
+    ...proof(walk, () => parts.every(isProven)),
+  };
+}
+
+/** A concrete input is its value, so a node left in a form is a kept one. */
+function keepsNode(form: unknown): boolean {
+  if (Array.isArray(form)) return form.some(keepsNode);
+  if (!isPlainObject(form)) return false;
+  return intrinsicKey(form) !== undefined || Object.values(form).some(keepsNode);
+}
+
+function entryAt(names: unknown, template: CloudFormationTemplate): unknown {
+  return (Array.isArray(names) ? names.slice(0, 3) : []).reduce<unknown>(
+    (at, name) => (isPlainObject(at) && Object.hasOwn(at, String(name)) ? at[String(name)] : ''),
+    template.Mappings
+  );
+}
+
+/** A lookup with a `DefaultValue`, which counts only where the mapping lacks the entry. */
+async function lookupArguments(operand: readonly unknown[], walk: Walk): Promise<InputForm> {
+  const names = await inputForms(operand.slice(0, 3), walk);
+  let found: unknown = names.every((p) => p.concrete) ? walk.sources.template.Mappings : undefined;
+  for (const { form } of names) {
+    const name = String(form);
+    found = isPlainObject(found) && Object.hasOwn(found, name) ? found[name] : undefined;
+  }
+  const collected = walk.spelled?.length;
+  const options = await inputForm(
+    operand[3],
+    found === undefined ? walk : { ...walk, unused: true }
+  );
+  // The form keeps the lookup as written, so it does not show the entry.
+  if (
+    found !== undefined &&
+    !options.concrete &&
+    (spellsReference(found) || walk.spelled?.length !== collected)
+  ) {
+    walk.spelled?.push({
+      node: { 'Fn::FindInMap': names.map((p) => p.form) },
+      text: found,
+      used: walk.unused !== true,
+    });
+  }
+  const parts = [...names, options];
+  return { form: parts.map((p) => p.form), concrete: parts.every((p) => p.concrete) };
+}
+
+/** A reference that is a whole leaf is compared by its text, which state shows. */
+function provesHeldReference(name: string, walk: Walk): boolean {
+  if (walk.joined === true || !Object.hasOwn(walk.parameters, name)) return false;
+  const input = walk.sources.parameterInput(name);
+  return input.kind === 'secret' && input.spelled !== undefined && input.passed !== true;
+}
+
+/** An earlier cdkd resolved a reference that a string it built held, and sent any other as text. */
+const BUILDS_TEXT: ReadonlySet<string | undefined> = new Set(['Fn::Join', 'Fn::Sub']);
+
+export async function inputForm(value: unknown, from: Walk): Promise<InputForm> {
+  let walk = from;
   if (typeof value === 'string') {
     return mentionsDynamicReference(value) && walk.tokensConcrete !== true
       ? { form: value, concrete: false, ...proof(walk, () => true) }
@@ -444,23 +650,21 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
   if (!isPlainObject(value)) return { form: value, concrete: true };
   const key = intrinsicKey(value);
   if (key === undefined) {
-    const entries = Object.keys(value);
-    const parts = await inputForms(
-      entries.map((k) => value[k]),
-      walk
-    );
-    return {
-      form: Object.fromEntries(entries.map((k, i) => [k, parts[i]!.form])),
-      concrete: parts.every((p) => p.concrete),
-      ...proof(walk, () => parts.every(isProven)),
-    };
+    return objectForm(value, walk);
   }
   const operand = value[key];
+  if (walk.heldConcrete === true && BUILDS_TEXT.has(key)) {
+    const { heldConcrete: _held, ...built } = walk;
+    walk = built;
+  }
   switch (key) {
-    case 'Ref':
-      return typeof operand === 'string'
-        ? nameInput(operand, value, walk)
-        : { form: value, concrete: false };
+    case 'Ref': {
+      if (typeof operand !== 'string') return { form: value, concrete: false };
+      const input = await nameInput(operand, value, walk);
+      return walk.covered !== undefined && provesHeldReference(operand, walk)
+        ? { ...input, proven: true }
+        : input;
+    }
     case 'Fn::GetAtt': {
       const target = getAttTarget(operand);
       if (target !== undefined && isNestedStackRow(target, walk)) {
@@ -489,8 +693,13 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
       const verdict = conditionInput(operand[0], walk);
       if (verdict === 'unknown') throw new UnknownInput();
       if (verdict === 'secret') {
-        const args = await inputForm(operand.slice(1), walk);
-        return { form: { [key]: [operand[0], ...(args.form as unknown[])] }, concrete: false };
+        const taken = secretVerdict(operand[0], walk);
+        const branches = await inputForms(
+          operand.slice(1),
+          walk,
+          taken === undefined ? undefined : (i) => i === (taken ? 0 : 1)
+        );
+        return { form: { [key]: [operand[0], ...branches.map((p) => p.form)] }, concrete: false };
       }
       return inputForm(verdict ? operand[1] : operand[2], walk);
     }
@@ -501,12 +710,17 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
         return { form: { [key]: args.form }, concrete: false };
       }
       const explicit = Array.isArray(operand) && isPlainObject(operand[1]) ? operand[1] : {};
-      const vars = await inputForm(explicit, walk);
+      const named = subPlaceholders(text);
+      const inner: Walk = { ...walk, joined: true };
+      const vars =
+        intrinsicKey(explicit) === undefined
+          ? await objectForm(explicit, inner, (name) => named.includes(name))
+          : await inputForm(explicit, inner);
       const placeholders: Array<[string, unknown]> = [];
       let concrete =
         vars.concrete && (walk.tokensConcrete === true || !mentionsDynamicReference(text));
       let proven = walk.covered !== undefined && isProven(vars) && !joinsReference(operand, walk);
-      for (const name of subPlaceholders(text)) {
+      for (const name of named) {
         if (Object.hasOwn(explicit, name)) continue;
         const dot = name.indexOf('.');
         const part =
@@ -544,13 +758,42 @@ export async function inputForm(value: unknown, walk: Walk): Promise<InputForm> 
     case 'Fn::GetStackOutput':
     case 'Fn::FindInMap':
     case 'Fn::GetAZs': {
-      const args = await inputForm(operand, walk);
-      if (!args.concrete) return { form: { [key]: args.form }, concrete: false };
-      const resolved = await resolvedInput(value, walk);
-      return resolved.concrete ? resolved : { form: { [key]: args.form }, concrete: false };
+      const args =
+        key === 'Fn::FindInMap' && Array.isArray(operand) && operand.length === 4
+          ? await lookupArguments(operand, walk)
+          : await inputForm(operand, walk);
+      if (
+        !args.concrete ||
+        (key === 'Fn::FindInMap' &&
+          walk.sources.asEarlier === true &&
+          spellsReference(entryAt(args.form, walk.sources.template)))
+      ) {
+        return { form: { [key]: args.form }, concrete: false };
+      }
+      // The parameters bound to a resolve leave out one that holds a reference.
+      if (walk.spelledConcrete === true && key === 'Fn::FindInMap' && keepsNode(args.form)) {
+        return { form: { [key]: args.form }, concrete: true };
+      }
+      const entry = key === 'Fn::FindInMap' ? entryAt(args.form, walk.sources.template) : undefined;
+      const resolved = await resolvedInput(value, walk, true, entry);
+      if (resolved.concrete || (walk.spelledInForm === true && resolved.form !== value)) {
+        return resolved;
+      }
+      const held =
+        key === 'Fn::FindInMap' &&
+        walk.joined !== true &&
+        mapReadClass(operand, walk.sources.template) === 'secret';
+      return {
+        form: { [key]: args.form },
+        concrete: false,
+        ...(held && proof(walk, () => true)),
+      };
     }
     default: {
-      const args = await inputForm(operand, walk);
+      const args = await (key === 'Fn::Select' ? selectArguments : inputForm)(operand, {
+        ...walk,
+        joined: true,
+      });
       return {
         form: { [key]: args.form },
         concrete: args.concrete,

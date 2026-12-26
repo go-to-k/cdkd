@@ -1,10 +1,14 @@
 import {
+  type CrossStackPreview,
+  markProducerTaint,
   type MovedValueInput,
   movedValueReader,
   previewProducerValues,
+  recordProducerPreview,
 } from '../../../analyzer/cross-stack-preview.js';
 import { isMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { producerReadsSecretFedName } from './cross-stack-taint.js';
 import { unknownConditionNames } from './parameters-conditions.js';
 import type { StackDiffResult } from './types.js';
 
@@ -13,21 +17,45 @@ const printable = (value: unknown): string =>
 
 type PreviewInput = Parameters<typeof previewProducerValues>[0];
 
+type OwnOutputs = { planned: MovedValueInput } & Pick<
+  PreviewInput,
+  | 'stackName'
+  | 'desiredOutputs'
+  | 'storedOutputs'
+  | 'holdsSecret'
+  | 'noEchoOutputs'
+  | 'readsUnknownPreview'
+>;
+
+/** Records what this stack's deploy gives the other stacks of the run. */
+export async function previewOutputsForOthers(
+  input: OwnOutputs & {
+    preview: CrossStackPreview | undefined;
+    record: boolean | undefined;
+    region: string;
+    resolve: (value: unknown) => Promise<unknown>;
+    secretFedNames: ReadonlySet<string> | undefined;
+    storedExportNames: readonly string[] | undefined;
+  }
+): Promise<void> {
+  const { preview, record, region, resolve, secretFedNames, planned, ...outputs } = input;
+  if (preview === undefined) return;
+  const readsSecretFed = producerReadsSecretFedName(secretFedNames);
+  const producer = {
+    ...planned,
+    ...outputs,
+    ...(readsSecretFed && { readsSecretFedName: readsSecretFed }),
+  };
+  if (record) await recordProducerPreview(preview, region, resolve, producer);
+  else if (readsSecretFed) await markProducerTaint(preview, resolve, producer);
+}
+
 /** Which outputs of this stack its deploy moves, for the parent row that reads them. */
 export function movedOutputsReader(
-  input: {
-    planned: MovedValueInput;
+  input: OwnOutputs & {
     declaredTemplate: CloudFormationTemplate;
     outputTemplateValues: Readonly<Record<string, unknown>>;
-  } & Pick<
-    PreviewInput,
-    | 'stackName'
-    | 'desiredOutputs'
-    | 'storedOutputs'
-    | 'holdsSecret'
-    | 'noEchoOutputs'
-    | 'readsUnknownPreview'
-  >
+  }
 ): StackDiffResult['movedOutputs'] {
   const { planned, declaredTemplate, outputTemplateValues, ...preview } = input;
   return (nestedOutputs, parentRow) => {

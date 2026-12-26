@@ -8,6 +8,7 @@
  * the everyday deploy never lists the state bucket.
  */
 
+import { NO_HELD_NOECHO } from '../../../src/deployment/held-noecho-references.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { exportNamesChanged, findAffectedExports, inRunStackKey, outputsDependOnPendingChanges } from '../../../src/deployment/export-change-guard.js';
 import {
@@ -244,6 +245,7 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
       lockManager: { listRetiringExports: vi.fn(async () => undefined) },
       stackRegion: 'us-east-1',
       logger: { debug: vi.fn(), warn: vi.fn() },
+      noEchoRun: { heldReferences: NO_HELD_NOECHO },
     } as unknown as DeployEngine;
     return { engine, listStacks };
   }

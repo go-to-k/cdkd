@@ -1,5 +1,6 @@
 import { holdsMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
 import { derivedSecretTextOf } from '../secret-redaction/consumed-references.js';
+import { derivedSecretCoordinatesOf } from '../secret-redaction/derived-secret-leaves.js';
 import {
   MIN_NEEDLE_LENGTH,
   containsCarriedSubFloorText,
@@ -9,6 +10,7 @@ import {
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
+  boundSpelledFingerprints,
   canonicalJson,
   FINGERPRINT_PREFIX,
   INPUT_FINGERPRINT_PREFIX,
@@ -23,6 +25,7 @@ import {
   everyOtherInputConcrete,
   everyOtherInputProven,
   maskedInputWalk,
+  type SpelledTexts,
 } from './nested-outputs.js';
 
 export type InputFingerprinter = (key: string) => Promise<string | undefined>;
@@ -30,7 +33,10 @@ export type InputFingerprinter = (key: string) => Promise<string | undefined>;
 export type BindingFingerprinter = InputFingerprinter & {
   binding(key: string): Promise<string | undefined>;
   form(key: string): Promise<unknown>;
-  concrete(key: string): Promise<boolean>;
+  /** `textsCompared`: the caller knows the reference texts the property reads did not move. */
+  concrete(key: string, textsCompared?: boolean): Promise<boolean>;
+  /** Digests of the reference texts the property's kept inputs stood for. */
+  spelled(key: string): Promise<SpelledTexts | undefined>;
   passedSecretBinding(
     key: string
   ): Promise<{ parameters: readonly string[]; fingerprint: string | undefined } | undefined>;
@@ -46,12 +52,18 @@ export type BindingFingerprinter = InputFingerprinter & {
  */
 export type PassedSecretVerdict = 'n/a' | 'confirmed' | 'changed' | 'none' | UnverifiedPassedSecret;
 
-export type UnverifiedPassedSecret = 'absent' | 'unavailable' | 'unusable';
+/** `'text'`: the record's MAC is of the reference's text, which names the same reference. */
+export type UnverifiedPassedSecret = 'text' | 'absent' | 'unavailable' | 'unusable';
 
 export function isUnverifiedPassedSecret(
   verdict: PassedSecretVerdict
 ): verdict is UnverifiedPassedSecret {
-  return verdict === 'absent' || verdict === 'unavailable' || verdict === 'unusable';
+  return (
+    verdict === 'text' ||
+    verdict === 'absent' ||
+    verdict === 'unavailable' ||
+    verdict === 'unusable'
+  );
 }
 
 export function inputFingerprinter(
@@ -59,7 +71,7 @@ export function inputFingerprinter(
   sources: MaskedInputSources,
   coveredFor?: (key: string) => ReadonlySet<string> | undefined
 ): BindingFingerprinter {
-  type Walked = Promise<{ fingerprint: string; form: unknown; proven: boolean } | undefined>;
+  type Walked = ReturnType<typeof maskedInputWalk>;
   const memo = new Map<string, Walked>();
   const walk = (key: string) => {
     let pending = memo.get(key);
@@ -102,13 +114,14 @@ export function inputFingerprinter(
   const fingerprinter = async (key: string) => (await walk(key))?.fingerprint;
   return Object.assign(fingerprinter, {
     form: async (key: string) => (await walk(key))?.form,
+    spelled: async (key: string) => (await walk(key))?.spelled,
     binding: async (key: string) => {
       const walked = await walk(key);
       return walked?.proven === true ? walked.fingerprint : undefined;
     },
-    concrete: async (key: string) =>
+    concrete: async (key: string, textsCompared = true) =>
       Object.hasOwn(templateProps, key) &&
-      (await everyOtherInputConcrete(templateProps[key], sources)),
+      (await everyOtherInputConcrete(templateProps[key], sources, textsCompared)),
     passedSecretBinding,
     passedSecretVerdict: async (key: string, record: unknown): Promise<PassedSecretVerdict> => {
       const bound = await passedSecretBinding(key);
@@ -180,6 +193,23 @@ export function possiblyMaskedKeys(
       (needle) => text.includes(needle) || text.includes(JSON.stringify(needle).slice(1, -1))
     );
   });
+}
+
+/** The keys the save may mask: by their value, or by the position of a piece of a secret. */
+export function maskableKeysOf(
+  templateProps: Record<string, unknown>,
+  resolvedProps: Record<string, unknown>,
+  secrets: RecordedSecretValues | undefined,
+  corpora: ReadonlyArray<RecordedSecretValues | undefined>
+): string[] {
+  const placed =
+    secrets === undefined ? [] : derivedSecretCoordinatesOf(templateProps, resolvedProps, secrets);
+  return [
+    ...new Set([
+      ...possiblyMaskedKeys(resolvedProps, corpora),
+      ...placed.map((coordinate) => String(coordinate[0])),
+    ]),
+  ];
 }
 
 export async function maskedInputFingerprintsFor(
@@ -376,9 +406,26 @@ export function withRebaselinedFingerprints<T extends object>(
     else next.push([key, value]);
     changed = true;
   }
-  return changed
-    ? { ...record, maskedPropertyInputFingerprints: Object.fromEntries(next) }
-    : record;
+  if (!changed) return record;
+  const references = (record as { maskedPropertyReferenceFingerprints?: unknown })
+    .maskedPropertyReferenceFingerprints;
+  return {
+    ...record,
+    maskedPropertyInputFingerprints: Object.fromEntries(next),
+    // Bound to the text alone until now: bound to the inputs, or the next diff finds none.
+    ...(isPlainObject(references) && {
+      maskedPropertyReferenceFingerprints: Object.fromEntries(
+        Object.entries(references).map(([key, value]) => {
+          const split = typeof value === 'string' ? splitReferenceFingerprint(value) : undefined;
+          return split !== undefined &&
+            Object.hasOwn(fingerprints, key) &&
+            split.binding === text.get(key)
+            ? [key, `${split.digest}+${fingerprints[key]}`]
+            : [key, value];
+        })
+      ),
+    }),
+  };
 }
 
 /**
@@ -403,7 +450,8 @@ export function withMaskedPropertyFingerprints(
   secrets?: RecordedSecretValues,
   noEchoParameterValues?: RecordedSecretValues,
   inputFingerprints?: Readonly<Record<string, string>>,
-  referenceFingerprints?: Readonly<Record<string, string>>
+  referenceFingerprints?: Readonly<Record<string, string>>,
+  spelledFingerprints?: Readonly<Record<string, string>>
 ): ResourceState {
   if (templateProps === undefined) return scrubbed;
   const corpora = [secrets, noEchoParameterValues].filter(
@@ -417,15 +465,18 @@ export function withMaskedPropertyFingerprints(
     maskedPropertyFingerprints: previous,
     maskedPropertyInputFingerprints: previousInputs,
     maskedPropertyReferenceFingerprints: previousReferences,
+    maskedPropertySpelledFingerprints: previousSpelled,
     ...rest
   } = scrubbed;
   let fingerprints: Record<string, string> | undefined;
   let inputs: Record<string, string> | undefined;
   let references: Record<string, string> | undefined;
+  let spelled = isPlainObject(previousSpelled) ? previousSpelled : undefined;
   if (written) {
     fingerprints = maskedPropertyFingerprintsFor(scrubbed.properties, templateProps);
     inputs = boundInputFingerprints(fingerprints, inputFingerprints);
     references = boundReferenceFingerprints(fingerprints, inputs, referenceFingerprints);
+    spelled = spelledFingerprints;
   } else {
     if (!isPlainObject(previous)) return scrubbed;
     if (corpora.length === 0) return scrubbed;
@@ -460,8 +511,10 @@ export function withMaskedPropertyFingerprints(
       }
     }
   }
+  const keptSpelled = boundSpelledFingerprints(new Map(Object.entries(inputs ?? {})), spelled);
   if (
     !written &&
+    JSON.stringify(keptSpelled) === JSON.stringify(previousSpelled) &&
     JSON.stringify(fingerprints) === JSON.stringify(previous) &&
     JSON.stringify(inputs) === JSON.stringify(previousInputs) &&
     JSON.stringify(references) === JSON.stringify(previousReferences)
@@ -473,6 +526,7 @@ export function withMaskedPropertyFingerprints(
     ...(fingerprints !== undefined && { maskedPropertyFingerprints: fingerprints }),
     ...(inputs !== undefined && { maskedPropertyInputFingerprints: inputs }),
     ...(references !== undefined && { maskedPropertyReferenceFingerprints: references }),
+    ...(keptSpelled !== undefined && { maskedPropertySpelledFingerprints: keptSpelled }),
   };
 }
 

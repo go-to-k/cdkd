@@ -289,8 +289,8 @@ describe('IntrinsicFunctionResolver — region-scoped lookup clients (issue #195
 
     it('resolves an AWS::SSM::Parameter::Value<> template default in the resolver region', async () => {
       installAmbient(AMBIENT_REGION);
-      prime(AMBIENT_REGION, 'GetParameterCommand', { Parameter: { Value: 'ami-virginia' } });
-      prime(STACK_REGION, 'GetParameterCommand', { Parameter: { Value: 'ami-tokyo' } });
+      prime(AMBIENT_REGION, 'GetParameterCommand', { Parameter: { Value: 'ami-virginia', Type: 'String' } });
+      prime(STACK_REGION, 'GetParameterCommand', { Parameter: { Value: 'ami-tokyo', Type: 'String' } });
 
       const template: CloudFormationTemplate = {
         Parameters: {

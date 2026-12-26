@@ -316,9 +316,7 @@ describe('cdkd diff masks a NoEcho parameter value it prints (#4049)', () => {
     expect(result.outputChanges[0]!.nameDisplay).toEqual({ kind: 'withheld' });
   });
 
-  it('leaves a NoEcho parameter fed a dynamic reference printed as its expression', async () => {
-    // `cdkd diff` prints a `{{resolve:...}}` reference as written; a nested
-    // input arrives here as one.
+  it('masks the reference a NoEcho parameter holds', async () => {
     const ref = '{{resolve:secretsmanager:prod/db:SecretString:user}}';
     const { backend } = backendOf();
     const result = await computeStackDiff(
@@ -332,7 +330,7 @@ describe('cdkd diff masks a NoEcho parameter value it prints (#4049)', () => {
     );
 
     expect(result.changes.get('A')?.propertyChanges).toEqual([
-      expect.objectContaining({ oldValue: 'old-value-1', newValue: ref }),
+      expect.objectContaining({ oldValue: '(previous NoEcho value)', newValue: '***' }),
     ]);
   });
 

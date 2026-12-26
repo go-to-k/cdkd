@@ -13,6 +13,10 @@ import {
   recordTaintedCrossStackValue,
   withDisplayScope,
 } from './intrinsic-resolver/display-taint.js';
+import {
+  parameterKeepsReferenceText,
+  resolveHeldReferences,
+} from './intrinsic-resolver/held-references.js';
 import { getLogger } from '../utils/logger.js';
 import { displayIdent } from '../utils/display-safe.js';
 import { removedSsmReason, type SsmWriteLookup } from './intrinsic-resolver/previewed-ssm.js';
@@ -229,9 +233,13 @@ export class IntrinsicFunctionResolver {
    * Used for parameters with type AWS::SSM::Parameter::Value<...>.
    * @internal
    */
-  async resolveSSMParameter(parameterName: string): Promise<string> {
+  async resolveSSMParameter(
+    parameterName: string
+  ): Promise<{ value: string; type: string | undefined }> {
     const previewed = this.previewedSsm?.(parameterName, true);
-    if (previewed?.kind === 'known') return previewed.value;
+    if (previewed?.kind === 'known') {
+      return { value: previewed.value, type: 'String' };
+    }
     if (previewed?.kind === 'removed') {
       throw markNonRetryable(
         new Error(removedSsmReason(displayIdent(parameterName), previewed.writerStack))
@@ -239,7 +247,7 @@ export class IntrinsicFunctionResolver {
     }
     const client = this.clients.clientsForRegion(this.explicitRegion).ssm;
     const response = await client.send(new GetParameterCommand({ Name: parameterName }));
-    return response.Parameter?.Value ?? '';
+    return { value: response.Parameter?.Value ?? '', type: response.Parameter?.Type };
   }
 
   /**
@@ -359,7 +367,13 @@ export class IntrinsicFunctionResolver {
       const value = await resolveRef(this, logicalId, context, () => {
         fromParameter = true;
       });
-      if (fromParameter && typeof value === 'string') {
+      if (!fromParameter) return value;
+      const resolved =
+        parameterKeepsReferenceText(context.template, logicalId) ||
+        context.heldNoEcho?.own.has(logicalId)
+          ? value
+          : await resolveHeldReferences(this, value, context, obj);
+      if (typeof value === 'string' && resolved === value) {
         recordLeafResolution(this, context, obj, {
           input: value,
           output: value,
@@ -368,7 +382,7 @@ export class IntrinsicFunctionResolver {
           parameterSpans: wholeReferenceSpans({ Ref: logicalId }, value),
         });
       }
-      return value;
+      return resolved;
     }
 
     if ('Fn::GetAtt' in obj) {
@@ -393,11 +407,11 @@ export class IntrinsicFunctionResolver {
     }
 
     if ('Fn::Select' in obj) {
-      return await resolveSelect(this, obj['Fn::Select'], context);
+      return await resolveSelect(this, obj['Fn::Select'], context, obj);
     }
 
     if ('Fn::Split' in obj) {
-      return await resolveSplit(this, obj['Fn::Split'] as [string, unknown], context);
+      return await resolveSplit(this, obj['Fn::Split'] as [string, unknown], context, obj);
     }
 
     if ('Fn::If' in obj) {
@@ -452,7 +466,8 @@ export class IntrinsicFunctionResolver {
       return await resolveFindInMap(
         this,
         obj['Fn::FindInMap'] as [unknown, unknown, unknown] | [unknown, unknown, unknown, unknown],
-        context
+        context,
+        obj
       );
     }
 

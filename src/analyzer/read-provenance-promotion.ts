@@ -5,6 +5,8 @@ import {
   referenceProvenanceOf,
   referenceTokensIn,
 } from '../deployment/reference-provenance-record.js';
+import { asGivenNow } from '../deployment/intrinsic-resolver/recorded-reference-routes.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../deployment/secret-redaction/nested-stack/parameter-tables.js';
 import { TemplateParser } from './template-parser.js';
 
 export interface ReadProvenanceSources {
@@ -115,13 +117,15 @@ export async function readProvenancePromotions(args: {
       };
       for (const id of upstreamIds) {
         const upstream = Object.hasOwn(records, id) ? records[id] : undefined;
-        join(recordedProvenanceOf(upstream, token)?.versions);
+        const entry = recordedProvenanceOf(upstream, token);
+        const now = upstream?.resourceType === NESTED_STACK_RESOURCE_TYPE;
+        join((now ? asGivenNow(entry) : entry)?.versions);
       }
       if (readsAnyParameter && sources?.inherited !== undefined) {
         join(sources.inherited.get(token)?.versions);
       }
       for (const bag of crossStackBags) {
-        if (Object.hasOwn(bag, token)) join(bag[token]?.versions);
+        if (Object.hasOwn(bag, token)) join(asGivenNow(bag[token])?.versions);
       }
       // No member holding the token's versions means NO verdict, not an empty set.
       if (!member) continue;

@@ -132,15 +132,20 @@ const DIFF_RECURSIVE_ORDER = [
   'printing.ts',
   'parameters-conditions.ts',
   'run-written-ssm.ts',
+  'ssm-readers.ts',
   'binding-refusals.ts',
   'orphan-splice.ts',
   'moved-outputs.ts',
   'moved-permissions.ts',
   'outputs-failure.ts',
   'noecho-macs.ts',
+  'noecho-notes.ts',
   'preview-record-heals.ts',
+  'preview-resent-updates.ts',
   'replace-resource-preview.ts',
   'allow-change.ts',
+  'naming-judges.ts',
+  'masked-for-display.ts',
   'compute-stack-diff.ts',
   'producer-states-from.ts',
   'secret-readers.ts',
@@ -5644,6 +5649,17 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
   });
 
   const TEMPLATE_KEY_EXPRESSIONS: ReadonlyArray<readonly [string, number, string]> = [
+    [
+      'src/deployment/deploy-engine/update/provision-update.ts',
+      1,
+      '`${logicalId}.${key}`, a Set of property names one deploy prints and never stores; a ' +
+        'logical id holds no `.`, so it is injective',
+    ],
+    [
+      'src/deployment/noecho-value-macs.ts',
+      1,
+      '`${SENT_TEXT}${name}`; the first half is one constant, whose `:` no parameter name holds',
+    ],
     [
       'src/provisioning/cloud-control/handler-settle.ts',
       1,

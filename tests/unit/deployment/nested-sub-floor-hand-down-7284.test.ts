@@ -5,6 +5,7 @@
  * scan's floor, so a gate on the bag's values alone handed the child nothing
  * and the child stored the secret in plaintext.
  */
+import { NO_HELD_NOECHO } from '../../../src/deployment/held-noecho-references.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 import {
   buildResolverContext,
@@ -66,7 +67,7 @@ describe("a child resource's resolver context inherits a bag holding only the ev
       stateBackend: {},
       resolver: { resolve: vi.fn() },
       secretsRun: () => ({}),
-      noEchoRun: () => ({}),
+      noEchoRun: () => ({ heldReferences: NO_HELD_NOECHO }),
       healBaseline: () => ({}),
       attributeHealer: () => ({ heal: vi.fn() }),
       recordedImports: () => [],

@@ -72,16 +72,16 @@ describe('every producer-to-consumer preview path (#7090)', () => {
     ]);
     expect(filesMatching(/\b(recordProducerPreview|markProducerTaint)\(/)).toEqual([
       'src/analyzer/cross-stack-preview.ts',
-      'src/cli/commands/diff-recursive/compute-stack-diff.ts',
+      'src/cli/commands/diff-recursive/moved-outputs.ts',
     ]);
     // Its one caller hands the node's secret-fed names to both writers.
     const caller = readFileSync(
-      join(ROOT, 'src/cli/commands/diff-recursive/compute-stack-diff.ts'),
+      join(ROOT, 'src/cli/commands/diff-recursive/moved-outputs.ts'),
       'utf8'
     );
     expect(caller).toContain('readsSecretFedName: readsSecretFed');
     expect(caller).toContain('producerReadsSecretFedName(secretFedNames)');
-    expect(caller.match(/\b(recordProducerPreview|markProducerTaint)\(crossStackPreview/g)).toHaveLength(2);
+    expect(caller.match(/\b(recordProducerPreview|markProducerTaint)\(preview,/g)).toHaveLength(2);
   });
 
   it('builds a preview only in the reader `cdkd diff` and `cdkd validate` share, and every node seeds its taint from it', () => {

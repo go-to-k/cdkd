@@ -287,6 +287,25 @@ describe('cdkd drift — secret dynamic references (issue #1914)', () => {
     expect(output).not.toContain(SECRET_PLAINTEXT);
   });
 
+  it.each([
+    ['a secret', SECRET_EXPR, SECRET_EXPR],
+    ['a public parameter', PUBLIC_SSM_VALUE, PUBLIC_SSM_EXPR],
+    ['a secret, encoded', SECRET_EXPR, Buffer.from(SECRET_EXPR).toString('base64')],
+  ])('reports that AWS holds the text of a reference to %s', async (_kind, recorded, live) => {
+    const bag = (value: string): Record<string, unknown> => ({
+      FunctionName: 'fn',
+      Environment: { Variables: { SECRET_PASSWORD: value, PLAIN: 'ok' } },
+    });
+    const resource = { ...lambdaResource(bag(recorded)), properties: bag(recorded) };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Consumer: resource }));
+    mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => bag(live) });
+    const { output } = await runDrift(['TestStack']);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(output).toContain('SECRET_PASSWORD');
+    expect(output).not.toContain(SECRET_PLAINTEXT);
+  });
+
   it('MASKS the previous version of a rotated secret instead of printing it', async () => {
     const ROTATED_AWAY = 'cdkd-previous-pw-000';
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
@@ -715,6 +734,21 @@ describe('cdkd drift — secret dynamic references (issue #1914)', () => {
     };
     expect(sent.Environment.Variables['SECRET_PASSWORD']).toBe(SECRET_PLAINTEXT);
     expect(JSON.stringify(sent)).not.toContain('{{resolve:');
+  });
+
+  it('--revert sends the value where AWS holds the text of the reference', async () => {
+    const update = vi.fn().mockResolvedValue({ physicalId: 'fn' });
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Consumer: lambdaResource() }));
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => awsEnv({ SECRET_PASSWORD: SECRET_EXPR }),
+      update,
+    });
+    await runDrift(['TestStack', '--revert', '--yes']);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0]![3]).toMatchObject({
+      Environment: { Variables: { SECRET_PASSWORD: SECRET_PLAINTEXT } },
+    });
   });
 
   it('--revert tells the provider nothing was removed (issue #1160)', async () => {

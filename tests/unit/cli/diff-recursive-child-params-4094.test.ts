@@ -68,6 +68,11 @@ function res(properties: Record<string, unknown>): ResourceState {
   };
 }
 
+/** This cdkd resolved the reference it took out of the parameter. */
+const RESOLVED = {
+  referenceProvenance: { [TOKEN]: { region: 'us-east-1', throughParameter: true as const } },
+};
+
 function st(resources: Record<string, ResourceState>, stackName: string): StackState {
   return { stackName, region: 'us-east-1', resources, outputs: {}, version: 6, lastModified: 0 };
 }
@@ -146,11 +151,12 @@ describe('cdkd diff --recursive resolves a child row against the parent bound pa
           Child: {
             ...res({ Parameters: { P: args.storedRowValue } }),
             resourceType: 'AWS::CloudFormation::Stack',
+            ...RESOLVED,
           },
         },
         'Root'
       ),
-      'Root~Child': st({ ChildRes: res({ Value: args.childValue }) }, 'Root~Child'),
+      'Root~Child': st({ ChildRes: { ...res({ Value: args.childValue }), ...RESOLVED } }, 'Root~Child'),
     });
     return buildDiffTree({
       stackName: 'Root',

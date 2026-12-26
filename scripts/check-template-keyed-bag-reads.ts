@@ -47,6 +47,7 @@ export const SCANNED_FILES: readonly string[] = [
   'src/deployment/intrinsic-resolver/dynamic-refs.ts',
   'src/deployment/intrinsic-resolver/dynamic-refs/log-twin-pass.ts',
   'src/deployment/intrinsic-resolver/dynamic-ref-lookups.ts',
+  'src/deployment/intrinsic-resolver/held-references.ts',
   'src/deployment/intrinsic-resolver/previewed-ssm.ts',
   'src/deployment/intrinsic-resolver/string-functions.ts',
   'src/deployment/intrinsic-resolver/sub.ts',
@@ -61,6 +62,7 @@ export const SCANNED_FILES: readonly string[] = [
   'src/deployment/intrinsic-resolver/masking-display.ts',
   'src/deployment/intrinsic-resolver/display-taint.ts',
   'src/deployment/intrinsic-resolver/stack-id-arn.ts',
+  'src/deployment/intrinsic-resolver/pseudo-parameter-values.ts',
   'src/analyzer/template-parser.ts',
 ];
 

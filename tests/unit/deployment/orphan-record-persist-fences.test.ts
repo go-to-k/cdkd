@@ -58,7 +58,10 @@ describe('orphans carry-through fence (#2934)', () => {
     // Compare with the scanned population, not a hand-picked floor, so no save literal can
     // silently drop out.
     const versionSites = source.split('version: STATE_SCHEMA_VERSION_CURRENT').length - 1;
-    const seeds = (source.match(/resources:\s*\{\}/g) ?? []).length;
+    const seeds = (
+      source.match(/version: STATE_SCHEMA_VERSION_CURRENT,[^{}]*resources:\s*\{\}/g) ?? []
+    ).length;
+    expect(seeds).toBeGreaterThan(0);
     expect(enumeratingLiterals().length).toBe(versionSites - seeds);
     expect(enumeratingLiterals().length).toBeGreaterThan(0);
   });

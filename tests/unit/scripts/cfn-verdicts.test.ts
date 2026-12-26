@@ -206,10 +206,6 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 1,
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
   },
-  'src/cli/commands/export/parameters.ts': {
-    hits: 1,
-    reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',
-  },
   'src/cli/commands/export/template-overlay.ts': {
     hits: 2,
     reason: 'retire-cfn-stack / import / export text describing what CloudFormation does with a changeset, not a cdkd refusal.',

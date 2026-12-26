@@ -116,6 +116,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'mask',
     why: '`cdkd scrub` masks leaves it cannot position.',
   },
+  'src/deployment/earlier-comparison.ts#settle': {
+    sites: 1,
+    kind: 'rename',
+    why: 'A create-only property an earlier cdkd found unchanged takes what a save of it writes today, with no send. `observedProperties` moves with it where AWS holds the text of a reference, so that drift reports it.',
+  },
   'src/deployment/pending-key-holds.ts#lostRotationRows': {
     sites: 1,
     kind: 'copy',
@@ -195,6 +200,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     sites: 1,
     kind: 'rename',
     why: 'Substitutes the revision a reader points at in its existing bag.',
+  },
+  'src/deployment/unsent-reference-heal.ts#healProperty': {
+    sites: 1,
+    kind: 'rename',
+    why: 'The text of a plain ssm reference becomes its public value where AWS already holds that value.',
   },
   'src/deployment/zoneless-db-instance-heal.ts#healZonelessDbInstanceRecords': {
     sites: 1,

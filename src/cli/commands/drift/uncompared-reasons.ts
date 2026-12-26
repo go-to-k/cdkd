@@ -83,8 +83,8 @@ export const UNCOMPARED_REASONS: Record<
   derivedSecret: {
     kind: 'unknown',
     phrase:
-      'only PARTIALLY compared: their state holds a value derived from a secret (an ' +
-      'Fn::Split piece, an Fn::Base64 encoding, an import from another stack) only as the redaction mask, which no re-run can clear',
+      'only PARTIALLY compared: their state holds a secret value, or one built from a secret (an ' +
+      'Fn::Split piece, an Fn::Base64 encoding, a join of several, an import from another stack) only as the redaction mask, which no re-run can clear',
   },
   secretInRecord: {
     kind: 'unknown',

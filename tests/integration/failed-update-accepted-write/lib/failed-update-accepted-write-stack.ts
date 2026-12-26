@@ -39,7 +39,9 @@ const awsManaged = (name: string): string => `arn:aws:iam::aws:policy/${name}`;
  * resources attach policies of their own to the same role, which no revert may touch. `rules` opens
  * one port and then fails on a rule AWS cannot parse, so AWS also refuses to undo that rule. `handler`
  * changes a custom resource together with its handler, whose new code puts an object in a bucket the
- * same deploy creates and then fails: only the handler empties that bucket again.
+ * same deploy creates and then fails: only the handler empties that bucket again. `masked` moves two
+ * encoded secrets of a second role: AWS takes the description and then refuses the tag's length, and
+ * state and the rollback journal hold `***` for every one of those values.
  */
 export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -51,6 +53,7 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
       rules: [],
       handler: [],
       third: ['AmazonSNSReadOnlyAccess'],
+      masked: [],
     };
     const mode = process.env.CDKD_TEST_MODE ?? 'base';
     const role = new iam.CfnRole(this, 'Role', {
@@ -144,6 +147,20 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
         ...(bucket && { Bucket: bucket.ref }),
       },
     });
+    const secret = (key: string): string =>
+      `{{resolve:secretsmanager:${process.env.CDKD_TEST_SECRET}:SecretString:${mode === 'masked' ? 'new' : 'old'}${key}::}}`;
+    const held = new cdk.CfnParameter(this, 'Held', { default: secret('Text') });
+    const masked = new iam.CfnRole(this, 'Masked', {
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' },
+        ],
+      },
+      description: cdk.Fn.base64(held.valueAsString),
+      tags: [{ key: 'cdkd-9209', value: cdk.Fn.base64(secret('Tag')) }],
+    });
+    new cdk.CfnOutput(this, 'MaskedName', { value: masked.ref });
     new cdk.CfnOutput(this, 'RoleName', { value: role.ref });
   }
 }

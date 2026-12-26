@@ -7,6 +7,7 @@ import {
 
 const FINGERPRINT_LAYOUT = 1;
 export const INPUT_FINGERPRINT_LAYOUT = 2;
+export const SPELLED_FINGERPRINT_LAYOUT = 1;
 
 export function canonicalJson(value: unknown): string {
   if (value === undefined) return 'null';
@@ -26,6 +27,7 @@ export const REFUSED_FINGERPRINT = 'refused:secret-in-template';
 export const FINGERPRINT_PREFIX = 'sha256:';
 export const INPUT_FINGERPRINT_PREFIX = 'inputs-sha256:';
 export const REFERENCE_FINGERPRINT_PREFIX = 'refs-sha256:';
+export const SPELLED_FINGERPRINT_PREFIX = 'spelled-sha256:';
 export const TEXT_HALF_SEPARATOR = '+';
 
 export function splitInputFingerprint(entry: string): { input: string; text: string | undefined } {
@@ -36,6 +38,24 @@ export function splitInputFingerprint(entry: string): { input: string; text: str
     input: entry.slice(0, at),
     text: text.startsWith(FINGERPRINT_PREFIX) ? text : undefined,
   };
+}
+
+/** Keeps the entries bound to the input fingerprint the same record holds. */
+export function boundSpelledFingerprints(
+  inputs: ReadonlyMap<string, string>,
+  spelled: Readonly<Record<string, unknown>> | undefined
+): Record<string, string> | undefined {
+  const entries = Object.entries(spelled ?? {}).filter((entry): entry is [string, string] => {
+    const [key, value] = entry;
+    const input = inputs.get(key);
+    return (
+      typeof value === 'string' &&
+      value.startsWith(SPELLED_FINGERPRINT_PREFIX) &&
+      input !== undefined &&
+      value.endsWith(`${TEXT_HALF_SEPARATOR}${input}`)
+    );
+  });
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 export function templateCarriesNeedle(

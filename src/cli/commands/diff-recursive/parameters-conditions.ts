@@ -119,19 +119,39 @@ export function warnMovedConditions(
   conditions: ReadonlySet<string>,
   stackName: string
 ): void {
-  const gated = [
-    ...Object.entries(template.Resources ?? {}),
-    ...Object.entries(template.Outputs ?? {}),
-  ]
+  const gated = gatedOn(template, conditions);
+  if (gated.length === 0) return;
+  logger.warn(
+    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a value the parent stack's deploy changes. This diff decides the condition on the current value, so the deploy may create or delete them.`
+  );
+}
+
+/**
+ * An earlier cdkd handed such a parameter the reference's text, so the deployed resources follow
+ * a comparison of that text. The diff reads no secret, so it cannot say which way it turns.
+ */
+export function warnConditionsOverResolvedText(
+  template: CloudFormationTemplate,
+  undecided: readonly string[],
+  parameters: readonly string[],
+  stackName: string
+): void {
+  if (parameters.length === 0) return;
+  const reading = unknownConditionNames(template, new Set(parameters));
+  const gated = gatedOn(template, new Set(undecided.filter((name) => reading.has(name))));
+  if (gated.length === 0) return;
+  logger.warn(
+    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a parameter that receives a secret or a hidden (NoEcho) value. An earlier cdkd compared the text of the {{resolve:...}} reference there; the deploy compares the value, as CloudFormation does, so it may create or delete them. This diff does not read the value and shows no such change.`
+  );
+}
+
+function gatedOn(template: CloudFormationTemplate, conditions: ReadonlySet<string>): string[] {
+  return [...Object.entries(template.Resources ?? {}), ...Object.entries(template.Outputs ?? {})]
     .filter(([, entry]) => {
       const condition = (entry as { Condition?: unknown } | undefined)?.Condition;
       return typeof condition === 'string' && conditions.has(condition);
     })
     .map(([name]) => name);
-  if (gated.length === 0) return;
-  logger.warn(
-    safeMsg`Stack ${displayStackName(stackName)}: ${gated.map((name) => displayIdent(name)).join(', ')} depend on a condition over a value the parent stack's deploy changes. This diff decides the condition on the current value, so the deploy may create or delete them.`
-  );
 }
 
 /**
@@ -156,6 +176,7 @@ export async function bindParametersAndConditions({
   intrinsicResolver,
   inheritedForResolver,
   inheritedSecrets,
+  hiddenParameters,
   parentUnresolvedParameters,
   attributeHealer,
   deployBinds,
@@ -169,6 +190,7 @@ export async function bindParametersAndConditions({
   intrinsicResolver: IntrinsicFunctionResolver;
   inheritedForResolver: RecordedSecretValues | undefined;
   inheritedSecrets: RecordedSecretValues | undefined;
+  hiddenParameters: ReadonlySet<string> | undefined;
   parentUnresolvedParameters: ReadonlySet<string> | undefined;
   attributeHealer: StaleAttributeHealer | undefined;
   /** False where the deploy runs no engine for this stack, so its refusals never surface. */
@@ -235,7 +257,12 @@ export async function bindParametersAndConditions({
       const bound = await intrinsicResolver.resolveParameters(
         { ...template, Parameters: { [name]: definition } },
         userParameters,
-        inheritedForResolver ? { inheritedSecrets: inheritedForResolver } : undefined
+        {
+          ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
+          ...(hiddenParameters && { hidden: hiddenParameters }),
+          // Its deploy does not run, so nothing refuses the value its resources were given.
+          ...(!deployBinds && { asDeployed: true as const }),
+        }
       );
       if (Object.hasOwn(bound, name)) templateParameters[name] = bound[name];
     } catch (error) {
@@ -516,4 +543,15 @@ function trustedConditionNames(
   const names = new Set<string>();
   for (const name of Object.keys(bag)) if (trusted(name, new Set())) names.add(name);
   return names;
+}
+
+export const conditionsWithout = (
+  conditions: Record<string, boolean>,
+  left: (name: string) => boolean
+): Record<string, boolean> =>
+  Object.fromEntries(Object.entries(conditions).filter(([name]) => !left(name)));
+
+export function once<T>(run: () => Promise<T>): () => Promise<T> {
+  let result: Promise<T> | undefined;
+  return () => (result ??= run());
 }
