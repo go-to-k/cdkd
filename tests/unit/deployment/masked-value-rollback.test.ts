@@ -51,7 +51,7 @@ interface Row {
   read: Read;
   attribute: 'Value' | 'Url';
   moved: 'piece' | 'version' | 'both';
-  undone: 'deploy' | 'later';
+  undone: 'deploy' | 'later' | 'revertFailed';
   readsBack: boolean;
 }
 type Pair = readonly [CloudFormationTemplate, CloudFormationTemplate | undefined];
@@ -132,12 +132,12 @@ async function undone(row: Row, kill: number | undefined): Promise<{ h: Harness;
   h.refused.add('W');
   if (row.undone === 'deploy') h.killedAtWrite = kill;
   const failed = await attempt(() =>
-    h.deploy(edited, { noRollback: row.undone === 'later' }, editedChild)
+    h.deploy(edited, { noRollback: row.undone !== 'deploy' }, editedChild)
   );
   expect(failed).not.toBe('');
-  if (row.undone === 'later') {
+  if (row.undone !== 'deploy') {
     h.killedAtWrite = kill;
-    await attempt(() => h.rollback());
+    await attempt(() => h.rollback({ revertFailed: row.undone === 'revertFailed' }));
   }
   const killed = h.wasKilled();
   h.killedAtWrite = undefined;
@@ -148,7 +148,7 @@ async function undone(row: Row, kill: number | undefined): Promise<{ h: Harness;
 const rows: Row[] = (['direct', 'output', 'parameter'] as const).flatMap((read) =>
   (['Value', 'Url'] as const).flatMap((attribute) =>
     (['piece', 'version', 'both'] as const).flatMap((moved) =>
-      (['deploy', 'later'] as const).flatMap((undone) =>
+      (['deploy', 'later', 'revertFailed'] as const).flatMap((undone) =>
         [true, false].map((readsBack) => ({ read, attribute, moved, undone, readsBack }))
       )
     )
