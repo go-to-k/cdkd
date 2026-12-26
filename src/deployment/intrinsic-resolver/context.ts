@@ -76,6 +76,12 @@ export interface ResolverContext {
   template: CloudFormationTemplate;
   resources: Record<string, ResourceState>;
   parameters?: Record<string, unknown>;
+  /** The texts `parameters` were bound from; Conditions read a Number parameter as its text. */
+  suppliedParameterTexts?: Readonly<Record<string, string>>;
+  /** Compared by `Fn::Equals` only, never served: it can hold a NoEcho parameter's text. */
+  heldParameterTexts?: ReadonlyMap<string, string | readonly string[]>;
+  /** Set by Conditions: each `Fn::Select` node's validated index, for `heldParameterTexts`. */
+  selectedPositions?: WeakMap<object, number>;
   conditions?: Record<string, boolean>;
   stateBackend?: S3StateBackend;
   stackName?: string;

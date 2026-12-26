@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 /**
  * CloudFormation Conditions example stack
@@ -52,6 +53,27 @@ export class ConditionsStack extends cdk.Stack {
     const productionWithVersioning = new cdk.CfnCondition(this, 'ProductionWithVersioning', {
       expression: cdk.Fn.conditionAnd(isProduction, shouldEnableVersioning),
     });
+
+    // CloudFormation compares a Number parameter as the text it was given: the JSON Default 0
+    // equals '0', and the Default '1.50' equals '1.50' but not '1.5'.
+    const replicasParam = new cdk.CfnParameter(this, 'Replicas', { type: 'Number', default: 0 });
+    const ratioParam = new cdk.CfnParameter(this, 'Ratio', { type: 'Number', default: '1.50' });
+    const numberArms: Array<[string, cdk.CfnParameter, string]> = [
+      ['ReplicasIsZero', replicasParam, '0'],
+      ['RatioAsGiven', ratioParam, '1.50'],
+      ['RatioCanonical', ratioParam, '1.5'],
+    ];
+    for (const [name, param, text] of numberArms) {
+      const condition = new cdk.CfnCondition(this, name, {
+        expression: cdk.Fn.conditionEquals(param.valueAsString, text),
+      });
+      const marker = new ssm.CfnParameter(this, `${name}Marker`, {
+        name: `/cdkd-integ/${this.stackName}/${name}`,
+        type: 'String',
+        value: text,
+      });
+      marker.cfnOptions.condition = condition;
+    }
 
     // Create a basic bucket (always created)
     const basicBucket = new s3.Bucket(this, 'BasicBucket', {

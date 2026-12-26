@@ -15533,6 +15533,7 @@
         "cfn-managed-dependency",
         "codecommit",
         "composite-stack",
+        "conditions",
         "conditions-and-if",
         "conditions-update-2",
         "context-test",
@@ -15738,6 +15739,9 @@
         ],
         "composite-stack": [
           "l2"
+        ],
+        "conditions": [
+          "l1"
         ],
         "conditions-and-if": [
           "l1"

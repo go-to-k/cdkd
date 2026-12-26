@@ -63,6 +63,10 @@ if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/n
   echo "FAIL: state already exists at ${STATE_KEY} - clean up first." >&2
   exit 1
 fi
+for name in ReplicasIsZero RatioAsGiven RatioCanonical; do
+  assert_gone "marker /cdkd-integ/${STACK}/${name} left by an earlier run - clean up first" \
+    aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
+done
 
 echo "==> Step 1: deploy (default params: Environment=Development, EnableVersioning=false)"
 set +e
@@ -92,6 +96,17 @@ if [ -z "${BASIC_BUCKET}" ]; then
 fi
 echo "    OK: basic bucket present (${BASIC_BUCKET})"
 
+echo "==> Step 3b (LOAD-BEARING, #9253): Number-parameter conditions compare the text CloudFormation compares"
+for name in ReplicasIsZero RatioAsGiven; do
+  if ! aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}" >/dev/null 2>&1; then
+    echo "FAIL: ${name}Marker missing: its Fn::Equals on a Number parameter is true in CloudFormation" >&2
+    exit 1
+  fi
+done
+assert_gone "RatioCanonicalMarker exists: CloudFormation compares the Default '1.50', which is not '1.5'" \
+  aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/RatioCanonical"
+echo "    OK: Number parameters compared by their text"
+
 echo "==> Step 4: destroy"
 set +e
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -110,7 +125,11 @@ assert_gone "state file still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "basic bucket ${BASIC_BUCKET} still exists after destroy" \
   aws s3api head-bucket --bucket "${BASIC_BUCKET}"
-echo "    OK: 0 orphans (state + basic bucket all gone)"
+for name in ReplicasIsZero RatioAsGiven; do
+  assert_gone "${name}Marker still exists after destroy" \
+    aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
+done
+echo "    OK: 0 orphans (state, basic bucket and markers all gone)"
 
 echo ""
 echo "==> conditions test passed: Fn::If suppressed the production bucket, basic bucket created + destroyed clean, 0 orphans"

@@ -6,6 +6,7 @@
 import { DescribeStacksCommand, type CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import { coerceParameterTypedValue } from '../../deployment/intrinsic-function-resolver.js';
 import { ssmResolvedValueType } from '../../utils/parameter-types.js';
+import { rawParameterValues } from '../../deployment/parameter-constraints.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 
 interface WarnLogger {
@@ -46,10 +47,22 @@ export class DeployedParameters {
     return new DeployedParameters(undefined);
   }
 
-  /** For an SSM-typed parameter compare the resolved value: `ParameterValue` is only the SSM key. */
-  provablyEquals(name: string, type: unknown, bound: unknown): boolean {
+  /**
+   * An SSM-typed parameter compares the resolved value (`ParameterValue` is only the key); a Number
+   * also its text, `boundText`, which Conditions compare.
+   */
+  provablyEquals(name: string, type: unknown, bound: unknown, boundText?: string): boolean {
     const entry = this.#entries?.get(name);
     if (entry === undefined || typeof type !== 'string') return false;
+    if ((type === 'Number' || type === 'List<Number>') && boundText !== undefined) {
+      const members = (text: string): string[] => text.split(',').map((item) => item.trim());
+      if (typeof entry.value !== 'string') return false;
+      const sameText =
+        type === 'Number'
+          ? entry.value === boundText
+          : members(entry.value).join(',') === members(boundText).join(',');
+      if (!sameText) return false;
+    }
     const ssmType = type.startsWith('AWS::SSM::Parameter::Value');
     const deployed = ssmType ? entry.resolvedValue : entry.value;
     if (typeof deployed !== 'string') return false;
@@ -137,6 +150,8 @@ export function divergentParameterNames(
   inheritedSecretParameters: ReadonlySet<string> = new Set()
 ): Set<string> {
   const divergent = new Set<string>();
+  // The import binds each parameter's Default.
+  const boundTexts = rawParameterValues(template, undefined);
   const declared = template.Parameters;
   if (declared === undefined || declared === null || typeof declared !== 'object') {
     return divergent;
@@ -159,7 +174,10 @@ export function divergentParameterNames(
       divergent.add(name);
       continue;
     }
-    if (!Object.hasOwn(bound, name) || !deployed.provablyEquals(name, type, bound[name])) {
+    if (
+      !Object.hasOwn(bound, name) ||
+      !deployed.provablyEquals(name, type, bound[name], boundTexts.get(name))
+    ) {
       divergent.add(name);
     }
   }

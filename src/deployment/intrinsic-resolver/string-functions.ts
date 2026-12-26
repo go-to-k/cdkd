@@ -250,6 +250,7 @@ export async function resolveSelect(
     );
   }
 
+  context.selectedPositions?.set(selectSource, position);
   const { value: resolvedList, ...from } = await resolveKeepingHeldText(resolver, list, context);
 
   if (!Array.isArray(resolvedList)) {
