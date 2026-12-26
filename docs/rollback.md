@@ -77,7 +77,8 @@ command if `cdkd drift` reports it.
 | Not touched the resource | Leaves it alone |
 
 When the rollback does not restore a replaced resource (its reversal failed or
-was refused, a copy that stays keeps its new one, or `--orphan` names it), a
+was refused, a copy the rollback keeps still reads its new one, or `--orphan`
+names it), a
 resource whose previous properties name that resource's old copy is not set
 back either: cdkd sends nothing for it and leaves it as the deploy made it,
 rather than point it at a copy that is not there. While the replacement's

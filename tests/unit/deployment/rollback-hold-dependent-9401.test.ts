@@ -105,14 +105,15 @@ describe('the hold converges', () => {
     );
   });
 
-  it("a later reversal reading L's new copy keeps it, since L stays on it", async () => {
+  it("L stays on its forward record, beside T's new copy it reads", async () => {
     const run = await runHold({
       target: 'delete-first',
       mode: 'held',
       dependent: 'recreate',
     });
     expect(run.live.has('l-new')).toBe(true);
-    expect(run.state['L']?.dependencies).toEqual(['T']);
+    expect(run.live.has('t-new')).toBe(true);
+    expect(run.state['L']).toMatchObject({ physicalId: 'l-new', dependencies: ['T'] });
   });
 });
 
@@ -125,6 +126,8 @@ describe('a failed op whose old configuration names T', () => {
         dependent,
       });
       expect(run.calls.filter((c) => c === 'update L' || c === 'create L')).toEqual([]);
+      // Not even a read: the refusal settles before the check for a resource deleted outside.
+      expect(run.calls.filter((c) => c.startsWith('read l-'))).toEqual([]);
       expect(run.failedFailures).toBe(1);
       expect(run.failedRemaining.map((op) => op.logicalId)).toEqual(['L']);
       expect(run.warnings).toContainEqual(

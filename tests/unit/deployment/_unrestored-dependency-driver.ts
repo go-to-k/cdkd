@@ -251,9 +251,12 @@ export async function runHold(sc: HoldScenario): Promise<HoldRun> {
       calls.push(`update ${logicalId}`);
       return { physicalId, wasReplaced: false };
     }),
-    readCurrentState: vi.fn(async (physicalId: string) =>
-      live.has(physicalId) ? { DisplayName: physicalId.replace(/-2$/, '') } : RESOURCE_NOT_FOUND
-    ),
+    readCurrentState: vi.fn(async (physicalId: string) => {
+      calls.push(`read ${physicalId}`);
+      return live.has(physicalId)
+        ? { DisplayName: physicalId.replace(/-2$/, '') }
+        : RESOURCE_NOT_FOUND;
+    }),
   };
   const logger = {
     debug: () => undefined,
