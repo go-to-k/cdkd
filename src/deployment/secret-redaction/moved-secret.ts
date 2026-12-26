@@ -286,6 +286,8 @@ export function movedSecretTest(
     const value = valueAt(resolved[key], path);
     return typeof value === 'string' && value !== '' && !isSecretText(value) ? value : undefined;
   };
+  const isShared = (text: string): boolean =>
+    publicTokens?.has(text) === true || COMMON_VALUE.test(text);
   /** By property, the known values that are missing from their places. */
   const gone = new Map<string, string[]>();
   /** By property, what a new text there must not hold: encodings and other texts of a known value. */
@@ -296,9 +298,10 @@ export function movedSecretTest(
   /** Nothing tells a part of a value that left its place, or that a list has, from a new text. */
   const addWhole = (key: string, value: string, leaf: string): void => {
     for (const own of new Set([value, ...referenceValuesIn(leaf, value)])) {
-      if (publicTokens?.has(own) === true || COMMON_VALUE.test(own)) continue;
+      if (isShared(own) || wholes.get(key)?.includes(own) === true) continue;
       add(wholes, key, [own]);
-      add(traces, key, [own, ...membersOf(own)]);
+      const members = [...new Set(membersOf(own))].filter((member) => !isShared(member));
+      add(traces, key, [own, ...members, ...members.flatMap(encodingsOf)]);
     }
   };
   const lose = (key: string, value: string, leaf: string): void => {
@@ -441,8 +444,6 @@ export function movedSecretTest(
     );
     const isPublic = (leaf: Leaf): boolean =>
       textsOf(key).has(leaf.text) || (!leaf.isKey && respelled.has(foldedAt(leaf)));
-    const isShared = (text: string): boolean =>
-      publicTokens?.has(text) === true || COMMON_VALUE.test(text);
     const fresh = live.filter(
       (leaf) =>
         !isPublic(leaf) &&

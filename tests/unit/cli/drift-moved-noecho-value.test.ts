@@ -1855,6 +1855,11 @@ describe('a secret that left its key in AWS', () => {
       edit(h, (live) => LEFT[left]!(block(live['Own']), key));
       return { h, state, put: (text: unknown) => edit(h, (live) => add(live['Own'], text)) };
     };
+    /** A member of a secret document in other texts. */
+    const encoded = (part: string): string[] => {
+      const inBase64 = ['', ':', 'u:'].map((before) => Buffer.from(`${before}${part}`).toString('base64'));
+      return [`db://u:${part}@h`, ...inBase64, `Basic ${Buffer.from(`user:${part}`).toString('base64')}`, `https://h/?p=${encodeURIComponent(part)}&x=1`];
+    };
     const acceptedFrom = async (h: MovedHarness, state: StackState): Promise<StackState> => {
       await drift(h, state, ['--accept', '--yes']);
       return mockSaveState.mock.calls.at(-1)?.[2] ?? state;
@@ -1885,7 +1890,7 @@ describe('a secret that left its key in AWS', () => {
       const isShort = kind.startsWith('short');
       const isAnywhere = left !== 'at its place' || place.startsWith('a list');
       const texts = isShort ? [secret, ...(isAnywhere ? [`w ${secret} w`] : []), Buffer.from(secret).toString('base64')] : [secret, `w ${secret} w`, Buffer.from(secret).toString('base64'), Buffer.from(`u:${secret}`).toString('base64'), encodeURIComponent(secret)];
-      for (const text of [...texts, ...(isAnywhere ? parts.flatMap((part) => [part, ...(kind === 'a whole document' ? [`db://u:${part}@h`] : [])]) : [])]) {
+      for (const text of [...texts, ...(isAnywhere ? parts.flatMap((part) => [part, ...(kind === 'a whole document' ? encoded(part) : [])]) : [])]) {
         const { h, state, put } = await setUp(place, kind, left);
         put(text);
         const { output } = await verdictOf(h, state);
@@ -1893,6 +1898,25 @@ describe('a secret that left its key in AWS', () => {
         const saved = await acceptedFrom(h, state);
         expect(shows([saved.resources['R'], log.lines], JSON.stringify(text).slice(1, -1)), `save ${text}`).toBe(false);
       }
+    });
+
+    it.each(['removed', 'changed'])('%s: accepts no key name that holds a member of a secret document, and no encoding of one with odd characters', async (left) => {
+      const odd = 'p@ss w/rd+"q"&é';
+      VALUES['document'] = JSON.stringify({ user: 'document-user', deep: [{ password: odd }], on: 'true' });
+      const names = ['document-user', 'k-document-user', Buffer.from('document-user').toString('base64')];
+      const texts = [odd, `w ${odd} w`, ...encoded(odd), JSON.stringify({ a: odd }), Buffer.from(`??>${odd}`).toString('base64url')];
+      for (const own of [...names.map((name) => ({ [name]: 'x' })), ...texts]) {
+        const { h, state, put } = await setUp('map', 'a whole document', left);
+        put(own);
+        const needle = JSON.stringify(typeof own === 'string' ? own : Object.keys(own)[0]).slice(1, -1);
+        const { output } = await verdictOf(h, state);
+        expect(shows(output, needle), `print ${needle}`).toBe(false);
+        const saved = await acceptedFrom(h, state);
+        expect(shows([saved.resources['R'], log.lines], needle), `save ${needle}`).toBe(false);
+      }
+      const { h, state, put } = await setUp('map', 'a whole document', left);
+      put('is true');
+      expect(shows((await acceptedFrom(h, state)).resources['R'], 'is true')).toBe(true);
     });
 
     // Where another text took the place, nothing tells that it is not the older value.

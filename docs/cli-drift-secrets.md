@@ -287,11 +287,19 @@ shown as it is. cdkd reads the value AWS holds there, so a copy of it is
 withheld too, also in another property.
 
 Drift resolves a `{{resolve:...}}` reference, so it knows the value also when its
-place is empty or holds another text. It withholds only the texts that hold the
-value or its base64 or URL encoding and, where the place is empty or changed or
-is in a list, those that hold a part of the value. While the value stands at its
-place in a map, a copied part is not detected: the `password` member of a JSON
-secret under a new key is printed, and `--accept` saves it in the clear.
+place is empty or holds another text. It withholds only these new texts and key
+names of the same top-level property:
+
+- A text that holds the value, or its base64, URL or JSON encoding.
+- Where the place is empty or changed, or is in a list, also a text of 4
+  characters or more that is itself a part of the value. If the value is a JSON
+  document, also a text that holds one of its members of 4 characters or more, or
+  the base64, URL or JSON encoding of that member.
+
+Other forms are printed, and `--accept` saves them in the clear: a part of a value
+that is no JSON document inside a longer text or encoded, or another encoding,
+such as hex. While the value stands at its place in a map, so is any copied part,
+such as the `password` member of a JSON secret under a new key.
 
 `--accept` saves the other texts of the property, and declines only the removal
 of the reference. The rule for an empty place still applies where the value may
