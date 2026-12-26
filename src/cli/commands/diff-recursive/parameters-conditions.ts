@@ -455,7 +455,7 @@ export async function bindParametersAndConditions({
       warnOfRefusal(
         logger,
         stackName,
-        `${message}. \`cdkd deploy\` refuses this template${deployBinds && isSelectOutOfBounds(error) && !isSelectIndexRefusal(error) ? ' unless a value it settles later changes the list' : ''}.`
+        `${message}. \`cdkd deploy\` refuses this template${deployBinds && isSelectOutOfBounds(error) ? ` unless a value it settles later changes the ${isSelectIndexRefusal(error) ? 'index' : 'list'}` : ''}.`
       );
     } else if (!isConditionSectionRefusal(error)) {
       logger.debug(message);

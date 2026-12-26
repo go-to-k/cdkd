@@ -412,7 +412,7 @@ describe('cdkd diff does not block on what it cannot know (#8903)', () => {
     expect(warns.join('\n')).toContain('`cdkd deploy` refuses this template unless a value it settles later');
   });
 
-  it('names no later value for an index text no value can make an integer (#9402)', async () => {
+  it('names the index, not the list, when a later value can change an index text (#9402)', async () => {
     const template = as({
       ...onP,
       Conditions: { ...onP.Conditions, S: equals({ 'Fn::Select': [{ 'Fn::Join': ['', [{ Ref: 'P' }, '.0']] }, ['a', 'b']] }, 'a') },
@@ -421,7 +421,8 @@ describe('cdkd diff does not block on what it cannot know (#8903)', () => {
     warns.length = 0;
     await diff(template, UNSETTLED_P);
     expect(warns.join('\n')).toContain('is not an integer');
-    expect(warns.join('\n')).not.toContain('unless a value it settles later');
+    expect(warns.join('\n')).toContain('unless a value it settles later changes the index');
+    expect(warns.join('\n')).not.toContain('changes the list');
   });
 
   it('judges an output by the stack id a recorded stack keeps', async () => {
