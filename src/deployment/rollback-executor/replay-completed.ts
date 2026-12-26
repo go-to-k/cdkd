@@ -140,7 +140,12 @@ export async function replayRollbackUnbound(
   } = {}
 ): Promise<RollbackReplayResult> {
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
-  const movedView: ReplayMoves = replayMovesOf(revisionMoves);
+  // Includes the automatic rollback's own listed copies, which it holds outside state.
+  const movedView: ReplayMoves = replayMovesOf(revisionMoves, () =>
+    (options.listedCopies?.() ?? [...(ctx.supersededResources ?? []), ...recordedSuperseded])
+      .map((entry) => entry?.state?.physicalId)
+      .filter((id): id is string => typeof id === 'string')
+  );
   const operations = journaled.map((op) => withRecreatedId(op, stateResources, movedView));
   const orphanLogicalIds = options.orphanLogicalIds ?? new Set<string>();
   const inlinePolicyWriters = options.inlinePolicyWriters ?? new RollbackInlinePolicyWriters();

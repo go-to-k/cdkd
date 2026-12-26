@@ -92,14 +92,12 @@ Five of these rows have more to them:
 - **Updated.** When the record now names another copy of the resource, because
   a later failed deploy replaced it and that deploy's rollback kept the new
   copy, the update is skipped with a warning and the run exits 2: the newer
-  copy stays recorded as it is. A copy this rollback re-created from the old
-  record is restored as usual.
+  copy stays recorded as it is. A copy this same run re-created from the old
+  record is restored as usual; a re-run after an interrupted or failed
+  rollback skips it with the same warning.
 - **Replaced.** The old resource is usually still in AWS, because its delete
   waits for the deploy to succeed, so it comes back with its data. One deleted
-  right away, or deleted first, comes back empty. A retained old resource whose
-  record now names a copy this rollback did not re-create, or is gone, is not
-  re-adopted: the step fails and the journal is kept, since it is that
-  resource's only record. See
+  right away, or deleted first, comes back empty. See
   [Reversing a replacement](cli-rollback-limitations.md#reversing-a-replacement).
 - **Deleted.** A deleted resource cannot be restored, as under CloudFormation.
   A deploy runs its deletes after its creates and updates, so a typical

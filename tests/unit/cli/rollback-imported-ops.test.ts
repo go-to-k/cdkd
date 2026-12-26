@@ -641,34 +641,40 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
     expect(infoLines().some((l) => l.includes('Topic') && l.includes('physical id changed'))).toBe(true);
   });
 
-  // ...while the copy a newer segment's reverse-replacement re-created, whose
-  // record says so (`recreatedFrom`), is reverted.
-  it('no mark: an in-place UPDATE whose id a reverse-replacement re-created is still reverted', async () => {
+  // ...while the copy the newer segment's reverse-replacement re-creates in the same run is the
+  // older op's: that re-create's own result ties it to the op's id.
+  it('no mark: an in-place UPDATE whose copy this run re-created is still reverted', async () => {
     const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
-    const recreated = 'arn:aws:sns:us-east-1:123456789012:topic-recreated-0002';
-    install(
-      {
-        Topic: {
-          ...topicRecord('deployed'),
-          physicalId: recreated,
-          recreatedFrom: { from: before, to: recreated },
-        },
-      },
-      [{ operations: [inPlaceUpdate(before)] }]
-    );
+    const newer = 'arn:aws:sns:us-east-1:123456789012:topic-newer-0002';
+    const recreated = 'arn:aws:sns:us-east-1:123456789012:topic-recreated-0003';
+    provider.create.mockResolvedValue({ physicalId: recreated, attributes: {} });
+    provider.update.mockImplementation(async (_l: string, physicalId: string) => ({
+      physicalId,
+      wasReplaced: false,
+    }));
+    const replacement = {
+      ...inPlaceUpdate(newer),
+      previousState: { ...topicRecord('deployed'), physicalId: before },
+      wasReplaced: true,
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: true,
+    };
+    install({ Topic: { ...topicRecord('deployed'), physicalId: newer } }, [
+      { operations: [inPlaceUpdate(before)] },
+      { operations: [replacement] },
+    ]);
 
     const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
 
     expect(thrown).toBeUndefined();
+    expect(provider.create).toHaveBeenCalledTimes(1);
     expect(provider.update).toHaveBeenCalledTimes(1);
     expect(provider.update.mock.calls[0]![1]).toBe(recreated);
-    // The plan preview reads the same evidence.
-    expect(infoLines().some((l) => l.startsWith('  - revert   Topic'))).toBe(true);
   });
 
-  // Two kept segments over a copy whose record carries no `recreatedFrom` (one an older cdkd
-  // wrote, or another attempt's copy): nothing proves the copy is either op's, so neither acts.
-  it('two kept segments: neither acts on a copy no re-create stamp ties to it', async () => {
+  // A re-run after a run that re-created the copy and stopped before it popped the newer segment:
+  // the re-create's evidence lived only in that run, so neither segment acts (#9445).
+  it('two kept segments over a copy no re-create of this run made: neither acts', async () => {
     const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
     const newer = 'arn:aws:sns:us-east-1:123456789012:topic-newer-0002';
     const recreated = 'arn:aws:sns:us-east-1:123456789012:topic-recreated-0003';

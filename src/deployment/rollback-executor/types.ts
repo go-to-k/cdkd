@@ -234,8 +234,6 @@ export interface RollbackPlanItem extends PlannedRoute {
   keptNewKeyCommand?: string;
   /** Readers whose revert is refused for the new key's secret: the new key stays the record. */
   keyStaysForReaders?: string[];
-  /** A skip the replay turns into a failure keeping the journal: the only record of a retained old copy. */
-  retainedCopyUnowned?: true;
 }
 
 /**

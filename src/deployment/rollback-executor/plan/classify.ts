@@ -4,7 +4,6 @@ import type { ResourceState } from '../../../types/state.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import { CdkdError } from '../../../utils/error-handler.js';
-import { recreatedFromOp } from '../recreated-from.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import {
   type OldTypeSources,
@@ -105,12 +104,23 @@ export interface ReplayMoves {
   withMoves: (record: ResourceState) => Record<string, unknown>;
   movedTo: (physicalId: string) => string | undefined;
   isMoveTarget: (physicalId: string) => boolean;
+  /**
+   * The copy a re-create of THIS run made from `physicalId` for `logicalId`: what ties another id
+   * to an older op. Never a held or refused reversal's re-point move (#9435).
+   */
+  ownedTo: (logicalId: string, physicalId: string) => string | undefined;
+  /** Record a re-create's own result, when it succeeds. */
+  noteRecreated?: (
+    stateResources: Record<string, ResourceState>,
+    recreated: { logicalId: string; fromId: unknown; createdId: unknown; replacedId: unknown }
+  ) => void;
 }
 
-export const NO_MOVES: ReplayMoves = {
+const NO_MOVES: ReplayMoves = {
   withMoves: (record) => record.properties,
   movedTo: () => undefined,
   isMoveTarget: () => false,
+  ownedTo: () => undefined,
 };
 
 function recreatedNewCopy(
@@ -121,7 +131,7 @@ function recreatedNewCopy(
   return (
     op.properties !== undefined &&
     typeof op.physicalId === 'string' &&
-    recreatedFromOp(op, current) &&
+    moves.movedTo(op.physicalId) === current.physicalId &&
     current.resourceType === op.resourceType &&
     deepEqual(moves.withMoves(current), moves.withMoves({ ...current, properties: op.properties }))
   );
@@ -337,8 +347,6 @@ export function classifyRollbackOp(
     if (op.physicalId !== undefined && current.physicalId !== op.physicalId) {
       if (
         sameTypeAsOld &&
-        // A third copy is the old one put back only if a rollback re-created it from it (#9435).
-        recreatedFromOp({ physicalId: op.previousState!.physicalId }, current) &&
         (deepEqual(current.properties, op.previousState!.properties) ||
           ((moves.movedTo(op.previousState!.physicalId) === current.physicalId ||
             moves.isMoveTarget(current.physicalId)) &&
@@ -353,7 +361,7 @@ export function classifyRollbackOp(
     const retained = op.oldResourceRetained ?? op.previousState!.updateReplacePolicy === 'Retain';
     return retained ? 'reverse-replacement-readopt' : 'reverse-replacement';
   }
-  if (staleInPlaceId(op, current)) return 'skip-mismatch';
+  if (staleInPlaceId(op, current, moves)) return 'skip-mismatch';
   if (
     op.previousState &&
     deepEqual(current.properties, op.previousState.properties) &&
@@ -368,28 +376,21 @@ export function classifyRollbackOp(
 
 /**
  * The record names a copy this in-place update never touched: neither id the op journaled (its
- * own copy before and after) nor a copy a rollback re-created from it (#9435).
+ * own copy before and after) nor a copy a re-create of this run made from it (#9435).
  */
-function staleInPlaceId(op: CompletedOperation, current: ResourceState): boolean {
+function staleInPlaceId(
+  op: CompletedOperation,
+  current: ResourceState,
+  moves: ReplayMoves
+): boolean {
   return (
     op.physicalId !== undefined &&
     // An unaddressable record names no copy; the revert refuses it on its own.
     hasAddressablePhysicalId(current) &&
     current.physicalId !== op.physicalId &&
     current.physicalId !== op.previousState?.physicalId &&
-    !recreatedFromOp(op, current)
+    moves.ownedTo(op.logicalId, op.physicalId) !== current.physicalId
   );
-}
-
-/**
- * A replacement whose old copy was retained: the journal is that copy's only record, so a
- * `skip-mismatch` of it fails and keeps the segment rather than pop it (#9435).
- */
-export function retainedOldCopyOf(op: CompletedOperation): string | undefined {
-  if (!isReplacementOp(op) || op.previousState === undefined) return undefined;
-  const retained = op.oldResourceRetained ?? op.previousState.updateReplacePolicy === 'Retain';
-  const oldId = op.previousState.physicalId;
-  return retained && typeof oldId === 'string' ? oldId : undefined;
 }
 
 export function templatePoliciesDiffer(

@@ -366,8 +366,6 @@ describe('classifyRollbackOp', () => {
     // A prior reverse-replacement re-created the old resource; auto-naming
     // gave it a FRESH physical id (neither old nor new), but its properties
     // are the previous state's — recognize as already reverted, not mismatch.
-    // The re-create stamped its record (#9435); a third copy with no stamp is
-    // another attempt's.
     const op: CompletedOperation = {
       logicalId: 'B',
       changeType: 'UPDATE',
@@ -375,12 +373,7 @@ describe('classifyRollbackOp', () => {
       physicalId: 'phys-new',
       previousState: res({ physicalId: 'phys-old', properties: { a: 1 } }),
     };
-    const state = {
-      B: {
-        ...res({ physicalId: 'phys-old-recreated', properties: { a: 1 } }),
-        recreatedFrom: { from: 'phys-old', to: 'phys-old-recreated' },
-      },
-    };
+    const state = { B: res({ physicalId: 'phys-old-recreated', properties: { a: 1 } }) };
     expect(classifyRollbackOp(op, state, new Set())).toBe('skip-already-done');
   });
 });

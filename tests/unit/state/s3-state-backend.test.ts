@@ -1344,32 +1344,6 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
     });
   });
 
-  // go-to-k/cdkd#9435: every state.json write goes through saveState, which keeps a record's
-  // re-create evidence only while the record names the copy it vouches for.
-  it('saveState drops re-create evidence for a copy the record no longer names', async () => {
-    const rec = (physicalId: string, recreatedFrom: unknown) => ({
-      physicalId,
-      resourceType: 'AWS::SNS::Topic',
-      properties: {},
-      recreatedFrom,
-    });
-    s3Client.send.mockResolvedValueOnce({ ETag: '"one"' });
-    await backend.saveState('Ev', 'us-west-2', {
-      ...v2State('Ev', 'us-west-2'),
-      resources: {
-        Kept: rec('copy-b', { from: 'copy-a', to: 'copy-b' }),
-        Moved: rec('copy-c', { from: 'copy-a', to: 'copy-b' }),
-        Malformed: rec('copy-b', 'copy-a'),
-      },
-    } as unknown as StackState);
-    const body = JSON.parse(
-      (s3Client.send.mock.calls.at(-1)![0].input as { Body: string }).Body
-    ) as StackState;
-    expect(body.resources['Kept']!.recreatedFrom).toEqual({ from: 'copy-a', to: 'copy-b' });
-    expect(Object.hasOwn(body.resources['Moved']!, 'recreatedFrom')).toBe(false);
-    expect(Object.hasOwn(body.resources['Malformed']!, 'recreatedFrom')).toBe(false);
-  });
-
   describe('readOwnStateWrite (go-to-k/cdkd#7523)', () => {
     const preconditionFailed = (attempts: number) =>
       Object.assign(new Error('At least one of the pre-conditions failed'), {

@@ -242,12 +242,7 @@ describe('classification is type-aware', () => {
     const movedOldType = {
       Thing: res({ physicalId: 'a-third-id', resourceType: OLD_TYPE, properties: { t: 1 } }),
     };
-    // Equal bags alone do not prove the old copy is back: a rollback's re-create stamp does (#9435).
-    expect(classifyRollbackOp(op, movedOldType, new Set())).toBe('skip-mismatch');
-    const stamped = {
-      Thing: { ...movedOldType.Thing, recreatedFrom: { from: OLD_ID, to: 'a-third-id' } },
-    };
-    expect(classifyRollbackOp(op, stamped, new Set())).toBe('skip-already-done');
+    expect(classifyRollbackOp(op, movedOldType, new Set())).toBe('skip-already-done');
   });
 
   it('an unroutable replacement is refused, but only AFTER the idempotent skips', () => {

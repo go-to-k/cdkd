@@ -352,8 +352,55 @@ function movesFor(
   return out;
 }
 
-export function replayMovesOf(moves: RevisionMoves): ReplayMoves {
+/**
+ * By logical id, the copies a re-create of this run made from an op's id. In memory only, beside
+ * the re-point moves: a held or refused reversal moves its readers, never ownership (#9435).
+ */
+const OWNED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, RevisionMoves>();
+
+export function ownedMovesOf(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
+): RevisionMoves {
+  let owned = OWNED.get(moves);
+  if (owned === undefined) {
+    owned = new Map();
+    OWNED.set(moves, owned);
+  }
+  return owned;
+}
+
+/**
+ * Call with a re-create's own result, when it succeeds. An id the run already knew (the copy it
+ * replaces, a move target, another record's or a listed copy) is no copy this create made: a
+ * name-idempotent create can return one.
+ */
+export function noteRecreatedCopy(
+  moves: RevisionMoves,
+  stateResources: Record<string, ResourceState>,
+  recreated: { logicalId: string; fromId: unknown; createdId: unknown; replacedId: unknown },
+  listedIds: Iterable<string>
+): void {
+  const { logicalId, fromId, createdId, replacedId } = recreated;
+  if (typeof fromId !== 'string' || typeof createdId !== 'string') return;
+  if (createdId === replacedId) return;
+  if ([...moves.values()].some((pairs) => [...pairs.values()].includes(createdId))) return;
+  if ([...listedIds].includes(createdId)) return;
+  const recorded = Object.entries(stateResources).some(
+    ([id, other]) => id !== logicalId && other?.physicalId === createdId
+  );
+  if (recorded) return;
+  const owned = ownedMovesOf(moves);
+  owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [fromId, createdId]]));
+}
+
+export function replayMovesOf(
+  moves: RevisionMoves,
+  listedIds: () => Iterable<string> = () => []
+): ReplayMoves {
   return {
+    ownedTo: (logicalId, id) => ownedMovesOf(moves).get(logicalId)?.get(id),
+    noteRecreated: (stateResources, recreated) =>
+      noteRecreatedCopy(moves, stateResources, recreated, listedIds()),
     withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),
     movedTo: (id) => {
       for (const pairs of moves.values()) {

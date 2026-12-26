@@ -54,7 +54,6 @@ import {
 import { noteRetainedResource } from '../../../provisioning/providers/create-token-ledger.js';
 import { embeddedFailureText } from './failures.js';
 import type { ReverseReplacementScope } from './scope.js';
-import { listedSupersededIds, withRecreatedFrom } from '../recreated-from.js';
 
 export async function finishReverseReplacement(
   s: ReplayOpScope,
@@ -206,12 +205,12 @@ export async function finishReverseReplacement(
       prevRecord.properties,
       prevRecord.attributes
     );
-  withRecreatedFrom(
-    op.logicalId,
-    stateResources,
-    { isMoveTarget: s.moves?.isMoveTarget ?? (() => false), listedIds: listedSupersededIds(ctx) },
-    { fromId: prev.physicalId, createdId: createResult.physicalId, replacedId: current.physicalId }
-  );
+  s.moves?.noteRecreated?.(stateResources, {
+    logicalId: op.logicalId,
+    fromId: prev.physicalId,
+    createdId: createResult.physicalId,
+    replacedId: current.physicalId,
+  });
   stateResources[op.logicalId] = withRegeneratedVersions(
     withoutVersionAttestation(stateResources[op.logicalId]!),
     s.resolver,

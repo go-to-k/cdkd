@@ -116,7 +116,7 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
     pipeline: 'completed',
     forward: 'completed in-place UPDATE',
     replay:
-      'updates the resource back to the previous properties; restores the previous record, keeping the identity of the copy the record names when a re-create of this rollback made it from the op\'s copy, or the id the update answered (go-to-k/cdkd#9435). A revert AWS refuses for good because its previous properties name a copy no record holds (lost before the deploy) is settled as a recorded skip (warned, names `cdkd deploy`): the record stays as the deploy left it (go-to-k/cdkd#7747)',
+      'updates the resource back to the previous properties; restores the previous record, keeping the identity of the copy the record names when a re-create of this run made it from the op\'s copy, or the id the update answered (go-to-k/cdkd#9435). A revert AWS refuses for good because its previous properties name a copy no record holds (lost before the deploy) is settled as a recorded skip (warned, names `cdkd deploy`): the record stays as the deploy left it (go-to-k/cdkd#7747)',
     callers: {
       auto: { decision: 'drop', recordMatchesAws: true },
       cli: { decision: 'drop', recordMatchesAws: true },
@@ -166,9 +166,9 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   'skip-mismatch': {
     pipeline: 'completed',
     forward:
-      'CREATE or UPDATE whose record now names another physical id (a later attempt\'s): only a re-create of this replay that made that copy from the op\'s id, for its logical id, ties it to the op; a re-point move or equal properties do not (go-to-k/cdkd#9435)',
+      'CREATE or UPDATE whose record now names another physical id (a later attempt\'s); for an in-place UPDATE, only a re-create of this run that made that copy from the op\'s id, for its logical id, ties it to the op, never a re-point move or equal properties (go-to-k/cdkd#9435)',
     replay:
-      'sends nothing; leaves the record; the op\'s own resource is not proven gone. A replacement whose old copy was retained fails instead, keeping the journal, its only record (go-to-k/cdkd#9435)',
+      'sends nothing; leaves the record; the op\'s own resource is not proven gone.',
     callers: {
       auto: { decision: 'keep', recordMatchesAws: false },
       cli: { decision: 'drop', recordMatchesAws: false },
@@ -180,7 +180,7 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
     pipeline: 'completed',
     forward: 'UPDATE whose record is no longer in state',
     replay:
-      'sends nothing; the updated resource stays as the forward left it, unrecorded. A replacement whose old copy was retained fails instead, keeping the journal, its only record (go-to-k/cdkd#9435)',
+      'sends nothing; the updated resource stays as the forward left it, unrecorded.',
     callers: {
       auto: { decision: 'keep', recordMatchesAws: false },
       cli: { decision: 'drop', recordMatchesAws: false },

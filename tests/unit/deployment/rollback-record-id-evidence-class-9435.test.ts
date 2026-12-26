@@ -1,16 +1,14 @@
 /**
- * Class closure for go-to-k/cdkd#9435: an arm that acts on a record (an AWS
- * call for it, dropping it, or a write to it) whose physical id is not the
- * id the op journaled needs evidence that a rollback re-create made that copy
- * from the op's id: the record's own `recreatedFrom`, naming the op's id and
- * the record's. A re-point move (a held reversal notes one), equal properties,
- * or a stamp for another copy or from another id is none. An in-place op's own copy before the update (its
- * previous id) is its own. Walks CREATE (through `withRecreatedId`, as the
- * replay does), in-place UPDATE (same and changed id) and replacement UPDATE
- * (create-first, delete-first, retained or not) ops against records on the
- * op's id, its previous id, another attempt's copy and a moved copy, over
- * every move mode, property bag and deletion policy. `orphan-flag` (the
- * user's `--orphan`) is out of the class.
+ * Class closure for go-to-k/cdkd#9435: the in-place UPDATE arm acts on a record
+ * (a revert, or a policy restore, or reading it as done) whose physical id is
+ * neither id the op journaled only on evidence that a re-create of the same run
+ * made that copy from the op's id, for the op's logical id (`ownedTo`). A
+ * re-point move (a held reversal notes one), equal properties, or a re-create
+ * for another logical id, from another id, or of another copy is none. Walks
+ * in-place UPDATE ops (same and changed id) against records on the op's id, its
+ * previous id, another attempt's copy and a moved copy, over every move mode,
+ * property bag and deletion policy. The replacement and CREATE arms keep their
+ * own recognition (go-to-k/cdkd#9446) and are left out.
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan.js';
@@ -69,10 +67,6 @@ function rec(
   };
 }
 
-function withStamp(record: ResourceState, stamp: ResourceState['recreatedFrom']): ResourceState {
-  return stamp === undefined ? record : { ...record, recreatedFrom: stamp };
-}
-
 function opOf(shape: Shape, physicalId: string | undefined, retained: boolean): CompletedOperation {
   if (shape === 'create') {
     return {
@@ -101,22 +95,27 @@ function opOf(shape: Shape, physicalId: string | undefined, retained: boolean): 
 }
 
 /**
- * `repoint`: a move only (a held reversal notes one); `owned`: the record says a rollback
- * re-created it from OP_ID; `stamp-other-copy` / `stamp-other-from`: a stamp naming another copy,
- * or another source id. Every mode but `none` also carries the move OP_ID -> MOVED_ID.
+ * `repoint`: a move only (a held reversal notes one); `owned`: a re-create of this run made the
+ * record's copy from OP_ID for T; `owned-from-prev`: the same from PREV_ID; `owned-elsewhere`:
+ * from OP_ID, but of another copy or for another logical id. Every mode but `none` also carries
+ * the move OP_ID -> MOVED_ID.
  */
-type MoveMode = 'none' | 'repoint' | 'owned' | 'stamp-other-copy' | 'stamp-other-from';
-const MODES: readonly MoveMode[] = ['none', 'repoint', 'owned', 'stamp-other-copy', 'stamp-other-from'];
+type MoveMode = 'none' | 'repoint' | 'owned' | 'owned-from-prev' | 'owned-other-copy' | 'owned-other-logical';
+const MODES: readonly MoveMode[] = [
+  'none',
+  'repoint',
+  'owned',
+  'owned-from-prev',
+  'owned-other-copy',
+  'owned-other-logical',
+];
 
-function stampOf(mode: MoveMode, recordId: string): ResourceState['recreatedFrom'] {
-  if (mode === 'owned') return { from: OP_ID, to: recordId };
-  if (mode === 'stamp-other-copy') return { from: OP_ID, to: OTHER_ID === recordId ? MOVED_ID : OTHER_ID };
-  if (mode === 'stamp-other-from') return { from: PREV_ID === recordId ? OTHER_ID : PREV_ID, to: recordId };
-  return undefined;
-}
-
-function movesOf(mode: MoveMode): ReplayMoves {
+function movesOf(mode: MoveMode, recordId: string): ReplayMoves {
   const on = mode !== 'none';
+  const owner = mode === 'owned-other-logical' ? 'X' : 'T';
+  const from = mode === 'owned-from-prev' ? PREV_ID : OP_ID;
+  const to = mode === 'owned-other-copy' ? (recordId === OTHER_ID ? MOVED_ID : OTHER_ID) : recordId;
+  const owns = mode.startsWith('owned');
   return {
     // Substitutes the moved id inside the bag, as a moved dependency value would be.
     withMoves: (record) =>
@@ -127,6 +126,7 @@ function movesOf(mode: MoveMode): ReplayMoves {
         : record.properties,
     movedTo: (id) => (on && id === OP_ID ? MOVED_ID : undefined),
     isMoveTarget: (id) => on && id === MOVED_ID,
+    ownedTo: (logicalId, id) => (owns && logicalId === owner && id === from ? to : undefined),
   };
 }
 
@@ -152,8 +152,8 @@ function* cases(): Generator<Case> {
                   shape,
                   mode,
                   op: opOf(shape, opId, retained),
-                  current: withStamp(rec(recordId, props, policy), stampOf(mode, recordId)),
-                  moves: movesOf(mode),
+                  current: rec(recordId, props, policy),
+                  moves: movesOf(mode, recordId),
                 };
               }
             }
@@ -171,12 +171,7 @@ const owns = (c: Case): boolean =>
   c.op.physicalId === undefined ||
   c.current.physicalId === c.op.physicalId ||
   (inPlace(c) && c.current.physicalId === c.op.previousState?.physicalId) ||
-  (c.current.recreatedFrom?.from === c.op.physicalId &&
-    c.current.recreatedFrom?.to === c.current.physicalId);
-
-/** A replacement whose record is back on its old copy is done, whatever its id. */
-const oldCopyBack = (c: Case): boolean =>
-  !inPlace(c) && c.shape !== 'create' && c.current.physicalId === c.op.previousState?.physicalId;
+  c.moves.ownedTo(c.op.logicalId, c.op.physicalId) === c.current.physicalId;
 
 describe('an arm acts on a record with another id only on re-create evidence (#9435 class)', () => {
   const all = [...cases()].map((c) => {
@@ -188,7 +183,7 @@ describe('an arm acts on a record with another id only on re-create evidence (#9
 
   it('no acting arm meets a record the op does not own', () => {
     const violations = all
-      .filter((c) => ACTS_ON_RECORD.has(c.action) && !owns(c) && !oldCopyBack(c))
+      .filter((c) => inPlace(c) && ACTS_ON_RECORD.has(c.action) && !owns(c))
       .map((c) => `${c.label} -> ${c.action}`);
     expect(violations).toEqual([]);
   });
@@ -196,20 +191,6 @@ describe('an arm acts on a record with another id only on re-create evidence (#9
   it('an in-place op reads a record it does not own as done only by skipping it', () => {
     const done = all
       .filter((c) => inPlace(c) && c.action === 'skip-already-done' && !owns(c))
-      .map((c) => c.label);
-    expect(done).toEqual([]);
-  });
-
-  it('a replacement reads a third copy as its old one put back only on a stamp from its old id', () => {
-    const done = all
-      .filter(
-        (c) =>
-          (c.shape === 'create-first' || c.shape === 'delete-first') &&
-          c.action === 'skip-already-done' &&
-          c.current.physicalId !== c.op.previousState?.physicalId &&
-          !(c.current.recreatedFrom?.from === c.op.previousState?.physicalId &&
-            c.current.recreatedFrom?.to === c.current.physicalId)
-      )
       .map((c) => c.label);
     expect(done).toEqual([]);
   });
@@ -229,11 +210,11 @@ describe('an arm acts on a record with another id only on re-create evidence (#9
   });
 
   it('reaches every acting arm and each kind of non-evidence', () => {
-    for (const kind of ACTS_ON_RECORD) {
-      expect(count((c) => c.action === kind), kind).toBeGreaterThanOrEqual(4);
+    for (const kind of ['revert', 'restore-policies'] as const) {
+      expect(count((c) => inPlace(c) && c.action === kind), kind).toBeGreaterThanOrEqual(4);
     }
-    for (const mode of ['repoint', 'stamp-other-copy', 'stamp-other-from'] as const) {
-      for (const shape of ['create', 'in-place', 'create-first'] as const) {
+    for (const mode of ['repoint', 'owned-other-copy', 'owned-other-logical'] as const) {
+      for (const shape of ['in-place', 'in-place-id-change'] as const) {
         expect(
           count(
             (c) =>
@@ -247,7 +228,7 @@ describe('an arm acts on a record with another id only on re-create evidence (#9
         ).toBeGreaterThanOrEqual(4);
       }
     }
-    for (const shape of ['create', 'in-place', 'create-first'] as const) {
+    for (const shape of ['in-place', 'in-place-id-change'] as const) {
       expect(
         count(
           (c) =>

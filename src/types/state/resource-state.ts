@@ -9,12 +9,6 @@ export interface SameContentVersion {
 export interface ResourceState {
   physicalId: string;
 
-  /**
-   * A rollback re-created this copy (`to`, the id its create returned) from the record of `from`:
-   * the evidence an older op journaled on `from` owns it. Void unless `to` is `physicalId`.
-   */
-  recreatedFrom?: { from: string; to: string };
-
   /** Generated-name generation; absent = 0. Never written on a legacy stack (no `stackInstanceId`). */
   nameGeneration?: number;
 

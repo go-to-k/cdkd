@@ -14,8 +14,6 @@ import {
   isReplacementOp,
   recordNamesOldCopy,
   withRecreatedId,
-  NO_MOVES,
-  retainedOldCopyOf,
   type ReplayMoves,
 } from './plan/classify.js';
 import { orderInlinePolicyReversals } from '../inline-policy-claims.js';
@@ -35,7 +33,6 @@ export {
   sameIdReversalUndecidable,
   deepEqual,
   classifyRollbackOp,
-  retainedOldCopyOf,
   withPreviousPolicies,
 } from './plan/classify.js';
 export {
@@ -72,8 +69,10 @@ export function planRollback(
   moves?: ReplayMoves,
   readers: { outputsPublished?: boolean } = {}
 ): RollbackPlanItem[] {
-  // As the replay does: a CREATE's copy a rollback re-created reads as its own (#9435).
-  const operations = journaled.map((op) => withRecreatedId(op, stateResources, moves ?? NO_MOVES));
+  const operations =
+    moves === undefined
+      ? journaled
+      : journaled.map((op) => withRecreatedId(op, stateResources, moves));
   const listed = new Set<CompletedOperation>();
   const ordered: CompletedOperation[] = [];
   for (const step of replaySteps(operations, stateResources, orphanLogicalIds)) {
@@ -93,13 +92,9 @@ export function planRollback(
   return ordered.map((op) => {
     const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     const reverses = action === 'reverse-replacement' || action === 'reverse-replacement-readopt';
-    const retainedCopyUnowned =
-      (action === 'skip-mismatch' || action === 'skip-absent') &&
-      retainedOldCopyOf(op) !== undefined;
     const keepsNewKey =
       reverses && startedCredentialReaders(op, readers.outputsPublished === true).length > 0;
     return {
-      ...(retainedCopyUnowned && { retainedCopyUnowned: true as const }),
       ...(keepsNewKey && {
         keptNewKeyCommand: deleteKeptKeyCommand({
           physicalId: op.physicalId,

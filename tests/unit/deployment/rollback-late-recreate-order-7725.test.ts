@@ -334,12 +334,7 @@ describe('a re-run after a Ctrl-C between a late re-create and its sweep (#7725 
       previousState: rec(C_OLD, { Target: ARN(P_OLD) }, ['P']),
     } as unknown as FailedOperation;
     const state: Record<string, ResourceState> = {
-      // The first run's re-create stamped P's record (#9435).
-      P: {
-        ...rec(P_RE, { Subnet: 's-1' }),
-        attributes: { Arn: ARN(P_RE) },
-        recreatedFrom: { from: P_OLD, to: P_RE },
-      },
+      P: { ...rec(P_RE, { Subnet: 's-1' }), attributes: { Arn: ARN(P_RE) } },
       C: rec(C_RE, { Target: ARN(P_RE) }, ['P']),
       R: rec('rtbassoc-r-000000000001', { Ref: C_OLD }, ['C']),
     };

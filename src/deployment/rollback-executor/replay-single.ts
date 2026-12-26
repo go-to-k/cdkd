@@ -16,26 +16,12 @@ import {
 import { ReplayResolvers } from './replay-secrets.js';
 import {
   classifyRollbackOp,
-  retainedOldCopyOf,
   resolveReplacementOldType,
   withPreviousPolicies,
   unroutableReplacementError,
 } from './plan.js';
 import { createOpMasker, addRecordNames } from './names.js';
-import {
-  safe,
-  maskedRollbackEventError,
-  recordRollbackSkip,
-  orphanRemedy,
-  ownRemedyError,
-  refusalLogicalId,
-  refusalPhysicalId,
-  refusalResourceType,
-} from './messages.js';
-import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
-import { CdkdError } from '../../utils/error-handler.js';
-import { markNonRetryable } from '../retryable-errors.js';
-import { cdkdRemedy } from '../../utils/pasteable-command.js';
+import { safe, maskedRollbackEventError, recordRollbackSkip } from './messages.js';
 import { rollbackFailedLine } from './failed-line.js';
 import type { ReplayOpScope } from './replay-scope.js';
 import { replayDelete, replayOrphanFlag, replayOrphanRetain } from './replay-orphan-delete.js';
@@ -148,9 +134,6 @@ export async function replaySingle(
       }
 
       case 'skip-mismatch': {
-        // The journal is the only record of a retained old copy: a failure keeps the segment.
-        if (retainedOldCopyOf(op) !== undefined)
-          throw retainedCopyUnreachable(op, ctx, mask, false);
         logger.warn(
           `  Rollback: Skipping ${safe(op.logicalId)} — its physical id changed since the failed deploy ` +
             `(replaced by a later attempt); manual attention may be required`
@@ -164,7 +147,6 @@ export async function replaySingle(
       }
 
       case 'skip-absent': {
-        if (retainedOldCopyOf(op) !== undefined) throw retainedCopyUnreachable(op, ctx, mask, true);
         logger.warn(
           `  Rollback: Cannot restore ${safe(op.logicalId)} — resource no longer in state, skipping`
         );
@@ -262,31 +244,4 @@ export async function replaySingle(
       action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore
     );
   }
-}
-
-function retainedCopyUnreachable(
-  op: CompletedOperation,
-  ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack' | 'region'>,
-  mask: (text: string) => string,
-  absent: boolean
-): Error {
-  const remedy = orphanRemedy(op.logicalId, ctx);
-  const prev = op.previousState!;
-  const retainedShown = refusalPhysicalId(
-    mask(String(displayPhysicalId(prev.resourceType ?? op.resourceType, prev.physicalId)))
-  );
-  return ownRemedyError(
-    markNonRetryable(
-      new CdkdError(
-        safeMsg`Cannot reverse the replacement of ${refusalLogicalId(op.logicalId)} ` +
-          safeMsg`(${refusalResourceType(op.resourceType)}): ${absent ? 'it is no longer in state' : 'its state record now names a copy no step of this rollback re-created from the journaled one'}, so cdkd will not re-adopt the retained old resource ${retainedShown}. ` +
-          `The journal is kept, because it is the only record of that retained resource: fix forward with ${cdkdRemedy('cdkd deploy')} and delete or re-import it yourself` +
-          (remedy.offered
-            ? `, or leave this resource as it is by re-running with the command below.`
-            : '.') +
-          `${remedy.clause}${remedy.line}`,
-        'ROLLBACK_RETAINED_COPY_UNOWNED'
-      )
-    )
-  );
 }

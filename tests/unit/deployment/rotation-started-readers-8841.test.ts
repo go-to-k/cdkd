@@ -1670,22 +1670,11 @@ describe('rollback of a rotation any of whose readers started (#8841)', () => {
       expectKept((await replay(ops, state, failed)).supersededResources, ['Made']);
     });
 
-    // #9435: a retained reader whose record names another attempt's copy is no skip: the
-    // journal is the retained old copy's only record, so the replay fails and keeps it.
-    it('an UpdateReplacePolicy Retain reader replacement fails and keeps the journal', async () => {
+    it('an UpdateReplacePolicy Retain reader replacement keeps it', async () => {
       const { ops, failed, state } = await journaled(['Cond']);
       laterReader(ops, state, { oldResourceRetained: true });
       ops.at(-1)!.previousState!.updateReplacePolicy = 'Retain';
-      const result = await replayRollback(ops, state, STACK, replayCtx(), {
-        failedOperations: failed,
-        ...segmentCleanupOptions(true, {}),
-      });
-      expect(result.failures).toBeGreaterThan(0);
-      const lines = logs.lines.join('\n');
-      expect(lines).toContain('Cannot reverse the replacement of Later');
-      expect(lines).toContain('/app/later-before');
-      expect(lines).toContain('The journal is kept');
-      expect(ops.at(-1)!.previousState!.physicalId).toBe('/app/later-before');
+      expectKept((await replay(ops, state, failed)).supersededResources, ['Later']);
     });
 
     it.each([

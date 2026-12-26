@@ -664,7 +664,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ? { ...restored, physicalId: current.physicalId }
     : typeof op.physicalId === 'string' && current.physicalId !== op.physicalId
       ? onRecordedCopy(restored, current, answeredMove(revertResult, revertAddressedId))
-      : withCopyStamp(restored, current);
+      : restored;
   const revertedRecord = withRegeneratedVersions(
     recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
       held: heldRecordOf(op) ?? previousState,
@@ -796,16 +796,6 @@ function answeredMove(
     : undefined;
 }
 
-/** An in-place revert of the same copy keeps what re-created it. */
-function withCopyStamp(restored: ResourceState, current: ResourceState): ResourceState {
-  const stamp = current.recreatedFrom;
-  return stamp !== undefined &&
-    stamp.to === current.physicalId &&
-    restored.physicalId === current.physicalId
-    ? { ...restored, recreatedFrom: stamp }
-    : restored;
-}
-
 function onRecordedCopy(
   restored: ResourceState,
   current: ResourceState,
@@ -815,7 +805,6 @@ function onRecordedCopy(
     attributes: _journaled,
     nameGeneration: _generation,
     nameGenerationHigh: _high,
-    recreatedFrom: _journaledStamp,
     ...rest
   } = restored;
   return {
@@ -826,8 +815,5 @@ function onRecordedCopy(
     ...(current.nameGenerationHigh !== undefined && {
       nameGenerationHigh: current.nameGenerationHigh,
     }),
-    // The copy is unchanged, so what re-created it still vouches for it to the next older op.
-    ...(answered === undefined &&
-      current.recreatedFrom !== undefined && { recreatedFrom: current.recreatedFrom }),
   };
 }
