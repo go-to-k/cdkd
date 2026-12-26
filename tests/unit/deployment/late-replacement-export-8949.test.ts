@@ -719,7 +719,10 @@ describe('providers that replace inside update()', () => {
     expect(asked![1]).toBe(firstCall ?? 'delete');
     if (asked![1] === 'create') {
       const afterAsk = text.slice(asked!.index);
-      const noted = afterAsk.search(/await \w+\?\.beforeOldDelete\?\.\(\)/);
+      // The copy the create made, so the caller's record names it before the old one goes.
+      const noted = afterAsk.search(
+        /await \w+\?\.beforeOldDelete\?\.\(\{\s*physicalId: createResult\.physicalId,\s*attributes: createResult\.attributes,\s*\}\)/
+      );
       expect(noted).toBeGreaterThan(-1);
       expect(noted).toBeLessThan(afterAsk.search(/await this\.delete\w*\(/));
     }

@@ -10259,6 +10259,7 @@
           "l1"
         ],
         "destroy-force-quit-inflight": [
+          "l1",
           "l2"
         ],
         "destroy-interrupt": [

@@ -116,5 +116,26 @@ and collides with the old stream's name. A deploy of the base template then
 removes the arm's stream. `CDKD_INTEG_READOPT_STOP_MODES` (`kill`, `none`)
 selects it.
 
+Then an in-update replacement arm (issue
+[#9386](https://github.com/go-to-k/cdkd/issues/9386)) writes the SSM parameter
+`/cdkd-integ/<stack>/iu-name` as `v1` and deploys with `CDKD_TEST_IN_UPDATE=true`,
+adding an IAM role `IuRole` named `...-iu-role-{{resolve:ssm:...}}` with 25
+inline policies. It then sets the parameter to `v2` and deploys with
+`CDKD_TEST_IN_UPDATE_RENAME=true` too (`MaxSessionDuration` changes, so the plan
+sees an in-place update and no rename): the role provider meets the new name,
+creates `...-iu-role-v2` and deletes `...-iu-role-v1` inside its own `update()`,
+stripping the 25 policies first. The arm polls `state.json` until the save before
+that delete is there (the record on the new role, or before the fix the
+`destroyUnsettled` marker), stops the deploy with `kill -KILL` (exit `137`) and
+requires the `--verbose` line `RoleName changed, replacing role:`, which only
+the provider's own replacement prints. `state.json` must record `IuRole` as the
+new role and list the old one in `supersededResources`. A deploy of the same
+template must then succeed: the new role keeps its `RoleId`, the old one is
+gone, and `state.json` lists no superseded copy and carries no marker. The
+record verdict is checked after that deploy, so a pre-fix run fails on its
+symptom: the deploy creates the new role again over the name the untracked copy
+holds. A deploy of the base template removes the role, and the parameter is
+deleted. `CDKD_INTEG_IN_UPDATE_STOP_MODES` (`kill`, `none`) selects it.
+
 Finally a destroy runs to completion and every resource and `state.json` are
 asserted gone.

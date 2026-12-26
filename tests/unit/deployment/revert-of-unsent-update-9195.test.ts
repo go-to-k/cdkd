@@ -69,7 +69,9 @@ class FakeService {
   onUpdate: (() => Promise<void> | void) | undefined;
   onCreate: (() => void) | undefined;
   onDelete: (() => void | { outcome: 'skipped'; reason: string }) | undefined;
-  afterSelfReplace: ((context: UpdateContext | undefined) => Promise<void>) | undefined;
+  afterSelfReplace:
+    | ((context: UpdateContext | undefined, created: { physicalId: string }) => Promise<void>)
+    | undefined;
   selfReplaces: false | 'create-first' | 'delete-first' = false;
 
   provider = {
@@ -92,11 +94,10 @@ class FakeService {
           await this.onUpdate?.();
           await context?.beforeReplace?.(this.selfReplaces);
           if (this.selfReplaces === 'delete-first') {
-            await context?.beforeOldDelete?.();
             await this.provider.delete(logicalId, physicalId);
           }
           const created = await this.provider.create(logicalId, type, desired);
-          await this.afterSelfReplace?.(context);
+          await this.afterSelfReplace?.(context, created);
           return { ...created, wasReplaced: true };
         }
         await this.onUpdate?.();
@@ -447,8 +448,8 @@ describe('--revert-failed after an update that never reached the recorded resour
     const { op } = await failDeploy(service, {
       arrange: (s) => {
         s.selfReplaces = 'create-first';
-        s.afterSelfReplace = async (context) => {
-          await context?.beforeOldDelete?.();
+        s.afterSelfReplace = async (context, created) => {
+          await context?.beforeOldDelete?.(created);
           fail();
         };
       },

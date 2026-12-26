@@ -46,6 +46,10 @@ RB_BAD_NAME="${STACK}-rb-bad"
 RA_V1_NAME="${STACK}-ra-stream-v1"
 RA_V2_NAME="${STACK}-ra-stream-v2"
 RA_BAD_NAME="${STACK}-ra-bad"
+IU_V1_NAME="${STACK}-iu-role-v1"
+IU_V2_NAME="${STACK}-iu-role-v2"
+IU_ID="IuRole"
+IU_PARAM="/cdkd-integ/${STACK}/iu-name"
 Q_ID="Q63C6E3AB"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -82,12 +86,15 @@ sweep_unrecorded_leftovers() {
       [ -n "${url}" ] && [ "${url}" != "None" ] \
         && aws sqs delete-queue --region "${REGION}" --queue-url "${url}" >/dev/null 2>&1
     done
-    local pol
-    for pol in $(aws iam list-role-policies --role-name "${ROLE_NAME}" \
-      --query 'PolicyNames[]' --output text 2>/dev/null); do
-      aws iam delete-role-policy --role-name "${ROLE_NAME}" --policy-name "${pol}" >/dev/null 2>&1
+    local pol r
+    for r in "${ROLE_NAME}" "${IU_V1_NAME}" "${IU_V2_NAME}"; do
+      for pol in $(aws iam list-role-policies --role-name "${r}" \
+        --query 'PolicyNames[]' --output text 2>/dev/null); do
+        aws iam delete-role-policy --role-name "${r}" --policy-name "${pol}" >/dev/null 2>&1
+      done
+      aws iam delete-role --role-name "${r}" >/dev/null 2>&1
     done
-    aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
+    aws ssm delete-parameter --region "${REGION}" --name "${IU_PARAM}" >/dev/null 2>&1
   )
 }
 
@@ -775,6 +782,124 @@ redeploy_after_readopt() { # usage: redeploy_after_readopt kill <v1 creation tim
   echo "    OK: readopt-$1: the deploy kept ${RA_V1_NAME} as it was, ${RA_V2_NAME} is gone, no copy is untracked"
 }
 
+iu_role_id() { # usage: iu_role_id <role name>
+  aws iam get-role --role-name "$1" --query Role.RoleId --output text
+}
+
+iu_name_is() { # usage: iu_name_is v1|v2
+  aws ssm put-parameter --region "${REGION}" --name "${IU_PARAM}" --type String \
+    --value "$1" --overwrite >/dev/null
+}
+
+# The parameter naming IuRole moves to v2 and the template changes it in place: the plan sees no
+# rename, so its provider creates the v2 role, then strips and deletes the v1 role inside update().
+# Killed once the save before that delete is in S3, before the row's own save (#9386).
+run_interrupted_in_update() { # usage: run_interrupted_in_update kill
+  local mode="$1" log="${LOG_DIR}/in-update-$1.log" rc waited=0 body
+  iu_name_is v2
+  CDKD_TEST_IN_UPDATE=true CDKD_TEST_IN_UPDATE_RENAME=true node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes >"${log}" 2>&1 &
+  DESTROY_PID=$!
+  while true; do
+    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
+      echo "FAIL: in-update-${mode}: the deploy exited before the save ahead of the old role's delete was seen" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    body="$(state_body 2>/dev/null || true)"
+    if jq -e --arg id "${IU_ID}" --arg v1 "${IU_V1_NAME}" \
+      '(((.destroyUnsettled.inFlight // []) | index($id)) != null)
+        or (([.supersededResources[]? | select(.logicalId == $id) | .state.physicalId] | index($v1)) != null)' \
+      <<<"${body}" >/dev/null 2>&1; then
+      break
+    fi
+    if [ "${waited}" -ge 600 ]; then
+      echo "FAIL: in-update-${mode}: no save ahead of the old role's delete within 600 polls" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    sleep 0.2
+    waited=$((waited + 1))
+  done
+  kill -KILL "${DESTROY_PID}"
+  rc=0
+  wait "${DESTROY_PID}" || rc=$?
+  DESTROY_PID=""
+  if gone_probe aws iam get-role --role-name "${IU_V1_NAME}"; then
+    IU_STOP="after the old role's delete"
+  else
+    IU_STOP="before the old role's delete"
+  fi
+  echo "    deploy output (rc ${rc}, stopped ${IU_STOP}):"
+  sed 's/^/      | /' "${log}"
+  if [ "${rc}" -ne 137 ]; then
+    echo "FAIL: in-update-${mode}: the deploy exited ${rc}, expected 137" >&2
+    exit 1
+  fi
+  # The provider's own replacement, not the engine's: only it logs this line.
+  if ! grep -qF 'RoleName changed, replacing role:' <<<"$(strip_ansi "${log}")"; then
+    echo "FAIL: in-update-${mode}: IuRole was not replaced inside its provider's update(), so this arm proves nothing" >&2
+    exit 1
+  fi
+}
+
+# Before the redeploy: the record names the v2 role, and the v1 role is listed superseded. Prints
+# the verdict line; the arm fails on it after the symptom check.
+in_update_record_verdict() { # usage: in_update_record_verdict kill
+  local body
+  body="$(state_body)" || { echo "FAIL: in-update-$1: no state.json after the kill"; return 0; }
+  if ! jq -e --arg id "${IU_ID}" --arg v2 "${IU_V2_NAME}" '.resources[$id].physicalId == $v2' <<<"${body}" >/dev/null; then
+    echo "FAIL: in-update-$1: state.json records IuRole as $(jq -c --arg id "${IU_ID}" '.resources[$id].physicalId // null' <<<"${body}"), not the v2 role the update created"
+    return 0
+  fi
+  if ! jq -e --arg id "${IU_ID}" --arg v1 "${IU_V1_NAME}" '[.supersededResources[]? | select(.logicalId == $id) | .state.physicalId] == [$v1]' <<<"${body}" >/dev/null; then
+    echo "FAIL: in-update-$1: state.json does not list ${IU_V1_NAME} superseded, so the stop came after the row's own save: $(jq -c '[.supersededResources[]? | .state.physicalId]' <<<"${body}")"
+    return 0
+  fi
+  echo "OK: in-update-$1: state.json records IuRole as ${IU_V2_NAME} and lists ${IU_V1_NAME} superseded"
+}
+
+# The renamed template again: the v2 role is kept as it is, never created again over its name.
+redeploy_after_in_update() { # usage: redeploy_after_in_update kill
+  local log="${LOG_DIR}/in-update-redeploy-$1.log" id_before id_after body n
+  id_before="$(iu_role_id "${IU_V2_NAME}")" || { echo "FAIL: in-update-$1: ${IU_V2_NAME} unreadable after the kill" >&2; exit 1; }
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" >/dev/null 2>&1; then
+    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+      --stack-region "${REGION}" --yes
+  fi
+  CDKD_TEST_IN_UPDATE=true CDKD_TEST_IN_UPDATE_RENAME=true node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${log}" 2>&1 || {
+    echo "FAIL: in-update-$1: the deploy after the kill failed (a create over ${IU_V2_NAME}, which no record named):" >&2
+    cat "${log}" >&2
+    exit 1
+  }
+  sed 's/^/      | /' "${log}"
+  n="$(grep -cE "${IU_ID} .*re-creating it\\." <<<"$(strip_ansi "${log}")" || true)"
+  if [ "${n}" -ne 0 ]; then
+    echo "FAIL: in-update-$1: the deploy dropped IuRole's record and created it again" >&2
+    exit 1
+  fi
+  id_after="$(iu_role_id "${IU_V2_NAME}")" || { echo "FAIL: in-update-$1: ${IU_V2_NAME} unreadable after the deploy" >&2; exit 1; }
+  [ "${id_after}" = "${id_before}" ] \
+    || { echo "FAIL: in-update-$1: ${IU_V2_NAME} was created again (${id_before} -> ${id_after})" >&2; exit 1; }
+  assert_gone "in-update-$1: ${IU_V1_NAME} left after the deploy" \
+    aws iam get-role --role-name "${IU_V1_NAME}"
+  body="$(state_body)" || { echo "FAIL: in-update-$1: state.json unreadable" >&2; exit 1; }
+  if ! jq -e --arg id "${IU_ID}" --arg v2 "${IU_V2_NAME}" '.resources[$id].physicalId == $v2' <<<"${body}" >/dev/null; then
+    echo "FAIL: in-update-$1: state.json records IuRole as $(jq -c --arg id "${IU_ID}" '.resources[$id].physicalId // null' <<<"${body}") after the deploy" >&2
+    exit 1
+  fi
+  if jq -e '(.supersededResources // []) | length > 0' <<<"${body}" >/dev/null; then
+    echo "FAIL: in-update-$1: state.json still lists superseded copies: $(jq -c '[.supersededResources[] | .state.physicalId]' <<<"${body}")" >&2
+    exit 1
+  fi
+  if jq -e 'has("destroyUnsettled")' <<<"${body}" >/dev/null; then
+    echo "FAIL: in-update-$1: state.json still carries a marker after the deploy" >&2
+    exit 1
+  fi
+  echo "    OK: in-update-$1: the deploy kept ${IU_V2_NAME} as it was, ${IU_V1_NAME} is gone, no copy is untracked"
+}
+
 # Back to the base template, so the final destroy meets the fixture's own resources only.
 restore_after_rollback() { # usage: restore_after_rollback kill
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -884,6 +1009,28 @@ for mode in ${CDKD_INTEG_READOPT_STOP_MODES:-kill}; do
     aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RA_V1_NAME}"
 done
 
+# CDKD_INTEG_IN_UPDATE_STOP_MODES likewise for the in-update replacement arm (#9386).
+for mode in ${CDKD_INTEG_IN_UPDATE_STOP_MODES:-kill}; do
+  [ "${mode}" = "none" ] && continue
+  case "${mode}" in kill) ;; *) echo "FAIL: unknown in-update stop mode '${mode}'" >&2; exit 1 ;; esac
+  echo "==> Phase: deploy adding IuRole"
+  iu_name_is v1
+  CDKD_TEST_IN_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes
+  echo "==> Phase: deploy renaming IuRole, interrupted by ${mode} around the old role's delete"
+  run_interrupted_in_update "${mode}" || { echo "FAIL: in-update-${mode}: an AWS read failed" >&2; exit 1; }
+  verdict="$(in_update_record_verdict "${mode}")"
+  echo "    ${verdict}"
+  echo "==> Phase: deploy the renamed template again after the ${mode}"
+  redeploy_after_in_update "${mode}" || { echo "FAIL: in-update-${mode}: an AWS read failed" >&2; exit 1; }
+  case "${verdict}" in FAIL:*) echo "${verdict}" >&2; exit 1 ;; esac
+  echo "==> Phase: deploy the base template after the in-update arm"
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  assert_gone "in-update-${mode}: ${IU_V2_NAME} left after the base template's deploy" \
+    aws iam get-role --role-name "${IU_V2_NAME}"
+  aws ssm delete-parameter --region "${REGION}" --name "${IU_PARAM}" >/dev/null
+done
+
 echo "==> Final: destroy to completion"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "state.json still present after the final destroy" \
@@ -910,6 +1057,10 @@ assert_gone "stream ${RA_V2_NAME} left after destroy" \
   aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RA_V2_NAME}"
 assert_gone "queue ${RA_BAD_NAME} left after destroy" \
   aws sqs get-queue-url --region "${REGION}" --queue-name "${RA_BAD_NAME}"
+assert_gone "role ${IU_V1_NAME} left after destroy" \
+  aws iam get-role --role-name "${IU_V1_NAME}"
+assert_gone "role ${IU_V2_NAME} left after destroy" \
+  aws iam get-role --role-name "${IU_V2_NAME}"
 echo "    OK: every resource and state.json are gone"
 
 echo ""

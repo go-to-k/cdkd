@@ -64,7 +64,8 @@ import {
   recordAfterRollbackUpdate,
 } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
-import { markedReplayDelete, replayReplaceHooks } from './replay-delete-marks.js';
+import { markedReplayDelete } from './replay-delete-marks.js';
+import { replayInUpdateRepoint } from './in-update-repoint.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import {
@@ -585,6 +586,11 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       ? await ccIdentifierFromSdkRecord(current)
       : current.physicalId;
   const owed = owedMarks();
+  const inUpdate = replayInUpdateRepoint({
+    ...{ logicalId: op.logicalId, stateResources, current, restored: () => restored },
+    ...{ ctx, hooks: s.movedIdCleanups, afterOp, secrets, stackName },
+    inlinePolicyClaimed: revertClaimed,
+  });
   const sendRevert = (desired: Record<string, unknown>) =>
     inOriginalPrefix(() =>
       updateWithRollbackRetry(
@@ -605,7 +611,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
             expectedRegion: ctx.region,
             replayingState: true,
             markAttempted: owed.markAttempted,
-            ...replayReplaceHooks(ctx.deleteMarks, op.logicalId),
+            ...inUpdate.hooks,
             ...restoredObservedContext(restored),
             ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
             recordedAttributes: current.attributes,
@@ -635,7 +641,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
     ...{ desired: resolvedProps, record: restored },
     ...{ isInterrupted, mask, logger },
-    send: sendRevert,
+    send: inUpdate.repoint.around(sendRevert),
     keep: (record) =>
       keepRecordedCcRemovals({
         ...{ logicalId: op.logicalId, resourceType: op.resourceType, restored: record, current },

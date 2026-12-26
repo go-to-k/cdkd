@@ -182,7 +182,7 @@ export function replacementHarness(): Harness {
           await context?.beforeReplace?.('create-first');
           const made = await create(logicalId, _type, props);
           try {
-            await context?.beforeOldDelete?.();
+            await context?.beforeOldDelete?.(made);
             await del(logicalId, physicalId);
           } catch {
             // As the providers do: the new copy is recorded, the old one reported as a survivor.

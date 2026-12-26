@@ -66,6 +66,34 @@ export class DestroyForceQuitInflightStack extends cdk.Stack {
         raBad.addDependency(raStream);
       }
     }
+    // CDKD_TEST_IN_UPDATE=true adds IuRole, named from an SSM parameter verify.sh writes;
+    // CDKD_TEST_IN_UPDATE_RENAME=true changes it in place, so its provider meets the parameter's
+    // new value and replaces the role inside update(). The inline policies keep the old role's
+    // delete busy.
+    if (process.env.CDKD_TEST_IN_UPDATE === 'true') {
+      const renamed = process.env.CDKD_TEST_IN_UPDATE_RENAME === 'true';
+      new iam.CfnRole(this, 'IuRole', {
+        roleName: `${this.stackName}-iu-role-{{resolve:ssm:/cdkd-integ/${this.stackName}/iu-name}}`,
+        assumeRolePolicyDocument: {
+          Version: '2012-10-17',
+          Statement: [
+            {
+              Effect: 'Allow',
+              Principal: { Service: 'scheduler.amazonaws.com' },
+              Action: 'sts:AssumeRole',
+            },
+          ],
+        },
+        maxSessionDuration: renamed ? 7200 : 3600,
+        policies: Array.from({ length: 25 }, (_, i) => ({
+          policyName: `iu${i}`,
+          policyDocument: {
+            Version: '2012-10-17',
+            Statement: [{ Effect: 'Allow', Action: 'sqs:GetQueueUrl', Resource: '*' }],
+          },
+        })),
+      });
+    }
     const role = new iam.Role(this, 'SchedRole', {
       roleName: `${this.stackName}-role`,
       assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com'),
