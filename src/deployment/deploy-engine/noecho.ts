@@ -1,8 +1,10 @@
+import type { ChildTemplateLoader } from '../masked-property-fingerprints/input-walk.js';
 import { derivedSecretTextOf } from '../secret-redaction/consumed-references.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
   type RecordedSecrecySource,
+  valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
 import { withRepeatedPropertiesMasked } from '../secret-redaction/repeated-property.js';
 import {
@@ -111,6 +113,7 @@ export interface NoEchoDeps {
   pinnedToCcApi?: (stackName: string, logicalId: string) => boolean;
   /** The properties this run left with what AWS holds. */
   keptKeysOf?: (logicalId: string) => ReadonlySet<string> | undefined;
+  childTemplate?: ChildTemplateLoader;
 }
 
 export type NoEchoPositionSourcesFn = (
@@ -292,6 +295,18 @@ function templatePropertiesFor(
   return properties !== null && typeof properties === 'object' && !Array.isArray(properties)
     ? (properties as Record<string, unknown>)
     : undefined;
+}
+
+/**
+ * A nested stack's row a rollback put back: its outputs came from the earlier secret, so a mask
+ * could never be rebuilt. One that takes a `NoEcho` parameter keeps the mask.
+ */
+function isRestoredSecretRow(deps: NoEchoDeps, logicalId: string, record: ResourceState): boolean {
+  if (record.resourceType !== 'AWS::CloudFormation::Stack') return false;
+  if (isWrittenFromDeployedTemplate(record.properties)) return false;
+  if (!valueMentionsDynamicReference(record.properties)) return false;
+  const child = deps.childTemplate?.(logicalId)?.template;
+  return child !== undefined && noEchoParameterNamesOf(child).size === 0;
 }
 
 function noEchoAttributeNamesFor(
@@ -491,7 +506,14 @@ function withNoEchoMasked(
     sources,
     scrubbed.properties
   );
-  const names = noEchoAttributeNamesFor(run, logicalId, record, carried, leaves, scrubbed);
+  const names = noEchoAttributeNamesFor(
+    run,
+    logicalId,
+    record,
+    carried || isRestoredSecretRow(deps, logicalId, record),
+    leaves,
+    scrubbed
+  );
   if (leaves === undefined && names === undefined) return scrubbed;
   const next: ResourceState = { ...scrubbed };
   if (leaves !== undefined) {
