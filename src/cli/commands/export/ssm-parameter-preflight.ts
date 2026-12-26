@@ -1,6 +1,7 @@
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import { getLogger } from '../../../utils/logger.js';
 import { isSsmParameterType, rootParameterValues, type SsmParameterReader } from './parameters.js';
+import { boundParameterText } from '../../../utils/parameter-types.js';
 import {
   plainOrNotShown,
   quotedOrNotShown,
@@ -28,7 +29,9 @@ export async function findMissingSsmParameters(
   for (const [parameterKey, def] of Object.entries(declared as Record<string, unknown>)) {
     if (!def || typeof def !== 'object') continue;
     if (!isSsmParameterType((def as { Type?: unknown }).Type)) continue;
-    const ssmName = values[parameterKey];
+    const given = values[parameterKey];
+    // CloudFormation looks the name up trimmed.
+    const ssmName = typeof given === 'string' ? boundParameterText(given) : given;
     if (typeof ssmName !== 'string' || ssmName === '') continue;
     candidates.push({ parameterKey, ssmName });
   }

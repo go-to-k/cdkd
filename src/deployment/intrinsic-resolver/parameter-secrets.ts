@@ -19,7 +19,6 @@ import {
 } from '../secret-redaction/resolver-outcomes.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
-import { boundParameterText } from '../../utils/parameter-types.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import {
   recordLogOnlyParameterValue,
@@ -489,32 +488,8 @@ function occurrences(text: string, plaintext: string): number {
 }
 
 /**
- * The pair for a plaintext's trimmed text. Edge whitespace the expression also spells is literal
- * frame text and is cut from it; the rest is the secret's own, kept in the expression (re-resolving
- * it yields the padded value).
- */
-function trimmedPairOf(plaintext: string, expression: string): [string, string] | undefined {
-  const trimmed = boundParameterText(plaintext);
-  if (trimmed === '') return undefined;
-  const lead = plaintext.length - plaintext.replace(/^[\t\n\r ]+/, '').length;
-  const trail = plaintext.length - plaintext.replace(/[\t\n\r ]+$/, '').length;
-  let from = 0;
-  while (from < lead && expression.charAt(from) === plaintext.charAt(from)) from++;
-  let cut = 0;
-  while (
-    cut < trail &&
-    cut < expression.length - from &&
-    expression.charAt(expression.length - 1 - cut) === plaintext.charAt(plaintext.length - 1 - cut)
-  ) {
-    cut++;
-  }
-  const spelled = expression.slice(from, expression.length - cut);
-  return spelled === trimmed ? undefined : [trimmed, spelled];
-}
-
-/**
  * Refuse, don't record pre-coercion: redacting number leaves by String(n) misses "007" and
- * over-matches common numbers. A trim's cut is recorded instead, as an extra inherited pair.
+ * over-matches common numbers.
  */
 export function refuseCoercedInheritedSecret(
   resolver: ResolverMasker & Pick<IntrinsicFunctionResolver, 'coerceParameterValue'>,
@@ -536,39 +511,18 @@ export function refuseCoercedInheritedSecret(
   // can read as transient.
   const loggedName = displayMasked(resolver, name);
   const loggedType = displayMasked(resolver, paramDef.Type);
-  // Per pair and per occurrence, over what the child binds: a list member trim can cut a padded
-  // frame or secret, which only a trimmed pair maps back to its expression; a coercion to a number,
-  // or a split through the secret, leaves no text to map.
+  // Per pair and per occurrence, over what the child binds: a list member trim, a split through
+  // the secret or a coercion to a number can lose an occurrence, which then holds no pair.
   const coerced = resolver.coerceParameterValue(userValue, paramDef.Type);
   const texts = (Array.isArray(coerced) ? coerced : [coerced]).filter(
     (leaf): leaf is string => typeof leaf === 'string'
   );
-  const count = (needle: string): number =>
-    texts.reduce((sum, text) => sum + occurrences(text, needle), 0);
-  const pairs = new Map<string, string>();
-  let lost = false;
-  for (const [plaintext, expression] of carried) {
-    const given = occurrences(userValue, plaintext);
-    if (count(plaintext) >= given) continue;
-    const pair = trimmedPairOf(plaintext, expression);
-    const held = pair === undefined ? undefined : (pairs.get(pair[0]) ?? inherited.get(pair[0]));
-    // A trimmed text below the needle floor is matched only whole, and the parent set up no
-    // sub-floor handling for a plaintext above it.
-    if (
-      pair === undefined ||
-      (pair[0].length < MIN_NEEDLE_LENGTH && plaintext.length >= MIN_NEEDLE_LENGTH) ||
-      count(pair[0]) < given ||
-      (held !== undefined && held !== pair[1])
-    ) {
-      lost = true;
-      break;
-    }
-    pairs.set(pair[0], pair[1]);
-  }
-  if (!lost) {
-    for (const [plaintext, expression] of pairs) inherited.set(plaintext, expression);
-    return;
-  }
+  const lost = carried.some(
+    ([plaintext]) =>
+      texts.reduce((sum, text) => sum + occurrences(text, plaintext), 0) <
+      occurrences(userValue, plaintext)
+  );
+  if (!lost) return;
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
       `Nested-stack parameter ${quotedRender(loggedName, "'")} is declared ${QUOTABLE_RENDER.test(loggedType) ? `'Type: ${loggedType}'` : 'with a Type that is not a plain identifier'}, but the ` +

@@ -1,9 +1,8 @@
 /**
  * A trimmed text must not leave a secret unmasked (go-to-k/cdkd#9406): a print-only needle also
  * masks its trimmed spelling, a macro writing a NoEcho Default in is refused in its trimmed spelling,
- * a legacy row's conditions read a padded value as unknown, and a nested child whose list member
- * trim cuts a parent's secret pair gets the trimmed pair (the maintainer chose recording it over
- * refusing), so its state holds the expression.
+ * a legacy row's conditions read a padded value as unknown, a nested child's condition scope masks
+ * the trimmed text of a parent's secret, and a list member trim that cuts a secret refuses.
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
 
@@ -13,6 +12,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import {
   maskSecretsInText,
   recordLogOnlyParameterValue,
@@ -153,14 +153,14 @@ describe('a macro writing a padded NoEcho Default in (#9406)', () => {
 });
 
 describe('a padded secret repeated in a list parameter (#9406)', () => {
-  it('records the trimmed pair for a member trim that cuts one occurrence and keeps another', async () => {
+  it('refuses when the member trim cuts one occurrence and keeps another', async () => {
     const secret = 's3cret-value ';
-    const inherited: RecordedSecretValues = new Map([[secret, EXPR]]);
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     await expect(
-      resolver.resolveParameters(tpl('CommaDelimitedList'), { P: `${secret},${secret}x` }, { inheritedSecrets: inherited })
-    ).resolves.toEqual({ P: ['s3cret-value', 's3cret-value x'] });
-    expect(inherited.get('s3cret-value')).toBe(EXPR);
+      resolver.resolveParameters(tpl('CommaDelimitedList'), { P: `${secret},${secret}x` }, {
+        inheritedSecrets: new Map([[secret, EXPR]]),
+      })
+    ).rejects.toThrow(/declared 'Type: CommaDelimitedList'/);
   });
 
   it('binds a list whose members keep every occurrence whole', async () => {
@@ -205,5 +205,30 @@ describe('a padded secret passed to a nested stack String parameter (#9406)', ()
       resolver.resolveParameters(tpl('String'), { P: secret }, { inheritedSecrets: inherited })
     ).resolves.toEqual({ P: secret });
     expect([...inherited.keys()]).toEqual([secret]);
+  });
+});
+
+describe("a nested child's condition over a padded parent secret (#9406)", () => {
+  it('decides over the trimmed text and prints it masked', async () => {
+    const secret = ' s3cret-value ';
+    const template = {
+      Parameters: { Pin: { Type: 'String' } },
+      Conditions: { IsIt: { 'Fn::Equals': [{ Ref: 'Pin' }, 's3cret-value'] } },
+      Resources: {},
+    } as unknown as CloudFormationTemplate;
+    const inheritedSecrets: RecordedSecretValues = new Map([[secret, EXPR]]);
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const parameters = await resolver.resolveParameters(template, { Pin: secret }, { inheritedSecrets });
+    const debug = getLogger().debug as unknown as { mock: { calls: unknown[][] } };
+    debug.mock.calls.length = 0;
+    const conditions = await resolver.evaluateConditions({
+      template,
+      resources: {},
+      parameters,
+      inheritedSecrets,
+      suppliedParameterTexts: { Pin: secret },
+    });
+    expect({ ...conditions }).toEqual({ IsIt: true });
+    expect(debug.mock.calls.flat().map(String).join('\n')).not.toContain('s3cret-value');
   });
 });

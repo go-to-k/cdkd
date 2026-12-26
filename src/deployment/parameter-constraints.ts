@@ -60,7 +60,9 @@ export function parentSuppliedNumbers(
   for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
     const type = (definition as ParameterDefinition | undefined)?.Type;
     if (typeof type !== 'string' || isListParameterType(type)) continue;
-    const value = Object.hasOwn(supplied, name) ? rawString(supplied[name]) : undefined;
+    // As given: a padded text is the parent's own spelling, not a number it stringified.
+    const given = Object.hasOwn(supplied, name) ? supplied[name] : undefined;
+    const value = typeof given === 'string' ? given : rawString(given);
     if (value !== undefined && isCanonicalNumber(value)) names.add(name);
   }
   return names;

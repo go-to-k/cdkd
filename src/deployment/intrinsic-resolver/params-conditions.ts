@@ -15,6 +15,7 @@ import {
 import {
   maskSecretsInText,
   hasMaskableValues,
+  recordLogOnlyValue,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -200,7 +201,8 @@ export async function resolveParameters(
  */
 function trimmedTexts(
   template: CloudFormationTemplate,
-  parameters: Record<string, unknown> | undefined
+  parameters: Record<string, unknown> | undefined,
+  onTrim: (given: string, trimmed: string) => void
 ): Record<string, unknown> | undefined {
   if (parameters === undefined) return parameters;
   let trimmed: Record<string, unknown> | undefined;
@@ -211,6 +213,7 @@ function trimmedTexts(
     // Null prototype: a parameter may be named __proto__.
     trimmed ??= Object.assign(Object.create(null) as Record<string, unknown>, parameters);
     defineOwnKey(trimmed, name, boundParameterText(value));
+    onTrim(value, boundParameterText(value));
   }
   return trimmed ?? parameters;
 }
@@ -238,9 +241,17 @@ export async function evaluateConditions(
   const maskingContext: ResolverContext = context.recordedSecretValues
     ? context
     : { ...context, recordedSecretValues: new Map<string, string>() };
+  // A secret's text the scope trims is masked like the secret, on every line the pass prints.
+  const bags = [maskingContext.recordedSecretValues, context.inheritedSecrets].filter(
+    (bag): bag is RecordedSecretValues => bag !== undefined && hasMaskableValues(bag)
+  );
   const conditionParameters = trimmedTexts(
     context.template,
-    conditionParameterValues(context.template, context.parameters, context.suppliedParameterTexts)
+    conditionParameterValues(context.template, context.parameters, context.suppliedParameterTexts),
+    (given, trimmed) => {
+      if (!bags.some((bag) => maskSecretsInText(given, bag) !== given)) return;
+      for (const bag of bags) recordLogOnlyValue(bag, trimmed);
+    }
   );
   const heldTexts = heldParameterTexts(
     context.template,

@@ -14,6 +14,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import {
+  parentSuppliedNumbers,
   rawParameterValues,
   refuseParameterConstraintViolations,
   ruleParameterValues,
@@ -185,6 +186,15 @@ describe('constraints judge the trimmed text, as CloudFormation does (#9406)', (
     expect(
       refusal({ L: { Type: 'CommaDelimitedList', Default: [' a', 'b\n'], AllowedValues: ['a', 'b'] } })
     ).toBe(undefined);
+  });
+
+  it('checks a padded text a parent passes to a String parameter, though it trims to a number', () => {
+    const template = templateOf({ P: { Type: 'String', MinLength: 4 } });
+    const supplied = { P: ' 1 ' };
+    expect([...parentSuppliedNumbers(template, supplied)]).toEqual([]);
+    expect(() =>
+      refuseParameterConstraintViolations(template, rawParameterValues(template, supplied))
+    ).toThrow(/at least 4 characters/);
   });
 
   it('refuses a padded value whose trimmed text is too short', () => {
