@@ -288,6 +288,22 @@ describe('a plain Number parameter that may hold a parent stack secret keeps its
     expect(lines.filter((line) => line.startsWith('Resolved') && line.includes('007'))).toEqual([]);
   });
 
+  it('its Default is template text, served whatever the parent passed', async () => {
+    const t = {
+      Parameters: { D: { Type: 'Number', Default: '01234' } },
+      Conditions: { J: { 'Fn::Equals': [{ 'Fn::Join': ['', [{ Ref: 'D' }]] }, '01234'] } },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, {}),
+      suppliedParameterTexts: {},
+      inheritedSecrets: new Map([['1234', '{{resolve:secretsmanager:parent:SecretString}}']]),
+    });
+    expect(verdicts).toEqual({ J: true });
+  });
+
   it('passed a clean value, it is its text', async () => {
     const { verdicts } = await evaluate(C, {
       inheritedSecrets,

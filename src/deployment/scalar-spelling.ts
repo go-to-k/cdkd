@@ -135,6 +135,13 @@ function mayHoldSecret(context: ResolverContext, name: string): boolean {
     return true;
   }
   if (context.passedNoEchoParameters?.has(name) === true) return true;
+  // Not supplied: the text is the template's Default.
+  if (
+    context.suppliedParameterTexts === undefined ||
+    !Object.hasOwn(context.suppliedParameterTexts, name)
+  ) {
+    return false;
+  }
   const passed = context.passedParameterClasses?.get(name);
   if (passed !== undefined) return passed !== 'clean';
   return context.inheritedSecrets !== undefined;
