@@ -5,6 +5,7 @@
 import type { DeployEngine } from './deploy-engine.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState } from '../types/state.js';
+import type { MaskedSource } from '../types/state/resource-state.js';
 import type { ResolverContext } from './intrinsic-resolver/context.js';
 import { readVersionsToCompare } from './intrinsic-resolver/getatt/rebuild-masked.js';
 import { takenFnIfArms } from './recreate-target-readers.js';
@@ -15,8 +16,26 @@ import {
   comparableSourcesOf,
   plaintextSent,
   rebuildText,
+  sameText,
+  unreadReferences,
 } from './secret-redaction/masked-sources.js';
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
+
+/**
+ * Whether two recipes give one text, each at the secret versions it names: `undefined` where one
+ * cannot be read.
+ */
+export async function givesSameText(
+  resolver: DeployEngine['resolver'],
+  one: readonly MaskedSource[],
+  other: readonly MaskedSource[],
+  context: ResolverContext
+): Promise<boolean | undefined> {
+  const unread = unreadReferences([...one], [...other]);
+  const reading = { ...context, bestEffort: false, skipDynamicReferences: false };
+  await readVersionsToCompare(resolver, unread, reading);
+  return sameText([...one], [...other]);
+}
 
 export interface SentOutputInput {
   engine: Pick<DeployEngine, 'resolver' | 'templateParser'>;

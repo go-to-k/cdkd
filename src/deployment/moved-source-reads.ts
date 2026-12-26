@@ -180,6 +180,17 @@ export function builtParts(node: unknown, inputs: ReadInputs): Parts | undefined
   return written && cutResult(written).parts;
 }
 
+/** Whether `node` gives another value than `held`, or `undefined` where only the resolver knows. */
+export function templateMove(
+  node: unknown,
+  held: Parts,
+  inputs: ReadInputs,
+  cuts = false
+): { move: PartsMove; now: Parts } | undefined {
+  const now = writtenParts(node, inputs);
+  return now && { move: partsMove(now, held, cuts), now };
+}
+
 /** The same with each cut of a text that holds a secret kept as a cut, as a record names it. */
 function writtenParts(node: unknown, inputs: ReadInputs): Parts | undefined {
   if (typeof node === 'string') {
@@ -499,9 +510,48 @@ export function partsMove(
 ): PartsMove {
   if (JSON.stringify(now) === JSON.stringify(held)) return 'same';
   const [is, was] = [cutResult(now), cutResult(held)];
+  const equal = JSON.stringify(is.parts) === JSON.stringify(was.parts);
+  if (!equal && firstPiecesWhole(is.parts) === firstPiecesWhole(was.parts)) {
+    const wanted = JSON.stringify(was.parts);
+    const forms = cuts ? withFirstCutsLeftOut(is.parts) : [];
+    return forms.some((form) => JSON.stringify(form) === wanted) ? 'same' : 'unknown';
+  }
   const move = resultsMove(is.parts, was.parts, cuts);
   // A secret that holds the delimiter shifts the pieces after it.
   return move === 'same' && is.skipped !== was.skipped ? 'unknown' : move;
+}
+
+/** `parts` as text, each first piece written as the whole: it is, where the secret has no delimiter. */
+function firstPiecesWhole(parts: Parts): string {
+  const whole = (part: MaskedSource): MaskedSource => {
+    if (hasKey(part, 'base64')) return { base64: partsOf(part.base64).map(whole) };
+    if (!hasKey(part, 'cut')) return part;
+    const of = partsOf(partsOf(part.of).map(whole));
+    return part.cut[1] === 0 ? [...of] : { cut: part.cut, of: [...of] };
+  };
+  return JSON.stringify(partsOf(parts.map(whole)));
+}
+
+/** `parts` with none, some or all of its first cuts left out, as where the piece was all of it. */
+function withFirstCutsLeftOut(parts: Parts): Parts[] {
+  const each = (part: MaskedSource): MaskedSource[] => {
+    if (hasKey(part, 'base64')) {
+      return withFirstCutsLeftOut(partsOf(part.base64)).map((of) => ({ base64: [...of] }));
+    }
+    if (!hasKey(part, 'cut')) return [part];
+    return withFirstCutsLeftOut(partsOf(part.of)).flatMap((of): MaskedSource[] => [
+      { cut: part.cut, of: [...of] },
+      ...(part.cut[1] === 0 ? [[...of]] : []),
+    ]);
+  };
+  let found: MaskedSource[][] = [[]];
+  for (const part of parts) {
+    const forms = each(part);
+    // More forms than any template needs: the rest counts as not known.
+    if (found.length * forms.length > 256) return [parts];
+    found = found.flatMap((before) => forms.map((form) => [...before, form]));
+  }
+  return found.map((form) => partsOf(form));
 }
 
 function resultsMove(now: Parts, held: Parts, cuts: boolean): PartsMove {

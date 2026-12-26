@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vite-plus/test';
 
-const STORE = vi.hoisted(() => ({ current: 1, gone: false, reads: 0 }));
+const STORE = vi.hoisted(() => ({ current: 1, gone: false, reads: 0, joiner: '-' }));
 vi.mock('../../../src/utils/logger.js', () => {
   const fns: Record<string, unknown> = {
     ...Object.fromEntries(
@@ -27,7 +27,10 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
         }
         const version = input.VersionId ? Number(input.VersionId.slice(-1)) : STORE.current;
         return {
-          SecretString: ['alphaalpha-alphaone', 'deltadelta-deltaone'][version - 1],
+          SecretString: ['alphaalpha-alphaone', 'deltadelta-deltaone'][version - 1]!.replace(
+            '-',
+            STORE.joiner
+          ),
           ARN: `arn:${input.SecretId}`,
           VersionId: `00000000-0000-4000-8000-00000000000${version}`,
         };
@@ -123,7 +126,7 @@ function placed(
 }
 
 function harness(): Harness {
-  Object.assign(STORE, { current: 1, gone: false, reads: 0 });
+  Object.assign(STORE, { current: 1, gone: false, reads: 0, joiner: '-' });
   vi.mocked(getLogger().warn).mockClear();
   const h = secretSplitHarness();
   h.readsBack = true;
@@ -380,5 +383,52 @@ describe('a reader of a resource that `cdkd orphan` took out of the state', () =
     const z = (h.live.get('Z') as { Value: string }).Value;
     expect(z).toBe(attribute === 'Url' ? `https://${held(h)}@h` : held(h));
     expect(stateText(h)).not.toMatch(SECRET_TEXT);
+  });
+});
+
+describe('an output that cuts a secret by a delimiter', () => {
+  const SECRETS: Record<string, Shape> = { whole: bare, piece: cut('-', 0), base64 };
+  const rows = Object.keys(SECRETS).flatMap((secret) =>
+    ['-', ''].flatMap((joiner) =>
+      ['Url', 'Value'].flatMap((attribute) =>
+        ROUTES.map((route) => ({ secret, joiner, attribute, route }))
+      )
+    )
+  );
+  const all = ({ secret, attribute, route }: (typeof rows)[number], output: Shape): Stack[] =>
+    placed(route, 'Value', { P: parameter(SECRETS[secret]!(REF)) }, output(read('P', attribute)), bare);
+
+  it.each(rows)('settles, found or not: $secret, "$joiner", $attribute, $route', async (row) => {
+    const h = harness();
+    STORE.joiner = row.joiner;
+    await run(h, all(row, cut('-', 0)));
+    const { saves } = h;
+    expect(await run(h, all(row, cut('-', 0)))).toEqual(NOTHING);
+    expect(await run(h, all(row, cut('-', 0)))).toEqual(NOTHING);
+    expect(h.saves).toBe(saves);
+  });
+
+  it.each(rows.filter(({ route }) => route === 'import'))(
+    'is refused where the cut gained moves it, and deployed where it does not: $secret, "$joiner", $attribute',
+    async (row) => {
+      const h = harness();
+      STORE.joiner = row.joiner;
+      await run(h, all(row, bare));
+      const { refused } = await run(h, all(row, cut('-', 0)));
+      const moves = row.secret === 'whole' && row.joiner === '-';
+      expect(refused).toMatch(moves ? /change or remove exports/ : /^$/);
+    }
+  );
+
+  it('names an export whose secret version cannot be read, and deploys it', async () => {
+    const h = harness();
+    STORE.joiner = '';
+    const row = { secret: 'whole', joiner: '', attribute: 'Url', route: 'import' };
+    await run(h, all(row, cut('-', 0)));
+    Object.assign(STORE, { current: 2, gone: true });
+    const module = await import('../../../src/deployment/secret-redaction/masked-sources.js');
+    module.clearMaskedSources();
+    expect(await run(h, all(row, cut('-', 0)))).toEqual(NOTHING);
+    expect(warned()).toMatch(/Export shared is a piece of a secret, and the secret version/);
   });
 });

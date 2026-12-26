@@ -4,11 +4,10 @@ import type { MaskedLeafSource } from '../../../types/state/resource-state.js';
 import { publishedParts, type PublishedState } from '../../masked-exports.js';
 import {
   holdsWhatIsRead,
-  partsMove,
   attributeParts,
-  builtParts,
   secretsRead,
   splitsText,
+  templateMove,
 } from '../../moved-source-reads.js';
 import { eachAttributeRead, recordedAttribute } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
@@ -71,11 +70,9 @@ export function outputsBehindResources(
     const was = publishedParts(state, output);
     if (was === undefined) continue;
     const node = takenFnIfArms(value, conditions);
-    const now = builtParts(node, { records: state.resources });
-    const stands =
-      now === undefined
-        ? holdsWhatIsRead(was, node, { records: state.resources })
-        : partsMove(now, was, splitsText(value)) === 'same';
+    const inputs = { records: state.resources };
+    const built = templateMove(node, was, inputs, splitsText(value));
+    const stands = built ? built.move === 'same' : holdsWhatIsRead(was, node, inputs);
     if (!stands) return true;
   }
   for (const { output, record, attribute } of attributeReads(values, conditions, state.resources)) {

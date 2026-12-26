@@ -6,15 +6,15 @@ import { eachAttributeRead } from './nested-output-reads.js';
 import type { ReferenceProvenance } from '../types/state.js';
 import {
   attributeParts,
-  builtParts,
   holdsParts,
   holdsSecretPart,
   holdsWhatIsRead,
-  partsMove,
+  type PartsMove,
   partsOf,
   propertyParts,
   referenceParts,
   secretsRead,
+  templateMove,
 } from './moved-source-reads.js';
 import { SECRET_MASK } from './secret-redaction/pairs.js';
 
@@ -55,24 +55,32 @@ export function publishedParts(state: PublishedState, name: string): Parts | und
 }
 
 /**
- * Whether the plan moves a published value that holds a secret. Two masks look alike, and so do two
- * versions of one reference: what they are built from decides, and for a version that only the
- * update reads, the comparison waits until then.
+ * Whether the output's template value, with each `Fn::If` replaced by its taken arm, still gives
+ * what is `published`. For `unknown`, `now` is what it gives.
+ */
+export function templateExportMove(
+  published: Parts,
+  value: unknown,
+  records: ExportPlan['records']
+): { move: PartsMove; now?: Parts } {
+  return (
+    templateMove(value, published, { records }) ?? {
+      move: holdsWhatIsRead(published, value, { records }) ? 'same' : 'moved',
+    }
+  );
+}
+
+/**
+ * Whether the plan moves a published value that holds a secret, where its template still gives it.
+ * Two masks look alike, and so do two versions of one reference: what they are built from decides,
+ * and for a version that only the update reads, the comparison waits until then.
  */
 export function maskedExportVerdict(
   published: Parts,
-  /** The output's template value, with each `Fn::If` replaced by its taken arm. */
-  value: unknown,
   owners: ReadonlyMap<string, ReadonlySet<string>>,
   plan: ExportPlan
 ): Verdict {
   const { changes, records } = plan;
-  const built = builtParts(value, { records });
-  const stands =
-    built === undefined
-      ? holdsWhatIsRead(published, value, { records })
-      : partsMove(built, published) === 'same';
-  if (!stands) return 'changed';
   let verdict: Verdict = 'unchanged';
   for (const [id, attributes] of owners) {
     const change = changes.get(id);
@@ -133,9 +141,9 @@ function moveOf(published: Parts, id: string, key: string, plan: ExportPlan): Mo
   };
   const built =
     held.length === 1 && reads.every(([, version]) => typeof version === 'string')
-      ? builtParts(node, { records, versionOf })
+      ? templateMove(node, held[0]!, { records, versionOf })
       : undefined;
-  const own = built === undefined ? 'unknown' : partsMove(built, held[0]!);
+  const own = built?.move ?? 'unknown';
   if (own === 'moved') return 'moved';
   const moves: Move[] = [own];
   eachAttributeRead(node, (target, attribute) => {

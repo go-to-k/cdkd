@@ -93,7 +93,9 @@ export function noteSplitSources(
   pieces: readonly unknown[],
   secrets: RecordedSecretValues
 ): void {
-  if (sources.size === 0 || delimiter === '') return;
+  // Without the delimiter the one piece is the text itself, which has a source: a second one would
+  // make the record depend on what the run read first.
+  if (sources.size === 0 || delimiter === '' || pieces.length < 2) return;
   // The template may spell a delimiter that the secret holds; one from a secret is not recorded.
   if (doubtful(delimiter, [], secrets)) return;
   const source = sourceOf(text, secrets);
@@ -667,6 +669,17 @@ function referencesOf(source: MaskedSource): MaskedReference[] {
   if (Array.isArray(source)) return source.flatMap(referencesOf);
   if ('base64' in source) return referencesOf(source.base64);
   return 'cut' in source ? referencesOf(source.of) : [source];
+}
+
+/** The references in `sources` that this process did not read. */
+export function unreadReferences(...sources: MaskedSource[]): MaskedReference[] {
+  return sources.flatMap(referencesOf).filter((one) => !values.has(referenceKey(one)));
+}
+
+/** Whether two sources render one text, or `undefined` where this process cannot tell. */
+export function sameText(one: MaskedSource, other: MaskedSource): boolean | undefined {
+  const [text, compared] = [knownText(one), knownText(other)];
+  return text === undefined || compared === undefined ? undefined : text === compared;
 }
 
 /** What `source` renders, where this process read every reference in it. */

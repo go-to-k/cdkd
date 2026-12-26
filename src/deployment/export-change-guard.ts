@@ -36,18 +36,19 @@ import {
   holdsUnsourcedProperty,
   isHiddenUnsourced,
   maskedTextFits,
+  sameText,
 } from './secret-redaction/masked-sources.js';
 import { referenceTokensIn } from './reference-provenance-record.js';
-import { cutsPastTheFirst } from './moved-source-reads.js';
+import { cutsPastTheFirst, partsMove, partsOf } from './moved-source-reads.js';
 import type { ResourceChange, StackState } from '../types/state.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import {
   type ExportPlan,
   maskedExportVerdict,
   publishedParts,
+  templateExportMove,
   type PublishedState,
 } from './masked-exports.js';
-import { partsMove, partsOf } from './moved-source-reads.js';
 import type { CloudFormationTemplate, TemplateOutput } from '../types/resource.js';
 
 export interface AffectedExport {
@@ -94,6 +95,7 @@ export async function findAffectedExports({
   legacyMaskedReads,
   unmoved,
   sentTexts,
+  givesSameText,
   unproven,
 }: {
   template: CloudFormationTemplate;
@@ -112,8 +114,13 @@ export async function findAffectedExports({
     value: unknown,
     owners: Iterable<string>
   ) => Promise<ReadonlySet<unknown> | undefined>;
-  /** Told of each export published in the clear that nothing proves unmoved. */
-  unproven?: (exportName: string) => void;
+  /** Whether two recipes give one text: `undefined` where a secret version cannot be read. */
+  givesSameText?: (
+    now: readonly MaskedSource[],
+    held: readonly MaskedSource[]
+  ) => Promise<boolean | undefined>;
+  /** Told of each export that nothing proves unmoved: one in the clear, or a piece of a secret. */
+  unproven?: (exportName: string, why: 'clear' | 'unread') => void;
 }): Promise<AffectedExport[]> {
   const published = importableOutputKeys(currentState);
   if (published.length === 0) return [];
@@ -166,9 +173,10 @@ export async function findAffectedExports({
           | Record<string, unknown>
           | undefined,
       isHiddenUnsourced(currentState, exportName),
-      sentTexts
+      sentTexts,
+      givesSameText
     );
-    if (compared.unproven) unproven?.(exportName);
+    if (compared.unproven) unproven?.(exportName, compared.unproven);
     if (verdict !== 'changed') {
       unmoved?.push({
         exportName,
@@ -201,7 +209,7 @@ export async function findAffectedExports({
 
 interface Compared {
   equal: boolean;
-  unproven?: boolean;
+  unproven?: 'clear' | 'unread';
   versionsOnly?: boolean;
   oneWay?: boolean;
   upstreamOnly?: boolean;
@@ -222,7 +230,8 @@ async function valueMayChange(
   propertiesOf: ExportPlan['propertiesOf'],
   /** Published as `***` with nothing that says what it is built from. */
   hidden: boolean,
-  sentTexts: Parameters<typeof findAffectedExports>[0]['sentTexts']
+  sentTexts: Parameters<typeof findAffectedExports>[0]['sentTexts'],
+  givesSameText: Parameters<typeof findAffectedExports>[0]['givesSameText']
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
@@ -282,7 +291,15 @@ async function valueMayChange(
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
   }
   if (parts !== undefined) {
-    const verdict = maskedExportVerdict(parts, read, refs, {
+    const { move, now } = templateExportMove(parts, read, resources ?? {});
+    // Only the secret itself tells whether a piece of it is all of it.
+    const same = move === 'unknown' && now ? await givesSameText?.(now, parts) : move === 'same';
+    if (same === undefined && !touchesChangedResource) {
+      compared.unproven = 'unread';
+      return 'unchanged';
+    }
+    if (same !== true) return 'changed';
+    const verdict = maskedExportVerdict(parts, refs, {
       changes,
       records: resources ?? {},
       propertiesOf,
@@ -330,7 +347,7 @@ async function valueMayChange(
       return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
     }
     if (sent !== undefined && !touchesChangedResource) {
-      compared.unproven = true;
+      compared.unproven = 'clear';
       return 'unchanged';
     }
   }
@@ -473,7 +490,11 @@ export async function findChangedDeferredExports(
         value = undefined;
       }
       const source = typeof value === 'string' ? sourceOfValue?.(value) : undefined;
-      if (source === undefined || partsMove(partsOf(source), entry.parts) !== 'same') {
+      const now = source === undefined ? undefined : partsOf(source);
+      const same =
+        now !== undefined &&
+        (partsMove(now, entry.parts) === 'same' || sameText([...now], [...entry.parts]) === true);
+      if (!same) {
         const { exportName, upstreamOnly } = entry;
         changed.push({ exportName, reason: 'changed', ...(upstreamOnly && { upstreamOnly }) });
       }

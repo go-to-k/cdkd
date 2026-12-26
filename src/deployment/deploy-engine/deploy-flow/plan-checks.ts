@@ -89,7 +89,7 @@ import {
   type LateExportWatch,
   type UnmovedExport,
 } from '../../export-change-guard.js';
-import { sentOutputTexts } from '../../sent-output-texts.js';
+import { givesSameText, sentOutputTexts } from '../../sent-output-texts.js';
 import { scanActiveConsumers } from '../../../state/active-import-consumers.js';
 import { ExportInUseError } from '../../../utils/error-handler.js';
 import type { InUseExportChange } from '../../../utils/error-handler.js';
@@ -582,7 +582,14 @@ async function refuseInUseExportChanges(
         value,
         owners
       ),
-    unproven: (name) => {
+    givesSameText: (now, held) => givesSameText(engine.resolver, now, held, diffResolverContext),
+    unproven: (name, why) => {
+      if (why === 'unread') {
+        engine.logger.warn(
+          safeMsg`Export ${name} is a piece of a secret, and the secret version it was made from cannot be read, so nothing shows whether it is still what the stack gives. It is treated as unchanged. If it should change, change a property of the resource that it reads.`
+        );
+        return;
+      }
       engine.logger.warn(
         safeMsg`Export ${name} was published by an older cdkd that kept its secret in state, and nothing shows whether it is still what the stack gives. It is treated as unchanged. If a stack that imports it should follow, change a property of that stack's reader.`
       );
