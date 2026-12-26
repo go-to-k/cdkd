@@ -14,7 +14,12 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { orphanRemedy, recordRollbackSkip, shownLogicalId } from './messages.js';
+import {
+  orphanRemedy,
+  recordRollbackSkip,
+  rerunRollbackPhrase,
+  shownLogicalId,
+} from './messages.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
@@ -277,7 +282,7 @@ export function refuseRemovingOrphanReadersCopy(
           : s.ctx.nestedChildRevert === true
             ? orphanRemedy(s.op.logicalId, s.ctx).clause.trimStart()
             : holders.every((id) => readers.settledListedQueued?.includes(id) === true)
-              ? safeMsg`once this rollback has deleted that copy, re-running ${proseQuoted(cdkdRemedy('cdkd rollback'), '`')} reverses it.`
+              ? safeMsg`once this rollback has deleted ${one ? 'that copy' : 'those copies'}, re-running ${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverses it.`
               : safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`),
       'ROLLBACK_NEW_COPY_IN_USE'
     )
