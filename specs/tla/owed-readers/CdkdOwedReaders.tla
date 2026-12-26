@@ -41,12 +41,13 @@
      Leave(n)         the value cannot be read again: the reader is named and not
                       sent, and its mark stays, so each later run names it too:
                       update/unsent-credential-reads.ts#leavesUnresolvedReads.
-                      The mark alone never fails the run; with another change
-                      to send, a value given only once does.
+                      The mark alone never fails the run; a reader with another
+                      change to send fails it by name, and is not sent either.
      Rollback(back)   `cdkd rollback`, or the automatic one, of the failed
                       deploy. `back` is whether C got its earlier value: where
-                      state holds it as `***`, only the value AWS holds now can
-                      be sent. A mark whose producers were all put back is
+                      state holds it as `***` and `maskedSources` has nothing
+                      to build it from, only the value AWS holds now can be
+                      sent. A mark whose producers were all put back is
                       removed: restored-producers.ts#restoredProducers and
                       secret-resends.ts#withoutRestoredResends (Clear,
                       main), never on two equal masks (RestoreProof, main). R
