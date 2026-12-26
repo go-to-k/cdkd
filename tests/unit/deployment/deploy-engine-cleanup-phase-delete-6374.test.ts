@@ -445,8 +445,9 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
         }
       ) as unknown as ResourceProvider['readCurrentState'];
       await expect(deploy({ engine, revisionType: BUCKET })).rejects.toThrow();
-      // The deferral's read, the rollback's snapshot, the probe's confirmation.
-      expect(identityReads).toEqual(['rev-old', 'rev-old', 'rev-old']);
+      // The deferral's read, the rollback's snapshot, the probe's confirmation, then the new
+      // copy's read before the re-adopt lists it superseded (go-to-k/cdkd#9331).
+      expect(identityReads).toEqual(['rev-old', 'rev-old', 'rev-old', 'rev-new']);
       expect([...live]).toEqual(['rev-old']);
     });
 
@@ -755,8 +756,13 @@ describe('a create-first replacement deletes the old resource in the cleanup pha
 
     expect(oldDeletes()).toBe(0);
     expect(revisionOp(journaled[0]!).oldResourceMaySurvive).toBe('deferred');
-    // Never in state, at any save.
-    expect(saved.every((s) => supersededResourcesOf(s).length === 0)).toBe(true);
+    // The old copy is never in state, at any save. The new copy is listed only while the re-adopt
+    // deletes it (go-to-k/cdkd#9331).
+    expect(
+      saved.every((s) => supersededResourcesOf(s).every((e) => e.state.physicalId === 'rev-new'))
+    ).toBe(true);
+    expect(saved.some((s) => supersededResourcesOf(s).length > 0)).toBe(true);
+    expect(supersededResourcesOf(saved.at(-1)!)).toEqual([]);
     expect(vi.mocked(provider.delete).mock.calls.map((c) => c[1])).toEqual(['rev-new']);
     expect(saved.at(-1)!.resources['Revision']!.physicalId).toBe('rev-old');
     expect(printed.info.some((l) => l.includes('was not deleted yet') && l.includes('re-adopting it'))).toBe(
