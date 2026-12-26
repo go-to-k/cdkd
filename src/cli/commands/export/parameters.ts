@@ -1,7 +1,7 @@
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { displayIdent } from '../../../utils/display-safe.js';
-import { ssmTypeRefusal } from '../../../utils/parameter-types.js';
+import { boundParameterText, ssmTypeRefusal } from '../../../utils/parameter-types.js';
 import { type Parameter } from '@aws-sdk/client-cloudformation';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -63,11 +63,13 @@ export function resolveTemplateParameters(
     const def = (raw ?? {}) as { Default?: unknown };
     const override = userOverrides[name];
     if (override !== undefined) {
-      parameters.push({ ParameterKey: name, ParameterValue: override });
+      parameters.push({ ParameterKey: name, ParameterValue: boundParameterText(override) });
       continue;
     }
     if ('Default' in def) {
-      const value = typeof def.Default === 'string' ? def.Default : String(def.Default);
+      const value = boundParameterText(
+        typeof def.Default === 'string' ? def.Default : String(def.Default)
+      );
       parameters.push({ ParameterKey: name, ParameterValue: value });
       continue;
     }
@@ -407,7 +409,7 @@ export async function buildResolvedParametersPerStack(args: {
       });
       parentParamValues[p.ParameterKey] = isSsmListParameterType(type)
         ? stored.split(',').map((v) => v.trim())
-        : stored;
+        : boundParameterText(stored);
     }
     const parentResolverContext: ResolverContext = {
       template: parentNode.template as unknown as ResolverContext['template'],

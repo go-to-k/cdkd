@@ -210,7 +210,8 @@ function knownConditions(
     const given = Object.hasOwn(passedValues, ref)
       ? passedValues[ref]
       : asWritten(recordOf(parameters[ref])['Default']);
-    return given === undefined ? undefined : boundParameterText(given);
+    // The binary that wrote the record bound the value untrimmed, a current one trims it: either.
+    return given === undefined || boundParameterText(given) !== given ? undefined : given;
   };
   const evaluate = (node: unknown): boolean | undefined => {
     const record = recordOf(node);

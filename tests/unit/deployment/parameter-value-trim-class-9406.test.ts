@@ -29,6 +29,16 @@ import { numberParameterText } from '../../../src/deployment/scalar-coerce.js';
 import { coerceParameterTypedValue } from '../../../src/deployment/intrinsic-resolver/support.js';
 import { boundParameterText } from '../../../src/utils/parameter-types.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { staticCrossStackName } from '../../../src/analyzer/cross-stack-deps.js';
+import { ssmFedParameters } from '../../../src/analyzer/run-ssm-writes.js';
+import { resolveTemplateParameters } from '../../../src/cli/commands/export/parameters.js';
+import { refuseFailedTemplateRules } from '../../../src/deployment/template-rules.js';
+import { noEchoParameterValueSeed } from '../../../src/deployment/outputs-export-alias.js';
+import { maskSecretsInText } from '../../../src/deployment/secret-redaction.js';
+import {
+  DeployedParameters,
+  divergentParameterNames,
+} from '../../../src/cli/commands/import-deployed-parameters.js';
 import {
   conditionFingerprint,
   parentSuppliedValues,
@@ -257,5 +267,127 @@ describe('the side readers of a parameter text (#9406)', () => {
       { debug: () => undefined }
     );
     expect({ ...bound }).toEqual({ Set: 'a' });
+  });
+});
+
+describe('the routes a padded value takes beyond binding (#9406)', () => {
+  it.each(PADDINGS)('$name: a NoEcho value binds, compares and masks trimmed', async (p) => {
+    const template = {
+      Parameters: {
+        Given: { Type: 'String', NoEcho: true },
+        Fallback: { Type: 'String', NoEcho: true, Default: p.pad('dflt-s3cret') },
+      },
+      Conditions: {
+        GivenX: { 'Fn::Equals': [{ Ref: 'Given' }, 'given-s3cret'] },
+        FallbackY: { 'Fn::Equals': [{ Ref: 'Fallback' }, 'dflt-s3cret'] },
+      },
+      Resources: {},
+    } as unknown as CloudFormationTemplate;
+    const supplied = { Given: p.pad('given-s3cret') };
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const parameters = await resolver.resolveParameters(template, supplied);
+    expect({ ...parameters }).toEqual({ Given: 'given-s3cret', Fallback: 'dflt-s3cret' });
+    const conditions = await resolver.evaluateConditions({
+      template,
+      resources: {},
+      parameters,
+      suppliedParameterTexts: supplied,
+    });
+    expect({ ...conditions }).toEqual({ GivenX: true, FallbackY: true });
+    const seed = noEchoParameterValueSeed(template.Parameters as never, parameters, undefined, supplied);
+    expect(maskSecretsInText('a=given-s3cret b=dflt-s3cret', seed)).not.toMatch(/s3cret/);
+  });
+
+  it.each(PADDINGS)('$name: a Rules assertion compares the trimmed value', async (p) => {
+    const template = {
+      Parameters: { P: { Type: 'String' }, N: { Type: 'Number', Default: p.pad('01') } },
+      Rules: {
+        R: {
+          Assertions: [
+            { Assert: { 'Fn::Equals': [{ Ref: 'P' }, 'x'] }, AssertDescription: 'P is x' },
+            { Assert: { 'Fn::Equals': [{ Ref: 'N' }, '01'] }, AssertDescription: 'N is 01' },
+          ],
+        },
+      },
+      Resources: {},
+    } as unknown as CloudFormationTemplate;
+    const supplied = { P: p.pad('x') };
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const bound = await resolver.resolveParameters(template, supplied);
+    const values = ruleParameterValues(template, bound, rawParameterValues(template, supplied));
+    await expect(
+      refuseFailedTemplateRules(template, values, () => Promise.resolve(undefined))
+    ).resolves.toBeUndefined();
+  });
+
+  it.each(PADDINGS)('$name: import proves a padded Default equal to the value CloudFormation deployed', async (p) => {
+    const template = templateOf({
+      S: { Type: 'String', Default: p.pad('prod') },
+      N: { Type: 'Number', Default: p.pad('01') },
+      L: { Type: 'CommaDelimitedList', Default: p.pad('a,b') },
+    });
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const bound = await resolver.resolveParameters(template, undefined, { asDeployed: true });
+    const deployed = DeployedParameters.fromDescribeStacks([
+      { ParameterKey: 'S', ParameterValue: 'prod' },
+      { ParameterKey: 'N', ParameterValue: '01' },
+      { ParameterKey: 'L', ParameterValue: 'a,b' },
+    ]);
+    expect([...divergentParameterNames(template, bound, deployed)]).toEqual([]);
+  });
+});
+
+describe('the readers outside the resolver (#9406)', () => {
+  it.each(PADDINGS)('$name: cross-stack ordering reads the trimmed String Default', (p) => {
+    const scope = {
+      stackName: 'Consumer',
+      region: 'us-east-1',
+      template: templateOf({ Env: { Type: 'String', Default: p.pad('prod') } }),
+    };
+    expect(staticCrossStackName({ 'Fn::Sub': '${Env}-Queue' }, scope)).toBe('prod-Queue');
+  });
+
+  it.each(PADDINGS)('$name: the SSM write preview looks up the trimmed path', (p) => {
+    const seen: string[] = [];
+    const template = templateOf({
+      S: { Type: 'AWS::SSM::Parameter::Value<String>', Default: p.pad('/app/p') },
+    });
+    const { previewed } = ssmFedParameters(template, undefined, (path) => {
+      seen.push(path);
+      return path === '/app/p' ? ({ kind: 'unknown' } as never) : undefined;
+    });
+    expect(seen).toEqual(['/app/p']);
+    expect([...previewed]).toEqual(['S']);
+  });
+
+  it.each(PADDINGS)('$name: cdkd export sends and resolves the trimmed values', (p) => {
+    const { parameters } = resolveTemplateParameters(
+      { Parameters: { D: { Type: 'String', Default: p.pad('dflt') }, O: { Type: 'String' } } },
+      { O: p.pad('given') }
+    );
+    expect(parameters).toEqual([
+      { ParameterKey: 'D', ParameterValue: 'dflt' },
+      { ParameterKey: 'O', ParameterValue: 'given' },
+    ]);
+  });
+
+  it('constraints read a list Default trimmed at its ends', () => {
+    const template = templateOf({
+      L: { Type: 'CommaDelimitedList', Default: [' a', 'b\n'], AllowedValues: ['a', 'b'] },
+    });
+    expect(rawParameterValues(template, undefined).get('L')).toBe('a,b');
+    expect(() =>
+      refuseParameterConstraintViolations(template, rawParameterValues(template, undefined))
+    ).not.toThrow();
+  });
+
+  it('an SSM type with no inner type binds the trimmed value SSM returns', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    vi.spyOn(resolver, 'resolveSSMParameter').mockResolvedValue({ value: ' v\n', type: 'String' });
+    const template = {
+      Parameters: { S: { Type: 'AWS::SSM::Parameter::Value<>', Default: '/app/p' } },
+      Resources: { T: { Type: 'AWS::SNS::Topic', Properties: { DisplayName: { Ref: 'S' } } } },
+    } as unknown as CloudFormationTemplate;
+    expect((await resolver.resolveParameters(template))['S']).toBe('v');
   });
 });

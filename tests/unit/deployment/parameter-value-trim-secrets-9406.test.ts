@@ -17,6 +17,10 @@ import {
   type RecordedSecretValues,
 } from '../../../src/deployment/secret-redaction.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { StackState } from '../../../src/types/state.js';
+import { refuseLiteralNoEcho } from '../../../src/synthesis/transient-stack-values.js';
+import { maskLegacyTaintedRowOutputs } from '../../../src/deployment/legacy-row-output-mask.js';
+import { noEchoParameterValueSeed } from '../../../src/deployment/outputs-export-alias.js';
 
 const EXPR = '{{resolve:secretsmanager:prod/db:SecretString:::}}';
 const tpl = (type: string): CloudFormationTemplate =>
@@ -78,4 +82,81 @@ describe('a padded secret passed to a nested stack (#9406)', () => {
       )
     ).rejects.toThrow(/declared 'Type: CommaDelimitedList'/);
   });
+});
+
+describe('a legacy nested row whose child condition reads a padded passed value (#9406)', () => {
+  const CHILD = {
+    Parameters: { Mixed: { Type: 'String' }, Env: { Type: 'String' } },
+    Conditions: { IsProd: { 'Fn::Equals': [{ Ref: 'Env' }, 'prod'] } },
+    Resources: {},
+    Outputs: { Picked: { Value: { 'Fn::If': ['IsProd', { Ref: 'Mixed' }, 'literal'] } } },
+  } as unknown as CloudFormationTemplate;
+  const row = { TemplateURL: 'child.json', Parameters: { Mixed: 'pin/{{resolve:ssm-secure:/a}}', Env: ' prod\n' } };
+
+  it('masks the output whichever way the binary that wrote the record bound the padded Env', () => {
+    const state = {
+      version: 19,
+      region: 'us-east-1',
+      stackName: 'S',
+      resources: {
+        Row: {
+          physicalId: 'arn:cdkd-local:us-east-1:123456789012:nested-stack/S/Row',
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: structuredClone(row),
+          attributes: { 'Outputs.Picked': 'pin/plain-legacy' },
+          dependencies: [],
+        },
+      },
+      outputs: {},
+      lastModified: 0,
+    } as unknown as StackState;
+    const parent = {
+      Resources: { Row: { Type: 'AWS::CloudFormation::Stack', Properties: structuredClone(row) } },
+    } as unknown as CloudFormationTemplate;
+    maskLegacyTaintedRowOutputs(state, parent, 'S', () => ({
+      template: CHILD,
+      identity: 'child',
+      childTemplate: () => undefined,
+    }));
+    expect(state.resources['Row']!.attributes).toEqual({ 'Outputs.Picked': '***' });
+  });
+});
+
+describe('the NoEcho seed of an SSM-typed parameter given a padded name (#9406)', () => {
+  it('does not record the bound SSM name as a needle', () => {
+    const parameters = { S: { Type: 'AWS::SSM::Parameter::Value<String>', NoEcho: true } };
+    const seed = noEchoParameterValueSeed(parameters, { S: '/app/name' }, undefined, { S: '  /app/name\n' });
+    expect(maskSecretsInText('reads /app/name', seed)).toBe('reads /app/name');
+  });
+});
+
+describe('the padded-secret refusal decides by pair, not by count (#9406)', () => {
+  it('refuses when the trim cuts one occurrence of a padded secret and keeps another', async () => {
+    const secret = ' marker-s3cret';
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(
+        tpl('String'),
+        { P: `${secret} X${secret} Y` },
+        { inheritedSecrets: new Map([[secret, EXPR]]) }
+      )
+    ).rejects.toThrow(/begins or ends with whitespace/);
+  });
+});
+
+describe('a macro writing a padded NoEcho Default in (#9406)', () => {
+  it.each([' s3cret-value ', 's3cret-value\n', '\ta-s3cret , b-s3cret '])(
+    '%j: the trimmed text CloudFormation binds is refused too',
+    (value) => {
+      const trimmed = value.trim().split(',')[0]!.trim();
+      expect(() =>
+        refuseLiteralNoEcho(
+          { Resources: {} },
+          { Resources: { R: { Properties: { V: trimmed } } } },
+          [{ key: 'Pw', value }],
+          ['AWS::LanguageExtensions']
+        )
+      ).toThrow(/NoEcho parameter Pw/);
+    }
+  );
 });

@@ -77,8 +77,8 @@ export function isUnboundTemplateParameter(
 }
 
 /**
- * Must keep a comma and surrounding whitespace, the separators coercion splits or trims on: it
- * probes the real coercion for types that can shred a secret.
+ * Must keep a comma with whitespace around it, which list coercion splits and trims on, and no
+ * whitespace at its ends: it probes the real coercion for types that can shred a secret.
  */
 export const SECRET_IDENTITY_CANARY = 'a, b';
 

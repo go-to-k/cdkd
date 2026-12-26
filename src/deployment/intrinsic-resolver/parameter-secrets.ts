@@ -500,34 +500,36 @@ export function refuseCoercedInheritedSecret(
     [...inherited].filter(([plaintext]) => !isNoEchoParameterPlaintext(inherited, plaintext))
   );
   if (secretPairs.size === 0) return;
-  const carriedBefore = inheritedSecretsCarriedBy(userValue, secretPairs).length;
-  if (carriedBefore === 0) return;
-  const carriedAfter = inheritedSecretsCarriedBy(
-    resolver.coerceParameterValue(userValue, paramDef.Type),
-    secretPairs
-  ).length;
-  if (carriedAfter >= carriedBefore) return;
+  const carried = inheritedSecretsCarriedBy(userValue, secretPairs);
+  if (carried.length === 0) return;
   // Non-retryable: the message holds a template-controlled name that substring retry classifiers
   // can read as transient.
   const loggedName = displayMasked(resolver, name);
   const loggedType = displayMasked(resolver, paramDef.Type);
+  // By pair, not by count: a trim can cut one occurrence of a padded secret and keep another.
   if (
-    inheritedSecretsCarriedBy(boundParameterText(userValue), secretPairs).length < carriedBefore
+    boundParameterText(userValue) !== userValue &&
+    carried.some(([plaintext]) => boundParameterText(plaintext) !== plaintext)
   ) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
         `Nested-stack parameter ${quotedRender(loggedName, "'")} is passed a SECRET dynamic ` +
-          `reference whose value begins or ends with whitespace. CloudFormation trims ` +
-          `surrounding spaces, tabs and newlines from every parameter value, so the nested ` +
-          `stack would bind text that is no longer the secret's value, and cdkd could not ` +
-          `rewrite it back to its {{resolve:...}} expression: the DECRYPTED secret would be ` +
-          `left in the child stack's state.json. Store the secret without surrounding ` +
-          `whitespace, or read it in the nested stack with its own {{resolve:...}} reference.`,
+          `reference whose value begins or ends with whitespace. A parameter value binds with ` +
+          `surrounding spaces, tabs and newlines trimmed, as in CloudFormation, so the nested ` +
+          `stack would hold text that is not the secret's value, and cdkd could not rewrite it ` +
+          `back to its {{resolve:...}} expression: the DECRYPTED secret would be left in the ` +
+          `child stack's state.json. Store the secret without surrounding whitespace, or read ` +
+          `it in the nested stack with its own {{resolve:...}} reference.`,
         undefined,
         'NESTED_STACK_SECRET_PARAMETER_TYPE'
       )
     );
   }
+  const carriedAfter = inheritedSecretsCarriedBy(
+    resolver.coerceParameterValue(userValue, paramDef.Type),
+    secretPairs
+  ).length;
+  if (carriedAfter >= carried.length) return;
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
       `Nested-stack parameter ${quotedRender(loggedName, "'")} is declared ${QUOTABLE_RENDER.test(loggedType) ? `'Type: ${loggedType}'` : 'with a Type that is not a plain identifier'}, but the ` +
