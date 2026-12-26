@@ -102,17 +102,18 @@ describe('refuseNoValueOutputs (issue #4077)', () => {
         { Composite: { 'Fn::Not': [{ Condition: 'Broken' }] }, Broken: THROWS },
         'Composite',
       ],
-      [
-        'that references an undeclared condition',
-        { Composite: { 'Fn::Not': [{ Condition: 'Undeclared' }] } },
-        'Composite',
-      ],
     ])('leaves an Fn::If on a condition %s alone', async (_shape, declared, name) => {
       const conditions = await evaluated(declared);
       // PREMISE: the bag holds a boolean for it, so only the assumed-set skips it.
       expect(Object.hasOwn(conditions, name)).toBe(true);
       const value = conditions[name] ? ifOn(name, NO_VALUE, 'v') : ifOn(name, 'v', NO_VALUE);
       expect(refusal({ Out: { Value: value } }, conditions)).toBeUndefined();
+    });
+
+    it('never reaches a verdict for a condition naming an undeclared one: CloudFormation refuses it (#9391)', async () => {
+      await expect(
+        evaluated({ Composite: { 'Fn::Not': [{ Condition: 'Undeclared' }] } })
+      ).rejects.toThrow('condition Composite references undeclared condition Undeclared');
     });
   });
 

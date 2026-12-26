@@ -161,9 +161,11 @@ async function holdsSentText(
   const base = { template, resources: state.resources, parameters } as ResolverContext;
   let conditions: Record<string, boolean>;
   try {
+    // It reads what an earlier deploy recorded below the row; the child's own run refuses.
     conditions = await resolver.evaluateConditions({
       ...base,
       template: { ...template, Conditions: conditionsOver(template, parameters) },
+      evaluateRefusedConditionSection: true,
     });
   } catch {
     // The child's own run reports it.

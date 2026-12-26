@@ -33,19 +33,18 @@ paths:
   `refuseCoercedInheritedSecret` and the unsupported-service arm — for a
   `{{resolve:...}}` token holding a SECRET, on the TEMPLATE route only
   (#2743); an untainted one, and
-  ANY token in persisted text (the public `resolveDynamicReferences` entry:
+  ANY token in persisted text (`resolveDynamicReferences`:
   drift, rollback replay, cross-stack reads), must keep warning and staying as
   written. The refusal of a SECRET result of a RESOLVABLE token assembled from a
   secret (#4166; its needle half reads the INHERITED bag only) is template-route only too, and for `secretsmanager` / `ssm-secure` it runs BEFORE the lookup (#4266), so the assembled id never reaches AWS. Both use the class too: a refusal is a property of
   the THROW, not of the catch that inspects it.
-- **A stale-record refusal is worded from the HEAL OUTCOME** (#1852): "not enriched ... file an issue" only when the re-read completed without the attribute or was never attempted; a failed / not-found read says so and names the real remedy, as the PREVIEW's read with a `readOnly` healer. Never promise "the next update heals it" alone — a no-change deploy runs no update. They stay `markNonRetryable`: the outcome is memoized per deploy.
+- **A stale-record refusal is worded from the HEAL OUTCOME** (#1852): "not enriched ... file an issue" only when the re-read completed without the attribute or was never attempted; a failed / not-found read says so and names the remedy, as the PREVIEW's read with a `readOnly` healer. Never promise only "the next update heals it": a no-change deploy runs none. They stay `markNonRetryable`: the outcome is memoized per deploy.
 - **`cdkd scrub` needs a distinction the base class cannot make.** A PERMANENT
-  refusal is an unremediable FINDING (the rest of the stack is still scrubbed,
+  refusal is an unremediable FINDING (the rest is still scrubbed,
   exit non-zero); a USER-FIXABLE one must REFUSE the stack, since a re-run after
   the fix scrubs it. Exactly one site is permanent — the cross-account
   `CrossAccountSecretRefusalError`. Scrub
-  matches THAT subclass: matching the base class downgrades the fixable siblings
-  and prints `No plaintext secrets found` over surviving plaintext.
+  matches THAT subclass, never the base class, which downgrades the fixable siblings.
   `MalformedProducerRecordRefusalError` (another stack's damaged record) becomes
   a finding. `cdkd drift` branches on the BASE class.
 - **All but the time-dependent sites `markNonRetryable` at the `throw`**, bare
@@ -56,4 +55,5 @@ paths:
 - **Where the intrinsic SITS decides what the user sees.** In a resource
   property it fails the resource; in a stack Output `deploy` catches it
   per output, exits 0 (`--strict-getatt` fails the deploy); in `Conditions`, `evaluateConditions` downgrades it to `false`, bar
-  `SelectOutOfBoundsRefusalError` / `SubValueRefusalError` (re-raised, as in CFn).
+  `SelectOutOfBoundsRefusalError` / `SubValueRefusalError` (re-raised, as in CFn). It first
+  throws `ConditionSectionRefusalError` on what CFn refuses there (#9391), bar scrub and import.

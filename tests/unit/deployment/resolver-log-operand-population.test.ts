@@ -51,6 +51,7 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   'anomaly-detector-fallback.ts: remedy': REMEDY,
   'unenrichedRemedy(resolver, resourceType, attributeName, healOutcome, context)': REMEDY,
   'getatt-refusals.ts: why': REMEDY,
+  "lines.join('; ')": 'the Conditions refusal: condition and resource names through displayIdent, cdkd-authored defects',
   'describeAwsFailure(because).detail': "the dynamic-reference lookup's AWS failure, masked by the token's own pass",
   'param.type': 'the SSM parameter Type AWS returned',
   'log-twin-pass.ts: placeholder': 'an Fn::Sub placeholder the template spelled (`${Name}`), names only',

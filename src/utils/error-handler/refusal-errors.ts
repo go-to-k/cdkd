@@ -33,6 +33,15 @@ export class SubValueRefusalError extends IntrinsicResolutionRefusalError {
   }
 }
 
+/** A `Conditions` entry using what CloudFormation refuses there; re-raised like the above. */
+export class ConditionSectionRefusalError extends IntrinsicResolutionRefusalError {
+  constructor(message: string) {
+    super(message, undefined, 'CONDITION_SECTION_REFUSAL');
+    this.name = 'ConditionSectionRefusalError';
+    Object.setPrototypeOf(this, ConditionSectionRefusalError.prototype);
+  }
+}
+
 /**
  * Only for PERMANENT refusals: scrub records a finding and continues. User-fixable refusals must
  * not use this class.

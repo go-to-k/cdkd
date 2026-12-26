@@ -1401,4 +1401,15 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     remeasure:
       'a database with `DatabaseInput: { Description }` alone, then an UPDATE of the description; and a named one with an UPDATE removing the name; expect UPDATE_FAILED with `"databaseName" is null` for both',
   },
+  {
+    id: 'condition-section-refusals',
+    file: 'src/deployment/intrinsic-resolver/condition-section-refusals.ts',
+    subject:
+      'a `Conditions` entry using `Fn::If` / `Fn::GetAZs` / `Fn::ImportValue` / `Fn::GetStackOutput`, referencing a resource, or naming an undeclared condition',
+    kind: 'plan-time',
+    measuredOn: '2026-12-26',
+    evidence: '#9391 (us-east-1)',
+    remeasure:
+      'per shape, a CREATE change set of a template whose condition holds it as an `Fn::Equals` operand (and once in a condition nothing reads); expect a ValidationError ("Fn::If cannot be preprocessed", "Cannot use <fn> in Conditions.", "Cannot reference resources in the Conditions block", "Unresolved condition dependencies"), while `Fn::Join` / `Fn::Select` / `Fn::Split` / `Fn::Sub` / `Fn::FindInMap` / `Fn::Base64` / `Fn::Cidr` / a pseudo `Ref` create',
+  },
 ];

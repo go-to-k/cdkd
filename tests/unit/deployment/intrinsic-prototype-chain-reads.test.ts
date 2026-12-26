@@ -135,12 +135,11 @@ describe('template-controlled bag reads do not walk the prototype chain (#2767)'
         '{"Resources":{},"Conditions":{"A":{"Fn::Not":[{"Condition":"constructor"}]}}}'
       ) as CloudFormationTemplate;
 
-      const conditions = await resolver.evaluateConditions({
-        template,
-        resources: {},
-      } as ResolverContext);
-
-      expect(conditions['A']).toBe(true);
+      // A prototype walk would find `constructor` declared and evaluate A; an own-key test refuses
+      // the reference as undeclared, as CloudFormation does (#9391).
+      await expect(
+        resolver.evaluateConditions({ template, resources: {} } as ResolverContext)
+      ).rejects.toThrow('condition A references undeclared condition constructor');
     });
 
     it('still resolves a condition that is genuinely declared', async () => {

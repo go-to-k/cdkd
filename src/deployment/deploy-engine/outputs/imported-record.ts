@@ -102,6 +102,7 @@ export async function recordOutputsOfImportedRecord(
       template,
       currentState: stackState,
       parameterValues,
+      evaluateRefusedConditionSection: true,
     });
     const effectiveTemplate = engine.templateParser.filterResourcesByCondition(
       template,

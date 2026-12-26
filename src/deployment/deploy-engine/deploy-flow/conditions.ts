@@ -20,11 +20,14 @@ export async function evaluateDeployConditions(
     template,
     currentState,
     parameterValues,
+    evaluateRefusedConditionSection,
   }: {
     stackName: string;
     template: CloudFormationTemplate;
     currentState: StackState;
     parameterValues: Record<string, unknown>;
+    /** `cdkd import`'s outputs pass: see `ResolverContext.evaluateRefusedConditionSection`. */
+    evaluateRefusedConditionSection?: true;
   }
 ): Promise<{
   conditions: Record<string, boolean>;
@@ -40,6 +43,7 @@ export async function evaluateDeployConditions(
     stackName
   );
   if (engine.options.parameters) context.suppliedParameterTexts = engine.options.parameters;
+  if (evaluateRefusedConditionSection) context.evaluateRefusedConditionSection = true;
   engine.secretsRun.conditionsPassSecrets = context.recordedSecretValues;
   const conditions = await engine.resolver.evaluateConditions(context);
   engine.logger.debug(
