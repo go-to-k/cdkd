@@ -260,7 +260,7 @@ async function runRow(row: Row): Promise<void> {
   if (result.error !== '') {
     expect(result.error).toMatch(NAMED);
     // Nothing but a version that is gone, or an older record that never named it, stops it.
-    expect(row.gone || row.record === 'older').toBe(true);
+    expect(row.gone).toBe(true);
   } else if (row.edit !== 'none' && row.edit !== 'producer') {
     const live = h.live.get('R')!;
     expect(live['Description']).toBe(row.edit === 'rolledBack' ? 'c' : 'b');
