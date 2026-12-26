@@ -741,9 +741,9 @@ export async function updateRestApi(
       } catch (error) {
         warnLostHeldTypes(log, `${logicalId} (${resourceType})`, physicalId, held, unsent);
         if (tagError !== undefined) {
-          log.warn(
-            safeMsg`${logicalId} (${resourceType}): the tags were not restored: ${describeAwsFailure(tagError).detail}`
-          );
+          const { summary, detail } = describeAwsFailure(tagError);
+          log.warn(safeMsg`${logicalId} (${resourceType}): the tags were not restored: ${summary}`);
+          log.debug(safeMsg`${logicalId}: the tag failure: ${detail}`);
         }
         throw error;
       }

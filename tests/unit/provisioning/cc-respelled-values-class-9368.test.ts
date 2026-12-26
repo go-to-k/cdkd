@@ -86,6 +86,8 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
       )
     ).toBe(true);
     expect(await settles({ Queue: 'my-queue' }, { Queue: `${ARN}my-queue` })).toBe(true);
+    for (const key of ['QueueArn', 'QueueName', 'QueueId'])
+      expect(await settles({ [key]: 'one' }, { [key]: `${ARN}one` })).toBe(true);
   });
 
   it.each([

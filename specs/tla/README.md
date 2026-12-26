@@ -513,7 +513,7 @@ the model changed so that an invariant that held on main no longer does.
 | `lattice-target-drain/D-prefix-draining` | `SettleBy = "draining"`: only a target read DRAINING is registered again | AppliedIsTrue | **violated**: the drain ends between the update and the read |
 | `pending-id-add/P` | `WaitFirst = TRUE` (main), with and without `--no-wait`, up to 4 updates | TypeOK, RecordIsLive | holds (CI) — #9372 fixed |
 | `pending-id-add/P-prefix` | `WaitFirst = FALSE` (main before #9372) | RecordIsLive | **violated: #9372**, pre-fix witness |
-| `endpoint-change/E` | `Split = TRUE`, `Wait = TRUE` (main), a rollback or a deploy; the previous change ends within the wait or after it; Ctrl-C at any poll | TypeOK, OthersRestored, ShortWindowPasses, DeployWhole | holds (CI) — #9367 fixed |
+| `endpoint-change/E` | `Split = TRUE`, `Wait = TRUE` (main), a rollback or a deploy; the previous change ends within the wait or after it; Ctrl-C before the split call or at any poll | TypeOK, OthersRestored, ShortWindowPasses, DeployWhole | holds (CI) — #9367 fixed |
 | `endpoint-change/E-prefix` | `Split = FALSE`, `Wait = FALSE`: one call, refused whole (main before #9367) | OthersRestored | **violated: #9367**, pre-fix witness |
 | `endpoint-change/E-wait-prefix` | `Split = FALSE`, `Wait = TRUE`: the whole patch is sent again until the wait ends | OthersRestored | **violated**, a partial fix's witness |
 | `ledger-entry/E` | `SettleBy = "aws"`, `FindUndeclared = TRUE` (main), 4 deploys | NoUntracked, KeptMeansLeft | holds (CI) — #9145 fixed |
