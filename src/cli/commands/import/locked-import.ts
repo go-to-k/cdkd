@@ -97,7 +97,7 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { TemplateParser } from '../../../analyzer/template-parser.js';
 import type { collectImportableResources } from './overrides.js';
 import type { ImportOptions } from './types.js';
-import { registerMigratedStackIds } from './migrated-stack-ids.js';
+import { registerMigratedStackIds, withMigratedStackId } from './migrated-stack-ids.js';
 
 export interface LockedImportContext {
   options: ImportOptions;
@@ -422,6 +422,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
       lockRecovery
     );
     if (migrationCfnStackName !== undefined && migrationTree !== undefined) {
+      withMigratedStackId(assembled, migrationTree.stackId, stackInfo.stackName, logger);
       withMigratedNestedStackTags(
         assembled,
         migratedNestedStackTags(

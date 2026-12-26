@@ -107,6 +107,12 @@ export interface StackState {
    */
   migratedStackName?: string;
 
+  /**
+   * A stack migrated from CloudFormation: its CloudFormation StackId, which stays its
+   * `AWS::StackId`, whole, because its resources were built from it.
+   */
+  migratedStackId?: string;
+
   retiredNameGenerations?: Record<string, number>;
 
   /**

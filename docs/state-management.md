@@ -279,6 +279,8 @@ resource, keyed by its logical ID from the template.
 | `retiredNameGenerations` | For each logical ID whose resource left the stack, the [name generation](state-management-schema-versions.md#name-generations-a-new-name-for-each-replacement) it left at; only on a stack with a `stackInstanceId` |
 | `nestedSsmNamesChecked` | `true` once a deploy has checked the stack's nested stacks for an SSM parameter name an older cdkd recorded with a leading `/`, and fixed each one; after that, deploys skip the check |
 | `nestedStackTags` | For each nested stack, the [stack tags](cli-deploy.md#stack-tags) its resources were last deployed with; absent when no nested stack has any |
+| `migratedStackName` | On a nested stack adopted by `cdkd import --migrate-from-cloudformation`: its CloudFormation stack name, which stays its `AWS::StackName` |
+| `migratedStackId` | On a stack adopted by `cdkd import --migrate-from-cloudformation`: its CloudFormation StackId, which stays its `AWS::StackId` |
 | `stackIdFromInstance` | `true` when the stack's `AWS::StackId` ends in a per-stack UUID ([schema version 16](state-management-schema-versions.md#what-each-version-added)) |
 | `terminationProtection` | `true` when the stack was last deployed with termination protection; [`cdkd destroy`](cli-destroy.md) and `cdkd state destroy` refuse it |
 | `pendingMovesOut` | Resources a [`cdkd refactor`](cli-refactor.md#if-a-refactor-is-interrupted) is still moving out of this stack; deploy and destroy refuse while it is present |

@@ -522,6 +522,79 @@ describe('DeployEngine — a nested child resolves its AWS::StackName to CloudFo
     expect(savedStates(h).at(-1)?.migratedStackName).toBe('Src-Kid-1ABCDEFGHIJK');
   });
 
+  it('a stack migrated from CloudFormation, root or child, deploys under its CloudFormation StackId (go-to-k/cdkd#9363)', async () => {
+    const cases = [
+      {
+        record: 'Src',
+        name: 'Src',
+        migrated: {},
+        parent: undefined,
+      },
+      {
+        record: 'Root~Kid',
+        name: 'Src-Kid-1ABCDEFGHIJK',
+        migrated: {
+          migratedStackName: 'Src-Kid-1ABCDEFGHIJK',
+          parentStack: 'Root',
+          parentLogicalId: 'Kid',
+          parentRegion: 'us-east-1',
+        },
+        parent: { parentStack: 'Root', parentLogicalId: 'Kid', parentRegion: 'us-east-1' },
+      },
+    ];
+    for (const c of cases) {
+      vi.clearAllMocks();
+      resetAccountInfoCache();
+      const cfnStackId = `arn:aws:cloudformation:us-east-1:123456789012:stack/${c.name}/5e6f7a8b-1234-4abc-9def-0123456789ab`;
+      const h = buildHarness({
+        currentState: {
+          version: 16,
+          stackName: c.record,
+          region: 'us-east-1',
+          resources: {},
+          outputs: {},
+          lastModified: 0,
+          stackInstanceId: INSTANCE_ID,
+          stackIdFromInstance: true,
+          migratedStackId: cfnStackId,
+          ...c.migrated,
+        },
+        ...(c.parent && { engineOptions: { parentStackInfo: c.parent } }),
+      });
+      await h.engine.deploy(c.record, nestedTemplate);
+      expect(createdProperties(h)).toEqual({ Name: c.name, Sub: `/${c.name}/p`, Id: cfnStackId });
+      const saved = savedStates(h);
+      expect(saved.length).toBeGreaterThan(0);
+      for (const state of saved) expect(state.migratedStackId).toBe(cfnStackId);
+    }
+  });
+
+  it('a migratedStackId that is not a CloudFormation StackId refuses the deploy (go-to-k/cdkd#9363)', async () => {
+    const h = buildHarness({
+      currentState: {
+        version: 16,
+        stackName: 'Src',
+        region: 'us-east-1',
+        resources: {},
+        outputs: {},
+        lastModified: 0,
+        stackInstanceId: INSTANCE_ID,
+        stackIdFromInstance: true,
+        migratedStackId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/Src',
+      },
+    });
+    const error = await h.engine.deploy('Src', nestedTemplate).then(
+      () => undefined,
+      (e: unknown) => e
+    );
+    const messages: string[] = [];
+    for (let e = error as { message?: string; cause?: unknown } | undefined; e; e = e.cause as never) {
+      messages.push(String(e.message));
+    }
+    expect(messages.join('\n')).toMatch(/holds a migratedStackId that is not a CloudFormation StackId/);
+    expect(h.provider.create).not.toHaveBeenCalled();
+  });
+
   it("a grandchild's prefix is the name its parent engine resolved", async () => {
     const h = buildHarness({
       engineOptions: {

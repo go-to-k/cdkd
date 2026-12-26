@@ -3,6 +3,8 @@
  * `${AWS::StackName}` inside `Fn::Sub` or `AWS::StackId` serves the one helper's value,
  * CloudFormation's `<Parent>-<LogicalId>-<SUFFIX>`, never the `<Parent>~<LogicalId>` record name.
  * Each row drives the entry point's own input selection over a child and a grandchild.
+ * go-to-k/cdkd#9363: a stack migrated from CloudFormation, root or child, keeps its CloudFormation
+ * StackId.
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
 
@@ -30,8 +32,27 @@ vi.mock('../../../src/deployment/intrinsic-resolver/account-drain.js', async (im
 }));
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({ sts: { send: async () => ({ Account: '123456789012' }) } }),
+  getAwsClients: () => ({
+    sts: { send: async () => ({ Account: '123456789012' }) },
+    secretsManager: {
+      send: async () => ({ SecretString: JSON.stringify({ pw: 'scrub-9363-secret-plaintext-value' }) }),
+      config: { region: () => Promise.resolve('us-east-1') },
+    },
+  }),
 }));
+
+vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => {
+  const actual = (await importOriginal()) as object;
+  class FakeSecretsManagerClient {
+    readonly config = { region: () => Promise.resolve('us-east-1') };
+    constructor(_config?: unknown) {}
+    async send(): Promise<unknown> {
+      return { SecretString: JSON.stringify({ pw: 'scrub-9363-secret-plaintext-value' }) };
+    }
+    destroy(): void {}
+  }
+  return { ...actual, SecretsManagerClient: FakeSecretsManagerClient };
+});
 
 vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
   CloudControlProvider: { isSupportedResourceType: vi.fn(() => true) },
@@ -98,6 +119,12 @@ const { resolvedStackNameFrom, resolvedStackNameOf, stateRecordReader, Unresolve
   '../../../src/state/nested-stack-name.js'
 );
 const { stackIdTailOf } = await import('../../../src/state/stack-id-tail.js');
+const { recordImportedOutputs } = await import('../../../src/cli/commands/import/outputs.js');
+const { bindParametersAndConditions } = await import(
+  '../../../src/cli/commands/diff-recursive/parameters-conditions.js'
+);
+const { scrubStack } = await import('../../../src/cli/commands/scrub.js');
+const { stackNameResolverFor } = await import('../../../src/state/nested-stack-name.js');
 
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -111,8 +138,19 @@ const MIGRATED_NAMES: Record<string, string> = {
   'Root~Mig': 'Root-Mig-1A2B3C4D5E6F7',
   'Root~Mig~Leaf': 'Root-Mig-1A2B3C4D5E6F7-Leaf-QWERTY123456',
 };
+// Pinned: each entry point must serve the recorded CloudFormation StackId whole, under another
+// name too (a root migrated with `--migrate-from-cloudformation <name>`, #9363).
+const MIGRATED_IDS: Record<string, string> = {
+  Root: 'arn:aws:cloudformation:us-east-1:123456789012:stack/CfnRoot/0a1b2c3d-1111-4222-8333-444455556666',
+  'Root~Mig': `arn:aws:cloudformation:us-east-1:123456789012:stack/${MIGRATED_NAMES['Root~Mig']}/1b2c3d4e-2222-4333-8444-555566667777`,
+  'Root~Mig~Leaf': `arn:aws:cloudformation:us-east-1:123456789012:stack/${MIGRATED_NAMES['Root~Mig~Leaf']}/2c3d4e5f-3333-4444-8555-666677778888`,
+};
 const RECORDS: Record<string, StackState> = {
-  Root: stateOf('Root', {}),
+  Root: stateOf('Root', {
+    stackInstanceId: '99999999-8888-4777-8666-555555555555',
+    stackIdFromInstance: true,
+    migratedStackId: MIGRATED_IDS['Root'],
+  }),
   'Root~Kid': stateOf('Root~Kid', {
     stackInstanceId: '11111111-2222-4333-8444-555555555555',
     stackIdFromInstance: true,
@@ -133,6 +171,7 @@ const RECORDS: Record<string, StackState> = {
     stackInstanceId: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff',
     stackIdFromInstance: true,
     migratedStackName: MIGRATED_NAMES['Root~Mig'],
+    migratedStackId: MIGRATED_IDS['Root~Mig'],
     parentStack: 'Root',
     parentLogicalId: 'Mig',
     parentRegion: REGION,
@@ -141,6 +180,7 @@ const RECORDS: Record<string, StackState> = {
     stackInstanceId: 'cccccccc-dddd-4eee-8fff-000000000000',
     stackIdFromInstance: true,
     migratedStackName: MIGRATED_NAMES['Root~Mig~Leaf'],
+    migratedStackId: MIGRATED_IDS['Root~Mig~Leaf'],
     parentStack: 'Root~Mig',
     parentLogicalId: 'Leaf',
     parentRegion: REGION,
@@ -160,6 +200,7 @@ const NESTED = [
   'Root~Mig~Leaf',
   'Root~Mig~New',
 ] as const;
+const ROWS = ['Root', ...NESTED] as const;
 
 function stateOf(stackName: string, extra: Partial<StackState>): StackState {
   return {
@@ -177,6 +218,7 @@ const recordOf = (name: string): StackState | undefined => RECORDS[name];
 const expectedName = (recordName: string): string =>
   MIGRATED_NAMES[recordName] ?? resolvedStackNameFrom(recordName, recordOf);
 const expectedId = (recordName: string): string =>
+  MIGRATED_IDS[recordName] ??
   `arn:aws:cloudformation:${REGION}:123456789012:stack/${expectedName(recordName)}/${stackIdTailOf(RECORDS[recordName], recordName)}`;
 
 const backend = {
@@ -185,6 +227,8 @@ const backend = {
 } as unknown as S3StateBackend;
 
 const NAME = { Ref: 'AWS::StackName' };
+const SCRUB_SECRET = 'scrub-9363-secret-plaintext-value';
+const SCRUB_REF = '{{resolve:secretsmanager:db9363:SecretString:pw::}}';
 const SUB = { 'Fn::Sub': '/${AWS::StackName}/p' };
 const ID = { Ref: 'AWS::StackId' };
 
@@ -438,6 +482,7 @@ const ENTRY_POINTS: Record<string, (recordName: string) => Promise<Resolved>> = 
             ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f',
             N: { 'Fn::Join': ['|', [{ Ref: 'Pw' }, NAME]] },
             S: { 'Fn::Join': ['|', [{ Ref: 'Pw' }, SUB]] },
+            I: { 'Fn::Join': ['|', [{ Ref: 'Pw' }, ID]] },
           },
         },
       },
@@ -456,12 +501,180 @@ const ENTRY_POINTS: Record<string, (recordName: string) => Promise<Resolved>> = 
         ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f',
         N: '***',
         S: '***',
+        I: '***',
       },
-      noEchoLeaves: [['N'], ['S']],
+      noEchoLeaves: [['N'], ['S'], ['I']],
     } as never);
     const leaf = (key: string): unknown =>
       String(values?.leaves.find((l) => l.coordinate[0] === key)?.value).split('|')[1];
+    // It holds no stack record, so it withholds an AWS::StackId coordinate rather than derive one
+    // (#9363).
+    expect(values?.leaves.some((l) => l.coordinate[0] === 'I')).toBe(false);
     return { name: leaf('N'), sub: leaf('S') };
+  },
+
+  'cdkd import outputs pass (recordImportedOutputs)': async (recordName) => {
+    const template = {
+      Resources: {},
+      Outputs: { N: { Value: NAME }, S: { Value: SUB }, I: { Value: ID } },
+    } as unknown as CloudFormationTemplate;
+    const state = structuredClone(RECORDS[recordName]!);
+    await recordImportedOutputs(
+      {
+        stateBackend: backend,
+        lockManager: {} as never,
+        providerRegistry: { getProviderFor: vi.fn() } as never,
+        exportIndexStore: undefined,
+        logger: { warn: vi.fn(), debug: vi.fn() },
+      } as never,
+      recordName,
+      REGION,
+      template,
+      state,
+      null
+    );
+    return { name: state.outputs['N'], sub: state.outputs['S'], id: state.outputs['I'] };
+  },
+
+  'cdkd diff template Rules (bindParametersAndConditions)': async (recordName) => {
+    const state = structuredClone(RECORDS[recordName]!);
+    const assert = (description: string, node: unknown, value: string) => ({
+      Assertions: [{ Assert: { 'Fn::Equals': [node, value] }, AssertDescription: description }],
+    });
+    const template = {
+      Resources: {},
+      Rules: {
+        RName: assert('name-differs', NAME, expectedName(recordName)),
+        RSub: assert('sub-differs', SUB, `/${expectedName(recordName)}/p`),
+        RId: assert('id-differs', ID, expectedId(recordName)),
+        RControl: assert('control-refused', ID, 'never'),
+      },
+    } as unknown as CloudFormationTemplate;
+    const { refusals } = await bindParametersAndConditions({
+      template,
+      parameters: undefined,
+      stackName: recordName,
+      resolvedStackName: stackNameResolverFor(recordName, state, stateRecordReader(backend, REGION)),
+      stateBackend: backend,
+      currentState: state,
+      intrinsicResolver: new IntrinsicFunctionResolver(REGION),
+      inheritedForResolver: undefined,
+      inheritedSecrets: undefined,
+      hiddenParameters: undefined,
+      parentUnresolvedParameters: undefined,
+      attributeHealer: undefined,
+      deployBinds: true,
+      mayWriteSsm: undefined,
+    });
+    const text = refusals.join('\n');
+    // The control proves the rules ran: an unevaluated rule refuses nothing.
+    expect(text).toContain('control-refused');
+    const verdict = (description: string, value: string): string =>
+      text.includes(description) ? `REFUSED ${description}` : value;
+    return {
+      name: verdict('name-differs', expectedName(recordName)),
+      sub: verdict('sub-differs', `/${expectedName(recordName)}/p`),
+      id: verdict('id-differs', expectedId(recordName)),
+    };
+  },
+
+  'cdkd diff conditions (bindParametersAndConditions)': async (recordName) => {
+    const state = structuredClone(RECORDS[recordName]!);
+    const equals = (node: unknown, value: string) => ({ 'Fn::Equals': [node, value] });
+    const template = {
+      Resources: {},
+      Conditions: {
+        CName: equals(NAME, expectedName(recordName)),
+        CSub: equals(SUB, `/${expectedName(recordName)}/p`),
+        CId: equals(ID, expectedId(recordName)),
+      },
+    } as unknown as CloudFormationTemplate;
+    const { conditions } = await bindParametersAndConditions({
+      template,
+      parameters: undefined,
+      stackName: recordName,
+      resolvedStackName: stackNameResolverFor(recordName, state, stateRecordReader(backend, REGION)),
+      stateBackend: backend,
+      currentState: state,
+      intrinsicResolver: new IntrinsicFunctionResolver(REGION),
+      inheritedForResolver: undefined,
+      inheritedSecrets: undefined,
+      hiddenParameters: undefined,
+      parentUnresolvedParameters: undefined,
+      attributeHealer: undefined,
+      deployBinds: false,
+      mayWriteSsm: undefined,
+    });
+    const verdict = (name: string, value: string): string =>
+      conditions?.[name] === true ? value : `FALSE ${name}`;
+    return {
+      name: verdict('CName', expectedName(recordName)),
+      sub: verdict('CSub', `/${expectedName(recordName)}/p`),
+      id: verdict('CId', expectedId(recordName)),
+    };
+  },
+
+  'cdkd scrub (scrubStack)': async (recordName) => {
+    // The stored leaf embeds a secret beside each value: scrub writes its reference back in place
+    // only where it renders the template's value exactly.
+    const join = (node: unknown) => ({ 'Fn::Join': ['|', [SCRUB_REF, node]] });
+    const template = {
+      Resources: {
+        P: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: { Type: 'String', N: join(NAME), S: join(SUB), I: join(ID) },
+        },
+      },
+      Outputs: {},
+    } as unknown as CloudFormationTemplate;
+    const state = structuredClone(RECORDS[recordName]!);
+    state.resources = {
+      P: {
+        physicalId: 'p',
+        resourceType: 'AWS::SSM::Parameter',
+        properties: {
+          Type: 'String',
+          N: `${SCRUB_SECRET}|${expectedName(recordName)}`,
+          S: `${SCRUB_SECRET}|/${expectedName(recordName)}/p`,
+          I: `${SCRUB_SECRET}|${expectedId(recordName)}`,
+        },
+        attributes: {},
+        dependencies: [],
+      },
+    };
+    const saveState = vi.fn(async () => 'etag-2');
+    await scrubStack(
+      { stackName: recordName, template } as never,
+      REGION,
+      {
+        getState: vi.fn(async (name: string) =>
+          name === recordName
+            ? { state: structuredClone(state), etag: 'etag-1' }
+            : Object.hasOwn(RECORDS, name)
+              ? { state: structuredClone(RECORDS[name]) }
+              : null
+        ),
+        saveState,
+        purgeNoncurrentVersions: vi.fn(async () => undefined),
+        listStacks: vi.fn(async () => []),
+      } as never,
+      {
+        acquireLockWithRetry: vi.fn(async () => undefined),
+        listRetiringExports: vi.fn(async () => undefined),
+        releaseLock: vi.fn(async () => undefined),
+      } as never,
+      { dryRun: false, logger: getLogger() } as never
+    );
+    const saved = (saveState.mock.calls.at(-1) as unknown[] | undefined)?.[2] as
+      | StackState
+      | undefined;
+    const props = (saved?.resources['P']?.properties ?? {}) as Record<string, unknown>;
+    expect(JSON.stringify(saved ?? {})).not.toContain(SCRUB_SECRET);
+    const value = (key: string): unknown => {
+      const text = String(props[key]);
+      return text.startsWith(`${SCRUB_REF}|`) ? text.slice(SCRUB_REF.length + 1) : text;
+    };
+    return { name: value('N'), sub: value('S'), id: value('I') };
   },
 
   'cdkd local --from-state (S3LocalStateProvider)': async (recordName) => {
@@ -495,14 +708,16 @@ describe('a nested child resolves AWS::StackName / AWS::StackId to the one helpe
 
   it("a run's identity keeps a migrated name beside a first-deploy instance id (#9357)", () => {
     const identity = engineRunIdentity(
-      { migratedStackName: MIGRATED_NAMES['Root~Mig'] },
+      { migratedStackName: MIGRATED_NAMES['Root~Mig'], migratedStackId: MIGRATED_IDS['Root~Mig'] },
       { stackInstanceId: 'eeeeeeee-ffff-4000-8111-222222222222', stackIdFromInstance: true }
     );
     expect(identity).toEqual({
       stackInstanceId: 'eeeeeeee-ffff-4000-8111-222222222222',
       stackIdFromInstance: true,
       migratedStackName: MIGRATED_NAMES['Root~Mig'],
+      migratedStackId: MIGRATED_IDS['Root~Mig'],
     });
+    expect(stackIdTailOf(identity, 'Root~Mig')).toBe(MIGRATED_IDS['Root~Mig']);
     expect(engineResolvedStackName(
       { parentStack: 'Root', parentLogicalId: 'Mig', parentRegion: REGION },
       identity,
@@ -519,7 +734,8 @@ describe('a nested child resolves AWS::StackName / AWS::StackId to the one helpe
   });
 
   for (const [entryPoint, resolve] of Object.entries(ENTRY_POINTS)) {
-    for (const recordName of NESTED) {
+    // cdkd local serves a nested child's name only; a root's is its record name.
+    for (const recordName of entryPoint.startsWith('cdkd local') ? NESTED : ROWS) {
       it(`${entryPoint}: ${recordName}`, async () => {
         resetAccountInfoCache();
         const got = await resolve(recordName);
@@ -607,6 +823,32 @@ describe('a nested child resolves AWS::StackName / AWS::StackId to the one helpe
       .then(() => undefined, (e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
     expect(isMarkedNonRetryable(error)).toBe(true);
+  });
+
+  it('a malformed migratedStackId refuses non-retryably, Fn::Select out of bounds too (#9363)', async () => {
+    const context = {
+      template: { Resources: {} },
+      resources: {},
+      stackName: 'Root',
+      stackIdTail: () => stackIdTailOf({ migratedStackId: 'not-a-stack-id' }, 'Root'),
+    };
+    const select = { 'Fn::Select': [9, { 'Fn::Split': ['/', ID] }] };
+    // A signal receiver's override answers the StackId, so only the out-of-bounds arm reads the tail.
+    const overridden = {
+      ...context,
+      stackIdOverride: () => 'arn:aws:cloudformation:us-east-1:123456789012:stack/Signal/1234',
+    };
+    for (const [node, ctx] of [
+      [ID, context],
+      [select, overridden],
+    ] as const) {
+      resetAccountInfoCache();
+      const error = await new IntrinsicFunctionResolver(REGION)
+        .resolve(node, ctx as never)
+        .then(() => undefined, (e: unknown) => e);
+      expect(String((error as Error | undefined)?.message)).toMatch(/holds a migratedStackId/);
+      expect(isMarkedNonRetryable(error)).toBe(true);
+    }
   });
 
   it('ancestors are read read-only, so a newer schema never refuses a name read', async () => {

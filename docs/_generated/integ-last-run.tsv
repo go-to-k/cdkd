@@ -402,7 +402,7 @@ import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
 import-migrate-removed-resource	2026-12-23T16:46:56Z	PASS	251	verify.sh	rc ok, orph clean, #9034 #9045
 import-migrate-vpc	2026-12-15T12:23:26Z	PASS	381	verify.sh	6b2c478c4 rc ok, orph clean (rerun alone; first run lost a Vite build lock)
-import-nested-stack	2026-12-26T04:00:05Z	PASS	195	verify.sh	PR 9370 at 7172e6f65: rc ok, orph clean
+import-nested-stack	2026-12-26T05:47:39Z	PASS	210	verify.sh	PR 9378 at a773ab8dd: rc ok, orph clean
 import-noecho-parameter	2026-12-24T04:06:14Z	PASS	150	verify.sh	PR for #9077 on the 63f7ab643 build: rc ok, orph clean
 import-pending-change	2026-12-23T16:32:14Z	PASS	80	verify.sh	rc ok, orph clean, #9034 #9045
 import-reimport-masked-attrs	2026-11-29T11:40:02Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep

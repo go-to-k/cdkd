@@ -39,6 +39,8 @@ CHILD_STATE_KEY="cdkd/${PARENT_STACK}~Child/${REGION}/state.json"
 PARENT_PARAM_NAME=""
 CHILD_PARAM_NAME=""
 CHILD_NAME_PARAM=""
+PARENT_ID_PARAM=""
+CHILD_ID_PARAM=""
 
 echo "[verify] region=${REGION} parent=${PARENT_STACK} state-bucket=${STATE_BUCKET}"
 
@@ -64,14 +66,14 @@ cleanup() {
     aws cloudformation delete-stack --stack-name "${PARENT_STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${PARENT_STACK}" --region "${REGION}" || true
   fi
-  for n in "${PARENT_PARAM_NAME}" "${CHILD_PARAM_NAME}" "${CHILD_NAME_PARAM}"; do
+  for n in "${PARENT_PARAM_NAME}" "${CHILD_PARAM_NAME}" "${CHILD_NAME_PARAM}" "${PARENT_ID_PARAM}" "${CHILD_ID_PARAM}"; do
     [ -n "${n}" ] || continue
     echo "[verify] cleanup: aws ssm delete-parameter ${n}"
     aws ssm delete-parameter --name "${n}" --region "${REGION}" 2>/dev/null || true
   done
   # CloudFormation names these `CFN-<logicalId>-<rand>` (no stack name), and SSM `Contains` takes
   # one value per filter.
-  for token in ParentParam ChildParam ChildNameParam; do
+  for token in ParentParam ChildParam ChildNameParam ParentIdParam ChildIdParam; do
     for p in $(aws ssm describe-parameters --region "${REGION}" \
       --parameter-filters "Key=Name,Option=Contains,Values=${token}" \
       --query 'Parameters[].Name' --output text 2>/dev/null || true); do
@@ -164,6 +166,35 @@ if [ "${CFN_NAME_VALUE}" != "${CFN_CHILD_NAME}" ]; then
   echo "[verify] FAIL: ChildNameParam is '${CFN_NAME_VALUE}' under CloudFormation, expected '${CFN_CHILD_NAME}'"
   exit 1
 fi
+# go-to-k/cdkd#9363: each stack's AWS::StackId under CloudFormation; the child's is its row's physical id.
+PARENT_ID_PARAM=$(aws cloudformation describe-stack-resources \
+  --stack-name "${PARENT_STACK}" \
+  --region "${REGION}" \
+  --query 'StackResources[?LogicalResourceId==`ParentIdParam`].PhysicalResourceId' \
+  --output text)
+CHILD_ID_PARAM=$(aws cloudformation describe-stack-resources \
+  --stack-name "${CHILD_PHYSICAL}" \
+  --region "${REGION}" \
+  --query 'StackResources[?LogicalResourceId==`ChildIdParam`].PhysicalResourceId' \
+  --output text)
+CFN_PARENT_ID=$(aws cloudformation describe-stacks --stack-name "${PARENT_STACK}" --region "${REGION}" \
+  --query 'Stacks[0].StackId' --output text)
+CFN_CHILD_ID="${CHILD_PHYSICAL}"
+for pair in "${PARENT_ID_PARAM}|${CFN_PARENT_ID}" "${CHILD_ID_PARAM}|${CFN_CHILD_ID}"; do
+  param="${pair%%|*}"; want="${pair#*|}"
+  case "${want}" in
+    arn:*:cloudformation:*:stack/*/?*) ;;
+    *)
+      echo "[verify] FAIL: '${want}' is not a CloudFormation StackId"
+      exit 1
+      ;;
+  esac
+  got=$(aws ssm get-parameter --name "${param}" --region "${REGION}" --query 'Parameter.Value' --output text)
+  if [ "${got}" != "${want}" ]; then
+    echo "[verify] FAIL: ${param} is '${got}' under CloudFormation, expected '${want}'"
+    exit 1
+  fi
+done
 echo "[verify] step 6 ok: parent-param=${PARENT_PARAM_NAME} child-param=${CHILD_PARAM_NAME} child-name=${CFN_CHILD_NAME}"
 
 echo "[verify] step 6b: cdkd import refuses a nested child CloudFormation would refuse, writing nothing (go-to-k/cdkd#7592)"
@@ -256,6 +287,21 @@ if [ "${RECORDED_NAME}" != "${CFN_CHILD_NAME}" ] || [ "${RECORDED_VALUE}" != "${
 fi
 echo "[verify] step 9a ok"
 
+echo "[verify] step 9a2: both stacks record their CloudFormation StackId, and resolve AWS::StackId to it (go-to-k/cdkd#9363)"
+for triple in "PARENT|ParentIdParam|${CFN_PARENT_ID}" "CHILD|ChildIdParam|${CFN_CHILD_ID}"; do
+  which="${triple%%|*}"; rest="${triple#*|}"; logical="${rest%%|*}"; want="${rest#*|}"
+  if [ "${which}" = PARENT ]; then state="${PARENT_STATE}"; else state="${CHILD_STATE}"; fi
+  recorded_id=$(echo "${state}" | python3 -c \
+    'import sys, json; print(json.load(sys.stdin).get("migratedStackId", ""))')
+  recorded_value=$(echo "${state}" | python3 -c \
+    'import sys, json; print(json.load(sys.stdin)["resources"][sys.argv[1]]["properties"].get("Value", ""))' "${logical}")
+  if [ "${recorded_id}" != "${want}" ] || [ "${recorded_value}" != "${want}" ]; then
+    echo "[verify] FAIL: ${which} state migratedStackId='${recorded_id}', ${logical}.Value='${recorded_value}', expected both '${want}'"
+    exit 1
+  fi
+done
+echo "[verify] step 9a2 ok"
+
 echo "[verify] step 9b: both stacks' parameters record the stack tag CloudFormation applied (go-to-k/cdkd#6887)"
 record_tag() {
   python3 -c '
@@ -317,6 +363,14 @@ if [ "${DEPLOYED_VALUE}" != "${CFN_CHILD_NAME}" ]; then
   echo "[verify] FAIL: ChildNameParam is '${DEPLOYED_VALUE}' after cdkd deploy, expected '${CFN_CHILD_NAME}' (unchanged)"
   exit 1
 fi
+for pair in "${PARENT_ID_PARAM}|${CFN_PARENT_ID}" "${CHILD_ID_PARAM}|${CFN_CHILD_ID}"; do
+  param="${pair%%|*}"; want="${pair#*|}"
+  got=$(aws ssm get-parameter --name "${param}" --region "${REGION}" --query 'Parameter.Value' --output text)
+  if [ "${got}" != "${want}" ]; then
+    echo "[verify] FAIL: ${param} is '${got}' after cdkd deploy, expected '${want}' (unchanged, go-to-k/cdkd#9363)"
+    exit 1
+  fi
+done
 echo "[verify] step 11b ok"
 
 echo "[verify] step 12: cdkd destroy ${PARENT_STACK} --force"
@@ -330,6 +384,8 @@ echo "[verify] step 13: assert AWS resources are GONE"
 assert_gone "parent SSM parameter ${PARENT_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PARENT_PARAM_NAME}" --region "${REGION}"
 assert_gone "child SSM parameter ${CHILD_PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${CHILD_PARAM_NAME}" --region "${REGION}"
 assert_gone "child SSM parameter ${CHILD_NAME_PARAM} still exists after destroy" aws ssm get-parameter --name "${CHILD_NAME_PARAM}" --region "${REGION}"
+assert_gone "parent SSM parameter ${PARENT_ID_PARAM} still exists after destroy" aws ssm get-parameter --name "${PARENT_ID_PARAM}" --region "${REGION}"
+assert_gone "child SSM parameter ${CHILD_ID_PARAM} still exists after destroy" aws ssm get-parameter --name "${CHILD_ID_PARAM}" --region "${REGION}"
 echo "[verify] step 13 ok: both SSM parameters gone"
 
 echo "[verify] step 14: assert cdkd state files GONE (both parent and child)"

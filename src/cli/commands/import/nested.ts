@@ -42,7 +42,7 @@ import type { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { stackInstanceIdCarriedFrom, type StackState } from '../../../types/state.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
-import { cfnStackNameOfArn } from './migrated-stack-ids.js';
+import { cfnStackNameOfArn, withMigratedStackId } from './migrated-stack-ids.js';
 import { importOne, refuseLostReplacedRows, warnMigrationOrphans } from './import-one.js';
 import { parameterIndependentVerdicts } from './nested-preflight.js';
 import {
@@ -483,10 +483,10 @@ export async function importNestedStackChildrenRecursive(args: {
       } else if (childStackInstanceId !== undefined) {
         childStackState.stackInstanceId = childStackInstanceId;
       }
-      // Must follow the carry: CloudFormation named the child's resources from this name.
-      const migratedStackName = cfnStackNameOfArn(
-        childTreeNode.stackId ?? childTreeNode.physicalId
-      );
+      // Must follow the carry: CloudFormation named the child's resources from its name and id.
+      const childCfnStackId = childTreeNode.stackId ?? childTreeNode.physicalId;
+      withMigratedStackId(childStackState, childCfnStackId, childStackName, logger);
+      const migratedStackName = cfnStackNameOfArn(childCfnStackId);
       if (migratedStackName !== undefined) childStackState.migratedStackName = migratedStackName;
       else {
         delete childStackState.migratedStackName;

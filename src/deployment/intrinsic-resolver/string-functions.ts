@@ -279,11 +279,13 @@ export async function resolveSelect(
   if (position >= resolvedList.length) {
     // A legacy stack id ending in `cdkd` (not a UUID) keeps the old answer, or already-deployed
     // stacks start failing.
-    if (
-      context?.stackIdTail?.() === undefined &&
-      loggedPosition === String(position) &&
-      readsStackId(list)
-    ) {
+    let tail: string | undefined;
+    try {
+      tail = context?.stackIdTail?.();
+    } catch (error) {
+      throw error instanceof Error ? markNonRetryable(error) : error;
+    }
+    if (tail === undefined && loggedPosition === String(position) && readsStackId(list)) {
       resolver.logger.warn(
         `Fn::Select: index ${position} out of bounds (array length: ${resolvedList.length}) ` +
           "over this stack's AWS::StackId, which ends in `cdkd` because the stack was first " +
