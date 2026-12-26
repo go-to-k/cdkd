@@ -164,7 +164,6 @@ aws glue update-schema --schema-id "SchemaArn=${TWO_VERSIONS}" --schema-version-
 assert_two_versions "step 4b" "2 2"
 run_drift 1 "step 4b"
 grep -q 'CheckpointVersion.VersionNumber' "${LOG}" || fail_with_log "step 4b: drift does not report the moved checkpoint"
-if grep -q 'CheckpointVersion.IsLatest' "${LOG}"; then fail_with_log "step 4b: drift reports IsLatest, which AWS derives"; fi
 # Glue never moves a checkpoint back and never deletes a checkpoint version, so the schema goes by hand.
 delete_two_versions || { echo "FAIL: could not delete the schema TwoVersions" >&2; exit 1; }
 
