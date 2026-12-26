@@ -687,6 +687,19 @@ describe('what reads the text', () => {
     expect(aws.calls).toBe(0);
   });
 
+  it('a condition compares the padded text trimmed, as CloudFormation does (#9406)', async () => {
+    const run = await new World().deploy({
+      Parameters: { P: { Type: 'String', NoEcho: true, Default: ` prod|${SECRET} ` } },
+      Conditions: { IsProd: {
+          'Fn::Equals': [{ 'Fn::Select': [0, { 'Fn::Split': ['|', { Ref: 'P' }] }] }, 'prod'],
+        } },
+      Resources: {
+        R: { Type: FUNCTION, Properties: { Description: { 'Fn::If': ['IsProd', 'prod', 'other'] } } },
+      },
+    });
+    expect(run.sent[0]?.props).toEqual({ Description: 'prod' });
+  });
+
   it('a stack whose NoEcho parameter holds no reference reads no secret and makes one MAC', async () => {
     await new World().deploy({
       ...resource({ Description: { Ref: 'P' } }),

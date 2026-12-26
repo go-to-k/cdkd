@@ -13,9 +13,9 @@ Every place an SDK provider's `update()` replaces the resource (a `wasReplaced` 
 ## Summary
 
 - Replace sites: **19** over **10** types
-- Triggers classified: **92**
+- Triggers classified: **93**
 - Replacement in the diff: **70**
-- Conditional replacement in the diff: **3**
+- Conditional replacement in the diff: **4**
 - Marked as a provider replacement in the diff: **7**
 - Exempt (not a trigger, does NOT block CI): **12**
 - Sites with a recorded disposition: **5**
@@ -42,7 +42,7 @@ Every place an SDK provider's `update()` replaces the resource (a `wasReplaced` 
 | `AWS::IAM::Role` | `src/provisioning/providers/iam-role/update.ts:update` | own-create | Path (conditional), RoleName (replacement: rule) |  |
 | `AWS::IAM::Role` | `src/provisioning/providers/iam-role/update.ts:update` | was-replaced | Path (conditional), RoleName (replacement: rule) |  |
 | `AWS::Lambda::Permission` | `src/provisioning/providers/lambda-permission-provider.ts:update` | own-create | Action (replacement: create-only), EventSourceToken (replacement: create-only), FunctionName (replacement: create-only), FunctionUrlAuthType (replacement: create-only), InvokedViaFunctionUrl (replacement: create-only), Principal (replacement: create-only), PrincipalOrgID (replacement: create-only), SourceAccount (replacement: create-only), SourceArn (replacement: create-only) | every-property: a permission has no update API, so every change removes and re-adds the statement; every property is create-only, so the diff replaces it through the engine first |
-| `AWS::Route53::RecordSet` | `src/provisioning/providers/route53/record-set.ts:updateRecordSet` | was-replaced | HostedZoneName (conditional), Name (provider-marked), SetIdentifier (exempt), Type (exempt) |  |
+| `AWS::Route53::RecordSet` | `src/provisioning/providers/route53/record-set.ts:updateRecordSet` | was-replaced | HostedZoneId (conditional), HostedZoneName (conditional), Name (provider-marked), SetIdentifier (exempt), Type (exempt) |  |
 | `AWS::SNS::Subscription` | `src/provisioning/providers/sns-subscription-provider.ts:replace` | own-create | DeliveryPolicy (exempt), Endpoint (replacement: create-only), FilterPolicy (provider-marked), FilterPolicyScope (provider-marked), Protocol (replacement: create-only), RawMessageDelivery (exempt), RedrivePolicy (exempt), ReplayPolicy (exempt), SubscriptionRoleArn (provider-marked), TopicArn (replacement: create-only) |  |
 | `AWS::SNS::Subscription` | `src/provisioning/providers/sns-subscription-provider.ts:replace` | was-replaced | DeliveryPolicy (exempt), Endpoint (replacement: create-only), FilterPolicy (provider-marked), FilterPolicyScope (provider-marked), Protocol (replacement: create-only), RawMessageDelivery (exempt), RedrivePolicy (exempt), ReplayPolicy (exempt), SubscriptionRoleArn (provider-marked), TopicArn (replacement: create-only) |  |
 

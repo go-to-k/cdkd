@@ -1,8 +1,14 @@
-import type { ReplacementCopy, ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
+import type {
+  ReplaceChange,
+  ReplacementCopy,
+  ResourceUpdateResult,
+  UpdateContext,
+} from '../../types/resource.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import {
   inUpdateRepoint,
   listable,
+  retainedDeleteFirstRefusal,
   type InUpdateRepoint,
 } from '../deploy-engine/replacement/in-update-repoint.js';
 import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
@@ -103,7 +109,10 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
       ...replaceHooks,
       ...(retains && {
         retainOldOnReplace: true,
-        beforeReplace: async (order: 'create-first' | 'delete-first') => {
+        beforeReplace: async (order: 'create-first' | 'delete-first', change?: ReplaceChange) => {
+          if (order === 'delete-first' && change?.cfnUpdatesInPlace !== true) {
+            throw retainedDeleteFirstRefusal(logicalId);
+          }
           createdFirst = order === 'create-first';
           await replaceHooks.beforeReplace?.(order);
         },
@@ -140,8 +149,9 @@ function keepingRetained(
       !createdFirst() ||
       result === undefined ||
       result.wasReplaced !== true ||
-      result.physicalId === current.physicalId ||
-      result.outcome === 'partial'
+      (result.physicalId === current.physicalId && result.oldRetained !== true) ||
+      result.outcome === 'partial' ||
+      result.nothingRetained === true
     ) {
       return result;
     }

@@ -17,6 +17,16 @@
    no hook, no delete; the old resource stays, untracked, as the engine's own
    Retain replacement leaves it (`KeepOnRetain`).
 
+   go-to-k/cdkd#9407. A provider that replaces delete-first (a renamed Route 53
+   record, an SNS subscription, an EC2 route, a security group ingress rule;
+   `DeleteFirst`) deleted the old resource under Retain before its create. Now,
+   under `retainOldOnReplace`, it creates the copy first and returns, or
+   refuses before sending anything where the copy cannot sit beside the kept
+   resource; the engine's and the rollback's `beforeReplace('delete-first')`
+   refuse a provider that ignores the flag (`CreateFirstOnRetain`). A re-create
+   of a change CloudFormation updates in place is not a Retain replacement: it
+   is this model's `Retain = FALSE`.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/deploy-engine/update-in-place.ts
      src/deployment/deploy-engine/update-in-place/repoint-on-copy.ts
@@ -29,6 +39,13 @@
      src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts
 
    Code map:
+     PreDelete  a delete-first provider's delete of the old resource, after
+                `beforeReplace('delete-first')` marks the record. Under Retain with
+                CreateFirstOnRetain the provider asks `beforeReplace('create-first')`
+                instead and goes on at Create, or refuses (Refuse); the hook refuses a
+                provider ignoring the flag (update-in-place.ts, and
+                rollback-executor/in-update-repoint.ts#replayInUpdateRepoint, through
+                replacement/in-update-repoint.ts#retainedDeleteFirstRefusal).
      Create     the provider's create of the copy (`update()`'s own create). Under
                 Retain with KeepOnRetain, `update()` returns here
                 (`UpdateContext.retainOldOnReplace`), and the hook refuses the delete
@@ -63,10 +80,11 @@
    which is `Repoint = FALSE`. A kill under Retain between the copy's create and
    the step's save is the create's own window, as above. An `update()` that throws after the hook keeps the
    re-point, so the next save writes the hook's body again: the same state
-   as a kill at "delete" or "save". *)
+   as a kill at "delete" or "save". A delete-first replacement's kill between
+   its create and the step's save is the create's own window too. *)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Repoint, Retain, KeepOnRetain
+CONSTANTS Repoint, Retain, KeepOnRetain, DeleteFirst, CreateFirstOnRetain
 
 \* What the next deploy leaves to the user: the Retain survivor, never recorded.
 Kept == IF Retain THEN {"old"} ELSE {}
@@ -79,12 +97,26 @@ vars == <<aws, rec, listed, marked, pc, collided>>
 
 Init ==
   /\ aws = {"old"} /\ rec = "old" /\ listed = {} /\ marked = FALSE
-  /\ pc = "create" /\ collided = FALSE
+  /\ pc = (IF DeleteFirst THEN "predelete" ELSE "create") /\ collided = FALSE
+
+PreDelete ==
+  /\ pc = "predelete"
+  /\ IF Retain /\ CreateFirstOnRetain
+       THEN UNCHANGED <<aws, marked>>
+       ELSE /\ aws' = aws \ {"old"} /\ marked' = TRUE
+  /\ pc' = "create"
+  /\ UNCHANGED <<rec, listed, collided>>
+
+\* The copy cannot sit beside the kept resource, or the provider ignored the flag: nothing is sent.
+Refuse ==
+  /\ pc = "predelete" /\ Retain /\ CreateFirstOnRetain
+  /\ pc' = "refused"
+  /\ UNCHANGED <<aws, rec, listed, marked, collided>>
 
 Create ==
   /\ pc = "create"
   /\ aws' = aws \cup {"copy"}
-  /\ pc' = IF Retain /\ KeepOnRetain THEN "returned" ELSE "hook"
+  /\ pc' = IF (Retain /\ KeepOnRetain) \/ DeleteFirst THEN "returned" ELSE "hook"
   /\ UNCHANGED <<rec, listed, marked, collided>>
 
 Hook ==
@@ -123,20 +155,21 @@ Deploy ==
              ELSE /\ aws' = left /\ rec' = kept /\ UNCHANGED collided
   /\ listed' = {} /\ marked' = FALSE /\ pc' = "deployed"
 
-Next == Create \/ Hook \/ Delete \/ Save \/ Kill \/ Deploy
+Next == PreDelete \/ Refuse \/ Create \/ Hook \/ Delete \/ Save \/ Kill \/ Deploy
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
   /\ aws \subseteq Copies /\ rec \in Copies \cup {"none"} /\ listed \subseteq Copies
   /\ marked \in BOOLEAN /\ collided \in BOOLEAN
-  /\ pc \in {"create", "hook", "delete", "save", "returned", "done", "killed", "deployed"}
+  /\ pc \in {"predelete", "refused", "create", "hook", "delete", "save", "returned", "done",
+             "killed", "deployed"}
 
 \* After the next deploy, the record names every live copy but a Retain survivor, and nothing
 \* collided.
 NoUntrackedCopy == pc = "deployed" => (~collided /\ aws \ Kept = {rec})
 
-\* UpdateReplacePolicy: Retain keeps the old resource, as CloudFormation does (#9397).
+\* UpdateReplacePolicy: Retain keeps the old resource, as CloudFormation does (#9397, #9407).
 RetainKeepsOld == Retain => "old" \in aws
 
 =============================================================================

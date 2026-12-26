@@ -2,6 +2,7 @@ import { type RecordedSecretValues, SECRET_MASK } from './pairs.js';
 import { sideSetOf, wholeStringLeavesOf, type WalkedContainers } from './mask-only.js';
 import { MIN_NEEDLE_LENGTH, maskMatchSpans, printingNeedles } from './rules.js';
 import { type SecretMasker } from './mask-errors.js';
+import { boundParameterText } from '../../utils/parameter-types.js';
 
 /**
  * Print-only needles: nothing that persists or sends may read them (sole exception: the
@@ -11,7 +12,11 @@ export const logOnlyValuesOf = new WeakMap<RecordedSecretValues, Set<string>>();
 
 export function recordLogOnlyValue(secrets: RecordedSecretValues, plaintext: string): void {
   if (plaintext === '') return;
-  sideSetOf(logOnlyValuesOf, secrets).add(plaintext);
+  const values = sideSetOf(logOnlyValuesOf, secrets);
+  values.add(plaintext);
+  // A parameter binding the value (in a nested child too) holds it trimmed.
+  const bound = boundParameterText(plaintext);
+  if (bound !== '') values.add(bound);
 }
 
 /** Copying a bag's map drops this side set: carry it before masking with a copy. */
