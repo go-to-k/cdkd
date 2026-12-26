@@ -155,8 +155,8 @@ cognito-resource-server	2026-11-29T12:42:14Z	PASS	87	verify.sh	rc ok, orph clean
 cognito-schema-rollback	2026-12-24T07:40:33Z	PASS	75	verify.sh	PR #9120; rc ok, orph clean
 cognito-userpool-user-ref	2026-11-29T12:53:06Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 composite-stack	2026-12-03T13:10:28Z	PASS	50	standard	rc ok, orph clean (#7640 b3)
-conditions	2026-12-26T13:41:31Z	PASS	70	verify.sh	rc ok, orph clean; PaddedIndexed arm (#9402)
-conditions-and-if	2026-12-26T12:47:48Z	PASS	89	verify.sh	PR 9395 at 6481254f1: rc ok, orph clean
+conditions	2026-12-26T18:27:06Z	PASS	75	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
+conditions-and-if	2026-12-26T18:27:06Z	PASS	100	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-campaigns	2026-12-14T14:10:48Z	PASS	591	verify.sh	Initialized journey and Lambda removed before offboarding, 0 errors, 0 orphans
 connect-instance	2026-12-22T18:23:57Z	PASS	285	verify.sh	PR 8928 at d237a4247, us-east-1; rc ok, orph clean
@@ -178,7 +178,7 @@ cross-stack-secret-import	2026-12-25T08:49:23Z	PASS	808	verify.sh	us-east-1, PR 
 custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph clean (#7847 NoEcho attribute echo)
 custom-resource-inline-response-module	2026-12-24T18:07:28Z	PASS	245	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean; without the fix the create fails (module not found)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
-custom-resource-noecho-nested	2026-12-25T04:32:26Z	PASS	2136	verify.sh	PR 9272: rc ok, orph clean
+custom-resource-noecho-nested	2026-12-26T18:27:06Z	PASS	1809	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-12-23T19:27:17Z	PASS	180	verify.sh	rc ok, orph clean, own bucket (#9055)
 custom-resource-provider	2026-12-25T20:40:58Z	PASS	296	verify.sh	PR 9330 at 14d8389388: rc ok, orph clean
@@ -208,7 +208,7 @@ destroy-network-gaps	2026-12-22T09:58:26Z	PASS	531	verify.sh	us-east-1, PR #8839
 destroy-targeted-region	2026-11-30T17:32:59Z	PASS	110	verify.sh	rc ok, orph clean
 detective-graph-tags	2026-12-23T17:06:00Z	PASS	96	verify.sh	PR 9012
 diagnose-failed-deploy	2026-12-24T07:32:14Z	PASS	919	verify.sh	us-east-1, PR 9114 c317487d98; rc ok, orph clean
-diff-cross-stack-ssm	2026-12-25T18:54:20Z	PASS	204	verify.sh	rc ok, orph clean
+diff-cross-stack-ssm	2026-12-26T18:27:06Z	PASS	220	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
 diff-fail-on-destructive	2026-12-25T18:54:20Z	PASS	275	verify.sh	rc ok, orph clean
 diff-intrinsic-target-change	2026-11-29T12:55:16Z	PASS	67	verify.sh	rc ok, orph clean; #7208 full sweep
 diff-orphan-retained-removal	2026-12-23T21:14:58Z	PASS	60	verify.sh	construct-path anchors: rc ok, orph clean
@@ -393,7 +393,7 @@ import-attribute-readback-misc	2026-11-29T11:08:53Z	PASS	258	verify.sh	rc ok, or
 import-attribute-readback-network	2026-11-29T10:50:28Z	PASS	302	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attributes	2026-12-16T20:41:31Z	PASS	75	verify.sh	rc ok, orph clean; Phase 6b ok (#8468, PR #8478)
 import-auto-mode	2026-12-23T16:48:52Z	PASS	115	verify.sh	rc ok, orph clean, #9034 #9045
-import-deployed-parameter-secret	2026-12-26T09:44:57Z	PASS	411	verify.sh	PR 9384 at 96503b93cd: rc ok, orph clean
+import-deployed-parameter-secret	2026-12-26T18:27:06Z	PASS	426	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
 import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -461,7 +461,7 @@ legacy-bucket-name-fallback	2026-11-29T13:02:39Z	PASS	22	standard	rc ok, orph cl
 legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 legacy-synthesizer-assets	2026-12-24T02:04:00Z	PASS	85	verify.sh	#9072 us-east-1; rc 0, orph clean
 lightsail-alarm-throttle	2026-12-23T10:55:00Z	PASS	246	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
-list-parameters	2026-11-29T12:50:54Z	PASS	98	verify.sh	rc ok, orph clean; #7208 full sweep
+list-parameters	2026-12-26T18:27:06Z	PASS	130	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
 listener-cert-vgw-propagation	2026-12-25T05:01:59Z	PASS	601	verify.sh	PR 9281: rc ok, orph clean
 local-aws-emulator	2026-12-21T17:33:32Z	PASS	176	verify.sh	367184c94; image built from AWS official Dockerfile; rc ok, orph clean, docker sweep clean
 local-ecs-service-connect	2026-12-23T06:57:43Z	PASS	20	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
@@ -564,6 +564,7 @@ orphan-replaced-resource	2026-12-25T05:29:48Z	PASS	388	verify.sh	PR 9271, its fi
 orphan-resource	2026-12-24T03:02:21Z	PASS	40	standard	PR 9073 at f2cd63b199: rc ok, orph clean
 output-never-resolved-diff	2026-12-22T15:34:45Z	PASS	185	verify.sh	rc ok, orph clean, #8903
 outputs-only-export	2026-12-24T20:33:17Z	PASS	126	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
+parameter-held-reference	2026-12-26T18:27:06Z	PASS	756	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
 parameters	2026-11-29T13:01:42Z	PASS	27	standard	rc ok, orph clean; #7208 full sweep
 partial-create-handback	2026-11-29T11:01:41Z	PASS	293	verify.sh	rc ok, orph clean; #7208 full sweep
 pcs-cluster-serial-create	2026-12-23T17:08:00Z	PASS	1368	verify.sh	PR 9023
