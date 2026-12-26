@@ -52,12 +52,17 @@
    The revert is sent to the record's id (replay-revert.ts `replayRevert`);
    AWS refuses a copy that is not live.  KeepAddressedId (TRUE on main): the
    reverted record keeps the id the revert addressed; FALSE: it takes 1.
+     in-place revert keeps the stamp: StampSurvivesRevert (TRUE on main;
+       FALSE: the revert drops it, and a still older op loses its evidence);
+     replacement done (the record holds its old properties): DoneGuard (TRUE
+       on main; FALSE: a third copy is claimed as the old one put back).
    Each `-prefix` config turns one guard off and violates.  A copy a reversal
    re-created whose evidence was not recorded is skipped: the safe direction,
    which RevertsOwnedCopy does not require. *)
 EXTENDS Naturals
 
 CONSTANTS IdEvidence, KeepAddressedId, PropsEvidence, OwnRanOnly,
+          StampSurvivesRevert, DoneGuard,
           RestoreGuard, CreateOwned, ReplaceOwned, CreatedOnly
 
 VARIABLES kind, rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
@@ -127,21 +132,31 @@ Acts ==
     [] kind = "create" -> CopyEvidence(CreateOwned)
     [] kind = "replace" -> CopyEvidence(ReplaceOwned)
 
+\* A replacement whose record holds its OLD properties reads as done, a claim on the copy
+\* #9417 reads as ownership; DoneGuard (TRUE on main) needs a stamp from the op's old id, and
+\* no copy here was re-created from it.
+DoneClaim == kind = "replace" /\ prevProps /\ rec # 1 /\ ~DoneGuard
+
 StepOlder ==
   /\ phase = "older"
-  /\ IF Acts /\ rec \in live
+  /\ IF DoneClaim
+       THEN /\ acted' = rec
+            /\ UNCHANGED <<rec, reverted, live, owned>>
+     ELSE IF Acts /\ rec \in live
        THEN /\ acted' = rec
             /\ reverted' = TRUE
             /\ IF kind = "inplace"
                  THEN /\ rec' = IF KeepAddressedId \/ prevProps THEN rec ELSE 1
+                      \* replay-revert.ts `onRecordedCopy` / `withCopyStamp`: the stamp stays.
+                      /\ owned' = IF StampSurvivesRevert THEN owned ELSE [owned EXCEPT ![1] = 0]
                       /\ UNCHANGED live
                  \* A CREATE deletes the copy and drops the record; a replacement reversal
                  \* deletes it and re-creates the old copy, modelled as the record's copy gone.
                  ELSE /\ live' = live \ {rec}
-                      /\ UNCHANGED rec
-       ELSE UNCHANGED <<acted, rec, reverted, live>>
+                      /\ UNCHANGED <<rec, owned>>
+       ELSE UNCHANGED <<acted, rec, reverted, live, owned>>
   /\ phase' = "done"
-  /\ UNCHANGED <<kind, listed, moved, owned, copyOf, sameProps, prevProps>>
+  /\ UNCHANGED <<kind, listed, moved, copyOf, sameProps, prevProps>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
@@ -159,6 +174,8 @@ NoUntrackedCopy ==
 \* copy has the newer deploy's create-only values and its own policies.
 RevertsOwnCopy == acted \in {0, 1} \cup {i \in Ids : copyOf[i] = 1}
 \* ...and it does act on a re-created copy whose re-create was recorded.
+\* A copy a re-create made keeps its stamp to the end, so a still older op on 1 can own it.
+StampKept == (phase = "done" /\ rec \in live /\ copyOf[rec] = 1) => owned[1] = rec
 RevertsOwnedCopy ==
   (phase = "done" /\ kind = "inplace" /\ owned[1] # 0 /\ copyOf[owned[1]] = 1 /\ owned[1] = rec) => reverted
 =============================================================================

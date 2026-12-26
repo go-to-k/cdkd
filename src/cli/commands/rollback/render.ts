@@ -358,7 +358,9 @@ export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean):
     case 'unrecoverable-delete':
       return `  - (cannot restore) ${safe(op.logicalId)} (${safe(op.resourceType)}) — was DELETED, unrecoverable`;
     case 'skip-mismatch':
-      return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — physical id changed, needs manual attention`;
+      return item.retainedCopyUnowned === true
+        ? `  - (REFUSED) ${safe(op.logicalId)} (${safe(op.resourceType)}) — its record names a copy this rollback did not re-create; the journal is kept, as the only record of the retained old resource`
+        : `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — physical id changed, needs manual attention`;
     case 'skip-absent':
       return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — no longer in state`;
     case 'refuse-replacement-routing': {

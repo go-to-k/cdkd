@@ -28,6 +28,7 @@ import {
 import { withRecreatedFrom } from '../../../src/deployment/rollback-executor/recreated-from.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { runScenario } from './_listed-copy-readers-driver.js';
+import { actionLabel } from '../../../src/cli/commands/rollback/render.js';
 import { planSubscriptionAttributes } from '../../../src/provisioning/providers/sns-subscription/attribute-plan.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -640,5 +641,30 @@ describe('round 3 (#9435): the stamp outlives an in-place revert, and every arm 
       supersededResources: [{ logicalId: 'H', state: record(T_RE, 'h') }],
     } as unknown as RollbackExecutorContext);
     expect(state['T']!.recreatedFrom).toBeUndefined();
+  });
+});
+
+describe('the plan labels a retained copy it will not re-adopt as the run behaves (#9435)', () => {
+  const X = 'arn:aws:sns:us-east-1:123456789012:t-x';
+  const retained: CompletedOperation = {
+    ...olderUpdate,
+    physicalId: T0,
+    previousState: record(X, 'v1'),
+    wasReplaced: true,
+    oldResourceRetained: true,
+  };
+
+  it('a refusal that keeps the journal, not a skip', () => {
+    const [item] = planRollback([retained], { T: record(T_NEW, 'v1') });
+    expect(item!.action).toBe('skip-mismatch');
+    expect(item!.retainedCopyUnowned).toBe(true);
+    expect(actionLabel(item!, false)).toContain('(REFUSED) T');
+    expect(actionLabel(item!, false)).toContain('the journal is kept');
+  });
+
+  it('an unrelated copy stays a skip, as the run treats it', () => {
+    const [item] = planRollback([retained], { T: record(T_NEW, 'v9') });
+    expect(item!.retainedCopyUnowned).toBeUndefined();
+    expect(actionLabel(item!, false)).toContain('- skip     T');
   });
 });
