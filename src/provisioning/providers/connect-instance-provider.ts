@@ -107,6 +107,7 @@ function isTransientRead(error: unknown): boolean {
  * ACTIVE. Physical id is the ARN.
  */
 export class ConnectInstanceProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::Connect::Instance']);
   private client: ConnectClient | undefined;
   private readonly providerRegion = ambientRegion();
   private logger = getLogger().child('ConnectInstanceProvider');

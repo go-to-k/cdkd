@@ -32,6 +32,7 @@ import {
   maskReadbackAtCoordinates,
   redactForState,
 } from '../../../src/deployment/secret-redaction.js';
+import { withPropertiesReplaced } from '../../../src/deployment/secret-redaction/off-template-echo.js';
 import { withDocumentsMasked } from '../../../src/deployment/secret-redaction/off-template-echo/readback-documents.js';
 import { placedLeaf } from '../../../src/deployment/secret-redaction/rendered-definition/places.js';
 import { redactAtProvenance } from '../../../src/deployment/secret-redaction/context.js';
@@ -99,6 +100,8 @@ describe('check-observed-properties-redaction (go-to-k/cdkd#6765)', () => {
   it('the drain exemption: the deploy engine still saves through the persist choke point', () => {
     expect(EXEMPTIONS.map((e) => `${e.file}#${e.fn}`)).toEqual([
       'src/deployment/earlier-comparison.ts#settle',
+      'src/deployment/secret-redaction/off-template-echo.ts#withSnapshotMasked',
+      'src/deployment/secret-redaction/off-template-echo.ts#snapshotForDrift',
       'src/provisioning/providers/apigateway/method-cfn-shape.ts#withCfnShapedMethodBaselines',
       'src/deployment/sibling-redacted-baselines.ts#recordWithoutRedactedSiblingMembers',
       'src/provisioning/providers/elbv2/oidc-secret.ts#withoutRecordOidcSecret',
@@ -719,6 +722,8 @@ export async function f(rec: any, provider: any, ok: boolean) {
           [{ text: EXPR, placeholder: undefined, inString: true }],
           [PLAIN]
         ),
+      withPropertiesReplaced: () =>
+        withPropertiesReplaced({ Auth: PLAIN }, new Map([['Auth', EXPR]])),
       withDocumentsMasked: () =>
         withDocumentsMasked(
           { Doc: { a: `x-${PLAIN}`, b: 1 } },

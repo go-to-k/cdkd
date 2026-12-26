@@ -389,6 +389,7 @@ export async function runDriftForStack(
           await compareDriftReadback({
             unreadableWriterStacks: unreadableStacksFor(crossStack, resource.resourceType),
             region,
+            stackName,
             resolvePrincipalUniqueId,
             outcomes,
             logger,

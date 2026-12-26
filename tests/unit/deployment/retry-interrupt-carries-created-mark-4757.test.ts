@@ -37,6 +37,8 @@ async function interruptedAfter(
     ID,
     {
       sleep: noSleep,
+      // S3 buckets resume their own leftover, so the engine replays them (go-to-k/cdkd#9344).
+      replayCreatedResource: true,
       isInterrupted: () => interrupted,
       ...(onInterrupted && { onInterrupted }),
     }
@@ -92,7 +94,7 @@ describe('the rollback re-create retry keeps the mark on an interrupt (go-to-k/c
     });
     const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
     const error = await createWithRollbackRetry(
-      {} as ResourceProvider,
+      { resumingCreateTypes: new Set([TYPE]) } as unknown as ResourceProvider,
       create,
       ID,
       logger as never,

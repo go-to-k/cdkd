@@ -34,6 +34,15 @@ import {
   type PriorSecretRecord,
 } from './removed-secret-keys.js';
 import {
+  clearSecretsIn,
+  movedSecretTest,
+  listedSecretsIn,
+  propertiesWithMovedSecrets,
+  recordedProperty,
+  type MovedSecretTest,
+} from './moved-secret.js';
+import { RENDERED_DEFINITION_KEYS } from './redact-path/definition.js';
+import {
   isRenderedElsewhere,
   maskRenderedDefinition,
   provenDefinitionHashOf,
@@ -216,6 +225,14 @@ export interface OffTemplateEchoInput {
   readonly publicTokens?: ReadonlySet<string> | undefined;
   readonly provenPublic?: ProvenPublicValue | undefined;
   readonly prior?: readonly PriorSecretRecord[] | undefined;
+  /** For a fresh readback that no write of this run explains: the snapshot it replaces. */
+  readonly moved?: {
+    readonly snapshot: Record<string, unknown> | undefined;
+    readonly neverRead: ReadonlyArray<readonly string[]>;
+    readonly maskedLeaves?: unknown;
+    /** The bag is that snapshot with some changes, each checked before. */
+    readonly isAccepted?: boolean;
+  };
   /** An import: AWS may still hold what the template replaced or dropped. */
   readonly unsent?: boolean;
 }
@@ -286,12 +303,17 @@ function mayBeUnsent(
  * Echoes are searched in the raw readback too: a mask that `observedMaskedLeaves` does not name is
  * phantom drift.
  */
-export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
+export function maskOffTemplateEchoes(given: OffTemplateEchoInput): {
   bag: Record<string, unknown>;
   leaves: (string | number)[][];
+  /** The properties left as recorded, as they may show a secret that left its place. */
+  kept: string[];
+  /** Those with a text in a list that is masked, as the template does not declare it. */
+  filled: string[];
   isDefinitionProven: boolean;
   isDefinitionAsSent: boolean;
 } {
+  const input = withMovedSnapshotMasked(given);
   const { properties, publicTokens } = input;
   const readback = input.readback ?? input.bag;
   const resolved = input.resolvedProperties ?? properties;
@@ -308,11 +330,10 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     isStored: input.readback === undefined && input.resolvedProperties === undefined,
   };
   const hiddenDocuments: (readonly (string | number)[])[] = [];
-  const definition = maskRenderedDefinition(
-    withDocumentsMasked(input.bag, properties, evidence, (path) => hiddenDocuments.push(path)),
-    properties,
-    evidence
+  const documents = withDocumentsMasked(input.bag, properties, evidence, (path) =>
+    hiddenDocuments.push(path)
   );
+  const definition = maskRenderedDefinition(documents, properties, evidence);
   const { bag } = definition;
   const needles = new Set<string>();
   const exact = new Set<string>();
@@ -550,6 +571,7 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
     ...removedHits.filter((coordinate) => valueAtCoordinate(bag, coordinate) !== undefined),
     ...definition.hidden,
     ...hiddenDocuments,
+    ...clearPlacesKept(given, input),
   ];
   const masked = hits.length === 0 ? bag : maskAtCoordinates(bag, hits);
   // Recorded entries never lapse on a changed leaf: nothing proves AWS dropped the secret, and its
@@ -581,16 +603,206 @@ export function maskOffTemplateEchoes(input: OffTemplateEchoInput): {
       .map((below) => [...coordinate, ...below])
       .filter(isKept);
   });
-  const remasked = maskAtCoordinates(
-    masked,
-    kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate))
-  );
+  const moved = movedTestOf(input, isSecretReference);
+  const inLists = moved === undefined ? [] : listedSecretsIn(masked, moved);
+  const remasked = maskAtCoordinates(masked, [
+    ...kept.filter((coordinate) => shown(coordinate) && !holdsMaskAbove(coordinate)),
+    ...inLists,
+  ]);
+  // A place recorded before may hold a secret that nothing else names any more.
+  const publicTexts = moved?.publicTextsMaskedIn(remasked, [...hits, ...previous, ...kept]) ?? [];
+  const isPublic = new Set(publicTexts.map(({ coordinate }) => JSON.stringify(coordinate)));
+  const recorded = recordedInstead(remasked, input, moved);
+  const isListed = (at: NoEchoCoordinate): boolean => at.some((own) => typeof own === 'number');
+  const isRead = (at: NoEchoCoordinate): boolean => !recorded.has(String(at[0]));
   return {
-    bag: remasked,
-    leaves: canonicalCoordinates([...kept, ...hits]),
+    bag: withPropertiesReplaced(
+      remasked,
+      new Map([...withPublicTexts(remasked, publicTexts), ...recorded])
+    ),
+    leaves: canonicalCoordinates([
+      // A list left as recorded has the order of the record.
+      ...[...kept, ...hits, ...inLists].filter(
+        (at) => (isRead(at) || !isListed(at)) && !isPublic.has(JSON.stringify(at))
+      ),
+      ...(observedMaskedLeavesOf({ observedMaskedLeaves: input.moved?.maskedLeaves }) ?? []).filter(
+        (at) => !isRead(at) && isFromSnapshot(input, String(at[0]))
+      ),
+    ]),
+    kept: [...recorded.keys()],
+    filled: (moved?.filledKeys() ?? []).filter((key) => !recorded.has(key)),
     isDefinitionProven: definition.isProven,
     isDefinitionAsSent: definition.isAsSent,
   };
+}
+
+/** The properties of `bag` with the texts that `publicTextsMaskedIn` found there. */
+function withPublicTexts(
+  bag: Record<string, unknown>,
+  texts: ReturnType<MovedSecretTest['publicTextsMaskedIn']>
+): [string, unknown][] {
+  const keys = new Set(texts.map(({ coordinate }) => String(coordinate[0])));
+  const shown = replaceAtCoordinates(bag, texts);
+  return [...keys].map((key) => [key, shown[key]]);
+}
+
+/** The declared properties: an old record can hold a `NoEcho` value there, and only name its place. */
+export function withNoEchoMasked(
+  record: Pick<OffTemplateEchoInput, 'properties' | 'noEchoLeaves'>
+): Record<string, unknown> {
+  return maskAtCoordinates(record.properties, noEchoLeavesOf(record) ?? []);
+}
+
+const placedKeysOf = (properties: Record<string, unknown>): ReadonlySet<string> =>
+  new Set(isRenderedElsewhere(properties) ? RENDERED_DEFINITION_KEYS : []);
+
+/** An earlier version can have saved a secret in clear, also at the place the template declares. */
+export function withSnapshotMasked<R extends OffTemplateEchoRecord>(
+  record: R,
+  publicTokens: ReadonlySet<string> | undefined,
+  isSecretReference: SecretReferenceTest
+): R {
+  const { observedProperties: snapshot, properties: own = {}, noEchoLeaves } = record;
+  if (snapshot === undefined) return record;
+  const properties = withNoEchoMasked({ properties: own, noEchoLeaves });
+  const maskedLeaves = observedMaskedLeavesOf(record) ?? [];
+  if (maskedLeaves.length === 0 && !mayShowASecret(properties)) return record;
+  const found = clearSecretsIn(
+    snapshot,
+    { properties, publicTokens, placed: placedKeysOf(properties), maskedLeaves },
+    isSecretReference
+  );
+  if (found.length === 0) return record;
+  const listed = found.filter((at) => at.some((segment) => typeof segment === 'number'));
+  const masked = { ...record, observedProperties: maskAtCoordinates(snapshot, found) };
+  if (listed.length === 0) return masked;
+  return { ...masked, observedMaskedLeaves: canonicalCoordinates([...maskedLeaves, ...listed]) };
+}
+
+/**
+ * The record as drift compares it, and as it may show it. A text in a list that may be a secret is
+ * compared, as a difference is one whatever the text is, but `isHidden` tells not to print it.
+ */
+export function snapshotForDrift<R extends OffTemplateEchoRecord>(
+  record: R,
+  publicTokens: ReadonlySet<string>
+): { compared: R; shown: R; isHidden: (key: string, value: unknown) => boolean } {
+  // Drift resolves a reference, so it knows the value from another text.
+  const shown = withSnapshotMasked(record, publicTokens, () => false);
+  const { observedProperties: snapshot } = record;
+  if (shown === record || snapshot === undefined) {
+    return { compared: record, shown, isHidden: () => false };
+  }
+  const hidden = maskedStringLeaves(shown.observedProperties, isMaskLeaf)
+    .map((at) => ({ at, text: valueAtCoordinate(snapshot, at) }))
+    .filter(({ text }) => !(typeof text === 'string' && isMaskLeaf(text)));
+  const isListed = (at: NoEchoCoordinate): boolean => at.some((own) => typeof own === 'number');
+  const listed = hidden.filter(({ at }) => isListed(at));
+  const texts = new Set(listed.map(({ at, text }) => JSON.stringify([at[0], String(text)])));
+  const outside = hidden.filter(({ at }) => !isListed(at)).map(({ at }) => at);
+  return {
+    compared: { ...record, observedProperties: maskAtCoordinates(snapshot, outside) },
+    shown,
+    isHidden: (key, value) => holdsText(value, (own) => texts.has(JSON.stringify([key, own]))),
+  };
+}
+
+function holdsText(value: unknown, test: (text: string) => boolean): boolean {
+  if (value === null || typeof value !== 'object') return test(String(value));
+  return Object.values(value).some((child) => holdsText(child, test));
+}
+
+function withMovedSnapshotMasked(input: OffTemplateEchoInput): OffTemplateEchoInput {
+  const { moved, properties, noEchoLeaves, publicTokens, provenPublic } = input;
+  if (moved?.snapshot === undefined) return input;
+  const record = {
+    properties,
+    noEchoLeaves,
+    observedProperties: moved.snapshot,
+    observedMaskedLeaves: moved.maskedLeaves,
+  };
+  const { observedProperties: snapshot, observedMaskedLeaves: maskedLeaves } = withSnapshotMasked(
+    record,
+    publicTokens,
+    secretReferenceTest(provenPublic)
+  );
+  return { ...input, moved: { ...moved, snapshot, maskedLeaves } };
+}
+
+/** The secrets in clear that an accepted bag keeps from the snapshot. */
+function clearPlacesKept(
+  { bag, moved }: OffTemplateEchoInput,
+  input: OffTemplateEchoInput
+): NoEchoCoordinate[] {
+  const snapshot = input.moved?.snapshot;
+  if (moved?.isAccepted !== true || moved.snapshot === snapshot) return [];
+  return maskedStringLeaves(snapshot, isMaskLeaf).filter((at) => {
+    const own = valueAtCoordinate(moved.snapshot, at);
+    return own !== valueAtCoordinate(snapshot, at) && own === valueAtCoordinate(bag, at);
+  });
+}
+
+/** Finds what may be a secret that left its place, if a caller asks for it. */
+function movedTestOf(
+  input: OffTemplateEchoInput,
+  isSecretReference: SecretReferenceTest
+): MovedSecretTest | undefined {
+  const { bag, readback = bag, moved, publicTokens } = input;
+  if (moved === undefined) return undefined;
+  const properties = withNoEchoMasked(input);
+  return movedSecretTest(
+    {
+      baseline: moved.snapshot ?? properties,
+      properties,
+      neverRead: moved.neverRead,
+      publicTokens,
+      placed: placedKeysOf(properties),
+      isTemplate: moved.snapshot === undefined,
+      maskedLeaves: observedMaskedLeavesOf({ observedMaskedLeaves: moved.maskedLeaves }),
+    },
+    readback,
+    isSecretReference
+  );
+}
+
+/**
+ * The properties of `bag` in which some text may be a secret that left its place, each with its
+ * recorded value, and those where a guess would mask a public one. A mask there would hide every
+ * later edit.
+ */
+function recordedInstead(
+  bag: Record<string, unknown>,
+  input: OffTemplateEchoInput,
+  test: MovedSecretTest | undefined
+): ReadonlyMap<string, unknown> {
+  if (test === undefined || input.moved === undefined) return new Map();
+  const { snapshot, neverRead, isAccepted } = input.moved;
+  const guessed = isAccepted === true ? [] : test.unsureKeys();
+  return new Map(
+    [...new Set([...propertiesWithMovedSecrets(bag, test), ...guessed])].map((key) => [
+      key,
+      isFromSnapshot(input, key)
+        ? snapshot![key]
+        : recordedProperty(key, { baseline: withNoEchoMasked(input), neverRead }),
+    ])
+  );
+}
+
+/** An import may have another template than the snapshot, which can hold a new secret in clear. */
+const isFromSnapshot = ({ moved, unsent, properties }: OffTemplateEchoInput, key: string) =>
+  moved?.snapshot !== undefined && !(unsent && Object.hasOwn(properties, key));
+
+/** `bag` with other values for some of its properties, `undefined` for none. */
+export function withPropertiesReplaced(
+  bag: Record<string, unknown>,
+  values: ReadonlyMap<string, unknown>
+): Record<string, unknown> {
+  if (values.size === 0) return bag;
+  return Object.fromEntries(
+    Object.entries({ ...bag, ...Object.fromEntries(values) }).filter(
+      ([key, value]) => value !== undefined || !values.has(key)
+    )
+  );
 }
 
 /** Without a readback keep the positions, else the next writer has nothing to find a kept value by. */
@@ -713,6 +925,9 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     readonly source?: Record<string, unknown> | undefined;
     readonly secretTexts?: readonly string[] | undefined;
     readonly isEditable?: boolean;
+    readonly moved?: OffTemplateEchoInput['moved'];
+    /** Told the properties left as recorded, and those with a text masked in a list. */
+    readonly onKept?: (keys: readonly string[], filled: readonly string[]) => void;
   },
   publicTokens?: ReadonlySet<string>,
   earlier: readonly PriorSecretRecord[] = [],
@@ -737,22 +952,25 @@ export function withOffTemplateEchoesMasked<R extends OffTemplateEchoRecord>(
     else delete next.observedMaskedLeaves;
     return next;
   }
-  const { bag, leaves, isDefinitionProven, isDefinitionAsSent } = maskOffTemplateEchoes({
-    bag: observed,
-    ...(raw.readback !== undefined && { readback: raw.readback }),
-    properties: record.properties ?? {},
-    ...(raw.properties !== undefined && { resolvedProperties: raw.properties }),
-    noEchoLeaves: record.noEchoLeaves,
-    sourceProperties: raw.source,
-    secretTexts: raw.secretTexts,
-    isEditable: raw.isEditable ?? unsent,
-    provenDefinitionHash: record.provenDefinitionHash,
-    physicalId: record.physicalId,
-    previous: record.observedMaskedLeaves,
-    publicTokens,
-    prior,
-    unsent,
-  });
+  const { bag, leaves, kept, filled, isDefinitionProven, isDefinitionAsSent } =
+    maskOffTemplateEchoes({
+      bag: observed,
+      ...(raw.readback !== undefined && { readback: raw.readback }),
+      properties: record.properties ?? {},
+      ...(raw.properties !== undefined && { resolvedProperties: raw.properties }),
+      noEchoLeaves: record.noEchoLeaves,
+      sourceProperties: raw.source,
+      secretTexts: raw.secretTexts,
+      isEditable: raw.isEditable ?? unsent,
+      ...(raw.moved && { moved: raw.moved }),
+      provenDefinitionHash: record.provenDefinitionHash,
+      physicalId: record.physicalId,
+      previous: record.observedMaskedLeaves,
+      publicTokens,
+      prior,
+      unsent,
+    });
+  raw.onKept?.(kept, filled);
   const previous = JSON.stringify(observedMaskedLeavesOf(record) ?? []);
   // This pass hid each document it could not vouch for.
   const proof = isDefinitionProven

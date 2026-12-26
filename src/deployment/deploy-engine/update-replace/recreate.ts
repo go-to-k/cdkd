@@ -35,6 +35,7 @@ import { refuseRestoreFromItself } from '../../../provisioning/restore-source-gu
 import { recreatedAsContext } from '../../../provisioning/inline-parent-holders.js';
 import { verifyRestoreSourceIdentity } from '../../restore-source-identity.js';
 import type { ReplacementArmInput } from './arm-input.js';
+import { replaysCreatedResource } from '../../idempotent-create.js';
 
 export async function recreateDestroyThenCreate(
   engine: DeployEngine,
@@ -280,6 +281,9 @@ export async function recreateDestroyThenCreate(
         logicalId,
         {
           stopAtResourceDeadline: true,
+          ...(replaysCreatedResource(replaceProvider, resourceType) && {
+            replayCreatedResource: true,
+          }),
           maxRetries: 8,
           initialDelayMs: 2_000,
           maxDelayMs: 10_000,

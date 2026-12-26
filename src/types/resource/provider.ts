@@ -60,10 +60,16 @@ export interface ResourceProvider {
   disableOuterRetry?: boolean;
 
   /**
-   * List only types whose create() is safe to replay after an ambiguous socket error; when in
-   * doubt, leave it out.
+   * List only types whose create() is safe to replay after an ambiguous socket error or after its
+   * create returned; when in doubt, leave it out.
    */
   idempotentCreateTypes?: ReadonlySet<string>;
+
+  /**
+   * Types whose create() replay, after a failure marked created-before-failure, resumes the
+   * resource the earlier attempt made instead of sending a create AWS refuses or doubles.
+   */
+  resumingCreateTypes?: ReadonlySet<string>;
 
   waitForNameReleased?(
     logicalId: string,

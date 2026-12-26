@@ -55,10 +55,11 @@ const record = (properties: object, observedProperties: object): ResourceState =
 
 describe('a journaled snapshot that an earlier version saved in plain text', () => {
   it.each([
-    ['the whole value', '', ''],
-    ['a text around it', 'pin=', ''],
-    ['a text on both sides', 'pin=', ' end'],
-  ])('hides %s and still restores what only the snapshot holds', async (_name, before, after) => {
+    // Nothing tells a whole value from a hash that AWS returns in its place.
+    ['a value it does not hide', '', '', false],
+    ['a text it hides', 'pin=', '', true],
+    ['a text with more after the value, which it hides', 'pin=', ' end', true],
+  ])('restores what only the snapshot holds beside %s', async (_name, before, after, isHidden) => {
     const text = (value: string): string => `${before}${value}${after}`;
     const engine = new DeployEngine(
       {} as never,
@@ -80,7 +81,7 @@ describe('a journaled snapshot that an earlier version saved in plain text', () 
         oldResourceRetained: false,
       } as CompletedOperation,
     ]);
-    if (before !== '') expect(JSON.stringify(op)).not.toContain(SECRET);
+    expect(JSON.stringify(op).includes(SECRET)).toBe(!isHidden);
 
     const update = vi.fn().mockResolvedValue({ physicalId: 'E1' });
     await replayRollback(

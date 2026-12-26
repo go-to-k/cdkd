@@ -62,6 +62,7 @@ const EVENTBRIDGE_RULE_READBACK_KEYS: readonly string[] = [
 ];
 
 export class EventBridgeRuleProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::Events::Rule']);
   eventBridgeClient: EventBridgeClient;
   logger: ConsoleLogger = getLogger().child('EventBridgeRuleProvider');
 

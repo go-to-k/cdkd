@@ -12,7 +12,9 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
  * Driven through the REAL retry wrapper, the REAL Kinesis provider (it does
  * not retire the stream its create materialized, so its replay collides) and
  * the REAL classifier; only `KinesisClient.prototype.send` is stubbed, and it
- * answers by command name.
+ * answers by command name. Since go-to-k/cdkd#9344 the engine replays such a
+ * create only for a type declared resuming, so these cases force the replay
+ * (`replayCreatedResource`) to keep a resume that fails covered.
  */
 
 vi.mock('../../../src/utils/logger.js', () => {
@@ -125,7 +127,7 @@ function createThroughRetry(provider = new KinesisStreamProvider()): Promise<unk
   return withRetry(
     () => provider.create(LOGICAL_ID, TYPE, structuredClone(PROPERTIES)),
     LOGICAL_ID,
-    { sleep: noSleep }
+    { sleep: noSleep, replayCreatedResource: true }
   ).then(
     () => undefined,
     (e: unknown) => e
@@ -158,14 +160,14 @@ describe('the created-before-failure mark across a replayed create (go-to-k/cdkd
     const error = await withRetry(
       () =>
         withRetry(() => provider.create(LOGICAL_ID, TYPE, structuredClone(PROPERTIES)), LOGICAL_ID, {
-          sleep: noSleep,
+          sleep: noSleep, replayCreatedResource: true,
         }),
       LOGICAL_ID,
       {
         maxRetries: 2,
         initialDelayMs: 1,
         maxDelayMs: 1,
-        sleep: noSleep,
+        sleep: noSleep, replayCreatedResource: true,
         isRetryable: isRecreateRetryableError,
       }
     ).then(
@@ -187,7 +189,7 @@ describe('the created-before-failure mark across a replayed create (go-to-k/cdkd
     const error = await withRetry(
       () => Promise.reject(errors[Math.min(attempt++, errors.length - 1)]),
       LOGICAL_ID,
-      { sleep: noSleep, maxRetries: 2 }
+      { sleep: noSleep, replayCreatedResource: true, maxRetries: 2 }
     ).then(
       () => undefined,
       (e: unknown) => e
@@ -236,14 +238,14 @@ describe('a replayed create colliding with its own earlier attempt (#3972)', () 
     const error = await withRetry(
       () =>
         withRetry(() => provider.create(LOGICAL_ID, TYPE, structuredClone(PROPERTIES)), LOGICAL_ID, {
-          sleep: noSleep,
+          sleep: noSleep, replayCreatedResource: true,
         }),
       LOGICAL_ID,
       {
         maxRetries: 2,
         initialDelayMs: 1,
         maxDelayMs: 1,
-        sleep: noSleep,
+        sleep: noSleep, replayCreatedResource: true,
         isRetryable: isRecreateRetryableError,
       }
     ).then(
@@ -288,7 +290,7 @@ describe('a replayed create colliding with its own earlier attempt (#3972)', () 
     const result = await withRetry(
       () => provider.create(LOGICAL_ID, TYPE, structuredClone(PROPERTIES)),
       LOGICAL_ID,
-      { sleep: noSleep }
+      { sleep: noSleep, replayCreatedResource: true }
     );
     expect(result.physicalId).toBe('stream');
   });
@@ -323,7 +325,7 @@ describe('every throw exit of the wrapper carries the mark forward (#3972)', () 
     const error = await withRetry(
       () => Promise.reject(n++ === 0 ? auxThrottle() : markNonRetryable(wrappedCollision())),
       LOGICAL_ID,
-      { sleep: noSleep }
+      { sleep: noSleep, replayCreatedResource: true }
     ).then(
       () => undefined,
       (e: unknown) => e
@@ -337,7 +339,7 @@ describe('every throw exit of the wrapper carries the mark forward (#3972)', () 
     const error = await withRetry(
       () => Promise.reject(markNonRetryable(wrappedCollision())),
       LOGICAL_ID,
-      { sleep: noSleep }
+      { sleep: noSleep, replayCreatedResource: true }
     ).then(
       () => undefined,
       (e: unknown) => e
@@ -424,7 +426,9 @@ describe('the rollback reverse-replacement arm does not delete the live new stre
     // `createWithRollbackRetry` takes no `sleep`, so the inner loop's 1s
     // throttle backoff is real; the case's timeout is raised for it.
     const sent = stubKinesis({ createStreamOutcomes: ['ok', 'collide', 'ok'], tagThrottles: 1 });
-    const provider = new KinesisStreamProvider();
+    const provider = Object.assign(new KinesisStreamProvider(), {
+      resumingCreateTypes: new Set([TYPE]),
+    });
     const del = vi.spyOn(provider, 'delete').mockResolvedValue(undefined);
     const ctx: RollbackExecutorContext = {
       region: 'us-east-1',

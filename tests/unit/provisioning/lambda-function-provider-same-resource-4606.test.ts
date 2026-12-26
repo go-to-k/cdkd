@@ -420,10 +420,9 @@ describe("the created-before-failure mark carries CreateFunction's identity (go-
     );
   });
 
-  // The retry the failure may trigger replays the create, which fails with
-  // ResourceConflictException: the error finally thrown keeps the FIRST
-  // attempt's mark, identity included.
-  it("a replay failing with ResourceConflictException keeps the first attempt's identity", async () => {
+  // The retry the failure may trigger sends no second create: the error
+  // thrown keeps the attempt's mark, identity included.
+  it("the retry sends no second create (go-to-k/cdkd#9344) and keeps the first attempt's identity", async () => {
     aws({ arn: arnOf('fn-a'), lastModified: T1 });
     const provider = new LambdaFunctionProvider();
     let attempts = 0;
@@ -441,7 +440,7 @@ describe("the created-before-failure mark carries CreateFunction's identity (go-
     expect(createdResourceIdentityBeforeFailure(error, 'Orphan', TYPE)).toBe(
       tokenOf('fn-a', T1_MS)
     );
-    expect(attempts).toBeGreaterThan(1);
+    expect(attempts).toBe(1);
   });
 
   it.each([

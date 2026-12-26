@@ -228,6 +228,9 @@ BUG_CONFIGS="$BUG_CONFIGS superseded-entries/E-held-prefix:ForwardCopiesTracked"
 # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).
 CI_CONFIGS="$CI_CONFIGS create-over-leftover/C"
 BUG_CONFIGS="$BUG_CONFIGS create-over-leftover/C-prefix:ResumeCompletes create-over-leftover/C-settle-prefix:NoLeftoverAfterSuccess create-over-leftover/C-holder-prefix:NoForeignDelete"
+# created-replay/CdkdCreatedReplay.tla (#9344).
+CI_CONFIGS="$CI_CONFIGS created-replay/R"
+BUG_CONFIGS="$BUG_CONFIGS created-replay/R-prefix:NoResendOverOwn"
 # generated-name-order/CdkdGeneratedNameOrder.tla (#9017, #9133).
 CI_CONFIGS="$CI_CONFIGS generated-name-order/N"
 BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld generated-name-order/N-order-prefix:RefusedCreateKeepsOld generated-name-order/N-holder-prefix:RefusedCreateKeepsOld generated-name-order/N-inuse-prefix:FailsOnlyWhenTaken generated-name-order/N-slot-prefix:FailsOnlyWhenTaken"
@@ -340,6 +343,7 @@ module_for() {
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
+    created-replay) echo CdkdCreatedReplay.tla ;;
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;
     unfinished-child) echo CdkdUnfinishedChild.tla ;;
