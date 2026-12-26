@@ -1,4 +1,5 @@
 import type { CfnStackResourceTree } from '../retire-cfn-stack/types.js';
+import { isCfnStackName } from '../../../state/nested-stack-name.js';
 
 /**
  * StackId per owning stack (nested: child ARN); handlers key data on it. Held for one import run,
@@ -50,10 +51,10 @@ export function clearMigratedStackIds(): void {
   migratedStackIds.clear();
 }
 
-const STACK_ARN_NAME =
-  /^arn:[^:]+:cloudformation:[^:]*:[^:]*:stack\/([a-zA-Z][-a-zA-Z0-9]{0,127})\/[^/]+$/;
+const STACK_ARN_NAME = /^arn:[^:]+:cloudformation:[^:]*:[^:]*:stack\/([^/]+)\/[^/]+$/;
 
 /** A CloudFormation stack's name from its StackId; `undefined` for anything else. */
 export function cfnStackNameOfArn(stackId: string | undefined): string | undefined {
-  return stackId === undefined ? undefined : STACK_ARN_NAME.exec(stackId)?.[1];
+  const name = stackId === undefined ? undefined : STACK_ARN_NAME.exec(stackId)?.[1];
+  return isCfnStackName(name) ? name : undefined;
 }

@@ -60,7 +60,9 @@ export function resolvedChildStackName(
   return `${prefix}-${suffix}`;
 }
 
-const CFN_STACK_NAME = /^[a-zA-Z][-a-zA-Z0-9]{0,127}$/;
+export function isCfnStackName(name: unknown): name is string {
+  return typeof name === 'string' && /^[a-zA-Z][-a-zA-Z0-9]{0,127}$/.test(name);
+}
 
 /** A bad value must refuse, not fall back: the child's resources were named from it. */
 export function migratedStackNameOf(
@@ -69,7 +71,7 @@ export function migratedStackNameOf(
 ): string | undefined {
   const name = childState?.migratedStackName;
   if (name === undefined) return undefined;
-  if (typeof name === 'string' && CFN_STACK_NAME.test(name)) return name;
+  if (isCfnStackName(name)) return name;
   throw new Error(
     `The state record of ${displaySafe(recordName)} holds a migratedStackName that is not a ` +
       'CloudFormation stack name. cdkd does not derive another name, since resources may be named ' +

@@ -49,6 +49,16 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
   };
 });
 
+const localRecords = vi.hoisted(() => ({ current: {} as Record<string, unknown> }));
+vi.mock('../../../src/cli/commands/local-state-loader.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/cli/commands/local-state-loader.js')>()),
+  loadStateForStack: vi.fn(async (name: string) =>
+    Object.hasOwn(localRecords.current, name)
+      ? { state: structuredClone(localRecords.current[name]), region: 'us-east-1' }
+      : undefined
+  ),
+}));
+
 const { IntrinsicFunctionResolver, resetAccountInfoCache } = await import(
   '../../../src/deployment/intrinsic-function-resolver.js'
 );
@@ -56,7 +66,7 @@ const { buildResolverContext } = await import(
   '../../../src/deployment/deploy-engine/resolver-context.js'
 );
 const { earlierSentOf } = await import('../../../src/deployment/deploy-engine/earlier-run.js');
-const { engineResolvedStackName } = await import(
+const { engineResolvedStackName, engineRunIdentity } = await import(
   '../../../src/deployment/deploy-engine/resolved-stack-name.js'
 );
 const { customResourceStackIdFor } = await import(
@@ -77,6 +87,9 @@ const { cdkd2cfnStackName } = await import('../../../src/cli/commands/export/sta
 const { resolveImportedProperties } = await import('../../../src/cli/commands/import.js');
 const { TemplateNoEchoReresolver } = await import(
   '../../../src/deployment/noecho-delete-reresolution.js'
+);
+const { S3LocalStateProvider, deployedNestedStackNameOf } = await import(
+  '../../../src/local/s3-local-state-provider.js'
 );
 const { getLogger } = await import('../../../src/utils/logger.js');
 const { isMarkedNonRetryable } = await import('../../../src/deployment/retryable-errors.js');
@@ -189,7 +202,8 @@ function engineChainName(recordName: string): string | undefined {
         parentRegion: REGION,
         parentResolvedStackName: () => parentResolved,
       },
-      RECORDS[name],
+      // What deploy-flow hands it: the run's identity over the loaded record.
+      engineRunIdentity(RECORDS[name]!, undefined),
       name
     );
   }
@@ -450,6 +464,14 @@ const ENTRY_POINTS: Record<string, (recordName: string) => Promise<Resolved>> = 
     return { name: leaf('N'), sub: leaf('S') };
   },
 
+  'cdkd local --from-state (S3LocalStateProvider)': async (recordName) => {
+    localRecords.current = RECORDS;
+    await new S3LocalStateProvider({ statePrefix: 'cdkd' })
+      .load(recordName, REGION)
+      .catch(() => undefined);
+    return { name: deployedNestedStackNameOf(recordName) };
+  },
+
   'cdkd export default CloudFormation stack name': async (recordName) => {
     return { name: cdkd2cfnStackName(recordName, recordOf) };
   },
@@ -469,6 +491,23 @@ describe('a nested child resolves AWS::StackName / AWS::StackId to the one helpe
       'Root-Mig-1A2B3C4D5E6F7-Leaf-QWERTY123456'
     );
     expect(resolvedStackNameFrom('Root~Mig~New', recordOf)).toMatch(/^Root-Mig-1A2B3C4D5E6F7-New-[A-Z0-9]{12}$/);
+  });
+
+  it("a run's identity keeps a migrated name beside a first-deploy instance id (#9357)", () => {
+    const identity = engineRunIdentity(
+      { migratedStackName: MIGRATED_NAMES['Root~Mig'] },
+      { stackInstanceId: 'eeeeeeee-ffff-4000-8111-222222222222', stackIdFromInstance: true }
+    );
+    expect(identity).toEqual({
+      stackInstanceId: 'eeeeeeee-ffff-4000-8111-222222222222',
+      stackIdFromInstance: true,
+      migratedStackName: MIGRATED_NAMES['Root~Mig'],
+    });
+    expect(engineResolvedStackName(
+      { parentStack: 'Root', parentLogicalId: 'Mig', parentRegion: REGION },
+      identity,
+      'Root~Mig'
+    )).toBe(MIGRATED_NAMES['Root~Mig']);
   });
 
   it('the engine chain wiring (child-deploy, delete) yields the helper value', () => {

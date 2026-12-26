@@ -339,6 +339,40 @@ describe('cdkd import --migrate-from-cloudformation keeps a nested child its Clo
       'Could not read the CloudFormation stack name of nested stack P~Child'
     );
   });
+
+  it('a re-import whose child StackId is unreadable drops the name an earlier record carried', async () => {
+    // The earlier record's name is no evidence about this CloudFormation child.
+    store.set('P~Child', {
+      version: 16,
+      stackName: 'P~Child',
+      region: 'us-east-1',
+      resources: {},
+      outputs: {},
+      stackInstanceId: '00000000-0000-4000-8000-000000000001',
+      migratedStackName: 'Old-Name',
+      parentStack: 'P',
+      parentLogicalId: 'Child',
+      parentRegion: 'us-east-1',
+      lastModified: 0,
+    });
+    mockGetCfnResourceTree.mockResolvedValue(tree('not-an-arn', GRAND_ARN));
+
+    await runImport(['P', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+
+    const child = saved('P~Child');
+    expect('migratedStackName' in child).toBe(false);
+    expect(child.resources['Q']!.properties['QueueName']).toMatch(/^P-Child-[A-Z0-9]{12}-q$/);
+  });
+
+  it('a child whose tree node has no StackId (no resources) reads its name from its physical id', async () => {
+    const t = tree(CHILD_ARN, GRAND_ARN);
+    delete (t.nested.get('Child') as { stackId?: string }).stackId;
+    mockGetCfnResourceTree.mockResolvedValue(t);
+
+    await runImport(['P', '--app', 'x', '--yes', '--migrate-from-cloudformation', 'Src']);
+
+    expect(saved('P~Child').migratedStackName).toBe('Src-Child-1ABCDEFGHIJK');
+  });
 });
 
 describe('cfnStackNameOfArn (go-to-k/cdkd#9357)', () => {
