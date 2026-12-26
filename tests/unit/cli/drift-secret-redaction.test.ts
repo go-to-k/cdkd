@@ -1313,6 +1313,21 @@ describe('cdkd drift — secret dynamic references (issue #1914)', () => {
     expect(output).not.toContain(SECRET_MASK);
   });
 
+  it('--accept saves the texts beside a PUBLIC reference that was removed', async () => {
+    mockSsmSend.mockImplementation(async () => ({ Parameter: { Value: 'looks ok here', Type: 'String', Version: 1 } }));
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    const bag = { Environment: { Variables: { PUB: PUBLIC_SSM_EXPR, PLAIN: 'as-is' } } };
+    mockGetState.mockResolvedValueOnce(
+      makeState({ Consumer: { physicalId: 'fn', resourceType: LAMBDA_TYPE, properties: bag, observedProperties: bag } })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Environment: { Variables: { PLAIN: 'as-is', NEW: 'looks ok here EDITED' } } }),
+    });
+    await runDrift(['TestStack', '--accept', '--yes']);
+    const saved = mockSaveState.mock.calls.at(-1)![2] as StackState;
+    expect(JSON.stringify(saved.resources['Consumer']!.observedProperties)).toContain('looks ok here EDITED');
+  });
+
   it('--revert completes its secrets map from `properties`, not only from the baseline', async () => {
     const update = vi.fn().mockResolvedValue({
       physicalId: 'fn',

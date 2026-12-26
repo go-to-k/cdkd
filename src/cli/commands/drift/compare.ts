@@ -28,6 +28,7 @@ import {
   recordedProperty,
 } from '../../../deployment/secret-redaction/moved-secret.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
+import { provenPublicValue } from '../../../deployment/secret-redaction/mask-only.js';
 import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
 import {
   definitionSecretBreaksOut,
@@ -69,6 +70,7 @@ import { hasOwnKey } from '../../../utils/own-keys.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import { withholdUnexplained } from './withheld-members.js';
+import { withKnownReferenceValues } from './known-references.js';
 
 interface CompareDriftReadbackArgs {
   region: string;
@@ -287,12 +289,17 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
         : driftBaselineOf(maskedRecord),
     isTemplate: !useObserved,
     maskedLeaves,
-    resolved: comparisonBaseline,
+    resolved: withKnownReferenceValues(baseline, comparisonBaseline, {
+      record: resource,
+      secrets,
+      use: 'print',
+    }),
     properties: declared,
     publicTokens,
     neverRead: neverReadPathsOf(provider, resource.resourceType, resource.properties),
   };
-  const moved = movedSecretTest(movedRecord, aws, secretReferenceTest());
+  const provenPublic = (token: string): string | undefined => provenPublicValue(secrets, token);
+  const moved = movedSecretTest(movedRecord, aws, secretReferenceTest(provenPublic));
   // Without a snapshot, an accept starts one from all that AWS returned.
   const recordedInstead = useObserved
     ? []
@@ -437,6 +444,11 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
         return at < 0 ? path : [...keys.slice(0, at), SECRET_MASK].join('.');
       },
       awsProperties: aws,
+      resolvedRecord: withKnownReferenceValues(movedRecord.baseline, comparisonBaseline, {
+        record: resource,
+        secrets,
+        use: 'save',
+      }),
       secrets,
       printingNeedles: unionOfSecretBags([printing, stackSecretNames]),
       uncertifiedPaths,

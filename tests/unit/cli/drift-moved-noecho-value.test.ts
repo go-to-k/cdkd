@@ -1807,6 +1807,180 @@ describe('a secret that left its key in AWS', () => {
     expect({ exit, leaks: shows(output, secret) }).toEqual({ exit: 1, leaks: false });
   });
 
+  describe('a public text beside a reference that left its place', () => {
+    const DOCUMENT = '{"user":"document-user","password":"pass-w0rd-5566"}';
+    const VERSIONS = { one: '00000000-0000-4000-8000-000000000001', two: '00000000-0000-4000-8000-000000000002' };
+    beforeEach(() => void (VALUES['document'] = DOCUMENT));
+    const OWN: Record<string, { value: unknown; secret: string; parts?: string[] }> = {
+      reference: { value: ref('long'), secret: 'alphaalpha-alphaone', parts: ['alphaone'] },
+      'short reference': { value: ref('pin'), secret: 'q7Z' },
+      'reference in a text': { value: { 'Fn::Join': ['', ['x-', ref('long'), '-y']] }, secret: 'alphaalpha-alphaone' },
+      'short reference in a text': { value: { 'Fn::Join': ['', ['x-', ref('pin'), '-y']] }, secret: 'q7Z' },
+      'a whole document': { value: ref('document'), secret: DOCUMENT, parts: ['pass-w0rd-5566'] },
+    };
+    const PLACES: Record<string, { declare: (value: unknown) => Bag; block: (own: Bag) => Bag; key: string; add: (own: Bag, text: unknown) => void }> = {
+      map: { declare: (TOKEN) => ({ TOKEN, PLAIN: 'as-is' }), block: (own) => own, key: 'TOKEN', add: (own, text) => void (own['NEW'] = text) },
+      structure: {
+        declare: (Password) => ({ Login: { Password, Host: 'as-is' } }),
+        block: (own) => own['Login'],
+        key: 'Password',
+        add: (own, text) => void (own['Login'].Comment = text),
+      },
+      'a list, a new item': {
+        declare: (Value) => ({ Items: [{ Name: 'a', Value }, { Name: 'b', Value: 'as-is' }] }),
+        block: (own) => own['Items'][0],
+        key: 'Value',
+        add: (own, text) => void own['Items'].push({ Name: 'c', Value: text }),
+      },
+      'a list, a new member': {
+        declare: (Value) => ({ Items: [{ Id: 'a', Value }, { Id: 'b', Value: 'as-is' }] }),
+        block: (own) => own['Items'][0],
+        key: 'Value',
+        add: (own, text) => void (own['Items'][1].Extra = text),
+      },
+    };
+    const LEFT: Record<string, (block: Bag, key: string) => void> = {
+      removed: (block, key) => void delete block[key],
+      changed: (block, key) => void (block[key] = 'set-by-hand'),
+      'at its place': () => undefined,
+    };
+    const rows = Object.keys(PLACES).flatMap((place) =>
+      Object.keys(OWN).flatMap((kind) => Object.keys(LEFT).map((left) => [place, kind, left] as const))
+    );
+    const setUp = async (place: string, kind: string, left: string, capture = true) => {
+      const { declare, block, key, add } = PLACES[place]!;
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      await h.deploy({ Own: declare(OWN[kind]!.value), Note: 'as-is' }, { capture, extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      edit(h, (live) => LEFT[left]!(block(live['Own']), key));
+      return { h, state, put: (text: unknown) => edit(h, (live) => add(live['Own'], text)) };
+    };
+    const acceptedFrom = async (h: MovedHarness, state: StackState): Promise<StackState> => {
+      await drift(h, state, ['--accept', '--yes']);
+      return mockSaveState.mock.calls.at(-1)?.[2] ?? state;
+    };
+    const isRemovedInMap = (place: string, left: string): boolean => left !== 'at its place' && !place.startsWith('a list');
+
+    it.each(rows)('%s, %s, %s: is shown, and accepted where accept takes the change', async (place, kind, left) => {
+      const { h, state, put } = await setUp(place, kind, left);
+      put('cdkd-absent-probe');
+      const { output, exit } = await verdictOf(h, state);
+      // Drift prints a list that holds a secret as one masked change.
+      expect([exit, output.includes('cdkd-absent-probe'), shows(output, OWN[kind]!.secret)]).toEqual([1, !place.startsWith('a list'), false]);
+      const saved = await acceptedFrom(h, state);
+      const own = JSON.stringify(saved.resources['R']!.observedProperties);
+      expect(shows([own, log.lines], OWN[kind]!.secret)).toBe(false);
+      if (isRemovedInMap(place, left)) {
+        expect(own).toContain('cdkd-absent-probe');
+        expect(own).toContain('{{resolve:secretsmanager:');
+        expect(log.lines.join('\n')).not.toContain('left as recorded');
+      }
+      // The rest of the drift is still reported.
+      if (left !== 'at its place') expect((await verdictOf(h, saved)).exit).toBe(1);
+    });
+
+    it.each(rows)('%s, %s, %s: the value, a part or an encoding of it is not accepted', async (place, kind, left) => {
+      const { secret, parts = [] } = OWN[kind]!;
+      // A value under 4 characters is not looked for in a longer text while something stands at its place.
+      const isShort = kind.startsWith('short');
+      const isAnywhere = left !== 'at its place' || place.startsWith('a list');
+      const texts = isShort ? [secret, ...(isAnywhere ? [`w ${secret} w`] : []), Buffer.from(secret).toString('base64')] : [secret, `w ${secret} w`, Buffer.from(secret).toString('base64'), Buffer.from(`u:${secret}`).toString('base64'), encodeURIComponent(secret)];
+      for (const text of [...texts, ...(isAnywhere ? parts.flatMap((part) => [part, ...(kind === 'a whole document' ? [`db://u:${part}@h`] : [])]) : [])]) {
+        const { h, state, put } = await setUp(place, kind, left);
+        put(text);
+        const { output } = await verdictOf(h, state);
+        expect(shows(output, JSON.stringify(text).slice(1, -1)), `print ${text}`).toBe(false);
+        const saved = await acceptedFrom(h, state);
+        expect(shows([saved.resources['R'], log.lines], JSON.stringify(text).slice(1, -1)), `save ${text}`).toBe(false);
+      }
+    });
+
+    // Where another text took the place, nothing tells that it is not the older value.
+    it.each(rows.filter(([, kind, left]) => kind !== 'a whole document' && left !== 'changed'))('%s, %s, %s: after a rotation the old value is neither shown nor accepted', async (place, kind, left) => {
+      const { secret } = OWN[kind]!;
+      const { h, state, put } = await setUp(place, kind, left);
+      const entries = Object.values(state.resources['R']!.referenceProvenance!);
+      expect(entries).toEqual([{ region: 'us-east-1', versions: [VERSIONS.one] }]);
+      entries[0]!.versions = [VERSIONS.two];
+      const name = kind.startsWith('short') ? 'pin' : 'long';
+      const before = VALUES[name]!;
+      VALUES[name] = 'rotated-value-9';
+      try {
+        put(secret);
+        const { output, exit } = await verdictOf(h, state);
+        expect([exit, shows(output, secret)]).toEqual([1, false]);
+        const saved = await acceptedFrom(h, state);
+        expect(shows([saved.resources['R'], log.lines], secret)).toBe(false);
+      } finally {
+        VALUES[name] = before;
+      }
+    });
+
+    it.each(Object.keys(PLACES).flatMap((place) => [true, false].map((capture) => [place, capture] as const)))(
+      '%s, snapshot %s: a stack that already has the rotated value is no drift, and its other changes are accepted',
+      async (place, capture) => {
+        const { h, state } = await setUp(place, 'reference', 'at its place', capture);
+        const before = VALUES['long']!;
+        Object.values(state.resources['R']!.referenceProvenance!)[0]!.versions = [VERSIONS.two];
+        VALUES['long'] = 'rotated-value-9';
+        try {
+          h.live = JSON.parse(JSON.stringify(h.live).replaceAll(before, 'rotated-value-9'));
+          expect((await verdictOf(h, state)).exit).toBe(0);
+          edit(h, (live) => void (live['Note'] = 'put by hand'));
+          const saved = await acceptedFrom(h, state);
+          expect(log.lines.join('\n')).not.toContain('left as recorded');
+          expect(saved.resources['R']!.observedProperties!['Note']).toBe('put by hand');
+          expect(shows(saved.resources['R'], 'rotated-value-9')).toBe(false);
+          expect((await verdictOf(h, saved)).exit).toBe(0);
+        } finally {
+          VALUES['long'] = before;
+        }
+      }
+    );
+
+    it('accepts nothing new where the record names no version of the secret', async () => {
+      const { h, state, put } = await setUp('map', 'reference', 'removed');
+      delete state.resources['R']!.referenceProvenance;
+      put('an-older-value');
+      const saved = await acceptedFrom(h, state);
+      expect(shows(saved.resources['R'], 'an-older-value')).toBe(false);
+      expect(log.lines.join('\n')).toContain('Own left as recorded');
+    });
+
+    it('starts a snapshot with the public text', async () => {
+      const { h, state, put } = await setUp('map', 'reference', 'removed', false);
+      put('cdkd-absent-probe');
+      const saved = await acceptedFrom(h, state);
+      expect(saved.resources['R']!.observedProperties!['Own']).toMatchObject({ NEW: 'cdkd-absent-probe' });
+    });
+
+    it('accepts no key name in a list that holds a short value, though the value stands at its place', async () => {
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      await h.deploy({ Own: { Origins: [{ Id: 'a', Value: ref('pin') }] } }, { capture: false, extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      edit(h, (live) => void live['Own'].Origins.unshift({ Id: 'b', Value: 'by-hand', 'k-q7Z': 5 }));
+      const saved = await acceptedFrom(h, state);
+      expect(shows([saved.resources['R'], log.lines], 'q7Z')).toBe(false);
+    });
+
+    it.each(SAVERS)('%s: leaves the property as recorded, as it resolves no reference', async (saver) => {
+      const { h, state, put } = await setUp('map', 'reference', 'removed');
+      put('cdkd-absent-probe');
+      const saved = await savedBy(saver, h, state);
+      expect(shows(saved.resources['R'], 'cdkd-absent-probe')).toBe(false);
+      expect(log.lines.join('\n')).toContain('Own left as recorded');
+    });
+
+    it('accepts nothing new beside a NoEcho value that left too', async () => {
+      const h = await movedReadbackHarness(PLAIN_ROUTE);
+      await h.deploy({ Own: { TOKEN: ref('long'), PW: { Ref: 'Pw' } } }, { extra: EXTRA });
+      const state = h.states.get(STACK)!;
+      edit(h, (live) => void (live['Own'] = { NEW: 'cdkd-absent-probe' }));
+      const saved = await acceptedFrom(h, state);
+      expect(shows(saved.resources['R'], 'cdkd-absent-probe')).toBe(false);
+    });
+  });
+
   it.each(['gone', 'null', 'changed'])('a recorded place beside a declared one that is %s: a rename is neither shown nor saved', async (declared) => {
     for (const kind of ['NoEcho parameter', 'piece', 'base64']) {
       const { value, secret } = KINDS[kind]!;
