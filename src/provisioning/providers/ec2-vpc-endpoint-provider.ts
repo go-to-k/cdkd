@@ -593,8 +593,10 @@ export class EC2VPCEndpointProvider implements ResourceProvider {
       const adds = ID_LISTS.some(([, addKey]) => modify[addKey] !== undefined);
       if (adds && endpointWaitVerdict(await liveRead()) === 'pending') {
         await this.waitForSettled(physicalId, logicalId, mask);
+      }
+      if (adds) {
         throwIfDeadlineExpired();
-        const watch = startInterruptWatch(`VPC endpoint ${logicalId} pending wait`);
+        const watch = startInterruptWatch(`VPC endpoint ${logicalId} update`);
         try {
           if (watch.isInterrupted()) throw watch.onInterrupted();
         } finally {

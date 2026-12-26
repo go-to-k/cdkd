@@ -198,6 +198,42 @@ describe('an endpoint change AWS refuses while it applies the previous one (#936
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  it('sends nothing after a sleep that overshot the bound', async () => {
+    const w = world(0);
+    let clock = 0;
+    const send = vi.fn().mockRejectedValue(busy());
+    const sleep = async (ms: number): Promise<void> => {
+      clock += ms + 100;
+      if (clock > ENDPOINT_CHANGE_WAIT_MS) send.mockResolvedValue({});
+    };
+    await expect(
+      sendRestApiPatch({ ...w.input([TYPE], false), send, sleep, now: () => clock })
+    ).rejects.toThrow('still applying');
+  });
+
+  it('puts back no tags after a Ctrl-C during the split call', async () => {
+    disarmInterruptWatchForTests();
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    interruptWatchTestSeam.forceQuit = () => undefined;
+    try {
+      const outer = startInterruptWatch('test');
+      const send = vi
+        .fn()
+        .mockRejectedValueOnce(busy())
+        .mockImplementation(async () => process.emit('SIGINT'));
+      const restoreRest = vi.fn(async () => {});
+      await expect(
+        sendRestApiPatch({ ...world(0).input([NAME, TYPE], true), send, restoreRest })
+      ).rejects.toBeInstanceOf(InterruptedWaitError);
+      expect(restoreRest).not.toHaveBeenCalled();
+      outer.dispose();
+    } finally {
+      disarmInterruptWatchForTests();
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+      delete interruptWatchTestSeam.forceQuit;
+    }
+  });
+
   it('stops at a Ctrl-C during the refused call, before the other settings', async () => {
     disarmInterruptWatchForTests();
     interruptWatchTestSeam.commandOwnsInterrupts = () => true;

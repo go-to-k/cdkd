@@ -3,9 +3,12 @@ type Bag = Readonly<Record<string, unknown>>;
 const OWNER = /^arn:[^:]+:([^:]+:[^:]+:\d+):/;
 const NAMED_ARN = /^arn:[^:]+:([^:]+:[^:]+:\d+):([^:/]+)[:/]([^:/]+)$/;
 
-/** Whether a property names that kind of resource, as `Queue` does `queues/<name>`: a text does not. */
+/** Whether a property refers to that kind of resource, as `Queue` or `QueueArn` does `queues/<name>`. */
 const names = (key: string, kind: string): boolean =>
-  key.toLowerCase().includes(kind.toLowerCase().replace(/s$/, ''));
+  key
+    .replace(/(?:Arn|Name|Id)$/, '')
+    .toLowerCase()
+    .endsWith(kind.toLowerCase().replace(/s$/, ''));
 
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -33,7 +36,10 @@ export function namesAsRead<T extends Bag>(
     if (!isBag(value) || !isBag(shown)) return value;
     let next = value;
     for (const [name, member] of Object.entries(value)) {
-      const as = Object.hasOwn(shown, name) ? spelled(member, shown[name], name) : member;
+      const as =
+        Object.hasOwn(shown, name) && !/tags$/i.test(name)
+          ? spelled(member, shown[name], name)
+          : member;
       if (as !== member) next = { ...next, [name]: as };
     }
     return next;

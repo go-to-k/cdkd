@@ -9,7 +9,6 @@ import { markNonRetryable } from '../../deployment/retryable-errors.js';
 import { throwIfDeadlineExpired } from '../../deployment/resource-deadline.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IdLogSink } from './id-log.js';
-import { getPriorAttempts } from '../../deployment/prior-attempt-scope.js';
 import { markMovedIdentifier, previousAtMovedIdentifier } from './moved-identifier.js';
 import { FEATURE_GROUP_TYPE, showsFeatures } from './feature-group-second-call.js';
 import { InterruptedWaitError } from '../interrupt-watch.js';
@@ -385,6 +384,7 @@ export async function confirmLateApplyRevert(
         input.debug(
           `${input.logicalId}: AWS held the sent ${names.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s after ${resends} re-send(s) (go-to-k/cdkd#8098)`
         );
+        const shownNames = names.filter((name) => !unshown.has(name));
         const confirmed = withConfirmedLists(
           input.resourceType,
           withConfirmed(result, names, desired),
@@ -395,17 +395,15 @@ export async function confirmLateApplyRevert(
             ...(await filledListNames(input.resourceType, names, desired, live, context)),
             ...(await respelledNames(
               input.resourceType,
-              names,
+              shownNames,
               desired,
               live,
               context,
-              input.physicalId,
-              input.previous,
-              getPriorAttempts(input.logicalId)?.updates
+              input.physicalId
             )),
           ]
         );
-        return { ...confirmed, heldNames: names.filter((name) => !unshown.has(name)) };
+        return { ...confirmed, heldNames: shownNames };
       }
     } else {
       heldSince = undefined;

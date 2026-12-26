@@ -84,6 +84,7 @@ export async function sendRestApiPatch(input: RestApiPatchInput): Promise<void> 
         if ((error as Error | undefined)?.name !== 'BadRequestException') throw error;
       }
     }
+    stopIfAsked(refusal);
     await input.restoreRest?.(left);
     stopIfAsked(refusal);
   }
@@ -100,6 +101,7 @@ export async function sendRestApiPatch(input: RestApiPatchInput): Promise<void> 
     );
     if (!waited) throw new InterruptedWaitError(WAITING);
     throwIfDeadlineExpired(refusal);
+    if (now() - start > capMs) break;
     try {
       await input.send(left);
       return;

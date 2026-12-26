@@ -46,7 +46,6 @@ import {
 import {
   priorAttemptLookup,
   priorAttemptsInJournal,
-  updateAttemptsInJournal,
   provenOrphanIdsInJournal,
   withPriorAttempts,
 } from '../prior-attempt-scope.js';
@@ -426,8 +425,7 @@ export async function provisionResourceBody(
   const priorAttempts = priorAttemptLookup(
     logicalId,
     async () => priorAttemptsInJournal(await loadJournal(), logicalId, change.resourceType),
-    async () => provenOrphanIdsInJournal(await loadJournal(), logicalId, change.resourceType),
-    async () => updateAttemptsInJournal(await loadJournal(), logicalId, change.resourceType)
+    async () => provenOrphanIdsInJournal(await loadJournal(), logicalId, change.resourceType)
   );
   const attempted = <T>(fn: () => T): T =>
     withPriorAttempts(priorAttempts, () => withCreateTokens(logicalId, fn));

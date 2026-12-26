@@ -32,6 +32,7 @@ import {
   disarmInterruptWatchForTests,
   interruptWatchTestSeam,
   isInterruptedWaitError,
+  startInterruptWatch,
 } from '../../../src/provisioning/interrupt-watch.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import {
@@ -452,12 +453,16 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       }
     });
 
-    it('adds nothing after a Ctrl-C during the read that shows it available', async () => {
+    it.each([
+      ['after a wait', ['pending', 'pending', 'available']],
+      ['at the first read', ['available']],
+    ])('adds nothing after a Ctrl-C during the read that shows it available, %s', async (_w, answers) => {
       disarmInterruptWatchForTests();
       interruptWatchTestSeam.commandOwnsInterrupts = () => true;
       interruptWatchTestSeam.forceQuit = () => undefined;
+      const command = startInterruptWatch('test');
       try {
-        const states = ['pending', 'pending', 'available'];
+        const states = [...answers];
         mockSend.mockReset();
         mockSend.mockImplementation(async (command: unknown) => {
           if (command instanceof ModifyVpcEndpointCommand) return {};
@@ -472,6 +477,7 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
         const sent = mockSend.mock.calls.map(([command]) => command as unknown);
         expect(sent.some((c) => c instanceof ModifyVpcEndpointCommand)).toBe(false);
       } finally {
+        command.dispose();
         disarmInterruptWatchForTests();
         delete interruptWatchTestSeam.commandOwnsInterrupts;
         delete interruptWatchTestSeam.forceQuit;

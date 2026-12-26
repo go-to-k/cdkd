@@ -16,7 +16,6 @@ import {
   markRefusedBeforeApplying,
   priorAttemptsInJournal,
   provenOrphanIdsInJournal,
-  updateAttemptsInJournal,
 } from '../../../src/deployment/prior-attempt-scope.js';
 import type { CloudFormationTemplate, ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState } from '../../../src/types/state.js';
@@ -67,57 +66,6 @@ const JOURNAL: RollbackJournal = {
     },
   ],
 } as unknown as RollbackJournal;
-
-const updates = (
-  bags: Array<Record<string, unknown> | undefined>,
-  first: Record<string, unknown> = {},
-  op: Record<string, unknown> = {}
-): RollbackJournal =>
-  ({
-    ...JOURNAL,
-    segments: bags.map((attemptedProperties, at) => ({
-      ...JOURNAL.segments[0],
-      reason: 'no-rollback-failure',
-      failedOperations: [
-        {
-          logicalId: 'Rule',
-          changeType: 'UPDATE',
-          resourceType: TYPE,
-          physicalId: 'r',
-          previousState: { physicalId: 'r', ...(at === 0 ? first : { unsettledProperties: ['P'] }) },
-          ...(attemptedProperties && { attemptedProperties }),
-          ...op,
-        },
-      ],
-    })),
-  }) as unknown as RollbackJournal;
-
-describe('the values of every failed update a journal tells (#9368)', () => {
-  const read = (journal: RollbackJournal | null) => updateAttemptsInJournal(journal, 'Rule', TYPE);
-
-  it('takes each, and what was unsettled before the first', () => {
-    expect(read(updates([{ P: 'a' }, { P: 'b' }], { unsettledProperties: ['Q'] }))).toEqual({
-      bags: [{ P: 'a' }, { P: 'b' }],
-      unsettledBefore: new Set(['Q']),
-    });
-  });
-
-  it.each<[string, RollbackJournal | null]>([
-    ['no journal', null],
-    ['an attempt with no values', updates([{ P: 'a' }, undefined])],
-    ['a create', JOURNAL],
-    ['a replacement', updates([{ P: 'a' }], {}, { physicalId: 'new' })],
-    [
-      'a removed segment that named the resource',
-      {
-        ...updates([{ P: 'a' }]),
-        segments: [{ ...updates([{ P: 'a' }]).segments[0]!, supersededLogicalIds: ['Rule'] }],
-      },
-    ],
-  ])('tells nothing for %s', (_what, journal) => {
-    expect(read(journal)).toBeUndefined();
-  });
-});
 
 describe('the deploy engine binds prior-attempt evidence per resource (#4355)', () => {
   let seen: { own: unknown; other: unknown };
@@ -225,26 +173,6 @@ describe('the deploy engine binds prior-attempt evidence per resource (#4355)', 
     await provision(engineWith(p), createChange, {});
 
     expect(ids).toEqual(['sg-1|tcp|5432|5432']);
-  });
-
-  it('an UPDATE sees the values of every failed update of the same journal (#9368)', async () => {
-    loadRollbackJournal.mockResolvedValue(updates([{ P: 'sent' }]));
-    let seenUpdates: unknown = 'unobserved';
-    const p: ResourceProvider = {
-      ...provider(),
-      update: vi.fn(async () => {
-        seenUpdates = await getPriorAttempts('Rule')?.updates?.();
-        return { physicalId: 'r', wasReplaced: false, attributes: {} };
-      }),
-    };
-    const record = { physicalId: 'r', resourceType: TYPE, properties: RULE, attributes: {}, dependencies: [] };
-    const change = {
-      ...createChange,
-      changeType: 'UPDATE',
-      currentProperties: RULE,
-    } as unknown as ResourceChange;
-    await provision(engineWith(p), change, { Rule: record as unknown as ResourceState });
-    expect(seenUpdates).toEqual({ bags: [{ P: 'sent' }], unsettledBefore: new Set() });
   });
 
   it('two concurrent dispatches each see only their own evidence and possibly-landed flag (only Rule notes one)', async () => {

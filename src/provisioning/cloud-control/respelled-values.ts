@@ -1,11 +1,11 @@
 /** Values AWS reads back in its own spelling: letter case, an ARN for a name, empty members. */
 import { isDeepStrictEqual } from 'node:util';
 import { calculateResourceDrift } from '../../analyzer/drift-calculator.js';
-import type { KnownUpdateAttempts } from '../../deployment/prior-attempt-scope.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { registryDriftUnorderedPaths } from '../registry-unordered-paths.js';
 import { scalarTypeTreeFor } from '../schema-scalar-coerce.js';
 import { namesAsRead } from './own-arn-spelling.js';
+import { holdsMaskLeaf } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { holdsStandIn } from './unapplied-update.js';
 
 type Bag = Readonly<Record<string, unknown>>;
@@ -64,8 +64,8 @@ function respell(live: unknown, sent: unknown, others: readonly unknown[] = []):
 
 /**
  * The names whose live value is the sent one in AWS's spelling. A name stays out when a value
- * another update sent reads the same way: the read cannot tell the two apart. Unless every attempt
- * is known (`attempts`), a name also stays out when AWS showed the same before this update (`before`).
+ * another update sent reads the same way: the read cannot tell the two apart. Without
+ * `attemptsKnown` only an ARN tells, which names its resource whoever sent it.
  */
 export async function respelledNames(
   resourceType: string,
@@ -73,9 +73,7 @@ export async function respelledNames(
   desired: Bag,
   live: Bag | undefined,
   context: UpdateContext | undefined,
-  physicalId?: string,
-  before?: Bag,
-  attempts?: () => Promise<KnownUpdateAttempts | undefined>
+  physicalId?: string
 ): Promise<string[]> {
   const candidates = names.filter(
     (name) =>
@@ -103,8 +101,7 @@ export async function respelledNames(
   /** A value another update sent, its ARN of what the sent value names spelled as the name. */
   const other = (name: string, side: unknown): unknown =>
     isDeepStrictEqual(sentAs(name, side), side) ? desired[name] : side;
-  /** `undefined`: not without the values of every attempt. */
-  const settled = (name: string, known?: readonly unknown[]): boolean | undefined => {
+  return candidates.filter((name) => {
     if (same(name, desired[name], live![name])) return false;
     const shown = isDeepStrictEqual(sentAs(name, live![name]), live![name])
       ? desired[name]
@@ -112,33 +109,13 @@ export async function respelledNames(
     const sides = [
       context?.unsettledRecordedValues?.[name],
       context?.unsettledForwardValues?.[name],
-      ...(known ?? []),
     ].flatMap((side) => (side === undefined ? [] : [other(name, side)]));
-    if (sides.some(holdsStandIn)) return false;
+    if (sides.some((side) => holdsStandIn(side) || holdsMaskLeaf(side))) return false;
     const shows = (value: unknown, others: unknown[]): boolean =>
       same(name, value, respell(shown, value, others));
     if (sides.some((s) => !isDeepStrictEqual(s, desired[name]) && shows(s, []))) return false;
     if (same(name, desired[name], shown)) return true;
     const others = sides.filter((side) => !isDeepStrictEqual(side, desired[name]));
-    if (!shows(desired[name], others)) return false;
-    if (known !== undefined || context?.attemptsKnown?.has(name) === true) return true;
-    const earlier = before?.[name];
-    const moved =
-      earlier !== undefined &&
-      !holdsStandIn(earlier) &&
-      !same(name, earlier, live![name]) &&
-      shows(desired[name], [...others, earlier]);
-    return moved ? true : undefined;
-  };
-  const verdicts = new Map(candidates.map((name) => [name, settled(name)]));
-  if (attempts !== undefined && [...verdicts.values()].includes(undefined)) {
-    const journaled = await attempts().catch(() => undefined);
-    for (const [name, verdict] of verdicts) {
-      if (verdict !== undefined || journaled === undefined) continue;
-      if (journaled.unsettledBefore.has(name)) continue;
-      const values = journaled.bags.map((bag) => bag[name]);
-      verdicts.set(name, settled(name, values));
-    }
-  }
-  return candidates.filter((name) => verdicts.get(name) === true);
+    return context?.attemptsKnown?.has(name) === true && shows(desired[name], others);
+  });
 }

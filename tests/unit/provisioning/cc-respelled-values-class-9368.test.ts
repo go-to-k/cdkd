@@ -5,7 +5,6 @@
  */
 import { describe, it, expect } from 'vite-plus/test';
 import { calculateResourceDrift } from '../../../src/analyzer/drift-calculator.js';
-import { priorAttemptLookup, withPriorAttempts } from '../../../src/deployment/prior-attempt-scope.js';
 import { respelledNames } from '../../../src/provisioning/cloud-control/respelled-values.js';
 import { unappliedDeclaredPaths } from '../../../src/provisioning/cloud-control/unapplied-update.js';
 import { confirmLateApplyRevert } from '../../../src/provisioning/cloud-control/late-apply-settle.js';
@@ -35,14 +34,14 @@ const CONTAINERS: Record<string, (leaf: Bag) => unknown> = {
 const settles = async (
   sent: unknown,
   live: unknown,
-  sides: { recorded?: unknown; forward?: unknown; unknown?: true; before?: unknown } = {}
+  sides: { recorded?: unknown; forward?: unknown; unknown?: true } = {}
 ): Promise<boolean> =>
   (
     await respelledNames(TYPE, ['P'], { P: sent }, { P: live }, {
       ...('recorded' in sides && { unsettledRecordedValues: { P: sides.recorded } }),
       ...('forward' in sides && { unsettledForwardValues: { P: sides.forward } }),
       ...(sides.unknown !== true && { attemptsKnown: new Set(['P']) }),
-    }, 'arn:aws:mediaconvert:us-east-1:111122223333:jobTemplates/jt', 'before' in sides ? { P: sides.before } : undefined)
+    }, 'arn:aws:mediaconvert:us-east-1:111122223333:jobTemplates/jt')
   ).includes('P');
 
 describe('a value AWS reads back in its own spelling (#9368)', () => {
@@ -63,17 +62,12 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
         expect(await settles(s, ol, { forward: o }), 'the failed value AWS kept').toBe(false);
         expect(await settles(s, l, { forward: '{{resolve:ssm:/p}}' }), 'a stand-in').toBe(false);
         expect(await settles(s, '{{resolve:ssm:/p}}'), 'a stand-in read').toBe(false);
+        expect(await settles(s, l, { forward: wrap({ A: '***' }) }), 'a masked attempt').toBe(false);
         // An ARN names its resource whatever an unknown attempt sent.
         const named = spelling.startsWith('ARN');
         expect(await settles(s, l, { forward: l }), 'an attempt spelled as AWS shows it').toBe(named);
         expect(await settles(s, l, { recorded: l }), 'a record spelled as AWS shows it').toBe(named);
         expect(await settles(s, l, { unknown: true }), 'nothing known').toBe(named);
-        expect(await settles(s, l, { unknown: true, before: l }), 'shown before').toBe(named);
-        // A key or an empty member AWS already showed there may be the unknown attempt's.
-        expect(await settles(s, l, { unknown: true, before: ol }), 'moved to it').toBe(
-          named || spelling === 'value case'
-        );
-        expect(await settles(s, l, { unknown: true, before: o }), 'spelled so only now').toBe(true);
       });
     }
   }
@@ -100,6 +94,8 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
     ['a member the update dropped, still set', [{ A: 'x' }], [{ A: 'x', C: 'kept' }]],
     ['an added element', [{ A: 'x' }], [{ A: 'x' }, { A: 'y' }]],
     ['a missing element', [{ A: 'x' }, { A: 'y' }], [{ A: 'x' }]],
+    ['a tag that names a queue', { Tags: { Queue: 'one' } }, { Tags: { Queue: `${ARN}one` } }],
+    ['a label', { QueueLabel: 'one' }, { QueueLabel: `${ARN}one` }],
     ['a text that ends an ARN of another kind', { Description: 'one' }, { Description: `${ARN}one` }],
     ['an ARN below a path', { Queue: 'one' }, { Queue: `${ARN}a/one` }],
     ['two equal keys that differ in case, both live', [{ a: '1' }], [{ a: '1', A: '1' }]],
@@ -119,7 +115,7 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
       'the same, the attempt unknown',
       { Mode: 'Prod', Build: '2' },
       { Mode: 'prod', Build: '2' },
-      { unknown: true as const, before: { Mode: 'prod', Build: '1' } },
+      { unknown: true as const },
     ],
     [
       'a key an attempt spelled as AWS shows it',
@@ -134,44 +130,19 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
       { forward: [{ N: 'x', V: '1', Captcha: {} }] },
     ],
     [
-      'an empty member shown before, the attempt unknown',
+      'an empty member, the attempt unknown',
       [{ N: 'x', V: '2' }],
       [{ N: 'x', V: '2', Captcha: {} }],
-      { unknown: true as const, before: [{ N: 'x', V: '1', Captcha: {} }] },
+      { unknown: true as const },
     ],
     [
-      'a key shown before, the attempt unknown',
+      'a key, the attempt unknown',
       { Mode: 'x', Build: '2' },
       { mode: 'x', Build: '2' },
-      { unknown: true as const, before: { mode: 'x', Build: '1' } },
+      { unknown: true as const },
     ],
   ])('keeps %s', async (_what, sent, live, sides) => {
     expect(await settles(sent, live, sides)).toBe(false);
-  });
-
-  it.each([
-    ['the failed attempt sent the same value', { sent: 'RETRY', bags: ['RETRY'] }, true],
-    ['an attempt sent the spelling AWS shows', { sent: 'RETRY', bags: ['RETRY', 'retry'] }, false],
-    ['an earlier update left the name unsettled', { sent: 'RETRY', bags: ['RETRY'], marked: true }, false],
-    ['the journal does not tell', { sent: 'RETRY' }, false],
-  ])('asks the journal where AWS showed the same before: %s', async (_what, o, expected) => {
-    const { sent, bags, marked } = o as { sent: string; bags?: string[]; marked?: true };
-    const attempts = async () =>
-      bags && {
-        bags: bags.map((P) => ({ P })),
-        unsettledBefore: new Set(marked ? ['P'] : []),
-      };
-    const names = await respelledNames(
-      TYPE,
-      ['P'],
-      { P: sent },
-      { P: 'retry' },
-      { unsettledRecordedValues: { P: 'EXIT' } },
-      undefined,
-      { P: 'retry' },
-      attempts
-    );
-    expect(names).toEqual(expected ? ['P'] : []);
   });
 
   it('leaves out a removed name and one AWS does not show', async () => {
@@ -256,14 +227,6 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
     expect(result.confirmedLists).toEqual(['Queue']);
   });
 
-  it('asks the journal bound to the update', async () => {
-    const updates = async () => ({ bags: [{ Mode: 'RETRY' }], unsettledBefore: new Set<string>() });
-    const run = () => confirm({ desired: { Mode: 'RETRY' }, live: () => ({ Mode: 'retry' }) });
-    const lookup = priorAttemptLookup('JT', async () => [], undefined, updates);
-    expect((await withPriorAttempts(lookup, run)).result.confirmedLists).toEqual(['Mode']);
-    expect((await run()).result.confirmedLists ?? []).toEqual([]);
-  });
-
   it('sends again where AWS shows the ARN of another name', async () => {
     const { result, sends } = await confirm({ desired: { Queue: 'q' }, live: queue('other') });
     expect(result.heldNames).toBeUndefined();
@@ -274,5 +237,12 @@ describe('a value AWS reads back in its own spelling (#9368)', () => {
     const live = (read: number): Bag => (read < 3 ? {} : { Description: 'Target' });
     const { result } = await confirm({ desired: { Description: 'Target' }, live });
     expect(result.heldNames ?? []).toEqual([]);
+    const last = (read: number): Bag => (read < 3 ? {} : { Description: 'target' });
+    const respelled = await confirm({
+      desired: { Description: 'Target' },
+      live: last,
+      context: { attemptsKnown: new Set(['Description']) },
+    });
+    expect(respelled.result.confirmedLists ?? []).toEqual([]);
   });
 });
