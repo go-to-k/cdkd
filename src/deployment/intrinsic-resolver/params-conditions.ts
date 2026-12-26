@@ -254,8 +254,8 @@ export async function evaluateConditions(
       // budget when one is open.
       await withSharedDrainBudget(() => evaluateByName(name));
     } catch (error) {
-      // Rethrow an out-of-bounds Fn::Select or an AWS::NoValue Fn::Sub: assuming false would prune,
-      // and so delete, resources in a template CloudFormation refuses.
+      // Rethrow an out-of-bounds Fn::Select or an Fn::Sub variable that is no string: assuming
+      // false would prune, and so delete, resources in a template CloudFormation refuses.
       if (isSelectOutOfBounds(error) || isSubValueRefusal(error)) throw error;
       resolver.logger.warn(
         displayMasked(
