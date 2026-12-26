@@ -104,6 +104,14 @@ describe('a killed re-adopt leaves every live copy named (#9331)', () => {
     expect(supersededResourcesOf(body).map((e) => e.state.physicalId)).toEqual([OLD]);
   });
 
+  it('the re-point is saved before the delete with no marker save to carry it', async () => {
+    const d = driver(new Set([OLD, NEW]), { Topic: rec(NEW) }, { unmarked: true });
+    await d.run([readoptOp('retained')]);
+    const before = d.kills.find((k) => k.at === `before deleting ${NEW}`)!;
+    expect(before.saved.resources['Topic']?.physicalId).toBe(OLD);
+    expect(supersededResourcesOf(before.saved).map((e) => e.state.physicalId)).toEqual([NEW]);
+  });
+
   it('a driver that cannot list superseded copies re-points after the delete', async () => {
     const state = { Topic: rec(NEW) };
     const d = driver(new Set([OLD, NEW]), state, { unlisted: true });

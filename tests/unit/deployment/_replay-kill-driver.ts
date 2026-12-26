@@ -82,7 +82,12 @@ export interface KillPoint {
 export function driver(
   live: Set<string>,
   state: Record<string, ResourceState>,
-  opts: { base?: SupersededResourceRecord[]; deleteError?: Error; unlisted?: boolean } = {}
+  opts: {
+    base?: SupersededResourceRecord[];
+    deleteError?: Error;
+    unlisted?: boolean;
+    unmarked?: boolean;
+  } = {}
 ) {
   const host: Pick<StackState, 'destroyUnsettled'> = {};
   const base: Pick<StackState, 'supersededResources'> =
@@ -136,7 +141,7 @@ export function driver(
       getProvider: () => provider,
       getCloudControlProvider: () => provider,
     } as unknown as RollbackExecutorContext['providerRegistry'],
-    deleteMarks: marks,
+    ...(opts.unmarked !== true && { deleteMarks: marks }),
     supersededResources: supersededResourcesOf(base),
   };
   const cleanup = opts.unlisted === true ? {} : segmentCleanupOptions(false, pending, base);
