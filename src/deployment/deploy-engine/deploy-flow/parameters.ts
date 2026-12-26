@@ -2,6 +2,8 @@ import { carriesResolvedSecret } from '../../../provisioning/custom-resource-sec
 import type { RecordedSecretValues } from '../../secret-redaction.js';
 import { freshNoEchoParameters } from '../masking.js';
 import { noEchoValueAndSplitPieceBag } from '../masking.js';
+import { noEchoParameterNamesOf } from '../noecho.js';
+import { noEchoParameterTextsOf } from '../noecho/earlier-public-leaves.js';
 import { poisonRenderedSpellingsCollidingIn } from '../../intrinsic-resolver/parameter-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { isNoEchoDeclared } from '../../noecho-declared.js';
@@ -94,6 +96,11 @@ export function settleParameters(
       .filter((text) => text.length >= shortest)
       .forEach(noteUnsourcedSecret);
   }
+  engine.secretsRun.noEchoParameterTexts = noEchoParameterTextsOf(
+    template,
+    parameterValues,
+    new Set([...noEchoParameterNamesOf(template), ...engine.noEchoRun.inheritedNoEchoParameters])
+  );
   // Decide from the REAL values so the diff (redacted bag) and provisioning fingerprints agree.
   engine.secretsRun.fingerprintParameters = parameterInputsFor({
     template,

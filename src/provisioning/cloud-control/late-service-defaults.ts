@@ -27,6 +27,18 @@ export const LATE_SERVICE_DEFAULTS: ReadonlyMap<string, readonly LateServiceDefa
   ],
 ]);
 
+/**
+ * Members AWS computes from resources beside this one, so creating a sibling moves them with no
+ * change to the resource. Undeclared, they hold no setting to compare or to revert.
+ */
+export const SIBLING_DERIVED_MEMBERS: ReadonlyMap<string, readonly (readonly string[])[]> = new Map(
+  [
+    // Whether the checkpoint is the newest version: any later `AWS::Glue::SchemaVersion` clears it.
+    // `CheckpointVersion.VersionNumber` is the checkpoint itself and stays compared.
+    ['AWS::Glue::Schema', [['CheckpointVersion', 'IsLatest']]],
+  ]
+);
+
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -70,6 +82,27 @@ export function withLateServiceDefaultsSettled(
     const live = valueAt(aws, entry.path);
     if (live === undefined || live === entry.interim) continue;
     out = withValueAt(out, entry.path, entry.settled);
+  }
+  return out;
+}
+
+/**
+ * The baseline with AWS's current answer at each undeclared sibling-derived member it holds.
+ * Returns `baseline` by identity when nothing applies.
+ */
+export function withSiblingDerivedMembersLive(
+  resourceType: string,
+  baseline: Bag,
+  aws: Bag,
+  properties: Bag
+): Bag {
+  let out = baseline;
+  for (const path of SIBLING_DERIVED_MEMBERS.get(resourceType) ?? []) {
+    if (valueAt(properties, path) !== undefined) continue;
+    const live = valueAt(aws, path);
+    const held = valueAt(out, path);
+    if (held === undefined || live === undefined || held === live) continue;
+    out = withValueAt(out, path, live);
   }
   return out;
 }

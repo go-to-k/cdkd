@@ -139,6 +139,12 @@ export function noEchoDeps(this: DeployEngine): NoEchoDeps {
     perResourceSecrets: () => this.secretsRun.perResourceSecrets,
     perResourceTemplateProps: () => this.secretsRun.perResourceTemplateProps,
     perResourceResolvedType: () => this.secretsRun.perResourceResolvedType,
+    noEchoValueTexts: () => {
+      const texts = this.secretsRun.noEchoParameterTexts;
+      if (texts === undefined) return undefined;
+      return [...texts, ...(this.options.inheritedSecrets?.keys() ?? [])];
+    },
+    attemptedPropertiesOf: (logicalId) => this.attemptedResolvedProps.get(logicalId),
     outputsRun: () => this.outputsRun,
     readReaderForFreshNoEchoCeiling: (...args) =>
       readReaderForFreshNoEchoCeiling(this.maskingDeps(), ...args),
