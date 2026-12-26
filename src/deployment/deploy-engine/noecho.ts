@@ -35,8 +35,9 @@ import { isWrittenFromDeployedTemplate } from '../masked-property-fingerprints.j
 import { readRecordAttributes } from '../read-only-attribute-healer.js';
 import { type FreshNoEchoReadback, keyOrderFreeJson } from '../deploy-value-equality.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { NO_HELD_NOECHO, type HeldNoEchoReferences } from '../held-noecho-references.js';
 import { declaresNoEcho } from '../noecho-declared.js';
-import type { NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
+import type { NoEchoMac, NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
 import { noEchoExactEchoLeavesOf } from './noecho/echo-fidelity.js';
 import { echoesPublicProperty } from '../secret-redaction/public-provenance.js';
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
@@ -55,6 +56,9 @@ export class NoEchoRunState {
   persistedNoEchoAttributes = new Map<string, ReadonlySet<string>>();
   noEchoConditions: Record<string, boolean> | undefined = undefined;
   inheritedNoEchoParameters: ReadonlySet<string> = new Set();
+  heldReferences: HeldNoEchoReferences = NO_HELD_NOECHO;
+  /** Keys left as they are because nothing tells whether AWS holds the reference's value. */
+  unprovenHeldKeys = new Set<string>();
   noEchoPhysicalIdWarned = new Set<string>();
   /** Canonical JSON of leaves a NoEcho parameter served per resource; never persisted. */
   noEchoPositionedValues = new Map<string, Set<string>>();
@@ -64,6 +68,10 @@ export class NoEchoRunState {
   witnessConfirmedLeaves = new Map<string, (string | number)[][]>();
   constructPathTemplate: CloudFormationTemplate | undefined = undefined;
   noEchoMacs: NoEchoValueMacs | undefined = undefined;
+  /** MACs of the reference texts an earlier cdkd passed to this nested stack. */
+  passedTextMacs:
+    | ((names: readonly string[]) => Promise<ReadonlyMap<string, NoEchoMac> | undefined>)
+    | undefined = undefined;
   noEchoMacKept = new Map<string, Set<string>>();
   /**
    * Keys handed to an in-flight update; on failure AWS may hold either value, so their MAC entries
@@ -162,6 +170,7 @@ export function noEchoPositionSources(
   const declared = run.noEchoAttributeResources;
   return {
     parameters: new Set([...noEchoParameterNamesOf(template), ...run.inheritedNoEchoParameters]),
+    hidesReferences: new Set(run.heldReferences.texts.keys()),
     attributeIsNoEcho: (logicalId, attribute) => {
       const live = declared.get(logicalId);
       if (live === true || (live !== undefined && live.has(attribute))) return true;
@@ -769,6 +778,25 @@ export function freshNoEchoParametersWithDeclared(
   return all.size > 0 ? all : undefined;
 }
 
+export function noEchoSourcesOf(
+  template: CloudFormationTemplate,
+  knownConditions: Record<string, boolean> | undefined,
+  resources: Record<string, ResourceState>,
+  inheritedNoEchoParameters?: ReadonlySet<string>
+): NoEchoPositionSources {
+  return {
+    parameters: new Set([
+      ...noEchoParameterNamesOf(template),
+      ...(inheritedNoEchoParameters ?? []),
+    ]),
+    attributeIsNoEcho: (logicalId, attribute) =>
+      noEchoAttributeNamesOf(
+        Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined
+      )?.includes(attribute) === true,
+    ...(knownConditions !== undefined && { conditions: knownConditions }),
+  };
+}
+
 export function noEchoComparisonForTemplate(
   template: CloudFormationTemplate,
   knownConditions: Record<string, boolean> | undefined,
@@ -777,18 +805,7 @@ export function noEchoComparisonForTemplate(
   publicTokens?: ReadonlySet<string>,
   inheritedNoEchoParameters?: ReadonlySet<string>
 ): NoEchoCompareFn | undefined {
-  const parameters = new Set([
-    ...noEchoParameterNamesOf(template),
-    ...(inheritedNoEchoParameters ?? []),
-  ]);
-  const sources: NoEchoPositionSources = {
-    parameters,
-    attributeIsNoEcho: (logicalId, attribute) =>
-      noEchoAttributeNamesOf(
-        Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined
-      )?.includes(attribute) === true,
-    ...(knownConditions !== undefined && { conditions: knownConditions }),
-  };
+  const sources = noEchoSourcesOf(template, knownConditions, resources, inheritedNoEchoParameters);
   const compare = noEchoComparison({
     sources,
     values: values ?? {},

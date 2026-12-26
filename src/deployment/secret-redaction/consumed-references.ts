@@ -230,11 +230,15 @@ export function shareSecretConsumption(
   publicPieceCalls.set(scope, publicPieceCallsOf(pass));
 }
 
+/** A bag that others were folded into holds only their secret stamps. */
 export function referencesConsumedBy(
   secrets: RecordedSecretValues,
   node: object
 ): ReadonlySet<string> {
-  return stamps.get(secrets)?.get(node) ?? new Set();
+  return new Set([
+    ...(stamps.get(secrets)?.get(node) ?? []),
+    ...secretReferencesConsumedBy(secrets, node),
+  ]);
 }
 
 export function secretReferencesConsumedBy(

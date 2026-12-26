@@ -67,7 +67,7 @@ export function publicRowParameters(
   const passed = (rowProperties as { Parameters?: unknown } | undefined)?.Parameters;
   if (passed === null || typeof passed !== 'object' || Array.isArray(passed)) return [];
   return Object.entries(passed).flatMap(([name, value]) =>
-    composedOfTemplateText(value, isPublic) ? [name] : []
+    composedOfTemplateText(value, undefined, isPublic) ? [name] : []
   );
 }
 

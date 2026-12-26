@@ -133,6 +133,8 @@ export class SecretsRunState {
   perResourceInputFingerprints = new Map<string, Record<string, string>>();
   perResourceReferenceFingerprints = new Map<string, Record<string, string>>();
   perResourceSpelledFingerprints = new Map<string, Record<string, string>>();
+  /** Masked keys whose record does not tell which reference was sent, by whether the plan shows them. */
+  unrecordedReferences = new Map<string, ReadonlyMap<string, boolean>>();
 }
 
 /**
@@ -243,15 +245,15 @@ export function absorbOutputsPassSecrets(deps: MaskingDeps): void {
   }
 }
 
-/** `public-proofs` stays withheld: carrying it changes which mixed leaves the outputs walk keeps. */
 export const OUTPUTS_PASS_FOLD: RecordingPolicy = {
   pairs: 'carry',
   'log-only': 'withhold',
   'mask-only-marks': 'carry',
   'reference-provenance': 'carry',
   'physical-name-copies': 'carry',
-  'public-proofs': 'withhold',
+  'public-proofs': 'carry',
   'secret-consumption': 'carry',
+  'leaf-resolutions': 'carry',
 };
 
 export function redactOutputs(

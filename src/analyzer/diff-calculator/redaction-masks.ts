@@ -63,7 +63,7 @@ export async function maskUnmovedRedactionMasks(
   desired: Record<string, unknown>,
   fingerprinter:
     | (InputFingerprinter & {
-        concrete?: (key: string) => Promise<boolean>;
+        concrete?: (key: string, textsCompared: boolean) => Promise<boolean>;
         form?: (key: string) => Promise<unknown>;
         legacy?: (key: string) => Promise<string | undefined>;
       })
@@ -129,9 +129,10 @@ export async function maskUnmovedRedactionMasks(
     if (masksNothing) continue;
     // As-written (secret, `NoEcho`) or unknown inputs make equal fingerprints prove nothing;
     // comparing the mask then would differ forever.
+    const spelled = await spelledReferencesVerdict(record, key, fingerprinter);
     let concrete = false;
     try {
-      concrete = (await fingerprinter.concrete?.(key)) === true;
+      concrete = (await fingerprinter.concrete?.(key, spelled !== 'unrecorded')) === true;
     } catch {
       concrete = false;
     }
@@ -164,7 +165,7 @@ export async function maskUnmovedRedactionMasks(
       continue;
     }
     // A moved one is planned as a masked edit, so the row never prints the text around a reference.
-    if (unprovable && (await spelledReferencesVerdict(record, key, fingerprinter)) === 'same') {
+    if (unprovable && spelled === 'same') {
       onUnprovable?.(key);
     }
     (out ??= { ...desired })[key] = maskedWhere(current[key], desired[key]);
@@ -220,12 +221,25 @@ export function refuseUnseenRebaselines(
 export interface MaskedDiffInputs {
   sources?: MaskedInputSources | undefined;
   rebaselined?: Map<string, Record<string, string>>;
+  /** Masked keys already reported to hold the text of a reference, as `injectiveKey(logicalId, key)`. */
+  reportedKeys?: ReadonlySet<string>;
+  /**
+   * Takes the notes on keys of an updated resource, by whether the plan shows the key: only the
+   * update knows whether it sends them.
+   */
+  pendingNotes?: Map<string, ReadonlyMap<string, boolean>>;
   spelledBackfills?: Map<string, Record<string, string>>;
   passedSecretBackfills?: Map<string, Record<string, PassedSecretBackfill>>;
   publicReferences?: PublicReferenceOf;
   members?: MemberResolution;
   /** Whether a value reads an output another stack of this `cdkd diff` changes. */
   readsMovedOutput?: (value: unknown) => Promise<boolean>;
+  /** For a stack without `sources`: whether a masked key is proven to read other inputs now. */
+  readsOtherInputs?: (
+    record: ResourceState,
+    key: string,
+    properties: Record<string, unknown>
+  ) => Promise<boolean>;
 }
 
 type SecretPieceFingerprinter = InputFingerprinter & {
@@ -486,7 +500,11 @@ function maskedWhere(recorded: unknown, desired: unknown): unknown {
   return desired;
 }
 
-export type PassedSecretBackfill = { fingerprint: string; macs: Record<string, string> };
+export type PassedSecretBackfill = {
+  fingerprint: string;
+  macs: Record<string, string>;
+  ofText?: true;
+};
 
 const replacementFor = (logicalId: string): string =>
   safeMsg`deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}`;
@@ -510,7 +528,7 @@ export async function reportUnverifiedPassedSecrets(args: {
   const stamped: Array<[string, PassedSecretBackfill]> = [];
   for (const [key, verdict] of unverified) {
     let member: PassedSecretBackfill | undefined;
-    if (verdict === 'absent' && backfills !== undefined) {
+    if ((verdict === 'absent' || verdict === 'text') && backfills !== undefined) {
       member = await fingerprinter?.passedSecretMember?.(key).catch(() => undefined);
     }
     const expected = inputs.get(key) ?? rebaselined?.get(key);
@@ -520,6 +538,10 @@ export async function reportUnverifiedPassedSecrets(args: {
       warn(
         safeMsg`${logicalId}: ${key} is create-only, and the parent stack now passes the secret it reads in another way that gives the same value unless the secret was rotated. It is not replaced: to apply a rotated secret, ${replacementFor(logicalId)}.`
       );
+    } else if (verdict === 'text') {
+      if (member !== undefined && member.fingerprint === expected) {
+        stamped.push([key, { ...member, ofText: true }]);
+      }
     } else if (verdict === 'absent' && backfills === undefined) {
       warn(
         safeMsg`${logicalId}: ${key} reads a parameter the parent stack passed as a secret, and its record holds no value fingerprint for it (written before cdkd recorded one), so its value is not compared and it is treated as unchanged. A deploy that can make one (kms:GenerateMac on alias/cdkd-noecho-mac) records it.`

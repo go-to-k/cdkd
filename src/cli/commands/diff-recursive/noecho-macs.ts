@@ -13,6 +13,7 @@ import {
 } from '../../../deployment/masked-property-fingerprints.js';
 import {
   createNoEchoValueMacs,
+  macsOfSentTexts,
   noEchoMacBinding,
   noEchoMacParametersOf,
   noEchoMacVerdict,
@@ -20,17 +21,39 @@ import {
   type NoEchoMac,
   type NoEchoMacClient,
 } from '../../../deployment/noecho-value-macs.js';
+import {
+  heldNoEchoReadBy,
+  heldNoEchoTexts,
+  holdsReferenceText,
+  readsHeldTextAlone,
+} from '../../../deployment/held-noecho-references.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 import type { NoEchoPositionSources } from '../../../deployment/secret-redaction.js';
 import { getCreateOnlyPropertyPaths } from '../../../provisioning/create-only-properties.js';
 
 /** Never log this cache. */
 export type NoEchoMacCache = Map<string, Promise<ReadonlyMap<string, NoEchoMac> | undefined>>;
 
+function heldTextsOf(
+  args: Parameters<typeof previewNoEchoMacChanges>[0]
+): ReadonlyMap<string, unknown> {
+  const texts = heldNoEchoTexts(args.template, args.parameterValues);
+  if (args.nestedChild) {
+    for (const [name, value] of Object.entries(args.parameterValues ?? {})) {
+      if (args.sources.parameters.has(name) && holdsReferenceText(value)) texts.set(name, value);
+    }
+  }
+  return texts;
+}
+
 function macsFor(args: Parameters<typeof previewNoEchoMacChanges>[0]) {
+  const heldTexts = heldTextsOf(args);
   return (
     createNoEchoValueMacs({
       template: args.template,
-      parameterValues: args.parameterValues!,
+      parameterValues: args.nestedChild ? Object.fromEntries(heldTexts) : args.parameterValues!,
+      inherited: args.sources.parameters,
+      heldTexts,
       stackName: args.stackName,
       region: args.region,
       stackInstanceId: () => args.stackInstanceId,
@@ -98,8 +121,13 @@ export async function previewNoEchoMacChanges(args: {
   cache?: NoEchoMacCache;
   writeOnlyLookups?: MacWriteOnlyLookups;
   inputSources?: MaskedInputSources;
+  /** Collects the properties an earlier cdkd sent the text of a reference. */
+  heldText?: string[];
 }): Promise<string[]> {
-  if (args.nestedChild || args.parameterValues === undefined) return [];
+  if (args.parameterValues === undefined) return [];
+  // The diff does not have every value a nested stack is given, but it has the texts.
+  const held = heldTextsOf(args);
+  if (args.nestedChild && held.size === 0) return [];
   if (args.sources.parameters.size === 0) return [];
   const candidates: Array<[string, ResourceChange, ResourceState]> = [];
   for (const [logicalId, change] of args.changes) {
@@ -125,13 +153,21 @@ export async function previewNoEchoMacChanges(args: {
     const unsettled = new Set(record.unsettledProperties ?? []);
     const writeOnly = await macWriteOnlyKeys(change.resourceType, writeOnlyLookups);
     const keys: string[] = [];
+    const texts = new Set<string>();
     for (const [key, entry] of recorded) {
       if (!Object.hasOwn(templateProps, key)) continue;
-      if (writeOnly?.has(key) !== true || unsettled.has(key)) continue;
+      const readsHeld =
+        !isCustomResourceType(change.resourceType) &&
+        heldNoEchoReadBy(templateProps[key], held, args.sources.conditions).length > 0;
+      if ((writeOnly?.has(key) !== true && !readsHeld) || unsettled.has(key)) continue;
       if (fingerprints.get(key) !== maskedPropertyFingerprint(templateProps[key])) continue;
       if ((change.propertyChanges ?? []).some((pc) => pc.path === key)) continue;
       const parameters = noEchoMacParametersOf(templateProps[key], args.sources);
-      if (noEchoMacVerdict(entry, parameters, current) !== 'changed') continue;
+      const sentTexts = macsOfSentTexts(entry, parameters, current);
+      const sentText = sentTexts !== undefined && readsHeldTextAlone(templateProps[key], held);
+      const verdict = noEchoMacVerdict(entry, parameters, sentTexts ?? current);
+      if (!sentText && (args.nestedChild || verdict !== 'changed')) continue;
+      if (sentText) texts.add(key);
       if (
         readsOnlyNoEchoParameters(templateProps[key], args.sources.parameters) ||
         (await resolvesWithoutEcho(templateProps[key], parameters, args))
@@ -155,7 +191,7 @@ export async function previewNoEchoMacChanges(args: {
         },
       ];
       if (change.changeType === 'NO_CHANGE') change.changeType = 'UPDATE';
-      moved.push(`${logicalId}.${key}`);
+      (texts.has(key) ? (args.heldText ?? moved) : moved).push(`${logicalId}.${key}`);
     }
   }
   return moved;

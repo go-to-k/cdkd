@@ -1,40 +1,68 @@
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
+import { declaresNoEcho } from '../../../deployment/noecho-declared.js';
+import { isWholeDynamicReferenceValue } from '../../../deployment/outputs-export-alias.js';
 import {
   hasMaskableValues,
+  literalSplitDelimitersOf,
+  recordLogOnlyParameterValue,
   recordedNoEchoValuesOf,
   unionOfSecretBags,
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
-import { namingSecretsWithRecordedNoEcho } from '../../../deployment/secret-name-needles.js';
+import {
+  namingSecretsWithRecordedNoEcho,
+  type StateNamingSecrets,
+} from '../../../deployment/secret-name-needles.js';
 
-type NamingJudge = (
-  resources: Readonly<Record<string, ResourceState>>
-) => (logicalId: string) => RecordedSecretValues | undefined;
+type Judge = (resources: Readonly<Record<string, ResourceState>>) => StateNamingSecrets;
 
-/** Which secrets a resource's name may hold: this run's, and those its own record names. */
-export function namingJudges(input: {
+export function recordNoEchoParameterNeedles(
+  template: CloudFormationTemplate,
+  parameters: Readonly<Record<string, unknown>> | undefined,
+  secrets: RecordedSecretValues,
+  splitPieces: RecordedSecretValues
+): void {
+  const splitDelimiters = literalSplitDelimitersOf(
+    template,
+    new Set(
+      Object.entries(template.Parameters ?? {})
+        .filter(([, definition]) => declaresNoEcho(definition))
+        .map(([name]) => name)
+    )
+  );
+  for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
+    if (
+      declaresNoEcho(definition) &&
+      parameters !== undefined &&
+      Object.prototype.hasOwnProperty.call(parameters, name) &&
+      !isWholeDynamicReferenceValue(parameters[name])
+    ) {
+      recordLogOnlyParameterValue(secrets, parameters[name]);
+      recordLogOnlyParameterValue(splitPieces, parameters[name], splitDelimiters);
+    }
+  }
+}
+
+/** Which values make a resource's name secret: what its record holds, beside the bound ones. */
+export function namingJudges({
+  template,
+  parameters,
+  conditions,
+  values,
+  growing,
+}: {
   template: CloudFormationTemplate;
-  noEchoParameters: ReadonlySet<string>;
-  conditions: Record<string, boolean> | undefined;
-  stillUnknown: readonly string[];
-  /** Taken before the walk. */
-  noEchoJudgeValues: RecordedSecretValues;
-  /** Grows during the walk. */
-  diffSecrets: RecordedSecretValues;
+  parameters: ReadonlySet<string>;
+  conditions: Readonly<Record<string, boolean>> | undefined;
+  values: RecordedSecretValues;
+  growing: RecordedSecretValues;
 }): {
-  noEchoJudge: NamingJudge;
-  liveNamingJudge: NamingJudge;
-  namingConditions: Record<string, boolean> | undefined;
+  noEchoJudge: Judge;
+  liveNamingJudge: (
+    ...args: Parameters<Judge>
+  ) => (logicalId: string) => RecordedSecretValues | undefined;
 } {
-  const { template, noEchoParameters, conditions, stillUnknown, noEchoJudgeValues, diffSecrets } =
-    input;
-  const namingConditions =
-    conditions === undefined
-      ? undefined
-      : Object.fromEntries(
-          Object.entries(conditions).filter(([name]) => !stillUnknown.includes(name))
-        );
   const namingTemplateResources = (template.Resources ?? {}) as Record<
     string,
     { Type?: unknown; Properties?: unknown } | undefined
@@ -50,18 +78,18 @@ export function namingJudges(input: {
     const bag = recordedNoEchoValuesOf(
       templateResource?.Type === record?.resourceType ? templateResource?.Properties : undefined,
       record,
-      noEchoParameters,
-      namingConditions
+      parameters,
+      conditions
     );
     return hasMaskableValues(bag) ? bag : undefined;
   };
   const noEchoJudge = (
     resources: Readonly<Record<string, ResourceState>>
   ): ((logicalId: string) => RecordedSecretValues | undefined) =>
-    namingSecretsWithRecordedNoEcho(noEchoJudgeValues, (logicalId) =>
+    namingSecretsWithRecordedNoEcho(values, (logicalId) =>
       recordedNamingValues(resources, logicalId)
     );
-  // `diffSecrets` grows mid-walk, so memoize only the record's stored values and take the union
+  // `growing` grows mid-walk, so memoize only the record's stored values and take the union
   // per call.
   const liveNamingJudge = (
     resources: Readonly<Record<string, ResourceState>>
@@ -75,8 +103,8 @@ export function namingJudges(input: {
         memo.set(logicalId, hit);
       }
       const stored = hit.bag;
-      return stored === undefined ? diffSecrets : unionOfSecretBags([diffSecrets, stored]);
+      return stored === undefined ? growing : unionOfSecretBags([growing, stored]);
     };
   };
-  return { noEchoJudge, liveNamingJudge, namingConditions };
+  return { noEchoJudge, liveNamingJudge };
 }

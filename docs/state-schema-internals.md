@@ -334,7 +334,10 @@ automatic rollback does on the run's marks. An absent value (an older binary's
 journal) leaves the record's unsettled names to decide. One with a write AWS
 accepted that its marks may not describe records `acceptedWrite: true`
 (additive, no bump; #9326): the next deploy sends the template's values again;
-absent, it sends only what differs from the record or is recorded unsettled. A create-first
+absent, it sends only what differs from the record or is recorded unsettled.
+Beside it, `sentAsChanged` lists the names of the properties the update sent as
+changed (additive, no bump; #9209): a value both the journal and the record hold
+as `***` is sent again only when it is listed, or when the list is absent. A create-first
 replacement of a resource with a create-only credential (an access key rotated
 by `Serial`) records `readersPresent` (whether anything in the template or
 state reads it), and its Outputs reading the credential as
@@ -2459,8 +2462,13 @@ CloudFormation does.
   also one the property does not take (the other `Fn::If` branch, a skipped
   `Fn::Select` element, an unused `Fn::Sub` variable or `DefaultValue`); the
   comparison then asks only about those it takes, so the entry does not tell
-  the verdict of a condition over a secret. The text is hashed, never stored. A resolved secret, a `NoEcho` parameter's value, a value a parent passed to
-  a nested stack (only the text it is written from does) and a condition's verdict never enter it, so a flip of a
+  the verdict of a condition over a secret. The text is hashed, never stored.
+  For a parameter a parent stack fills, the parent's expression enters with the
+  texts of the references in it, never the value it gives, also where every
+  reference in it is public. Where the text is not known (a sibling stack's
+  output, for example), the hash is of the template node alone, behind a `?`:
+  it proves nothing about the reference. A resolved secret, a
+  `NoEcho` parameter and a condition's verdict never enter it, so a flip of a
   condition over a reference is still not sent. A record without the entry (an
   older cdkd wrote it, or rewrote the input fingerprint) does not say which
   secret was sent: the property counts as unchanged, `cdkd diff` and the
@@ -3080,7 +3088,7 @@ interface ResourceState {
   observedMaskedLeaves?: (string | number)[][] // optional, no bump: `observedProperties` positions under template-absent keys stored as `***` (issue #7158)
   provenDefinitionHash?: string                // optional, no bump: sha256 of the masked observed definition or documents (issue #9221)
   derivedSecretLeaves?: (string | number)[][] // optional, no bump: `properties` positions stored as `***` that `noEchoLeaves` does not name (issues #7844, #9210)
-  referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one) }; absent = not known
+  referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one), throughParameter? (no bump) }; absent = not known
   acceptedCreateOnlyDrops?: string[] // optional, no bump: create-only properties the SDK route was told to drop, so never sent
   maskedPropertyFingerprints?: Record<string, string> // optional, no bump: per property `properties` holds as `***` or as a `{{resolve:...}}` reference, a hash of its template text (issue #4451)
   maskedPropertyInputFingerprints?: Record<string, string> // optional, no bump: per such property, a hash of its template value with its non-secret inputs resolved, bound to the text hash (issue #4543)

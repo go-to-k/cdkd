@@ -379,6 +379,15 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
       refuseMalformed(shownStack, `${where}.updatedViaSdk is only valid on an UPDATE.`);
     }
   }
+  const changed: unknown = o['sentAsChanged'];
+  if (changed !== undefined) {
+    if (!Array.isArray(changed) || changed.some((key) => typeof key !== 'string')) {
+      fail('sentAsChanged', changed, 'a list of strings when present');
+    }
+    if (o['changeType'] !== 'UPDATE') {
+      refuseMalformed(shownStack, `${where}.sentAsChanged is only valid on an UPDATE.`);
+    }
+  }
   if (heldBy !== undefined) {
     if (typeof heldBy !== 'string' || heldBy === '') {
       fail('nameHeldBy', heldBy, 'a non-empty string when present');

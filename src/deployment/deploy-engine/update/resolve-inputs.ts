@@ -1,5 +1,7 @@
 import { noEchoMacParametersOf } from '../../noecho-value-macs.js';
 import { readsMovedNestedOutput } from '../producer-moves.js';
+import { passEarlierValues } from '../earlier-run.js';
+import { passHeldTexts } from '../held-noecho.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
 import { childLostWithRecreatedParent } from '../../child-of-recreated-parent.js';
@@ -41,6 +43,8 @@ import {
   passedVersionsOf,
   valueTextVerdict,
   recordPassedParameterClasses,
+  passedParameterTextsFor,
+  recordPassedParameterTexts,
   staleNoEchoNonProofs,
 } from '../../masked-property-fingerprints.js';
 import {
@@ -51,6 +55,7 @@ import {
 import type { SecretMove } from '../sent-verdicts.js';
 import { noEchoAttributeOverridesFor, noEchoPositionSources } from '../noecho.js';
 import {
+  boundCover,
   noEchoMacCover,
   noEchoMacInputBindingsFor,
   passedSecretMacEntriesFor,
@@ -95,6 +100,7 @@ export async function resolveUpdateInputs(
       ...(parameterValues && { parameters: parameterValues }),
       ...(conditions && { conditions }),
       redactedAttributeReads: [],
+      serveUnreadNoEcho: true,
     },
     stackName
   );
@@ -197,6 +203,9 @@ export async function resolveUpdateInputs(
       : canonicalCoordinates(
           noEchoCoordinatesOf(desiredProps, resolvedProps, {
             parameters: noEchoSources.parameters,
+            ...(noEchoSources.hidesReferences !== undefined && {
+              hidesReferences: noEchoSources.hidesReferences,
+            }),
             ...(noEchoSources.conditions !== undefined && {
               conditions: noEchoSources.conditions,
             }),
@@ -335,13 +344,15 @@ export async function resolveUpdateInputs(
   }
   if (fingerprints !== undefined) {
     const keys = maskableKeysOf(desiredProps, resolvedProps, updateSecrets, corpora);
+    const maskedBefore = [...recordedText.keys()].filter((key) => Object.hasOwn(desiredProps, key));
     engine.secretsRun.perResourceInputFingerprints.set(
       logicalId,
       await maskedInputFingerprintsFor(keys, fingerprints)
     );
     engine.secretsRun.perResourceSpelledFingerprints.set(
       logicalId,
-      await maskedSpelledFingerprintsFor(keys, fingerprints)
+      // A key held for a value AWS did not return holds no secret of this run to mask.
+      await maskedSpelledFingerprintsFor([...new Set([...keys, ...maskedBefore])], fingerprints)
     );
     engine.secretsRun.perResourceReferenceFingerprints.set(
       logicalId,
@@ -351,7 +362,7 @@ export async function resolveUpdateInputs(
   await noEchoMacInputBindingsFor(
     engine,
     logicalId,
-    macCover,
+    boundCover(resourceType, updateSecrets, macCover),
     fingerprints,
     fingerprints && engine.secretsRun.perResourceInputFingerprints.get(logicalId)
   );
@@ -367,11 +378,17 @@ export async function resolveUpdateInputs(
       desiredProps['Parameters'],
       noEchoPositionSources(engine.noEchoRun, stateResources)
     );
+    await passHeldTexts(engine, updateSecrets, desiredProps['Parameters'], context);
+    await passEarlierValues(engine, updateSecrets, desiredProps, stateResources, stackName);
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
     const classes = await classifyPassedParameters(desiredProps['Parameters'], fingerprintSources);
     notePassedVersions(classes, sentVersionsOf(currentResource, updateSecrets));
     recordPassedParameterClasses(updateSecrets, classes);
+    recordPassedParameterTexts(
+      updateSecrets,
+      await passedParameterTextsFor(desiredProps['Parameters'], fingerprintSources)
+    );
   }
   return {
     resourceType,

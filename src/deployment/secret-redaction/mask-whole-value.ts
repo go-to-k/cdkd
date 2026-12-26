@@ -1,15 +1,21 @@
 import { SECRET_MASK } from './pairs.js';
 import { isPlainObject, isSingleDynamicReferenceToken } from './rules.js';
 
-function maskScalar(value: unknown): unknown {
+function maskScalar(value: unknown, hidesReferences: boolean): unknown {
   if (value === null || value === undefined) return value;
-  if (typeof value === 'string' && isSingleDynamicReferenceToken(value)) return value;
+  if (!hidesReferences && typeof value === 'string' && isSingleDynamicReferenceToken(value))
+    return value;
   return SECRET_MASK;
 }
 
-/** Must not recurse: import uses this as the fallback after the position walk overflows the stack. */
+/** Keeps a `{{resolve:...}}` reference. */
 export function maskWholeValue(value: unknown): unknown {
-  if (!Array.isArray(value) && !isPlainObject(value)) return maskScalar(value);
+  return maskWhole(value, false);
+}
+
+/** Must not recurse: import uses this as the fallback after the position walk overflows the stack. */
+export function maskWhole(value: unknown, hidesReferences: boolean): unknown {
+  if (!Array.isArray(value) && !isPlainObject(value)) return maskScalar(value, hidesReferences);
 
   type Container = unknown[] | Record<string, unknown>;
   const active = new Set<Container>();
@@ -32,7 +38,7 @@ export function maskWholeValue(value: unknown): unknown {
           pending.push({ source: child, target: copy });
           masked = copy;
         }
-      } else masked = maskScalar(child);
+      } else masked = maskScalar(child, hidesReferences);
       Object.defineProperty(target, key, {
         value: masked,
         enumerable: true,

@@ -422,8 +422,9 @@ it.each(WHERE)('a piece of a parameter that holds a secret, beside every mix of 
         // It also tells what the whole value was written from, where nothing but text goes in.
         const told = has('NoEcho', 'attribute') ? unchanged : 'NO_CHANGE';
         expect(await verdict({ spelled: true }), at).toBe(told);
-        expect(await verdict({}), at).toBe(unchanged);
-        expect(await verdict({ fed: moved }), at).toBe(unchanged);
+        const older = unprovable(index) || !has('secret', 'piece') ? shownIn(where) : 'NO_CHANGE';
+        expect(await verdict({}), at).toBe(older);
+        expect(await verdict({ fed: moved }), at).toBe(older);
       }
     }
   }

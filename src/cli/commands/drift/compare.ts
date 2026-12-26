@@ -16,16 +16,23 @@ import {
   unionOfSecretBags,
 } from '../../../deployment/secret-redaction.js';
 import {
+  observedMaskedLeavesOf,
   treesOfTexts,
   secretReferenceTest,
+  withNoEchoMasked,
+  snapshotForDrift,
 } from '../../../deployment/secret-redaction/off-template-echo.js';
+import {
+  movedSecretTest,
+  propertiesWithMovedSecrets,
+  recordedProperty,
+} from '../../../deployment/secret-redaction/moved-secret.js';
 import { SECRET_MASK } from '../../../deployment/secret-redaction/pairs.js';
 import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
 import {
   definitionSecretBreaksOut,
   editedDefinitionTest,
   strayDefinitionTextTest,
-  type MayShowASecret,
 } from '../../../deployment/secret-redaction/rendered-definition.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
@@ -59,11 +66,13 @@ import {
   withUnreadFromBaseline,
 } from '../../../provisioning/unread-keys.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import { withholdUnexplained } from './withheld-members.js';
 
 interface CompareDriftReadbackArgs {
   region: string;
+  stackName?: string;
   resolvePrincipalUniqueId: PrincipalUniqueIdResolver;
   outcomes: DriftOutcome[];
   logger: ConsoleLogger;
@@ -86,6 +95,7 @@ interface CompareDriftReadbackArgs {
 export async function compareDriftReadback(args: CompareDriftReadbackArgs): Promise<void> {
   const {
     region,
+    stackName,
     resolvePrincipalUniqueId,
     outcomes,
     logger,
@@ -103,7 +113,13 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     notComparedPolicyArns,
     unreadableWriterStacks = [],
   } = args;
-  const resource = withFailedTagCaptureUnread(args.resource, awsRead);
+  const publicTokens = new Set([region, ...(stackName === undefined ? [] : [stackName])]);
+  const captured = withFailedTagCaptureUnread(args.resource, awsRead);
+  const {
+    compared: resource,
+    shown: maskedRecord,
+    isHidden,
+  } = snapshotForDrift(captured, publicTokens);
   // Walk the union of keys only for an observed baseline; against `properties`, AWS defaults would
   // be false drift.
   const useObserved = resource.observedProperties !== undefined;
@@ -193,7 +209,7 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   const unreadNow = new Set([
     ...(readContext?.unreadKeys ?? []),
     ...unreadElementsAtCaptureOf(resource),
-    ...(resource !== args.resource ? ['Tags'] : []),
+    ...(captured !== args.resource ? ['Tags'] : []),
   ]);
   const unreadBefore = unreadAtCaptureOf(resource);
   const aws = withUnreadFromBaseline(awsRead, comparisonBaseline, unreadNow);
@@ -258,12 +274,40 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
   );
   const keysOf = (change: PropertyDrift): readonly string[] =>
     change.keys ?? change.path.split('.');
-  const strayTestOf = (change: PropertyDrift): MayShowASecret | undefined =>
-    strayTests.get(keysOf(change)[0]!);
-  const isStray = (change: PropertyDrift): boolean =>
-    strayTestOf(change)?.(change.stateValue, change.awsValue) ?? false;
-  const isStrayKey = (change: PropertyDrift, key: string): boolean =>
-    strayTestOf(change)?.key(key) ?? false;
+  const declared = withNoEchoMasked({
+    properties: resource.properties ?? {},
+    noEchoLeaves: resource.noEchoLeaves,
+  });
+  const maskedLeaves = useObserved ? observedMaskedLeavesOf(maskedRecord) : undefined;
+  const movedRecord = {
+    baseline: !useObserved
+      ? declared
+      : maskedRecord === resource
+        ? baseline
+        : driftBaselineOf(maskedRecord),
+    isTemplate: !useObserved,
+    maskedLeaves,
+    resolved: comparisonBaseline,
+    properties: declared,
+    publicTokens,
+    neverRead: neverReadPathsOf(provider, resource.resourceType, resource.properties),
+  };
+  const moved = movedSecretTest(movedRecord, aws, secretReferenceTest());
+  // Without a snapshot, an accept starts one from all that AWS returned.
+  const recordedInstead = useObserved
+    ? []
+    : propertiesWithMovedSecrets(aws, moved)
+        .filter((key) => moved.isLost(key))
+        .map((key) => [key, recordedProperty(key, movedRecord)] as const);
+  const isStray = (change: PropertyDrift): boolean => {
+    const key = keysOf(change)[0]!;
+    const inDefinition = strayTests.get(key);
+    return inDefinition
+      ? inDefinition(change.stateValue, change.awsValue)
+      : moved.value(keysOf(change), change.awsValue) || isHidden(key, change.awsValue);
+  };
+  const isStrayName = (top: string, name: string): boolean =>
+    strayTests.get(top)?.key(name) ?? moved.name(top, name);
   const isEditedPath = editedDefinitionTest(
     {
       properties: resource.properties ?? {},
@@ -338,7 +382,11 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       ([key, ...below]) =>
         below.length > 0 || !RENDERED_DEFINITION_KEYS.has(key!) || aws[key!] === undefined
     ),
-    { value: isStray, key: isStrayKey }
+    {
+      value: isStray,
+      state: (change) => isHidden(keysOf(change)[0]!, change.stateValue),
+      key: (change, name) => isStrayName(keysOf(change)[0]!, name),
+    }
   );
   // Order matters: causes that affect the exit code must rank above the exit-0 ones.
   const notComparedCause: NotComparedCause | undefined = secretResolutionFailed
@@ -383,10 +431,10 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
       resourceType: resource.resourceType,
       ...reported,
       ...(withheld && { withheld }),
+      ...(recordedInstead.length > 0 && { recordedInstead }),
       withoutStrayKeys: (path) => {
         const keys = path.split('.');
-        const test = strayTests.get(keys[0]!);
-        const at = keys.findIndex((key, i) => i > 0 && test?.key(key) === true);
+        const at = keys.findIndex((key, i) => i > 0 && isStrayName(keys[0]!, key));
         return at < 0 ? path : [...keys.slice(0, at), SECRET_MASK].join('.');
       },
       awsProperties: aws,

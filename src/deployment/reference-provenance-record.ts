@@ -84,6 +84,9 @@ export function validateReferenceProvenance(
   const out: ReferenceProvenance = {};
   const region = validReferenceRegion(Object.hasOwn(raw, 'region') ? raw['region'] : undefined);
   if (region !== undefined) out.region = region;
+  if (Object.hasOwn(raw, 'throughParameter') && raw['throughParameter'] === true) {
+    out.throughParameter = true;
+  }
   if (
     Array.isArray(versionsRaw) &&
     versionsRaw.length > 0 &&
@@ -115,8 +118,11 @@ export function withTokenVersionsDropped(
   const out: Record<string, ReferenceProvenance> = { ...field };
   for (const token of tokens) {
     if (!Object.hasOwn(field, token)) continue;
-    const region = field[token]!.region;
-    out[token] = region === undefined ? {} : { region };
+    const { region, throughParameter } = field[token]!;
+    out[token] = {
+      ...(region !== undefined && { region }),
+      ...(throughParameter && { throughParameter }),
+    };
   }
   return withReferenceProvenance(record, out);
 }
@@ -344,11 +350,31 @@ export function withSentVersions(
   return out;
 }
 
+/**
+ * Only for a record that reads a reference through a parameter: AWS already holds the value, and
+ * without the entry the next deploy would send it again. AWS's version is unknown, so none is kept.
+ */
+export function importedReferenceProvenance(
+  properties: unknown,
+  secrets: RecordedSecretValues
+): Record<string, ReferenceProvenance> | undefined {
+  const out: Record<string, ReferenceProvenance> = {};
+  for (const token of referenceTokensIn(properties)) {
+    const { region, throughParameter } = persistable(token, passProvenanceFor(secrets, token));
+    out[token] = {
+      ...(region !== undefined && { region }),
+      ...(throughParameter && { throughParameter }),
+    };
+  }
+  return Object.values(out).some((entry) => entry.throughParameter) ? out : undefined;
+}
+
 function unionWithPrevious(
   pass: ReferenceProvenance,
   before: ReferenceProvenance | undefined
 ): ReferenceProvenance {
   const out: ReferenceProvenance = {};
+  if (pass.throughParameter === true) out.throughParameter = true;
   if (
     pass.region !== undefined &&
     (before?.region === undefined || before.region === pass.region)

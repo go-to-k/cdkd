@@ -290,6 +290,32 @@ see this replacement, because the prompt is built without reading AWS. So
 under `--require-approval=destructive` or `any-change` the deploy asks again
 when it reaches the replacement. `--yes` approves it.
 
+### A `NoEcho` parameter that holds a dynamic reference
+
+When the parameter's value is a `{{resolve:...}}` reference, given as its
+`Default` or with `--parameters`, cdkd reads the reference once per deploy and
+sends what it stands for, as CloudFormation does. `Ref`, `Fn::Sub` and
+`Fn::Join` use the value; `Fn::Split`, `Fn::Select` and the stack's conditions
+work on the text first. State, the journal, events and logs show `***`: neither
+the value nor a reference given with `--parameters`.
+
+- **The MAC names the reference, not its value**, so a rotated secret is not a
+  change, as for a reference written in the template. For a property AWS
+  reports, the deploy prints one line saying that the secret was rotated since
+  it was sent. To send the new value, change the reference (a version stage or
+  ID, for example) or replace the resource.
+- **A resource an earlier cdkd sent the text to** is sent the value once, in
+  place. A create-only property is not replaced for it: the deploy warns and
+  names the flag to replace the resource with. An older cdkd run on the stack
+  afterwards sends the text again.
+- **Without a usable MAC key**, a property AWS does not report is sent on every
+  deploy, as for any `NoEcho` parameter, and one warning per deploy names what
+  to grant.
+- **A custom resource is refused** when the reference names a secret, before
+  anything changes. One an earlier cdkd gave the text to stays as it is while its
+  properties do not change, and its `Delete` event carries that text, never the
+  value.
+
 ### What `cdkd diff` shows
 
 `cdkd diff` cannot read AWS, so it compares the masks. It prints one note per
@@ -297,8 +323,11 @@ stack saying how many unchanged resources read a `NoEcho` parameter. That note
 does not count as a change for `--fail`.
 
 A property whose recorded MAC differs from today's value is shown as changed,
-as the deploy sends it, and a note names it. `cdkd diff` computes MACs only
-when a record holds one, and never for a nested stack.
+as the deploy sends it, and a note names it; another note names a property an
+earlier cdkd sent the text of a reference. `cdkd diff` computes MACs only
+when a record holds one, and for a nested stack only when a `NoEcho` parameter
+of it holds a reference. It does not announce that, without a usable MAC key, a
+nested stack whose own `NoEcho` default holds a reference runs on every deploy.
 
 ### What other commands do with a masked value
 

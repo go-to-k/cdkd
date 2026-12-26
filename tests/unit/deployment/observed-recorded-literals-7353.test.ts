@@ -387,6 +387,27 @@ describe('state-sourced observed writers keep a recorded literal (go-to-k/cdkd#7
       expect(out?.['EntryPoint']).toEqual(['-p', ALPHA, '-p', BRAVO]);
       expect(out?.['EnableCloudwatchLogsExports']).toEqual([`${USERNAME}ql`, 'upgrade']);
     });
+
+    it('still reproduces such a baseline beside a masked text of a short secret', () => {
+      const c = ALL.find((x) => x.literal === 'postgresql' && x.shape.key === 'EnableCloudwatchLogsExports')!;
+      const { properties, readback } = withAnchor(c);
+      const PIN = '{{resolve:secretsmanager:s:SecretString:pin}}';
+      const options = (value: string) => [
+        { OptionName: 'A', Value: value },
+        { OptionName: 'B', Value: 'as-is' },
+      ];
+      const out = recaptureMaskedBaseline({
+        previous: {
+          ...previousOf(c),
+          EnableCloudwatchLogsExports: [`${USERNAME}ql`, 'upgrade'],
+          Options: options(SECRET_MASK),
+        },
+        readback: { ...readback, Options: options('pin=q7Z') },
+        properties: { ...properties, Options: options(`pin=${PIN}`) },
+        secrets: new Map([...secretsOf(c), ['q7Z', PIN]]),
+      });
+      expect(out?.['Options']).toEqual(options(`pin=${PIN}`));
+    });
   });
 
   describe('drift detection: secret-path marking', () => {

@@ -1,3 +1,4 @@
+import { refuseSecretsHeldForCustomResources } from '../../unsent-reference-heal.js';
 import {
   mentionsDynamicReference,
   mentionsMask,
@@ -152,6 +153,13 @@ export async function refuseUnsafePlan(
       targetFlag: '--replace-resource',
     });
   }
+  await refuseSecretsHeldForCustomResources({
+    changes,
+    template: effectiveTemplate,
+    conditions,
+    heldNoEcho: engine.noEchoRun.heldReferences.secure,
+    resolve: (value) => engine.resolver.resolve(value, diffResolverContext),
+  });
   const recreateTargets = recreateTargetIdsFor(engine.options.recreateTargets, stackName);
   const credentialFindings = await findCreateOnlyCredentialReads({
     changes,

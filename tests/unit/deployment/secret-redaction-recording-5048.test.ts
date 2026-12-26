@@ -15,9 +15,15 @@ import {
   type RecordingPolicy,
 } from '../../../src/deployment/secret-redaction.js';
 import { RECORDING_KINDS } from '../../../src/deployment/secret-redaction/recording.js';
-import { resolvedPlaintextOf } from '../../../src/deployment/secret-redaction/pairs.js';
+import {
+  carryLeafResolutions,
+  intrinsicLeafResolutionOf,
+  recordIntrinsicLeafResolution,
+  resolvedPlaintextOf,
+} from '../../../src/deployment/secret-redaction/pairs.js';
 import { logOnlyValuesOf } from '../../../src/deployment/secret-redaction/log-only.js';
 import {
+  carryPublicProofs,
   containmentValuesOf,
   freshNoEchoValuesOf,
   noEchoParameterValuesOf,
@@ -70,6 +76,12 @@ function recordEveryKind(secrets: RecordedSecretValues): void {
   });
   recordPhysicalNameCopy(secrets, PHYSICAL_ID);
   recordProvenPublicExpression(secrets, PUBLIC_EXPR, PUBLIC_VALUE);
+  recordIntrinsicLeafResolution(secrets, CONSUMING_NODE, {
+    input: EXPR,
+    output: PLAINTEXT,
+    substitutions: [{ token: EXPR, value: PLAINTEXT, secret: true }],
+    complete: true,
+  });
   // `AsyncLocalStorage.run` runs the callback synchronously.
   void withConsumptionScope(CONSUMING_NODE, () => {
     noteReferenceConsumed(secrets, EXPR, true);
@@ -100,6 +112,7 @@ function kindsHeldBy(pass: RecordedSecretValues): Record<RecordingKind, boolean 
     'physical-name-copies': physicalNameCopiesOf.get(pass)?.has(PHYSICAL_ID) ?? false,
     'public-proofs': provenPublicValue(pass, PUBLIC_EXPR) === PUBLIC_VALUE,
     'secret-consumption': secretReferencesConsumedBy(pass, CONSUMING_NODE).has(EXPR),
+    'leaf-resolutions': intrinsicLeafResolutionOf(pass, CONSUMING_NODE)?.input === EXPR,
   };
 }
 
@@ -267,6 +280,10 @@ describe('the two deploy-engine policies preserve what their sites carried befor
     for (const id of physicalNameCopiesOf.get(from) ?? []) recordPhysicalNameCopy(legacy, id);
     // go-to-k/cdkd#7844: the outputs bag also carries the pass's secret stamps.
     carrySecretConsumption(from, legacy);
+    // And how each output's own node was resolved, which places a short secret.
+    carryLeafResolutions(from, legacy);
+    // And which values were read from a public parameter.
+    carryPublicProofs(from, legacy);
     const folded: RecordedSecretValues = new Map();
     foldRecording(from, folded, OUTPUTS_PASS_FOLD);
     expect([...folded]).toEqual([...legacy]);
@@ -287,6 +304,7 @@ describe('the two deploy-engine policies preserve what their sites carried befor
       'physical-name-copies': false,
       'public-proofs': false,
       'secret-consumption': false,
+      'leaf-resolutions': false,
     });
   });
 });

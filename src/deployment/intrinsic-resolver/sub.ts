@@ -288,6 +288,8 @@ export async function resolveSub(
           }
         } catch (refError) {
           if (refError instanceof IntrinsicResolutionRefusalError) throw refError;
+          // The name is known and its value could not be read: a placeholder would reach AWS.
+          if (context.heldNoEcho?.failed.get(varNameStr) === refError) throw refError;
           if (fallback) {
             try {
               const reads = openPartReads(resolver, context);

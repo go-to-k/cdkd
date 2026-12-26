@@ -71,7 +71,12 @@ function renderedParameterSpelling(
   if (typeof resolvedValue !== 'string' || parentSecrets.has(resolvedValue)) return undefined;
   const rendered = renderedParameterSpellings.get(parentSecrets)?.get(parameterName);
   if (rendered == null || rendered.value !== resolvedValue) return undefined;
-  if (!rendersLiteralTo(rendered.spelling, parentSecrets, resolvedValue)) return undefined;
+  if (
+    rendered.handedOn !== true &&
+    !rendersLiteralTo(rendered.spelling, parentSecrets, resolvedValue)
+  ) {
+    return undefined;
+  }
   return rendered.spelling;
 }
 

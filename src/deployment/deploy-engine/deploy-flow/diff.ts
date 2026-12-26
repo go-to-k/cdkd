@@ -1,3 +1,4 @@
+import { withLogMuted } from '../../../utils/log-mute.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
@@ -5,10 +6,17 @@ import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { healLegacyLiteralSpellings } from '../legacy-literal-heal.js';
 import { healZonelessDbInstanceRecords } from '../../zoneless-db-instance-heal.js';
+import { healUnsentReferences } from '../../unsent-reference-heal.js';
+import { settleEarlierInputs } from '../../earlier-masked-inputs.js';
+import { standsForInheritedSecret } from '../../secret-redaction/nested-stack/reread.js';
 import { healMovedCcIdentifiers } from '../../../provisioning/cloud-control/moved-identifier.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { readDbInstanceAvailabilityZone } from '../../../provisioning/providers/rds/live-zone.js';
-import { freshNoEchoParametersWithDeclared, noEchoDiffComparison } from '../noecho.js';
+import {
+  freshNoEchoParametersWithDeclared,
+  noEchoDiffComparison,
+  noEchoPositionSources,
+} from '../noecho.js';
 import { diffLogMasker, redactParametersForDiff } from '../masking.js';
 import {
   deployCalculatorMaskingSubFloorLines,
@@ -19,11 +27,20 @@ import { recreateTargetIdsFor } from '../../recreate-target-promotion.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { prefixRenameIdsForPlan } from '../../../cli/commands/prefix-migration-check.js';
 import { crossStackOutputProvenanceSource } from '../../read-provenance-sources.js';
+import { heldNoEchoReadBy } from '../../held-noecho-references.js';
+import {
+  changesSinceEarlier,
+  comparingQuietly,
+  settle,
+  warnOfHiddenText,
+} from '../../earlier-comparison.js';
+import type { DiffCalculator } from '../../../analyzer/diff-calculator.js';
+import { type EarlierRun, earlierValueOf, savedValueOf } from '../earlier-run.js';
 import type { CrossStackRead } from '../../intrinsic-resolver/context.js';
 import { buildResolverContext, maskedInputSources } from '../resolver-context.js';
 import { publicReferencesOf } from '../../masked-property-fingerprints.js';
 import type { DeployEngine } from '../../deploy-engine.js';
-import type { StackState } from '../../../types/state.js';
+import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
 import type { PassedSecretMacsMember } from '../../noecho-value-macs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
@@ -45,12 +62,14 @@ export async function calculateDeployDiff(
     effectiveTemplate: CloudFormationTemplate;
     parameterValues: Record<string, unknown>;
     conditions: Record<string, boolean>;
-    clock: PhaseClock;
+    clock: Pick<PhaseClock, 'lap'>;
     forcedNestedChildRuns?: ReadonlySet<string> | undefined;
     unfinishedChildren?: ReadonlySet<string> | undefined;
   }
 ) {
-  await healLegacyLiteralSpellings(engine, currentState, effectiveTemplate);
+  if (!engine.asEarlier) {
+    await healLegacyLiteralSpellings(engine, currentState, effectiveTemplate);
+  }
   const diffParameters = redactParametersForDiff(engine.maskingDeps(), parameterValues);
   const diffResolverContext = buildResolverContext(
     engine.resolverContextDeps(),
@@ -71,13 +90,32 @@ export async function calculateDeployDiff(
   const crossStackReads = new Map<string, CrossStackRead>();
   diffResolverContext.crossStackReads = crossStackReads;
   const diffResolveFn = (value: unknown) => engine.resolver.resolve(value, diffResolverContext);
-  await healZonelessDbInstanceRecords({
-    resources: currentState.resources,
-    template: effectiveTemplate,
-    resolve: diffResolveFn,
-    readLiveZone: (identifier) => readDbInstanceAvailabilityZone(identifier, engine.stackRegion),
-    log: (line, level) => engine.logger[level](line),
-  });
+  if (!engine.asEarlier) {
+    await healZonelessDbInstanceRecords({
+      resources: currentState.resources,
+      template: effectiveTemplate,
+      resolve: diffResolveFn,
+      readLiveZone: (identifier) => readDbInstanceAvailabilityZone(identifier, engine.stackRegion),
+      log: (line, level) => engine.logger[level](line),
+    });
+  }
+  const loaded = engine.earlier && structuredClone(currentState.resources);
+  const unsent = engine.asEarlier
+    ? undefined
+    : await healUnsentReferences({
+        resources: currentState.resources,
+        stateVersion: currentState.version,
+        template: effectiveTemplate,
+        parameters: diffParameters,
+        conditions,
+        resolve: diffResolveFn,
+        compareProperties: comparingQuietly(engine.diffCalculator),
+        isInheritedSecret: (token) =>
+          standsForInheritedSecret(engine.options.inheritedSecrets, token),
+        inheritedProvenance: engine.options.inheritedReferenceProvenance,
+        region: engine.stackRegion,
+        warn: (line) => engine.logger.warn(line),
+      });
   for (const logicalId of healMovedCcIdentifiers(currentState.resources)) {
     engine.logger.debug(
       safeMsg`${logicalId}: its record now names the identifier its properties form`
@@ -90,20 +128,33 @@ export async function calculateDeployDiff(
     conditions,
     stackName
   );
-  const maskedInputs = maskedInputSourcesForDiff && {
-    sources: maskedInputSourcesForDiff,
-    members: { conditions, lookUpAfterFailure: false },
-    rebaselined: new Map<string, Record<string, string>>(),
-    spelledBackfills: new Map<string, Record<string, string>>(),
-    ...(engine.options.dryRun !== true && {
-      passedSecretBackfills: new Map<string, Record<string, PassedSecretMacsMember>>(),
-    }),
-    publicReferences: publicReferencesOf(diffResolverContext.recordedSecretValues, [
-      diffResolverContext.recordedSecretValues,
-      engine.secretsRun.fingerprintNoEchoValues,
-      engine.options.inheritedSecrets,
-    ]),
-  };
+  if (!engine.asEarlier) {
+    await settleEarlierInputs({
+      resources: currentState.resources,
+      template: effectiveTemplate,
+      sources: maskedInputSourcesForDiff,
+      ...(engine.noEchoRun.passedTextMacs && { textMacs: engine.noEchoRun.passedTextMacs }),
+      warn: (line) => engine.logger.warn(line),
+    });
+  }
+  const maskedInputsFor = () =>
+    maskedInputSourcesForDiff && {
+      sources: maskedInputSourcesForDiff,
+      members: { conditions, lookUpAfterFailure: false },
+      rebaselined: new Map<string, Record<string, string>>(),
+      ...(unsent && { reportedKeys: unsent.reported }),
+      pendingNotes: engine.secretsRun.unrecordedReferences,
+      spelledBackfills: new Map<string, Record<string, string>>(),
+      ...(engine.options.dryRun !== true && {
+        passedSecretBackfills: new Map<string, Record<string, PassedSecretMacsMember>>(),
+      }),
+      publicReferences: publicReferencesOf(diffResolverContext.recordedSecretValues, [
+        diffResolverContext.recordedSecretValues,
+        engine.secretsRun.fingerprintNoEchoValues,
+        engine.options.inheritedSecrets,
+      ]),
+    };
+  let maskedInputs: ReturnType<typeof maskedInputsFor>;
   clock.lap('journal, parameters, conditions, DAG build');
   const subFloorTainted = subFloorDisplayTainted(
     effectiveTemplate,
@@ -116,64 +167,138 @@ export async function calculateDeployDiff(
     effectiveTemplate,
     subFloorTainted
   );
-  const changes = await diffCalculator.calculateDiff(
-    currentState,
-    effectiveTemplate,
-    diffResolveFn,
-    makeCanonicalizePropertiesFn(engine.providerRegistry),
-    engine.providerRegistry.getAllowedUnsupportedProperties?.(),
-    freshNoEchoParametersWithDeclared(
-      engine.noEchoRun.inheritedNoEchoParameters,
-      effectiveTemplate
-    ),
-    diffLogMasker(
-      engine.secretsRun,
-      engine.maskingDeps(),
-      diffResolverContext.recordedSecretValues,
+  const compare = (calculator: DiffCalculator) => {
+    engine.secretsRun.unrecordedReferences.clear();
+    maskedInputs = maskedInputsFor();
+    return calculator.calculateDiff(
+      currentState,
       effectiveTemplate,
-      parameterValues,
-      currentState.resources
-    ),
-    forcedReplacementIds(
-      recreateTargetIdsFor(engine.options.recreateTargets, stackName),
-      replaceResourceIdsFor(engine.options.replaceResources, stackName)
-    ),
-    maskedInputs,
-    engine.options.refusalRecovery,
-    noEchoDiffComparison(
-      engine.noEchoRun,
-      engine.noEchoDeps(),
-      currentState.resources,
-      effectiveTemplate,
-      conditions,
-      parameterValues,
-      stackName
-    ),
-    {
-      ...(engine.options.inheritedReferenceProvenance && {
-        inherited: engine.options.inheritedReferenceProvenance,
-      }),
-      crossStackOutputs: crossStackOutputProvenanceSource(
-        crossStackReads,
-        engine.recordedImports,
-        engine.stateBackend
+      diffResolveFn,
+      makeCanonicalizePropertiesFn(engine.providerRegistry),
+      engine.providerRegistry.getAllowedUnsupportedProperties?.(),
+      freshNoEchoParametersWithDeclared(
+        engine.noEchoRun.inheritedNoEchoParameters,
+        effectiveTemplate
       ),
-    },
-    unionOfRows(forcedNestedChildRuns, unfinishedChildren),
-    engine.options.updatePolicy === true,
-    prefixRenameIdsForPlan(stackName, currentState),
-    {
-      secretCorpora: deploySecretCorpora(engine, diffResolverContext.recordedSecretValues),
-      parameterText: numberParameterText(effectiveTemplate, engine.options.parameters),
-      ...(engine.noEchoRun.noEchoConditions !== undefined && {
-        conditions: engine.noEchoRun.noEchoConditions,
+      diffLogMasker(
+        engine.secretsRun,
+        engine.maskingDeps(),
+        diffResolverContext.recordedSecretValues,
+        effectiveTemplate,
+        parameterValues,
+        currentState.resources
+      ),
+      forcedReplacementIds(
+        recreateTargetIdsFor(engine.options.recreateTargets, stackName),
+        replaceResourceIdsFor(engine.options.replaceResources, stackName)
+      ),
+      maskedInputs,
+      engine.options.refusalRecovery,
+      noEchoDiffComparison(
+        engine.noEchoRun,
+        engine.noEchoDeps(),
+        currentState.resources,
+        effectiveTemplate,
+        conditions,
+        parameterValues,
+        stackName
+      ),
+      {
+        ...(engine.options.inheritedReferenceProvenance && {
+          inherited: engine.options.inheritedReferenceProvenance,
+        }),
+        crossStackOutputs: crossStackOutputProvenanceSource(
+          crossStackReads,
+          engine.recordedImports,
+          engine.stateBackend
+        ),
+      },
+      unionOfRows(forcedNestedChildRuns, unfinishedChildren),
+      engine.options.updatePolicy === true,
+      prefixRenameIdsForPlan(stackName, currentState),
+      {
+        secretCorpora: deploySecretCorpora(engine, diffResolverContext.recordedSecretValues),
+        parameterText: numberParameterText(effectiveTemplate, engine.options.parameters),
+        ...(engine.noEchoRun.noEchoConditions !== undefined && {
+          conditions: engine.noEchoRun.noEchoConditions,
+        }),
+      },
+      undefined,
+      engine.options.pinCcApi?.stackName === stackName
+        ? engine.options.pinCcApi.logicalIds
+        : undefined
+    );
+  };
+  const { earlier } = engine;
+  const said = new Set<string>(unsent?.reported);
+  const settling = (resources: Record<string, ResourceState>) => ({
+    resources,
+    template: effectiveTemplate,
+    conditions,
+    resolve: diffResolveFn,
+    asSent: (node: unknown) => earlierValueOf(earlier!, resources, stackName, node),
+    ...(engine.options.dryRun !== true && {
+      saved: (key: string, node: unknown) =>
+        savedValueOf(engine, {
+          stackName,
+          template: effectiveTemplate,
+          parameterValues,
+          conditions,
+          resources,
+          key,
+          node,
+        }),
+    }),
+    sources: maskedInputSourcesForDiff,
+    noEcho: noEchoPositionSources(engine.noEchoRun, resources, effectiveTemplate, conditions),
+    publicReferences: () => maskedInputs?.publicReferences,
+    region: engine.stackRegion,
+    said,
+    warn: (line: string) => engine.logger.warn(line),
+  });
+  if (earlier !== undefined) {
+    Object.assign(earlier, {
+      loaded: loaded!,
+      settle: (resources, logicalId, key, value) =>
+        settle(settling(resources), logicalId, key, value),
+      ...(engine.options.dryRun !== true && {
+        warnOfHiddenText: (resources, logicalId) =>
+          warnOfHiddenText(
+            { ...settling(resources), calculator: diffCalculator },
+            logicalId,
+            loaded![logicalId],
+            (node) =>
+              heldNoEchoReadBy(node, engine.noEchoRun.heldReferences.texts, conditions).length > 0
+          ),
       }),
-    },
-    undefined,
-    engine.options.pinCcApi?.stackName === stackName
-      ? engine.options.pinCcApi.logicalIds
-      : undefined
-  );
+    } satisfies Partial<EarlierRun>);
+  }
+  const changes: Map<string, ResourceChange> =
+    earlier === undefined
+      ? await compare(diffCalculator)
+      : await changesSinceEarlier({
+          ...settling(currentState.resources),
+          earlier: async () => {
+            const { changes: planned } = await withLogMuted(() =>
+              calculateDeployDiff(earlier.engine, {
+                stackName,
+                currentState: { ...currentState, resources: structuredClone(loaded!) },
+                effectiveTemplate: earlier.template,
+                parameterValues: earlier.parameterValues,
+                conditions: earlier.conditions,
+                clock: { lap: () => undefined },
+              })
+            );
+            earlier.changes = planned;
+            return planned;
+          },
+          calculator: diffCalculator,
+          now: compare,
+        });
+  for (const [logicalId, { changeType }] of changes) {
+    if (changeType === 'NO_CHANGE')
+      await earlier?.warnOfHiddenText?.(currentState.resources, logicalId);
+  }
   planResentUpdates(changes, effectiveTemplate, engine.replacementRun.resentUpdates);
   markUnfinishedChildRuns(changes, unfinishedChildren);
   const expectedChildTags = await settleStackTagChildRuns({

@@ -1,4 +1,8 @@
-import { recordedSecrecyOf, type RecordedSecrecySource } from './recorded-secrecy.js';
+import {
+  recordedSecrecyOf,
+  type RecordedSecrecySource,
+  valueMentionsDynamicReference,
+} from './recorded-secrecy.js';
 import { isPlainObject } from './rules.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { dynamicReferenceTokens } from './redact-path/reference-tokens.js';
@@ -31,25 +35,28 @@ const PSEUDO_PARAMETER = /^AWS::/;
  */
 export function composedOfTemplateText(
   node: unknown,
+  template?: { Mappings?: unknown } | undefined,
   isPublic: (parameter: string) => boolean = () => false
 ): boolean {
+  const composed = (part: unknown): boolean => composedOfTemplateText(part, template, isPublic);
   if (typeof node === 'string') return dynamicReferenceTokens(node).length === 0;
   if (node === null || typeof node !== 'object') return true;
-  if (Array.isArray(node)) return node.every((item) => composedOfTemplateText(item, isPublic));
+  if (Array.isArray(node)) return node.every(composed);
   const key = dispatchedIntrinsicKeyOf(node);
-  if (key === undefined) {
-    return Object.values(node).every((item) => composedOfTemplateText(item, isPublic));
-  }
+  if (key === undefined) return Object.values(node).every(composed);
   const args = (node as Record<string, unknown>)[key];
   if (key === 'Ref') {
     return typeof args === 'string' && (PSEUDO_PARAMETER.test(args) || isPublic(args));
   }
-  if (key === 'Fn::Sub') return subComposedOfTemplateText(args, isPublic);
-  return COMPOSING_INTRINSICS.has(key) && composedOfTemplateText(args, isPublic);
+  if (key === 'Fn::Sub') return subComposedOfTemplateText(args, composed, isPublic);
+  // An entry may hold a reference.
+  if (key === 'Fn::FindInMap' && valueMentionsDynamicReference(template?.Mappings)) return false;
+  return COMPOSING_INTRINSICS.has(key) && composed(args);
 }
 
 function subComposedOfTemplateText(
   args: unknown,
+  composed: (part: unknown) => boolean,
   isPublic: (parameter: string) => boolean
 ): boolean {
   const [text, variables] = Array.isArray(args) ? args : [args, undefined];
@@ -63,7 +70,7 @@ function subComposedOfTemplateText(
     if (Object.hasOwn(bound, name) || isPublic(name)) continue;
     if (!PSEUDO_PARAMETER.test(name) || name.includes('.')) return false;
   }
-  return Object.values(bound).every((item) => composedOfTemplateText(item, isPublic));
+  return Object.values(bound).every(composed);
 }
 
 /**

@@ -672,6 +672,22 @@ describe('parseRollbackJournal refuses a malformed operation (issue #3140)', () 
     ).toContain('updatedViaSdk is only valid on an UPDATE.');
   });
 
+  it('accepts sentAsChanged as a list of names on an UPDATE only', () => {
+    const update = { ...op, changeType: 'UPDATE', previousState: { physicalId: 'p' } };
+    expect(
+      parseRollbackJournal(journalWith([], [{ ...update, sentAsChanged: ['A'] }]), 'S').segments[0]!
+        .failedOperations![0]
+    ).toMatchObject({ sentAsChanged: ['A'] });
+    for (const sentAsChanged of ['A', [1]]) {
+      expect(messageOf(journalWith([], [{ ...update, sentAsChanged }]))).toContain(
+        'sentAsChanged must be a list of strings when present'
+      );
+    }
+    expect(
+      messageOf(journalWith([], [{ ...update, changeType: 'CREATE', sentAsChanged: [] }]))
+    ).toContain('sentAsChanged is only valid on an UPDATE.');
+  });
+
   // go-to-k/cdkd#4604: the pair lets the classifier delete an orphan beside
   // the record it names, so a value outside the engine's shape is planted.
   it('refuses a planted replacedPhysicalId / replacedResourceType pair', () => {

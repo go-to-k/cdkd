@@ -76,7 +76,12 @@ function recordProvenanceOfResolution(
   const versions: ReadonlyArray<string | undefined> =
     recorded !== undefined && recorded.length > 0 ? recorded : [version];
   for (const one of versions) {
-    const resolution = { region, version: one, route };
+    const resolution = {
+      region,
+      version: one,
+      route,
+      ...(context.provenanceThroughParameter === true && { throughParameter: true as const }),
+    };
     if (context.recordedSecretValues !== undefined) {
       recordReferenceResolution(context.recordedSecretValues, token, resolution);
     }

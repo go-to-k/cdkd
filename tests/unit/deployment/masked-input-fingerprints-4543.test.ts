@@ -142,11 +142,11 @@ describe('parameterInputsFor', () => {
     });
     // Supplied but never classified (a rollback replay): kept as written,
     // whatever the value.
-    expect(parameterInput('Embeds')).toEqual({ kind: 'secret' });
-    expect(parameterInput('Supplied')).toEqual({ kind: 'secret' });
+    expect(parameterInput('Embeds')).toEqual({ kind: 'secret', passed: true });
+    expect(parameterInput('Supplied')).toEqual({ kind: 'secret', passed: true });
     // Equal to the Default, but PASSED: comparing it with the Default would
     // let the hash confirm "the passed value equals the Default".
-    expect(parameterInput('AtDefault')).toEqual({ kind: 'secret' });
+    expect(parameterInput('AtDefault')).toEqual({ kind: 'secret', passed: true });
     // Not supplied at all: the child's Default, template text, is a value.
     expect(parameterInput('Own')).toEqual({ kind: 'value', value: 'own' });
     // A supplied value with no Default to equal is supplied too.
@@ -157,7 +157,7 @@ describe('parameterInputsFor', () => {
         nestedChild: true,
         supplied: { NoDefault: 'plain' },
       }).parameterInput('NoDefault')
-    ).toEqual({ kind: 'secret' });
+    ).toEqual({ kind: 'secret', passed: true });
     // A class map that lacks the name is no class either.
     expect(
       parameterInputsFor({
@@ -167,7 +167,7 @@ describe('parameterInputsFor', () => {
         supplied: { Supplied: 'other' },
         passedClasses: new Map([['Other', 'clean']]),
       }).parameterInput('Supplied')
-    ).toEqual({ kind: 'secret' });
+    ).toEqual({ kind: 'secret', passed: true });
     // Outside a nested child (`cdkd deploy`'s own parameters) it is an input.
     expect(
       parameterInputsFor({
@@ -723,7 +723,7 @@ describe('review-round pins (go-to-k/cdkd#4543)', () => {
         nestedChild: true,
         supplied: { NoDefault: 'null' },
       }).parameterInput('NoDefault')
-    ).toEqual({ kind: 'secret' });
+    ).toEqual({ kind: 'secret', passed: true });
   });
 });
 
@@ -803,12 +803,12 @@ describe('classifyPassedParameters (go-to-k/cdkd#4543)', () => {
       ]),
     });
     expect(parameterInput('A')).toEqual({ kind: 'value', value: 'a' });
-    expect(parameterInput('B')).toEqual({ kind: 'secret' });
+    expect(parameterInput('B')).toEqual({ kind: 'secret', passed: true });
     // Passed but missing from the parent's classes: kept as written.
-    expect(parameterInput('C')).toEqual({ kind: 'secret' });
-    expect(parameterInput('Pw')).toEqual({ kind: 'secret' });
+    expect(parameterInput('C')).toEqual({ kind: 'secret', passed: true });
+    expect(parameterInput('Pw')).toEqual({ kind: 'secret', passed: true });
     // Passed equal to the Default but not classified: kept as written as well.
-    expect(parameterInput('AtDefault')).toEqual({ kind: 'secret' });
+    expect(parameterInput('AtDefault')).toEqual({ kind: 'secret', passed: true });
     // Classified unknown: not compared.
     expect(parameterInput('Unread')).toEqual({ kind: 'unknown' });
     // Not passed: the Default, template text, is a value.

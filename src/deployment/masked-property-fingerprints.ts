@@ -22,6 +22,9 @@ export {
   classifyPassedParameters,
   notePassedVersions,
   recordPassedParameterClasses,
+  passedParameterTextsFor,
+  passedParameterTextsOf,
+  recordPassedParameterTexts,
   passedParameterClassesOf,
 } from './masked-property-fingerprints/nested-outputs.js';
 export type {
@@ -60,12 +63,15 @@ export type { StaleLeafInputsVerdict } from './masked-property-fingerprints/stal
 export {
   lacksValueText,
   maskedSpelledFingerprintsFor,
+  provesSameReferences,
+  readsOtherInputs,
   spelledReferencesVerdict,
   holdsSameReferenceText,
   passedTextVerdict,
   passedVersionsOf,
   valueTextVerdict,
   withSpelledBackfill,
+  unrecordedReferencesNote,
 } from './masked-property-fingerprints/spelled-references.js';
 export {
   maskedPropertyReferenceFingerprintsOf,

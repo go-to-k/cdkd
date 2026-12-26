@@ -348,24 +348,24 @@ describe('drift --revert of a key AWS holds at the value the deploy sent (go-to-
   });
 
   describe('a masked position is never compared', () => {
-    it('a NoEcho leaf of the key reverts as before', async () => {
+    it('a NoEcho leaf of the key is not sent, though its baseline holds it in clear', async () => {
       const { sent } = await runDrift(
         stateOf({ noEchoLeaves: [[KIND]] }),
         ['--revert', '--yes'],
         { DeliveryStreamName: 'drifted', [KIND]: SENT }
       );
       expect(logLines.join('\n')).not.toContain(REASON);
-      expect(sent).toHaveLength(1);
+      expect(sent).toEqual([]);
     });
 
-    it('an observed masked leaf of the key reverts as before', async () => {
+    it('an observed masked leaf of the key is not sent, though its baseline holds it in clear', async () => {
       const { sent } = await runDrift(
         stateOf({ observedMaskedLeaves: [[KIND]] }),
         ['--revert', '--yes'],
         { DeliveryStreamName: 'drifted', [KIND]: SENT }
       );
       expect(logLines.join('\n')).not.toContain(REASON);
-      expect(sent).toHaveLength(1);
+      expect(sent).toEqual([]);
     });
   });
 

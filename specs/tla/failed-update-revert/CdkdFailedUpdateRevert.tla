@@ -87,7 +87,9 @@
                     (accepted-writes.ts#noteAcceptedCall), and the journal
                     carries it, so the rollback undoes what was sent and the
                     next deploy sends again
-                    (resent-updates.ts#updatesToResend); before, only a
+                    (resent-updates.ts#updatesToResend), also a property
+                    masked on both sides that the journal lists as sent
+                    (go-to-k/cdkd#9209, pinned by unit tests); before, only a
                     provider that marked its own keys was reverted.  `uns`
                     stands for that note here.  CustomRoute: a custom
                     resource, noted once its handler was called; the same

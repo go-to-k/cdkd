@@ -1,3 +1,5 @@
+import { carriesResolvedSecret } from '../../../provisioning/custom-resource-secure-references.js';
+import type { RecordedSecretValues } from '../../secret-redaction.js';
 import { freshNoEchoParameters } from '../masking.js';
 import { noEchoValueAndSplitPieceBag } from '../masking.js';
 import { poisonRenderedSpellingsCollidingIn } from '../../intrinsic-resolver/parameter-secrets.js';
@@ -11,7 +13,18 @@ import { noteUnsourcedSecret } from '../../secret-redaction/masked-sources.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
-import { createNoEchoValueMacs, passedSecretParametersOf } from '../../noecho-value-macs.js';
+import { resolveNoEchoText } from '../../intrinsic-resolver/held-references.js';
+import {
+  heldNoEchoReadBy,
+  heldNoEchoTexts,
+  holdsSecureReference,
+} from '../../held-noecho-references.js';
+import {
+  createNoEchoValueMacs,
+  noEchoMacsOfTexts,
+  passedSecretParametersOf,
+} from '../../noecho-value-macs.js';
+import { textForm } from '../../encoded-reference-text.js';
 
 export async function resolveDeployParameters(
   engine: DeployEngine,
@@ -33,6 +46,19 @@ export async function resolveDeployParameters(
   engine.logger.debug(
     safeMsg`Resolved ${Object.keys(parameterValues).length} parameters: ${Object.keys(parameterValues).join(', ')}`
   );
+  await resolveHeldNoEcho(engine, template, parameterValues);
+  return {
+    parameterValues,
+    backfillNoEchoValues: settleParameters(engine, template, parameterValues),
+  };
+}
+
+/** Derives what the run keeps of the bound parameters. */
+export function settleParameters(
+  engine: DeployEngine,
+  template: CloudFormationTemplate,
+  parameterValues: Record<string, unknown>
+): ReturnType<typeof noEchoParameterValueSeed> {
   poisonRenderedSpellingsCollidingIn(template, parameterValues, engine.options.inheritedSecrets);
   engine.noEchoRun.inheritedNoEchoParameters = new Set([
     ...(freshNoEchoParameters(engine.maskingDeps(), parameterValues) ?? []),
@@ -56,11 +82,81 @@ export async function resolveDeployParameters(
     nestedChild: engine.options.parentStackInfo !== undefined,
     supplied: engine.options.parameters,
     passedClasses: engine.options.passedParameterClasses,
+    passedTexts: engine.options.passedParameterTexts,
   });
   engine.secretsRun.fingerprintChildTemplates = childTemplateLoader(
     getCurrentNestedStackContext()?.nestedTemplates
   );
-  return { parameterValues, backfillNoEchoValues };
+  return backfillNoEchoValues;
+}
+
+/** Reads the values. Never throws: a resource that needs an unread one does. */
+async function readHeldNoEcho(
+  engine: DeployEngine,
+  template: CloudFormationTemplate,
+  own: ReadonlyMap<string, unknown>
+): Promise<{ values: Map<string, unknown>; failed: Map<string, Error>; secure: string[] }> {
+  const values = new Map<string, unknown>();
+  const failed = new Map<string, Error>();
+  const secure: string[] = [];
+  // A parameter that only a condition reads is compared as text.
+  const read = heldNoEchoReadBy([template.Resources, template.Outputs], own, undefined);
+  await Promise.all(
+    read.map(async (name) => {
+      const context = { template, resources: {} };
+      const secrets: RecordedSecretValues = new Map();
+      try {
+        values.set(
+          name,
+          await resolveNoEchoText(engine.resolver, name, own.get(name), context, secrets)
+        );
+        // `ssm` also names a SecureString.
+        if (carriesResolvedSecret(secrets)) secure.push(name);
+      } catch (error) {
+        failed.set(name, error as Error);
+      }
+    })
+  );
+  return { values, failed, secure };
+}
+
+async function resolveHeldNoEcho(
+  engine: DeployEngine,
+  template: CloudFormationTemplate,
+  parameterValues: Record<string, unknown>
+): Promise<void> {
+  const nested = engine.options.parentStackInfo !== undefined;
+  const own = heldNoEchoTexts(
+    template,
+    parameterValues,
+    nested ? (engine.options.parameters ?? {}) : undefined
+  );
+  const passed = engine.options.passedHeldTexts;
+  if (own.size === 0 && passed === undefined) return;
+  const { values, failed, secure } =
+    engine.options.dryRun === true
+      ? { values: new Map<string, unknown>(), failed: new Map<string, Error>(), secure: [] }
+      : await readHeldNoEcho(engine, template, own);
+  for (const [name, value] of values) parameterValues[name] = value;
+  engine.noEchoRun.heldReferences = {
+    own,
+    texts: new Map([...(passed?.texts ?? []), ...own]),
+    failed,
+    secure: new Set([
+      ...(passed?.secure ?? []),
+      ...[...own].filter(([, text]) => holdsSecureReference(text)).map(([name]) => name),
+      ...secure,
+    ]),
+  };
+}
+
+/** What conditions and rules compare: the text of this stack's own parameters. */
+export function parametersForConditions(
+  engine: DeployEngine,
+  parameterValues: Record<string, unknown>
+): Record<string, unknown> {
+  const { own } = engine.noEchoRun.heldReferences;
+  return own.size === 0 ? parameterValues : { ...parameterValues, ...Object.fromEntries(own) };
 }
 
 export function setUpRunValueMacs(
@@ -88,10 +184,48 @@ export function setUpRunValueMacs(
     template,
     parameterValues,
     inherited: engine.noEchoRun.inheritedNoEchoParameters,
+    heldTexts: engine.noEchoRun.heldReferences.texts,
+    passedTexts: new Map(
+      [...(engine.options.passedParameterTexts ?? [])].filter(
+        ([name]) => engine.options.passedParameterClasses?.get(name) === 'held'
+      )
+    ),
     passedSecret: engine.noEchoRun.passedSecretParameters,
     stackName,
     region: engine.stackRegion,
     stackInstanceId: () => currentState.stackInstanceId,
     logger: engine.logger,
   });
+  engine.noEchoRun.passedTextMacs = async (names) => {
+    const passed = engine.options.passedParameterTexts ?? new Map<string, unknown>();
+    const texts = await passedReferenceTexts(passed, names, template);
+    return texts.size === 0
+      ? undefined
+      : noEchoMacsOfTexts(texts, {
+          stackName,
+          region: engine.stackRegion,
+          stackInstanceId: () => currentState.stackInstanceId,
+          logger: engine.logger,
+        });
+  };
+}
+
+/** What an earlier parent handed down for `names`: the text of a reference, not its value. */
+async function passedReferenceTexts(
+  passed: ReadonlyMap<string, unknown>,
+  names: readonly string[],
+  template: CloudFormationTemplate
+): Promise<Map<string, unknown>> {
+  const texts = new Map<string, unknown>();
+  for (const name of names) {
+    if (!passed.has(name)) continue;
+    const text = await textForm(passed.get(name), {
+      template,
+      conditions: undefined,
+      parameter: () => undefined,
+      resolve: () => Promise.reject(new Error('not known here')),
+    }).catch(() => undefined);
+    if (text !== undefined) texts.set(name, text.value);
+  }
+  return texts;
 }

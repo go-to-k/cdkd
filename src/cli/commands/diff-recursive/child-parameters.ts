@@ -142,6 +142,7 @@ export async function resolveChildStackParameters(
   },
   crossStackPreview?: CrossStackPreview,
   movedKeys?: Set<string>,
+  asEarlier?: true,
   previewedSsm?: SsmWriteLookup
 ): Promise<Record<string, unknown>> {
   const rawParams = parentStackRow.Properties?.['Parameters'];
@@ -191,6 +192,7 @@ export async function resolveChildStackParameters(
         // Secret dynamic references stay unresolved, or the diff prints plaintext; child state
         // also stores the expressions.
         skipDynamicReferences: true,
+        ...(asEarlier && { keepHeldText: 'as-sent' as const }),
         skippedSecretReferences,
         ...(inheritedStandIns && { secretStandInTokens: inheritedStandIns }),
         ...(attributeHealer && { attributeHealer }),

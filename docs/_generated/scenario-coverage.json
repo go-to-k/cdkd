@@ -3476,6 +3476,11 @@
       ]
     },
     {
+      "name": "parameter-held-reference",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "parameters",
       "annotated": true,
       "scenarios": []
@@ -5903,6 +5908,7 @@
     "opensearch-domain-removal-replace",
     "orphan-getatt-takeover",
     "orphan-replaced-resource",
+    "parameter-held-reference",
     "partial-create-handback",
     "pcs-cluster-serial-create",
     "perf-cross-backend-check",

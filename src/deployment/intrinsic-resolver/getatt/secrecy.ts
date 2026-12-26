@@ -1,5 +1,6 @@
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayMasked } from '../masking-display.js';
+import { rememberLogTwin } from '../masking.js';
 import { type RedactedAttributeRead, type ResolverContext } from '../support.js';
 import {
   carriesSecretMask,
@@ -7,6 +8,7 @@ import {
   recordFreshNoEchoValuesIn,
   MIN_NEEDLE_LENGTH,
   recordLogOnlyValue,
+  SECRET_MASK,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
 import { noteFreshSecretEcho } from './secret-echo.js';
@@ -96,6 +98,12 @@ export function noteAttributeSecrecy(
   if (attributeIsDeclared && context.recordedSecretValues) {
     const publicTokens = publicNoEchoTokens(resolver, context, logicalId);
     recordFreshNoEchoValuesIn(value, context.recordedSecretValues, undefined, publicTokens);
+    // Too short for a needle: only its log twin hides it.
+    for (const leaf of wholeStringLeavesOf(value)) {
+      if (leaf !== '' && leaf.length < MIN_NEEDLE_LENGTH && !publicTokens.has(leaf)) {
+        rememberLogTwin(resolver, context, leaf, SECRET_MASK);
+      }
+    }
     // Masked by the `NoEcho` rules: the note is for a reader that cuts a piece of it.
     const custom = isCustomResourceType(resourceTypeOf(logicalId, context));
     const secret = [...wholeStringLeavesOf(value)].filter(

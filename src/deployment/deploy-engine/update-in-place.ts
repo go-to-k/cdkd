@@ -281,6 +281,7 @@ export async function updateInPlace(
       noEchoOnlyForProvider.delete(key);
     }
   }
+  engine.replacementRun.sentAsChanged.set(logicalId, [...changedForProvider].sort());
   // prettier-ignore
   const { unsettled, context: readdContext } = withPendingRemovalReadds(unsettledPropertiesOf(currentResource), currentResource, updateProps, updateDecision.provisionedBy);
   const unsettledItems = unsettledItemsOf(currentResource);

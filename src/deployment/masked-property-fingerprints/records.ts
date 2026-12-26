@@ -41,7 +41,8 @@ export type BindingFingerprinter = InputFingerprinter & {
   /** The producer properties `legacy` does not cover. */
   repeats(key: string): Promise<readonly RepeatedProperty[]>;
   form(key: string): Promise<unknown>;
-  concrete(key: string): Promise<boolean>;
+  /** `textsCompared`: the caller knows the reference texts the property reads did not move. */
+  concrete(key: string, textsCompared?: boolean): Promise<boolean>;
   /** Digests of the reference texts the property's kept inputs stood for. */
   spelled(key: string): Promise<SpelledTexts | undefined>;
   passedSecretBinding(
@@ -60,7 +61,8 @@ export type BindingFingerprinter = InputFingerprinter & {
  */
 export type PassedSecretVerdict = 'n/a' | 'confirmed' | 'changed' | 'none' | UnverifiedPassedSecret;
 
-export type UnverifiedPassedSecret = 'absent' | 'unavailable' | 'unusable';
+/** `'text'`: the record's MAC is of the reference's text, which names the same reference. */
+export type UnverifiedPassedSecret = 'text' | 'absent' | 'unavailable' | 'unusable';
 
 /**
  * `'unproven'`: an older cdkd's stamp does not tell whether the producer moved. `'rewritten'`: the
@@ -71,7 +73,12 @@ export type UnverifiedValue = UnverifiedPassedSecret | 'none' | 'unproven' | 're
 export function isUnverifiedPassedSecret(
   verdict: PassedSecretVerdict
 ): verdict is UnverifiedPassedSecret {
-  return verdict === 'absent' || verdict === 'unavailable' || verdict === 'unusable';
+  return (
+    verdict === 'text' ||
+    verdict === 'absent' ||
+    verdict === 'unavailable' ||
+    verdict === 'unusable'
+  );
 }
 
 function propertyOf(
@@ -139,9 +146,9 @@ export function inputFingerprinter(
       const walked = await walk(key);
       return walked?.proven === true ? walked.fingerprint : undefined;
     },
-    concrete: async (key: string) =>
+    concrete: async (key: string, textsCompared = true) =>
       Object.hasOwn(templateProps, key) &&
-      (await everyOtherInputConcrete(templateProps[key], sources)),
+      (await everyOtherInputConcrete(templateProps[key], sources, textsCompared)),
     passedSecretBinding,
     passedSecretVerdict: async (key: string, record: unknown): Promise<PassedSecretVerdict> => {
       if (secretResendOf(record, key) !== undefined) return 'changed';
@@ -498,9 +505,26 @@ export function withRebaselinedFingerprints<T extends object>(
     else next.push([key, value]);
     changed = true;
   }
-  return changed
-    ? { ...record, maskedPropertyInputFingerprints: Object.fromEntries(next) }
-    : record;
+  if (!changed) return record;
+  const references = (record as { maskedPropertyReferenceFingerprints?: unknown })
+    .maskedPropertyReferenceFingerprints;
+  return {
+    ...record,
+    maskedPropertyInputFingerprints: Object.fromEntries(next),
+    // Bound to the text alone until now: bound to the inputs, or the next diff finds none.
+    ...(isPlainObject(references) && {
+      maskedPropertyReferenceFingerprints: Object.fromEntries(
+        Object.entries(references).map(([key, value]) => {
+          const split = typeof value === 'string' ? splitReferenceFingerprint(value) : undefined;
+          return split !== undefined &&
+            Object.hasOwn(fingerprints, key) &&
+            split.binding === text.get(key)
+            ? [key, `${split.digest}+${fingerprints[key]}`]
+            : [key, value];
+        })
+      ),
+    }),
+  };
 }
 
 /**

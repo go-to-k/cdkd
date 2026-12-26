@@ -371,8 +371,10 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
         const input = sources.parameterInput(name);
         if (input.kind === 'unknown') throw new UnknownText();
         if (input.kind === 'value') return closedText(input.value);
-        if (input.spelled !== undefined) return closedText({ parameter: input.spelled });
-        const given = input.passed ?? own({ Ref: name });
+        if (input.spelled !== undefined && input.from === undefined) {
+          return closedText({ parameter: input.spelled });
+        }
+        const given = input.from ?? own({ Ref: name });
         passed.set(name, valueTextDigest(given));
         versions.push(given.versions);
         return given;

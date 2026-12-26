@@ -1,3 +1,5 @@
+import type { PassedHeldTexts } from '../held-noecho-references.js';
+import type { PassedParameterClass } from '../masked-property-fingerprints.js';
 import type { AssetRedirectMap } from '../../assets/asset-redirect.js';
 import type { UsedAssetLedger } from '../../assets/used-assets.js';
 import type { PreDeleteSnapshotClients } from '../../provisioning/final-snapshot.js';
@@ -67,10 +69,22 @@ export interface DeployEngineOptions {
     | undefined;
 
   /** A parameter missing here, or an absent map, is treated as possibly secret-derived. */
-  passedParameterClasses?: ReadonlyMap<string, 'clean' | 'secret' | 'unknown'>;
+  passedParameterClasses?: ReadonlyMap<string, PassedParameterClass>;
+
+  /**
+   * What the parent's template spells for each passed secret: references, never a value. Must always
+   * be overwritten for a child.
+   */
+  passedParameterTexts?: ReadonlyMap<string, unknown> | undefined;
 
   /** Must always be overwritten for a child, so a grandchild never inherits it. */
   passedNoEchoParameters?: ReadonlySet<string> | undefined;
+
+  /** The reference text behind parameters the parent resolved. Always overwritten for a child. */
+  passedHeldTexts?: PassedHeldTexts | undefined;
+
+  /** What an earlier cdkd would have handed this nested stack. Always overwritten for a child. */
+  earlier?: import('./earlier-run.js').EarlierOptions | undefined;
 
   inheritedProducerRegions?: (() => ProducerRegionEvidence) | undefined;
 

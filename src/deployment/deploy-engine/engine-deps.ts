@@ -245,6 +245,7 @@ export function resolverContextDeps(this: DeployEngine): ResolverContextDeps {
     runProducerRegionEvidence: () => this.runProducerRegionEvidence,
     runStackIdTail: () => this.runStackIdTail,
     signalReceiverStackId: () => this.signalReceiverStackId,
+    asEarlier: this.asEarlier,
   };
 }
 

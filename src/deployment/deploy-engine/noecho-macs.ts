@@ -2,10 +2,15 @@ import type { DeployEngine } from '../deploy-engine.js';
 import type { CloudFormationTemplate, UpdateContext } from '../../types/resource.js';
 import type { ResourceChange, ResourceState } from '../../types/state.js';
 import { onlyRechecks } from '../../analyzer/diff-calculator/in-place-promotion.js';
-import { NESTED_STACK_TYPE } from '../masked-property-fingerprints/input-walk.js';
 import { eachAttributeRead } from '../nested-output-reads.js';
 import { takenFnIfArms } from '../recreate-target-readers.js';
-import { noEchoParametersReadBy, type NoEchoPositionSources } from '../secret-redaction.js';
+import {
+  noEchoParametersReadBy,
+  type NoEchoPositionSources,
+  type RecordedSecretValues,
+} from '../secret-redaction.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../secret-redaction/nested-stack/parameter-tables.js';
+import { resolvedThroughParameter } from '../secret-redaction/reference-provenance.js';
 import type { BindingFingerprinter } from '../masked-property-fingerprints.js';
 import {
   noEchoMacInputBindingsOf,
@@ -66,7 +71,7 @@ export function unmovedNoEchoRows(
     takenFnIfArms(template.Resources[logicalId]?.Properties?.[key], conditions ?? {});
   const held = async (change: ResourceChange, key: string): Promise<boolean> => {
     const record = resources[change.logicalId];
-    if (change.resourceType !== NESTED_STACK_TYPE || record === undefined) return false;
+    if (change.resourceType !== NESTED_STACK_RESOURCE_TYPE || record === undefined) return false;
     const recorded = noEchoValueMacsOf(record).get(key);
     if (recorded === undefined || sources === undefined) return false;
     const value = taken(change.logicalId, key);
@@ -130,7 +135,11 @@ export async function noteReadersToSend(
   for (const id of readersOf.keys()) {
     const change = changes.get(id)!;
     const takesNoEcho = change.propertyChanges?.some((row) => row.noEchoPromoted === true) === true;
-    if (change.resourceType !== NESTED_STACK_TYPE || !takesNoEcho || (await unmoved(change))) {
+    if (
+      change.resourceType !== NESTED_STACK_RESOURCE_TYPE ||
+      !takesNoEcho ||
+      (await unmoved(change))
+    ) {
       continue;
     }
     const all = new Set<string>();
@@ -162,6 +171,22 @@ export function noEchoMacCover(
     cover.set(key, new Set(parameters));
   }
   return cover;
+}
+
+/**
+ * A nested stack is entered where its parameters read a reference through a parameter or a
+ * mapping: only a resource in it tells whether a rotated value is sent.
+ */
+export function boundCover(
+  resourceType: string,
+  secrets: RecordedSecretValues | undefined,
+  cover: ReadonlyMap<string, ReadonlySet<string>>
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const enters =
+    resourceType === NESTED_STACK_RESOURCE_TYPE &&
+    secrets !== undefined &&
+    resolvedThroughParameter(secrets);
+  return enters ? new Map() : cover;
 }
 
 export async function noEchoMacInputBindingsFor(

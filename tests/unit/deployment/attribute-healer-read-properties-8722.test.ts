@@ -4,6 +4,7 @@
  * run, never throwing; `undefined` for a Cloud Control record, a provider
  * without the read, a resource gone, or a failed read.
  */
+import { NO_HELD_NOECHO } from '../../../src/deployment/held-noecho-references.js';
 import { describe, it, expect, vi } from 'vite-plus/test';
 
 vi.mock('../../../src/deployment/intrinsic-function-resolver.js', async (importOriginal) => ({
@@ -161,7 +162,7 @@ describe('the deploy engine context hands the property read on (#8722)', () => {
       stateBackend: {},
       resolver: { resolve: vi.fn() },
       secretsRun: () => ({}),
-      noEchoRun: () => ({}),
+      noEchoRun: () => ({ heldReferences: NO_HELD_NOECHO }),
       healBaseline: () => ({}),
       attributeHealer: () => ({ heal: vi.fn(), readProperties }),
       recordedImports: () => [],

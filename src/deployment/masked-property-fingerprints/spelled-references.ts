@@ -3,13 +3,18 @@
  * secret moves only the text hashed here.
  */
 import type { ResourceState } from '../../types/state.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
-import { boundSpelledFingerprints, SPELLED_FINGERPRINT_PREFIX } from './core.js';
+import {
+  boundSpelledFingerprints,
+  SPELLED_FINGERPRINT_PREFIX,
+  splitInputFingerprint,
+} from './core.js';
 import { isPlainObject } from './input-walk.js';
-import type { SpelledTexts } from './nested-outputs.js';
+import { isUnnamed, type SpelledTexts } from './nested-outputs.js';
 import { PASSED_TEXT_MARK, VALUE_TEXT_MARK, valueTextDigest } from './value-text.js';
 import {
   type BindingFingerprinter,
@@ -19,6 +24,16 @@ import {
 
 /** `'unrecorded'`: an older cdkd wrote the record, so nothing tells which secret it was sent with. */
 export type SpelledVerdict = 'same' | 'moved' | 'unrecorded';
+
+const digestsOf = (entry: string | undefined): string[] =>
+  entry?.slice(SPELLED_FINGERPRINT_PREFIX.length).split('+')[0]!.split(',') ?? [];
+
+/** Without the digests of the whole value, which a record of an earlier cdkd lacks. */
+const referencesOf = (entry: string | undefined): string[] =>
+  digestsOf(entry).filter(
+    (digest) =>
+      digest !== '' && !digest.startsWith(VALUE_TEXT_MARK) && !digest.startsWith(PASSED_TEXT_MARK)
+  );
 
 async function textsOf(
   key: string,
@@ -112,11 +127,8 @@ export async function lacksValueText(
 }
 
 function recordedDigests(record: unknown, key: string): string[] | undefined {
-  return maskedPropertySpelledFingerprintsOf(record)
-    .get(key)
-    ?.slice(SPELLED_FINGERPRINT_PREFIX.length)
-    .split('+')[0]!
-    .split(',');
+  const entry = maskedPropertySpelledFingerprintsOf(record).get(key);
+  return entry === undefined ? undefined : digestsOf(entry);
 }
 
 export async function maskedSpelledFingerprintsFor(
@@ -147,11 +159,55 @@ export async function spelledReferencesVerdict(
   fingerprinter: InputFingerprinter | undefined
 ): Promise<SpelledVerdict> {
   const now = await textsOf(key, fingerprinter);
-  if (now === undefined) return 'same';
+  if (now === undefined || referencesOf(now.entry).every(isUnnamed)) return 'same';
   const sent = recordedDigests(record, key);
-  if (sent === undefined) return now.used.length === 0 ? 'same' : 'unrecorded';
+  if (sent === undefined) return 'unrecorded';
   if (now.value?.closed === true && sent.includes(now.value.digest)) return 'same';
-  return now.used.every((digest) => sent.includes(digest)) ? 'same' : 'moved';
+  return now.used.every((input) => sent.includes(input.digest) || sent.includes(input.unnamed))
+    ? 'same'
+    : 'moved';
+}
+
+/** Whether the record names every reference the property reads now, and no other input moved. */
+export function provesSameReferences(
+  record: unknown,
+  key: string,
+  entry: string | undefined
+): boolean {
+  const recorded = maskedPropertySpelledFingerprintsOf(record).get(key);
+  if (entry === undefined || recorded === undefined || referencesOf(entry).some(isUnnamed)) {
+    return false;
+  }
+  const inputOf = (text: string): string => text.slice(text.indexOf('+'));
+  return (
+    inputOf(recorded) === inputOf(entry) &&
+    referencesOf(recorded).join(',') === referencesOf(entry).join(',')
+  );
+}
+
+/** Reads nothing for a record that this version did not write. */
+export async function readsOtherInputs(
+  record: unknown,
+  key: string,
+  fingerprinter: InputFingerprinter
+): Promise<boolean> {
+  if (!maskedPropertySpelledFingerprintsOf(record).has(key)) return false;
+  if ((await spelledReferencesVerdict(record, key, fingerprinter)) === 'moved') return true;
+  const now = await fingerprinter(key).catch(() => undefined);
+  const before = maskedPropertyInputFingerprintsOf(record).get(key)!;
+  return (
+    now !== undefined && splitInputFingerprint(now).input !== splitInputFingerprint(before).input
+  );
+}
+
+/** `updated`: the resource is sent in this deploy, with the property as it is now. */
+export function unrecordedReferencesNote(logicalId: string, key: string, updated: boolean): string {
+  return (
+    safeMsg`${logicalId}: ${key} is recorded masked by a cdkd version that did not record which secret its inputs refer to, so it cannot be proven unchanged and is ` +
+    (updated
+      ? 'not shown as a change. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, the update planned for this resource sends that change too.'
+      : "treated as unchanged. If a parameter, a mapping entry or an import it reads was pointed at another secret since the last deploy, that change is not sent: edit the property's expression in the template to send it. A deploy records the references, and changes made after that deploy are sent.")
+  );
 }
 
 /** Adds the entries an older record lacks, so the next move is seen. Sends nothing. */

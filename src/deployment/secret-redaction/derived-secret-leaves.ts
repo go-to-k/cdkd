@@ -16,6 +16,7 @@ import {
   readsNoEchoSource,
   valueAtCoordinate,
 } from './noecho-leaves.js';
+import { carriesHeldReference } from './held-lists.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { holdsMaskLeaf } from './recorded-secrecy.js';
 import { selectedIndex } from './repeated-property.js';
@@ -83,7 +84,8 @@ export function derivesTransformedSecret(source: unknown, secrets: RecordedSecre
       Object.hasOwn(SECRET_OPERAND_ROLES, key) &&
       SECRET_OPERAND_ROLES[key] === 'transforms' &&
       (secretReferencesConsumedBy(secrets, node).size > 0 ||
-        secretEchoOf(secrets, node) !== undefined)
+        secretEchoOf(secrets, node) !== undefined) &&
+      !((key === 'Fn::FindInMap' || key === 'Fn::Split') && carriesHeldReference(node, secrets))
     ) {
       return true;
     }

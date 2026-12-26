@@ -121,15 +121,20 @@ export class ReplacementRunState {
   /** SDK-route updates that sent no delete: the provider never removes the resource it updates. */
   readonly sdkUpdates = new Set<string>();
 
+  /** The properties each in-place update sends as changed. */
+  readonly sentAsChanged = new Map<string, readonly string[]>();
+
   /** The journal fields saying what a failed UPDATE may have done to the recorded resource. */
   updateAttemptFields(
     logicalId: string
-  ): Pick<FailedOperation, 'replacementAttempt' | 'updatedViaSdk'> {
+  ): Pick<FailedOperation, 'replacementAttempt' | 'updatedViaSdk' | 'sentAsChanged'> {
     const attempt = this.replacementAttempts.get(logicalId);
+    const changed = this.sentAsChanged.get(logicalId);
     return {
       ...(attempt !== undefined &&
         !this.oldDeletedBeforeCreate.has(logicalId) && { replacementAttempt: attempt }),
       ...(this.sdkUpdates.has(logicalId) && { updatedViaSdk: true as const }),
+      ...(changed !== undefined && { sentAsChanged: [...changed] }),
     };
   }
 

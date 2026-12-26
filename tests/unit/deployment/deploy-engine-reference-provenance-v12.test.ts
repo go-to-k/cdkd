@@ -769,9 +769,24 @@ describe('the one-time migration capture (v11 -> v12)', () => {
     // Names the record, never the token.
     expect(warnings.join('\n')).not.toContain('{{resolve:');
     secret.calls = 0;
+    log.warn.length = 0;
+    // An empty entry is also what a cdkd that sent a parameter's reference as text left: said once.
     const second = await deploy({ state: run.last, outputs: false });
     expect(secret.calls).toBe(0);
-    expect(second.saves).toBe(0);
+    expect(second.calls).toEqual([]);
+    expect(second.saves).toBe(1);
+    const doubts = log.warn.filter((m) => m.includes('AWS may hold the text of a {{resolve:...}}'));
+    expect(doubts.map((m) => m.split(':')[0]).sort()).toEqual([
+      'Reader.Tags',
+      'SecretQueue.QueueName',
+      'SecretQueue.Tags',
+    ]);
+    expect(doubts.join('\n')).not.toContain(REF);
+    log.warn.length = 0;
+    const third = await deploy({ state: second.last, outputs: false });
+    expect(secret.calls).toBe(0);
+    expect(third.saves).toBe(0);
+    expect(log.warn.filter((m) => m.includes('{{resolve:...}}'))).toEqual([]);
   });
 
   it('throttling leaves the field absent, and the next deploy retries', async () => {

@@ -229,7 +229,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   const STRINGLIST_WIRE_VALUE = 'subnet-a,subnet-b,subnet-c';
 
   it('binds a Value<List<String>> parameter as an ARRAY, not the raw comma-separated string', async () => {
-    mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE } });
+    mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE, Type: 'String' } });
     const template = templateWith(
       { Subnets: { Type: 'AWS::SSM::Parameter::Value<List<String>>', Default: '/app/subnets' } },
       { Bucket: { Type: 'AWS::S3::Bucket', Properties: { Tags: { Ref: 'Subnets' } } } }
@@ -242,7 +242,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('DISCRIMINATOR: Fn::Select over a Value<List<String>> parameter resolves instead of throwing', async () => {
-    mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE } });
+    mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE, Type: 'String' } });
     const template = templateWith(
       { Subnets: { Type: 'AWS::SSM::Parameter::Value<List<String>>', Default: '/app/subnets' } },
       { Bucket: { Type: 'AWS::S3::Bucket', Properties: { Tags: { Ref: 'Subnets' } } } }
@@ -264,7 +264,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
       'AWS::SSM::Parameter::Value<List<AWS::EC2::KeyPair::KeyName>>',
     ]) {
       mockSsmSend.mockReset();
-      mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE } });
+      mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE, Type: 'String' } });
       const parameters = await resolver.resolveParameters(
         templateWith(
           { P: { Type: type, Default: '/app/list' } },
@@ -281,7 +281,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
       'AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>',
     ]) {
       mockSsmSend.mockReset();
-      mockSsmSend.mockResolvedValue({ Parameter: { Value: 'ami-0ff8a91507f77f867' } });
+      mockSsmSend.mockResolvedValue({ Parameter: { Value: 'ami-0ff8a91507f77f867', Type: 'String' } });
       const parameters = await resolver.resolveParameters(
         templateWith(
           { P: { Type: type, Default: '/app/ami' } },
@@ -293,7 +293,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('the DEFAULT is still ONE Parameter Store key: exactly one GetParameter, never split', async () => {
-    mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE } });
+    mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE, Type: 'String' } });
     const parameters = await resolver.resolveParameters(
       templateWith(
         {
@@ -313,7 +313,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('the issue #1002 BootstrapVersion carve-out is untouched: no GetParameter, no binding', async () => {
-    mockSsmSend.mockResolvedValue({ Parameter: { Value: '20' } });
+    mockSsmSend.mockResolvedValue({ Parameter: { Value: '20', Type: 'String' } });
     const parameters = await resolver.resolveParameters(
       templateWith({
         BootstrapVersion: {
@@ -347,7 +347,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('a GetParameter response carrying no Value binds the empty-string coercion, not undefined', async () => {
-    mockSsmSend.mockResolvedValue({ Parameter: {} });
+    mockSsmSend.mockResolvedValue({ Parameter: { Type: 'String' } });
     const listParams = await resolver.resolveParameters(
       templateWith(
         { P: { Type: 'AWS::SSM::Parameter::Value<List<String>>', Default: '/app/x' } },
@@ -357,7 +357,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
     expect(listParams['P']).toEqual(['']);
 
     mockSsmSend.mockReset();
-    mockSsmSend.mockResolvedValue({ Parameter: {} });
+    mockSsmSend.mockResolvedValue({ Parameter: { Type: 'String' } });
     const scalarParams = await resolver.resolveParameters(
       templateWith(
         { P: { Type: 'AWS::SSM::Parameter::Value<String>', Default: '/app/x' } },
@@ -368,7 +368,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('an unreferenced Value<List<String>> parameter is skipped too — the widening did not narrow the skip', async () => {
-    mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE } });
+    mockSsmSend.mockResolvedValue({ Parameter: { Value: STRINGLIST_WIRE_VALUE, Type: 'String' } });
     const parameters = await resolver.resolveParameters(
       templateWith({
         UnusedSubnets: {
@@ -383,7 +383,7 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
   });
 
   it('a malformed AWS::SSM::Parameter::Value spelling keeps the resolved string (DOCUMENTS intent; not a fence)', async () => {
-    mockSsmSend.mockResolvedValue({ Parameter: { Value: 'a,b' } });
+    mockSsmSend.mockResolvedValue({ Parameter: { Value: 'a,b', Type: 'String' } });
     for (const type of ['AWS::SSM::Parameter::Value', 'AWS::SSM::Parameter::Value<>']) {
       mockSsmSend.mockClear();
       const parameters = await resolver.resolveParameters(

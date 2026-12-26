@@ -473,6 +473,14 @@ through a nested stack's `Parameters` is redacted in the child stack's state.
 A redacted output of a child stack is resolved again before cdkd sends it to
 AWS.
 
+A dynamic reference can also be the value of a template parameter or of a
+mapping. A property that reads it with `Ref` or `Fn::FindInMap` gets the
+resolved value, and a condition compares the text, as in CloudFormation.
+`Fn::Split` and `Fn::Select` work on the text first. A `NoEcho` parameter may
+[hold one too](state-management-secrets.md#a-noecho-parameter-that-holds-a-dynamic-reference).
+One case differs: cdkd resolves an `ssm` reference without a version, which
+CloudFormation refuses in a parameter.
+
 ## Deploy behavior
 
 Rollback and drift detection have their own pages: [Roll Back a Failed Deploy](rollback.md)

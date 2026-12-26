@@ -134,14 +134,3 @@ export const staleKeyWarning = (logicalId: string, key: string, createOnly: bool
   createOnly
     ? safeMsg`${logicalId}.${key} is recorded masked and reads a parameter whose NoEcho was removed, also outside the value it fed, so cdkd cannot prove the key unchanged and treats it as unchanged: a change to that parameter is not applied there. To apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
     : safeMsg`${logicalId}.${key} is recorded masked and reads a parameter whose NoEcho was removed, also outside the value it fed, so cdkd cannot prove the key unchanged from its record: the readback decides this key.`;
-
-/** For a create-only key kept because AWS does not show whether it holds the value. */
-export const unconfirmedParameterWarning = (
-  logicalId: string,
-  key: string,
-  why: string,
-  staleOnly: boolean
-): string =>
-  staleOnly
-    ? safeMsg`${logicalId}.${key} is a create-only property whose recorded value is only the NoEcho mask, and cdkd cannot confirm AWS holds its current value (${why}). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
-    : safeMsg`${logicalId}.${key} is a create-only property fed by a NoEcho parameter, and cdkd cannot confirm AWS holds its current value (${why}). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`;

@@ -30,6 +30,7 @@ import {
   freshNoEchoLeafPositions,
   type FreshNoEchoLeaf,
   maskAtCoordinates,
+  maskHeldTexts,
   withoutPhysicalNameCopies,
   repairPhysicalNameCopyLeaves,
   embeddedPhysicalNameRewrites,
@@ -182,6 +183,12 @@ export async function compareWithRecord(
     bag[key] = value;
     repairedKeys.add(key);
   };
+  for (const bag of new Set(repairable)) {
+    const masked = maskHeldTexts(bag, parameterCoordinates, engine.noEchoRun.heldReferences.texts);
+    for (const key of Object.keys(bag)) {
+      if (masked[key] !== bag[key]) repairKey(bag, key, masked[key]);
+    }
+  }
   for (const bag of new Set(repairable)) {
     for (const key of Object.keys(bag)) {
       const repaired = repairEmbeddedPhysicalNamesTowards(

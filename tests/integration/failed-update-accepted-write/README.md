@@ -20,3 +20,11 @@ then fails, checks that the handler is called again with the previous
 properties, by its old code, before the bucket it filled is deleted: in the automatic rollback, in
 `cdkd rollback --revert-failed`, and in a deploy of the old template
 (go-to-k/cdkd#9329).
+
+A second role reads two secrets in `Fn::Base64`, one through a parameter and one
+inline, which state and the rollback journal hold only as `***`. An update to
+other keys of the secret changes its description and then fails on a tag value
+that is too long. After `--no-rollback`, `cdkd diff` lists the role, the old
+template puts the description back, the deploy after that finds no changes, and
+no secret value is in state, the rollback journal or the output
+(go-to-k/cdkd#9209).

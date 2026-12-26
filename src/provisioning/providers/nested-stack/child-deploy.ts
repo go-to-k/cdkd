@@ -7,7 +7,10 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { DeployEngine, type DeployResult } from '../../../deployment/deploy-engine.js';
 import { getCurrentResourceSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { snapshotPassProvenance } from '../../../deployment/secret-redaction/reference-provenance.js';
-import { passedParameterClassesOf } from '../../../deployment/masked-property-fingerprints.js';
+import {
+  passedParameterClassesOf,
+  passedParameterTextsOf,
+} from '../../../deployment/masked-property-fingerprints.js';
 import { getCurrentProducerRegions } from '../../../deployment/producer-regions-scope.js';
 import { getNestedApprovalRelease } from '../../../deployment/nested-approval-scope.js';
 import {
@@ -23,6 +26,8 @@ import {
   passedNoEchoParametersOf,
   physicalNameCopiesOf,
 } from '../../../deployment/secret-redaction.js';
+import { earlierOptionsOf } from '../../../deployment/deploy-engine/earlier-run.js';
+import { passedHeldTextsOf } from '../../../deployment/held-noecho-references.js';
 import {
   markStackBoundary,
   withChildJournalProbe,
@@ -75,7 +80,10 @@ export async function runChildDeploy(
       inheritedPhysicalNameCopies: inheritedPhysicalNameCopiesOf(inheritedSecrets),
       inheritedReferenceProvenance: snapshotPassProvenance(inheritedSecrets),
       ...(passedClasses && { passedParameterClasses: passedClasses }),
+      passedParameterTexts: passedParameterTextsOf(inheritedSecrets),
       passedNoEchoParameters: passedNoEchoParametersOf(inheritedSecrets),
+      passedHeldTexts: passedHeldTextsOf(inheritedSecrets),
+      earlier: earlierOptionsOf(inheritedSecrets),
       inheritedProducerRegions: getCurrentProducerRegions(),
       stackTags,
       onApprovalSettled: getNestedApprovalRelease(),

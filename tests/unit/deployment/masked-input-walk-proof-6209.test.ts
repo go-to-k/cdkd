@@ -26,7 +26,7 @@ const TEMPLATE: CloudFormationTemplate = {
     IsProd: { 'Fn::Equals': [{ Ref: 'Env' }, 'prod'] },
     HiddenSet: { 'Fn::Equals': [{ Ref: 'Hidden' }, 'x'] },
   },
-  Mappings: { M: { a: { b: 'mapped' } } },
+  Mappings: { M: { a: { b: 'mapped' } }, T: { a: { b: '{{resolve:ssm:/t}}' } } },
   Resources: {
     Fn: { Type: 'AWS::Lambda::Function', Properties: { FunctionName: 'f' } },
     Tainted: { Type: 'AWS::S3::Bucket', Properties: { BucketName: { Ref: 'Hidden' } } },
@@ -40,6 +40,7 @@ const RESOLVED: Record<string, unknown> = {
   [JSON.stringify({ Ref: 'AWS::Region' })]: 'us-east-1',
   [JSON.stringify({ 'Fn::ImportValue': 'Shared' })]: 'imported',
   [JSON.stringify({ 'Fn::FindInMap': ['M', 'a', 'b'] })]: 'mapped',
+  [JSON.stringify({ 'Fn::FindInMap': ['T', 'a', 'b'] })]: '{{resolve:ssm:/t}}',
 };
 
 function sources(resolved: Record<string, unknown> = RESOLVED): MaskedInputSources {
@@ -73,7 +74,14 @@ const CORPUS: Array<[string, unknown, boolean]> = [
   ['a plain parameter', { Ref: 'Plain' }, true],
   ['a covered NoEcho parameter', { Ref: 'Hidden' }, true],
   ['an uncovered NoEcho parameter', { Ref: 'Other' }, false],
-  ['a parameter carrying a reference', { Ref: 'Token' }, false],
+  // A whole leaf: state shows its text.
+  ['a parameter carrying a reference', { Ref: 'Token' }, true],
+  ['a mapping carrying a reference', { 'Fn::FindInMap': ['T', 'a', 'b'] }, true],
+  // Joined to a NoEcho value, state masks its text.
+  ['a Sub with a parameter carrying a reference', { 'Fn::Sub': '${Token}-${Hidden}' }, false],
+  ['a Sub map with a parameter carrying a reference', { 'Fn::Sub': ['${X}', { X: { Ref: 'Token' } }] }, false],
+  ['a Join with a parameter carrying a reference', { 'Fn::Join': ['', [{ Ref: 'Token' }, { Ref: 'Hidden' }]] }, false],
+  ['a Join with a mapping carrying a reference', { 'Fn::Join': ['', [{ 'Fn::FindInMap': ['T', 'a', 'b'] }]] }, false],
   ['AWS::NoValue', { Ref: 'AWS::NoValue' }, true],
   ['a pseudo parameter', { Ref: 'AWS::Region' }, true],
   ['a resource Ref', { Ref: 'Fn' }, true],
@@ -127,6 +135,16 @@ const CORPUS: Array<[string, unknown, boolean]> = [
  * a change to the diff's and the masked-property skip's comparison.
  */
 const GOLDEN: Record<string, string> = {
+  'a mapping carrying a reference':
+    'inputs-sha256:397878c76734b2022791e14e663f2b70db4584bd84a8ad2fbd467c31a30ba4e6+sha256:e7b8b33aa8c6b96ebd5d3c8b861026a9ad371914c38271c18f5e55ba4eb6c22d',
+  'a Sub with a parameter carrying a reference':
+    'inputs-sha256:19586f298de514138381b9e12aeda1b6100e13d7baa73e4f2381cf5c92ceeda3+sha256:536f02ee09fff919636b9abc2960e0dec82e0b52cff2279d7a6bfa5fdca2d659',
+  'a Sub map with a parameter carrying a reference':
+    'inputs-sha256:53fdbf1f2ad8d5cd451e39260ec51e41c88cd91dd5f0d7bc3c6722e00c700891+sha256:d89927baa6dc57e3910d7955d4c78341ee55feae8000d0ce05c5f5b85b4e232f',
+  'a Join with a parameter carrying a reference':
+    'inputs-sha256:bc4498bb45dec15d348d4bd08134a9bc0e481c18d89919eb197c513c10896a4b+sha256:80cd180bc877d7f2c2bde77ebcf4826a17132918e8abdcaea30c40458ad22cbc',
+  'a Join with a mapping carrying a reference':
+    'inputs-sha256:24050620fb9c4520548b21a54e5b9ff19876d0791397f074da5bd49e52fef96e+sha256:44c107767165474aa85f50fa366dec88a7fdc96685341e262d4f39dfa4d52f66',
   "a literal":
     'inputs-sha256:602a1fd3492256e63aa46453b7f0b629e2ea366dba626ab20b3e2f1bfc4bef22+sha256:024c423e5cf70e3a487ebb3501b24118b6ab1a6b5a4a04d9b9cdf69c96fcbea4',
   "a plain parameter":

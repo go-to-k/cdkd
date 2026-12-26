@@ -1,3 +1,4 @@
+import { NO_HELD_NOECHO } from '../../../src/deployment/held-noecho-references.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 
 /**
@@ -261,7 +262,7 @@ describe('buildResolverContext deferred-readiness adapters (#6940)', () => {
       stateBackend: {},
       resolver: { resolve: vi.fn() },
       secretsRun: () => ({}),
-      noEchoRun: () => ({}),
+      noEchoRun: () => ({ heldReferences: NO_HELD_NOECHO }),
       healBaseline: () => ({}),
       attributeHealer: () => ({ heal: vi.fn(), readAfterReadiness }),
       deferredReadiness: () => ({ awaitReady }),
@@ -285,7 +286,7 @@ describe('buildResolverContext deferred-readiness adapters (#6940)', () => {
       stateBackend: {},
       resolver: { resolve: vi.fn() },
       secretsRun: () => ({}),
-      noEchoRun: () => ({}),
+      noEchoRun: () => ({ heldReferences: NO_HELD_NOECHO }),
       healBaseline: () => ({}),
       attributeHealer: () => ({ heal: vi.fn() }),
       recordedImports: () => [],

@@ -113,6 +113,10 @@ export interface ResolverContext {
     string,
     import('../../types/state.js').ReferenceProvenance
   >;
+  passedParameterClasses?: ReadonlyMap<
+    string,
+    import('../masked-property-fingerprints/nested-outputs.js').PassedParameterClass
+  >;
   /** Absent means `literal`: a token the template spells. */
   provenanceRoute?: 'read';
   /** Receives provenance only, never secret pairs. */
@@ -126,6 +130,17 @@ export interface ResolverContext {
   recordedReadVersions?: ReadonlyMap<string, readonly string[]>;
   crossStackReads?: Map<string, CrossStackRead>;
   provenanceSuppressed?: true;
+  /** The text being resolved came out of a parameter or a mapping. */
+  provenanceThroughParameter?: true;
+  /** NoEcho parameters whose text holds a reference; `parameters` holds their values. */
+  heldNoEcho?: import('../held-noecho-references.js').HeldNoEchoReferences;
+  /** The caller refuses a text it is served for a value that could not be read. */
+  serveUnreadNoEcho?: true;
+  /**
+   * `true`: the caller resolves the references itself, member by member. `as-sent`: what an
+   * earlier cdkd made of the text.
+   */
+  keepHeldText?: true | 'as-sent';
   /** Print-only, log-only needles: read by the render mask, never used to detect or decide. */
   printingSecrets?: RecordedSecretValues;
   /**
