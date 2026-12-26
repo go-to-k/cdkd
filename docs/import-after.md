@@ -38,6 +38,8 @@ property, where it cannot record AWS's value:
   secret property is not compared at all.
 - Recording AWS's value would make the next deploy replace the resource.
   `cdkd drift` reports that property instead.
+- cdkd could not read the property from AWS, for example a Lambda function's
+  environment variables that GetFunction could not return.
 - The `Tags` property has a shape cdkd cannot merge.
 - The resource could not be compared, because cdkd cannot read it back or
   declined to record a drift baseline for it.
