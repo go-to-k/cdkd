@@ -293,14 +293,17 @@ export function noteChildOutputs(
       const [was, is] = [generation(before, name), generation(now, name)];
       return was === is && (was !== undefined || inputsUnchanged || !holdsMask(record, name));
     });
+  const sent =
+    !settled &&
+    (builtAnew || !(unsent && earlier.size === 0 && names.every((name) => known(name))));
   noteSentVerdict(
     engine,
     logicalId,
     settled ? new Map(names.map((name) => [name, 'same'])) : keys,
-    !settled &&
-      (builtAnew || !(unsent && earlier.size === 0 && names.every((name) => known(name)))),
+    sent,
     rewritten
   );
+  if (!sent) engine.secretsRun.quietChildRuns.add(logicalId);
   return settled;
 }
 
@@ -339,13 +342,14 @@ export function outputsOfChild(
   child: DeployEngine,
   template: CloudFormationTemplate
 ):
-  | Pick<
+  | (Pick<
       NestedChildUnaddressed,
       'outputGenerations' | 'outputsInDoubt' | 'outputsOfParameters' | 'owing'
-    >
+    > & { quietRuns: number })
   | undefined {
   return (
     child.secretsRun && {
+      quietRuns: child.secretsRun.quietChildRuns.size,
       outputGenerations: withOutputTexts(child.secretsRun.outputGenerations, template),
       outputsInDoubt: outputsInDoubt(child, template),
       outputsOfParameters: outputsOfParameters(child, template),

@@ -5,6 +5,7 @@ import {
   maskedSourcesOf,
   noteBase64Source,
   noteReferenceSource,
+  noteResolvedText,
   noteSplitSources,
   noteUnsourcedSecret,
   provenSentAgain,
@@ -74,6 +75,40 @@ describe('what a record stores instead of a masked text', () => {
     expect(sourceOf(`${SECRET}/ab`, NONE)).toBeUndefined();
     expect(sourceOf(`${SECRET}/${base64('is hunter2hunter2')}`, NONE)).toBeUndefined();
     expect(sourceOf(`${SECRET}/cd`, NONE)).toEqual([whole, '/cd']);
+  });
+
+  it.each(['7', 'q7', 'x9z', 7])('stores nothing beside the short NoEcho value %s', (hidden) => {
+    noteUnsourcedSecret(hidden);
+    const text = String(hidden);
+    expect(sourceOf(`pin=${text}/${SECRET}`, NONE)).toBeUndefined();
+    expect(sourceOf(`pin=${base64(text)}/${SECRET}`, NONE)).toBeUndefined();
+    expect(sourceOf(`pin=/${SECRET}`, NONE)).toEqual(['pin=/', whole]);
+    noteResolvedText(
+      `pin=${text}/${REF}`,
+      `pin=${text}/${SECRET}`,
+      [{ token: REF, value: SECRET, secret: true }],
+      NONE
+    );
+    expect(sourceOf(`pin=${text}/${SECRET}`, NONE)).toBeUndefined();
+    const raw = {
+      attributes: { A: `pin=${text}/${REF}` },
+      referenceProvenance: { [REF]: { versions: [VERSION], region: 'us-east-1' } },
+    };
+    const stored: Stored = { ...raw, attributes: { A: '***' } };
+    expect(withMaskedSources(raw, stored, NONE).maskedSources).toBeUndefined();
+  });
+
+  it.each(['-', 'Tr0', 'name-Tr0u'])('stores no cut at the NoEcho delimiter %s', (delimiter) => {
+    clearMaskedSources();
+    noteReferenceSource(SECRET, REF, VERSION, 'us-east-1');
+    const pieces = SECRET.split(delimiter);
+    noteUnsourcedSecret(delimiter);
+    noteSplitSources(SECRET, delimiter, pieces, NONE);
+    for (const piece of pieces) expect(sourceOf(piece, NONE)).toBeUndefined();
+    clearMaskedSources();
+    noteReferenceSource(SECRET, REF, VERSION, 'us-east-1');
+    noteSplitSources(SECRET, delimiter, pieces, NONE);
+    expect(sourceOf(pieces[0]!, NONE)).toEqual({ cut: [delimiter, 0], of: whole });
   });
 
   it('stores nothing where the text beside it holds another secret of the pass', () => {

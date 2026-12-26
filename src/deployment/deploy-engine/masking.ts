@@ -108,6 +108,8 @@ export class SecretsRunState {
   owing = false;
   /** Nested stacks whose run changed nothing. */
   unchangedChildRuns = new Set<string>();
+  /** Nested stacks that ran and sent nothing, though it may be unproven that no secret moved. */
+  quietChildRuns = new Set<string>();
   /**
    * Ids whose record may still be the previous generation; the save must not position them by
    * today's template.

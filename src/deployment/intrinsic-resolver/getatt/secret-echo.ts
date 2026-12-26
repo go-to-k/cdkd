@@ -27,7 +27,7 @@ import {
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
-import { referenceTokensIn } from '../../reference-provenance-record.js';
+import { recordedProvenanceOf, referenceTokensIn } from '../../reference-provenance-record.js';
 import { dynamicReferenceSpans } from '../../secret-redaction/redact-path.js';
 import {
   derivedSecretTextOf,
@@ -499,7 +499,7 @@ async function evaluateSource(
   attributeName: string,
   source: unknown,
   context: ResolverContext,
-  options: { warn: boolean }
+  options: { warn: boolean; pins?: ReadonlyMap<string, string> }
 ): Promise<{ value: unknown; stored: unknown; own: RecordedSecretValues } | undefined> {
   const reads: NonNullable<ResolverContext['redactedAttributeReads']> = [];
   const own: RecordedSecretValues = new Map();
@@ -512,6 +512,7 @@ async function evaluateSource(
     recordedSecretValues: own,
     redactedAttributeReads: reads,
     unresolvedReads: undefined,
+    ...(options.pins !== undefined && { referencePins: options.pins }),
   };
   let value: unknown;
   try {
@@ -601,11 +602,14 @@ export async function evaluateRecordedSecretEcho(
   }
   if (!hidden && canonicalJson(recorded) === canonicalJson(source.value)) return undefined;
 
+  // What the producer holds, not what the secret holds today.
+  const pins = sentVersions(resource);
   const evaluate = (
     written: unknown
   ): Promise<{ value: unknown; stored: unknown; own: RecordedSecretValues } | undefined> =>
     evaluateSource(resolver, logicalId, attributeName, written, context, {
       warn: hidden && context.bestEffort !== true,
+      pins,
     });
   let evaluated = await evaluate(source.value);
   if (
@@ -619,6 +623,10 @@ export async function evaluateRecordedSecretEcho(
   }
   if (evaluated === undefined) return undefined;
   const { value, stored, own } = evaluated;
+  const unsure =
+    hidden &&
+    !provenHeld &&
+    [...referenceTokensIn([...own.values()])].some((ref) => !pins.has(ref));
   // The same value may have been written another way, which the record masked.
   const holdsEvaluated =
     isStoredForm(recorded, evaluated) ||
@@ -629,7 +637,7 @@ export async function evaluateRecordedSecretEcho(
       return undefined;
     }
   }
-  if (hidden && !(await stillHeldByProducer(value, stored, attributeName, resource))) {
+  if (hidden && !(await stillHeldByProducer(value, stored, attributeName, resource, unsure))) {
     return undefined;
   }
   carryStoredForm(resolver, value, stored, source.value, own, bag, context, sourceKey);
@@ -693,12 +701,14 @@ async function stillHeldByProducer(
   value: unknown,
   stored: unknown,
   attributeName: string,
-  resource: ResourceState
+  resource: ResourceState,
+  unsure: boolean
 ): Promise<boolean> {
   const leaves = derivedTextIn(value, stored) ?? scalarLeaves(value);
   if (leaves.length > 0 && leaves.every((leaf) => namesResource(resource.physicalId, leaf))) {
     return true;
   }
+  if (unsure) return false;
   const property = attributeName.split('.')[0];
   const paths = await (
     cachedCreateOnlyPropertyPaths(resource.resourceType) ??
@@ -713,6 +723,16 @@ async function stillHeldByProducer(
     return false;
   }
   return !paths.some((path) => path[0] === property);
+}
+
+/** The version of each reference the producer was sent, where its record names one. */
+function sentVersions(resource: ResourceState): ReadonlyMap<string, string> {
+  const pins = new Map<string, string>();
+  for (const ref of Object.keys(resource.referenceProvenance ?? {})) {
+    const versions = recordedProvenanceOf(resource, ref)?.versions;
+    if (versions?.length === 1) pins.set(ref, versions[0]!);
+  }
+  return pins;
 }
 
 /** Exact: a rotated name can be part of the old one. Services may store a name in lower case. */

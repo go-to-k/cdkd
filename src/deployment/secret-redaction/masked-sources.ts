@@ -54,7 +54,9 @@ export function noteSecretSource(text: string, source: MaskedSource): void {
 function isHiddenReference(ref: string): boolean {
   return (
     ref.split(/[^A-Za-z0-9]+/).some((part) => unsourced.has(part)) ||
-    [...unsourced].some((hidden) => hidden.includes(ref))
+    [...unsourced].some(
+      (hidden) => hidden.includes(ref) || (hidden.length > 1 && ref.includes(hidden))
+    )
   );
 }
 
@@ -75,8 +77,9 @@ export function noteReferenceSource(
 }
 
 export function noteUnsourcedSecret(value: unknown): void {
-  if (typeof value === 'string') unsourced.add(value);
-  else if (value !== null && typeof value === 'object') {
+  if (typeof value === 'number' || typeof value === 'boolean') unsourced.add(String(value));
+  if (typeof value === 'string' && value !== '') unsourced.add(value);
+  if (value !== null && typeof value === 'object') {
     Object.values(value).forEach(noteUnsourcedSecret);
   }
 }
@@ -88,6 +91,8 @@ export function noteSplitSources(
   secrets: RecordedSecretValues
 ): void {
   if (sources.size === 0 || delimiter === '') return;
+  // The template may spell a delimiter that the secret holds; one from a secret is not recorded.
+  if (doubtful(delimiter, [], secrets)) return;
   const source = sourceOf(text, secrets);
   if (source === undefined || typeof source === 'string') return;
   const literals = Array.isArray(source) ? source.filter((part) => typeof part === 'string') : [];
@@ -139,16 +144,15 @@ function doubtful(
   depth = 0
 ): boolean {
   const holds = (text: string): boolean =>
-    literal === text ||
-    (text.length > 1 && literal.includes(text)) ||
-    (text.length >= MIN_NEEDLE_LENGTH &&
-      (literal.includes(encodeURIComponent(text)) ||
-        literal.includes(Buffer.from(text).toString('base64').replace(/=+$/, ''))));
+    text !== '' &&
+    (literal.includes(text) ||
+      literal.includes(encodeURIComponent(text)) ||
+      literal.includes(Buffer.from(text).toString('base64').replace(/=+$/, '')));
   for (const text of unsourced) if (holds(text)) return true;
   for (const text of whole) if (holds(text)) return true;
   for (const text of secrets.keys()) if (holds(text)) return true;
   for (const text of sources.keys()) {
-    if (text.length > 1 && hasWordCharacter(text) && holds(text)) return true;
+    if (hasWordCharacter(text) && holds(text)) return true;
   }
   for (const root of roots) {
     const parts = partsOf(root);

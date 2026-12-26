@@ -15,7 +15,6 @@ import { getCurrentProducerRegions } from '../../../deployment/producer-regions-
 import { getNestedApprovalRelease } from '../../../deployment/nested-approval-scope.js';
 import {
   withNestedStackContext,
-  type NestedChildUnaddressed,
   type NestedStackProviderContext,
 } from '../../nested-stack-context.js';
 import { childStackTags } from '../../stack-tags.js';
@@ -130,16 +129,18 @@ export async function runChildDeploy(
 export function noteChildRun(
   parentCtx: Pick<NestedStackProviderContext, 'childUnaddressed'>,
   result: DeployResult,
-  outputs?: Pick<
-    NestedChildUnaddressed,
-    'outputGenerations' | 'outputsInDoubt' | 'outputsOfParameters' | 'owing'
-  >
+  { quietRuns = 0, ...outputs }: Partial<ReturnType<typeof outputsOfChild>> = {}
 ): void {
   const slot = parentCtx.childUnaddressed;
   if (!slot) return;
   const queuedRemovals = result.queuedRemovals ?? 0;
   const changed =
-    result.created + result.updated + result.deleted + result.updatePartial + result.deleteSkipped;
+    result.created +
+    result.updated -
+    quietRuns +
+    result.deleted +
+    result.updatePartial +
+    result.deleteSkipped;
   const changedNothing =
     changed + queuedRemovals === 0 && (slot.last ?? { changedNothing: true }).changedNothing;
   slot.last = {

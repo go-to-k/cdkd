@@ -53,7 +53,8 @@ const NAMED = /Cannot resolve (P|R|Child)\.\S+ for (R|Z|Child)/;
 
 interface Row {
   producer: 'parameter' | 'readback' | 'noReadback' | 'nested' | 'nestedNoEcho';
-  form: 'Equal' | 'Combo';
+  /** `Same` is the attribute named like the property it repeats. */
+  form: 'Equal' | 'Combo' | 'Same';
   given: 'piece' | 'whole';
   read: 'whole' | 'join' | 'parameter';
   edit: 'reader' | 'producer' | 'both' | 'none' | 'rolledBack' | 'withdrawn';
@@ -68,6 +69,8 @@ interface Edit {
 type Pair = readonly [CloudFormationTemplate, CloudFormationTemplate | undefined];
 
 const getAtt = (id: string, name: string) => ({ 'Fn::GetAtt': [id, name] });
+const attributeOf = (row: Row): string =>
+  row.form !== 'Same' ? row.form : /adback/i.test(row.producer) ? 'Pass' : 'Value';
 const isNested = (row: Row): boolean => row.producer.startsWith('nested');
 
 function templates(row: Row, edit: Edit = {}): Pair {
@@ -112,10 +115,10 @@ function templates(row: Row, edit: Edit = {}): Pair {
     parent = { P: producer(REFERENCE) };
     return nested(
       { Parameters: { V: { Type: 'String' } }, Resources: { R: reader({ Ref: 'V' }), Z } },
-      { V: getAtt('P', row.form) }
+      { V: getAtt('P', attributeOf(row)) }
     );
   }
-  const source = isNested(row) ? getAtt('Child', 'Outputs.O') : getAtt('P', row.form);
+  const source = isNested(row) ? getAtt('Child', 'Outputs.O') : getAtt('P', attributeOf(row));
   const R = reader(row.read === 'join' ? { 'Fn::Join': ['/', ['pre', source]] } : source);
   if (!isNested(row)) {
     return [{ Resources: { P: producer(REFERENCE), R, Z } } as CloudFormationTemplate, undefined];
@@ -126,7 +129,7 @@ function templates(row: Row, edit: Edit = {}): Pair {
     {
       Parameters: { In: { Type: 'String', ...noEcho } },
       Resources: { P: producer({ Ref: 'In' }) },
-      Outputs: { O: { Value: getAtt('P', row.form) } },
+      Outputs: { O: { Value: getAtt('P', attributeOf(row)) } },
     },
     { In: REFERENCE }
   );
@@ -136,6 +139,9 @@ const returned = (value: string): Record<string, string> => ({
   Equal: value,
   Combo: `user:${value}@h/${value}`,
 });
+
+const returnedAs = (row: Row, value: string): string =>
+  returned(value)[row.form === 'Same' ? 'Equal' : row.form]!;
 
 /** The record a cdkd that knew no such mask wrote: only what a template spells is no clear text. */
 function asOlder(h: Harness, row: Row): void {
@@ -171,7 +177,7 @@ function asOlder(h: Harness, row: Row): void {
           record.properties['Parameters'] = { V: h.live.get('R')!['Value'] };
           delete bag['referenceProvenance'];
         } else if (row.given === 'piece') {
-          record.attributes = { ...record.attributes, 'Outputs.O': returned(sent)[row.form] };
+          record.attributes = { ...record.attributes, 'Outputs.O': returnedAs(row, sent) };
         }
         delete bag['noEchoAttributeNames'];
         continue;
@@ -190,7 +196,7 @@ function asOlder(h: Harness, row: Row): void {
 
 function heldByProducer(row: Row, h: Harness): string {
   const live = h.live.get('P')!;
-  const text = returned((live['Value'] ?? live['Pass']) as string)[row.form]!;
+  const text = returnedAs(row, (live['Value'] ?? live['Pass']) as string);
   return row.read === 'join' ? `pre/${text}` : text;
 }
 
@@ -228,7 +234,7 @@ async function deployed(
 
 const rows: Row[] = [];
 for (const producer of ['parameter', 'readback', 'noReadback', 'nested', 'nestedNoEcho'] as const) {
-  for (const form of ['Equal', 'Combo'] as const) {
+  for (const form of ['Equal', 'Combo', 'Same'] as const) {
     for (const given of ['piece', 'whole'] as const) {
       for (const read of ['whole', 'join', 'parameter'] as const) {
         if (read === 'parameter' && producer.startsWith('nested')) continue;
@@ -285,7 +291,7 @@ async function runRow(row: Row): Promise<void> {
   if (result.error !== '') {
     expect(result.error).toMatch(NAMED);
     // Or an older record that already held the mask, and no source of it.
-    const lost = older && !isNested(row) && row.form === 'Equal' && row.given === 'piece';
+    const lost = older && !isNested(row) && row.form !== 'Combo' && row.given === 'piece';
     expect(row.gone || lost).toBe(true);
   } else if (row.edit !== 'none' && row.edit !== 'producer' && row.edit !== 'withdrawn') {
     const live = h.live.get('R')!;
