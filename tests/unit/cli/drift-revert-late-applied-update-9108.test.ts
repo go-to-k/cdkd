@@ -129,7 +129,8 @@ async function runDrift(
     recordedProperties?: Record<string, unknown>
   ) => Promise<ReadonlySet<string>>,
   revertLands = true,
-  awsOf?: (physicalId: string, reverted: boolean) => Record<string, unknown>
+  awsOf?: (physicalId: string, reverted: boolean) => Record<string, unknown>,
+  unreadKey?: string
 ): Promise<{
   stdout: string;
   saved: StackState | undefined;
@@ -149,7 +150,16 @@ async function runDrift(
       ? { DeliveryStreamName: 'drifted', DeliveryStreamType: 'KinesisStreamAsSource' }
       : { DeliveryStreamName: physicalId, DeliveryStreamType: 'DirectPut' };
   mockGetProvider.mockImplementation(() => ({
-    readCurrentState: read,
+    readCurrentState: async (
+      physicalId: string,
+      _l: string,
+      _t: string,
+      _p: unknown,
+      context?: { unreadKeys?: Set<string> }
+    ) => {
+      if (unreadKey !== undefined) context?.unreadKeys?.add(unreadKey);
+      return read(physicalId);
+    },
     readUnsettled: async (physicalId: string, ...rest: unknown[]) => {
       const items = rest[5] as ReadonlyMap<string, ReadonlySet<string>> | undefined;
       attempted.push(Object.fromEntries([...(items ?? [])].map(([k, v]) => [k, [...v]])));
@@ -366,5 +376,77 @@ describe('drift --revert of a value AWS applied after the deploy read it (go-to-
     expect(saved).toBeDefined();
     expect(saved!.resources['Drifted']?.unsettledProperties).toEqual([LATE]);
     expect(saved!.resources['Drifted']?.unsettledReplacedKeys).toEqual([LATE]);
+  });
+});
+
+describe('drift --revert of a key its read could not read (go-to-k/cdkd#9359)', () => {
+  beforeEach(() => {
+    mockSaveState.mockClear();
+    logLines.length = 0;
+  });
+
+  const run = (unsettled: string[], unread?: string) =>
+    runDrift(
+      stateWith({ drifted: { unsettledProperties: unsettled } }),
+      ['--revert', '--yes'],
+      undefined,
+      undefined,
+      true,
+      undefined,
+      unread
+    );
+
+  it('refuses the resource, sends nothing and keeps every mark', async () => {
+    for (const unsettled of [[ENC], [ENC, LATE].sort()]) {
+      mockSaveState.mockClear();
+      logLines.length = 0;
+      const token = '{{resolve:secretsmanager:s:SecretString:k::}}';
+      const state = stateWith({
+        drifted: {
+          unsettledProperties: unsettled,
+          referenceProvenance: {
+            [token]: { region: 'us-east-1', versions: ['v1'], versionsSent: true },
+          },
+        } as Partial<ResourceState>,
+      });
+      const before = structuredClone(state.resources['Drifted']);
+      mockSaveState.mockClear();
+      const { updates, attempted } = await runDrift(
+        state,
+        ['--revert', '--yes'],
+        undefined,
+        undefined,
+        true,
+        undefined,
+        ENC
+      );
+      expect(updates).toBe(0);
+      expect(attempted).toEqual([]);
+      expect(logLines.join('\n')).toContain(`left ${ENC} unsettled and cdkd could not read it`);
+      expect(logLines.join('\n')).toContain('unapplied-write refused');
+      for (const call of mockSaveState.mock.calls) {
+        expect((call[2] as StackState).resources['Drifted']).toEqual(before);
+      }
+    }
+  });
+
+  it('--dry-run names the refusal in the plan', async () => {
+    const { stdout, updates } = await runDrift(
+      stateWith({ drifted: { unsettledProperties: [ENC] } }),
+      ['--revert', '--dry-run'],
+      undefined,
+      undefined,
+      true,
+      undefined,
+      ENC
+    );
+    expect(updates).toBe(0);
+    expect(stdout).toContain(`refused to revert — an earlier failed update left ${ENC} unsettled`);
+  });
+
+  it('negative control: the same unsettled key, read, converges and reverts', async () => {
+    const { updates, attempted } = await run([ENC]);
+    expect(updates).toBe(1);
+    expect(attempted.length).toBeGreaterThan(0);
   });
 });

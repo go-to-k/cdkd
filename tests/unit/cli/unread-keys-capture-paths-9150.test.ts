@@ -69,6 +69,23 @@ describe('a capture settles the keys its read could not answer (#9150)', () => {
     expectTagsUnread(state.resources['Topic']!);
   });
 
+  it('cdkd import keeps an accepted value of a record it did not import again (#9364)', async () => {
+    const state = stack();
+    const accepted = [{ Key: 'a', Value: 'accepted' }];
+    state.resources['Topic']!.observedProperties = { TopicName: 't', Tags: accepted };
+    await captureObservedForImportedResources(
+      state,
+      registry as never,
+      silent as never,
+      new ObservedBaselineRefusals(new Set()),
+      new Set(),
+      'reconcile-with-aws'
+    );
+    const record = state.resources['Topic']!;
+    expect(record.observedProperties).toHaveProperty('Tags', accepted);
+    expect(record.unreadKeysAtCapture).toBeUndefined();
+  });
+
   it('cdkd state refresh-observed', async () => {
     const saved: StackState[] = [];
     const backend = {

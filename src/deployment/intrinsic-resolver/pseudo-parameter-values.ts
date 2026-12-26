@@ -60,20 +60,50 @@ export function pseudoParameterValue(
   }
 }
 
-/** For a caller whose account and stack id cost an AWS call: each is asked only when `name` reads it. */
+/** For a caller whose account, stack name and id cost a call: each is asked only when `name` reads it. */
 export async function resolvePseudoParameterValue(
   name: string,
   stack: {
     readonly region?: string | undefined;
     readonly accountId?: (() => Promise<string | undefined>) | undefined;
-    readonly stackName?: string | undefined;
+    readonly stackName?: string | (() => Promise<string | undefined>) | undefined;
     readonly stackId?: (() => Promise<string | undefined>) | undefined;
   }
 ): Promise<PseudoParameterValue | undefined> {
+  const stackName = stack.stackName;
   return pseudoParameterValue(name, {
     region: stack.region,
-    stackName: stack.stackName,
+    stackName:
+      typeof stackName === 'function'
+        ? name === 'AWS::StackName'
+          ? await stackName()
+          : undefined
+        : stackName,
     accountId: name === 'AWS::AccountId' ? await stack.accountId?.() : undefined,
     stackId: name === 'AWS::StackId' ? await stack.stackId?.() : undefined,
   });
+}
+
+/** Each `${AWS::...}` whose value is a string; any other placeholder is left as written. */
+export function substitutePseudoParameters(text: string, stack: PseudoParameterStack): string {
+  return text.replace(/\$\{(AWS::[A-Za-z]+)\}/g, (whole, name: string) => {
+    const value = pseudoParameterValue(name, stack);
+    return typeof value === 'string' ? value : whole;
+  });
+}
+
+/** cdk-local's pseudo parameter bag. An empty region names no partition. */
+export function pseudoParameterBag(stack: {
+  readonly region?: string | undefined;
+  readonly accountId?: string | undefined;
+}): { accountId?: string; region?: string; partition?: string; urlSuffix?: string } {
+  const value = (name: PseudoParameterName) =>
+    pseudoParameterValue(name, stack) as string | undefined;
+  const region = value('AWS::Region');
+  const accountId = value('AWS::AccountId');
+  return {
+    ...(accountId !== undefined && { accountId }),
+    ...(region !== undefined && { region }),
+    ...(region && { partition: value('AWS::Partition')!, urlSuffix: value('AWS::URLSuffix')! }),
+  };
 }

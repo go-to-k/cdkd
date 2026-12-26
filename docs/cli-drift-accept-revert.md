@@ -193,6 +193,9 @@ What to do for each:
   An entry the deploy left in place in a list it changed, such as a managed
   policy or a security group rule added outside cdkd, does not count as not
   shown, so the revert removes it.
+  The line can also say that an earlier failed update left a property
+  unsettled and cdkd could not read it from AWS. Then nothing is sent for the
+  whole resource and its marks stay. Run `--revert` again once cdkd can read it.
 - **`naming a resource deleted outside cdkd`** is printed as
   `✗ <stack>/<id> (<type>): refused to revert — its revert would send the id of ...`,
   naming the deleted resource. The revert would point the resource at one
@@ -389,7 +392,8 @@ resource alone. The refusals are:
 
 - Any type cdkd updates through Cloud Control: a drifted property the type's
   schema marks create-only, such as the `DhcpOptionsId` of an
-  `AWS::EC2::VPCDHCPOptionsAssociation` that was re-associated by hand. The
+  `AWS::EC2::VPCDHCPOptionsAssociation` or the `WebACLArn` of an
+  `AWS::WAFv2::WebACLAssociation` that was re-associated by hand. The
   plan marks the resource `⊘ ... NOT reverted` and names the property. Other
   resources in the run are still reverted.
 - `AWS::SNS::Subscription`: `FilterPolicy` and `FilterPolicyScope` drifted

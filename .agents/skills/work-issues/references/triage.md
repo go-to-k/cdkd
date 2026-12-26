@@ -74,16 +74,16 @@ diff disagrees with `status --porcelain`, the dirty tree wins.
 
 **A file another agent is editing is OFF-LIMITS** — read the "working on this"
 comments; only the maintainer opens it; claim.md says what that owes.
-An open PR — a peer session's or a fork's, never the standing
-`chore(release): <ver>` PR, which release-please regenerates — holds its DIFF's
-hunks, their neighbours and code coupled to them, cross-cutting files included; read
+An open PR — a peer's or a fork's, never the standing release-please
+`chore(release): <ver>` PR — holds its DIFF's
+hunks, their neighbours and coupled code, cross-cutting files included; read
 `gh pr diff <N>` before waiting. A contributor's PR idle for weeks whose
 direction you would adopt is PROPOSED for takeover via `AskUserQuestion`, never
 left holding (#5252). Edit outside them, put new tests in new files,
-and stand down (claim.md) only when the fix needs those lines (#4516). A fix
-that only READS a file the PR adds never waits: branch from the PR's head,
-implement and review there, rebase onto `origin/main` once it merges, and open
-the PR then (#8134).
+and stand down (claim.md) only when the fix needs those lines (#4516); when
+only PART of it does, ship the rest as part 1 (`Refs #<n>`), the held part once
+the holder leaves OPEN (#9354). A fix only READING a file the PR adds never
+waits: branch from its head, rebase once it merges, open the PR then (#8134).
 The contested cross-cutting files:
 `src/deployment/{deploy-engine,intrinsic-function-resolver,retry,retryable-errors,rollback-executor}.ts` (and `src/deployment/{deploy-engine,intrinsic-resolver,retryable-errors,rollback-executor}/*.ts`),
 `src/analyzer/{dag-builder,template-parser}.ts`,

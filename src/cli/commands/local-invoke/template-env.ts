@@ -10,7 +10,7 @@ import {
 } from '../../../utils/json-parse-failure.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { type EnvOverrideFile } from '../../../local/env-resolver.js';
-import { derivePartitionAndUrlSuffix } from '../../../local/ecs-task-resolver.js';
+import { pseudoParameterBag } from '../../../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import { canonicalizeRegion } from '../../../utils/aws-partition.js';
 import {
   emulatorDefaultRegion,
@@ -125,20 +125,7 @@ export async function resolvePseudoParametersForInvoke(
         'Substitution will be skipped; affected env entries will be dropped with per-key warnings.'
     );
   }
-  const partitionAndSuffix = region ? derivePartitionAndUrlSuffix(region) : undefined;
-  const bag: {
-    accountId?: string;
-    region?: string;
-    partition?: string;
-    urlSuffix?: string;
-  } = {
-    ...(accountId !== undefined && { accountId }),
-    ...(region !== undefined && { region }),
-    ...(partitionAndSuffix && {
-      partition: partitionAndSuffix.partition,
-      urlSuffix: partitionAndSuffix.urlSuffix,
-    }),
-  };
+  const bag = pseudoParameterBag({ region, accountId });
   return Object.keys(bag).length === 0 ? undefined : bag;
 }
 

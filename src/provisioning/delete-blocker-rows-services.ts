@@ -74,9 +74,9 @@ export const SERVICE_ROWS: readonly DeleteBlockerRow[] = [
       'https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_ReleaseAddress.html (a non-default VPC address must be disassociated first; handler permissions include ec2:DisassociateAddress)',
     blockers: [
       handled(
-        'the association its own InstanceId made',
+        'any association: its own InstanceId, an EIPAssociation, or one made outside cdkd',
         `${P}ec2/igw-eip.ts`,
-        'disassociateOwnAssociation',
+        'disassociateBeforeRelease',
         `${T}ec2-eip-delete-disassociate-6715.test.ts`,
         'disassociates its own instance association after an InUse refusal, then releases'
       ),

@@ -13,6 +13,11 @@ export interface ParentSlotType {
   readonly parent: string;
   readonly value: string;
   readonly permission: string;
+  /**
+   * The value's property, when a Cloud Control read of the old id echoes the id instead of what the
+   * slot holds; `false` when the read returns the live value.
+   */
+  readonly echoedProperty: string | false;
   split(physicalId: string): { parent: string; value: string } | undefined;
   read(region: string, parent: string): Promise<string | undefined | typeof PARENT_GONE>;
 }
@@ -36,6 +41,7 @@ const vpcDhcpOptions: ParentSlotType = {
   parent: 'VPC',
   value: 'DHCP options set',
   permission: 'ec2:DescribeVpcs',
+  echoedProperty: false,
   split: (physicalId) => splitPair(physicalId, (p) => p.startsWith('vpc-')),
   async read(region, vpcId) {
     const ec2 = new EC2Client({ ...ambientClientDefaults(), region });
@@ -57,6 +63,7 @@ const wafv2WebAclAssociation: ParentSlotType = {
   parent: 'resource',
   value: 'web ACL',
   permission: 'wafv2:GetWebACLForResource',
+  echoedProperty: 'WebACLArn',
   split: (physicalId) => splitPair(physicalId, (p) => !/:wafv2:[^|]*\/webacl\//.test(p)),
   async read(region, resourceArn) {
     const waf = new WAFV2Client({ ...ambientClientDefaults(), region });
@@ -116,4 +123,33 @@ export async function readParentSlot(
   }
   if (current === PARENT_GONE) return { kind: 'parent-gone' };
   return current === key.value ? { kind: 'holds' } : { kind: 'moved', slot };
+}
+
+/**
+ * The model with the slot's live value, or `undefined` when the slot is empty or its parent gone.
+ * An unread slot goes to `notRead`, never into the model as a match.
+ */
+export async function withLiveSlotValue(
+  resourceType: string,
+  physicalId: string,
+  model: Record<string, unknown>,
+  region: () => Promise<string | undefined>,
+  notRead: (property: string, permission: string, error: unknown) => void
+): Promise<Record<string, unknown> | undefined> {
+  if (!Object.hasOwn(PARENT_SLOT_TYPES, resourceType)) return model;
+  const slot = PARENT_SLOT_TYPES[resourceType]!;
+  if (slot.echoedProperty === false) return model;
+  const property = slot.echoedProperty;
+  try {
+    const key = slot.split(physicalId);
+    if (key === undefined) throw new Error('the physical id does not name the slot');
+    const at = await region();
+    if (at === undefined || at === '') throw new Error('the Cloud Control client names no region');
+    const current = await slot.read(at, key.parent);
+    if (current === PARENT_GONE || current === undefined) return undefined;
+    return { ...model, [property]: current };
+  } catch (error) {
+    notRead(property, slot.permission, error);
+    return model;
+  }
 }
