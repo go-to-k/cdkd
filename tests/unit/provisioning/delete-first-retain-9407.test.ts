@@ -145,6 +145,7 @@ describe('Route 53 record set under Retain (#9407)', () => {
 
   it("a rollback revert finding the record's own name live, kept by Retain, sends nothing", async () => {
     const { provider, batches } = route53(true);
+    const warn = vi.spyOn(provider.logger, 'warn').mockImplementation(() => undefined);
     const result = await provider.update(
       'Rec',
       'Z1|a.example.com|A',
@@ -154,6 +155,9 @@ describe('Route 53 record set under Retain (#9407)', () => {
       { ...retain(), replayingState: true }
     );
     expect(batches).toEqual([]);
+    expect(warn.mock.calls.map(([line]) => String(line)).join('\n')).toContain(
+      'b.example.com is left as it is, tracked by no record'
+    );
     expect(result).toMatchObject({
       physicalId: 'Z1|a.example.com|A',
       wasReplaced: false,
@@ -177,6 +181,7 @@ describe('Route 53 record set under Retain (#9407)', () => {
 
   it('a rollback revert whose own name is live sends nothing though the renamed one is gone', async () => {
     const { provider, batches } = route53(['a.example.com']);
+    const warn = vi.spyOn(provider.logger, 'warn').mockImplementation(() => undefined);
     const result = await provider.update(
       'Rec',
       'Z1|a.example.com|A',
@@ -187,6 +192,9 @@ describe('Route 53 record set under Retain (#9407)', () => {
     );
     expect(batches).toEqual([]);
     expect(result.sentNothing).toBe(true);
+    const warned = warn.mock.calls.map(([line]) => String(line)).join('\n');
+    expect(warned).toContain('kept by UpdateReplacePolicy: Retain, so the rollback sent no change');
+    expect(warned).not.toContain('is left as it is');
   });
 
   it('without Retain a rename still swaps the records in one batch', async () => {
