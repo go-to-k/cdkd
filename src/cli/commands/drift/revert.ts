@@ -51,6 +51,8 @@ import {
   promotedKeysOf,
   refuseUnappliedMarkChanges,
   unappliedMarkRefusal,
+  unreadUnsettledKeys,
+  unreadUnsettledRefusal,
   withRevertMarks,
 } from './revert-unapplied-mark.js';
 import {
@@ -351,6 +353,16 @@ export async function runRevert(
   });
   for (const [o, r] of unappliedRefusals)
     out.write(`${unappliedMarkRefusal(r.stack, o, r.keys, blocked, options.dryRun === true)}\n`);
+  const unreadUnsettled = new Map<DriftedOutcome, string[]>();
+  for (const report of reports) {
+    for (const o of report.outcomes) {
+      if (o.kind !== 'drifted') continue;
+      const keys = unreadUnsettledKeys(report.state.resources[o.logicalId], o);
+      if (keys.length === 0) continue;
+      unreadUnsettled.set(o, keys);
+      if (options.dryRun) out.write(`${unreadUnsettledRefusal(report.stackName, o, keys)}\n`);
+    }
+  }
 
   if (options.dryRun) {
     logger.info('--dry-run: AWS will NOT be modified. Re-run without --dry-run to apply.');
@@ -386,6 +398,12 @@ export async function runRevert(
     const driftedOutcomes = report.outcomes.flatMap((o) =>
       matchOutcome<DriftedOutcome[]>(o, {
         drifted: (d) => {
+          const unreadKeys = unreadUnsettled.get(d);
+          if (unreadKeys !== undefined) {
+            tally.totalUnappliedRefused = (tally.totalUnappliedRefused ?? 0) + 1;
+            logger.error(unreadUnsettledRefusal(report.stackName, d, unreadKeys));
+            return [];
+          }
           const refusal8610 = unappliedRefusals.get(d);
           const logError = (line: string): void => logger.error(line);
           if (!noteUnappliedRefusal({ outcome: d, refusal: refusal8610, blocked, tally, logError }))

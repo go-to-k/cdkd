@@ -88,7 +88,6 @@ import {
   siblingRevertWarning,
 } from './revert-sibling.js';
 import { tryGetTopLevelWriteOnlyProperties } from '../../../provisioning/write-only-properties.js';
-import { unreadKeyOf } from '../../../provisioning/unread-keys.js';
 
 export function applyRevertUpdate(args: ApplyRevertUpdateArgs): Promise<void> {
   return withStackRecords(revertStackRecordsView(args.report.state.resources), () =>
@@ -114,18 +113,6 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
   const convergeNames = new Set(
     [...unsettledPropertiesOf(stateResource)].filter((n) => !keptMarks.includes(n))
   );
-  // Convergence would replace an unread key's baseline with a re-read and clear its mark.
-  const unread = new Set((outcome.unreadKeys ?? []).map(unreadKeyOf));
-  const unreadUnsettled = [...convergeNames].filter((n) => unread.has(n)).sort();
-  if (unreadUnsettled.length > 0) {
-    tally.totalFailed++;
-    logger.error(
-      safeMsg`  ✗ ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): could not revert — ` +
-        safeMsg`an earlier failed update left ${unreadUnsettled.join(', ')} unsettled and cdkd could not ` +
-        `read it from AWS. Nothing was changed; run 'cdkd drift --revert' again once cdkd can read it.`
-    );
-    return;
-  }
   // A failed revert is asked for no other mark: a later --revert reads the rest from AWS.
   const owedByFailure = owedMarks();
   try {

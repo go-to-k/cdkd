@@ -400,14 +400,40 @@ describe('drift --revert of a key its read could not read (go-to-k/cdkd#9359)', 
     for (const unsettled of [[ENC], [ENC, LATE].sort()]) {
       mockSaveState.mockClear();
       logLines.length = 0;
-      const { updates, attempted, saved } = await run(unsettled, ENC);
+      const state = stateWith({ drifted: { unsettledProperties: unsettled } });
+      const before = structuredClone(state.resources['Drifted']);
+      mockSaveState.mockClear();
+      const { updates, attempted } = await runDrift(
+        state,
+        ['--revert', '--yes'],
+        undefined,
+        undefined,
+        true,
+        undefined,
+        ENC
+      );
       expect(updates).toBe(0);
       expect(attempted).toEqual([]);
       expect(logLines.join('\n')).toContain(`left ${ENC} unsettled and cdkd could not read it`);
-      if (saved !== undefined) {
-        expect(saved.resources['Drifted']?.unsettledProperties).toEqual(unsettled);
+      expect(logLines.join('\n')).toContain('unapplied-write refused');
+      for (const call of mockSaveState.mock.calls) {
+        expect((call[2] as StackState).resources['Drifted']).toEqual(before);
       }
     }
+  });
+
+  it('--dry-run names the refusal in the plan', async () => {
+    const { stdout, updates } = await runDrift(
+      stateWith({ drifted: { unsettledProperties: [ENC] } }),
+      ['--revert', '--dry-run'],
+      undefined,
+      undefined,
+      true,
+      undefined,
+      ENC
+    );
+    expect(updates).toBe(0);
+    expect(stdout).toContain(`refused to revert — an earlier failed update left ${ENC} unsettled`);
   });
 
   it('negative control: the same unsettled key, read, converges and reverts', async () => {
