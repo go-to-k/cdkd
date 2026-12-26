@@ -246,6 +246,8 @@ export interface FailedOpReplayResult extends RollbackReplayResult {
   skippedOps?: FailedOperation[];
   deletedOutsideOps?: FailedOperation[];
   movedUpstreams?: string[];
+  /** Ops held unsent behind a replacement not restored: never re-created from their old record. */
+  heldOps?: FailedOperation[];
   newCopyOf?: (op: FailedOperation) => 'none' | 'pending' | 'left';
 }
 

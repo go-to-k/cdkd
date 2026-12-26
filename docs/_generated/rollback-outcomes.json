@@ -654,6 +654,10 @@
       "meaning": "a replay call threw: every caller keeps the whole segment"
     },
     {
+      "field": "heldOps",
+      "meaning": "failed ops held unsent behind a replacement the rollback did not restore: kept on the segment, and never re-created from their old record by the resolver put-back"
+    },
+    {
       "field": "interrupted",
       "meaning": "a Ctrl-C stopped the replay: every caller keeps the whole segment"
     },

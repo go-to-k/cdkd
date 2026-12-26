@@ -82,7 +82,11 @@ describe('a revert naming an old copy its replacement did not restore is held (#
                 expect.stringContaining('Rollback: leaving L as the deploy left it')
               );
               expect(lines.filter((w) => w.includes('Rollback failed'))).toEqual([]);
-              if (FAILED_ARMS.has(dependent)) expect(run.failedFailures).toBe(0);
+              if (FAILED_ARMS.has(dependent)) {
+                // Unsent, so a kept segment replays it once T may be restored.
+                expect(run.failedFailures).toBe(0);
+                expect(run.failedRemaining.map((op) => op.logicalId)).toEqual(['L']);
+              }
             }
           });
         }

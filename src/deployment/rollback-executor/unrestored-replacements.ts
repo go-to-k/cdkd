@@ -7,7 +7,7 @@ import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import type { ResourceState } from '../../types/state.js';
-import { isReplacementOp } from './plan/classify.js';
+import { classifyRollbackOp, isReplacementOp } from './plan/classify.js';
 import { orphanRemedy, rerunRollbackPhrase, shownLogicalId } from './messages.js';
 import type {
   CompletedOperation,
@@ -26,9 +26,6 @@ export const LEFT_DEPENDENCY_SKIP_CAUSE =
   'Its previous configuration depends on a replacement this rollback does not restore, so it is left as the deploy left it.';
 
 type Records = Record<string, ResourceState>;
-
-const recordOf = (records: Records, id: string): ResourceState | undefined =>
-  Object.hasOwn(records, id) ? records[id] : undefined;
 
 function sameCopy(a: ResourceState | undefined, b: ResourceState | undefined): boolean {
   return (
@@ -64,10 +61,9 @@ export function orphanedReplacements(
   stateResources: Records,
   orphanLogicalIds: ReadonlySet<string>
 ): Map<string, UnrestoredKind> {
+  // The replay's own test for a reversal an earlier run finished, same-id copies included.
   const backOnOld = (op: CompletedOperation): boolean =>
-    op.previousState !== undefined &&
-    op.previousState.physicalId !== op.physicalId &&
-    recordOf(stateResources, op.logicalId)?.physicalId === op.previousState.physicalId;
+    classifyRollbackOp(op, stateResources, new Set()) === 'skip-already-done';
   return new Map(
     operations
       .filter((op) => orphanLogicalIds.has(op.logicalId) && isReplacementOp(op) && !backOnOld(op))
@@ -151,10 +147,10 @@ export function leftDependencyHold(
   logicalId: string,
   held: HeldBehind,
   stackName: string,
-  ctx: Pick<RollbackExecutorContext, 'nestedChildRevert'>
+  ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack'>
 ): CdkdError {
   const deploy =
-    ctx.nestedChildRevert === true
+    ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
       ? safeMsg`Re-deploy the top-level stack with ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} to re-converge it.`
       : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName))} to re-converge it.`;
   return markNonRetryable(

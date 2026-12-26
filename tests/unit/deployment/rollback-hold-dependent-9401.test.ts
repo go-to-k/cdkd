@@ -18,7 +18,12 @@ import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import {
+  noteRevertFailure,
+  revertsRefusedAsInvalid,
+} from '../../../src/deployment/rollback-executor/invalid-refusals.js';
+import {
   orphanedReplacements,
+  unrestoredAfter,
   heldBehind,
   leftDependencyHold,
   unrestoredDependencyRefusal,
@@ -115,8 +120,15 @@ describe('the hold converges', () => {
       for (const run of [first, second]) {
         expect(run.failedFailures).toBe(0);
         expect(run.dependentWritten).toBe(false);
+        expect(run.failedRemaining.map((op) => op.logicalId)).toEqual(['L']);
       }
     }
+  });
+
+  it('a held revert leaves the revert-failure ledger as it was', async () => {
+    noteRevertFailure('S', 'us-east-1', 'L', true);
+    await runHold({ target: 'delete-first', mode: 'refused', dependent: 'inplace' });
+    expect(revertsRefusedAsInvalid('S', 'us-east-1')).toContain('L');
   });
 
   it("a T whose record a later attempt moved to a third id is not restored by L's revert either", async () => {
@@ -266,6 +278,23 @@ describe('the passes that decide a failed op before or beside T', () => {
     // A same-id copy keeps the id but not what the old configuration named.
     const sameId = { ...replacement, previousState: topic('t-new') };
     expect(orphanedReplacements([sameId], state, new Set(['T']))).toEqual(new Map([['T', 'left']]));
+    // ...unless an earlier run already put its old configuration back.
+    const reverted = {
+      ...sameId,
+      properties: { DisplayName: 't-new' },
+      previousState: { ...topic('t-new'), properties: { DisplayName: 't-before' } },
+    };
+    expect(orphanedReplacements([reverted], { T: reverted.previousState }, new Set(['T']))).toEqual(
+      new Map()
+    );
+  });
+
+  it('a step that moved neither the id nor the type put no copy back', () => {
+    const typed = (resourceType: string): ResourceState => ({ ...topic('t-new'), resourceType });
+    expect(unrestoredAfter(replacement, typed('A'), typed('A'), false)).toBe('left');
+    expect(unrestoredAfter(replacement, typed('A'), typed('A'), true)).toBe('failed');
+    expect(unrestoredAfter(replacement, typed('A'), typed('B'), false)).toBeUndefined();
+    expect(unrestoredAfter(replacement, typed('A'), undefined, false)).toBe('left');
   });
 
   it("a custom resource awaiting its handler still waits for its own dependency's step", async () => {

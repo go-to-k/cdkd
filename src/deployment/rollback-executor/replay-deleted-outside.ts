@@ -54,8 +54,12 @@ export async function settleFailedOpRevertError(
   if (isLeftDependencyHold(revertError)) {
     s.ctx.logger.warn(revertError.message);
     recordRollbackSkip(s, op, LEFT_DEPENDENCY_SKIP_CAUSE);
+    // Unsent: a kept segment replays it again, when the replacement may be restored.
+    pending.add(op);
+    (s.result.heldOps ??= []).push(op);
     return;
   }
+  if (isUnrestoredDependencyRefusal(revertError)) (s.result.heldOps ??= []).push(op);
   // Refused before any call: reading AWS for a gone resource would add one.
   const gone = isUnrestoredDependencyRefusal(revertError)
     ? undefined
