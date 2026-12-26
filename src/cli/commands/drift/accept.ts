@@ -16,6 +16,7 @@ import {
   keptPropertiesNote,
 } from '../../../deployment/secret-redaction/moved-secret.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
+import { provenPublicValue } from '../../../deployment/secret-redaction/mask-only.js';
 import {
   withDefinitionsMasked,
   withDocumentsParsed,
@@ -438,6 +439,8 @@ export async function runAccept(
               // It declines a list that holds a secret, so it saves no guess.
               isAccepted: existing.observedProperties !== undefined,
               snapshot: existing.observedProperties,
+              resolved: outcome.resolvedRecord,
+              provenPublic: (token) => provenPublicValue(outcome.secrets, token),
               neverRead: neverReadPathsOf(
                 regionScope(report.region).registry.getProviderFor({
                   resourceType: outcome.resourceType,

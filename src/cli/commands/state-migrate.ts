@@ -14,7 +14,7 @@ import {
   type _Object,
 } from '@aws-sdk/client-s3';
 import { GetCallerIdentityCommand } from '@aws-sdk/client-sts';
-import { commonOptions } from '../options.js';
+import { commonOptions, statePrefixOption } from '../options.js';
 import { getLogger } from '../../utils/logger.js';
 import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
 import { confirmOrRefuse } from './confirm-prompt.js';
@@ -42,6 +42,12 @@ import { safeMsg } from '../../utils/display-safe.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { LISTING_ENCODING_TYPE, decodeListingKey } from '../../utils/s3-listing-keys.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
+import {
+  INCLUDE_FOREIGN_OBJECTS_FLAG,
+  assertStateBucketHoldsOnlyCdkdObjects,
+  stateBucketTagWarning,
+  writeStateBucketOwnershipTag,
+} from './state-bucket-ownership.js';
 
 interface MigrateOptions {
   region?: string;
@@ -52,6 +58,8 @@ interface MigrateOptions {
   dryRun: boolean;
   yes: boolean;
   removeLegacy: boolean;
+  includeForeignObjects?: boolean;
+  statePrefix?: string;
   verbose: boolean;
 }
 
@@ -64,6 +72,13 @@ type Logger = ReturnType<typeof getLogger>;
 async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
   const logger = getLogger();
   if (options.verbose) logger.setLevel('debug');
+  if (options.includeForeignObjects === true && !options.removeLegacy) {
+    throw new CdkdError(
+      `${INCLUDE_FOREIGN_OBJECTS_FLAG} requires --remove-legacy: it widens what deleting the ` +
+        'source bucket deletes.',
+      'INVALID_OPTIONS'
+    );
+  }
 
   // Fold `--region` once here so no raw spelling reaches an SDK client, ARN or state key.
   foldRegionOption(options);
@@ -156,6 +171,21 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
       const sourceObjects = await listAllObjects(legacyS3, legacyBucket);
       logger.info(`  source object count: ${sourceObjects.length}`);
 
+      // Before the dry-run report, the prompt and any copy: emptying deletes every version.
+      const checkSourcePage = options.removeLegacy
+        ? await assertStateBucketHoldsOnlyCdkdObjects({
+            s3: legacyS3,
+            bucket: legacyBucket,
+            accountId,
+            action: '--remove-legacy',
+            remedy:
+              'Run without --remove-legacy (every current object is still copied), then delete ' +
+              'the source bucket yourself once you have kept what you need.',
+            ...(options.includeForeignObjects === true && { includeForeign: true }),
+            ...(options.statePrefix !== undefined && { statePrefix: options.statePrefix }),
+          })
+        : undefined;
+
       if (sourceObjects.length === 0) {
         logger.info('Source bucket is empty — no objects to copy.');
       }
@@ -227,7 +257,7 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
 
         if (options.removeLegacy) {
           logger.info(`Emptying source bucket ${legacyBucket} (all versions + delete markers)...`);
-          await emptyBucketAllVersions(legacyS3, legacyBucket);
+          await emptyBucketAllVersions(legacyS3, legacyBucket, checkSourcePage);
           logger.info(`Deleting source bucket ${legacyBucket}...`);
           await legacyS3.send(
             new DeleteBucketCommand({
@@ -479,6 +509,8 @@ async function ensureDestinationBucket(
   }
   await s3.send(new CreateBucketCommand(createParams));
   logger.info(`✓ Created destination bucket: ${bucketName}`);
+  const tagged = await writeStateBucketOwnershipTag(s3, bucketName, accountId);
+  if (!tagged.ok) logger.warn(safeMsg`${stateBucketTagWarning(bucketName, tagged.reason)}`);
 
   await s3.send(
     new PutBucketVersioningCommand({
@@ -544,7 +576,12 @@ async function ensureDestinationBucket(
   };
 }
 
-async function emptyBucketAllVersions(s3: S3Client, bucket: string): Promise<void> {
+async function emptyBucketAllVersions(
+  s3: S3Client,
+  bucket: string,
+  /** Throws to stop before a page holding a version this run must not delete. */
+  checkPage?: (versionKeys: readonly string[]) => void
+): Promise<void> {
   let keyMarker: string | undefined;
   let versionIdMarker: string | undefined;
   do {
@@ -563,6 +600,7 @@ async function emptyBucketAllVersions(s3: S3Client, bucket: string): Promise<voi
       const vKey = decodeListingKey(v.Key);
       if (vKey && v.VersionId) ids.push({ Key: vKey, VersionId: v.VersionId });
     }
+    checkPage?.(ids.map((id) => id.Key));
     for (const dm of resp.DeleteMarkers ?? []) {
       const dmKey = decodeListingKey(dm.Key);
       if (dmKey && dm.VersionId) ids.push({ Key: dmKey, VersionId: dm.VersionId });
@@ -625,6 +663,18 @@ export function createStateMigrateCommand(): Command {
       '--remove-legacy',
       'Delete the source bucket after successful migration. Default: keep it.',
       false
+    )
+    .option(
+      INCLUDE_FOREIGN_OBJECTS_FLAG,
+      'With --remove-legacy: also delete objects in the source bucket that cdkd did not write ' +
+        '(the copy includes their current versions). Without it such a source is refused',
+      false
+    )
+    .addOption(
+      statePrefixOption(
+        'The state prefix your stacks use (default cdkd). --remove-legacy counts region-less ' +
+          'legacy state files under it as cdkd’s'
+      )
     )
     .action(withErrorHandling(stateMigrateCommand));
 

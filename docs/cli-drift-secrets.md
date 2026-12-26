@@ -247,7 +247,8 @@ drift shows the new texts as `***`. If the resource has a snapshot, the commands
 above leave the property as state had it. New numbers under 4 digits, `true` and
 `false` are shown and saved.
 A `{{resolve:...}}` reference that drift can resolve is told by its value, so
-drift shows the other texts beside it.
+these rules do not apply to it. Drift still reports a list that holds a secret as
+one change, with `***` for the list.
 
 When the first snapshot of a resource starts, AWS may return such a list in
 another form than the template: with defaults and items of its own, or with a
@@ -276,9 +277,32 @@ not declare, so a later edit of an item AWS added there is not reported either.
 
 While every masked value stands at its place, a key someone adds beside it is
 shown as it is. cdkd reads the value AWS holds there, so a copy of it is
-withheld too, also in another property. Drift resolves a `{{resolve:...}}`
-reference, so it withholds only the texts that hold the resolved value; it
-falls back to the rule above when it cannot resolve the reference.
+withheld too, also in another property.
+
+Drift resolves a `{{resolve:...}}` reference, so it knows the value also when its
+place is empty or holds another text. It withholds only these new texts and key
+names of the same top-level property:
+
+- A text that holds the value, or its base64, URL or JSON encoding.
+- Where the place is empty or changed, or is in a list, also a text of 4
+  characters or more that is itself a part of the value. If the value is a JSON
+  document, also a text that holds one of its members of 4 characters or more, or
+  the base64, URL or JSON encoding of that member.
+
+Other forms are printed, and `--accept` saves them in the clear: a part of a value
+that is no JSON document inside a longer text or encoded, or another encoding,
+such as hex. While the value stands at its place in a map, so is any copied part,
+such as the `password` member of a JSON secret under a new key.
+
+`--accept` saves the other texts of the property, and declines only the removal
+of the reference. The rule for an empty place still applies where the value may
+not be the one AWS holds:
+
+- Drift cannot resolve the reference, or the secret was rotated after the deploy
+  that sent it. AWS then still holds the older value, so new texts beside an
+  empty place show as `***`.
+- State names no version of the secret, as in a record that a deploy did not
+  write again since. Drift shows a new text there, but `--accept` does not save it.
 
 These cases are not detected. The report prints the value, and a command that
 reads AWS again can save it:
@@ -297,7 +321,8 @@ reads AWS again can save it:
   as a new key is saved too if it is spelled like a property name, such as
   `DbToken`, or in a map as words without a digit.
 - A secret that was rotated after the deploy, where the old value of its
-  reference moved.
+  reference moved and state names no version of it, or a new text stands at its
+  place.
 
 One edit is not reported at all: where the snapshot holds `***` for every item
 of a list, because AWS returned it in a form cdkd could not pair with the

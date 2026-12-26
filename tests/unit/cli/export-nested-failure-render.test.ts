@@ -1053,7 +1053,7 @@ describe('a nested pre-delete failure in the ROOT, after its child was imported'
       (e: unknown) => e as Error
     );
     expect(err.message).toContain('pre-delete of RootPolicy');
-    expect(err.message).toContain("'Root~Child' → 'Root-Child'");
+    expect(err.message).toContain("'Root~Child' → 'Root-Child-ZIGS2TSDI3K3'");
     expect(err.message).toContain('Stacks not yet imported (still cdkd-managed): (none).');
     // The child finished phase 2 and still holds cdkd state: its clean-up is
     // given too, or a later `cdkd destroy Root` deletes CFn-managed resources.
@@ -1959,7 +1959,7 @@ describe('the nested resume tail notes each withheld orphan command above it (go
     expect(expectEveryHoleNoted(err.message)).toBe(1);
     const lines = err.message.split('\n');
     // The note NAMES its record, so a list of both-hole lines stays readable.
-    const noteAt = lines.indexOf(noteLine('Root-A'));
+    const noteAt = lines.indexOf(noteLine('Root-A-QURO3X4LQYAH'));
     expect(noteAt).toBeGreaterThan(-1);
     expect(lines[noteAt + 1]).toBe(HOLES);
     // Exactly ONE note: the named sibling gets its command and nothing else.
@@ -1972,7 +1972,7 @@ describe('the nested resume tail notes each withheld orphan command above it (go
     // A imports; B's 1A (the second wait) fails with B's region withheld.
     const err = await runTree({ A: 'us-east-1', B: WITHHELD }, 2);
     const lines = err.message.split('\n');
-    const noteAt = lines.indexOf(noteLine('Root-B'));
+    const noteAt = lines.indexOf(noteLine('Root-B-C2RGJ1LQK77F'));
     expect(lines[noteAt - 1]).toMatch(/clean up its record the same way:$/);
     expect(lines[noteAt + 1]).toBe(HOLES);
   });
@@ -2088,7 +2088,7 @@ describe('the nested resume tail notes each withheld orphan command above it (go
     expect(err.message).toContain('Phase 1B (nested-child adoption) IMPORT changeset failed');
     expect(expectEveryHoleNoted(err.message)).toBe(1);
     const lines = err.message.split('\n');
-    expect(lines[lines.indexOf(noteLine('Root-A')) + 1]).toBe(HOLES);
+    expect(lines[lines.indexOf(noteLine('Root-A-QURO3X4LQYAH')) + 1]).toBe(HOLES);
   });
 
   it('the not-yet-imported list names no payload stack raw, and its clause runs nothing (go-to-k/cdkd#4205)', async () => {
@@ -2192,13 +2192,13 @@ describe('the nested resume tail notes each withheld orphan command above it (go
         const message = (await runTree({ A: region, B: 'us-east-1' }, 3)).message;
         if (region.startsWith('-')) {
           expect(message).toMatch(
-            /\n {2}For the record targeting CloudFormation stack Root-A: [^\n]*cdkd refuses to print as an argument[^\n]*\n {2}cdkd state orphan '<stack>' --stack-region '<region>'\n/
+            /\n {2}For the record targeting CloudFormation stack Root-A-QURO3X4LQYAH: [^\n]*cdkd refuses to print as an argument[^\n]*\n {2}cdkd state orphan '<stack>' --stack-region '<region>'\n/
           );
         } else {
           // Withheld as not a plain identifier (go-to-k/cdkd#3997), or as
           // altered for a payload the sanitizer changes.
           expect(message).toMatch(
-            /\n {2}For the record targeting CloudFormation stack Root-A: [^\n]*its record's region (?:is not a plain identifier|does NOT render exactly)[^\n]*\n {2}cdkd state orphan '<stack>' --stack-region '<region>'\n/
+            /\n {2}For the record targeting CloudFormation stack Root-A-QURO3X4LQYAH: [^\n]*its record's region (?:is not a plain identifier|does NOT render exactly)[^\n]*\n {2}cdkd state orphan '<stack>' --stack-region '<region>'\n/
           );
         }
         messages.push(message);
@@ -2394,11 +2394,11 @@ describe('every failure after a Phase 1A IMPORT gives the recovery, and names on
     // Child's DescribeStacks after its 1A (its second DescribeStacks) fails.
     const { message } = await run(
       childTree(tmp, LEAF_CHILD, { ChildBucket: bucket('b2') }),
-      cfnClient({ describeStacksThrowsOn: { name: 'Root-Child', call: 2 } })
+      cfnClient({ describeStacksThrowsOn: { name: 'Root-Child-ZIGS2TSDI3K3', call: 2 } })
     );
     expect(message).toContain(
       "Reading its CloudFormation stack failed for cdkd stack 'Root~Child' (CFn name " +
-        "'Root-Child'), after its Phase 1A IMPORT succeeded. Cause: DescribeStacks throttled\n"
+        "'Root-Child-ZIGS2TSDI3K3'), after its Phase 1A IMPORT succeeded. Cause: DescribeStacks throttled\n"
     );
     expect(message).toContain(
       'Re-running cdkd export is refused for the whole tree: CloudFormation stacks now exist for ' +
@@ -2418,7 +2418,7 @@ describe('every failure after a Phase 1A IMPORT gives the recovery, and names on
         { ...LEAF_CHILD, Outputs: { Name: { Value: { Ref: 'ChildBucket' } } } },
         { ChildBucket: bucket('b2') }
       ),
-      cfnClient({ describeStacksThrowsOn: { name: 'Root-Child', call: 2 } })
+      cfnClient({ describeStacksThrowsOn: { name: 'Root-Child-ZIGS2TSDI3K3', call: 2 } })
     );
     expect(message).toContain(
       "Once this stack's phase 2 and closing no-op tag update if CloudFormation answers that " +
@@ -2444,7 +2444,7 @@ describe('every failure after a Phase 1A IMPORT gives the recovery, and names on
   it('B: a failed read of a MIDDLE stack right after its IMPORT still asks for its adoption', async () => {
     const { message } = await run(
       grandTree(),
-      cfnClient({ describeStacksThrowsOn: { name: 'Root-Child', call: 2 } })
+      cfnClient({ describeStacksThrowsOn: { name: 'Root-Child-ZIGS2TSDI3K3', call: 2 } })
     );
     expect(message).toContain("Reading its CloudFormation stack failed for cdkd stack 'Root~Child'");
     expect(message).toContain(`Once this stack's nested-child adoption and ${FLIP_STEP} succeed by hand`);
@@ -2455,7 +2455,7 @@ describe('every failure after a Phase 1A IMPORT gives the recovery, and names on
     const { message } = await run(childTree(tmp, LEAF_CHILD, { ChildBucket: bucket('b2') }));
     expect(message).toContain(
       'The no-op tag update moving its CloudFormation stack out of IMPORT_COMPLETE failed for ' +
-        "cdkd stack 'Root~Child' (CFn name 'Root-Child'), after its Phase 1A IMPORT succeeded. " +
+        "cdkd stack 'Root~Child' (CFn name 'Root-Child-ZIGS2TSDI3K3'), after its Phase 1A IMPORT succeeded. " +
         'Cause: UpdateStack throttled\n'
     );
     expect(message).toContain(`Once this stack's ${FLIP_STEP} succeeds by hand`);
@@ -2521,7 +2521,7 @@ describe('every failure after a Phase 1A IMPORT gives the recovery, and names on
     [
       'reading its tags',
       // Child: pre-flight, post-1A, then the root's read of its tags.
-      { describeStacksThrowsOn: { name: 'Root-Child', call: 3 } },
+      { describeStacksThrowsOn: { name: 'Root-Child-ZIGS2TSDI3K3', call: 3 } },
       (): void => undefined,
       'DescribeStacks throttled',
     ],
@@ -2576,7 +2576,7 @@ describe('every failure after a Phase 1A IMPORT gives the recovery, and names on
       rootTemplateFormat: 'json',
       tree: t.tree,
       rootTemplate: t.rootTemplate,
-      cfnStackNameOverrides: { childMap: new Map([[childName, 'Root-Child']]) },
+      cfnStackNameOverrides: { childMap: new Map([[childName, 'Root-Child-ZIGS2TSDI3K3']]) },
       rootParameters: [],
       deps: deps(cfnClient({ getTemplateThrows: true })),
       options: OPTIONS,

@@ -32,6 +32,7 @@ export interface ResolverContextDeps {
   recordedOutputReads: () => DeployEngine['recordedOutputReads'];
   runProducerRegionEvidence: () => DeployEngine['runProducerRegionEvidence'];
   runStackIdTail: () => DeployEngine['runStackIdTail'];
+  runResolvedStackName: () => DeployEngine['runResolvedStackName'];
   signalReceiverStackId: () => DeployEngine['signalReceiverStackId'];
   asEarlier?: DeployEngine['asEarlier'];
 }
@@ -75,6 +76,7 @@ export function buildResolverContext(
     stateBackend: deps.stateBackend,
     stackName,
     stackIdTail: () => deps.runStackIdTail()?.(),
+    resolvedStackName: () => deps.runResolvedStackName()?.(),
     stackIdOverride: () => deps.signalReceiverStackId(),
     ...(deps.exportIndexStore && { exportIndex: deps.exportIndexStore }),
     recordedImports: deps.recordedImports(),

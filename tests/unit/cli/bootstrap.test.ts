@@ -644,6 +644,130 @@ describe('cdkd bootstrap', () => {
   });
 });
 
+describe('cdkd bootstrap: an existing state bucket it cannot prove it owns', () => {
+  /** An existing custom-named bucket whose versions hold `keys`, untagged. */
+  function existingBucket(keys: string[]): void {
+    mockS3Send.mockImplementation(async (command: object) => {
+      const name = command.constructor.name;
+      if (name === 'GetBucketTaggingCommand') {
+        throw Object.assign(new Error('x'), { name: 'NoSuchTagSet' });
+      }
+      if (name === 'ListObjectVersionsCommand') {
+        return { Versions: keys.map((Key) => ({ Key, VersionId: 'v' })), IsTruncated: false };
+      }
+      return {};
+    });
+  }
+  const writes = () =>
+    s3CommandNames().filter((n) => /^(Put|Create|Delete)/.test(n));
+
+  it('refuses --force on a bucket holding objects cdkd did not write, changing nothing', async () => {
+    existingBucket(['cdkd/App/us-east-1/state.json', 'reports/q3.csv']);
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--force', '--state-bucket', 'team-state'])
+    ).rejects.toMatchObject({
+      code: 'STATE_BUCKET_NOT_OWNED',
+      message: expect.stringMatching(/reports\/q3\.csv[\s\S]*--adopt-existing-state-bucket/),
+    });
+    expect(writes()).toEqual([]);
+  });
+
+  it('--state-prefix proves a legacy-only prefix: --force refused (naming the flag) without it, applied with it', async () => {
+    existingBucket(['team/App/state.json']);
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--force', '--state-bucket', 'team-state'])
+    ).rejects.toMatchObject({
+      code: 'STATE_BUCKET_NOT_OWNED',
+      message: expect.stringContaining('re-run with --state-prefix team'),
+    });
+    expect(writes()).toEqual([]);
+    await runBootstrap([
+      '--region',
+      'us-east-1',
+      '--no-assets',
+      '--force',
+      '--state-bucket',
+      'team-state',
+      '--state-prefix',
+      'team',
+    ]);
+    expect(s3CommandNames()).toContain('PutBucketTaggingCommand');
+  });
+
+  it('adopts it with the flag, reconfigures it, then tags it', async () => {
+    existingBucket(['reports/q3.csv']);
+    await runBootstrap([
+      '--region',
+      'us-east-1',
+      '--no-assets',
+      '--force',
+      '--state-bucket',
+      'team-state',
+      '--adopt-existing-state-bucket',
+    ]);
+    const names = writes();
+    expect(names).toContain(PutBucketPolicyCommand.name);
+    expect(names.at(-1)).toBe('PutBucketTaggingCommand');
+    const tag = mockS3Send.mock.calls
+      .map((c) => c[0] as { constructor: { name: string }; input: Record<string, unknown> })
+      .find((c) => c.constructor.name === 'PutBucketTaggingCommand');
+    expect(tag?.input['Tagging']).toEqual({ TagSet: [{ Key: 'cdkd:state-bucket', Value: 'true' }] });
+  });
+
+  it('a bucket an earlier cdkd set up (only its objects) is reconfigured with no flag', async () => {
+    existingBucket(['cdkd/App/us-east-1/state.json', 'cdkd-bootstrap/us-east-1.json']);
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--force', '--state-bucket', 'team-state']);
+    expect(writes()).toContain(PutBucketPolicyCommand.name);
+  });
+
+  it('a plain re-run changes nothing and reads nothing to decide, whatever the bucket holds', async () => {
+    existingBucket(['reports/q3.csv']);
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-bucket', 'team-state']);
+    expect(s3CommandNames()).not.toContain('ListObjectVersionsCommand');
+    expect(writes()).toEqual([]);
+  });
+
+  it('tags the state bucket it creates', async () => {
+    scriptStateBucket(false);
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-bucket', 'team-state']);
+    const names = s3CommandNames();
+    expect(names.indexOf('PutBucketTaggingCommand')).toBeGreaterThan(names.indexOf('CreateBucketCommand'));
+  });
+
+  it('rejects the flag with --destroy before any AWS call', async () => {
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--destroy', '--adopt-existing-state-bucket'])
+    ).rejects.toMatchObject({ code: 'INVALID_OPTIONS' });
+    expect(mockStsSend).not.toHaveBeenCalled();
+  });
+
+  it('accepts --include-foreign-objects only with --destroy --include-state-bucket', async () => {
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--destroy', '--include-foreign-objects'])
+    ).rejects.toMatchObject({ code: 'INVALID_OPTIONS' });
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--include-foreign-objects'])
+    ).rejects.toMatchObject({ code: 'INVALID_OPTIONS' });
+    expect(mockStsSend).not.toHaveBeenCalled();
+  });
+
+  it('warns, pointing at --force, when the new bucket cannot be tagged, and still bootstraps', async () => {
+    mockS3Send.mockImplementation(async (command: object) => {
+      const name = command.constructor.name;
+      if (name === 'HeadBucketCommand') throw Object.assign(new Error('NotFound'), { name: 'NotFound' });
+      if (name === 'GetBucketTaggingCommand') {
+        throw Object.assign(new Error('denied'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } });
+      }
+      return {};
+    });
+    await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-bucket', 'team-state']);
+    expect(loggerWarn.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(
+      /Could not tag the state bucket[\s\S]*cdkd bootstrap --force/
+    );
+    expect(s3CommandNames()).toContain(PutBucketPolicyCommand.name);
+  });
+});
+
 describe('cdkd bootstrap: the NoEcho value MAC key (go-to-k/cdkd#7270)', () => {
   const kmsOps = () => mockKmsSend.mock.calls.map((c) => (c[0] as object).constructor.name);
   const KEY_ARN = `arn:aws:kms:us-east-1:${ACCOUNT}:key/11111111-2222-3333-4444-555555555555`;
@@ -774,10 +898,13 @@ describe('cdkd bootstrap --state-kms-key-id (go-to-k/cdkd#8829) and kept KMS def
 
     await runBootstrap(['--region', 'us-east-1', '--no-assets', '--state-kms-key-id', STATE_KEY]);
 
+    // The default name is cdkd's own: no ownership listing, then the tag once the key is applied.
     expect(s3CommandNames()).toEqual([
       HeadBucketCommand.name,
       GetBucketEncryptionCommand.name,
       PutBucketEncryptionCommand.name,
+      'GetBucketTaggingCommand',
+      'PutBucketTaggingCommand',
     ]);
     expect(loggerWarn).not.toHaveBeenCalled();
   });
@@ -861,6 +988,34 @@ describe('cdkd bootstrap --state-kms-key-id (go-to-k/cdkd#8829) and kept KMS def
     expect(names).toContain(PutBucketVersioningCommand.name);
     expect(names).toContain(PutBucketPolicyCommand.name);
     expect(names).not.toContain(PutBucketEncryptionCommand.name);
+  });
+
+  it('refuses the key on a custom-named bucket holding objects cdkd did not write, changing nothing', async () => {
+    mockS3Send.mockImplementation(async (command: object) => {
+      const name = command.constructor.name;
+      if (name === 'GetBucketTaggingCommand') throw Object.assign(new Error('x'), { name: 'NoSuchTagSet' });
+      if (name === 'ListObjectVersionsCommand') {
+        return { Versions: [{ Key: 'reports/q3.csv', VersionId: 'v' }], IsTruncated: false };
+      }
+      return {};
+    });
+    scriptKey(usableKey);
+
+    await expect(
+      runBootstrap([
+        '--region',
+        'us-east-1',
+        '--no-assets',
+        '--state-bucket',
+        'team-state',
+        '--state-kms-key-id',
+        STATE_KEY,
+      ])
+    ).rejects.toMatchObject({
+      code: 'STATE_BUCKET_NOT_OWNED',
+      message: expect.stringMatching(/Refusing --state-kms-key-id/),
+    });
+    expect(encryptionPuts()).toEqual([]);
   });
 
   it('refuses the key on an existing bucket whose current default it cannot read', async () => {

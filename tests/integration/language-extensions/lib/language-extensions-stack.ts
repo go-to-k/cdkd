@@ -38,6 +38,13 @@ export class LanguageExtensionsStack extends cdk.Stack {
       name: cdk.Fn.sub('/${Q}/from-parent', { Q: anchor.attrQueueName }),
       value: cdk.Fn.sub('${AWS::StackName}|${Q}', { Q: anchor.attrQueueName }),
     });
+    // Named from the child's own stack name, which CloudFormation spells <Parent>-<Row>-<SUFFIX>.
+    const childName = cdk.Stack.of(child).stackName;
+    new ssm.CfnParameter(child, 'OwnName', {
+      type: 'String',
+      name: `/${childName}/own-name`,
+      value: cdk.Fn.join('|', [childName, cdk.Stack.of(child).stackId]),
+    });
   }
 
   _toCloudFormation(): unknown {
@@ -62,6 +69,7 @@ export class LanguageExtensionsStack extends cdk.Stack {
             count: { 'Fn::Length': this.names },
             stack: { Ref: 'AWS::StackName' },
             id: { Ref: 'AWS::StackId' },
+            region: { Ref: 'AWS::Region' },
           },
         },
       },

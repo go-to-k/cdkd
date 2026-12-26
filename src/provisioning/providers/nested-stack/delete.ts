@@ -20,7 +20,8 @@ import {
 import { nestedStackChildFailureMessage } from '../../nested-stack-messages.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { displaySafe } from '../../../utils/display-safe.js';
-import { runAccountOf } from './shared.js';
+import { resolvedParentStackNameOf, runAccountOf } from './shared.js';
+import { resolvedChildStackName } from '../../../state/nested-stack-name.js';
 import {
   refuseDetachingSource,
   refuseInertDetachedCopy,
@@ -61,9 +62,16 @@ export async function deleteImpl(
     `Destroying nested stack ${displaySafe(childStackName)} (logicalId=${displaySafe(logicalId)}, ${resourceCount} resource(s))`
   );
 
+  const childResolved = (): string | undefined => {
+    const parentResolved = resolvedParentStackNameOf(ctx);
+    return parentResolved === undefined
+      ? undefined
+      : resolvedChildStackName(parentResolved, logicalId, childStateData.state, childStackName);
+  };
   const childCtx: NestedStackProviderContext = {
     ...ctx,
     parentStackName: childStackName,
+    parentResolvedStackName: childResolved,
     parentRegion: childRegion,
     nestedTemplates: undefined,
     childUnaddressed: undefined,
@@ -79,7 +87,7 @@ export async function deleteImpl(
             noEchoLeaves: deleteContext.recordedNoEchoLeaves,
             values: deleteContext.noEchoDeleteValues,
           },
-          childStackName,
+          { recordName: childStackName, resolvedName: childResolved },
           (templatePath) => {
             const { template, grandchildTemplates } = this.readChildTemplate(templatePath);
             return { template, nestedTemplates: grandchildTemplates };

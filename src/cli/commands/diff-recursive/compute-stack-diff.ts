@@ -98,7 +98,7 @@ import { createSecretReaders } from './secret-readers.js';
 import { namingJudges, recordNoEchoParameterNeedles } from './naming-judges.js';
 import { maskedForDisplay } from './masked-for-display.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
-import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import { previewStackPseudoFields } from '../../../state/nested-stack-name.js';
 import { previewNoEchoMacChanges } from './noecho-macs.js';
 import {
   type MovedInputs,
@@ -193,6 +193,7 @@ async function stackDiffOf(
     secretFedNames,
   } = options;
   const currentState = previewSsmNameHeal(loadedState, template, stackName, ssmNameHeal);
+  const pseudo = previewStackPseudoFields(stackName, currentState, stateBackend, region);
   let healResources: Readonly<Record<string, ResourceState>> = currentState.resources ?? {};
   let healNamingSecrets:
     | ((resources: Readonly<Record<string, ResourceState>>) => StateNamingSecrets)
@@ -243,6 +244,7 @@ async function stackDiffOf(
       template,
       parameters: values,
       stackName,
+      resolvedStackName: pseudo.resolvedStackName,
       stateBackend,
       currentState,
       intrinsicResolver,
@@ -400,8 +402,7 @@ async function stackDiffOf(
         stackName,
         ...(crossStackPreview && { crossStackPreview }),
         ...(movedInputs && { movedInputs: withoutInputs(movedInputs, inputs) }),
-        stackIdTail: () => stackIdTailOf(currentState, stackName),
-        stackIdOverride: () => currentState?.signalReceiverStackId,
+        ...pseudo,
         bestEffort: true,
         // Pass parameters and defaults as the deploy does, or `Ref`s to them diff as spurious
         // UPDATEs.
@@ -533,8 +534,7 @@ async function stackDiffOf(
         resources: resourcesForInputs,
         stateBackend,
         stackName,
-        stackIdTail: () => stackIdTailOf(currentState, stackName),
-        stackIdOverride: () => currentState?.signalReceiverStackId,
+        ...pseudo,
         bestEffort: true,
         ...(Object.keys(classified.bound).length > 0 && { parameters: classified.bound }),
         ...(conditions && Object.keys(conditions).length > 0 && { conditions }),

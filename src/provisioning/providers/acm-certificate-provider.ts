@@ -2,6 +2,7 @@ import { ACMClient, type DomainValidation } from '@aws-sdk/client-acm';
 import { getLogger, type ConsoleLogger } from '../../utils/logger.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
+import { hasOwnKey } from '../../utils/own-keys.js';
 import type { ProvisioningError } from '../../utils/error-handler.js';
 import type { DeleteContext } from '../region-check.js';
 import type { IdempotencyToken } from './idempotency-token.js';
@@ -43,6 +44,12 @@ const ACM_READBACK_KEYS: readonly string[] = [
   'SubjectAlternativeNames',
   'Tags',
 ];
+
+/**
+ * ACM always holds these, but DescribeCertificate omits them right after RequestCertificate:
+ * absent from a capture means read too early, never unset.
+ */
+const ACM_LATE_FILLED_KEYS: readonly string[] = ['KeyAlgorithm', 'SubjectAlternativeNames'];
 
 /**
  * Cross-region: CloudFront requires its certificate in us-east-1; this provider uses the stack's
@@ -201,8 +208,14 @@ export class ACMCertificateProvider implements ResourceProvider {
     return undefined;
   }
 
-  getDriftReadbackKeys(_resourceType: string): readonly string[] {
-    return ACM_READBACK_KEYS;
+  getDriftReadbackKeys(
+    _resourceType: string,
+    observed?: Readonly<Record<string, unknown>>
+  ): readonly string[] {
+    if (observed === undefined) return ACM_READBACK_KEYS;
+    return ACM_READBACK_KEYS.filter(
+      (key) => !ACM_LATE_FILLED_KEYS.includes(key) || hasOwnKey(observed, key)
+    );
   }
 
   readCurrentState(

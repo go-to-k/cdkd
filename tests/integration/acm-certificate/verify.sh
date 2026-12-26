@@ -513,7 +513,9 @@ set +e
 revert_8510_out=$($CDKD drift "${STACK}" --revert --yes --region "${REGION}" --state-bucket "${BUCKET}" 2>&1)
 revert_8510_rc=$?
 set -e
-if [[ "${revert_8510_rc}" -eq 0 ]] || ! grep -q "cannot change in place" <<<"${revert_8510_out}"; then
+# AWS holds what the deploy sent, so the undo-the-deploy refusal (#9108) answers before the in-place one.
+if [[ "${revert_8510_rc}" -eq 0 ]] \
+  || ! grep -qE "cannot change in place|so a revert would undo the deploy" <<<"${revert_8510_out}"; then
   fail_8510 "cdkd drift --revert exited ${revert_8510_rc}, expected a non-zero exit refusing to change the certificate's validation in place (issue #8510)" "${revert_8510_out}"
 fi
 dvo_after=$(aws acm describe-certificate --certificate-arn "${dvo_arn}" --region "${REGION}" \

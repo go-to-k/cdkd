@@ -20,6 +20,7 @@ import {
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { heldAndCurrentKeyIds } from '../../../src/deployment/held-current-keys.js';
 import type { StackState } from '../../../src/types/state.js';
+import { resolvedStackNameFrom } from '../../../src/state/nested-stack-name.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 
 const replay = vi.hoisted(() => ({
@@ -27,6 +28,7 @@ const replay = vi.hoisted(() => ({
     ops: string[];
     stackName: string;
     nestedParent: string | undefined;
+    nestedResolvedParent: string | undefined;
     nestedTemplates: unknown;
     run: unknown;
     stackScope: string | undefined;
@@ -46,7 +48,11 @@ const replay = vi.hoisted(() => ({
     | ((inner: NestedRevertRun, ctx: Record<string, unknown>) => void | Promise<void>)
     | undefined,
   readNested: (() => undefined) as () =>
-    | { parentStackName: string; nestedTemplates?: unknown }
+    | {
+        parentStackName: string;
+        parentResolvedStackName?: () => string | undefined;
+        nestedTemplates?: unknown;
+      }
     | undefined,
   readRun: (() => undefined) as () => unknown,
   readStackName: (() => undefined) as () => string | undefined,
@@ -83,6 +89,7 @@ vi.mock('../../../src/deployment/rollback-executor.js', () => ({
         ops: ops.map((o) => o.logicalId),
         stackName,
         nestedParent: nested?.parentStackName,
+        nestedResolvedParent: nested?.parentResolvedStackName?.(),
         nestedTemplates: nested?.nestedTemplates,
         run: replay.readRun(),
         stackScope: replay.readStackName(),
@@ -734,6 +741,8 @@ describe('revertNestedChildFromJournal (#3754)', () => {
       stackName: CHILD,
       // A grandchild row reverted by this replay must derive `<child>~<id>`.
       nestedParent: CHILD,
+      // go-to-k/cdkd#9320: and prefixes the grandchild's AWS::StackName with the child's.
+      nestedResolvedParent: resolvedStackNameFrom(CHILD, () => undefined),
       // A revert never deploys a template.
       nestedTemplates: undefined,
       run: expect.objectContaining({ runId: 'run-1' }),

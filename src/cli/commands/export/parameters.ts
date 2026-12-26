@@ -16,6 +16,7 @@ import { stateSecretNameNeedles } from '../../../deployment/secret-name-needles.
 import { type CdkdStateStackTree, quotedOrNotShown, recordValueOrNotShown } from './render.js';
 import { flattenCdkdStateTreeRootFirst } from './stack-tree.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import { stackNameResolverFor } from '../../../state/nested-stack-name.js';
 
 export function parseParameterOverrides(tokens: string[] | undefined): Record<string, string> {
   const map: Record<string, string> = {};
@@ -416,6 +417,11 @@ export async function buildResolvedParametersPerStack(args: {
       parameters: parentParamValues,
       stackName: parentNode.cdkdName,
       stackIdTail: () => stackIdTailOf(parentNode.state, parentNode.cdkdName),
+      resolvedStackName: stackNameResolverFor(
+        parentNode.cdkdName,
+        parentNode.state,
+        (name) => nodeByName.get(name)?.state
+      ),
       stackIdOverride: () => parentNode.state?.signalReceiverStackId,
       ...(args.stateBackend && { stateBackend: args.stateBackend }),
     };

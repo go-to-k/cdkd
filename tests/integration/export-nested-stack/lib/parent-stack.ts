@@ -27,6 +27,13 @@ class ChildNestedStack extends cdk.NestedStack {
     });
     (this.param.node.defaultChild as cdk.CfnResource).overrideLogicalId('ChildParam');
 
+    // cdkd #9320: the stack's own AWS::StackName, which the export must keep as the CFn name.
+    const ownName = new ssm.StringParameter(this, 'OwnStackNameParam', {
+      stringValue: cdk.Stack.of(this).stackName,
+      description: 'cdkd #9320 - the nested child stack name cdkd resolved',
+    });
+    (ownName.node.defaultChild as cdk.CfnResource).overrideLogicalId('OwnStackNameParam');
+
     new cdk.CfnOutput(this, 'ChildParamName', { value: this.param.parameterName });
   }
 }

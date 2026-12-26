@@ -29,6 +29,13 @@ cd "$(dirname "$0")"
 
 STACK="CdkdIntegLangExt"
 REGION="${AWS_REGION:-us-east-1}"
+# The stack is pinned to REGION; phase 1 deploys under another --region, where cdkd once expanded
+# the macros and AWS::LanguageExtensions wrote that region in as AWS::Region.
+export CDKD_INTEG_LANGEXT_REGION="${REGION}"
+case "${REGION}" in
+  us-west-2) OTHER_REGION="us-east-2" ;;
+  *) OTHER_REGION="us-west-2" ;;
+esac
 TOKEN="cdkd-integ-langext-token-value"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -70,9 +77,9 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-deploy_logged() { # usage: deploy_logged <stack> -> prints the plain log, keeps the rc
+deploy_logged() { # usage: deploy_logged <stack> [region] -> prints the plain log, keeps the rc
   local out rc=0
-  out="$(node "${LOCAL_DIST}" deploy "$1" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || rc=$?
+  out="$(node "${LOCAL_DIST}" deploy "$1" --state-bucket "${STATE_BUCKET}" --region "${2:-${REGION}}" --yes 2>&1)" || rc=$?
   printf '%s\n' "${out}" | strip_ansi
   return "${rc}"
 }
@@ -89,8 +96,8 @@ state_json() { # usage: state_json <record name>
   aws s3 cp "s3://${STATE_BUCKET}/cdkd/$1/${REGION}/state.json" - --region "${REGION}"
 }
 
-echo "==> Phase 1: deploy ${STACK} (AWS::LanguageExtensions root + nested child)"
-P1="$(CDKD_TEST_UPDATE= deploy_logged "${STACK}")" || {
+echo "==> Phase 1: deploy ${STACK} (AWS::LanguageExtensions root + nested child) under --region ${OTHER_REGION}"
+P1="$(CDKD_TEST_UPDATE= deploy_logged "${STACK}" "${OTHER_REGION}")" || {
   printf '%s\n' "${P1}" >&2
   echo "FAIL: deploy failed" >&2
   exit 1
@@ -113,13 +120,17 @@ done
 URL_ALPHA="$(queue_url "${STACK}-Alpha")"
 SUMMARY="$(ssm_value "/${STACK}/summary")"
 node -e '
-  const [json, stack, region] = process.argv.slice(1);
+  const [json, stack, region, other] = process.argv.slice(1);
   const v = JSON.parse(json);
   const want = new RegExp(`^arn:aws[a-z-]*:cloudformation:${region}:\\d{12}:stack/${stack}/`);
   if (v.count !== 3 || v.stack !== stack || !want.test(v.id)) {
     console.error(`FAIL: #9319: summary ${json} does not name ${stack} with count 3`);
     process.exit(1);
-  }' "${SUMMARY}" "${STACK}" "${REGION}"
+  }
+  if (v.region !== region) {
+    console.error(`FAIL: #9324: summary ${json} names region ${v.region}, not ${region} (the macros ran in ${other}?)`);
+    process.exit(1);
+  }' "${SUMMARY}" "${STACK}" "${REGION}" "${OTHER_REGION}"
 if [ "$(ssm_value "/${STACK}/token")" != "token=${TOKEN}" ]; then
   echo "FAIL: the NoEcho parameter did not reach /${STACK}/token" >&2
   exit 1
@@ -135,18 +146,46 @@ FROM_PARENT="$(ssm_value "${FROM_PARENT_NAME}")" || {
   echo "FAIL: #9319: the child's parameter ${FROM_PARENT_NAME} is missing" >&2
   exit 1
 }
+CHILD_ROW="ChildNestedStackChildNestedStackResourceC40294CA"
+CHILD_RECORD="${STACK}~${CHILD_ROW}"
+child_own_name() { # the physical name of the child's OwnName parameter, from the child's record
+  local json
+  json="$(state_json "${CHILD_RECORD}")" || return 1
+  node -e '
+    const r = JSON.parse(process.argv[1]).resources?.OwnName;
+    if (r === undefined) { console.error("FAIL: the child record has no OwnName"); process.exit(1); }
+    console.log(r.physicalId);' "${json}"
+}
+OWN_NAME="$(child_own_name)" || {
+  echo "FAIL: #9320: could not read OwnName from ${CHILD_RECORD}'s state" >&2
+  exit 1
+}
+if ! grep -qE "^/${STACK}-${CHILD_ROW}-[A-Z0-9]{12}/own-name$" <<<"${OWN_NAME}"; then
+  echo "FAIL: #9320: the child's AWS::StackName named its parameter '${OWN_NAME}', expected '/${STACK}-${CHILD_ROW}-<12 uppercase alphanumerics>/own-name'" >&2
+  exit 1
+fi
+CHILD_NAME="${OWN_NAME#/}"
+CHILD_NAME="${CHILD_NAME%/own-name}"
+OWN_VALUE="$(ssm_value "${OWN_NAME}")" || {
+  echo "FAIL: #9320: the child's parameter ${OWN_NAME} is missing" >&2
+  exit 1
+}
+if ! grep -qE "^${CHILD_NAME}\|arn:aws[a-z-]*:cloudformation:${REGION}:[0-9]{12}:stack/${CHILD_NAME}/[0-9a-f-]{36}$" <<<"${OWN_VALUE}"; then
+  echo "FAIL: #9320: the child's StackName|StackId is '${OWN_VALUE}', expected '${CHILD_NAME}|<StackId ARN naming ${CHILD_NAME}>'" >&2
+  exit 1
+fi
 case "${FROM_PARENT}" in
   *cdkd-macro-expand*|*cdkdmx*|"|"*)
     echo "FAIL: #9319: the child's AWS::StackName resolved to '${FROM_PARENT%%|*}'" >&2
     exit 1
     ;;
-  *"|${STACK}-anchor") ;;
+  "${CHILD_NAME}|${STACK}-anchor") ;;
   *)
-    echo "FAIL: #9319: the child's parameter from its parent holds '${FROM_PARENT}', expected '<child stack>|${STACK}-anchor'" >&2
+    echo "FAIL: #9319/#9320: the child's parameter from its parent holds '${FROM_PARENT}', expected '${CHILD_NAME}|${STACK}-anchor'" >&2
     exit 1
     ;;
 esac
-echo "    names carry ${STACK}; the child received ${STACK}-anchor; the NoEcho value is masked"
+echo "    names carry ${STACK}; the child received ${STACK}-anchor; the child is named ${CHILD_NAME}; the NoEcho value is masked"
 
 echo "==> Phase 2: an unchanged diff and redeploy change nothing"
 DIFF_OUT="$(CDKD_TEST_UPDATE= node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | strip_ansi)"
@@ -165,7 +204,11 @@ if ! grep -q 'No changes detected' <<<"${P2}"; then
   echo "FAIL: #9319: the unchanged redeploy did not report 'No changes detected'" >&2
   exit 1
 fi
-echo "    no changes"
+if [ "$(child_own_name)" != "${OWN_NAME}" ] || [ "$(ssm_value "${OWN_NAME}")" != "${OWN_VALUE}" ]; then
+  echo "FAIL: #9320: the child's stack name changed across an unchanged redeploy" >&2
+  exit 1
+fi
+echo "    no changes; the child keeps ${CHILD_NAME}"
 
 echo "==> Phase 3: drop Beta from the Fn::ForEach collection"
 DIFF_OUT="$(CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1 | strip_ansi)"
@@ -209,7 +252,7 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 for q in Alpha Gamma anchor; do
   assert_gone "queue ${STACK}-${q} still exists after destroy" aws sqs get-queue-url --region "${REGION}" --queue-name "${STACK}-${q}"
 done
-for p in "/${STACK}/summary" "/${STACK}/token" "${FROM_PARENT_NAME}"; do
+for p in "/${STACK}/summary" "/${STACK}/token" "${FROM_PARENT_NAME}" "${OWN_NAME}"; do
   assert_gone "parameter ${p} still exists after destroy" aws ssm get-parameter --region "${REGION}" --name "${p}"
 done
 for record in ${RECORDS}; do

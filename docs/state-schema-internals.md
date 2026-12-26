@@ -3072,7 +3072,12 @@ interface ResourceState {
   sentUnshownKeys?: string[]                  // optional, no bump: changed or added keys whose read right after an in-place update did not show the sent value (every changed key when that comparison or read failed); `drift --revert` refuses one and marks it unsettled, `--accept` of the key and the next capture clear it (issue #9108)
   awsReadRecordedKeys?: string[]              // optional, no bump: keys whose `properties` value was copied from AWS's read (`cdkd import`'s pending changes, a rollback keeping a live value); a Cloud Control re-send of an unsettled key removes no nested member on its strength, and a successful deploy's rebuilt record drops it unless the key stays unsettled (issue #8724); an import that refuses the baseline it read writes at least an empty list, so no deploy takes one from before it (issue #9001)
   observedCaptureMissed?: true                // optional, no bump: the read right after cdkd's own create / update (or a rollback re-create) found the resource missing or failed, or the deploy failed before its drain installed the baseline (set when the record is built, issue #8575), so there is no observedProperties; drift reports the record as not compared (`captureMissed`) while it has no baseline, and an older binary ignores it (issue #8569)
+  undeclaredWrittenKeys?: string[]            // optional, no bump: undeclared keys an in-place re-capture read set after an empty capture (another writer set them); drift keeps skipping one while it stays undeclared (issue #8255)
+  unsettledProperties?: string[]              // v14+: top-level property names (never values) a failed or unconfirmed update may have changed in AWS; the next deploy treats them as changed
+  unsettledItems?: Record<string, string[]>   // v15+: per unsettled collection path, the identity names an accepted add call sent; names only
+  unsettledReplacedKeys?: string[]            // optional, no bump: unsettled names whose `properties` value is the one a successful update replaced, while AWS may still apply the value it sent (issue #9108)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
+  attributesReadAfterApply?: string           // optional, no bump: sha256 of the stale-attribute check's inputs; while it matches, the record is not re-read (issue #7015)
   sameContentVersions?: Record<string, { current: string; earlier: string[] }> // optional, no bump: see "`sameContentVersions` (no version bump)" (issue #9140)
   dependencies?: string[]                      // List of dependent logical IDs
   metadata?: Record<string, unknown>           // Additional metadata
@@ -3098,6 +3103,8 @@ interface ResourceState {
   secretResends?: Record<string, { move: 'moved' | 'unknown'; producers?: string[] }> // optional, no bump: masked properties whose secret AWS may not hold (issue #9176)
   nestedOutputGenerations?: Record<string, string> // optional, no bump: on a nested-stack row, the nested stack's `outputGenerations` when the row last took its outputs (issue #9160)
   secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read only to mask log lines (issue #3869)
+  typedPayloadLeaves?: (string | number)[][]  // optional, no bump: custom resources only, the payload positions sent with their type kept (other numbers and booleans are sent as strings); `[]` = none, absent = the legacy rule (issue #6309)
+  customResourceStackId?: string              // optional, no bump: custom resources only, the StackId sent on Create, carried verbatim (issue #7400)
   nameGeneration?: number                      // v13+, id stacks only: the generation its generated name was derived at; absent = 0
   nameGenerationHigh?: number                  // v13+, id stacks only: the highest generation a replacement created, when above nameGeneration (a rollback restored this record); absent = none
 }

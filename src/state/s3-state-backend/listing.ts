@@ -1,4 +1,5 @@
 import type { S3StateBackend } from '../s3-state-backend.js';
+import { lockKey } from '../state-key-layout.js';
 import { maskCreateOnlyCredentialText } from '../../deployment/secret-redaction/create-only-credential-copies.js';
 import {
   GetObjectCommand,
@@ -274,7 +275,7 @@ export async function lockUnderPrefix(
   region: string
 ): Promise<boolean> {
   await this.ensureClientForBucket();
-  const keys = [`${prefix}/${stackName}/${region}/lock.json`, `${prefix}/${stackName}/lock.json`];
+  const keys = [lockKey(prefix, stackName, region), lockKey(prefix, stackName, undefined)];
   const held = await Promise.all(
     keys.map(async (key) => {
       try {

@@ -22,6 +22,7 @@
  * engine binds (`redactParametersForDiff`) and the literal binding
  * `cdkd diff --recursive` renders.
  */
+import { resolvedStackNameFrom } from '../../../src/state/nested-stack-name.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { resolveOutputs } from '../../../src/deployment/deploy-engine/outputs.js';
@@ -140,6 +141,7 @@ function childEngine(parent: RecordedSecretValues): DeployEngine {
 }
 
 const resolver = new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false });
+const CHILD_STACK_NAME = resolvedStackNameFrom('Parent~Child', () => undefined);
 
 /**
  * The child's step 2.5 as `deploy-flow.ts` runs it -- `resolveParameters`
@@ -165,6 +167,8 @@ async function persistAndDesired(
     : await resolver.resolveParameters(template, parameters, { inheritedSecrets: parent });
   poisonRenderedSpellingsCollidingIn(template, values, parent);
   const engine = childEngine(parent);
+  // Set by deploy-flow.ts in a real deploy: the child's AWS::StackName.
+  engine.runResolvedStackName = () => CHILD_STACK_NAME;
   const resolved = await resolveOutputs(
     engine.outputsRun,
     engine.outputsDeps(),
@@ -186,6 +190,7 @@ async function persistAndDesired(
         parameters: bound,
         inheritedSecrets: parent,
         stackName: 'Parent~Child',
+        resolvedStackName: () => CHILD_STACK_NAME,
         skipDynamicReferences: true,
       } as unknown as ResolverContext);
     }

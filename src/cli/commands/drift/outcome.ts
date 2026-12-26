@@ -46,6 +46,8 @@ export type DriftOutcome =
       changes: PropertyDrift[];
       /** Deliberately unredacted for `provider.update`; never print or persist it raw. */
       awsProperties: Record<string, unknown>;
+      /** The record with the values of its references where they are proven; as raw as `awsProperties`. */
+      resolvedRecord?: Record<string, unknown>;
       withheld?: WithheldMembers;
       /** Properties a new baseline takes from the record, as AWS may show a moved secret there. */
       recordedInstead?: ReadonlyArray<readonly [key: string, value: unknown]>;

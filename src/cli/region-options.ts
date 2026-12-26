@@ -5,6 +5,7 @@ import { regionOption } from './options.js';
 import { displayIdent, safeMsg } from '../utils/display-safe.js';
 import { injectAwsRegion, injectedAwsRegionValue } from '../utils/injected-aws-region.js';
 import { plainOrDescribed } from '../utils/pasteable-command.js';
+import { exportIndexKey } from '../state/state-key-layout.js';
 
 /** Call before the first reader of `options.region`; capture the raw spelling first if needed. */
 export function foldRegionOption(options: { region?: string | undefined }): void {
@@ -245,7 +246,7 @@ export async function reconcileExportIndexRegion(input: {
 }): Promise<string> {
   const { effective, probe, statePrefix, logger } = input;
   if (!regionNeedsReconciliation(effective)) return effective.region;
-  const indexKey = (region: string): string => `${statePrefix}/_index/${region}/exports.json`;
+  const indexKey = (region: string): string => exportIndexKey(statePrefix, region);
   try {
     if (!(await probe.rawObjectExists(indexKey(LEGACY_DEFAULT_REGION)))) return effective.region;
   } catch (error) {

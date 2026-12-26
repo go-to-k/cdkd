@@ -183,7 +183,9 @@ lock that a dead process left behind with `cdkd force-unlock` first.
 > [!WARNING]
 > `--remove-legacy` deletes every object version in the source bucket, so the
 > history of every record in it is gone. Check the destination before you pass
-> it. Without the flag the source bucket is kept.
+> it. Without the flag the source bucket is kept. It refuses a source that
+> holds objects cdkd did not write (`STATE_BUCKET_HOLDS_FOREIGN_OBJECTS`), and
+> lists them; add `--include-foreign-objects` to delete those too.
 
 ### Edge cases
 
@@ -378,7 +380,8 @@ edit: `noEchoLeaves`, `noEchoAttributeNames`, `noEchoExactEchoLeaves`, `observed
 `maskedPropertyFingerprints`, `maskedPropertyInputFingerprints`,
 `maskedPropertyReferenceFingerprints`, `maskedPropertySpelledFingerprints`,
 `acceptedCreateOnlyDrops`, `observedBaselineRefusalReason`,
-`referenceProvenance`, `secretNamedAttributes`, and the stack's `conditionVerdicts` and
+`referenceProvenance`, `secretNamedAttributes`, `undeclaredWrittenKeys`,
+`unsettledReplacedKeys`, `attributesReadAfterApply`, and the stack's `conditionVerdicts` and
 `outputReferenceProvenance`. The contributor page
 [State schema internals](state-schema-internals.md#schema-reference) documents
 each one.

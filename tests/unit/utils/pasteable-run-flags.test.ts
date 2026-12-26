@@ -489,11 +489,16 @@ describe('rendering', () => {
     );
   });
 
-  it('never adds a flag the hinted subcommand does not parse (bootstrap has no --state-prefix)', () => {
+  it('never adds a flag the hinted subcommand does not parse (gc has no --state-prefix)', () => {
     setPasteableRunFlags({ profile: 'prod', stateBucket: 'b', statePrefix: 'p' });
-    expect(pasteableVerbFlags('cdkd bootstrap')?.has('--state-prefix')).toBe(false);
+    expect(pasteableVerbFlags('cdkd gc')?.has('--state-prefix')).toBe(false);
+    expect(pasteableCommand('cdkd gc').command).toBe('cdkd gc --profile prod --state-bucket b');
+  });
+
+  it('carries the prefix to bootstrap, whose state-bucket ownership check reads it', () => {
+    setPasteableRunFlags({ profile: 'prod', stateBucket: 'b', statePrefix: 'p' });
     expect(pasteableCommand('cdkd bootstrap').command).toBe(
-      'cdkd bootstrap --profile prod --state-bucket b'
+      'cdkd bootstrap --profile prod --state-bucket b --state-prefix p'
     );
   });
 

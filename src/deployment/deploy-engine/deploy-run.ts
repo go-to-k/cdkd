@@ -51,6 +51,7 @@ export function deploy(
   this.rebaseline({});
   this.runProducerRegionEvidence = undefined;
   this.runStackIdTail = undefined;
+  this.runResolvedStackName = undefined;
   this.deployChanges = new Map();
   this.deployStateResources = {};
   this.inlinePolicyWriters = new Map();

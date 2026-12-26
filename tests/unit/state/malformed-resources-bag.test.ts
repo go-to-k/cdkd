@@ -5755,9 +5755,10 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
         'or the loop continues, and the suffixes are three literals',
     ],
     [
-      'src/cli/upload-cfn-template.ts',
-      1,
-      'an S3 OBJECT key being written, not a key anything is looked up by',
+      'src/cli/commands/state-bucket-ownership.ts',
+      2,
+      '`${prefix}/${stack}/`: the S3 key prefix a stack owns, matched against listed keys; ' +
+        'the stack is one key segment, so it holds no `/` and the split is unambiguous',
     ],
     [
       'src/cli/commands/destroy-runner/child-records.ts',

@@ -446,6 +446,8 @@ gates:
       - "src/provisioning/cloud-control/unapplied-update.ts"
       - "src/provisioning/cloud-control/late-apply-settle.ts"
       - "src/provisioning/cloud-control/late-service-defaults.ts"
+      - "src/provisioning/cc-unset-at-capture.ts"
+      - "src/provisioning/providers/acm-certificate-provider.ts"
       - "src/provisioning/cloud-control/create.ts"
       - "src/provisioning/cloud-control/create-slot.ts"
       - "src/provisioning/cloud-control/delete.ts"

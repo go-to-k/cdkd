@@ -1,3 +1,4 @@
+import { isNestedRecordName } from '../../state/nested-stack-name.js';
 import { readFileSync } from 'node:fs';
 import { InvalidArgumentError } from 'commander';
 import { resourcesNamingDeclaredParameter } from '../../analyzer/parameter-dependence.js';
@@ -159,6 +160,8 @@ export function judgeAcceptRefused(
 
 export interface DeployedShapeContext {
   stackName: string;
+  /** `AWS::StackName` when `stackName` is a nested record; absent leaves it unprovable. */
+  resolvedStackName?: string | undefined;
   region: string;
   resources: Record<string, ResourceState>;
 }
@@ -330,8 +333,12 @@ function reference(name: string, stack: DeployedShapeContext): Evaluated {
       return [derivePartitionAndUrlSuffix(stack.region).urlSuffix];
     case 'AWS::AccountId':
       return [ACCOUNT];
-    case 'AWS::StackName':
-      return [stack.stackName];
+    case 'AWS::StackName': {
+      const name =
+        stack.resolvedStackName ??
+        (isNestedRecordName(stack.stackName) ? undefined : stack.stackName);
+      return name === undefined ? undefined : [name];
+    }
   }
   if (name.startsWith('AWS::')) return undefined;
   if (!Object.hasOwn(stack.resources, name)) return MISSING;

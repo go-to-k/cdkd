@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import { readAtKeyRegion } from '../_state-read-double.js';
+import { resolvedStackNameFrom } from '../../../src/state/nested-stack-name.js';
 import { STACK_REF_MAX_CODE_POINTS, cutMarker } from '../../../src/utils/display-safe.js';
 import {
   applyImportOverlayForPhase2,
@@ -5188,15 +5189,21 @@ describe('cdkd2cfnStackName (issue #464 PR B2)', () => {
     expect(cdkd2cfnStackName('Root123')).toBe('Root123');
   });
 
-  it("substitutes '~' with '-' for the v6 nested-child name shape", () => {
-    expect(cdkd2cfnStackName('Root~Child')).toBe('Root-Child');
-    expect(cdkd2cfnStackName('Root~Child~Grandchild')).toBe('Root-Child-Grandchild');
+  it("names a nested child after its resolved AWS::StackName, not the '~' record name", () => {
+    const records: Record<string, { stackInstanceId?: string }> = {
+      'Root~Child': { stackInstanceId: '11111111-2222-4333-8444-555555555555' },
+      'Root~Child~Grandchild': { stackInstanceId: '66666666-7777-4888-9999-aaaaaaaaaaaa' },
+    };
+    const recordOf = (name: string) => records[name];
+    const child = cdkd2cfnStackName('Root~Child', recordOf);
+    expect(child).toBe(resolvedStackNameFrom('Root~Child', recordOf));
+    expect(child).toMatch(/^Root-Child-[A-Z0-9]{12}$/);
+    const grandchild = cdkd2cfnStackName('Root~Child~Grandchild', recordOf);
+    expect(grandchild).toMatch(new RegExp(`^${child}-Grandchild-[A-Z0-9]{12}$`));
   });
 
-  it('handles every cdkd state-key form the v6 schema produces', () => {
-    // Mixed-case + digits + hyphens already in the cdkd name. The mapping
-    // should only touch `~` — everything else passes through.
-    expect(cdkd2cfnStackName('MyApp-Prod~Database123')).toBe('MyApp-Prod-Database123');
+  it('refuses a nested child without its state records rather than guess a suffix', () => {
+    expect(() => cdkd2cfnStackName('Root~Child')).toThrow(/names a nested stack.*--cfn-stack-name/);
   });
 
   it('throws when the mapped name violates the CFn stack-name constraint (#589 Nit 1)', () => {
@@ -5210,7 +5217,9 @@ describe('cdkd2cfnStackName (issue #464 PR B2)', () => {
     expect(() => cdkd2cfnStackName('foo/bar')).toThrow(/violates the CloudFormation stack-name/);
     // A `~`-bearing name whose non-separator characters are otherwise illegal
     // still throws after the substitution (`_db` stays illegal).
-    expect(() => cdkd2cfnStackName('MyApp~_db')).toThrow(/violates the CloudFormation stack-name/);
+    expect(() => cdkd2cfnStackName('MyApp~_db', () => undefined)).toThrow(
+      /violates the CloudFormation stack-name/
+    );
   });
 
   it('error message points at the override escape hatch (#589 Nit 1)', () => {

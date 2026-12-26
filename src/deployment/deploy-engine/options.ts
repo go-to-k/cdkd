@@ -54,6 +54,8 @@ export interface DeployEngineOptions {
     parentStack: string;
     parentLogicalId: string;
     parentRegion: string;
+    /** The parent's `AWS::StackName`; read only after the parent's identity settled. */
+    parentResolvedStackName?: () => string | undefined;
   };
 
   /**

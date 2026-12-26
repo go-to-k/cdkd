@@ -496,7 +496,11 @@ the `getatt-construct-*.ts` per-type handlers, `cross-stack.ts`, `cfn-fallback.t
   A custom resource's request `StackId` is this value at its create, recorded
   on its state record and re-sent verbatim on its update and delete; one an
   older cdkd created keeps the legacy `stack/cdkd-<logicalId>/cdkd` (#7400)
-- `AWS::StackName`: From stack configuration
+- `AWS::StackName`: the stack's name. A nested child's is CloudFormation's
+  shape, `<parent's AWS::StackName>-<row logical id>-<SUFFIX>`, its 12-character
+  suffix derived from the child's `stackInstanceId` (from its record name on a
+  legacy child), cut to 128 characters at the prefix; its `AWS::StackId` embeds
+  that name. The state record keeps `<parent>~<logicalId>`
 - `AWS::URLSuffix`: Derived from the region (`amazonaws.com` /
   `amazonaws.com.cn` / `c2s.ic.gov` / `sc2s.sgov.gov` / `cloud.adc-e.uk` /
   `csp.hci.ic.gov` / `amazonaws.eu`) — issues #1730 / #1764
@@ -700,6 +704,11 @@ so cdkd reads the Processed template from the failed changeset (issue
 [#6077](https://github.com/go-to-k/cdkd/issues/6077)), and retries with a
 fresh transient stack only when that changeset serves none. Multi-stage macros
 (expansion output that itself contains a macro) remain out of scope.
+
+Each stack is expanded in the region it deploys to: its own `env.region` when
+it has one, otherwise the `--region`, `AWS_REGION` or profile region. A transform such as
+`AWS::LanguageExtensions` writes `AWS::Region`, `AWS::Partition` and
+`AWS::URLSuffix` in as literals of the region the changeset ran in.
 
 ### Nested stacks
 

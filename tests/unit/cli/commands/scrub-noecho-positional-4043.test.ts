@@ -8,6 +8,7 @@
  * `observedProperties` and `attributes` are masked too. Through `scrubStack`
  * and the REAL resolver, which records the `NoEcho` value itself.
  */
+import { resolvedStackNameFrom } from '../../../../src/state/nested-stack-name.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState, ResourceState } from '../../../../src/types/state.js';
 import type { CloudFormationTemplate } from '../../../../src/types/resource.js';
@@ -565,6 +566,65 @@ describe('cdkd scrub - the NoEcho positional arm and migration rule (go-to-k/cdk
     const saved = stateBackend['saveState']!.mock.calls.at(-1)![2] as StackState;
     expect(saved.resources['Param']!.properties['Value']).toBe('***');
     expect(saved.resources['Param']!.noEchoLeaves).toEqual([['Value']]);
+  });
+
+  // go-to-k/cdkd#9320: the child's AWS::StackName is the name the deploy resolved, never its
+  // record name.
+  const childScrubWith = async (childTemplate: CloudFormationTemplate, state: StackState) => {
+    stateBackend['getState']!.mockResolvedValue({ state, etag: 'etag-1' });
+    const res = await scrubStack(
+      { stackName: 'NoEchoScrubStack~Child', template: childTemplate } as never,
+      'us-east-1',
+      stateBackend as never,
+      lockManager as never,
+      {
+        dryRun: false,
+        logger: logger as never,
+        nestedChild: {
+          logicalId: 'Child',
+          stackName: 'NoEchoScrubStack~Child',
+          input: { parameters: { ListIn: 'q7z' }, inheritedSecrets: new Map(), noEchoParameters: ['ListIn'] },
+        },
+      } as never
+    );
+    const call = stateBackend['saveState']!.mock.calls.at(-1);
+    return { res, saved: call ? (call[2] as StackState) : undefined };
+  };
+  const CHILD_NAME = resolvedStackNameFrom('NoEchoScrubStack~Child', () => undefined);
+
+  it("a condition on the nested child's AWS::StackName selects the branch its deploy took (#9320)", async () => {
+    const childTemplate = {
+      Parameters: { ListIn: { Type: 'String' } },
+      Conditions: { IsMe: { 'Fn::Equals': [{ Ref: 'AWS::StackName' }, CHILD_NAME] } },
+      Resources: {
+        Param: {
+          Type: SSM,
+          Properties: {
+            Name: '/app/p',
+            Type: 'String',
+            Value: { 'Fn::If': ['IsMe', 'plainvalue', { Ref: 'ListIn' }] },
+          },
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const { res } = await childScrubWith(childTemplate, legacyState('plainvalue'));
+    expect(res.recordsChanged).toBe(0);
+  });
+
+  it("an output joining the nested child's AWS::StackName masks only the NoEcho span (#9320)", async () => {
+    const childTemplate = {
+      Parameters: { ListIn: { Type: 'String' } },
+      Resources: {
+        Param: { Type: SSM, Properties: { Name: '/app/p', Type: 'String', Value: { Ref: 'ListIn' } } },
+      },
+      Outputs: {
+        Conn: { Value: { 'Fn::Join': ['|', [{ Ref: 'AWS::StackName' }, { Ref: 'ListIn' }]] } },
+      },
+    } as unknown as CloudFormationTemplate;
+    const state = legacyState('q7z');
+    state.outputs = { Conn: `${CHILD_NAME}|q7z` };
+    const { saved } = await childScrubWith(childTemplate, state);
+    expect(saved!.outputs['Conn']).toBe(`${CHILD_NAME}|***`);
   });
 
   // Round 4 (#4764), R4 / security M2: the PARENT side of decision 8. A row

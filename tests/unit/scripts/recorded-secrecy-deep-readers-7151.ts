@@ -40,6 +40,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'WRITES the `maskedPropertyFingerprints` provenance for a key holding a reference and no mask: reading that provenance here would be circular',
   },
+  'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(declared)': {
+    count: 1,
+    why: 'a document declared as one text with a mask in it has a secret that no value tells (go-to-k/cdkd#9355); a wrong yes withholds more',
+  },
   'src/deployment/secret-redaction/moved-secret.ts#publicTextsMaskedIn#recordedTexts.some(isMaskLeaf)': {
     count: 1,
     why: 'the snapshot holds a mask at the member, so a new text there may be the secret (go-to-k/cdkd#9228); a wrong yes withholds more',

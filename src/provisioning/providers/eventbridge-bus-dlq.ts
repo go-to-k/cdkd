@@ -16,3 +16,6 @@ export function declaresNoDeadLetterQueue(value: unknown): boolean {
   const arn = (value as Record<string, unknown>)['Arn'];
   return arn === undefined || arn === null || arn === '';
 }
+
+/** What the read spells for a bus with no DLQ. */
+export const UNSET_DEAD_LETTER_CONFIG: Readonly<{ Arn: string }> = Object.freeze({ Arn: '' });

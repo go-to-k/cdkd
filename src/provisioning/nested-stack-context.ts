@@ -18,6 +18,9 @@ export interface NestedStackProviderContext {
 
   parentStackName: string;
 
+  /** `parentStackName`'s `AWS::StackName`; required once `parentStackName` is a nested record. */
+  parentResolvedStackName?: () => string | undefined;
+
   parentRegion: string;
 
   accountId: string;

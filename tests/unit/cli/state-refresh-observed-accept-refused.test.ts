@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
+import { resolvedStackNameFrom } from '../../../src/state/nested-stack-name.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -545,6 +546,20 @@ describe('judgeAcceptRefused (issue #3466)', () => {
       }
     });
 
+    it("a nested record evaluates AWS::StackName as the child's resolved name, never its record name (#9320)", () => {
+      const base = refusedFn().properties;
+      const t = template({ fnExtra: { Description: { 'Fn::Sub': '${AWS::StackName}-fn' } } });
+      const nested = (description: string, resolvedStackName?: string) =>
+        judgeAcceptRefused(refusedFn({ properties: { ...base, Description: description } }), 'Fn', t, {
+          ...stackCtx(),
+          stackName: 'Root~Kid',
+          ...(resolvedStackName !== undefined && { resolvedStackName }),
+        });
+      expect(nested('Root-Kid-ABCDEFGHIJKL-fn', 'Root-Kid-ABCDEFGHIJKL').ok).toBe(true);
+      expect(nested('Root~Kid-fn', 'Root-Kid-ABCDEFGHIJKL').ok).toBe(false);
+      expect(reasonOf(nested('Root~Kid-fn'))).toMatch(unprovable);
+    });
+
     it('refuses an intrinsic it cannot evaluate, and a Ref or attribute the stack records do not hold', () => {
       const base = refusedFn().properties;
       const reasonFor = (value: unknown) =>
@@ -794,6 +809,23 @@ describe('cdkd state refresh-observed --accept-refused (issue #3466)', () => {
     expect(warns()).toContain('By accepting you assert that this template is deployed');
     expect(warns()).toContain('(asserted with --yes)');
     expect(infos()).toContain('Accepted: the observed-baseline refusal on Fn was cleared');
+  });
+
+  it("judges a nested child's AWS::StackName as its resolved name, not its record name (#9320)", async () => {
+    const child = 'TestStack~Kid';
+    const name = resolvedStackNameFrom(child, () => undefined);
+    writeFileSync(
+      templatePath,
+      JSON.stringify(template({ fnExtra: { Description: { 'Fn::Sub': '${AWS::StackName}-fn' } } }))
+    );
+    mockListStacks.mockReset().mockResolvedValue([{ stackName: child, region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      stackWithRefusedFn(refusedFn({ properties: { ...refusedFn().properties, Description: `${name}-fn` } }))
+    );
+    plaintextReadback();
+    const { error } = await runRefresh([child, '--accept-refused', 'Fn', '--template', templatePath]);
+    expect(error).toBeUndefined();
+    expectAccepted();
   });
 
   it('accepts a reason-less legacy marker, naming the legacy reading in the assertion', async () => {

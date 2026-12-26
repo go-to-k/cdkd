@@ -31,7 +31,8 @@ CLI="node ${REPO_ROOT}/dist/cli.js"
 
 PARENT_STACK="CdkdExportNestedStack"
 CHILD_CDKD_STACK="${PARENT_STACK}~Child"
-CHILD_CFN_STACK="${PARENT_STACK}-Child"
+# The child CFn stack takes the AWS::StackName cdkd resolved (#9320), read after the deploy.
+CHILD_CFN_STACK=""
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
@@ -49,7 +50,7 @@ SSM_STAGE_CREATED=""
 export CDKD_TEST_SSM_STAGE_NAME="${SSM_STAGE_NAME}"
 PLANT_TMP=""
 
-echo "[verify] region=${REGION} parent=${PARENT_STACK} child-cfn=${CHILD_CFN_STACK} state-bucket=${STATE_BUCKET}"
+echo "[verify] region=${REGION} parent=${PARENT_STACK} state-bucket=${STATE_BUCKET}"
 
 cleanup() {
   rc=$?
@@ -64,7 +65,7 @@ cleanup() {
     aws cloudformation delete-stack --stack-name "${PARENT_STACK}" --region "${REGION}" || true
     aws cloudformation wait stack-delete-complete --stack-name "${PARENT_STACK}" --region "${REGION}" || true
   fi
-  if aws cloudformation describe-stacks \
+  if [ -n "${CHILD_CFN_STACK}" ] && aws cloudformation describe-stacks \
       --stack-name "${CHILD_CFN_STACK}" \
       --region "${REGION}" >/dev/null 2>&1; then
     echo "[verify] cleanup: aws cloudformation delete-stack ${CHILD_CFN_STACK}"
@@ -114,8 +115,14 @@ if aws cloudformation describe-stacks --stack-name "${PARENT_STACK}" --region "$
   echo "[verify] FAIL: ${PARENT_STACK} already exists in CFn — clean up first"
   exit 1
 fi
-if aws cloudformation describe-stacks --stack-name "${CHILD_CFN_STACK}" --region "${REGION}" >/dev/null 2>&1; then
-  echo "[verify] FAIL: ${CHILD_CFN_STACK} already exists in CFn — clean up first"
+if ! LEFTOVER_CHILDREN="$(aws cloudformation list-stacks --region "${REGION}" \
+  --query "StackSummaries[?StackStatus!='DELETE_COMPLETE' && starts_with(StackName, '${PARENT_STACK}-Child')].StackName" \
+  --output text)"; then
+  echo "[verify] FAIL: could not list CFn stacks for the pre-flight scan"
+  exit 1
+fi
+if [ -n "${LEFTOVER_CHILDREN}" ] && [ "${LEFTOVER_CHILDREN}" != "None" ]; then
+  echo "[verify] FAIL: ${LEFTOVER_CHILDREN} already exists in CFn — clean up first"
   exit 1
 fi
 if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PARENT_STATE_KEY}" --region "${REGION}" >/dev/null 2>&1; then
@@ -159,7 +166,15 @@ PARENT_PARAM_NAME=$(aws s3 cp "s3://${STATE_BUCKET}/${PARENT_STATE_KEY}" - --reg
   python3 -c 'import sys, json; s = json.load(sys.stdin); print(s["resources"]["ParentParam"]["physicalId"])')
 CHILD_PARAM_NAME=$(echo "${CHILD_STATE}" | python3 -c \
   'import sys, json; s = json.load(sys.stdin); print(s["resources"]["ChildParam"]["physicalId"])')
-echo "[verify] step 5 ok: parent-param=${PARENT_PARAM_NAME} child-param=${CHILD_PARAM_NAME}"
+OWN_NAME_PARAM=$(echo "${CHILD_STATE}" | python3 -c \
+  'import sys, json; s = json.load(sys.stdin); print(s["resources"]["OwnStackNameParam"]["physicalId"])')
+CHILD_CFN_STACK=$(aws ssm get-parameter --name "${OWN_NAME_PARAM}" --region "${REGION}" \
+  --query Parameter.Value --output text)
+if ! grep -qE "^${PARENT_STACK}-Child-[A-Z0-9]{12}$" <<<"${CHILD_CFN_STACK}"; then
+  echo "[verify] FAIL: #9320: the child's AWS::StackName resolved to '${CHILD_CFN_STACK}', expected '${PARENT_STACK}-Child-<12 uppercase alphanumerics>'"
+  exit 1
+fi
+echo "[verify] step 5 ok: parent-param=${PARENT_PARAM_NAME} child-param=${CHILD_PARAM_NAME} child-name=${CHILD_CFN_STACK}"
 
 PLANTED_ID="${PARENT_STACK}-planted-3916"
 child_param_value() {
@@ -240,11 +255,11 @@ CHILD_ROW_PHYSICAL=$(aws cloudformation describe-stack-resources \
   --query 'StackResources[?LogicalResourceId==`Child`].PhysicalResourceId' \
   --output text)
 case "${CHILD_ROW_PHYSICAL}" in
-  arn:aws:cloudformation:*:stack/*)
+  arn:aws:cloudformation:*:stack/"${CHILD_CFN_STACK}"/*)
     echo "[verify] step 8 ok: child adopted with PhysicalResourceId=${CHILD_ROW_PHYSICAL}"
     ;;
   *)
-    echo "[verify] FAIL: parent.Child row PhysicalResourceId is '${CHILD_ROW_PHYSICAL}', expected a CFn stack ARN"
+    echo "[verify] FAIL: #9320: parent.Child row PhysicalResourceId is '${CHILD_ROW_PHYSICAL}', expected the CFn stack ARN of ${CHILD_CFN_STACK}, the name cdkd resolved"
     exit 1
     ;;
 esac

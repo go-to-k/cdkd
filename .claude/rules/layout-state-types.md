@@ -12,6 +12,9 @@ paths:
   `src/cli/commands/state-file-keys.ts` (the reverse inverts layers).
   Only the DEFAULT: commands take `--state-prefix`, so whole-bucket listings
   do NOT scope to it.
+- **state-key-layout.ts** — every state-bucket key builder; the writers delegate
+  to it and the state-bucket ownership check derives its shapes from it, so a key
+  built elsewhere reads as foreign and refuses a teardown.
 - **s3-noncurrent-version-purge.ts** / **s3-replication-purge-gap.ts**:
   [state-version-purge.md](state-version-purge.md).
   **lock-contention-message.ts**, **lock-holder-liveness.ts**:
@@ -34,6 +37,7 @@ paths:
   must skip `_cdkd-registry/`. `retained.json` (resources a destroy, deploy or rollback kept) is
   a `state.json` sibling that `deleteState` must NOT sweep: it exists to
   outlive the record.
+- **nested-stack-name.ts** — a nested child's `AWS::StackName`; keys keep the record name.
 
 - **types/rollback-journal.ts** — journal types, `parseRollbackJournal`,
   `UnknownRollbackJournalVersionError`
@@ -58,8 +62,8 @@ paths:
 
   Each segment records the deploy's `skipPrefix`; every replay of a segment
   runs inside `withSkipPrefix(<it>)`, or a re-create derives a different name
-  than the deploy sent ([#4018](https://github.com/go-to-k/cdkd/issues/4018)).
+  than the deploy sent (#4018).
   Per op, a `SENT_NAME_REWRITTEN` type's re-create, holder proof and in-place
   revert then run under the flag that reproduces its OWN physical id
-  (`replayPrefixChoice`, [#4024](https://github.com/go-to-k/cdkd/issues/4024)):
+  (`replayPrefixChoice`, #4024):
   an earlier deploy may have created it under the other one.

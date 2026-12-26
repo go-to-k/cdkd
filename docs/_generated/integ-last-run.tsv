@@ -7,7 +7,7 @@
 # file byte-for-byte instead of appending a duplicate row (issue #1112).
 access-key-cloudmap-fix-forward-orphan	2026-12-24T03:04:20Z	PASS	170	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
 access-key-foreign-user	2026-12-24T03:00:59Z	PASS	90	verify.sh	PR 9073 at f2cd63b199: rc ok, orph clean
-acm-certificate	2026-12-25T21:49:56Z	FAIL	125	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=1 bucket=own; class b/pre-existing #9351: fails identically on origin/main 01fbcb5ee (drift N2Certificate not clean, #6799); 2 runs here; orph clean
+acm-certificate	2026-12-26T01:17:24Z	PASS	156	verify.sh	us-east-1, PR 9353; rc=0, orph clean, phase 5 (#6799) and phase 6 (#8510) incl.
 agentcore-gateway-role-propagation	2026-12-23T13:58:46Z	PASS	110	verify.sh	#9025; rc 0, orph clean
 agentcore-tools	2026-12-03T17:24:13Z	PASS	113	verify.sh	rc ok, orph clean; #7653 probe RED pre-fix (ConflictException line)
 alb	2026-12-25T21:18:58Z	PASS	757	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=own, orph clean
@@ -38,7 +38,7 @@ asg-rolling-signals	2026-12-08T13:54:16Z	PASS	1132	verify.sh	PR #7866 sha feb6cc
 asg-singular-notification	2026-12-24T01:29:30Z	PASS	667	verify.sh	#9064 at fd42fafcf2, us-east-1; rc ok, orph clean; RED on main (removal not sent)
 asg-update-policy	2026-12-22T09:26:18Z	PASS	926	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
 asset-auto-create	2026-12-25T07:28:32Z	PASS	160	verify.sh	rc ok, orph clean
-asset-bootstrap	2026-12-25T07:28:32Z	PASS	150	verify.sh	rc ok, orph clean
+asset-bootstrap	2026-12-26T01:13:46Z	PASS	177	verify.sh	PR 9338 at 221d8274: eu-west-2; rc ok, orph clean
 asset-bucket-kms	2026-12-22T09:52:38Z	PASS	105	verify.sh	306436374 us-east-1; rc ok, orph clean
 asset-migration	2026-12-24T02:11:56Z	PASS	561	verify.sh	#9072 eu-west-2; rc 0, orph clean
 asset-storage-ownership	2026-12-25T07:28:32Z	PASS	481	verify.sh	rc ok, orph clean
@@ -167,7 +167,7 @@ creation-policy-cfn-init	2026-11-29T09:46:48Z	PASS	335	verify.sh	rc ok, orph cle
 cross-backend-same-stack	2026-12-15T08:36:31Z	PASS	328	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 cross-backend-same-stack-migration	2026-12-15T08:36:31Z	PASS	249	verify.sh	rc ok, orph clean, HEAD 29ffec3b0
 cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, orph clean; #7208 full sweep
-cross-region-state-bucket	2026-12-23T14:25:31Z	PASS	35	verify.sh	#9026 us-east-1; rc 0, orph clean
+cross-region-state-bucket	2026-12-26T01:13:46Z	PASS	31	verify.sh	PR 9338 at 221d8274: us-east-1; rc ok, orph clean
 cross-stack-cfn-fallback	2026-12-25T03:29:43Z	PASS	170	verify.sh	rc ok, orph clean; PR #9201
 cross-stack-early-delete-consumer	2026-12-24T18:16:14Z	PASS	205	verify.sh	PR 9192 at a0da593a62: rc ok, orph clean
 cross-stack-export-in-use	2026-12-25T08:49:23Z	PASS	313	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
@@ -314,7 +314,7 @@ emr-instance-configs	2026-12-24T11:57:01Z	PASS	1985	verify.sh	PR #9136; rc ok, o
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-23T16:08:26Z	PASS	125	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
-eventbridge	2026-12-25T21:49:53Z	FAIL	311	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=1 bucket=shared; class b/pre-existing #9350: fails identically on origin/main (drift --revert refused DLQ, #7779); 2 runs here; orph clean
+eventbridge	2026-12-26T03:08:19Z	PASS	341	verify.sh	us-east-1, PR 9360 20487d525; rc=0, orph clean, phase 1.8 (#7779) incl.
 eventbridge-api-destination	2026-12-23T10:55:00Z	PASS	90	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 eventbridge-archive	2026-12-22T17:46:29Z	PASS	176	verify.sh	#8874 rc ok, orph clean
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -325,7 +325,7 @@ eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e3
 export	2026-12-25T22:38:35Z	PASS	902	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=shared, orph clean
 export-common-shapes	2026-12-25T05:14:39Z	PASS	323	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
-export-nested-stack	2026-12-25T05:18:58Z	PASS	256	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
+export-nested-stack	2026-12-26T02:47:54Z	PASS	301	verify.sh	rc ok, orph clean
 export-stale-import	2026-12-24T22:49:04Z	PASS	536	verify.sh	PR 9192: rc ok, orph clean
 failed-update-accepted-write	2026-12-25T20:53:51Z	PASS	657	verify.sh	PR 9330 at 6be9fb7e7b: rc ok, orph clean
 fallback-recreate-children	2026-12-22T07:47:24Z	PASS	150	verify.sh	rc ok, orph clean
@@ -344,7 +344,7 @@ fsx-windows	2026-11-29T15:01:50Z	PASS	4840	verify.sh	rc ok, orph clean; #7208 fu
 full-stack-demo	2026-11-29T13:00:44Z	PASS	41	standard	rc ok, orph clean; #7208 full sweep
 gamelift-game-server-group	2026-12-23T01:18:31Z	PASS	205	verify.sh	PR 8958 at 897b0ca49: rc ok, orph clean
 gamelift-realtime-fleet-ports	2026-12-23T17:03:40Z	PASS	1310	verify.sh	PR 9012
-gc-custom-asset-names	2026-12-25T07:28:32Z	PASS	260	verify.sh	rc ok, orph clean
+gc-custom-asset-names	2026-12-26T01:13:46Z	PASS	321	verify.sh	PR 9338 at 221d8274: eu-central-1 own state bucket; rc ok, orph clean
 generated-name-lifecycle	2026-12-24T17:38:37Z	PASS	1227	verify.sh	us-east-1, PR #9156; rc ok, orph clean
 generated-name-security-group	2026-12-23T14:18:14Z	PASS	125	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 getatt-appsync-s3express-s3tables	2026-11-29T12:57:27Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -454,7 +454,7 @@ lambda-versioning	2026-12-15T12:28:41Z	PASS	60	standard	67ae2269a deploy + destr
 lambda-vpc-pending-consumers	2026-11-30T11:57:59Z	PASS	341	verify.sh	rc ok, orph clean
 lambda-vpc-update-while-pending	2026-12-08T15:52:50Z	PASS	332	verify.sh	rc ok, orph clean; #7888 non-VPC HookFn destroy ok, probe w/ old pairs fails Circular
 lambda-web-function-revision-replace	2026-12-23T01:10:12Z	PASS	491	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
-language-extensions	2026-12-25T14:50:58Z	PASS	176	verify.sh	rc ok, orph clean
+language-extensions	2026-12-26T02:53:18Z	PASS	185	verify.sh	rc ok, orph clean, solo rerun
 launchtemplate-asg-inplace	2026-12-24T17:42:24Z	PASS	382	verify.sh	us-east-1, PR #9155; rc ok, orph clean
 legacy-bucket-name-fallback	2026-11-29T13:02:39Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
@@ -745,6 +745,7 @@ stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0
 stage-assets	2026-12-24T02:05:15Z	PASS	160	verify.sh	#9072 us-east-1; rc 0, orph clean
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 state-bucket-kms	2026-12-22T09:55:29Z	PASS	125	verify.sh	306436374 us-east-1; rc ok, orph clean
+state-bucket-ownership	2026-12-26T01:22:46Z	PASS	147	verify.sh	PR 9338 at cd91998c: ap-southeast-1; rc ok, orph clean, key PendingDeletion
 state-destroy	2026-12-24T16:12:32Z	PASS	30	standard	us-east-1, PR #9158 7316cc2d1; rc ok, orph clean
 state-destroy-consumer-order	2026-12-25T08:49:23Z	PASS	65	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep

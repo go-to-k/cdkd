@@ -17,6 +17,7 @@ import {
 } from './nested-macro-expansion.js';
 import type { AssemblyManifest } from '../types/assembly.js';
 import { loadCdkJson, loadUserCdkJson } from '../cli/config-loader.js';
+import { LEGACY_DEFAULT_REGION } from '../cli/region-options.js';
 import { getLogger } from '../utils/logger.js';
 import { SynthesisError } from '../utils/error-handler.js';
 import { awsClientDefaults } from '../utils/aws-client-defaults.js';
@@ -237,11 +238,13 @@ export class Synthesizer {
     );
     if (stacksWithMacros.length === 0) return;
 
-    const region =
+    const namedRegion =
       resolved?.region ||
       options.region ||
       process.env['AWS_REGION'] ||
-      process.env['AWS_DEFAULT_REGION'] ||
+      process.env['AWS_DEFAULT_REGION'];
+    const region =
+      namedRegion ||
       stacksWithMacros[0]?.region ||
       (await resolveSdkDefaultRegion(options.profile));
     if (!region) {
@@ -253,6 +256,12 @@ export class Synthesizer {
           `in your CDK Stack constructor.`
       );
     }
+    // An env-agnostic stack deploys to the named or profile region, never a pinned sibling's.
+    const agnosticRegion =
+      namedRegion ||
+      (stacksWithMacros.some((s) => !s.region) && stacksWithMacros[0]?.region
+        ? (await resolveSdkDefaultRegion(options.profile)) || LEGACY_DEFAULT_REGION
+        : region);
 
     let accountId = resolved?.accountId;
     if (resolved === undefined && !options.stateBucket) {
@@ -297,14 +306,16 @@ export class Synthesizer {
       stateBucket = undefined;
     }
 
-    const expandOptions = {
-      region,
-      ...(stateBucket !== undefined && { stateBucket }),
-      ...(options.macroExpandS3ClientOpts && {
-        s3ClientOpts: options.macroExpandS3ClientOpts,
-      }),
-    };
     for (const stack of stacksWithMacros) {
+      // A transform writes the transient stack's region in as AWS::Region, and a stack's own
+      // env.region is where it deploys, above --region and AWS_REGION.
+      const expandOptions = {
+        region: stack.region || agnosticRegion,
+        ...(stateBucket !== undefined && { stateBucket }),
+        ...(options.macroExpandS3ClientOpts && {
+          s3ClientOpts: options.macroExpandS3ClientOpts,
+        }),
+      };
       if (containsMacro(stack.template)) {
         const macros = enumerateMacros(stack.template);
         this.logger.info(

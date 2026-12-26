@@ -227,3 +227,10 @@ export function unfinishedOwesOnly(
     (change.propertyChanges ?? []).every((pc) => isOwedOnly(pc, record, properties))
   );
 }
+
+/** Names, before they are sent, the keys whose references this deploy could not record. */
+export function warnUnrecordedReferences(engine: DeployEngine, logicalId: string): void {
+  for (const [key, shown] of engine.secretsRun.unrecordedReferences.get(logicalId) ?? []) {
+    if (!shown) engine.logger.warn(unrecordedReferencesNote(logicalId, key, true));
+  }
+}

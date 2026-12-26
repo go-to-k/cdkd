@@ -42,7 +42,6 @@ import {
 import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
-  unrecordedReferencesNote,
 } from '../../masked-property-fingerprints.js';
 import { holdsNoSecretText } from '../../secret-redaction/consumed-references.js';
 import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
@@ -94,6 +93,7 @@ import {
   readsMovedUnread,
   recordUnsentUpdate,
   unfinishedOwesOnly,
+  warnUnrecordedReferences,
 } from './record-unsent.js';
 import { updatePolicyReplacementRefusal } from '../update-policy.js';
 import {
@@ -242,8 +242,6 @@ export async function provisionUpdate(
       safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );
   }
-  const unrecordedReferences =
-    engine.secretsRun.unrecordedReferences.get(logicalId) ?? new Map<string, boolean>();
   const leftUnsent = (): void => {
     noteSentVerdict(engine, logicalId, new Map(), false);
     if (counts) counts.skipped++;
@@ -810,9 +808,7 @@ export async function provisionUpdate(
   }
 
   if (unread !== undefined) throw unread.error;
-  for (const [key, shown] of unrecordedReferences) {
-    if (!shown) engine.logger.warn(unrecordedReferencesNote(logicalId, key, true));
-  }
+  warnUnrecordedReferences(engine, logicalId);
 
   if (recordMatchesDesired && parameterUnreadablePaths.length > 0) {
     engine.logger.info(

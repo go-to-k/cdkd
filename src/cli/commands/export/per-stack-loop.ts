@@ -136,7 +136,10 @@ export async function runPerStackImportLoop(args: {
     if (cdkdName === rootStackName) {
       return cfnStackNameOverrides.root ?? cdkd2cfnStackName(cdkdName);
     }
-    return cfnStackNameOverrides.childMap.get(cdkdName) ?? cdkd2cfnStackName(cdkdName);
+    return (
+      cfnStackNameOverrides.childMap.get(cdkdName) ??
+      cdkd2cfnStackName(cdkdName, (name) => nodesByCdkdName.get(name)?.state)
+    );
   };
 
   const nodesByCdkdName = buildPerStackImportNodes(

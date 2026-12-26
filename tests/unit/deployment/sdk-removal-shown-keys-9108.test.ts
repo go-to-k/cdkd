@@ -81,6 +81,8 @@ async function deploy(opts: {
   read?: () => Promise<unknown>;
   /** The update's route (default `cc-api`). */
   route?: string;
+  /** `readUnsetSpellings`' answer; absent = no such hook. */
+  unset?: Record<string, unknown>;
 }): Promise<Run> {
   const calls: Call[] = [];
   const segments: Array<Record<string, unknown>> = [];
@@ -117,6 +119,7 @@ async function deploy(opts: {
     });
   }
   if (opts.read !== undefined) provider['readCurrentState'] = vi.fn(opts.read);
+  if (opts.unset !== undefined) provider['readUnsetSpellings'] = vi.fn(() => opts.unset);
   if (opts.live !== undefined) {
     const live = opts.live;
     provider['readUnsettled'] = vi.fn(async () => live(calls.length));
@@ -214,6 +217,24 @@ describe('the capture after an in-place update removing a key (go-to-k/cdkd#9108
     expect(saved?.[other]).toBeUndefined();
   });
 
+  it.each(['sdk', 'cc-api'] as const)(
+    'on the %s route reads the provider\'s spelling of unset as the removal applied (go-to-k/cdkd#9350)',
+    async (route) => {
+      const run = await deploy({
+        record: { provisionedBy: route, properties: declared, observedProperties: declared },
+        template: dropped,
+        update: ok,
+        read: async () => ({ DeliveryStreamName: 'stream', [NOTE]: { Arn: '' } }),
+        route,
+        unset: { [NOTE]: { Arn: '' } },
+      });
+      expect(run.thrown).toBeUndefined();
+      const saved = run.saved?.resources['S'];
+      expect(saved?.sdkRemovalShownKeys).toBeUndefined();
+      expect(saved?.ccRemovalShownKeys).toBeUndefined();
+    }
+  );
+
   it('drops a stale SDK list once a later write reads the key gone', async () => {
     const run = await deploy({
       record: {
@@ -244,7 +265,7 @@ describe('stampSdkRemovalShownKeys (go-to-k/cdkd#9108)', () => {
       E: '',
       L: [],
       D: 'undeclared',
-    });
+    }, undefined);
     expect(t.sdkRemovalShownKeys).toEqual(['B']);
     expect(t.ccRemovalShownKeys).toBeUndefined();
   });
@@ -255,10 +276,10 @@ describe('stampSdkRemovalShownKeys (go-to-k/cdkd#9108)', () => {
     )!;
     const keptKey = Object.entries(rows).find(([, row]) => row.verdict === 'kept-cfn-parity')![0];
     const sdk = target(keptType, {});
-    stampSdkRemovalShownKeys(sdk, target(keptType, { [keptKey]: 'v' }), { [keptKey]: 'v' });
+    stampSdkRemovalShownKeys(sdk, target(keptType, { [keptKey]: 'v' }), { [keptKey]: 'v' }, undefined);
     expect(sdk.sdkRemovalShownKeys).toEqual([keptKey]);
     const cc = target(keptType, {});
-    stampRemovalShownKeys(cc, target(keptType, { [keptKey]: 'v' }), { [keptKey]: 'v' });
+    stampRemovalShownKeys(cc, target(keptType, { [keptKey]: 'v' }), { [keptKey]: 'v' }, undefined);
     expect(cc.ccRemovalShownKeys).toBeUndefined();
   });
 
@@ -270,9 +291,9 @@ describe('stampSdkRemovalShownKeys (go-to-k/cdkd#9108)', () => {
           .map(([k]) => [t, k] as const)
       )[0]!;
     const t = target(type, {});
-    stampSdkRemovalShownKeys(t, target(type, { [key]: true }), { [key]: false });
+    stampSdkRemovalShownKeys(t, target(type, { [key]: true }), { [key]: false }, undefined);
     expect(t.sdkRemovalShownKeys).toBeUndefined();
-    stampSdkRemovalShownKeys(t, target(type, { [key]: true }), { [key]: true });
+    stampSdkRemovalShownKeys(t, target(type, { [key]: true }), { [key]: true }, undefined);
     expect(t.sdkRemovalShownKeys).toEqual([key]);
   });
 
@@ -281,13 +302,13 @@ describe('stampSdkRemovalShownKeys (go-to-k/cdkd#9108)', () => {
     const t = target(type, {});
     stampSdkRemovalShownKeys(t, target(type, { Location: { RegionName: 'us-east-1' } }), {
       Location: { RegionName: 'us-east-1', AvailabilityZone: 'us-east-1a' },
-    });
+    }, undefined);
     expect(t.sdkRemovalShownKeys).toBeUndefined();
   });
 
   it('drops a stale list with no prior record', () => {
     const t = { ...target(TYPE, {}), sdkRemovalShownKeys: ['Old'] };
-    stampSdkRemovalShownKeys(t, undefined, { Old: 'x' });
+    stampSdkRemovalShownKeys(t, undefined, { Old: 'x' }, undefined);
     expect(t.sdkRemovalShownKeys).toBeUndefined();
   });
 });

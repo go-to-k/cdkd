@@ -4,6 +4,7 @@
  * and the destroy strong-reference gate must fire for every such record that exports something.
  * Generated over Output value shapes x export-name shapes x condition suppression.
  */
+import { resolvedChildStackName } from '../../../src/state/nested-stack-name.js';
 import { describe, it, expect, vi, beforeAll } from 'vite-plus/test';
 import type { CloudFormationTemplate, TemplateOutput } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
@@ -303,5 +304,33 @@ describe('cdkd import records the outputs a deploy records (#9138 class closure)
       template({ Value: { Ref: 'Queue' }, Export: { Name: NAME_SHAPES['secret'] } } as TemplateOutput)
     );
     expect(refused.exportNames).toEqual([]);
+  });
+});
+
+describe("an imported nested child's outputs read its resolved AWS::StackName (go-to-k/cdkd#9320)", () => {
+  it('records the name the deploy resolves, never the record name', async () => {
+    const child: StackState = {
+      ...record(),
+      stackName: 'Root~Kid',
+      stackInstanceId: '11111111-2222-4333-8444-555555555555',
+      stackIdFromInstance: true,
+    };
+    await recordImportedOutputs(
+      {
+        stateBackend: backend(record()) as never,
+        lockManager: lockManager() as never,
+        providerRegistry: registry() as never,
+        exportIndexStore: undefined,
+        logger: { warn: vi.fn(), debug: vi.fn() },
+      },
+      'Root~Kid',
+      REGION,
+      template({ Value: { 'Fn::Sub': '${AWS::StackName}|out' } } as TemplateOutput),
+      child,
+      null
+    );
+    const name = resolvedChildStackName('Root', 'Kid', child, 'Root~Kid');
+    expect(name).toMatch(/^Root-Kid-[A-Z0-9]{12}$/);
+    expect(child.outputs['Out']).toBe(`${name}|out`);
   });
 });

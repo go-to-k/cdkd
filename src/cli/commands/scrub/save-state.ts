@@ -4,6 +4,7 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import type { StackState } from '../../../types/state.js';
 import { ScrubRefusalError } from './errors.js';
+import { exportIndexKey } from '../../../state/state-key-layout.js';
 
 export const SCRUBBED_STATE_OBJECT_DESCRIPTION =
   "the stack's earlier state.json versions, which may hold a plaintext secret";
@@ -33,9 +34,9 @@ export function stateHistoryKeys(
   ];
 }
 
-/** Must match `ExportIndexStore`'s `indexKey`. */
+/** The key `ExportIndexStore` writes. */
 export function scrubbedExportIndexKey(backend: S3StateBackend, region: string) {
-  return `${backend.prefix}/_index/${region}/exports.json`;
+  return exportIndexKey(backend.prefix, region);
 }
 
 /**

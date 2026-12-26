@@ -20,6 +20,7 @@ import {
 } from '../../nested-stack-context.js';
 import { childStackTags } from '../../stack-tags.js';
 import { childRowTags } from './row-tags.js';
+import { resolvedParentStackNameOf } from './shared.js';
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
 import {
   carriesInheritedRedaction,
@@ -91,6 +92,7 @@ export async function runChildDeploy(
         parentStack: parentCtx.parentStackName,
         parentLogicalId: logicalId,
         parentRegion: parentCtx.parentRegion,
+        parentResolvedStackName: () => resolvedParentStackNameOf(parentCtx),
       },
     },
     childRegion,
@@ -100,6 +102,10 @@ export async function runChildDeploy(
   const childCtx: NestedStackProviderContext = {
     ...parentCtx,
     parentStackName: childStackName,
+    parentResolvedStackName: () => {
+      const name = childEngine.runResolvedStackName?.();
+      return typeof name === 'string' ? name : undefined;
+    },
     parentRegion: childRegion,
     nestedTemplates: grandchildTemplates,
     options: { ...(parentCtx.options ?? {}), stackTags },

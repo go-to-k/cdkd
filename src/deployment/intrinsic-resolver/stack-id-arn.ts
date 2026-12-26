@@ -11,12 +11,16 @@ export async function stackIdArn(
   resolver: { readonly resolverRegion: string },
   stack: {
     stackName?: string | undefined;
+    /** Read only when no override answers, so an unknown name never refuses an overridden id. */
+    resolveStackName?: (() => Promise<string | undefined>) | undefined;
     stackIdTail?: (() => string | undefined) | undefined;
     stackIdOverride?: (() => string | undefined) | undefined;
   }
 ): Promise<string> {
   const override = stack.stackIdOverride?.();
   if (override !== undefined) return override;
+  const name =
+    stack.resolveStackName === undefined ? stack.stackName : await stack.resolveStackName();
   const info = await getAccountInfo(resolver.resolverRegion);
   let tail: string;
   try {
@@ -24,5 +28,5 @@ export async function stackIdArn(
   } catch (error) {
     throw error instanceof Error ? markNonRetryable(error) : error;
   }
-  return `arn:${info.partition}:cloudformation:${canonicalizeRegion(info.region)}:${info.accountId}:stack/${stack.stackName ?? 'UnknownStack'}/${tail}`;
+  return `arn:${info.partition}:cloudformation:${canonicalizeRegion(info.region)}:${info.accountId}:stack/${name ?? 'UnknownStack'}/${tail}`;
 }

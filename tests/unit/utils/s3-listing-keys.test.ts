@@ -27,6 +27,7 @@ const LISTING_FILES = [
   'src/deployment/recreate-targets/probe.ts',
   'src/cli/commands/state/info.ts',
   'src/state/state-bucket-lifecycle.ts',
+  'src/cli/commands/state-bucket-ownership.ts',
 ];
 
 /** These read no key, so they skip encoding; requesting it without decoding corrupts a real `%`. */

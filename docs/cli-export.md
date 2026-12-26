@@ -157,7 +157,7 @@ blocks, including a damaged state record and a recorded value of `***`.
 | `[stack]` | — | Stack to export. Detected when the app defines a single stack. |
 | `--dry-run` | off | Print the import plan and exit. No lock, no changeset, no AWS writes. |
 | `--cfn-stack-name <name>` | the cdkd stack name | Name of the destination CloudFormation stack. |
-| `--cfn-child-stack-name <pair>` | `~` replaced by `-` | Name for a nested child, as `'<cdkdName>=<cfnName>'`. Repeatable. |
+| `--cfn-child-stack-name <pair>` | The child's `AWS::StackName` | Name for a nested child, as `'<cdkdName>=<cfnName>'`. Repeatable. |
 | `--template <path>` | — | Use this CloudFormation template (JSON or YAML) and skip synthesis. |
 | `-t`, `--tags <key=value>` | the stack's tags | Tags for the CloudFormation stack in place of the stack's own, as [`cdkd deploy --tags`](cli-deploy.md#stack-tags) applies them. Repeatable. Also read from `tags` in `cdk.json`. |
 | `--stack-region <region>` | — | Region of the cdkd state record. Required when the stack name has state in several regions, or only in a region other than the app's `env.region`. |

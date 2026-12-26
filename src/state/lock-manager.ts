@@ -2,6 +2,7 @@ import { S3Client, NoSuchKey, S3ServiceException } from '@aws-sdk/client-s3';
 import type { LockInfo } from '../types/state.js';
 import type { StateBackendConfig } from '../types/config.js';
 import { getLogger, type ConsoleLogger } from '../utils/logger.js';
+import { lockKey } from './state-key-layout.js';
 import { expectedOwnerParam } from '../utils/expected-bucket-owner.js';
 import { displaySafe } from '../utils/display-safe.js';
 import { LockError } from '../utils/error-handler.js';
@@ -202,10 +203,7 @@ export class LockManager {
    * @internal Not `private` only because `./lock-manager/*.ts` reads it (go-to-k/cdkd#5835).
    */
   getLockKey(stackName: string, region: string | undefined): string {
-    if (region === undefined) {
-      return `${this.config.prefix}/${stackName}/lock.json`;
-    }
-    return `${this.config.prefix}/${stackName}/${region}/lock.json`;
+    return lockKey(this.config.prefix, stackName, region);
   }
 
   /**

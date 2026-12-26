@@ -5,7 +5,7 @@ export const STACK_INSTANCE_SIBLING_VERSION = 1;
 /** A separate version so binaries that would ignore the flag refuse the body. */
 export const STACK_INSTANCE_SIBLING_VERSION_STACK_ID = 2;
 
-export const STACK_INSTANCE_SIBLING_FILE = 'stack-instance.json';
+export { STACK_INSTANCE_SIBLING_FILE } from './state-key-layout.js';
 
 export interface StackInstanceSiblingDoc {
   stackInstanceVersion: number;

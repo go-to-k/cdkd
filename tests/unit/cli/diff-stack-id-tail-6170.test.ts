@@ -53,6 +53,7 @@ import { computeStackDiff } from '../../../src/cli/commands/diff-recursive.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { resetAccountInfoCache } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { stackIdTailFromInstanceId } from '../../../src/state/stack-id-tail.js';
+import { resolvedChildStackName } from '../../../src/state/nested-stack-name.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -159,3 +160,45 @@ describe('cdkd diff evaluates a Condition on AWS::StackId with the record\'s tai
   });
 });
 
+
+describe("cdkd diff evaluates a Condition on a nested child's AWS::StackName (go-to-k/cdkd#9320)", () => {
+  const nestedBackend = {
+    getState: async () => null,
+    saveState: vi.fn(),
+  } as unknown as S3StateBackend;
+  const gated = (name: string) =>
+    ({
+      Conditions: { IsMe: { 'Fn::Equals': [{ Ref: 'AWS::StackName' }, name] } },
+      Resources: {
+        G: { Type: 'AWS::SSM::Parameter', Condition: 'IsMe', Properties: { Type: 'String', Value: 'g' } },
+      },
+    }) as unknown as CloudFormationTemplate;
+
+  it('a deployed child keeps the row its resolved name selects', async () => {
+    resetAccountInfoCache();
+    const state: StackState = {
+      ...stateOf('x', { stackInstanceId: INSTANCE_ID, stackIdFromInstance: true }),
+      stackName: 'Root~Kid',
+      resources: {
+        G: {
+          physicalId: 'g',
+          resourceType: 'AWS::SSM::Parameter',
+          properties: { Type: 'String', Value: 'g' },
+          attributes: {},
+          dependencies: [],
+        },
+      },
+    };
+    const name = resolvedChildStackName('Root', 'Kid', state, 'Root~Kid');
+    const result = await computeStackDiff(state, gated(name), 'us-east-1', 'Root~Kid', nestedBackend, new DiffCalculator());
+    expect(result.changes.get('G')?.changeType).toBe('NO_CHANGE');
+  });
+
+  it("a never-deployed child's name is decided by its deploy, so no condition on it is settled", async () => {
+    resetAccountInfoCache();
+    const fresh: StackState = { ...stateOf('x', {}), stackName: 'Root~Kid', resources: {} };
+    const legacyName = resolvedChildStackName('Root', 'Kid', fresh, 'Root~Kid');
+    const result = await computeStackDiff(fresh, gated(legacyName), 'us-east-1', 'Root~Kid', nestedBackend, new DiffCalculator());
+    expect(Object.hasOwn(result.settledConditions ?? {}, 'IsMe')).toBe(false);
+  });
+});
