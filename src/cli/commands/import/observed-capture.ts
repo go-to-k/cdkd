@@ -279,6 +279,7 @@ export async function captureObservedForImportedResources(
                   provider,
                   observed: read,
                   readContext,
+                  unreadKeys: captureContext.unreadKeys ?? new Set(),
                 });
                 pendingOutcomes.set(logicalId, { resourceType: resource.resourceType, outcome });
                 claimed = outcome.properties;

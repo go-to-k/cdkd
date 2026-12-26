@@ -14,6 +14,7 @@ import { tagsHeld } from '../../../deployment/unsettled-convergence.js';
 import type { ResourceProvider, ReadCurrentStateContext } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { hasOwnKey } from '../../../utils/own-keys.js';
+import { unreadKeyOf } from '../../../provisioning/unread-keys.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import {
   withoutEmptyNestedName,
@@ -29,7 +30,12 @@ export interface PendingChangeOutcome {
   properties: Record<string, unknown>;
 }
 
-export type UnrecordedReason = 'secret' | 'secret-not-compared' | 'replacement' | 'tags-shape';
+export type UnrecordedReason =
+  | 'secret'
+  | 'secret-not-compared'
+  | 'replacement'
+  | 'tags-shape'
+  | 'not-read';
 
 const TAGS = 'Tags';
 
@@ -39,6 +45,8 @@ export async function reconcileImportedProperties(args: {
   provider: ResourceProvider;
   observed: Record<string, unknown>;
   readContext?: ReadCurrentStateContext;
+  /** What the read of `observed` noted it could not read: its value there is no AWS value. */
+  unreadKeys?: ReadonlySet<string>;
 }): Promise<PendingChangeOutcome> {
   const { logicalId, resource, provider } = args;
   const declared = resource.properties ?? {};
@@ -72,7 +80,12 @@ export async function reconcileImportedProperties(args: {
   let candidate: Record<string, unknown> = structuredClone(declared);
   const recordable = withDeclaredAtMaskedPlaceholders(resourceType, observed, declared);
   const pending: string[] = [];
+  const unread = new Set([...(args.unreadKeys ?? [])].map(unreadKeyOf));
   for (const key of [...differing].sort()) {
+    if (unread.has(key)) {
+      unrecorded.push({ key, reason: 'not-read' });
+      continue;
+    }
     if (secretBearingKey(resource, observed, key)) {
       unrecorded.push({ key, reason: 'secret' });
       continue;
@@ -185,7 +198,10 @@ export function reportImportedPendingChanges(
     );
   }
   for (const [id, o] of [...outcomes].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const differing = o.outcome.unrecorded.filter((u) => u.reason !== 'secret-not-compared');
+    const differing = o.outcome.unrecorded.filter(
+      (u) => u.reason !== 'secret-not-compared' && u.reason !== 'not-read'
+    );
+    const unreadKeys = o.outcome.unrecorded.filter((u) => u.reason === 'not-read');
     const notCompared = o.outcome.unrecorded.filter((u) => u.reason === 'secret-not-compared');
     if (differing.length > 0) {
       const keys = differing.map((u) => `${u.key} (${reasonText(u.reason)})`).join(', ');
@@ -196,6 +212,15 @@ export function reportImportedPendingChanges(
           `'cdkd diff' does not show the difference and 'cdkd deploy' will not apply it: compare the ` +
           `resource in AWS with the template, and change one of them to match.` +
           (reported.length > 0 ? safeMsg` 'cdkd drift' reports ${reported.join(', ')}.` : '')
+      );
+    }
+    if (unreadKeys.length > 0) {
+      const keys = unreadKeys.map((u) => u.key).join(', ');
+      logger.warn(
+        safeMsg`${logicalIdShown(id)} (${resourceTypeShown(o.resourceType)}) in ${stackLabel}: AWS did not ` +
+          safeMsg`return ${keys}, so 'cdkd import' did not compare it and State records the template's ` +
+          `value. If AWS holds another value there, 'cdkd diff' does not show it and 'cdkd deploy' ` +
+          `will not apply it.`
       );
     }
     if (notCompared.length > 0) {
@@ -232,5 +257,7 @@ function reasonText(reason: UnrecordedReason): string {
       return 'holds a secret, not compared';
     case 'tags-shape':
       return 'tags in a shape cdkd cannot merge';
+    case 'not-read':
+      return 'not returned by AWS';
   }
 }

@@ -264,10 +264,14 @@ export async function update(
         Timeout: properties['Timeout'] as number | undefined,
         MemorySize: properties['MemorySize'] as number | undefined,
         Description: properties['Description'] as string | undefined,
-        // `Environment: {}` must become `{Variables: {}}`, or the API keeps the old env vars.
-        Environment: this.normalizeEnvironmentForUpdate(
-          properties['Environment'] as { Variables?: Record<string, string> } | undefined
-        ),
+        // `Environment: {}` must become `{Variables: {}}`, or the API keeps the old env vars. A
+        // revert leaves out an unchanged one: the read may have held variables it could not see.
+        Environment:
+          context?.desiredFromAwsReadback === true && !changedConfigFields.includes('Environment')
+            ? undefined
+            : this.normalizeEnvironmentForUpdate(
+                properties['Environment'] as { Variables?: Record<string, string> } | undefined
+              ),
         Layers: properties['Layers'] as string[] | undefined,
         TracingConfig: properties['TracingConfig'] as TracingConfig | undefined,
         EphemeralStorage: properties['EphemeralStorage'] as EphemeralStorage | undefined,

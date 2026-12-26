@@ -501,3 +501,51 @@ describe('reconcileImportedProperties of a nested name the template does not dec
     expect(outcome.properties['TableInput']).toEqual({ Name: 't-abc', Description: 'live' });
   });
 });
+
+describe('cdkd import keeps the template value for a key its read could not read (go-to-k/cdkd#9359)', () => {
+  async function importWith(noteUnread: boolean) {
+    const state: StackState = {
+      version: STATE_SCHEMA_VERSION_CURRENT,
+      stackName: 'App',
+      region: 'us-east-1',
+      resources: { Queue: record({ VisibilityTimeout: 45, DelaySeconds: 5 }) },
+      outputs: {},
+      lastModified: 0,
+    };
+    const provider = {
+      readCurrentState: async (
+        _id: string,
+        _logicalId: string,
+        _type: string,
+        _properties: unknown,
+        context?: { unreadKeys?: Set<string> }
+      ) => {
+        if (noteUnread) context?.unreadKeys?.add('VisibilityTimeout');
+        return { VisibilityTimeout: 0, DelaySeconds: 0 };
+      },
+    };
+    const registry = { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) };
+    const log = logger();
+    await captureObservedForImportedResources(
+      state,
+      registry as unknown as Parameters<typeof captureObservedForImportedResources>[1],
+      log as unknown as Parameters<typeof captureObservedForImportedResources>[2],
+      new ObservedBaselineRefusals(new Set()),
+      new Set(['Queue']),
+      'reconcile-with-aws'
+    );
+    return { properties: state.resources['Queue']!.properties, log };
+  }
+
+  it('records the template value and warns by key', async () => {
+    const { properties, log } = await importWith(true);
+    expect(properties).toEqual({ VisibilityTimeout: 45, DelaySeconds: 0 });
+    expect(log.text()).toContain('AWS did not return VisibilityTimeout');
+    expect(log.text()).not.toMatch(/\b(0|45)\b/);
+  });
+
+  it('negative control: a key the read answered records the AWS value', async () => {
+    const { properties } = await importWith(false);
+    expect(properties).toEqual({ VisibilityTimeout: 0, DelaySeconds: 0 });
+  });
+});

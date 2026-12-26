@@ -10,6 +10,7 @@ import fc from 'fast-check';
 import { isDeepStrictEqual } from 'node:util';
 import { DescribeEventBusCommand } from '@aws-sdk/client-eventbridge';
 import {
+  UpdateFunctionConfigurationCommand,
   GetFunctionCommand,
   GetFunctionRecursionConfigCommand,
   GetRuntimeManagementConfigCommand,
@@ -349,6 +350,32 @@ describe('a Lambda read after its Environment removal (go-to-k/cdkd#9359)', () =
     expect(outcomes[0]).toMatchObject({ notComparedCause: 'propertyNotRead', unreadKeys: ['Environment'] });
     const changes = (outcomes[0]!['changes'] ?? []) as Array<{ path: string }>;
     expect(changes.filter((change) => change.path.startsWith('Environment'))).toEqual([]);
+  });
+
+  it('a revert of another drifted key leaves an unchanged environment out of the call', async () => {
+    mockLambdaSend.mockImplementation(async () => ({
+      Configuration: { FunctionName: FN, State: 'Active', LastUpdateStatus: 'Successful' },
+      Tags: {},
+    }));
+    const live = { FunctionName: FN, Timeout: 30, Environment: { Variables: {} } };
+    const sent = async (desired: Record<string, unknown>, context: Record<string, unknown>) => {
+      mockLambdaSend.mockClear();
+      await new LambdaFunctionProvider().update('Fn', FN, LAMBDA, desired, live, context as never);
+      const call = mockLambdaSend.mock.calls.find(
+        ([command]) => command instanceof UpdateFunctionConfigurationCommand
+      );
+      return (call?.[0] as UpdateFunctionConfigurationCommand | undefined)?.input;
+    };
+    const revert = await sent({ ...live, Timeout: 3 }, { desiredFromAwsReadback: true });
+    expect(revert?.Timeout).toBe(3);
+    expect(revert).not.toHaveProperty('Environment', expect.anything());
+    const reverted = await sent(
+      { ...live, Environment: { Variables: { A: '1' } } },
+      { desiredFromAwsReadback: true }
+    );
+    expect(reverted?.Environment).toEqual({ Variables: { A: '1' } });
+    const deployed = await sent({ ...live, Timeout: 3 }, {});
+    expect(deployed?.Environment).toEqual({ Variables: {} });
   });
 
   it('notes a removed environment exactly when the read holds a variable or an error', async () => {
