@@ -3,6 +3,8 @@ import type { Construct } from 'constructs';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 
 /**
@@ -12,10 +14,18 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * covers: AWS::Lambda::Function
  * covers: AWS::SSM::Parameter
  * covers: AWS::S3::Bucket
+ * covers: AWS::SNS::Topic
+ * covers: AWS::SNS::Subscription
+ * covers: AWS::SQS::Queue
  */
 export class RollbackDeferredOldGoneStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
+    const stalePhase = process.env.STALE_PHASE;
+    if (stalePhase !== undefined) {
+      this.staleArm(stalePhase);
+      return;
+    }
     const listedPhase = process.env.LISTED_PHASE;
     if (listedPhase !== undefined) {
       this.listedArm(listedPhase === 'fail');
@@ -105,6 +115,47 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
         allowedPattern: '^[0-9]+$',
       });
       breaker.node.addDependency(listed);
+    }
+  }
+
+  /**
+   * #9435: `inplace` sets StaleSub's RawMessageDelivery in place and fails; `replace` adds a
+   * FilterPolicy, which the provider applies by re-creating the subscription delete-first under a
+   * new ARN, creates StaleReader naming that ARN and renames StaleListed to name StaleReader, and
+   * fails. The rollback keeps StaleReader for the listed copy and so holds StaleSub's new copy; the
+   * older segment's in-place op must then leave that copy recorded.
+   */
+  private staleArm(phase: string): void {
+    const replace = phase === 'replace';
+    const topic = new sns.CfnTopic(this, 'StaleTopic', { topicName: `${this.stackName}-stale` });
+    const queue = new sqs.CfnQueue(this, 'StaleQueue', { queueName: `${this.stackName}-stale` });
+    const sub = new sns.CfnSubscription(this, 'StaleSub', {
+      topicArn: topic.ref,
+      protocol: 'sqs',
+      endpoint: queue.attrArn,
+      rawMessageDelivery: phase !== 'base',
+      ...(replace && { filterPolicy: { kind: ['9435'] } }),
+    });
+    const reader = replace
+      ? new ssm.CfnParameter(this, 'StaleReader', {
+          name: `${this.stackName}-stale-reader`,
+          type: 'String',
+          value: sub.ref,
+        })
+      : undefined;
+    const listed = new s3.CfnBucket(this, 'StaleListed', {
+      bucketName: `cdkd-rdog-stale-${replace ? 'b' : 'a'}-${this.account}-${this.region}`,
+      ...(reader !== undefined && { tags: [{ key: 'reader', value: reader.ref }] }),
+    });
+    listed.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    if (phase !== 'base') {
+      const breaker = new ssm.CfnParameter(this, 'StaleBreaker', {
+        name: `${this.stackName}-stale-breaker`,
+        type: 'String',
+        value: 'not-a-number',
+        allowedPattern: '^[0-9]+$',
+      });
+      breaker.node.addDependency(replace ? listed : sub);
     }
   }
 }
