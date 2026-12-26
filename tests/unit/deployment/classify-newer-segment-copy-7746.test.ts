@@ -21,7 +21,6 @@ function replayMoves(map: Map<string, ReadonlyMap<string, string>>): ReplayMoves
     withMoves: (record) => withMovedDependencyValues(record, record.properties, map),
     movedTo: (id) => [...map.values()].map((m) => m.get(id)).find((to) => to !== undefined),
     isMoveTarget: (id) => [...map.values()].some((m) => [...m.values()].includes(id)),
-    ownedTo: () => undefined,
   };
 }
 
@@ -38,7 +37,13 @@ const op = {
 
 describe('classifyRollbackOp reads a newer segment\'s copy only with id evidence (#7746)', () => {
   it("its new copy re-created with a moved producer id (S2): reversed", () => {
-    const state = { R: rec('rtbassoc-r-000000b-re', { Ref: 'rtbassoc-p-00000c-re' }) };
+    // The newer segment's reversal re-created it, and its record says so (#9435).
+    const state = {
+      R: {
+        ...rec('rtbassoc-r-000000b-re', { Ref: 'rtbassoc-p-00000c-re' }),
+        recreatedFrom: { from: 'rtbassoc-r-0000000000b', to: 'rtbassoc-r-000000b-re' },
+      },
+    };
     const moves = replayMoves(
       new Map([
         ['R', new Map([['rtbassoc-r-0000000000b', 'rtbassoc-r-000000b-re']])],

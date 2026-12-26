@@ -1344,6 +1344,32 @@ describe('S3StateBackend region-prefixed key layout (PR 1)', () => {
     });
   });
 
+  // go-to-k/cdkd#9435: every state.json write goes through saveState, which keeps a record's
+  // re-create evidence only while the record names the copy it vouches for.
+  it('saveState drops re-create evidence for a copy the record no longer names', async () => {
+    const rec = (physicalId: string, recreatedFrom: unknown) => ({
+      physicalId,
+      resourceType: 'AWS::SNS::Topic',
+      properties: {},
+      recreatedFrom,
+    });
+    s3Client.send.mockResolvedValueOnce({ ETag: '"one"' });
+    await backend.saveState('Ev', 'us-west-2', {
+      ...v2State('Ev', 'us-west-2'),
+      resources: {
+        Kept: rec('copy-b', { from: 'copy-a', to: 'copy-b' }),
+        Moved: rec('copy-c', { from: 'copy-a', to: 'copy-b' }),
+        Malformed: rec('copy-b', 'copy-a'),
+      },
+    } as unknown as StackState);
+    const body = JSON.parse(
+      (s3Client.send.mock.calls.at(-1)![0].input as { Body: string }).Body
+    ) as StackState;
+    expect(body.resources['Kept']!.recreatedFrom).toEqual({ from: 'copy-a', to: 'copy-b' });
+    expect(Object.hasOwn(body.resources['Moved']!, 'recreatedFrom')).toBe(false);
+    expect(Object.hasOwn(body.resources['Malformed']!, 'recreatedFrom')).toBe(false);
+  });
+
   describe('readOwnStateWrite (go-to-k/cdkd#7523)', () => {
     const preconditionFailed = (attempts: number) =>
       Object.assign(new Error('At least one of the pre-conditions failed'), {
@@ -2808,34 +2834,6 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
       R0: { 'r0-b': 'r0-bprime' },
     });
     expect(body.segments[0].regeneratedSecrets).toEqual(['s']);
-  });
-
-  // go-to-k/cdkd#9435: ownership travels beside the re-point moves, in the same write.
-  it('popRollbackJournalSegment carries the owned moves onto the older segment apart from the re-point moves', async () => {
-    const two = {
-      journalVersion: 1,
-      stackName: 'S',
-      region: 'us-east-1',
-      segments: [
-        { ...segment('interrupted'), ownedMoves: { R1: { 'r1-a': 'r1-x' } } },
-        segment('no-rollback-failure'),
-      ],
-    };
-    s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
-    s3Client.send.mockResolvedValueOnce({}); // put
-    await backend.popRollbackJournalSegment(
-      'S',
-      'us-east-1',
-      { R0: { 'r0-b': 'r0-held' }, R2: { 'r2-a': 'r2-x' } },
-      [],
-      { R2: { 'r2-a': 'r2-x' } }
-    );
-    const put = s3Client.send.mock.calls
-      .map((c: unknown[]) => c[0])
-      .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
-    const body = JSON.parse(put.input.Body as string);
-    expect(body.segments[0].ownedMoves).toEqual({ R1: { 'r1-a': 'r1-x' }, R2: { 'r2-a': 'r2-x' } });
-    expect(body.segments[0].restoredMoves).toEqual({ R0: { 'r0-b': 'r0-held' }, R2: { 'r2-a': 'r2-x' } });
   });
 
   // go-to-k/cdkd#4584: `cdkd destroy` strips the journaled orphans it settled

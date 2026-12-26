@@ -786,11 +786,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
 
 /** An in-place update that answered another id than the one it was sent moved the resource. */
 function answeredMove(
-  result: { physicalId?: unknown; wasReplaced?: boolean } | undefined,
+  result: { physicalId?: unknown } | undefined,
   addressed: string
 ): string | undefined {
-  return result?.wasReplaced !== true &&
-    typeof result?.physicalId === 'string' &&
+  return typeof result?.physicalId === 'string' &&
     result.physicalId !== '' &&
     result.physicalId !== addressed
     ? result.physicalId

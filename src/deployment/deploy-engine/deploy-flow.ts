@@ -1,6 +1,7 @@
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
+import { withoutRecreatedEvidence } from '../../state/recreated-from-evidence.js';
 import { maskLegacyTaintedRowOutputs } from '../legacy-row-output-mask.js';
 import { armSignalReceiver, ensureSignalReceiver, settledAfter } from './signal-receiver-run.js';
 import { readRefactorMarker } from '../../state/refactor-marker.js';
@@ -661,6 +662,7 @@ export async function doDeployWithPrefetch(
     }
     recordNestedStackTags(newState, expectedChildTags);
     stampSupersededJournalSegments(newState, engine.journalSegmentsAtStart);
+    newState.resources = withoutRecreatedEvidence(newState.resources);
 
     // A secret recorded late may miss newState.outputs: every consumer after the drain must redact
     // it again.

@@ -1931,6 +1931,17 @@ A v15 document is read unchanged.
 
 ## Fields added without a version bump
 
+`recreatedFrom` (issue [#9435](https://github.com/go-to-k/cdkd/issues/9435))
+needs no bump (rule 1). A rollback re-create stamps it, in the same state save,
+as the pair `{ from, to }`: the id of the record it re-created from, and the id
+its create returned. It is the only proof that an older journal op on `from`
+owns the copy the record names, and it vouches for nothing unless `to` is the
+record's `physicalId`. Every state save drops it when that no longer holds, and
+a successful deploy drops it everywhere, since it supersedes every segment the
+proof could serve. An older binary ignores it and replays as before. A write
+that drops it loses only the proof, so a later rollback skips that op with a
+warning, which is the safe direction.
+
 `sdkRemovalShownKeys` and `sentUnshownKeys` (issue
 [#9108](https://github.com/go-to-k/cdkd/issues/9108)) need no bump. Each only
 makes `drift --revert` refuse a key, never send one. An older binary ignores

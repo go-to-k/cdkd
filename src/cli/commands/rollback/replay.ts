@@ -654,7 +654,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       while (journal.segments.length > 0) {
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
-        addRestoredMoves(revisionMoves, segment.restoredMoves, segment.ownedMoves);
+        addRestoredMoves(revisionMoves, segment.restoredMoves);
         noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;

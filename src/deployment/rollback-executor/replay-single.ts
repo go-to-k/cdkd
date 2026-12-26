@@ -87,6 +87,7 @@ export async function replaySingle(
     deferral,
     movedIdCleanups,
     readersOnNewCopy,
+    moves: movedView,
   };
 
   const recordBefore = ownRecord(stateResources, op.logicalId);

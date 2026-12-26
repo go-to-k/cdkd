@@ -54,6 +54,7 @@ import {
   withMovedDependencyValues,
   type RevisionMoves,
 } from './revision-readers.js';
+import { withRecreatedFrom } from './recreated-from.js';
 import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 
@@ -335,6 +336,17 @@ export async function recreateFailedReplacedDeleted(
   }
   logger.info(
     safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} re-created as ${mask(String(displayPhysicalId(oldType, createResult.physicalId)))}`
+  );
+  const moved = s.options.revisionMoves;
+  withRecreatedFrom(
+    op.logicalId,
+    stateResources,
+    (id) => [...(moved?.values() ?? [])].some((pairs) => [...pairs.values()].includes(id)),
+    {
+      fromId: op.previousState?.physicalId,
+      createdId: createResult.physicalId,
+      replacedId: op.physicalId,
+    }
   );
   // Must run before the save that follows, so readers move onto the re-created id.
   noteRecreatedOldMove(s);

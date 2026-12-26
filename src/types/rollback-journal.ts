@@ -40,11 +40,6 @@ export interface RollbackJournalSegment {
   /** Must be saved in the same write that pops the newer segment (interrupt safety). */
   restoredMoves?: RestoredMoves;
   /**
-   * The subset of `restoredMoves` a reversal that ran made (re-created copy now recorded): the
-   * only moves an older in-place op reads as its own copy (#9435). Saved like `restoredMoves`.
-   */
-  ownedMoves?: RestoredMoves;
-  /**
    * Addresses of secrets a newer segment's rollback made AWS regenerate: this segment's records
    * name an older version. Saved like `restoredMoves`.
    */
@@ -577,30 +572,28 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
         `segments[${s}].regeneratedSecrets must be an array of strings when present.`
       );
     }
-    for (const field of ['restoredMoves', 'ownedMoves'] as const) {
-      const moves = seg[field];
-      if (
-        moves !== undefined &&
-        (moves === null ||
-          typeof moves !== 'object' ||
-          Array.isArray(moves) ||
-          !Object.entries(moves).every(
-            ([logicalId, pairs]: [string, unknown]) =>
-              safeMoveKey(logicalId) &&
-              pairs !== null &&
-              typeof pairs === 'object' &&
-              !Array.isArray(pairs) &&
-              Object.entries(pairs).every(
-                ([from, to]: [string, unknown]) =>
-                  safeMoveKey(from) && typeof to === 'string' && to !== ''
-              )
-          ))
-      ) {
-        refuseMalformed(
-          shownStack,
-          `segments[${s}].${field} must map logical ids to {from: to} string maps when present.`
-        );
-      }
+    const moves = seg['restoredMoves'];
+    if (
+      moves !== undefined &&
+      (moves === null ||
+        typeof moves !== 'object' ||
+        Array.isArray(moves) ||
+        !Object.entries(moves).every(
+          ([logicalId, pairs]: [string, unknown]) =>
+            safeMoveKey(logicalId) &&
+            pairs !== null &&
+            typeof pairs === 'object' &&
+            !Array.isArray(pairs) &&
+            Object.entries(pairs).every(
+              ([from, to]: [string, unknown]) =>
+                safeMoveKey(from) && typeof to === 'string' && to !== ''
+            )
+        ))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].restoredMoves must map logical ids to {from: to} string maps when present.`
+      );
     }
     if (
       seg['importedResources'] !== undefined &&

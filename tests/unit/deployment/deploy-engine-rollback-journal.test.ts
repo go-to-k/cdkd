@@ -7,10 +7,6 @@ import {
   settleJournalAfterSuccess,
 } from '../../../src/deployment/deploy-engine/rollback.js';
 import { getLogger } from '../../../src/utils/logger.js';
-import {
-  addRestoredMoves,
-  type RevisionMoves,
-} from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { buildProgram } from '../../../src/cli/program.js';
 import {
   setPasteableRunFlags,
@@ -398,6 +394,31 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     await engine.deploy(stackName, template);
 
     expect(journal.markRollbackJournalSuperseded).toHaveBeenCalledWith(stackName, 'us-east-1', ['A']);
+  });
+
+  // go-to-k/cdkd#9435: a success supersedes every journal segment a record's re-create evidence
+  // could serve, so its final save drops the evidence.
+  it("a successful deploy's final save drops every record's re-create evidence", async () => {
+    const kept: ResourceState = {
+      physicalId: 'copy-b',
+      resourceType: 'AWS::S3::Bucket',
+      properties: {},
+      attributes: {},
+      dependencies: [],
+      recreatedFrom: { from: 'copy-a', to: 'copy-b' },
+    };
+    const engine = buildEngine({
+      changes: new Map([['A', makeChange('A')]]),
+      deps: { A: [] },
+      currentEtag: 'e0',
+      currentResources: { K: kept },
+    });
+    await engine.deploy(stackName, template);
+    const saves = (engine as unknown as { stateBackend: { saveState: ReturnType<typeof vi.fn> } })
+      .stateBackend.saveState.mock.calls;
+    const last = saves.at(-1)![2] as StackState;
+    expect(last.resources['K']?.physicalId).toBe('copy-b');
+    expect(Object.hasOwn(last.resources['K']!, 'recreatedFrom')).toBe(false);
   });
 
   it('a successful deploy whose journal delete succeeds writes no marker', async () => {
@@ -1196,21 +1217,6 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     expect(journal.popRollbackJournalSegment).toHaveBeenCalledWith(stackName, 'us-east-1');
     expect(journal.deleteRollbackJournal).not.toHaveBeenCalled();
     expect(journal.appendRollbackJournalSegment).not.toHaveBeenCalled();
-  });
-
-  // go-to-k/cdkd#9435: the moves of reversals that ran ride the pop apart from the re-point moves.
-  it('clean auto-rollback carries the owned moves onto the older segment with the pop', async () => {
-    const engine = buildEngine({ changes: new Map([['A', makeChange('A')]]), deps: { A: [] }, currentEtag: 'e0' });
-    const moves: RevisionMoves = new Map([['A', new Map([['a-old-0001', 'a-new-0002']])]]);
-    addRestoredMoves(moves, undefined, { A: { 'a-old-0001': 'a-new-0002' } });
-    await settleJournalAfterCleanRollback(engine.rollbackDeps(), stackName, [], false, moves);
-    expect(journal.popRollbackJournalSegment).toHaveBeenCalledWith(
-      stackName,
-      'us-east-1',
-      { A: { 'a-old-0001': 'a-new-0002' } },
-      undefined,
-      { A: { 'a-old-0001': 'a-new-0002' } }
-    );
   });
 
   // go-to-k/cdkd#3338: a SKIPPED rollback op was never reverted, so the

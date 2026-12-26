@@ -1,10 +1,10 @@
 /**
  * go-to-k/cdkd#9435: an older segment's in-place UPDATE whose record a newer
  * attempt left on a different copy is skipped as a later attempt's, so the
- * newer copy keeps its record. Only a reversal of this replay that ran and
- * re-created the copy (`ownedTo`) ties another id to the op: a held
- * reversal's re-point move and a copy that merely holds equal properties do
- * not.
+ * newer copy keeps its record. Only a rollback re-create, stamped onto the
+ * record from its own result (`recreatedFrom`, from the op's id to the
+ * record's), ties another id to the op: a held reversal's re-point move, a
+ * stamp for another copy and a copy that merely holds equal properties do not.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
@@ -13,15 +13,18 @@ import {
   type CompletedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import type { ReplayMoves } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import {
-  addRestoredMoves,
+  withRecreatedId,
+  type ReplayMoves,
+} from '../../../src/deployment/rollback-executor/plan/classify.js';
+import {
   noteReversalMove,
-  ownedMovesOf,
   replayMovesOf,
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import { withRecreatedFrom } from '../../../src/deployment/rollback-executor/recreated-from.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { runScenario } from './_listed-copy-readers-driver.js';
 import { planSubscriptionAttributes } from '../../../src/provisioning/providers/sns-subscription/attribute-plan.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -72,20 +75,17 @@ const olderUpdate: CompletedOperation = {
   wasReplaced: false,
 };
 
-function moves(opts: { moved?: boolean; owned?: boolean }): ReplayMoves {
+function moves(opts: { moved?: boolean }): ReplayMoves {
   return {
     withMoves: (r) => r.properties,
     movedTo: (id) => (opts.moved === true && id === T0 ? T_NEW : undefined),
     isMoveTarget: (id) => opts.moved === true && id === T_NEW,
-    ownedTo: (id) => (opts.owned === true && id === T0 ? T_NEW : undefined),
   };
 }
 
-/** Moves whose T0 -> T_NEW pair a reversal that ran left (journal `ownedMoves`). */
-function ownedRevisionMoves(): RevisionMoves {
-  const revisionMoves: RevisionMoves = new Map();
-  addRestoredMoves(revisionMoves, { T: { [T0]: T_NEW } }, { T: { [T0]: T_NEW } });
-  return revisionMoves;
+/** A record a rollback re-created from t-0's record as `to`. */
+function recreated(displayName: string, to = T_NEW, from = T0): ResourceState {
+  return { ...record(T_NEW, displayName), recreatedFrom: { from, to } };
 }
 
 describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (#9435)', () => {
@@ -99,9 +99,18 @@ describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (
     expect(classifyRollbackOp(olderUpdate, { T: record(T0, 'v2') }, new Set())).toBe('revert');
   });
 
-  it('a copy a reversal of this replay re-created from the op id: revert', () => {
-    const state = { T: record(T_NEW, 'v3') };
-    expect(classifyRollbackOp(olderUpdate, state, new Set(), moves({ moved: true, owned: true }))).toBe('revert');
+  it('a copy a rollback re-created from the op id: revert', () => {
+    expect(classifyRollbackOp(olderUpdate, { T: recreated('v3') }, new Set())).toBe('revert');
+  });
+
+  it("a stamp for another copy, or from another id, is none", () => {
+    const other = 'arn:aws:sns:us-east-1:123456789012:t-other';
+    expect(classifyRollbackOp(olderUpdate, { T: recreated('v3', other) }, new Set())).toBe(
+      'skip-mismatch'
+    );
+    expect(classifyRollbackOp(olderUpdate, { T: recreated('v3', T_NEW, other) }, new Set())).toBe(
+      'skip-mismatch'
+    );
   });
 
   it('a re-point move alone (a held reversal notes one): skip-mismatch', () => {
@@ -138,10 +147,54 @@ describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (
     );
   });
 
-  it('properties already equal to the previous state stay done whatever the id', () => {
+  it('a copy it does not own holding the previous properties is skipped, never restored', () => {
     expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v1') }, new Set())).toBe(
-      'skip-already-done'
+      'skip-mismatch'
     );
+    const retained = { ...record(T_NEW, 'v1'), deletionPolicy: 'Retain' as const };
+    const op = { ...olderUpdate, previousState: { ...record(T0, 'v1'), deletionPolicy: 'Delete' as const } };
+    expect(classifyRollbackOp(op, { T: retained }, new Set())).toBe('skip-mismatch');
+    expect(
+      classifyRollbackOp(op, { T: { ...retained, recreatedFrom: { from: T0, to: T_NEW } } }, new Set())
+    ).toBe('restore-policies');
+  });
+
+  it('a CREATE or a replacement reaches its copy only through re-create evidence', () => {
+    const repoint = replayMovesOf(new Map([['T', new Map([[T0, T_NEW]])]]));
+    const create: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T0,
+      properties: { DisplayName: 'v2' },
+    };
+    const replacement: CompletedOperation = {
+      ...olderUpdate,
+      previousState: record('arn:aws:sns:us-east-1:123456789012:t-prev', 'v1'),
+      wasReplaced: true,
+      oldResourceRetained: false,
+    };
+    const state = { T: record(T_NEW, 'v2') };
+    expect(classifyRollbackOp(withRecreatedId(create, state, repoint), state, new Set(), repoint)).toBe(
+      'skip-mismatch'
+    );
+    expect(classifyRollbackOp(replacement, state, new Set(), repoint)).toBe('skip-mismatch');
+    const vouched = { T: recreated('v2') };
+    expect(
+      classifyRollbackOp(withRecreatedId(create, vouched, repoint), vouched, new Set(), repoint)
+    ).toBe('delete');
+    expect(classifyRollbackOp(replacement, vouched, new Set(), repoint)).toBe('reverse-replacement');
+  });
+
+  it("an in-place op's own copy before it moved stays its own", () => {
+    const moved = {
+      ...olderUpdate,
+      physicalId: T_NEW,
+      previousState: record(T0, 'v1'),
+      wasReplaced: false,
+    };
+    expect(classifyRollbackOp(moved, { T: record(T0, 'v1') }, new Set())).toBe('skip-already-done');
   });
 
   it('an unaddressable record names no copy: left to the revert, which refuses it', () => {
@@ -215,30 +268,36 @@ describe('replaying the older segment (#9435)', () => {
 
   it('a copy a ran reversal re-created is reverted and keeps its own identity', async () => {
     const state: Record<string, ResourceState> = {
-      T: { ...record(T_NEW, 'v3'), attributes: { TopicArn: T_NEW }, nameGeneration: 3 },
+      T: {
+        ...recreated('v3'),
+        attributes: { TopicArn: T_NEW },
+        nameGeneration: 3,
+        nameGenerationHigh: 4,
+      },
     };
     const op = {
       ...olderUpdate,
       previousState: { ...record(T0, 'v1'), attributes: { TopicArn: T0 }, nameGeneration: 2 },
     };
-    await replayRollback([op], state, 'S', ctx, { revisionMoves: ownedRevisionMoves() });
+    await replayRollback([op], state, 'S', ctx);
     expect(provider.update).toHaveBeenCalledTimes(1);
     expect(provider.update.mock.calls[0]![1]).toBe(T_NEW);
     expect(state['T']!.physicalId).toBe(T_NEW);
     expect(state['T']!.attributes).toEqual({ TopicArn: T_NEW });
     expect(state['T']!.nameGeneration).toBe(3);
+    expect(state['T']!.nameGenerationHigh).toBe(4);
     expect(state['T']!.properties).toEqual({ DisplayName: 'v1' });
   });
 
   it('an in-place revert answering another id moves the record there', async () => {
     answer = T0;
-    const state: Record<string, ResourceState> = { T: record(T_NEW, 'v3') };
-    await replayRollback([olderUpdate], state, 'S', ctx, { revisionMoves: ownedRevisionMoves() });
+    const state: Record<string, ResourceState> = { T: recreated('v3') };
+    await replayRollback([olderUpdate], state, 'S', ctx);
     expect(provider.update.mock.calls[0]![1]).toBe(T_NEW);
     expect(state['T']!.physicalId).toBe(T0);
   });
 
-  describe('ownership is noted only by a reversal that ran', () => {
+  describe('the evidence is stamped only by a re-create that ran', () => {
     const T_RE = 'arn:aws:sns:us-east-1:123456789012:t-recreated';
     const reversal: CompletedOperation = {
       logicalId: 'T',
@@ -253,23 +312,23 @@ describe('replaying the older segment (#9435)', () => {
       oldResourceRetained: false,
     };
 
-    it('a reversal that re-created the old record notes old -> re-created as owned', async () => {
+    it('a reversal that re-created the old record stamps old -> re-created on it', async () => {
       provider.create.mockResolvedValue({ physicalId: T_RE, attributes: {} });
       provider.delete.mockResolvedValue(undefined);
       const state: Record<string, ResourceState> = { T: record(T_NEW, 'v3') };
       const revisionMoves: RevisionMoves = new Map();
       await replayRollback([reversal], state, 'S', ctx, { revisionMoves });
       expect(state['T']!.physicalId).toBe(T_RE);
-      expect(ownedMovesOf(revisionMoves).get('T')?.get(T0)).toBe(T_RE);
+      expect(state['T']!.recreatedFrom).toEqual({ from: T0, to: T_RE });
     });
 
-    it('a reversal that failed notes no ownership', async () => {
+    it('a reversal that failed stamps nothing', async () => {
       provider.create.mockRejectedValue(new Error('InvalidParameter: refused'));
       provider.delete.mockResolvedValue(undefined);
       const state: Record<string, ResourceState> = { T: record(T_NEW, 'v3') };
       const revisionMoves: RevisionMoves = new Map();
       await replayRollback([reversal], state, 'S', ctx, { revisionMoves });
-      expect(ownedMovesOf(revisionMoves).size).toBe(0);
+      expect(Object.values(state).filter((r) => r.recreatedFrom !== undefined)).toEqual([]);
     });
   });
 });
@@ -289,5 +348,56 @@ describe("rollback-deferred-old-gone's StaleSub premise (#9435 integ arm)", () =
     expect(planSubscriptionAttributes(now, { ...desired, FilterPolicyScope: 'MessageBody' }).kind).toBe(
       'replace'
     );
+  });
+});
+
+describe('a held delete-first reversal records no re-create evidence (#9435)', () => {
+  it('holds A, and owns nothing', async () => {
+    const revisionMoves: RevisionMoves = new Map();
+    const run = await runScenario({
+      arm: 'create',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      targetReadsReplaced: 'delete-first',
+      revisionMoves,
+    });
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
+    );
+    expect(run.state['A']?.recreatedFrom).toBeUndefined();
+    expect(run.saved.resources['A']?.recreatedFrom).toBeUndefined();
+  });
+});
+
+describe('withRecreatedFrom stamps only a copy the re-create made (#9435)', () => {
+  const N = 'arn:aws:sns:us-east-1:123456789012:t-n';
+  const stamp = (
+    state: Record<string, ResourceState>,
+    over: Partial<{ fromId: unknown; createdId: unknown; replacedId: unknown }> = {},
+    isMoveTarget?: (id: string) => boolean
+  ) => {
+    withRecreatedFrom('T', state, isMoveTarget, { fromId: T0, createdId: T_NEW, replacedId: N, ...over });
+    return state['T']!.recreatedFrom;
+  };
+
+  it('a fresh id is stamped', () => {
+    expect(stamp({ T: record(T_NEW, 'v2') })).toEqual({ from: T0, to: T_NEW });
+  });
+
+  it('an id a re-point move already targets is not', () => {
+    expect(stamp({ T: record(T_NEW, 'v2') }, {}, (id) => id === T_NEW)).toBeUndefined();
+  });
+
+  it('an id another record names is not', () => {
+    expect(stamp({ T: record(T_NEW, 'v2'), Other: record(T_NEW, 'x') })).toBeUndefined();
+  });
+
+  it('the copy it replaces is not', () => {
+    expect(stamp({ T: record(T_NEW, 'v2') }, { replacedId: T_NEW })).toBeUndefined();
+  });
+
+  it('an id the record does not hold is not', () => {
+    expect(stamp({ T: record(N, 'v2') })).toBeUndefined();
   });
 });

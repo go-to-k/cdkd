@@ -302,31 +302,6 @@ export async function reduceRollbackJournalToFailedOperations(
   return count;
 }
 
-type MovesRecord = Record<string, Record<string, string>>;
-
-function mergedMoves(
-  older: MovesRecord | undefined,
-  popped: MovesRecord | undefined,
-  carriedNow: MovesRecord | undefined
-): MovesRecord | undefined {
-  const carried: MovesRecord = Object.fromEntries([
-    ...Object.entries(popped ?? {}),
-    ...Object.entries(carriedNow ?? {}),
-  ]);
-  if (Object.keys(carried).length === 0) return undefined;
-  const merged = new Map<string, Map<string, string>>();
-  for (const source of [older ?? {}, carried]) {
-    for (const [logicalId, pairs] of Object.entries(source)) {
-      const into = merged.get(logicalId) ?? new Map<string, string>();
-      for (const [from, to] of Object.entries(pairs)) into.set(from, to);
-      merged.set(logicalId, into);
-    }
-  }
-  return Object.fromEntries(
-    [...merged].map(([logicalId, pairs]) => [logicalId, Object.fromEntries(pairs)])
-  );
-}
-
 export async function popRollbackJournalSegment(
   this: S3StateBackend,
   stackName: string,
@@ -334,9 +309,7 @@ export async function popRollbackJournalSegment(
   /** Moved ids are carried onto the next older segment in the same PUT as the pop. */
   restoredMoves?: Record<string, Record<string, string>>,
   /** Carried with them. */
-  regeneratedSecrets: Iterable<string> = [],
-  /** The moves of reversals that ran, carried like `restoredMoves` (#9435). */
-  ownedMoves?: Record<string, Record<string, string>>
+  regeneratedSecrets: Iterable<string> = []
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -354,10 +327,23 @@ export async function popRollbackJournalSegment(
       ...regeneratedSecrets,
     ]);
     if (regenerated.size > 0) older.regeneratedSecrets = [...regenerated];
-    const moves = mergedMoves(older.restoredMoves, popped.restoredMoves, restoredMoves);
-    if (moves !== undefined) older.restoredMoves = moves;
-    const owned = mergedMoves(older.ownedMoves, popped.ownedMoves, ownedMoves);
-    if (owned !== undefined) older.ownedMoves = owned;
+    const carried: Record<string, Record<string, string>> = Object.fromEntries([
+      ...Object.entries(popped.restoredMoves ?? {}),
+      ...Object.entries(restoredMoves ?? {}),
+    ]);
+    if (Object.keys(carried).length > 0) {
+      const merged = new Map<string, Map<string, string>>();
+      for (const source of [older.restoredMoves ?? {}, carried]) {
+        for (const [logicalId, pairs] of Object.entries(source)) {
+          const into = merged.get(logicalId) ?? new Map<string, string>();
+          for (const [from, to] of Object.entries(pairs)) into.set(from, to);
+          merged.set(logicalId, into);
+        }
+      }
+      older.restoredMoves = Object.fromEntries(
+        [...merged].map(([logicalId, pairs]) => [logicalId, Object.fromEntries(pairs)])
+      );
+    }
   }
   // Only the stack's own rollback pops, and it deletes a key only published Outputs read.
   await keepLeavingKeys(this, stackName, region, held, journal, false);

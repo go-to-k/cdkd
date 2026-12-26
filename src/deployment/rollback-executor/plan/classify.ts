@@ -4,6 +4,7 @@ import type { ResourceState } from '../../../types/state.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import { CdkdError } from '../../../utils/error-handler.js';
+import { recreatedFromOp } from '../recreated-from.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import {
   type OldTypeSources,
@@ -104,15 +105,12 @@ export interface ReplayMoves {
   withMoves: (record: ResourceState) => Record<string, unknown>;
   movedTo: (physicalId: string) => string | undefined;
   isMoveTarget: (physicalId: string) => boolean;
-  /** Only a reversal that ran and re-created the copy: what proves an older op owns it. */
-  ownedTo: (physicalId: string) => string | undefined;
 }
 
 const NO_MOVES: ReplayMoves = {
   withMoves: (record) => record.properties,
   movedTo: () => undefined,
   isMoveTarget: () => false,
-  ownedTo: () => undefined,
 };
 
 function recreatedNewCopy(
@@ -123,7 +121,7 @@ function recreatedNewCopy(
   return (
     op.properties !== undefined &&
     typeof op.physicalId === 'string' &&
-    moves.movedTo(op.physicalId) === current.physicalId &&
+    recreatedFromOp(op, current) &&
     current.resourceType === op.resourceType &&
     deepEqual(moves.withMoves(current), moves.withMoves({ ...current, properties: op.properties }))
   );
@@ -353,6 +351,7 @@ export function classifyRollbackOp(
     const retained = op.oldResourceRetained ?? op.previousState!.updateReplacePolicy === 'Retain';
     return retained ? 'reverse-replacement-readopt' : 'reverse-replacement';
   }
+  if (staleInPlaceId(op, current)) return 'skip-mismatch';
   if (
     op.previousState &&
     deepEqual(current.properties, op.previousState.properties) &&
@@ -362,25 +361,21 @@ export function classifyRollbackOp(
     return 'skip-already-done';
   }
   if (movedIdLeftForCleanup(op) && current.physicalId !== op.physicalId) return 'skip-mismatch';
-  if (staleInPlaceId(op, current, moves)) return 'skip-mismatch';
   return 'revert';
 }
 
 /**
- * The record names a copy this in-place update never touched: only a reversal of this replay that
- * re-created the copy ties another id to the op (#9435).
+ * The record names a copy this in-place update never touched: neither id the op journaled (its
+ * own copy before and after) nor a copy a rollback re-created from it (#9435).
  */
-function staleInPlaceId(
-  op: CompletedOperation,
-  current: ResourceState,
-  moves: ReplayMoves
-): boolean {
+function staleInPlaceId(op: CompletedOperation, current: ResourceState): boolean {
   return (
     op.physicalId !== undefined &&
     // An unaddressable record names no copy; the revert refuses it on its own.
     hasAddressablePhysicalId(current) &&
     current.physicalId !== op.physicalId &&
-    moves.ownedTo(op.physicalId) !== current.physicalId
+    current.physicalId !== op.previousState?.physicalId &&
+    !recreatedFromOp(op, current)
   );
 }
 

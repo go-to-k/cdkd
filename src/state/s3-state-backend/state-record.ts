@@ -1,4 +1,5 @@
 import { noteRedactedSiblings, withoutSeenRedactedSiblings } from './redacted-siblings-seen.js';
+import { withoutStaleEvidence } from '../recreated-from-evidence.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import {
   noteAndMaskCreateOnlyCredentials,
@@ -324,6 +325,7 @@ export async function saveState(
   const { minReaderVersion: _minReaderVersion, ...stateFields } = state;
   const unmasked: StackState = {
     ...stateFields,
+    resources: withoutStaleEvidence(stateFields.resources),
     ...stackInstanceIdCarriedFrom(state),
     version: stateSchemaVersionFor(state),
     stackName,

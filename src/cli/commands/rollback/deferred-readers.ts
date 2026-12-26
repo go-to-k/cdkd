@@ -23,7 +23,6 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import {
   movesRecord,
-  ownedMovesOf,
   type RevisionMoves,
 } from '../../../deployment/rollback-executor/revision-readers.js';
 import { backendErrorText } from './render.js';
@@ -208,8 +207,7 @@ export async function popCarryingMoves(
       stack: string,
       region: string,
       moves?: Record<string, Record<string, string>>,
-      regeneratedSecrets?: Iterable<string>,
-      ownedMoves?: Record<string, Record<string, string>>
+      regeneratedSecrets?: Iterable<string>
     ) => Promise<number>;
   },
   stackName: string,
@@ -221,8 +219,7 @@ export async function popCarryingMoves(
     stackName,
     region,
     movesRecord(moves),
-    regeneratedSecrets,
-    movesRecord(ownedMovesOf(moves))
+    regeneratedSecrets
   );
 }
 

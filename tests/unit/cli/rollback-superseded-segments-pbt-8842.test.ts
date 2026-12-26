@@ -515,6 +515,8 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       properties: { RestApiId: 'api-2' },
       attributes: {},
       dependencies: ['Api'],
+      // A rollback re-created it from auth-1's record (#9435).
+      recreatedFrom: { from: 'auth-1', to: 'auth-2' },
     } as ResourceState;
     const moves = replayMovesOf(
       new Map([
@@ -527,6 +529,8 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       properties: { RestApiId: 'api-2' },
     });
     expect(withRecreatedId(op, { A: record }, replayMovesOf(new Map()))).toBe(op);
+    const { recreatedFrom: _evidence, ...unvouched } = record;
+    expect(withRecreatedId(op, { A: unvouched }, moves)).toBe(op);
   });
 
   const NO_ECHO = { noEchoLeaves: [['Tag']] };

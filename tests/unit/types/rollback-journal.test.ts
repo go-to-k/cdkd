@@ -981,15 +981,6 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     );
   });
 
-  // go-to-k/cdkd#9435: the moves of reversals that ran, validated like restoredMoves.
-  it('round-trips ownedMoves and refuses a malformed one', () => {
-    const ownedMoves = { R0: { 'r0-b': 'r0-bprime' } };
-    expect(parseRollbackJournal(body({ ownedMoves }), 'S').segments[0]).toMatchObject({ ownedMoves });
-    expect(() => parseRollbackJournal(body({ ownedMoves: { R0: { 'r0-b': '' } } }), 'S')).toThrow(
-      /segments\[0\]\.ownedMoves must map logical ids/
-    );
-  });
-
   // go-to-k/cdkd#4402: the ids a removed newer segment superseded.
   it('round-trips supersededLogicalIds', () => {
     expect(

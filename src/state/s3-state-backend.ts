@@ -823,17 +823,9 @@ export class S3StateBackend {
     stack: string,
     region: string,
     moves?: RestoredMoves,
-    regeneratedSecrets?: Iterable<string>,
-    ownedMoves?: RestoredMoves
+    regeneratedSecrets?: Iterable<string>
   ): Promise<number> {
-    return popRollbackJournalSegment.call(
-      this,
-      stack,
-      region,
-      moves,
-      regeneratedSecrets,
-      ownedMoves
-    );
+    return popRollbackJournalSegment.call(this, stack, region, moves, regeneratedSecrets);
   }
 
   markRollbackJournalSuperseded(

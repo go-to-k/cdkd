@@ -56,7 +56,6 @@ import { isReplacementOp, withRecreatedId } from './plan/classify.js';
 import { safe, shownLogicalId } from './messages.js';
 import {
   forwardRevisionValues,
-  noteOwnedReversal,
   noteReversalMove,
   noteRevisionMove,
   readersToRepoint,
@@ -501,10 +500,8 @@ export async function replayRollbackUnbound(
         else warnIfReaderBehind(op.logicalId, op.previousState, stackName, ctx);
       } else if (regenerates) noteRegeneratedNow(regeneratedSecretAddresses(op));
       noteRevisionMove(revisionMoves, op, stateResources, forward);
-      if (reverses) {
-        await repointReaders(op, forwardRecord);
-        noteOwnedReversal(revisionMoves, op, stateResources);
-      } else if (reversedEarlier && typeof op.physicalId === 'string') {
+      if (reverses) await repointReaders(op, forwardRecord);
+      else if (reversedEarlier && typeof op.physicalId === 'string') {
         await repointReaders(op, { ...forwardRecord, physicalId: op.physicalId });
       }
     }

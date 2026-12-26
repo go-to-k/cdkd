@@ -638,26 +638,57 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
 
     expect((thrown as { exitCode?: number } | undefined)?.exitCode).toBe(2);
     expect(provider.update).not.toHaveBeenCalled();
+    expect(infoLines().some((l) => l.includes('Topic') && l.includes('physical id changed'))).toBe(true);
   });
 
-  // ...while the copy a newer segment's reverse-replacement re-created, which
-  // that replay carried onto this segment as a reversal that ran, is reverted.
+  // ...while the copy a newer segment's reverse-replacement re-created, whose
+  // record says so (`recreatedFrom`), is reverted.
   it('no mark: an in-place UPDATE whose id a reverse-replacement re-created is still reverted', async () => {
     const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
     const recreated = 'arn:aws:sns:us-east-1:123456789012:topic-recreated-0002';
-    install({ Topic: { ...topicRecord('deployed'), physicalId: recreated } }, [
+    install(
       {
-        operations: [inPlaceUpdate(before)],
-        restoredMoves: { Topic: { [before]: recreated } },
-        ownedMoves: { Topic: { [before]: recreated } },
+        Topic: {
+          ...topicRecord('deployed'),
+          physicalId: recreated,
+          recreatedFrom: { from: before, to: recreated },
+        },
       },
-    ]);
+      [{ operations: [inPlaceUpdate(before)] }]
+    );
 
     const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
 
     expect(thrown).toBeUndefined();
     expect(provider.update).toHaveBeenCalledTimes(1);
     expect(provider.update.mock.calls[0]![1]).toBe(recreated);
+    // The plan preview reads the same evidence.
+    expect(infoLines().some((l) => l.startsWith('  - revert   Topic'))).toBe(true);
+  });
+
+  // A re-run after a failed run: the newer segment's reversal re-created the copy, but that run
+  // stopped before its pop wrote the evidence. Nothing durable proves the copy is either op's.
+  it('re-run after a failed segment: neither segment acts on a copy no evidence ties to it', async () => {
+    const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
+    const newer = 'arn:aws:sns:us-east-1:123456789012:topic-newer-0002';
+    const recreated = 'arn:aws:sns:us-east-1:123456789012:topic-recreated-0003';
+    const replacement = {
+      ...inPlaceUpdate(newer),
+      previousState: { ...topicRecord('deployed'), physicalId: before },
+      wasReplaced: true,
+      oldResourceRetained: false,
+    };
+    install({ Topic: { ...topicRecord('deployed'), physicalId: recreated } }, [
+      { operations: [inPlaceUpdate(before)] },
+      { operations: [replacement] },
+    ]);
+
+    const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
+
+    expect((thrown as { exitCode?: number } | undefined)?.exitCode).toBe(2);
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
   });
 
   it('no mark: --revert-failed still force-reverts a failed UPDATE whose id a reverse-replacement changed', async () => {
