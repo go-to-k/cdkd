@@ -155,8 +155,8 @@ cognito-resource-server	2026-11-29T12:42:14Z	PASS	87	verify.sh	rc ok, orph clean
 cognito-schema-rollback	2026-12-24T07:40:33Z	PASS	75	verify.sh	PR #9120; rc ok, orph clean
 cognito-userpool-user-ref	2026-11-29T12:53:06Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 composite-stack	2026-12-03T13:10:28Z	PASS	50	standard	rc ok, orph clean (#7640 b3)
-conditions	2026-12-26T12:24:02Z	PASS	50	verify.sh	PR 9404 at 666b21508b: rc ok, orph clean, Step 3c PaddedJoined/PaddedMapped arm
-conditions-and-if	2026-12-26T08:43:53Z	PASS	90	verify.sh	PR 9381 at 0239e9ee9 src: JoinedTierParam tier,end; rc ok, orph clean
+conditions	2026-12-26T12:47:48Z	PASS	67	verify.sh	PR 9395 at 6481254f1: rc ok, orph clean, Step 3d/3e refused Conditions section
+conditions-and-if	2026-12-26T12:47:48Z	PASS	89	verify.sh	PR 9395 at 6481254f1: rc ok, orph clean
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-campaigns	2026-12-14T14:10:48Z	PASS	591	verify.sh	Initialized journey and Lambda removed before offboarding, 0 errors, 0 orphans
 connect-instance	2026-12-22T18:23:57Z	PASS	285	verify.sh	PR 8928 at d237a4247, us-east-1; rc ok, orph clean

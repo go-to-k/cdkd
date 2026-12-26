@@ -346,6 +346,26 @@ describe('recordImportedOutputs (#9138)', () => {
     expect(state.exportNames).toEqual([]);
   });
 
+  it('runs over a Conditions section CloudFormation refuses, as before (#9391)', async () => {
+    const state = record();
+    await recordImportedOutputs(
+      deps(),
+      'Prod',
+      REGION,
+      {
+        Conditions: {
+          Never: { 'Fn::Equals': ['a', 'b'] },
+          Junk: { 'Fn::Equals': [{ 'Fn::If': ['Never', 'a', 'b'] }, 'b'] },
+        },
+        Resources: { Queue: { Type: 'AWS::SQS::Queue', Properties: {} } },
+        Outputs: { Url: { Value: { Ref: 'Queue' }, Export: { Name: 'Prod:Url' }, Condition: 'Never' } },
+      } as unknown as CloudFormationTemplate,
+      state,
+      null
+    );
+    expect(state.exportNames).toEqual([]);
+  });
+
   it('leaves the export set unknown when the deployed template still declares an export the code dropped', async () => {
     const state = record();
     await recordImportedOutputs(

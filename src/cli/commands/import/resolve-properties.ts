@@ -1,3 +1,4 @@
+import { conditionSectionRefusal } from '../../../deployment/intrinsic-resolver/condition-section-refusals.js';
 import { resolvedThroughParameter } from '../../../deployment/secret-redaction/reference-provenance.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { importedReferenceProvenance } from '../../../deployment/reference-provenance-record.js';
@@ -112,11 +113,17 @@ export async function resolveImportedProperties(
   }
   // Errors here are unmasked because nothing is recorded yet; if a call starts taking
   // recordedSecretValues, mask its error.
+  // Import records what an earlier deploy left in AWS, so it evaluates a refused section as before.
+  const sectionRefusal = conditionSectionRefusal(template);
+  if (sectionRefusal !== undefined) {
+    logger.warn(`${sectionRefusal.message} cdkd deploy refuses this template.`);
+  }
   try {
     conditions = await resolver.evaluateConditions({
       template,
       resources: stackState.resources,
       parameters,
+      evaluateRefusedConditionSection: true,
     });
     recordImportConditionVerdicts(stackState, conditions);
   } catch (err) {

@@ -119,6 +119,23 @@ vi.mock('../../../../src/state/lock-manager.js', () => ({
   })),
 }));
 
+/** `off`: the section refusal never fires, as on main before #9391. */
+const sectionRefusal = vi.hoisted(() => ({ off: false }));
+vi.mock(
+  '../../../../src/deployment/intrinsic-resolver/condition-section-refusals.js',
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import('../../../../src/deployment/intrinsic-resolver/condition-section-refusals.js')
+      >();
+    return {
+      ...actual,
+      conditionSectionRefusal: (...args: Parameters<typeof actual.conditionSectionRefusal>) =>
+        sectionRefusal.off ? undefined : actual.conditionSectionRefusal(...args),
+    };
+  }
+);
+
 import { AwsClients, setAwsClients, resetAwsClients } from '../../../../src/utils/aws-clients.js';
 import { resetAccountInfoCache } from '../../../../src/deployment/intrinsic-function-resolver.js';
 import { clearRecordedSecretExpressions } from '../../../../src/deployment/secret-redaction.js';
@@ -773,5 +790,140 @@ describe('cdkd scrub --fail over a ROTATED cross-stack read name (issue #3382)',
 
     await expect(scrubCommand([], commandOptions({ fail: true }))).resolves.toBeUndefined();
     expect(logLines.join('\n')).toContain('No plaintext secrets found in any target stack state');
+  });
+});
+
+describe('a Conditions section CloudFormation refuses leaves scrub exactly as it was (#9391)', () => {
+  // Scrub reads what an earlier cdkd recorded from such a template, so it evaluates the section as
+  // before: its result, saved state and ROTATED warnings equal those with no refusal at all.
+  const REFUSED = { Junk: { 'Fn::Equals': [{ Ref: 'Db' }, 'x'] } };
+  const cases: Array<{
+    name: string;
+    state: () => StackState;
+    info: () => ReturnType<typeof consumerStackInfo>;
+  }> = [
+    {
+      name: 'a secret on the TRUE branch of an Fn::If',
+      state: () => {
+        const st = makeConsumerState({});
+        st.resources['Db']!.properties = { DBSubnetGroupName: 'subnet-group-1', Port: LIVE };
+        return st;
+      },
+      info: () => {
+        const info = consumerStackInfo({
+          DBSubnetGroupName: 'subnet-group-1',
+          Port: { 'Fn::If': ['On', SECRET_EXPR, 'plain'] },
+        });
+        info.template.Conditions = { On: { 'Fn::Equals': ['yes', 'yes'] }, ...REFUSED };
+        return info;
+      },
+    },
+    {
+      name: "a rotated read on an Fn::If's TRUE branch",
+      state: () =>
+        makeConsumerState({
+          imports: [{ sourceStack: PRODUCER, sourceRegion: REGION, exportName: `e-${OLD}-x` }],
+        }),
+      info: () => {
+        const info = consumerStackInfo({
+          DBSubnetGroupName: { 'Fn::If': ['On', secretImport, 'subnet-group-1'] },
+        });
+        info.template.Conditions = { On: { 'Fn::Equals': ['yes', 'yes'] }, ...REFUSED };
+        return info;
+      },
+    },
+    {
+      name: "a condition's own cross-stack read",
+      state: () =>
+        makeConsumerState({
+          imports: [
+            { sourceStack: PRODUCER, sourceRegion: REGION, exportName: `Producer:${SECRET_EXPR}` },
+            { sourceStack: PRODUCER, sourceRegion: REGION, exportName: 'Producer:Flag' },
+          ],
+        }),
+      info: () => {
+        producerOutputs = { [`Producer:${LIVE}`]: 'subnet-group-1', 'Producer:Flag': 'yes' };
+        const info = consumerStackInfo({
+          DBSubnetGroupName: { 'Fn::ImportValue': { 'Fn::Join': ['', ['Producer:', SECRET_EXPR]] } },
+        });
+        info.template.Conditions = {
+          On: { 'Fn::Equals': [{ 'Fn::ImportValue': 'Producer:Flag' }, 'yes'] },
+        };
+        return info;
+      },
+    },
+    {
+      name: 'a nested row whose Parameters take an Fn::If',
+      state: () => {
+        const st = makeConsumerState({});
+        st.resources['Child'] = {
+          physicalId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/child/1',
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: { TemplateURL: 'child.json', Parameters: { Pw: LIVE } },
+        } as never;
+        return st;
+      },
+      info: () => {
+        const info = consumerStackInfo({ DBSubnetGroupName: 'subnet-group-1' });
+        info.template.Resources['Child'] = {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: {
+            TemplateURL: 'child.json',
+            Parameters: { Pw: { 'Fn::If': ['On', SECRET_EXPR, 'plain'] } },
+          },
+        };
+        info.template.Conditions = { On: { 'Fn::Equals': ['yes', 'yes'] }, ...REFUSED };
+        return info;
+      },
+    },
+  ];
+
+  async function runOnce(c: (typeof cases)[number], off: boolean) {
+    sectionRefusal.off = off;
+    secretSends.length = 0;
+    logLines.length = 0;
+    resetAccountInfoCache();
+    clearRecordedSecretExpressions();
+    stateBackend.saveState.mockClear();
+    producerOutputs = { [liveExportName]: 'subnet-group-1' };
+    consumerState = c.state();
+    const warns: string[] = [];
+    const res = await scrubStack(c.info() as never, REGION, stateBackend as never, lockManager as never, {
+      dryRun: false,
+      logger: { debug() {}, info() {}, warn: (m: unknown) => void warns.push(String(m)), error() {} } as never,
+    });
+    return {
+      res,
+      // `lastModified` is the save's clock, not what scrub decided.
+      saved: JSON.stringify(stateBackend.saveState.mock.calls, (key, value) =>
+        key === 'lastModified' ? undefined : value
+      ),
+      rotated: warns.filter((w) => w.includes('ROTATED')),
+      refusalWarned: warns.some((w) => w.includes("CloudFormation refuses this template's Conditions section")),
+    };
+  }
+
+  for (const c of cases) {
+    it(c.name, async () => {
+      try {
+        const main = await runOnce(c, true);
+        const now = await runOnce(c, false);
+        expect(main.refusalWarned).toBe(false);
+        expect(now.refusalWarned).toBe(true);
+        expect(JSON.stringify(now.res)).toBe(JSON.stringify(main.res));
+        expect(now.saved).toBe(main.saved);
+        expect(now.rotated).toEqual(main.rotated);
+      } finally {
+        sectionRefusal.off = false;
+      }
+    });
+  }
+
+  it('is not vacuous: the cases change records, flag a rotation and resolve a nested row', async () => {
+    const [secret, rotated, , nested] = cases;
+    expect((await runOnce(secret!, false)).res.recordsChanged).toBeGreaterThan(0);
+    expect((await runOnce(rotated!, false)).rotated).toHaveLength(1);
+    const child = (await runOnce(nested!, false)).res as { nestedChildren?: unknown[] };
+    expect(child.nestedChildren?.length ?? 0).toBeGreaterThan(0);
   });
 });

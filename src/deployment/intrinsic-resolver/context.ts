@@ -190,6 +190,12 @@ export interface ResolverContext {
    */
   abandonedResolutions?: AbandonedResolution[];
   conditionResolver?: (conditionName: string) => Promise<boolean>;
+  /**
+   * Evaluate a Conditions section CloudFormation refuses instead of refusing it. Only for a route
+   * reading what an earlier deploy recorded (scrub, import): refusing leaves every condition
+   * unknown there, and an Fn::If's other branch unread.
+   */
+  evaluateRefusedConditionSection?: true;
   bestEffort?: boolean;
   /**
    * Keeps SECRET refs as expressions, matching state. An unclassified `ssm` ref still costs one

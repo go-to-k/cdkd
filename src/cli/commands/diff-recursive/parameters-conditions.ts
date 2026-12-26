@@ -39,6 +39,10 @@ import {
   isSelectOutOfBounds,
   isSubValueRefusal,
 } from '../../../deployment/intrinsic-resolver/string-functions.js';
+import {
+  conditionSectionRefusal,
+  isConditionSectionRefusal,
+} from '../../../deployment/intrinsic-resolver/condition-section-refusals.js';
 
 export function collectRefTargets(value: unknown, refs: Set<string>): void {
   if (Array.isArray(value)) {
@@ -422,6 +426,12 @@ export async function bindParametersAndConditions({
     });
   let everyConditionKnown = false;
   let trustedConditions: ReadonlySet<string> = new Set();
+  // The full template: `evaluateWithout` may drop the refused entry.
+  const sectionRefusal = conditionSectionRefusal(template);
+  if (sectionRefusal !== undefined) {
+    if (deployBinds) refusals.push(sectionRefusal.message);
+    else warnOfRefusal(logger, stackName, sectionRefusal.message);
+  }
   try {
     const evaluated = await evaluateWithout(unknownConditions);
     for (const [name, verdict] of Object.entries(recordedVerdicts)) evaluated[name] = verdict;
@@ -446,7 +456,7 @@ export async function bindParametersAndConditions({
         stackName,
         `${message}. \`cdkd deploy\` refuses this template${deployBinds && isSelectOutOfBounds(error) ? ' unless a value it settles later changes the list' : ''}.`
       );
-    } else {
+    } else if (!isConditionSectionRefusal(error)) {
       logger.debug(message);
     }
   }

@@ -67,82 +67,59 @@ function st(resources: Record<string, ResourceState>, extra: Partial<StackState>
   };
 }
 
-/**
- * A backend holding one producer, `Producer`, whose record is region-less, so
- * the export scan reads it in the RESOLVER's region: only a resolver built for
- * this diff's region, over this backend, finds the export.
- */
-function producerBackend(env: string): S3StateBackend {
-  const producer = st({}, { stackName: 'Producer', outputs: { SharedEnv: env } });
-  return {
-    listStacks: async () => [{ stackName: 'Producer' }],
-    getState: async (stackName: string, region: string) =>
-      stackName === 'Producer' && region === REGION ? { state: producer, etag: 'e' } : null,
-  } as unknown as S3StateBackend;
-}
-
-describe('condition evaluation reads through the diff resolver and state backend', () => {
-  // `IsProd` reads another stack's export. Its verdict is known only when the
-  // condition pass gets this diff's resolver (its region) AND state backend.
+describe("condition evaluation reads through the diff resolver's region", () => {
+  // `InRegion` reads the region pseudo parameter: its verdict is right only when the condition
+  // pass gets this diff's resolver.
   const template: CloudFormationTemplate = {
-    Conditions: { IsProd: { 'Fn::Equals': [{ 'Fn::ImportValue': 'SharedEnv' }, 'prod'] } },
+    Conditions: { InRegion: { 'Fn::Equals': [{ Ref: 'AWS::Region' }, REGION] } },
+    Resources: {
+      R: { Type: SSM, Properties: { Type: 'String', Value: { 'Fn::If': ['InRegion', 'p', 'd'] } } },
+    },
+  };
+  const backend = { listStacks: async () => [], getState: async () => null } as unknown as S3StateBackend;
+
+  it('takes the TRUE branch in the region the condition names', async () => {
+    const { changes, conditions } = await computeStackDiff(
+      st({ R: res({ Type: 'String', Value: 'p' }) }),
+      template,
+      REGION,
+      'S',
+      backend,
+      new DiffCalculator()
+    );
+    expect(conditions).toEqual({ InRegion: true });
+    expect(changes.get('R')!.changeType).toBe('NO_CHANGE');
+  });
+
+  it('takes the FALSE branch in another region (control)', async () => {
+    const { changes, conditions } = await computeStackDiff(
+      st({ R: res({ Type: 'String', Value: 'p' }) }, { region: 'eu-west-1' }),
+      template,
+      'eu-west-1',
+      'S',
+      backend,
+      new DiffCalculator()
+    );
+    expect(conditions).toEqual({ InRegion: false });
+    expect(changes.get('R')!.changeType).toBe('UPDATE');
+  });
+});
+
+describe('an Fn::ImportValue inside Conditions is refused before any export is read (go-to-k/cdkd#9391)', () => {
+  // CloudFormation refuses `Cannot use Fn::ImportValue in Conditions.`
+  const template: CloudFormationTemplate = {
+    Conditions: { IsProd: { 'Fn::Equals': [{ 'Fn::ImportValue': 'CfnEnv' }, 'prod'] } },
     Resources: {
       R: { Type: SSM, Properties: { Type: 'String', Value: { 'Fn::If': ['IsProd', 'p', 'd'] } } },
     },
   };
 
-  it('takes the TRUE branch of a condition over an export the backend serves', async () => {
-    const { changes, conditions } = await computeStackDiff(
-      st({ R: res({ Type: 'String', Value: 'p' }) }),
-      template,
-      REGION,
-      'S',
-      producerBackend('prod'),
-      new DiffCalculator()
-    );
-    expect(conditions).toEqual({ IsProd: true });
-    expect(changes.get('R')!.changeType).toBe('NO_CHANGE');
-  });
-
-  it('takes the FALSE branch when the export says otherwise (control)', async () => {
-    const { changes, conditions } = await computeStackDiff(
-      st({ R: res({ Type: 'String', Value: 'p' }) }),
-      template,
-      REGION,
-      'S',
-      producerBackend('dev'),
-      new DiffCalculator()
-    );
-    expect(conditions).toEqual({ IsProd: false });
-    expect(changes.get('R')!.changeType).toBe('UPDATE');
-  });
-});
-
-describe('condition evaluation and the resource diff share ONE resolver', () => {
-  // The resolver memoizes the CloudFormation `ListExports` listing per
-  // instance, so the condition pass and the resource diff read ONE snapshot of
-  // the exports. A second resolver for either pass would list them again, and
-  // a listing that moved in between would branch on one value and compare
-  // another.
-  const template: CloudFormationTemplate = {
-    Conditions: { IsProd: { 'Fn::Equals': [{ 'Fn::ImportValue': 'CfnEnv' }, 'prod'] } },
-    Resources: {
-      R: {
-        Type: SSM,
-        Properties: {
-          Type: 'String',
-          Value: { 'Fn::If': ['IsProd', { 'Fn::ImportValue': 'CfnEnv' }, 'none'] },
-        },
-      },
-    },
-  };
-
-  it('lists the exports once, and diffs the resource at the value the condition read', async () => {
+  it('lists no exports, and evaluates no condition', async () => {
     let listings = 0;
     cfnSend.mockImplementation(async (cmd: { constructor: { name: string } }) => {
       if (cmd.constructor.name === 'ListExportsCommand') {
         listings += 1;
-        return { Exports: [{ Name: 'CfnEnv', Value: listings === 1 ? 'prod' : 'dev' }] };
+        return { Exports: [{ Name: 'CfnEnv', Value: 'prod' }] };
       }
       throw Object.assign(new Error('Stack does not exist'), { name: 'ValidationError' });
     });
@@ -151,17 +128,16 @@ describe('condition evaluation and the resource diff share ONE resolver', () => 
       getState: async () => null,
     } as unknown as S3StateBackend;
     try {
-      const { changes, conditions } = await computeStackDiff(
-        st({ R: res({ Type: 'String', Value: 'prod' }) }),
+      const { conditions } = await computeStackDiff(
+        st({ R: res({ Type: 'String', Value: 'p' }) }),
         template,
         REGION,
         'S',
         backend,
         new DiffCalculator()
       );
-      expect(conditions).toEqual({ IsProd: true });
-      expect(changes.get('R')!.changeType).toBe('NO_CHANGE');
-      expect(listings).toBe(1);
+      expect(conditions).toBeUndefined();
+      expect(listings).toBe(0);
     } finally {
       cfnSend.mockReset();
     }

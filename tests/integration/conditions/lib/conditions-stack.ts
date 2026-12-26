@@ -102,6 +102,27 @@ export class ConditionsStack extends cdk.Stack {
       autoDeleteObjects: false,
     });
 
+    // CloudFormation refuses both inside Conditions ("Fn::If cannot be preprocessed", "Cannot
+    // reference resources in the Conditions block"), so cdkd must refuse the deploy too.
+    if (process.env.CDKD_TEST_REFUSED_CONDITIONS === 'true') {
+      const refusedArms: Array<[string, cdk.ICfnConditionExpression]> = [
+        [
+          'UseBig',
+          cdk.Fn.conditionEquals(cdk.Fn.conditionIf(isProduction.logicalId, 'big', 'small'), 'small'),
+        ],
+        ['ReadsBucket', cdk.Fn.conditionEquals(basicBucket.bucketName, 'x')],
+      ];
+      for (const [name, expression] of refusedArms) {
+        const condition = new cdk.CfnCondition(this, name, { expression });
+        const marker = new ssm.CfnParameter(this, `${name}Marker`, {
+          name: `/cdkd-integ/${this.stackName}/${name}`,
+          type: 'String',
+          value: name,
+        });
+        marker.cfnOptions.condition = condition;
+      }
+    }
+
     // Add conditional tags based on environment
     cdk.Tags.of(basicBucket).add('Environment', environmentParam.valueAsString);
     cdk.Tags.of(basicBucket).add('Project', 'cdkd-conditions');

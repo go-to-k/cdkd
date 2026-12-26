@@ -2965,18 +2965,14 @@ describe('IntrinsicFunctionResolver - evaluateConditions composite refs (#840)',
     ).toBe(true);
   });
 
-  it('warns and assumes false for a {Condition: X} ref to an undeclared condition', async () => {
+  it('refuses a {Condition: X} ref to an undeclared condition, as CloudFormation does (#9391)', async () => {
     const template = buildTemplate({
       IsBoth: { 'Fn::And': [{ Condition: 'Missing' }, { 'Fn::Equals': ['x', 'x'] }] },
     });
 
-    const conditions = await resolver.evaluateConditions({
-      template,
-      resources: {},
-      parameters: {},
-    });
-    // And(false, true) = false because Missing is undeclared.
-    expect(conditions['IsBoth']).toBe(false);
+    await expect(
+      resolver.evaluateConditions({ template, resources: {}, parameters: {} })
+    ).rejects.toThrow('condition IsBoth references undeclared condition Missing');
   });
 
   it('does not misdetect a resource property literally named "Condition"', async () => {
