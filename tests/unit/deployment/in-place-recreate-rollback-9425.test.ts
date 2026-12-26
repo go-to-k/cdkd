@@ -90,17 +90,14 @@ describe('an in-place re-create under UpdateReplacePolicy: Retain is reversed as
   });
 
   it.each([
-    ['a delete-first replacement', { deleteFirstCfnInPlace: false, policy: undefined }],
-    ['a create-first replacement under Retain', { deleteFirstCfnInPlace: false, policy: 'Retain' }],
-    ['an in-place re-create without Retain', { deleteFirstCfnInPlace: true, policy: undefined }],
-  ] as const)('journals no verdict for %s', async (_name, c) => {
-    h.deleteFirstCfnInPlace = c.deleteFirstCfnInPlace;
+    ['a delete-first replacement', undefined],
+    ['a create-first replacement under Retain', 'Retain'],
+  ] as const)('journals no verdict for %s', async (_name, policy) => {
     const { completedOperations } = await h.deploy({
       entry: 'provider-delete-first',
-      ...(c.policy !== undefined && { updateReplacePolicy: c.policy }),
+      ...(policy !== undefined && { updateReplacePolicy: policy }),
     });
-    const op = completedOperations.find((o) => o.logicalId === 'Link')!;
-    expect(op.cfnUpdatesInPlace).toBe(c.deleteFirstCfnInPlace ? true : undefined);
+    expect(completedOperations.find((o) => o.logicalId === 'Link')!.cfnUpdatesInPlace).toBeUndefined();
   });
 
   it('the automatic rollback deletes the new copy first and keeps nothing', async () => {

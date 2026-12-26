@@ -385,6 +385,13 @@ name, so the operation fails with the conflict named and the journal is kept —
 delete the new resource yourself, or drop `UpdateReplacePolicy: Retain`, then
 re-run `cdkd rollback`.
 
+A re-create a provider makes for a change CloudFormation updates in place (an
+SNS subscription's filter policy with its scope) is no replacement to
+CloudFormation, so the policy protects neither copy. The deploy journals that
+verdict on the op, and the rollback deletes the new copy first, then
+re-creates the old one, as CloudFormation reverts the update. A journal written
+by an older cdkd lacks the verdict and is reversed as a `Retain` replacement.
+
 ## IAM inline policy names moved between resources
 
 An IAM inline policy name moved between resources on one role, group or user in

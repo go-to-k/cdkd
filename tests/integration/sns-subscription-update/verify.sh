@@ -542,9 +542,24 @@ assert_in_place_reversed "phase 2rr" "${TEXT_2RR}"
 
 echo "==> Phase 2rq: the same under --no-rollback, then cdkd rollback (#9425)"
 TEXT_2RQ=$(fail_retained_in_place "phase 2rq" --no-rollback) || exit 1
-if [ "$(sub_count)" != "1" ] || [ "$(filter_policy_of "$(sub_arn)")" != '{"kind":["c"]}' ]; then
+assert_exactly_one_subscription "phase 2rq (before cdkd rollback)"
+if [ "$(filter_policy_of "$(sub_arn)")" != '{"kind":["c"]}' ]; then
   echo "FAIL: phase 2rq premise: --no-rollback did not leave the re-created kind=c subscription alone" >&2
   printf '%s\n' "${TEXT_2RQ}" | grep -E 'StandaloneSubscription' >&2 || true
+  exit 1
+fi
+JOURNAL_OP_2RQ=$(aws s3 cp "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" - \
+  | jq -c '[.segments[].operations[] | select(.logicalId == "StandaloneSubscription") | .cfnUpdatesInPlace] | last // null') || {
+  echo "FAIL: phase 2rq premise: rollback-journal.json unreadable" >&2
+  exit 1
+}
+STATE_POLICY_2RQ=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r '.resources.StandaloneSubscription.updateReplacePolicy // ""') || {
+  echo "FAIL: phase 2rq premise: state.json unreadable" >&2
+  exit 1
+}
+if [ "${JOURNAL_OP_2RQ}" != "true" ] || [ "${STATE_POLICY_2RQ}" != "Retain" ]; then
+  echo "FAIL: phase 2rq premise: journal cfnUpdatesInPlace '${JOURNAL_OP_2RQ}', state UpdateReplacePolicy '${STATE_POLICY_2RQ}' (expected true / Retain)" >&2
   exit 1
 fi
 ROLLBACK_RC_2RQ=0

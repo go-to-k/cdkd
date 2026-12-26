@@ -427,7 +427,7 @@ export async function updateInPlace(
                 replacedOrder = order;
                 if (change?.cfnUpdatesInPlace === true) {
                   engine.replacementRun.cfnUpdatesInPlace.add(logicalId);
-                } else engine.replacementRun.cfnUpdatesInPlace.delete(logicalId);
+                }
                 accepted.stop();
                 replacing = true;
                 await clearForReplacement(attempts === 1);
