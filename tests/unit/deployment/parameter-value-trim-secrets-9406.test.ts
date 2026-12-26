@@ -360,3 +360,13 @@ describe('the trimmed alias stays out of positioning (#9406)', () => {
     expect(bag.get('s3cret-value')).toBe(a);
   });
 });
+
+describe('a resolution without pair evidence (a pinned old version on rollback) (#9406)', () => {
+  it('still records the trimmed text as a pair, and positioning still skips it', () => {
+    const a = '{{resolve:secretsmanager:a:SecretString::v1:}}';
+    const bag: RecordedSecretValues = new Map();
+    recordSecretResolution(bag, a, ' s3cret-value\n', { pairEvidence: false });
+    expect(redactSecretsForState({ Attr: 'v=s3cret-value' }, bag)).toEqual({ Attr: `v=${a}` });
+    expect(plaintextIndexOf(bag).get(a)).toBe(' s3cret-value\n');
+  });
+});

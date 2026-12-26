@@ -42,6 +42,9 @@ export function mergeResolvedPairs(from: RecordedSecretValues, to: RecordedSecre
 }
 
 export function mergePairTables(from: RecordedSecretValues, to: RecordedSecretValues): void {
+  for (const [plaintext, expression] of trimmedAliasesOf.get(from) ?? []) {
+    recordTrimmedAlias(to, plaintext, expression);
+  }
   const pairs = resolvedPairsOf.get(from);
   if (pairs === undefined) return;
   for (const [expression, plaintext] of pairs) {
@@ -53,6 +56,9 @@ export function mergePairTables(from: RecordedSecretValues, to: RecordedSecretVa
 /** Call before anything records into `view`. */
 export function sharePairTable(view: RecordedSecretValues, pass: RecordedSecretValues): void {
   resolvedPairsOf.set(view, pairsFor(pass));
+  let aliases = trimmedAliasesOf.get(pass);
+  if (aliases === undefined) trimmedAliasesOf.set(pass, (aliases = new Map()));
+  trimmedAliasesOf.set(view, aliases);
 }
 
 export function resolvedPlaintextOf(
@@ -63,12 +69,25 @@ export function resolvedPlaintextOf(
   return typeof recorded === 'string' ? recorded : undefined;
 }
 
-/** The trimmed text a resolution records beside its padded plaintext: a needle, not a position. */
+/** The trimmed texts a resolution records beside a padded plaintext: needles, not positions. */
+const trimmedAliasesOf = new WeakMap<RecordedSecretValues, Map<string, string>>();
+
+export function recordTrimmedAlias(
+  secrets: RecordedSecretValues,
+  plaintext: string,
+  expression: string
+): void {
+  let aliases = trimmedAliasesOf.get(secrets);
+  if (aliases === undefined) trimmedAliasesOf.set(secrets, (aliases = new Map()));
+  aliases.set(plaintext, expression);
+}
+
 export function isTrimmedAlias(
   secrets: RecordedSecretValues,
   plaintext: string,
   expression: string
 ): boolean {
+  if (trimmedAliasesOf.get(secrets)?.get(plaintext) === expression) return true;
   const resolved = resolvedPlaintextOf(secrets, expression);
   return (
     resolved !== undefined && resolved !== plaintext && boundParameterText(resolved) === plaintext

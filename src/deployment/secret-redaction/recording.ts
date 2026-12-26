@@ -3,6 +3,7 @@ import {
   carryLeafResolutions,
   recordResolvedPair,
   mergePairTables,
+  recordTrimmedAlias,
   sharePairTable,
 } from './pairs.js';
 import { carryLogOnlyValues, recordLogOnlyValue, shareLogOnlyValues } from './log-only.js';
@@ -160,8 +161,8 @@ export function recordSecretResolution(
   const trimmed = boundParameterText(plaintext);
   if (trimmed === plaintext) return;
   recordLogOnlyValue(secrets, plaintext);
-  // Only with pair evidence, which marks the entry an alias the positioners skip.
-  if (options.pairEvidence && trimmed !== '' && trimmed !== expression && !secrets.has(trimmed)) {
+  if (trimmed !== '' && trimmed !== expression && !secrets.has(trimmed)) {
     secrets.set(trimmed, expression);
+    recordTrimmedAlias(secrets, trimmed, expression);
   }
 }
