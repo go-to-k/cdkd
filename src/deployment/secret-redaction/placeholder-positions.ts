@@ -5,6 +5,7 @@ import { redactForState } from './context.js';
 import { UNKNOWN_PART, joinPartLiteralText } from './positions.js';
 import { certifiedExpressionForLeaf } from './certified-positions.js';
 import { inheritedPseudoSpan, inheritedRenderedSpan } from './nested-stack.js';
+import { keptJoinParts } from './resolver-outcomes.js';
 
 type PlaceholderPart = string | { readonly key: string } | typeof UNKNOWN_PART;
 
@@ -20,6 +21,7 @@ function keyedPart(source: Record<string, unknown>): PlaceholderPart {
 interface PlaceholderPartBudget {
   remaining: number;
   exhausted: boolean;
+  readonly secrets: RecordedSecretValues;
 }
 const MAX_PLACEHOLDER_DEPTH = 8;
 
@@ -75,9 +77,10 @@ function appendParameterPlaceholderParts(
     if (!Array.isArray(args) || args.length !== 2) return false;
     const [delimiter, parts] = args as [unknown, unknown];
     if (typeof delimiter !== 'string' || !Array.isArray(parts)) return false;
-    for (let index = 0; index < parts.length && !budget.exhausted; index++) {
+    const kept = keptJoinParts(budget.secrets, parts);
+    for (let index = 0; index < kept.length && !budget.exhausted; index++) {
       if (index > 0) pushPlaceholderPart(out, delimiter, budget);
-      appendValuePlaceholderParts(parts[index], out, budget, depth);
+      appendValuePlaceholderParts(kept[index], out, budget, depth);
     }
     return true;
   }
@@ -118,9 +121,14 @@ function appendParameterPlaceholderParts(
 
 function parameterPlaceholderParts(
   source: Record<string, unknown>,
-  bag: string
+  bag: string,
+  secrets: RecordedSecretValues
 ): PlaceholderPart[] | undefined {
-  const budget: PlaceholderPartBudget = { remaining: bag.length * 2 + 16, exhausted: false };
+  const budget: PlaceholderPartBudget = {
+    remaining: bag.length * 2 + 16,
+    exhausted: false,
+    secrets,
+  };
   const out: PlaceholderPart[] = [];
   if (!appendParameterPlaceholderParts(source, out, budget, 0)) return undefined;
   return budget.exhausted ? undefined : out;
@@ -134,7 +142,7 @@ export function positionByParameterPlaceholders(
   const associations = crossStackAssociations.get(secrets);
   const spanned = positionByRecordedParameterSpans(bag, source, secrets, associations);
   if (spanned !== undefined) return spanned;
-  const parts = parameterPlaceholderParts(source, bag);
+  const parts = parameterPlaceholderParts(source, bag, secrets);
   if (parts === undefined) return undefined;
   const before: [string, string] = ['', ''];
   const after: [string, string] = ['', ''];

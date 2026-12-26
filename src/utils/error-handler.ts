@@ -15,6 +15,7 @@ export {
 export {
   IntrinsicResolutionRefusalError,
   SelectOutOfBoundsRefusalError,
+  SubValueRefusalError,
   CrossAccountSecretRefusalError,
   MalformedProducerRecordRefusalError,
   DynamicReferenceRegionAmbiguousError,

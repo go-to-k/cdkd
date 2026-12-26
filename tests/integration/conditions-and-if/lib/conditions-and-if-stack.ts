@@ -68,6 +68,18 @@ export class ConditionsAndIfStack extends cdk.Stack {
     });
     premiumPrimaryParam.cfnOptions.condition = isPremiumPrimary;
 
+    // #9255: in basic the middle part is AWS::NoValue and drops out with its delimiter.
+    new ssm.CfnParameter(this, 'JoinedTierParam', {
+      type: 'String',
+      name: `/cdkd-conditions-if/${this.account}/joined-tier`,
+      value: cdk.Fn.join(',', [
+        'tier',
+        cdk.Fn.conditionIf(isPremium.logicalId, 'premium', cdk.Aws.NO_VALUE).toString(),
+        'end',
+      ]),
+      description: 'Fn::Join with an Fn::If -> AWS::NoValue part',
+    });
+
     const topic = new sns.CfnTopic(this, 'NotificationTopic', {
       displayName: cdk.Fn.conditionIf(
         isPremium.logicalId,

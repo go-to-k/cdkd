@@ -24,6 +24,15 @@ export class SelectOutOfBoundsRefusalError extends IntrinsicResolutionRefusalErr
   }
 }
 
+/** An Fn::Sub variable that is no string (a list, `AWS::NoValue`); re-raised like the above. */
+export class SubValueRefusalError extends IntrinsicResolutionRefusalError {
+  constructor(message: string) {
+    super(message, undefined, 'INTRINSIC_RESOLUTION_REFUSAL_SUB_VALUE');
+    this.name = 'SubValueRefusalError';
+    Object.setPrototypeOf(this, SubValueRefusalError.prototype);
+  }
+}
+
 /**
  * Only for PERMANENT refusals: scrub records a finding and continues. User-fixable refusals must
  * not use this class.

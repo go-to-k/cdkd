@@ -21,6 +21,7 @@ import {
 import {
   IntrinsicResolutionRefusalError,
   SelectOutOfBoundsRefusalError,
+  SubValueRefusalError,
 } from '../../utils/error-handler.js';
 import {
   type LogTwin,
@@ -30,6 +31,8 @@ import {
   selectIndexPosition,
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { AWS_NO_VALUE } from './ref-values.js';
+import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -122,6 +125,7 @@ export async function resolveJoin(
             readonly substitutions: readonly DynamicReferenceSubstitution[];
             readonly complete: boolean;
             readonly parameterSpans: ParameterSpans;
+            readonly noValue?: true;
           }
         > => {
           if (typeof v === 'string') {
@@ -144,6 +148,18 @@ export async function resolveJoin(
             };
           }
           const raw = await resolver.resolveValue(v, context);
+          if (raw === AWS_NO_VALUE) {
+            return {
+              result: '',
+              twin: '',
+              product: false,
+              input: '',
+              substitutions: [],
+              complete: true,
+              parameterSpans: [],
+              noValue: true,
+            };
+          }
           const resolved = String(raw);
           return {
             result: resolved,
@@ -157,7 +173,13 @@ export async function resolveJoin(
       ),
     (pending) => resolver.warnAbandonedParts(pending)
   );
-  const parts = resolvedParts.map((part) => {
+  // An AWS::NoValue part drops out of the list with its delimiter, as in any other list.
+  const keptParts = resolvedParts.filter((part) => part.noValue !== true);
+  if (literalList && keptParts.length !== resolvedParts.length) {
+    const dropped = resolvedParts.flatMap((part, index) => (part.noValue ? [index] : []));
+    recordDroppedArrayElementsIn(context, rawValues, dropped);
+  }
+  const parts = keptParts.map((part) => {
     if (!part.product) return part;
     if (part.raw)
       return { result: part.result, twin: productLogTwin(resolver, part.raw.value, context) };
@@ -166,11 +188,11 @@ export async function resolveJoin(
 
   let result = parts.map((part) => part.result).join(delimiter);
   let twin = parts.map((part) => part.twin).join(delimiter);
-  const substitutions = resolvedParts.flatMap((part) => part.substitutions);
-  let complete = resolvedParts.every((part) => part.complete);
+  const substitutions = keptParts.flatMap((part) => part.substitutions);
+  let complete = keptParts.every((part) => part.complete);
   const parameterSpans: ParameterSpans[number][] = [];
   let offset = 0;
-  for (const [index, part] of resolvedParts.entries()) {
+  for (const [index, part] of keptParts.entries()) {
     if (index > 0) offset += delimiter.length;
     appendShiftedSpans(parameterSpans, part.parameterSpans, offset);
     offset += part.result.length;
@@ -184,7 +206,7 @@ export async function resolveJoin(
     complete &&= joined.complete;
   }
   recordLeafResolution(resolver, context, source, {
-    input: resolvedParts.map((part) => part.input).join(delimiter),
+    input: keptParts.map((part) => part.input).join(delimiter),
     output: result,
     substitutions,
     complete,
@@ -501,8 +523,16 @@ function readsStackId(node: unknown): boolean {
 }
 
 export function isSelectOutOfBounds(error: unknown): boolean {
+  return causedBy(error, SelectOutOfBoundsRefusalError);
+}
+
+export function isSubValueRefusal(error: unknown): boolean {
+  return causedBy(error, SubValueRefusalError);
+}
+
+function causedBy(error: unknown, type: new (message: string) => Error): boolean {
   for (let link = error, depth = 0; link instanceof Error && depth < 16; depth++) {
-    if (link instanceof SelectOutOfBoundsRefusalError) return true;
+    if (link instanceof type) return true;
     link = (link as { cause?: unknown }).cause;
   }
   return false;

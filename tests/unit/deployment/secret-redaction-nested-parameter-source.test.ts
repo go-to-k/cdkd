@@ -769,7 +769,7 @@ describe('recordNestedStackParameterExpressions — the SUB-FLOOR CARRY (#2745)'
 
     for (const [sibling, recorded] of [
       [`port:${PIN}`, false],
-      [{ 'Fn::Join': ['', [{ Ref: 'AWS::NoValue' }, `port:${PIN_TOKEN_A}`]] }, false],
+      [{ 'Fn::Join': ['', [{ Ref: 'AWS::NoValue' }, `port:${PIN_TOKEN_A}`]] }, true],
       [{ 'Fn::Sub': `port:${PIN_TOKEN_A}` }, true],
     ] as const) {
       const mixed = parentResolved([PIN_TOKEN_A, PIN]);

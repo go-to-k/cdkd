@@ -165,7 +165,7 @@ export function recordNestedStackParameterExpressions(
     if (!isPlainObject(sourceLeaf)) return undefined;
     const written = positioned[name];
     if (typeof written !== 'string') return undefined;
-    const segments = intrinsicSkeletonSegments(sourceLeaf);
+    const segments = intrinsicSkeletonSegments(sourceLeaf, secrets);
     const rendered = segments
       ?.map((s) => (s === UNKNOWN_PART ? UNKNOWN_PART_PLACEHOLDER : s))
       .join('');

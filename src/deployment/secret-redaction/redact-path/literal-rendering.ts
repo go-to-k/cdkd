@@ -2,7 +2,7 @@ import { type RecordedSecretValues } from '../pairs.js';
 import { type PathSourceRules, isPlainObject } from '../rules.js';
 import { dynamicReferenceSpans } from './reference-tokens.js';
 import { secretRerenderPairs } from './template-literal.js';
-import { takenIfBranchOf } from '../resolver-outcomes.js';
+import { keptJoinParts, takenIfBranchOf } from '../resolver-outcomes.js';
 import { physicalNameCopiesOf } from '../physical-name-copies.js';
 
 export type Segment = { text: string } | { token: string } | { gap: true };
@@ -322,7 +322,6 @@ function placements(
 function isNoValue(node: unknown): boolean {
   return isPlainObject(node) && Object.keys(node).length === 1 && node['Ref'] === 'AWS::NoValue';
 }
-
 const MAX_DEPTH = 16;
 
 const GAP: Segment[] = [{ gap: true }];
@@ -348,7 +347,7 @@ function renderSegments(node: unknown, depth: number): Segment[] | undefined {
     const glue = stringSegments(delimiter);
     if (glue === undefined) return undefined;
     const out: Segment[] = [];
-    const parts = list;
+    const parts = keptJoinParts(walking, list);
     for (let i = 0; i < parts.length; i++) {
       if (i > 0) out.push(...glue);
       const part = renderSegments(parts[i], depth + 1);

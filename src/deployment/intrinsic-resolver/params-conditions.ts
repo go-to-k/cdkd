@@ -18,7 +18,7 @@ import {
 } from './parameter-secrets.js';
 import { displayMasked, logOperand, maskValueLeaves } from './masking-display.js';
 import { abandonedUnit } from './masking.js';
-import { isSelectOutOfBounds } from './string-functions.js';
+import { isSelectOutOfBounds, isSubValueRefusal } from './string-functions.js';
 import {
   type AbandonedResolution,
   type ResolverContext,
@@ -254,9 +254,9 @@ export async function evaluateConditions(
       // budget when one is open.
       await withSharedDrainBudget(() => evaluateByName(name));
     } catch (error) {
-      // Rethrow an out-of-bounds Fn::Select: assuming false would prune, and so delete, resources
-      // in a template CloudFormation refuses.
-      if (isSelectOutOfBounds(error)) throw error;
+      // Rethrow an out-of-bounds Fn::Select or an Fn::Sub variable that is no string: assuming
+      // false would prune, and so delete, resources in a template CloudFormation refuses.
+      if (isSelectOutOfBounds(error) || isSubValueRefusal(error)) throw error;
       resolver.logger.warn(
         displayMasked(
           resolver,
