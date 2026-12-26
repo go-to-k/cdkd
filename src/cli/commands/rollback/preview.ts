@@ -130,7 +130,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         );
       }
     }
-    addRestoredMoves(moves, segment.restoredMoves);
+    addRestoredMoves(moves, segment.restoredMoves, segment.ownedMoves);
     const plan = planRollback(
       completedOps.replay,
       planStateView,

@@ -84,11 +84,16 @@ cdkd rollback replays it, newest first
 | Deleted a resource | Does nothing |
 | Failed on a resource | Leaves that resource as it is |
 
-Four of these rows have more to them:
+Five of these rows have more to them:
 
 - **Created.** The delete follows the resource's `DeletionPolicy`, so a
   `Retain` resource stays in AWS. See
   [DeletionPolicy on a rolled-back CREATE](#deletionpolicy-on-a-rolled-back-create).
+- **Updated.** When the record now names another copy of the resource, because
+  a later failed deploy replaced it and that deploy's rollback kept the new
+  copy, the update is skipped with a warning and the run exits 2: the newer
+  copy stays recorded as it is. A copy this rollback re-created from the old
+  record is restored as usual.
 - **Replaced.** The old resource is usually still in AWS, because its delete
   waits for the deploy to succeed, so it comes back with its data. One deleted
   right away, or deleted first, comes back empty. See

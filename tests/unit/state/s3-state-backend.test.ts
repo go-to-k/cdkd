@@ -2810,6 +2810,34 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     expect(body.segments[0].regeneratedSecrets).toEqual(['s']);
   });
 
+  // go-to-k/cdkd#9435: ownership travels beside the re-point moves, in the same write.
+  it('popRollbackJournalSegment carries the owned moves onto the older segment apart from the re-point moves', async () => {
+    const two = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        { ...segment('interrupted'), ownedMoves: { R1: { 'r1-a': 'r1-x' } } },
+        segment('no-rollback-failure'),
+      ],
+    };
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.popRollbackJournalSegment(
+      'S',
+      'us-east-1',
+      { R0: { 'r0-b': 'r0-held' }, R2: { 'r2-a': 'r2-x' } },
+      [],
+      { R2: { 'r2-a': 'r2-x' } }
+    );
+    const put = s3Client.send.mock.calls
+      .map((c: unknown[]) => c[0])
+      .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+    const body = JSON.parse(put.input.Body as string);
+    expect(body.segments[0].ownedMoves).toEqual({ R1: { 'r1-a': 'r1-x' }, R2: { 'r2-a': 'r2-x' } });
+    expect(body.segments[0].restoredMoves).toEqual({ R0: { 'r0-b': 'r0-held' }, R2: { 'r2-a': 'r2-x' } });
+  });
+
   // go-to-k/cdkd#4584: `cdkd destroy` strips the journaled orphans it settled
   // from whichever segment holds them.
   describe('dropRollbackJournalFailedOperations (go-to-k/cdkd#4584)', () => {

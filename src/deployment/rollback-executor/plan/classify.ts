@@ -104,12 +104,15 @@ export interface ReplayMoves {
   withMoves: (record: ResourceState) => Record<string, unknown>;
   movedTo: (physicalId: string) => string | undefined;
   isMoveTarget: (physicalId: string) => boolean;
+  /** Only a reversal that ran and re-created the copy: what proves an older op owns it. */
+  ownedTo: (physicalId: string) => string | undefined;
 }
 
 const NO_MOVES: ReplayMoves = {
   withMoves: (record) => record.properties,
   movedTo: () => undefined,
   isMoveTarget: () => false,
+  ownedTo: () => undefined,
 };
 
 function recreatedNewCopy(
@@ -364,9 +367,8 @@ export function classifyRollbackOp(
 }
 
 /**
- * The record names a copy a later attempt made, not the one this in-place update touched: no move
- * took the op's id there, and the copy does not hold what the op wrote, as a copy a newer
- * segment's reversal re-created from it does even when its moves were not carried.
+ * The record names a copy this in-place update never touched: only a reversal of this replay that
+ * re-created the copy ties another id to the op (#9435).
  */
 function staleInPlaceId(
   op: CompletedOperation,
@@ -375,16 +377,10 @@ function staleInPlaceId(
 ): boolean {
   return (
     op.physicalId !== undefined &&
+    // An unaddressable record names no copy; the revert refuses it on its own.
+    hasAddressablePhysicalId(current) &&
     current.physicalId !== op.physicalId &&
-    moves.movedTo(op.physicalId) !== current.physicalId &&
-    !(
-      op.properties !== undefined &&
-      current.resourceType === op.resourceType &&
-      deepEqual(
-        moves.withMoves(current),
-        moves.withMoves({ ...current, properties: op.properties })
-      )
-    )
+    moves.ownedTo(op.physicalId) !== current.physicalId
   );
 }
 

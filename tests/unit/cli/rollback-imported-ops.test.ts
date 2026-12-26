@@ -627,18 +627,37 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
   });
 
   // WITHOUT an import mark, a physical id that differs from the record is NOT
-  // evidence of an import: a newer segment's reverse-replacement of an
-  // AUTO-NAMED resource re-ids it, and the older in-place op must still revert.
-  it('no mark: an in-place UPDATE whose id a reverse-replacement changed is still reverted', async () => {
+  // evidence of an import. Nor, alone, of a copy this op owns: a newer
+  // deploy's copy looks the same (#9435), so it is skipped, not reverted.
+  it('no mark: an in-place UPDATE whose record names another id, with no reversal evidence, is skipped', async () => {
     install({ Topic: { ...topicRecord('deployed'), physicalId: 'p3' } }, [
       { operations: [inPlaceUpdate('p1')] },
     ]);
 
     const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
 
+    expect((thrown as { exitCode?: number } | undefined)?.exitCode).toBe(2);
+    expect(provider.update).not.toHaveBeenCalled();
+  });
+
+  // ...while the copy a newer segment's reverse-replacement re-created, which
+  // that replay carried onto this segment as a reversal that ran, is reverted.
+  it('no mark: an in-place UPDATE whose id a reverse-replacement re-created is still reverted', async () => {
+    const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
+    const recreated = 'arn:aws:sns:us-east-1:123456789012:topic-recreated-0002';
+    install({ Topic: { ...topicRecord('deployed'), physicalId: recreated } }, [
+      {
+        operations: [inPlaceUpdate(before)],
+        restoredMoves: { Topic: { [before]: recreated } },
+        ownedMoves: { Topic: { [before]: recreated } },
+      },
+    ]);
+
+    const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
+
     expect(thrown).toBeUndefined();
     expect(provider.update).toHaveBeenCalledTimes(1);
-    expect(provider.update.mock.calls[0]![1]).toBe('p3');
+    expect(provider.update.mock.calls[0]![1]).toBe(recreated);
   });
 
   it('no mark: --revert-failed still force-reverts a failed UPDATE whose id a reverse-replacement changed', async () => {

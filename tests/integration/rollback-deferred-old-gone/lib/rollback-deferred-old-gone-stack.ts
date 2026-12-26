@@ -120,8 +120,8 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
 
   /**
    * #9435: `inplace` sets StaleSub's RawMessageDelivery in place and fails; `replace` adds a
-   * FilterPolicy, which the provider applies by re-creating the subscription delete-first under a
-   * new ARN, creates StaleReader naming that ARN and renames StaleListed to name StaleReader, and
+   * FilterPolicy with its scope, which the provider applies by re-creating the subscription
+   * delete-first under a new ARN, creates StaleReader naming that ARN and renames StaleListed to name StaleReader, and
    * fails. The rollback keeps StaleReader for the listed copy and so holds StaleSub's new copy; the
    * older segment's in-place op must then leave that copy recorded.
    */
@@ -134,7 +134,8 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
       protocol: 'sqs',
       endpoint: queue.attrArn,
       rawMessageDelivery: phase !== 'base',
-      ...(replace && { filterPolicy: { kind: ['9435'] } }),
+      // A policy and its scope changed together: the provider re-creates (attribute-plan.ts).
+      ...(replace && { filterPolicy: { kind: ['9435'] }, filterPolicyScope: 'MessageBody' }),
     });
     const reader = replace
       ? new ssm.CfnParameter(this, 'StaleReader', {

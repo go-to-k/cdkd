@@ -352,8 +352,58 @@ function movesFor(
   return out;
 }
 
+/**
+ * The physical-id moves of reversals that ran and left the record on the copy they re-created,
+ * kept beside the re-point moves: a held or refused reversal moves its readers, never ownership.
+ */
+const OWNED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, RevisionMoves>();
+
+export function ownedMovesOf(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
+): RevisionMoves {
+  let owned = OWNED.get(moves);
+  if (owned === undefined) {
+    owned = new Map();
+    OWNED.set(moves, owned);
+  }
+  return owned;
+}
+
+export function noteOwnedMove(
+  moves: RevisionMoves,
+  logicalId: string,
+  from: string,
+  to: string
+): void {
+  const owned = ownedMovesOf(moves);
+  owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [from, to]]));
+}
+
+/** Call only after the reversal of `op` ran: the record now names the copy it re-created. */
+export function noteOwnedReversal(
+  moves: RevisionMoves,
+  op: CompletedOperation,
+  stateResources: Record<string, ResourceState>
+): void {
+  const oldId = op.previousState?.physicalId;
+  const after = Object.hasOwn(stateResources, op.logicalId)
+    ? stateResources[op.logicalId]
+    : undefined;
+  if (typeof oldId !== 'string' || typeof after?.physicalId !== 'string') return;
+  if (after.physicalId === oldId || moves.get(op.logicalId)?.get(oldId) !== after.physicalId)
+    return;
+  noteOwnedMove(moves, op.logicalId, oldId, after.physicalId);
+}
+
 export function replayMovesOf(moves: RevisionMoves): ReplayMoves {
   return {
+    ownedTo: (id) => {
+      for (const pairs of ownedMovesOf(moves).values()) {
+        const to = pairs.get(id);
+        if (to !== undefined) return to;
+      }
+      return undefined;
+    },
     withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),
     movedTo: (id) => {
       for (const pairs of moves.values()) {
@@ -523,9 +573,13 @@ export function movesRecord(
 
 export function addRestoredMoves(
   moves: RevisionMoves,
-  restored: Record<string, Record<string, string>> | undefined
+  restored: Record<string, Record<string, string>> | undefined,
+  owned?: Record<string, Record<string, string>>
 ): void {
   for (const [logicalId, pairs] of Object.entries(restored ?? {})) {
     moves.set(logicalId, new Map([...(moves.get(logicalId) ?? []), ...Object.entries(pairs)]));
+  }
+  for (const [logicalId, pairs] of Object.entries(owned ?? {})) {
+    for (const [from, to] of Object.entries(pairs)) noteOwnedMove(moves, logicalId, from, to);
   }
 }

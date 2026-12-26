@@ -307,7 +307,7 @@ grep -q 'StaleBreaker: ParameterPatternMismatchException\|Failed to create SSM p
 [ "$(journal_json | jq -r --arg a "${SUB_A}" '[.segments[-1].operations[]? | select(.logicalId == "StaleSub" and .changeType == "UPDATE" and .physicalId == $a and .previousState.physicalId == $a)] | length')" = "1" ] ||
   { echo "FAIL: premise: the journal does not hold StaleSub's in-place update of ${SUB_A}: $(journal_json | jq -c '[.segments[]?.operations[]? | select(.logicalId == "StaleSub")]')" >&2; exit 1; }
 
-echo "==> Phase 14: add a FilterPolicy (re-created delete-first under a new ARN), create StaleReader naming it and rename StaleListed to name StaleReader, while StaleBreaker fails, under --no-rollback"
+echo "==> Phase 14: add a FilterPolicy and its scope (re-created delete-first under a new ARN), create StaleReader naming it and rename StaleListed to name StaleReader, while StaleBreaker fails, under --no-rollback"
 set +e
 SFAIL2_OUT=$(env STALE_PHASE=replace node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --force-stateful-recreation --yes 2>&1)
 SFAIL2_RC=$?

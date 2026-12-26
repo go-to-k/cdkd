@@ -21,6 +21,7 @@ function replayMoves(map: Map<string, ReadonlyMap<string, string>>): ReplayMoves
     withMoves: (record) => withMovedDependencyValues(record, record.properties, map),
     movedTo: (id) => [...map.values()].map((m) => m.get(id)).find((to) => to !== undefined),
     isMoveTarget: (id) => [...map.values()].some((m) => [...m.values()].includes(id)),
+    ownedTo: () => undefined,
   };
 }
 

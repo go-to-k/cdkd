@@ -658,12 +658,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // `NoEcho` returned attributes must become needles BEFORE the redaction below, or they persist
   // in the clear.
   if (revertResult) recordNoEchoAttributeValues(revertResult, secrets, desiredProps);
-  // The update went to the record's id: the forward left the old id live, or this replay moved the
-  // op's id to the copy the record names, whose attributes are that copy's (#9435).
+  // The update went to the record's id: the forward left the old id live, or a reversal of this
+  // replay re-created the copy the record names, whose identity is that copy's (#9435).
   const restoreBase = movedIdLeftForCleanup(op)
     ? { ...restored, physicalId: current.physicalId }
     : typeof op.physicalId === 'string' && current.physicalId !== op.physicalId
-      ? onRecordedCopy(restored, current)
+      ? onRecordedCopy(restored, current, answeredMove(revertResult, revertAddressedId))
       : restored;
   const revertedRecord = withRegeneratedVersions(
     recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
@@ -784,11 +784,37 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   return;
 }
 
-function onRecordedCopy(restored: ResourceState, current: ResourceState): ResourceState {
-  const { attributes: _journaled, ...rest } = restored;
+/** An in-place update that answered another id than the one it was sent moved the resource. */
+function answeredMove(
+  result: { physicalId?: unknown; wasReplaced?: boolean } | undefined,
+  addressed: string
+): string | undefined {
+  return result?.wasReplaced !== true &&
+    typeof result?.physicalId === 'string' &&
+    result.physicalId !== '' &&
+    result.physicalId !== addressed
+    ? result.physicalId
+    : undefined;
+}
+
+function onRecordedCopy(
+  restored: ResourceState,
+  current: ResourceState,
+  answered: string | undefined
+): ResourceState {
+  const {
+    attributes: _journaled,
+    nameGeneration: _generation,
+    nameGenerationHigh: _high,
+    ...rest
+  } = restored;
   return {
     ...rest,
-    physicalId: current.physicalId,
+    physicalId: answered ?? current.physicalId,
     ...(current.attributes !== undefined && { attributes: current.attributes }),
+    ...(current.nameGeneration !== undefined && { nameGeneration: current.nameGeneration }),
+    ...(current.nameGenerationHigh !== undefined && {
+      nameGenerationHigh: current.nameGenerationHigh,
+    }),
   };
 }

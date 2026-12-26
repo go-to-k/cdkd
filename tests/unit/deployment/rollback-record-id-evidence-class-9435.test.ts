@@ -1,9 +1,9 @@
 /**
  * Class closure for go-to-k/cdkd#9435: every `classifyRollbackOp` arm that
  * sends AWS a call for the record, or drops the record, needs id evidence that
- * the record names the copy the op touched: the op's own id, a copy this
- * replay moved that id to, or (in place only) a copy holding exactly what the
- * op wrote. Walks CREATE, in-place UPDATE (same and changed id)
+ * the record names the copy the op touched: the op's own id, or a copy this
+ * replay moved that id to (for an in-place op, only by a reversal that ran:
+ * a held reversal's re-point move does not count). Walks CREATE, in-place UPDATE (same and changed id)
  * and replacement UPDATE (create-first, delete-first) ops against records on
  * the op's id, another attempt's copy and a moved copy, with and without
  * moves, properties and policies. `orphan-flag` (the user's `--orphan`) and
@@ -63,7 +63,7 @@ function rec(
   };
 }
 
-function opOf(shape: Shape, physicalId: string | undefined): CompletedOperation {
+function opOf(shape: Shape, physicalId: string | undefined, retained: boolean): CompletedOperation {
   if (shape === 'create') {
     return { logicalId: 'T', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId, properties: FORWARD };
   }
@@ -78,16 +78,25 @@ function opOf(shape: Shape, physicalId: string | undefined): CompletedOperation 
     properties: FORWARD,
     previousState: rec(previousId, PREVIOUS),
     wasReplaced: !inPlace,
-    oldResourceRetained: false,
+    oldResourceRetained: retained,
     ...(shape === 'delete-first' && { oldDeletedBeforeCreate: true }),
   };
 }
 
-function movesOf(on: boolean): ReplayMoves {
+/** `repoint`: a move only (a held reversal notes one); `owned`: a reversal that ran made it. */
+type MoveMode = 'none' | 'repoint' | 'owned';
+
+function movesOf(mode: MoveMode): ReplayMoves {
+  const on = mode !== 'none';
   return {
-    withMoves: (record) => record.properties,
+    // Substitutes the moved id inside the bag, as a moved dependency value would be.
+    withMoves: (record) =>
+      on
+        ? (JSON.parse(JSON.stringify(record.properties ?? {}).replaceAll(OP_ID, MOVED_ID)) as Record<string, unknown>)
+        : record.properties,
     movedTo: (id) => (on && id === OP_ID ? MOVED_ID : undefined),
     isMoveTarget: (id) => on && id === MOVED_ID,
+    ownedTo: (id) => (mode === 'owned' && id === OP_ID ? MOVED_ID : undefined),
   };
 }
 
@@ -102,15 +111,17 @@ function* cases(): Generator<Case> {
   for (const shape of SHAPES) {
     for (const opId of [OP_ID, undefined]) {
       for (const recordId of [OP_ID, OTHER_ID, MOVED_ID]) {
-        for (const moved of [false, true]) {
+        for (const mode of ['none', 'repoint', 'owned'] as const) {
           for (const props of [PREVIOUS, FORWARD, LATER]) {
             for (const policy of [undefined, 'Retain', 'Snapshot', 'Delete'] as const) {
-              yield {
-                label: `${shape} op=${opId ?? '-'} record=${recordId} moved=${moved} props=${String(props['DisplayName'])} policy=${policy ?? '-'}`,
-                op: opOf(shape, opId),
-                current: rec(recordId, props, policy),
-                moves: movesOf(moved),
-              };
+              for (const retained of [false, true]) {
+                yield {
+                  label: `${shape} op=${opId ?? '-'} record=${recordId} moves=${mode} props=${String(props['DisplayName'])} policy=${policy ?? '-'} retained=${retained}`,
+                  op: opOf(shape, opId, retained),
+                  current: rec(recordId, props, policy),
+                  moves: movesOf(mode),
+                };
+              }
             }
           }
         }
@@ -119,14 +130,15 @@ function* cases(): Generator<Case> {
   }
 }
 
-/** An in-place op also owns a copy holding exactly what it wrote: a reversal re-created it. */
+const inPlace = (c: Case): boolean => c.op.changeType === 'UPDATE' && c.op.wasReplaced === false;
+
+/** An in-place op owns another copy only by a reversal that ran; a re-point move is not enough. */
 const hasEvidence = (c: Case): boolean =>
   c.op.physicalId === undefined ||
   c.current.physicalId === c.op.physicalId ||
-  c.moves.movedTo(c.op.physicalId) === c.current.physicalId ||
-  (c.op.changeType === 'UPDATE' &&
-    c.op.wasReplaced === false &&
-    c.current.properties?.['DisplayName'] === FORWARD.DisplayName);
+  (inPlace(c)
+    ? c.moves.ownedTo(c.op.physicalId) === c.current.physicalId
+    : c.moves.movedTo(c.op.physicalId) === c.current.physicalId);
 
 describe('a rollback arm acts on a record only with id evidence (#9435 class)', () => {
   const all = [...cases()].map((c) => ({
@@ -145,7 +157,7 @@ describe('a rollback arm acts on a record only with id evidence (#9435 class)', 
     const overSkipped = all
       .filter(
         (c) =>
-          (c.label.startsWith('in-place ') || c.label.startsWith('in-place-id-change ')) &&
+          inPlace(c) &&
           c.op.physicalId !== undefined &&
           hasEvidence(c) &&
           c.current.properties?.['DisplayName'] !== PREVIOUS.DisplayName
@@ -157,10 +169,20 @@ describe('a rollback arm acts on a record only with id evidence (#9435 class)', 
 
   it('reaches every acting arm and both sides of the evidence split', () => {
     const count = (pred: (c: (typeof all)[number]) => boolean) => all.filter(pred).length;
-    for (const kind of ['revert', 'delete', 'orphan-retain', 'reverse-replacement'] as const) {
+    for (const kind of ACTS_ON_RECORD) {
       expect(count((c) => c.action === kind), kind).toBeGreaterThanOrEqual(4);
     }
-    expect(count((c) => c.action === 'skip-mismatch' && c.label.startsWith('in-place '))).toBeGreaterThanOrEqual(8);
+    expect(count((c) => c.action === 'skip-mismatch' && inPlace(c))).toBeGreaterThanOrEqual(8);
+    // A held reversal's re-point move: the in-place op still skips.
+    expect(
+      count(
+        (c) =>
+          inPlace(c) &&
+          c.action === 'skip-mismatch' &&
+          c.label.includes('moves=repoint') &&
+          c.current.physicalId === MOVED_ID
+      )
+    ).toBeGreaterThanOrEqual(4);
     expect(
       count((c) => c.action === 'revert' && c.current.physicalId === MOVED_ID && c.op.physicalId !== undefined)
     ).toBeGreaterThanOrEqual(4);
