@@ -122,6 +122,43 @@ describe('a legacy nested row whose child condition reads a padded passed value 
   });
 });
 
+describe('a legacy row condition whose trimmed verdict picks the public branch (#9406)', () => {
+  it('still masks the output the untrimmed binding took from the secret', () => {
+    const child = {
+      Parameters: { Mixed: { Type: 'String' }, Env: { Type: 'String' } },
+      Conditions: { IsProd: { 'Fn::Equals': [{ Ref: 'Env' }, 'prod'] } },
+      Resources: {},
+      Outputs: { Picked: { Value: { 'Fn::If': ['IsProd', 'literal', { Ref: 'Mixed' }] } } },
+    } as unknown as CloudFormationTemplate;
+    const row = { TemplateURL: 'child.json', Parameters: { Mixed: 'pin/{{resolve:ssm-secure:/a}}', Env: 'prod ' } };
+    const state = {
+      version: 19,
+      region: 'us-east-1',
+      stackName: 'S',
+      resources: {
+        Row: {
+          physicalId: 'arn:cdkd-local:us-east-1:123456789012:nested-stack/S/Row',
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: structuredClone(row),
+          attributes: { 'Outputs.Picked': 'pin/plain-legacy' },
+          dependencies: [],
+        },
+      },
+      outputs: {},
+      lastModified: 0,
+    } as unknown as StackState;
+    const parent = {
+      Resources: { Row: { Type: 'AWS::CloudFormation::Stack', Properties: structuredClone(row) } },
+    } as unknown as CloudFormationTemplate;
+    maskLegacyTaintedRowOutputs(state, parent, 'S', () => ({
+      template: child,
+      identity: 'child',
+      childTemplate: () => undefined,
+    }));
+    expect(state.resources['Row']!.attributes).toEqual({ 'Outputs.Picked': '***' });
+  });
+});
+
 describe('the NoEcho seed of an SSM-typed parameter given a padded name (#9406)', () => {
   it('does not record the bound SSM name as a needle', () => {
     const parameters = { S: { Type: 'AWS::SSM::Parameter::Value<String>', NoEcho: true } };
@@ -183,4 +220,29 @@ describe('a macro writing a padded NoEcho Default in (#9406)', () => {
       ).toThrow(/NoEcho parameter Pw/);
     }
   );
+});
+
+describe('a padded secret repeated in a list parameter (#9406)', () => {
+  it('refuses when the member trim cuts one occurrence and keeps another', async () => {
+    const secret = 's3cret-value ';
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(
+        tpl('CommaDelimitedList'),
+        { P: `${secret},${secret}x` },
+        { inheritedSecrets: new Map([[secret, EXPR]]) }
+      )
+    ).rejects.toThrow(/NESTED_STACK_SECRET_PARAMETER_TYPE|declared 'Type: CommaDelimitedList'/);
+  });
+
+  it('binds a list whose members keep every occurrence whole', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(
+        tpl('CommaDelimitedList'),
+        { P: 'a,s3cret-value,b' },
+        { inheritedSecrets: new Map([['s3cret-value', EXPR]]) }
+      )
+    ).resolves.toEqual({ P: ['a', 's3cret-value', 'b'] });
+  });
 });

@@ -516,7 +516,6 @@ export function refuseCoercedInheritedSecret(
   // padded secret while another survives, and the child would keep that text unredacted.
   const bound = boundParameterText(userValue);
   if (
-    bound !== userValue &&
     carried.some(([plaintext]) => occurrences(bound, plaintext) < occurrences(userValue, plaintext))
   ) {
     throw markNonRetryable(
@@ -534,11 +533,16 @@ export function refuseCoercedInheritedSecret(
       )
     );
   }
-  const carriedAfter = inheritedSecretsCarriedBy(
-    resolver.coerceParameterValue(userValue, paramDef.Type),
-    secretPairs
-  ).length;
-  if (carriedAfter >= carried.length) return;
+  const coerced = resolver.coerceParameterValue(userValue, paramDef.Type);
+  const texts = (Array.isArray(coerced) ? coerced : [coerced]).filter(
+    (leaf): leaf is string => typeof leaf === 'string'
+  );
+  const lost = carried.some(
+    ([plaintext]) =>
+      texts.reduce((sum, text) => sum + occurrences(text, plaintext), 0) <
+      occurrences(userValue, plaintext)
+  );
+  if (!lost) return;
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
       `Nested-stack parameter ${quotedRender(loggedName, "'")} is declared ${QUOTABLE_RENDER.test(loggedType) ? `'Type: ${loggedType}'` : 'with a Type that is not a plain identifier'}, but the ` +

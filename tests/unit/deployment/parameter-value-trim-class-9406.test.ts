@@ -31,7 +31,10 @@ import { boundParameterText } from '../../../src/utils/parameter-types.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { staticCrossStackName } from '../../../src/analyzer/cross-stack-deps.js';
 import { ssmFedParameters } from '../../../src/analyzer/run-ssm-writes.js';
-import { resolveTemplateParameters } from '../../../src/cli/commands/export/parameters.js';
+import {
+  extractChildImportParameters,
+  resolveTemplateParameters,
+} from '../../../src/cli/commands/export/parameters.js';
 import { refuseFailedTemplateRules } from '../../../src/deployment/template-rules.js';
 import { noEchoParameterValueSeed } from '../../../src/deployment/outputs-export-alias.js';
 import { maskSecretsInText } from '../../../src/deployment/secret-redaction.js';
@@ -258,6 +261,15 @@ describe('the side readers of a parameter text (#9406)', () => {
     expect([...parentSuppliedValues(template, { Env: p.pad('dev') }, new Set())]).toEqual(['Env']);
   });
 
+  it('a list Default and the same list a parent passes as text are one value', () => {
+    const listed = {
+      Parameters: { L: { Type: 'CommaDelimitedList', Default: ['a', 'b'] } },
+      Resources: {},
+    } as unknown as CloudFormationTemplate;
+    expect([...parentSuppliedValues(listed, { L: ' a,b\n' }, new Set())]).toEqual([]);
+    expect([...parentSuppliedValues(listed, { L: 'a,c' }, new Set())]).toEqual(['L']);
+  });
+
   it('scrub leaves a whitespace-only Default unbound, as an empty one', async () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     const bound = await bindDefaultedParametersOneByOne(
@@ -369,6 +381,20 @@ describe('the readers outside the resolver (#9406)', () => {
       { ParameterKey: 'D', ParameterValue: 'dflt' },
       { ParameterKey: 'O', ParameterValue: 'given' },
     ]);
+  });
+
+  it('cdkd export passes a nested row literal trimmed, and reads no inherited override', () => {
+    const parent = {
+      Resources: { Row: { Type: 'AWS::CloudFormation::Stack', Properties: { Parameters: { Env: ' dev\n', N: 1 } } } },
+    };
+    expect(extractChildImportParameters(parent, 'Row').params).toEqual([
+      { ParameterKey: 'Env', ParameterValue: 'dev' },
+      { ParameterKey: 'N', ParameterValue: '1' },
+    ]);
+    expect(
+      resolveTemplateParameters({ Parameters: { constructor: { Type: 'String', Default: ' x ' } } }, {})
+        .parameters
+    ).toEqual([{ ParameterKey: 'constructor', ParameterValue: 'x' }]);
   });
 
   it('constraints read a list Default trimmed at its ends', () => {
