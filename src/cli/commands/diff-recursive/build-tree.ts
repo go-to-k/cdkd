@@ -34,6 +34,7 @@ import type { ProducerLookup } from '../../../deployment/intrinsic-resolver/cdk-
 import { templateHasSecretDynamicReference } from '../../../analyzer/outputs-diff.js';
 import {
   hasMaskableValues,
+  isSecretExpressionByVerdictOrSpelling,
   recordLogOnlyValue,
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
@@ -374,7 +375,12 @@ export async function buildDiffTree(args: {
           ...(inheritedNoEchoParameters && { inheritedNoEchoParameters }),
           ...(inheritedNoEchoParametersAnyVerdict && { inheritedNoEchoParametersAnyVerdict }),
           ...(inheritedReferenceProvenance && { inheritedReferenceProvenance }),
-          ...(handedDownTokens && { handedDownTokens }),
+          ...(handedDownTokens && {
+            // Only a secret: the parent's deploy resolves that, and leaves other text as it is.
+            handedDownTokens: new Set(
+              [...handedDownTokens].filter(isSecretExpressionByVerdictOrSpelling)
+            ),
+          }),
           ...(earlier && { earlier }),
           ...(inheritedInputs && { inheritedInputs }),
           ...(inheritedSecretTokens && { inheritedSecretTokens }),

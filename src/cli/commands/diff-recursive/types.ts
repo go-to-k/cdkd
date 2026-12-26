@@ -188,7 +188,7 @@ export interface ComputeStackDiffOptions {
   nestedTemplates?: Readonly<Record<string, string>>;
   refusalRecovery?: LockRecoveryContext;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
-  /** The references a nested stack is handed: what its parent's deploy resolves for it. */
+  /** The secret references a nested stack is handed: what its parent's deploy resolves for it. */
   handedDownTokens?: ReadonlySet<string>;
   /** What an earlier cdkd's diff handed the nested stack. */
   earlier?: EarlierInputs;
