@@ -1329,6 +1329,11 @@
       ]
     },
     {
+      "name": "custom-resource-noecho-answer",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "custom-resource-noecho-nested",
       "annotated": false,
       "scenarios": []
@@ -5671,6 +5676,7 @@
     "cross-stack-early-delete-consumer",
     "cross-stack-export-in-use",
     "cross-stack-replace-consumer-rollback",
+    "custom-resource-noecho-answer",
     "custom-resource-noecho-nested",
     "custom-resource-payload-types",
     "custom-resource-physid-replace",

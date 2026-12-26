@@ -52,7 +52,7 @@ export async function deleteImpl(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
-  this.logger.debug(`Deleting custom resource ${logicalId}: ${physicalId} (${resourceType})`);
+  this.logger.debug(`Deleting custom resource ${logicalId} (${resourceType})`);
 
   if (!properties) {
     this.logger.warn(
@@ -169,6 +169,7 @@ export async function deleteImpl(
     payload === properties ? undefined : reresolved?.maskSecrets
   );
   const show = (text: string): string => (deleteMask === undefined ? text : deleteMask(text));
+  this.logger.debug(show(`Physical id of custom resource ${logicalId}: ${physicalId}`));
 
   // Probe first: the readiness waiters retry ResourceNotFoundException for 10 min. Delete only;
   // create/update must fail loudly.
