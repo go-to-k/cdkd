@@ -3,12 +3,14 @@
  * bucket. A deploy that uses cdkd asset storage reads it after taking its stack lock.
  */
 import { HeadObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
-import { canonicalizeRegion } from '../utils/aws-partition.js';
 import type { S3StateBackend } from './s3-state-backend.js';
 import { isConditionFailure, isNoSuchKey } from './s3-state-backend/shared.js';
 
+import { gcMarkerKey } from './state-key-layout.js';
+
 /** Outside every state prefix. */
-export const GC_MARKER_ROOT = '_cdkd-gc';
+export { GC_MARKER_ROOT } from './state-key-layout.js';
+export { gcMarkerKey };
 
 /** A `running` marker not rewritten for this long belongs to a run that died. */
 export const GC_MARKER_TTL_MS = 5 * 60 * 1000;
@@ -86,10 +88,6 @@ export type GcMarkerBackend = Pick<
 const META_STATE = 'cdkd-gc-state';
 const META_RUN_ID = 'cdkd-gc-run-id';
 const META_HEARTBEAT = 'cdkd-gc-heartbeat';
-
-export function gcMarkerKey(region: string): string {
-  return `${GC_MARKER_ROOT}/${canonicalizeRegion(region)}.json`;
-}
 
 /** Compares S3 times only. A LastModified ahead of S3's own clock counts as fresh just now. */
 export function isFreshRunning(marker: GcMarker | null): boolean {

@@ -115,6 +115,8 @@ const KNOWN_SCENARIOS: Record<string, string> = {
     'Same stackName + different regions = independent state files (`version: 2` region-prefixed key layout).',
   'state-bucket-region-resolve':
     'State-bucket S3 clients (state backend + lock manager) auto-detect bucket region via `GetBucketLocation` regardless of caller-profile region.',
+  'state-bucket-ownership':
+    '`cdkd bootstrap --force` refuses to reconfigure, and `--include-state-bucket` refuses to empty, a state bucket holding objects cdkd did not write; one an earlier release set up keeps working and is tagged on its next reconfiguration.',
   'exports-index-region-resolve':
     'Exports index store (`Fn::ImportValue` tracking, `_index/{region}/exports.json`) auto-detects the bucket region via `GetBucketLocation` before its write/remove, so a cross-region state bucket no longer hits S3 301 PermanentRedirect (issue #819).',
   'state-schema-migration':

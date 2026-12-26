@@ -8,6 +8,7 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { getDefaultStateBucketName, resolveStateBucketWithSource } from '../config-loader.js';
 import { configureStateBucket, createStateBucket } from './bootstrap-state-bucket.js';
+import { stateBucketTagWarning, writeStateBucketOwnershipTag } from './state-bucket-ownership.js';
 
 export async function ensureAwsEmulatorStateBucket(args: {
   cliBucket: string | undefined;
@@ -43,6 +44,8 @@ export async function ensureAwsEmulatorStateBucket(args: {
     try {
       await createStateBucket(setup);
       created = true;
+      const tagged = await writeStateBucketOwnershipTag(args.s3, bucketName, accountId);
+      if (!tagged.ok) logger.debug(stateBucketTagWarning(bucketName, tagged.reason));
     } catch (error) {
       const code = (error as { name?: string }).name;
       if (code !== 'BucketAlreadyOwnedByYou' && code !== 'BucketAlreadyExists') throw error;

@@ -86,14 +86,18 @@ export const appOptions = [
   new Option('--output <path>', 'Output directory for synthesis').default('cdk.out'),
 ];
 
+export function statePrefixOption(description = 'S3 key prefix for state files'): Option {
+  return new Option('--state-prefix <prefix>', description)
+    .default(DEFAULT_STATE_PREFIX)
+    .argParser(parseStatePrefix);
+}
+
 export const stateOptions = [
   new Option(
     '--state-bucket <bucket>',
     'S3 bucket for state storage. Falls back to CDKD_STATE_BUCKET env or cdk.json'
   ),
-  new Option('--state-prefix <prefix>', 'S3 key prefix for state files')
-    .default(DEFAULT_STATE_PREFIX)
-    .argParser(parseStatePrefix),
+  statePrefixOption(),
 ];
 
 /**

@@ -113,9 +113,40 @@ that another stack or region needs:
 | Another region's marker | `STATE_BUCKET_HOLDS_MARKERS` | Tear those regions down first. |
 | A marker for this region under another spelling | `STATE_BUCKET_HOLDS_SIBLING_MARKERS` | Tear it down with the spelling the refusal names. |
 | Markers cdkd cannot list | `STATE_BUCKET_MARKER_SCAN_FAILED` | Grant `s3:ListBucket` on the state bucket. |
+| An object, or an earlier version of one, that cdkd did not write | `STATE_BUCKET_HOLDS_FOREIGN_OBJECTS` | Move or delete those objects, keep the bucket by leaving out `--include-state-bucket`, or pass `--include-foreign-objects` to delete them too. |
 
 The second row exists because deleting another region's marker along with the
 bucket would switch that region back to legacy mode without notice.
+
+The last row exists because the teardown deletes every object and every
+version in the bucket. Before the prompt, cdkd lists every version
+(`s3:ListBucketVersions`) and checks that each one is something cdkd wrote:
+
+- it has the exact shape of a key cdkd writes: a stack's
+  `<prefix>/<stack>/<region>/state.json`, `lock.json`, rollback journal,
+  sidecars and `deployments/` history, a prefix's `_index/` and `_refactor/`
+  files, or a marker cdkd keeps at the bucket root (`cdkd-bootstrap/<region>.json`,
+  `_cdkd-registry/`, `_cdkd-gc/`, a custom-resource response, a wait condition
+  signal, a `cdkd-migrate-tmp/` template). Any `--state-prefix` counts, an
+  empty or trailing-slash one included;
+- or it lies under `<prefix>/<stack>/` for a stack one of those keys proves,
+  which covers layouts earlier releases wrote for that stack. The older
+  region-less `<prefix>/<stack>/state.json` and `lock.json` count under `cdkd`,
+  a prefix another key proves, or the one you pass with `--state-prefix` (pass
+  it when a custom prefix holds only that older layout).
+
+Delete markers hold no data and are not counted. A key that only sits next to
+cdkd's, such as `<prefix>/report.csv`, is not cdkd's. The refusal shows the
+number of versions and objects, a count per top-level prefix, the first keys,
+and the `aws s3api list-object-versions` commands that list all of them, so you
+can see everything before you decide. When some of them have the older
+region-less layout, it also names each prefix they sit under with the
+`--state-prefix` that would prove them; pass it if that is your prefix, rather
+than `--include-foreign-objects`, which would delete them. Move or delete them, or pass
+`--include-foreign-objects` to delete them with the bucket. `--force` does not
+override the check, and the `cdkd:state-bucket` tag does not either. While
+emptying the bucket, cdkd checks each listed page again against what the first
+listing proved, and stops before deleting a page that holds anything else.
 
 ## Related
 

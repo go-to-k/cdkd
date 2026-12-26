@@ -139,9 +139,8 @@ Index of every area: [code-layout.md](code-layout.md).
 - **src/cli/commands/refused-baseline-remedy.ts** - a refused import baseline's
   remedy text; see [state-schema.md](state-schema.md).
 - **src/cli/commands/gc.ts** (+ `gc/`) - `cdkd gc` garbage-collects unreferenced objects /
-  images from ONE region's cdkd-owned asset storage, with names read from the
-  bootstrap marker, not the naming convention (CDK bootstrap storage is
-  never touched). It scans EVERY state file and pending rollback journal in the bucket for asset
+  images from ONE region's cdkd-owned asset storage, names read from the
+  bootstrap marker. It scans EVERY state file and pending rollback journal in the bucket for asset
   references (`STACK_OBJECT_ASSET_SOURCES` in `state-file-keys.ts`, shared with
   bootstrap --destroy's in-use check);
   guards are lock.json and malformed-state aborts, a scan a deploy or rollback
@@ -157,6 +156,10 @@ Index of every area: [code-layout.md](code-layout.md).
   which exists whether or not the region opted in to asset storage. The prefix is
   ONE binding shared with the producer (`CUSTOM_RESOURCE_RESPONSE_PREFIX` in
   `src/state/state-prefix.ts`) — a drifted prefix sweeps nothing and exits 0.
+- **src/cli/commands/state-bucket-ownership.ts** - which state-bucket versions cdkd
+  wrote: `STATE_BUCKET_KEY_SHAPES`, built from `src/state/state-key-layout.ts`. Every
+  whole-bucket delete calls `assertStateBucketHoldsOnlyCdkdObjects` first; a new key
+  goes in the layout and the shapes, or teardowns refuse buckets holding it.
 - **`isPasteableIdent`** (with `parseStateKey` / `displayIdent`) is the repo's
   answer for any value cdkd renders into a command it tells an operator to RUN,
   not just a state-key segment: `--state-bucket=attacker` is plain-identifier

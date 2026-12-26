@@ -12,6 +12,9 @@ paths:
   `src/cli/commands/state-file-keys.ts` (the reverse inverts layers).
   Only the DEFAULT: commands take `--state-prefix`, so whole-bucket listings
   do NOT scope to it.
+- **state-key-layout.ts** — every state-bucket key builder; the writers delegate
+  to it and the state-bucket ownership check derives its shapes from it, so a key
+  built elsewhere reads as foreign and refuses a teardown.
 - **s3-noncurrent-version-purge.ts** / **s3-replication-purge-gap.ts**:
   [state-version-purge.md](state-version-purge.md).
   **lock-contention-message.ts**, **lock-holder-liveness.ts**:

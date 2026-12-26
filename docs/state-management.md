@@ -183,7 +183,9 @@ lock that a dead process left behind with `cdkd force-unlock` first.
 > [!WARNING]
 > `--remove-legacy` deletes every object version in the source bucket, so the
 > history of every record in it is gone. Check the destination before you pass
-> it. Without the flag the source bucket is kept.
+> it. Without the flag the source bucket is kept. It refuses a source that
+> holds objects cdkd did not write (`STATE_BUCKET_HOLDS_FOREIGN_OBJECTS`), and
+> lists them; add `--include-foreign-objects` to delete those too.
 
 ### Edge cases
 

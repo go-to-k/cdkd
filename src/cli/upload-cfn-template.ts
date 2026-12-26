@@ -5,6 +5,7 @@ import type { TemplateFormat } from './yaml-cfn.js';
 import { expectedOwnerParam } from '../utils/expected-bucket-owner.js';
 import { purgeNoncurrentKeyVersions } from '../state/s3-noncurrent-version-purge.js';
 import { getLogger } from '../utils/logger.js';
+import { migrateTmpKey } from '../state/state-key-layout.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { awsClientDefaults } from '../utils/aws-client-defaults.js';
 import { s3ClientDefaults } from '../utils/s3-client-defaults.js';
@@ -13,7 +14,7 @@ export const CFN_TEMPLATE_BODY_LIMIT = 51_200;
 
 export const CFN_TEMPLATE_URL_LIMIT = 1_048_576;
 
-export const MIGRATE_TMP_PREFIX = 'cdkd-migrate-tmp';
+export { MIGRATE_TMP_PREFIX } from '../state/state-key-layout.js';
 
 export interface CfnUploadS3ClientOpts {
   profile?: string;
@@ -49,7 +50,7 @@ export async function uploadCfnTemplate(
   });
   const ext = format === 'yaml' ? 'yaml' : 'json';
   const contentType = format === 'yaml' ? 'application/x-yaml' : 'application/json';
-  const key = `${MIGRATE_TMP_PREFIX}/${stackName}/${Date.now()}.${ext}`;
+  const key = migrateTmpKey(stackName, String(Date.now()), ext);
   try {
     await s3.send(
       new PutObjectCommand({

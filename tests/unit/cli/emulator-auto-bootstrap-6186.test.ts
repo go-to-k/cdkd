@@ -113,6 +113,9 @@ describe('ensureAwsEmulatorStateBucket', () => {
     expect(kinds).toEqual([
       HeadBucketCommand.name,
       CreateBucketCommand.name,
+      // The ownership tag cdkd puts on the state bucket it creates.
+      'GetBucketTaggingCommand',
+      'PutBucketTaggingCommand',
       PutBucketVersioningCommand.name,
       // No encryption write: a new bucket keeps S3's SSE-S3 default (#8828).
       PutBucketPolicyCommand.name,

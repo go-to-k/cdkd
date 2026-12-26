@@ -10,6 +10,7 @@ import {
   S3ServiceException,
 } from '@aws-sdk/client-s3';
 import { getLogger } from '../utils/logger.js';
+import { exportIndexKey } from './state-key-layout.js';
 import { maskCreateOnlyCredentialText } from '../deployment/secret-redaction/create-only-credential-copies.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { describeJsonParseFailure, utf8ByteLength } from '../utils/json-parse-failure.js';
@@ -164,7 +165,7 @@ export class ExportIndexStore {
   }
 
   private indexKey(): string {
-    return `${this.prefix}/_index/${this.region}/exports.json`;
+    return exportIndexKey(this.prefix, this.region);
   }
 
   private async ownerParam(): Promise<{ ExpectedBucketOwner?: string }> {

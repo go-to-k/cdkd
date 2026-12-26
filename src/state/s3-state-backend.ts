@@ -10,9 +10,19 @@ import type {
 import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
 import { bodyVerdict, type BodyVerdict } from './kept-access-keys.js';
 import { stackLockEpoch } from './stack-lock-epochs.js';
-import { STACK_INSTANCE_SIBLING_FILE, type StackInstanceIdentity } from './stack-instance-id.js';
+import type { StackInstanceIdentity } from './stack-instance-id.js';
 import type { FailedOperation } from '../deployment/rollback-executor.js';
 import { getLogger } from '../utils/logger.js';
+import {
+  createTokenLedgerKey,
+  legacyStateKey,
+  refactorMarkerKey,
+  registryMarkerKey,
+  retainedKey,
+  rollbackJournalKey,
+  stackInstanceKey,
+  stateKey,
+} from './state-key-layout.js';
 import { expectedOwnerParam } from '../utils/expected-bucket-owner.js';
 import { LISTING_ENCODING_TYPE } from '../utils/s3-listing-keys.js';
 import {
@@ -47,7 +57,6 @@ import {
   type LegacyStateProbe,
   ROLLBACK_JOURNAL_OBJECT_DESCRIPTION,
   type RetainedResource,
-  REGISTRY_ROOT,
 } from './s3-state-backend/shared.js';
 import {
   clientForScan,
@@ -259,7 +268,7 @@ export class S3StateBackend {
    * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
    */
   getStateKey(stackName: string, region: string): string {
-    return `${this.config.prefix}/${stackName}/${region}/state.json`;
+    return stateKey(this.config.prefix, stackName, region);
   }
 
   /**
@@ -269,7 +278,7 @@ export class S3StateBackend {
    * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
    */
   getLegacyStateKey(stackName: string): string {
-    return `${this.config.prefix}/${stackName}/state.json`;
+    return legacyStateKey(this.config.prefix, stackName);
   }
 
   /**
@@ -292,7 +301,7 @@ export class S3StateBackend {
 
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   rollbackJournalKey(stackName: string, region: string): string {
-    return `${this.config.prefix}/${stackName}/${region}/rollback-journal.json`;
+    return rollbackJournalKey(this.config.prefix, stackName, region);
   }
 
   rollbackJournalReadAbsent(stackName: string, region: string): boolean {
@@ -316,12 +325,12 @@ export class S3StateBackend {
    * @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835).
    */
   getStackInstanceKey(stackName: string, region: string): string {
-    return `${this.config.prefix}/${stackName}/${region}/${STACK_INSTANCE_SIBLING_FILE}`;
+    return stackInstanceKey(this.config.prefix, stackName, region);
   }
 
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   getCreateTokenLedgerKey(stackName: string, region: string): string {
-    return `${this.config.prefix}/${stackName}/${region}/create-tokens.json`;
+    return createTokenLedgerKey(this.config.prefix, stackName, region);
   }
 
   /** @internal Body in `./s3-state-backend/`; formerly `private` (go-to-k/cdkd#5835). */
@@ -532,7 +541,7 @@ export class S3StateBackend {
 
   /** @internal Not `private` only because `./s3-state-backend/*.ts` reads it (go-to-k/cdkd#5835). */
   getRetainedKey(stackName: string, region: string): string {
-    return `${this.config.prefix}/${stackName}/${region}/retained.json`;
+    return retainedKey(this.config.prefix, stackName, region);
   }
 
   loadRetainedResources(stackName: string, region: string): Promise<RetainedResource[]> {
@@ -561,7 +570,7 @@ export class S3StateBackend {
    * `state.json`, so listings and gc skip it.
    */
   refactorMarkerKey(): string {
-    return `${this.config.prefix}/_refactor/pending.json`;
+    return refactorMarkerKey(this.config.prefix);
   }
 
   getRefactorMarker(): Promise<{ body: unknown; etag: string } | null> {
@@ -576,7 +585,7 @@ export class S3StateBackend {
   }
 
   registryMarkerKey(stackName: string, region: string): string {
-    return `${REGISTRY_ROOT}/${region}/${stackName}.json`;
+    return registryMarkerKey(stackName, region);
   }
 
   getRegistryMarker(

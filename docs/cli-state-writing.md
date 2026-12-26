@@ -324,7 +324,9 @@ or DSSE-KMS through the bucket's S3 default-encryption setting, then re-run.
 
 > [!CAUTION]
 > `--remove-legacy` cannot be undone. It deletes every object version and
-> delete marker in the source bucket, then the bucket.
+> delete marker in the source bucket, then the bucket. It refuses a source
+> holding objects cdkd did not write unless you also pass
+> `--include-foreign-objects`.
 
 | Flag | Default | Description |
 | --- | --- | --- |
@@ -333,6 +335,8 @@ or DSSE-KMS through the bucket's S3 default-encryption setting, then re-run.
 | `--new-bucket <name>` | `cdkd-state-{accountId}` | Destination bucket name. |
 | `--dry-run` | off | Report what would be copied and change nothing. |
 | `--remove-legacy` | off | Delete the source bucket after the copy has been verified. |
+| `--include-foreign-objects` | off | With `--remove-legacy`: also delete objects in the source that cdkd did not write (their current versions are copied first). |
+| `--state-prefix <prefix>` | `cdkd` | The state prefix your stacks use: `--remove-legacy` counts older region-less state files under it as cdkd's. |
 
 ### Running it again
 
@@ -342,7 +346,14 @@ can be repeated, and the verification accepts a destination that already holds
 objects.
 
 `--remove-legacy` deletes the source bucket only after cdkd has verified the
-object count at the destination.
+object count at the destination. It also refuses, before copying anything,
+when any object or earlier version in the source is something cdkd did not
+write (`STATE_BUCKET_HOLDS_FOREIGN_OBJECTS`; the rule is in
+[Deleting the state bucket](cli-bootstrap-teardown.md#deleting-the-state-bucket)).
+The refusal lists them with counts per prefix and the commands that list them
+all. Run without `--remove-legacy` to copy everything and keep the source, or
+add `--include-foreign-objects` to delete them with it. A destination bucket
+the command creates is tagged `cdkd:state-bucket=true`.
 
 ### A lock in the source bucket
 

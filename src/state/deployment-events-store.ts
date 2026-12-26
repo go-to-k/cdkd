@@ -9,6 +9,7 @@ import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { getCdkdVersion } from '../version.js';
 import type { S3StateBackend } from './s3-state-backend.js';
 import type { PrefixPurgeResult } from './s3-noncurrent-version-purge.js';
+import { deploymentEventsKey, deploymentEventsIndexKey } from './state-key-layout.js';
 import {
   DEPLOYMENT_EVENTS_INDEX_VERSION,
   type DeploymentEvent,
@@ -32,22 +33,7 @@ export function newDeploymentRunId(now: Date = new Date()): string {
   return `${compact}-${randomUUID().slice(0, 8)}`;
 }
 
-export function deploymentEventsKey(
-  prefix: string,
-  stackName: string,
-  region: string,
-  runId: string
-): string {
-  return `${prefix}/${stackName}/${region}/deployments/${runId}.jsonl`;
-}
-
-export function deploymentEventsIndexKey(
-  prefix: string,
-  stackName: string,
-  region: string
-): string {
-  return `${prefix}/${stackName}/${region}/deployments/index.json`;
-}
+export { deploymentEventsKey, deploymentEventsIndexKey };
 
 function deploymentsDirPrefix(prefix: string, stackName: string, region: string): string {
   return `${prefix}/${stackName}/${region}/deployments/`;
