@@ -733,7 +733,9 @@ export async function replayRollbackUnbound(
         options.onRolledBackCreate,
         undefined,
         movedIdCleanups,
-        (peek) => newCopyReaders(op, peek)
+        (peek) => newCopyReaders(op, peek),
+        // An older CREATE of a resource a newer skip left in place must not act (#9435).
+        movedView
       );
       if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
       else if (

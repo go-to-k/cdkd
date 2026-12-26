@@ -114,6 +114,13 @@ export interface ReplayMoves {
     stateResources: Record<string, ResourceState>,
     recreated: { logicalId: string; fromId: unknown; createdId: unknown; replacedId: unknown }
   ) => void;
+  /** Record that this run's in-place revert left `from`'s copy on `to` (a moved or answered id). */
+  noteOwned?: (logicalId: string, from: string, to: string) => void;
+  /** Record an id this run orphaned under Retain: no re-create may claim it. */
+  noteKnown?: (physicalId: string) => void;
+  /** Set once an op on the logical id was skipped: an older op must not act on it either. */
+  taint?: (logicalId: string) => void;
+  tainted?: (logicalId: string) => boolean;
 }
 
 const NO_MOVES: ReplayMoves = {
@@ -298,6 +305,9 @@ export function classifyRollbackOp(
   if (op.changeType === 'DELETE') return 'unrecoverable-delete';
 
   if (orphanLogicalIds.has(op.logicalId)) return 'orphan-flag';
+
+  // A newer op's skip left the resource on a state this older op does not expect (#9435).
+  if (moves.tainted?.(op.logicalId) === true) return 'skip-mismatch';
 
   if (op.changeType === 'CREATE') {
     const current = stateResources[op.logicalId];

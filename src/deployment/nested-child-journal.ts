@@ -1,3 +1,4 @@
+import { addRestoredMoves, type RevisionMoves } from './rollback-executor/revision-readers.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
@@ -774,8 +775,12 @@ async function revertNestedChildScoped(args: {
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
     const failedOps = nestedChildFailedOps(segments, stateResources);
+    // One run's moves, re-create evidence and skips, shared newest-first as the stack's own replay
+    // does (#9435).
+    const revisionMoves: RevisionMoves = new Map();
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
+      addRestoredMoves(revisionMoves, segment.restoredMoves);
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
@@ -793,6 +798,7 @@ async function revertNestedChildScoped(args: {
                     onRolledBackCreate: (create: RolledBackCreate) =>
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
+                    revisionMoves,
                     ...segmentCleanupOptions(
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,

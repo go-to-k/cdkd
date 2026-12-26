@@ -358,6 +358,21 @@ function movesFor(
  */
 const OWNED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, RevisionMoves>();
 
+const KNOWN = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, Set<string>>();
+const TAINTED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, Set<string>>();
+
+function runSet(
+  table: WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, Set<string>>,
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
+): Set<string> {
+  let set = table.get(moves);
+  if (set === undefined) {
+    set = new Set();
+    table.set(moves, set);
+  }
+  return set;
+}
+
 export function ownedMovesOf(
   moves: ReadonlyMap<string, ReadonlyMap<string, string>>
 ): RevisionMoves {
@@ -384,7 +399,7 @@ export function noteRecreatedCopy(
   if (typeof fromId !== 'string' || typeof createdId !== 'string') return;
   if (createdId === replacedId) return;
   if ([...moves.values()].some((pairs) => [...pairs.values()].includes(createdId))) return;
-  if ([...listedIds].includes(createdId)) return;
+  if ([...listedIds].includes(createdId) || runSet(KNOWN, moves).has(createdId)) return;
   const recorded = Object.entries(stateResources).some(
     ([id, other]) => id !== logicalId && other?.physicalId === createdId
   );
@@ -401,6 +416,13 @@ export function replayMovesOf(
     ownedTo: (logicalId, id) => ownedMovesOf(moves).get(logicalId)?.get(id),
     noteRecreated: (stateResources, recreated) =>
       noteRecreatedCopy(moves, stateResources, recreated, listedIds()),
+    noteOwned: (logicalId, from, to) => {
+      const owned = ownedMovesOf(moves);
+      owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [from, to]]));
+    },
+    noteKnown: (physicalId) => runSet(KNOWN, moves).add(physicalId),
+    taint: (logicalId) => runSet(TAINTED, moves).add(logicalId),
+    tainted: (logicalId) => runSet(TAINTED, moves).has(logicalId),
     withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),
     movedTo: (id) => {
       for (const pairs of moves.values()) {

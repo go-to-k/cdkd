@@ -112,6 +112,19 @@ describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (
     expect(classifyRollbackOp(olderUpdate, state, new Set(), moves({ owned: T0 }))).toBe('revert');
   });
 
+  it("a real run's re-create of another logical id with the same physical id is none", () => {
+    const revisionMoves: RevisionMoves = new Map();
+    ownedMovesOf(revisionMoves).set('X', new Map([[T0, T_NEW]]));
+    const view = replayMovesOf(revisionMoves);
+    expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v3') }, new Set(), view)).toBe(
+      'skip-mismatch'
+    );
+    ownedMovesOf(revisionMoves).set('T', new Map([[T0, T_NEW]]));
+    expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v3') }, new Set(), view)).toBe(
+      'revert'
+    );
+  });
+
   it("another logical id's re-create, or one from another id, is none", () => {
     const state = { T: record(T_NEW, 'v3') };
     expect(
@@ -299,6 +312,13 @@ describe('replaying the older segment (#9435)', () => {
     expect(state['T']!.physicalId).toBe(T0);
   });
 
+  it('an in-place revert answering an empty id keeps the record on its copy', async () => {
+    answer = '';
+    const state: Record<string, ResourceState> = { T: record(T_NEW, 'v3') };
+    await replayRollback([olderUpdate], state, 'S', ctx, { revisionMoves: ownedRevisionMoves() });
+    expect(state['T']!.physicalId).toBe(T_NEW);
+  });
+
   it('a reversal that re-created the old record notes old -> re-created for its logical id', async () => {
     const state: Record<string, ResourceState> = { T: record(T_NEW, 'v3') };
     const revisionMoves: RevisionMoves = new Map();
@@ -371,6 +391,23 @@ describe('replaying the older segment (#9435)', () => {
         ['H', new Map([['arn:aws:sns:us-east-1:123456789012:h-0', T_RE]])],
       ]);
       await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves });
+      expect(state['T']!.physicalId).toBe(T_RE);
+      expect(ownedMovesOf(revisionMoves).size).toBe(0);
+    });
+
+    it('notes nothing when the create answers a superseded entry state lists, with no listedCopies', async () => {
+      const state: Record<string, ResourceState> = { T: record(T0, 'v1') };
+      const revisionMoves: RevisionMoves = new Map();
+      await replayFailedOperations(
+        [failed],
+        state,
+        'S',
+        {
+          ...ctx,
+          supersededResources: [{ logicalId: 'H', state: record(T_RE, 'h') } as SupersededResourceRecord],
+        } as RollbackExecutorContext,
+        { revisionMoves }
+      );
       expect(state['T']!.physicalId).toBe(T_RE);
       expect(ownedMovesOf(revisionMoves).size).toBe(0);
     });
@@ -460,5 +497,163 @@ describe("rollback-deferred-old-gone's StaleSub premise (#9435 integ arm)", () =
     expect(planSubscriptionAttributes(now, { ...desired, FilterPolicyScope: 'MessageBody' }).kind).toBe(
       'replace'
     );
+  });
+});
+
+describe('round 5 (#9435): moved ids, the skip taint and orphaned ids', () => {
+  const TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:h';
+  const CR = 'Custom::Thing';
+  const crRec = (physicalId: string, v: number): ResourceState => ({
+    ...record(physicalId, String(v)),
+    resourceType: CR,
+    properties: { ServiceToken: TOKEN, V: v },
+  });
+  let provider: {
+    create: ReturnType<typeof vi.fn>;
+    update: ReturnType<typeof vi.fn>;
+    delete: ReturnType<typeof vi.fn>;
+  };
+  let ctx: RollbackExecutorContext;
+  beforeEach(() => {
+    warned.length = 0;
+    provider = {
+      create: vi.fn(async () => ({ physicalId: T_RE, attributes: {} })),
+      update: vi.fn(async (_l: string, physicalId: string) => ({
+        physicalId,
+        wasReplaced: false,
+        attributes: {},
+      })),
+      delete: vi.fn(async () => undefined),
+    };
+    ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    };
+  });
+
+  it('a newer in-place revert that left the record on a moved id lets the older op revert it', async () => {
+    // The newer segment's custom resource Update moved name-1 to name-2, leaving name-1 for cleanup.
+    const newer: CompletedOperation = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'name-2-aaaaaa',
+      properties: { ServiceToken: TOKEN, V: 3 },
+      previousState: crRec('name-1-aaaaaa', 2),
+      previousResourceType: CR,
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: false,
+      wasReplaced: true,
+      oldPhysicalIdLeftForCleanup: true,
+    };
+    const older: CompletedOperation = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'name-1-aaaaaa',
+      properties: { ServiceToken: TOKEN, V: 2 },
+      previousState: crRec('name-1-aaaaaa', 1),
+      wasReplaced: false,
+    };
+    const state: Record<string, ResourceState> = { R: crRec('name-2-aaaaaa', 3) };
+    const revisionMoves: RevisionMoves = new Map();
+    await replayRollback([newer], state, 'S', ctx, { revisionMoves });
+    expect(ownedMovesOf(revisionMoves).get('R')?.get('name-1-aaaaaa')).toBe('name-2-aaaaaa');
+    await replayRollback([older], state, 'S', ctx, { revisionMoves });
+    expect(provider.update).toHaveBeenCalledTimes(2);
+    expect(provider.update.mock.calls[1]![1]).toBe('name-2-aaaaaa');
+    expect(state['R']!.properties).toEqual({ ServiceToken: TOKEN, V: 1 });
+  });
+
+  it('once an op is skipped, an older CREATE of that resource does not delete the copy', async () => {
+    // A re-run: the restored re-point move ties the CREATE to the copy, as on main, but the
+    // policy-only update between them was skipped, so the copy still has its newer policy.
+    const state: Record<string, ResourceState> = {
+      T: { ...record(T_RE, 'v1'), deletionPolicy: 'Delete' },
+    };
+    const revisionMoves: RevisionMoves = new Map([['T', new Map([[T0, T_RE]])]]);
+    const policyOnly: CompletedOperation = {
+      ...olderUpdate,
+      properties: { DisplayName: 'v1' },
+      previousState: { ...record(T0, 'v1'), deletionPolicy: 'Retain' },
+    };
+    const create: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T0,
+      properties: { DisplayName: 'v1' },
+    };
+    await replayRollback([policyOnly], state, 'S', ctx, { revisionMoves });
+    const outcome = await replayRollback([create], state, 'S', ctx, { revisionMoves });
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(state['T']!.physicalId).toBe(T_RE);
+    expect(outcome.skipped).toBe(1);
+    expect(warned.some((l) => l.includes('Skipping T — an earlier skip left it on a state'))).toBe(
+      true
+    );
+  });
+
+  it('with nothing skipped, the same CREATE still deletes as on main', async () => {
+    const state: Record<string, ResourceState> = { T: record(T_RE, 'v1') };
+    const revisionMoves: RevisionMoves = new Map([['T', new Map([[T0, T_RE]])]]);
+    const create: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T0,
+      properties: { DisplayName: 'v1' },
+    };
+    await replayRollback([create], state, 'S', ctx, { revisionMoves });
+    expect(provider.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it('a re-create answering an id this run orphaned under Retain notes nothing', async () => {
+    const revisionMoves: RevisionMoves = new Map();
+    replayMovesOf(revisionMoves).noteKnown!(T_RE);
+    const reversal: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v3' },
+      previousState: record(T0, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    await replayRollback([reversal], { T: record(T_NEW, 'v3') }, 'S', ctx, { revisionMoves });
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  it('an orphan-retain notes the id it let go as known', async () => {
+    const revisionMoves: RevisionMoves = new Map();
+    const create: CompletedOperation = {
+      logicalId: 'Kept',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_RE,
+      properties: { DisplayName: 'v1' },
+    };
+    const state: Record<string, ResourceState> = {
+      Kept: { ...record(T_RE, 'v1'), deletionPolicy: 'Retain' },
+    };
+    await replayRollback([create], state, 'S', ctx, { revisionMoves });
+    noteRecreatedCopy(
+      revisionMoves,
+      {},
+      { logicalId: 'T', fromId: T0, createdId: T_RE, replacedId: T_NEW },
+      []
+    );
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
   });
 });

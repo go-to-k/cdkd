@@ -42,6 +42,10 @@
      in-place revert: IdEvidence (#9435 `staleInPlaceId`), OwnRanOnly (the
        evidence is re-create evidence, not any move), PropsEvidence (FALSE on
        main: equal properties counted);
+     a newer in-place revert that moved the id: MovedRevertOwns (TRUE on
+       main: it notes the move as owned; FALSE: the older op skips it);
+     a skip taints the resource: TaintGuard (TRUE on main: no older op acts
+       on it; FALSE: an older CREATE deletes a copy a skipped restore left);
      in-place restore-policies (the record holds the previous properties):
        RestoreGuard (TRUE on main; FALSE: acts before the id check);
    The revert is sent to the record's id (replay-revert.ts `replayRevert`);
@@ -53,13 +57,13 @@
 EXTENDS Naturals
 
 CONSTANTS IdEvidence, KeepAddressedId, PropsEvidence, OwnRanOnly,
-          RestoreGuard, CreatedOnly
+          RestoreGuard, CreatedOnly, MovedRevertOwns, TaintGuard
 
 VARIABLES rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
-          acted, phase, reverted
+          acted, phase, reverted, olderSkipped, oldestActed
 
 vars == <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
-          acted, phase, reverted>>
+          acted, phase, reverted, olderSkipped, oldestActed>>
 
 Ids == 1..3
 
@@ -80,6 +84,9 @@ Init ==
   /\ acted = 0
   /\ phase = "newer"
   /\ reverted = FALSE
+  \* S0, an even older segment: a CREATE of copy 1 (`withRecreatedId` reads a re-point move).
+  /\ olderSkipped = FALSE
+  /\ oldestActed = FALSE
 
 StepNewer ==
   /\ phase = "newer"
@@ -100,8 +107,15 @@ StepNewer ==
         /\ moved' = [moved EXCEPT ![1] = 2]
         /\ owned' = IF CreatedOnly THEN owned ELSE [owned EXCEPT ![1] = 2]
         /\ UNCHANGED <<rec, live, listed, copyOf>>
+     \* S2 is an in-place update that moved 1 to 2 (a custom resource's new id); its revert keeps
+     \* the record on 2. MovedRevertOwns (TRUE on main): replay-revert.ts notes 1 -> 2 as owned.
+     \* The id it moved off is left for the replay's moved-id cleanup, which deletes it.
+     \/ /\ live' = (live \ {1}) \cup {2}
+        /\ copyOf' = [copyOf EXCEPT ![2] = 1]
+        /\ owned' = IF MovedRevertOwns THEN [owned EXCEPT ![1] = 2] ELSE owned
+        /\ UNCHANGED <<rec, listed, moved>>
   /\ phase' = "older"
-  /\ UNCHANGED <<sameProps, prevProps, acted, reverted>>
+  /\ UNCHANGED <<sameProps, prevProps, acted, reverted, olderSkipped, oldestActed>>
 
 \* What the classifier reads as holding the properties the older op wrote.
 EqualProps(i) == i = 1 \/ copyOf[i] = 1 \/ (i = 2 /\ sameProps)
@@ -120,13 +134,22 @@ StepOlder ==
             /\ reverted' = TRUE
             /\ rec' = IF KeepAddressedId \/ prevProps THEN rec ELSE 1
        ELSE UNCHANGED <<acted, rec, reverted>>
+  /\ olderSkipped' = ~(Acts /\ rec \in live)
+  /\ phase' = "oldest"
+  /\ UNCHANGED <<live, listed, moved, owned, copyOf, sameProps, prevProps, oldestActed>>
+
+\* S0's CREATE reads the copy through a re-point move, as main does; TaintGuard (TRUE on main):
+\* once the older op was skipped, no older op acts on the resource (replay-single.ts `taint`).
+StepOldest ==
+  /\ phase = "oldest"
+  /\ oldestActed' = ((rec = 1 \/ moved[1] = rec) /\ rec \in live /\ ~(TaintGuard /\ olderSkipped))
   /\ phase' = "done"
-  /\ UNCHANGED <<live, listed, moved, owned, copyOf, sameProps, prevProps>>
+  /\ UNCHANGED <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps, acted, reverted, olderSkipped>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
-Next == StepNewer \/ StepOlder \/ Done
-Spec == Init /\ [][Next]_vars /\ WF_vars(StepNewer) /\ WF_vars(StepOlder)
+Next == StepNewer \/ StepOlder \/ StepOldest \/ Done
+Spec == Init /\ [][Next]_vars /\ WF_vars(StepNewer) /\ WF_vars(StepOlder) /\ WF_vars(StepOldest)
 
 TypeOK == reverted \in BOOLEAN /\ rec \in Ids /\ live \subseteq Ids /\ listed \subseteq Ids /\ acted \in 0..3
 
@@ -141,4 +164,8 @@ RevertsOwnCopy == acted \in {0, 1} \cup {i \in Ids : copyOf[i] = 1}
 \* ...and it does act on a re-created copy whose re-create was recorded.
 RevertsOwnedCopy ==
   (phase = "done" /\ owned[1] # 0 /\ copyOf[owned[1]] = 1 /\ owned[1] = rec) => reverted
+\* An older op never acts on a resource a newer op was skipped on.
+TaintKept == ~(olderSkipped /\ oldestActed)
+\* The older op reverts a copy this run moved its id to.
+RevertsMovedCopy == (phase = "done" /\ rec \in live /\ copyOf[rec] = 1 /\ moved[1] # rec /\ rec = 2) => reverted
 =============================================================================

@@ -93,8 +93,10 @@ Five of these rows have more to them:
   a later failed deploy replaced it and that deploy's rollback kept the new
   copy, the update is skipped with a warning and the run exits 2: the newer
   copy stays recorded as it is. A copy this same run re-created from the old
-  record is restored as usual; a re-run after an interrupted or failed
-  rollback skips it with the same warning.
+  record, or moved to a new id by reverting a newer update, is restored as
+  usual; a re-run after an interrupted or failed rollback skips it with the
+  same warning. Once a step on a resource is skipped, every older step on it
+  is skipped too, with a warning, since it assumed the newer change was undone.
 - **Replaced.** The old resource is usually still in AWS, because its delete
   waits for the deploy to succeed, so it comes back with its data. One deleted
   right away, or deleted first, comes back empty. See

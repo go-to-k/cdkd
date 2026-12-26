@@ -745,6 +745,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     (message) => logger.warn(mask(message))
   );
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
+  // This run's revert left the previous copy on a moved or answered id: an older op on the
+  // previous id owns it (#9435).
+  const revertedId = stateResources[op.logicalId]?.physicalId;
+  if (typeof revertedId === 'string' && revertedId !== previousState.physicalId) {
+    s.moves?.noteOwned?.(op.logicalId, previousState.physicalId, revertedId);
+  }
   await queueMovedIdCleanup(s.movedIdCleanups, s, op, current, revertResult, {
     provider,
     provisionedBy: revertVia,
