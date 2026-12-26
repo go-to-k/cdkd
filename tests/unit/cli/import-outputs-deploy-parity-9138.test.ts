@@ -333,4 +333,29 @@ describe("an imported nested child's outputs read its resolved AWS::StackName (g
     expect(name).toMatch(/^Root-Kid-[A-Z0-9]{12}$/);
     expect(child.outputs['Out']).toBe(`${name}|out`);
   });
+
+  it('a migrated child records its CloudFormation name (go-to-k/cdkd#9357)', async () => {
+    const child: StackState = {
+      ...record(),
+      stackName: 'Root~Kid',
+      stackInstanceId: '11111111-2222-4333-8444-555555555555',
+      stackIdFromInstance: true,
+      migratedStackName: 'Src-Kid-1ABCDEFGHIJK',
+    };
+    await recordImportedOutputs(
+      {
+        stateBackend: backend(record()) as never,
+        lockManager: lockManager() as never,
+        providerRegistry: registry() as never,
+        exportIndexStore: undefined,
+        logger: { warn: vi.fn(), debug: vi.fn() },
+      },
+      'Root~Kid',
+      REGION,
+      template({ Value: { 'Fn::Sub': '${AWS::StackName}|out' } } as TemplateOutput),
+      child,
+      null
+    );
+    expect(child.outputs['Out']).toBe('Src-Kid-1ABCDEFGHIJK|out');
+  });
 });

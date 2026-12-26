@@ -217,6 +217,11 @@ cdkd/<parent>~<child>~<grandchild>/<region>/state.json
 It sets Retain on every resource at every depth. Deleting the parent
 CloudFormation stack then removes the child stack records with it.
 
+Each nested stack keeps its CloudFormation stack name as its `AWS::StackName`,
+so a resource named from it is unchanged on the first `cdkd deploy`. A nested
+stack added to the tree after the migration is named
+`<parent's AWS::StackName>-<logical ID>-<SUFFIX>`, as CloudFormation names it.
+
 Before it writes any state, cdkd compares the nested stacks in the template
 with the ones in AWS. A nested stack that exists on one side only stops the
 import with an error that names the logical ID.

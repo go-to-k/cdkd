@@ -98,6 +98,12 @@ export interface StackState {
    */
   stackIdFromInstance?: true;
 
+  /**
+   * A nested child migrated from CloudFormation: its CloudFormation stack name, which stays its
+   * `AWS::StackName` because its resources were named from it.
+   */
+  migratedStackName?: string;
+
   retiredNameGenerations?: Record<string, number>;
 
   /**
