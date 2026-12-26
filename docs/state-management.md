@@ -379,7 +379,8 @@ edit: `noEchoLeaves`, `noEchoAttributeNames`, `noEchoExactEchoLeaves`, `observed
 `maskedPropertyFingerprints`, `maskedPropertyInputFingerprints`,
 `maskedPropertyReferenceFingerprints`, `maskedPropertySpelledFingerprints`,
 `acceptedCreateOnlyDrops`, `observedBaselineRefusalReason`,
-`referenceProvenance`, `secretNamedAttributes`, and the stack's `conditionVerdicts` and
+`referenceProvenance`, `secretNamedAttributes`, `undeclaredWrittenKeys`,
+`unsettledReplacedKeys`, `attributesReadAfterApply`, and the stack's `conditionVerdicts` and
 `outputReferenceProvenance`. The contributor page
 [State schema internals](state-schema-internals.md#schema-reference) documents
 each one.

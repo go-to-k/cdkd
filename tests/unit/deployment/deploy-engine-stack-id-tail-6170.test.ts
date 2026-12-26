@@ -493,6 +493,35 @@ describe('DeployEngine — a nested child resolves its AWS::StackName to CloudFo
     });
   });
 
+  it('a child migrated from CloudFormation deploys under its recorded CloudFormation name (go-to-k/cdkd#9357)', async () => {
+    const h = buildHarness({
+      currentState: {
+        version: 16,
+        stackName: 'Root~Kid',
+        region: 'us-east-1',
+        resources: {},
+        outputs: {},
+        lastModified: 0,
+        stackInstanceId: INSTANCE_ID,
+        stackIdFromInstance: true,
+        migratedStackName: 'Src-Kid-1ABCDEFGHIJK',
+        parentStack: 'Root',
+        parentLogicalId: 'Kid',
+        parentRegion: 'us-east-1',
+      },
+      engineOptions: {
+        parentStackInfo: { parentStack: 'Root', parentLogicalId: 'Kid', parentRegion: 'us-east-1' },
+      },
+    });
+    await h.engine.deploy('Root~Kid', nestedTemplate);
+    expect(createdProperties(h)).toEqual({
+      Name: 'Src-Kid-1ABCDEFGHIJK',
+      Sub: '/Src-Kid-1ABCDEFGHIJK/p',
+      Id: `arn:aws:cloudformation:us-east-1:123456789012:stack/Src-Kid-1ABCDEFGHIJK/${DERIVED}`,
+    });
+    expect(savedStates(h).at(-1)?.migratedStackName).toBe('Src-Kid-1ABCDEFGHIJK');
+  });
+
   it("a grandchild's prefix is the name its parent engine resolved", async () => {
     const h = buildHarness({
       engineOptions: {

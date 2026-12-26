@@ -85,6 +85,7 @@ export function stackInstanceIdCarriedFrom(
         StackState,
         | 'stackInstanceId'
         | 'stackIdFromInstance'
+        | 'migratedStackName'
         | 'retiredNameGenerations'
         | 'supersededResources'
         | 'pendingMovesOut'
@@ -101,6 +102,7 @@ export function stackInstanceIdCarriedFrom(
   StackState,
   | 'stackInstanceId'
   | 'stackIdFromInstance'
+  | 'migratedStackName'
   | 'retiredNameGenerations'
   | 'supersededResources'
   | 'pendingMovesOut'
@@ -115,6 +117,9 @@ export function stackInstanceIdCarriedFrom(
     ...(previous?.stackInstanceId !== undefined && { stackInstanceId: previous.stackInstanceId }),
     ...(previous?.stackIdFromInstance !== undefined && {
       stackIdFromInstance: previous.stackIdFromInstance,
+    }),
+    ...(previous?.migratedStackName !== undefined && {
+      migratedStackName: previous.migratedStackName,
     }),
     ...(previous?.retiredNameGenerations !== undefined && {
       retiredNameGenerations: previous.retiredNameGenerations,

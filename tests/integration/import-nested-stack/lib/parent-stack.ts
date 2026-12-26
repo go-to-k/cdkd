@@ -14,6 +14,12 @@ class ChildNestedStack extends cdk.NestedStack {
     });
     (this.param.node.defaultChild as cdk.CfnResource).overrideLogicalId('ChildParam');
 
+    // go-to-k/cdkd#9357: named from the child's own AWS::StackName.
+    const nameParam = new ssm.StringParameter(this, 'ChildNameParam', {
+      stringValue: cdk.Stack.of(this).stackName,
+    });
+    (nameParam.node.defaultChild as cdk.CfnResource).overrideLogicalId('ChildNameParam');
+
     const violation = String(this.node.tryGetContext('cdkdImportNestedViolation') ?? '');
     if (violation === 'undeclared' || violation === 'required') {
       const bad = new ssm.CfnParameter(this, 'ChildViolation', { type: 'String', value: 'x' });

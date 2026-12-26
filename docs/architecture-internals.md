@@ -500,11 +500,18 @@ the `getatt-construct-*.ts` per-type handlers, `cross-stack.ts`, `cfn-fallback.t
   shape, `<parent's AWS::StackName>-<row logical id>-<SUFFIX>`, its 12-character
   suffix derived from the child's `stackInstanceId` (from its record name on a
   legacy child), cut to 128 characters at the prefix; its `AWS::StackId` embeds
-  that name. The state record keeps `<parent>~<logicalId>`
+  that name. A child migrated from CloudFormation keeps its CloudFormation name,
+  recorded as `migratedStackName`. The state record keeps `<parent>~<logicalId>`
 - `AWS::URLSuffix`: Derived from the region (`amazonaws.com` /
   `amazonaws.com.cn` / `c2s.ic.gov` / `sc2s.sgov.gov` / `cloud.adc-e.uk` /
   `csp.hci.ic.gov` / `amazonaws.eu`) — issues #1730 / #1764
 - `AWS::NoValue`: For conditional property omission
+- `AWS::NotificationARNs`: an empty list; cdkd sends no notification ARNs
+
+Each value comes from `src/deployment/intrinsic-resolver/pseudo-parameter-values.ts`.
+The ratchet in `tests/unit/deployment/pseudo-parameter-values-9324.test.ts`
+refuses a new src site that derives one on its own and lists, with a reason,
+the sites still allowed (#9324).
 
 ## Cloud Control updates and write-only properties
 

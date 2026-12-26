@@ -92,9 +92,10 @@ provider.
 
 ### Pseudo parameters
 
-All seven pseudo parameters are supported: `AWS::AccountId`, `AWS::Region`,
-`AWS::Partition`, `AWS::StackId`, `AWS::StackName`, `AWS::URLSuffix` and
-`AWS::NoValue`. The partition and the URL suffix are derived from the region.
+Every pseudo parameter is supported: `AWS::AccountId`, `AWS::Region`,
+`AWS::Partition`, `AWS::StackId`, `AWS::StackName`, `AWS::URLSuffix`,
+`AWS::NoValue` and `AWS::NotificationARNs`, which is an empty list. The
+partition and the URL suffix are derived from the region.
 
 ### Cross-stack references
 

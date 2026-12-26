@@ -1,8 +1,9 @@
 /**
  * Every CloudFormation pseudo parameter, in every context a stack is deployed in, gets the value
  * CloudFormation would give it, never a cdkd-internal name (#9324). The cases are generated from
- * `PSEUDO_PARAMETER_NAMES` x `CONTEXTS`; a context whose stack identity depends on the nested
- * stack name helper (#9320) is pending for `AWS::StackName` / `AWS::StackId`.
+ * `PSEUDO_PARAMETER_NAMES` x `CONTEXTS`, through every consumer that gives a value: the deploy and
+ * diff resolver, `cdkd state refresh-observed --accept-refused`, `cdkd diff`'s export taint and the
+ * `cdkd local` bags.
  *
  * The last block is the ratchet: a src file that gives a pseudo parameter a value on its own,
  * outside the entry point and the sites listed below, fails it.
@@ -40,15 +41,40 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => ({
 import {
   PSEUDO_PARAMETER_NAMES,
   type PseudoParameterName,
+  pseudoParameterBag,
   pseudoParameterValue,
   resolvePseudoParameterValue,
+  substitutePseudoParameters,
 } from '../../../src/deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import {
   IntrinsicFunctionResolver,
   resetAccountInfoCache,
 } from '../../../src/deployment/intrinsic-function-resolver.js';
 import type { ResolverContext } from '../../../src/deployment/intrinsic-resolver/context.js';
-import { stackIdTailFromInstanceId } from '../../../src/state/stack-id-tail.js';
+import { stackIdTailFromInstanceId, stackIdTailOf } from '../../../src/state/stack-id-tail.js';
+import {
+  resolvedChildStackName,
+  resolvedStackNameFrom,
+  stackNameResolverFor,
+} from '../../../src/state/nested-stack-name.js';
+import {
+  pseudoStackName,
+  resolvePseudoParameter,
+} from '../../../src/deployment/intrinsic-resolver/functions/pseudo-parameter.js';
+import { stackIdArn } from '../../../src/deployment/intrinsic-resolver/stack-id-arn.js';
+import {
+  effectiveAccountInfoRegion,
+  getAccountInfo,
+} from '../../../src/deployment/intrinsic-resolver/support.js';
+import { judgeAcceptRefused } from '../../../src/cli/commands/state-refresh-observed.js';
+import { markAppProducerTaint } from '../../../src/cli/commands/diff-recursive/cross-stack-taint.js';
+import { CrossStackPreview } from '../../../src/analyzer/cross-stack-preview.js';
+import { derivePseudoParametersFromRegion } from '../../../src/local/intrinsic-image.js';
+import { derivePseudoParametersFromRegion as upstreamPseudoParameters } from 'cdk-local/internal';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import { engineResolvedStackName } from '../../../src/deployment/deploy-engine/resolved-stack-name.js';
+import { recordInheritedPseudoParameterValues } from '../../../src/deployment/intrinsic-resolver/parameter-secrets.js';
+import { pseudoBindingOf } from '../../../src/deployment/secret-redaction/nested-stack/pseudo-parameters.js';
 import { AWS_NO_VALUE } from '../../../src/deployment/intrinsic-resolver/ref-values.js';
 import { expandMacros } from '../../../src/synthesis/macro-expander.js';
 import { resolvePseudoParameterIntrinsics } from '../../../src/cli/commands/import.js';
@@ -170,6 +196,47 @@ const CONTEXTS: readonly Context[] = [
 
 const STACK_IDENTITY: ReadonlySet<PseudoParameterName> = new Set(['AWS::StackName', 'AWS::StackId']);
 
+/** The state records a deploy reads a stack's identity from; each holds its own instance id. */
+const RECORDS: Readonly<Record<string, { stackInstanceId: string; stackIdFromInstance: true }>> = {
+  MyStack: { stackInstanceId: INSTANCE_ID, stackIdFromInstance: true },
+  'MyStack~Child': { stackInstanceId: '0b6f3a7e-2c1d-4e5f-8a9b-1c2d3e4f5a6b', stackIdFromInstance: true },
+  'MyStack~Child~Leaf': {
+    stackInstanceId: '9e8d7c6b-5a4f-4e3d-9c2b-1a0f9e8d7c6b',
+    stackIdFromInstance: true,
+  },
+};
+const recordOf = (recordName: string) => RECORDS[recordName];
+
+/** CloudFormation's name for the context's stack, built from #9320's derivation by hand. */
+function expectedStackName(context: Context): string {
+  if (context.nestedDepth === 0) return 'MyStack';
+  const child = resolvedChildStackName('MyStack', 'Child', RECORDS['MyStack~Child'], 'MyStack~Child');
+  if (context.nestedDepth === 1) return child;
+  return resolvedChildStackName(child, 'Leaf', RECORDS['MyStack~Child~Leaf'], 'MyStack~Child~Leaf');
+}
+
+function expectedTail(context: Context): string {
+  return stackIdTailFromInstanceId(RECORDS[context.recordName]!.stackInstanceId);
+}
+
+/** The resolver context a deploy hands the stack: the record name plus its resolved identity. */
+function resolverContextFor(
+  context: Context,
+  template: Record<string, unknown>,
+  readRecord: (recordName: string) => unknown = recordOf
+): ResolverContext {
+  const own = RECORDS[context.recordName];
+  return {
+    template: template as never,
+    resources: {},
+    stackName: context.recordName,
+    stackIdTail: () => stackIdTailOf(own, context.recordName),
+    ...(context.nestedDepth > 0 && {
+      resolvedStackName: stackNameResolverFor(context.recordName, own, readRecord as never),
+    }),
+  };
+}
+
 function cfnClientFor(apply: Transform, region: string) {
   let processed: unknown;
   const send = vi.fn(async (cmd: { constructor: { name: string }; input: Record<string, unknown> }) => {
@@ -210,7 +277,8 @@ function templateReading(name: PseudoParameterName): Record<string, unknown> {
 async function deployedProperties(
   name: PseudoParameterName,
   context: Context,
-  region: string
+  region: string,
+  readRecord?: (recordName: string) => unknown
 ): Promise<Record<string, unknown>> {
   let template = templateReading(name);
   if (context.transform !== undefined) {
@@ -225,12 +293,7 @@ async function deployedProperties(
       }
     )) as unknown as Record<string, unknown>;
   }
-  const resolverContext: ResolverContext = {
-    template: template as never,
-    resources: {},
-    stackName: context.recordName,
-    stackIdTail: () => stackIdTailFromInstanceId(INSTANCE_ID),
-  };
+  const resolverContext = resolverContextFor(context, template, readRecord);
   const resources = template['Resources'] as Record<string, { Properties: unknown }>;
   return (await new IntrinsicFunctionResolver(region).resolve(
     resources['R']!.Properties,
@@ -239,7 +302,13 @@ async function deployedProperties(
 }
 
 /** CloudFormation's shape for each parameter, given the region the stack deploys in. */
-function expectCfnShape(name: PseudoParameterName, value: unknown, region: string, stackName: string): void {
+function expectCfnShape(
+  name: PseudoParameterName,
+  value: unknown,
+  region: string,
+  stackName: string,
+  tail: string
+): void {
   const canonical = canonicalizeRegion(region);
   const { partition, urlSuffix } = derivePartitionAndUrlSuffix(canonical);
   const text = JSON.stringify(value) ?? '';
@@ -269,7 +338,7 @@ function expectCfnShape(name: PseudoParameterName, value: unknown, region: strin
         )
       );
       expect(value).toBe(
-        `arn:${partition}:cloudformation:${canonical}:${ACCOUNT}:stack/${stackName}/${DERIVED_TAIL}`
+        `arn:${partition}:cloudformation:${canonical}:${ACCOUNT}:stack/${stackName}/${tail}`
       );
       break;
     case 'AWS::NotificationARNs':
@@ -284,19 +353,26 @@ describe('every pseudo parameter in every context gets the value CloudFormation 
   for (const context of CONTEXTS) {
     describe(context.label, () => {
       for (const name of PSEUDO_PARAMETER_NAMES) {
-        if (context.nestedDepth > 0 && STACK_IDENTITY.has(name)) {
-          it.todo(`${name}: CloudFormation's nested stack name and ID, from the #9320 helper`);
-          continue;
-        }
         it(`${name}`, async () => {
           for (const region of REGIONS) {
-            const props = await deployedProperties(name, context, region);
+            resetAccountInfoCache();
+            stsSend.mockClear();
+            const reads: string[] = [];
+            const props = await deployedProperties(name, context, region, (recordName) => {
+              reads.push(recordName);
+              return recordOf(recordName);
+            });
+            // Laziness: no STS call and no ancestor read for a value that does not need one.
+            if (name !== 'AWS::AccountId' && name !== 'AWS::StackId') {
+              expect(stsSend).not.toHaveBeenCalled();
+            }
+            if (!STACK_IDENTITY.has(name)) expect(reads).toEqual([]);
             if (name === 'AWS::NoValue') {
               expect(Object.hasOwn(props, 'V')).toBe(false);
               continue;
             }
-            expectCfnShape(name, props['V'], region, 'MyStack');
-            if (Object.hasOwn(props, 'S')) expect(props['S']).toBe(`x-${props['V'] as string}-y`);
+            expectCfnShape(name, props['V'], region, expectedStackName(context), expectedTail(context));
+            if (name !== 'AWS::NotificationARNs') expect(props['S']).toBe(`x-${props['V'] as string}-y`);
           }
         });
       }
@@ -421,6 +497,248 @@ describe('the entry point', () => {
   });
 });
 
+/** The deploy resolver before it moved onto the entry point, transcribed. */
+async function legacyResolvePseudoParameter(
+  resolver: IntrinsicFunctionResolver,
+  name: string,
+  context: ResolverContext
+): Promise<unknown> {
+  switch (name) {
+    case 'AWS::Region':
+      return effectiveAccountInfoRegion(resolver.resolverRegion);
+    case 'AWS::AccountId':
+      return (await getAccountInfo(resolver.resolverRegion)).accountId;
+    case 'AWS::Partition':
+      return derivePartitionAndUrlSuffix(effectiveAccountInfoRegion(resolver.resolverRegion)).partition;
+    case 'AWS::StackName':
+      return (await pseudoStackName(context)) ?? 'UnknownStack';
+    case 'AWS::StackId':
+      return stackIdArn(resolver, {
+        resolveStackName: () => pseudoStackName(context),
+        stackIdTail: context.stackIdTail,
+        stackIdOverride: context.stackIdOverride,
+      });
+    case 'AWS::URLSuffix':
+      return derivePartitionAndUrlSuffix(resolver.resolverRegion).urlSuffix;
+    case 'AWS::NotificationARNs':
+      return [];
+    case 'AWS::NoValue':
+      return AWS_NO_VALUE;
+    default:
+      return undefined;
+  }
+}
+
+describe('already-deployed stacks keep their values byte for byte', () => {
+  it('the deploy resolver gives what it gave before, in every context, region and stack id form', async () => {
+    let compared = 0;
+    for (const context of CONTEXTS) {
+      for (const region of [...REGIONS, 'us-iso-east-1', 'eusc-de-east-1']) {
+        for (const form of ['derived', 'legacy', 'override'] as const) {
+          for (const name of [...PSEUDO_PARAMETER_NAMES, 'AWS::Unknown', 'MyBucket']) {
+            const base = resolverContextFor(context, { Resources: {} });
+            const ctx: ResolverContext = {
+              ...base,
+              ...(form === 'legacy' && { stackIdTail: () => undefined }),
+              ...(form === 'override' && {
+                stackIdOverride: () => `arn:aws:cloudformation:${region}:${ACCOUNT}:stack/Signal/x`,
+              }),
+            };
+            const resolver = new IntrinsicFunctionResolver(region);
+            const before = await legacyResolvePseudoParameter(resolver, name, ctx);
+            if (before === undefined) {
+              expect(await resolvePseudoParameter(resolver, name, ctx)).toBeUndefined();
+              continue;
+            }
+            const after = await resolver.resolve({ Ref: name }, ctx);
+            if (name === 'AWS::NoValue') expect(after).toBe(AWS_NO_VALUE);
+            else expect(after).toEqual(before);
+            compared++;
+          }
+        }
+      }
+    }
+    expect(compared).toBe(CONTEXTS.length * 7 * 3 * PSEUDO_PARAMETER_NAMES.length);
+  });
+
+  it("a nested child's name has CloudFormation's <Parent>-<LogicalId>-<SUFFIX> shape", () => {
+    expect(resolvedStackNameFrom('MyStack~Child', recordOf)).toMatch(/^MyStack-Child-[0-9A-Z]{12}$/);
+    expect(resolvedStackNameFrom('MyStack~Child~Leaf', recordOf)).toMatch(
+      /^MyStack-Child-[0-9A-Z]{12}-Leaf-[0-9A-Z]{12}$/
+    );
+    for (const context of CONTEXTS) {
+      expect(expectedStackName(context)).toBe(resolvedStackNameFrom(context.recordName, recordOf));
+    }
+  });
+});
+
+describe("the deploy engine's own wiring of a nested child's identity", () => {
+  const depth1 = { parentStack: 'MyStack', parentLogicalId: 'Child', parentRegion: 'us-east-1' };
+  const depth2 = {
+    parentStack: 'MyStack~Child',
+    parentLogicalId: 'Leaf',
+    parentRegion: 'us-east-1',
+    parentResolvedStackName: () =>
+      engineResolvedStackName(depth1, RECORDS['MyStack~Child'], 'MyStack~Child'),
+  };
+
+  it('resolves StackName and StackId to what the generated cases expect', async () => {
+    for (const context of CONTEXTS.filter((c) => c.nestedDepth > 0)) {
+      const parent = context.nestedDepth === 1 ? depth1 : depth2;
+      const own = RECORDS[context.recordName];
+      const ctx: ResolverContext = {
+        template: { Resources: {} } as never,
+        resources: {},
+        stackName: context.recordName,
+        stackIdTail: () => stackIdTailOf(own, context.recordName),
+        resolvedStackName: () => engineResolvedStackName(parent, own, context.recordName),
+      };
+      for (const region of REGIONS) {
+        const resolver = new IntrinsicFunctionResolver(region);
+        const name = await resolver.resolve({ Ref: 'AWS::StackName' }, ctx);
+        const id = await resolver.resolve({ Ref: 'AWS::StackId' }, ctx);
+        expectCfnShape('AWS::StackName', name, region, expectedStackName(context), expectedTail(context));
+        expectCfnShape('AWS::StackId', id, region, expectedStackName(context), expectedTail(context));
+      }
+    }
+  });
+});
+
+describe('every other consumer gives the same value', () => {
+  const refused = {
+    physicalId: 'fn',
+    resourceType: 'AWS::Lambda::Function',
+    observedBaselineRefused: true as const,
+    observedBaselineRefusalReason: 'unverifiable-parameter' as const,
+  };
+  const templateOf = (value: unknown) => ({
+    Resources: { Fn: { Type: 'AWS::Lambda::Function', Properties: { Description: value } } },
+  });
+
+  it('cdkd state refresh-observed --accept-refused proves each value CloudFormation gives', () => {
+    for (const context of CONTEXTS.filter((c) => c.transform === undefined)) {
+      for (const stateRegion of REGIONS) {
+        const region = canonicalizeRegion(stateRegion);
+        const { partition, urlSuffix } = derivePartitionAndUrlSuffix(region);
+        const stackName = expectedStackName(context);
+        const expected: Partial<Record<PseudoParameterName, string>> = {
+          'AWS::Region': region,
+          'AWS::Partition': partition,
+          'AWS::URLSuffix': urlSuffix,
+          'AWS::AccountId': ACCOUNT,
+          'AWS::StackName': stackName,
+        };
+        const judge = (name: string, recorded: string) =>
+          judgeAcceptRefused({ ...refused, properties: { Description: recorded } }, 'Fn', templateOf({ Ref: name }), {
+            stackName: context.recordName,
+            ...(context.nestedDepth > 0 && { resolvedStackName: stackName }),
+            region: stateRegion,
+            resources: {},
+          });
+        for (const name of PSEUDO_PARAMETER_NAMES) {
+          const value = expected[name];
+          if (value === undefined) {
+            // The record does not give it: unprovable, never a guess, whatever the record holds.
+            for (const recorded of ['x', '', '[]', `arn:aws:cloudformation:${region}:${ACCOUNT}:stack/${stackName}/x`]) {
+              const verdict = judge(name, recorded);
+              expect(verdict.ok, `${name} ${recorded}`).toBe(false);
+              expect(verdict.ok ? '' : verdict.reason).toMatch(/cannot work out from the state records/);
+            }
+            continue;
+          }
+          expect(judge(name, value), `${context.label} ${name}`).toEqual({ ok: true, legacy: false });
+          expect(judge(name, `${value}x`).ok, name).toBe(false);
+          if (name === 'AWS::StackName') expect(judge(name, context.recordName).ok).toBe(context.nestedDepth === 0);
+          // A mis-cased state key: the deploy folded the region, so only the folded spelling is proven.
+          if (name === 'AWS::Region' && stateRegion !== region) expect(judge(name, stateRegion).ok).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("cdkd diff's export taint names an export by the stack's own AWS::StackName", () => {
+    const preview = new CrossStackPreview();
+    preview.markTainted('Up', 'U', 'up-export', []);
+    markAppProducerTaint(preview, [
+      {
+        stackName: 'Relay',
+        template: {
+          Resources: {},
+          Outputs: {
+            Named: { Value: { 'Fn::ImportValue': 'up-export' }, Export: { Name: { 'Fn::Sub': '${AWS::StackName}-again' } } },
+          },
+        } as unknown as CloudFormationTemplate,
+      },
+    ]);
+    expect(preview.exportTainted('us-east-1', 'Relay-again')).toBe(true);
+    expect(preview.exportTainted('us-east-1', 'Other-again')).toBe(false);
+  });
+
+  it("a nested child's secret re-read binds the parent's Region, Partition, URLSuffix and, when read, AccountId", async () => {
+    const reread = {
+      Resources: {
+        R: { Properties: { V: { 'Fn::Select': [0, [{ 'Fn::Sub': '${AWS::AccountId}' }]] } } },
+      },
+    };
+    for (const region of REGIONS) {
+      for (const template of [{ Resources: {} }, reread]) {
+        resetAccountInfoCache();
+        stsSend.mockClear();
+        const inherited = new Map([['secret-plaintext', '{{resolve:secretsmanager:s}}']]);
+        await recordInheritedPseudoParameterValues(new IntrinsicFunctionResolver(region), inherited, template);
+        const bound = pseudoBindingOf(inherited);
+        const canonical = canonicalizeRegion(region);
+        const { partition, urlSuffix } = derivePartitionAndUrlSuffix(canonical);
+        expect(bound('AWS::Region')).toEqual({ value: canonical });
+        expect(bound('AWS::Partition')).toEqual({ value: partition });
+        expect(bound('AWS::URLSuffix')).toEqual({ value: urlSuffix });
+        if (template === reread) {
+          expect(bound('AWS::AccountId')).toEqual({ value: ACCOUNT });
+        } else {
+          expect(bound('AWS::AccountId')).toBeUndefined();
+          expect(stsSend).not.toHaveBeenCalled();
+        }
+        for (const name of ['AWS::StackName', 'AWS::StackId', 'AWS::NotificationARNs', 'AWS::NoValue']) {
+          expect(bound(name)).toBeUndefined();
+        }
+      }
+    }
+  });
+
+  it('substitutes only placeholders the stack gives a string for', () => {
+    const stack = { region: 'EU-WEST-1', stackName: 'S' };
+    expect(substitutePseudoParameters('${AWS::StackName}-${AWS::Region}-${AWS::URLSuffix}', stack)).toBe(
+      'S-eu-west-1-amazonaws.com'
+    );
+    for (const text of ['${AWS::AccountId}', '${AWS::StackId}', '${AWS::NotificationARNs}', '${AWS::NoValue}', '${!AWS::StackName}', '${Other}']) {
+      expect(substitutePseudoParameters(text, stack)).toBe(text);
+    }
+    expect(substitutePseudoParameters('${AWS::StackName}', {})).toBe('${AWS::StackName}');
+  });
+
+  it("cdkd local's bags hold the entry point's values, and what cdk-local's own derivation gave", () => {
+    for (const region of [...REGIONS, 'us-isob-east-1', 'eu-isoe-west-1', '']) {
+      for (const accountId of [ACCOUNT, undefined]) {
+        const bag = pseudoParameterBag({ region, accountId });
+        const canonical = canonicalizeRegion(region);
+        expect(bag).toEqual({
+          ...(accountId !== undefined && { accountId }),
+          region: canonical,
+          ...(region !== '' && {
+            partition: pseudoParameterValue('AWS::Partition', { region }),
+            urlSuffix: pseudoParameterValue('AWS::URLSuffix', { region }),
+          }),
+        });
+        expect(derivePseudoParametersFromRegion(region, accountId)).toEqual(
+          upstreamPseudoParameters(canonical, accountId)
+        );
+      }
+    }
+    expect(pseudoParameterBag({})).toEqual({});
+    expect(derivePseudoParametersFromRegion(undefined)).toBeUndefined();
+  });
+});
+
 const SRC = join(__dirname, '../../../src');
 const PSEUDO = '(?:StackName|StackId|Region|AccountId|Partition|URLSuffix|NotificationARNs|NoValue)';
 /** Each is a shape that maps a pseudo parameter's name to a value. */
@@ -441,20 +759,24 @@ const VALUE_SHAPES: ReadonlyArray<{ shape: string; pattern: RegExp }> = [
   },
   { shape: 'object key', pattern: new RegExp(`(?<!case\\s{1,8})'AWS::${PSEUDO}'\\s*:`) },
   { shape: 'placeholder constant', pattern: new RegExp(`=\\s*'\\$\\{AWS::${PSEUDO}\\}'`) },
+  // cdk-local's pseudo parameter bag, filled field by field or by cdk-local's own derivation.
+  { shape: 'bag field', pattern: /\burlSuffix:\s*(?!string\b)[A-Za-z_$]/ },
+  // Shorthand in an object literal, not a destructuring `const { urlSuffix } = ...`.
+  { shape: 'partition spread', pattern: /\.\.\.\s*derivePartitionAndUrlSuffix\(/ },
+  { shape: 'bag shorthand', pattern: /(?:(?<!\$)\{|,)\s*urlSuffix\s*[,}](?!\s*(?:=|of\b))/ },
+  { shape: 'placeholder replace', pattern: new RegExp(`\\.replace(?:All)?\\(\\s*'\\$\\{AWS::${PSEUDO}\\}'`) },
+  {
+    shape: 'equality ternary',
+    pattern: new RegExp(`===\\s*'AWS::(?!NoValue')${PSEUDO}'\\s*\\?(?!\\s*(?:true|false)\\b)`),
+  },
+  { shape: 'upstream bag', pattern: /derivePseudoParametersFromRegion\b[^;]*from\s+'cdk-local/ },
 ];
 
-/**
- * Sites allowed a value-giving shape. Held sites move onto the entry point once #9320 merges, and
- * leave this list then.
- */
+/** Sites allowed a value-giving shape. A held site moves onto the entry point and leaves the list. */
 const ALLOWED: Readonly<Record<string, string>> = {
   'deployment/intrinsic-resolver/pseudo-parameter-values.ts': 'the entry point',
-  'deployment/intrinsic-resolver/functions/pseudo-parameter.ts': 'held by #9320: the deploy resolver',
-  'cli/commands/state-refresh-observed.ts': 'held by #9320',
-  'cli/commands/scrub/stack-rewrite.ts': 'held by #9320',
-  'cli/commands/diff-recursive/cross-stack-taint.ts': 'held by #9320',
-  'deployment/intrinsic-resolver/parameter-secrets.ts':
-    'held by an open PR; its values come from resolvePseudoParameter',
+  'cli/commands/scrub/stack-rewrite.ts': 'held by open PR #9185',
+  'utils/aws-partition.ts': 'the partition table the entry point derives Partition and URLSuffix from',
   'synthesis/transient-stack-values.ts': 'gives no value: turns a transient value back into the Ref',
   'assets/asset-redirect.ts': 'folds asset names in the spelling of the asset-manifest region',
   'assets/asset-manifest-loader.ts': 'asset manifest placeholders, a cx-api contract',
@@ -465,6 +787,21 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'local/ecs-task-resolver/role-arn.ts':
     "placeholders cdkd local run-task fills in a task role ARN (local-run-task/stack-account.ts)",
   'provisioning/providers/glue/ids-catalog.ts': 'gives no value: detects a Ref or Sub of the account',
+};
+
+/** A new shape inside an allowed file is a new site too. */
+const ALLOWED_SHAPES: Readonly<Record<string, readonly string[]>> = {
+  'assets/asset-manifest-loader.ts': ['placeholder regex'],
+  'assets/asset-redirect.ts': ['placeholder regex', 'switch case'],
+  'assets/docker-asset-publisher.ts': ['placeholder regex'],
+  'assets/file-asset-publisher.ts': ['placeholder regex'],
+  'cli/commands/scrub/stack-rewrite.ts': ['map entry'],
+  'deployment/intrinsic-resolver/cdk-cross-account-ref.ts': ['placeholder regex', 'placeholder split'],
+  'deployment/intrinsic-resolver/pseudo-parameter-values.ts': ['bag field', 'equality ternary', 'switch case'],
+  'local/ecs-task-resolver/role-arn.ts': ['placeholder constant'],
+  'provisioning/providers/glue/ids-catalog.ts': ['placeholder constant'],
+  'synthesis/transient-stack-values.ts': ['restore target'],
+  'utils/aws-partition.ts': ['bag shorthand'],
 };
 
 function sourceFiles(dir: string): string[] {
@@ -492,11 +829,21 @@ describe('ratchet: no src file gives a pseudo parameter a value on its own', () 
     expect([...(hits.get('local/ecs-task-resolver/role-arn.ts') ?? [])]).toContain(
       'placeholder constant'
     );
+    expect([...(hits.get('deployment/intrinsic-resolver/pseudo-parameter-values.ts') ?? [])]).toContain(
+      'bag field'
+    );
   });
 
   it('finds a value-giving shape only in an allowed file', () => {
     const unlisted = [...hits.keys()].filter((rel) => !Object.hasOwn(ALLOWED, rel));
     expect(unlisted).toEqual([]);
+  });
+
+  it('finds in each allowed file only the shapes it was allowed', () => {
+    const found = Object.fromEntries(
+      Object.keys(ALLOWED).map((rel) => [rel, [...(hits.get(rel) ?? [])].sort()])
+    );
+    expect(found).toEqual(ALLOWED_SHAPES);
   });
 
   it('keeps no allowed file that no longer gives a value', () => {
@@ -515,6 +862,12 @@ describe('ratchet: no src file gives a pseudo parameter a value on its own', () 
       'equality return': "if (name === 'AWS::Region') return region;",
       'object key': "const bag = { 'AWS::Region': region };",
       'placeholder constant': "const ACCOUNT = '${AWS::AccountId}';",
+      'bag field': 'const bag = { region, partition, urlSuffix: parts.urlSuffix };',
+      'upstream bag': "import { derivePseudoParametersFromRegion } from 'cdk-local/internal';",
+      'bag shorthand': 'const bag = { ...(region && { partition, urlSuffix }) };',
+      'partition spread': 'const bag = { region, ...derivePartitionAndUrlSuffix(region) };',
+      'placeholder replace': "text.replaceAll('${AWS::StackName}', stackName)",
+      'equality ternary': "const value = name === 'AWS::Region' ? region : undefined;",
     };
     expect(Object.keys(planted).sort()).toEqual(VALUE_SHAPES.map((s) => s.shape).sort());
     for (const { shape, pattern } of VALUE_SHAPES) expect(pattern.test(planted[shape]!), shape).toBe(true);
@@ -522,6 +875,12 @@ describe('ratchet: no src file gives a pseudo parameter a value on its own', () 
       "if (ref === 'AWS::NoValue') return ABSENT;",
       "if (key === 'Ref' && value === 'AWS::AccountId') return true;",
       "const NAMES = new Set([\n  'AWS::Region',\n  'AWS::Partition',\n]);",
+      'interface Bag { readonly urlSuffix: string; }',
+      'const { partition, urlSuffix } = derivePartitionAndUrlSuffix(region);',
+      'const url = `https://${bucket}.s3.${region}.${urlSuffix}/${key}`;',
+      'for (const { prefix, urlSuffix } of PARTITION_TABLE) {}',
+      "const isStack = ref === 'AWS::StackId' ? true : false;",
+      "import { derivePseudoParametersFromRegion } from '../local/intrinsic-image.js';",
     ]) {
       expect(VALUE_SHAPES.filter(({ pattern }) => pattern.test(detector)), detector).toEqual([]);
     }

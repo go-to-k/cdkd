@@ -624,9 +624,14 @@ describe('a `Resolved …` line sanitizes BEFORE it judges inertness (go-to-k/cd
 
 describe('the pseudo-parameter render keeps its marker, and the premise is driven (#3432)', () => {
   function pseudoParameterCases(): string[] {
-    const source = readResolverFamily();
-    const start = source.search(/(?:private async |export async function )resolvePseudoParameter\(/);
-    expect(start, 'resolvePseudoParameter was renamed or removed').toBeGreaterThan(-1);
+    // The deploy resolver takes every pseudo parameter's value from the entry point (#9324).
+    const source = readFileSync(
+      new URL('../../../src/deployment/intrinsic-resolver/pseudo-parameter-values.ts', import.meta.url),
+      'utf8'
+    );
+    expect(readResolverFamily()).toMatch(/return resolvePseudoParameterValue\(name, \{/);
+    const start = source.search(/export function pseudoParameterValue\(/);
+    expect(start, 'pseudoParameterValue was renamed or removed').toBeGreaterThan(-1);
     const open = source.indexOf('{', source.indexOf(')', start));
     let depth = 0;
     let end = open;

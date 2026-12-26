@@ -4,7 +4,7 @@ import { InvalidArgumentError } from 'commander';
 import { resourcesNamingDeclaredParameter } from '../../analyzer/parameter-dependence.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
-import { derivePartitionAndUrlSuffix } from '../../utils/aws-partition.js';
+import { pseudoParameterValue } from '../../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { displayIdent, STACK_REF_MAX_CODE_POINTS } from '../../utils/display-safe.js';
 import { parseCfnTemplateWithFormat } from '../yaml-cfn.js';
@@ -168,6 +168,8 @@ export interface DeployedShapeContext {
 
 /** Stands for the 12-digit account id, which the record does not give for `AWS::AccountId`. */
 const ACCOUNT = Symbol('account');
+/** No region, partition or stack name can spell it. */
+const ACCOUNT_STAND_IN = '\u0000account';
 type Part = string | typeof ACCOUNT;
 /**
  * MISSING: target not in state yet (a deploy may fix it). `undefined`: unevaluable, and wins over
@@ -324,23 +326,17 @@ function evaluate(node: unknown, stack: DeployedShapeContext): Evaluated {
 }
 
 function reference(name: string, stack: DeployedShapeContext): Evaluated {
-  switch (name) {
-    case 'AWS::Region':
-      return [stack.region];
-    case 'AWS::Partition':
-      return [derivePartitionAndUrlSuffix(stack.region).partition];
-    case 'AWS::URLSuffix':
-      return [derivePartitionAndUrlSuffix(stack.region).urlSuffix];
-    case 'AWS::AccountId':
-      return [ACCOUNT];
-    case 'AWS::StackName': {
-      const name =
+  if (name.startsWith('AWS::')) {
+    const value = pseudoParameterValue(name, {
+      region: stack.region,
+      accountId: ACCOUNT_STAND_IN,
+      stackName:
         stack.resolvedStackName ??
-        (isNestedRecordName(stack.stackName) ? undefined : stack.stackName);
-      return name === undefined ? undefined : [name];
-    }
+        (isNestedRecordName(stack.stackName) ? undefined : stack.stackName),
+    });
+    if (value === ACCOUNT_STAND_IN) return [ACCOUNT];
+    return typeof value === 'string' ? [value] : undefined;
   }
-  if (name.startsWith('AWS::')) return undefined;
   if (!Object.hasOwn(stack.resources, name)) return MISSING;
   const physicalId: unknown = stack.resources[name]?.physicalId;
   return typeof physicalId === 'string' ? [physicalId] : undefined;

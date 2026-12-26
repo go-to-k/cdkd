@@ -1,5 +1,5 @@
-import { canonicalizeRegion } from '../utils/aws-partition.js';
-import { derivePseudoParametersFromRegion as derivePseudoParametersFromRegionUpstream } from 'cdk-local/internal';
+import type { PseudoParameters } from 'cdk-local';
+import { pseudoParameterBag } from '../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 
 export {
   formatSameStackRepoGap,
@@ -8,13 +8,11 @@ export {
   type ImageResolutionContext,
 } from 'cdk-local/internal';
 
-/**
- * Canonicalize the input region: cdk-local echoes it unfolded into `${AWS::Region}`, which
- * misspells ARNs when upper-cased.
- */
+/** cdk-local echoes its input into `${AWS::Region}` unfolded, so the bag comes from cdkd's values. */
 export function derivePseudoParametersFromRegion(
   region: string | undefined,
   accountId?: string
-): ReturnType<typeof derivePseudoParametersFromRegionUpstream> {
-  return derivePseudoParametersFromRegionUpstream(canonicalizeRegion(region), accountId);
+): PseudoParameters | undefined {
+  if (!region) return undefined;
+  return pseudoParameterBag({ region, accountId });
 }
