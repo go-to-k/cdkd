@@ -9,7 +9,11 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import fc from 'fast-check';
 import { isDeepStrictEqual } from 'node:util';
 import { DescribeEventBusCommand } from '@aws-sdk/client-eventbridge';
-import { GetFunctionCommand, GetFunctionRecursionConfigCommand } from '@aws-sdk/client-lambda';
+import {
+  GetFunctionCommand,
+  GetFunctionRecursionConfigCommand,
+  GetRuntimeManagementConfigCommand,
+} from '@aws-sdk/client-lambda';
 
 const mockEventBridgeSend = vi.fn();
 const mockLambdaSend = vi.fn();
@@ -34,6 +38,9 @@ const { sanitizeDeadLetterConfig } = await import(
 );
 const { stampRemovalShownKeys, stampSdkRemovalShownKeys } = await import(
   '../../../src/deployment/deploy-engine/removal-shown-keys.js'
+);
+const { buildReadCurrentStateContext, compareDriftReadback } = await import(
+  '../../../src/cli/commands/drift/compare.js'
 );
 const { deploySentKeys, sentUnshownDriftKeys } = await import(
   '../../../src/cli/commands/drift/revert-deploy-sent.js'
@@ -230,18 +237,21 @@ function lambdaRecord(over: Partial<ResourceState>): ResourceState {
   return { physicalId: FN, resourceType: LAMBDA, properties: {}, ...over };
 }
 
-async function readFunction(configuration: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function readFunction(
+  configuration: Record<string, unknown>,
+  unreadKeys?: Set<string>
+): Promise<Record<string, unknown>> {
   mockLambdaSend.mockImplementation(async (command: unknown) => {
     if (command instanceof GetFunctionCommand) {
       return { Configuration: { FunctionName: FN, ...configuration }, Tags: {} };
     }
     if (command instanceof GetFunctionRecursionConfigCommand) return { RecursiveLoop: 'Terminate' };
+    if (command instanceof GetRuntimeManagementConfigCommand) return { UpdateRuntimeOn: 'Auto' };
     return {};
   });
-  return (await new LambdaFunctionProvider().readCurrentState(FN, 'Fn', LAMBDA)) as Record<
-    string,
-    unknown
-  >;
+  return (await new LambdaFunctionProvider().readCurrentState(FN, 'Fn', LAMBDA, {}, {
+    ...(unreadKeys && { unreadKeys }),
+  })) as Record<string, unknown>;
 }
 
 /** What GetFunction reports once every removal a Lambda update sends has applied. */
@@ -249,6 +259,7 @@ const RESET_FUNCTION = {
   Timeout: 3,
   MemorySize: 128,
   Description: '',
+  Architectures: ['x86_64'],
   TracingConfig: { Mode: 'PassThrough' },
   EphemeralStorage: { Size: 512 },
   SnapStart: { ApplyOn: 'None', OptimizationStatus: 'Off' },
@@ -260,7 +271,9 @@ describe('a Lambda read after its Environment removal (go-to-k/cdkd#9359)', () =
   const prior = lambdaRecord({ properties: { Environment: { Variables: { A: '1' } } } });
 
   it('records no removal for a function with no environment, and the revert goes ahead', async () => {
-    const observed = await readFunction({});
+    const unread = new Set<string>();
+    const observed = await readFunction({}, unread);
+    expect(unread.size).toBe(0);
     const record = lambdaRecord({ observedProperties: observed });
     stampSdkRemovalShownKeys(record, prior, observed, new LambdaFunctionProvider());
     expect(record.sdkRemovalShownKeys).toBeUndefined();
@@ -273,9 +286,13 @@ describe('a Lambda read after its Environment removal (go-to-k/cdkd#9359)', () =
   });
 
   it('still records it when GetFunction could not return the variables', async () => {
-    const observed = await readFunction({
-      Environment: { Error: { ErrorCode: 'KMSAccessDeniedException', Message: 'denied' } },
-    });
+    const unread = new Set<string>();
+    const observed = await readFunction(
+      { Environment: { Error: { ErrorCode: 'KMSAccessDeniedException', Message: 'denied' } } },
+      unread
+    );
+    // Drift then compares Environment as not read, so no revert sends what it could not see.
+    expect([...unread]).toEqual(['Environment']);
     expect(observed['Environment']).toEqual({
       Variables: {},
       Error: { ErrorCode: 'KMSAccessDeniedException' },
@@ -288,6 +305,50 @@ describe('a Lambda read after its Environment removal (go-to-k/cdkd#9359)', () =
       { path: 'Environment.Variables.OOB', stateValue: undefined, awsValue: 'x' },
     ] as DriftedOutcome['changes'];
     expect(sentUnshownDriftKeys(record, outcomeOf(record, changes, aws))).toEqual(['Environment']);
+  });
+
+  it('leaves an environment GetFunction could not return out of a later drift and its revert', async () => {
+    const baseline = await readFunction({});
+    const record = lambdaRecord({
+      properties: { FunctionName: FN },
+      observedProperties: baseline,
+    });
+    const readContext = buildReadCurrentStateContext({ resources: { Fn: record } }, 'Fn');
+    const aws = (await new LambdaFunctionProvider().readCurrentState(FN, 'Fn', LAMBDA, {}, readContext)) as Record<string, unknown>;
+    expect(aws['Environment']).toEqual({ Variables: {} });
+    mockLambdaSend.mockImplementation(async (command: unknown) => {
+      if (command instanceof GetFunctionCommand) {
+        return {
+          Configuration: { FunctionName: FN, Environment: { Error: { ErrorCode: 'KMSAccessDeniedException' } } },
+          Tags: {},
+        };
+      }
+      if (command instanceof GetFunctionRecursionConfigCommand) return { RecursiveLoop: 'Terminate' };
+      return {};
+    });
+    const failedContext = buildReadCurrentStateContext({ resources: { Fn: record } }, 'Fn');
+    const failed = (await new LambdaFunctionProvider().readCurrentState(FN, 'Fn', LAMBDA, {}, failedContext)) as Record<string, unknown>;
+    const outcomes: Array<Record<string, unknown>> = [];
+    await compareDriftReadback({
+      region: 'us-east-1',
+      resolvePrincipalUniqueId: async () => undefined,
+      outcomes,
+      logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn(), error: vi.fn() },
+      secretResolvers: {},
+      producerRegions: new Map(),
+      stackSecretNames: new Map(),
+      logicalId: 'Fn',
+      resource: record,
+      provider: new LambdaFunctionProvider(),
+      secrets: new Map(),
+      printing: new Map(),
+      aws: failed,
+      readContext: failedContext,
+    } as unknown as Parameters<typeof compareDriftReadback>[0]);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).toMatchObject({ notComparedCause: 'propertyNotRead', unreadKeys: ['Environment'] });
+    const changes = (outcomes[0]!['changes'] ?? []) as Array<{ path: string }>;
+    expect(changes.filter((change) => change.path.startsWith('Environment'))).toEqual([]);
   });
 
   it('notes a removed environment exactly when the read holds a variable or an error', async () => {
@@ -320,7 +381,12 @@ describe('a Lambda read after its Environment removal (go-to-k/cdkd#9359)', () =
     const provider = new LambdaFunctionProvider();
     const declared = provider.readUnsetSpellings(LAMBDA, observed);
     expect(Object.keys(declared).sort()).toEqual(
-      [...provider.removalDefaults.get(LAMBDA)!.keys(), 'VpcConfig'].sort()
+      [
+        ...provider.removalDefaults.get(LAMBDA)!.keys(),
+        'VpcConfig',
+        'Architectures',
+        'RuntimeManagementConfig',
+      ].sort()
     );
     expect(provider.readUnsetSpellings('AWS::Other::Type', observed)).toEqual({});
     for (const [key, spelling] of Object.entries(declared)) {

@@ -11,9 +11,11 @@ import {
   type EnvironmentResponse,
 } from '@aws-sdk/client-lambda';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
-import type { ResourceNotFound } from '../../../types/resource.js';
+import type { ReadCurrentStateContext, ResourceNotFound } from '../../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { LATEST_PUBLISHED, SEPARATELY_APPLIED_KEYS } from './shared.js';
+import { normalizeArchitectures } from './code-source.js';
+import { noteUnreadKeys } from '../../unread-keys.js';
 import { rethrowIfThrottled } from '../../../deployment/guard-read-retry.js';
 
 const UNSET_VPC_CONFIG = Object.freeze({
@@ -42,6 +44,8 @@ export function unsetReadSpellings(
   if (removalDefaults === undefined) return {};
   const out: Record<string, unknown> = Object.fromEntries(removalDefaults);
   out['VpcConfig'] = UNSET_VPC_CONFIG;
+  out['Architectures'] = normalizeArchitectures(undefined);
+  out['RuntimeManagementConfig'] = { UpdateRuntimeOn: 'Auto' };
   // AWS reports the default log group beside the format.
   const name = read?.['FunctionName'];
   if (typeof name === 'string' && Object.hasOwn(out, 'LoggingConfig')) {
@@ -155,7 +159,9 @@ export async function readCurrentState(
   this: LambdaFunctionProvider,
   physicalId: string,
   _logicalId: string,
-  _resourceType: string
+  _resourceType: string,
+  _properties?: Record<string, unknown>,
+  context?: ReadCurrentStateContext
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   try {
     const resp = await this.lambdaClient.send(new GetFunctionCommand({ FunctionName: physicalId }));
@@ -172,6 +178,7 @@ export async function readCurrentState(
     if (cfg.MemorySize !== undefined) result['MemorySize'] = cfg.MemorySize;
     result['Description'] = cfg.Description ?? '';
     result['Environment'] = environmentRead(cfg.Environment);
+    if (cfg.Environment?.Error !== undefined) noteUnreadKeys(context, ['Environment']);
     result['Layers'] = (cfg.Layers ?? []).map((l) => l.Arn).filter((arn): arn is string => !!arn);
     result['Architectures'] = cfg.Architectures ? [...cfg.Architectures] : [];
     if (cfg.PackageType !== undefined) result['PackageType'] = cfg.PackageType;

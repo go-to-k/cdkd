@@ -21,6 +21,7 @@ import type {
   UpdateContext,
   ResourceNotFound,
   ResourceIdentityVerdict,
+  ReadCurrentStateContext,
 } from '../../types/resource.js';
 import type { MaskedLogSinks } from '../masked-retry-logger.js';
 import {
@@ -502,10 +503,12 @@ export class LambdaFunctionProvider implements ResourceProvider {
 
   readCurrentState(
     physicalId: string,
-    _logicalId: string,
-    _resourceType: string
+    logicalId: string,
+    resourceType: string,
+    properties?: Record<string, unknown>,
+    context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
-    return readCurrentState.call(this, physicalId, _logicalId, _resourceType);
+    return readCurrentState.call(this, physicalId, logicalId, resourceType, properties, context);
   }
 
   canonicalizeDriftPair(

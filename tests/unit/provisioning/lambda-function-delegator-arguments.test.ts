@@ -101,7 +101,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, Module, string, number]> = [
   ['getAttribute', identity, 'getAttribute', 3],
   ['readUnsettled', readState, 'readUnsettled', 4],
   ['unsettledInTransition', readState, 'unsettledInTransition', 4],
-  ['readCurrentState', readState, 'readCurrentState', 3],
+  ['readCurrentState', readState, 'readCurrentState', 5],
   ['import', identity, 'importImpl', 1],
   ['canonicalizeDriftPair', legacyBaseline, 'completeLegacyReadbackBaseline', 4],
 ];
