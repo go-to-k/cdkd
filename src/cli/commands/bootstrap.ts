@@ -44,6 +44,7 @@ import { reportNoEchoMacKey } from './bootstrap-noecho-mac-key.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import {
   ADOPT_EXISTING_STATE_BUCKET_FLAG,
+  INCLUDE_FOREIGN_OBJECTS_FLAG,
   stateBucketAdoptionBasis,
   stateBucketTagWarning,
   writeStateBucketOwnershipTag,
@@ -476,6 +477,7 @@ interface BootstrapCommandOptions {
   bootstrapKmsKeyId?: string;
   destroy: boolean;
   includeStateBucket: boolean;
+  includeForeignObjects?: boolean;
   yes: boolean;
   verbose: boolean;
 }
@@ -554,6 +556,12 @@ export function createBootstrapCommand(): Command {
         'exists or any other region is still opted in to asset storage',
       false
     )
+    .option(
+      INCLUDE_FOREIGN_OBJECTS_FLAG,
+      'With --destroy --include-state-bucket: also delete objects in the state bucket that cdkd ' +
+        'did not write. Without it such a bucket is refused, and the refusal lists them',
+      false
+    )
     .addOption(
       new Option(
         '--region <region>',
@@ -576,6 +584,13 @@ export function createBootstrapCommand(): Command {
             throw new CdkdError(
               '--bootstrap-kms-key-id cannot be combined with --destroy (it configures the asset ' +
                 'bucket, which the teardown deletes).',
+              'INVALID_OPTIONS'
+            );
+          }
+          if (options.includeForeignObjects === true && !options.includeStateBucket) {
+            throw new CdkdError(
+              `${INCLUDE_FOREIGN_OBJECTS_FLAG} needs --include-state-bucket: it widens what ` +
+                'deleting the state bucket deletes.',
               'INVALID_OPTIONS'
             );
           }
@@ -615,6 +630,7 @@ export function createBootstrapCommand(): Command {
             ...(options.roleArn !== undefined && { roleArn: options.roleArn }),
             force: options.force,
             includeStateBucket: options.includeStateBucket,
+            ...(options.includeForeignObjects === true && { includeForeignObjects: true }),
             yes: options.yes,
             verbose: options.verbose,
           });
@@ -624,6 +640,12 @@ export function createBootstrapCommand(): Command {
           throw new CdkdError(
             '--include-state-bucket requires --destroy (it opts the state bucket ' +
               'into the teardown).',
+            'INVALID_OPTIONS'
+          );
+        }
+        if (options.includeForeignObjects === true) {
+          throw new CdkdError(
+            `${INCLUDE_FOREIGN_OBJECTS_FLAG} requires --destroy --include-state-bucket.`,
             'INVALID_OPTIONS'
           );
         }

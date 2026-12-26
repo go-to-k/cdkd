@@ -1,85 +1,208 @@
 /**
- * Which objects in a state bucket cdkd wrote, and the two gates built on it: a teardown that
- * empties the bucket, and a bootstrap that reconfigures an existing one.
+ * Which objects in a state bucket cdkd wrote, and the gates built on it: a teardown that empties
+ * the bucket, and a bootstrap that reconfigures an existing one.
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+
+const { mockWarn } = vi.hoisted(() => ({ mockWarn: vi.fn() }));
+vi.mock('../../../src/utils/logger.js', () => {
+  const log = { debug: vi.fn(), info: vi.fn(), warn: mockWarn, error: vi.fn() };
+  return { getLogger: () => ({ ...log, child: () => log }) };
+});
+
 import {
   ADOPT_EXISTING_STATE_BUCKET_FLAG,
+  INCLUDE_FOREIGN_OBJECTS_FLAG,
+  STATE_BUCKET_KEY_SHAPES,
   assertStateBucketHoldsOnlyCdkdObjects,
   foreignStateBucketKeys,
   isDefaultStateBucketName,
+  listStateBucketKeys,
   stateBucketAdoptionBasis,
+  stateBucketKeyShape,
+  stateBucketTagWarning,
 } from '../../../src/cli/commands/state-bucket-ownership.js';
+import * as layout from '../../../src/state/state-key-layout.js';
+import { S3StateBackend } from '../../../src/state/s3-state-backend.js';
+import { LockManager } from '../../../src/state/lock-manager.js';
+import { getBootstrapMarkerKey } from '../../../src/assets/asset-storage/marker.js';
+import { signalKeyFor } from '../../../src/provisioning/wait-condition-signal-store.js';
 
 const ACCOUNT = '123456789012';
+const R = 'us-east-1';
+
+/** One real key per shape, built by the writers' own builders, under the given prefix. */
+function keysUnder(prefix: string): string[] {
+  return [
+    layout.stateKey(prefix, 'App', R),
+    layout.rollbackJournalKey(prefix, 'App', R),
+    layout.stackInstanceKey(prefix, 'App', R),
+    layout.createTokenLedgerKey(prefix, 'App', R),
+    layout.retainedKey(prefix, 'App', R),
+    layout.lockKey(prefix, 'App', R),
+    layout.deploymentEventsKey(prefix, 'App', R, '20261226T000000Z-ab12cd34'),
+    layout.deploymentEventsIndexKey(prefix, 'App', R),
+    layout.refactorMarkerKey(prefix),
+    layout.exportIndexKey(prefix, R),
+  ];
+}
+
+const ROOT_KEYS = [
+  layout.registryMarkerKey('App', R),
+  layout.gcMarkerKey(R),
+  getBootstrapMarkerKey(R),
+  getBootstrapMarkerKey('US-EAST-1'),
+  'custom-resource-responses/cdkd-1-abc.json',
+  signalKeyFor('Handle'),
+  layout.migrateTmpKey('App', '1766700000000', 'json'),
+];
+
+describe('the key shapes come from the writers', () => {
+  it('each class key method returns what the layout builds', () => {
+    const backend = new S3StateBackend({} as never, { bucket: 'b', prefix: 'p' });
+    const locks = new LockManager({} as never, { bucket: 'b', prefix: 'p' });
+    expect(backend.getStateKey('S', R)).toBe(layout.stateKey('p', 'S', R));
+    expect(backend.getLegacyStateKey('S')).toBe(layout.legacyStateKey('p', 'S'));
+    expect(backend.rollbackJournalKey('S', R)).toBe(layout.rollbackJournalKey('p', 'S', R));
+    expect(backend.getStackInstanceKey('S', R)).toBe(layout.stackInstanceKey('p', 'S', R));
+    expect(backend.getCreateTokenLedgerKey('S', R)).toBe(layout.createTokenLedgerKey('p', 'S', R));
+    expect(backend.getRetainedKey('S', R)).toBe(layout.retainedKey('p', 'S', R));
+    expect(backend.refactorMarkerKey()).toBe(layout.refactorMarkerKey('p'));
+    expect(backend.registryMarkerKey('S', R)).toBe(layout.registryMarkerKey('S', R));
+    expect(locks.getLockKey('S', R)).toBe(layout.lockKey('p', 'S', R));
+    expect(locks.getLockKey('S', undefined)).toBe(layout.lockKey('p', 'S', undefined));
+  });
+
+  /**
+   * Every file that writes an object, and the shapes it writes into the state bucket (`null`:
+   * not the state bucket, or keys it copies as they are). A new writer fails here until it is
+   * mapped, and a mapped shape must exist.
+   */
+  const WRITERS: Record<string, string[] | null> = {
+    'src/assets/asset-storage/ensure.ts': ['bootstrap marker'],
+    'src/assets/file-asset-publisher.ts': null,
+    'src/cli/commands/state-migrate.ts': null,
+    'src/cli/upload-cfn-template.ts': ['migrate template'],
+    'src/local/custom-resource-runtime.ts': ['custom-resource response'],
+    'src/provisioning/providers/custom-resource/invoke-retry.ts': ['custom-resource response'],
+    'src/provisioning/wait-condition-signal-store.ts': ['wait condition signal'],
+    'src/state/deployment-events-store.ts': ['deployment events', 'deployment events index'],
+    'src/state/export-index-store.ts': ['exports index'],
+    'src/state/gc-marker.ts': ['gc marker'],
+    'src/state/lock-manager/acquire.ts': ['lock'],
+    'src/state/s3-state-backend/listing.ts': null,
+    'src/state/s3-state-backend/markers.ts': ['retained', 'refactor marker', 'registry marker'],
+    'src/state/s3-state-backend/rollback-journal.ts': ['rollback journal'],
+    'src/state/s3-state-backend/sidecars.ts': ['stack instance', 'create tokens'],
+    'src/state/s3-state-backend/state-record.ts': ['state'],
+  };
+
+  function walk(dir: string): string[] {
+    return readdirSync(dir).flatMap((entry) => {
+      const path = join(dir, entry);
+      return statSync(path).isDirectory() ? walk(path) : path.endsWith('.ts') ? [path] : [];
+    });
+  }
+  const root = join(__dirname, '../../..');
+
+  it('the files that write objects are exactly the mapped ones, and every shape has a writer', () => {
+    const writers = walk(join(root, 'src'))
+      .filter((f) =>
+        /new PutObjectCommand\(|\.putRawObject\(|new CopyObjectCommand\(/.test(readFileSync(f, 'utf8'))
+      )
+      .map((f) => relative(root, f))
+      .sort();
+    expect(writers.length).toBeGreaterThan(0);
+    expect(writers).toEqual(Object.keys(WRITERS).sort());
+    const names = new Set(STATE_BUCKET_KEY_SHAPES.map((s) => s.name));
+    const written = new Set(Object.values(WRITERS).flatMap((v) => v ?? []));
+    for (const name of written) expect(names, name).toContain(name);
+    // The legacy layout is only read and deleted now; every other shape has a mapped writer.
+    expect([...names].filter((n) => !written.has(n))).toEqual(['legacy state', 'legacy lock']);
+  });
+
+  it.each([['cdkd'], [''], ['team/'], ['team/cdkd'], ['sbo-team']])(
+    "every shape's real key under prefix %j is cdkd's, and parses to that prefix",
+    (prefix) => {
+      const keys = [...keysUnder(prefix), ...ROOT_KEYS];
+      expect(foreignStateBucketKeys(keys)).toEqual([]);
+      for (const key of keysUnder(prefix)) expect(stateBucketKeyShape(key)?.prefix, key).toBe(prefix);
+    }
+  );
+});
 
 describe('foreignStateBucketKeys', () => {
-  it('keeps every key a cdkd state bucket holds under the default prefix and the root namespaces', () => {
-    const keys = [
-      'cdkd/App/us-east-1/state.json',
-      'cdkd/App/us-east-1/lock.json',
-      'cdkd/App/us-east-1/rollback-journal.json',
-      'cdkd/App/us-east-1/stack-instance.json',
-      'cdkd/App/us-east-1/create-tokens.json',
-      'cdkd/App/us-east-1/retained.json',
-      'cdkd/App/us-east-1/deployments/run-1.jsonl',
-      'cdkd/App/us-east-1/deployments/index.json',
-      'cdkd/_index/us-east-1/exports.json',
-      'cdkd/_refactor/pending.json',
-      'cdkd/App/state.json',
-      '_cdkd-registry/us-east-1/App.json',
-      '_cdkd-gc/us-east-1.json',
-      'cdkd-bootstrap/us-east-1.json',
-      'custom-resource-responses/cdkd-1-abc.json',
-      'wait-condition-signals/Handle-uuid.json',
-      'cdkd-migrate-tmp/App/1.json',
-    ];
+  it('an empty --state-prefix (`/App/...`) and a trailing-slash one (`team//App/...`) are cdkd’s', () => {
+    expect(foreignStateBucketKeys(['/App/us-east-1/state.json', '/App/old-layout.json'])).toEqual([]);
+    expect(foreignStateBucketKeys(['team//App/us-east-1/lock.json', 'team//App/x.json'])).toEqual([]);
+  });
+
+  it('a prefix left with only deployment history (after state destroy) still proves its stack', () => {
+    expect(
+      foreignStateBucketKeys([
+        'sbo-team/App/us-east-1/deployments/run-1.jsonl',
+        'sbo-team/App/us-east-1/deployments/index.json',
+        'sbo-team/App/earlier-layout.json',
+      ])
+    ).toEqual([]);
+  });
+
+  it('a prefix file (_index / _refactor) proves its prefix for a legacy stack file under it', () => {
+    const keys = ['team/_index/us-east-1/exports.json', 'team/Old/state.json'];
     expect(foreignStateBucketKeys(keys)).toEqual([]);
+    expect(foreignStateBucketKeys(['team/Old/state.json'])).toEqual(['team/Old/state.json']);
   });
 
-  it('keeps everything under a custom prefix a regional stack file proves, nested prefixes too', () => {
-    const keys = [
-      'team/cdkd/App/eu-west-1/state.json',
-      'team/cdkd/App/eu-west-1/old-layout-file.json',
-      'other/Svc/ap-northeast-1/lock.json',
-      'other/Svc/ap-northeast-1/deployments/x.jsonl',
+  it('a planted stack file vouches for its own stack, never for the rest of its prefix', () => {
+    const keys = ['team-data/x/us-east-1/lock.json', 'team-data/x/anything.bin', 'team-data/report.csv'];
+    expect(foreignStateBucketKeys(keys)).toEqual(['team-data/report.csv']);
+  });
+
+  it('the legacy region-less file counts only under the default prefix or a proven one', () => {
+    expect(foreignStateBucketKeys(['cdkd/App/state.json', 'cdkd/App/lock.json'])).toEqual([]);
+    expect(foreignStateBucketKeys(['photos/2024/lock.json'])).toEqual(['photos/2024/lock.json']);
+  });
+
+  it('a stack file needs a region segment to prove anything (both polarities)', () => {
+    expect(foreignStateBucketKeys(['t/App/us-east-1/state.json', 't/App/x'])).toEqual([]);
+    expect(foreignStateBucketKeys(['t/App/notregion/state.json', 't/App/x'])).toEqual([
+      't/App/notregion/state.json',
+      't/App/x',
+    ]);
+  });
+
+  it('only cdkd’s file names prove a stack (both polarities)', () => {
+    expect(foreignStateBucketKeys(['t/App/us-east-1/retained.json', 't/App/x'])).toEqual([]);
+    expect(foreignStateBucketKeys(['t/App/us-east-1/notes.json', 't/App/x'])).toEqual([
+      't/App/us-east-1/notes.json',
+      't/App/x',
+    ]);
+  });
+
+  it('a root namespace owns only the key shapes cdkd writes there', () => {
+    const foreign = [
+      '_cdkd-gc/secret.tgz',
+      '_cdkd-registry/us-east-1/nested/App.json',
+      'cdkd-bootstrap/notes.txt',
+      'custom-resource-responses/a/b.json',
+      'wait-condition-signals/evil.txt',
+      'cdkd-migrate-tmp/App/x',
     ];
-    expect(foreignStateBucketKeys(keys)).toEqual([]);
+    expect(foreignStateBucketKeys([...ROOT_KEYS, ...foreign])).toEqual(foreign);
   });
 
-  it('a legacy region-less stack file is cdkd’s, but does not vouch for its prefix', () => {
-    expect(foreignStateBucketKeys(['ancient/App/state.json', 'ancient/notes.txt'])).toEqual([
-      'ancient/notes.txt',
-    ]);
-  });
-
-  it('an empty --state-prefix: the stack files at the root are cdkd’s, nothing else', () => {
-    expect(foreignStateBucketKeys(['App/us-east-1/state.json', 'App/readme.md'])).toEqual([
-      'App/readme.md',
-    ]);
-  });
-
-  it('flags objects at the root and under prefixes no cdkd file proves', () => {
-    const keys = [
-      'cdkd/App/us-east-1/state.json',
-      'report.csv',
-      'photos/2024/lock.json',
-      'photos/2024/a.jpg',
+  it('the default prefix is no blanket: an unknown file directly under it is foreign', () => {
+    expect(foreignStateBucketKeys(['cdkd/notes.txt', 'backups/db.dump', 'report.csv'])).toEqual([
+      'cdkd/notes.txt',
       'backups/db.dump',
-      'cdkd-bootstrap',
-    ];
-    expect(foreignStateBucketKeys(keys)).toEqual([
       'report.csv',
-      'photos/2024/a.jpg',
-      'backups/db.dump',
-      'cdkd-bootstrap',
     ]);
   });
 
-  it('an empty bucket holds nothing foreign', () => {
-    expect(foreignStateBucketKeys([])).toEqual([]);
+  it('counts every version: two versions of one foreign key are two entries', () => {
+    expect(foreignStateBucketKeys(['a.txt', 'a.txt'])).toEqual(['a.txt', 'a.txt']);
   });
 });
 
@@ -95,11 +218,18 @@ describe('isDefaultStateBucketName', () => {
   });
 });
 
-/** A bucket whose version listing returns `pages`, and whose tags are `tags` (or the error). */
-function bucket(pages: string[][], tags: { Key: string; Value: string }[] | Error = []) {
+/**
+ * A versioned bucket listed page by page: each page is served for the markers it is asked for,
+ * and the next markers are URL-encoded the way S3 returns them under `EncodingType: url`.
+ */
+function bucket(
+  pages: { versions: string[]; markers?: string[] }[],
+  tags: { Key: string; Value: string }[] | Error = []
+) {
   const calls: string[] = [];
-  let page = 0;
-  const send = vi.fn(async (cmd: { constructor: { name: string } }) => {
+  const asked: { KeyMarker?: string; VersionIdMarker?: string }[] = [];
+  const pageFor = (keyMarker?: string): number => (keyMarker === undefined ? 0 : Number(keyMarker.slice(5)));
+  const send = vi.fn(async (cmd: { constructor: { name: string }; input: Record<string, string> }) => {
     const name = cmd.constructor.name;
     calls.push(name);
     if (name === 'GetBucketTaggingCommand') {
@@ -108,119 +238,200 @@ function bucket(pages: string[][], tags: { Key: string; Value: string }[] | Erro
       return { TagSet: tags };
     }
     if (name === 'ListObjectVersionsCommand') {
-      const keys = pages[page] ?? [];
-      page++;
+      asked.push({
+        ...(cmd.input['KeyMarker'] !== undefined && { KeyMarker: cmd.input['KeyMarker'] }),
+        ...(cmd.input['VersionIdMarker'] !== undefined && { VersionIdMarker: cmd.input['VersionIdMarker'] }),
+      });
+      const i = pageFor(cmd.input['KeyMarker']);
+      const p = pages[i] ?? { versions: [] };
+      const more = i + 1 < pages.length;
       return {
-        Versions: keys.map((Key) => ({ Key, VersionId: 'v' })),
-        IsTruncated: page < pages.length,
-        ...(page < pages.length && { NextKeyMarker: `m${page}`, NextVersionIdMarker: 'v' }),
+        Versions: p.versions.map((Key) => ({ Key: encodeURIComponent(Key).replace(/%2F/g, '/'), VersionId: 'v' })),
+        DeleteMarkers: (p.markers ?? []).map((Key) => ({ Key, VersionId: 'dm' })),
+        IsTruncated: more,
+        // The marker comes back URL-encoded: `page 1` must be decoded before it is sent again.
+        ...(more && { NextKeyMarker: `page%20${i + 1}`, NextVersionIdMarker: `vid-${i + 1}` }),
       };
     }
     throw new Error(`unexpected ${name}`);
   });
-  return { s3: { send }, calls };
+  return { s3: { send }, calls, asked };
 }
+
+describe('listStateBucketKeys', () => {
+  it('follows the markers it is given (decoded), decodes keys, and leaves out delete markers', async () => {
+    const b = bucket([
+      { versions: ['cdkd/App/us-east-1/state.json', 'my report.csv'], markers: ['gone.txt'] },
+      { versions: ['cdkd/App/us-east-1/lock.json'] },
+    ]);
+    await expect(listStateBucketKeys(b.s3, 'b', ACCOUNT)).resolves.toEqual([
+      'cdkd/App/us-east-1/state.json',
+      'my report.csv',
+      'cdkd/App/us-east-1/lock.json',
+    ]);
+    expect(b.asked).toEqual([{}, { KeyMarker: 'page 1', VersionIdMarker: 'vid-1' }]);
+  });
+});
 
 describe('stateBucketAdoptionBasis (bootstrap --force / --state-kms-key-id on an existing bucket)', () => {
   const run = (b: ReturnType<typeof bucket>, name = 'team-state', adopt = false) =>
     stateBucketAdoptionBasis({ s3: b.s3, bucket: name, accountId: ACCOUNT, adopt, change: '--force' });
 
   it('the default name is cdkd’s own and costs no call', async () => {
-    const b = bucket([['report.csv']]);
+    const b = bucket([{ versions: ['report.csv'] }]);
     await expect(run(b, `cdkd-state-${ACCOUNT}`)).resolves.toBe('default-name');
     expect(b.calls).toEqual([]);
   });
 
-  it('a bucket cdkd tagged is taken without a listing, whatever it holds', async () => {
-    const b = bucket([['report.csv']], [{ Key: 'cdkd:state-bucket', Value: 'true' }]);
-    await expect(run(b)).resolves.toBe('tagged');
-    expect(b.calls).toEqual(['GetBucketTaggingCommand']);
+  it('only the exact tag value proves cdkd tagged it (both polarities)', async () => {
+    const tagged = bucket([{ versions: ['report.csv'] }], [{ Key: 'cdkd:state-bucket', Value: 'true' }]);
+    await expect(run(tagged)).resolves.toBe('tagged');
+    expect(tagged.calls).toEqual(['GetBucketTaggingCommand']);
+    const other = bucket([{ versions: ['report.csv'] }], [{ Key: 'cdkd:state-bucket', Value: 'false' }]);
+    await expect(run(other)).rejects.toMatchObject({ code: 'STATE_BUCKET_NOT_OWNED' });
   });
 
   it('an untagged bucket an earlier cdkd set up (only cdkd objects, or empty) is taken', async () => {
-    await expect(run(bucket([['cdkd/App/us-east-1/state.json']]))).resolves.toBe('cdkd-objects-only');
-    await expect(run(bucket([[]]))).resolves.toBe('cdkd-objects-only');
+    await expect(run(bucket([{ versions: ['cdkd/App/us-east-1/state.json'] }]))).resolves.toBe(
+      'cdkd-objects-only'
+    );
+    await expect(run(bucket([{ versions: [] }]))).resolves.toBe('cdkd-objects-only');
   });
 
-  it('a custom prefix whose stacks were all destroyed is still proven by noncurrent versions', async () => {
-    const b = bucket([['team/App/us-east-1/state.json', 'team/App/us-east-1/deployments/index.json']]);
-    await expect(run(b)).resolves.toBe('cdkd-objects-only');
-  });
-
-  it('refuses a bucket holding objects cdkd did not write, naming them and the flag', async () => {
-    await expect(run(bucket([['cdkd/App/us-east-1/state.json', 'report.csv']]))).rejects.toMatchObject({
-      code: 'STATE_BUCKET_NOT_OWNED',
-      message: expect.stringMatching(new RegExp(`report\\.csv[\\s\\S]*${ADOPT_EXISTING_STATE_BUCKET_FLAG}`)),
-    });
+  it('refuses a bucket holding objects cdkd did not write, with counts, keys, the command and the flag', async () => {
+    const err = (await run(
+      bucket([{ versions: ['cdkd/App/us-east-1/state.json', 'backups/a', 'backups/b', 'backups/a'] }])
+    ).catch((e: unknown) => e)) as Error & { code: string };
+    expect(err.code).toBe('STATE_BUCKET_NOT_OWNED');
+    expect(err.message).toMatch(/3 version\(s\) of 2 object\(s\)/);
+    expect(err.message).toMatch(/backups\/ 3/);
+    expect(err.message).toContain(ADOPT_EXISTING_STATE_BUCKET_FLAG);
+    expect(err.message.trimEnd().split('\n').at(-1)).toMatch(
+      /aws s3api list-object-versions --bucket team-state --prefix backups\//
+    );
   });
 
   it('the flag adopts it', async () => {
-    await expect(run(bucket([['report.csv']]), 'team-state', true)).resolves.toBe('flag');
+    await expect(run(bucket([{ versions: ['report.csv'] }]), 'team-state', true)).resolves.toBe('flag');
   });
 
   it('a denied tag read leaves the content check to decide', async () => {
     const denied = Object.assign(new Error('d'), { name: 'AccessDenied', $metadata: { httpStatusCode: 403 } });
-    await expect(run(bucket([['report.csv']], denied))).rejects.toMatchObject({
+    await expect(run(bucket([{ versions: ['report.csv'] }], denied))).rejects.toMatchObject({
       code: 'STATE_BUCKET_NOT_OWNED',
     });
-    await expect(run(bucket([['cdkd/App/us-east-1/lock.json']], denied))).resolves.toBe(
+    await expect(run(bucket([{ versions: ['cdkd/App/us-east-1/lock.json'] }], denied))).resolves.toBe(
       'cdkd-objects-only'
     );
   });
 });
 
 describe('assertStateBucketHoldsOnlyCdkdObjects (a teardown that empties the bucket)', () => {
-  const run = (b: ReturnType<typeof bucket>) =>
+  const run = (b: ReturnType<typeof bucket>, includeForeign = false) =>
     assertStateBucketHoldsOnlyCdkdObjects({
       s3: b.s3,
       bucket: 'team-state',
       accountId: ACCOUNT,
       action: '--include-state-bucket',
       remedy: 'Remedy.',
+      includeForeign,
     });
 
-  it('refuses when any version, on any page, is not cdkd’s', async () => {
-    await expect(run(bucket([['cdkd/App/us-east-1/lock.json'], ['old/report.csv']]))).rejects.toMatchObject({
-      code: 'STATE_BUCKET_HOLDS_FOREIGN_OBJECTS',
-      message: expect.stringMatching(/old\/report\.csv[\s\S]*Refusing --include-state-bucket[\s\S]*Remedy\./),
-    });
+  it('refuses when any version, on any page, is not cdkd’s, and names the override', async () => {
+    const err = (await run(
+      bucket([{ versions: ['cdkd/App/us-east-1/lock.json'] }, { versions: ['old/report.csv'] }])
+    ).catch((e: unknown) => e)) as Error & { code: string };
+    expect(err.code).toBe('STATE_BUCKET_HOLDS_FOREIGN_OBJECTS');
+    expect(err.message).toMatch(/old\/ 1[\s\S]*Refusing --include-state-bucket[\s\S]*Remedy\./);
+    expect(err.message).toContain(INCLUDE_FOREIGN_OBJECTS_FLAG);
   });
 
-  it('passes a bucket of cdkd objects, and its page check then refuses a foreign key that appeared', async () => {
-    const check = await run(bucket([['cdkd/App/us-east-1/lock.json']]));
-    expect(() => check(['cdkd/App/us-east-1/state.json'])).not.toThrow();
-    expect(() => check(['late.txt'])).toThrow(
-      expect.objectContaining({ code: 'STATE_BUCKET_HOLDS_FOREIGN_OBJECTS' })
+  it('a foreign key at the bucket root is listed by a whole-bucket command', async () => {
+    const err = (await run(bucket([{ versions: ['report.csv'] }])).catch((e: unknown) => e)) as Error;
+    expect(err.message).toMatch(/\(bucket root\) 1/);
+    expect(err.message.trimEnd().split('\n').at(-1)).toMatch(
+      /aws s3api list-object-versions --bucket team-state --query/
     );
+  });
+
+  it('delete markers are not data: a bucket of cdkd versions plus foreign delete markers passes', async () => {
+    await expect(
+      run(bucket([{ versions: ['cdkd/App/us-east-1/lock.json'], markers: ['report.csv'] }]))
+    ).resolves.toBeTypeOf('function');
+  });
+
+  it('the page check refuses a key that appeared later, and proves nothing from it', async () => {
+    const check = await run(bucket([{ versions: ['cdkd/App/us-east-1/lock.json'] }]));
+    expect(() => check(['cdkd/App/us-east-1/state.json'])).not.toThrow();
+    // A stack file planted mid-teardown would vouch for its stack's payload if the check learned.
+    expect(() => check(['late/x/us-east-1/lock.json', 'late/x/payload.bin'])).toThrow(
+      expect.objectContaining({
+        code: 'STATE_BUCKET_HOLDS_FOREIGN_OBJECTS',
+        message: expect.stringContaining('late/x/payload.bin'),
+      })
+    );
+  });
+
+  it('--include-foreign-objects passes, warns with the summary, and its page check allows all', async () => {
+    const check = await run(bucket([{ versions: ['backups/a'] }]), true);
+    expect(() => check(['anything'])).not.toThrow();
+    expect(String(mockWarn.mock.calls[0]?.[0])).toMatch(/--include-foreign-objects: deleting 1 version/);
   });
 });
 
-describe('every whole-bucket delete in the CLI is gated', () => {
-  // A file that deletes a bucket must prove it may: the asset bucket by its ownership check, a
-  // state bucket by holding only cdkd's objects.
-  const GATES: Record<string, RegExp> = {
-    'src/cli/commands/bootstrap-destroy.ts': /assertStateBucketHoldsOnlyCdkdObjects\([\s\S]*assertAssetStorageOwned\(|assertAssetStorageOwned\([\s\S]*assertStateBucketHoldsOnlyCdkdObjects\(/,
-    'src/cli/commands/state-migrate.ts': /assertStateBucketHoldsOnlyCdkdObjects\(/,
-  };
+describe('the tag-failure warning', () => {
+  it('points at the run that tags an existing bucket', () => {
+    expect(stateBucketTagWarning('b', 'denied')).toMatch(/cdkd bootstrap --force/);
+  });
+});
 
+describe('every whole-bucket delete in the CLI is gated before it is sent', () => {
+  const root = join(__dirname, '../../..');
   function walk(dir: string): string[] {
     return readdirSync(dir).flatMap((entry) => {
       const path = join(dir, entry);
       return statSync(path).isDirectory() ? walk(path) : path.endsWith('.ts') ? [path] : [];
     });
   }
+  /** Code only: a comment naming a gate must not satisfy it. */
+  const code = (file: string): string =>
+    readFileSync(join(root, file), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+  /** The local names `DeleteBucketCommand` is imported under. */
+  const deleteBucketNames = (source: string): string[] => {
+    const names = ['DeleteBucketCommand'];
+    for (const m of source.matchAll(/DeleteBucketCommand\s+as\s+(\w+)/g)) names.push(m[1]!);
+    return names;
+  };
+  const sendsDeleteBucket = (source: string): boolean =>
+    deleteBucketNames(source).some((n) => new RegExp(`new ${n}\\(`).test(source));
 
-  it('the files sending DeleteBucketCommand are exactly the gated ones', () => {
-    const root = join(__dirname, '../../..');
+  it('the files sending DeleteBucketCommand (any alias) outside providers are exactly the gated ones', () => {
     const found = walk(join(root, 'src'))
-      .filter((f) => /new DeleteBucketCommand\(/.test(readFileSync(f, 'utf8')))
-      .map((f) => relative(root, f));
-    expect(found.length).toBeGreaterThan(0);
-    const providers = found.filter((f) => f.startsWith('src/provisioning/'));
-    expect(found.filter((f) => !providers.includes(f)).sort()).toEqual(Object.keys(GATES).sort());
-    for (const [file, gate] of Object.entries(GATES)) {
-      expect(readFileSync(join(root, file), 'utf8'), file).toMatch(gate);
-    }
+      .map((f) => relative(root, f))
+      .filter((f) => !f.startsWith('src/provisioning/') && sendsDeleteBucket(code(f)))
+      .sort();
+    expect(found).toEqual(['src/cli/commands/bootstrap-destroy.ts', 'src/cli/commands/state-migrate.ts']);
+  });
+
+  it('bootstrap --destroy runs both gates before either bucket is emptied', () => {
+    const src = code('src/cli/commands/bootstrap-destroy.ts');
+    const body = src.slice(src.indexOf('export async function bootstrapDestroyCommand'));
+    const gates = [body.indexOf('assertAssetStorageOwned('), body.indexOf('assertStateBucketHoldsOnlyCdkdObjects(')];
+    expect(gates.every((i) => i > 0)).toBe(true);
+    const empties = [...body.matchAll(/emptyAndDeleteBucket\(/g)].map((m) => m.index!);
+    expect(empties.length).toBe(2);
+    for (const at of empties) expect(at).toBeGreaterThan(Math.max(...gates));
+  });
+
+  it('state migrate gates before it empties or deletes the source', () => {
+    const src = code('src/cli/commands/state-migrate.ts');
+    const body = src.slice(src.indexOf('async function stateMigrateCommand'));
+    const gate = body.indexOf('assertStateBucketHoldsOnlyCdkdObjects(');
+    expect(gate).toBeGreaterThan(0);
+    expect(body.indexOf('emptyBucketAllVersions(')).toBeGreaterThan(gate);
+    expect(body.indexOf('new DeleteBucketCommand(')).toBeGreaterThan(gate);
   });
 });
 

@@ -52,6 +52,7 @@ into a region [creates its asset storage](#auto-create-on-first-deploy).
 | `--force` | `false` | Create: reconfigure existing buckets and repository. Destroy: skip the check for stacks that still use the storage. |
 | `--destroy` | `false` | Tear down the region's asset storage. |
 | `--include-state-bucket` | `false` | With `--destroy`: also delete the state bucket. |
+| `--include-foreign-objects` | `false` | With `--destroy --include-state-bucket`: also delete objects in the state bucket that cdkd did not write. See [Deleting the state bucket](cli-bootstrap-teardown.md#deleting-the-state-bucket). |
 | `-y`, `--yes` | `false` | Skip the teardown confirmation. |
 | `--profile <profile>` | | AWS profile. |
 | `--role-arn <arn>` | `CDKD_ROLE_ARN` | IAM role to assume for AWS API calls. |
@@ -565,10 +566,10 @@ when any of these holds:
   `cdkd-state-<account>-<region>`);
 - it carries the tag `cdkd:state-bucket=true`, which cdkd puts on every state
   bucket it creates;
-- every object and version in it is something cdkd writes (the rule is in
+- every object and version in it is something cdkd wrote (the rule is in
   [Deleting the state bucket](cli-bootstrap-teardown.md#deleting-the-state-bucket)),
-  which is always true of a state bucket an earlier cdkd set up, and of an
-  empty one;
+  which holds for a state bucket an earlier cdkd set up as long as nothing
+  else was put in it, and for an empty one;
 - or you pass `--adopt-existing-state-bucket`.
 
 Otherwise it refuses with `STATE_BUCKET_NOT_OWNED` before changing anything,
@@ -650,7 +651,7 @@ the CDK CLI's own prerequisite again.
 | `ASSET_STORAGE_IN_USE` | Teardown: a deployed stack's state, or a pending rollback journal, still references the region's asset storage, or a deploy or rollback ran during the scan. `--force` overrides. |
 | `STATE_BUCKET_MARKER_SCAN_FAILED` | `--destroy --include-state-bucket` could not list the state bucket, so other markers cannot be checked. |
 | `STATE_BUCKET_NOT_EMPTY` | `--include-state-bucket` with stack state still in the bucket. |
-| `STATE_BUCKET_HOLDS_FOREIGN_OBJECTS` | `--include-state-bucket` when the state bucket holds an object, or an earlier version of one, that cdkd did not write. See [Deleting the state bucket](cli-bootstrap-teardown.md#deleting-the-state-bucket). |
+| `STATE_BUCKET_HOLDS_FOREIGN_OBJECTS` | `--include-state-bucket` when the state bucket holds an object, or an earlier version of one, that cdkd did not write, without `--include-foreign-objects`. See [Deleting the state bucket](cli-bootstrap-teardown.md#deleting-the-state-bucket). |
 | `STATE_BUCKET_NOT_OWNED` | `--force` / `--state-kms-key-id` on an existing state bucket that holds objects cdkd did not write, without `--adopt-existing-state-bucket`. See [An existing state bucket](#an-existing-state-bucket). |
 | `STATE_BUCKET_HOLDS_MARKERS` / `STATE_BUCKET_HOLDS_SIBLING_MARKERS` | `--include-state-bucket` while another region, or another spelling of this one, still has a marker. |
 | `NON_INTERACTIVE_CONFIRM` | The teardown confirmation was reached without a terminal. Pass `-y` / `--yes`. |

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Uses three state buckets of its own, named for this run; never touches STATE_BUCKET's contents.
+# Uses state buckets of its own, named for this run; never touches STATE_BUCKET's contents. Creates
+# one KMS key and schedules its deletion (7 days, the AWS minimum).
 
 set -euo pipefail
 
@@ -26,8 +27,6 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 
 cd "$(dirname "$0")"
 
-. ../s3-versions.sh
-
 STACK="CdkdStateBucketOwnershipStack"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -38,10 +37,17 @@ FOREIGN_KEY="team-notes/keep-me.txt"
 OWNER_TAG_KEY="cdkd:state-bucket"
 
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-RUN_ID="$(date +%s)"
+RUN_ID="$(date +%s)$$"
 NEW_BUCKET="cdkd-sbo-new-${ACCOUNT_ID}-${RUN_ID}"
 OLD_BUCKET="cdkd-sbo-old-${ACCOUNT_ID}-${RUN_ID}"
 FOREIGN_BUCKET="cdkd-sbo-foreign-${ACCOUNT_ID}-${RUN_ID}"
+MIGRATE_DEST_BUCKET="cdkd-sbo-dest-${ACCOUNT_ID}-${RUN_ID}"
+KMS_KEY_ARN=""
+
+if [ "${#FOREIGN_BUCKET}" -gt 63 ]; then
+  echo "FAIL: computed bucket name '${FOREIGN_BUCKET}' exceeds 63 chars" >&2
+  exit 1
+fi
 
 # Empties and deletes one of this run's buckets, every version included. The name guard keeps a
 # widened argument from reaching any other bucket.
@@ -49,7 +55,7 @@ drop_run_bucket() { (
   set +eu
   local b="$1" out batch n pass
   case "${b}" in
-    cdkd-sbo-new-?*-"${RUN_ID}" | cdkd-sbo-old-?*-"${RUN_ID}" | cdkd-sbo-foreign-?*-"${RUN_ID}") ;;
+    cdkd-sbo-new-?*-"${RUN_ID}" | cdkd-sbo-old-?*-"${RUN_ID}" | cdkd-sbo-foreign-?*-"${RUN_ID}" | cdkd-sbo-dest-?*-"${RUN_ID}") ;;
     *)
       echo "WARN: teardown sweep refused: '${b}' is not one of this run's buckets" >&2
       return 0
@@ -68,25 +74,29 @@ drop_run_bucket() { (
 ) }
 
 cleanup() {
-  echo "==> Cleanup: this run's stack records and state buckets"
+  echo "==> Cleanup: this run's stacks, state buckets and KMS key"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
     for b in "${OLD_BUCKET}" "${NEW_BUCKET}"; do
-      for p in cdkd "${CUSTOM_PREFIX}"; do
+      for p in cdkd "${CUSTOM_PREFIX}" ""; do
         node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${b}" --state-prefix "${p}" \
           --region "${REGION}" --yes >/dev/null 2>&1
       done
     done
   fi
-  for b in "${NEW_BUCKET}" "${OLD_BUCKET}" "${FOREIGN_BUCKET}"; do
+  for b in "${NEW_BUCKET}" "${OLD_BUCKET}" "${FOREIGN_BUCKET}" "${MIGRATE_DEST_BUCKET}"; do
     drop_run_bucket "${b}"
   done
+  if [ -n "${KMS_KEY_ARN}" ]; then
+    aws kms schedule-key-deletion --key-id "${KMS_KEY_ARN}" --pending-window-in-days 7 \
+      --region "${REGION}" >/dev/null 2>&1
+  fi
   set -eu
 }
 
 trap cleanup EXIT
-trap '(exit 130); cleanup; exit 130' INT
-trap '(exit 143); cleanup; exit 143' TERM
+trap 'trap - EXIT; (exit 130); cleanup; exit 130' INT
+trap 'trap - EXIT; (exit 143); cleanup; exit 143' TERM
 
 if [ ! -f "${LOCAL_DIST}" ]; then
   echo "FAIL: local binary not built at ${LOCAL_DIST} - run 'vp run build' from repo root first" >&2
@@ -138,8 +148,9 @@ has_policy() {
   exit 1
 }
 
-run_refused() { # usage: run_refused <expected substring> <cdkd args...>
-  local want="$1" out rc
+# usage: run_refused "<substring>[|<substring>...]" <cdkd args...>: every substring must appear.
+run_refused() {
+  local wants="$1" out rc want
   shift
   set +e
   out=$(node "${LOCAL_DIST}" "$@" 2>&1)
@@ -150,12 +161,15 @@ run_refused() { # usage: run_refused <expected substring> <cdkd args...>
     printf '%s\n' "${out}" >&2
     exit 1
   fi
-  # A reworded refusal fails here rather than passing: the match is required, never optional.
-  if ! grep -qF "${want}" <<<"${out}"; then
-    echo "FAIL: 'cdkd $*' failed without '${want}'. Output:" >&2
-    printf '%s\n' "${out}" >&2
-    exit 1
-  fi
+  # A reworded refusal fails here rather than passing: every match is required.
+  IFS='|' read -r -a want_list <<<"${wants}"
+  for want in "${want_list[@]}"; do
+    if ! grep -qF -- "${want}" <<<"${out}"; then
+      echo "FAIL: 'cdkd $*' failed without '${want}'. Output:" >&2
+      printf '%s\n' "${out}" >&2
+      exit 1
+    fi
+  done
 }
 
 deploy_and_destroy() { # usage: deploy_and_destroy <bucket> <state prefix>
@@ -165,28 +179,37 @@ deploy_and_destroy() { # usage: deploy_and_destroy <bucket> <state prefix>
     --region "${REGION}" --yes
 }
 
-echo "==> N1: a state bucket cdkd creates is tagged, and its teardown deletes it"
+# The refusal shows the count per prefix, the key, and the command that lists them all.
+FOREIGN_LISTED="team-notes/ |${FOREIGN_KEY}|aws s3api list-object-versions"
+
+echo "==> N1: a state bucket cdkd creates is tagged; a custom prefix after state destroy stays cdkd's"
 node "${LOCAL_DIST}" bootstrap --state-bucket "${NEW_BUCKET}" --region "${REGION}" --no-assets
 expect_tag "${NEW_BUCKET}" "true"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${NEW_BUCKET}" --state-prefix "${CUSTOM_PREFIX}" \
+  --region "${REGION}" --no-auto-asset-storage --yes
+# Leaves only deployment history under the prefix: it must still prove its stack.
+node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${NEW_BUCKET}" \
+  --state-prefix "${CUSTOM_PREFIX}" --region "${REGION}" --yes
 node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --state-bucket "${NEW_BUCKET}" \
   --region "${REGION}" --yes
 assert_gone "the teardown left ${NEW_BUCKET}" \
   aws s3api head-bucket --bucket "${NEW_BUCKET}" --region "${REGION}"
-echo "    OK: created tagged, torn down"
+echo "    OK: created tagged, torn down with no flag after state destroy"
 
 echo "==> U1: a state bucket cdkd ${OLD_CDKD_VERSION} set up keeps working (grandfathered)"
 old_cdkd bootstrap --state-bucket "${OLD_BUCKET}" --region "${REGION}" --no-assets
 expect_tag "${OLD_BUCKET}" ""
-# Stacks under the default and a custom prefix leave only noncurrent versions once destroyed.
+# The default, a custom and an empty prefix leave only noncurrent versions once destroyed.
 deploy_and_destroy "${OLD_BUCKET}" cdkd
 deploy_and_destroy "${OLD_BUCKET}" "${CUSTOM_PREFIX}"
+deploy_and_destroy "${OLD_BUCKET}" ""
 node "${LOCAL_DIST}" bootstrap --force --state-bucket "${OLD_BUCKET}" --region "${REGION}" --no-assets
 expect_tag "${OLD_BUCKET}" "true"
 node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --state-bucket "${OLD_BUCKET}" \
   --region "${REGION}" --yes
 assert_gone "the teardown left ${OLD_BUCKET}" \
   aws s3api head-bucket --bucket "${OLD_BUCKET}" --region "${REGION}"
-echo "    OK: deployed into, reconfigured with no flag and tagged, torn down"
+echo "    OK: deployed into (default, custom and empty prefix), reconfigured with no flag and tagged, torn down"
 
 echo "==> F1: a bucket holding someone else's object"
 if [ "${REGION}" = "us-east-1" ]; then
@@ -201,25 +224,42 @@ printf 'not cdkd state\n' | aws s3 cp - "s3://${FOREIGN_BUCKET}/${FOREIGN_KEY}" 
 
 # A plain re-run changes nothing, so it is not gated.
 node "${LOCAL_DIST}" bootstrap --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --no-assets
-run_refused "did not write" bootstrap --force --state-bucket "${FOREIGN_BUCKET}" \
+run_refused "Refusing --force on it|--adopt-existing-state-bucket|${FOREIGN_LISTED}" \
+  bootstrap --force --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --no-assets
+KMS_KEY_ARN=$(aws kms create-key --region "${REGION}" --description "cdkd state-bucket-ownership integ ${RUN_ID}" \
+  --query 'KeyMetadata.Arn' --output text)
+run_refused "Refusing --state-kms-key-id on it|${FOREIGN_LISTED}" \
+  bootstrap --state-kms-key-id "${KMS_KEY_ARN}" --state-bucket "${FOREIGN_BUCKET}" \
   --region "${REGION}" --no-assets
 if has_policy "${FOREIGN_BUCKET}"; then
-  echo "FAIL: a refused --force still replaced ${FOREIGN_BUCKET}'s policy" >&2
+  echo "FAIL: a refused bootstrap still replaced ${FOREIGN_BUCKET}'s policy" >&2
+  exit 1
+fi
+if ! SSE_ALGORITHM=$(aws s3api get-bucket-encryption --bucket "${FOREIGN_BUCKET}" --region "${REGION}" \
+  --query 'ServerSideEncryptionConfiguration.Rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm' \
+  --output text); then
+  echo "FAIL: could not read ${FOREIGN_BUCKET}'s default encryption" >&2
+  exit 1
+fi
+if [ "${SSE_ALGORITHM}" != "AES256" ]; then
+  echo "FAIL: a refused --state-kms-key-id changed ${FOREIGN_BUCKET}'s encryption to ${SSE_ALGORITHM}" >&2
   exit 1
 fi
 expect_tag "${FOREIGN_BUCKET}" ""
-echo "    OK: --force refused, the bucket left as it was"
+echo "    OK: --force and --state-kms-key-id refused; the bucket left as it was"
 
-run_refused "did not write" bootstrap --destroy --include-state-bucket \
-  --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --yes
+run_refused "Refusing --include-state-bucket|--include-foreign-objects|${FOREIGN_LISTED}" \
+  bootstrap --destroy --include-state-bucket --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --yes
 aws s3api head-object --bucket "${FOREIGN_BUCKET}" --key "${FOREIGN_KEY}" --region "${REGION}" >/dev/null
 echo "    OK: the teardown refused; the object is intact"
 
-# With only an earlier version left the object is still data the teardown would delete.
-aws s3 rm "s3://${FOREIGN_BUCKET}/${FOREIGN_KEY}" --region "${REGION}" >/dev/null
-run_refused "did not write" bootstrap --destroy --include-state-bucket \
-  --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --yes
-echo "    OK: a noncurrent version alone still refuses the teardown"
+run_refused "Refusing --remove-legacy|${FOREIGN_LISTED}" \
+  state migrate --legacy-bucket "${FOREIGN_BUCKET}" --new-bucket "${MIGRATE_DEST_BUCKET}" \
+  --region "${REGION}" --remove-legacy --yes
+assert_gone "a refused state migrate created ${MIGRATE_DEST_BUCKET}" \
+  aws s3api head-bucket --bucket "${MIGRATE_DEST_BUCKET}" --region "${REGION}"
+aws s3api head-object --bucket "${FOREIGN_BUCKET}" --key "${FOREIGN_KEY}" --region "${REGION}" >/dev/null
+echo "    OK: state migrate --remove-legacy refused before copying; the source is intact"
 
 node "${LOCAL_DIST}" bootstrap --force --adopt-existing-state-bucket \
   --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --no-assets
@@ -230,14 +270,22 @@ if ! has_policy "${FOREIGN_BUCKET}"; then
 fi
 echo "    OK: adopted with the flag, reconfigured and tagged"
 
-s3_purge_key_versions "${FOREIGN_BUCKET}" "${FOREIGN_KEY}" all
-node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --state-bucket "${FOREIGN_BUCKET}" \
-  --region "${REGION}" --yes
-assert_gone "the teardown left ${FOREIGN_BUCKET}" \
+# The tag never bypasses the teardown's check.
+run_refused "Refusing --include-state-bucket|${FOREIGN_LISTED}" \
+  bootstrap --destroy --include-state-bucket --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --yes
+# With only an earlier version left the object is still data the teardown would delete.
+aws s3 rm "s3://${FOREIGN_BUCKET}/${FOREIGN_KEY}" --region "${REGION}" >/dev/null
+run_refused "Refusing --include-state-bucket|${FOREIGN_LISTED}" \
+  bootstrap --destroy --include-state-bucket --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --yes
+echo "    OK: a tagged bucket, and a noncurrent version alone, still refuse the teardown"
+
+node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --include-foreign-objects \
+  --state-bucket "${FOREIGN_BUCKET}" --region "${REGION}" --yes
+assert_gone "--include-foreign-objects left ${FOREIGN_BUCKET}" \
   aws s3api head-bucket --bucket "${FOREIGN_BUCKET}" --region "${REGION}"
-echo "    OK: once only cdkd's objects remain, the teardown deletes it"
+echo "    OK: --include-foreign-objects deletes the bucket with the object it was told about"
 
 trap - EXIT INT TERM
 cleanup
 echo ""
-echo "==> state-bucket-ownership test passed (created tagged, an earlier release's bucket grandfathered, a foreign bucket refused for --force and the teardown, adopted by flag)"
+echo "==> state-bucket-ownership test passed (created tagged, an earlier release's bucket grandfathered under default/custom/empty prefixes, a custom prefix after state destroy, a foreign bucket refused for --force / --state-kms-key-id / the teardown / state migrate, adopted by flag, deleted only with --include-foreign-objects)"

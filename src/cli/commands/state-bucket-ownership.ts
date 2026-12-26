@@ -2,102 +2,210 @@ import { ListObjectVersionsCommand, type S3Client } from '@aws-sdk/client-s3';
 import { CdkdError, normalizeAwsError } from '../../utils/error-handler.js';
 import { LISTING_ENCODING_TYPE, decodeListingKey } from '../../utils/s3-listing-keys.js';
 import { mergeBucketTag, readBucketTags, type TagWrite } from '../../utils/bucket-tags.js';
-import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
-import { displayIdent } from '../../utils/display-safe.js';
-import { REGISTRY_ROOT } from '../../state/s3-state-backend/shared.js';
-import { GC_MARKER_ROOT } from '../../state/gc-marker.js';
+import { cdkdRemedy, pasteableCommand, proseQuoted } from '../../utils/pasteable-command.js';
+import { displayIdent, safeMsg } from '../../utils/display-safe.js';
+import { getLogger } from '../../utils/logger.js';
 import {
-  CUSTOM_RESOURCE_RESPONSE_PREFIX,
-  DEFAULT_STATE_PREFIX,
-  WAIT_CONDITION_SIGNAL_PREFIX,
-} from '../../state/state-prefix.js';
-import { BOOTSTRAP_MARKER_PREFIX } from '../../assets/asset-storage/names.js';
-import { MIGRATE_TMP_PREFIX } from '../upload-cfn-template.js';
-import {
-  REGION_SEGMENT,
-  STACK_OBJECT_ASSET_SOURCES,
-  listKeysForRefusal,
-} from './state-file-keys.js';
+  createTokenLedgerKey,
+  deploymentEventsIndexKey,
+  deploymentEventsKey,
+  exportIndexKey,
+  gcMarkerKey,
+  legacyStateKey,
+  lockKey,
+  migrateTmpKey,
+  refactorMarkerKey,
+  registryMarkerKey,
+  retainedKey,
+  rollbackJournalKey,
+  stackInstanceKey,
+  stateKey,
+} from '../../state/state-key-layout.js';
+import { CUSTOM_RESOURCE_RESPONSE_PREFIX, DEFAULT_STATE_PREFIX } from '../../state/state-prefix.js';
+import { getBootstrapMarkerKey } from '../../assets/asset-storage/marker.js';
+import { getResponseKey } from '../../provisioning/providers/custom-resource/response.js';
+import { isSignalKey } from '../../provisioning/wait-condition-signal-store.js';
+import { listKeysForRefusal } from './state-file-keys.js';
 
 export const ADOPT_EXISTING_STATE_BUCKET_FLAG = '--adopt-existing-state-bucket';
+export const INCLUDE_FOREIGN_OBJECTS_FLAG = '--include-foreign-objects';
 export const STATE_BUCKET_OWNERSHIP_TAG = { Key: 'cdkd:state-bucket', Value: 'true' } as const;
 
-/** Top-level namespaces cdkd writes whatever `--state-prefix` is. */
-const ROOT_NAMESPACES = new Set([
-  REGISTRY_ROOT,
-  GC_MARKER_ROOT,
-  BOOTSTRAP_MARKER_PREFIX.replace(/\/$/, ''),
-  CUSTOM_RESOURCE_RESPONSE_PREFIX,
-  WAIT_CONDITION_SIGNAL_PREFIX,
-  MIGRATE_TMP_PREFIX,
-]);
-
-/** The per-stack files cdkd writes: `<prefix>/<stack>/[<region>/]<file>`. */
-const STACK_FILES = new Set(
-  Object.keys(STACK_OBJECT_ASSET_SOURCES).filter((name) => !name.endsWith('/'))
-);
-
-/** The legacy layout without a region segment: `<prefix>/<stack>/state.json` and its lock. */
-const LEGACY_STACK_FILES = new Set(['state.json', 'lock.json']);
+/** Placeholders the key builders are called with; each becomes a capture in the shape's pattern. */
+const T = { prefix: 'x0prefix0x', stack: 'x0stack0x', region: 'x0region0x', name: 'x0name0x' };
 
 /**
- * The state prefix a key proves cdkd uses: only the regional layout `<prefix>/<stack>/<region>/
- * <file>` proves one (a nested prefix is kept whole). `''` is an empty `--state-prefix`.
+ * `stack`: `<prefix>/<stack>/…`, proving that stack. `prefix`: a file of the prefix itself.
+ * `root`: a namespace cdkd writes whatever the prefix. A `legacy` shape is too generic to prove
+ * anything: it is cdkd's only under the default prefix or one another key proves.
  */
-function provenPrefix(segments: string[]): string | undefined {
-  const n = segments.length;
-  if (n < 3 || segments.some((s) => s === '')) return undefined;
-  if (!STACK_FILES.has(segments[n - 1]!) || !REGION_SEGMENT.test(segments[n - 2]!))
-    return undefined;
-  return segments.slice(0, n - 3).join('/');
+interface KeyShape {
+  readonly name: string;
+  readonly scope: 'stack' | 'prefix' | 'root';
+  readonly legacy?: boolean;
+  readonly template?: string;
+  readonly test?: (key: string) => boolean;
 }
 
-/** A legacy stack file is cdkd's by itself, but too generic a shape to vouch for its prefix. */
-function isLegacyStackFile(segments: string[]): boolean {
-  const n = segments.length;
-  return n >= 3 && !segments.some((s) => s === '') && LEGACY_STACK_FILES.has(segments[n - 1]!);
+/** Every key shape cdkd writes into a state bucket, from the writers' own key builders. */
+export const STATE_BUCKET_KEY_SHAPES: readonly KeyShape[] = [
+  { name: 'state', scope: 'stack', template: stateKey(T.prefix, T.stack, T.region) },
+  {
+    name: 'legacy state',
+    scope: 'stack',
+    legacy: true,
+    template: legacyStateKey(T.prefix, T.stack),
+  },
+  {
+    name: 'rollback journal',
+    scope: 'stack',
+    template: rollbackJournalKey(T.prefix, T.stack, T.region),
+  },
+  {
+    name: 'stack instance',
+    scope: 'stack',
+    template: stackInstanceKey(T.prefix, T.stack, T.region),
+  },
+  {
+    name: 'create tokens',
+    scope: 'stack',
+    template: createTokenLedgerKey(T.prefix, T.stack, T.region),
+  },
+  { name: 'retained', scope: 'stack', template: retainedKey(T.prefix, T.stack, T.region) },
+  { name: 'lock', scope: 'stack', template: lockKey(T.prefix, T.stack, T.region) },
+  {
+    name: 'legacy lock',
+    scope: 'stack',
+    legacy: true,
+    template: lockKey(T.prefix, T.stack, undefined),
+  },
+  {
+    name: 'deployment events',
+    scope: 'stack',
+    template: deploymentEventsKey(T.prefix, T.stack, T.region, T.name),
+  },
+  {
+    name: 'deployment events index',
+    scope: 'stack',
+    template: deploymentEventsIndexKey(T.prefix, T.stack, T.region),
+  },
+  { name: 'refactor marker', scope: 'prefix', template: refactorMarkerKey(T.prefix) },
+  { name: 'exports index', scope: 'prefix', template: exportIndexKey(T.prefix, T.region) },
+  { name: 'registry marker', scope: 'root', template: registryMarkerKey(T.stack, T.region) },
+  { name: 'gc marker', scope: 'root', template: gcMarkerKey(T.region) },
+  { name: 'bootstrap marker', scope: 'root', template: getBootstrapMarkerKey(T.region) },
+  {
+    name: 'custom-resource response',
+    scope: 'root',
+    template: getResponseKey.call(
+      { responsePrefix: CUSTOM_RESOURCE_RESPONSE_PREFIX } as never,
+      T.name
+    ),
+  },
+  { name: 'migrate template', scope: 'root', template: migrateTmpKey(T.stack, T.name, T.name) },
+  { name: 'wait condition signal', scope: 'root', test: isSignalKey },
+];
+
+/** Raw region spellings reach some keys: compare case-insensitively. */
+const REGION_PATTERN = '(?:[A-Za-z]{2}|[Ee][Uu][Ss][Cc])(?:-[A-Za-z]+)+-\\d+';
+
+interface CompiledShape {
+  readonly shape: KeyShape;
+  readonly match: (key: string) => { prefix?: string; stack?: string } | undefined;
+}
+
+function compile(shape: KeyShape): CompiledShape {
+  if (shape.test !== undefined) {
+    const test = shape.test;
+    return { shape, match: (key) => (test(key) ? {} : undefined) };
+  }
+  let source = shape.template!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // The prefix may be empty or nested, so it ends at the last match the rest of the key allows.
+  source = source
+    .replace(T.prefix, '(?<prefix>.*)')
+    .replace(T.stack, '(?<stack>[^/]+)')
+    .replaceAll(T.region, REGION_PATTERN)
+    .replaceAll(T.name, '[^/]+');
+  const re = new RegExp(`^${source}$`);
+  return {
+    shape,
+    match: (key) => {
+      const m = re.exec(key);
+      if (!m) return undefined;
+      return {
+        ...(m.groups?.['prefix'] !== undefined && { prefix: m.groups['prefix'] }),
+        ...(m.groups?.['stack'] !== undefined && { stack: m.groups['stack'] }),
+      };
+    },
+  };
+}
+
+const COMPILED = STATE_BUCKET_KEY_SHAPES.map(compile);
+
+/** The shape a key has, if any (exported for the writer ratchet). */
+export function stateBucketKeyShape(
+  key: string
+): { name: string; prefix?: string; stack?: string } | undefined {
+  for (const c of COMPILED) {
+    const m = c.match(key);
+    if (m) return { name: c.shape.name, ...m };
+  }
+  return undefined;
 }
 
 /**
- * The keys cdkd did not write. A key is cdkd's when it lies in a top-level namespace cdkd owns, or
- * under a state prefix: `cdkd`, or any prefix a stack file in the same listing proves. Everything
- * under a proven prefix counts, so layouts earlier releases wrote there stay cdkd's.
+ * Which keys are cdkd's, given the whole listing. A key is cdkd's when it has a cdkd key shape,
+ * or lies under `<prefix>/<stack>/` for a stack another key proves (layouts earlier releases
+ * wrote for that stack). A legacy shape counts only under the default prefix or a proven one.
  */
-export function foreignStateBucketKeys(keys: readonly string[]): string[] {
-  return new StateBucketKeyClassifier(keys).foreign(keys);
-}
-
 class StateBucketKeyClassifier {
   private readonly prefixes = new Set<string>([DEFAULT_STATE_PREFIX]);
+  private readonly stacks = new Set<string>();
 
   constructor(keys: readonly string[]) {
-    this.learn(keys);
-  }
-
-  learn(keys: readonly string[]): void {
+    const legacy: { prefix: string; stack: string }[] = [];
     for (const key of keys) {
-      const prefix = provenPrefix(key.split('/'));
-      if (prefix !== undefined && prefix !== '') this.prefixes.add(prefix);
+      for (const c of COMPILED) {
+        const m = c.match(key);
+        if (!m || c.shape.scope === 'root' || m.prefix === undefined) continue;
+        if (c.shape.legacy) {
+          if (m.stack !== undefined) legacy.push({ prefix: m.prefix, stack: m.stack });
+          continue;
+        }
+        this.prefixes.add(m.prefix);
+        if (m.stack !== undefined) this.stacks.add(`${m.prefix}/${m.stack}/`);
+      }
+    }
+    for (const l of legacy) {
+      if (this.prefixes.has(l.prefix)) this.stacks.add(`${l.prefix}/${l.stack}/`);
     }
   }
 
   foreign(keys: readonly string[]): string[] {
-    return [...new Set(keys)].filter((key) => !this.owned(key));
+    return keys.filter((key) => !this.owned(key));
   }
 
   private owned(key: string): boolean {
-    const segments = key.split('/');
-    if (segments.length >= 2 && ROOT_NAMESPACES.has(segments[0]!)) return true;
-    for (const prefix of this.prefixes) if (key.startsWith(`${prefix}/`)) return true;
-    // An empty `--state-prefix` puts stack files at the root: only the files themselves count.
-    return provenPrefix(segments) === '' || isLegacyStackFile(segments);
+    for (const c of COMPILED) {
+      const m = c.match(key);
+      if (!m) continue;
+      if (!c.shape.legacy) return true;
+      if (m.prefix !== undefined && this.prefixes.has(m.prefix)) return true;
+    }
+    for (const stack of this.stacks) if (key.startsWith(stack)) return true;
+    return false;
   }
 }
 
+/** The versions (one entry each) cdkd did not write. */
+export function foreignStateBucketKeys(keys: readonly string[]): string[] {
+  return new StateBucketKeyClassifier(keys).foreign(keys);
+}
+
 /**
- * Every stored version's key (works on an unversioned bucket too): a noncurrent version is data a
- * teardown deletes, and the only trace of a prefix whose stacks were destroyed. Delete markers
- * hold no data.
+ * Every stored version's key, one entry per version (works on an unversioned bucket too): a
+ * noncurrent version is data a teardown deletes, and may be the only trace of a stack. Delete
+ * markers hold no data and are left out.
  */
 export async function listStateBucketKeys(
   s3: Pick<S3Client, 'send'>,
@@ -132,20 +240,74 @@ export async function listStateBucketKeys(
 }
 
 export function isDefaultStateBucketName(name: string, accountId: string): boolean {
+  const base = `cdkd-state-${accountId}`;
   return (
-    name === `cdkd-state-${accountId}` ||
-    (name.startsWith(`cdkd-state-${accountId}-`) &&
-      REGION_SEGMENT.test(name.slice(`cdkd-state-${accountId}-`.length)))
+    name === base ||
+    (name.startsWith(`${base}-`) &&
+      new RegExp(`^${REGION_PATTERN}$`).test(name.slice(base.length + 1)))
   );
 }
 
-function bucketSubject(bucket: string): string {
-  return `State bucket ${displayIdent(bucket)}`;
+const MAX_PREFIX_LINES = 10;
+
+/**
+ * What a refusal shows before an operator passes an override: the totals, a count per top-level
+ * prefix, the first keys, and the `aws` commands that list all of them. The commands come last,
+ * so nothing is pasted along with them.
+ */
+function describeForeign(
+  bucket: string,
+  foreign: readonly string[]
+): { head: string; tail: string } {
+  const byTop = new Map<string, number>();
+  for (const key of foreign) {
+    const slash = key.indexOf('/');
+    const top = slash === -1 ? '' : key.slice(0, slash + 1);
+    byTop.set(top, (byTop.get(top) ?? 0) + 1);
+  }
+  const tops = [...byTop.entries()].sort((a, b) => b[1] - a[1]);
+  const shown = tops.slice(0, MAX_PREFIX_LINES);
+  const perPrefix = shown
+    .map(([top, n]) => `  ${top === '' ? '(bucket root)' : displayIdent(top)} ${n}`)
+    .join('\n');
+  const more =
+    tops.length > shown.length ? `\n  (and ${tops.length - shown.length} more prefixes)` : '';
+  const uniqueKeys = new Set(foreign).size;
+  const head =
+    `${foreign.length} version(s) of ${uniqueKeys} object(s) cdkd did not write, by top-level ` +
+    `prefix:\n${perPrefix}${more}\nThe first of them:\n${listKeysForRefusal([...new Set(foreign)])}`;
+  const listAll =
+    shown.some(([top]) => top === '') || tops.length > shown.length
+      ? [
+          pasteableCommand('aws s3api list-object-versions', [
+            { flag: '--bucket', value: bucket, hole: 'bucket' },
+            { literal: '--query' },
+            { literal: "'Versions[].[Key,VersionId]'" },
+            { literal: '--output' },
+            { literal: 'text' },
+          ]).command,
+        ]
+      : shown.map(
+          ([top]) =>
+            pasteableCommand('aws s3api list-object-versions', [
+              { flag: '--bucket', value: bucket, hole: 'bucket' },
+              { flag: '--prefix', value: top, hole: 'prefix' },
+              { literal: '--query' },
+              { literal: "'Versions[].[Key,VersionId]'" },
+              { literal: '--output' },
+              { literal: 'text' },
+            ]).command
+        );
+  return {
+    head,
+    tail: `\nList every version under them with:\n${listAll.map((c) => `  ${c}`).join('\n')}`,
+  };
 }
 
 /**
- * A teardown deletes every version in the bucket; refuse when any of them is not cdkd's. The
- * returned predicate re-checks each page while the bucket is emptied.
+ * A teardown deletes every version in the bucket; refuse when any of them is not cdkd's, unless
+ * the operator asked to delete those too. The returned predicate re-checks each page while the
+ * bucket is emptied, against what this listing proved (a key that appears later proves nothing).
  */
 export async function assertStateBucketHoldsOnlyCdkdObjects(args: {
   s3: Pick<S3Client, 'send'>;
@@ -154,21 +316,31 @@ export async function assertStateBucketHoldsOnlyCdkdObjects(args: {
   /** What the refusal stops, e.g. `--include-state-bucket`. */
   action: string;
   remedy: string;
+  /** `--include-foreign-objects`: delete them too. */
+  includeForeign?: boolean;
 }): Promise<(keys: readonly string[]) => void> {
   const keys = await listStateBucketKeys(args.s3, args.bucket, args.accountId);
   const classifier = new StateBucketKeyClassifier(keys);
   const foreign = classifier.foreign(keys);
-  const refuse = (found: string[]): CdkdError =>
-    new CdkdError(
-      `${bucketSubject(args.bucket)} holds ${found.length} object(s) cdkd did not write ` +
-        `(current or earlier versions):\n${listKeysForRefusal(found)}\n` +
+  const refuse = (found: readonly string[]): CdkdError => {
+    const { head, tail } = describeForeign(args.bucket, found);
+    return new CdkdError(
+      `State bucket ${displayIdent(args.bucket)} holds ${head}\n` +
         `Refusing ${args.action}: it deletes every object and version in the bucket. ` +
-        args.remedy,
+        `${args.remedy} To delete them as well, re-run with ${INCLUDE_FOREIGN_OBJECTS_FLAG}.` +
+        tail,
       'STATE_BUCKET_HOLDS_FOREIGN_OBJECTS'
     );
+  };
+  if (args.includeForeign === true) {
+    if (foreign.length > 0) {
+      const lines = `${INCLUDE_FOREIGN_OBJECTS_FLAG}: deleting ${describeForeign(args.bucket, foreign).head}`;
+      for (const line of lines.split('\n')) getLogger().warn(safeMsg`${line}`);
+    }
+    return () => undefined;
+  }
   if (foreign.length > 0) throw refuse(foreign);
   return (page: readonly string[]) => {
-    classifier.learn(page);
     const late = classifier.foreign(page);
     if (late.length > 0) throw refuse(late);
   };
@@ -206,19 +378,20 @@ export async function stateBucketAdoptionBasis(args: {
   ) {
     return 'tagged';
   }
-  // Every version: a prefix whose stacks were all destroyed is proven only by noncurrent ones.
+  // Every version: a stack whose state was destroyed may be proven only by noncurrent ones.
   const foreign = foreignStateBucketKeys(
     await listStateBucketKeys(args.s3, args.bucket, args.accountId)
   );
   if (foreign.length === 0) return 'cdkd-objects-only';
   if (args.adopt) return 'flag';
+  const { head, tail } = describeForeign(args.bucket, foreign);
   throw new CdkdError(
-    `${bucketSubject(args.bucket)} already exists and holds ${foreign.length} object(s) cdkd ` +
-      `did not write:\n${listKeysForRefusal(foreign)}\n` +
+    `State bucket ${displayIdent(args.bucket)} already exists and holds ${head}\n` +
       `Refusing ${args.change} on it: that replaces the bucket's policy, versioning or ` +
       `encryption for every object in it. Use a bucket of its own for cdkd state, or, if this ` +
       `bucket is meant to be cdkd's, re-run with ${ADOPT_EXISTING_STATE_BUCKET_FLAG} ` +
-      `(cdkd then tags it as its own).`,
+      `(cdkd then tags it as its own).` +
+      tail,
     'STATE_BUCKET_NOT_OWNED'
   );
 }
@@ -231,11 +404,12 @@ export function writeStateBucketOwnershipTag(
   return mergeBucketTag(s3, bucket, accountId, { ...STATE_BUCKET_OWNERSHIP_TAG });
 }
 
+/** Only `--force` tags an existing bucket, so that is what the warning points at. */
 export function stateBucketTagWarning(bucket: string, reason: string): string {
   return (
     `Could not tag the state bucket ${displayIdent(bucket)} with ` +
     `${STATE_BUCKET_OWNERSHIP_TAG.Key}=${STATE_BUCKET_OWNERSHIP_TAG.Value} (${reason}). ` +
-    `Re-run ${proseQuoted(cdkdRemedy('cdkd bootstrap'))} with s3:GetBucketTagging and ` +
+    `Re-run ${proseQuoted(cdkdRemedy('cdkd bootstrap', '--force'))} with s3:GetBucketTagging and ` +
     `s3:PutBucketTagging to add it.`
   );
 }

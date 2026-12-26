@@ -68,6 +68,8 @@ export interface BootstrapDestroyOptions {
   roleArn?: string;
   force: boolean;
   includeStateBucket: boolean;
+  /** `--include-foreign-objects`: the state bucket's teardown also deletes objects cdkd did not write. */
+  includeForeignObjects?: boolean;
   yes: boolean;
   verbose: boolean;
 }
@@ -644,6 +646,7 @@ export async function bootstrapDestroyCommand(options: BootstrapDestroyOptions):
         remedy:
           'Move or delete those objects first, or keep the state bucket by running the ' +
           'teardown without --include-state-bucket.',
+        ...(options.includeForeignObjects === true && { includeForeign: true }),
       });
     }
 

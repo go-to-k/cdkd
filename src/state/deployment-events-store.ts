@@ -32,22 +32,9 @@ export function newDeploymentRunId(now: Date = new Date()): string {
   return `${compact}-${randomUUID().slice(0, 8)}`;
 }
 
-export function deploymentEventsKey(
-  prefix: string,
-  stackName: string,
-  region: string,
-  runId: string
-): string {
-  return `${prefix}/${stackName}/${region}/deployments/${runId}.jsonl`;
-}
+import { deploymentEventsKey, deploymentEventsIndexKey } from './state-key-layout.js';
 
-export function deploymentEventsIndexKey(
-  prefix: string,
-  stackName: string,
-  region: string
-): string {
-  return `${prefix}/${stackName}/${region}/deployments/index.json`;
-}
+export { deploymentEventsKey, deploymentEventsIndexKey };
 
 function deploymentsDirPrefix(prefix: string, stackName: string, region: string): string {
   return `${prefix}/${stackName}/${region}/deployments/`;

@@ -157,9 +157,9 @@ Index of every area: [code-layout.md](code-layout.md).
   ONE binding shared with the producer (`CUSTOM_RESOURCE_RESPONSE_PREFIX` in
   `src/state/state-prefix.ts`) — a drifted prefix sweeps nothing and exits 0.
 - **src/cli/commands/state-bucket-ownership.ts** - which state-bucket versions cdkd
-  wrote (a root namespace, or under a prefix a regional stack file proves). Every
+  wrote: `STATE_BUCKET_KEY_SHAPES`, built from `src/state/state-key-layout.ts`. Every
   whole-bucket delete calls `assertStateBucketHoldsOnlyCdkdObjects` first; a new key
-  namespace joins `ROOT_NAMESPACES`, or teardowns refuse buckets holding it.
+  goes in the layout and the shapes, or teardowns refuse buckets holding it.
 - **`isPasteableIdent`** (with `parseStateKey` / `displayIdent`) is the repo's
   answer for any value cdkd renders into a command it tells an operator to RUN,
   not just a state-key segment: `--state-bucket=attacker` is plain-identifier

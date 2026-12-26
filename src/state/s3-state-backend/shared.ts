@@ -112,7 +112,7 @@ export function parseRetainedResources(body: string): RetainedResource[] | undef
   return out;
 }
 
-export const REGISTRY_ROOT = '_cdkd-registry';
+export { REGISTRY_ROOT } from '../state-key-layout.js';
 
 export function registryMarkerPrefix(body: string | undefined): string | undefined {
   if (body === undefined) return undefined;

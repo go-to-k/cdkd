@@ -820,6 +820,24 @@ describe('cdkd bootstrap --destroy', () => {
       expect(rebuiltDestroy).toHaveBeenCalled();
     });
 
+    it('--include-foreign-objects deletes the bucket with its foreign objects', async () => {
+      mockS3Send.mockImplementation(async (command: object) => {
+        callLog.push(`s3:${command.constructor.name}`);
+        if (command instanceof ListObjectVersionsCommand) {
+          return String(command.input.Bucket).startsWith('cdkd-state-')
+            ? { Versions: [{ Key: 'team-notes/plan.txt', VersionId: 'v0' }], IsTruncated: false }
+            : { Versions: [{ Key: 'asset.zip', VersionId: 'v1' }], IsTruncated: false };
+        }
+        return {};
+      });
+
+      await runDestroy(['--yes', '--include-state-bucket', '--include-foreign-objects']);
+
+      expect(s3Inputs(DeleteBucketCommand.name)).toContainEqual(
+        expect.objectContaining({ Bucket: `cdkd-state-${ACCOUNT}` })
+      );
+    });
+
     it('refuses a state bucket holding objects cdkd did not write, before the prompt and any delete', async () => {
       mockS3Send.mockImplementation(async (command: object) => {
         callLog.push(`s3:${command.constructor.name}`);

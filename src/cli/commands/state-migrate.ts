@@ -43,6 +43,7 @@ import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
 import { LISTING_ENCODING_TYPE, decodeListingKey } from '../../utils/s3-listing-keys.js';
 import { s3ClientDefaults } from '../../utils/s3-client-defaults.js';
 import {
+  INCLUDE_FOREIGN_OBJECTS_FLAG,
   assertStateBucketHoldsOnlyCdkdObjects,
   stateBucketTagWarning,
   writeStateBucketOwnershipTag,
@@ -57,6 +58,7 @@ interface MigrateOptions {
   dryRun: boolean;
   yes: boolean;
   removeLegacy: boolean;
+  includeForeignObjects?: boolean;
   verbose: boolean;
 }
 
@@ -69,6 +71,13 @@ type Logger = ReturnType<typeof getLogger>;
 async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
   const logger = getLogger();
   if (options.verbose) logger.setLevel('debug');
+  if (options.includeForeignObjects === true && !options.removeLegacy) {
+    throw new CdkdError(
+      `${INCLUDE_FOREIGN_OBJECTS_FLAG} requires --remove-legacy: it widens what deleting the ` +
+        'source bucket deletes.',
+      'INVALID_OPTIONS'
+    );
+  }
 
   // Fold `--region` once here so no raw spelling reaches an SDK client, ARN or state key.
   foldRegionOption(options);
@@ -171,6 +180,7 @@ async function stateMigrateCommand(options: MigrateOptions): Promise<void> {
             remedy:
               'Run without --remove-legacy (every current object is still copied), then delete ' +
               'the source bucket yourself once you have kept what you need.',
+            ...(options.includeForeignObjects === true && { includeForeign: true }),
           })
         : undefined;
 
@@ -650,6 +660,12 @@ export function createStateMigrateCommand(): Command {
     .option(
       '--remove-legacy',
       'Delete the source bucket after successful migration. Default: keep it.',
+      false
+    )
+    .option(
+      INCLUDE_FOREIGN_OBJECTS_FLAG,
+      'With --remove-legacy: also delete objects in the source bucket that cdkd did not write ' +
+        '(the copy includes their current versions). Without it such a source is refused',
       false
     )
     .action(withErrorHandling(stateMigrateCommand));

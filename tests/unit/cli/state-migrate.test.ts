@@ -1112,6 +1112,78 @@ describe('cdkd state migrate', () => {
     expect(sent).not.toContain('DeleteBucketCommand');
   });
 
+  /** The happy --remove-legacy plan, with the version listings given (pre-check, then emptying). */
+  function planRemoveLegacy(listings: Array<() => unknown>): void {
+    planS3({
+      HeadBucketCommand: [
+        () => ({}),
+        () => Object.assign(new Error('NotFound'), { name: 'NotFound' }),
+      ],
+      ListObjectsV2Command: [() => ({ Contents: [{ Key: 'cdkd/X/us-east-1/state.json' }] })],
+      CreateBucketCommand: [() => ({})],
+      GetBucketTaggingCommand: [() => ({})],
+      PutBucketTaggingCommand: [() => ({})],
+      PutBucketVersioningCommand: [() => ({})],
+      PutBucketEncryptionCommand: [() => ({})],
+      PutBucketPolicyCommand: [() => ({})],
+      CopyObjectCommand: [() => ({})],
+      ListObjectVersionsCommand: listings,
+      DeleteObjectsCommand: [() => ({})],
+      DeleteBucketCommand: [() => ({})],
+    });
+  }
+
+  it('--remove-legacy stops emptying at a page holding an object that appeared after the check', async () => {
+    planRemoveLegacy([
+      () => ({ Versions: [{ Key: 'cdkd/X/us-east-1/state.json', VersionId: 'v1' }] }),
+      () => ({
+        Versions: [{ Key: 'late/upload.bin', VersionId: 'v2' }],
+        DeleteMarkers: [{ Key: 'cdkd/X/us-east-1/old.json', VersionId: 'dm1' }],
+      }),
+    ]);
+
+    await expect(
+      runMigrate(['migrate', '--region', 'us-east-1', '--yes', '--remove-legacy'])
+    ).rejects.toThrow('process.exit-mock');
+    expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toMatch(/late\/upload\.bin/);
+    const sent = s3SendImpl.mock.calls.map((c) => c[0].constructor.name);
+    expect(sent).not.toContain('DeleteObjectsCommand');
+    expect(sent).not.toContain('DeleteBucketCommand');
+  });
+
+  it('--remove-legacy --include-foreign-objects deletes a source holding foreign objects', async () => {
+    planRemoveLegacy([
+      () => ({
+        Versions: [
+          { Key: 'cdkd/X/us-east-1/state.json', VersionId: 'v1' },
+          { Key: 'exports/2024.csv', VersionId: 'v0' },
+        ],
+      }),
+    ]);
+    await runMigrate([
+      'migrate',
+      '--region',
+      'us-east-1',
+      '--yes',
+      '--remove-legacy',
+      '--include-foreign-objects',
+    ]);
+    const sent = s3SendImpl.mock.calls.map((c) => c[0].constructor.name);
+    expect(sent).toContain('DeleteBucketCommand');
+    expect(warnSpy.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(
+      /--include-foreign-objects: deleting 1 version/
+    );
+  });
+
+  it('--include-foreign-objects without --remove-legacy is refused before any AWS call', async () => {
+    planS3({});
+    await expect(
+      runMigrate(['migrate', '--region', 'us-east-1', '--yes', '--include-foreign-objects'])
+    ).rejects.toThrow('process.exit-mock');
+    expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toMatch(/requires --remove-legacy/);
+    expect(s3SendImpl).not.toHaveBeenCalled();
+  });
+
   it('without --remove-legacy the source is never read for ownership', async () => {
     planS3({
       HeadBucketCommand: [() => ({})],
