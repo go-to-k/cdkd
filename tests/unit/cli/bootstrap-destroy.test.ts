@@ -879,6 +879,32 @@ describe('cdkd bootstrap --destroy', () => {
       expectNothingDeleted();
     });
 
+    it('--state-prefix proves a legacy-only prefix: refused (naming the flag) without it, deleted with it', async () => {
+      mockS3Send.mockImplementation(async (command: object) => {
+        callLog.push(`s3:${command.constructor.name}`);
+        if (command instanceof ListObjectVersionsCommand) {
+          return String(command.input.Bucket).startsWith('cdkd-state-')
+            ? {
+                Versions: [{ Key: 'team/App/state.json', VersionId: 'v0', IsLatest: false }],
+                IsTruncated: false,
+              }
+            : { Versions: [{ Key: 'asset.zip', VersionId: 'v1' }], IsTruncated: false };
+        }
+        return {};
+      });
+
+      await expect(runDestroy(['--yes', '--include-state-bucket'])).rejects.toMatchObject({
+        code: 'STATE_BUCKET_HOLDS_FOREIGN_OBJECTS',
+        message: expect.stringContaining('re-run with --state-prefix team'),
+      });
+      expectNothingDeleted();
+
+      await runDestroy(['--yes', '--include-state-bucket', '--state-prefix', 'team']);
+      expect(s3Inputs(DeleteBucketCommand.name)).toContainEqual(
+        expect.objectContaining({ Bucket: `cdkd-state-${ACCOUNT}` })
+      );
+    });
+
     it('stops emptying the state bucket at a page holding an object that appeared after the check', async () => {
       let listings = 0;
       mockS3Send.mockImplementation(async (command: object) => {

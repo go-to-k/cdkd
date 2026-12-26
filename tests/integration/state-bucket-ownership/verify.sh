@@ -43,6 +43,7 @@ NEW_BUCKET="cdkd-sbo-new-${ACCOUNT_ID}-${RUN_ID}"
 OLD_BUCKET="cdkd-sbo-old-${ACCOUNT_ID}-${RUN_ID}"
 FOREIGN_BUCKET="cdkd-sbo-foreign-${ACCOUNT_ID}-${RUN_ID}"
 MIGRATE_DEST_BUCKET="cdkd-sbo-dest-${ACCOUNT_ID}-${RUN_ID}"
+LEGACY_BUCKET="cdkd-sbo-legacy-${ACCOUNT_ID}-${RUN_ID}"
 KMS_KEY_ARN=""
 
 if [ "${#FOREIGN_BUCKET}" -gt 63 ]; then
@@ -56,7 +57,7 @@ drop_run_bucket() { (
   set +eu
   local b="$1" out batch n pass
   case "${b}" in
-    cdkd-sbo-new-?*-"${RUN_ID}" | cdkd-sbo-old-?*-"${RUN_ID}" | cdkd-sbo-foreign-?*-"${RUN_ID}" | cdkd-sbo-dest-?*-"${RUN_ID}") ;;
+    cdkd-sbo-new-?*-"${RUN_ID}" | cdkd-sbo-old-?*-"${RUN_ID}" | cdkd-sbo-foreign-?*-"${RUN_ID}" | cdkd-sbo-dest-?*-"${RUN_ID}" | cdkd-sbo-legacy-?*-"${RUN_ID}") ;;
     *)
       echo "WARN: teardown sweep refused: '${b}' is not one of this run's buckets" >&2
       return 0
@@ -85,7 +86,7 @@ cleanup() {
       done
     done
   fi
-  for b in "${NEW_BUCKET}" "${OLD_BUCKET}" "${FOREIGN_BUCKET}" "${MIGRATE_DEST_BUCKET}"; do
+  for b in "${NEW_BUCKET}" "${OLD_BUCKET}" "${FOREIGN_BUCKET}" "${MIGRATE_DEST_BUCKET}" "${LEGACY_BUCKET}"; do
     drop_run_bucket "${b}"
   done
   if [ -n "${KMS_KEY_ARN}" ]; then
@@ -173,6 +174,17 @@ run_refused() {
   done
 }
 
+make_versioned_bucket() { # usage: make_versioned_bucket <bucket>
+  if [ "${REGION}" = "us-east-1" ]; then
+    aws s3api create-bucket --bucket "$1" --region "${REGION}" >/dev/null
+  else
+    aws s3api create-bucket --bucket "$1" --region "${REGION}" \
+      --create-bucket-configuration "LocationConstraint=${REGION}" >/dev/null
+  fi
+  aws s3api put-bucket-versioning --bucket "$1" --region "${REGION}" \
+    --versioning-configuration Status=Enabled
+}
+
 deploy_and_destroy() { # usage: deploy_and_destroy <bucket> <state prefix>
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "$1" --state-prefix "$2" \
     --region "${REGION}" --no-auto-asset-storage --yes
@@ -226,7 +238,7 @@ expect_tag "${OLD_BUCKET}" "true"
 # the prefix the teardown is told the stacks use, and by nothing else in the bucket.
 printf '{"version":1}\n' | aws s3 cp - "s3://${OLD_BUCKET}/${LEGACY_PREFIX}/App/state.json" --region "${REGION}"
 aws s3 rm "s3://${OLD_BUCKET}/${LEGACY_PREFIX}/App/state.json" --region "${REGION}" >/dev/null
-run_refused "Refusing --include-state-bucket|${LEGACY_PREFIX}/App/state.json" \
+run_refused "Refusing --include-state-bucket|${LEGACY_PREFIX}/App/state.json|re-run with --state-prefix ${LEGACY_PREFIX}" \
   bootstrap --destroy --include-state-bucket --state-bucket "${OLD_BUCKET}" --region "${REGION}" --yes
 node "${LOCAL_DIST}" bootstrap --destroy --include-state-bucket --state-bucket "${OLD_BUCKET}" \
   --state-prefix "${LEGACY_PREFIX}" --region "${REGION}" --yes
@@ -235,14 +247,7 @@ assert_gone "the teardown left ${OLD_BUCKET}" \
 echo "    OK: deployed into (default, custom and empty prefix), reconfigured with no flag and tagged; a legacy-only prefix needs --state-prefix; torn down"
 
 echo "==> F1: a bucket holding someone else's object"
-if [ "${REGION}" = "us-east-1" ]; then
-  aws s3api create-bucket --bucket "${FOREIGN_BUCKET}" --region "${REGION}" >/dev/null
-else
-  aws s3api create-bucket --bucket "${FOREIGN_BUCKET}" --region "${REGION}" \
-    --create-bucket-configuration "LocationConstraint=${REGION}" >/dev/null
-fi
-aws s3api put-bucket-versioning --bucket "${FOREIGN_BUCKET}" --region "${REGION}" \
-  --versioning-configuration Status=Enabled
+make_versioned_bucket "${FOREIGN_BUCKET}"
 printf 'not cdkd state\n' | aws s3 cp - "s3://${FOREIGN_BUCKET}/${FOREIGN_KEY}" --region "${REGION}"
 
 # A plain re-run changes nothing, so it is not gated.
@@ -318,7 +323,32 @@ assert_gone "--include-foreign-objects left ${FOREIGN_BUCKET}" \
   aws s3api head-bucket --bucket "${FOREIGN_BUCKET}" --region "${REGION}"
 echo "    OK: --include-foreign-objects deletes the bucket with the object it was told about"
 
+echo "==> L1: a bucket holding only an older cdkd state file under a custom prefix"
+make_versioned_bucket "${LEGACY_BUCKET}"
+LEGACY_KEY="${LEGACY_PREFIX}/App/state.json"
+printf '{"version":1}\n' | aws s3 cp - "s3://${LEGACY_BUCKET}/${LEGACY_KEY}" --region "${REGION}"
+LEGACY_HINT="re-run with --state-prefix ${LEGACY_PREFIX}"
+run_refused "Refusing --force on it|${LEGACY_KEY}|${LEGACY_HINT}" \
+  bootstrap --force --state-bucket "${LEGACY_BUCKET}" --region "${REGION}" --no-assets
+expect_tag "${LEGACY_BUCKET}" ""
+node "${LOCAL_DIST}" bootstrap --force --state-bucket "${LEGACY_BUCKET}" \
+  --state-prefix "${LEGACY_PREFIX}" --region "${REGION}" --no-assets
+expect_tag "${LEGACY_BUCKET}" "true"
+echo "    OK: --force refused, naming --state-prefix; applied and tagged with it"
+
+run_refused "Refusing --remove-legacy|${LEGACY_KEY}|${LEGACY_HINT}" \
+  state migrate --legacy-bucket "${LEGACY_BUCKET}" --new-bucket "${MIGRATE_DEST_BUCKET}" \
+  --region "${REGION}" --remove-legacy --yes
+assert_gone "a refused state migrate created ${MIGRATE_DEST_BUCKET}" \
+  aws s3api head-bucket --bucket "${MIGRATE_DEST_BUCKET}" --region "${REGION}"
+node "${LOCAL_DIST}" state migrate --legacy-bucket "${LEGACY_BUCKET}" --new-bucket "${MIGRATE_DEST_BUCKET}" \
+  --state-prefix "${LEGACY_PREFIX}" --region "${REGION}" --remove-legacy --yes
+aws s3api head-object --bucket "${MIGRATE_DEST_BUCKET}" --key "${LEGACY_KEY}" --region "${REGION}" >/dev/null
+assert_gone "state migrate --remove-legacy left ${LEGACY_BUCKET}" \
+  aws s3api head-bucket --bucket "${LEGACY_BUCKET}" --region "${REGION}"
+echo "    OK: state migrate --remove-legacy refused, naming --state-prefix; copied and removed with it"
+
 trap - EXIT INT TERM
 cleanup
 echo ""
-echo "==> state-bucket-ownership test passed (created tagged, an earlier release's bucket grandfathered under default/custom/empty prefixes, a custom prefix after state destroy, a foreign bucket refused for --force / --state-kms-key-id / the teardown / state migrate, adopted by flag, deleted only with --include-foreign-objects)"
+echo "==> state-bucket-ownership test passed (created tagged, an earlier release's bucket grandfathered under default/custom/empty prefixes, a custom prefix after state destroy, a foreign bucket refused for --force / --state-kms-key-id / the teardown / state migrate, adopted by flag, deleted only with --include-foreign-objects; a legacy-only custom prefix needs --state-prefix for --force and state migrate)"

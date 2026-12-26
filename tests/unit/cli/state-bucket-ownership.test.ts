@@ -321,6 +321,30 @@ describe('stateBucketAdoptionBasis (bootstrap --force / --state-kms-key-id on an
   const run = (b: ReturnType<typeof bucket>, name = 'team-state', adopt = false) =>
     stateBucketAdoptionBasis({ s3: b.s3, bucket: name, accountId: ACCOUNT, adopt, change: '--force' });
 
+  it('the --state-prefix it is given proves a legacy-only stack, and the refusal names that flag', async () => {
+    const b = () => bucket([{ versions: ['team/App/state.json'] }]);
+    const err = (await run(b()).catch((e: unknown) => e)) as Error & { code: string };
+    expect(err.code).toBe('STATE_BUCKET_NOT_OWNED');
+    expect(err.message).toContain('if team is your state prefix, re-run with --state-prefix team');
+    await expect(
+      stateBucketAdoptionBasis({
+        s3: b().s3,
+        bucket: 'team-state',
+        accountId: ACCOUNT,
+        adopt: false,
+        change: '--force',
+        statePrefix: 'team',
+      })
+    ).resolves.toBe('cdkd-objects-only');
+  });
+
+  it('names no --state-prefix when no foreign key has the legacy layout', async () => {
+    const err = (await run(bucket([{ versions: ['team/App/report.csv'] }])).catch(
+      (e: unknown) => e
+    )) as Error;
+    expect(err.message).not.toContain('--state-prefix');
+  });
+
   it('the default name is cdkd’s own and costs no call', async () => {
     const b = bucket([{ versions: ['report.csv'] }]);
     await expect(run(b, `cdkd-state-${ACCOUNT}`)).resolves.toBe('default-name');
@@ -380,6 +404,26 @@ describe('assertStateBucketHoldsOnlyCdkdObjects (a teardown that empties the buc
       remedy: 'Remedy.',
       includeForeign,
     });
+
+  it('names --state-prefix for each distinct legacy-shaped prefix, and none for other keys', async () => {
+    const err = (await run(
+      bucket([
+        {
+          versions: ['team/App/state.json', 'team/Other/lock.json', 'ops/Web/state.json', 'x/report.csv'],
+        },
+      ])
+    ).catch((e: unknown) => e)) as Error & { code: string };
+    expect(err.code).toBe('STATE_BUCKET_HOLDS_FOREIGN_OBJECTS');
+    const hints = err.message.split('\n').filter((l) => l.includes('re-run with --state-prefix'));
+    expect(hints).toEqual([
+      '  if ops is your state prefix, re-run with --state-prefix ops',
+      '  if team is your state prefix, re-run with --state-prefix team',
+    ]);
+    const plain = (await run(bucket([{ versions: ['x/report.csv'] }])).catch(
+      (e: unknown) => e
+    )) as Error;
+    expect(plain.message).not.toContain('--state-prefix');
+  });
 
   it('refuses when any version, on any page, is not cdkd’s, and names the override', async () => {
     const err = (await run(

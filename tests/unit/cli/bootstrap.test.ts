@@ -672,6 +672,28 @@ describe('cdkd bootstrap: an existing state bucket it cannot prove it owns', () 
     expect(writes()).toEqual([]);
   });
 
+  it('--state-prefix proves a legacy-only prefix: --force refused (naming the flag) without it, applied with it', async () => {
+    existingBucket(['team/App/state.json']);
+    await expect(
+      runBootstrap(['--region', 'us-east-1', '--no-assets', '--force', '--state-bucket', 'team-state'])
+    ).rejects.toMatchObject({
+      code: 'STATE_BUCKET_NOT_OWNED',
+      message: expect.stringContaining('re-run with --state-prefix team'),
+    });
+    expect(writes()).toEqual([]);
+    await runBootstrap([
+      '--region',
+      'us-east-1',
+      '--no-assets',
+      '--force',
+      '--state-bucket',
+      'team-state',
+      '--state-prefix',
+      'team',
+    ]);
+    expect(s3CommandNames()).toContain('PutBucketTaggingCommand');
+  });
+
   it('adopts it with the flag, reconfigures it, then tags it', async () => {
     existingBucket(['reports/q3.csv']);
     await runBootstrap([

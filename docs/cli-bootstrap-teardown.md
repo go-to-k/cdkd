@@ -139,7 +139,10 @@ Delete markers hold no data and are not counted. A key that only sits next to
 cdkd's, such as `<prefix>/report.csv`, is not cdkd's. The refusal shows the
 number of versions and objects, a count per top-level prefix, the first keys,
 and the `aws s3api list-object-versions` commands that list all of them, so you
-can see everything before you decide. Move or delete them, or pass
+can see everything before you decide. When some of them have the older
+region-less layout, it also names each prefix they sit under with the
+`--state-prefix` that would prove them; pass it if that is your prefix, rather
+than `--include-foreign-objects`, which would delete them. Move or delete them, or pass
 `--include-foreign-objects` to delete them with the bucket. `--force` does not
 override the check, and the `cdkd:state-bucket` tag does not either. While
 emptying the bucket, cdkd checks each listed page again against what the first

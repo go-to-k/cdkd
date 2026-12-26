@@ -1133,6 +1133,33 @@ describe('cdkd state migrate', () => {
     });
   }
 
+  it('--remove-legacy: --state-prefix proves a legacy-only prefix; refused (naming the flag) without it', async () => {
+    const legacyOnly = () => ({
+      Versions: [{ Key: 'team/App/state.json', VersionId: 'v0', IsLatest: false }],
+    });
+    planRemoveLegacy([legacyOnly]);
+    await expect(
+      runMigrate(['migrate', '--region', 'us-east-1', '--yes', '--remove-legacy'])
+    ).rejects.toThrow('process.exit-mock');
+    expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toContain('re-run with --state-prefix team');
+    expect(s3SendImpl.mock.calls.map((c) => c[0].constructor.name)).not.toContain(
+      'DeleteBucketCommand'
+    );
+
+    s3SendImpl.mockClear();
+    planRemoveLegacy([legacyOnly]);
+    await runMigrate([
+      'migrate',
+      '--region',
+      'us-east-1',
+      '--yes',
+      '--remove-legacy',
+      '--state-prefix',
+      'team',
+    ]);
+    expect(s3SendImpl.mock.calls.map((c) => c[0].constructor.name)).toContain('DeleteBucketCommand');
+  });
+
   it('--remove-legacy stops emptying at a page holding an object that appeared after the check', async () => {
     planRemoveLegacy([
       () => ({ Versions: [{ Key: 'cdkd/X/us-east-1/state.json', VersionId: 'v1' }] }),

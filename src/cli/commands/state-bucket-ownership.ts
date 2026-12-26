@@ -141,6 +141,9 @@ function compile(shape: KeyShape): CompiledShape {
 }
 
 const COMPILED = STATE_BUCKET_KEY_SHAPES.map(compile);
+const LEGACY_SHAPE_NAMES = new Set(
+  STATE_BUCKET_KEY_SHAPES.filter((s) => s.legacy === true).map((s) => s.name)
+);
 
 /** The shape a key has, if any (exported for the writer ratchet). */
 export function stateBucketKeyShape(
@@ -307,6 +310,30 @@ function describeForeign(
 }
 
 /**
+ * A legacy-shaped key is cdkd's once its prefix is given, and the only other override deletes it:
+ * name each such prefix with the flag that proves it.
+ */
+function legacyPrefixHint(foreign: readonly string[]): string {
+  const prefixes = new Set<string>();
+  for (const key of foreign) {
+    const shape = stateBucketKeyShape(key);
+    if (shape?.prefix !== undefined && LEGACY_SHAPE_NAMES.has(shape.name)) {
+      prefixes.add(shape.prefix);
+    }
+  }
+  if (prefixes.size === 0) return '';
+  const all = [...prefixes].sort();
+  const shown = all.slice(0, MAX_PREFIX_LINES);
+  const lines = shown.map(
+    (p) =>
+      `  if ${p === '' ? 'the empty prefix' : displayIdent(p)} is your state prefix, re-run with ` +
+      `--state-prefix ${p === '' ? "''" : displayIdent(p)}`
+  );
+  if (all.length > shown.length) lines.push(`  (and ${all.length - shown.length} more prefixes)`);
+  return `\nSome of them have the layout of an older cdkd state file:\n${lines.join('\n')}`;
+}
+
+/**
  * A teardown deletes every version in the bucket; refuse when any of them is not cdkd's, unless
  * the operator asked to delete those too. The returned predicate re-checks each page while the
  * bucket is emptied, against what this listing proved (a key that appears later proves nothing).
@@ -332,6 +359,7 @@ export async function assertStateBucketHoldsOnlyCdkdObjects(args: {
       `State bucket ${displayIdent(args.bucket)} holds ${head}\n` +
         `Refusing ${args.action}: it deletes every object and version in the bucket. ` +
         `${args.remedy} To delete them as well, re-run with ${INCLUDE_FOREIGN_OBJECTS_FLAG}.` +
+        legacyPrefixHint(found) +
         tail,
       'STATE_BUCKET_HOLDS_FOREIGN_OBJECTS'
     );
@@ -343,8 +371,9 @@ export async function assertStateBucketHoldsOnlyCdkdObjects(args: {
   if (args.includeForeign === true) {
     if (foreign.length > 0) warnDeleting(foreign, '');
     // Still deleted, as asked, but never unshown: objects that appear while emptying are named.
+    const known = new Set(foreign);
     return (page: readonly string[]) => {
-      const late = classifier.foreign(page).filter((k) => !foreign.includes(k));
+      const late = classifier.foreign(page).filter((k) => !known.has(k));
       if (late.length > 0) warnDeleting(late, ' (appeared while emptying)');
     };
   }
@@ -403,6 +432,7 @@ export async function stateBucketAdoptionBasis(args: {
       `encryption for every object in it. Use a bucket of its own for cdkd state, or, if this ` +
       `bucket is meant to be cdkd's, re-run with ${ADOPT_EXISTING_STATE_BUCKET_FLAG} ` +
       `(cdkd then tags it as its own).` +
+      legacyPrefixHint(foreign) +
       tail,
     'STATE_BUCKET_NOT_OWNED'
   );
