@@ -12,6 +12,7 @@ import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-fun
 import { isMaskOnlyPlaintext } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
 import type { ResolverContext } from '../../../src/deployment/intrinsic-resolver/context.js';
+import { SelectIndexRefusalError } from '../../../src/utils/error-handler.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
 interface Kind {
@@ -199,11 +200,10 @@ describe('an Fn::Select index in a condition', () => {
 
   it.each([
     ['Pad', 'v1'],
-    ['OnePoint', 'v1'],
     ['PadMore', 'v7'],
     ['SecretZero', 'v0'],
     ['SecretPad', 'v7'],
-  ])('a Ref to %s reads it by value', async (name, expected) => {
+  ])('a Ref to %s selects by its integer', async (name, expected) => {
     const { verdicts } = await evaluate({
       C: { 'Fn::Equals': [{ 'Fn::Select': [{ Ref: name }, LIST] }, expected] },
       Member: {
@@ -244,7 +244,7 @@ describe('an Fn::Select index in a condition', () => {
     expect(verdicts).toEqual({ Secret: true, Plain: true });
   });
 
-  it('an index built from a Number parameter reads its number', async () => {
+  it('an index joined from a Number parameter given 01 reads that text as 1', async () => {
     const { verdicts } = await evaluate({
       Joined: { 'Fn::Equals': [{ 'Fn::Select': [{ 'Fn::Join': ['', [{ Ref: 'Pad' }]] }, LIST] }, 'v1'] },
     });
@@ -272,14 +272,26 @@ describe('an Fn::Select index in a condition', () => {
     }
   );
 
-  it.each([' 1 ', '1.', '+1', '1.0'])('a literal index %j stays refused', async (literal) => {
-    const { verdicts } = await evaluate({
-      C: { 'Fn::Equals': [{ 'Fn::Select': [literal, LIST] }, 'v1'] },
-    });
-    expect(verdicts).toEqual({ C: false });
+  it('a plain Number parameter given 1.0 fails the evaluation, as CloudFormation refuses it', async () => {
+    await expect(
+      evaluate({ C: { 'Fn::Equals': [{ 'Fn::Select': [{ Ref: 'OnePoint' }, LIST] }, 'v1'] } })
+    ).rejects.toBeInstanceOf(SelectIndexRefusalError);
   });
 
-  it('a List<Number> member at a string position given 1.0 reads its number', async () => {
+  it.each([' 1 ', '1.', '1.0'])('a literal index %j fails the evaluation', async (literal) => {
+    await expect(
+      evaluate({ C: { 'Fn::Equals': [{ 'Fn::Select': [literal, LIST] }, 'v1'] } })
+    ).rejects.toBeInstanceOf(SelectIndexRefusalError);
+  });
+
+  it('a literal index "+1" selects 1', async () => {
+    const { verdicts } = await evaluate({
+      C: { 'Fn::Equals': [{ 'Fn::Select': ['+1', LIST] }, 'v1'] },
+    });
+    expect(verdicts).toEqual({ C: true });
+  });
+
+  it('a List<Number> member at a string position given 1.0 fails the evaluation, as CloudFormation refuses it', async () => {
     const t = {
       Parameters: { L: { Type: 'List<Number>' } },
       Conditions: {
@@ -287,17 +299,18 @@ describe('an Fn::Select index in a condition', () => {
       },
     } as unknown as CloudFormationTemplate;
     const resolver = new IntrinsicFunctionResolver('us-east-1');
-    const verdicts = await resolver.evaluateConditions({
+    await expect(
+      resolver.evaluateConditions({
       template: t,
       resources: {},
       parameters: await resolver.resolveParameters(t, { L: '1.0, 0' }),
       suppliedParameterTexts: { L: '1.0, 0' },
       stackName: 'TopLevel',
-    });
-    expect(verdicts).toEqual({ C: true });
+      })
+    ).rejects.toBeInstanceOf(SelectIndexRefusalError);
   });
 
-  it('a List<Number> member given 1.0 reads its number', async () => {
+  it('a List<Number> member given 1.0 fails the evaluation, as CloudFormation refuses it', async () => {
     const t = {
       Parameters: { L: { Type: 'List<Number>' } },
       Conditions: {
@@ -305,14 +318,15 @@ describe('an Fn::Select index in a condition', () => {
       },
     } as unknown as CloudFormationTemplate;
     const resolver = new IntrinsicFunctionResolver('us-east-1');
-    const verdicts = await resolver.evaluateConditions({
+    await expect(
+      resolver.evaluateConditions({
       template: t,
       resources: {},
       parameters: await resolver.resolveParameters(t, { L: '1.0, 0' }),
       suppliedParameterTexts: { L: '1.0, 0' },
       stackName: 'TopLevel',
-    });
-    expect(verdicts).toEqual({ C: true });
+      })
+    ).rejects.toBeInstanceOf(SelectIndexRefusalError);
   });
 
   it('the list beside the index keeps its texts', async () => {
