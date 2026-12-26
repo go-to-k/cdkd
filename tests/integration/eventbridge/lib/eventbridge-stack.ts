@@ -59,9 +59,7 @@ def handler(event, context):
     }
 `),
       timeout: cdk.Duration.seconds(30),
-      environment: {
-        EVENT_BUS_NAME: bus.eventBusName,
-      },
+      ...(isRemoval ? {} : { environment: { EVENT_BUS_NAME: bus.eventBusName } }),
     });
 
     const sourceKeyFn = new lambda.Function(this, 'SourceKeyHandler', {
