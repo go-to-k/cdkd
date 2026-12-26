@@ -25,7 +25,6 @@ import {
   withAttemptedItemsMasked,
 } from '../../../deployment/deploy-engine/noecho.js';
 import type { StackState } from '../../../types/state.js';
-import { exactNoEchoOutputMask } from './noecho-output-exact.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 
 export interface ScrubNoEchoPlan {
@@ -45,7 +44,7 @@ export function planScrubNoEcho(
   conditions: Record<string, boolean>,
   passedParameters: readonly string[] = [],
   conditionalParameters: readonly string[] = [],
-  pseudo: ReadonlyMap<string, string> = new Map()
+  aliasOf: ReadonlyMap<string, string> = new Map()
 ): {
   byLogicalId: Map<string, ScrubNoEchoPlan>;
   outputKeys: string[];
@@ -182,11 +181,22 @@ export function planScrubNoEcho(
     for (const [key, output] of Object.entries(template.Outputs ?? {})) {
       if (!Object.hasOwn(stored, key)) continue;
       const value = (stored as Record<string, unknown>)[key];
-      if (value === undefined || value === null || persisted(value)) continue;
+      if (value === undefined || value === null) continue;
       const outputValue = (output as { Value?: unknown } | undefined)?.Value;
       if (!readsNoEchoSource(outputValue, outputSources)) continue;
-      const exact = exactNoEchoOutputMask(value, outputValue, outputSources, pseudo);
-      if (JSON.stringify(exact) === JSON.stringify(value)) continue;
+      // A key already masked still masks its own alias, which may hold a plaintext; an alias
+      // naming an output a deploy always publishes is that output's.
+      const alias = aliasOf.get(key);
+      const aliasValue =
+        alias === undefined ? undefined : (stored as Record<string, unknown>)[alias];
+      const aliasHeld =
+        alias !== undefined &&
+        !alwaysPublishedOutputs(template).has(alias) &&
+        Object.hasOwn(stored, alias) &&
+        aliasValue !== undefined &&
+        aliasValue !== null &&
+        !persisted(aliasValue);
+      if (!aliasHeld && persisted(value)) continue;
       outputKeys.push(key);
     }
   }
@@ -217,52 +227,39 @@ export function scrubMigrationNeedles(
   return needles.size > 0 ? needles : undefined;
 }
 
+/** A condition-suppressed output does not reserve its name: a deploy may store an alias there. */
+export function alwaysPublishedOutputs(template: CloudFormationTemplate): ReadonlySet<string> {
+  return new Set(
+    Object.entries(template.Outputs ?? {})
+      .filter(
+        ([, output]) => (output as { Condition?: unknown } | undefined)?.Condition === undefined
+      )
+      .map(([name]) => name)
+  );
+}
+
 export function maskScrubNoEchoOutputs(
   outputs: Record<string, unknown> | undefined,
   keys: readonly string[],
   declared: ReadonlySet<string>,
   aliasOf: ReadonlyMap<string, string>,
-  exact?: {
-    templateOutputs: Record<string, unknown>;
-    sources: NoEchoPositionSources;
-    pseudo: ReadonlyMap<string, string>;
-  }
+  published: ReadonlySet<string>
 ): Record<string, unknown> | undefined {
   if (outputs === undefined || keys.length === 0) return outputs;
   const ownAliases = new Set(keys.flatMap((key) => (aliasOf.has(key) ? [aliasOf.get(key)!] : [])));
   const otherAliases = new Set(
     [...aliasOf].filter(([key]) => !keys.includes(key)).map(([, alias]) => alias)
   );
-  // An alias with the same stored value takes that key's form, or is masked whole if such keys'
-  // forms differ. An output's own alias is always masked whole.
-  const formOfKey = new Map<string, unknown>();
-  const formOfSpelling = new Map<string, unknown>();
-  for (const key of keys) {
-    if (!Object.hasOwn(outputs, key)) continue;
-    const templateValue = (exact?.templateOutputs[key] as { Value?: unknown } | undefined)?.Value;
-    const form =
-      exact === undefined
-        ? maskWholeValue(outputs[key])
-        : exactNoEchoOutputMask(outputs[key], templateValue, exact.sources, exact.pseudo);
-    formOfKey.set(key, form);
-    const spelling = JSON.stringify(outputs[key]);
-    const seen = formOfSpelling.get(spelling);
-    formOfSpelling.set(
-      spelling,
-      formOfSpelling.has(spelling) && JSON.stringify(seen) !== JSON.stringify(form)
-        ? maskWholeValue(outputs[key])
-        : form
-    );
-  }
+  // A deploy stores an output reading a NoEcho value as `***` whole, and so its alias.
+  const spellings = new Set(
+    keys.filter((key) => Object.hasOwn(outputs, key)).map((key) => JSON.stringify(outputs[key]))
+  );
   const masked: Record<string, unknown> = nullPrototypeRecord();
   for (const [key, value] of Object.entries(outputs)) {
-    const spelling = JSON.stringify(value);
-    const byValue = !declared.has(key) && !otherAliases.has(key) && formOfSpelling.has(spelling);
-    if (formOfKey.has(key)) masked[key] = formOfKey.get(key);
-    else if (keys.includes(key)) masked[key] = maskWholeValue(value);
-    else if (ownAliases.has(key)) masked[key] = maskWholeValue(value);
-    else if (byValue) masked[key] = formOfSpelling.get(spelling);
-    else masked[key] = value;
+    const byValue =
+      !declared.has(key) && !otherAliases.has(key) && spellings.has(JSON.stringify(value));
+    const ownAlias = ownAliases.has(key) && !published.has(key);
+    masked[key] = keys.includes(key) || ownAlias || byValue ? maskWholeValue(value) : value;
   }
   return masked;
 }

@@ -1,10 +1,9 @@
 /**
- * `cdkd scrub` over a stack output that EMBEDS a `NoEcho` value (found by the
- * #7190 integ): the output keeps the template's literal text around the mask
- * (`token=***;`), as a deploy's value scan persists it, instead of being
- * masked whole. Masking it whole made the next `cdkd diff` report a change
- * the deploy never makes. An older binary's plaintext is masked the same way.
- * Through `scrubStack` and the REAL resolver.
+ * `cdkd scrub` over a stack output that EMBEDS a `NoEcho` value: it is stored
+ * `***` whole, as a deploy stores it (deploy-engine/noecho.ts
+ * `maskOutputsByPosition`), whether it reads a `NoEcho` attribute or
+ * parameter, so the next `cdkd diff` reports no change (#9366). Through
+ * `scrubStack` and the REAL resolver.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../../src/types/state.js';
@@ -66,7 +65,7 @@ function stateWith(outputs: Record<string, unknown>): StackState {
   };
 }
 
-describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text (#7190)', () => {
+describe('cdkd scrub - an output embedding a NoEcho value is stored *** whole (#9366)', () => {
   let stateBackend: Record<string, ReturnType<typeof vi.fn>>;
   const lockManager = {
     acquireLockWithRetry: vi.fn(async () => undefined),
@@ -100,117 +99,71 @@ describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text
     return call ? (call[2] as StackState) : undefined;
   }
 
-  it('leaves an output already in the exact form alone, and the diff is clean', async () => {
+  const sources = {
+    parameters: new Set(['Short']),
+    attributeIsNoEcho: (id: string, attribute: string) => id === 'Tok' && attribute === 'Token',
+  };
+
+  it('leaves an output already stored *** alone, and the diff is clean', async () => {
     const tpl = template({ Emb: { Value: JOIN } });
-    const state = stateWith({ Emb: 'token=***;' });
-    const saved = await scrub(state, tpl);
-    // Nothing to repair, so nothing is written.
-    expect(saved).toBeUndefined();
-    const outputs = state.outputs;
-    expect(outputs['Emb']).toBe('token=***;');
-    // The diff's own comparison, against what the template resolves to.
-    const compare = noEchoOutputsComparison(
-      { Emb: JOIN },
-      {
-        parameters: new Set(['Short']),
-        attributeIsNoEcho: (id, attribute) => id === 'Tok' && attribute === 'Token',
-      }
-    );
-    const { current, desired } = compare(outputs, { Emb: 'token=***;' });
+    const state = stateWith({ Emb: '***', Gone: 'stale' });
+    // A stored key the template lacks would be dropped by any rewrite.
+    expect(await scrub(state, tpl)).toBeUndefined();
+    const { current, desired } = noEchoOutputsComparison({ Emb: JOIN }, sources)(state.outputs, {
+      Emb: 'token=***;',
+    });
     expect(current!['Emb']).toEqual(desired['Emb']);
   });
 
-  it('an output already in the exact form sends no stack through the rewrite', async () => {
-    // A stored key the template lacks would be dropped by any rewrite.
+  it.each([
+    ['a short NoEcho attribute', JOIN, `token=${SHORT};`],
+    ['a NoEcho parameter', { 'Fn::Sub': '${AWS::Region}/token=${Short};' }, `us-east-1/token=${SHORT};`],
+    ['a pseudo parameter beside a NoEcho attribute', { 'Fn::Sub': '${AWS::AccountId}/${Tok.Token}' }, `123456789012/${SHORT}`],
+    ['the value directly', { Ref: 'Short' }, SHORT],
+  ])('masks whole an older plaintext embedding %s, as a deploy stores it', async (_, value, plain) => {
+    const saved = await scrub(stateWith({ Emb: plain }), template({ Emb: { Value: value } }));
+    expect(saved!.outputs['Emb']).toBe('***');
+    const { current, desired } = noEchoOutputsComparison({ Emb: value }, sources)(saved!.outputs, {
+      Emb: plain,
+    });
+    expect(current!['Emb']).toEqual(desired['Emb']);
+  });
+
+  it('masks whole the token=***; form an earlier scrub wrote', async () => {
+    const saved = await scrub(stateWith({ Emb: 'token=***;' }), template({ Emb: { Value: JOIN } }));
+    expect(saved!.outputs['Emb']).toBe('***');
+  });
+
+  it('masks the plaintext alias of an output already stored ***', async () => {
     const saved = await scrub(
-      stateWith({ Emb: 'token=***;', Gone: 'stale' }),
-      template({ Emb: { Value: JOIN } })
+      stateWith({ Emb: '***', EmbAlias: `token=${SHORT};` }),
+      template({ Emb: { Value: JOIN, Export: { Name: 'EmbAlias' } } })
     );
-    expect(saved).toBeUndefined();
+    expect(saved!.outputs['Emb']).toBe('***');
+    expect(saved!.outputs['EmbAlias']).toBe('***');
   });
 
-  it('masks an older plaintext embedding a short NoEcho attribute as token=***;', async () => {
-    const saved = await scrub(stateWith({ Emb: `token=${SHORT};` }), template({ Emb: { Value: JOIN } }));
-    expect(saved!.outputs['Emb']).toBe('token=***;');
-  });
-
-  it('masks an older plaintext embedding a short NoEcho parameter (Fn::Sub) as token=***;', async () => {
+  it('keeps a public output whose name an Export.Name repeats', async () => {
     const saved = await scrub(
-      stateWith({ Emb: `token=${SHORT};` }),
-      template({ Emb: { Value: { 'Fn::Sub': 'token=${Short};' } } })
-    );
-    expect(saved!.outputs['Emb']).toBe('token=***;');
-  });
-
-  it('keeps a pseudo parameter in the clear and masks every other part', async () => {
-    const saved = await scrub(
-      stateWith({ Emb: `us-east-1/${SHORT}` }),
-      template({ Emb: { Value: { 'Fn::Sub': '${AWS::Region}/${Short}' } } })
-    );
-    expect(saved!.outputs['Emb']).toBe('us-east-1/***');
-  });
-
-  it('keeps the region whole where the literal beside it also occurs in it', async () => {
-    const saved = await scrub(
-      stateWith({ Emb: `${SHORT}-us-east-1` }),
+      stateWith({ Emb: `token=${SHORT};`, Public: 'public-value' }),
       template({
-        Emb: { Value: { 'Fn::Join': ['', [{ 'Fn::GetAtt': ['Tok', 'Token'] }, '-', { Ref: 'AWS::Region' }]] } },
+        Emb: { Value: JOIN, Export: { Name: 'Public' } },
+        Public: { Value: 'public-value' },
       })
     );
-    expect(saved!.outputs['Emb']).toBe('***-us-east-1');
-  });
-
-  it('masks a pseudo parameter whose value scrub does not know', async () => {
-    const saved = await scrub(
-      stateWith({ Emb: `123456789012/${SHORT}` }),
-      template({ Emb: { Value: { 'Fn::Sub': '${AWS::AccountId}/${Short}' } } })
-    );
-    expect(saved!.outputs['Emb']).toBe('***/***');
-  });
-
-  it('keeps no fragment of a secret when a delimiter recurs inside it', async () => {
-    const saved = await scrub(
-      stateWith({ Emb: 'bkt-us-east-1-SECA-SECB' }),
-      template({
-        Emb: { Value: { 'Fn::Sub': ['${Other}-${AWS::Region}-${Short}', { Other: { Ref: 'Short' } }] } },
-      })
-    );
-    expect(saved!.outputs['Emb']).toBe('***-us-east-1-***');
-  });
-
-  it('masks whole a long stored value that fails the match, without backtracking', async () => {
-    const started = Date.now();
-    const saved = await scrub(
-      stateWith({ Emb: '-'.repeat(4000) }),
-      template({ Emb: { Value: { 'Fn::Sub': '${Short}-${Short}-${Short}-${Short}!' } } })
-    );
     expect(saved!.outputs['Emb']).toBe('***');
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(saved!.outputs['Public']).toBe('public-value');
   });
 
-  it('masks whole a stored value lacking the leading literal', async () => {
-    const saved = await scrub(stateWith({ Emb: `xoken=${SHORT};` }), template({ Emb: { Value: JOIN } }));
-    expect(saved!.outputs['Emb']).toBe('***');
-  });
-
-  it('masks whole a stored value lacking a middle literal', async () => {
-    const saved = await scrub(
-      stateWith({ Emb: SHORT }),
-      template({ Emb: { Value: { 'Fn::Sub': '${Short}-${Short}' } } })
-    );
-    expect(saved!.outputs['Emb']).toBe('***');
-  });
-
-  it('masks whole a stored value the template text does not match', async () => {
-    const saved = await scrub(stateWith({ Emb: `x${SHORT}` }), template({ Emb: { Value: JOIN } }));
-    expect(saved!.outputs['Emb']).toBe('***');
-  });
-
-  it('masks whole an output that reads the value directly', async () => {
-    const saved = await scrub(
-      stateWith({ Emb: SHORT }),
-      template({ Emb: { Value: { Ref: 'Short' } } })
-    );
-    expect(saved!.outputs['Emb']).toBe('***');
+  it("masks a condition-suppressed output's key an Export.Name repeats: a deploy stores the alias there", async () => {
+    const tpl = template({
+      Emb: { Value: JOIN, Export: { Name: 'Public' } },
+      Public: { Value: 'public-value', Condition: 'Never' },
+    });
+    (tpl as { Conditions?: unknown }).Conditions = {
+      Never: { 'Fn::Equals': ['a', 'b'] },
+    };
+    const saved = await scrub(stateWith({ Emb: '***', Public: `token=${SHORT};` }), tpl);
+    expect(saved!.outputs['Public']).toBe('***');
   });
 });

@@ -53,6 +53,16 @@ class SecretChild extends cdk.NestedStack {
       value: cdk.Fn.conditionIf(isLive.logicalId, 'big-4479', 'small-4479').toString(),
     });
     sizeOutput.overrideLogicalId('Size4479');
+
+    // Every part but the token is a pseudo parameter, the shape a partial mask would keep in clear.
+    const pseudoToken = new cdk.CfnParameter(this, 'PseudoToken', { type: 'String', noEcho: true });
+    pseudoToken.overrideLogicalId('PseudoToken');
+    const pseudoOutput = new cdk.CfnOutput(this, 'PseudoOut', {
+      value: cdk.Fn.sub('${AWS::AccountId}:${AWS::StackName}:${PseudoToken}'),
+    });
+    pseudoOutput.overrideLogicalId('PseudoOut');
+    const nameOutput = new cdk.CfnOutput(this, 'ChildName', { value: cdk.Aws.STACK_NAME });
+    nameOutput.overrideLogicalId('ChildName');
   }
 }
 
@@ -72,6 +82,7 @@ export class ScrubNestedChildStack extends cdk.Stack {
         parameters: {
           DbPassword: `{{resolve:secretsmanager:${secretName}:SecretString:password::}}`,
           Stage: `{{resolve:secretsmanager:${secretName}:SecretString:stage::}}`,
+          PseudoToken: process.env['CDKD_PSEUDO_TOKEN'] ?? 'cdkd-scrub-pseudo-unset',
         },
       }
     );
