@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-custom-resource-noecho-answer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd masks a NoEcho value a custom resource handler repeats in its answer (#9427)",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

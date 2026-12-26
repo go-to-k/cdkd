@@ -52,7 +52,7 @@ export async function deleteImpl(
   properties?: Record<string, unknown>,
   context?: DeleteContext
 ): Promise<void | ResourceDeleteResult> {
-  this.logger.debug(`Deleting custom resource ${logicalId}: ${physicalId} (${resourceType})`);
+  this.logger.debug(`Deleting custom resource ${logicalId} (${resourceType})`);
 
   if (!properties) {
     this.logger.warn(
@@ -169,6 +169,7 @@ export async function deleteImpl(
     payload === properties ? undefined : reresolved?.maskSecrets
   );
   const show = (text: string): string => (deleteMask === undefined ? text : deleteMask(text));
+  this.logger.debug(show(`Physical id of custom resource ${logicalId}: ${show(physicalId)}`));
 
   // Probe first: the readiness waiters retry ResourceNotFoundException for 10 min. Delete only;
   // create/update must fail loudly.
@@ -232,7 +233,7 @@ export async function deleteImpl(
         this.logger.info(
           show(
             `Custom resource ${logicalId} (${resourceType}): the handler answered FAILED, but S3 ` +
-              `reports bucket ${String(payload['BucketName'])} carries no tags, so it is not ` +
+              `reports bucket ${show(String(payload['BucketName']))} carries no tags, so it is not ` +
               `tagged for auto-delete and the handler had nothing to empty; treating the ` +
               `delete as done (CloudFormation's bucket keeps its aws:cloudformation:* tags, so ` +
               `its handler skips here instead)`
@@ -243,7 +244,7 @@ export async function deleteImpl(
       this.logger.warn(
         show(
           `Custom resource delete handler returned FAILED for ${logicalId}: ` +
-            `${cfnResponse.Reason || 'Unknown reason'}. The handler reported that it did NOT ` +
+            `${show(cfnResponse.Reason || 'Unknown reason')}. The handler reported that it did NOT ` +
             `delete, so anything this custom resource manages is LEFT IN PLACE${handlerSkipRemedy(context, logicalId)}`
         )
       );

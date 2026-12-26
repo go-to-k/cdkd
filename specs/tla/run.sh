@@ -75,6 +75,9 @@ BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
 # late-default/CdkdLateDefault.tla (#9273).
 CI_CONFIGS="$CI_CONFIGS late-default/LD"
 BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
+# sibling-derived/CdkdSiblingDerived.tla (#9426).
+CI_CONFIGS="$CI_CONFIGS sibling-derived/SD"
+BUG_CONFIGS="$BUG_CONFIGS sibling-derived/SD-prefix:NoPhantomDrift"
 # late-fill/CdkdLateFill.tla (#9351; LF-legacy-prefix: a record stamped by an older binary).
 CI_CONFIGS="$CI_CONFIGS late-fill/LF"
 BUG_CONFIGS="$BUG_CONFIGS late-fill/LF-prefix:NoPhantomDrift late-fill/LF-legacy-prefix:NoPhantomDrift"
@@ -321,6 +324,7 @@ module_for() {
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
     late-default) echo CdkdLateDefault.tla ;;
+    sibling-derived) echo CdkdSiblingDerived.tla ;;
     late-fill) echo CdkdLateFill.tla ;;
     late-role-refusal) echo CdkdLateRoleRefusal.tla ;;
     late-approval) echo CdkdLateApproval.tla ;;
