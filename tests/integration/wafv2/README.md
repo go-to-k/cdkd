@@ -7,7 +7,8 @@ WebACL deployment example for cdkd with rate limiting rule.
 - **WebACL** - Regional WAFv2 Web ACL with default allow action
 - **Rate Limit Rule** - IP-based rate limiting rule (2000 requests) with block action
 
-No associated resources (ALB, API Gateway, etc.) are created to keep the example minimal.
+- **API Gateway stage** - a mock REST API the web ACL is associated with
+- **Second WebACL** - `verify.sh` puts it on the stage outside cdkd
 
 ## Demonstrates
 

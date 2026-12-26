@@ -15,6 +15,8 @@ import {
   ProvisioningError,
   ResourceUpdateNotSupportedError,
 } from '../../../utils/error-handler.js';
+import { unreadCause } from '../../unread-keys.js';
+import { isMarkedNotGone, markNotGone } from '../../not-gone.js';
 import { assertRegionMatch, type DeleteContext } from '../../region-check.js';
 import { replayWarn, requireConfigString } from '../../config-shape.js';
 import { packCompositeId, type CompositeIdOptions } from '../../composite-id.js';
@@ -559,7 +561,11 @@ export async function deleteEip(
 ): Promise<void> {
   this.logger.debug(`Deleting EIP ${logicalId}: ${physicalId}`);
   const parsed = this.parseEipPhysicalId(physicalId);
-  let allocationId = parsed.allocationId;
+  // A released public IP can come back on another allocation, so the recorded id wins over a lookup.
+  const recorded = context?.recordedAttributes?.['AllocationId'];
+  let allocationId =
+    parsed.allocationId ||
+    (typeof recorded === 'string' && recorded.startsWith('eipalloc-') ? recorded : undefined);
 
   if (!allocationId && parsed.publicIp) {
     const lookup = await this.ec2Client.send(
@@ -585,7 +591,7 @@ export async function deleteEip(
       if (!isNamedError(error, EIP_IN_USE_NAMES)) throw error;
       throwIfDeadlineExpired(error);
       const freed = await disassociateBeforeRelease.call(this, logicalId, allocationId, properties);
-      if (freed === 'unread') throw error;
+      if (freed === 'not-freed') throw error;
       try {
         for (let attempt = 1; ; attempt++) {
           try {
@@ -604,7 +610,7 @@ export async function deleteEip(
     }
     this.logger.debug(`Successfully deleted EIP ${logicalId}`);
   } catch (error) {
-    if (this.isNotFoundError(error)) {
+    if (!isMarkedNotGone(error) && this.isNotFoundError(error)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       if (context?.failedCreateOrphan === true) {
@@ -724,7 +730,7 @@ async function heldByService(
 const EIP_IN_USE_NAMES: ReadonlySet<string> = new Set(['InvalidIPAddress.InUse']);
 const EIP_RELEASE_AFTER_DISASSOCIATE_ATTEMPTS = 5;
 
-type EipFreed = 'disassociated' | 'gone' | 'unread';
+type EipFreed = 'disassociated' | 'gone' | 'not-freed';
 
 async function disassociateBeforeRelease(
   this: EC2Provider,
@@ -732,7 +738,7 @@ async function disassociateBeforeRelease(
   allocationId: string | undefined,
   properties: Record<string, unknown> | undefined
 ): Promise<EipFreed> {
-  if (!allocationId) return 'unread';
+  if (!allocationId) return 'not-freed';
   let address: Address | undefined;
   try {
     const described = await this.ec2Client.send(
@@ -743,11 +749,12 @@ async function disassociateBeforeRelease(
     this.logger.debug(
       safeMsg`Could not read EIP ${logicalId} (${allocationId}) to disassociate it: ${error instanceof Error ? error.name : 'unknown error'}`
     );
-    return 'unread';
+    return 'not-freed';
   }
-  if (!address) return 'unread';
+  if (!address) return 'not-freed';
   if (!address.AssociationId) return 'gone';
-  const holder = address.InstanceId ?? address.NetworkInterfaceId ?? address.AssociationId;
+  // The kind only: the id can be a value the template took from a secret.
+  const holder = address.InstanceId !== undefined ? 'an instance' : 'a network interface';
   if (address.InstanceId !== undefined && address.InstanceId === properties?.['InstanceId']) {
     this.logger.debug(
       safeMsg`Disassociating EIP ${logicalId} (${allocationId}) from its instance before release`
@@ -764,7 +771,15 @@ async function disassociateBeforeRelease(
     );
   } catch (error) {
     // Not-found counts as disassociated: an SDK retry can see it after the first attempt landed.
-    if (!isNamedError(error, EIP_ASSOCIATION_NOT_FOUND_NAMES)) throw error;
+    if (isNamedError(error, EIP_ASSOCIATION_NOT_FOUND_NAMES)) return 'disassociated';
+    const status = (error as { $metadata?: { httpStatusCode?: number } } | undefined)?.$metadata
+      ?.httpStatusCode;
+    if (isThrottlingError(error) || status === undefined || status >= 500) throw markNotGone(error);
+    // The refused release stays the reported failure: this one may read as "not found".
+    this.logger.warn(
+      safeMsg`AWS refused to detach Elastic IP ${logicalId} (${allocationId}) from ${holder} (${unreadCause(error, 'ec2:DisassociateAddress')}); detach it, then delete again`
+    );
+    return 'not-freed';
   }
   return 'disassociated';
 }

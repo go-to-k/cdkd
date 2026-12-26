@@ -371,6 +371,9 @@ echo "==> Phase 4: assert every resource is gone"
 assert_gone "web ACL ${WEB_ACL_NAME} survived destroy" \
   aws wafv2 get-web-acl --scope REGIONAL --region "${REGION}" \
   --name "${WEB_ACL_NAME}" --id "${WEB_ACL_ID}"
+assert_gone "web ACL ${SWAPPED_IN_ACL_NAME} survived destroy" \
+  aws wafv2 get-web-acl --scope REGIONAL --region "${REGION}" \
+  --name "${SWAPPED_IN_ACL_NAME}" --id "${SWAPPED_IN_ARN##*/}"
 assert_gone "IP set ${IP_SET_NAME} survived destroy" \
   aws wafv2 get-ip-set --scope REGIONAL --region "${REGION}" \
   --name "${IP_SET_NAME}" --id "${IP_SET_ID}"

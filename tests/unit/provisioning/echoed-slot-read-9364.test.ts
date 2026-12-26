@@ -111,14 +111,20 @@ describe('the read of a one-slot type (go-to-k/cdkd#9364)', () => {
     });
 
     it('names the property as not read when the slot cannot be read', async () => {
-      const { run, property } = arrange(
+      const { run, model, property } = arrange(
         type,
         Object.assign(new Error('denied'), { name: 'AccessDeniedException' })
       );
       const ctx = context();
-      await run(ctx);
+      expect(await run(ctx)).toEqual(model);
       expect([...ctx.unreadKeys!]).toEqual([property]);
-      expect(String(warn.mock.calls[0]?.[0])).toContain(PARENT_SLOT_TYPES[type]!.permission);
+      const line = String(warn.mock.calls[0]?.[0]);
+      expect(line).toContain(PARENT_SLOT_TYPES[type]!.permission);
+      expect(line).toContain('Assoc');
+      for (const id of [parent, recorded]) expect(line).not.toContain(id);
+      warn.mockReset();
+      await run(undefined);
+      expect(warn).not.toHaveBeenCalled();
     });
 
     it('names the property as not read when the id does not name the slot', async () => {

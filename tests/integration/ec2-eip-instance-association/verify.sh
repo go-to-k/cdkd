@@ -299,7 +299,7 @@ if [ "${DESTROY_RC}" -ne 0 ]; then
   echo "FAIL: issue #9365 — destroy exited ${DESTROY_RC} with the address on an interface cdkd did not attach it to" >&2
   exit 1
 fi
-if ! sed $'s/\x1b\\[[0-9;]*m//g' "${DESTROY_LOG}" | grep -F "(${ALLOC3}) is still attached to ${STRAY_ENI}" >/dev/null; then
+if ! sed $'s/\x1b\\[[0-9;]*m//g' "${DESTROY_LOG}" | grep -F "(${ALLOC3}) is still attached to a network interface" >/dev/null; then
   echo "FAIL: issue #9365 — the destroy did not say it detached EIP ${ALLOC3} from ${STRAY_ENI}" >&2
   exit 1
 fi

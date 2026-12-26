@@ -266,7 +266,7 @@ export function sleep(this: CloudControlProvider, ms: number): Promise<void> {
 export async function readCurrentState(
   this: CloudControlProvider,
   physicalId: string,
-  _logicalId: string,
+  logicalId: string,
   resourceType: string,
   properties?: Record<string, unknown>,
   context?: ReadCurrentStateContext
@@ -322,9 +322,10 @@ export async function readCurrentState(
             parsed as Record<string, unknown>,
             () => this.cloudControlClient.config.region(),
             (property, permission, error) => {
-              this.logger.warn(
-                safeMsg`${property} of ${physicalId} was not read (${unreadCause(error, permission)}), so it is not compared.`
-              );
+              // Never the physical id: it can hold a value the template took from a secret.
+              const line = safeMsg`${property} of ${logicalId} was not read (${unreadCause(error, permission)}), so it is not compared.`;
+              if (context?.unreadKeys === undefined) this.logger.debug(line);
+              else this.logger.warn(line);
               noteUnreadKeys(context, [property]);
             }
           );

@@ -92,6 +92,7 @@ describe('AWS::EC2::EIP delete of an associated address (go-to-k/cdkd#6715)', ()
   beforeEach(() => {
     mockSend.mockReset();
     providerLogger.info.mockReset();
+    providerLogger.warn.mockReset();
   });
 
   it('disassociates its own instance association after an InUse refusal, then releases', async () => {
@@ -149,10 +150,44 @@ describe('AWS::EC2::EIP delete of an associated address (go-to-k/cdkd#6715)', ()
     }
   );
 
-  it('names what the address was detached from when its own InstanceId did not attach it', async () => {
-    drive({ release: [inUse(), 'ok'], describe: HOLDERS[1] });
-    await provider().delete('Eip', PHYSICAL, EIP, {}, CTX);
-    expect(providerLogger.info.mock.calls.flat().join('\n')).toContain('eni-0ccccccccccccccc3');
+  it('says it detaches the address without printing an id, which can come from a secret', async () => {
+    drive({ release: [inUse(), 'ok'], describe: HOLDERS[0] });
+    await provider().delete('Eip', PHYSICAL, EIP, { InstanceId: '{{resolve:ssm:/id}}' }, CTX);
+    const said = providerLogger.info.mock.calls.flat().join('\n');
+    expect(said).toContain('still attached to an instance');
+    expect(said).not.toContain('i-0bbbbbbbbbbbbbbb2');
+  });
+
+  it.each([
+    ['denied', 'UnauthorizedOperation', 'You are not authorized'],
+    ['not-found text', 'InvalidNetworkInterface.Gone', 'The interface does not exist'],
+  ])('reports the refused release when the detach is refused: %s', async (_name, name, message) => {
+    const refusal = Object.assign(new Error(message), { name, $metadata: { httpStatusCode: 400 } });
+    const sent = drive({ release: [inUse()], describe: HOLDERS[1], disassociate: refusal });
+    await expect(provider().delete('Eip', PHYSICAL, EIP, {}, CTX)).rejects.toThrow(
+      /InvalidIPAddress\.InUse/
+    );
+    expect(sent.at(-1)).toBe('DisassociateAddress:eipassoc-2');
+    expect(providerLogger.warn.mock.calls.flat().join('\n')).toContain('a network interface');
+  });
+
+  it('never reads a failed detach as an address already gone', async () => {
+    const dropped = Object.assign(new Error('host not found'), { name: 'TimeoutError' });
+    drive({ release: [inUse()], describe: HOLDERS[1], disassociate: dropped });
+    await expect(provider().delete('Eip', PHYSICAL, EIP, {}, CTX)).rejects.toThrow(
+      /host not found/
+    );
+  });
+
+  it('releases the recorded allocation, not whichever holds its public IP now', async () => {
+    const sent = drive({ release: [awsError('InvalidAllocationID.NotFound')] });
+    await provider().delete('Eip', '203.0.113.10', EIP, {}, {
+      ...CTX,
+      recordedAttributes: { AllocationId: ALLOC },
+    });
+    expect(sent).toEqual(['ReleaseAddress']);
+    const release = mockSend.mock.calls[0]![0] as ReleaseAddressCommand;
+    expect(release.input.AllocationId).toBe(ALLOC);
   });
 
   it('marks the delete started when the release after the disassociation is refused', async () => {
