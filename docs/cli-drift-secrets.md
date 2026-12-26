@@ -270,7 +270,10 @@ does not add, such as one with a digit in a map.
 An item added at the member of the masked value, such as a tag beside a tag that
 holds one, can be the item of the value under another name. A first snapshot
 saves its text as `***`, so drift lists it as not compared and does not report a
-later edit of it.
+later edit of it. The same holds with the snapshot of an ordinary deploy when the
+masked value is a part or an encoding of a secret, such as its base64 form: the
+deploy saves the text of that item as `***`, and `cdkd state refresh-observed`
+keeps it masked.
 
 An earlier version could save the value in the clear in such a list. Drift
 compares that snapshot as it is, reports a difference with exit code `1` and
@@ -295,10 +298,11 @@ reads AWS again can save it:
   its own place still holds it.
 - Without a snapshot, a copy that AWS itself keeps outside the declared place,
   once AWS no longer returns the value at the declared place.
-- In a first snapshot, a value that someone swapped with another text of its list
-  before, where the text now stands at another member of an item that cdkd can
-  pair with the template, or is a new key spelled like a property name, such as
-  `DbToken`, or in a map as words without a digit. It is saved in the clear.
+- In a first snapshot of a list, a value that someone moved to another member the
+  template declares, while a new text stands at its own place. It is saved in the
+  clear. An exchange with a text the template declares is detected. A value used
+  as a new key is saved too if it is spelled like a property name, such as
+  `DbToken`, or in a map as words without a digit.
 - A secret that was rotated after the deploy, where the old value of its
   reference moved.
 

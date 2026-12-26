@@ -1005,9 +1005,13 @@ describe('a secret that left its key in AWS', () => {
             const { secret } = KINDS[kind]!;
             const { h, state } = await deployList(list, kind, publics, at, snapshot, isTwo, isAdding);
             const secrets = [secret, ...(isTwo ? [KINDS['short NoEcho parameter']!.secret] : [])];
-            // Before the first snapshot, a secret swapped to a member without one is saved as on main.
-            let isSwapped = false;
-            const leaks = (value: unknown): boolean => !isSwapped && secrets.some((own) => shows(value, own));
+            const leaks = (value: unknown, exempt: string[] = []): boolean =>
+              secrets.some((own) => !exempt.includes(own) && shows(value, own));
+            // Before the first snapshot, a secret moved to a member without one is saved as on main.
+            const moved = new Set<string>();
+            // Only that record, and what drift prints from it, may show the secret.
+            const movedIn = (from: StackState): string[] =>
+              [...moved].filter((own) => shows(from.resources['R']!.observedProperties, own));
             const pick = pickOf(seed);
             HAND_SLOTS.clear();
             let count = 0;
@@ -1015,19 +1019,18 @@ describe('a secret that left its key in AWS', () => {
               const items = editedList(h.live.model);
               return names.flatMap((name) => HAND[name]!(items, secrets[pick(secrets.length)]!, pick, `hand${++count}`) ?? []);
             };
-            const isSwappedIn = (from: StackState): boolean =>
-              from.resources['R']!.observedProperties === undefined &&
-              editedList(h.live.model).some((item) => !isText(item) && secrets.some((own) => shows(item.Comment, own)));
-            const noteSwap = (from: StackState): void => {
-              isSwapped ||= isSwappedIn(from);
+            const noteMoves = (from: StackState): void => {
+              if (from.resources['R']!.observedProperties !== undefined) return;
+              const items = editedList(h.live.model).filter((item) => !isText(item));
+              for (const own of secrets) if (items.some((item) => shows(item.Comment, own))) moved.add(own);
             };
             const check = async (from: StackState): Promise<number> => {
               const { output, exit } = await verdictOf(h, from);
-              expect(leaks([output, log.lines])).toBe(false);
+              expect(leaks([output, log.lines], movedIn(from))).toBe(false);
               return exit;
             };
             const save = async (from: StackState): Promise<[StackState, boolean]> => {
-              noteSwap(from);
+              noteMoves(from);
               let saved: StackState;
               if (saver === 'accept') {
                 await drift(h, from, ['--accept', '--yes']);
@@ -1035,7 +1038,8 @@ describe('a secret that left its key in AWS', () => {
               } else saved = await savedBy(saver as (typeof SAVERS)[number], h, from);
               // An accept that changes nothing writes nothing.
               const written = saved === from ? undefined : saved.resources['R'];
-              expect(leaks([log.lines, written])).toBe(false);
+              expect(leaks(log.lines, movedIn(from))).toBe(false);
+              expect(leaks(written, [...moved])).toBe(false);
               return [saved, log.lines.some((line) => /Own (left as recorded|saved with)|not accepting 'Own/.test(line))];
             };
             byHand(first);
