@@ -280,6 +280,34 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     }
   });
 
+  it("a value a parent stack passed as NoEcho stays masked", () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const inherited = 'inh9423passedvalue';
+    const engine = new DeployEngine(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { dryRun: false, passedNoEchoParameters: new Set(['Tok']) } as never,
+      'us-east-1'
+    );
+    const template = {
+      Parameters: { Tok: { Type: 'String' } },
+      Resources: { R: { Type: type, Properties: { [key]: { 'Fn::Sub': `${PREFIX}\${Tok}` } } } },
+    } as unknown as CloudFormationTemplate;
+    engine.noEchoRun.constructPathTemplate = template;
+    settleParameters(engine, template, { Tok: inherited });
+    engine.secretsRun.perResourceSecrets.set('R', new Map());
+    engine.secretsRun.perResourceResolvedType.set('R', type);
+    engine.attemptedResolvedProps.set('R', { [key]: PREFIX + inherited });
+    const restored = journaled(engine, type, { [key]: `x-${inherited}-y` });
+    expect(restored.properties?.[key]).toBe('***');
+    expect(JSON.stringify(restored)).not.toContain(inherited);
+    const literal = journaled(engine, type, { [key]: `${PREFIX}a` });
+    expect(literal.properties?.[key]).toBe(`${PREFIX}a`);
+  });
+
   it('a position a held reference or a NoEcho attribute also fills stays masked', () => {
     const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
     const held = engineFor(type, key);
