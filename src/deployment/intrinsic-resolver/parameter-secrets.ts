@@ -481,6 +481,12 @@ export function recordNoEchoParameterValue(
   recordNoEchoParameterFreshValue(value, bag, publicNoEchoTokens(resolver, context));
 }
 
+/** As `inheritedSecretsCarriedBy` matches: a sub-floor plaintext only as the whole value. */
+function occurrences(text: string, plaintext: string): number {
+  if (plaintext.length < MIN_NEEDLE_LENGTH) return text === plaintext ? 1 : 0;
+  return text.split(plaintext).length - 1;
+}
+
 /**
  * Refuse, don't record pre-coercion: redacting number leaves by String(n) misses "007" and
  * over-matches common numbers.
@@ -499,17 +505,24 @@ export function refuseCoercedInheritedSecret(
     [...inherited].filter(([plaintext]) => !isNoEchoParameterPlaintext(inherited, plaintext))
   );
   if (secretPairs.size === 0) return;
-  const carriedBefore = inheritedSecretsCarriedBy(userValue, secretPairs).length;
-  if (carriedBefore === 0) return;
-  const carriedAfter = inheritedSecretsCarriedBy(
-    resolver.coerceParameterValue(userValue, paramDef.Type),
-    secretPairs
-  ).length;
-  if (carriedAfter >= carriedBefore) return;
+  const carried = inheritedSecretsCarriedBy(userValue, secretPairs);
+  if (carried.length === 0) return;
   // Non-retryable: the message holds a template-controlled name that substring retry classifiers
   // can read as transient.
   const loggedName = displayMasked(resolver, name);
   const loggedType = displayMasked(resolver, paramDef.Type);
+  // Per pair and per occurrence, over what the child binds: a list member trim, a split through
+  // the secret or a coercion to a number can lose an occurrence, which then holds no pair.
+  const coerced = resolver.coerceParameterValue(userValue, paramDef.Type);
+  const texts = (Array.isArray(coerced) ? coerced : [coerced]).filter(
+    (leaf): leaf is string => typeof leaf === 'string'
+  );
+  const lost = carried.some(
+    ([plaintext]) =>
+      texts.reduce((sum, text) => sum + occurrences(text, plaintext), 0) <
+      occurrences(userValue, plaintext)
+  );
+  if (!lost) return;
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
       `Nested-stack parameter ${quotedRender(loggedName, "'")} is declared ${QUOTABLE_RENDER.test(loggedType) ? `'Type: ${loggedType}'` : 'with a Type that is not a plain identifier'}, but the ` +

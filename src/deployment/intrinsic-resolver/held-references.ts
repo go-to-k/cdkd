@@ -2,6 +2,7 @@ import type { RecordedSecretValues } from '../secret-redaction.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { unreadableNoEchoError } from '../held-noecho-references.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import { boundParameterText } from '../../utils/parameter-types.js';
 import { dynamicReferenceTokens, SECRET_MASK } from '../secret-redaction.js';
 import { standsForInheritedSecret } from '../secret-redaction/nested-stack/reread.js';
 import { type HeldListItem, recordHeldList } from '../secret-redaction/held-lists.js';
@@ -48,7 +49,10 @@ export function heldNoEchoValue(
   if (text === undefined) return value;
   if (!resolvesHeldReferences(context)) {
     recordNoEchoParameterValue(resolver, NOECHO_DEFINITION, text, context);
-    return text;
+    // A condition decides over the trimmed text, as CloudFormation does.
+    return context.conditionResolver === undefined || typeof text !== 'string'
+      ? text
+      : boundParameterText(text);
   }
   const failure = context.heldNoEcho?.failed.get(name);
   if (failure !== undefined && !servesText(context)) throw failure;

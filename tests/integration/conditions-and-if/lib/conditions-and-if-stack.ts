@@ -80,6 +80,21 @@ export class ConditionsAndIfStack extends cdk.Stack {
       description: 'Fn::Join with an Fn::If -> AWS::NoValue part',
     });
 
+    // #9406: CloudFormation decides a condition over the parameter value trimmed.
+    const paddedTierParam = new cdk.CfnParameter(this, 'PaddedTier', {
+      type: 'String',
+      default: '  premium\t\n',
+    });
+    const isPaddedPremium = new cdk.CfnCondition(this, 'IsPaddedPremium', {
+      expression: cdk.Fn.conditionEquals(paddedTierParam.valueAsString, 'premium'),
+    });
+    const paddedOnlyParam = new ssm.CfnParameter(this, 'PaddedOnlyParam', {
+      type: 'String',
+      name: `/cdkd-conditions-if/${this.account}/padded-only`,
+      value: 'present-when-trimmed',
+    });
+    paddedOnlyParam.cfnOptions.condition = isPaddedPremium;
+
     const topic = new sns.CfnTopic(this, 'NotificationTopic', {
       displayName: cdk.Fn.conditionIf(
         isPremium.logicalId,

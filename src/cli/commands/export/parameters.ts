@@ -1,7 +1,7 @@
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { displayIdent } from '../../../utils/display-safe.js';
-import { ssmTypeRefusal } from '../../../utils/parameter-types.js';
+import { boundParameterText, ssmTypeRefusal } from '../../../utils/parameter-types.js';
 import { type Parameter } from '@aws-sdk/client-cloudformation';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -401,7 +401,7 @@ export async function buildResolvedParametersPerStack(args: {
         parentIsRoot: parentStackName === args.rootStackName,
         childStackName: node.cdkdName,
         parameterKey: p.ParameterKey,
-        ssmName: p.ParameterValue,
+        ssmName: boundParameterText(p.ParameterValue),
         read: args.readSsmParameter,
         cache: ssmCache,
       });

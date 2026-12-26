@@ -3,6 +3,7 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import type { StackState } from '../types/state.js';
 import { displayIdent, displayStackName } from '../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
+import { boundParameterText } from '../utils/parameter-types.js';
 import { SECRET_MASK } from './secret-redaction.js';
 import { readsNoEchoSource, type NoEchoPositionSources } from './secret-redaction/noecho-leaves.js';
 import { SPELLED_SECRET_REFERENCE_PREFIXES } from './secret-redaction/anchors.js';
@@ -206,9 +207,11 @@ function knownConditions(
     if (typeof ref !== 'string' || Object.keys(recordOf(node)).length !== 1) return undefined;
     if (!Object.hasOwn(parameters, ref)) return undefined;
     if (!comparesAsWritten(recordOf(parameters[ref])['Type'])) return undefined;
-    if (Object.hasOwn(passedValues, ref)) return passedValues[ref];
-    const fallback = recordOf(parameters[ref])['Default'];
-    return asWritten(fallback);
+    const given = Object.hasOwn(passedValues, ref)
+      ? passedValues[ref]
+      : asWritten(recordOf(parameters[ref])['Default']);
+    // The binary that wrote the record bound the value untrimmed, a current one trims it: either.
+    return given === undefined || boundParameterText(given) !== given ? undefined : given;
   };
   const evaluate = (node: unknown): boolean | undefined => {
     const record = recordOf(node);
