@@ -27,6 +27,7 @@ import { resolveKeyUnit } from './params-conditions.js';
 import { nameIsNeverAResource, resolveRef } from './refs.js';
 import { resolvePseudoParameter } from './functions.js';
 import { resolveGetAtt } from './getatt.js';
+import { AWS_NO_VALUE } from './ref-values.js';
 
 export function subPlaceholderWarning(
   _resolver: IntrinsicFunctionResolver,
@@ -102,6 +103,15 @@ export function subListRefusal(
   value: unknown,
   context: ResolverContext
 ): IntrinsicResolutionRefusalError | undefined {
+  if (value === AWS_NO_VALUE) {
+    return markNonRetryable(
+      new IntrinsicResolutionRefusalError(
+        `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to AWS::NoValue, ` +
+          `which has no text to substitute. Put the Fn::If outside the Fn::Sub so each branch is a ` +
+          `whole value, or build the string with Fn::Join, which drops an AWS::NoValue part.`
+      )
+    );
+  }
   if (!Array.isArray(value)) return undefined;
   const count = `${value.length} item${value.length === 1 ? '' : 's'}`;
   return markNonRetryable(
@@ -174,13 +184,15 @@ export async function resolveSub(
             ? await resolver.resolveValue(val, context)
             : await resolveKeyUnit(resolver, key, val, context, context.abandonedResolutions);
         variableSources[key] = val;
-        // CloudFormation validates every map value, whether or not the template uses it.
-        listRefusal ??= subListRefusal(
-          resolver,
-          `the variable-map value ${key}`,
-          variables[key],
-          context
-        );
+        // CloudFormation validates every map value, whether or not the template uses it. An
+        // AWS::NoValue one is refused only where the template substitutes it.
+        if (variables[key] !== AWS_NO_VALUE)
+          listRefusal ??= subListRefusal(
+            resolver,
+            `the variable-map value ${key}`,
+            variables[key],
+            context
+          );
       }
     }
   } else {
@@ -232,6 +244,14 @@ export async function resolveSub(
     let parameterSpans: ParameterSpans = [];
 
     if (Object.hasOwn(variables, varNameStr)) {
+      if (variables[varNameStr] === AWS_NO_VALUE) {
+        listRefusal ??= subListRefusal(
+          resolver,
+          `the variable-map value ${varNameStr}`,
+          AWS_NO_VALUE,
+          context
+        );
+      }
       replacement = String(variables[varNameStr]);
       twinReplacement = Object.hasOwn(variableTwins, varNameStr)
         ? variableTwins[varNameStr]
