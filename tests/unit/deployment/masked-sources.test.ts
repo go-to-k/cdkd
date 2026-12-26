@@ -15,6 +15,7 @@ import {
   withMaskedSources,
   withVersionsOfReplacedText,
 } from '../../../src/deployment/secret-redaction/masked-sources.js';
+import { withRecipesAsWritten } from '../../../src/deployment/moved-source-reads.js';
 
 const REF = '{{resolve:secretsmanager:db}}';
 const SECRET = 'username-Tr0ub4dor';
@@ -260,5 +261,36 @@ describe('the version of a value an older cdkd stored in the clear', () => {
       referenceProvenance: { [REF]: { versions: ['v-0'] } },
     };
     expect(withVersionsOfReplacedText({ properties: { Url: SECRET } }, stored)).toBe(stored);
+  });
+});
+
+describe('a recipe written as the template writes it', () => {
+  const cut = { cut: ['-', 1], of: whole };
+  const P = { physicalId: 'p', resourceType: 'T', properties: {}, attributes: { Url: '***' }, maskedSources: [{ path: ['attributes', 'Url'], source: ['https://', whole, '@h'] }] };
+  const read = { 'Fn::GetAtt': ['P', 'Url'] };
+  const written = (value: unknown, sent: string, source: unknown, secrets = NONE): unknown => {
+    const R = { physicalId: 'r', resourceType: 'T', properties: { Value: '***' }, maskedSources: [{ path: ['properties', 'Value'], source }] };
+    const out = withRecipesAsWritten(R as never, { P } as never, { Value: value }, { Value: sent }, secrets);
+    return (out.maskedSources as MaskedLeafSource[])[0]!.source;
+  };
+  const url = `https://${SECRET}@h`;
+  const byPieces = [['https://', { cut: ['-', 0], of: whole }], '-', cut, '@h'];
+
+  it('replaces one that was found in pieces, where both give the text sent', () => {
+    expect(written(read, url, byPieces)).toEqual(['https://', whole, '@h']);
+    expect(written(read, '***', byPieces)).toEqual(['https://', whole, '@h']);
+  });
+  it.each([
+    ['the text sent is another one', read, `https://${SECRET}@other`, ['https://', whole, '@other']],
+    ['the template says nothing', { Ref: 'X' }, url, byPieces],
+    ['its text holds a part of the secret', { 'Fn::Join': ['', [read, '/Tr0ub4']] }, `${url}/Tr0ub4`, [byPieces, '***']],
+  ])('stays where %s', (_name, value, sent, source) => {
+    expect(written(value, sent, source)).toEqual(source);
+  });
+  it('stays where its text holds another secret of the run', () => {
+    const source = [byPieces, '***'];
+    const secrets = new Map([['otherSecret', '{{resolve:secretsmanager:two}}']]);
+    const value = { 'Fn::Join': ['', [read, '/otherSecret']] };
+    expect(written(value, `${url}/otherSecret`, source, secrets)).toEqual(source);
   });
 });

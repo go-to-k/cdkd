@@ -4,9 +4,11 @@ import { eachAttributeRead } from './nested-output-reads.js';
 import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
 import {
   comparableSourcesOf,
+  isRecordable,
   maskedTextFits,
   type MaskedReference,
   maskedSourcesOf,
+  sameText,
   sourceOf,
 } from './secret-redaction/masked-sources.js';
 import { SECRET_MASK, type RecordedSecretValues } from './secret-redaction/pairs.js';
@@ -361,13 +363,7 @@ function movedByTemplate(
     inputs.parameters &&
     new Map([...inputs.parameters].map(([name, source]) => [name, settled(source)]));
   return own.some(({ path, source }) => {
-    let node = template;
-    for (const step of path.slice(2)) {
-      const inside = typeof node === 'object' && node !== null ? node : {};
-      node = dispatchedIntrinsicKeyOf(inside)
-        ? undefined
-        : (inside as Record<string | number, unknown>)[step];
-    }
+    const node = valueAt(template, path.slice(2));
     const built = writtenParts(node, { ...inputs, ...(parameters && { parameters }), versionOf });
     if (built !== undefined) {
       return partsMove(built.map(settled), partsOf(source), splitsText(node)) !== 'same';
@@ -490,6 +486,61 @@ export function parameterSourcesOf(
     );
   }
   return out;
+}
+
+/**
+ * The record with each recipe of a property written as its template writes it, where this run
+ * proves that both give the text sent. A text can be found in several secrets and pieces, and the
+ * next plan compares the template with what stands here.
+ */
+export function withRecipesAsWritten(
+  record: ResourceState,
+  records: Records,
+  template: Readonly<Record<string, unknown>> | undefined,
+  /** The properties as this run holds them, before they were masked. */
+  sent: unknown,
+  secrets: RecordedSecretValues
+): ResourceState {
+  const held = comparableSourcesOf(record);
+  if (template === undefined || held.length === 0) return record;
+  let changed = false;
+  const maskedSources = held.map((entry) => {
+    if (entry.path[0] !== 'properties') return entry;
+    const versionOf = (token: string): ReferenceProvenance => {
+      const read = [...secretsRead(entry.source)].map((one) => JSON.parse(one) as string[]);
+      const [, version, region] = read.find(([ref]) => ref === token) ?? [];
+      return version === undefined
+        ? {}
+        : { versions: [version], ...(typeof region === 'string' && { region }) };
+    };
+    const was = partsOf(entry.source);
+    const built = templateMove(valueAt(template, entry.path.slice(1)), was, {
+      records,
+      versionOf,
+    });
+    if (built === undefined || JSON.stringify(built.now) === JSON.stringify(was)) return entry;
+    const source: MaskedSource = built.now.length === 1 ? built.now[0]! : [...built.now];
+    const text = valueAt(sent, entry.path.slice(1));
+    if (typeof text !== 'string' || !holdsSecretPart(built.now)) return entry;
+    if (sameText(source, text) !== true && sameText(source, entry.source) !== true) return entry;
+    if (!isRecordable(source, secrets)) return entry;
+    changed = true;
+    return { ...entry, source };
+  });
+  return changed ? { ...record, maskedSources } : record;
+}
+
+/** What stands at `path`, or `undefined` below an intrinsic. */
+function valueAt(value: unknown, path: readonly (string | number)[]): unknown {
+  let node = value;
+  for (const step of path) {
+    const inside = typeof node === 'object' && node !== null ? node : {};
+    node =
+      dispatchedIntrinsicKeyOf(inside) || !Object.hasOwn(inside, step)
+        ? undefined
+        : (inside as Record<string | number, unknown>)[step];
+  }
+  return node;
 }
 
 /** `unknown`: the recipes cannot be compared, which is never taken as unmoved in silence. */

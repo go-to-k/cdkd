@@ -682,6 +682,17 @@ export function sameText(one: MaskedSource, other: MaskedSource): boolean | unde
   return text === undefined || compared === undefined ? undefined : text === compared;
 }
 
+/** Whether each public text in `source` may be stored: none may hold a part of a secret. */
+export function isRecordable(source: MaskedSource, secrets: RecordedSecretValues): boolean {
+  if (typeof source === 'string') return !doubtful(source, whole, secrets);
+  if (Array.isArray(source)) return source.every((part) => isRecordable(part, secrets));
+  if ('base64' in source) return isRecordable(source.base64, secrets);
+  if ('cut' in source) {
+    return !doubtful(source.cut[0], [], secrets) && isRecordable(source.of, secrets);
+  }
+  return !isHiddenReference(source.ref);
+}
+
 /** What `source` renders, where this process read every reference in it. */
 function knownText(source: MaskedSource): string | undefined {
   if (typeof source === 'string') return source;

@@ -212,12 +212,17 @@ async function compare(
   }
   // A diff reads no secret to compare with: it lists the reader, and the deploy decides.
   if (input.read === undefined) return 'other';
-  // Text around the secret that differs is a change of its own, and so is a producer of this stack
-  // that this very run updates.
+  // Text around the secret that differs is a change of its own. So is, in this stack, another change
+  // of the reader, which sends all its properties, and a producer that this very run updates.
   const alike = JSON.stringify(node).includes('"Fn::Split"') || mayStandFor(shown, stored);
   if (!alike) return 'other';
   // In this stack the value itself stays the evidence where nothing can stand in for it.
-  if (!readsAcrossStacks(node) && (!built || (await updatesProducer(input, node)))) return 'other';
+  if (!readsAcrossStacks(node)) {
+    const producers = new Set<string>();
+    eachAttributeRead(node, (target) => producers.add(target));
+    if (!built || (await isEdited(input, logicalId, key))) return 'other';
+    for (const target of producers) if (await isEdited(input, target)) return 'other';
+  }
   const [unread, wayOut] =
     wanted.size > 0
       ? ['the version of the secret it was built from', 'edit the property in the template']
@@ -302,29 +307,27 @@ function withoutCopiesOf(record: ResourceState, stored: unknown): Partial<Resour
   };
 }
 
-/** Whether the template gives a resource of this stack that `node` reads other text than its record. */
-async function updatesProducer(
+/** Whether the template gives the resource `id` another property than its record, `except` aside. */
+async function isEdited(
   { resources, template, conditions, resolve }: RespelledReadsInput,
-  node: unknown
+  id: string,
+  except?: string
 ): Promise<boolean> {
-  const targets = new Set<string>();
-  eachAttributeRead(node, (target) => targets.add(target));
-  for (const target of targets) {
-    const recorded = Object.hasOwn(resources, target) ? resources[target]?.properties : undefined;
-    const declared = template.Resources?.[target]?.Properties ?? {};
-    if (!recorded || Object.keys(recorded).some((name) => !Object.hasOwn(declared, name))) {
-      return true;
+  const recorded = Object.hasOwn(resources, id) ? resources[id]?.properties : undefined;
+  const declared = template.Resources?.[id]?.Properties ?? {};
+  if (!recorded || Object.keys(recorded).some((name) => !Object.hasOwn(declared, name))) {
+    return true;
+  }
+  for (const [name, written] of Object.entries(declared)) {
+    if (name === except) continue;
+    const now = await resolve(structuredClone(takenFnIfArms(written, conditions ?? {}))).catch(
+      () => undefined
+    );
+    const stored = recorded[name];
+    if (isDeepStrictEqual(now, stored) || (hides(stored) && (isUnread(now) || hides(now)))) {
+      continue;
     }
-    for (const [name, written] of Object.entries(declared)) {
-      const now = await resolve(structuredClone(takenFnIfArms(written, conditions ?? {}))).catch(
-        () => undefined
-      );
-      const stored = recorded[name];
-      if (isDeepStrictEqual(now, stored) || (hides(stored) && (isUnread(now) || hides(now)))) {
-        continue;
-      }
-      return true;
-    }
+    return true;
   }
   return false;
 }

@@ -266,7 +266,9 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
     >([
       ['named by the journal', 'marked', (_state, op) => void (op.secretMoves = { Value: 'written' })],
       ['told by the fingerprints, in an older journal', 'marked', prints('a', 'b')],
-      ['now a literal, in an older journal', 'as an older cdkd', (state) => void (state['Param']!.properties['Value'] = 'literal')],
+      ['equal fingerprints in an older journal, which prove no value', 'marked', prints('a', 'a')],
+      ['an older journal without fingerprints', 'marked', () => undefined],
+      ['now a literal, in an older journal', 'marked', (state) => void (state['Param']!.properties['Value'] = 'literal')],
       [
         'the only change, named by the journal, without a fingerprint',
         'its text differs',
@@ -306,8 +308,6 @@ describe('rollback revert of a marked NoEcho leaf (go-to-k/cdkd#4043 Phase C)', 
 
     it.each<[string, (state: Record<string, ResourceState>, op: CompletedOperation) => void]>([
       ['the journal names another one', (_state, op) => void (op.secretMoves = { Description: 'written' })],
-      ['equal fingerprints', prints('a', 'a')],
-      ['an older journal without fingerprints', () => undefined],
     ])('%s: the value AWS holds is sent, and the line says so', async (_name, edit) => {
       const { update, failures } = await run(edit);
       expect(failures).toBe(0);

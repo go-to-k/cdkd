@@ -63,6 +63,7 @@ import {
   withMaskedSources,
   withVersionsOfReplacedText,
 } from '../secret-redaction/masked-sources.js';
+import { withRecipesAsWritten } from '../moved-source-reads.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
   isSupersededHeldBySameType,
@@ -331,6 +332,17 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
             kept,
             new Map([...hidden.map((key) => [key, { move: 'unknown' }] as const), ...doubted])
           )
+    );
+  }
+  for (const [logicalId, record] of Object.entries(resources)) {
+    const secrets = this.secretsRun.perResourceSecrets.get(logicalId);
+    if (secrets === undefined) continue;
+    resources[logicalId] = withRecipesAsWritten(
+      record,
+      resources,
+      this.secretsRun.perResourceTemplateProps.get(logicalId),
+      state.resources[logicalId]?.properties,
+      secrets
     );
   }
   // `orphans` hold secrets too; use this deploy's secrets for a dropped record only if both

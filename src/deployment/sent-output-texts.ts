@@ -23,6 +23,7 @@ import {
   sameText,
   unreadReferences,
 } from './secret-redaction/masked-sources.js';
+import { withLogMuted } from '../utils/log-mute.js';
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 
 /**
@@ -55,7 +56,16 @@ export interface SentOutputInput {
  * today where a resource is updated, and with those it was sent where it is not. `undefined` where
  * no secret is in it.
  */
-export async function sentOutputTexts(
+export function sentOutputTexts(
+  input: SentOutputInput,
+  value: unknown,
+  owners: Iterable<string>
+): Promise<ReadonlySet<unknown> | undefined> {
+  // The values tried here are in no record yet, so no log line can mask them.
+  return withLogMuted(() => textsOf(input, value, owners));
+}
+
+async function textsOf(
   input: SentOutputInput,
   value: unknown,
   owners: Iterable<string>
@@ -79,6 +89,8 @@ export async function sentOutputTexts(
     }
   }
   if (texts.size === 0) return undefined;
+  // So that a log line and the pieces cut below are masked.
+  for (const [token, plaintext] of texts) secrets.set(plaintext, token);
   const spelled = (text: string): string =>
     [...texts].reduce((rest, [token, plaintext]) => rest.split(token).join(plaintext), text);
   const pieces = new Set<string>();
@@ -148,7 +160,8 @@ function onlyReadsAttributes(
   return (
     maskedPropertyFingerprintsOf(record).get(key) === maskedPropertyFingerprint(desired[key]) &&
     text.includes('"Fn::GetAtt"') &&
-    !/"(Ref|Fn::(FindInMap|Sub|ImportValue|GetStackOutput|If))"|\{\{resolve:/.test(text)
+    !/"(Ref|Fn::(FindInMap|Sub|ImportValue|GetStackOutput|If))"/.test(text) &&
+    referenceTokensIn(desired[key]).size === 0
   );
 }
 
