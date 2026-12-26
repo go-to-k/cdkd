@@ -2393,14 +2393,8 @@ describe('an old record repaired by a deploy that also changes the reader', () =
           getProviderFor: () => ({ provider: e.provider, provisionedBy: 'sdk' }),
         };
         const result = await replayRollback(operations, resources, 'stack', { providerRegistry: registry, region: 'us-east-1', logger: getLogger() } as never, {} as never);
-        if (name === 'whole') {
-          expect(result.failures).toBe(0);
-          expect(e.sent.get('R')).toEqual(before);
-        } else {
-          // Only plain text in the journal could tell this process the piece: the one AWS holds is kept.
-          expect(result.failures).toBe(older ? 1 : 0);
-          expect(e.sent.get('R')!['Value']).toBe(before['Value']);
-        }
+        expect(result.failures).toBe(0);
+        expect(e.sent.get('R')).toEqual(before);
         await e.deploy(template('a', '1'));
         expect(e.sent.get('R')).toEqual(before);
         expect(leaks(e, ['QZXWVUTSRP'], undefined)).toEqual([]);
