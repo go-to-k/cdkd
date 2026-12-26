@@ -49,6 +49,19 @@ describe('a two-step reversal whose new copy cannot be listed (#9393)', () => {
     );
   });
 
+  it('reverses it once a dependent that ran first deleted its copy', async () => {
+    const run = await runScenario({
+      arm: 'renamed',
+      source: 'recorded',
+      shape: 'settled',
+      automatic: false,
+      unlistableTarget: true,
+    });
+    expect(run.steps).toEqual(['L:all', 'T:recreate', 'R:all', 'T:delete-new']);
+    expect(run.state['T']?.physicalId).toBe('t-old-2');
+    expect(run.deleted).toEqual(expect.arrayContaining([L_NEW, T_NEW]));
+  });
+
   it('reverses as before once the new copy can be listed', async () => {
     const run = await runScenario({
       arm: 'renamed',
