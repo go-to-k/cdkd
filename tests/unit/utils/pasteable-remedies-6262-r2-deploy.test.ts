@@ -786,6 +786,7 @@ describe('retry.ts', () => {
         {
           sleep: () => Promise.resolve(),
           logger: { debug: vi.fn(), warn: (m: string) => warns.push(m) },
+          replayCreatedResource: true,
         }
       ).catch(() => undefined);
       return warns.join('\n');

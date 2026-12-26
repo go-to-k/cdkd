@@ -41,7 +41,10 @@ vi.mock('../../../src/deployment/resource-deadline.js', async (importOriginal) =
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { provisionResource } from '../../../src/deployment/deploy-engine/provision.js';
 import { withRetry } from '../../../src/deployment/retry.js';
-import { replaysAmbiguousCreate } from '../../../src/deployment/idempotent-create.js';
+import {
+  replaysAmbiguousCreate,
+  replaysCreatedResource,
+} from '../../../src/deployment/idempotent-create.js';
 import { createWithRollbackRetry } from '../../../src/deployment/rollback-executor/replay-retry.js';
 import { isAmbiguousSocketError } from '../../../src/deployment/retryable-errors/transient.js';
 import {
@@ -174,6 +177,7 @@ describe('a replay that writes fewer targets keeps the earlier ones journaled (g
       .mockRejectedValueOnce(marked(new Error('AccessDenied'), 'qA'));
     const thrown = await withRetry(op, 'Policy', {
       replayAmbiguousSocketError: true,
+      replayCreatedResource: true,
       sleep: noSleep,
       logger: quiet,
     }).then(
@@ -191,6 +195,7 @@ describe('a replay that writes fewer targets keeps the earlier ones journaled (g
       .mockRejectedValueOnce(marked(new Error('AccessDenied'), 'qA,qB'));
     const thrown = await withRetry(op, 'Policy', {
       replayAmbiguousSocketError: true,
+      replayCreatedResource: true,
       sleep: noSleep,
       logger: quiet,
     }).then(
@@ -259,6 +264,7 @@ describe('S3BucketPolicyProvider: a socket reset on a Put that landed converges 
       () =>
         withRetry(() => provider.create('Policy', TYPE, { Bucket: BUCKET, PolicyDocument: DOC }), 'Policy', {
           ...(replaysAmbiguousCreate(provider, TYPE) && { replayAmbiguousSocketError: true }),
+        ...(replaysCreatedResource(provider, TYPE) && { replayCreatedResource: true }),
           sleep: noSleep,
           logger: quiet,
         })
@@ -303,6 +309,7 @@ describe('SQSQueuePolicyProvider: a reset on the second queue converges (go-to-k
       'Policy',
       {
         ...(replaysAmbiguousCreate(provider, TYPE) && { replayAmbiguousSocketError: true }),
+        ...(replaysCreatedResource(provider, TYPE) && { replayCreatedResource: true }),
         sleep: noSleep,
         logger: quiet,
       }

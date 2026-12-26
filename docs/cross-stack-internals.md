@@ -1068,8 +1068,10 @@ side closes the race with a deploy that records the import later
 After the save that persists a new import of a cdkd producer, the deploy
 reads that producer's `lock.json` (and the top-level stack's for a nested
 producer) and, only after that read returns, its `state.json`. An unexpired
-lock with `operation: 'destroy'`, a record that is gone, a record that no
-longer exports the name, or a read that fails stops the deploy with
+lock with `operation: 'destroy'`, an unexpired lock whose `retiringExports`
+lists the name (a producer deploy that removes or changes it, below), a
+record that is gone, a record that no longer exports the name, or a read that
+fails stops the deploy with
 `ImportedProducerRetiredError`. Because the destroy deletes the record before
 it releases the lock, one of the two reads sees it; read at the same time,
 both could miss it. During provisioning the refusal halts the DAG and the
@@ -1134,6 +1136,21 @@ compared after the create / update phase, as a deferred one is, unless the
 published value is masked or holds a dynamic reference. Without such a
 replacement neither step resolves or reads anything. CloudFormation creates
 the new resource first and then refuses; both roll back to the old one.
+
+Every one of these scans runs in `refuseInUseExports`, which first writes the
+names it is about to check into the producer's held `lock.json` as
+`retiringExports` ([#9308](https://github.com/go-to-k/cdkd/issues/9308)):
+one conditional write on the lock's ETag, made through the lock renewal, and
+none when every name is already listed or under `--dry-run`. Each later
+renewal keeps the list, and it goes with the lock at release, after the final
+save that drops the export. A consumer deploy that saves its import after the
+scan then reads the name in the lock (the consumer check above); one that
+saved before is seen by the scan. A write that fails twice, a lost lock, or a
+bucket that returns no ETag for the lock stops the deploy before the scan. The
+consumer's refusal names the lock's expiry and the `cdkd force-unlock` command
+for a lock a crashed run left behind. The names come from the producer's own record, so the lock carries
+nothing its `state.json` does not. An older cdkd writes no list, and its
+deploys keep the race.
 
 Not seen: a change inside a dynamic reference's text, which the check never
 resolves, and an export name that is itself computed from a resource

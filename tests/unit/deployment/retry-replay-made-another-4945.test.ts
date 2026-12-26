@@ -42,7 +42,13 @@ async function run(
       return next ? Promise.reject(next) : Promise.resolve('ok');
     },
     ID,
-    { sleep: noSleep, logger: { debug: vi.fn(), warn: (m) => warns.push(m) }, ...opts }
+    {
+      sleep: noSleep,
+      logger: { debug: vi.fn(), warn: (m) => warns.push(m) },
+      // What the engine passes for a type its provider declares resuming (go-to-k/cdkd#9344).
+      replayCreatedResource: true,
+      ...opts,
+    }
   ).then(
     () => undefined,
     (e: unknown) => e

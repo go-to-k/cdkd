@@ -11,6 +11,7 @@ import { readConfigString } from '../../config-shape.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markAuxiliaryFailure, markCreatedBeforeFailure } from '../../auxiliary-failure.js';
 import { reportCreatedResource } from '../../created-resource-sink.js';
+import { errorNamed } from '../../resource-absence.js';
 import { generatedNameFor } from '../../resource-name.js';
 import { refuseMalformedDesiredTags, type CfnTagEntry } from '../../tag-list.js';
 import type { ResourceCreateResult, CreateContext } from '../../../types/resource.js';
@@ -157,7 +158,8 @@ function wrapCreateError(
   error: unknown,
   resourceType: string,
   logicalId: string,
-  streamName: string
+  streamName: string,
+  note = ''
 ): Error {
   return error instanceof ProvisioningError
     ? error
@@ -166,7 +168,7 @@ function wrapCreateError(
         error,
         (text) =>
           new ProvisioningError(
-            `Failed to create Kinesis stream ${logicalId}: ${text}`,
+            `Failed to create Kinesis stream ${logicalId}: ${text}${note === '' ? '' : `${text.endsWith('.') ? '' : '.'} ${note}`}`,
             resourceType,
             logicalId,
             streamName,
@@ -174,6 +176,13 @@ function wrapCreateError(
           )
       );
 }
+
+// AWS words the per-stream daily cap on KMS key applications as its rate throttle.
+const ENCRYPTION_LIMIT_NOTE =
+  'Kinesis created the stream, then refused StartStreamEncryption: a stream takes at most 25 successful KMS key applications in a ' +
+  'rolling 24 hours, which destroying and re-deploying a stream of the same name uses up, and ' +
+  'the per-stream request rate is refused the same way. If it fails again, wait for that ' +
+  'window to pass or give the stream another Name';
 
 export async function create(
   this: KinesisStreamProvider,
@@ -195,6 +204,7 @@ export async function create(
   } = createPreflight.call(this, logicalId, resourceType, properties, context);
 
   let streamCreated = false;
+  let encryptionLimited = false;
   try {
     const shardCount =
       streamMode === 'PROVISIONED' ? Number(properties['ShardCount'] ?? 1) : undefined;
@@ -257,13 +267,18 @@ export async function create(
     if (isKmsEncryption(streamEncryption)) {
       const keyId = streamEncryption!['KeyId'] as string;
       this.logger.debug(`Enabling stream encryption for ${streamName}`);
-      await this.getClient().send(
-        new StartStreamEncryptionCommand({
-          StreamName: streamName,
-          EncryptionType: 'KMS' as EncryptionType,
-          KeyId: keyId,
-        })
-      );
+      try {
+        await this.getClient().send(
+          new StartStreamEncryptionCommand({
+            StreamName: streamName,
+            EncryptionType: 'KMS' as EncryptionType,
+            KeyId: keyId,
+          })
+        );
+      } catch (error) {
+        encryptionLimited = errorNamed(error, 'LimitExceededException');
+        throw error;
+      }
       settled = await this.waitForStreamActive(streamName);
     }
 
@@ -293,7 +308,15 @@ export async function create(
     };
   } catch (error) {
     if (streamCreated) markAuxiliaryFailure(error, logicalId);
-    const thrown = wrapCreateError(this, mask, error, resourceType, logicalId, streamName);
+    const thrown = wrapCreateError(
+      this,
+      mask,
+      error,
+      resourceType,
+      logicalId,
+      streamName,
+      encryptionLimited ? ENCRYPTION_LIMIT_NOTE : ''
+    );
     if (streamCreated) markCreatedBeforeFailure(thrown, logicalId, resourceType, streamName);
     throw thrown;
   }

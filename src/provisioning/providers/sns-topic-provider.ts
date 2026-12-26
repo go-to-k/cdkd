@@ -63,6 +63,7 @@ const TOPIC_KEYS: readonly string[] = [
 ];
 
 export class SNSTopicProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::SNS::Topic']);
   snsClient: SNSClient;
   logger: ConsoleLogger = getLogger().child('SNSTopicProvider');
   handledProperties = new Map<string, ReadonlySet<string>>([

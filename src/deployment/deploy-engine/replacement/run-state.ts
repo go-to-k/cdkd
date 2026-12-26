@@ -1,5 +1,6 @@
 import { deleteChangedNothing } from '../../../provisioning/delete-started.js';
-import type { CompletedOperation } from '../../rollback-executor.js';
+import type { ResentUpdate, sentByFailedUpdates } from '../../resent-updates.js';
+import type { CompletedOperation, FailedOperation } from '../../rollback-executor.js';
 import type { ReplacementAttempt } from '../../../types/rollback-journal.js';
 import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import { abandonedRequestOf } from '../../../provisioning/wait-abandoned.js';
@@ -7,6 +8,7 @@ import { isJournalRequestToken } from '../../../types/rollback-journal-pending-r
 import { type RollbackRetainedCopy } from '../../kept-in-history.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { UnaskedReplacements } from '../../deployment-approval.js';
+import type { UnjudgedGrant } from '../../../analyzer/moved-grants.js';
 import type { LateExportWatch } from '../../export-change-guard.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
 import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../types/state.js';
@@ -54,6 +56,9 @@ export class ReplacementRunState {
   /** The replacements the question before the deploy named, or an `allowChange` rule approved. */
   listedReplacements: ReadonlySet<string> = new Set();
 
+  /** Permissions the plan judged without a value only this deploy knows, by logical ID. */
+  unjudgedGrants: ReadonlyMap<string, UnjudgedGrant[]> = new Map();
+
   lateExports: LateExportWatch | undefined = undefined;
 
   plan: ReadonlyMap<string, ResourceChange> | undefined = undefined;
@@ -61,6 +66,15 @@ export class ReplacementRunState {
   restoredLostChildren = new Set<string>();
 
   updatesThatSentNothing = new Set<string>();
+
+  /** In-place updates AWS accepted a write of; dropped once the update succeeds or is reverted. */
+  readonly acceptedWrites = new Set<string>();
+
+  /** What an earlier deploy's failed update sent, for the resources this deploy sends again. */
+  resentUpdates: ReadonlyMap<string, ResentUpdate> = new Map();
+
+  /** What failed updates sent, for the resources whose record names keys unsettled. */
+  sentByFailedUpdates: ReturnType<typeof sentByFailedUpdates> = new Map();
 
   updateWasReplaced = new Map<string, boolean>();
 
@@ -88,6 +102,7 @@ export class ReplacementRunState {
 
   /** Before the old resource's delete is sent: a failed one may have removed or stripped it. */
   noteOldDeleteSent(logicalId: string): void {
+    this.sdkUpdates.delete(logicalId);
     if (this.replacementAttempts.has(logicalId)) {
       this.replacementAttempts.set(logicalId, 'old-delete-sent');
     }
@@ -101,11 +116,19 @@ export class ReplacementRunState {
     }
   }
 
-  replacementAttemptField(logicalId: string): { replacementAttempt?: ReplacementAttempt } {
+  /** SDK-route updates that sent no delete: the provider never removes the resource it updates. */
+  readonly sdkUpdates = new Set<string>();
+
+  /** The journal fields saying what a failed UPDATE may have done to the recorded resource. */
+  updateAttemptFields(
+    logicalId: string
+  ): Pick<FailedOperation, 'replacementAttempt' | 'updatedViaSdk'> {
     const attempt = this.replacementAttempts.get(logicalId);
-    return attempt === undefined || this.oldDeletedBeforeCreate.has(logicalId)
-      ? {}
-      : { replacementAttempt: attempt };
+    return {
+      ...(attempt !== undefined &&
+        !this.oldDeletedBeforeCreate.has(logicalId) && { replacementAttempt: attempt }),
+      ...(this.sdkUpdates.has(logicalId) && { updatedViaSdk: true as const }),
+    };
   }
 
   abandonedReplacementCreates = new Map<string, string>();

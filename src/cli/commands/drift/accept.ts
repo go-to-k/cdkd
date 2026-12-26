@@ -1,3 +1,4 @@
+import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import type { RecordedProvenanceFields } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { isDeepStrictEqual } from 'node:util';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
@@ -10,7 +11,16 @@ import {
   resourcesWithoutRedactedSiblingMembers,
 } from '../../../deployment/sibling-redacted-baselines.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
+import {
+  filledPropertiesNote,
+  keptPropertiesNote,
+} from '../../../deployment/secret-redaction/moved-secret.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
+import {
+  withDefinitionsMasked,
+  withDocumentsParsed,
+  provenDefinitionOf,
+} from '../../../deployment/secret-redaction/off-template-echo.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { LockManager } from '../../../state/lock-manager.js';
@@ -255,6 +265,10 @@ export async function runAccept(
           existing.observedProperties === undefined
             ? structuredClone(outcome.awsProperties)
             : (JSON.parse(JSON.stringify(existing.observedProperties)) as Record<string, unknown>);
+        for (const [key, value] of outcome.recordedInstead ?? []) {
+          if (value === undefined) delete newBaseline[key];
+          else newBaseline[key] = structuredClone(value);
+        }
         const accepted: PropertyDrift[] = [];
         for (const change of outcome.changes) {
           const withheld = withheldAcceptRefusal(change, outcome.withheld);
@@ -294,6 +308,10 @@ export async function runAccept(
         }
         // Redacts the whole bag, scrubbing plaintext already in the old baseline; the
         // physical-name copies apply to this write only.
+        // Only what state holds already: a baseline that starts here is raw.
+        const isUntouched = (key: string): boolean =>
+          existing.observedProperties !== undefined &&
+          !accepted.some((change) => segmentsOf(changeAddress(change))[0] === key);
         const redactedBaseline = withPhysicalNameCopies(
           outcome.secrets,
           otherPhysicalIds(report.state.resources, outcome.logicalId),
@@ -301,9 +319,12 @@ export async function runAccept(
             redactForState(newBaseline, {
               provenance: 'state-baseline',
               secrets: outcome.secrets,
-              source: existing.properties ?? {},
+              source: withDocumentsParsed(existing.properties ?? {}, newBaseline, isUntouched),
             })
         );
+        for (const [key, stored] of provenDefinitionOf(existing)) {
+          if (isUntouched(key)) setAtPath(redactedBaseline, key, stored);
+        }
         for (const change of accepted) {
           const kept = getAtPath(redactedBaseline, changeAddress(change));
           const restored = restoreRecordedLiterals(
@@ -332,7 +353,7 @@ export async function runAccept(
             getAtPath(storable, changeAddress(change)),
             getAtPath(existing.observedProperties, changeAddress(change))
           );
-        let recordedChanges = 0;
+        const recordedChanges: PropertyDrift[] = [];
         for (const change of accepted) {
           if (storesNothing(change)) {
             onlySiblingMembers = true;
@@ -344,7 +365,7 @@ export async function runAccept(
           if (
             deepEqualUnordered(getAtPath(redactedBaseline, changeAddress(change)), written.value)
           ) {
-            recordedChanges++;
+            recordedChanges.push(change);
             continue;
           }
           logger.warn(
@@ -355,7 +376,6 @@ export async function runAccept(
               `is wrong); a readback value cdkd cannot compare is never called recorded.`
           );
         }
-        if (recordedChanges > 0) acceptedResourceCount++;
         const stillReported = await stillReportedAfterAccept(
           regionScope(report.region).registry.getProviderFor({
             resourceType: outcome.resourceType,
@@ -408,11 +428,46 @@ export async function runAccept(
               provisionedBy: existing.provisionedBy,
             }).provider
         );
+        const kept = new Set((outcome.recordedInstead ?? []).map(([key]) => key));
         const acceptedRecord = withOffTemplateEchoesMasked(
           { ...settled, observedProperties: written },
-          { readback: outcome.awsProperties },
+          {
+            readback: outcome.awsProperties,
+            isEditable: existing.observedProperties === undefined,
+            moved: {
+              // It declines a list that holds a secret, so it saves no guess.
+              isAccepted: existing.observedProperties !== undefined,
+              snapshot: existing.observedProperties,
+              neverRead: neverReadPathsOf(
+                regionScope(report.region).registry.getProviderFor({
+                  resourceType: outcome.resourceType,
+                  provisionedBy: existing.provisionedBy,
+                }).provider,
+                outcome.resourceType,
+                existing.properties
+              ),
+              maskedLeaves: existing.observedMaskedLeaves,
+            },
+            onKept: (keys, filled) => {
+              keys.forEach((key) => kept.add(key));
+              if (filled.length === 0) return;
+              logger.warn(
+                safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+                  safeMsg`${filledPropertiesNote(filled)}`
+              );
+            },
+          },
           new Set([report.region, report.stackName])
         );
+        if (kept.size > 0) {
+          logger.warn(
+            safeMsg`  ! ${report.stackName}/${outcome.logicalId} (${outcome.resourceType}): ` +
+              safeMsg`${keptPropertiesNote([...kept])}`
+          );
+        }
+        const isSaved = (change: PropertyDrift): boolean =>
+          !kept.has(String(segmentsOf(changeAddress(change))[0]));
+        if (recordedChanges.some(isSaved)) acceptedResourceCount++;
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
         stampAcceptedLateReadPaths(
           acceptedRecord,
@@ -426,7 +481,7 @@ export async function runAccept(
         if (existing.observedProperties === undefined) {
           settleUnreadKeysAtCapture(acceptedRecord, new Set(outcome.unreadKeys));
         }
-        withoutAcceptedNotes(acceptedRecord, outcome.changes, accepted);
+        withoutAcceptedNotes(acceptedRecord, outcome.changes, accepted.filter(isSaved));
         const stored = recordWithoutRedactedSiblingMembers(acceptedRecord, siblings);
         if (stored !== acceptedRecord) {
           logger.warn(
@@ -450,7 +505,7 @@ export async function runAccept(
         ...stackInstanceIdCarriedFrom(report.state),
         // The save itself checks this stack's records only.
         resources: resourcesWithoutRedactedSiblingMembers(
-          resources,
+          withDefinitionsMasked(resources),
           report.crossStackWriters?.siblings ?? {}
         ),
         lastModified: Date.now(),

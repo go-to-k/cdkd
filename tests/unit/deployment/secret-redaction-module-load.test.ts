@@ -3,7 +3,16 @@
  * cycle this catches.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -44,6 +53,12 @@ function transpileTo(source: string, target: string): void {
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'cdkd-secret-redaction-load-'));
   writeFileSync(join(root, 'package.json'), '{"type":"module"}');
+  // The one npm package the directory imports.
+  mkdirSync(join(root, 'node_modules'));
+  symlinkSync(
+    realpathSync(join(import.meta.dirname, '../../../node_modules/yaml')),
+    join(root, 'node_modules', 'yaml')
+  );
   out = join(root, 'deployment', 'secret-redaction');
   mkdirSync(out, { recursive: true });
   for (const file of MODULES) {

@@ -244,7 +244,7 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
             Name: '/app/token',
             Tags: [{ K: SECRET_MASK, V: 'plain' }, [null]],
           },
-          noEchoLeaves: [['Tags']],
+          noEchoLeaves: [['Tags', 0, 'K'], ['Tags', 1]],
         }),
       })
     );
@@ -457,7 +457,7 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     expect(saved.properties).toEqual({ Name: '/app/token', Value: 'q7z', Description: 'a' });
   });
 
-  it('--accept of another path masks a marked plain-string list in the captured baseline WHOLE, as a readback capture does', async () => {
+  it('--accept of another path masks only the marked element of a plain-string list in the captured baseline', async () => {
     mockGetState.mockResolvedValue(
       makeState({
         Token: {
@@ -473,19 +473,15 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     await runDrift(['TestStack', '--accept', '--yes']);
 
     const saved = (mockSaveState.mock.calls[0]![2] as StackState).resources['Token']!;
-    // go-to-k/cdkd#6125: the baseline is the readback, so the readback arm
-    // pairs a list by its identity field; plain strings have none, so the
-    // whole list is masked (over-masking, the fail-closed direction). The
-    // trade, shared with `cdkd state refresh-observed`: a later edit to the
-    // PUBLIC element compares equal modulo the mask, so it is not reported.
-    expect(saved.observedProperties!['L']).toEqual([SECRET_MASK, SECRET_MASK]);
+    // The template declares `a` in clear there, so a later edit of it is reported.
+    expect(saved.observedProperties!['L']).toEqual(['a', SECRET_MASK]);
     expect(saved.properties['L']).toEqual(['a', 'q7z']);
   });
 
   // Review B1 (#4763): a v11 list holding `***` at a marked element is never
   // accepted as a whole (its old side carries the mask), so the replaced-list
   // pairing cannot reach it and mask it whole; the record keeps it as it was.
-  it('--accept of a v11 list holding the mask at a marked element is refused, and the list is saved as it was', async () => {
+  it('--accept of a v11 list holding the mask at a marked element is refused, and the baseline is the record as the template declares it', async () => {
     mockGetState.mockResolvedValue(
       makeState({
         Token: {
@@ -504,15 +500,14 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     for (const call of mockSaveState.mock.calls) {
       const saved = (call[2] as StackState).resources['Token']!;
       expect(saved.properties['L']).toEqual(['a', SECRET_MASK]);
-      // go-to-k/cdkd#6125: the baseline captured for this record masks the
-      // marked list as a readback capture does (whole: no identity field).
-      expect(saved.observedProperties!['L']).toEqual([SECRET_MASK, SECRET_MASK]);
+      // Either item may be the marked one, so the edited list is left as recorded.
+      expect(saved.observedProperties!['L']).toEqual(['a', SECRET_MASK]);
     }
     expect(mockSaveState).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(mockSaveState.mock.calls)).not.toContain('secret-live-value');
   });
 
-  it('--accept of a list AWS returned reordered masks the marked element by its identity, not its old index', async () => {
+  it('--accept of a list with another edit leaves the list as recorded, as the edited text may be the marked one', async () => {
     mockGetState.mockResolvedValue(
       makeState({
         Token: {
@@ -542,8 +537,8 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     expect(mockSaveState).toHaveBeenCalledTimes(1);
     const saved = (mockSaveState.mock.calls[0]![2] as StackState).resources['Token']!;
     expect(saved.observedProperties!['Tags']).toEqual([
-      { Key: 'a', Value: 'y' },
       { Key: 's', Value: SECRET_MASK },
+      { Key: 'a', Value: 'x' },
     ]);
     expect(JSON.stringify(saved.observedProperties)).not.toContain('q7z');
   });

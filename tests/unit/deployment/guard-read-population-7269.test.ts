@@ -70,6 +70,8 @@ const NOT_A_GUARD_READ: Readonly<Record<string, string>> = {
     "`cdkd import`'s baseline capture; a failed read captures nothing",
   "src/deployment/deleted-outside-cdkd.ts#failedUpdateResourceIsGone#readCurrentState":
     "a failed read answers \"not gone\", which keeps the record (the safe side)",
+  "src/deployment/unsettled-convergence.ts#isGone#readCurrentState":
+    "a failed read answers \"not gone\": the wait goes on, and the refusal keeps its other wording",
   // Detection and the operation itself, not a guard in front of a write.
   "src/cli/commands/drift/detect.ts#runDriftForStack#readCurrentState":
     "`cdkd drift` detection: a failed read is reported for that resource and the run exits non-zero",

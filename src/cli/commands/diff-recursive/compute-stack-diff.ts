@@ -35,7 +35,6 @@ import {
   recordedNoEchoValuesOf,
   unionOfSecretBags,
 } from '../../../deployment/secret-redaction.js';
-import { isMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import {
   noEchoComparisonForTemplate,
@@ -55,6 +54,8 @@ import {
   publicReferencesOf,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
+import { movedPermissionReads, withoutInputs } from './moved-permissions.js';
+import { movedOutputsReader } from './moved-outputs.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
 import { producerStatesFrom } from './producer-states-from.js';
@@ -98,7 +99,6 @@ import {
   type MovedValueInput,
   movedValueReader,
   namesCondition,
-  previewProducerValues,
   readsPreviewedOutput,
   readsUnknownPreviewValue,
   recordProducerPreview,
@@ -117,9 +117,6 @@ import {
 } from '../../../analyzer/run-ssm-writes.js';
 import { templatesMayWriteSsm } from './run-written-ssm.js';
 import { heldVersionSources } from '../../../deployment/same-content-versions.js';
-
-const printable = (value: unknown): string =>
-  typeof value === 'object' ? JSON.stringify(value) : String(value);
 
 export async function computeStackDiff(
   loadedState: StackState,
@@ -387,7 +384,9 @@ export async function computeStackDiff(
       printingSecrets?: RecordedSecretValues,
       crossStackReads?: Map<string, CrossStackRead>,
       redactedAttributeReads?: RedactedAttributeRead[],
-      backend: S3StateBackend = stateBackend
+      backend: S3StateBackend = stateBackend,
+      records?: Readonly<Record<string, ResourceState>>,
+      inputs?: Readonly<Record<string, unknown>>
     ) =>
     async (value: unknown): Promise<unknown> => {
       const context: ResolverContext = {
@@ -404,17 +403,17 @@ export async function computeStackDiff(
         ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
         ...(secretStandInTokens && { secretStandInTokens }),
         template: effectiveTemplate,
-        resources: currentState.resources,
+        resources: records ?? currentState.resources,
         stateBackend: backend,
         stackName,
         ...(crossStackPreview && { crossStackPreview }),
-        ...(movedInputs && { movedInputs }),
+        ...(movedInputs && { movedInputs: withoutInputs(movedInputs, inputs) }),
         stackIdTail: () => stackIdTailOf(currentState, stackName),
         stackIdOverride: () => currentState?.signalReceiverStackId,
         bestEffort: true,
         // Pass parameters and defaults as the deploy does, or `Ref`s to them diff as spurious
         // UPDATEs.
-        ...(mergedParameters && { parameters: mergedParameters }),
+        ...(mergedParameters && { parameters: { ...mergedParameters, ...inputs } }),
         ...(conditions && { conditions }),
         // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
         // resolving would print plaintext.
@@ -816,47 +815,17 @@ export async function computeStackDiff(
   const noEchoOutputs = new Set(
     compareNoEchoOutputs(currentState.outputs, resolved.outputs).masked
   );
-  const movedOutputs: StackDiffResult['movedOutputs'] = (nestedOutputs, parentRow) => {
-    const moved = new Set(
-      previewProducerValues({
-        ...plannedMoves,
-        nestedOutputs,
-        stackName,
-        desiredOutputs: resolved.outputs,
-        storedOutputs: currentState.outputs,
-        exportNameOf: new Map(),
-        holdsSecret,
-        noEchoOutputs,
-        readsUnknownPreview: readsUnknownRunValue,
-      }).outputs.keys()
-    );
-    const readsChangedParameter = movedValueReader({
-      changes: new Map(),
-      template: effectiveTemplate,
-      ...(settledConditions !== undefined && { settledConditions }),
-      movedInputs: {
-        parameters: parentRow.changedParameters,
-        conditions: unknownConditionNames(template, parentRow.changedParameters),
-      },
-    });
-    for (const [name, value] of Object.entries(outputTemplateValues)) {
-      const stored = currentState.outputs?.[name];
-      // A masked output cannot be compared, so ask whether what feeds it changes.
-      if (isMaskLeaf(stored) && readsChangedParameter(value)) moved.add(name);
-      // A killed deploy can leave the nested stack's record ahead of the parent's.
-      const recorded = parentRow.recordedAttributes?.[`Outputs.${name}`];
-      if (
-        stored !== undefined &&
-        recorded !== undefined &&
-        !isMaskLeaf(stored) &&
-        !isMaskLeaf(recorded) &&
-        printable(stored) !== printable(recorded)
-      ) {
-        moved.add(name);
-      }
-    }
-    return moved;
-  };
+  const movedOutputs = movedOutputsReader({
+    planned: plannedMoves,
+    stackName,
+    declaredTemplate: template,
+    outputTemplateValues,
+    desiredOutputs: resolved.outputs,
+    storedOutputs: currentState.outputs,
+    holdsSecret,
+    noEchoOutputs,
+    readsUnknownPreview: readsUnknownRunValue,
+  });
 
   const readsSecretFed = producerReadsSecretFedName(secretFedNames);
   const producer = {
@@ -891,6 +860,28 @@ export async function computeStackDiff(
     ssmWriteValues.set(text, held);
     return held;
   };
+
+  const { movedGrants, ...permissionReads } = movedPermissionReads({
+    changes,
+    records: stateForDiff.resources,
+    template: effectiveTemplate,
+    resolve: (value, records, inputs) =>
+      resolveRecordingInto(
+        diffSecrets,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        records,
+        inputs
+      )(value),
+    plannedOutputs: resolved.outputs,
+    movedInputs,
+    fromParent: options.settledParentParameter,
+    noEcho: noEchoParametersOf(template),
+    mask: printing.mask,
+    readsSecret: secretReaders.holds,
+  });
 
   for (const reason of removedReads) warnOfRefusal(logger, stackName, printing.mask(reason));
 
@@ -958,8 +949,10 @@ export async function computeStackDiff(
       knownConditions,
       options.replaceResources,
       movedInputs && ((value) => namesCondition(value, movedInputs.conditions)),
-      secretReaders.holds
+      secretReaders.holds,
+      movedGrants
     ),
+    ...permissionReads,
     outputChanges: shownOutputChanges,
     adoptedOrphans,
     adoptedRecords,

@@ -48,6 +48,63 @@ version and the deployed resource still carries the previous one. An edit
 someone made by hand looks the same, and cdkd cannot tell the two apart, so it
 prints neither value.
 
+A state machine or Bedrock flow declared by `DefinitionString` is read back as
+`Definition`, with its placeholders filled. cdkd finds each secret at its place
+there: the report hides the text that holds one and still shows an edit of the
+rest. A definition that `Fn::Join` builds over a value cdkd holds only as the
+mask can be hidden whole.
+
+cdkd does not compare what it hides, and names the resource as not compared:
+
+- State holds some secrets only as `***`: a `NoEcho` value, or a part of a
+  secret. For a definition filled by `DefinitionSubstitutions`, state keeps the
+  text around each placeholder, so an edit of that text is reported as `***`
+  with exit code `1`. `--accept` and `--revert` both refuse the masked value, so
+  the exit code can stay `1` until you put the text back or deploy a change. The
+  edit is only named where AWS adds members to the definition, other than the
+  empty lists Bedrock adds to a flow. A replaced value is not seen.
+- Where state does not keep that text, an edit of the string that holds such a
+  secret is not seen. The exit code is `0`, or `2` where the comparison was
+  already incomplete. This is a `DefinitionString`
+  that holds the value itself, and an S3 body. On a state machine that Cloud
+  Control manages, the whole definition is one string, so with an S3 body no
+  edit of it is seen, and with `DefinitionSubstitutions` a copied state is not.
+- When a place that held a secret is empty or holds other text, the secret may
+  stand elsewhere: a state was renamed, moved or copied in AWS. The report then
+  shows `***` for the new text or key name, and `--accept` does not write it.
+  State cannot check a value it holds only as `***`, so a state that someone
+  adds to such a definition is shown and refused in the same way.
+- A definition whose secret ends its own JSON text is hidden whole, so an edit
+  of it is not seen. The exit code is `0`, or `2` where the comparison was
+  already incomplete. A flow with an object `Definition` still reports an edit,
+  because AWS leaves its placeholders unfilled.
+- A snapshot from an earlier version can hold such a secret in the clear, and
+  nothing in it tells where. Drift hides that definition whole, with the cause
+  `uncertifiedBaseline` and exit code `2`. Deploy a change to the resource to
+  record a new snapshot. A snapshot this version wrote does not get this cause
+  for what this rule hides.
+
+The same applies to any property declared as JSON or YAML text that AWS reads
+back as an object, such as `Content` of `AWS::SSM::Document` or a policy
+document. A secret reference in it is found at its place, and an edit beside it
+is reported. The document is hidden whole when the secret ends its own text or
+stands in a key, or when AWS returns the document as text in another spelling
+and a secret in it is under 4 characters or is held only as `***`. A snapshot
+from an earlier version can hold a part of a secret or a `NoEcho` value in such a
+document; drift hides that document whole until the next deploy that saves the
+stack.
+
+When AWS returns a secret as a number or `true` / `false`, such as a port, state
+records the reference. Drift compares what it resolves to with the number.
+
+Two moves of a value that state holds only as `***` are not detected, and the
+report prints it:
+
+- The value moved into a text that is public in state, and other new text took
+  its old place.
+- State holds the whole body as `***`, and the bare value was written inside an
+  existing public text while its old place still holds it.
+
 ### What each result means
 
 | AWS holds at the property | Reported as |
@@ -176,6 +233,88 @@ compared, and the exit code is not affected. One case is not recorded: a list
 whose elements cdkd cannot pair with the template's (an element dropped by
 `AWS::NoValue`) and that is only partly masked. That property is reported as
 drift on every run, as in the previous section.
+
+### A masked value that moves to another key
+
+State holds only `***` for such a value, so cdkd knows it by its place alone.
+When that place is empty in AWS, for example because someone renamed an
+environment variable, any new text or key name in the same top-level property
+can be the value. Drift reports those as `***` with exit code `1`, and
+`--accept` declines them. `cdkd import` and `cdkd state refresh-observed` leave
+that property as state had it and say so, and drift goes on reporting it. So
+does an `--accept` that starts a snapshot. To clear the report, undo the change
+in AWS, or deploy a template that declares it. A place that AWS never returns
+does not count as empty.
+
+**In a list**, a name or an index does not tell which item holds the value: a
+person can rename the item and give its old name to another one. So cdkd takes
+the value as known only while nothing else in the list changed. After an edit of
+any other text there, a new or a copied item, a new name, or a removed item,
+drift shows the new texts as `***`. If the resource has a snapshot, the commands
+above leave the property as state had it. New numbers under 4 digits, `true` and
+`false` are shown and saved.
+A `{{resolve:...}}` reference that drift can resolve is told by its value, so
+drift shows the other texts beside it.
+
+When the first snapshot of a resource starts, AWS may return such a list in
+another form than the template: with defaults and items of its own, or with a
+name in lower case or a principal as an ARN. While the masked value stands at
+its member, cdkd saves the list. A text the template declares is saved as AWS
+returned it, also in another case or with a trailing dot. Of the other texts and
+numbers, cdkd saves those of items it can pair with the template, and `***` for
+the rest. The command says so, and drift lists them as not compared. The
+property is left as recorded where the masked value is missing, where another
+declared text of the same member changed, or where a new key is one that AWS
+does not add, such as one with a digit in a map.
+
+An item added at the member of the masked value, such as a tag beside a tag that
+holds one, can be the item of the value under another name. A first snapshot
+saves its text as `***`, so drift lists it as not compared and does not report a
+later edit of it. The same holds with the snapshot of an ordinary deploy when the
+masked value is a part or an encoding of a secret, such as its base64 form: the
+deploy saves the text of that item as `***`, and `cdkd state refresh-observed`
+keeps it masked.
+
+An earlier version could save the value in the clear in such a list. Drift
+compares that snapshot as it is, reports a difference with exit code `1` and
+shows the texts that may be the value as `***`. A command that saves the
+snapshot again masks the texts at the member of the value that the template does
+not declare, so a later edit of an item AWS added there is not reported either.
+
+While every masked value stands at its place, a key someone adds beside it is
+shown as it is. cdkd reads the value AWS holds there, so a copy of it is
+withheld too, also in another property. Drift resolves a `{{resolve:...}}`
+reference, so it withholds only the texts that hold the resolved value; it
+falls back to the rule above when it cannot resolve the reference.
+
+These cases are not detected. The report prints the value, and a command that
+reads AWS again can save it:
+
+- A value that left for another top-level property, or whose old place holds a
+  new value. Within one list such a move is detected, but not a move out of the
+  list to a new key or text beside it.
+- A value under 4 characters that was copied into a longer text or key name.
+- `true`, `false` or a number under 4 digits that was copied elsewhere while
+  its own place still holds it.
+- Without a snapshot, a copy that AWS itself keeps outside the declared place,
+  once AWS no longer returns the value at the declared place.
+- In a first snapshot of a list, a value that someone moved to another member the
+  template declares, while a new text stands at its own place. It is saved in the
+  clear. An exchange with a text the template declares is detected. A value used
+  as a new key is saved too if it is spelled like a property name, such as
+  `DbToken`, or in a map as words without a digit.
+- A secret that was rotated after the deploy, where the old value of its
+  reference moved.
+
+One edit is not reported at all: where the snapshot holds `***` for every item
+of a list, because AWS returned it in a form cdkd could not pair with the
+template, an edit of a public item there stays silent until the next deploy that
+changes the resource.
+
+`cdkd import` and `cdkd state refresh-observed` do not resolve references. They
+save the value of a reference in the cases of the first item above, although
+drift withholds it.
+Rotate the secret in that case.
 
 ## A masked position cdkd could not certify
 

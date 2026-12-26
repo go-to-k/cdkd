@@ -1,3 +1,4 @@
+import { resetRemovedKeys } from './removed-key-resets.js';
 import { appendSettingsUpdater } from './shared-data-lake-settings.js';
 import {
   CLASSIC_ELB_STICKINESS_SENT_PATH,
@@ -22,7 +23,6 @@ import {
   NETWORK_INTERFACE_TYPE,
   SECONDARY_ADDRESS_KEY,
   applyUnappliedSecondaryAddresses,
-  normalizeRemovedPrivateAddresses,
   secondaryAddressesNeedApplying,
 } from './eni-secondary-addresses.js';
 import { assertEksAutoModeToggleComplete } from './eks-auto-mode-toggle.js';
@@ -58,10 +58,8 @@ import {
   isApiGatewayV2Import,
   splitApiGatewayV2ImportPatch,
 } from '../apigwv2-body-import-patch.js';
-import {
-  onlySecretReferencesDiffer,
-  unchangedBehindSecretReference,
-} from '../secret-reference-immutable.js';
+import { onlySecretReferencesDiffer } from '../secret-reference-immutable.js';
+import { adoptUnchangedCreateOnly } from './unchanged-create-only.js';
 import { maskDeep, maskerOrIdentity } from '../masked-retry-logger.js';
 import {
   getTopLevelKeysHoldingUnreadableCreateOnly,
@@ -315,29 +313,15 @@ export async function applyUpdateInIdLogScope(
     }
     dropUnsentReadds(resourceType, context, properties, previousProperties, cleanProperties);
 
-    if (resourceType === NETWORK_INTERFACE_TYPE) {
-      normalizeRemovedPrivateAddresses(cleanPreviousProperties, cleanProperties, context);
-    }
+    const cleaned = { previous: cleanPreviousProperties, desired: cleanProperties };
+    await resetRemovedKeys(resourceType, cleaned, context, () => live.read());
 
-    // State keeps `{{resolve:}}` refs, `properties` the values: if a create-only key differs only
-    // by that, use desired as previous, or CC refuses the op.
-    for (const key of Object.keys(cleanPreviousProperties)) {
-      if (!Object.prototype.hasOwnProperty.call(cleanProperties, key)) continue;
-      const previous = cleanPreviousProperties[key];
-      const desired = cleanProperties[key];
-      if (previous === desired) continue;
-      if (
-        await unchangedBehindSecretReference({
-          resourceType,
-          key,
-          desired,
-          previous,
-          maskSecrets: context?.maskSecrets,
-        })
-      ) {
-        cleanPreviousProperties[key] = desired;
-      }
-    }
+    await adoptUnchangedCreateOnly(
+      resourceType,
+      cleanPreviousProperties,
+      cleanProperties,
+      context?.maskSecrets
+    );
     const resend = objectResendOf(idLog, resourceType);
     const gen = resender(this.patchGenerator, cleanProperties, context, ...resend);
 

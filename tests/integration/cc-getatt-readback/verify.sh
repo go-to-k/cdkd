@@ -28,6 +28,7 @@ STACK="CdkdCcGetattReadbackExample"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 AP_NAME="cdkd-ccgar-ap"
+AP_NAME_RENAMED="cdkd-ccgar-ap2"
 PIPE_NAME="cdkd-ccgar-pipe"
 RG_NAME="cdkd-ccgar-rg"
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
@@ -42,6 +43,8 @@ cleanup() {
   aws pipes delete-pipe --name "${PIPE_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws s3control delete-access-point --account-id "${ACCOUNT_ID}" \
     --name "${AP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws s3control delete-access-point --account-id "${ACCOUNT_ID}" \
+    --name "${AP_NAME_RENAMED}" --region "${REGION}" >/dev/null 2>&1 || true
   aws resource-groups delete-group --group-name "${RG_NAME}" \
     --region "${REGION}" >/dev/null 2>&1 || true
   for BUCKET in $(aws s3api list-buckets \
@@ -151,14 +154,45 @@ if [ "${STATE_PIPE_ARN}" != "${PIPE_ARN_REAL}" ]; then
 fi
 echo "    state pipe attribute Arn carries the real ARN"
 
-echo "==> Phase 2: destroy"
+echo "==> Phase 2: rename the access point on a plain deploy (issue #9334)"
+DIFF_OUT=$(CDKD_TEST_UPDATE=rename node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1) || {
+  echo "FAIL: cdkd diff of the rename exited non-zero:" >&2; echo "${DIFF_OUT}" >&2; exit 1; }
+if ! grep -qF '[requires replacement]' <<<"${DIFF_OUT}"; then
+  echo "FAIL: cdkd diff did not plan the access point rename as a replacement:" >&2
+  echo "${DIFF_OUT}" >&2; exit 1
+fi
+if grep -qF 'refuses this stateful replacement' <<<"${DIFF_OUT}"; then
+  echo "FAIL: cdkd diff warns that deploy refuses the access point rename (issue #9334):" >&2
+  echo "${DIFF_OUT}" >&2; exit 1
+fi
+CDKD_TEST_UPDATE=rename node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+
+AP2_ARN_REAL=$(aws s3control get-access-point --account-id "${ACCOUNT_ID}" \
+  --name "${AP_NAME_RENAMED}" --region "${REGION}" --query 'AccessPointArn' --output text)
+assert_gone "old access point ${AP_NAME} survived its replacement" aws s3control get-access-point --account-id "${ACCOUNT_ID}" --name "${AP_NAME}" --region "${REGION}"
+STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -)
+AP2_ARN_OUT=$(output_value ApArn)
+if [ "${AP2_ARN_OUT}" != "${AP2_ARN_REAL}" ]; then
+  echo "FAIL: ApArn output after the rename is '${AP2_ARN_OUT}', expected '${AP2_ARN_REAL}'" >&2
+  exit 1
+fi
+STATE_AP_ID=$(echo "${STATE}" | jq -r '.resources.Ap.physicalId // ""')
+if [ "${STATE_AP_ID}" != "${AP_NAME_RENAMED}" ]; then
+  echo "FAIL: state records access point '${STATE_AP_ID}', expected '${AP_NAME_RENAMED}'" >&2
+  exit 1
+fi
+echo "    access point replaced without --force-stateful-recreation: ${AP_NAME} -> ${AP_NAME_RENAMED}"
+
+echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "pipe ${PIPE_NAME} still exists after destroy" aws pipes describe-pipe --name "${PIPE_NAME}" --region "${REGION}"
-assert_gone "access point ${AP_NAME} still exists after destroy" aws s3control get-access-point --account-id "${ACCOUNT_ID}" --name "${AP_NAME}" --region "${REGION}"
+assert_gone "access point ${AP_NAME_RENAMED} still exists after destroy" aws s3control get-access-point --account-id "${ACCOUNT_ID}" --name "${AP_NAME_RENAMED}" --region "${REGION}"
 assert_gone "resource group ${RG_NAME} still exists after destroy" aws resource-groups get-group --group-name "${RG_NAME}" --region "${REGION}"
 echo "    Pipe / AccessPoint / ResourceGroup deleted"
 assert_gone "state file still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
 
-echo "[verify] PASS — CC-routed Fn::GetAtt read-back enrichment works end-to-end, 2 phases passed"
+echo "[verify] PASS — CC-routed Fn::GetAtt read-back enrichment works end-to-end and an access point rename replaces it, 3 phases passed"

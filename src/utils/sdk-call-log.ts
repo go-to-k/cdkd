@@ -98,7 +98,7 @@ export function sdkCallLogConfig(): { logger: typeof CALL_LOG_LOGGER } | undefin
   return { logger: CALL_LOG_LOGGER };
 }
 
-const SILENT_LOGGER = { debug: noop, info: noop, warn: noop, error: noop };
+const SILENT_LOGGER = { trace: noop, debug: noop, info: noop, warn: noop, error: noop };
 
 export function quietS3Logger(): typeof CALL_LOG_LOGGER | typeof SILENT_LOGGER {
   return sdkCallLogConfig()?.logger ?? SILENT_LOGGER;

@@ -147,6 +147,10 @@ const LISTENER_READBACK_KEYS = [
 export { capacityReservationDelays, loadBalancerProtectionSite } from './elbv2/shared.js';
 
 export class ELBv2Provider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set([
+    'AWS::ElasticLoadBalancingV2::LoadBalancer',
+    'AWS::ElasticLoadBalancingV2::TargetGroup',
+  ]);
   elbv2Client?: ElasticLoadBalancingV2Client;
 
   readonly providerRegion: string | undefined;

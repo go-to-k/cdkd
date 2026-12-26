@@ -309,7 +309,8 @@ describe('S3BucketProvider per-config appliers: template refuses, replay warns (
     // read-only property metadata, `credentialConfig` is inert identity data,
     // and `opMask` is a pure masker the probe inherits from the operation's
     // view (issue #2177); `lifecycleBaselineRereadDelaysMs` is the post-write
-    // capture's re-read schedule, plain numbers (go-to-k/cdkd#6609). A new own field —
+    // capture's re-read schedule, plain numbers (go-to-k/cdkd#6609); `resumingCreateTypes` is a
+    // static set of type names the retry layer reads (go-to-k/cdkd#9344). A new own field —
     // above all a second AWS client — must be added to the probe's stubbing
     // before it lands here.
     expect(Object.keys(new S3BucketProvider()).sort()).toEqual([
@@ -319,6 +320,7 @@ describe('S3BucketProvider per-config appliers: template refuses, replay warns (
       'lifecycleBaselineRereadDelaysMs',
       'logger',
       'opMask',
+      'resumingCreateTypes',
       's3Client',
       'unhandledByDesign',
     ]);

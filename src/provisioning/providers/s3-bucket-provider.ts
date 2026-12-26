@@ -165,6 +165,7 @@ export {
 } from './s3-bucket/create-identity.js';
 
 export class S3BucketProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::S3::Bucket']);
   s3Client: S3Client;
   /**
    * A holder object, not a field: `create()` runs on a `maskedView`, where assigning a field would

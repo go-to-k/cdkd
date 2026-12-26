@@ -1,4 +1,5 @@
 import { isAwsAuthoredFailure } from '../../utils/aws-failure-text.js';
+import { mayTrust, type UnassumedRole } from './late-role-refusal.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from './marks.js';
 
 const UNNAMED_REPLAY_COLLIDES_MARKER = Symbol.for('cdkd.unnamedReplayCollides');
@@ -63,6 +64,12 @@ export interface ProvenanceChange {
   readonly changeType: string;
   readonly resourceType: string;
   readonly desiredProperties?: Record<string, unknown> | undefined;
+}
+
+export interface RoleRecord {
+  readonly resourceType: string;
+  readonly properties?: Record<string, unknown> | undefined;
+  readonly attributes?: Record<string, unknown> | undefined;
 }
 
 export class FreshPrincipalWrites {
@@ -150,6 +157,25 @@ export class FreshPrincipalWrites {
       }
     }
     return newest;
+  }
+
+  /**
+   * The newest write in this run of the role AWS named, its policies included. By ARN, so another
+   * new role never vouches for it. Undefined when its trust policy excludes the caller.
+   */
+  roleWrittenAt(
+    changes: ReadonlyMap<string, ProvenanceChange>,
+    { roleArn, principal }: UnassumedRole,
+    records: Readonly<Record<string, RoleRecord | undefined>>
+  ): number | undefined {
+    this.bind(changes);
+    for (const [logicalId, at] of this.writes) {
+      const record = records[logicalId];
+      if (record?.resourceType !== 'AWS::IAM::Role') continue;
+      if (record.attributes?.['Arn'] !== roleArn) continue;
+      return mayTrust(record.properties?.['AssumeRolePolicyDocument'], principal) ? at : undefined;
+    }
+    return undefined;
   }
 }
 

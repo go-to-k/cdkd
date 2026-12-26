@@ -253,11 +253,10 @@ describe('the created-before-failure mark carries the create response\'s resourc
     }
   );
 
-  // The retry the describe's AccessDenied triggers replays the create, which
-  // fails with AlreadyExists: the error finally thrown keeps the FIRST
-  // attempt's mark, identity included.
+  // The retry the describe's AccessDenied triggers sends no second create: the
+  // error thrown keeps the attempt's mark, identity included.
   it.each(CREATES)(
-    '%s: a replay failing with AlreadyExists keeps the first attempt\'s resource id',
+    '%s: the retry sends no second create (go-to-k/cdkd#9344) and keeps the first attempt\'s resource id',
     async (type, props, identifier, createdId) => {
       aws(createdId);
       const provider = new RDSProvider();
@@ -272,7 +271,7 @@ describe('the created-before-failure mark carries the create response\'s resourc
           { sleep: async () => {}, maxRetries: 2, initialDelayMs: 1, maxDelayMs: 1 }
         )
       );
-      expect(attempts).toBeGreaterThan(1);
+      expect(attempts).toBe(1);
       expect(createdBeforeFailure(error, 'Orphan', type)).toBe(identifier);
       expect(createdResourceIdentityBeforeFailure(error, 'Orphan', type)).toBe(createdId);
     }

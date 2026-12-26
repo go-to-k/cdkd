@@ -922,6 +922,10 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  "src/analyzer/moved-grants.ts#comparedWith#mentionsMask(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9340: a masked record cannot show whether a secret moved; the verdict never holds the value",
+  },
   "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",
@@ -1044,9 +1048,29 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'the observed baseline holding a mask the record does not name in `observedMaskedLeaves` (go-to-k/cdkd#7158) is what makes a recapture candidate',
   },
-  'src/deployment/secret-redaction/off-template-echo.ts#plaintextFor#mentionsMask(readback)': {
+  'src/deployment/secret-redaction/rendered-definition.ts#markedDefinitionOf#isMaskLeaf(declared)': {
     count: 1,
-    why: 'a readback leaf already holding the mask teaches no needle (go-to-k/cdkd#7158); a wider `masked` would learn fewer needles and mask LESS',
+    why: 'a body stored as the mask shows no place, so they come from what was sent, or the definition is masked whole (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#maskRenderedDefinition#isMaskLeaf(properties[key])': {
+    count: 1,
+    why: 'a body stored as the mask is not readable, so the pass runs (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#definitionSecretBreaksOut#isMaskLeaf(properties[key])': {
+    count: 1,
+    why: 'a body stored as the mask resolves to nothing, so no value of it can end its text on a read (go-to-k/cdkd#9221): the baseline of such a record is masked already',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#renderedDefinitionSecretPaths#isMaskLeaf(substitutions)': {
+    count: 1,
+    why: 'a whole map stored as the mask names every placeholder (go-to-k/cdkd#9221); a wider `masked` names MORE paths',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#renderedDefinitionSecretPaths#isMaskLeaf(properties[key])': {
+    count: 1,
+    why: 'a body stored as the mask names no path, as the baseline holds the mask at each place (go-to-k/cdkd#9221), which `redactDriftChanges` reads itself',
+  },
+  'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#treesOfTexts#isMaskLeaf(properties[key])': {
+    count: 1,
+    why: 'a declared text held as the mask and read back as a tree (go-to-k/cdkd#9237); a wrong yes withholds more from the drift report',
   },
   'src/deployment/secret-redaction/secret-attribute-keys.ts#learn#mentionsMask(value)': {
     count: 1,

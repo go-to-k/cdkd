@@ -428,7 +428,15 @@ implementation. Three details are worth copying:
     its leftover on the next attempt, also marks that error `markNonRetryable`
     (`AWS::IAM::AccessKey`): the engine's retry would make another resource,
     and the journal names one per failed CREATE. Like any mark, only after its
-    own cleanup failed, so a transient failure stays retryable. `withRetry`
+    own cleanup failed, so a transient failure stays retryable. The engine
+    replays a marked error only for a type the provider declares in
+    `resumingCreateTypes` (its replay adopts its own leftover or re-sends a
+    stable idempotency token) or `idempotentCreateTypes`; any other marked
+    error fails the create with its own cause, since the replay would send the
+    create again over what it made (issue
+    [#9344](https://github.com/go-to-k/cdkd/issues/9344); every mark site is
+    classified in `tests/unit/deployment/created-replay-class-9344.test.ts`).
+    For a declared type, `withRetry`
     stops by itself only once a replay's mark shares no comma-separated member
     with the earlier one, after the second resource is made; a create that
     knowingly replaces its leftover stamps `markSupersedesEarlierCreate` (KMS)
@@ -1905,7 +1913,7 @@ resolvers need both halves of a mapping pair. Supply the new inline template
 when switching from S3. To switch an EventBridge grant from individual fields
 to `Statement`, use a new `StatementId` for the replacement. Do not combine
 `Action` or `Principal` with `Statement`. Removing `AccessControl` from an S3
-bucket does not establish that earlier ACL grants were removed.
+bucket resets its ACL to `Private`, as CloudFormation does.
 
 On a CodeStar Notifications rule, cdkd allows removal of the singular
 `EventTypeId` while `EventTypeIds` is present and of `TargetAddress` while
@@ -2077,7 +2085,14 @@ or a second write after a first one landed, calls
 refusal or a read (#5380). The Cloud Control route marks every top-level key
 of a patch Cloud Control accepted whose wait does not succeed, except on the
 handler's own `NotFound` (`cloud-control/failed-update-marks.ts`, #8642): a
-handler may apply part of a patch before it fails. If the update then fails,
+handler may apply part of a patch before it fails. An unmarked key
+needs no code: once AWS accepts a write of the update, the engine journals
+`acceptedWrite`, and a rollback or the next deploy passes what the failed
+update sent as the previous side (`src/deployment/resent-updates.ts`, #9326),
+or, when AWS refuses that, what it reads there (`refused-undo.ts`). So a
+removal in `update()` must tolerate an entry that was never added. A provider
+that marks before every write of a property sets `marksEveryWrite`, so its
+unmarked keys are not sent again. If an update that marked keys then fails,
 the record names the key unsettled, and the next deploy hands it back in
 `UpdateContext.unsettledProperties` even when the template and the record
 agree. Before the removal step the engine replaces each such key's previous

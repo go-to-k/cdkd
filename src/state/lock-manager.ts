@@ -29,10 +29,16 @@ import {
   deleteLock,
   purgeLockVersions,
 } from './lock-manager/release.js';
-import { trackHeldLock, doRenewLock, adoptOwnWrite } from './lock-manager/renewal.js';
+import {
+  trackHeldLock,
+  doRenewLock,
+  adoptOwnWrite,
+  listRetiringExports,
+} from './lock-manager/renewal.js';
 export {
   abandonedRunHorizon,
   isLockInfoExpired,
+  lockRetiresExport,
   RELEASED_LOCK_REACQUIRE_LIMIT,
 } from './lock-manager/shared.js';
 
@@ -383,8 +389,16 @@ export class LockManager {
   }
 
   /** @internal Body in `./lock-manager/`; formerly `private` (go-to-k/cdkd#5835). */
-  doRenewLock(held: HeldLock): Promise<void> {
-    return doRenewLock.call(this, held);
+  doRenewLock(held: HeldLock, body?: Pick<LockInfo, 'retiringExports'>): Promise<void> {
+    return doRenewLock.call(this, held, body);
+  }
+
+  listRetiringExports(
+    stackName: string,
+    region: string,
+    exportNames: readonly string[]
+  ): Promise<void> {
+    return listRetiringExports.call(this, stackName, region, exportNames);
   }
 
   /** @internal Body in `./lock-manager/`; formerly `private` (go-to-k/cdkd#5835). */

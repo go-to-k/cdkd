@@ -31,7 +31,10 @@ afterEach(() => {
 
 describe('awsClientDefaults under an endpoint override', () => {
   it('is untouched while no source is registered, or the source reports none', () => {
-    const plain = { requestHandler: expect.any(NodeHttpHandler) };
+    const plain = {
+  requestHandler: expect.any(NodeHttpHandler),
+  logger: expect.any(Object),
+};
     expect(awsClientDefaults()).toEqual(plain);
     setAwsEndpointOverrideSource(() => undefined);
     expect(awsClientDefaults()).toEqual(plain);

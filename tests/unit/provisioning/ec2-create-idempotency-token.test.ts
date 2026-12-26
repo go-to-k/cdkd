@@ -45,6 +45,7 @@ vi.mock('@aws-sdk/client-ec2', async (importOriginal) => {
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { resetIdempotencyTokensForTests } from '../../../src/provisioning/providers/idempotency-token.js';
 import { withRetry } from '../../../src/deployment/retry.js';
+import { replaysCreatedResource } from '../../../src/deployment/idempotent-create.js';
 
 /** The shape `isTransientServerError` classifies as retryable (issue #2026). */
 const transient500 = (): Error =>
@@ -173,7 +174,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
           SubnetId: 'subnet-1',
         }),
       'Instance',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::EC2::Instance') }
     );
 
     expect(aws.clientTokens).toHaveLength(2);
@@ -191,7 +192,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
           InstanceType: 't3.micro',
         }),
       'Instance',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::EC2::Instance') }
     );
 
     const [first, second] = aws.clientTokens;
@@ -228,7 +229,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
           InstanceType: 't3.micro',
         }),
       'Instance',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::EC2::Instance') }
     );
 
     expect(aws.clientTokens).toHaveLength(2);
@@ -256,7 +257,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
           InstanceType: 't3.micro',
         }),
       'Instance',
-      { sleep: advancingSleep }
+      { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, 'AWS::EC2::Instance') }
     );
 
     expect(aws.clientTokens[1]).toBe(aws.clientTokens[0]);
@@ -281,7 +282,7 @@ describe('EC2Provider create idempotency tokens (issue #2039)', () => {
       const result = await withRetry(
         () => provider.create('Res', resourceType, properties),
         'Res',
-        { sleep: advancingSleep }
+        { sleep: advancingSleep, replayCreatedResource: replaysCreatedResource(provider, resourceType) }
       );
 
       expect(aws.clientTokens).toHaveLength(2);

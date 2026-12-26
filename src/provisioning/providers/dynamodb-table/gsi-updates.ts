@@ -14,7 +14,7 @@ import type { SecretMasker } from '../../../types/resource.js';
 import type { VectorIndexPlan } from '../../dynamodb-vector-indexes.js';
 import type { DynamoDBTableProvider } from '../dynamodb-table-provider.js';
 import { liveCapacityAlreadyMatches } from './capacity.js';
-import { sameJsonValue } from './indexes.js';
+import { gsiImmutableMembersChanged } from '../dynamodb-globaltable/gsi-diff.js';
 import { throwIfDeadlineExpired } from '../../../deployment/resource-deadline.js';
 
 /**
@@ -247,10 +247,7 @@ export async function applyGsiUpdates(
       const before = prevByName.get(name)!;
       // KeySchema/Projection are immutable and the diff keys GSIs by name, so an in-place edit
       // would be silently dropped: throw.
-      if (
-        !sameJsonValue(before.KeySchema, gsi.KeySchema) ||
-        !sameJsonValue(before.Projection, gsi.Projection)
-      ) {
+      if (gsiImmutableMembersChanged(before, gsi)) {
         throw new ProvisioningError(
           `GlobalSecondaryIndex ${name} on DynamoDB table ${logicalId} changed its ` +
             `KeySchema or Projection, which DynamoDB cannot modify in place. Rename the ` +

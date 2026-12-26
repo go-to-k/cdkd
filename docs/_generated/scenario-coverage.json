@@ -1374,6 +1374,11 @@
       "scenarios": []
     },
     {
+      "name": "declared-default-in-place",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "deep-getatt-chains",
       "annotated": true,
       "scenarios": [
@@ -1663,6 +1668,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-revert-untouched-list-entries",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "drift-revert-vpc",
       "annotated": true,
       "scenarios": [
@@ -1921,6 +1931,11 @@
       "scenarios": []
     },
     {
+      "name": "ecs-hook-role-late-refusal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ecs-schedule-targets",
       "annotated": false,
       "scenarios": []
@@ -2121,6 +2136,11 @@
         "cfn-fallback-cross-stack",
         "exports-index-entries-leave-with-record"
       ]
+    },
+    {
+      "name": "failed-update-accepted-write",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "fallback-recreate-children",
@@ -2821,6 +2841,13 @@
       "name": "lambda-web-function-revision-replace",
       "annotated": false,
       "scenarios": []
+    },
+    {
+      "name": "language-extensions",
+      "annotated": true,
+      "scenarios": [
+        "cfn-macro-expansion"
+      ]
     },
     {
       "name": "launchtemplate-asg-inplace",
@@ -3729,6 +3756,11 @@
     },
     {
       "name": "renamed-named-table-create-advice",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rendered-definition-secrets",
       "annotated": false,
       "scenarios": []
     },
@@ -4755,6 +4787,7 @@
       "scenario": "cfn-macro-expansion",
       "description": "CloudFormation macro / `Fn::Transform` expansion via transient CFn changeset round-trip (SAM, AWS::Include, AWS::LanguageExtensions, custom macros). See `docs/design/463-cfn-macros.md`.",
       "fixtures": [
+        "language-extensions",
         "macro-expansion"
       ]
     },
@@ -5632,6 +5665,7 @@
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
     "datasync-location-role",
+    "declared-default-in-place",
     "depends-on-flip",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",
@@ -5668,6 +5702,7 @@
     "drift-revert-nested-write-only",
     "drift-revert-readback-placeholders",
     "drift-revert-storage-lens",
+    "drift-revert-untouched-list-entries",
     "drift-rotation-schedule-revert",
     "drift-s3-fresh-bucket-baseline",
     "drift-sdk-unset-keys",
@@ -5708,6 +5743,7 @@
     "ecr-scanning",
     "ecs-cluster-capacity-settings",
     "ecs-gateway-role-propagation",
+    "ecs-hook-role-late-refusal",
     "ecs-schedule-targets",
     "ecs-service-circuit-breaker-rollback",
     "ecs-service-crash-loop",
@@ -5730,6 +5766,7 @@
     "eventbridge-scheduler",
     "eventbus-policy",
     "export-nested-stack",
+    "failed-update-accepted-write",
     "fallback-recreate-children",
     "fifo-sqs-event-source",
     "final-snapshot-delete-parameters",
@@ -5921,6 +5958,7 @@
     "remove-protection-journaled-orphan",
     "rename-refactor",
     "renamed-named-table-create-advice",
+    "rendered-definition-secrets",
     "replace-delete-first-failed-rollback",
     "replace-predelete-snapshot-failed-rollback",
     "replace-resource-flag",

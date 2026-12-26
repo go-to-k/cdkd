@@ -14,6 +14,7 @@ import type { SurvivorIdentityRead } from '../../types/resource.js';
 import type { ProviderRegistry } from '../../provisioning/provider-registry.js';
 import { type PreDeleteSnapshotClients } from '../../provisioning/final-snapshot.js';
 import { type RecordedSecretValues } from '../secret-redaction.js';
+import type { ReplayDeleteMarks } from './replay-delete-marks.js';
 
 export interface CompletedOperation {
   logicalId: string;
@@ -110,6 +111,13 @@ export interface FailedOperation {
   nameTakenAtCreate?: true | undefined;
   nameHeldBy?: string | undefined;
   ownUpdateMarked?: true | undefined;
+  /** AWS accepted a write of this UPDATE, and no unsettled mark says which keys it reached. */
+  acceptedWrite?: true | undefined;
+  /**
+   * An SDK provider made the UPDATE, which never removes its resource, so a missing one was deleted
+   * outside cdkd. `provisionedBy` is the record's route, not always the update's. Absent: unknown.
+   */
+  updatedViaSdk?: true | undefined;
   /**
    * Resolved desired properties; without them a Cloud Control revert patch (previous-vs-attempted)
    * is empty.
@@ -141,6 +149,8 @@ export interface RollbackExecutorContext {
    * deploy's own rollback: a journal replayed later cannot name what a newer deploy sent.
    */
   ownsEveryAttempt?: ((logicalId: string) => boolean) | undefined;
+  deleteMarks?: ReplayDeleteMarks | undefined;
+  beforeRevert?: ((logicalId: string) => Promise<void>) | undefined;
   /** Set ONLY on an explicit --remove-protection flag, never by a deploy's automatic rollback. */
   removeProtection?: boolean | undefined;
   removeProtectionCommand?: 'destroy' | 'rollback' | undefined;

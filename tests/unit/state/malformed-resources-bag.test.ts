@@ -134,6 +134,8 @@ const DIFF_RECURSIVE_ORDER = [
   'run-written-ssm.ts',
   'binding-refusals.ts',
   'orphan-splice.ts',
+  'moved-outputs.ts',
+  'moved-permissions.ts',
   'outputs-failure.ts',
   'noecho-macs.ts',
   'preview-record-heals.ts',
@@ -149,6 +151,7 @@ const DIFF_RECURSIVE_ORDER = [
   'deleted-subtree-taint.ts',
   'read-once-backend.ts',
   'kept-old-copies.ts',
+  'unsettled-suspects.ts',
   'preflight-refusals.ts',
   'node-refusals.ts',
   'build-tree.ts',
@@ -2549,6 +2552,8 @@ describe('the orphans container guard DOMINATES each reader (go-to-k/cdkd#3379)'
       if (file === 'src/deployment/deploy-engine/execute/rollback-after-failure.ts') return false;
       // Carries the record deploy-flow.ts already guarded, like execute.ts.
       if (file === 'src/deployment/deploy-engine/execute/pre-rollback-state.ts') return false;
+      // The same record, saved after each step of the automatic rollback.
+      if (file === 'src/deployment/deploy-engine/execute/rollback-step-save.ts') return false;
       // Collects ids only, skipping a container or row of another shape.
       if (file === 'src/deployment/pending-key-holds.ts') return false;
       if (file === 'src/state/logical-id-rename.ts') return false;
@@ -5659,6 +5664,13 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
       '`${struct}.${member}`, a schema path looked up in the generated, read-only ' +
         'NESTED_REQUIRED table (go-to-k/cdkd#7868, moved here by go-to-k/cdkd#7880); injective, since a schema segment holds ' +
         'no `.`, and never a key anything is stored under',
+    ],
+    [
+      'src/analyzer/replacement-rules/declared-defaults.ts',
+      1,
+      '`${resourceType}#${key}`, a lookup in the closed, read-only DECLARED_DEFAULTS table ' +
+        '(go-to-k/cdkd#9339); a type name holds no `#`, so it is injective, and it is never ' +
+        'a state record key',
     ],
     [
       'src/deployment/same-content-versions.ts',

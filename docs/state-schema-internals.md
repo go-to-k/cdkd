@@ -331,7 +331,10 @@ re-create. A failed UPDATE whose own call reached AWS and marked keys
 unsettled records `ownUpdateMarked: true` (additive, no bump; #8662), so a
 later `--revert-failed` that finds its resource gone re-creates it, as the
 automatic rollback does on the run's marks. An absent value (an older binary's
-journal) leaves the record's unsettled names to decide. A create-first
+journal) leaves the record's unsettled names to decide. One with a write AWS
+accepted that its marks may not describe records `acceptedWrite: true`
+(additive, no bump; #9326): the next deploy sends the template's values again;
+absent, it sends only what differs from the record or is recorded unsettled. A create-first
 replacement of a resource with a create-only credential (an access key rotated
 by `Serial`) records `readersPresent` (whether anything in the template or
 state reads it), and its Outputs reading the credential as
@@ -1201,6 +1204,7 @@ reports it; none holds any part of a value:
 | `noEchoAttributeNames` | the record's own `attributes` its provider declared `NoEcho`: every attribute of a custom resource that answered `NoEcho: true`, a nested stack's masked outputs, and an attribute that echoes a `NoEcho` value, never one equal to the property of its name that the record stores in the clear (#7847). Each is stored as `***` whatever its type or length |
 | `noEchoExactEchoLeaves` | the `noEchoLeaves` positions, under a create-only property, at which AWS was seen to report exactly what cdkd sent (no version bump; see the table below) |
 | `observedMaskedLeaves` | the positions in `observedProperties`, under a key the template does not set, stored as `***` because the readback echoed a `NoEcho` value or a secret reference's plaintext there, or because the template removed a key the previous record held a secret at (#7602: kept, and re-masked on every readback, until the template sets the key again); `cdkd drift` reports them as `maskedEcho`, never as drift (no version bump: an older binary ignores the field and reports such a position as drift) |
+| `provenDefinitionHash` | the sha256 of the already masked definition in `observedProperties`, written by a save that saw each secret of a state machine or flow definition at its place, or of the parsed documents whose text state holds only as `***`; when it is absent or does not match, a reader that cannot find the places itself masks the definition whole (no version bump: an older binary ignores the field, and what it writes no longer matches) |
 | `derivedSecretLeaves` | the positions in `properties` (and the same paths of `observedProperties`) a deploy stored as `***` because an intrinsic DERIVED the value from a secret (an `Fn::Split` piece, an `Fn::Base64` encoding), decided by the resolver's provenance stamps when the record was written from its template (#7844); `cdkd drift` reports a difference that is only the mask there as `derivedSecret`, never as drift, and every other mask keeps its class (no version bump: an older binary ignores the field and reports such a position as drift) |
 
 An ABSENT field means "not known", which is every record an older cdkd wrote.
@@ -1802,7 +1806,8 @@ still changing; `Tags` keeps the record's side. After the update (the deploy,
 both rollback revert arms and `drift --revert`) the name is cleared only when
 AWS is no longer changing it and holds the requested value under drift's
 comparator (a block sent whole for #9131 instead when the confirmation above saw
-the value of each declared member AWS does not show held under another name). In a
+the value of each declared member AWS does not show held under another name),
+or shows again what it showed before the failed update (#9327). In a
 deploy's own rollback, a scalar AWS filled in inside a list element is left out
 of that comparison when neither the record nor the reverted update set it. A
 name an earlier deploy may still have a hand in is excluded
@@ -2975,6 +2980,7 @@ interface ResourceState {
   noEchoAttributeNames?: string[]              // v11+: `attributes` the provider declared NoEcho, each stored as `***`
   noEchoExactEchoLeaves?: string[][]           // optional, no bump: `noEchoLeaves` positions AWS reports exactly
   observedMaskedLeaves?: (string | number)[][] // optional, no bump: `observedProperties` positions under template-absent keys stored as `***` (issue #7158)
+  provenDefinitionHash?: string                // optional, no bump: sha256 of the masked observed definition or documents (issue #9221)
   derivedSecretLeaves?: (string | number)[][] // optional, no bump: `properties` positions stored as `***` for a value derived from a secret (issue #7844)
   referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one) }; absent = not known
   acceptedCreateOnlyDrops?: string[] // optional, no bump: create-only properties the SDK route was told to drop, so never sent

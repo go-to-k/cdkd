@@ -74,7 +74,12 @@ import {
 } from './servers.js';
 import { onShutdownSignals, shutdownSignalExitCode } from '../../../utils/shutdown-signals.js';
 import { reloadAllServers } from './reload.js';
-import { loadStateForRoutedStacks, stateBundleKey, type StackStateBundle } from './state.js';
+import {
+  loadStateForRoutedStacks,
+  stateBundleKey,
+  withDeployedApiIds,
+  type StackStateBundle,
+} from './state.js';
 import { parseDebugPort, parsePerLambdaConcurrency } from './flags.js';
 
 /** Test fixtures grep this prefix and parse the port; IPv6 hosts must be bracketed. */
@@ -269,6 +274,7 @@ export async function localStartApiCommand(
           overrides
         )
       : new Map<string, StackStateBundle>();
+    routesWithAuth = withDeployedApiIds(routesWithAuth, stateByStack);
     routesWithAuth = resolveJwtAuthorizerIntrinsics(
       routesWithAuth,
       (stackName) => {

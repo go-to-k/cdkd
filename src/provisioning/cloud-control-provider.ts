@@ -153,6 +153,7 @@ export {
   CC_DELETE_REGION_IDENTITY_GUARD,
   deletesThroughSdkProvider,
 } from './cloud-control/delete-guards.js';
+import { renderedDefinitionSecretPaths } from '../deployment/secret-redaction/rendered-definition.js';
 import { heldAccessKeyDeleteSkip } from './held-key-delete-guard.js';
 export { RESUME_COMMAND } from './cloud-control/id-log.js';
 
@@ -905,6 +906,19 @@ export class CloudControlProvider implements ResourceProvider {
     }
 
     return resourceType.startsWith('AWS::');
+  }
+
+  getDriftSecretPathAliases(
+    resourceType: string,
+    properties: Record<string, unknown>,
+    secretPaths: ReadonlySet<string>
+  ): string[] {
+    // A flow fills the placeholders of a text body only, and reads an object back as written.
+    if (resourceType === 'AWS::Bedrock::Flow' && properties['DefinitionString'] === undefined) {
+      return [];
+    }
+    const paths = renderedDefinitionSecretPaths(properties, secretPaths);
+    return paths.length === 0 ? [] : ['DefinitionString', ...paths];
   }
 
   readCurrentState(

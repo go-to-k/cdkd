@@ -44,6 +44,7 @@ import {
 } from '../../../../src/provisioning/providers/s3-bucket-provider.js';
 import { createdBeforeFailure } from '../../../../src/provisioning/auxiliary-failure.js';
 import { withRetry } from '../../../../src/deployment/retry.js';
+import { replaysCreatedResource } from '../../../../src/deployment/idempotent-create.js';
 import { guardReadRetryDelays } from '../../../../src/deployment/guard-read-retry.js';
 
 const TYPE = 'AWS::S3::Bucket';
@@ -354,7 +355,10 @@ describe('a retried explicit-name create meeting its own first attempt’s bucke
         return provider.create('MyBucket', TYPE, EXPLICIT);
       },
       'MyBucket',
-      { sleep: () => Promise.resolve() }
+      {
+        sleep: () => Promise.resolve(),
+        replayCreatedResource: replaysCreatedResource(provider, TYPE),
+      }
     );
     expect(attempt).toBe(2);
     expect(result.physicalId).toBe(BUCKET);

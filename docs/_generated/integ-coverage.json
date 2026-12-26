@@ -1056,6 +1056,7 @@
         "cc-patch-read-back-paths",
         "cc-read-back-resends",
         "cc-to-sdk-reroute-common-types-8",
+        "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "drift-revert-readback-placeholders",
         "export",
@@ -1083,6 +1084,9 @@
         "cc-to-sdk-reroute-common-types-8": [
           "l1",
           "literal"
+        ],
+        "declared-default-in-place": [
+          "l1"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -1381,6 +1385,7 @@
         "noecho-parameter-masking",
         "recreate-nested-logical-id-collision",
         "remove-protection-journaled-orphan",
+        "require-approval-broadening",
         "rollback-invalid-refusal",
         "rollback-nested-cross-region-secret",
         "scrub-nested-child",
@@ -1462,6 +1467,9 @@
           "literal"
         ],
         "remove-protection-journaled-orphan": [
+          "literal"
+        ],
+        "require-approval-broadening": [
           "literal"
         ],
         "rollback-invalid-refusal": [
@@ -3590,6 +3598,7 @@
       "resourceType": "AWS::EC2::NetworkAcl",
       "integs": [
         "cc-to-sdk-reroute-common-types-2",
+        "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
@@ -3602,6 +3611,9 @@
         "cc-to-sdk-reroute-common-types-2": [
           "l1",
           "literal"
+        ],
+        "declared-default-in-place": [
+          "l1"
         ],
         "drift-no-snapshot-spellings": [
           "l1"
@@ -3630,12 +3642,16 @@
     {
       "resourceType": "AWS::EC2::NetworkAclEntry",
       "integs": [
+        "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
         "getatt-vpc-managed-policy"
       ],
       "signals": {
+        "declared-default-in-place": [
+          "l1"
+        ],
         "drift-no-snapshot-spellings": [
           "l1"
         ],
@@ -4787,6 +4803,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-cc-sg-rule-direction",
+        "drift-revert-untouched-list-entries",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-instance",
@@ -4804,6 +4821,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
         "generated-name-security-group",
@@ -4833,6 +4851,7 @@
         "redshift-cluster-getatt",
         "remove-protection",
         "remove-protection-journaled-orphan",
+        "require-approval-broadening",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-minted-id-survivor",
@@ -4941,6 +4960,9 @@
           "l1",
           "literal"
         ],
+        "drift-revert-untouched-list-entries": [
+          "l1"
+        ],
         "drift-revert-vpc": [
           "l2"
         ],
@@ -5002,6 +5024,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "failed-update-accepted-write": [
           "l1"
         ],
         "firehose-msk-source": [
@@ -5096,6 +5121,10 @@
           "l2"
         ],
         "remove-protection-journaled-orphan": [
+          "l1",
+          "literal"
+        ],
+        "require-approval-broadening": [
           "l1",
           "literal"
         ],
@@ -5303,6 +5332,7 @@
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -5612,6 +5642,9 @@
         ],
         "ecs-gateway-role-propagation": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -6551,6 +6584,7 @@
         "codebuild-project",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "declared-default-in-place",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "destroy-network-gaps",
@@ -6569,6 +6603,7 @@
         "drift-revert-batch-fargate",
         "drift-revert-cc-sg-rule-direction",
         "drift-revert-create-only",
+        "drift-revert-untouched-list-entries",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "drift-sibling-recapture-subnet-ipv6",
@@ -6592,6 +6627,7 @@
         "ecs-bluegreen",
         "ecs-fargate",
         "ecs-gateway-role-propagation",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -6608,6 +6644,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "firehose-msk-source",
         "fsx-lustre",
         "fsx-ontap",
@@ -6677,6 +6714,7 @@
         "remove-protection-journaled-orphan",
         "replace-snapshot-failed-rollback",
         "replacement-rename-onto-holder",
+        "require-approval-broadening",
         "resource-timeout-stops-retries",
         "rollback-failure-injection",
         "rollback-launch-template-version",
@@ -6822,6 +6860,9 @@
         "creation-policy-cfn-init": [
           "l2"
         ],
+        "declared-default-in-place": [
+          "l1"
+        ],
         "deletion-ordering-complex": [
           "l2"
         ],
@@ -6878,6 +6919,9 @@
           "literal"
         ],
         "drift-revert-create-only": [
+          "l1"
+        ],
+        "drift-revert-untouched-list-entries": [
           "l1"
         ],
         "drift-revert-vpc": [
@@ -6957,6 +7001,9 @@
         "ecs-gateway-role-propagation": [
           "l2"
         ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
+        ],
         "ecs-schedule-targets": [
           "l2"
         ],
@@ -7006,6 +7053,9 @@
           "literal"
         ],
         "export": [
+          "l1"
+        ],
+        "failed-update-accepted-write": [
           "l1"
         ],
         "firehose-msk-source": [
@@ -7232,6 +7282,9 @@
         "replacement-rename-onto-holder": [
           "l1",
           "literal"
+        ],
+        "require-approval-broadening": [
+          "l1"
         ],
         "resource-timeout-stops-retries": [
           "l2",
@@ -8039,6 +8092,7 @@
         "ecs-bluegreen",
         "ecs-cluster-capacity-settings",
         "ecs-fargate",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -8096,6 +8150,9 @@
         ],
         "ecs-fargate": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -8170,6 +8227,7 @@
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
+        "ecs-hook-role-late-refusal",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
         "ecs-service-default-desired-count",
@@ -8213,6 +8271,10 @@
         ],
         "ecs-fargate": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1",
+          "literal"
         ],
         "ecs-service-circuit-breaker-rollback": [
           "l2"
@@ -8281,6 +8343,7 @@
         "drift-revert-autoscaling",
         "ecs-bluegreen",
         "ecs-fargate",
+        "ecs-hook-role-late-refusal",
         "ecs-schedule-targets",
         "ecs-service-circuit-breaker-rollback",
         "ecs-service-crash-loop",
@@ -8331,6 +8394,9 @@
         ],
         "ecs-fargate": [
           "l2"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
         ],
         "ecs-schedule-targets": [
           "l2"
@@ -8984,6 +9050,7 @@
         "cc-to-sdk-reroute-common-types-12",
         "cc-to-sdk-reroute-common-types-4",
         "cc-update-read-back-defaults",
+        "declared-default-in-place",
         "drift-verbatim-readback",
         "eventbridge",
         "eventbridge-archive",
@@ -9015,6 +9082,9 @@
           "literal"
         ],
         "cc-update-read-back-defaults": [
+          "l1"
+        ],
+        "declared-default-in-place": [
           "l1"
         ],
         "drift-verbatim-readback": [
@@ -9062,6 +9132,7 @@
     {
       "resourceType": "AWS::Events::Rule",
       "integs": [
+        "declared-default-in-place",
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "ecs-schedule-targets",
@@ -9085,6 +9156,9 @@
         "ssm-secure-dynamic-ref"
       ],
       "signals": {
+        "declared-default-in-place": [
+          "l1"
+        ],
         "drift-no-snapshot-spellings": [
           "l1"
         ],
@@ -9564,9 +9638,11 @@
       "resourceType": "AWS::IAM::ManagedPolicy",
       "integs": [
         "cc-to-sdk-reroute-common-types",
+        "declared-default-in-place",
         "diff-prefix-migration",
         "drift-revert",
         "drift-verbatim-readback",
+        "failed-update-accepted-write",
         "generated-name-lifecycle",
         "getatt-iam-waf-s3vectors-evaluator",
         "getatt-vpc-managed-policy",
@@ -9591,6 +9667,9 @@
           "l1",
           "literal"
         ],
+        "declared-default-in-place": [
+          "l1"
+        ],
         "diff-prefix-migration": [
           "literal"
         ],
@@ -9600,6 +9679,9 @@
         "drift-verbatim-readback": [
           "l1",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "generated-name-lifecycle": [
           "literal"
@@ -9676,6 +9758,7 @@
         "drift-verbatim-readback",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "force-delete-options",
         "generated-name-lifecycle",
         "getstackoutput-crossregion",
@@ -9729,6 +9812,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "force-delete-options": [
           "literal"
@@ -9831,6 +9917,7 @@
         "cross-stack-replace-consumer-rollback",
         "custom-resource-payload-types",
         "datasync-location-role",
+        "declared-default-in-place",
         "deep-getatt-chains",
         "destroy-force-quit-inflight",
         "destroy-interrupt",
@@ -9846,6 +9933,7 @@
         "drift-revert",
         "drift-revert-firehose",
         "drift-revert-readback-placeholders",
+        "drift-revert-untouched-list-entries",
         "drift-sdk-unset-keys",
         "drift-unread-properties",
         "drift-verbatim-readback",
@@ -9853,6 +9941,7 @@
         "ec2-instance-fanout",
         "ecs-bluegreen",
         "ecs-gateway-role-propagation",
+        "ecs-hook-role-late-refusal",
         "ecs-service-default-desired-count",
         "ecs-service-gateway-connectors",
         "eks-service-omissions",
@@ -9865,6 +9954,7 @@
         "eventbridge-scheduler",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-msk-source",
@@ -9954,6 +10044,7 @@
         "recreate-via-cc-api",
         "recreate-via-sdk-provider",
         "ref-shape-compound-cc-ids",
+        "rendered-definition-secrets",
         "replace-delete-first-failed-rollback",
         "replaced-delete-failed-rollback",
         "require-approval-broadening",
@@ -10151,6 +10242,9 @@
         "datasync-location-role": [
           "l2"
         ],
+        "declared-default-in-place": [
+          "l1"
+        ],
         "deep-getatt-chains": [
           "l1"
         ],
@@ -10198,6 +10292,9 @@
         "drift-revert-readback-placeholders": [
           "l2"
         ],
+        "drift-revert-untouched-list-entries": [
+          "l2"
+        ],
         "drift-sdk-unset-keys": [
           "l1"
         ],
@@ -10220,6 +10317,9 @@
         "ecs-gateway-role-propagation": [
           "l2",
           "literal"
+        ],
+        "ecs-hook-role-late-refusal": [
+          "l2"
         ],
         "ecs-service-default-desired-count": [
           "l2"
@@ -10259,6 +10359,9 @@
         ],
         "export-imported-bucket-notification": [
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -10542,6 +10645,10 @@
         "ref-shape-compound-cc-ids": [
           "l1"
         ],
+        "rendered-definition-secrets": [
+          "l2",
+          "literal"
+        ],
         "replace-delete-first-failed-rollback": [
           "l2",
           "literal"
@@ -10551,6 +10658,7 @@
           "literal"
         ],
         "require-approval-broadening": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -11060,7 +11168,8 @@
         "secret-derived-immutable-names",
         "secrets-dynamic-ref",
         "stream-delete-redeploy",
-        "tags-propagation"
+        "tags-propagation",
+        "update-deleted-outside"
       ],
       "signals": {
         "cache-streaming": [
@@ -11076,6 +11185,7 @@
           "l2"
         ],
         "destroy-force-quit-inflight": [
+          "l1",
           "l2"
         ],
         "destroy-nested-cross-region": [
@@ -11134,6 +11244,9 @@
         ],
         "tags-propagation": [
           "l1"
+        ],
+        "update-deleted-outside": [
+          "literal"
         ]
       }
     },
@@ -11340,6 +11453,7 @@
         "dynamodb-ttl-attr-change",
         "ecr",
         "ecs-bluegreen",
+        "ecs-hook-role-late-refusal",
         "efs-lambda",
         "elasticache-snapshot-arns",
         "esm-replacement-rollback",
@@ -11349,6 +11463,7 @@
         "eventsourcemapping-race",
         "export",
         "export-imported-bucket-notification",
+        "failed-update-accepted-write",
         "fifo-sqs-event-source",
         "full-stack-demo",
         "gc-custom-asset-names",
@@ -11438,6 +11553,7 @@
         "refactor-lambda-version",
         "rename-refactor",
         "replaced-user-of-removed-resource",
+        "require-approval-broadening",
         "rollback-deferred-old-gone",
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
@@ -11648,6 +11764,9 @@
         "ecs-bluegreen": [
           "l2"
         ],
+        "ecs-hook-role-late-refusal": [
+          "l1"
+        ],
         "efs-lambda": [
           "l2"
         ],
@@ -11675,6 +11794,9 @@
         "export-imported-bucket-notification": [
           "l2",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "fifo-sqs-event-source": [
           "l2",
@@ -11971,6 +12093,9 @@
           "literal"
         ],
         "replaced-user-of-removed-resource": [
+          "l2"
+        ],
+        "require-approval-broadening": [
           "l2"
         ],
         "rollback-deferred-old-gone": [
@@ -13274,6 +13399,7 @@
         "drift-verbatim-readback",
         "event-driven",
         "export",
+        "failed-update-accepted-write",
         "firehose-iceberg-destination",
         "firehose-kinesis-source-replace",
         "firehose-msk-source",
@@ -13480,6 +13606,9 @@
         ],
         "export": [
           "l2"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-iceberg-destination": [
           "l1"
@@ -13780,7 +13909,8 @@
         "force-delete-options",
         "getatt-appsync-s3express-s3tables",
         "ref-shape-vector-namespace-attachment",
-        "s3-tables"
+        "s3-tables",
+        "update-deleted-outside"
       ],
       "signals": {
         "cc-to-sdk-reroute-common-types-6": [
@@ -13801,6 +13931,9 @@
         ],
         "s3-tables": [
           "l1"
+        ],
+        "update-deleted-outside": [
+          "literal"
         ]
       }
     },
@@ -14461,6 +14594,7 @@
         "cross-stack-replace-consumer-rollback",
         "cross-stack-secret-import",
         "data-pipeline",
+        "declared-default-in-place",
         "depends-on-flip",
         "deploy-first-force-quit",
         "deploy-force-quit-rollback",
@@ -14522,6 +14656,7 @@
         "lambda-esm-self-managed-kafka",
         "lambda-event-invoke-config-update",
         "lambda-url-authtype-replay",
+        "language-extensions",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
         "microservices",
@@ -14736,6 +14871,9 @@
         "data-pipeline": [
           "l2"
         ],
+        "declared-default-in-place": [
+          "l1"
+        ],
         "depends-on-flip": [
           "l1",
           "literal"
@@ -14747,6 +14885,7 @@
           "l2"
         ],
         "destroy-force-quit-inflight": [
+          "l1",
           "l2"
         ],
         "diff-cross-stack-ssm": [
@@ -14941,6 +15080,10 @@
         "lambda-url-authtype-replay": [
           "l1"
         ],
+        "language-extensions": [
+          "l1",
+          "literal"
+        ],
         "local-aws-emulator": [
           "l2",
           "literal"
@@ -15048,6 +15191,7 @@
           "literal"
         ],
         "require-approval-broadening": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -15323,6 +15467,7 @@
         "bench-ccapi",
         "cc-removal-end-states",
         "migrate-from-cfn",
+        "rendered-definition-secrets",
         "ssm-document-replace",
         "wide-independent"
       ],
@@ -15338,6 +15483,10 @@
         ],
         "migrate-from-cfn": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l1",
+          "literal"
         ],
         "ssm-document-replace": [
           "l1",
@@ -15433,6 +15582,7 @@
         "ivs-ad-configuration-name-replace",
         "lakeformation-data-lake-settings",
         "lambda-web-function-revision-replace",
+        "language-extensions",
         "legacy-bucket-name-fallback",
         "legacy-state-migration",
         "list-parameters",
@@ -15477,6 +15627,7 @@
         "replaced-queue-topic-failed-rollback",
         "replacement-fanout",
         "replacement-immutable-name",
+        "require-approval-broadening",
         "retain-orphan-redeploy",
         "retain-orphan-secret",
         "rollback-attribute-only-revert",
@@ -15807,6 +15958,10 @@
           "l1",
           "literal"
         ],
+        "language-extensions": [
+          "l1",
+          "literal"
+        ],
         "legacy-bucket-name-fallback": [
           "l2"
         ],
@@ -15959,6 +16114,10 @@
         "replacement-immutable-name": [
           "l1",
           "l2",
+          "literal"
+        ],
+        "require-approval-broadening": [
+          "l1",
           "literal"
         ],
         "retain-orphan-redeploy": [
@@ -16530,6 +16689,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "iam-propagation-stress",
         "import-attribute-readback-final",
+        "rendered-definition-secrets",
         "replacement-immutable-name",
         "rollback-launch-template-version",
         "secret-substring-literal",
@@ -16549,6 +16709,10 @@
         ],
         "import-attribute-readback-final": [
           "l1"
+        ],
+        "rendered-definition-secrets": [
+          "l1",
+          "literal"
         ],
         "replacement-immutable-name": [
           "l2",

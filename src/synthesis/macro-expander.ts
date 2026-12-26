@@ -31,6 +31,15 @@ import {
   ssmResolvedValueType,
 } from '../utils/parameter-types.js';
 import { containsMacro, enumerateMacros } from './macro-detector.js';
+import { declaresNoEcho } from '../deployment/noecho-declared.js';
+import {
+  newSentinelToken,
+  numberSentinel,
+  refuseLiteralNoEcho,
+  restoreTransientValues,
+  stringSentinel,
+  type TransientValue,
+} from './transient-stack-values.js';
 import { ambientClientDefaults } from '../utils/ambient-client-defaults.js';
 import { displayAwsMessage, displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
 import { withPasteableAwsProfile } from '../utils/pasteable-aws-profile.js';
@@ -47,12 +56,15 @@ export interface ExpandMacrosOptions {
   cfnClient?: CloudFormationClient;
   s3ClientOpts?: CfnUploadS3ClientOpts;
   waiterMaxWaitSeconds?: number;
+  /** A nested template: the parameters its parent passes, whose Defaults are not final. */
+  nested?: ReadonlySet<string> | 'unknown';
 }
 
 const EMPIRICAL_FINDINGS_VERIFIED_2026_05_23 = true;
 void EMPIRICAL_FINDINGS_VERIFIED_2026_05_23;
 
 const WAITER_MAX_WAIT_SECONDS = 600;
+const TRANSIENT_STACK_PREFIX = 'cdkd-macro-expand-';
 const PARAMETER_PLACEHOLDER = 'cdkd-macro-expand-placeholder';
 
 const EARLY_VALIDATION_MAX_ATTEMPTS = 3;
@@ -161,7 +173,7 @@ async function expandMacrosAttempt(
     `Macro expansion: detected transforms [${displaySafeTransforms(macros)}], starting CFn round-trip...`
   );
 
-  const transientStackName = `cdkd-macro-expand-${randomUUID().slice(0, 16)}`;
+  const transientStackName = `${TRANSIENT_STACK_PREFIX}${randomUUID().slice(0, 16)}`;
   const changeSetName = `${transientStackName}-changeset`;
   const region = opts.region;
   const stateBucket = opts.stateBucket;
@@ -174,7 +186,11 @@ async function expandMacrosAttempt(
   try {
     const serialized = JSON.stringify(template);
 
-    const parameters = buildParameterValues(template, logger);
+    const { parameters, sentinels, token, literalNoEcho } = buildParameterValues(
+      template,
+      opts.nested,
+      logger
+    );
 
     ownsClient = opts.cfnClient === undefined;
     cfn = opts.cfnClient ?? new CloudFormationClient({ ...ambientClientDefaults(), region });
@@ -215,8 +231,9 @@ async function expandMacrosAttempt(
       s3Cleanup = uploaded.cleanup;
     }
 
+    let transientStackId: string | undefined;
     try {
-      await cfn.send(
+      const created = await cfn.send(
         new CreateChangeSetCommand({
           StackName: transientStackName,
           ChangeSetName: changeSetName,
@@ -226,6 +243,7 @@ async function expandMacrosAttempt(
           ...(parameters.length > 0 && { Parameters: parameters }),
         })
       );
+      transientStackId = created?.StackId;
     } catch (err) {
       const rawMessage = describeAwsFailure(err).detail;
       throw withEarlyValidationVerdict(
@@ -334,7 +352,17 @@ async function expandMacrosAttempt(
       `Macro expansion: success — ` +
         `${Object.keys(expanded.Resources ?? {}).length} resources after expansion.`
     );
-    return expanded;
+    const guid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.exec(
+      transientStackId ?? ''
+    )?.[0];
+    const restored = restoreTransientValues(expanded, transientStackName, sentinels, [
+      transientStackName.slice(TRANSIENT_STACK_PREFIX.length),
+      ...(guid !== undefined ? [guid] : []),
+      token,
+      numberSentinel(token, 0).slice(1, 11),
+    ]);
+    refuseLiteralNoEcho(template, restored, literalNoEcho, macros);
+    return restored;
   } finally {
     // DeleteStack on a REVIEW_IN_PROGRESS stack cascades to its changesets; an explicit
     // DeleteChangeSet first can race on DELETE_PENDING.
@@ -385,27 +413,90 @@ async function expandMacrosAttempt(
 
 function buildParameterValues(
   template: unknown,
+  nested: ReadonlySet<string> | 'unknown' | undefined,
   logger: Logger
-): { ParameterKey: string; ParameterValue: string }[] {
+): {
+  parameters: { ParameterKey: string; ParameterValue: string }[];
+  sentinels: TransientValue[];
+  token: string;
+  literalNoEcho: { key: string; value: string }[];
+} {
+  const parameters: { ParameterKey: string; ParameterValue: string }[] = [];
+  const sentinels: TransientValue[] = [];
+  const literalNoEcho: { key: string; value: string }[] = [];
+  const token = newSentinelToken();
   if (!template || typeof template !== 'object' || Array.isArray(template)) {
-    return [];
+    return { parameters, sentinels, token, literalNoEcho };
   }
   const params = (template as Record<string, unknown>)['Parameters'];
   if (!params || typeof params !== 'object' || Array.isArray(params)) {
-    return [];
+    return { parameters, sentinels, token, literalNoEcho };
   }
-  const out: { ParameterKey: string; ParameterValue: string }[] = [];
   for (const [key, def] of Object.entries(params as Record<string, unknown>)) {
     if (!def || typeof def !== 'object' || Array.isArray(def)) continue;
     const defObj = def as Record<string, unknown>;
     const defDefault = defObj['Default'];
     const defType = typeof defObj['Type'] === 'string' ? (defObj['Type'] as string) : undefined;
-    out.push({
-      ParameterKey: key,
-      ParameterValue: stringifyParamDefault(defDefault, defType, key, logger),
-    });
+    const passed = nested === 'unknown' || nested?.has(key) === true;
+    const sentinel = sentinelFor(defObj, defType, passed, token, sentinels.length);
+    if (sentinel !== undefined) {
+      const jsonUnsafe =
+        typeof defDefault === 'string' && JSON.stringify(defDefault).slice(1, -1) !== defDefault;
+      sentinels.push({ sentinel, ref: key, ...(jsonUnsafe && { jsonUnsafe: true }) });
+    }
+    const value = sentinel ?? stringifyParamDefault(defDefault, defType, key, logger);
+    if (
+      sentinel === undefined &&
+      declaresNoEcho(defObj) &&
+      defDefault !== undefined &&
+      defDefault !== null
+    ) {
+      literalNoEcho.push({ key, value });
+    }
+    parameters.push({ ParameterKey: key, ParameterValue: value });
   }
-  return out;
+  return { parameters, sentinels, token, literalNoEcho };
+}
+
+/**
+ * A parameter whose value cdkd does not know here (no Default, or one a nested template's parent
+ * passes) or must not reveal (NoEcho) is sent as a sentinel, restored to
+ * a `Ref` after expansion. A constrained one keeps its Default, since CFn validates the value
+ * before macros run.
+ */
+function sentinelFor(
+  def: Record<string, unknown>,
+  type: string | undefined,
+  passed: boolean,
+  token: string,
+  index: number
+): string | undefined {
+  const hasDefault = def['Default'] !== undefined && def['Default'] !== null;
+  const noEcho = declaresNoEcho(def);
+  if (hasDefault && !noEcho && !passed) return undefined;
+  if (def['AllowedValues'] !== undefined) return undefined;
+  if (type === 'String') {
+    const value = stringSentinel(token, index);
+    const min = Number(def['MinLength'] ?? 0);
+    const max = Number(def['MaxLength'] ?? Infinity);
+    if (value.length < min || value.length > max) return undefined;
+    return matchesAllowedPattern(def['AllowedPattern'], value) ? value : undefined;
+  }
+  if (def['AllowedPattern'] !== undefined) return undefined;
+  if (type === 'Number' && def['MinValue'] === undefined && def['MaxValue'] === undefined) {
+    return numberSentinel(token, index);
+  }
+  return undefined;
+}
+
+function matchesAllowedPattern(pattern: unknown, value: string): boolean {
+  if (pattern === undefined) return true;
+  if (typeof pattern !== 'string') return false;
+  try {
+    return new RegExp(`^(?:${pattern})$`).test(value);
+  } catch {
+    return false;
+  }
 }
 
 function stringifyParamDefault(

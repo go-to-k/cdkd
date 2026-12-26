@@ -163,7 +163,21 @@ const TABLE_KEYS: readonly string[] = [
   'VectorIndexes',
 ];
 
+const READ_ONLY_WHERE_DECLARED: ReadonlySet<string> = new Set([
+  'StreamSpecification.ResourcePolicy',
+  'StreamSpecification.Tags',
+  'GlobalSecondaryIndexes.ProvisionedThroughput',
+  'GlobalSecondaryIndexes.OnDemandThroughput',
+  'GlobalSecondaryIndexes.WarmThroughput',
+  'GlobalSecondaryIndexes.ContributorInsightsSpecification',
+]);
+
 export class DynamoDBTableProvider implements ResourceProvider {
+  readonly marksEveryWrite = true;
+
+  unsettledReadHides(path: string): boolean {
+    return READ_ONLY_WHERE_DECLARED.has(path);
+  }
   dynamoDBClient: DynamoDBClient;
   private createClient: Promise<DynamoDBClient> | undefined;
   private readonly credentialConfig: CredentialConfig;

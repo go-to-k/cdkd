@@ -16,6 +16,28 @@ export class UpdateDeletedOutsideStack extends cdk.Stack {
       // verify.sh reads records and greps output by these fixed logical ids.
       (target.node.defaultChild as sqs.CfnQueue).overrideLogicalId('Target');
     }
+    // Both providers mark a property before they send it; only the stream's has a transition read.
+    if (!modes.has('marked-removed')) {
+      new cdk.CfnResource(this, 'Stream', {
+        type: 'AWS::Kinesis::Stream',
+        properties: {
+          Name: `${this.stackName}-stream`,
+          StreamModeDetails: { StreamMode: 'ON_DEMAND' },
+          RetentionPeriodHours: modes.has('stream') ? 48 : 24,
+        },
+      });
+      new cdk.CfnResource(this, 'Bucket', {
+        type: 'AWS::S3Tables::TableBucket',
+        properties: {
+          TableBucketName: `${this.stackName.toLowerCase()}-${this.account}`,
+          UnreferencedFileRemoval: {
+            Status: 'Enabled',
+            UnreferencedDays: 5,
+            NoncurrentDays: modes.has('bucket') ? 11 : 10,
+          },
+        },
+      });
+    }
     const reader = new sqs.Queue(this, 'Reader', {
       ...(target ? { deadLetterQueue: { queue: target, maxReceiveCount: 3 } } : {}),
     });

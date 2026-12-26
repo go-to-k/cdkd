@@ -43,6 +43,12 @@ import {
 } from '../../../deployment/secret-redaction.js';
 import type { ResourceState } from '../../../types/state.js';
 import { derivedSecretLeavesOf } from '../../../deployment/secret-redaction/derived-secret-leaves.js';
+import { RENDERED_DEFINITION_KEYS } from '../../../deployment/secret-redaction/redact-path/definition.js';
+import {
+  withDocumentsMasked,
+  secretReferenceTest,
+} from '../../../deployment/secret-redaction/off-template-echo.js';
+import { maskRenderedDefinition } from '../../../deployment/secret-redaction/rendered-definition.js';
 import type { SecretPathSet } from './secret-resolution.js';
 
 export { recordedLiteralsAt, restoreRecordedLiterals };
@@ -248,6 +254,28 @@ function partitionMarkedMaskChanges(
   return { kept, paths };
 }
 
+/**
+ * Before the permanent causes: `driftBaselineOf` hid a snapshot that nothing proves free of a
+ * secret, which a deploy of the resource replaces.
+ */
+export function partitionHiddenDefinitionChanges(
+  changes: PropertyDrift[],
+  record: ResourceState
+): { kept: PropertyDrift[]; hiddenPaths: string[] } {
+  const observed = record.observedProperties ?? {};
+  const isHidden = ({ path, stateValue, awsValue }: PropertyDrift): boolean =>
+    RENDERED_DEFINITION_KEYS.has(path) &&
+    isMaskLeaf(stateValue) &&
+    observed[path] !== undefined &&
+    observed[path] !== stateValue &&
+    awsValue !== undefined &&
+    awsValue !== null;
+  return {
+    kept: changes.filter((change) => !isHidden(change)),
+    hiddenPaths: changes.filter(isHidden).map(({ path }) => path),
+  };
+}
+
 /** Must run before redactDriftChanges, which would make the masked-equality test meaningless. */
 export function partitionUncertifiedBaselineChanges(
   changes: PropertyDrift[],
@@ -328,9 +356,9 @@ export function acceptRefusalReason(
   if (!maskedPaths.has(change.path)) return undefined;
   if (mentionsMask(change.path)) {
     return (
-      'its property NAME came back carrying a secret value, so cdkd cannot name the key to ' +
-      'write — and no redaction pass can clear it either, since they all walk values and never ' +
-      'keys. ROTATE the secret; that is the only remedy'
+      'its property NAME may carry a secret value, so cdkd cannot name the key to write — and no ' +
+      'redaction pass can clear it either, since they all walk values and never keys. If that ' +
+      'name holds a secret, ROTATE the secret; that is the only remedy'
     );
   }
   if (change.awsValue === undefined) {
@@ -353,6 +381,12 @@ export function acceptRefusalReason(
       'encoding of a secret value, cdkd never records the value, so no deploy replaces the mask'
     );
   }
+  if (!valueMentionsDynamicReference(change.stateValue)) {
+    return (
+      'cdkd cannot tell whether it shows the value of a secret dynamic reference, or a secret of ' +
+      'this property that moved'
+    );
+  }
   return (
     'it carries a secret dynamic reference and the value AWS currently holds is not the one ' +
     'the reference resolves to'
@@ -367,7 +401,14 @@ export function redactDriftChanges(
   maskPaths: SecretPathSet,
   // The record's `properties`, never `observedProperties`.
   recordedProperties: Record<string, unknown> = {},
-  writeOnlyPaths: ReadonlyArray<readonly string[]> = []
+  writeOnlyPaths: ReadonlyArray<readonly string[]> = [],
+  /** What of AWS may show a secret where the record is public: a value, or a key of the path. */
+  mayShow: {
+    readonly value: (change: PropertyDrift) => boolean;
+    /** The same of the recorded side. */
+    readonly state?: (change: PropertyDrift) => boolean;
+    readonly key: (change: PropertyDrift, key: string) => boolean;
+  } = { value: () => false, key: () => false }
 ): { changes: PropertyDrift[]; maskedPaths: SecretPathSet } {
   // A NoEcho-only stack has no dynamic references, so masked state values must also defeat this
   // early return.
@@ -376,7 +417,10 @@ export function redactDriftChanges(
     !hasMaskableValues(secrets) &&
     secretPaths.size === 0 &&
     maskPaths.size === 0 &&
-    !changes.some((change) => holdsMaskLeaf(change.stateValue))
+    !changes.some(
+      (change) =>
+        holdsMaskLeaf(change.stateValue) || mayShow.state?.(change) || mayShow.value(change)
+    )
   ) {
     return { changes, maskedPaths: new Set<string>() };
   }
@@ -384,7 +428,12 @@ export function redactDriftChanges(
   const maskedPaths = new Set<string>();
   const redacted: PropertyDrift[] = [];
   for (const change of changes) {
-    const maskedPath = maskSecretsInText(change.path, secrets);
+    const keys = change.keys ?? change.path.split('.');
+    const strayAt = keys.findIndex((key, i) => i > 0 && mayShow.key(change, key));
+    const maskedPath = maskSecretsInText(
+      strayAt < 0 ? change.path : [...keys.slice(0, strayAt), SECRET_MASK].join('.'),
+      secrets
+    );
     const positionIsSecret =
       isSecretBearingPath(change.path, secretPaths) ||
       // Keep maskPaths out of secretPaths, whose exact-leaf match licenses dropping a change.
@@ -404,11 +453,17 @@ export function redactDriftChanges(
       continue;
     }
     const literals = recordedLiteralsAt(recordedProperties, change.path);
-    const stateValue = redactDriftValue(change.stateValue, secrets, secretBearing, literals);
-    const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing, literals);
+    const stateValue = redactDriftValue(
+      change.stateValue,
+      secrets,
+      secretBearing || mayShow.state?.(change) === true,
+      literals
+    );
+    const stray = mayShow.value(change);
+    const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing || stray, literals);
     if (
       maskedPath !== change.path ||
-      (secretBearing && isMaskLeaf(awsValue)) ||
+      ((secretBearing || stray) && isMaskLeaf(awsValue)) ||
       // A vanished subtree at or above a secret is drift, but --accept would delete its
       // `{{resolve:...}}` reference.
       (secretBearing && change.awsValue === undefined)
@@ -441,7 +496,16 @@ function withDeclaredForUnread(record: ResourceState): Record<string, unknown> {
  */
 export function driftBaselineOf(record: ResourceState): Record<string, unknown> {
   if (record.observedProperties === undefined) return record.properties ?? {};
-  const observed = withDeclaredForUnread(record);
+  const properties = record.properties ?? {};
+  const evidence = {
+    isSecretReference: secretReferenceTest(),
+    proof: record.provenDefinitionHash,
+  };
+  const { bag: observed } = maskRenderedDefinition(
+    withDocumentsMasked(withDeclaredForUnread(record), properties, evidence),
+    properties,
+    evidence
+  );
   if (record.resourceType !== 'AWS::ApiGateway::Method') return observed;
   const marked = noEchoLeavesOf(record);
   if (!marked?.length) return observed;

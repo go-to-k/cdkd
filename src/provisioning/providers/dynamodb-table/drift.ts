@@ -40,6 +40,8 @@ export function getDriftUnorderedPaths(
     'AttributeDefinitions',
     'GlobalSecondaryIndexes[]',
     'LocalSecondaryIndexes[]',
+    'GlobalSecondaryIndexes.Projection.NonKeyAttributes',
+    'LocalSecondaryIndexes.Projection.NonKeyAttributes',
     // A subtree entry: arrays inside each vector index are unordered too.
     'VectorIndexes',
   ];

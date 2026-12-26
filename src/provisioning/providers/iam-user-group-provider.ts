@@ -90,6 +90,10 @@ export {
 } from './iam-user-group/shared.js';
 
 export class IAMUserGroupProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set([
+    'AWS::IAM::User',
+    'AWS::IAM::Group',
+  ]);
   iamClient: IAMClient;
   /** CreateUser / CreateGroup use this client, which refuses the SDK retry of a 5xx. */
   readonly createClient = new IamCreateClientCache(() => this.iamClient);

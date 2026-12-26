@@ -163,6 +163,7 @@ function install(ops: unknown[] = OPS, resources?: StackState['resources']): voi
     stateBackend: { ...backend, prefix: 'cdkd' },
     lockManager: {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     },
     awsClients: {},
@@ -200,9 +201,12 @@ describe('cdkd rollback of a job definition revision (#7292)', () => {
       'update Jd {"Command":"v1"}',
       `update Param {"Value":"${BASE}:5"}`,
     ]);
-    // The save right after the job definition's revert already moved them.
-    expect(saves[0]?.resources['Jd']?.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
-    expect(saves[0]?.outputs).toEqual({
+    // The save right after the job definition's revert already moved them. The save before the
+    // first revert names its keys unsettled (go-to-k/cdkd#9242), so it is the step's save.
+    expect(saves[0]?.resources['Jd']?.unsettledProperties).toEqual(['Command']);
+    const afterRevert = saves.find((s) => s.resources['Jd']?.unsettledProperties === undefined);
+    expect(afterRevert?.resources['Jd']?.attributes?.['JobDefinitionArn']).toBe(`${BASE}:5`);
+    expect(afterRevert?.outputs).toEqual({
       JobDefinitionArn: `${BASE}:5`,
       Other: 'plain',
       ExportJd: `${BASE}:5`,

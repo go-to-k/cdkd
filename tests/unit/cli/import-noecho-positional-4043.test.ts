@@ -168,6 +168,24 @@ describe('cdkd import positions a NoEcho parameter (go-to-k/cdkd#4043 Phase C)',
     expect(record.observedMaskedLeaves).toEqual([['Echo'], ['Label']]);
   });
 
+  it('masks a value that a record it did not rebuild holds only as the mask', async () => {
+    const state = stateFrom(template('x'), {});
+    const record = state.resources['Param']!;
+    record.properties = { Name: '/app/p', Value: '***' };
+    const provider = {
+      readCurrentState: async () => ({ Name: '/app/p', Value: 'piece-9221', Label: 'u:piece-9221' }),
+    };
+    await captureObservedForImportedResources(
+      state,
+      { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) } as never,
+      getLogger(),
+      new ObservedBaselineRefusals(),
+      new Set(),
+      'reconcile-with-aws'
+    );
+    expect(record.observedProperties).toEqual({ Name: '/app/p', Value: '***', Label: '***' });
+  });
+
   it('never learns the region as a needle (go-to-k/cdkd#7158)', async () => {
     const record = await importOf('us-east-1', 'String', { Region: 'us-east-1' });
     expect(record.observedProperties?.['Region']).toBe('us-east-1');

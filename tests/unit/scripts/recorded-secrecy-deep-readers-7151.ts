@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/secret-redaction/moved-secret.ts#publicTextsMaskedIn#recordedTexts.some(isMaskLeaf)': {
+    count: 1,
+    why: 'the snapshot holds a mask at the member, so a new text there may be the secret (go-to-k/cdkd#9228); a wrong yes withholds more',
+  },
   "src/analyzer/diff-calculator/resolved-create-only-move.ts#hidesValue#mentionsMask(value)": {
     count: 1,
     why: "go-to-k/cdkd#9079: a hit makes the value uncomparable, so neither the diff announces nor the deploy performs a replacement for it; it never unmasks, stores or prints a value",
@@ -420,6 +424,118 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "finds the reference tokens the replay resolves: it needs the marker KIND, and a plaintext leaf has nothing to resolve",
   },
+  'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#mentionsMask(held)': {
+    count: 1,
+    why: 'a text the snapshot masks in part already (go-to-k/cdkd#9221); any other document text there is hidden whole',
+  },
+  'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#isMaskLeaf(current)': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): a respelled text an earlier walk of this save masked is listed at its place, and nothing is shown or unmasked by the answer',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#isNew#isMaskLeaf(own)': {
+    count: 1,
+    why: 'the mask itself is no text to withhold (go-to-k/cdkd#9228); any other text of a property that lost a secret is',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#learn#mentionsMask(leaf)': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): the value of a reference is found by other passes too, so only a masked one is searched for inside every longer text',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#miss#mentionsMask(String(leaf))': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): only a leaf without the mask has a resolved value to look for, and any other withholds the whole property',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#isSecretText#mentionsMask(text)': {
+    count: 1,
+    why: 'finds where the baseline holds a secret by its place alone (go-to-k/cdkd#9228); a wrong yes withholds new text of the property, never shows more',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#learnValue#mentionsMask(leaf)': {
+    count: 1,
+    why: 'asks for the mask KIND, as `learn` does (go-to-k/cdkd#9228)',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(text)': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): the value of a masked leaf is not known, so a list that holds one has to be unchanged else to tell its place',
+  },
+  'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#isMaskLeaf(raw)': {
+    count: 1,
+    why: 'the text as sent, which a save that sent nothing spells as the mask (go-to-k/cdkd#9221): it then proves nothing of a key, and the snapshot stays as the write left it',
+  },
+  'src/deployment/secret-redaction/off-template-echo.ts#declaredValueAt#isMaskLeaf(own)': {
+    count: 1,
+    why: 'a masked leaf of a list no item of which can be paired (go-to-k/cdkd#9221); a wrong yes keeps its `observedMaskedLeaves` entry, so it stays named as not compared',
+  },
+  'src/deployment/secret-redaction/rendered-definition/marked-text.ts#holdsSecret#mentionsMask(text)': {
+    count: 1,
+    why: 'the mask inside a declared text marks a secret place (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',
+  },
+  'src/deployment/secret-redaction/rendered-definition/marked-text.ts#feedUntil#mentionsMask(filled)': {
+    count: 1,
+    why: 'a substitution that holds the mask is marked with no spelling of its own (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#markedDefinitionOf#isMaskLeaf(raw)': {
+    count: 1,
+    why: 'an unchanged record was not resolved, so what it sent tells no place (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',
+  },
+  'src/deployment/secret-redaction/rendered-definition/places.ts#placed#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a leaf that holds the mask already stays as it is (go-to-k/cdkd#9221)',
+  },
+  'src/deployment/secret-redaction/rendered-definition/places.ts#placedLeaf#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a leaf that holds only the mask already stays as it is (go-to-k/cdkd#9221)',
+  },
+  'src/deployment/secret-redaction/rendered-definition/places.ts#placedLeaf#mentionsDynamicReference(held)': {
+    count: 1,
+    why: 'a readback that holds a reference of its own is masked, not spelled (go-to-k/cdkd#9221); a wider check hides MORE, never less',
+  },
+'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a text masked whole already needs no second mask (go-to-k/cdkd#9237); a wrong yes keeps the mask',
+  },
+  'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#put#isMaskLeaf(next)': {
+    count: 1,
+    why: 'a mask this pass made without the sent values goes on the whole property, so drift names the snapshot as incomplete (go-to-k/cdkd#9237)',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#newlyMasked#isMaskLeaf(next)': {
+    count: 1,
+    why: 'names the leaves this pass masked (go-to-k/cdkd#9221); it reads its own result',
+  },
+  'src/deployment/secret-redaction/off-template-echo/pairing.ts#plaintextFor#mentionsMask(readback)': {
+    count: 1,
+    why: 'a readback leaf already holding the mask teaches no needle (go-to-k/cdkd#7158); a wider `masked` would learn fewer needles and mask LESS',
+  },
+  'src/deployment/secret-redaction/rendered-definition/marked-text.ts#feedUntil#isMaskLeaf(substitutions)': {
+    count: 1,
+    why: 'a whole map stored as the mask makes each placeholder a secret (go-to-k/cdkd#9221); a wider `masked` hides MORE of the definition, never less',
+  },
+  'src/deployment/secret-redaction/reshaped-document.ts#placedDocument#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a document masked whole holds nothing more to hide (go-to-k/cdkd#9237)',
+  },
+  'src/deployment/secret-redaction/reshaped-document.ts#placedDocument#isMaskLeaf(leaf)': {
+    count: 1,
+    why: 'an earlier pass masked the place of a secret, so it is hidden there (go-to-k/cdkd#9237)',
+  },
+  'src/deployment/secret-redaction/reshaped-document.ts#placedDocument#isMaskLeaf(next)': {
+    count: 1,
+    why: 'returns the mask this pass made (go-to-k/cdkd#9237)',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#mayBe#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a leaf an earlier pass masked at the place of a secret is as sent (go-to-k/cdkd#9221); it only decides whether drift reports an edit it hides',
+  },
+  'src/deployment/secret-redaction/rendered-definition/places.ts#strayTextTest#isMaskLeaf(held)': {
+    count: 1,
+    why: 'a place that holds only the mask shows no secret, so it is accounted for (go-to-k/cdkd#9221)',
+  },
+  'src/deployment/secret-redaction/off-template-echo.ts#maskOffTemplateEchoes#isMaskLeaf(leaf)': {
+    count: 1,
+    why: 'a definition leaf masked already is not named as an echo by a derived value alone, which only sets the cause drift gives (go-to-k/cdkd#9221)',
+  },
+  'src/deployment/secret-redaction/rendered-definition.ts#maskRenderedDefinition#isMaskLeaf(bag[key])': {
+    count: 1,
+    why: 'a definition masked whole already stays as it is (go-to-k/cdkd#9221)',
+  },
   // go-to-k/cdkd#7181: reached through the `live` / `held` locals that pair a readback leaf with the plaintext this write holds.
   "src/deployment/secret-redaction/off-template-echo.ts#learn#mentionsMask(value)": {
     count: 1,
@@ -432,10 +548,6 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/deployment/secret-redaction/off-template-echo.ts#maskOffTemplateEchoes#mentionsMask(leaf)": {
     count: 1,
     why: 'a leaf the redaction left as its reference (no mask in it) keeps the reference, drift resolves it; one holding the mask is masked and named (go-to-k/cdkd#7158): a wider `masked` masks MORE, never less',
-  },
-  "src/deployment/secret-redaction/off-template-echo.ts#corroborates#mentionsMask(recorded)": {
-    count: 1,
-    why: "a recorded leaf holding the mask is a secret position, so it corroborates any readback leaf there; `storedReferenceLeavesPutBack` (go-to-k/cdkd#7167) reaches it and never pairs by one corroborator of an element holding the mask (`holdsMaskText`), so a wider `masked` adds candidates and masks MORE",
   },
   "src/deployment/secret-redaction/stored-reference-positions.ts#settled#mentionsMask(leaf)": {
     count: 1,
@@ -533,7 +645,19 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9031: the parent diff's masked new side, not a record: a hit only counts the parameter as changed, and only its name leaves",
   },
-  "src/cli/commands/diff-recursive/compute-stack-diff.ts#movedOutputs#isMaskLeaf(stored)": {
+  "src/analyzer/moved-grants.ts#isHidden#valueMentionsDynamicReference(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9340: asks whether a value can be compared for the permission check; a hit counts as a change that cannot be judged or as none, and no value is printed",
+  },
+  "src/analyzer/moved-grants.ts#isHidden#mentionsMask(value)": {
+    count: 1,
+    why: "go-to-k/cdkd#9340: asks whether a value can be compared for the permission check; a hit counts as a change that cannot be judged or as none, and no value is printed",
+  },
+  "src/cli/commands/diff-recursive/moved-outputs.ts#movedOutputsReader#isMaskLeaf(recorded)": {
+    count: 1,
+    why: "go-to-k/cdkd#9031: asks whether there is a recorded value to compare; only the output's name leaves",
+  },
+  "src/cli/commands/diff-recursive/moved-outputs.ts#movedOutputsReader#isMaskLeaf(stored)": {
     count: 2,
     why: "go-to-k/cdkd#9031: asks whether there is a stored value to compare; only the output's name leaves",
   },

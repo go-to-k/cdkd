@@ -60,10 +60,16 @@ export interface ResourceProvider {
   disableOuterRetry?: boolean;
 
   /**
-   * List only types whose create() is safe to replay after an ambiguous socket error; when in
-   * doubt, leave it out.
+   * List only types whose create() is safe to replay after an ambiguous socket error or after its
+   * create returned; when in doubt, leave it out.
    */
   idempotentCreateTypes?: ReadonlySet<string>;
+
+  /**
+   * Types whose create() replay, after a failure marked created-before-failure, resumes the
+   * resource the earlier attempt made instead of sending a create AWS refuses or doubles.
+   */
+  resumingCreateTypes?: ReadonlySet<string>;
 
   waitForNameReleased?(
     logicalId: string,
@@ -144,6 +150,18 @@ export interface ResourceProvider {
     properties?: Record<string, unknown>,
     context?: ReadCurrentStateContext
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined>;
+
+  /**
+   * `update()` calls `markUnsettled` before every write of a property, so an unmarked key was never
+   * sent. Without it, a failed update's unmarked keys are undone too.
+   */
+  marksEveryWrite?: true;
+
+  /**
+   * Whether `readUnsettled` leaves out the nested member at `path` (dotted, without entry names)
+   * unless the given record declares it, so a caller adds what a failed update sent there.
+   */
+  unsettledReadHides?(path: string): boolean;
 
   /** Must throw, not omit the key, when a read fails. */
   readUnsettled?(

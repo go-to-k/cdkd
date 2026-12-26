@@ -107,8 +107,17 @@ echo "==> 3. No-op diff on the Cloud Control record"
 CDKD_TEST_UPDATE=true no_op_diff "after the move to Cloud Control"
 echo "    OK: diff clean"
 
-echo "==> 4. Destroy"
-CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+echo "==> 4. UPDATE (removes AccessControl: the ACL goes back to Private, #9323)"
+node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+[ "$(jq -r '.physicalId' <<<"$(record)")" = "${BUCKET}" ] || { echo "FAIL: removing AccessControl replaced the bucket" >&2; exit 1; }
+OTHERS="$(aws s3api get-bucket-acl --bucket "${BUCKET}" --region "${REGION}" --output json \
+  | jq -c '.Owner.ID as $owner | [.Grants[] | select(.Grantee.ID != $owner)]')"
+[ "${OTHERS}" = "[]" ] || { echo "FAIL: the bucket still grants others after AccessControl was removed: ${OTHERS}" >&2; exit 1; }
+no_op_diff "after the AccessControl removal"
+echo "    OK: only the owner holds a grant, diff clean"
+
+echo "==> 5. Destroy"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "${STACK} state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "bucket ${BUCKET} remains" aws s3api head-bucket --bucket "${BUCKET}"
 echo "    OK: bucket and state gone"

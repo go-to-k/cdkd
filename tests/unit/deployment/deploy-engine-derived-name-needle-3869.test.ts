@@ -132,6 +132,7 @@ describe('DeployEngine — a resource named from a secret (go-to-k/cdkd#3869)', 
       stateBackend as never,
       {
         acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+        listRetiringExports: vi.fn(async () => undefined),
         releaseLock: vi.fn().mockResolvedValue(undefined),
       } as never,
       {

@@ -16,7 +16,10 @@ import {
   PROXY_ENV_VARS,
 } from '../../../src/utils/aws-client-defaults.ts';
 
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = {
+  requestHandler: expect.any(NodeHttpHandler),
+  logger: expect.any(Object),
+};
 import { AwsClients } from '../../../src/utils/aws-clients.ts';
 
 /** Drive the real SDK, not a mock: the subject is its credential precedence. */

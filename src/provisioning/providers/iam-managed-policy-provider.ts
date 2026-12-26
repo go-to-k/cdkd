@@ -102,6 +102,7 @@ const IAM_MANAGED_POLICY_READBACK_KEYS: readonly string[] = [
 ];
 
 export class IAMManagedPolicyProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::IAM::ManagedPolicy']);
   iamClient: IAMClient;
   /** CreatePolicy must use this client, which does not SDK-retry a 5xx. */
   readonly createClient = new IamCreateClientCache(() => this.iamClient);

@@ -24,7 +24,7 @@ import { deadlineAllowsRetryAfter } from '../resource-deadline.js';
 import { withRetry } from '../retry.js';
 import { isRetryableDeleteFailure } from '../retryable-errors.js';
 import { runDeleteAttempt } from '../../provisioning/providers/deletion-protection-compensation.js';
-import { replaysAmbiguousCreate } from '../idempotent-create.js';
+import { replaysAmbiguousCreate, replaysCreatedResource } from '../idempotent-create.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../retryable-errors/marks.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
@@ -100,6 +100,9 @@ export async function updateWithRollbackRetry(
     secrets,
     logOnlyNeedles,
   ]);
+  const attempted =
+    context?.unsettledForwardValues === undefined && context?.previousIsAttempted !== undefined;
+  const forward = attempted ? recordedPrevious : context?.unsettledForwardValues;
   const previous = await settleUnsettledPrevious({
     provider,
     logicalId: args[0],
@@ -107,9 +110,12 @@ export async function updateWithRollbackRetry(
     resourceType,
     recordedProperties: recordedPrevious,
     names: context?.unsettledProperties ?? new Set(),
+    ...(forward !== undefined && { sent: [forward] }),
+    ...(attempted && { owned: desired }),
     previous: recordedPrevious,
     desired,
     ...(context?.unsettledItems !== undefined && { attemptedItems: context.unsettledItems }),
+    warn: (message) => logger.warn(mask(message)),
   });
   const removal = prepareRemovalForUpdate(provider, resourceType, desired, previous);
   refuseConvergedReadOnlyRemovals(provider, args[0], resourceType, previous, removal.properties, context?.unsettledProperties); // prettier-ignore
@@ -165,12 +171,14 @@ export async function updateWithRollbackRetry(
         shownId,
         {
           logger: maskedLogger,
+          ...(replaysCreatedResource(provider, resourceType) && { replayCreatedResource: true }),
           ...interrupt('Rollback interrupted while retrying a resource update'),
         }
       ),
     shownId,
     {
       ...UNSETTLED_REVERT_RETRY_SCHEDULE,
+      ...(replaysCreatedResource(provider, resourceType) && { replayCreatedResource: true }),
       logger: maskedLogger,
       ...interrupt('Rollback interrupted while waiting for a resource to settle'),
       isRetryable: (_text, error) => {
@@ -266,6 +274,9 @@ export async function createWithRollbackRetry(
           ...(replaysAmbiguousCreate(provider, outer.resourceType) && {
             replayAmbiguousSocketError: true,
           }),
+          ...(replaysCreatedResource(provider, outer.resourceType) && {
+            replayCreatedResource: true,
+          }),
           ...(isInterrupted && {
             isInterrupted,
             onInterrupted: () =>
@@ -275,6 +286,9 @@ export async function createWithRollbackRetry(
       shownId,
       {
         ...RECREATE_RETRY_SCHEDULE,
+        ...(replaysCreatedResource(provider, outer.resourceType) && {
+          replayCreatedResource: true,
+        }),
         logger: maskedLogger,
         ...(isInterrupted && {
           isInterrupted,
