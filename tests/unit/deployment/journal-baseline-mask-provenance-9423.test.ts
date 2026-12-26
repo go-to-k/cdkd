@@ -473,6 +473,47 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     expect((op as CompletedOperation).previousState!.properties).toEqual({ Keys: earlier });
   });
 
+  it('a derived text another property holds still masks an observed copy of what was sent', () => {
+    const type = 'AWS::Test::Thing9423';
+    const derived = 'xQQ';
+    const engine = engineFor(type, 'Password');
+    engine.noEchoRun.constructPathTemplate = {
+      Parameters: { Tok: { Type: 'String', NoEcho: true } },
+      Resources: {
+        R: {
+          Type: type,
+          Properties: {
+            Label: 'public',
+            Password: {
+              'Fn::Join': ['', ['x', { 'Fn::Select': [0, { 'Fn::Split': ['=', { 'Fn::Base64': { Ref: 'Tok' } }] }] }]],
+            },
+          },
+        },
+      },
+    } as never;
+    engine.attemptedResolvedProps.set('R', { Label: 'public', Password: derived });
+    const [op] = redactOperationsForJournal(engine.rollbackDeps(), [
+      {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: type,
+        physicalId: 'p',
+        previousState: {
+          physicalId: 'p',
+          resourceType: type,
+          properties: { Label: derived, Password: 'old' },
+          observedProperties: { Password: derived },
+          attributes: {},
+          dependencies: [],
+          noEchoLeaves: [],
+        },
+      } as unknown as CompletedOperation,
+    ]);
+    const restored = (op as CompletedOperation).previousState!;
+    expect(restored.noEchoLeaves).toEqual([['Password']]);
+    expect(restored.observedProperties?.['Password']).toBe('***');
+  });
+
   it('an observed list AWS reordered is tested whole', () => {
     const type = 'AWS::Test::Thing9423';
     const engine = engineFor(type, 'Names');
