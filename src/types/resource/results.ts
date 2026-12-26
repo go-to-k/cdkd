@@ -54,7 +54,10 @@ interface ResourceUpdateResultBase
    * Retain keeps nothing.
    */
   nothingRetained?: true;
-  /** Under `retainOldOnReplace`: the old resource was kept although the copy has its physical id. */
+  /**
+   * Under `retainOldOnReplace`: the copy was created first and the old resource kept, even where the
+   * copy has its physical id.
+   */
   oldRetained?: true;
   /**
    * Names only, never values; callers add them to the record's unsettledProperties so they are

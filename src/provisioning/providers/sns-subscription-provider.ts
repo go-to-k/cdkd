@@ -488,7 +488,9 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       physicalId: createResult.physicalId,
       wasReplaced: true,
       // The old one is gone too when absent: a rollback re-subscribing it must delete the copy first.
-      ...((!keepOld || plan.old === 'absent') && { oldDeletedBeforeCreate: true as const }),
+      ...(keepOld && plan.old !== 'absent'
+        ? { oldRetained: true as const }
+        : { oldDeletedBeforeCreate: true as const }),
       ...(keepOld && plan.old === 'absent' && { nothingRetained: true as const }),
       attributes: createResult.attributes ?? {},
     };

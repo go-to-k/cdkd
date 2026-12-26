@@ -475,6 +475,7 @@ describe('SNS subscription under Retain (#9407)', () => {
     expect(result).toMatchObject({ physicalId: `${TOPIC}:copy`, wasReplaced: true });
     expect(result.nothingRetained).toBeUndefined();
     expect(result.oldDeletedBeforeCreate).toBeUndefined();
+    expect(result.oldRetained).toBe(true);
   });
 
   it('subscribes over the PendingConfirmation placeholder with nothing retained', async () => {
