@@ -130,10 +130,15 @@ Run `cdkd deploy` for the stack. The cause and the fix are explained under
 ### `propertyNotRead`: AWS did not return a property
 
 One resource can take several AWS calls to read, for example `glue:GetJob` for
-a job and `glue:GetTags` for its tags. When a secondary call fails, usually
+a job and `glue:GetTags` for its tags, or `wafv2:GetWebACLForResource` for the
+web ACL an `AWS::WAFv2::WebACLAssociation` holds (WAF can also ask for a read
+permission of the protected resource's own service). When a secondary call fails, usually
 because the credentials lack its permission, drift names the properties it could
 not read, compares every other one, and prints a warning naming the permission
 to allow. `cdkd drift --revert` leaves those properties as AWS holds them.
+A Lambda function's `Environment` is reported this way when GetFunction returns
+an error in place of its variables, usually because the function's KMS key
+cannot decrypt them.
 
 The call can also have failed earlier, when cdkd recorded the resource's drift
 baseline after a deploy or an import. A property the template sets is then

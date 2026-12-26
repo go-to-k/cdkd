@@ -7,7 +7,8 @@ WebACL deployment example for cdkd with rate limiting rule.
 - **WebACL** - Regional WAFv2 Web ACL with default allow action
 - **Rate Limit Rule** - IP-based rate limiting rule (2000 requests) with block action
 
-No associated resources (ALB, API Gateway, etc.) are created to keep the example minimal.
+- **API Gateway stage** - a mock REST API the web ACL is associated with
+- **Second WebACL** - `verify.sh` puts it on the stage outside cdkd
 
 ## Demonstrates
 
@@ -36,6 +37,9 @@ No associated resources (ALB, API Gateway, etc.) are created to keep the example
   phase too, because Cloud Control reports the set's creation after AWS's
   window has closed, so the regression proof is the unit test
   `tests/unit/deployment/wafv2-unavailable-entity-retry-7731.test.ts`.
+- Issue #9364: a web ACL put on the API stage outside cdkd is reported by
+  `cdkd drift`. Cloud Control's read of the old association still succeeds and
+  echoes the old web ACL.
 
 ## Run
 

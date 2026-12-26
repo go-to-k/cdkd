@@ -18,6 +18,7 @@ import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { DriftedOutcome, StackDriftReport } from './outcome.js';
+import { unreadKeyOf } from '../../../provisioning/unread-keys.js';
 
 function under(path: string, key: string): boolean {
   return path === key || path.startsWith(`${key}.`) || path.startsWith(`${key}[`);
@@ -233,4 +234,28 @@ export function noteUnappliedRefusal(args: {
     }
   }
   return outcome.changes.length > 0;
+}
+
+/** Unsettled keys the drift read could not read: converging them would take a placeholder. */
+export function unreadUnsettledKeys(
+  record: ResourceState | undefined,
+  outcome: DriftedOutcome
+): string[] {
+  if (record === undefined) return [];
+  const unread = new Set((outcome.unreadKeys ?? []).map(unreadKeyOf));
+  return [...unsettledPropertiesOf(record)].filter((key) => unread.has(key)).sort();
+}
+
+export function unreadUnsettledRefusal(
+  stack: string,
+  outcome: DriftedOutcome,
+  keys: readonly string[]
+): string {
+  return (
+    safeMsg`  ✗ ${stack}/${outcome.logicalId} (${outcome.resourceType}): refused to revert — an ` +
+    safeMsg`earlier failed update left ${keys.join(', ')} unsettled and cdkd could not read ` +
+    `${keys.length === 1 ? 'it' : 'them'} from AWS. Nothing is changed; run ` +
+    `${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} again once cdkd can read ` +
+    `${keys.length === 1 ? 'it' : 'them'}.`
+  );
 }

@@ -164,6 +164,7 @@ export async function captureObservedForImportedResources(
             resource.properties ?? {},
             captureContext
           );
+          const held = rebuiltLogicalIds.has(logicalId) ? undefined : { ...resource };
           // Not every provider leaves a sibling's member out, and the readback may be recorded as
           // the declared properties too.
           const observed =
@@ -279,6 +280,7 @@ export async function captureObservedForImportedResources(
                   provider,
                   observed: read,
                   readContext,
+                  unreadKeys: captureContext.unreadKeys ?? new Set(),
                 });
                 pendingOutcomes.set(logicalId, { resourceType: resource.resourceType, outcome });
                 claimed = outcome.properties;
@@ -314,7 +316,7 @@ export async function captureObservedForImportedResources(
               });
             }
             stampCcUnsetKeysAtCapture(resource, provider, routedTo);
-            settleUnreadKeysAtCapture(resource, captureContext.unreadKeys ?? new Set());
+            settleUnreadKeysAtCapture(resource, captureContext.unreadKeys ?? new Set(), held);
           } else {
             noteUncompared(logicalId, resource.resourceType);
           }

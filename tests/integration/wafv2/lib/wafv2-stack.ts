@@ -196,6 +196,20 @@ export class Wafv2Stack extends cdk.Stack {
       methodResponses: [{ statusCode: '200' }],
     });
 
+    // Nothing in the template uses it: verify.sh puts it on the stage outside cdkd.
+    const swappedInAcl = new wafv2.CfnWebACL(this, 'SwappedInWebAcl', {
+      defaultAction: { allow: {} },
+      scope: 'REGIONAL',
+      visibilityConfig: {
+        cloudWatchMetricsEnabled: false,
+        metricName: 'cdkd-test-swapped-in',
+        sampledRequestsEnabled: false,
+      },
+      name: `cdkd-test-swapped-in-${cdk.Aws.ACCOUNT_ID}`,
+    });
+    new cdk.CfnOutput(this, 'SwappedInWebAclArn', { value: swappedInAcl.attrArn });
+    new cdk.CfnOutput(this, 'StageArn', { value: api.deploymentStage.stageArn });
+
     new wafv2.CfnWebACLAssociation(this, 'WebAclAssociation', {
       webAclArn: webAcl.attrArn,
       resourceArn: api.deploymentStage.stageArn,
