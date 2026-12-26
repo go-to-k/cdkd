@@ -456,6 +456,48 @@ export function withMaskedSources<T extends Attributed>(
   return (next.length === 0 ? rest : { ...rest, maskedSources: next }) as T;
 }
 
+type OutputBag = {
+  outputs?: Record<string, unknown> | undefined;
+  outputMaskedSources?: MaskedLeafSource[] | undefined;
+};
+
+const asAttributes = ({ outputs, outputMaskedSources }: OutputBag): Attributed => ({
+  attributes: outputs,
+  ...(outputMaskedSources !== undefined && {
+    maskedSources: maskedSourcesOf({ maskedSources: outputMaskedSources }).map(
+      ({ path, source }) => ({ path: ['attributes', ...path], source })
+    ),
+  }),
+});
+
+/** The same for the outputs of a stack: `raw` as this run resolved them, `earlier` as recorded. */
+export function outputMaskedSourcesFor(
+  raw: Record<string, unknown> | undefined,
+  stored: Record<string, unknown>,
+  secrets: RecordedSecretValues,
+  earlier: OutputBag | undefined
+): MaskedLeafSource[] | undefined {
+  if (maskedPaths(stored).length === 0) return undefined;
+  const before = asAttributes(earlier ?? {});
+  const { maskedSources } = withMaskedSources(
+    { attributes: raw ?? before.attributes },
+    { attributes: stored } as Attributed,
+    secrets,
+    before
+  );
+  return maskedSources
+    ?.map(({ path, source }) => ({ path: path.slice(1), source }))
+    .sort((a, b) => (JSON.stringify(a.path) < JSON.stringify(b.path) ? -1 : 1));
+}
+
+/** What rebuilds each masked leaf of an output, or `undefined` where one leaf has no source. */
+export function rebuildableOutput(
+  state: OutputBag | undefined,
+  name: string
+): readonly MaskedLeafSource[] | undefined {
+  return state === undefined ? undefined : rebuildableLeaves(asAttributes(state), name);
+}
+
 function isMaskedSource(value: unknown): value is MaskedSource {
   if (typeof value === 'string') return true;
   if (value === null || typeof value !== 'object') return false;
@@ -540,6 +582,20 @@ const referencesSpelledIn = (value: unknown, into = new Set<string>()): Set<stri
   }
   return into;
 };
+
+/** Whether the value recorded for the property `key` was built from none of what `outputs` hold now. */
+export function readsMovedSource(
+  record: Attributed,
+  key: string,
+  outputs: readonly MaskedSource[]
+): boolean {
+  const read = maskedSourcesOf(record).filter(
+    ({ path }) => path[0] === 'properties' && path[1] === key
+  );
+  if (read.length === 0) return false;
+  const recorded = JSON.stringify(read.map(({ source }) => source));
+  return outputs.some((source) => !recorded.includes(JSON.stringify(source)));
+}
 
 /** What rebuilds the masked text at `path` of `record`. */
 export function maskedSourceAt(record: unknown, path: Path): MaskedSource | undefined {

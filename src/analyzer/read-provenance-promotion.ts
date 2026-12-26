@@ -7,6 +7,11 @@ import {
 } from '../deployment/reference-provenance-record.js';
 import { asGivenNow } from '../deployment/intrinsic-resolver/recorded-reference-routes.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../deployment/secret-redaction/nested-stack/parameter-tables.js';
+import type { MaskedSource } from '../types/state/resource-state.js';
+import {
+  maskedSourcesOf,
+  readsMovedSource,
+} from '../deployment/secret-redaction/masked-sources.js';
 import { TemplateParser } from './template-parser.js';
 
 export interface ReadProvenanceSources {
@@ -18,6 +23,8 @@ export interface ReadProvenanceSources {
   crossStackOutputs?: (
     value: unknown
   ) => Promise<ReadonlyArray<Record<string, ReferenceProvenance>>>;
+  /** What the masked outputs `value` reads are built from. The same conditions apply. */
+  maskedOutputs?: (value: unknown) => Promise<readonly MaskedSource[]>;
 }
 
 export interface ReadProvenancePromotion {
@@ -80,7 +87,8 @@ export async function readProvenancePromotions(args: {
       ? records[logicalId]
       : undefined;
     const readVersions = recordedReadVersions(record);
-    if (readVersions === undefined) continue;
+    const masked = record !== undefined && maskedSourcesOf(record).length > 0;
+    if (readVersions === undefined && !masked) continue;
     const resource = Object.hasOwn(desiredTemplate.Resources, logicalId)
       ? desiredTemplate.Resources[logicalId]
       : undefined;
@@ -98,8 +106,18 @@ export async function readProvenancePromotions(args: {
     }
     if (reads.length === 0) continue;
 
+    const keys: ReadProvenancePromotion['keys'] = [];
+    if (masked && sources?.maskedOutputs !== undefined) {
+      for (const { key, value, crossStack } of reads) {
+        if (!crossStack) continue;
+        if (readsMovedSource(record, key, await sources.maskedOutputs(value))) {
+          keys.push({ key, upstreams: [] });
+        }
+      }
+    }
+
     let crossStackBags: ReadonlyArray<Record<string, ReferenceProvenance>> = [];
-    if (sources?.crossStackOutputs !== undefined) {
+    if (readVersions !== undefined && sources?.crossStackOutputs !== undefined) {
       const crossValues = reads.filter((r) => r.crossStack).map((r) => r.value);
       if (crossValues.length > 0) crossStackBags = await sources.crossStackOutputs(crossValues);
     }
@@ -107,7 +125,7 @@ export async function readProvenancePromotions(args: {
     const readsAnyParameter = reads.some((r) => r.parameters);
 
     const moved: string[] = [];
-    for (const [token, recorded] of readVersions) {
+    for (const [token, recorded] of readVersions ?? []) {
       const domain = new Set<string>();
       let member = false;
       const join = (versions: readonly string[] | undefined): void => {
@@ -131,11 +149,10 @@ export async function readProvenancePromotions(args: {
       if (!member) continue;
       if (recorded.some((version) => !domain.has(version))) moved.push(token);
     }
-    if (moved.length === 0) continue;
 
     const recordProperties = isPlainObject(record?.properties) ? record.properties : {};
-    const keys: ReadProvenancePromotion['keys'] = [];
     for (const r of reads) {
+      if (keys.some(({ key }) => key === r.key)) continue;
       if (!Object.hasOwn(recordProperties, r.key)) continue;
       const held = referenceTokensIn(recordProperties[r.key]);
       if (!moved.some((token) => held.has(token))) continue;

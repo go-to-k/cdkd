@@ -258,7 +258,9 @@ export class DeployEngine {
 
   /** @internal */
   provenanceBaseline:
-    | (Pick<StackState, 'outputs' | 'outputReferenceProvenance'> & { tokenFree: boolean })
+    | (Pick<StackState, 'outputs' | 'outputReferenceProvenance' | 'outputMaskedSources'> & {
+        tokenFree: boolean;
+      })
     | undefined = undefined;
 
   /** @internal */

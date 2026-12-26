@@ -292,6 +292,11 @@ export async function resolveUpdateInputs(
         )) === true
     )
   );
+  for (const row of change.propertyChanges ?? []) {
+    if (row.readProvenancePromoted === true && holdsMaskLeaf(currentProps[row.path])) {
+      movedMasked.add(row.path);
+    }
+  }
   for (const key of Object.keys(desiredProps)) {
     if (
       !movedMasked.has(key) &&

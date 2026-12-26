@@ -59,7 +59,7 @@ import { childTemplateLoader } from '../../../deployment/nested-output-templates
 import { producerStatesFrom } from './producer-states-from.js';
 import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
 import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
-import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
+import { crossStackSources } from '../../../deployment/read-provenance-sources.js';
 import { logger } from './logger.js';
 import { warnLegacySpelling } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
 import {
@@ -600,11 +600,7 @@ async function stackDiffOf(
         ...(options.inheritedReferenceProvenance && {
           inherited: options.inheritedReferenceProvenance,
         }),
-        crossStackOutputs: crossStackOutputProvenanceSource(
-          crossStackReads,
-          crossStackReads,
-          stateBackend
-        ),
+        ...crossStackSources(crossStackReads, crossStackReads, stateBackend),
       },
       unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren),
       options.updatePolicy === true,

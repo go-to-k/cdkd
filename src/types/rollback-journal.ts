@@ -32,7 +32,11 @@ export interface RollbackJournalSegment {
   skipPrefix?: boolean;
   operations: CompletedOperation[];
   failedOperations?: FailedOperation[];
-  previousOutputs?: { outputs: Record<string, unknown>; exportNames?: string[] };
+  previousOutputs?: {
+    outputs: Record<string, unknown>;
+    exportNames?: string[];
+    outputMaskedSources?: StackState['outputMaskedSources'];
+  };
   previousCrossStackReads?: Pick<StackState, 'imports' | 'outputReads'>;
   previousDependencies?: Record<string, string[]>;
   templateDependencies?: Record<string, string[]>;

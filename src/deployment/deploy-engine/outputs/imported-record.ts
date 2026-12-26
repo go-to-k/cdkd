@@ -9,6 +9,7 @@ import { evaluateDeployConditions } from '../deploy-flow/conditions.js';
 import { mergeResolvedOutputs, settleOutputsMerge } from './settle.js';
 import { publishStackExports } from './publish-index.js';
 import type { OutputsRunState } from './run-state.js';
+import { outputMaskedSourcesOfRun } from '../state-persist.js';
 import { provenanceBaselineOf } from '../provenance-capture.js';
 import { isOutputSuppressedByCondition } from '../../outputs-export-alias.js';
 import { bagHoldsSecretExpression } from '../../no-change-outputs-merge.js';
@@ -191,6 +192,13 @@ export async function recordOutputsOfImportedRecord(
     );
     if (provenance !== undefined) stackState.outputReferenceProvenance = provenance;
     else delete stackState.outputReferenceProvenance;
+    const sources = outputMaskedSourcesOfRun(
+      engine,
+      recorded.outputs,
+      redactOutputs(engine.maskingDeps(), recorded.outputs)
+    );
+    if (sources !== undefined) stackState.outputMaskedSources = sources;
+    else delete stackState.outputMaskedSources;
     const skipped = engine.outputsRun.skippedOutputs;
     if (skipped && Object.keys(skipped).length > 0) stackState.skippedOutputs = { ...skipped };
     // A legacy bag left without a set keeps its index entries; an empty bag retires them, as state

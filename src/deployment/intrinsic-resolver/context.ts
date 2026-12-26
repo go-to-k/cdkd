@@ -69,6 +69,7 @@ export interface CrossStackRead {
   region: string;
   outputKey: string;
   carriesToken: boolean;
+  masked: boolean;
   state?: import('../../types/state.js').StackState;
 }
 

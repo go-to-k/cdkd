@@ -1,4 +1,5 @@
 import { withChildOutputGenerations } from './output-generations.js';
+import { outputMaskedSourcesFor } from '../secret-redaction/masked-sources.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import { maskCreateOnlyCredentialCopies } from '../secret-redaction/create-only-credential-copies.js';
 import { timePhaseSync } from '../../utils/phase-timings.js';
@@ -359,7 +360,13 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
   // Redact outputs FIRST: it fills `outputSecrets`, which the cross-stack redaction reads.
   const outputs = redactOutputs(this.maskingDeps(), state.outputs);
   const crossStackReads = this.redactCrossStackReads(state);
-  const { outputReferenceProvenance: _incoming, supersededResources: _superseded, ...rest } = state;
+  const {
+    outputReferenceProvenance: _incoming,
+    outputMaskedSources: _recorded,
+    supersededResources: _superseded,
+    ...rest
+  } = state;
+  const outputMaskedSources = outputMaskedSourcesOfRun(this, state.outputs, outputs);
   const outputReferenceProvenance = this.outputReferenceProvenanceFor(state.outputs, outputs);
   return maskCreateOnlyCredentialCopies(state.resources, {
     ...rest,
@@ -372,7 +379,29 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       : superseded.length > 0 && { supersededResources: superseded }),
     ...crossStackReads,
     ...(outputReferenceProvenance !== undefined && { outputReferenceProvenance }),
+    ...(outputMaskedSources !== undefined && { outputMaskedSources }),
   });
+}
+
+export function outputMaskedSourcesOfRun(
+  engine: DeployEngine,
+  outputs: Record<string, unknown>,
+  redacted: Record<string, unknown>
+): StackState['outputMaskedSources'] {
+  const { outputsRun, provenanceBaseline: baseline } = engine;
+  const { resolvedOutputsBag: resolved } = outputsRun;
+  const earlier =
+    baseline !== undefined && outputs === baseline.outputs
+      ? baseline
+      : (writtenBackReadFor(outputs, redacted) ?? baseline);
+  return outputMaskedSourcesFor(
+    resolved === undefined || outputs === baseline?.outputs
+      ? undefined
+      : { ...earlier?.outputs, ...resolved },
+    redacted,
+    allRecordedSecrets(engine.secretsRun, engine.maskingDeps()),
+    earlier
+  );
 }
 
 export function outputReferenceProvenanceFor(
@@ -413,7 +442,7 @@ export function outputReferenceProvenanceFor(
 function writtenBackReadFor(
   outputs: Record<string, unknown>,
   redacted: Record<string, unknown>
-): Pick<StackState, 'outputs' | 'outputReferenceProvenance'> | undefined {
+): OutputsRead | undefined {
   const read = readsWrittenBack.get(outputs);
   return read !== undefined && outputMapsEqual(redacted, read.outputs) ? read : undefined;
 }
@@ -422,20 +451,23 @@ function writtenBackReadFor(
  * Without this, writing back an unchanged read bag counts as a merge and erases
  * `outputReferenceProvenance`.
  */
-const readsWrittenBack = new WeakMap<
-  object,
-  Pick<StackState, 'outputs' | 'outputReferenceProvenance'>
->();
+const readsWrittenBack = new WeakMap<object, OutputsRead>();
+
+type OutputsRead = Pick<
+  StackState,
+  'outputs' | 'outputReferenceProvenance' | 'outputMaskedSources'
+>;
 
 /** Call on the read every engine save rebuilds from, before the save. */
-export function carryReadOutputs(
-  read: Pick<StackState, 'outputs' | 'outputReferenceProvenance'>
-): void {
+export function carryReadOutputs(read: OutputsRead): void {
   if (read.outputs === null || typeof read.outputs !== 'object') return;
   readsWrittenBack.set(read.outputs, {
     outputs: structuredClone(read.outputs),
     ...(read.outputReferenceProvenance !== undefined && {
       outputReferenceProvenance: read.outputReferenceProvenance,
+    }),
+    ...(read.outputMaskedSources !== undefined && {
+      outputMaskedSources: read.outputMaskedSources,
     }),
   });
 }

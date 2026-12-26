@@ -11,6 +11,8 @@ import {
 } from '../consumer-held-superseded.js';
 import { supersededResourcesOf } from '../../superseded-resources.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
+import { canonicalJson } from '../../secret-redaction/noecho-leaves.js';
+import { outputMaskedSourcesOfRun } from '../state-persist.js';
 import { redactOutputs, rememberRecoverableMaskedOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { settleJournalAfterSuccess } from '../rollback.js';
@@ -133,6 +135,15 @@ export async function deployWithoutChanges(
       declaredOutputs: effectiveTemplate.Outputs,
       previousExportNames: currentEffectiveExports,
     });
+    // Two masks look alike: what they stand for tells whether the value moved. An empty list is
+    // what a rollback cut short leaves.
+    const sourcesOf = (bag: Record<string, unknown>): 'same' | 'dropped' | 'moved' => {
+      const recorded = currentState.outputMaskedSources;
+      if (recorded === undefined) return 'same';
+      const now = outputMaskedSourcesOfRun(engine, bag, bag) ?? [];
+      if (canonicalJson(now) === canonicalJson(recorded)) return 'same';
+      return recorded.length === 0 ? 'dropped' : 'moved';
+    };
     const outputsPlan = (m: NoChangeOutputsMerge | undefined) => {
       const bag =
         m === undefined ? resolvedOutputs : m.kind === 'merged' ? m.outputs : persistedOutputs;
@@ -146,7 +157,7 @@ export async function deployWithoutChanges(
       return {
         bag,
         names,
-        valuesChanged: !outputMapsEqual(persistedOutputs, bag),
+        valuesChanged: !outputMapsEqual(persistedOutputs, bag) || sourcesOf(bag) === 'moved',
         exportSetChanged:
           names !== undefined &&
           (currentEffectiveExports.size !== exportSet.size ||
@@ -224,7 +235,9 @@ export async function deployWithoutChanges(
       persistedOutputs,
       resolvedOutputs
     );
-    const outputsChanged = !outputMapsEqual(persistedOutputs, outputsToPersist);
+    const sources = sourcesOf(outputsToPersist);
+    const outputsChanged =
+      !outputMapsEqual(persistedOutputs, outputsToPersist) || sources === 'moved';
     // The export set can change with identical values (pre-v9 record, self-named export); keep
     // this out of `outputsChanged`.
     const persistExportSet = new Set(exportNamesToPersist ?? []);
@@ -312,6 +325,7 @@ export async function deployWithoutChanges(
       observedRefresh ||
       refreshedResources !== undefined ||
       outputProvenanceBackfill ||
+      sources !== 'same' ||
       recordRewritten ||
       conditionVerdictsChanged ||
       outputsChanged ||
@@ -337,7 +351,9 @@ export async function deployWithoutChanges(
           ...orphansCarriedFrom(currentState),
           ...stackInstanceIdCarriedFrom(currentState),
           ...supersededJournalSegmentsField(engine.journalSegmentsAtStart),
-          outputs: (outputsChanged ? outputsToPersist : persistedOutputs) as Record<string, string>,
+          outputs: (outputsChanged || sources !== 'same'
+            ? outputsToPersist
+            : persistedOutputs) as Record<string, string>,
           ...(exportNamesToPersist === undefined
             ? exportNamesCarriedFrom(currentState)
             : { exportNames: [...exportNamesToPersist] }),

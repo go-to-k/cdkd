@@ -26,7 +26,7 @@ import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize
 import { recreateTargetIdsFor } from '../../recreate-target-promotion.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { prefixRenameIdsForPlan } from '../../../cli/commands/prefix-migration-check.js';
-import { crossStackOutputProvenanceSource } from '../../read-provenance-sources.js';
+import { crossStackSources } from '../../read-provenance-sources.js';
 import { heldNoEchoReadBy } from '../../held-noecho-references.js';
 import {
   changesSinceEarlier,
@@ -207,11 +207,7 @@ export async function calculateDeployDiff(
         ...(engine.options.inheritedReferenceProvenance && {
           inherited: engine.options.inheritedReferenceProvenance,
         }),
-        crossStackOutputs: crossStackOutputProvenanceSource(
-          crossStackReads,
-          engine.recordedImports,
-          engine.stateBackend
-        ),
+        ...crossStackSources(crossStackReads, engine.recordedImports, engine.stateBackend),
       },
       unionOfRows(forcedNestedChildRuns, unfinishedChildren),
       engine.options.updatePolicy === true,

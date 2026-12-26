@@ -132,7 +132,10 @@ export function nestedChildStackName(parentStackName: string, logicalId: string)
 }
 
 export function nestedPendingSnapshot(
-  state: Pick<StackState, 'outputs' | 'exportNames' | 'imports' | 'outputReads'>,
+  state: Pick<
+    StackState,
+    'outputs' | 'exportNames' | 'imports' | 'outputReads' | 'outputMaskedSources'
+  >,
   /**
    * Omit a refused export name (key and export), so a child revert cannot republish an alias
    * spelling a NoEcho value.
@@ -152,6 +155,9 @@ export function nestedPendingSnapshot(
     previousOutputs: {
       outputs,
       ...(exportNames !== undefined && { exportNames }),
+      ...(state.outputMaskedSources !== undefined && {
+        outputMaskedSources: state.outputMaskedSources,
+      }),
     },
     previousCrossStackReads: {
       ...(Array.isArray(state.imports) && { imports: [...state.imports] }),
@@ -671,10 +677,16 @@ async function revertNestedChildScoped(args: {
     const nextState = (): StackState => {
       const state = next();
       // The outputs may have been read before a resource was put back. The next run reads them again.
-      if (reverts !== undefined) delete state.outputReferenceProvenance;
+      if (reverts !== undefined) {
+        delete state.outputReferenceProvenance;
+        if (state.outputMaskedSources !== undefined) state.outputMaskedSources = [];
+      }
       if (!restoring) return state;
       if (restoredOutputs && !restoredOutputs.exportNames) delete state.exportNames;
-      if (restoredOutputs) delete state.outputReferenceProvenance;
+      if (restoredOutputs) {
+        delete state.outputReferenceProvenance;
+        state.outputMaskedSources = restoredOutputs.outputMaskedSources;
+      }
       if (restoredReads && !restoredReads.imports) delete state.imports;
       if (restoredReads && !restoredReads.outputReads) delete state.outputReads;
       return state;

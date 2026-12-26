@@ -39,6 +39,8 @@ export interface SplitDiff {
 }
 
 export interface Harness {
+  /** The stack the next call deploys, compares or rolls back. */
+  stack: string;
   states: Map<string, StackState>;
   deploy(
     template: CloudFormationTemplate,
@@ -297,6 +299,7 @@ export function secretSplitHarness(): Harness {
     patchEntry: vi.fn().mockResolvedValue(undefined),
   };
   const h: Harness = {
+    stack: PARENT,
     states: new Map(),
     plan: new Map(),
     sent: [],
@@ -363,7 +366,7 @@ export function secretSplitHarness(): Harness {
         stateBackend: backend,
         lockManager,
         providerRegistry,
-        parentStackName: PARENT,
+        parentStackName: h.stack,
         parentRegion: REGION,
         accountId: '123456789012',
         awsClients: {},
@@ -376,7 +379,7 @@ export function secretSplitHarness(): Harness {
       } as unknown as NestedStackProviderContext;
       try {
         await withNestedStackContext(context, () =>
-          engine.deploy(PARENT, structuredClone(template))
+          engine.deploy(h.stack, structuredClone(template))
         );
       } finally {
         file?.remove();
@@ -418,7 +421,7 @@ export function secretSplitHarness(): Harness {
           setup,
           options,
           logger: getLogger(),
-          stackName: PARENT,
+          stackName: h.stack,
           region: REGION,
           crossPrefixScan: Promise.resolve({ kind: 'clear' }),
           finalSnapshotClients: {},
@@ -433,8 +436,8 @@ export function secretSplitHarness(): Harness {
       const file = child && templateFile(child);
       try {
         const node = await buildDiffTree({
-          stackName: PARENT,
-          displayName: PARENT,
+          stackName: h.stack,
+          displayName: h.stack,
           region: REGION,
           template: structuredClone(template),
           nestedTemplates: file ? { Child: file.path } : {},

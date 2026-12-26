@@ -9,6 +9,9 @@ import {
   referenceProvenanceOf,
   referenceTokensIn,
 } from './reference-provenance-record.js';
+import type { MaskedSource } from '../types/state/resource-state.js';
+import type { ReadProvenanceSources } from '../analyzer/read-provenance-promotion.js';
+import { rebuildableOutput } from './secret-redaction/masked-sources.js';
 import { crossStackSourceKey } from './secret-redaction.js';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -32,10 +35,40 @@ function crossStackNodes(
   return into;
 }
 
+type StateReader = Pick<NonNullable<ResolverContext['stateBackend']>, 'getState'> | undefined;
+
+export function crossStackSources(
+  reads: ReadonlyMap<string, CrossStackRead>,
+  scope: object,
+  stateBackend: StateReader
+): Pick<ReadProvenanceSources, 'crossStackOutputs' | 'maskedOutputs'> {
+  return {
+    crossStackOutputs: crossStackOutputProvenanceSource(reads, scope, stateBackend),
+    maskedOutputs: async (value) => {
+      const out: MaskedSource[] = [];
+      for (const node of crossStackNodes(value)) {
+        const read = reads.get(crossStackSourceKey(node) ?? '');
+        if (read?.masked !== true) continue;
+        const { stackName, region, state: inHand } = read;
+        const state = await readProducerStateOnce(
+          scope,
+          stateBackend,
+          stackName,
+          region,
+          () => undefined,
+          inHand
+        );
+        for (const { source } of rebuildableOutput(state, read.outputKey) ?? []) out.push(source);
+      }
+      return out;
+    },
+  };
+}
+
 export function crossStackOutputProvenanceSource(
   reads: ReadonlyMap<string, CrossStackRead>,
   scope: object,
-  stateBackend: Pick<NonNullable<ResolverContext['stateBackend']>, 'getState'> | undefined
+  stateBackend: StateReader
 ): (value: unknown) => Promise<ReadonlyArray<Record<string, ReferenceProvenance>>> {
   return async (value) => {
     const out: Array<Record<string, ReferenceProvenance>> = [];

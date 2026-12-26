@@ -1,7 +1,8 @@
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import type { ResourceState } from '../../../types/state.js';
+import type { MaskedLeafSource } from '../../../types/state/resource-state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { safeMsg } from '../../../utils/display-safe.js';
+import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import type { RecordedSecretValues } from '../../secret-redaction.js';
 import {
   noteSecretSource,
@@ -33,11 +34,58 @@ export async function rebuildMaskedAttribute(
   context: ResolverContext,
   sourceKey: string | undefined
 ): Promise<{ value: unknown } | undefined> {
+  return rebuildMasked(
+    resolver,
+    rebuildableLeaves(resource, attributeName),
+    recorded,
+    context,
+    sourceKey,
+    {
+      holder: (shown) =>
+        safeMsg`${logOperand(resolver, logicalId, shown, { render: 'plain' })} was sent, which its attribute ${logOperand(resolver, attributeName, shown, { render: 'plain' })} holds`,
+      settle: (value, own) =>
+        reresolveRecordedReferences(
+          resolver,
+          value,
+          logicalId,
+          own,
+          `${logicalId}.${displayLeaf(resolver, attributeName, context)}`,
+          undefined
+        ),
+    }
+  );
+}
+
+/** The same for an output or an export of another stack. */
+export function rebuildMaskedOutput(
+  resolver: IntrinsicFunctionResolver,
+  origin: string,
+  leaves: readonly MaskedLeafSource[] | undefined,
+  recorded: unknown,
+  context: ResolverContext,
+  sourceKey: string | undefined
+): Promise<{ value: unknown } | undefined> {
+  return rebuildMasked(resolver, leaves, recorded, context, sourceKey, {
+    holder: (shown) =>
+      safeMsg`that ${logOperand(resolver, origin, shown, { render: 'plain' })} was made from`,
+  });
+}
+
+async function rebuildMasked(
+  resolver: IntrinsicFunctionResolver,
+  leaves: readonly MaskedLeafSource[] | undefined,
+  recorded: unknown,
+  context: ResolverContext,
+  sourceKey: string | undefined,
+  about: {
+    holder: (shown: ResolverContext) => string;
+    settle?: (value: unknown, own: ResolverContext) => Promise<unknown>;
+  }
+): Promise<{ value: unknown } | undefined> {
   const bag = context.recordedSecretValues;
   if (bag === undefined || context.provenanceCapture || context.skipDynamicReferences) {
     return undefined;
   }
-  const leaves = rebuildableLeaves(resource, attributeName);
   if (leaves === undefined) return undefined;
   const own: RecordedSecretValues = new Map();
   const { provenanceSink: _reader, abandonedResolutions: _collected, ...rest } = context;
@@ -50,19 +98,12 @@ export async function rebuildMaskedAttribute(
       noteSecretSource(text, source);
       value = withLeaf(value, path.slice(2), text);
     }
-    value = await reresolveRecordedReferences(
-      resolver,
-      value,
-      logicalId,
-      { ...rest, recordedSecretValues: own },
-      `${logicalId}.${displayLeaf(resolver, attributeName, context)}`,
-      undefined
-    );
+    value = (await about.settle?.(value, { ...rest, recordedSecretValues: own })) ?? value;
   } catch (error) {
     if (isDeliberateResolutionRefusal(error)) throw error;
     const shown = { ...rest, recordedSecretValues: own };
     resolver.logger.warn(
-      safeMsg`Could not read the secret version ${logOperand(resolver, logicalId, shown, { render: 'plain' })} was sent, which its attribute ${logOperand(resolver, attributeName, shown, { render: 'plain' })} holds: ${logOperand(resolver, describeAwsFailure(error).detail, shown, { render: 'plain' })}`
+      safeMsg`Could not read the secret version ${asIsMessage(about.holder(shown))}: ${logOperand(resolver, describeAwsFailure(error).detail, shown, { render: 'plain' })}`
     );
     return undefined;
   }

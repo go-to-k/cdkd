@@ -585,6 +585,9 @@ export function buildStackState(
     ...(existingState?.outputReferenceProvenance !== undefined && {
       outputReferenceProvenance: existingState.outputReferenceProvenance,
     }),
+    ...(existingState?.outputMaskedSources !== undefined && {
+      outputMaskedSources: existingState.outputMaskedSources,
+    }),
     // `orphans` must be carried: it may be the only record of a live, billing `Retain` resource.
     ...(existingState ? orphansCarriedFrom(withoutReimportedOrphans(existingState, rows)) : {}),
     ...(existingState ? stackInstanceIdCarriedFrom(withoutHeld(existingState)) : {}),
