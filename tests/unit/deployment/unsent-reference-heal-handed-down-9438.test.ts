@@ -28,6 +28,16 @@ const READS: Record<string, { node: unknown; stored: string; handedDown: boolean
     stored: SECRET,
     handedDown: false,
   },
+  'its own mapping at a computed key, beside a default reading a passed parameter': {
+    node: { 'Fn::FindInMap': ['M', { Ref: 'K' }, 'b', { DefaultValue: { Ref: 'P' } }] },
+    stored: SECRET,
+    handedDown: false,
+  },
+  "a computed key's miss, whose default reads a passed parameter": {
+    node: { 'Fn::FindInMap': ['M', { Ref: 'Miss' }, 'b', { DefaultValue: { Ref: 'P' } }] },
+    stored: PASSED,
+    handedDown: true,
+  },
   "a mapping's default reading a passed parameter": {
     node: { 'Fn::FindInMap': ['M', 'a', 'none', { DefaultValue: { Ref: 'P' } }] },
     stored: PASSED,
@@ -36,11 +46,11 @@ const READS: Record<string, { node: unknown; stored: string; handedDown: boolean
 };
 
 const template: CloudFormationTemplate = {
-  Parameters: { P: { Type: 'String' }, K: { Type: 'String' }, Own: { Type: 'String', Default: SECRET } },
+  Parameters: { P: { Type: 'String' }, K: { Type: 'String' }, Miss: { Type: 'String' }, Own: { Type: 'String', Default: SECRET } },
   Mappings: { M: { a: { b: SECRET } } },
   Resources: {},
 } as unknown as CloudFormationTemplate;
-const parameters: Record<string, unknown> = { P: PASSED, Own: SECRET, K: 'a' };
+const parameters: Record<string, unknown> = { P: PASSED, Own: SECRET, K: 'a', Miss: 'zz' };
 
 /** The diff's resolution: references stay text. */
 function resolve(node: unknown): unknown {
@@ -81,7 +91,7 @@ async function heal(read: (typeof READS)[string], inline: boolean, inherited: bo
     resolve: async (value) => resolve(value),
     compareProperties: (type, a, b) => new DiffCalculator().compareProperties(type, a, b),
     isInheritedSecret: (token) => inherited && token === SECRET,
-    handedDownParameters: new Set(inherited ? ['P', 'K'] : []),
+    handedDownParameters: new Set(inherited ? ['P', 'K', 'Miss'] : []),
     inheritedProvenance: undefined,
     region: 'us-east-1',
     warn: () => undefined,
@@ -95,7 +105,7 @@ const CASES = Object.keys(READS).flatMap((read) =>
 
 describe('a nested stack read the parent hands down, beside reads of its own (#9438)', () => {
   it('covers every read, with and without an inline read and a handed-down token', () => {
-    expect(CASES).toHaveLength(6 * 2 * 2);
+    expect(CASES).toHaveLength(8 * 2 * 2);
   });
 
   it.each(CASES)('$read, inline read: $inline, handed down: $inherited', async ({ read, inline, inherited }) => {

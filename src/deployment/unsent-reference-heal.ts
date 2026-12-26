@@ -411,7 +411,9 @@ async function healProperty(
   const report = (): Promise<void> => warnOfSentText({ ...input, logicalId, key, node, record });
 
   const readTokens = new Map<ReferenceRead, ReadonlySet<string>>();
+  const handedDown = new Map<ReferenceRead, boolean>();
   for (const read of reads) {
+    handedDown.set(read, await readsHandedDownAt(read.node, input));
     let text: unknown;
     try {
       text = await input.resolve(structuredClone(read.node));
@@ -437,7 +439,7 @@ async function healProperty(
       const spelled = referenceTokensIn(read.node).has(token);
       const verdict = verdictFor(pass, before, token, {
         direct: read.kind === 'direct',
-        handedDown: readsHandedDown(read.node, input.handedDownParameters, input.template),
+        handedDown: handedDown.get(read) === true,
         spelled,
         resolvedElsewhere: resolvedBefore.has(token),
         stored: read.stored,
@@ -629,6 +631,23 @@ function readsHandedDown(
       : undefined;
   if (isPlainBag(row) && Object.hasOwn(row, second as string)) return false;
   return readsHandedDown(fallback, passed, template);
+}
+
+/** `readsHandedDown` with a mapping lookup's keys resolved first, as the lookup resolves them. */
+async function readsHandedDownAt(node: unknown, input: UnsentReferenceHealInput): Promise<boolean> {
+  const lookup = isPlainBag(node) ? node['Fn::FindInMap'] : undefined;
+  if (!Array.isArray(lookup) || lookup.slice(0, 3).every((key) => typeof key === 'string')) {
+    return readsHandedDown(node, input.handedDownParameters, input.template);
+  }
+  try {
+    const keys = await Promise.all(
+      lookup.slice(0, 3).map((key) => input.resolve(structuredClone(key)))
+    );
+    const literal = { 'Fn::FindInMap': [...keys, ...lookup.slice(3)] };
+    return readsHandedDown(literal, input.handedDownParameters, input.template);
+  } catch {
+    return false;
+  }
 }
 
 const resent = (record: ResourceState, key: string): PropertyOutcome => ({
