@@ -3,6 +3,7 @@ import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.j
 import { markNonRetryable } from '../retryable-errors.js';
 import { stripControlChars } from '../../utils/regexp.js';
 import { displaySafe } from '../../utils/display-safe.js';
+import { defineOwnKey } from '../../utils/own-keys.js';
 import { withSharedDrainBudget } from '../drain-budget.js';
 import { recordAssumedConditions } from '../assumed-conditions.js';
 import { conditionParameterValues, heldParameterTexts } from '../scalar-spelling.js';
@@ -209,7 +210,7 @@ function trimmedTexts(
     if (typeof value !== 'string' || boundParameterText(value) === value) continue;
     // Null prototype: a parameter may be named __proto__.
     trimmed ??= Object.assign(Object.create(null) as Record<string, unknown>, parameters);
-    trimmed[name] = boundParameterText(value);
+    defineOwnKey(trimmed, name, boundParameterText(value));
   }
   return trimmed ?? parameters;
 }
