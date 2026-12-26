@@ -321,11 +321,16 @@ describe('a plain Number parameter that may hold a parent stack secret keeps its
     expect(verdicts).toEqual({ J: true });
   });
 
-  it('passed a clean value, it is its text', async () => {
+  it('passed a clean value beside a secret, it keeps its number too, as cdkd diff has no classes', async () => {
     const { verdicts } = await evaluate(C, {
       inheritedSecrets,
       passedParameterClasses: new Map([['PadMore', 'clean']]),
     });
+    expect(verdicts).toEqual({ Joined: true });
+  });
+
+  it('of a child whose parent recorded no secret, it is its text', async () => {
+    const { verdicts } = await evaluate(C, { passedParameterClasses: new Map([['PadMore', 'clean']]) });
     expect(verdicts).toEqual({ Joined: false });
   });
 });

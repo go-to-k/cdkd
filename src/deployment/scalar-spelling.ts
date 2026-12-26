@@ -142,8 +142,7 @@ function mayHoldSecret(context: ResolverContext, name: string): boolean {
   ) {
     return false;
   }
-  const passed = context.passedParameterClasses?.get(name);
-  if (passed !== undefined) return passed !== 'clean';
+  // Not per-parameter classes: `cdkd diff` has none, and must reach the deploy's verdict.
   return context.inheritedSecrets !== undefined;
 }
 
