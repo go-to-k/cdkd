@@ -5,6 +5,7 @@ import { awsEndpointOverrideActive } from '../../../utils/aws-client-defaults.js
 import { safeMsg } from '../../../utils/display-safe.js';
 import {
   type FreshNoEchoCeilingVerdict,
+  type FreshNoEchoReadback,
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
 import { valueAtCoordinate } from '../../secret-redaction.js';
@@ -307,4 +308,15 @@ export async function settleParameterKeys(
     }
   }
   return settled;
+}
+
+/** What AWS shows of the create-only property `key`; `holds` compares it with what is planned. */
+export async function ceilingVerdict(
+  read: FreshNoEchoReadback,
+  key: string,
+  holds: (live: Record<string, unknown>) => Promise<boolean>
+): Promise<FreshNoEchoCeilingVerdict> {
+  if ('failure' in read) return read.failure;
+  if (!Object.hasOwn(read.live, key)) return 'not-readable';
+  return (await holds(read.live)) ? 'held' : 'differs';
 }

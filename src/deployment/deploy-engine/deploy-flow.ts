@@ -480,7 +480,7 @@ export async function doDeployWithPrefetch(
       conditions,
       changes,
       diffResolverContext,
-      givesOutput: nestedOutputGiver(currentState.resources, referenceText),
+      givesOutput: nestedOutputGiver(currentState.resources, maskedInputs?.sources),
     });
     if (engine.options.dryRun !== true) {
       const unmoved = unmovedNoEchoRows(

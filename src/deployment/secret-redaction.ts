@@ -161,7 +161,10 @@ export {
   type RedactionProvenance,
   redactForState,
 } from './secret-redaction/context.js';
-export { noEchoOutputsComparison } from './secret-redaction/noecho-outputs-comparison.js';
+export {
+  noEchoOutputsComparison,
+  outputValuesOf,
+} from './secret-redaction/noecho-outputs-comparison.js';
 export {
   type NoEchoCoordinate,
   type NoEchoPositionSources,

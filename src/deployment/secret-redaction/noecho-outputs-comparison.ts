@@ -77,3 +77,12 @@ export function noEchoOutputsComparison(
     return { current: normalized, desired: maskedDesired, masked: [...maskedKeys] };
   };
 }
+
+/** The `Value` of each output of `template`. */
+export function outputValuesOf(template: { Outputs?: unknown }): Record<string, unknown> {
+  const values = Object.create(null) as Record<string, unknown>;
+  for (const [name, definition] of Object.entries((template.Outputs as object | undefined) ?? {})) {
+    values[name] = (definition as { Value?: unknown } | undefined)?.Value;
+  }
+  return values;
+}

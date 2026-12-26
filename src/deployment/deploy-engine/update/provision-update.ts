@@ -10,7 +10,11 @@ import type { DeployEngine, ProvisionCounts, ResourceOutcomeSignal } from '../..
 import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
-import { referenceTextReader, settleParameterKeys } from './settle-parameter-keys.js';
+import {
+  ceilingVerdict,
+  referenceTextReader,
+  settleParameterKeys,
+} from './settle-parameter-keys.js';
 import { refuseUnaddressableUpdate } from './unaddressable-refusal.js';
 import { takeCurrentVersions } from '../../same-content-versions.js';
 import {
@@ -30,7 +34,6 @@ import type { PropertyChange, ResourceChange, ResourceState } from '../../../typ
 import { safeMsg } from '../../../utils/display-safe.js';
 import { awaitPendingLambdaFunctionsReferencedBy } from '../../../provisioning/lambda-pending-functions.js';
 import {
-  type FreshNoEchoCeilingVerdict,
   isReplacementCeiling,
   keyOrderFreeJson,
   liveHoldsFreshLeaves,
@@ -240,13 +243,15 @@ export async function provisionUpdate(
   }
   const unrecordedReferences =
     engine.secretsRun.unrecordedReferences.get(logicalId) ?? new Map<string, boolean>();
+  const leftUnsent = (): void => {
+    noteSentVerdict(engine, logicalId, new Map(), false);
+    if (counts) counts.skipped++;
+  };
   const unsent = {
     logicalId,
-    change,
     record: currentResource,
     stateResources,
     desiredProps,
-    template,
     sentAgain: resolved.sentAgain,
     provenanceUnchanged,
     judgedSplits: splitPieces.judged,
@@ -265,9 +270,7 @@ export async function provisionUpdate(
     engine.logger.debug(
       safeMsg`Skipping ${logicalId}: no actual changes after intrinsic function resolution`
     );
-    noteSentVerdict(engine, logicalId, new Map(), false);
-    if (counts) counts.skipped++;
-    return;
+    return leftUnsent();
   }
 
   const macInputs = {
@@ -314,9 +317,7 @@ export async function provisionUpdate(
       noEchoSources,
       heldKeys.keys()
     );
-    noteSentVerdict(engine, logicalId, new Map(), false);
-    if (counts) counts.skipped++;
-    return;
+    return leftUnsent();
   }
   const unread = unreadHeldNoEcho(engine, desiredProps, conditions);
   if (unread !== undefined && [...unread.keys].some((key) => heldKeys.get(key) !== 'sent')) {
@@ -336,9 +337,7 @@ export async function provisionUpdate(
       stateResources,
     })
   ) {
-    noteSentVerdict(engine, logicalId, new Map(), false);
-    if (counts) counts.skipped++;
-    return;
+    return leftUnsent();
   }
 
   // Never send the mask; must stay AFTER the no-change skip.
@@ -551,18 +550,13 @@ export async function provisionUpdate(
           continue;
         }
         const read = await readOnce();
-        let verdict: FreshNoEchoCeilingVerdict;
-        if ('failure' in read) {
-          verdict = read.failure;
-        } else if (!Object.prototype.hasOwnProperty.call(read.live, pc.path)) {
-          verdict = 'not-readable';
-        } else {
-          verdict =
-            liveHoldsFreshLeaves(read.live, resolved, pc.path, freshLeaves) ||
-            (await liveHoldsReferenceText(read.live, pc.path, freshLeaves))
-              ? 'held'
-              : 'differs';
-        }
+        const verdict = await ceilingVerdict(
+          read,
+          pc.path,
+          async (live) =>
+            liveHoldsFreshLeaves(live, resolved, pc.path, freshLeaves) ||
+            (await liveHoldsReferenceText(live, pc.path, freshLeaves))
+        );
         const parameterLeaves = pendingParameterLeaves.get(pc.path) ?? [];
         if (
           verdict === 'differs' &&
@@ -570,9 +564,7 @@ export async function provisionUpdate(
           !('failure' in read) &&
           liveHoldsFreshLeaves(read.live, resolved, pc.path, otherFreshAt(pc.path))
         ) {
-          engine.logger.warn(
-            safeMsg`${logicalId}.${pc.path} is a create-only property fed by a NoEcho parameter, and cdkd cannot confirm AWS holds its current value (differs). It is not replaced, so a change to that value is not applied: to apply one, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId}.`
-          );
+          engine.logger.warn(createOnlyUnconfirmed(logicalId, pc.path, verdict, false));
           keepWithWarning(pc);
           continue;
         }
@@ -601,7 +593,7 @@ export async function provisionUpdate(
           const text =
             move === 'unknown'
               ? unprovenProducerWarning(logicalId, pc.path)
-              : safeMsg`${logicalId}.${pc.path} is a create-only property written from the same secret as before, and AWS could not confirm its value (${verdict}). It is not replaced: if the secret was rotated, deploy with --recreate-via-cc-api ${logicalId} or --recreate-via-sdk-provider ${logicalId} to apply the new value.`;
+              : createOnlySameSecret(logicalId, pc.path, verdict);
           engine.logger.warn(text);
           keepWithWarning(pc);
           continue;

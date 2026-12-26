@@ -6,7 +6,9 @@ import {
   NESTED_OUTPUT_PREFIX,
   NESTED_STACK_TYPE,
   subPlaceholders,
+  type MaskedInputSources,
 } from './masked-property-fingerprints/input-walk.js';
+import { referenceTextOfOutput } from './masked-property-fingerprints/value-text.js';
 import { getAttAttribute } from './masked-property-fingerprints/nested-outputs.js';
 import { noEchoLeavesOf } from './secret-redaction/noecho-leaves.js';
 import { rebuildableLeaves } from './secret-redaction/masked-sources.js';
@@ -66,12 +68,12 @@ export function recordedAttribute(record: ResourceState, attribute: string): unk
  */
 export function nestedOutputGiver(
   resources: Readonly<Record<string, ResourceState>>,
-  referenceText: (row: string, attribute: string) => unknown
+  sources: MaskedInputSources | undefined
 ): (row: string, attribute: string) => boolean {
   return (row, attribute) =>
     (Object.hasOwn(resources, row) &&
       rebuildableLeaves(resources[row]!, attribute) !== undefined) ||
-    referenceText(row, attribute) !== undefined;
+    (sources !== undefined && referenceTextOfOutput(row, attribute, sources) !== undefined);
 }
 
 /**

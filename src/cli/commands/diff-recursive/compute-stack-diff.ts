@@ -23,6 +23,7 @@ import {
   carryLogOnlyValues,
   type RecordedSecretValues,
   noEchoOutputsComparison,
+  outputValuesOf,
 } from '../../../deployment/secret-redaction.js';
 import type {
   CrossStackRead,
@@ -50,7 +51,6 @@ import {
   readsOtherInputs,
   type MaskedInputSources,
 } from '../../../deployment/masked-property-fingerprints.js';
-import { referenceTextOfOutput } from '../../../deployment/masked-property-fingerprints/value-text.js';
 import { changeChecks } from './allow-change.js';
 import { nestedOutputGiver } from '../../../deployment/nested-output-reads.js';
 import { movedPermissionReads, withoutInputs } from './moved-permissions.js';
@@ -94,7 +94,7 @@ import { previewOrphanSplice } from './orphan-splice.js';
 import { outputChangesAfterResolutionFailure } from './outputs-failure.js';
 import { trustedResourceNames } from './trust.js';
 import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
-import { createSecretReaders, readsNewSecret } from './secret-readers.js';
+import { createSecretReaders } from './secret-readers.js';
 import { namingJudges, recordNoEchoParameterNeedles } from './naming-judges.js';
 import { maskedForDisplay } from './masked-for-display.js';
 import { healerUnderRecordPrintingBag } from './child-parameters.js';
@@ -415,11 +415,9 @@ async function stackDiffOf(
         ...(attributeHealer && { attributeHealer }),
       };
       try {
-        const resolved = await intrinsicResolver.resolve(value, context);
-        await classifyPassedSsmTokens(resolved, secretTokens, (token) =>
-          intrinsicResolver.resolve(token, context)
+        return await classifyPassedSsmTokens(value, secretTokens, (node) =>
+          intrinsicResolver.resolve(node, context)
         );
-        return resolved;
       } catch (error) {
         const {
           movedInputs: _moved,
@@ -736,17 +734,6 @@ async function stackDiffOf(
   const flagRefusalsBlock =
     options.preflight?.withoutFlags === true && deployRunsPreflight({ ...options, ssmNameHeal });
   const uncertainRefusals = new Set<string>();
-  const resolveForRedactedReads = (
-    node: unknown,
-    reads: RedactedAttributeRead[]
-  ): Promise<unknown> =>
-    resolveRecordingInto(
-      new Map(),
-      undefined,
-      undefined,
-      reads,
-      producerStatesFrom(crossStackReads, stateBackend)
-    )(node);
   for (const reason of await deployRefusalWarnings(changes, stateForDiff.resources, {
     ...(flagRefusalsBlock && {
       uncertain: uncertainRefusals,
@@ -761,12 +748,11 @@ async function stackDiffOf(
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
     knownConditions,
     parameters: mergedParameters,
-    givesOutput: nestedOutputGiver(
-      stateForDiff.resources,
-      (row, attribute) =>
-        maskedInputs.sources && referenceTextOfOutput(row, attribute, maskedInputs.sources)
-    ),
-    resolveForRedactedReads,
+    givesOutput: nestedOutputGiver(stateForDiff.resources, maskedInputs.sources),
+    resolveForRedactedReads: (node, reads) => {
+      const producers = producerStatesFrom(crossStackReads, stateBackend);
+      return resolveRecordingInto(new Map(), undefined, undefined, reads, producers)(node);
+    },
   })) {
     const certain = flagRefusalsBlock && !uncertainRefusals.has(reason);
     const flagged = certain
@@ -827,13 +813,7 @@ async function stackDiffOf(
     (!everyConditionKnown && templateHasSecretDynamicReference(template));
   // An output served by a `NoEcho` source persists as `***`, so compare it as `***` on both sides;
   // an unchanged one is no change.
-  const outputTemplateValues: Record<string, unknown> = Object.create(null) as Record<
-    string,
-    unknown
-  >;
-  for (const [name, definition] of Object.entries(effectiveTemplate.Outputs ?? {})) {
-    outputTemplateValues[name] = (definition as { Value?: unknown } | undefined)?.Value;
-  }
+  const outputTemplateValues = outputValuesOf(effectiveTemplate);
   const compareNoEchoOutputs = noEchoOutputsComparison(outputTemplateValues, {
     parameters: noEchoParametersOf(effectiveTemplate),
     attributeIsNoEcho: recordDeclaresNoEchoAttribute,
@@ -940,7 +920,6 @@ async function stackDiffOf(
   for (const reason of removedReads) warnOfRefusal(logger, stackName, printing.mask(reason));
 
   const printingSecrets = printing.corpus();
-  const readsSecured = readsNewSecret(changes, secretTokens);
   const shown = maskedForDisplay({
     changes,
     outputChanges,
@@ -950,7 +929,7 @@ async function stackDiffOf(
     // The logger would mask the refusals that otherwise warn; its needles are gone once they print.
     maskLine: options.preflight?.withoutFlags ? currentLogLineMasker() : undefined,
     secretTokens,
-    holdsSecret: (value) => secretReaders.holds(value) || readsSecured(value),
+    holdsSecret: secretReaders.holds,
   });
 
   return {

@@ -8,6 +8,7 @@ import {
   maskOutputChangeForDisplay,
   maskResourceChangeForDisplay,
 } from './printing.js';
+import { readsNewSecret } from './secret-readers.js';
 
 interface Shown {
   changes: Map<string, ResourceChange>;
@@ -28,19 +29,21 @@ export function maskedForDisplay({
 }: Shown & {
   printing: ReturnType<typeof createDiffPrintingMasker>;
   maskLine: MaskerFn | undefined;
-  secretTokens: Parameters<typeof maskResourceChangeForDisplay>[2];
-  holdsSecret: Parameters<typeof maskResourceChangeForDisplay>[3];
+  secretTokens: ReadonlySet<string>;
+  holdsSecret: (value: unknown) => boolean;
 }): Shown {
   let shownBlocking = blocking;
   let shownDeployRefusals = deployRefusals;
   // Before the sanitizing below, which can break a needle, and again after it.
   if (maskLine) shownBlocking = shownBlocking.map(maskLine);
   const mask: MaskerFn = printing.mask;
+  const readsSecured = readsNewSecret(changes, secretTokens);
+  const secret = (value: unknown): boolean => holdsSecret(value) || readsSecured(value);
   // Always: a record can hold a secret in the clear that this diff never looked up.
   const shownChanges = new Map(
     [...changes].map(([logicalId, change]) => [
       logicalId,
-      maskResourceChangeForDisplay(change, mask, secretTokens, holdsSecret),
+      maskResourceChangeForDisplay(change, mask, secretTokens, secret),
     ])
   );
   const nameCorpus = printingCorpusOf(printing.maskCorpus());

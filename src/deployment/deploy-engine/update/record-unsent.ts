@@ -27,11 +27,9 @@ import { stampRepairedKeys } from './repeated-secret-repair.js';
 /** What a run that proved everything unchanged still records. */
 export interface UnsentUpdate {
   logicalId: string;
-  change: ResourceChange;
   record: ResourceState;
   stateResources: Record<string, ResourceState>;
   desiredProps: Record<string, unknown>;
-  template: CloudFormationTemplate | undefined;
   /** Properties written another way that hold the value sent before. */
   sentAgain: ReadonlySet<string>;
   provenanceUnchanged: Parameters<typeof withRefreshedReadVersions>[1];

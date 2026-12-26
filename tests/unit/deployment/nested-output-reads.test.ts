@@ -7,6 +7,10 @@ const MASK = '***';
 const NESTED = 'AWS::CloudFormation::Stack';
 const record = (resourceType: string, attributes: Record<string, unknown> = {}): ResourceState =>
   ({ physicalId: 'id', resourceType, properties: {}, attributes }) as never;
+const rebuildable: ResourceState = {
+  ...record(NESTED, { 'Outputs.Out': MASK }),
+  maskedSources: [{ path: ['attributes', 'Outputs.Out'], source: { ref: '{{resolve:secretsmanager:s}}', version: 'v' } }],
+};
 const getAtt = (id: string, name: string): unknown => ({ 'Fn::GetAtt': [id, name] });
 
 describe('a reader of a nested stack output the record holds masked', () => {
@@ -26,7 +30,10 @@ describe('a reader of a nested stack output the record holds masked', () => {
     const refused = await findMaskedCrossStackReads({
       changes,
       template,
-      gives: nestedOutputGiver(resources, (row) => (given.includes(row) ? 'text' : undefined)),
+      gives: nestedOutputGiver(
+        { ...resources, ...Object.fromEntries(given.map((id) => [id, rebuildable])) },
+        undefined
+      ),
       resolve: async (node, reads) => {
         for (const row of rows) {
           if (JSON.stringify(node).includes(row + '.') || JSON.stringify(node).includes(`"${row}"`)) {
