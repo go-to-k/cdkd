@@ -7,7 +7,12 @@ import type { ReplayMoves } from './plan/classify.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { type RolledBackCreate } from '../../state/name-generation.js';
-import { type NewCopyReaders, type ReplayDeferral, settledReadersWhy } from './replay-scope.js';
+import {
+  type NewCopyReaders,
+  type ReplayDeferral,
+  settleHeldNewCopy,
+  settledReadersWhy,
+} from './replay-scope.js';
 import {
   newMovedIdCleanupQueue,
   runMovedIdCleanups,
@@ -220,6 +225,7 @@ export async function replayRollbackUnbound(
   const keptForReaders = new Set<CompletedOperation>();
   const settledSkips = new Set<CompletedOperation>();
   const settledLostIds = new Set<string>();
+  const settledHeldIds = new Set<string>();
   // `--orphan`ed ops are never reverted, so they count as readers of every copy they name, from
   // the first step.
   const orphanedReaders = new Map(options.orphanedReaders ?? []);
@@ -443,6 +449,10 @@ export async function replayRollbackUnbound(
           operations
         );
         if (settled) settledLostIds.add(op.logicalId);
+        else if (settleHeldNewCopy(error, op, { ctx, stackName, result })) {
+          settledHeldIds.add(op.logicalId);
+          return true;
+        }
         return settled;
       },
       discardedProducers
@@ -456,7 +466,7 @@ export async function replayRollbackUnbound(
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (result.failures > failuresBefore) failedReverts.add(op);
-      if (settledLostIds.has(op.logicalId)) {
+      if (settledLostIds.has(op.logicalId) || settledHeldIds.has(op.logicalId)) {
         supersededSkips.add(op);
         settledSkips.add(op);
       }
@@ -468,12 +478,8 @@ export async function replayRollbackUnbound(
         );
       }
       if (keptForReaders.has(op)) supersededSkips.add(op);
-      // A refusal leaves the record as it was: nothing moved.
-      if (
-        reverses &&
-        op.oldDeletedBeforeCreate === true &&
-        stateResources[op.logicalId] !== forwardRecord
-      ) {
+      // A held reversal sent nothing: no reader moves.
+      if (reverses && op.oldDeletedBeforeCreate === true && !settledHeldIds.has(op.logicalId)) {
         await repointReaders(op, undefined);
       }
     } else {

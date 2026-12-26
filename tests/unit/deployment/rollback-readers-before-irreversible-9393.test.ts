@@ -89,7 +89,7 @@ describe('a two-step reversal whose new copy cannot be listed (#9393)', () => {
 
 describe('a delete-first reversal under a kept chain (#9393)', () => {
   for (const unlistable of [false, true]) {
-    it(`waits for the created resource reading it, and refuses once that one is kept (unlistable: ${unlistable})`, async () => {
+    it(`waits for the created resource reading it, and holds once that one is kept (unlistable: ${unlistable})`, async () => {
       const run = await runScenario({
         arm: 'create',
         source: 'loaded',
@@ -102,9 +102,12 @@ describe('a delete-first reversal under a kept chain (#9393)', () => {
       expect(run.deleted).toEqual([]);
       expect(run.state['T']?.physicalId).toBe(T_NEW);
       expect(run.state['A']?.physicalId).toBe('a-new');
+      // T stays kept on every re-run: the reversal ends settled, naming `cdkd deploy`.
+      expect(run.result.failures).toBe(0);
+      expect(run.result.skipped).toBe(1);
       expect(run.warnings).toContainEqual(
         expect.stringContaining(
-          'Not reversing the replacement of A: T, which this rollback keeps in state, still uses its new resource (a-new)'
+          "not reversing the replacement of A: T, which this rollback keeps in state, still uses its new resource (a-new), which this reversal cannot keep, so it is left as the deploy made it. Run 'cdkd deploy S' to re-converge it."
         )
       );
       // Nothing was re-created, so no reader is pointed at a new id.
@@ -125,20 +128,21 @@ describe('a delete-first reversal under a kept chain (#9393)', () => {
     expect(run.deleted).toEqual([]);
     expect(run.state['A']?.properties).toEqual({ DisplayName: 'a-new' });
     expect(run.warnings).toContainEqual(
-      expect.stringContaining('Not reversing the replacement of A: T, which this rollback keeps in state')
+      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
     );
   });
 
   it('names the way out a nested revert has, not --orphan', async () => {
     const run = await runScenario({
-      arm: 'create',
+      arm: 'inline',
       source: 'loaded',
-      shape: 'unheld',
+      shape: 'settled',
       automatic: false,
-      targetReadsReplaced: 'delete-first',
+      deleteFirst: true,
+      failingCreatedReader: true,
       nested: true,
     });
-    const refusal = run.warnings.find((w) => w.includes('Not reversing the replacement of A'));
+    const refusal = run.warnings.find((w) => w.includes('Not reversing the replacement of T'));
     expect(refusal).toContain('where cdkd rollback --orphan cannot reach it');
     expect(refusal).not.toContain('re-run with --orphan');
   });

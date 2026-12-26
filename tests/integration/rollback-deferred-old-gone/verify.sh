@@ -238,8 +238,8 @@ aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}" >/dev/null 2>
 grep -qF "keeping created Reader (${READER_NAME}): Listed, whose other copy state keeps for the next deploy to delete, still uses it" <<<"${LRB_FLAT}" ||
   { echo "FAIL: the rollback did not say it keeps Reader for the listed copy (issue #9390)" >&2; exit 1; }
 echo "    OK: Reader kept and recorded while ${LISTED_B} stays listed (rollback rc=${LRB_RC})"
-grep -qF "Not reversing the replacement of ReadRole: Reader, which this rollback keeps in state, still uses its new resource (${READ_ROLE})" <<<"${LRB_FLAT}" ||
-  { echo "FAIL: the rollback did not refuse to reverse ReadRole while it keeps Reader (issue #9393)" >&2; exit 1; }
+grep -qF "not reversing the replacement of ReadRole: Reader, which this rollback keeps in state, still uses its new resource (${READ_ROLE}), which this reversal cannot keep, so it is left as the deploy made it" <<<"${LRB_FLAT}" ||
+  { echo "FAIL: the rollback did not hold ReadRole while it keeps Reader (issue #9393)" >&2; exit 1; }
 [ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text 2>/dev/null)" = "/cdkd-9393/" ] ||
   { echo "FAIL: the rollback deleted the new ReadRole, which the kept Reader names (issue #9393)" >&2; exit 1; }
 [ "$(state_json | jq -r '.resources.ReadRole.properties.Path')" = "/cdkd-9393/" ] ||

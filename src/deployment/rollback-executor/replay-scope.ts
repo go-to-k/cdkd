@@ -14,7 +14,7 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { orphanRemedy, shownLogicalId } from './messages.js';
+import { orphanRemedy, recordRollbackSkip, shownLogicalId } from './messages.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
@@ -190,6 +190,28 @@ export function noteRolledBackCreate(
   scope.onRolledBackCreate?.(create);
 }
 
+const ROLLBACK_NEW_COPY_HELD = 'ROLLBACK_NEW_COPY_HELD';
+
+/** Settles a refusal no re-run can change: warns, counts a skip, and lets the replay go on. */
+export function settleHeldNewCopy(
+  error: unknown,
+  op: CompletedOperation,
+  scope: {
+    ctx: RollbackExecutorContext;
+    stackName: string;
+    result: RollbackReplayResult;
+  }
+): boolean {
+  if (!(error instanceof CdkdError) || error.code !== ROLLBACK_NEW_COPY_HELD) return false;
+  scope.ctx.logger.warn(error.message);
+  recordRollbackSkip(
+    { ...scope, mask: (t) => t },
+    op,
+    'A copy the rollback keeps still uses its new resource, so the replacement is left as the deploy made it.'
+  );
+  return true;
+}
+
 export function refuseRemovingOrphanReadersCopy(
   s: ReplayOpScope,
   current: ResourceState,
@@ -213,6 +235,26 @@ export function refuseRemovingOrphanReadersCopy(
   ].sort();
   if (holders.length === 0) return;
   const one = holders.length === 1;
+  // A listed or kept copy stays on every re-run of the rollback: refusing again would never end.
+  const lasting = new Set([...(readers.settledListed ?? []), ...(readers.settledKept ?? [])]);
+  const transient = new Set([
+    ...(readers.settledOrphaned ?? []),
+    ...(readers.settledStarted ?? []),
+    ...(readers.settledHeldKeys ?? []),
+    ...(readers.failedCopies ?? []),
+  ]);
+  if (holders.every((id) => lasting.has(id) && !transient.has(id))) {
+    throw markNonRetryable(
+      new CdkdError(
+        safeMsg`  Rollback: not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +
+          safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...readers, settled: holders })}, ` +
+          safeMsg`still ${one ? 'uses' : 'use'} its new resource (${s.mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}), ` +
+          `which this reversal cannot keep, so it is left as the deploy made it. ` +
+          safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', s.stackName))} to re-converge it.`,
+        ROLLBACK_NEW_COPY_HELD
+      )
+    );
+  }
   throw markNonRetryable(
     new CdkdError(
       safeMsg`Not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +
