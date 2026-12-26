@@ -89,6 +89,7 @@ import {
   type LateExportWatch,
   type UnmovedExport,
 } from '../../export-change-guard.js';
+import { sentOutputTexts } from '../../sent-output-texts.js';
 import { scanActiveConsumers } from '../../../state/active-import-consumers.js';
 import { ExportInUseError } from '../../../utils/error-handler.js';
 import type { InUseExportChange } from '../../../utils/error-handler.js';
@@ -568,6 +569,24 @@ async function refuseInUseExportChanges(
     resolve: (value) => engine.resolver.resolve(value, diffResolverContext),
     replaces,
     legacyMaskedReads,
+    sentTexts: (value, owners) =>
+      sentOutputTexts(
+        {
+          engine,
+          template: effectiveTemplate,
+          conditions,
+          changes,
+          resources: currentState.resources,
+          context: diffResolverContext,
+        },
+        value,
+        owners
+      ),
+    unproven: (name) => {
+      engine.logger.warn(
+        safeMsg`Export ${name} was published by an older cdkd that kept its secret in state, and nothing shows whether it is still what the stack gives. It is treated as unchanged. If a stack that imports it should follow, change a property of that stack's reader.`
+      );
+    },
   });
   const deferrable = deferralIsReversible(changes, replaces, {
     replaceFlag: engine.options.replace === true || engine.options.forceStatefulRecreation === true,

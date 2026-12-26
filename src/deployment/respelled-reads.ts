@@ -23,6 +23,7 @@ import {
 import {
   attributeParts,
   builtParts,
+  crossStackNodes,
   holdsSecretPart,
   propertyParts,
   secretsRead,
@@ -180,18 +181,28 @@ async function compare(
   if (hides(stored) && !(mentionsMask(shown) && referenceTokensIn(shown).size === 0)) {
     return 'other';
   }
+  const built = builtParts(node, {
+    records: input.resources,
+    outputs: await outputsRead(input, node),
+  });
+  if (built !== undefined && !holdsSecretPart(built)) {
+    // Public text cut from a secret: the producer hides it, and so does the plan.
+    if (built.join('') !== stored || !readsAcrossStacks(node)) return 'other';
+    await respell(input, logicalId, key, node, { value: stored, secrets: new Map() }, shown);
+    return 'same';
+  }
   const now = await input.read?.(structuredClone(node)).catch(() => undefined);
+  const wanted = await producerSecrets(input, node);
   // Without what it was built from, the value itself is the only evidence: it stays.
   if (
     now !== undefined &&
     secretsIn(now).size > 0 &&
     isDeepStrictEqual(now.value, sentText(input, logicalId, stored, now))
   ) {
-    await respell(input, logicalId, key, node, now);
+    await respell(input, logicalId, key, node, now, shown);
     await nameProducerSources(input, node);
     return 'same';
   }
-  const wanted = await producerSecrets(input, node);
   // Nothing says what the producer holds, as where an older cdkd masked it too.
   if (wanted.size === 0 && !(await input.hidesUnsourced?.(node))) return 'other';
   if (now !== undefined && !mentionsMask(now.value)) {
@@ -201,12 +212,21 @@ async function compare(
   }
   // A diff reads no secret to compare with: it lists the reader, and the deploy decides.
   if (input.read === undefined) return 'other';
-  // Text around the secret that differs is a change of its own, and a producer of this stack may
-  // be updated by this very run.
+  // Text around the secret that differs is a change of its own, and so is a producer of this stack
+  // that this very run updates.
   const alike = JSON.stringify(node).includes('"Fn::Split"') || mayStandFor(shown, stored);
-  if (!alike || !readsAcrossStacks(node)) return 'other';
+  if (!alike) return 'other';
+  // In this stack the value itself stays the evidence where nothing can stand in for it.
+  if (!readsAcrossStacks(node) && (!built || (await updatesProducer(input, node)))) return 'other';
+  const [unread, wayOut] =
+    wanted.size > 0
+      ? ['the version of the secret it was built from', 'edit the property in the template']
+      : [
+          'what it was built from',
+          'change a property of the resource that its stack reads it from, and deploy that stack',
+        ];
   input.warn(
-    safeMsg`${logicalId}: ${key} reads a value that holds a secret. An older cdkd recorded the value itself, and ${wanted.size > 0 ? 'the version of the secret it was built from' : 'what it was built from'} cannot be read any more, so it is treated as unchanged and not sent. To send the value of today, edit the property in the template.`
+    safeMsg`${logicalId}: ${key} reads a value that holds a secret. An older cdkd recorded the value itself, and ${unread} cannot be read any more, so it is treated as unchanged and not sent. To send the value of today, ${wayOut}.`
   );
   const record = input.resources[logicalId]!;
   const spelled = {
@@ -217,8 +237,20 @@ async function compare(
   const next = mentionsMask(shown)
     ? ((await input.recorded?.(spelled, logicalId, key)) ?? spelled)
     : spelled;
-  // The mark keeps the doubt for the next deploy: the record no longer shows the value sent.
-  input.resources[logicalId] = withSecretResends(next, new Map([[key, { move: 'unknown' }]]));
+  // With what the producer names, the next deploy compares versions. Without it a mark keeps the
+  // doubt: the record no longer shows the value sent.
+  input.resources[logicalId] =
+    built !== undefined && shown === SECRET_MASK
+      ? ({
+          ...next,
+          maskedSources: [
+            ...maskedSourcesOf(next).filter(
+              ({ path }) => path[0] !== 'properties' || path[1] !== key
+            ),
+            { path: ['properties', key], source: [...built] },
+          ],
+        } as ResourceState)
+      : withSecretResends(next, new Map([[key, { move: 'unknown' }]]));
   return 'same';
 }
 
@@ -270,6 +302,45 @@ function withoutCopiesOf(record: ResourceState, stored: unknown): Partial<Resour
   };
 }
 
+/** Whether the template gives a resource of this stack that `node` reads other text than its record. */
+async function updatesProducer(
+  { resources, template, conditions, resolve }: RespelledReadsInput,
+  node: unknown
+): Promise<boolean> {
+  const targets = new Set<string>();
+  eachAttributeRead(node, (target) => targets.add(target));
+  for (const target of targets) {
+    const recorded = Object.hasOwn(resources, target) ? resources[target]?.properties : undefined;
+    const declared = template.Resources?.[target]?.Properties ?? {};
+    if (!recorded || Object.keys(recorded).some((name) => !Object.hasOwn(declared, name))) {
+      return true;
+    }
+    for (const [name, written] of Object.entries(declared)) {
+      const now = await resolve(structuredClone(takenFnIfArms(written, conditions ?? {}))).catch(
+        () => undefined
+      );
+      const stored = recorded[name];
+      if (isDeepStrictEqual(now, stored) || (hides(stored) && (isUnread(now) || hides(now)))) {
+        continue;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+/** What each other stack says that its output is built from, by the text of the read. */
+async function outputsRead(
+  { outputSources }: RespelledReadsInput,
+  node: unknown
+): Promise<ReadonlyMap<string, readonly MaskedSource[]>> {
+  const out = new Map<string, readonly MaskedSource[]>();
+  for (const read of crossStackNodes(node)) {
+    out.set(JSON.stringify(read), (await outputSources?.(read)) ?? []);
+  }
+  return out;
+}
+
 /** The secrets, each with its version, that the producers' records name. */
 async function producerSecrets(
   { resources, outputSources }: RespelledReadsInput,
@@ -306,7 +377,8 @@ async function respell(
   logicalId: string,
   key: string,
   node: unknown,
-  { value, secrets }: { value: unknown; secrets: RecordedSecretValues }
+  { value, secrets }: { value: unknown; secrets: RecordedSecretValues },
+  shown: unknown
 ): Promise<void> {
   const record = input.resources[logicalId]!;
   const redacted = redactForState(
@@ -323,7 +395,7 @@ async function respell(
     const spelled = redactForState(text, { provenance: 'value-scan', secrets });
     return referenceTokensIn(spelled).size > 0 && !mentionsMask(spelled) ? spelled : SECRET_MASK;
   };
-  const spelled = eachText(redacted[key], (text, path) => {
+  const given = eachText(redacted[key], (text, path) => {
     if (mentionsMask(text)) return SECRET_MASK;
     const sent = path.reduce<unknown>((at, name) => (at as Record<string, unknown>)[name], value);
     if (typeof sent !== 'string') return text;
@@ -333,6 +405,7 @@ async function respell(
     );
     return (!hides(text) || !named) && comparableSourceOf(sent, secrets) ? SECRET_MASK : text;
   });
+  const spelled = secretsIn({ value, secrets }).size > 0 ? given : shown;
   const raw = { ...record, properties: { ...record.properties, [key]: value } } as ResourceState;
   const copies = (bag: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
     bag &&

@@ -248,7 +248,7 @@ export async function provisionUpdate(
     logicalId,
     record: currentResource,
     stateResources,
-    desiredProps,
+    resolved,
     sentAgain: resolved.sentAgain,
     newlyHidden,
     provenanceUnchanged,

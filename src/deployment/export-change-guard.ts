@@ -32,7 +32,12 @@ import { importableOutputKeys } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { producerRecordKey } from '../state/record-keys.js';
 import { SECRET_MASK } from './secret-redaction/pairs.js';
-import { holdsUnsourcedProperty, isHiddenUnsourced } from './secret-redaction/masked-sources.js';
+import {
+  holdsUnsourcedProperty,
+  isHiddenUnsourced,
+  maskedTextFits,
+} from './secret-redaction/masked-sources.js';
+import { referenceTokensIn } from './reference-provenance-record.js';
 import { cutsPastTheFirst } from './moved-source-reads.js';
 import type { ResourceChange, StackState } from '../types/state.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
@@ -88,6 +93,8 @@ export async function findAffectedExports({
   replaces,
   legacyMaskedReads,
   unmoved,
+  sentTexts,
+  unproven,
 }: {
   template: CloudFormationTemplate;
   conditions: Record<string, boolean>;
@@ -100,6 +107,13 @@ export async function findAffectedExports({
   legacyMaskedReads?: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
   /** Filled with every export not reported as `changed` or `removed`. */
   unmoved?: UnmovedExport[];
+  /** What an output that reads `owners` can give after this deploy, with its secrets shown: `undefined` without any. */
+  sentTexts?: (
+    value: unknown,
+    owners: Iterable<string>
+  ) => Promise<ReadonlySet<unknown> | undefined>;
+  /** Told of each export published in the clear that nothing proves unmoved. */
+  unproven?: (exportName: string) => void;
 }): Promise<AffectedExport[]> {
   const published = importableOutputKeys(currentState);
   if (published.length === 0) return [];
@@ -151,8 +165,10 @@ export async function findAffectedExports({
         takenFnIfArms(template.Resources?.[id]?.Properties, conditions) as
           | Record<string, unknown>
           | undefined,
-      isHiddenUnsourced(currentState, exportName)
+      isHiddenUnsourced(currentState, exportName),
+      sentTexts
     );
+    if (compared.unproven) unproven?.(exportName);
     if (verdict !== 'changed') {
       unmoved?.push({
         exportName,
@@ -185,6 +201,7 @@ export async function findAffectedExports({
 
 interface Compared {
   equal: boolean;
+  unproven?: boolean;
   versionsOnly?: boolean;
   oneWay?: boolean;
   upstreamOnly?: boolean;
@@ -204,7 +221,8 @@ async function valueMayChange(
   parts: readonly MaskedSource[] | undefined,
   propertiesOf: ExportPlan['propertiesOf'],
   /** Published as `***` with nothing that says what it is built from. */
-  hidden: boolean
+  hidden: boolean,
+  sentTexts: Parameters<typeof findAffectedExports>[0]['sentTexts']
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
@@ -303,7 +321,18 @@ async function valueMayChange(
       resolve
     );
   } catch {
-    return touchesChangedResource ? 'changed' : 'unchanged';
+    desired = undefined;
+  }
+  if (hidesPublished(desired, publishedValue, read)) {
+    const sent = await sentTexts?.(read, refs.keys());
+    if (sent?.has(publishedValue)) {
+      compared.equal = true;
+      return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
+    }
+    if (sent !== undefined && !touchesChangedResource) {
+      compared.unproven = true;
+      return 'unchanged';
+    }
   }
   // The cut of a mask says nothing about a value that an older cdkd published in the clear.
   if (desired === undefined || (mentionsMask(desired) && cutsPastTheFirst(read)))
@@ -320,6 +349,21 @@ async function valueMayChange(
   if (!isDeepStrictEqual(desired, publishedValue)) return 'changed';
   compared.equal = true;
   return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
+}
+
+/** Whether `published` may be the text that `desired` hides: an older cdkd showed it. */
+function hidesPublished(desired: unknown, published: unknown, read: unknown): boolean {
+  if (typeof published !== 'string' || mentionsMask(published)) return false;
+  if (valueMentionsDynamicReference(published)) return false;
+  if (desired === undefined) return true;
+  if (typeof desired !== 'string') return valueMentionsDynamicReference(desired);
+  if (!mentionsMask(desired) && !valueMentionsDynamicReference(desired)) return false;
+  if (cutsPastTheFirst(read)) return true;
+  const hidden = [...referenceTokensIn(desired)].reduce(
+    (text, token) => text.split(token).join(SECRET_MASK),
+    desired
+  );
+  return maskedTextFits(hidden, published);
 }
 
 function onlyTheMaskMoved(

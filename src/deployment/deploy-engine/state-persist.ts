@@ -472,18 +472,28 @@ export function outputMaskedSourcesOfRun(
   const values = outputsRun.outputsTemplateSource;
   const unknown = outputsOfUnknownVersion(resources, values);
   const other = outputsOfOtherVersion(sources, resources, values);
-  if (unknown.size === 0 && other.size === 0) return built && sources;
   // An older record names the value that was sent, in the clear.
   const known = ({ path: [name] }: (typeof sources)[number]): boolean =>
     !other.has(String(name)) &&
     (!unknown.has(String(name)) || baseline?.outputs?.[String(name)] === resolved[String(name)]);
-  const kept = sources.filter(known);
-  const unsourced = [...unknown].filter(
+  // A producer without a recipe is as an older cdkd left it, so an output it does not move keeps
+  // what an earlier run proved.
+  const proven = (baseline?.outputMaskedSources ?? []).filter(
+    ({ path: [name] }) =>
+      unknown.has(String(name)) && baseline?.outputs?.[String(name)] === redacted[String(name)]
+  );
+  const kept = [
+    ...sources.filter(
+      (entry) => known(entry) && !proven.some(({ path }) => path[0] === entry.path[0])
+    ),
+    ...proven,
+  ];
+  const unsourced = Object.keys(redacted).filter(
     (name) => isMaskLeaf(redacted[name]) && !kept.some(({ path }) => path[0] === name)
   );
   const hidden = outputsHiddenUnsourced(new Set(unsourced), resources, values, baseline);
-  return hidden.length === 0
-    ? built && kept
+  return hidden.length + proven.length === 0
+    ? built && (unknown.size === 0 && other.size === 0 ? sources : kept)
     : [...kept, ...hidden].sort((a, b) =>
         JSON.stringify(a.path) < JSON.stringify(b.path) ? -1 : 1
       );

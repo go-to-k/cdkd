@@ -116,6 +116,8 @@ export async function reresolveCrossStackValue(
     if (rebuilt !== undefined) return rebuilt.value;
     // `cdkd diff` reads no secret; the deploy rebuilds the value from the same record.
     if (leaves !== undefined && context.skipDynamicReferences === true) return value;
+    const noted = sourceKey === undefined ? undefined : context.crossStackReads?.get(sourceKey);
+    if (noted !== undefined) noted.unread = true;
     if (context.redactedAttributeReads !== undefined) {
       // Mask `origin` before the dedup, which compares `display`. No `logicalId` on purpose: `cdkd
       // import` here cannot reach the producer's record.

@@ -14,7 +14,7 @@ import {
   valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
 import { runAgainForOwed, withSecretResends } from '../secret-resends.js';
-import { hiddenMovesOf } from './secret-moves.js';
+import { hiddenMoves } from './restored-producers.js';
 import { deepEqual } from './plan/classify.js';
 import {
   holdsReplayValues,
@@ -60,7 +60,7 @@ export class RevertWriteMarks {
       const hidden = [
         ...hiddenPropertyMoves(previous, record),
         ...(holds === 'all' || holdsReplayValues(holds, op.logicalId)
-          ? hiddenMovesOf(op).map(([key]) => key)
+          ? hiddenMoves(op, record)
           : []),
       ];
       this.movesSecret ||=

@@ -2,8 +2,9 @@ import type { ResourceState } from '../../types/state.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
 import { withSecretResends } from '../secret-resends.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
-import { hiddenMovesOf, type JournaledSecretMove } from './secret-moves.js';
+import type { JournaledSecretMove } from './secret-moves.js';
 import { maskedPropertyFingerprintsOf } from '../masked-property-fingerprints.js';
+import { comparableSourcesOf, hiddenPropertyMoves } from '../secret-redaction/masked-sources.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 import {
   holdsMaskLeaf,
@@ -27,7 +28,7 @@ export function restoredProducers(
     ops.flatMap((op) => {
       const { logicalId, changeType, previousState } = op;
       return changeType === 'UPDATE' &&
-        (putBack.has(logicalId) || hiddenMovesOf(op).length === 0) &&
+        (putBack.has(logicalId) || hiddenMoves(op, before[logicalId]).length === 0) &&
         !holdsNew(op) &&
         previousState !== undefined &&
         Object.hasOwn(resources, logicalId) &&
@@ -64,7 +65,7 @@ export function leavesHiddenMoves(
   ops: readonly CompletedOperation[],
   putBack: ReadonlySet<string> = new Set()
 ): boolean {
-  return ops.some((op) => hiddenMovesOf(op).length > 0 && !putBack.has(op.logicalId));
+  return ops.some((op) => hiddenMoves(op).length > 0 && !putBack.has(op.logicalId));
 }
 
 /**
@@ -96,7 +97,8 @@ export function markUnrevertedReaders(
       movesOf(op, before[logicalId]).flatMap(([key, how]): Array<[string, SecretResend]> => {
         if (!revertedKeys(key)) {
           // The record shows the earlier text again, and AWS still holds what the new one gave.
-          const textPutBack = how === 'written' && record !== before[logicalId];
+          const textPutBack =
+            (how === 'written' || op.secretMoves === undefined) && record !== before[logicalId];
           return anyRestored || textPutBack ? [[key, { move: 'unknown' }]] : [];
         }
         if (how === 'written') return [];
@@ -138,22 +140,54 @@ export function markLeftAsHeld(
   return withSecretResends(
     record,
     movesOf(op, deployed).flatMap(([key, how]): Array<[string, SecretResend]> =>
-      left.has(key) && (how === 'written' || reads) ? [[key, { move: 'unknown' }]] : []
+      left.has(key) && (how === 'written' || op.secretMoves === undefined || reads)
+        ? [[key, { move: 'unknown' }]]
+        : []
     )
   );
 }
 
-/** The journal of an older cdkd names no moved property; the saved records then tell. */
+/**
+ * The journal of an older cdkd names no moved property. The records then tell which text moved, and
+ * a mask that nothing proves unmoved may have: that cdkd names no secret version behind it.
+ */
 function movesOf(
   op: CompletedOperation,
   after: ResourceState | undefined
 ): Array<[string, JournaledSecretMove]> {
   if (op.secretMoves !== undefined) return Object.entries(op.secretMoves);
-  const earlier = maskedPropertyFingerprintsOf(op.previousState ?? {});
-  return [...maskedPropertyFingerprintsOf(after ?? {})].flatMap(([key, text]) =>
-    earlier.has(key) && earlier.get(key) !== text ? [[key, 'written']] : []
+  if (op.changeType !== 'UPDATE' || op.previousState === undefined) return [];
+  const earlier = maskedPropertyFingerprintsOf(op.previousState);
+  const now = maskedPropertyFingerprintsOf(after ?? {});
+  const versions = new Set(after === undefined ? [] : hiddenPropertyMoves(op.previousState, after));
+  return Object.entries(op.previousState.properties ?? {}).flatMap(
+    ([key, value]): Array<[string, JournaledSecretMove]> => {
+      const text = now.get(key);
+      if (text !== undefined && earlier.has(key) && earlier.get(key) !== text) {
+        return [[key, 'written']];
+      }
+      const unproven =
+        holdsMaskLeaf(value) &&
+        (after === undefined || !sameSources(op.previousState!, after, key));
+      return unproven || versions.has(key) ? [[key, 'unknown']] : [];
+    }
   );
 }
+
+/** Whether both records say what each mask in the property `key` stands for, and it is the same. */
+function sameSources(before: ResourceState, after: ResourceState, key: string): boolean {
+  const of = (record: ResourceState): string =>
+    JSON.stringify(
+      comparableSourcesOf(record).filter(
+        ({ path }) => path[0] === 'properties' && String(path[1]) === key
+      )
+    );
+  return of(before) !== '[]' && of(before) === of(after);
+}
+
+/** Those of the moves that two equal records do not show. */
+export const hiddenMoves = (op: CompletedOperation, after?: ResourceState): string[] =>
+  movesOf(op, after).flatMap(([key, how]) => (how === 'written' ? [] : [key]));
 
 /** The marks for what this update sent and its rollback could not show as put back. */
 export function unrevertedMoves(op: CompletedOperation): Array<[string, SecretResend]> {

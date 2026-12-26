@@ -486,6 +486,26 @@ export function withMaskedSources<T extends Attributed>(
   return (next.length === 0 ? rest : { ...rest, maskedSources: next }) as T;
 }
 
+/** `record`, whose masked `keys` hold what `sent` shows, with what this run builds them from. */
+export function withPropertySourcesOf<T extends Attributed>(
+  record: T,
+  sent: Readonly<Record<string, unknown>>,
+  keys: ReadonlySet<string>,
+  secrets: RecordedSecretValues
+): T {
+  const ofKeys = ({ path }: MaskedLeafSource): boolean =>
+    path[0] === 'properties' && keys.has(String(path[1]));
+  const properties = { ...record.properties };
+  for (const key of keys) if (Object.hasOwn(sent, key)) properties[key] = sent[key];
+  const held = maskedSourcesOf(record);
+  const now = maskedSourcesOf(
+    withMaskedSources({ properties }, { properties: record.properties } as Attributed, secrets)
+  ).filter(ofKeys);
+  if (now.length === 0) return record;
+  const taken = (at: Path): boolean => now.some(({ path }) => samePath(path, at));
+  return { ...record, maskedSources: [...held.filter(({ path }) => !taken(path)), ...now] };
+}
+
 type OutputBag = {
   outputs?: Record<string, unknown> | undefined;
   outputMaskedSources?: MaskedLeafSource[] | undefined;
@@ -662,6 +682,15 @@ function knownText(source: MaskedSource): string | undefined {
   }
   if ('cut' in source) return knownText(source.of)?.split(source.cut[0])[source.cut[1]];
   return values.get(referenceKey(source));
+}
+
+/** What the reference `ref` stood for when `record` was sent, where this process read that version. */
+export function plaintextSent(record: Attributed, ref: string): string | undefined {
+  const { versions, region } = record.referenceProvenance?.[ref] ?? {};
+  if (versions?.length !== 1 || typeof versions[0] !== 'string') return undefined;
+  return values.get(
+    referenceKey({ ref, version: versions[0], ...(region !== undefined && { region }) })
+  );
 }
 
 /** The reference versions to read before `before` can be compared with a value of this run. */

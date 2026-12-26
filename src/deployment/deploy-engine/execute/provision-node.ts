@@ -237,9 +237,15 @@ export async function provisionCreateUpdateNode(
       }
       if (before === undefined && now !== undefined) {
         // Its readers were built from a resource that the state no longer names.
-        const readBefore = Object.values(engine.healBaseline).some((record) =>
-          record.dependencies?.includes(logicalId)
-        );
+        // `cdkd orphan` drops the dependency from their records too.
+        const readBefore = Object.keys(engine.healBaseline).some((id) => {
+          const reader = Object.hasOwn(template?.Resources ?? {}, id)
+            ? template!.Resources[id]
+            : undefined;
+          return (
+            reader !== undefined && engine.templateParser.extractReferences(reader).has(logicalId)
+          );
+        });
         if (readBefore) {
           noteSentVerdict(engine, logicalId, new Map(), true);
           engine.secretsRun.attributeMoves.set(logicalId, () => 'unknown');

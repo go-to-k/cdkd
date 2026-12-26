@@ -7,7 +7,7 @@ import { deploySecretCorpora } from '../coerce-resolved.js';
 import { healLegacyLiteralSpellings } from '../legacy-literal-heal.js';
 import { healZonelessDbInstanceRecords } from '../../zoneless-db-instance-heal.js';
 import { healRespelledReads } from '../../respelled-reads.js';
-import type { RecordedSecretValues } from '../../secret-redaction.js';
+import { SECRET_MASK, type RecordedSecretValues } from '../../secret-redaction.js';
 import { withFingerprints } from '../../earlier-comparison.js';
 import { healUnsentReferences } from '../../unsent-reference-heal.js';
 import { settleEarlierInputs } from '../../earlier-masked-inputs.js';
@@ -169,8 +169,12 @@ export async function calculateDeployDiff(
           const secrets: RecordedSecretValues = new Map();
           context.recordedSecretValues = secrets;
           context.stateBackend = stateBackend;
+          const reads = new Map<string, CrossStackRead>();
+          context.crossStackReads = reads;
+          const value = await withLogMuted(() => engine.resolver.resolve(node, context));
+          // A text built from a mask is not the value: a base64 of it does not even show one.
           return {
-            value: await withLogMuted(() => engine.resolver.resolve(node, context)),
+            value: [...reads.values()].some((read) => read.unread) ? SECRET_MASK : value,
             secrets,
           };
         },

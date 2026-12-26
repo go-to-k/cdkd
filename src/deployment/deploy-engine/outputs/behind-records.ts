@@ -6,7 +6,6 @@ import {
   movedParts,
   attributeParts,
   builtParts,
-  cutsPastTheFirst,
   secretsRead,
   splitsText,
 } from '../../moved-source-reads.js';
@@ -106,8 +105,8 @@ export function outputsOfUnknownVersion(
 
 /**
  * The outputs an earlier cdkd recorded in the clear that this run hides without knowing what they
- * are built from, where that cdkd kept the text: it could not cut the mask. For any other its
- * readers are refused, as they were, and so are those of a `NoEcho` value.
+ * are built from: their readers hold the text itself. Those of a `NoEcho` value are refused, as
+ * they were.
  */
 export function outputsHiddenUnsourced(
   names: ReadonlySet<string>,
@@ -115,18 +114,21 @@ export function outputsHiddenUnsourced(
   values: Readonly<Record<string, unknown>>,
   before: PublishedState | undefined
 ): MaskedLeafSource[] {
-  const found = new Set(names);
-  for (const { output, record } of attributeReads(values, {}, resources)) {
-    const noEcho =
-      (record.noEchoLeaves?.length ?? 0) > 0 || (record.noEchoAttributeNames?.length ?? 0) > 0;
-    if (noEcho) found.delete(output);
+  const found = new Set<string>();
+  const noEcho = new Set<string>();
+  for (const { output, record, attribute } of attributeReads(values, {}, resources)) {
+    const recorded = recordedAttribute(record, attribute);
+    if (holdsMaskLeaf(recorded) || referenceTokensIn(recorded).size > 0) found.add(output);
+    if ((record.noEchoLeaves?.length ?? 0) > 0 || (record.noEchoAttributeNames?.length ?? 0) > 0) {
+      noEcho.add(output);
+    }
   }
   return [...found]
     .filter((name) => {
+      if (!names.has(name) || noEcho.has(name)) return false;
       const earlier: unknown = before?.outputs?.[name];
       if (typeof earlier !== 'string') return false;
-      if (mentionsMask(earlier)) return isHiddenUnsourced(before, name);
-      return cutsPastTheFirst(values[name]);
+      return !mentionsMask(earlier) || isHiddenUnsourced(before, name);
     })
     .map((name) => ({ path: [name], source: SECRET_MASK }));
 }

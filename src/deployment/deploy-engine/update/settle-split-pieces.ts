@@ -8,6 +8,7 @@ import {
 import { holdsSplit } from '../../masked-property-fingerprints/split-reads.js';
 import { dynamicReferenceTokens, type RecordedSecretValues } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
+import { plaintextSent } from '../../secret-redaction/masked-sources.js';
 import { tokensIn, tokenVersionKept, tokenVersionMoved } from './legacy-spelling.js';
 import {
   holdsMaskLeaf,
@@ -137,7 +138,9 @@ export function settleSplitPieces(args: {
     // Two masks prove nothing about each other.
     if (!holdsMaskLeaf(record.properties?.[key])) proven.add(key);
     compared[key] = settled(recorded[key], resolvedProps[key], desired[key], {
+      // The producer still holds the version sent, which a rotation leaves behind.
       plaintextOf: (token) =>
+        plaintextSent(record, token) ??
         resolvedPlaintextOf(args.secrets, token) ??
         (inherited === undefined ? undefined : resolvedPlaintextOf(inherited, token)),
       maybeRotated,

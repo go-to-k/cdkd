@@ -175,6 +175,12 @@ function cutParts(parts: Parts, delimiter: string, index: number): Parts | undef
 
 /** What the template value `node` gives, or `undefined` for one that only the resolver knows. */
 export function builtParts(node: unknown, inputs: ReadInputs): Parts | undefined {
+  const written = writtenParts(node, inputs);
+  return written && cutResult(written).parts;
+}
+
+/** The same with each cut of a text that holds a secret kept as a cut, as a record names it. */
+function writtenParts(node: unknown, inputs: ReadInputs): Parts | undefined {
   if (typeof node === 'string') {
     if (!node.includes('{{resolve:')) return partsOf(node);
     if (inputs.versionOf === undefined) return undefined;
@@ -209,13 +215,13 @@ export function builtParts(node: unknown, inputs: ReadInputs): Parts | undefined
     return read?.length === 1 ? partsOf(read[0]!) : undefined;
   }
   if (name === 'Fn::Base64') {
-    const of = builtParts(operand, inputs);
+    const of = writtenParts(operand, inputs);
     return of && [{ base64: [...of] }];
   }
   if (!Array.isArray(operand)) return undefined;
   const [first, second] = operand as unknown[];
   if (name === 'Fn::Join' && typeof first === 'string' && Array.isArray(second)) {
-    const items = second.map((item) => builtParts(item, inputs));
+    const items = second.map((item) => writtenParts(item, inputs));
     if (items.includes(undefined)) return undefined;
     return partsOf(items.flatMap((item, at) => (at === 0 ? [...item!] : [first, ...item!])));
   }
@@ -227,11 +233,13 @@ export function builtParts(node: unknown, inputs: ReadInputs): Parts | undefined
   ) {
     const split = (second as Record<string, unknown>)['Fn::Split'];
     if (!Array.isArray(split) || typeof split[0] !== 'string' || split[0] === '') return undefined;
-    const of = builtParts(split[1], inputs);
+    const of = writtenParts(split[1], inputs);
     if (of === undefined) return undefined;
-    const inSecret = holdsSecretPart(of) && !of.some((p) => isText(p) && p.includes(split[0]));
-    if (inSecret) return [{ cut: [split[0], Number(first)], of: [...of] }];
-    return cutParts(of, split[0], Number(first));
+    const cut: MaskedSource = { cut: [split[0], Number(first)], of: [...of] };
+    if (!holdsSecretPart(of)) return cutParts(of, split[0], Number(first));
+    const text = cutResult(of).parts;
+    const inSecret = !text.some((part) => isText(part) && part.includes(split[0] as string));
+    return inSecret || cutParts(text, split[0], Number(first)) ? [cut] : undefined;
   }
   return undefined;
 }
@@ -300,9 +308,9 @@ function movedByTemplate(
         ? undefined
         : (inside as Record<string | number, unknown>)[step];
     }
-    const built = builtParts(node, { ...inputs, ...(parameters && { parameters }), versionOf });
+    const built = writtenParts(node, { ...inputs, ...(parameters && { parameters }), versionOf });
     if (built !== undefined) {
-      return movedParts(built.map(settled), partsOf(source), splitsText(node));
+      return partsMove(built.map(settled), partsOf(source), splitsText(node)) !== 'same';
     }
     const reads = secretsRead(read.map(settled));
     const text = JSON.stringify(template);
@@ -428,24 +436,41 @@ export function parameterSourcesOf(
   return out;
 }
 
+/** `unknown`: the recipes cannot be compared, which is never taken as unmoved in silence. */
+export type PartsMove = 'same' | 'moved' | 'unknown';
+
+/** Whether two recipes are proven to give different values. */
+export const movedParts = (now: Parts, held: Parts, cuts = false): boolean =>
+  partsMove(now, held, cuts) === 'moved';
+
 /**
- * Whether two recipes are proven to give different values. One value can be written in more than
- * one way (a secret, its pieces with the delimiter between them, a cut of a longer text), so a
- * recipe that only looks different proves nothing.
+ * Whether two recipes give one value. The same value can be written in more than one way (a
+ * secret, its pieces with the delimiter between them, a cut of a longer text), so each cut whose
+ * result the text around the secrets tells is compared by that result.
  */
-export function movedParts(
+export function partsMove(
   now: Parts,
   held: Parts,
   /** The template cuts the value itself: of a secret without the delimiter, a cut is the whole. */
   cuts = false
-): boolean {
-  if (JSON.stringify(now) === JSON.stringify(held)) return false;
+): PartsMove {
+  if (JSON.stringify(now) === JSON.stringify(held)) return 'same';
+  const [is, was] = [cutResult(now), cutResult(held)];
+  const move = resultsMove(is.parts, was.parts, cuts);
+  // A secret that holds the delimiter shifts the pieces after it.
+  return move === 'same' && is.skipped !== was.skipped ? 'unknown' : move;
+}
+
+function resultsMove(now: Parts, held: Parts, cuts: boolean): PartsMove {
+  if (JSON.stringify(now) === JSON.stringify(held)) return 'same';
   const [had, reads, whole] = [secretsRead(held), secretsRead(now), secretsRead(now.filter(sure))];
-  if ([...had].some((read) => !reads.has(read))) return true;
+  if ([...had].some((read) => !reads.has(read))) return 'moved';
   // The text a record withholds may be a secret too short to name.
   const withheld = JSON.stringify([now, held]).includes(SECRET_MASK);
-  if (!withheld && [...whole].some((read) => !had.has(read))) return true;
-  if (now.length !== held.length) return !withheld && !holdsCut(now) && !holdsCut(held);
+  if (!withheld && [...whole].some((read) => !had.has(read))) return 'moved';
+  if (now.length !== held.length) {
+    return !withheld && !holdsCut(now) && !holdsCut(held) ? 'moved' : 'unknown';
+  }
   let otherText = false;
   let undecided = false;
   now.forEach((part, at) => {
@@ -454,14 +479,37 @@ export function movedParts(
     // `***` stands for text that a record withholds.
     if (isText(part) && isText(other)) otherText ||= !maskedTextFits(other, part);
     else if (hasKey(part, 'base64') && hasKey(other, 'base64')) {
-      if (movedParts(partsOf(part.base64), partsOf(other.base64), cuts)) otherText = true;
-      else undecided = true;
+      const inside = partsMove(partsOf(part.base64), partsOf(other.base64), cuts);
+      otherText ||= inside === 'moved';
+      undecided ||= inside === 'unknown';
     } else if (!holdsCut([part]) && !holdsCut([other])) otherText = true;
-    else if (!cuts && JSON.stringify(uncut(part)) === JSON.stringify(uncut(other))) {
-      otherText = true;
-    } else undecided = true;
+    else if (JSON.stringify(uncut(part)) !== JSON.stringify(uncut(other))) undecided = true;
+    // The record names the whole secret where the piece sent was all of it.
+    else if (!cuts || hasKey(other, 'cut')) otherText = true;
   });
-  return otherText && !undecided;
+  if (undecided) return 'unknown';
+  return otherText ? 'moved' : 'same';
+}
+
+/** `parts` with each cut replaced by the piece it takes, where the text around the secrets tells. */
+function cutResult(parts: Parts): { parts: Parts; skipped: string } {
+  // What stands before a piece that a secret may shift.
+  const skipped: MaskedSource[] = [];
+  const reduce = (part: MaskedSource): MaskedSource => {
+    if (hasKey(part, 'base64')) return { base64: partsOf(part.base64).map(reduce) };
+    if (!hasKey(part, 'cut')) return part;
+    const [delimiter, index] = part.cut;
+    const of = partsOf(partsOf(part.of).map(reduce));
+    const cut = { cut: part.cut, of: [...of] };
+    if (JSON.stringify(of).includes(SECRET_MASK)) return cut;
+    if (!of.some((piece) => isText(piece) && piece.includes(delimiter))) return cut;
+    const piece = cutParts(of, delimiter, index);
+    if (piece === undefined) return cut;
+    const before = [...Array(index).keys()].map((at) => [...cutParts(of, delimiter, at)!]);
+    if (before.some(holdsSecretPart)) skipped.push(before);
+    return [...piece];
+  };
+  return { parts: partsOf(parts.map(reduce)), skipped: JSON.stringify(skipped) };
 }
 
 const hasKey = <K extends 'base64' | 'cut'>(

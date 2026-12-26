@@ -4,12 +4,3 @@
  * nothing proves the value unchanged.
  */
 export type JournaledSecretMove = 'written' | 'producer' | 'unknown';
-
-interface JournaledMoves {
-  readonly secretMoves?: Readonly<Record<string, JournaledSecretMove>> | undefined;
-}
-
-/** Those that two equal records do not show. */
-export function hiddenMovesOf(op: JournaledMoves): Array<[string, JournaledSecretMove]> {
-  return Object.entries(op.secretMoves ?? {}).filter(([, how]) => how !== 'written');
-}

@@ -20,6 +20,7 @@ import {
   withSpelledBackfill,
 } from '../../masked-property-fingerprints.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
+import { withPropertySourcesOf } from '../../secret-redaction/masked-sources.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { withSplitTextRecorded } from './settle-split-pieces.js';
 import { stampRepairedKeys } from './repeated-secret-repair.js';
@@ -29,7 +30,8 @@ export interface UnsentUpdate {
   logicalId: string;
   record: ResourceState;
   stateResources: Record<string, ResourceState>;
-  desiredProps: Record<string, unknown>;
+  /** What this run would send, and the secrets in it. */
+  resolved: Pick<ResolvedUpdateInputs, 'desiredProps' | 'resolvedProps' | 'updateSecrets'>;
   /** Properties written another way that hold the value sent before. */
   sentAgain: ReadonlySet<string>;
   /** Recorded in the clear until now: the save masks them. */
@@ -56,7 +58,7 @@ export function recordUnsentUpdate(
     stampRepairedKeys(
       stamped,
       unsent.sentAgain,
-      unsent.desiredProps,
+      unsent.resolved.desiredProps,
       engine.secretsRun.perResourceInputFingerprints.get(logicalId) ?? {},
       unsent.newlyHidden
     );
@@ -64,11 +66,20 @@ export function recordUnsentUpdate(
     stateResources[logicalId] =
       spelled === undefined ? stamped : withSpelledBackfill(stamped, spelled);
   }
+  if (unsent.sentAgain.size > 0) {
+    const { resolvedProps, updateSecrets } = unsent.resolved;
+    stateResources[logicalId] = withPropertySourcesOf(
+      now(),
+      resolvedProps,
+      unsent.sentAgain,
+      updateSecrets
+    );
+  }
   if (judgedSplits.size > 0) {
     stateResources[logicalId] = withSplitTextRecorded(
       now(),
       judgedSplits,
-      unsent.desiredProps,
+      unsent.resolved.desiredProps,
       engine.secretsRun.perResourceInputFingerprints.get(logicalId)
     );
   }

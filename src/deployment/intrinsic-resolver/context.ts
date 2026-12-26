@@ -70,6 +70,8 @@ export interface CrossStackRead {
   outputKey: string;
   carriesToken: boolean;
   masked: boolean;
+  /** Set where the mask itself was served: nothing gave the value under it. */
+  unread?: true;
   state?: import('../../types/state.js').StackState;
 }
 
