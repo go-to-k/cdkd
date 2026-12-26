@@ -156,7 +156,8 @@ export interface Scenario {
 /**
  * The controls: `gone` leaves T no record, `mismatch` a record a later attempt replaced. The others leave T's record on the failed
  * deploy's copy: a CREATE with no journaled id, an UPDATE with no previous state, an in-place
- * revert or a reversal with no previous properties, and a record with no usable id.
+ * revert or a reversal with no previous properties, a record with no usable id, and a revert AWS
+ * refuses for good because its previous record names a copy of A lost before this deploy.
  */
 export type TargetSkip =
   | 'create-no-id'
@@ -164,6 +165,7 @@ export type TargetSkip =
   | 'absent-baseline'
   | 'replacement-absent-baseline'
   | 'unaddressable'
+  | 'lost-copy'
   | 'gone'
   | 'mismatch';
 
@@ -173,9 +175,12 @@ export const TARGET_SKIPS: readonly TargetSkip[] = [
   'absent-baseline',
   'replacement-absent-baseline',
   'unaddressable',
+  'lost-copy',
   'gone',
   'mismatch',
 ];
+
+const LOST_A = 'a-lost-0000000001';
 
 function skippedTarget(skip: TargetSkip): CompletedOperation {
   const update = (previousState?: ResourceState): CompletedOperation => ({
@@ -197,6 +202,8 @@ function skippedTarget(skip: TargetSkip): CompletedOperation {
       return update({ ...rec('t-old'), properties: undefined as never });
     case 'mismatch':
       return { logicalId: 'T', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: T_NEW };
+    case 'lost-copy':
+      return update({ ...rec(T_NEW), properties: { DisplayName: 't-before', Topic: LOST_A } });
     case 'unaddressable':
     case 'gone':
       return update({ ...rec(T_NEW), properties: { DisplayName: 't-before' } });
@@ -383,6 +390,9 @@ export async function runScenario(sc: Scenario) {
     ops[at] = skippedTarget(sc.targetSkip);
     if (sc.targetSkip === 'unaddressable') state['T'] = { ...state['T']!, physicalId: '' };
     if (sc.targetSkip === 'gone') delete state['T'];
+    if (sc.targetSkip === 'lost-copy') {
+      state['T'] = { ...state['T']!, properties: { DisplayName: T_NEW, Topic: 'a-new' } };
+    }
     if (sc.targetSkip === 'mismatch') state['T'] = { ...state['T']!, physicalId: 't-later' };
   }
   const host: Pick<StackState, 'destroyUnsettled'> = {};
@@ -425,15 +435,26 @@ export async function runScenario(sc: Scenario) {
       deleted.push(physicalId);
       live.delete(physicalId);
     }),
-    update: vi.fn(async (_l: string, physicalId: string) =>
-      physicalId === 'l-1'
+    update: vi.fn(async (logicalId: string, physicalId: string) => {
+      if (sc.targetSkip === 'lost-copy' && logicalId === 'T') {
+        throw new ProvisioningError(
+          'Failed to update T',
+          TYPE,
+          'T',
+          physicalId,
+          Object.assign(new Error(`Invalid request: the referenced topic ${LOST_A} was not found`), {
+            name: 'InvalidRequestException',
+          })
+        );
+      }
+      return physicalId === 'l-1'
         ? {
             physicalId: 'l-moved',
             wasReplaced: true,
             ...(sc.queuedCleanup === true && { oldPhysicalIdLeftForCleanup: true }),
           }
-        : { physicalId, wasReplaced: false }
-    ),
+        : { physicalId, wasReplaced: false };
+    }),
     readCurrentState: vi.fn(async (physicalId: string) =>
       live.has(physicalId) ? { DisplayName: physicalId.replace(/-2$/, '') } : RESOURCE_NOT_FOUND
     ),
