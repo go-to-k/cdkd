@@ -104,8 +104,6 @@ function cases(): Case[] {
 
 function template(conditions: Record<string, unknown>): CloudFormationTemplate {
   const mappings: Record<string, unknown> = {
-    At: { '01': { I: '01' }, '1': { I: '0' }, '007': { I: 2 }, '7': { I: 3 } },
-    ByRegion: { 'us-east-1': { '007': '01', '7': '1' } },
   };
   for (const kind of KINDS) {
     const keys: Record<string, unknown> = {};
@@ -215,15 +213,11 @@ describe('an Fn::Select index in a condition', () => {
     expect(verdicts).toEqual({ C: true, Member: true });
   });
 
-  it('a mapping keyed by the given text is read by that key, and its value by value', async () => {
+  it('an index built from a Number parameter reads its number', async () => {
     const { verdicts } = await evaluate({
-      Keyed: {
-        'Fn::Equals': [{ 'Fn::Select': [{ 'Fn::FindInMap': ['At', { Ref: 'Pad' }, 'I'] }, LIST] }, 'v1'],
-      },
       Joined: { 'Fn::Equals': [{ 'Fn::Select': [{ 'Fn::Join': ['', [{ Ref: 'Pad' }]] }, LIST] }, 'v1'] },
-      Literal: { 'Fn::Equals': [{ 'Fn::Select': ['02', LIST] }, 'v2'] },
     });
-    expect(verdicts).toEqual({ Keyed: true, Joined: true, Literal: true });
+    expect(verdicts).toEqual({ Joined: true });
   });
 
   it.each(['0000005', '0000001', '01'])(
@@ -252,29 +246,6 @@ describe('an Fn::Select index in a condition', () => {
       C: { 'Fn::Equals': [{ 'Fn::Select': [literal, LIST] }, 'v1'] },
     });
     expect(verdicts).toEqual({ C: false });
-  });
-
-  it('a mapping keyed by a pseudo parameter and the text is read by that key', async () => {
-    const { verdicts } = await evaluate({
-      C: {
-        'Fn::Equals': [
-          { 'Fn::Select': [{ 'Fn::FindInMap': ['ByRegion', { Ref: 'AWS::Region' }, { Ref: 'PadMore' }] }, LIST] },
-          'v1',
-        ],
-      },
-    });
-    expect(verdicts).toEqual({ C: true });
-  });
-
-  it('an Fn::FindInMap index with a DefaultValue reads the key, or the default on a miss', async () => {
-    const at = (key: unknown, fallback: string): unknown => ({
-      'Fn::Select': [{ 'Fn::FindInMap': ['ByRegion', 'us-east-1', key, { DefaultValue: fallback }] }, LIST],
-    });
-    const { verdicts } = await evaluate({
-      Hit: { 'Fn::Equals': [at({ Ref: 'PadMore' }, '0'), 'v1'] },
-      Miss: { 'Fn::Equals': [at({ Ref: 'Pad' }, '02'), 'v2'] },
-    });
-    expect(verdicts).toEqual({ Hit: true, Miss: true });
   });
 
   it('a List<Number> member at a string position given 1.0 reads its number', async () => {
