@@ -32,10 +32,7 @@ const PSEUDO_PARAMETER = /^AWS::/;
  * Judge the template node, never resolved text. Pseudo-parameter Refs are public; other Refs,
  * attributes, cross-stack reads and `{{resolve:}}` never are.
  */
-export function composedOfTemplateText(
-  node: unknown,
-  template?: { Mappings?: unknown } | undefined
-): boolean {
+export function composedOfTemplateText(node: unknown, template?: { Mappings?: unknown }): boolean {
   const composed = (part: unknown): boolean => composedOfTemplateText(part, template);
   if (typeof node === 'string') return dynamicReferenceTokens(node).length === 0;
   if (node === null || typeof node !== 'object') return true;
