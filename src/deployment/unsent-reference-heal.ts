@@ -226,7 +226,7 @@ export function withTokensThroughParameter(
     const direct = reads.filter((read) => read.kind === 'direct');
     if (direct.length === 0) continue;
     const handedDown = direct.every((read) =>
-      readsHandedDown(read.node, parent.handedDownParameters, parent.template)
+      readsHandedDown(read.node, parent.handedDownParameters)
     );
     for (const token of tokens) {
       if (
@@ -411,9 +411,7 @@ async function healProperty(
   const report = (): Promise<void> => warnOfSentText({ ...input, logicalId, key, node, record });
 
   const readTokens = new Map<ReferenceRead, ReadonlySet<string>>();
-  const handedDown = new Map<ReferenceRead, boolean>();
   for (const read of reads) {
-    handedDown.set(read, await readsHandedDownAt(read.node, input));
     let text: unknown;
     try {
       text = await input.resolve(structuredClone(read.node));
@@ -439,7 +437,7 @@ async function healProperty(
       const spelled = referenceTokensIn(read.node).has(token);
       const verdict = verdictFor(pass, before, token, {
         direct: read.kind === 'direct',
-        handedDown: handedDown.get(read) === true,
+        handedDown: readsHandedDown(read.node, input.handedDownParameters),
         spelled,
         resolvedElsewhere: resolvedBefore.has(token),
         stored: read.stored,
@@ -606,48 +604,15 @@ const replaceAdvice = (logicalId: string, record: ResourceState): string =>
   `--recreate-via-${record.provisionedBy === 'cc-api' ? 'sdk-provider' : 'cc-api'} ${displayIdent(logicalId)}`;
 
 /**
- * A direct read whose value comes from the parent: a `Ref` to a parameter it passes, or the
- * `DefaultValue` of a lookup the template's own mapping provably misses. Unsure is the child's own.
+ * Whether a direct read can take its value from the parent: a `Ref` to a parameter it passes, or
+ * a mapping lookup with a `DefaultValue`, judged by the reference as before (#9442). A plain
+ * lookup reads the stack's own mapping.
  */
-function readsHandedDown(
-  node: unknown,
-  passed: ReadonlySet<string>,
-  template: CloudFormationTemplate
-): boolean {
-  if (node === null || typeof node !== 'object' || Array.isArray(node)) return false;
-  const record = node as Record<string, unknown>;
-  if (typeof record['Ref'] === 'string') return passed.has(record['Ref']);
-  const lookup = record['Fn::FindInMap'];
-  if (!Array.isArray(lookup)) return false;
-  const [map, top, second, options] = lookup as unknown[];
-  const fallback = isPlainBag(options) ? options['DefaultValue'] : undefined;
-  if (fallback === undefined || ![map, top, second].every((key) => typeof key === 'string')) {
-    return false;
-  }
-  const entries = template.Mappings?.[map as string] as Record<string, unknown> | undefined;
-  const row =
-    entries !== undefined && Object.hasOwn(entries, top as string)
-      ? entries[top as string]
-      : undefined;
-  if (isPlainBag(row) && Object.hasOwn(row, second as string)) return false;
-  return readsHandedDown(fallback, passed, template);
-}
-
-/** `readsHandedDown` with a mapping lookup's keys resolved first, as the lookup resolves them. */
-async function readsHandedDownAt(node: unknown, input: UnsentReferenceHealInput): Promise<boolean> {
-  const lookup = isPlainBag(node) ? node['Fn::FindInMap'] : undefined;
-  if (!Array.isArray(lookup) || lookup.slice(0, 3).every((key) => typeof key === 'string')) {
-    return readsHandedDown(node, input.handedDownParameters, input.template);
-  }
-  try {
-    const keys = await Promise.all(
-      lookup.slice(0, 3).map((key) => input.resolve(structuredClone(key)))
-    );
-    const literal = { 'Fn::FindInMap': [...keys, ...lookup.slice(3)] };
-    return readsHandedDown(literal, input.handedDownParameters, input.template);
-  } catch {
-    return false;
-  }
+function readsHandedDown(node: unknown, passed: ReadonlySet<string>): boolean {
+  if (!isPlainBag(node)) return false;
+  if (typeof node['Ref'] === 'string') return passed.has(node['Ref']);
+  const lookup = node['Fn::FindInMap'];
+  return Array.isArray(lookup) && isPlainBag(lookup[3]) && Object.hasOwn(lookup[3], 'DefaultValue');
 }
 
 const resent = (record: ResourceState, key: string): PropertyOutcome => ({

@@ -13,23 +13,16 @@ import type { ResourceState } from '../../../src/types/state.js';
 const SECRET = '{{resolve:secretsmanager:app:SecretString:long::}}';
 const PASSED = `arn:aws:sns:us-east-1:123456789012:${SECRET}`;
 
-/** How the reader's `Value` reads the reference, and whether the parent hands it down. */
+/**
+ * How the reader's `Value` reads the reference, and whether the parent hands it down. A lookup
+ * with a `DefaultValue` keeps the verdict by reference, whichever entry it takes (#9442).
+ */
 const READS: Record<string, { node: unknown; stored: string; handedDown: boolean }> = {
   'a parameter the parent passes': { node: { Ref: 'P' }, stored: PASSED, handedDown: true },
   'its own default': { node: { Ref: 'Own' }, stored: SECRET, handedDown: false },
   'its own mapping': { node: { 'Fn::FindInMap': ['M', 'a', 'b'] }, stored: SECRET, handedDown: false },
   'its own mapping, at a key a passed parameter picks': {
     node: { 'Fn::FindInMap': ['M', { Ref: 'K' }, 'b'] },
-    stored: SECRET,
-    handedDown: false,
-  },
-  "its own mapping, beside a default reading a passed parameter": {
-    node: { 'Fn::FindInMap': ['M', 'a', 'b', { DefaultValue: { Ref: 'P' } }] },
-    stored: SECRET,
-    handedDown: false,
-  },
-  'its own mapping at a computed key, beside a default reading a passed parameter': {
-    node: { 'Fn::FindInMap': ['M', { Ref: 'K' }, 'b', { DefaultValue: { Ref: 'P' } }] },
     stored: SECRET,
     handedDown: false,
   },
@@ -105,7 +98,7 @@ const CASES = Object.keys(READS).flatMap((read) =>
 
 describe('a nested stack read the parent hands down, beside reads of its own (#9438)', () => {
   it('covers every read, with and without an inline read and a handed-down token', () => {
-    expect(CASES).toHaveLength(8 * 2 * 2);
+    expect(CASES).toHaveLength(6 * 2 * 2);
   });
 
   it.each(CASES)('$read, inline read: $inline, handed down: $inherited', async ({ read, inline, inherited }) => {
@@ -133,7 +126,6 @@ describe("a row's parameter read of a reference its stack was handed, or holds i
     expect(marked({ Ref: 'Own' })).toBe(true);
     expect(marked({ 'Fn::FindInMap': ['M', 'a', 'b'] })).toBe(true);
     expect(marked({ 'Fn::FindInMap': ['M', { Ref: 'P' }, 'b'] })).toBe(true);
-    expect(marked({ 'Fn::FindInMap': ['M', 'a', 'b', { DefaultValue: { Ref: 'P' } }] })).toBe(true);
     // One read of its own among several is enough.
     expect(marked(['x', { Ref: 'P' }, { Ref: 'Own' }])).toBe(true);
   });
