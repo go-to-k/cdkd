@@ -5,7 +5,8 @@ import {
   valueMentionsDynamicReference,
 } from '../../secret-redaction/recorded-secrecy.js';
 import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
-import { diffLogMasker } from '../masking.js';
+import { allRecordedSecrets, diffLogMasker } from '../masking.js';
+import { sourceOf } from '../../secret-redaction/masked-sources.js';
 import {
   findCreateOnlyCredentialReads,
   findMaskedCrossStackReads,
@@ -634,7 +635,14 @@ export async function refuseDeferredExportChanges(
   }
 ): Promise<void> {
   if (deferred.length === 0) return;
-  const changed = await findChangedDeferredExports(deferred, currentState, resolve, resources);
+  const secrets = allRecordedSecrets(engine.secretsRun, engine.maskingDeps());
+  const changed = await findChangedDeferredExports(
+    deferred,
+    currentState,
+    resolve,
+    resources,
+    (value) => sourceOf(value, secrets)
+  );
   await refuseInUseExports(engine, stackName, changed, { afterProvisioning: true });
 }
 

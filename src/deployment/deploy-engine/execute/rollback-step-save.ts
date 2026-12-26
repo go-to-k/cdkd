@@ -98,13 +98,11 @@ export function rollbackStepSaves(
         }),
         holds
       );
+      const saved = (): StackState => reverts.reported(engine.withParentInfo(stepState));
       try {
-        etag.current = await engine.stateBackend.saveState(
-          stackName,
-          engine.stackRegion,
-          engine.withParentInfo(stepState),
-          { ...(etag.current !== undefined && { expectedEtag: etag.current }) }
-        );
+        etag.current = await engine.stateBackend.saveState(stackName, engine.stackRegion, saved(), {
+          ...(etag.current !== undefined && { expectedEtag: etag.current }),
+        });
         return true;
       } catch {
         try {
@@ -112,7 +110,7 @@ export function rollbackStepSaves(
             engine.stateBackend,
             stackName,
             engine.stackRegion,
-            engine.withParentInfo(stepState)
+            saved()
           );
           return true;
         } catch (retryError) {

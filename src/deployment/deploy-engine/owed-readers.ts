@@ -53,6 +53,7 @@ export function noteOwedReaders(
   const missed = run.missedOutputMoves.get(logicalId);
   if (missed !== undefined) {
     const moveOf: MoveOf = (attribute) => missed.get(attribute ?? '') ?? 'same';
+    noteMovedOutputs(engine, logicalId, template, conditions, moveOf, moveOf);
     const owed = maskedReadersOf(logicalId, resources, template, conditions, moveOf);
     if (owed.size > 0) run.owedReaders.set(logicalId, owed);
     for (const reader of owed.keys()) {

@@ -87,7 +87,13 @@ export async function replayRollback(
             const [ops, records] = args;
             const before = { ...records };
             const result = await replayRollbackUnbound(...args);
-            const restored = restoredProducers(ops, before, records, result.putBack);
+            const restored = restoredProducers(
+              ops,
+              before,
+              records,
+              result.putBack,
+              result.leftAsHeld
+            );
             const replayed = { ...records };
             markUnrevertedReaders(ops, before, records, restored, result.leftAsHeld);
             const revert = getNestedRevertRun();

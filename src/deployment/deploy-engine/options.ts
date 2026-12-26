@@ -73,6 +73,9 @@ export interface DeployEngineOptions {
   /** A parameter missing here, or an absent map, is treated as possibly secret-derived. */
   passedParameterClasses?: ReadonlyMap<string, PassedParameterClass>;
 
+  /** Set by the parent where an earlier run may have passed other secrets. Always overwritten. */
+  passedInDoubt?: boolean | undefined;
+
   /**
    * What the parent's template spells for each passed secret: references, never a value. Must always
    * be overwritten for a child.

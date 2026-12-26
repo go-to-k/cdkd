@@ -1,4 +1,6 @@
 import { owesSecret } from './secret-resends.js';
+import { outputGenerationsOf, unprovenGenerations } from './deploy-engine/output-generations.js';
+import { returnsOtherText } from './secret-redaction/moved-source-reads.js';
 import { leavesHiddenMoves, leavesSecretInDoubt } from './rollback-executor/restored-producers.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
@@ -652,7 +654,7 @@ async function revertNestedChildScoped(args: {
     let restoring = false;
     let reverts: RevertWriteMarks | undefined;
     const { skippedOutputs: _dropped, ...carried } = withoutSuperseded(base);
-    const next = (): StackState => ({
+    const built = (): StackState => ({
       ...carried,
       ...stackInstanceIdCarriedFrom(withoutSuperseded(base)),
       ...keyHolds.apply(
@@ -674,8 +676,17 @@ async function revertNestedChildScoped(args: {
         restoredOutputs?.exportNames && { exportNames: [...restoredOutputs.exportNames] }),
       lastModified: Date.now(),
     });
+    const next = (): StackState => reverts?.reported(built()) ?? built();
+    // The stack above may take the outputs before this rollback ends.
+    const putBack = unprovenGenerations(outputGenerationsOf(base.outputGenerations));
     const nextState = (): StackState => {
       const state = next();
+      if (
+        Object.keys(putBack).length > 0 &&
+        Object.keys(stateResources).some((id) => stateResources[id] !== base.resources[id])
+      ) {
+        state.outputGenerations = { ...putBack };
+      }
       // The outputs may have been read before a resource was put back. The next run reads them again.
       if (!restoring && reverts !== undefined) {
         delete state.outputReferenceProvenance;
@@ -919,7 +930,10 @@ async function revertNestedChildScoped(args: {
     if (left === 0 && !failedOps.left.some(leavesSecretInDoubt)) {
       run.undone.add(logicalId);
     }
-    if (owesSecret(stateResources)) {
+    if (
+      owesSecret(stateResources) ||
+      segments.some(({ operations }) => returnsOtherText(operations, stateResources))
+    ) {
       run.owing.add(logicalId);
     }
     warnings += failedOps.left.length;

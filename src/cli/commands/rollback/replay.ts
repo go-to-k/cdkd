@@ -519,7 +519,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       // Drop `skippedOutputs`: the replay can add attributes that make a skipped output resolve
       // while the diff still reports NO_CHANGE.
       const { skippedOutputs: _droppedByRollback, ...carriedState } = withoutSuperseded(baseState);
-      const next = (): StackState => ({
+      const built = (): StackState => ({
         ...carriedState,
         ...stackInstanceIdCarriedFrom(withoutSuperseded(baseState)),
         ...keyHolds.apply(
@@ -534,6 +534,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
         lastModified: Date.now(),
       });
+      const next = (): StackState => reverts?.reported(built()) ?? built();
       const letGoRolledBackCreates = async (): Promise<void> => {
         ledgerLetGo = await letGoTakenBackCreates(
           createTokenLedger,

@@ -517,6 +517,13 @@ export async function compareWithRecord(
       })
   );
   for (const path of provenanceMoved.paths) rewrittenPaths.add(path);
+  /** Whether a value read from another resource holds a secret at another version than the one sent. */
+  const readAtOtherVersion = (key: string): boolean => {
+    if (provenanceMoved.paths.has(key)) return true;
+    const spelled = new Set(tokensIn(desiredProps[key]));
+    const read = [...tokensIn(desiredForSkipCheck[key])].filter((token) => !spelled.has(token));
+    return tokenVersionMoved(currentResource, read, updateSecrets);
+  };
   for (const path of splitPieces.stale) rewrittenPaths.add(path);
   if (provenanceMoved.paths.size > 0) {
     engine.logger.info(
@@ -713,6 +720,7 @@ export async function compareWithRecord(
     keptMasks,
     desiredForSkipCheckAsWritten,
     readsMovedVersion,
+    readAtOtherVersion,
     allowedForRecord,
     createOnlyEvidence,
     witness,

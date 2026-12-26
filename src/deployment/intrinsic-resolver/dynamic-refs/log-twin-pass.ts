@@ -36,7 +36,10 @@ import {
 } from '../../secret-redaction.js';
 import { classifyReplaySecretRegion } from '../../secret-region-classification.js';
 import { noteReferenceSource, noteResolvedText } from '../../secret-redaction/masked-sources.js';
-import { recordReferenceResolution } from '../../secret-redaction/reference-provenance.js';
+import {
+  recordReferenceProvenanceEntry,
+  recordReferenceResolution,
+} from '../../secret-redaction/reference-provenance.js';
 
 import { resolveSSMReference, resolveSecretsManagerReference } from '../dynamic-ref-lookups.js';
 import { pinSecretVerdict } from '../cross-stack.js';
@@ -73,6 +76,19 @@ function recordProvenanceOfResolution(
   const route = context.provenanceRoute ?? ('literal' as const);
   const region = canonicalizeRegion(resolver.explicitRegion);
   const recorded = route === 'read' ? context.recordedReadVersions?.get(token) : undefined;
+  if (recorded?.length && version !== undefined && !recorded.includes(version)) {
+    // The recorded version could not be read: the one of today is sent, and the producer holds the
+    // other. An entry may not name a version as read alone.
+    const entry = {
+      ...(region !== undefined && { region }),
+      versions: [...recorded, version],
+      readVersions: [...recorded],
+    };
+    for (const sink of [context.recordedSecretValues, context.provenanceSink]) {
+      if (sink !== undefined) recordReferenceProvenanceEntry(sink, token, entry, 'literal');
+    }
+    return;
+  }
   const versions: ReadonlyArray<string | undefined> =
     recorded !== undefined && recorded.length > 0 ? recorded : [version];
   for (const one of versions) {

@@ -8,6 +8,7 @@ import { DeployEngine, type DeployResult } from '../../../deployment/deploy-engi
 import { getCurrentResourceSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { snapshotPassProvenance } from '../../../deployment/secret-redaction/reference-provenance.js';
 import {
+  isPassedInDoubt,
   passedParameterClassesOf,
   passedParameterTextsOf,
 } from '../../../deployment/masked-property-fingerprints.js';
@@ -80,6 +81,7 @@ export async function runChildDeploy(
       inheritedPhysicalNameCopies: inheritedPhysicalNameCopiesOf(inheritedSecrets),
       inheritedReferenceProvenance: snapshotPassProvenance(inheritedSecrets),
       ...(passedClasses && { passedParameterClasses: passedClasses }),
+      passedInDoubt: isPassedInDoubt(inheritedSecrets),
       passedParameterTexts: passedParameterTextsOf(inheritedSecrets),
       passedNoEchoParameters: passedNoEchoParametersOf(inheritedSecrets),
       passedHeldTexts: passedHeldTextsOf(inheritedSecrets),

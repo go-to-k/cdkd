@@ -198,6 +198,11 @@ const rows: Row[] = (Object.keys(FORMS) as Row['form'][]).flatMap((form) =>
 const isRefusedExport = (row: Row): boolean =>
   row.writer === 'main' && row.read === 'import' && row.attribute === 'Value';
 
+/** A piece under another attribute name: as with an older cdkd, nothing says that it follows. */
+const movesAnExport = (row: Row): boolean =>
+  row.read === 'import' &&
+  (row.attribute === 'Value' || row.form === 'whole' || row.form === 'base64');
+
 describe('an export an older cdkd stored in the clear', () => {
   it.each(rows.filter(isRefusedExport))('$form: its producer is refused by name', async (row) => {
     const h = await deployed(row);
@@ -230,6 +235,16 @@ describe.each(rows.filter((row) => !isRefusedExport(row)))('$form through $attri
     STORE.current = 2;
     expect(await run(h, 'c', [consumer(row, 'b')])).toBe('');
     expectHeld(row, h, 1);
+    if (movesAnExport(row)) {
+      // Only the update shows the new version, so its own rollback puts the producer back.
+      expect(await run(h, 'q', producer(row, 'c'))).toMatch(/would change or remove exports/);
+      expect(h.sent).toEqual(['update P', 'update P']);
+      expect(h.live.get('P')!['Value']).toBe(FORMS[row.form][1](VALUES[1]!));
+      expect(await run(h, 'c', [consumer(row, 'b')])).toBe('');
+      expect(h.sent).toEqual([]);
+      expectHeld(row, h, 1);
+      return;
+    }
     expect(await run(h, 'q', producer(row, 'c'))).toBe('');
     expect(await run(h, 'c', [consumer(row, 'b')])).toBe('');
     expect(h.sent).toEqual(['update R', 'update Z']);
@@ -244,16 +259,17 @@ describe.each(rows.filter((row) => !isRefusedExport(row)))('$form through $attri
     expect(await run(h, 'q', producer(row, 'b'))).toBe('');
     STORE.current = 2;
     STORE.gone = true;
-    const unchanged = await run(h, 'c', [consumer(row)]);
-    // A record in the clear cannot be compared with a mask that nothing rebuilds any more.
-    if (row.writer === 'main') expect(unchanged).toMatch(/Cannot resolve .* for R/);
-    else expect(unchanged).toBe('');
+    expect(await run(h, 'c', [consumer(row)])).toBe('');
     expect(h.sent).toEqual([]);
     const error = await run(h, 'c', [consumer(row, 'b')]);
     if (row.form === 'whole') expect(error).toBe('');
     else {
       expect(error).toMatch(/Cannot resolve .* for R: the other stack's state .* then deploy this stack/);
       expectHeld(row, h, 1);
+      if (movesAnExport(row)) {
+        expect(await run(h, 'q', producer(row, 'c'))).toMatch(/would change or remove exports/);
+        return;
+      }
       expect(await run(h, 'q', producer(row, 'c'))).toBe('');
       expect(await run(h, 'c', [consumer(row, 'b')])).toBe('');
       // The plan reads R in the clear, so that run only says that Z is behind; the next sends it.

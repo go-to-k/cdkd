@@ -65,6 +65,10 @@ const readsMapping = (value: unknown): boolean =>
     : isPlainObject(value) &&
       (Object.hasOwn(value, 'Fn::FindInMap') || Object.values(value).some(readsMapping));
 
+/** Call where a resource was put back: nothing tells which outputs that moved. */
+export const unprovenGenerations = (generations: OutputGenerations): OutputGenerations =>
+  Object.fromEntries(Object.keys(generations).map((name) => [name, `${UNPROVEN}${randomUUID()}`]));
+
 /** `generations` with what each output is built from, for a parent that runs another template. */
 export function withOutputTexts(
   generations: OutputGenerations,
@@ -269,7 +273,8 @@ export function noteChildOutputs(
       const { move, rotation } = moveBetween(was, is);
       keys.set(name, move);
       if (rotation !== move && !inDoubt.has(keyOf(name))) rewritten.set(name, rotation);
-      earlier.set(name, move);
+      // One that this run did not supply missed an earlier run of the nested stack as well.
+      if (unsent || holdsMaskLeaf(attributes[name])) earlier.set(name, move);
     } else {
       const text = partsOf(is)[1];
       const sameText = sameTemplate || (text !== undefined && text === partsOf(was)[1]);
@@ -282,7 +287,7 @@ export function noteChildOutputs(
     }
   }
   // This row missed a run of the nested stack: the readers hold what it gave before that one.
-  if (unsent && earlier.size > 0) engine.secretsRun.missedOutputMoves.set(logicalId, earlier);
+  if (earlier.size > 0) engine.secretsRun.missedOutputMoves.set(logicalId, earlier);
   const settled =
     ran?.changedNothing === true &&
     inDoubt.size === 0 &&

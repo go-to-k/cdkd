@@ -12,6 +12,7 @@ import {
 import { supersededResourcesOf } from '../../superseded-resources.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
 import { canonicalJson } from '../../secret-redaction/noecho-leaves.js';
+import { outputsBehindResources } from '../outputs/behind-records.js';
 import { outputMaskedSourcesOfRun } from '../state-persist.js';
 import { redactOutputs, rememberRecoverableMaskedOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -137,10 +138,12 @@ export async function deployWithoutChanges(
     });
     // Two masks look alike: what they stand for tells whether the value moved. An empty list is
     // what a rollback cut short leaves.
+    const behind = outputsBehindResources(currentState, effectiveTemplate, conditions);
     const sourcesOf = (bag: Record<string, unknown>): 'same' | 'dropped' | 'moved' => {
+      if (behind) return 'moved';
       const recorded = currentState.outputMaskedSources;
       if (recorded === undefined) return 'same';
-      const now = outputMaskedSourcesOfRun(engine, bag, bag) ?? [];
+      const now = outputMaskedSourcesOfRun(engine, bag, bag, currentState.resources) ?? [];
       if (canonicalJson(now) === canonicalJson(recorded)) return 'same';
       return recorded.length === 0 ? 'dropped' : 'moved';
     };
@@ -307,7 +310,8 @@ export async function deployWithoutChanges(
       engine.provenanceBaseline?.tokenFree === false &&
       engine.outputReferenceProvenanceFor(
         persistedOutputs,
-        redactOutputs(engine.maskingDeps(), persistedOutputs)
+        redactOutputs(engine.maskingDeps(), persistedOutputs),
+        currentState.resources
       ) !== undefined;
 
     // DependsOn-only changes diff NO_CHANGE, so write dependencies here (destroy orders by them);

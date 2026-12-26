@@ -21,6 +21,8 @@ export {
   maskedInputWalk,
   classifyPassedParameters,
   notePassedVersions,
+  notePassedInDoubt,
+  isPassedInDoubt,
   recordPassedParameterClasses,
   passedParameterTextsFor,
   passedParameterTextsOf,

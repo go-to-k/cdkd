@@ -18,13 +18,17 @@ export function restoredProducers(
   ops: readonly CompletedOperation[],
   before: Readonly<Record<string, ResourceState>>,
   resources: Readonly<Record<string, ResourceState>>,
-  putBack: ReadonlySet<string> = new Set()
+  putBack: ReadonlySet<string> = new Set(),
+  leftAsHeld: ReadonlyMap<string, ReadonlySet<string>> = new Map()
 ): Set<string> {
+  const holdsNew = (op: CompletedOperation): boolean =>
+    movesOf(op, before[op.logicalId]).some(([key]) => leftAsHeld.get(op.logicalId)?.has(key));
   return new Set(
     ops.flatMap((op) => {
       const { logicalId, changeType, previousState } = op;
       return changeType === 'UPDATE' &&
         (putBack.has(logicalId) || hiddenMovesOf(op).length === 0) &&
+        !holdsNew(op) &&
         previousState !== undefined &&
         Object.hasOwn(resources, logicalId) &&
         resources[logicalId] !== before[logicalId] &&

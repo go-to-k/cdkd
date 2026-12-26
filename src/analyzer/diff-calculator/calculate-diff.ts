@@ -704,7 +704,8 @@ export async function calculateDiff(
     changes,
     currentState,
     desiredTemplate,
-    readProvenance
+    readProvenance,
+    scalarConversion?.conditions
   );
   const syntheticCreateOnlyPaths = await this.loadSyntheticCreateOnlyPaths(
     changes,

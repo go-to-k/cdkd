@@ -170,6 +170,7 @@ export async function provisionUpdate(
     splitPieces,
     desiredForSkipCheck,
     readsMovedVersion,
+    readAtOtherVersion,
     desiredForSkipCheckAsWritten,
     allowedForRecord,
     createOnlyEvidence,
@@ -204,7 +205,9 @@ export async function provisionUpdate(
   });
   const readMoveOf = (key: string): SecretMove =>
     secretMoveReadBy(engine, desiredProps[key], conditions) ?? 'same';
-  const approveReplacementOf = late.approve;
+  const readsOther = (key: string): boolean =>
+    readAtOtherVersion(key) || resolved.readsOtherSecret(key);
+  const readsMove = (key: string): boolean => readMoveOf(key) !== 'same' || readsOther(key);
   // The migration deploy must take the echo readback before the no-change skip below can return.
   if (
     witnessMigrates &&
@@ -438,8 +441,8 @@ export async function provisionUpdate(
       : await addUnplannedSecretMoves(
           createOnlyInputs,
           change,
-          (key) => readMoveOf(key) !== 'same' || secretResendOf(currentResource, key) !== undefined,
-          approveReplacementOf,
+          (key) => readsMove(key) || secretResendOf(currentResource, key) !== undefined,
+          late.approve,
           late.declinedError
         );
   const readsTell = (key: string): boolean =>
@@ -532,8 +535,10 @@ export async function provisionUpdate(
         continue;
       }
       const hidden =
-        freshLeaves.length === 0 && !nested && !typeChanged && readMoveOf(pc.path) !== 'same'
-          ? versionMoveOf(pc.path)
+        freshLeaves.length === 0 && !nested && !typeChanged && readsMove(pc.path)
+          ? readsOther(pc.path)
+            ? 'moved'
+            : versionMoveOf(pc.path)
           : 'same';
       if (hidden === 'moved') {
         lowered.push(pc);
@@ -833,7 +838,7 @@ export async function provisionUpdate(
         confirmedPaths.has(key) ||
         (!emptied.has(key) && (pendingParameterLeaves.has(key) || otherFreshAt(key).length > 0)) ||
         unsettledNames.has(key),
-      approve: approveReplacementOf,
+      approve: late.approve,
       declinedError: late.declinedError,
     });
   }
@@ -846,7 +851,7 @@ export async function provisionUpdate(
     currentResource,
     resolvedProps,
     replacing: typeChanged || change.propertyChanges?.some((pc) => pc.requiresReplacement) === true,
-    approveLate: approveReplacementOf,
+    approveLate: late.approve,
     uncountCrossPrefixKept: () => {
       if (late.crossPrefixRefused && counts?.crossPrefixKept !== undefined)
         counts.crossPrefixKept--;

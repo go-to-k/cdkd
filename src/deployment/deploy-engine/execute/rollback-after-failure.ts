@@ -27,6 +27,7 @@ import type { SettledNestedRows } from '../../nested-child-journal.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import type { RolledBackCreate } from '../../../state/name-generation.js';
 import { owesSecret, secretResendOf } from '../../secret-resends.js';
+import { returnsOtherText } from '../../secret-redaction/moved-source-reads.js';
 import { settleChildOutputGenerations } from '../output-generations.js';
 import {
   leavesHiddenMoves,
@@ -145,6 +146,11 @@ export async function rollbackFailedDeploy(
         revisionMoves: rollbackRevisionMoves,
       }
     );
+
+  const savedState = (): StackState => {
+    const state = engine.withParentInfo(postRollbackState());
+    return rollbackSteps?.reverts.reported(state) ?? state;
+  };
 
   /** A clean rollback that left no failed operation also left no journal. */
   const keepFirstDeployProof = async (): Promise<void> => {
@@ -281,7 +287,8 @@ export async function rollbackFailedDeploy(
     currentEtag = etag.current;
     replayedClean =
       rollbackResult.failures === 0 && rollbackResult.skipped === 0 && !rollbackResult.interrupted;
-    engine.secretsRun.owing = owesSecret(newResources);
+    engine.secretsRun.owing =
+      owesSecret(newResources) || returnsOtherText(completedOperations, newResources);
     engine.secretsRun.updatesUndone =
       replayedClean &&
       !engine.secretsRun.updateInDoubt &&
@@ -290,7 +297,8 @@ export async function rollbackFailedDeploy(
       completedOperations,
       beforeRollback,
       newResources,
-      rollbackResult.putBack
+      rollbackResult.putBack,
+      rollbackResult.leftAsHeld
     )) {
       engine.secretsRun.owedReaders.delete(id);
     }
@@ -404,14 +412,9 @@ export async function rollbackFailedDeploy(
     return;
   }
   try {
-    await engine.stateBackend.saveState(
-      stackName,
-      engine.stackRegion,
-      engine.withParentInfo(postRollbackState()),
-      {
-        ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
-      }
-    );
+    await engine.stateBackend.saveState(stackName, engine.stackRegion, savedState(), {
+      ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
+    });
     engine.logger.debug('State saved after deployment failure');
     if (autoRollbackClean) {
       await settleNestedChildrenAfterCleanRollback(
@@ -441,7 +444,7 @@ export async function rollbackFailedDeploy(
         engine.stateBackend,
         stackName,
         engine.stackRegion,
-        engine.withParentInfo(postRollbackState())
+        savedState()
       );
       engine.logger.debug('State saved after deployment failure (retry succeeded)');
       if (autoRollbackClean) {

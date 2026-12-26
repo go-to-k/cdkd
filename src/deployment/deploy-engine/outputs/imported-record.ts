@@ -188,14 +188,16 @@ export async function recordOutputsOfImportedRecord(
     else delete stackState.exportNames;
     const provenance = engine.outputReferenceProvenanceFor(
       recorded.outputs,
-      redactOutputs(engine.maskingDeps(), recorded.outputs)
+      redactOutputs(engine.maskingDeps(), recorded.outputs),
+      stackState.resources
     );
     if (provenance !== undefined) stackState.outputReferenceProvenance = provenance;
     else delete stackState.outputReferenceProvenance;
     const sources = outputMaskedSourcesOfRun(
       engine,
       recorded.outputs,
-      redactOutputs(engine.maskingDeps(), recorded.outputs)
+      redactOutputs(engine.maskingDeps(), recorded.outputs),
+      stackState.resources
     );
     if (sources !== undefined) stackState.outputMaskedSources = sources;
     else delete stackState.outputMaskedSources;

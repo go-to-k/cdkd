@@ -28,6 +28,8 @@ const sources = new Map<string, MaskedSource>();
 /** Texts with no source, such as a `NoEcho` value: none may stand in a stored literal. */
 const unsourced = new Set<string>();
 const whole = new Set<string>();
+/** Public texts cut from a value with a secret. A record that masks one still names its source. */
+const publicCuts = new Map<string, MaskedSource>();
 /** The value of each reference version this process read. */
 const values = new Map<string, string>();
 
@@ -41,6 +43,7 @@ export function clearMaskedSources(): void {
   sources.clear();
   unsourced.clear();
   whole.clear();
+  publicCuts.clear();
   values.clear();
   partsByRoot.clear();
   served.clear();
@@ -100,7 +103,9 @@ export function noteSplitSources(
     if (typeof piece !== 'string') return;
     const isPublic =
       literals.some((literal) => literal.includes(piece)) && !doubtful(piece, whole, secrets);
-    if (!isPublic) noteSecretSource(piece, { cut: [delimiter, index], of: source });
+    const cut: MaskedSource = { cut: [delimiter, index], of: source };
+    if (isPublic) publicCuts.set(piece, cut);
+    else noteSecretSource(piece, cut);
   });
 }
 
@@ -443,10 +448,11 @@ export function withMaskedSources<T extends Attributed>(
       typeof value === 'string' && value.includes('{{resolve:')
         ? sourceOfReferences(value, valueAt(stored, path) === value ? stored : raw, secrets)
         : undefined;
-    const source =
+    const known =
       carried ?? referenced ?? (typeof value === 'string' ? sourceOf(value, secrets) : undefined);
+    const source = known ?? (typeof value === 'string' ? publicCuts.get(value) : undefined);
     if (source === undefined) continue;
-    if (typeof value === 'string' && carried === undefined && referenced === undefined) {
+    if (typeof value === 'string' && known !== undefined && !carried && !referenced) {
       noteSecretSource(value, source);
     }
     next.push({ path: [...path], source });
@@ -583,20 +589,6 @@ const referencesSpelledIn = (value: unknown, into = new Set<string>()): Set<stri
   return into;
 };
 
-/** Whether the value recorded for the property `key` was built from none of what `outputs` hold now. */
-export function readsMovedSource(
-  record: Attributed,
-  key: string,
-  outputs: readonly MaskedSource[]
-): boolean {
-  const read = maskedSourcesOf(record).filter(
-    ({ path }) => path[0] === 'properties' && path[1] === key
-  );
-  if (read.length === 0) return false;
-  const recorded = JSON.stringify(read.map(({ source }) => source));
-  return outputs.some((source) => !recorded.includes(JSON.stringify(source)));
-}
-
 /** What rebuilds the masked text at `path` of `record`. */
 export function maskedSourceAt(record: unknown, path: Path): MaskedSource | undefined {
   return maskedSourcesOf((record ?? {}) as { maskedSources?: unknown }).find((entry) =>
@@ -637,6 +629,28 @@ export function unreadVersions(
     .flatMap(({ source }) => referencesOf(source))
     .filter((reference) => !values.has(referenceKey(reference)));
   return [...new Map(unread.map((reference) => [referenceKey(reference), reference])).values()];
+}
+
+/** Whether `text`, which holds the mask, may be what `source` reads as with its secrets masked. */
+export function maskedTextFits(text: string, source: MaskedSource): boolean {
+  const pieces = text.split(SECRET_MASK);
+  let rest = textAroundSecrets(source);
+  const last = pieces.pop() ?? '';
+  const [first = '', ...middle] = pieces;
+  if (!rest.startsWith(first) || !rest.endsWith(last)) return false;
+  if (rest.length < first.length + last.length) return false;
+  rest = rest.slice(first.length, rest.length - last.length);
+  for (const piece of middle) {
+    const at = rest.indexOf(piece);
+    if (at < 0) return false;
+    rest = rest.slice(at + piece.length);
+  }
+  return true;
+}
+
+function textAroundSecrets(source: MaskedSource): string {
+  if (typeof source === 'string') return source;
+  return Array.isArray(source) ? source.map(textAroundSecrets).join('') : SECRET_MASK;
 }
 
 /** Whether `source` is what this run builds `text` from. */

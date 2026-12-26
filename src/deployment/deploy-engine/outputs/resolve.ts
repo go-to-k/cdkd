@@ -27,6 +27,7 @@ import {
   markSameGenerationBag,
   openRecordingScope,
   type RecordedSecretValues,
+  SECRET_MASK,
 } from '../../secret-redaction.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { heldVersionSources, holdVersion } from '../../same-content-versions.js';
@@ -304,6 +305,20 @@ export async function resolveOutputs(
   for (const [outputKey, output] of Object.entries(template.Outputs)) {
     if (!publishedOutputNames.has(outputKey)) continue;
     run.outputsTemplateSource[outputKey] = output.Value;
+  }
+
+  // Text around a mask, or cut from a reference that could not be read, would reach a stack that
+  // reads the output as if it were the value.
+  for (const [name, value] of Object.entries(outputs)) {
+    const stored = storedOutputs?.[name];
+    if (typeof stored !== 'string' || typeof value !== 'string' || value === SECRET_MASK) continue;
+    const text = value.replace(/\{\{resolve:[^}]*\}\}/g, SECRET_MASK);
+    const derives = /"Fn::(Split|Base64)"/.test(JSON.stringify(run.outputsTemplateSource[name]));
+    const unread =
+      text !== value && (stored === SECRET_MASK || (derives && !stored.includes('{{resolve:')));
+    if (!unread && (stored !== SECRET_MASK || !run.maskReadOutputs.has(name))) continue;
+    run.maskedOutputTexts.set(name, text);
+    outputs[name] = SECRET_MASK;
   }
 
   run.skippedOutputs = collectSkippedOutputs(digestSource, outputs);

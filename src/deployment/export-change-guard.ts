@@ -33,6 +33,14 @@ import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { producerRecordKey } from '../state/record-keys.js';
 import { SECRET_MASK } from './secret-redaction/pairs.js';
 import type { ResourceChange, StackState } from '../types/state.js';
+import type { MaskedSource } from '../types/state/resource-state.js';
+import {
+  maskedExportVerdict,
+  publishedParts,
+  movedParts,
+  type PublishedState,
+} from './masked-exports.js';
+import { partsOf } from './secret-redaction/moved-source-reads.js';
 import type { CloudFormationTemplate, TemplateOutput } from '../types/resource.js';
 
 export interface AffectedExport {
@@ -40,6 +48,8 @@ export interface AffectedExport {
   reason: 'removed' | 'changed' | 'deferred';
   value?: unknown;
   respelledRefs?: ReadonlyArray<readonly [string, string]>;
+  /** What a value that holds a secret was built from; its text cannot be compared. */
+  parts?: readonly MaskedSource[];
 }
 
 /** An export the plan does not move, so only a replacement decided during the deploy can. */
@@ -74,7 +84,8 @@ export async function findAffectedExports({
   template: CloudFormationTemplate;
   conditions: Record<string, boolean>;
   changes: ReadonlyMap<string, ResourceChange>;
-  currentState: Pick<StackState, 'outputs' | 'exportNames'> &
+  currentState: PublishedState &
+    Pick<StackState, 'exportNames'> &
     Partial<Pick<StackState, 'resources'>>;
   resolve: (value: unknown) => Promise<unknown>;
   replaces: (logicalId: string) => boolean;
@@ -115,6 +126,7 @@ export async function findAffectedExports({
     }
     const respelledRefs: Array<readonly [string, string]> = [];
     const compared = { equal: false };
+    const parts = publishedParts(currentState, exportName);
     const verdict = await valueMayChange(
       output,
       currentState.outputs[exportName],
@@ -125,7 +137,8 @@ export async function findAffectedExports({
       legacyMaskedReads,
       currentState.resources,
       respelledRefs,
-      compared
+      compared,
+      parts
     );
     if (verdict !== 'changed') {
       unmoved?.push({
@@ -147,6 +160,7 @@ export async function findAffectedExports({
         reason: 'deferred',
         value: output.Value,
         ...(respelledRefs.length > 0 ? { respelledRefs } : {}),
+        ...(parts !== undefined && { parts }),
       });
     }
   }
@@ -163,7 +177,8 @@ async function valueMayChange(
   legacyMaskedReads: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
   resources: StackState['resources'] | undefined,
   respelledRefs: Array<readonly [string, string]>,
-  compared: { equal: boolean }
+  compared: { equal: boolean },
+  parts: readonly MaskedSource[] | undefined
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
@@ -221,6 +236,9 @@ async function valueMayChange(
     );
     if (verdict === 'changed') return 'changed';
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
+  }
+  if (parts !== undefined) {
+    return maskedExportVerdict(parts, read, refs, changes, resources ?? {});
   }
   if (isMaskLeaf(publishedValue)) return readsUpdatedCustomResource ? 'changed' : 'unchanged';
   // A masked published value would compare unequal to the real one after the update, so judge it
@@ -347,13 +365,27 @@ export async function findChangedDeferredExports(
   currentState: Pick<StackState, 'outputs'>,
   resolve: (value: unknown) => Promise<unknown>,
   /** The records after the updates. */
-  resources?: StackState['resources']
+  resources?: StackState['resources'],
+  /** What this run built a value that holds a secret from. */
+  sourceOfValue?: (value: string) => MaskedSource | undefined
 ): Promise<AffectedExport[]> {
   const changed: AffectedExport[] = [];
   for (const entry of deferred) {
     if (entry.reason !== 'deferred') continue;
     const publishedValue = currentState.outputs[entry.exportName];
     let value: unknown;
+    if (entry.parts !== undefined) {
+      try {
+        value = await resolve(entry.value);
+      } catch {
+        value = undefined;
+      }
+      const source = typeof value === 'string' ? sourceOfValue?.(value) : undefined;
+      if (source === undefined || movedParts(partsOf(source), entry.parts)) {
+        changed.push({ exportName: entry.exportName, reason: 'changed' });
+      }
+      continue;
+    }
     try {
       value = await holdVersion(
         entry.value,

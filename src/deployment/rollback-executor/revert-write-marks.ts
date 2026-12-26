@@ -3,14 +3,17 @@
  * every save of the rollback names the keys the revert sends as `unsettledProperties`, so a kill
  * inside the revert makes the next deploy send them again instead of trusting the record.
  */
-import { withUnsettledProperties } from '../../state/unsettled-properties.js';
+import {
+  unsettledPropertiesOf,
+  withUnsettledProperties,
+} from '../../state/unsettled-properties.js';
 import type { ResourceState } from '../../types/state.js';
-import { hiddenPropertyMoves } from '../secret-redaction/masked-sources.js';
+import { hiddenPropertyMoves, maskedSourcesOf } from '../secret-redaction/masked-sources.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
-import { runAgainForOwed } from '../secret-resends.js';
+import { runAgainForOwed, withSecretResends } from '../secret-resends.js';
 import { hiddenMovesOf } from './secret-moves.js';
 import { deepEqual } from './plan/classify.js';
 import {
@@ -27,6 +30,8 @@ const holdsSecret = (value: unknown): boolean =>
 export class RevertWriteMarks {
   private readonly pending = new Map<string, Set<string>>();
   private readonly sent = new Set<string>();
+  /** What the last overlay marked that was not marked before. */
+  private readonly marked = new Map<string, string[]>();
   /** Whether a revert puts a secret back: a nested stack may return it, or be passed it. */
   private movesSecret = false;
   private readonly nested = new Set<string>();
@@ -60,6 +65,10 @@ export class RevertWriteMarks {
       this.movesSecret ||=
         hidden.length > 0 || shown.some((key) => holdsSecret(now[key]) || holdsSecret(before[key]));
       const names = [...shown, ...hidden];
+      if (op.resourceType === NESTED_STACK_TYPE) {
+        // The secret may stand further down, where this stack only sees what is returned.
+        this.movesSecret ||= names.length > 0 && holdsSecret(record.attributes);
+      }
       if (names.length === 0) continue;
       if (op.resourceType === NESTED_STACK_TYPE) {
         this.nested.add(op.logicalId);
@@ -112,8 +121,38 @@ export class RevertWriteMarks {
     }
     for (const [logicalId, names] of this.pending) {
       const record = Object.hasOwn(out, logicalId) ? out[logicalId] : undefined;
-      if (record !== undefined) out[logicalId] = withUnsettledProperties(record, names);
+      if (record === undefined) continue;
+      const earlier = unsettledPropertiesOf(record);
+      this.marked.set(
+        logicalId,
+        [...names].filter((key) => !earlier.has(key))
+      );
+      out[logicalId] = withUnsettledProperties(record, names);
     }
     return out;
+  }
+
+  /**
+   * Call with the state as it is saved. The next deploy may have nothing to send for a mask that no
+   * record rebuilds: it reports such a mark, where it would refuse an unsettled key for good.
+   */
+  reported<T extends { resources: Record<string, ResourceState> }>(state: T): T {
+    const resources = { ...state.resources };
+    for (const logicalId of this.pending.keys()) {
+      const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+      const lost = (this.marked.get(logicalId) ?? []).filter(
+        (key) =>
+          holdsMaskLeaf(record?.properties?.[key]) &&
+          !maskedSourcesOf(record!).some(({ path }) => path[0] === 'properties' && path[1] === key)
+      );
+      if (record === undefined || lost.length === 0) continue;
+      const left = [...unsettledPropertiesOf(record)].filter((key) => !lost.includes(key));
+      const { unsettledProperties: _all, ...rest } = record;
+      resources[logicalId] = withSecretResends(
+        left.length === 0 ? rest : { ...rest, unsettledProperties: left },
+        lost.map((key) => [key, { move: 'unknown' }])
+      );
+    }
+    return { ...state, resources };
   }
 }

@@ -61,6 +61,7 @@ export interface PerformRollbackResult {
   failures: number;
   /** As on `RollbackReplayResult`. */
   putBack?: ReadonlySet<string>;
+  leftAsHeld?: ReadonlyMap<string, ReadonlySet<string>>;
   warnings: number;
   /** Excludes a nested child's skips, which already keep the child's own journal segments. */
   skipped: number;
@@ -443,6 +444,7 @@ async function performRollbackBody(
   return {
     failures: result.failures + (failed?.failures ?? 0),
     ...(result.putBack && { putBack: result.putBack }),
+    ...(result.leftAsHeld && { leftAsHeld: result.leftAsHeld }),
     warnings: result.warnings + run.warnings + (failed?.warnings ?? 0) + unsettled.warnings,
     skipped: result.skipped + (failed?.skipped ?? 0),
     interrupted:

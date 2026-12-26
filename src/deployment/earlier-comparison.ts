@@ -364,8 +364,12 @@ function withoutMasks(value: unknown, seen: unknown): unknown {
   );
 }
 
-async function withFingerprints(
-  { sources, publicReferences, template }: Parameters<typeof settle>[0],
+export async function withFingerprints(
+  {
+    sources,
+    publicReferences,
+    template,
+  }: Pick<EarlierComparisonInput, 'sources' | 'publicReferences' | 'template'>,
   record: ResourceState,
   logicalId: string,
   key: string,

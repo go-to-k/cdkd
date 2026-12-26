@@ -464,6 +464,8 @@ async function stackDiffOf(
   const stateForDiff = asEarlier
     ? loadedForDiff
     : await previewUnsentReferenceHeal(loadedForDiff, {
+        outputSources: crossStackSources(crossStackReads, crossStackReads, stateBackend)
+          .maskedOutputs,
         stateVersion: currentState.version,
         template: effectiveTemplate,
         parameters: mergedParameters,

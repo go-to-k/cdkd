@@ -4,13 +4,18 @@ import { readsMovedNestedOutput } from '../producer-moves.js';
 import { noteReadMoved } from '../owed-readers.js';
 import { passEarlierValues } from '../earlier-run.js';
 import { passHeldTexts } from '../held-noecho.js';
-import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mentionsMask,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
 import { childLostWithRecreatedParent } from '../../child-of-recreated-parent.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import { noteSecretNamedRecord, registerNoEchoAttributes, secretNameBagFor } from '../masking.js';
 import { auditResolvedAssetReferences } from '../record-shape.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import type { RecordedSecretValues } from '../../secret-redaction.js';
 import { type ResourceChange, type ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { getLiveRenderer } from '../../../utils/live-renderer.js';
@@ -24,7 +29,14 @@ import {
   valueAtCoordinate,
   recordPassedNoEchoParameters,
 } from '../../secret-redaction.js';
-import { builtAs, provenSentAgain, unreadVersions } from '../../secret-redaction/masked-sources.js';
+import {
+  builtAs,
+  maskedSourcesOf,
+  provenSentAgain,
+  sourceOf,
+  unreadVersions,
+} from '../../secret-redaction/masked-sources.js';
+import { secretsRead } from '../../secret-redaction/moved-source-reads.js';
 import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
 import { secretResendOf } from '../../secret-resends.js';
 import { sentVersionsOf } from './legacy-spelling.js';
@@ -33,6 +45,7 @@ import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redac
 import {
   classifyPassedParameters,
   notePassedVersions,
+  notePassedInDoubt,
   inputFingerprinter,
   maskedInputFingerprintsFor,
   maskedPropertyFingerprintsOf,
@@ -71,6 +84,65 @@ import {
   noteCurrentVersions,
 } from '../../same-content-versions.js';
 import { aliasPolicySecretGuard, resolveAliasUpdatePolicy } from '../update-policy.js';
+
+/**
+ * An older cdkd recorded a secret in the clear where it read it from another resource: in the
+ * property, or beside a masked property in the attribute of the same name.
+ */
+function clearCopyVerdict(
+  record: ResourceState,
+  key: string,
+  value: unknown,
+  secrets: RecordedSecretValues
+): 'same' | 'moved' | undefined {
+  if (typeof value !== 'string') return undefined;
+  const masked = mentionsMask(record.properties?.[key]);
+  if (!masked && sourceOf(value, secrets) === undefined) return undefined;
+  const hides = (text: string): boolean => mentionsMask(text) || text.includes('{{resolve:');
+  const copy = [record.properties?.[key], record.attributes?.[key]].find(
+    (text): text is string => typeof text === 'string' && !hides(text)
+  );
+  return copy === undefined ? undefined : copy === value ? 'same' : 'moved';
+}
+
+/**
+ * Whether a value read from another resource or stack is known to be built from another version of
+ * its secret than the one recorded, or differs from the copy an older cdkd left in the clear.
+ */
+function readsOtherSecret(
+  record: ResourceState,
+  key: string,
+  template: unknown,
+  value: unknown,
+  secrets: RecordedSecretValues
+): boolean {
+  if (typeof value !== 'string' || valueMentionsDynamicReference(template)) return false;
+  const now = sourceOf(value, secrets);
+  if (now === undefined) return false;
+  const was = maskedSourcesOf(record).find(
+    ({ path }) => path.length === 2 && path[0] === 'properties' && path[1] === key
+  );
+  if (was === undefined) return clearCopyVerdict(record, key, value, secrets) === 'moved';
+  const versionOf = (secret: string): string[] => JSON.parse(secret) as string[];
+  const earlier = [...secretsRead(was.source)].map(versionOf);
+  return [...secretsRead(now)]
+    .map(versionOf)
+    .some(
+      ([ref, version]) =>
+        earlier.some(([name]) => name === ref) &&
+        !earlier.some(([name, held]) => name === ref && held === version)
+    );
+}
+
+/** A run that was cut short may have sent what no record of this stack shows. */
+const readsParameterInDoubt = (
+  engine: Pick<DeployEngine, 'options' | 'templateParser'>,
+  value: unknown
+): boolean =>
+  engine.options.passedInDoubt === true &&
+  [...engine.templateParser.extractReferences(value)].some((name) =>
+    ['secret', 'held'].includes(engine.options.passedParameterClasses?.get(name) ?? 'secret')
+  );
 
 export async function resolveUpdateInputs(
   engine: DeployEngine,
@@ -293,7 +365,11 @@ export async function resolveUpdateInputs(
     )
   );
   for (const row of change.propertyChanges ?? []) {
-    if (row.readProvenancePromoted === true && holdsMaskLeaf(currentProps[row.path])) {
+    if (
+      row.readProvenancePromoted === true &&
+      (holdsMaskLeaf(currentProps[row.path]) ||
+        readsParameterInDoubt(engine, desiredProps[row.path]))
+    ) {
       movedMasked.add(row.path);
     }
   }
@@ -338,9 +414,17 @@ export async function resolveUpdateInputs(
     Object.keys(desiredProps).filter(
       (key) =>
         secretResendOf(currentResource, key) === undefined &&
+        !readsParameterInDoubt(engine, desiredProps[key]) &&
         provenSentAgain(currentResource, resolvedProps, key, updateSecrets)
     )
   );
+  for (const { path: key } of change.propertyChanges ?? []) {
+    if (secretResendOf(currentResource, key) !== undefined) continue;
+    if (readsParameterInDoubt(engine, desiredProps[key])) continue;
+    const verdict = clearCopyVerdict(currentResource, key, resolvedProps[key], updateSecrets);
+    if (verdict === 'same') sentAgain.add(key);
+    else if (verdict === 'moved' && holdsMaskLeaf(currentProps[key])) movedMasked.add(key);
+  }
   for (const key of sentAgain) movedMasked.delete(key);
   const staleUnmovedKeys = staleNonProofs.proven;
   // Never re-stamp an unprovable key's fingerprint: the same evidence must be weighed again next
@@ -400,6 +484,12 @@ export async function resolveUpdateInputs(
     fingerprints && engine.secretsRun.perResourceInputFingerprints.get(logicalId)
   );
   if (resourceType === 'AWS::CloudFormation::Stack') {
+    if (
+      secretResendOf(currentResource, 'Parameters') !== undefined ||
+      readsParameterInDoubt(engine, desiredProps['Parameters'])
+    ) {
+      notePassedInDoubt(updateSecrets);
+    }
     recordPassedNoEchoParameters(
       updateSecrets,
       desiredProps['Parameters'],
@@ -438,6 +528,9 @@ export async function resolveUpdateInputs(
     comparisonCoordinates,
     movedMasked,
     sentAgain,
+    /** Whether `key` reads a secret elsewhere at another version than the one sent. */
+    readsOtherSecret: (key: string): boolean =>
+      readsOtherSecret(currentResource, key, desiredProps[key], resolvedProps[key], updateSecrets),
     inputFingerprintOf: fingerprints,
     /** Whether the value is written from the same references and public text as the one sent. */
     sameText: async (key: string): Promise<boolean> =>

@@ -681,6 +681,16 @@ export function passedParameterClassesOf(
   return bag === undefined ? undefined : passedParameterClasses.get(bag);
 }
 
+const passedInDoubt = new WeakSet<object>();
+
+/** An earlier run may have passed the nested stack other secrets than its row records. */
+export function notePassedInDoubt(bag: object): void {
+  passedInDoubt.add(bag);
+}
+
+export const isPassedInDoubt = (bag: object | undefined): boolean =>
+  bag !== undefined && passedInDoubt.has(bag);
+
 const passedParameterTexts = new WeakMap<object, ReadonlyMap<string, unknown>>();
 
 export function recordPassedParameterTexts(bag: object, texts: ReadonlyMap<string, unknown>): void {

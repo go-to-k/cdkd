@@ -31,7 +31,8 @@ export async function promoteReadProvenanceDependents(
   changes: Map<string, ResourceChange>,
   currentState: StackState,
   desiredTemplate: CloudFormationTemplate,
-  sources: ReadProvenanceSources | undefined
+  sources: ReadProvenanceSources | undefined,
+  conditions?: Readonly<Record<string, boolean>>
 ): Promise<Array<{ change: ResourceChange; pc: PropertyChange; upstreams: string[] }>> {
   if (isKnownTokenFreeState(currentState)) return [];
   const promotions = await readProvenancePromotions({
@@ -40,6 +41,7 @@ export async function promoteReadProvenanceDependents(
     desiredTemplate,
     sources,
     parser: this.parser,
+    conditions,
   });
   const out: Array<{ change: ResourceChange; pc: PropertyChange; upstreams: string[] }> = [];
   for (const promotion of promotions) {

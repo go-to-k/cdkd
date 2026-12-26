@@ -731,16 +731,7 @@ describe('a nested stack whose secret was rotated since the last deploy', () => 
       return;
     }
     const today = valueOf(row.read, row.after, row.now);
-    // An older record of the parent holds no version of a secret it passed a piece of, so the same piece cut
-    // elsewhere is not known to be a rotated one: no resource is replaced over it.
-    const kept =
-      row.read === 'dash' &&
-      row.before === 'piece' &&
-      row.after === 'whole' &&
-      row.was === DELIMITED &&
-      row.older;
-    if (kept) expect(h.live.get('Named')!['Name']).toBe(valueOf(row.read, row.before, row.was));
-    expectLive(h, today, kept ? ['Plain', 'Members'] : undefined);
+    expectLive(h, today);
     await h.deploy(parentOf(PASSED[row.after], 1), APPROVED, child);
     expect(h.sent).toEqual([]);
   });
