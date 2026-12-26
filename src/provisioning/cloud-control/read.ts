@@ -1,5 +1,6 @@
 import type { ReadCurrentStateContext } from '../../types/resource.js';
-import { noteUnreadElement, unreadCause } from '../unread-keys.js';
+import { noteUnreadElement, noteUnreadKeys, unreadCause } from '../unread-keys.js';
+import { withLiveSlotValue } from './parent-slot.js';
 import type { CloudControlProvider } from '../cloud-control-provider.js';
 import { targetIdsBeyond, withoutDrainingTargets } from './lattice-draining-targets.js';
 import { underDeclaredKeys } from '../readback-key-aliases.js';
@@ -311,7 +312,24 @@ export async function readCurrentState(
       );
       recordDetectedCcInstanceVolumes(physicalId, parsed as Record<string, unknown>);
     }
-    const model = await withoutDrainingTargets(resourceType, parsed as Record<string, unknown>, {
+    // The capture after cdkd's own write skips the slot read: that write just set the slot.
+    const held =
+      context?.afterOwnWrite === true
+        ? (parsed as Record<string, unknown>)
+        : await withLiveSlotValue(
+            resourceType,
+            physicalId,
+            parsed as Record<string, unknown>,
+            () => this.cloudControlClient.config.region(),
+            (property, permission, error) => {
+              this.logger.warn(
+                safeMsg`${property} of ${physicalId} was not read (${unreadCause(error, permission)}), so it is not compared.`
+              );
+              noteUnreadKeys(context, [property]);
+            }
+          );
+    if (held === undefined) return RESOURCE_NOT_FOUND;
+    const model = await withoutDrainingTargets(resourceType, held, {
       physicalId,
       region: () => this.cloudControlClient.config.region(),
       debug: (message) => this.logger.debug(message),

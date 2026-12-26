@@ -42,6 +42,15 @@ export class Ec2EipInstanceAssociationStack extends cdk.Stack {
     // the EIP after the attachment.
     eip.addDependency(vpc.node.findChild('VPCGW') as ec2.CfnVPCGatewayAttachment);
 
+    // verify.sh moves the address here outside cdkd. The dependency makes the destroy reach the
+    // address first, while it is still attached.
+    const strayInterface = new ec2.CfnNetworkInterface(this, 'StrayInterface', {
+      subnetId: vpc.publicSubnets[0].subnetId,
+      tags: [sweepTag],
+    });
+    eip.addDependency(strayInterface);
+
+    new cdk.CfnOutput(this, 'StrayInterfaceId', { value: strayInterface.ref });
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
     new cdk.CfnOutput(this, 'InstanceId', { value: instance.ref });
     new cdk.CfnOutput(this, 'AllocationId', { value: eip.attrAllocationId });

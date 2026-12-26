@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 // associated when a destroy reaches it (the instance is deleted after it), and
 // ReleaseAddress refuses that in a non-default VPC with
 // `InvalidIPAddress.InUse`. CloudFormation's delete handler disassociates
-// first; cdkd does after that refusal, and only its own association.
+// first; cdkd does after that refusal, whoever made the association.
 
 const { mockSend, providerLogger } = vi.hoisted(() => ({
   mockSend: vi.fn(),
@@ -91,6 +91,7 @@ function provider(): EC2Provider {
 describe('AWS::EC2::EIP delete of an associated address (go-to-k/cdkd#6715)', () => {
   beforeEach(() => {
     mockSend.mockReset();
+    providerLogger.info.mockReset();
   });
 
   it('disassociates its own instance association after an InUse refusal, then releases', async () => {
@@ -122,34 +123,36 @@ describe('AWS::EC2::EIP delete of an associated address (go-to-k/cdkd#6715)', ()
     expect(sent.filter((c) => c === 'ReleaseAddress')).toHaveLength(3);
   });
 
-  it('never disassociates an association another resource made', async () => {
-    const sent = drive({
-      release: [inUse()],
-      describe: { AssociationId: 'eipassoc-2', InstanceId: 'i-0bbbbbbbbbbbbbbb2' },
-    });
-    await expect(
-      provider().delete('Eip', PHYSICAL, EIP, { InstanceId: INSTANCE }, CTX)
-    ).rejects.toThrow(/InvalidIPAddress\.InUse/);
-    expect(sent).toEqual(['ReleaseAddress', 'DescribeAddresses']);
-  });
+  // go-to-k/cdkd#9365: CloudFormation detaches an association made outside the stack too.
+  const RECORDS = [{ InstanceId: INSTANCE }, {}, undefined];
+  const HOLDERS = [
+    { AssociationId: 'eipassoc-2', InstanceId: 'i-0bbbbbbbbbbbbbbb2' },
+    { AssociationId: 'eipassoc-2', NetworkInterfaceId: 'eni-0ccccccccccccccc3' },
+    {
+      AssociationId: 'eipassoc-2',
+      InstanceId: INSTANCE,
+      NetworkInterfaceId: 'eni-0ccccccccccccccc3',
+    },
+    { AssociationId: 'eipassoc-2' },
+  ];
+  it.each(RECORDS.flatMap((record) => HOLDERS.map((holder) => ({ record, holder }))))(
+    'detaches whatever holds the address: $record / $holder',
+    async ({ record, holder }) => {
+      const sent = drive({ release: [inUse(), 'ok'], describe: holder });
+      await provider().delete('Eip', PHYSICAL, EIP, record, CTX);
+      expect(sent).toEqual([
+        'ReleaseAddress',
+        'DescribeAddresses',
+        'DisassociateAddress:eipassoc-2',
+        'ReleaseAddress',
+      ]);
+    }
+  );
 
-  it('never disassociates an association made through a network interface', async () => {
-    const sent = drive({
-      release: [inUse()],
-      describe: { AssociationId: 'eipassoc-3', NetworkInterfaceId: 'eni-0ccccccccccccccc3' },
-    });
-    await expect(
-      provider().delete('Eip', PHYSICAL, EIP, { InstanceId: INSTANCE }, CTX)
-    ).rejects.toThrow(/InvalidIPAddress\.InUse/);
-    expect(sent).toEqual(['ReleaseAddress', 'DescribeAddresses']);
-  });
-
-  it('never disassociates when the record names no instance', async () => {
-    const sent = drive({ release: [inUse()] });
-    await expect(provider().delete('Eip', PHYSICAL, EIP, {}, CTX)).rejects.toThrow(
-      /InvalidIPAddress\.InUse/
-    );
-    expect(sent).toEqual(['ReleaseAddress']);
+  it('names what the address was detached from when its own InstanceId did not attach it', async () => {
+    drive({ release: [inUse(), 'ok'], describe: HOLDERS[1] });
+    await provider().delete('Eip', PHYSICAL, EIP, {}, CTX);
+    expect(providerLogger.info.mock.calls.flat().join('\n')).toContain('eni-0ccccccccccccccc3');
   });
 
   it('marks the delete started when the release after the disassociation is refused', async () => {

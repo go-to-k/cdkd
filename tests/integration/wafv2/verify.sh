@@ -32,6 +32,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 WEB_ACL_NAME="cdkd-test-webacl-${ACCOUNT_ID}"
 IP_SET_NAME="cdkd-test-blocked-ips-${ACCOUNT_ID}"
+SWAPPED_IN_ACL_NAME="cdkd-test-swapped-in-${ACCOUNT_ID}"
 REGEX_SET_NAME="cdkd-test-update-regex-${ACCOUNT_ID}"
 DEPLOY_LOG_7731="${TMPDIR:-/tmp}/cdkd-7731-waf-update.$$.log"
 
@@ -80,6 +81,7 @@ cleanup() {
   fi
   # Sweep the web ACL first: an IP set it references cannot be deleted.
   sweep_waf web-acl "${WEB_ACL_NAME}"
+  sweep_waf web-acl "${SWAPPED_IN_ACL_NAME}"
   sweep_waf ip-set "${IP_SET_NAME}"
   sweep_waf regex-pattern-set "${REGEX_SET_NAME}"
   rm -f "${STATE_TMP_IN:-}" "${STATE_TMP_OUT:-}" "${DEPLOY_LOG_7731:-}"
@@ -300,6 +302,44 @@ node "${LOCAL_DIST}" drift "${STACK}" --revert --yes \
   --region "${REGION}"
 assert_acl "default action restored by --revert" '.DefaultAction' '{"Allow":{}}'
 drift_clean "drift clean after the revert" CDKD_TEST_WAF_REMOVAL=true
+
+echo "==> Phase 3c: put another web ACL on the stage out of band; drift must report it (#9364)"
+WAF_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+STAGE_ARN="$(jq -r '.outputs.StageArn // empty' <<<"${WAF_STATE}")"
+SWAPPED_IN_ARN="$(jq -r '.outputs.SwappedInWebAclArn // empty' <<<"${WAF_STATE}")"
+TEMPLATE_ACL_ARN="$(jq -r '.resources.WebAclAssociation.properties.WebACLArn // empty' <<<"${WAF_STATE}")"
+if [ -z "${STAGE_ARN}" ] || [ -z "${SWAPPED_IN_ARN}" ] || [ -z "${TEMPLATE_ACL_ARN}" ]; then
+  echo "FAIL: could not read the stage and web ACL ARNs from state" >&2
+  exit 1
+fi
+stage_acl() {
+  aws wafv2 get-web-acl-for-resource --resource-arn "${STAGE_ARN}" --region "${REGION}" \
+    --query 'WebACL.ARN' --output text
+}
+wait_stage_acl() { # usage: wait_stage_acl <web ACL ARN>
+  local got=""
+  for _ in $(seq 1 24); do
+    got="$(stage_acl)"
+    [ "${got}" = "$1" ] && return 0
+    sleep 5
+  done
+  echo "FAIL: the stage's web ACL is '${got}', expected '$1'" >&2
+  exit 1
+}
+aws wafv2 associate-web-acl --web-acl-arn "${SWAPPED_IN_ARN}" --resource-arn "${STAGE_ARN}" --region "${REGION}"
+wait_stage_acl "${SWAPPED_IN_ARN}"
+SWAP_RC=0
+SWAP_LOG="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" \
+  || SWAP_RC=$?
+printf '%s\n' "${SWAP_LOG}"
+if [ "${SWAP_RC}" -ne 1 ] || ! grep -qF 'WebAclAssociation' <<<"${SWAP_LOG}" || ! grep -qF "${SWAPPED_IN_ARN}" <<<"${SWAP_LOG}"; then
+  echo "FAIL: drift exited ${SWAP_RC} and must exit 1, naming WebAclAssociation and the web ACL now on the stage (#9364)" >&2
+  exit 1
+fi
+echo "    ok: drift reported the swapped web ACL"
+aws wafv2 associate-web-acl --web-acl-arn "${TEMPLATE_ACL_ARN}" --resource-arn "${STAGE_ARN}" --region "${REGION}"
+wait_stage_acl "${TEMPLATE_ACL_ARN}"
+drift_clean "drift clean once the template's web ACL is back" CDKD_TEST_WAF_REMOVAL=true
 
 WEB_ACL_ID="$(web_acl_id)"
 REST_API_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" \

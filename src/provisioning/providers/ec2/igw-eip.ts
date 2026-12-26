@@ -580,17 +580,12 @@ export async function deleteEip(
     try {
       await release();
     } catch (error) {
-      // ReleaseAddress refuses an associated address; disassociate only the association this EIP's
-      // own InstanceId made.
+      // ReleaseAddress refuses an associated address. CloudFormation detaches it from whatever
+      // holds it, an association made outside the stack included.
       if (!isNamedError(error, EIP_IN_USE_NAMES)) throw error;
       throwIfDeadlineExpired(error);
-      const freed = await disassociateOwnAssociation.call(
-        this,
-        logicalId,
-        allocationId,
-        properties
-      );
-      if (freed === 'not-ours') throw error;
+      const freed = await disassociateBeforeRelease.call(this, logicalId, allocationId, properties);
+      if (freed === 'unread') throw error;
       try {
         for (let attempt = 1; ; attempt++) {
           try {
@@ -729,16 +724,15 @@ async function heldByService(
 const EIP_IN_USE_NAMES: ReadonlySet<string> = new Set(['InvalidIPAddress.InUse']);
 const EIP_RELEASE_AFTER_DISASSOCIATE_ATTEMPTS = 5;
 
-type EipFreed = 'disassociated' | 'gone' | 'not-ours';
+type EipFreed = 'disassociated' | 'gone' | 'unread';
 
-async function disassociateOwnAssociation(
+async function disassociateBeforeRelease(
   this: EC2Provider,
   logicalId: string,
   allocationId: string | undefined,
   properties: Record<string, unknown> | undefined
 ): Promise<EipFreed> {
-  const instanceId = properties?.['InstanceId'];
-  if (typeof instanceId !== 'string' || instanceId === '' || !allocationId) return 'not-ours';
+  if (!allocationId) return 'unread';
   let address: Address | undefined;
   try {
     const described = await this.ec2Client.send(
@@ -749,14 +743,20 @@ async function disassociateOwnAssociation(
     this.logger.debug(
       safeMsg`Could not read EIP ${logicalId} (${allocationId}) to disassociate it: ${error instanceof Error ? error.name : 'unknown error'}`
     );
-    return 'not-ours';
+    return 'unread';
   }
-  if (!address) return 'not-ours';
+  if (!address) return 'unread';
   if (!address.AssociationId) return 'gone';
-  if (address.InstanceId !== instanceId) return 'not-ours';
-  this.logger.debug(
-    safeMsg`Disassociating EIP ${logicalId} (${allocationId}) from its instance before release`
-  );
+  const holder = address.InstanceId ?? address.NetworkInterfaceId ?? address.AssociationId;
+  if (address.InstanceId !== undefined && address.InstanceId === properties?.['InstanceId']) {
+    this.logger.debug(
+      safeMsg`Disassociating EIP ${logicalId} (${allocationId}) from its instance before release`
+    );
+  } else {
+    this.logger.info(
+      safeMsg`Elastic IP ${logicalId} (${allocationId}) is still attached to ${holder}; detaching it before the release`
+    );
+  }
   throwIfDeadlineExpired();
   try {
     await this.ec2Client.send(
