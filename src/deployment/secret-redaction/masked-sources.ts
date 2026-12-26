@@ -105,10 +105,7 @@ export function noteSplitSources(
     if (typeof piece !== 'string') return;
     const isPublic =
       literals.some((literal) => literal.includes(piece)) && !doubtful(piece, whole, secrets);
-    // A cut that leaves exactly the secret is the secret, whatever this run read first.
-    const cut: MaskedSource = referencesOf(source).find(
-      (reference) => values.get(referenceKey(reference)) === piece
-    ) ?? { cut: [delimiter, index], of: source };
+    const cut: MaskedSource = { cut: [delimiter, index], of: source };
     if (isPublic) publicCuts.set(piece, cut);
     else noteSecretSource(piece, cut);
   });

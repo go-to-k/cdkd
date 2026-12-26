@@ -303,6 +303,23 @@ describe('records of an older cdkd', () => {
     expect(await run(h, stacksOf(id, 'b'))).toMatchObject({ sent: [], refused: '' });
   });
 
+  it.each(
+    ids
+      .filter((id) => id.includes('.import.'))
+      .flatMap((id) => [cut('-', 1), join('t', ''), base64].map((other, at) => ({ id, other, at })))
+  )('an export is not moved in silence by another piece or text: $id, $at', async ({ id, other }) => {
+    const h = seeded(MAIN.unedited[id]);
+    const secret = ROWS[id].secret === base64 && other === base64 ? bare : other;
+    const { secret: before, ...row } = ROWS[id];
+    ROWS[id] = { ...row, secret };
+    const all = stacksOf(id);
+    ROWS[id] = { ...row, secret: before };
+    const { sent, refused } = await run(h, all);
+    // An export of a piece under another attribute name is not compared, as in that cdkd.
+    if (refused === '') expect(sent).toEqual(['update P', 'update R']);
+    else expect(refused).toMatch(/change or remove exports|requires replacement/);
+  });
+
   it('names the way out that works for a reader whose producer names no source', async () => {
     const id = 'one.none.Value.join.join.output.Value';
     const h = seeded(MAIN.unedited[id]);

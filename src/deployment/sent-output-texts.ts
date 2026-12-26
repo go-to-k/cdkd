@@ -10,6 +10,10 @@ import type { ResolverContext } from './intrinsic-resolver/context.js';
 import { readVersionsToCompare } from './intrinsic-resolver/getatt/rebuild-masked.js';
 import { takenFnIfArms } from './recreate-target-readers.js';
 import { referenceTokensIn } from './reference-provenance-record.js';
+import {
+  maskedPropertyFingerprint,
+  maskedPropertyFingerprintsOf,
+} from './masked-property-fingerprints.js';
 import { SECRET_MASK, type RecordedSecretValues } from './secret-redaction.js';
 import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
 import {
@@ -119,12 +123,31 @@ function sendsOtherSecret(input: SentOutputInput, id: string): boolean {
   const desired = (propertiesOf(input, id) ?? {}) as Record<string, unknown>;
   return (change.propertyChanges ?? []).some(({ path }) => {
     const key = path.split('.')[0]!;
+    if (record !== undefined && onlyReadsAttributes(record, key, desired)) return false;
     // allow-template-keyed-bag-read: guarded by hasOwn
     const sides = [desired, record?.properties ?? {}].map((bag) =>
       Object.hasOwn(bag, key) ? bag[key] : undefined
     );
     return sides.some((side) => mentionsMask(side) || referenceTokensIn(side).size > 0);
   });
+}
+
+/**
+ * Whether the template still builds the property from the same attributes and nothing else. It is
+ * planned for what it reads, and that resource is asked by itself.
+ */
+function onlyReadsAttributes(
+  record: ResourceState,
+  key: string,
+  desired: Readonly<Record<string, unknown>>
+): boolean {
+  if (!Object.hasOwn(desired, key)) return false;
+  const text = JSON.stringify(desired[key]) ?? '';
+  return (
+    maskedPropertyFingerprintsOf(record).get(key) === maskedPropertyFingerprint(desired[key]) &&
+    text.includes('"Fn::GetAtt"') &&
+    !/"(Ref|Fn::(FindInMap|Sub|ImportValue|GetStackOutput|If))"|\{\{resolve:/.test(text)
+  );
 }
 
 const propertiesOf = ({ template, conditions }: SentOutputInput, id: string): unknown =>

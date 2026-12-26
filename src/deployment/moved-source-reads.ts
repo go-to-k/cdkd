@@ -10,7 +10,6 @@ import {
   sourceOf,
 } from './secret-redaction/masked-sources.js';
 import { SECRET_MASK, type RecordedSecretValues } from './secret-redaction/pairs.js';
-import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { isGivenNow } from './secret-redaction/reference-provenance.js';
 import { dynamicReferenceSpans } from './secret-redaction/redact-path/reference-tokens.js';
 
@@ -423,9 +422,8 @@ export function returnsOtherText(
     return Object.keys(records[logicalId]!.attributes ?? {}).some((name) => {
       const now = attributeParts(records, logicalId, name);
       const was = attributeParts(before, logicalId, name);
-      if (now === undefined || was === undefined) {
-        return [records, before].some((bag) => mentionsMask(bag[logicalId]?.attributes?.[name]));
-      }
+      // A mask without a recipe is not judged here: `hiddenMoves` marks what reads it.
+      if (now === undefined || was === undefined) return false;
       if (!holdsSecretPart(now) && !holdsSecretPart(was)) return false;
       return JSON.stringify(now) !== JSON.stringify(was);
     });
