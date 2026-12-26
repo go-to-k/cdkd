@@ -106,6 +106,8 @@ export interface Scenario {
    * earlier run listed after re-creating L under `l-2`.
    */
   sameIdListed?: boolean;
+  /** With the `deferred` source: L's replacement changed its type and kept its id. */
+  typeChange?: boolean;
 }
 
 export const T_NEW = 't-new';
@@ -211,6 +213,12 @@ export async function runScenario(sc: Scenario) {
     live.add(L_NEW).add('l-old');
     if (sc.readoptFails === true) failFor.add(L_NEW);
     if (sc.normalizedRow === true) baseRows[0]!.state.properties = { DisplayName: 'l-old-saved' };
+    if (sc.typeChange === true) {
+      const OTHER = 'AWS::SQS::Queue';
+      ops[0] = { ...ops[0]!, resourceType: OTHER, physicalId: 'l-old' };
+      state['L'] = { ...rec('l-old'), resourceType: OTHER };
+      live.delete(L_NEW);
+    }
   } else {
     ops.push(replacementOp('L', 'l', sc.source === 'residue'));
     state['L'] = rec(L_NEW, ['T']);

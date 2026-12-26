@@ -217,6 +217,17 @@ describe('which old copies a rollback takes back (#9390)', () => {
     expect(run.state['T']?.physicalId).toBe(T_NEW);
   });
 
+  it('skips the old copy of a type change that kept its id', async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'deferred',
+      shape: 'restored',
+      automatic: false,
+      typeChange: true,
+    });
+    expect(run.deleted).toContain(T_NEW);
+  });
+
   it("counts a delete-first replacement's reused id: its listed row is the forward copy", async () => {
     const run = await runScenario({
       arm: 'create',

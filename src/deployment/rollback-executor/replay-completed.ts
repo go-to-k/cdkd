@@ -234,7 +234,8 @@ export async function replayRollbackUnbound(
       isReplacementOp(op) &&
       op.oldDeletedBeforeCreate !== true &&
       op.previousState !== undefined &&
-      op.previousState.physicalId !== op.physicalId
+      (op.previousState.physicalId !== op.physicalId ||
+        (op.previousState.resourceType ?? op.resourceType) !== op.resourceType)
         ? [[op.logicalId, op.previousState] as const]
         : []
     )
