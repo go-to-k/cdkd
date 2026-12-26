@@ -109,7 +109,7 @@ export async function repointBeforeNewCopyDelete(
         logger.warn(
           safeMsg`  Rollback: could not save the state of ${stackName} after ${shownLogicalId(op.logicalId)}'s new resource ` +
             safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}) was not deleted: ` +
-            safeMsg`${asIsMessage(describeAwsFailure(saveError).detail)}. State records the old resource with the new one listed for the next ${'`cdkd deploy`'} to delete.`
+            safeMsg`${asIsMessage(describeAwsFailure(saveError).detail)}. The rollback keeps the old resource's record, with the new one listed for the next ${'`cdkd deploy`'} to delete.`
         );
         result.warnings++;
       }
