@@ -42,6 +42,7 @@ import type { CloudFormationClient } from '@aws-sdk/client-cloudformation';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { stackInstanceIdCarriedFrom, type StackState } from '../../../types/state.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
+import { cfnStackNameOfArn } from './migrated-stack-ids.js';
 import { importOne, refuseLostReplacedRows, warnMigrationOrphans } from './import-one.js';
 import { parameterIndependentVerdicts } from './nested-preflight.js';
 import {
@@ -481,6 +482,18 @@ export async function importNestedStackChildrenRecursive(args: {
         if (outputReads !== undefined) childStackState.outputReads = outputReads;
       } else if (childStackInstanceId !== undefined) {
         childStackState.stackInstanceId = childStackInstanceId;
+      }
+      // Must follow the carry: CloudFormation named the child's resources from this name.
+      const migratedStackName = cfnStackNameOfArn(
+        childTreeNode.stackId ?? childTreeNode.physicalId
+      );
+      if (migratedStackName !== undefined) childStackState.migratedStackName = migratedStackName;
+      else {
+        delete childStackState.migratedStackName;
+        logger.warn(
+          safeMsg`Could not read the CloudFormation stack name of nested stack ${displaySafe(childStackName)}; ` +
+            'its AWS::StackName becomes the name cdkd derives, so resources named from it may change.'
+        );
       }
       // Must follow the carry above, which would bring back a prior record's field.
       withMigratedNestedStackTags(

@@ -136,7 +136,9 @@ export function flattenCdkdStateTreeRootFirst(
 /** A nested child's default is its `AWS::StackName`, so values cdkd resolved survive the export. */
 export function cdkd2cfnStackName(
   cdkdStackName: string,
-  recordOf?: (recordName: string) => { stackInstanceId?: unknown } | null | undefined
+  recordOf?: (
+    recordName: string
+  ) => { stackInstanceId?: unknown; migratedStackName?: unknown } | null | undefined
 ): string {
   if (isNestedRecordName(cdkdStackName) && recordOf === undefined) {
     throw new Error(
