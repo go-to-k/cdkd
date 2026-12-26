@@ -19,9 +19,10 @@
    One carried set, no verdicts: every pop or drop of a segment writes its op
    ids onto the next older segment in the same journal write (shared.ts
    `carrySupersededIds`), and the older segment's replay counts as a reader any
-   record in state among those ids that depends on the target
-   (replay-completed.ts `supersededReadersOf`, read by replay-scope.ts
-   `refuseRemovingOrphanReadersCopy`).  The ids carried are a superset of the
+   record in state among those ids that depends on the target, unless the
+   older segment replays that id itself (a CREATE whose record a later attempt
+   replaced still counts) (replay-completed.ts `supersededReadersOf`, read by
+   replay-scope.ts `refuseRemovingOrphanReadersCopy`).  The ids carried are a superset of the
    records the newer replay did not restore: a record it restored cleanly is
    counted too, which only holds A (the safe direction).
 
