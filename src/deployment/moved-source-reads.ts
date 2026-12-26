@@ -384,6 +384,28 @@ export function crossStackNodes(
   return into;
 }
 
+const rewrittenParameters = new WeakMap<RecordedSecretValues, ReadonlySet<string>>();
+
+/** The parameters whose stored form the update of the nested stack changes: not a rotation alone. */
+export function noteRewrittenParameters(
+  bag: RecordedSecretValues,
+  recorded: unknown,
+  desired: unknown,
+  template: unknown
+): void {
+  const was = Object(recorded) as Record<string, unknown>;
+  const names = Object.entries(Object(desired) as Record<string, unknown>)
+    .filter(([name, value]) => Object.hasOwn(was, name) && was[name] !== value)
+    .map(([name]) => name)
+    .filter((name) => {
+      // How a read of another resource is stored may change by itself.
+      let read = false;
+      eachAttributeRead(Object(template)[name], () => (read = true));
+      return !read;
+    });
+  rewrittenParameters.set(bag, new Set(names));
+}
+
 /** What each parameter that a parent passed a secret in is built from, as this run knows it. */
 export function parameterSourcesOf(
   values: Readonly<Record<string, unknown>>,
@@ -397,7 +419,9 @@ export function parameterSourcesOf(
     out.set(
       name,
       withReferences(source, (reference) =>
-        isGivenNow(inherited, reference.ref) ? { ...reference, version: GIVEN_NOW } : reference
+        !rewrittenParameters.get(inherited)?.has(name) && isGivenNow(inherited, reference.ref)
+          ? { ...reference, version: GIVEN_NOW }
+          : reference
       )
     );
   }

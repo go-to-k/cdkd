@@ -37,8 +37,7 @@ import {
   withDetachedConsumption,
 } from '../../secret-redaction/consumed-references.js';
 import {
-  isGivenNow,
-  noteGivenNow,
+  carryGivenNow,
   passProvenanceFor,
   recordReferenceProvenanceEntry,
 } from '../../secret-redaction/reference-provenance.js';
@@ -152,8 +151,10 @@ export function carryStoredForm(
   to: RecordedSecretValues,
   context: ResolverContext,
   sourceKey: string | undefined,
-  composed = false
+  composed = false,
+  throughNestedStack = false
 ): void {
+  carryGivenNow(from, to, throughNestedStack);
   const hiddenText = derivedTextIn(value, stored);
   const derived = hiddenText ?? [];
   let masked = hiddenText !== undefined;
@@ -559,12 +560,7 @@ export async function evaluateRecordedSecretEcho(
         : await evaluateSource(resolver, logicalId, attributeName, text, context, { warn: true });
     if (evaluated !== undefined) {
       const { value, stored, own } = evaluated;
-      carryStoredForm(resolver, value, stored, text, own, bag, context, sourceKey);
-      for (const leaf of wholeStringLeavesOf(stored)) {
-        for (const token of dynamicReferenceTokens(leaf)) {
-          noteGivenNow(bag, token, isGivenNow(own, token));
-        }
-      }
+      carryStoredForm(resolver, value, stored, text, own, bag, context, sourceKey, false, true);
       return { value };
     }
   }

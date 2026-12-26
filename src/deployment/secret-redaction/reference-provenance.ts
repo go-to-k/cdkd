@@ -28,9 +28,25 @@ const givenNow = new WeakMap<RecordedSecretValues, Map<string, boolean>>();
 
 /** `given`: a template spells the reference out, so its value is the one of today on every read. */
 export function noteGivenNow(secrets: RecordedSecretValues, token: string, given: boolean): void {
+  const table = givenNowTableFor(secrets);
+  table.set(token, given && table.get(token) !== false);
+}
+
+function givenNowTableFor(secrets: RecordedSecretValues): Map<string, boolean> {
   let table = givenNow.get(secrets);
   if (table === undefined) givenNow.set(secrets, (table = new Map()));
-  table.set(token, given && table.get(token) !== false);
+  return table;
+}
+
+/** For a value of another resource: only a nested stack hands on what its template spells out. */
+export function carryGivenNow(
+  from: RecordedSecretValues,
+  to: RecordedSecretValues,
+  throughNestedStack: boolean
+): void {
+  for (const token of passProvenanceOf.get(from)?.keys() ?? []) {
+    noteGivenNow(to, token, throughNestedStack && isGivenNow(from, token));
+  }
 }
 
 /** Whether another version of the reference is a rotation alone, which sends nothing. */
@@ -54,6 +70,7 @@ export function shareReferenceProvenance(
   pass: RecordedSecretValues
 ): void {
   passProvenanceOf.set(view, provenanceTableFor(pass));
+  givenNow.set(view, givenNowTableFor(pass));
 }
 
 function entryFor(secrets: RecordedSecretValues, token: string): PassEntry {

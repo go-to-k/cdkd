@@ -1,4 +1,5 @@
 import { readsAnyInput } from '../../../analyzer/diff-calculator/redaction-masks.js';
+import { noteRewrittenParameters } from '../../moved-source-reads.js';
 import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
 import {
   isMaskLeaf,
@@ -139,6 +140,14 @@ export async function compareWithRecord(
     context: resolved.context,
     inputsUnmoved: resolved.inputsUnmoved,
   });
+  if (resourceType === 'AWS::CloudFormation::Stack') {
+    noteRewrittenParameters(
+      updateSecrets,
+      currentProps['Parameters'],
+      desiredForSkipCheck['Parameters'],
+      desiredProps['Parameters']
+    );
+  }
   // Repair legacy physical-id copies stored in `{{resolve:` form before anything compares or sends
   // them, else they read as moved and can force a replacement.
   const legacyDesired = withoutPhysicalNameCopies(updateSecrets, () =>
