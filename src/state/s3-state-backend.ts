@@ -5,6 +5,7 @@ import type {
   ImportedResourceMark,
   RollbackJournal,
   RollbackJournalSegment,
+  RestoredMoves,
 } from '../types/rollback-journal.js';
 import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
 import { bodyVerdict, type BodyVerdict } from './kept-access-keys.js';
@@ -819,9 +820,20 @@ export class S3StateBackend {
   }
 
   popRollbackJournalSegment(
-    ...args: Parameters<typeof popRollbackJournalSegment>
+    stack: string,
+    region: string,
+    moves?: RestoredMoves,
+    regeneratedSecrets?: Iterable<string>,
+    keptCreates?: Readonly<Record<string, Iterable<string>>>
   ): Promise<number> {
-    return popRollbackJournalSegment.call(this, ...args);
+    return popRollbackJournalSegment.call(
+      this,
+      stack,
+      region,
+      moves,
+      regeneratedSecrets,
+      keptCreates
+    );
   }
 
   markRollbackJournalSuperseded(

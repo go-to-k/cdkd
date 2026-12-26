@@ -99,13 +99,17 @@ export async function performRollback(
   // retries.
   // Every key this rollback re-creates is newer than this instant.
   return withReplaySegmentStart(Date.now(), () =>
-    outsideEnclosingDeadlines(() =>
-      withRegeneratedSecrets(() => withKeptCreatesRun(() => performRollbackBody(...args)))
-    )
+    outsideEnclosingDeadlines(() => withRegeneratedSecrets(() => performRollbackBody(...args)))
   );
 }
 
-async function performRollbackBody(
+function performRollbackBody(
+  ...args: Parameters<typeof performRollbackInRun>
+): Promise<PerformRollbackResult> {
+  return withKeptCreatesRun(() => performRollbackInRun(...args));
+}
+
+async function performRollbackInRun(
   deps: RollbackDeps,
   completedOperations: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
