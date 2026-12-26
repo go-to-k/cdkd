@@ -4,10 +4,7 @@
  * deploy created) is kept until the next deploy deletes the copy.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
-import {
-  ListedCopies,
-  listedCopyReaders,
-} from '../../../src/deployment/rollback-executor/listed-copy-readers.js';
+import { listedCopyReaders } from '../../../src/deployment/rollback-executor/listed-copy-readers.js';
 import { settledReadersWhy } from '../../../src/deployment/rollback-executor/replay-scope.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import type { StackState, SupersededResourceRecord } from '../../../src/types/state.js';
@@ -62,6 +59,57 @@ describe('a kept new copy keeps the resource it depends on (#9390)', () => {
   });
 });
 
+describe('a kept created resource keeps what it reads (#9390)', () => {
+  it('keeps a created resource the kept one depends on', async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      targetReadsCreated: true,
+    });
+    expect(run.deleted).toEqual([]);
+    expect(run.state['A']?.physicalId).toBe('a-1');
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining(
+        'keeping created A (a-1): T, which this rollback keeps in state, still uses it.'
+      )
+    );
+  });
+
+  it('deletes it when nothing keeps the resource reading it', async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'loaded',
+      shape: 'settled',
+      automatic: false,
+      targetReadsCreated: true,
+    });
+    expect(run.deleted).toEqual([T_NEW, 'a-1']);
+  });
+});
+
+describe('a reversal whose new copy cannot be listed (#9390)', () => {
+  for (const arm of ['renamed', 'inline'] as const) {
+    it(`${arm}: refuses rather than deleting the new copy a listed copy reads`, async () => {
+      const run = await runScenario({
+        arm,
+        source: 'loaded',
+        shape: 'unheld',
+        automatic: false,
+        unlistableTarget: true,
+      });
+      expect(run.deleted).not.toContain(T_NEW);
+      expect(run.state['T']?.physicalId).toBe(T_NEW);
+      expect(run.warnings).toContainEqual(
+        expect.stringContaining(
+          'Not reversing the replacement of T: L, whose other copy state keeps for the next deploy to delete, still uses its new resource (t-new)'
+        )
+      );
+    });
+  }
+});
+
 describe('a re-adopt whose new copy cannot be listed (#9390)', () => {
   it('refuses while a listed copy uses it, keeping the new copy', async () => {
     const run = await runScenario({
@@ -83,45 +131,30 @@ describe('listedCopyReaders', () => {
   const state = { L: rec('l-old'), T: rec('t-new') };
 
   it('names a listed copy whose record depends on the target', () => {
-    expect(listedCopyReaders('T', [row('L', 'l-new', ['T'])], state)).toEqual(['L']);
+    expect(listedCopyReaders('T', [row('L', 'l-new', ['T'])], state, new Map())).toEqual(['L']);
   });
 
-  it('skips a copy a record holds, the target itself, and one naming something else', () => {
+  it('skips a held copy, the target, a reader of something else, a kept key and an old copy taken back', () => {
     expect(
       listedCopyReaders(
         'T',
-        [row('L', 'l-old', ['T']), row('T', 't-old', ['T']), row('M', 'm-new', ['Other'])],
-        state
+        [
+          row('L', 'l-old', ['T']),
+          row('T', 't-old', ['T']),
+          row('M', 'm-new', ['Other']),
+          { ...row('K', 'k-old', ['T']), heldForCredentialReaders: { holders: [] } },
+          row('R', 'r-old', ['T']),
+        ],
+        state,
+        new Map([['R', rec('r-old')]])
       )
     ).toEqual([]);
   });
 
   it('reads no dependency from a malformed list', () => {
-    expect(listedCopyReaders('T', [row('L', 'l-new', 'T'), row('M', 'm-new', null)], state)).toEqual(
+    expect(listedCopyReaders('T', [row('L', 'l-new', 'T'), row('M', 'm-new', null)], state, new Map())).toEqual(
       []
     );
-  });
-});
-
-describe('ListedCopies', () => {
-  it('reads the live lists when a driver passes them', () => {
-    const live = [row('L', 'l-new', ['T'])];
-    const listed = new ListedCopies(() => live, []);
-    listed.noteRecorded(row('M', 'm-new', ['T']));
-    expect(listed.rows()).toBe(live);
-  });
-
-  it('without them, adds what the run recorded and drops what it settled', () => {
-    const loaded = row('L', 'l-new', ['T']);
-    const listed = new ListedCopies(undefined, [loaded]);
-    const recorded = row('M', 'm-new', ['T']);
-    listed.noteRecorded(recorded);
-    expect(listed.rows()).toEqual([loaded, recorded]);
-    listed.noteSettled(row('L', 'l-new', ['T']));
-    expect(listed.rows()).toEqual([recorded]);
-    // Listed again after a settle (an undo puts it back): read again.
-    listed.noteRecorded(row('L', 'l-new', ['T']));
-    expect(listed.rows().map((r) => r.logicalId)).toEqual(['L', 'M', 'L']);
   });
 });
 

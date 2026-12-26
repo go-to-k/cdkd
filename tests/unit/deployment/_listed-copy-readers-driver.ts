@@ -37,19 +37,22 @@ export const TYPE = 'AWS::SNS::Topic';
 export type TargetArm = 'create' | 'renamed' | 'inline' | 'readopt';
 /**
  * How `L`'s copy came to be listed: loaded from the state (a re-run), a renamed reversal whose
- * new-copy delete fails, or a re-adopt whose delete and undo save both fail.
+ * new-copy delete fails, a re-adopt whose delete and undo save both fail, or the failed deploy
+ * deferring L's old copy's delete (`deferred`), which this rollback re-adopts after T.
  */
-export type ListedSource = 'loaded' | 'recorded' | 'residue';
+export type ListedSource = 'loaded' | 'recorded' | 'residue' | 'deferred';
 /**
- * `unheld` is a reader. Not readers: a loaded entry a record `held`s, and a recorded entry whose
- * delete then succeeds (`settled`).
+ * `unheld` is a reader. Not readers: a loaded entry a record `held`s, a loaded rotated key kept
+ * for its readers (`credential`, never deleted by a deploy), a recorded entry whose delete then
+ * succeeds (`settled`), and an old copy the rollback takes back (`restored`).
  */
-export type ListedShape = 'unheld' | 'held' | 'settled';
+export type ListedShape = 'unheld' | 'held' | 'credential' | 'settled' | 'restored';
 
 export const SHAPES: Record<ListedSource, readonly ListedShape[]> = {
-  loaded: ['unheld', 'held', 'settled'],
+  loaded: ['unheld', 'held', 'credential', 'settled'],
   recorded: ['unheld', 'settled'],
   residue: ['unheld', 'settled'],
+  deferred: ['restored'],
 };
 
 const recreated = (id: string): string => `${id}-2`;
@@ -85,6 +88,8 @@ export interface Scenario {
   automatic: boolean;
   /** T's new copy holds a NoEcho value, so it cannot be listed (`canRecordSuperseded`). */
   unlistableTarget?: boolean;
+  /** T's record depends on A, which the failed deploy also created. */
+  targetReadsCreated?: boolean;
 }
 
 export const T_NEW = 't-new';
@@ -123,9 +128,20 @@ export async function runScenario(sc: Scenario) {
     }
   }
   state['T'] = {
-    ...rec(T_NEW),
+    ...rec(T_NEW, sc.targetReadsCreated === true ? ['A'] : []),
     ...(sc.unlistableTarget === true && { noEchoLeaves: [['DisplayName']] }),
   };
+  if (sc.targetReadsCreated === true) {
+    ops.unshift({
+      logicalId: 'A',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'a-1',
+    });
+    state['A'] = rec('a-1');
+    live.add('a-1');
+  }
 
   const failFor = new Set<string>();
   let undoSaveFails = false;
@@ -133,11 +149,22 @@ export async function runScenario(sc: Scenario) {
   if (sc.source === 'loaded') {
     // A re-run after a first run kept L's new copy listed, its record back on the old copy.
     const listedId = sc.shape === 'held' ? 'l-old' : L_NEW;
-    baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec(listedId, ['T']) });
+    baseRows.push({
+      logicalId: 'L',
+      supersededAt: 1,
+      state: rec(listedId, ['T']),
+      ...(sc.shape === 'credential' && { heldForCredentialReaders: { holders: [] } }),
+    });
     state['L'] = rec('l-old');
     live.add('l-old');
     if (sc.shape !== 'settled') live.add(listedId);
     if (sc.shape === 'settled') baseRows.pop();
+  } else if (sc.source === 'deferred') {
+    // L completed first, its new record no longer naming T; its old copy, which did, is listed.
+    ops.unshift({ ...replacementOp('L', 'l', true), previousState: rec('l-old', ['T']) });
+    baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-old', ['T']) });
+    state['L'] = rec(L_NEW);
+    live.add(L_NEW).add('l-old');
   } else {
     ops.push(replacementOp('L', 'l', sc.source === 'residue'));
     state['L'] = rec(L_NEW, ['T']);

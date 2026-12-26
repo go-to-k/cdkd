@@ -28,7 +28,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 const ARMS: readonly TargetArm[] = ['create', 'renamed', 'inline', 'readopt'];
-const SOURCES: readonly ListedSource[] = ['loaded', 'recorded', 'residue'];
+const SOURCES: readonly ListedSource[] = ['loaded', 'recorded', 'residue', 'deferred'];
 
 describe('a listed copy keeps what it reads through the rollback (#9390)', () => {
   let cases = 0;
@@ -46,10 +46,16 @@ describe('a listed copy keeps what it reads through the rollback (#9390)', () =>
             // reversal ran in the steps its arm names.
             expect(run.state['L']?.physicalId).toMatch(/^l-old/);
             expect(run.parts).toEqual(arm === 'renamed' ? ['recreate', 'delete-new'] : ['all']);
-            expect(listed.includes(L_NEW)).toBe(shape === 'unheld');
+            expect(listed.includes(L_NEW)).toBe(shape === 'unheld' || shape === 'credential');
+            // Only the re-adopt whose undo save fails counts a failure; T's step never does.
+            expect(run.result.failures).toBe(source === 'residue' && shape === 'unheld' ? 1 : 0);
+            // T's step itself ran: a reversal's record is back on the old copy.
+            if (arm !== 'create') expect(run.state['T']?.physicalId).toMatch(/^t-old/);
+            else expect(run.state['T']?.physicalId).toBe(reader ? T_NEW : undefined);
             if (reader) {
               expect(run.deleted).not.toContain(T_NEW);
               expect(targetKept(run)).toBe(true);
+              if (arm !== 'create') expect(listed).toContain(T_NEW);
             } else {
               expect(run.deleted).toContain(T_NEW);
               expect(run.live.has(T_NEW)).toBe(false);
@@ -61,6 +67,6 @@ describe('a listed copy keeps what it reads through the rollback (#9390)', () =>
   }
 
   it('covers every arm, source and shape', () => {
-    expect(cases).toBe(ARMS.length * 2 * (3 + 2 + 2));
+    expect(cases).toBe(ARMS.length * 2 * (4 + 2 + 2 + 1));
   });
 });

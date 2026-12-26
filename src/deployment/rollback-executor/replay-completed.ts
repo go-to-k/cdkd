@@ -70,7 +70,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import { ListedCopies, listedCopyReaders } from './listed-copy-readers.js';
+import { listedCopyReaders } from './listed-copy-readers.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -129,28 +129,18 @@ export async function replayRollbackUnbound(
 
   // Entries this replay records: a kept rotated key's IAM user must outlive it.
   const recordedSuperseded: SupersededResourceRecord[] = [];
-  const listed = new ListedCopies(options.listedCopies, ctx.supersededResources ?? []);
   const onSuperseded =
     options.onSuperseded === undefined
       ? undefined
       : (entry: SupersededResourceRecord): void => {
           recordedSuperseded.push(entry);
-          listed.noteRecorded(entry);
           options.onSuperseded!(entry);
-        };
-  const onSupersededSettled =
-    options.onSupersededSettled === undefined
-      ? undefined
-      : (entry: SupersededResourceRecord): unknown => {
-          listed.noteSettled(entry);
-          // The queue reads a segment hook's `true` as "an entry was dropped": pass it through.
-          return (options.onSupersededSettled as (row: SupersededResourceRecord) => unknown)(entry);
         };
   const movedIdCleanups =
     options.movedIdCleanups ??
     newMovedIdCleanupQueue({
       onSuperseded,
-      onSupersededSettled,
+      onSupersededSettled: options.onSupersededSettled,
     });
   const runCleanups = (): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
@@ -236,6 +226,15 @@ export async function replayRollbackUnbound(
   for (const [id, refs] of orphanedReaderRefs(operations, stateResources, orphanLogicalIds)) {
     orphanedReaders.set(id, new Set([...(orphanedReaders.get(id) ?? []), ...refs]));
   }
+  // The old copies this replay takes back: their entries are not left for the next deploy.
+  const restoredRecords = new Map(
+    operations.flatMap((op) =>
+      op.changeType === 'UPDATE' && op.previousState !== undefined
+        ? [[op.logicalId, op.previousState] as const]
+        : []
+    )
+  );
+  const keptCreates = new Set<string>();
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /** The kept rotated keys an IAM user `target` creates or replaces owns, with the user noted. */
@@ -269,11 +268,26 @@ export async function replayRollbackUnbound(
         ...startedOf(target),
         ...heldKeysOf(target),
         ...listedReadersOf(target),
+        ...keptCreatesOf(target),
       ]),
     ].sort();
   }
   function listedReadersOf(target: CompletedOperation): string[] {
-    return listedCopyReaders(target.logicalId, listed.rows(), stateResources);
+    const listed = options.listedCopies?.() ?? [
+      ...(ctx.supersededResources ?? []),
+      ...recordedSuperseded,
+    ];
+    return listedCopyReaders(target.logicalId, listed, stateResources, restoredRecords);
+  }
+  /** Created resources this replay kept in state: what they read stays with them. */
+  function keptCreatesOf(target: CompletedOperation): string[] {
+    return [...keptCreates]
+      .filter(
+        (id) =>
+          id !== target.logicalId &&
+          stateResources[id]?.dependencies?.includes(target.logicalId) === true
+      )
+      .sort();
   }
   function orphanedReadersOf(target: CompletedOperation): string[] {
     return [...orphanedReaders]
@@ -297,6 +311,7 @@ export async function replayRollbackUnbound(
       settledStarted: started,
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
+      settledKept: keptCreatesOf(target),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
         credentialHoldFor(
@@ -626,6 +641,13 @@ export async function replayRollbackUnbound(
         (peek) => newCopyReaders(op, peek)
       );
       if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
+      else if (
+        typeof op.physicalId === 'string' &&
+        Object.hasOwn(stateResources, op.logicalId) &&
+        stateResources[op.logicalId]?.physicalId === op.physicalId
+      ) {
+        keptCreates.add(op.logicalId);
+      }
       continue;
     }
     if (part === 'recreate') {
@@ -648,7 +670,7 @@ export async function replayRollbackUnbound(
           if (typeof newId === 'string') pendingNewIds.add(newId);
         },
         onSuperseded,
-        onSupersededSettled,
+        onSupersededSettled: options.onSupersededSettled,
       });
       if (postponed) {
         recreatedAhead.delete(op);
@@ -667,6 +689,7 @@ export async function replayRollbackUnbound(
           ...(readers.settledStarted ?? []),
           ...(readers.settledHeldKeys ?? []),
           ...(readers.settledListed ?? []),
+          ...(readers.settledKept ?? []),
         ];
         await pending.keep(
           orphaned.length > 0

@@ -62,6 +62,8 @@ export interface NewCopyReaders {
   readonly settledHeldKeys?: readonly string[] | undefined;
   /** Logical ids whose copy listed in `supersededResources` records a dependency on this one. */
   readonly settledListed?: readonly string[] | undefined;
+  /** Created resources this replay kept in state, whose record depends on this one. */
+  readonly settledKept?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   /** What a kept credential copy's entry must carry. */
   readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
@@ -73,6 +75,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   const started = new Set(readers.settledStarted ?? []);
   const heldKeys = new Set(readers.settledHeldKeys ?? []);
   const listed = new Set(readers.settledListed ?? []);
+  const kept = new Set(readers.settledKept ?? []);
   const kinds = new Set(
     readers.settled.map((id) =>
       orphaned.has(id)
@@ -85,7 +88,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
               ? 'lost'
               : listed.has(id)
                 ? 'listed'
-                : 'later'
+                : kept.has(id)
+                  ? 'kept'
+                  : 'later'
     )
   );
   if (kinds.size === 1 && kinds.has('started')) {
@@ -103,6 +108,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   if (kinds.size === 1 && kinds.has('listed')) {
     return 'whose other copy state keeps for the next deploy to delete';
   }
+  if (kinds.size === 1 && kinds.has('kept')) {
+    return 'which this rollback keeps in state';
+  }
   return [
     ...(kinds.has('orphaned') ? ['left in place by --orphan'] : []),
     ...(kinds.has('started') ? ['maybe holding its new credential from the failed deploy'] : []),
@@ -110,6 +118,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
     ...(kinds.has('later') ? ["left as a later attempt's"] : []),
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
     ...(kinds.has('listed') ? ['with a copy the next deploy deletes'] : []),
+    ...(kinds.has('kept') ? ['kept in state by this rollback'] : []),
   ].join(' or ');
 }
 
@@ -183,6 +192,8 @@ export function refuseRemovingOrphanReadersCopy(
       ...(readers?.settledOrphaned ?? []),
       ...(readers?.settledStarted ?? []),
       ...(readers?.settledHeldKeys ?? []),
+      ...(readers?.settledListed ?? []),
+      ...(readers?.settledKept ?? []),
     ]),
   ].sort();
   if (readers === undefined || holders.length === 0) return;
