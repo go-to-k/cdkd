@@ -1,8 +1,4 @@
-import type {
-  ReplacementCopy,
-  ResourceUpdateResult,
-  UpdateContext,
-} from '../../types/resource.js';
+import type { ReplacementCopy, ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import {
   inUpdateRepoint,
