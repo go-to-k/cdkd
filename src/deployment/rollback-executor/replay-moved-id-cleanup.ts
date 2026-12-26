@@ -42,16 +42,20 @@ export interface MovedIdCleanupQueue {
   readonly pending: MovedIdCleanup[];
   readonly onSuperseded: ((entry: SupersededResourceRecord) => void) | undefined;
   readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
+  /** The entries the run's saves list for `state`'s resource, loaded ones included. */
+  readonly supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
 }
 
 export function newMovedIdCleanupQueue(hooks: {
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => unknown) | undefined;
+  supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
 }): MovedIdCleanupQueue {
   return {
     pending: [],
     onSuperseded: hooks.onSuperseded,
     onSupersededSettled: hooks.onSupersededSettled,
+    supersededNaming: hooks.supersededNaming,
   };
 }
 
@@ -70,13 +74,19 @@ export function segmentCleanupOptions(
 ): {
   onSuperseded: (entry: SupersededResourceRecord) => void;
   onSupersededSettled: (entry: SupersededResourceRecord) => boolean;
+  supersededNaming: (state: ResourceState) => SupersededResourceRecord[];
   movedIdCleanups?: MovedIdCleanupQueue;
 } {
+  const lists = base === undefined ? [host] : [host, base];
   const hooks = {
+    supersededNaming: (state: ResourceState) =>
+      lists.flatMap((list) =>
+        supersededResourcesOf(list).filter((own) => namesSameResource(own.state, state))
+      ),
     onSuperseded: (entry: SupersededResourceRecord) => addSuperseded(host, entry),
     onSupersededSettled: (entry: SupersededResourceRecord) => {
       let removed = false;
-      for (const list of base === undefined ? [host] : [host, base]) {
+      for (const list of lists) {
         for (const own of supersededResourcesOf(list)) {
           if (!namesSameResource(own.state, entry.state)) continue;
           removeSuperseded(list, own);

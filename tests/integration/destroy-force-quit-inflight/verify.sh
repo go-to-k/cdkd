@@ -43,6 +43,9 @@ GROUP_NAME="${STACK}-grp"
 SCHED_NAME="${STACK}-sched"
 RB_STREAM_NAME="${STACK}-rb-stream"
 RB_BAD_NAME="${STACK}-rb-bad"
+RA_V1_NAME="${STACK}-ra-stream-v1"
+RA_V2_NAME="${STACK}-ra-stream-v2"
+RA_BAD_NAME="${STACK}-ra-bad"
 Q_ID="Q63C6E3AB"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -68,8 +71,12 @@ sweep_unrecorded_leftovers() {
       --enforce-consumer-deletion >/dev/null 2>&1
     aws kinesis delete-stream --region "${REGION}" --stream-name "${RB_STREAM_NAME}" \
       --enforce-consumer-deletion >/dev/null 2>&1
+    aws kinesis delete-stream --region "${REGION}" --stream-name "${RA_V1_NAME}" \
+      --enforce-consumer-deletion >/dev/null 2>&1
+    aws kinesis delete-stream --region "${REGION}" --stream-name "${RA_V2_NAME}" \
+      --enforce-consumer-deletion >/dev/null 2>&1
     local url q
-    for q in "${QUEUE_NAME}" "${RB_BAD_NAME}"; do
+    for q in "${QUEUE_NAME}" "${RB_BAD_NAME}" "${RA_BAD_NAME}"; do
       url="$(aws sqs get-queue-url --region "${REGION}" --queue-name "${q}" \
         --query QueueUrl --output text 2>/dev/null)"
       [ -n "${url}" ] && [ "${url}" != "None" ] \
@@ -635,6 +642,139 @@ redeploy_fixed_forward() { # usage: redeploy_fixed_forward kill
   echo "    OK: rollback-$1: the fix-forward deploy re-created RbStream and updated the reverted queue"
 }
 
+# A stream's status, "gone" once AWS no longer lists it.
+named_stream_status() { # usage: named_stream_status <stream-name>
+  if gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "$1"; then
+    echo "gone"
+    return 0
+  fi
+  aws kinesis describe-stream-summary --region "${REGION}" --stream-name "$1" \
+    --query StreamDescriptionSummary.StreamStatus --output text \
+    || { gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "$1" || return 1; echo "gone"; }
+}
+
+ra_v1_created_at() {
+  aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RA_V1_NAME}" \
+    --query StreamDescriptionSummary.StreamCreationTimestamp --output text
+}
+
+# RaStream renamed (a create-first replacement; the old stream's delete waits for a success) and
+# RaBad refused: the automatic rollback re-adopts the old stream and deletes the new one. Killed
+# once AWS reports the new stream no longer ACTIVE, before the step's last save (#9331).
+run_interrupted_readopt() { # usage: run_interrupted_readopt kill
+  local mode="$1" log="${LOG_DIR}/readopt-$1.log" rc waited=0 status=""
+  CDKD_TEST_READOPT=true CDKD_TEST_READOPT_RENAME=true node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes \
+    >"${log}" 2>&1 &
+  DESTROY_PID=$!
+  while true; do
+    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
+      echo "FAIL: readopt-${mode}: the deploy exited before its rollback's delete could be interrupted" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    if grep -qF 'Rollback: Reversing replacement of RaStream' <<<"$(strip_ansi "${log}")"; then
+      status="$(named_stream_status "${RA_V2_NAME}")" || return 1
+      [ "${status}" = "ACTIVE" ] || break
+    fi
+    if [ "${waited}" -ge 1200 ]; then
+      echo "FAIL: readopt-${mode}: the rollback's delete of ${RA_V2_NAME} did not start within 1200 polls" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  kill -KILL "${DESTROY_PID}"
+  rc=0
+  wait "${DESTROY_PID}" || rc=$?
+  DESTROY_PID=""
+  echo "    deploy output (rc ${rc}, ${RA_V2_NAME} ${status} at the stop):"
+  sed 's/^/      | /' "${log}"
+  if [ "${rc}" -ne 137 ]; then
+    echo "FAIL: readopt-${mode}: the deploy exited ${rc}, expected 137" >&2
+    exit 1
+  fi
+  if ! grep -qF "re-adopting the surviving old one (${RA_V1_NAME})" <<<"$(strip_ansi "${log}")"; then
+    echo "FAIL: readopt-${mode}: the rollback did not take the re-adopt arm for RaStream" >&2
+    exit 1
+  fi
+  if grep -qF 'Rollback: RaStream restored to the surviving old resource' <<<"$(strip_ansi "${log}")"; then
+    echo "FAIL: readopt-${mode}: the re-adopt finished before the stop, so nothing was interrupted" >&2
+    exit 1
+  fi
+}
+
+# Before the redeploy: the record names the old stream, and the new one is listed superseded.
+# Prints the verdict line; the arm fails on it after the symptom check.
+readopt_record_verdict() { # usage: readopt_record_verdict kill
+  local body
+  body="$(state_body)" || { echo "FAIL: readopt-$1: no state.json after the interrupted rollback"; return 0; }
+  if ! jq -e --arg v1 "${RA_V1_NAME}" '.resources.RaStream.physicalId == $v1' <<<"${body}" >/dev/null; then
+    echo "FAIL: readopt-$1: state.json records RaStream as $(jq -c '.resources.RaStream.physicalId // null' <<<"${body}"), not the re-adopted ${RA_V1_NAME}"
+    return 0
+  fi
+  if ! jq -e --arg v2 "${RA_V2_NAME}" '[.supersededResources[]? | select(.logicalId == "RaStream") | .state.physicalId] == [$v2]' <<<"${body}" >/dev/null; then
+    echo "FAIL: readopt-$1: state.json does not list ${RA_V2_NAME} superseded: $(jq -c '[.supersededResources[]? | .state.physicalId]' <<<"${body}")"
+    return 0
+  fi
+  echo "OK: readopt-$1: state.json records RaStream as ${RA_V1_NAME} and lists ${RA_V2_NAME} superseded"
+}
+
+# The template before the rename: the re-adopted stream is kept as it is, never created again.
+redeploy_after_readopt() { # usage: redeploy_after_readopt kill <v1 creation timestamp>
+  local log="${LOG_DIR}/readopt-redeploy-$1.log" created="$2" status waited=0 body n
+  while true; do
+    status="$(named_stream_status "${RA_V2_NAME}")" || return 1
+    [ "${status}" = "DELETING" ] || break
+    if [ "${waited}" -ge 60 ]; then
+      echo "FAIL: readopt-$1: ${RA_V2_NAME} was still DELETING after 300 s" >&2
+      exit 1
+    fi
+    sleep 5
+    waited=$((waited + 1))
+  done
+  [ "${status}" = "gone" ] || { echo "FAIL: readopt-$1: ${RA_V2_NAME} is ${status}, but the rollback had sent its delete" >&2; exit 1; }
+  if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${LOCK_KEY}" >/dev/null 2>&1; then
+    node "${LOCAL_DIST}" force-unlock "${STACK}" --state-bucket "${STATE_BUCKET}" \
+      --stack-region "${REGION}" --yes
+  fi
+  CDKD_TEST_READOPT=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes >"${log}" 2>&1 || {
+    echo "FAIL: readopt-$1: the deploy after the kill failed:" >&2
+    cat "${log}" >&2
+    exit 1
+  }
+  sed 's/^/      | /' "${log}"
+  n="$(grep -cE 'RaStream .*re-creating it\.' <<<"$(strip_ansi "${log}")" || true)"
+  if [ "${n}" -ne 0 ]; then
+    echo "FAIL: readopt-$1: the deploy dropped RaStream's record and created it again" >&2
+    exit 1
+  fi
+  status="$(named_stream_status "${RA_V1_NAME}")" || return 1
+  [ "${status}" = "ACTIVE" ] || { echo "FAIL: readopt-$1: ${RA_V1_NAME} is ${status} after the deploy" >&2; exit 1; }
+  [ "$(ra_v1_created_at)" = "${created}" ] \
+    || { echo "FAIL: readopt-$1: ${RA_V1_NAME} was created again (${created} -> $(ra_v1_created_at))" >&2; exit 1; }
+  assert_gone "readopt-$1: ${RA_V2_NAME} left after the deploy" \
+    aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RA_V2_NAME}"
+  assert_gone "readopt-$1: ${RA_BAD_NAME} left after the deploy" \
+    aws sqs get-queue-url --region "${REGION}" --queue-name "${RA_BAD_NAME}"
+  body="$(state_body)" || { echo "FAIL: readopt-$1: state.json unreadable" >&2; exit 1; }
+  if ! jq -e --arg v1 "${RA_V1_NAME}" '.resources.RaStream.physicalId == $v1' <<<"${body}" >/dev/null; then
+    echo "FAIL: readopt-$1: state.json records RaStream as $(jq -c '.resources.RaStream.physicalId // null' <<<"${body}") after the deploy" >&2
+    exit 1
+  fi
+  if jq -e '(.supersededResources // []) | length > 0' <<<"${body}" >/dev/null; then
+    echo "FAIL: readopt-$1: state.json still lists superseded copies: $(jq -c '[.supersededResources[] | .state.physicalId]' <<<"${body}")" >&2
+    exit 1
+  fi
+  if jq -e 'has("destroyUnsettled")' <<<"${body}" >/dev/null; then
+    echo "FAIL: readopt-$1: state.json still carries a marker after the deploy settled it" >&2
+    exit 1
+  fi
+  echo "    OK: readopt-$1: the deploy kept ${RA_V1_NAME} as it was, ${RA_V2_NAME} is gone, no copy is untracked"
+}
+
 # Back to the base template, so the final destroy meets the fixture's own resources only.
 restore_after_rollback() { # usage: restore_after_rollback kill
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -723,6 +863,27 @@ for mode in ${CDKD_INTEG_ROLLBACK_STOP_MODES:-kill}; do
   restore_after_rollback "${mode}"
 done
 
+# CDKD_INTEG_READOPT_STOP_MODES likewise for the re-adopt arm (#9331).
+for mode in ${CDKD_INTEG_READOPT_STOP_MODES:-kill}; do
+  [ "${mode}" = "none" ] && continue
+  case "${mode}" in kill) ;; *) echo "FAIL: unknown readopt stop mode '${mode}'" >&2; exit 1 ;; esac
+  echo "==> Phase: deploy adding RaStream"
+  CDKD_TEST_READOPT=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes
+  RA_CREATED="$(ra_v1_created_at)" || { echo "FAIL: readopt-${mode}: ${RA_V1_NAME} unreadable" >&2; exit 1; }
+  echo "==> Phase: failed rename whose automatic rollback is interrupted by ${mode} while AWS deletes ${RA_V2_NAME}"
+  run_interrupted_readopt "${mode}" || { echo "FAIL: readopt-${mode}: an AWS read failed" >&2; exit 1; }
+  verdict="$(readopt_record_verdict "${mode}")"
+  echo "    ${verdict}"
+  echo "==> Phase: deploy the template before the rename after the ${mode}"
+  redeploy_after_readopt "${mode}" "${RA_CREATED}" || { echo "FAIL: readopt-${mode}: an AWS read failed" >&2; exit 1; }
+  case "${verdict}" in FAIL:*) echo "${verdict}" >&2; exit 1 ;; esac
+  echo "==> Phase: deploy the base template after the re-adopt arm"
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+  assert_gone "readopt-${mode}: ${RA_V1_NAME} left after the base template's deploy" \
+    aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RA_V1_NAME}"
+done
+
 echo "==> Final: destroy to completion"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "state.json still present after the final destroy" \
@@ -743,6 +904,12 @@ assert_gone "stream ${RB_STREAM_NAME} left after destroy" \
   aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RB_STREAM_NAME}"
 assert_gone "queue ${RB_BAD_NAME} left after destroy" \
   aws sqs get-queue-url --region "${REGION}" --queue-name "${RB_BAD_NAME}"
+assert_gone "stream ${RA_V1_NAME} left after destroy" \
+  aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RA_V1_NAME}"
+assert_gone "stream ${RA_V2_NAME} left after destroy" \
+  aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${RA_V2_NAME}"
+assert_gone "queue ${RA_BAD_NAME} left after destroy" \
+  aws sqs get-queue-url --region "${REGION}" --queue-name "${RA_BAD_NAME}"
 echo "    OK: every resource and state.json are gone"
 
 echo ""
