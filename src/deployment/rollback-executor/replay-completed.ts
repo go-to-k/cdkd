@@ -252,6 +252,10 @@ export async function replayRollbackUnbound(
     )
   );
   const keptCreates = options.keptCreates ?? keptCreatesFor(stackName);
+  // A newer segment's verdict on an id this segment replays again is this replay's to give.
+  for (const op of operations) {
+    if (!orphanLogicalIds.has(op.logicalId)) keptCreates.delete(op.logicalId);
+  }
   // The copies' own dependencies as the replay starts: a failed op's record may be its old one.
   const copyDeps = new Map(
     [...copyDeletingSteps(steps, stateResources, orphanLogicalIds, movedView)].map(

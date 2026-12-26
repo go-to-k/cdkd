@@ -151,6 +151,11 @@ export interface Scenario {
   unsharedSegments?: boolean;
   /** With the `create` arm: T's op is one the replay skips, leaving T's record where it is. */
   targetSkip?: TargetSkip;
+  /**
+   * With `segments`: the oldest segment also updated T in place, so its replay puts T back on the
+   * record from before it, which reads no copy of A.
+   */
+  olderTargetUpdate?: boolean;
 }
 
 /**
@@ -498,6 +503,16 @@ export async function runScenario(sc: Scenario) {
     const named = new Set(sc.segments.flat());
     const bySegment = sc.segments.map((ids) => ops.filter((op) => ids.includes(op.logicalId)));
     bySegment[bySegment.length - 1]!.push(...ops.filter((op) => !named.has(op.logicalId)));
+    if (sc.olderTargetUpdate === true) {
+      bySegment[0]!.push({
+        logicalId: 'T',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: T_NEW,
+        previousState: { ...rec(T_NEW, ['A']), properties: { DisplayName: 't-older' } },
+      });
+    }
     const total = { failures: 0, warnings: 0, skipped: 0 };
     let last: Awaited<ReturnType<typeof replayRollback>> | undefined;
     const newestFirst = [...bySegment].reverse();
@@ -505,7 +520,8 @@ export async function runScenario(sc: Scenario) {
     const runs = [newestFirst.slice(0, cut), newestFirst.slice(cut)].filter((r) => r.length > 0);
     for (const segmentsOfRun of runs) {
       await withKeptCreatesRun(async (run) => {
-        for (const record of carried) noteJournaledKeptCreates(record);
+        // What the last pop wrote onto the segment the re-run starts with.
+        noteJournaledKeptCreates(carried[carried.length - 1]);
         for (const segmentOps of segmentsOfRun) {
           last = await replayOps(segmentOps);
           total.failures += last.failures;

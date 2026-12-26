@@ -2810,8 +2810,9 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     expect(body.segments[0].regeneratedSecrets).toEqual(['s']);
   });
 
-  // go-to-k/cdkd#9400: kept creates ride the pop onto the older segment, unioned.
-  it('popRollbackJournalSegment unions kept creates onto the older segment in the same write', async () => {
+  // go-to-k/cdkd#9400: kept creates ride the pop onto the older segment; the caller's run set,
+  // seeded from the popped segment, replaces the popped segment's own.
+  it("popRollbackJournalSegment unions the caller's kept creates onto the older segment in the same write", async () => {
     const two = {
       journalVersion: 1,
       stackName: 'S',
@@ -2833,7 +2834,58 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     expect(puts).toHaveLength(1);
     const body = JSON.parse(puts[0]!.input.Body as string);
     expect(body.segments).toHaveLength(1);
-    expect(body.segments[0].keptCreates).toEqual({ S: ['A', 'B', 'T'], 'S~C': ['U'] });
+    expect(body.segments[0].keptCreates).toEqual({ S: ['A', 'B', 'T'] });
+  });
+
+  it('popRollbackJournalSegment carries the popped segment\'s kept creates when the caller passes none', async () => {
+    const two = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        { ...segment('interrupted'), keptCreates: { S: ['B'] } },
+        { ...segment('no-rollback-failure'), keptCreates: { S: ['A'], 'S~C': ['U'] } },
+      ],
+    };
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.popRollbackJournalSegment('S', 'us-east-1');
+    const put = s3Client.send.mock.calls
+      .map((c: unknown[]) => c[0])
+      .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+    expect(JSON.parse(put.input.Body as string).segments[0].keptCreates).toEqual({
+      S: ['A', 'B'],
+      'S~C': ['U'],
+    });
+  });
+
+  it('addRollbackJournalKeptCreates adds onto the newest segment of the run, and writes nothing new', async () => {
+    const journal = {
+      journalVersion: 1,
+      stackName: 'P',
+      region: 'us-east-1',
+      segments: [
+        { ...segment('no-rollback-failure'), runId: 'r1' },
+        { ...segment('no-rollback-failure'), runId: 'r2', keptCreates: { 'P~C': ['B'] } },
+        { ...segment('no-rollback-failure'), runId: 'r3' },
+      ],
+    };
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(journal) }); // load
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.addRollbackJournalKeptCreates('P', 'us-east-1', 'r2', { 'P~C': ['T'] });
+    const puts = () =>
+      s3Client.send.mock.calls
+        .map((c: unknown[]) => c[0])
+        .filter((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand[];
+    const body = JSON.parse(puts()[0]!.input.Body as string);
+    expect(body.segments.map((x: { keptCreates?: unknown }) => x.keptCreates)).toEqual([
+      undefined,
+      { 'P~C': ['B', 'T'] },
+      undefined,
+    ]);
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(body) }); // load
+    await backend.addRollbackJournalKeptCreates('P', 'us-east-1', 'r2', { 'P~C': ['T'] });
+    expect(puts()).toHaveLength(1);
   });
 
   it('popRollbackJournalSegment writes no keptCreates when nothing was kept', async () => {

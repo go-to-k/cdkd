@@ -116,10 +116,10 @@ const newer: RollbackJournalSegment = {
 
 let live: Set<string>;
 
-function install(segments: RollbackJournalSegment[]) {
+function install(segments: RollbackJournalSegment[], stack = STACK) {
   const record = {
     version: 15,
-    stackName: STACK,
+    stackName: stack,
     region: REGION,
     resources: { A: rec('a-new'), T: rec('t-new', ['A']), L: rec('l-old') },
     // An earlier run kept L's new copy listed; it reads T.
@@ -133,15 +133,13 @@ function install(segments: RollbackJournalSegment[]) {
     lockUnderPrefix: vi.fn().mockResolvedValue(false),
     listTopLevelPrefixes: vi.fn().mockResolvedValue([]),
     recordUnderPrefix: vi.fn().mockResolvedValue('absent'),
-    listStacks: vi.fn().mockResolvedValue([{ stackName: STACK, region: REGION }]),
+    listStacks: vi.fn().mockResolvedValue([{ stackName: stack, region: REGION }]),
     listRawKeys: vi.fn().mockResolvedValue([]),
     getState: vi.fn().mockResolvedValue(readAtKeyRegion(record, REGION)),
-    loadRollbackJournal: vi.fn().mockResolvedValue({
-      journalVersion: 1,
-      stackName: STACK,
-      region: REGION,
-      segments,
-    }),
+    loadRollbackJournal: vi.fn(async (name: string) =>
+      name === stack ? { journalVersion: 1, stackName: stack, region: REGION, segments } : null
+    ),
+    dropRollbackJournalSegments: vi.fn().mockResolvedValue(1),
     saveState: vi.fn(async (..._args: unknown[]) => 'etag-2'),
     popRollbackJournalSegment: vi.fn().mockResolvedValue(0),
     setRollbackJournalFailedOperations: vi.fn().mockResolvedValue(undefined),
@@ -153,6 +151,7 @@ function install(segments: RollbackJournalSegment[]) {
     lockManager: {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
+      getLockInfo: vi.fn().mockResolvedValue(null),
     },
     awsClients: {},
     region: REGION,
@@ -165,9 +164,9 @@ function install(segments: RollbackJournalSegment[]) {
 }
 
 /** The settled refusal makes the rollback partial (exit 2); a clean one throws nothing. */
-const run = async (): Promise<string | undefined> => {
+const run = async (stack = STACK): Promise<string | undefined> => {
   try {
-    await rollbackCommand(STACK, { yes: true, stateBucket: 'b', region: REGION } as unknown as Parameters<
+    await rollbackCommand(stack, { yes: true, stateBucket: 'b', region: REGION } as unknown as Parameters<
       typeof rollbackCommand
     >[1]);
     return undefined;
@@ -221,5 +220,22 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     install([older()]);
     expect(await run()).toBeUndefined();
     expect(deleted()).toContain('a-new');
+  });
+
+  it("a nested child's direct rollback carries what a dropped parent-less record held (#9400)", async () => {
+    const pending: RollbackJournalSegment = {
+      timestamp: 2,
+      reason: 'nested-pending-parent',
+      runId: 'gone-run',
+      initialDeploy: false,
+      operations: [],
+      keptCreates: { 'P~C': ['T'] },
+    };
+    install([older(), pending], 'P~C');
+    expect(await run('P~C')).toBe('PartialFailureError');
+    expect(deleted()).not.toContain('a-new');
+    expect(warned()).toContainEqual(
+      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
+    );
   });
 });

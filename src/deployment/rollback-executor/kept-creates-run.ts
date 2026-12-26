@@ -54,3 +54,48 @@ export function keptCreatesRecord(run: KeptCreatesRun): Record<string, string[]>
     [...run].filter(([, ids]) => ids.size > 0).map(([name, ids]) => [name, [...ids].sort()])
   );
 }
+
+/** A stack record's and its nested descendants' sets in the bound run. */
+export function keptCreatesUnder(recordName: string): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(keptCreatesRecord(keptCreatesRunSoFar())).filter(
+      ([name]) => name === recordName || name.startsWith(`${recordName}~`)
+    )
+  );
+}
+
+/** Undefined when every source is empty. */
+export function unionKeptCreates(
+  ...sources: (Readonly<Record<string, Iterable<string>>> | undefined)[]
+): Record<string, string[]> | undefined {
+  const merged = new Map<string, Set<string>>();
+  for (const source of sources) {
+    for (const [recordName, ids] of Object.entries(source ?? {})) {
+      const into = merged.get(recordName) ?? new Set<string>();
+      for (const id of ids) into.add(id);
+      if (into.size > 0) merged.set(recordName, into);
+    }
+  }
+  if (merged.size === 0) return undefined;
+  return Object.fromEntries([...merged].map(([name, ids]) => [name, [...ids].sort()]));
+}
+
+/**
+ * The journal's `dropRollbackJournalSegments` in memory: a dropped segment's kept creates move to
+ * the nearest older segment left.
+ */
+export function withoutSegmentsCarryingKeptCreates<
+  T extends { keptCreates?: Record<string, string[]> },
+>(segments: readonly T[], drop: (segment: T) => boolean): T[] {
+  const kept: T[] = [];
+  for (const segment of segments) {
+    if (!drop(segment)) {
+      kept.push(segment);
+      continue;
+    }
+    const older = kept[kept.length - 1];
+    const merged = older && unionKeptCreates(older.keptCreates, segment.keptCreates);
+    if (older && merged) kept[kept.length - 1] = { ...older, keptCreates: merged };
+  }
+  return kept;
+}

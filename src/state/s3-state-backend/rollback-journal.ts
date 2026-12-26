@@ -29,6 +29,7 @@ import {
   type KeptKeyEntry,
 } from './kept-keys.js';
 import { heldRotationKey } from '../../deployment/credential-rotation-marks.js';
+import { unionKeptCreates } from '../../deployment/rollback-executor/kept-creates-run.js';
 import type { StackState } from '../../types/state.js';
 import { journalKeyRows } from '../kept-access-keys.js';
 
@@ -310,8 +311,8 @@ export async function popRollbackJournalSegment(
   restoredMoves?: Record<string, Record<string, string>>,
   /** Carried with them. */
   regeneratedSecrets: Iterable<string> = [],
-  /** Per stack record name; carried with them. */
-  keptCreates: Readonly<Record<string, Iterable<string>>> = {}
+  /** Per stack record name; replaces the popped segment's own when given. */
+  keptCreates?: Readonly<Record<string, Iterable<string>>>
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -329,7 +330,8 @@ export async function popRollbackJournalSegment(
       ...regeneratedSecrets,
     ]);
     if (regenerated.size > 0) older.regeneratedSecrets = [...regenerated];
-    carryKeptCreates(older, popped.keptCreates, keptCreates);
+    // The caller's run set started from the popped segment's and dropped what it replayed again.
+    carryKeptCreates(older, keptCreates ?? popped.keptCreates);
     const carried: Record<string, Record<string, string>> = Object.fromEntries([
       ...Object.entries(popped.restoredMoves ?? {}),
       ...Object.entries(restoredMoves ?? {}),
@@ -363,19 +365,30 @@ export async function popRollbackJournalSegment(
 
 function carryKeptCreates(
   older: RollbackJournalSegment,
-  ...sources: (Readonly<Record<string, Iterable<string>>> | undefined)[]
+  source: Readonly<Record<string, Iterable<string>>> | undefined
 ): void {
-  const merged = new Map<string, Set<string>>();
-  for (const source of [older.keptCreates, ...sources]) {
-    for (const [recordName, ids] of Object.entries(source ?? {})) {
-      const into = merged.get(recordName) ?? new Set<string>();
-      for (const id of ids) into.add(id);
-      if (into.size > 0) merged.set(recordName, into);
-    }
-  }
-  if (merged.size === 0) return;
-  older.keptCreates = Object.fromEntries(
-    [...merged].map(([recordName, ids]) => [recordName, [...ids].sort()])
+  const merged = unionKeptCreates(older.keptCreates, source);
+  if (merged !== undefined) older.keptCreates = merged;
+}
+
+/** On the newest segment of `runId`: a re-run that skips a reverted nested row still reads them. */
+export async function addRollbackJournalKeptCreates(
+  this: S3StateBackend,
+  stackName: string,
+  region: string,
+  runId: string,
+  keptCreates: Readonly<Record<string, Iterable<string>>>
+): Promise<void> {
+  if (unionKeptCreates(keptCreates) === undefined) return;
+  const journal = await this.loadRollbackJournal(stackName, region);
+  const segment = journal?.segments.findLast((s) => s.runId === runId);
+  if (!journal || !segment) return;
+  const before = JSON.stringify(segment.keptCreates ?? {});
+  carryKeptCreates(segment, keptCreates);
+  if (JSON.stringify(segment.keptCreates ?? {}) === before) return;
+  await this.putRawObject(
+    this.getRollbackJournalKey(stackName, region),
+    JSON.stringify(journal, null, 2)
   );
 }
 

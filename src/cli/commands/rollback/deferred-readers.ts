@@ -235,4 +235,5 @@ export { addRestoredMoves } from '../../../deployment/rollback-executor/revision
 export {
   noteJournaledKeptCreates,
   withKeptCreatesRun,
+  withoutSegmentsCarryingKeptCreates,
 } from '../../../deployment/rollback-executor/kept-creates-run.js';

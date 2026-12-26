@@ -128,6 +128,7 @@ import {
   rewriteRollbackJournalFailedOperations,
   reduceRollbackJournalToFailedOperations,
   popRollbackJournalSegment,
+  addRollbackJournalKeptCreates,
   markRollbackJournalSuperseded,
   markRollbackJournalImported,
   dropRollbackJournalSegments,
@@ -834,6 +835,15 @@ export class S3StateBackend {
       regeneratedSecrets,
       keptCreates
     );
+  }
+
+  addRollbackJournalKeptCreates(
+    stackName: string,
+    region: string,
+    runId: string,
+    keptCreates: Readonly<Record<string, Iterable<string>>>
+  ): Promise<void> {
+    return addRollbackJournalKeptCreates.call(this, stackName, region, runId, keptCreates);
   }
 
   markRollbackJournalSuperseded(

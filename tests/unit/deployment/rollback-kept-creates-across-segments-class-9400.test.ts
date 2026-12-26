@@ -72,6 +72,32 @@ function runsOf(layout: readonly (readonly string[])[] | undefined): (number | u
   return [undefined, ...Array.from({ length: layout.length - 1 }, (_, i) => i + 1)];
 }
 
+const oneSegment = new Map<string, Promise<boolean>>();
+/**
+ * The one-segment verdict: a re-adopt whose new copy cannot be listed fails while a kept copy reads
+ * it (`replay-revert.ts`), keeping the journal that alone names the surviving old copy.
+ */
+function failsInOneSegment(
+  how: NonNullable<Scenario['targetReadsReplaced']>,
+  unlistable: boolean,
+  shape: Scenario['shape']
+): Promise<boolean> {
+  const key = `${how} ${unlistable} ${shape}`;
+  let verdict = oneSegment.get(key);
+  if (verdict === undefined) {
+    verdict = runScenario({
+      arm: 'create',
+      source: 'loaded',
+      shape,
+      automatic: false,
+      targetReadsReplaced: how,
+      unlistableRead: unlistable,
+    }).then((run) => run.result.failures > 0);
+    oneSegment.set(key, verdict);
+  }
+  return verdict;
+}
+
 describe('no kept copy reads a new copy an older segment deleted (#9400)', () => {
   let cases = 0;
   let split = 0;
@@ -98,12 +124,27 @@ describe('no kept copy reads a new copy an older segment deleted (#9400)', () =>
               expect(untracked(run)).toEqual([]);
               if (shape === 'settled') expect(run.deleted).toContain('t-new');
               if (shape === 'unheld') expect(run.live.has('t-new')).toBe(true);
+              // Splitting the journal never fails where one segment does not, or the reverse.
+              expect(run.result.failures > 0).toBe(await failsInOneSegment(how, unlistable, shape));
+              if (shape === 'settled') expect(run.result.failures).toBe(0);
             });
           }
         }
       }
     }
   }
+
+  it('fails in one segment only where a re-adopt cannot list the new copy a kept copy reads', async () => {
+    const failing: string[] = [];
+    for (const how of HOWS) {
+      for (const unlistable of [false, true]) {
+        for (const shape of ['unheld', 'settled'] as const) {
+          if (await failsInOneSegment(how, unlistable, shape)) failing.push(`${how} ${unlistable} ${shape}`);
+        }
+      }
+    }
+    expect(failing).toEqual(['readopt true unheld']);
+  });
 
   it('covers every arm, listability, shape, layout and run split', () => {
     expect(cases).toBe(HOWS.length * 2 * 2 * (1 + 2 + 3));
@@ -187,5 +228,39 @@ describe('no record a newer segment skipped reads a new copy an older segment de
       }
     }
     expect(broken).toBe((TARGET_SKIPS.length - 2) * HOWS.length);
+  });
+});
+
+describe('an older segment that reverts T again lets A go (#9400)', () => {
+  let cases = 0;
+  for (const variant of ['kept', 'skipped'] as const) {
+    for (const how of HOWS) {
+      for (const rerunAfter of [undefined, 1]) {
+        cases++;
+        const runName = rerunAfter === undefined ? 'one run' : 're-run after 1';
+        it(`T ${variant} by the newer segment, reverted by the older, ${how} A, ${runName}`, async () => {
+          const run = await runScenario({
+            arm: 'create',
+            source: 'loaded',
+            shape: variant === 'kept' ? 'unheld' : 'settled',
+            automatic: false,
+            targetReadsReplaced: how,
+            segments: LAYOUTS['T newer']!,
+            olderTargetUpdate: true,
+            ...(variant === 'skipped' && { targetSkip: 'absent-baseline' as const }),
+            ...(rerunAfter !== undefined && { rerunAfter }),
+          });
+          expect(run.result.failures).toBe(0);
+          expect(run.state['T']?.properties).toEqual({ DisplayName: 't-older' });
+          expect(run.deleted).toContain('a-new');
+          expect(untracked(run)).toEqual([]);
+          expect(run.carried.at(-1)?.['S'] ?? []).not.toContain('T');
+        });
+      }
+    }
+  }
+
+  it('covers both ways T stays and every A arm', () => {
+    expect(cases).toBe(2 * HOWS.length * 2);
   });
 });

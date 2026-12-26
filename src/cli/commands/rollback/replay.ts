@@ -151,6 +151,7 @@ import {
   addRestoredMoves,
   noteJournaledKeptCreates,
   withKeptCreatesRun,
+  withoutSegmentsCarryingKeptCreates,
   firstFailedOpPass,
   popCarryingMoves,
   laterFailedOpPasses,
@@ -271,7 +272,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     if (journal && orphanedPending > 0) {
       journal = {
         ...journal,
-        segments: journal.segments.filter((s) => s.reason !== NESTED_PENDING_PARENT_REASON),
+        segments: withoutSegmentsCarryingKeptCreates(
+          journal.segments,
+          (s) => s.reason === NESTED_PENDING_PARENT_REASON
+        ),
       };
     }
     if (!journal || (journal.segments.length === 0 && orphanedPending === 0)) {
