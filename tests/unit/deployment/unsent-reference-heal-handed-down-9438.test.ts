@@ -18,6 +18,11 @@ const READS: Record<string, { node: unknown; stored: string; handedDown: boolean
   'a parameter the parent passes': { node: { Ref: 'P' }, stored: PASSED, handedDown: true },
   'its own default': { node: { Ref: 'Own' }, stored: SECRET, handedDown: false },
   'its own mapping': { node: { 'Fn::FindInMap': ['M', 'a', 'b'] }, stored: SECRET, handedDown: false },
+  'its own mapping, at a key a passed parameter picks': {
+    node: { 'Fn::FindInMap': ['M', { Ref: 'K' }, 'b'] },
+    stored: SECRET,
+    handedDown: false,
+  },
   "a mapping's default reading a passed parameter": {
     node: { 'Fn::FindInMap': ['M', 'a', 'none', { DefaultValue: { Ref: 'P' } }] },
     stored: PASSED,
@@ -26,11 +31,11 @@ const READS: Record<string, { node: unknown; stored: string; handedDown: boolean
 };
 
 const template: CloudFormationTemplate = {
-  Parameters: { P: { Type: 'String' }, Own: { Type: 'String', Default: SECRET } },
+  Parameters: { P: { Type: 'String' }, K: { Type: 'String' }, Own: { Type: 'String', Default: SECRET } },
   Mappings: { M: { a: { b: SECRET } } },
   Resources: {},
 } as unknown as CloudFormationTemplate;
-const parameters: Record<string, unknown> = { P: PASSED, Own: SECRET };
+const parameters: Record<string, unknown> = { P: PASSED, Own: SECRET, K: 'a' };
 
 /** The diff's resolution: references stay text. */
 function resolve(node: unknown): unknown {
@@ -40,8 +45,10 @@ function resolve(node: unknown): unknown {
   if (typeof record['Ref'] === 'string') return parameters[record['Ref']];
   const find = record['Fn::FindInMap'] as unknown[] | undefined;
   if (find !== undefined) {
-    const [map, top, second, options] = find as [string, string, string, { DefaultValue?: unknown }?];
-    const hit = (template.Mappings as Record<string, Record<string, Record<string, unknown>>>)[map]?.[top]?.[second];
+    const [map, top, second, options] = find as [string, unknown, unknown, { DefaultValue?: unknown }?];
+    const hit = (template.Mappings as Record<string, Record<string, Record<string, unknown>>>)[map]?.[
+      String(resolve(top))
+    ]?.[String(resolve(second))];
     return hit ?? resolve(options?.DefaultValue);
   }
   return Object.fromEntries(Object.entries(record).map(([k, v]) => [k, resolve(v)]));
@@ -69,7 +76,7 @@ async function heal(read: (typeof READS)[string], inline: boolean, inherited: bo
     resolve: async (value) => resolve(value),
     compareProperties: (type, a, b) => new DiffCalculator().compareProperties(type, a, b),
     isInheritedSecret: (token) => inherited && token === SECRET,
-    handedDownParameters: new Set(inherited ? ['P'] : []),
+    handedDownParameters: new Set(inherited ? ['P', 'K'] : []),
     inheritedProvenance: undefined,
     region: 'us-east-1',
     warn: () => undefined,
@@ -83,7 +90,7 @@ const CASES = Object.keys(READS).flatMap((read) =>
 
 describe('a nested stack read the parent hands down, beside reads of its own (#9438)', () => {
   it('covers every read, with and without an inline read and a handed-down token', () => {
-    expect(CASES).toHaveLength(4 * 2 * 2);
+    expect(CASES).toHaveLength(5 * 2 * 2);
   });
 
   it.each(CASES)('$read, inline read: $inline, handed down: $inherited', async ({ read, inline, inherited }) => {
@@ -110,6 +117,7 @@ describe("a row's parameter read of a reference its stack was handed, or holds i
   it('a stack default it passes on is a reference handed down unresolved, as before #9213', () => {
     expect(marked({ Ref: 'Own' })).toBe(true);
     expect(marked({ 'Fn::FindInMap': ['M', 'a', 'b'] })).toBe(true);
+    expect(marked({ 'Fn::FindInMap': ['M', { Ref: 'P' }, 'b'] })).toBe(true);
   });
 
   it('a parameter its parent passed was resolved by the parent', () => {

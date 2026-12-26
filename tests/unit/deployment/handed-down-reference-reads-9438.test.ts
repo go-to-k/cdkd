@@ -71,16 +71,19 @@ const ARN_READS: Record<string, Bag> = {
   'split out of the ARN, beside the secret inline': { Value: NAME, Description: SECRET },
 };
 const ATTRIBUTE = 'an attribute of a resource named from it';
+/** The stack between them splits the name out of what it was handed, and hands that on. */
+const SPLIT_ABOVE = 'from a stack above that split it out';
 
 const DEPTHS = [1, 2];
 
 /** `depth` nested stacks, the last holding the reader; each level passes `P` and `Other` on. */
 function templateOf(w: World, source: string, read: string, depth: number, other: string): Bag {
-  const parameters = { P: { Type: 'String' }, Other: { Type: 'String' } };
+  const parameters = { P: { Type: 'String' }, N: { Type: 'String' }, Other: { Type: 'String' } };
+  const reads = read === SPLIT_ABOVE ? { Value: { Ref: 'N' } } : (READS[read] ?? ARN_READS[read]);
   let level: Bag = {
     Parameters: parameters,
     Resources: {
-      Reader: { Type: 'AWS::SSM::Parameter', Properties: { Name: '/r', Type: 'String', ...(READS[read] ?? ARN_READS[read]) } },
+      Reader: { Type: 'AWS::SSM::Parameter', Properties: { Name: '/r', Type: 'String', ...reads } },
       Plain: {
         Type: 'AWS::SSM::Parameter',
         Properties: { Name: '/o', Type: 'String', Value: { Ref: 'Other' } },
@@ -90,7 +93,9 @@ function templateOf(w: World, source: string, read: string, depth: number, other
   for (let at = depth; at > 1; at--) {
     level = {
       Parameters: parameters,
-      Resources: { Inner: w.nested(level, { P, Other: { Ref: 'Other' } }) },
+      Resources: {
+        Inner: w.nested(level, { P, N: read === SPLIT_ABOVE ? NAME : 'n', Other: { Ref: 'Other' } }),
+      },
     };
   }
   const { row, parent } = SOURCES[source]!;
@@ -98,7 +103,7 @@ function templateOf(w: World, source: string, read: string, depth: number, other
     ...parent,
     Resources: {
       ...(parent['Resources'] as Bag | undefined),
-      Child: w.nested(level, { P: row, Other: other }),
+      Child: w.nested(level, { P: row, N: 'n', Other: other }),
     },
   };
 }
@@ -111,7 +116,7 @@ beforeEach(() => resetDoubles());
 const CASES = Object.keys(SOURCES).flatMap((source) =>
   [...Object.keys(READS), ...(source === ATTRIBUTE ? Object.keys(ARN_READS) : [])].flatMap((read) =>
     DEPTHS.map((depth) => ({ source, read, depth }))
-  )
+  ).concat(source === ATTRIBUTE ? [{ source, read: SPLIT_ABOVE, depth: 2 }] : [])
 );
 
 /** What a reader created beside its source records, the next deploy writes again, once (#9441). */
@@ -120,7 +125,7 @@ const rewrittenOnce = (source: string, read: string): string[] =>
 
 describe('a nested stack reading a value its parent resolved from a secret (#9438)', () => {
   it('covers every source, read and depth', () => {
-    expect(CASES).toHaveLength((5 * 5 + 2) * 2);
+    expect(CASES).toHaveLength((5 * 5 + 2) * 2 + 1);
   });
 
   it.each(CASES)('$source, read $read, at depth $depth', async ({ source, read, depth }) => {

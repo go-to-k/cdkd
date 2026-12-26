@@ -223,10 +223,14 @@ export function withTokensThroughParameter(
   for (const [name, tokens] of passed) {
     const node = (parameters as Record<string, unknown> | undefined)?.[name];
     const reads = referenceReads(node, undefined, parent.template, parent.conditions);
-    if (!reads.some((read) => read.kind === 'direct')) continue;
+    const direct = reads.filter((read) => read.kind === 'direct');
+    if (direct.length === 0) continue;
+    const handedDown = direct.every((read) =>
+      readsHandedDown(read.node, parent.handedDownParameters)
+    );
     for (const token of tokens) {
       if (
-        readsHandedDown(node, parent.handedDownParameters) &&
+        handedDown &&
         parent.isInheritedSecret(token) &&
         parent.inheritedProvenance?.get(token)?.throughParameter !== true
       ) {
@@ -599,12 +603,18 @@ const replaceAdvice = (logicalId: string, record: ResourceState): string =>
   `rename its construct in the CDK app and deploy, or, in a top-level stack, deploy with ` +
   `--recreate-via-${record.provisionedBy === 'cc-api' ? 'sdk-provider' : 'cc-api'} ${displayIdent(logicalId)}`;
 
-/** A `Ref` to a parameter the parent passes, a mapping's `DefaultValue` included. */
+/**
+ * A direct read whose value can come from the parent: a `Ref` to a parameter it passes, or a
+ * mapping's `DefaultValue` reading one. A mapping's keys pick the child's own entry.
+ */
 function readsHandedDown(node: unknown, passed: ReadonlySet<string>): boolean {
-  if (node === null || typeof node !== 'object') return false;
-  const ref = (node as Record<string, unknown>)['Ref'];
-  if (typeof ref === 'string') return passed.has(ref);
-  return Object.values(node).some((child) => readsHandedDown(child, passed));
+  if (node === null || typeof node !== 'object' || Array.isArray(node)) return false;
+  const record = node as Record<string, unknown>;
+  if (typeof record['Ref'] === 'string') return passed.has(record['Ref']);
+  const lookup = record['Fn::FindInMap'];
+  const options = Array.isArray(lookup) ? lookup[3] : undefined;
+  const fallback = isPlainBag(options) ? options['DefaultValue'] : undefined;
+  return fallback !== undefined && readsHandedDown(fallback, passed);
 }
 
 const resent = (record: ResourceState, key: string): PropertyOutcome => ({
