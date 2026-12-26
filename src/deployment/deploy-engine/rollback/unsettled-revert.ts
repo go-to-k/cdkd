@@ -89,8 +89,8 @@ export async function revertUnsettledFailedUpdates(
       unrestoredReplacements?: UnrestoredReplacements | undefined;
     };
   }
-): Promise<{ handled: number[]; warnings: number; interrupted: boolean }> {
-  const out = { handled: [] as number[], warnings: 0, interrupted: false };
+): Promise<{ handled: number[]; warnings: number; interrupted: boolean; held: string[] }> {
+  const out = { handled: [] as number[], warnings: 0, interrupted: false, held: [] as string[] };
   const hooks = options.hooks;
   if (hooks === undefined) return out;
   const ownMarks = (logicalId: string): OwnUnsettled => {
@@ -247,6 +247,7 @@ export async function revertUnsettledFailedUpdates(
       })
   );
   out.warnings += replay.warnings + replay.failures;
+  out.held.push(...(replay.heldOps ?? []).map((op) => op.logicalId));
   if (replay.interrupted) out.interrupted = true;
   const pending = new Set(replay.remainingFailedOps);
   const skipped = new Set(replay.skippedOps ?? []);

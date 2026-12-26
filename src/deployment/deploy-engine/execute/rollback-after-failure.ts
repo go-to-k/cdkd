@@ -55,7 +55,6 @@ import {
 } from '../../../state/state-save-conflict.js';
 import { displacedKeyRecorder } from '../../retained-readoption.js';
 import { pendingHoldRows } from '../../pending-key-holds.js';
-import { heldBehind } from '../../rollback-executor/unrestored-replacements.js';
 import { savePendingHolds } from './pre-rollback-state.js';
 import { withoutUnheldVersions } from '../../same-content-versions.js';
 
@@ -317,9 +316,7 @@ export async function rollbackFailedDeploy(
       // A failed op held behind a replacement not restored waits for it, not for --revert-failed:
       // the hold named its remedy, and it needs no read (#9401).
       const revertable = rollbackResult.remainingFailedOps.filter(
-        (op) =>
-          heldBehind(op.previousState, op.logicalId, rollbackResult.unrestoredReplacements) ===
-          undefined
+        (op) => rollbackResult.heldLogicalIds?.has(op.logicalId) !== true
       );
       if (
         autoRollbackJournaled &&

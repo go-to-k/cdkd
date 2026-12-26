@@ -26,11 +26,13 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRol
     'failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment',
   leftInPlace: 'proven-orphan deletes that left part of what they wrote: handled, counted in warnings',
   skippedOps:
-    'the failed ops counted in `skipped`: handled, out of the journal, except an op also in `remainingFailedOps` (a hold behind a replacement not restored), which stays unsent',
+    'the failed ops counted in `skipped`: handled, out of the journal, unless also in `remainingFailedOps` (a skip that keeps the op pending, such as a hold behind a replacement not restored or a name another holder still holds)',
   heldOps:
     'failed ops held unsent behind a replacement the rollback did not restore: kept on the segment, and never re-created from their old record by the resolver put-back',
   deletedOutsideOps:
     'the skipped ops AWS reports gone: the skip already printed the remedy (the automatic rollback warns from its own read instead)',
+  heldLogicalIds:
+    "the automatic rollback's failed ops held behind a replacement not restored: left out of the end-of-rollback read and its `--revert-failed` remedy",
   superseded:
     "the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources`",
   settledNested: "the nested rows the automatic rollback's replay settled: their child journals are dropped with the parent's",

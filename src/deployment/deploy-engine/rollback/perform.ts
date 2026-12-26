@@ -70,8 +70,8 @@ export interface PerformRollbackResult {
   remainingFailedOps: FailedOperation[];
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   regeneratedSecrets?: ReadonlySet<string>;
-  /** The completed replay's replacements left on their new copy: the failed ops behind one wait. */
-  unrestoredReplacements?: UnrestoredReplacements;
+  /** Failed ops held unsent behind a replacement the rollback did not restore (#9401). */
+  heldLogicalIds?: ReadonlySet<string>;
 }
 
 /** Whether no earlier deploy's journal, read when this one started, still names the resource. */
@@ -272,6 +272,7 @@ async function performRollbackBody(
             ...lateResults.flatMap((r) => r.rolledBackCreates),
           ],
           remainingFailedOps: [...base.remainingFailedOps, ...ran, ...unreached],
+          heldOps: [...(base.heldOps ?? []), ...lateResults.flatMap((r) => r.heldOps ?? [])],
           leftInPlace: base.leftInPlace + sum((r) => r.leftInPlace),
         };
       };
@@ -436,6 +437,7 @@ async function performRollbackBody(
           handled: unsettledRuns.flatMap((r) => r.handled),
           warnings: unsettledRuns.reduce((n, r) => n + r.warnings, 0),
           interrupted: unsettledRuns.some((r) => r.interrupted),
+          held: unsettledRuns.flatMap((r) => r.held),
         },
         result: completedResult,
         run: scope,
@@ -449,6 +451,10 @@ async function performRollbackBody(
 
   // The caller must merge `orphaned` into the post-rollback save, or live AWS resources become
   // untracked.
+  const heldLogicalIds = new Set([
+    ...(failed?.heldOps ?? []).map((op) => op.logicalId),
+    ...unsettled.held,
+  ]);
   return {
     failures: result.failures + (failed?.failures ?? 0),
     warnings: result.warnings + run.warnings + (failed?.warnings ?? 0) + unsettled.warnings,
@@ -464,8 +470,6 @@ async function performRollbackBody(
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
     ...(revisionMoves.size > 0 && { revisionMoves }),
     ...(regeneratedSecretsSoFar().size > 0 && { regeneratedSecrets: regeneratedSecretsSoFar() }),
-    ...(result.unrestoredReplacements !== undefined && {
-      unrestoredReplacements: result.unrestoredReplacements,
-    }),
+    ...(heldLogicalIds.size > 0 && { heldLogicalIds }),
   };
 }

@@ -149,7 +149,8 @@ describe('the automatic rollback holds a late re-create behind a reversal that f
         expect(creates).toEqual([]);
         expect(result.failures).toBe(0);
         expect(result.remainingFailedOps.map((op) => op.logicalId)).toEqual(['L']);
-        expect(result.unrestoredReplacements).toEqual(new Map([['T', 'left']]));
+        // Only an op actually held is left out of the end-of-rollback --revert-failed read.
+        expect(result.heldLogicalIds).toEqual(new Set(['L']));
         expect(warnings).toContainEqual(
           expect.stringContaining('Rollback: leaving L as the deploy left it')
         );
@@ -158,6 +159,7 @@ describe('the automatic rollback holds a late re-create behind a reversal that f
       expect(creates).toEqual(['T']);
       expect(result.remainingFailedOps.map((op) => op.logicalId)).toEqual(['L']);
       expect(result.failures).toBeGreaterThanOrEqual(2);
+      expect(result.heldLogicalIds).toEqual(new Set(['L']));
       expect(warnings).toContainEqual(
         expect.stringContaining(
           'Rollback failed for failed-op L (UPDATE): Not reverting L: its configuration before the deploy names the copy of T from before it, and the reversal of T failed above'
