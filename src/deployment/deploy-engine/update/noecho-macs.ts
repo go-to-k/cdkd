@@ -1,3 +1,4 @@
+import type { PseudoParameterName } from '../../intrinsic-resolver/pseudo-parameter-values.js';
 import { mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import type { ResourceState } from '../../../types/state.js';
 import type { FreshNoEchoLeaf, NoEchoPositionSources } from '../../secret-redaction.js';
@@ -43,7 +44,7 @@ const PURE_INTRINSICS = new Set([
   'Fn::Length',
 ]);
 
-const STACK_CONSTANT_PSEUDO_PARAMETERS = new Set([
+const STACK_CONSTANT_PSEUDO_PARAMETERS = new Set<string>([
   'AWS::AccountId',
   'AWS::Region',
   'AWS::Partition',
@@ -51,7 +52,7 @@ const STACK_CONSTANT_PSEUDO_PARAMETERS = new Set([
   'AWS::StackName',
   'AWS::StackId',
   'AWS::NoValue',
-]);
+] satisfies PseudoParameterName[]);
 
 /**
  * Only pure inputs qualify: anything else can move while the template text and NoEcho MACs stay

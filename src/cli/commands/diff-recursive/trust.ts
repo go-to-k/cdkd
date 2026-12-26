@@ -1,3 +1,4 @@
+import type { PseudoParameterName } from '../../../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, StackState } from '../../../types/state.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
@@ -10,7 +11,7 @@ export const STABLE_PSEUDO_PARAMETERS: ReadonlySet<string> = new Set([
   'AWS::Partition',
   'AWS::StackName',
   'AWS::URLSuffix',
-]);
+] satisfies PseudoParameterName[]);
 
 function makeTrustClassifier(options: {
   parameters: ReadonlySet<string>;
