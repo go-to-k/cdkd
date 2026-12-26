@@ -551,7 +551,7 @@ no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean;
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-named-producer	2026-12-24T06:52:58Z	PASS	135	verify.sh	#9086 at 776b37bb0d: rc ok, orph clean
-noecho-parameter-masking	2026-12-26T16:03:39Z	FAIL	456	verify.sh	PR 9416 at 33d5f4023: Phase 2a OK; FAIL at Phase 3a: NoEchoRenamed old side prints *** not (previous NoEcho value); origin/main 0c9c6d1a5 passes Phase 3a
+noecho-parameter-masking	2026-12-26T16:38:46Z	PASS	1518	verify.sh	PR 9416 at 4bc2c9cd8: rc ok, orph clean, Phase 3c OK
 noecho-restapi-body-mac	2026-12-11T01:01:50Z	PASS	124	verify.sh	rc ok, orph clean; #8019 07f4601d5
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
 opaque-fresh-role	2026-12-23T13:58:46Z	PASS	105	verify.sh	#9025; rc 0, orph clean
