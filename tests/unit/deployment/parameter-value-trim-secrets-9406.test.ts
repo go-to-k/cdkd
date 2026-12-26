@@ -144,6 +144,30 @@ describe('the padded-secret refusal decides by pair, not by count (#9406)', () =
   });
 });
 
+describe('the padded-secret refusal around a padded frame (#9406)', () => {
+  it('refuses a frame pair the trim cuts, even with an unpadded sub-floor secret inside', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(
+        tpl('String'),
+        { P: ' port:q7 ' },
+        { inheritedSecrets: new Map([[' port:q7 ', ' port:{{resolve:ssm-secure:/p}} ']]) }
+      )
+    ).rejects.toThrow(/the value or the secret itself begins or ends with whitespace/);
+  });
+
+  it('binds a padded value whose padded secret survives the trim inside it', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(
+        tpl('String'),
+        { P: ' y s3cret-value  x ' },
+        { inheritedSecrets: new Map([[' s3cret-value ', EXPR]]) }
+      )
+    ).resolves.toEqual({ P: 'y s3cret-value  x' });
+  });
+});
+
 describe('a macro writing a padded NoEcho Default in (#9406)', () => {
   it.each([' s3cret-value ', 's3cret-value\n', '\ta-s3cret , b-s3cret '])(
     '%j: the trimmed text CloudFormation binds is refused too',

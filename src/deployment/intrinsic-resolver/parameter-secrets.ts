@@ -482,6 +482,12 @@ export function recordNoEchoParameterValue(
   recordNoEchoParameterFreshValue(value, bag, publicNoEchoTokens(resolver, context));
 }
 
+/** As `inheritedSecretsCarriedBy` matches: a sub-floor plaintext only as the whole value. */
+function occurrences(text: string, plaintext: string): number {
+  if (plaintext.length < MIN_NEEDLE_LENGTH) return text === plaintext ? 1 : 0;
+  return text.split(plaintext).length - 1;
+}
+
 /**
  * Refuse, don't record pre-coercion: redacting number leaves by String(n) misses "007" and
  * over-matches common numbers.
@@ -506,20 +512,23 @@ export function refuseCoercedInheritedSecret(
   // can read as transient.
   const loggedName = displayMasked(resolver, name);
   const loggedType = displayMasked(resolver, paramDef.Type);
-  // By pair, not by count: a trim can cut one occurrence of a padded secret and keep another.
+  // Per pair and per occurrence: a trim can cut a padded frame's pair, or one occurrence of a
+  // padded secret while another survives, and the child would keep that text unredacted.
+  const bound = boundParameterText(userValue);
   if (
-    boundParameterText(userValue) !== userValue &&
-    carried.some(([plaintext]) => boundParameterText(plaintext) !== plaintext)
+    bound !== userValue &&
+    carried.some(([plaintext]) => occurrences(bound, plaintext) < occurrences(userValue, plaintext))
   ) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
-        `Nested-stack parameter ${quotedRender(loggedName, "'")} is passed a SECRET dynamic ` +
-          `reference whose value begins or ends with whitespace. A parameter value binds with ` +
-          `surrounding spaces, tabs and newlines trimmed, as in CloudFormation, so the nested ` +
-          `stack would hold text that is not the secret's value, and cdkd could not rewrite it ` +
-          `back to its {{resolve:...}} expression: the DECRYPTED secret would be left in the ` +
-          `child stack's state.json. Store the secret without surrounding whitespace, or read ` +
-          `it in the nested stack with its own {{resolve:...}} reference.`,
+        `Nested-stack parameter ${quotedRender(loggedName, "'")} is passed a value holding a ` +
+          `SECRET dynamic reference, and the value or the secret itself begins or ends with ` +
+          `whitespace. A parameter value binds with surrounding spaces, tabs and newlines ` +
+          `trimmed, as in CloudFormation, so the nested stack would hold text cdkd could not ` +
+          `rewrite back to its {{resolve:...}} expression: the DECRYPTED secret would be left ` +
+          `in the child stack's state.json. Remove the whitespace from the parent's Parameters ` +
+          `value or from the secret, or read the secret in the nested stack with its own ` +
+          `{{resolve:...}} reference.`,
         undefined,
         'NESTED_STACK_SECRET_PARAMETER_TYPE'
       )
