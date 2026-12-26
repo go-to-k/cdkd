@@ -39,6 +39,8 @@ export interface UnsentReferenceHealInput {
   resolve: Resolve;
   compareProperties: DiffCalculator['compareProperties'];
   isInheritedSecret: (token: string) => boolean;
+  /** The parameters the parent passes: a direct read of anything else takes a token of its own. */
+  handedDownParameters: ReadonlySet<string>;
   inheritedProvenance: ReadonlyMap<string, ReferenceProvenance> | undefined;
   region: string;
   warn: (line: string) => void;
@@ -212,6 +214,7 @@ export function withTokensThroughParameter(
     template: CloudFormationTemplate;
     conditions: Record<string, boolean> | undefined;
     isInheritedSecret: (token: string) => boolean;
+    handedDownParameters: ReadonlySet<string>;
     inheritedProvenance: ReadonlyMap<string, ReferenceProvenance> | undefined;
   }
 ): ReadonlyMap<string, ReferenceProvenance> | undefined {
@@ -223,6 +226,7 @@ export function withTokensThroughParameter(
     if (!reads.some((read) => read.kind === 'direct')) continue;
     for (const token of tokens) {
       if (
+        readsHandedDown(node, parent.handedDownParameters) &&
         parent.isInheritedSecret(token) &&
         parent.inheritedProvenance?.get(token)?.throughParameter !== true
       ) {
@@ -326,12 +330,18 @@ function verdictFor(
   { input, held, heldTexts }: HealPass,
   record: ResourceState,
   token: string,
-  read: { direct: boolean; spelled: boolean; resolvedElsewhere: boolean; stored: unknown }
+  read: {
+    direct: boolean;
+    handedDown: boolean;
+    spelled: boolean;
+    resolvedElsewhere: boolean;
+    stored: unknown;
+  }
 ): Verdict {
   const recorded = recordedProvenanceOf(record, token);
   if (recorded?.throughParameter === true) return 'value';
   const wasRead = recorded?.region !== undefined || recorded?.versions !== undefined;
-  if (input.isInheritedSecret(token)) {
+  if ((!read.direct || read.handedDown) && input.isInheritedSecret(token)) {
     if (wasRead) return 'value';
     // An earlier parent handed such text down unresolved, so the child could record no Region.
     if (input.inheritedProvenance?.get(token)?.throughParameter !== true) return 'value';
@@ -423,6 +433,7 @@ async function healProperty(
       const spelled = referenceTokensIn(read.node).has(token);
       const verdict = verdictFor(pass, before, token, {
         direct: read.kind === 'direct',
+        handedDown: readsHandedDown(read.node, input.handedDownParameters),
         spelled,
         resolvedElsewhere: resolvedBefore.has(token),
         stored: read.stored,
@@ -587,6 +598,14 @@ export function inputsRead(
 const replaceAdvice = (logicalId: string, record: ResourceState): string =>
   `rename its construct in the CDK app and deploy, or, in a top-level stack, deploy with ` +
   `--recreate-via-${record.provisionedBy === 'cc-api' ? 'sdk-provider' : 'cc-api'} ${displayIdent(logicalId)}`;
+
+/** A `Ref` to a parameter the parent passes, a mapping's `DefaultValue` included. */
+function readsHandedDown(node: unknown, passed: ReadonlySet<string>): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  const ref = (node as Record<string, unknown>)['Ref'];
+  if (typeof ref === 'string') return passed.has(ref);
+  return Object.values(node).some((child) => readsHandedDown(child, passed));
+}
 
 const resent = (record: ResourceState, key: string): PropertyOutcome => ({
   record: withUnsettledProperties(record, [key]),

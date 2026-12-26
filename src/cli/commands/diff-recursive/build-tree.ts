@@ -651,6 +651,7 @@ export async function buildDiffTree(args: {
         template: effectiveTemplate,
         conditions: settledConditions,
         isInheritedSecret: (token) => handedDownTokens?.has(token) === true,
+        handedDownParameters: new Set(isNestedChild ? Object.keys(parameters ?? {}) : []),
         inheritedProvenance: inheritedReferenceProvenance,
       }
     );

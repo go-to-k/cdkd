@@ -190,6 +190,7 @@ async function holdsSentText(
     resolve: (value) => resolver.resolve(value, context),
     compareProperties: args.compareProperties,
     isInheritedSecret: () => false,
+    handedDownParameters: new Set(),
     inheritedProvenance: undefined,
     region: args.region,
     // The child's own run says it.
