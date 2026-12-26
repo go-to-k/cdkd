@@ -2997,7 +2997,7 @@ interface ResourceState {
   unsettledItems?: Record<string, string[]>   // v15+: per unsettled collection path, the identity names an accepted add call sent; names only
   unsettledReplacedKeys?: string[]            // optional, no bump: unsettled names whose `properties` value is the one a successful update replaced, while AWS may still apply the value it sent (issue #9108)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
-  attributesReadAfterApply?: string           // optional, no bump: sha256 of the stale-attribute check's inputs; while it matches, the record is not re-read (PR #7020)
+  attributesReadAfterApply?: string           // optional, no bump: sha256 of the stale-attribute check's inputs; while it matches, the record is not re-read (issue #7015)
   sameContentVersions?: Record<string, { current: string; earlier: string[] }> // optional, no bump: see "`sameContentVersions` (no version bump)" (issue #9140)
   dependencies?: string[]                      // List of dependent logical IDs
   metadata?: Record<string, unknown>           // Additional metadata
