@@ -745,7 +745,7 @@ stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0
 stage-assets	2026-12-24T02:05:15Z	PASS	160	verify.sh	#9072 us-east-1; rc 0, orph clean
 stale-attribute-heal	2026-11-29T13:00:45Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 state-bucket-kms	2026-12-22T09:55:29Z	PASS	125	verify.sh	306436374 us-east-1; rc ok, orph clean
-state-bucket-ownership	2026-12-26T01:13:46Z	FAIL	50	verify.sh	PR 9338 at 221d8274: ap-southeast-1; N1 listing sees retained.json current after state destroy, 0 buckets left
+state-bucket-ownership	2026-12-26T01:18:52Z	FAIL	36	verify.sh	PR 9338 at d7cd8e26: ap-southeast-1; N1 retained/state.json version left check; 0 buckets left
 state-destroy	2026-12-24T16:12:32Z	PASS	30	standard	us-east-1, PR #9158 7316cc2d1; rc ok, orph clean
 state-destroy-consumer-order	2026-12-25T08:49:23Z	PASS	65	verify.sh	us-east-1, PR 9294 b4bbe54f7; rc ok, orph clean
 state-info-command	2026-11-29T13:47:11Z	PASS	207	verify.sh	rc ok, orph clean; #7208 full sweep
