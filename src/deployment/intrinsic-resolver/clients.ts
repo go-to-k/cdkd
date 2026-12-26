@@ -74,13 +74,10 @@ export class ResolverClients {
 
     const scoped = ambient.withRegion(target);
     this.regionScopedClients.set(cacheKey, scoped);
-    // not-in-class(displaySafe(loggedTarget)): a region's log text, masked by whoever built it
-    // from a template.
-    this.deps
-      .logger()
-      .debug(
-        `Using region-scoped AWS clients for ${operandDisplayTainted(undefined) ? SECRET_MASK : displaySafe(loggedTarget)}`
-      );
+    const shownTarget = operandDisplayTainted(undefined) ? SECRET_MASK : loggedTarget;
+    // not-in-class(displaySafe(shownTarget)): a region's log text, masked by whoever built it
+    // from a template, or by the display frame.
+    this.deps.logger().debug(`Using region-scoped AWS clients for ${displaySafe(shownTarget)}`);
     return scoped;
   }
 

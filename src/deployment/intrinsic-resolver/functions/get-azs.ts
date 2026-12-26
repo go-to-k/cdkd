@@ -64,7 +64,7 @@ export async function resolveGetAZs(
   const cached = cachedAvailabilityZones.get(azCacheKey);
   if (cached) {
     resolver.logger.debug(
-      `Resolved Fn::GetAZs from cache: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, cached, context)), context, { structured: true })}`
+      `Resolved Fn::GetAZs from cache: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, zonesLogText(resolver, cached, region, loggedRegionText, context), context, { structured: true })}`
     );
     return cached;
   }
@@ -143,7 +143,20 @@ export async function resolveGetAZs(
 
   cachedAvailabilityZones.set(azCacheKey, azNames);
   resolver.logger.debug(
-    `Resolved Fn::GetAZs: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, azNames, context)), context, { structured: true })}`
+    `Resolved Fn::GetAZs: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, zonesLogText(resolver, azNames, region, loggedRegionText, context), context, { structured: true })}`
   );
   return azNames;
+}
+
+/** Zone names spell their region, so a masked region masks them. */
+function zonesLogText(
+  resolver: IntrinsicFunctionResolver,
+  zones: readonly string[],
+  region: string,
+  loggedRegionText: string | undefined,
+  context: ResolverContext
+): string {
+  return loggedRegionText !== undefined && loggedRegionText !== region
+    ? JSON.stringify(SECRET_MASK)
+    : JSON.stringify(maskValueLeaves(resolver, zones, context));
 }

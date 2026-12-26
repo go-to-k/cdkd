@@ -231,13 +231,16 @@ export function withDisplayScope<T>(
 export function markCrossStackReadTainted(): void {
   const own = scope.getStore();
   if (own !== undefined) own.crossStackRead = true;
-  markSecretCutTainted();
+  markSecretCut(true);
 }
 
-/** A piece below the floor leaves its `Fn::Split` only through the intrinsics around it. */
-export function markSecretCutTainted(): void {
+/**
+ * A piece below the floor leaves its `Fn::Split` only through the intrinsics around it. `taint`
+ * masks their operands; a cut a twin can mask is only noted, for the nested parameter it feeds.
+ */
+export function markSecretCut(taint: boolean): void {
   for (let frame = scope.getStore(); frame !== undefined; frame = frame.parent) {
-    frame.tainted = true;
+    if (taint) frame.tainted = true;
     noteSecretCut(frame.node);
   }
 }
