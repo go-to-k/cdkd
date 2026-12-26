@@ -321,6 +321,8 @@ const PERMISSION_WORDS =
 const REQUEST_SHAPE_HEADER = /\b\d+ validation errors? detected: /;
 const REQUEST_SHAPE_CONSTRAINT =
   /\bfailed to satisfy constraint: (?:Map (?:keys|value) must satisfy constraint: )?\[?Member must\b/;
+// Cloud Control's check of the sent model against the resource schema, before any handler runs.
+const MODEL_SCHEMA_REFUSAL = /\bModel validation failed \(#/;
 
 /** AWS refused the request's own shape, which no propagation changes. */
 export function isRequestShapeRefusal(error: unknown): boolean {
@@ -333,8 +335,8 @@ export function isRequestShapeRefusal(error: unknown): boolean {
     const message = (current as { message?: unknown }).message;
     if (
       typeof message === 'string' &&
-      REQUEST_SHAPE_HEADER.test(message) &&
-      REQUEST_SHAPE_CONSTRAINT.test(message)
+      (MODEL_SCHEMA_REFUSAL.test(message) ||
+        (REQUEST_SHAPE_HEADER.test(message) && REQUEST_SHAPE_CONSTRAINT.test(message)))
     ) {
       return true;
     }

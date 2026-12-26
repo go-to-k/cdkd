@@ -17,6 +17,8 @@ export class Ec2VpcEndpointStack extends cdk.Stack {
     const isPrivateDns = process.env.CDKD_TEST_PRIVATE_DNS === 'true';
     const isRemoval = isUpdate && process.env.CDKD_TEST_REMOVAL === 'true';
 
+    const isOneSubnet = process.env.CDKD_TEST_ONE_SUBNET === 'true';
+
     const vpc = new ec2.Vpc(this, 'Vpc', {
       ipAddresses: ec2.IpAddresses.cidr('10.82.0.0/16'),
       maxAzs: 2,
@@ -38,7 +40,7 @@ export class Ec2VpcEndpointStack extends cdk.Stack {
       vpcId: vpc.vpcId,
       vpcEndpointType: 'Interface',
       serviceName: `com.amazonaws.${this.region}.sts`,
-      subnetIds: isUpdate ? subnets : [subnets[0]],
+      subnetIds: isUpdate && !isOneSubnet ? subnets : [subnets[0]],
       securityGroupIds: [sg.securityGroupId],
       privateDnsEnabled: isRemoval ? undefined : isUpdate || isPrivateDns,
       policyDocument: {
@@ -72,10 +74,13 @@ export class Ec2VpcEndpointStack extends cdk.Stack {
 
     new ssm.StringParameter(this, 'EndpointNetwork', {
       parameterName: `/cdkd-integ/${this.stackName}/endpoint-network`,
-      stringValue: cdk.Fn.join('|', [
-        cdk.Fn.join(',', interfaceEndpoint.attrNetworkInterfaceIds),
-        cdk.Fn.select(0, interfaceEndpoint.attrDnsEntries),
-      ]),
+      // Reading the endpoint would make this deploy wait until it left pending.
+      stringValue: isOneSubnet
+        ? 'none'
+        : cdk.Fn.join('|', [
+            cdk.Fn.join(',', interfaceEndpoint.attrNetworkInterfaceIds),
+            cdk.Fn.select(0, interfaceEndpoint.attrDnsEntries),
+          ]),
     });
 
     new cdk.CfnOutput(this, 'InterfaceEndpointId', { value: interfaceEndpoint.ref });

@@ -347,11 +347,11 @@ describe('integ fixture aws invocations (#1402)', () => {
     expect(helper?.content).toContain('aws s3api delete-objects');
     // Keep floors ~0.93x and ceiling ~1.135x of the total measured by collectStats; move them
     // together.
-    expect(stats.total).toBeGreaterThan(17330);
-    expect(stats.services.size).toBeGreaterThan(67);
-    expect(stats.verbs.size).toBeGreaterThan(437);
+    expect(stats.total).toBeGreaterThan(17350);
+    expect(stats.services.size).toBeGreaterThan(136);
+    expect(stats.verbs.size).toBeGreaterThan(1250);
     // The ceiling catches an extractor that counts non-invocations, which no floor can.
-    expect(stats.total).toBeLessThan(21150);
+    expect(stats.total).toBeLessThan(21180);
     for (const svc of ['s3api', 'lambda', 'ec2', 'iam', 'logs']) {
       expect(stats.services.has(svc), `no aws ${svc} invocation parsed`).toBe(true);
     }

@@ -484,6 +484,11 @@
       ]
     },
     {
+      "name": "apigw-endpoint-type-rollback",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "apigw-gateway-response",
       "annotated": true,
       "scenarios": []
@@ -5552,6 +5557,7 @@
     "alb-listener-rule-update",
     "api-gateway-retained-references",
     "apigatewayv2-update-removal",
+    "apigw-endpoint-type-rollback",
     "apigw-parallel-deployments",
     "apigw-restapi-spec",
     "apigw-stage-api-replacement",

@@ -215,6 +215,10 @@ describe('fresh-principal refusal class (#8803): retried on provenance, whatever
     "1 validation error detected: Value at 'tags' failed to satisfy constraint: Map value must satisfy constraint: [Member must have length less than or equal to 256]",
     "2 validation errors detected: Value '' at 'description' failed to satisfy constraint: Member must have length greater than or equal to 1; Value 'x' at 'mode' failed to satisfy constraint: Member must satisfy enum value set: [A, B]",
     "1 validation error detected: Value null at 'roleArn' failed to satisfy constraint: Member must not be null",
+    // The sent model against the resource schema (#9369).
+    'CREATE failed for JB: Model validation failed (#/ProfileConfiguration/DatasetStatisticsConfiguration/Overrides: expected minimum item count: 1, found: 0)',
+    'Model validation failed (#: required key [RoleArn] not found)',
+    'Model validation failed (#/RoleArn: failed validation constraint for keyword [pattern])',
   ])('3: provenance adds no retry to "%s"', async (message) => {
     const make = (): Error => sdk(message, 400);
     expect(await run(make, 3, 0)).toEqual(await run(make, 3, undefined));

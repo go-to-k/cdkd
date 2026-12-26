@@ -2,12 +2,14 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as elasticache from 'aws-cdk-lib/aws-elasticache';
 import * as memorydb from 'aws-cdk-lib/aws-memorydb';
+import * as route53resolver from 'aws-cdk-lib/aws-route53resolver';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 
 /**
  * covers: AWS::MemoryDB::User
  * covers: AWS::ElastiCache::User
  * covers: AWS::SecretsManager::Secret
+ * covers: AWS::Route53Resolver::FirewallDomainList
  */
 export class CcWriteOnlyKeptBesideStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -35,6 +37,13 @@ export class CcWriteOnlyKeptBesideStack extends cdk.Stack {
       engine: 'redis',
       accessString,
       passwords: [password],
+      tags,
+    });
+
+    // Route 53 Resolver keeps the domains of a list whose template drops them.
+    new route53resolver.CfnFirewallDomainList(this, 'DomainList', {
+      name: `cdkd-wokb-fdl-${suffix}`,
+      domains: phase === '1' ? ['b.example.com', 'c.example.com'] : undefined,
       tags,
     });
 

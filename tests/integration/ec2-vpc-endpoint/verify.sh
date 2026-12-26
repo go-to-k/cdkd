@@ -221,6 +221,24 @@ fi
 check_network_param "${IFACE_ID}" 2
 echo "    updated in place (update took ${UPDATE_SECS}s)"
 
+echo "==> Phase 3a: remove the second subnet, then add it back while EC2 still applies the removal (--no-wait)"
+CDKD_TEST_UPDATE=true CDKD_TEST_ONE_SUBNET=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-wait
+if [ "$(endpoint_field "${IFACE_ID}" State)" != "pending" ]; then
+  echo "FAIL: the endpoint already left pending; the arm needs the removal in progress (premise)" >&2
+  exit 1
+fi
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-wait
+wait_available "${IFACE_ID}"
+SUBNETS="$(endpoint_field "${IFACE_ID}" 'length(SubnetIds)')"
+if [ "${SUBNETS}" != "2" ]; then
+  echo "FAIL: the Interface endpoint has ${SUBNETS} subnet(s) after the second one was added back, expected 2" >&2
+  exit 1
+fi
+check_network_param "${IFACE_ID}" 2
+echo "    the subnet added back is there"
+
 echo "==> Phase 3b: drop PrivateDnsEnabled, tag 'removed' (CloudFormation keeps private DNS on)"
 CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true node "${LOCAL_DIST}" synth --region "${REGION}" >/dev/null
 TEMPLATE="cdk.out/${STACK}.template.json"

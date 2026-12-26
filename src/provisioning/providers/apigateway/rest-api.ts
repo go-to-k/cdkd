@@ -58,6 +58,7 @@ import {
   warnLostHeldTypes,
 } from './rest-api-held-binary-types.js';
 import type { KeepMode } from './removal-restore.js';
+import { sendRestApiPatch } from './rest-api-endpoint-change.js';
 import {
   createRestApiLatch,
   restApisCreatedByThisProcess,
@@ -699,13 +700,51 @@ export async function updateRestApi(
       held,
       restored
     );
+    const applyTags = async (): Promise<void> => {
+      const arn = await restApiArn.call(this, physicalId);
+      await this.applyTagDiff(
+        arn,
+        resourceType,
+        logicalId,
+        previousProperties['Tags'],
+        properties['Tags'],
+        log,
+        arn
+      );
+    };
+    let tagsApplied = false;
+    let tagError: unknown;
     if (patchOperations.length > 0) {
+      let unsent: readonly PatchOperation[] = patchOperations;
       try {
-        await this.apiGatewayClient.send(
-          new UpdateRestApiCommand({ restApiId: physicalId, patchOperations })
-        );
+        await sendRestApiPatch({
+          logicalId,
+          resourceType,
+          physicalId,
+          operations: patchOperations,
+          restoring: keep.kind !== 'template',
+          send: (operations) =>
+            this.apiGatewayClient.send(
+              new UpdateRestApiCommand({ restApiId: physicalId, patchOperations: operations })
+            ),
+          restoreRest: async (left) => {
+            unsent = left;
+            tagsApplied = true;
+            // Refused tags must not stop the endpoint change behind them.
+            await applyTags().catch((error: unknown) => {
+              tagError = error;
+            });
+          },
+          sleep: (ms) => this.sleep(ms),
+          warn: (message) => log.warn(message),
+        });
       } catch (error) {
-        warnLostHeldTypes(log, `${logicalId} (${resourceType})`, physicalId, held, patchOperations);
+        warnLostHeldTypes(log, `${logicalId} (${resourceType})`, physicalId, held, unsent);
+        if (tagError !== undefined) {
+          const { summary, detail } = describeAwsFailure(tagError);
+          log.warn(safeMsg`${logicalId} (${resourceType}): the tags were not restored: ${summary}`);
+          log.debug(safeMsg`${logicalId}: the tag failure: ${detail}`);
+        }
         throw error;
       }
       log.debug(
@@ -713,16 +752,8 @@ export async function updateRestApi(
       );
     }
 
-    const arn = await restApiArn.call(this, physicalId);
-    await this.applyTagDiff(
-      arn,
-      resourceType,
-      logicalId,
-      previousProperties['Tags'],
-      properties['Tags'],
-      log,
-      arn
-    );
+    if (tagError !== undefined) throw tagError;
+    if (!tagsApplied) await applyTags();
 
     return {
       physicalId,
