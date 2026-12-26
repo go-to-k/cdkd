@@ -35,7 +35,9 @@ const FAILED_ARMS: ReadonlySet<DependentArm> = new Set(['failed-revert', 'late-r
 const RETRIED: ReadonlySet<TargetMode> = new Set(['refused', 'recreate-fails']);
 
 describe('a revert naming an old copy its replacement did not restore is held (#9401)', () => {
-  const held = new Map<string, number>();
+  const byMode = new Map<string, number>();
+  const byDependent = new Map<string, number>();
+  const byTarget = new Map<string, number>();
   const reverted = new Map<string, number>();
   const bump = (m: Map<string, number>, k: string): void => void m.set(k, (m.get(k) ?? 0) + 1);
   for (const target of TARGET_ARMS) {
@@ -45,48 +47,56 @@ describe('a revert naming an old copy its replacement did not restore is held (#
           it(`${target} T ${mode}, L by ${dependent}, ${automatic ? 'automatic' : 'cdkd rollback'}`, async () => {
             const run = await runHold({ target, mode, dependent, automatic });
             const restored = targetRestored(run);
-            // Never a configuration naming a copy that is gone.
-            if (run.dependentWritten)
-              expect(restored || run.live.has(targetOldId(target))).toBe(true);
             if (restored) {
               expect(run.dependentWritten).toBe(true);
               bump(reverted, mode);
               return;
             }
-            if (run.dependentWritten) return;
-            bump(held, mode);
-            bump(held, dependent);
-            bump(held, target);
+            if (run.dependentWritten) {
+              // Only a completed L ordered before a re-adopted T's step, which must move it off T's
+              // new copy first, while T's old copy is still live (the PR's stated boundary).
+              expect(target).toBe('readopt');
+              expect(FAILED_ARMS.has(dependent)).toBe(false);
+              expect(run.live.has(targetOldId(target))).toBe(true);
+              return;
+            }
+            bump(byMode, mode);
+            bump(byDependent, dependent);
+            bump(byTarget, target);
             expect(run.state['L']?.physicalId).toBe(forwardDependentId(dependent));
             const lines = run.warnings.filter((w) => /\bL\b/.test(w));
-            if (FAILED_ARMS.has(dependent)) {
-              // A failed op stays journaled: a re-run retries it, or `--orphan` leaves it.
-              expect(run.failedFailures).toBe(1);
-              expect(run.failedRemaining.map((op) => op.logicalId)).toEqual(['L']);
+            if (RETRIED.has(mode)) {
+              // T stays journaled, and L with it: a re-run reverts both, or `--orphan T` leaves both.
               expect(lines).toContainEqual(expect.stringContaining('Not reverting L:'));
-            } else if (RETRIED.has(mode)) {
-              expect(lines).toContainEqual(
-                expect.stringContaining('Rollback failed for L (UPDATE): Not reverting L:')
-              );
+              if (FAILED_ARMS.has(dependent)) {
+                expect(run.failedFailures).toBe(1);
+                expect(run.failedRemaining.map((op) => op.logicalId)).toEqual(['L']);
+              } else {
+                expect(lines).toContainEqual(
+                  expect.stringContaining('Rollback failed for L (UPDATE): Not reverting L:')
+                );
+              }
             } else {
               // T stays as the deploy made it on every re-run: L is settled, never retried.
               expect(lines).toContainEqual(
-                expect.stringContaining('Rollback: leaving L as the deploy made it')
+                expect.stringContaining('Rollback: leaving L as the deploy left it')
               );
-              expect(lines.filter((w) => w.includes('Rollback failed for L'))).toEqual([]);
+              expect(lines.filter((w) => w.includes('Rollback failed'))).toEqual([]);
+              if (FAILED_ARMS.has(dependent)) expect(run.failedFailures).toBe(0);
             }
           });
         }
       }
     }
   }
-  it('reaches a hold in every mode that leaves T unrestored and through every arm', () => {
+  it('reaches a hold in every mode, through every arm of L and of T', () => {
     for (const mode of ['refused', 'recreate-fails', 'held', 'orphan']) {
-      expect(held.get(mode) ?? 0).toBeGreaterThan(0);
+      expect(byMode.get(mode) ?? 0).toBeGreaterThan(0);
     }
-    for (const dependent of DEPENDENT_ARMS) expect(held.get(dependent) ?? 0).toBeGreaterThan(0);
+    for (const dependent of DEPENDENT_ARMS) {
+      expect(byDependent.get(dependent) ?? 0).toBeGreaterThan(0);
+    }
+    for (const target of TARGET_ARMS) expect(byTarget.get(target) ?? 0).toBeGreaterThan(0);
     expect(reverted.get('restored') ?? 0).toBe(TARGET_ARMS.length * DEPENDENT_ARMS.length * 2);
-    // A same-id copy left as the deploy made it is still under the id L names: L is reverted.
-    expect(held.get('same-id') ?? 0).toBeGreaterThan(0);
   });
 });

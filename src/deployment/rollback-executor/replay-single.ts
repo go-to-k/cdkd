@@ -93,6 +93,7 @@ export async function replaySingle(
 
   const recordBefore = ownRecord(stateResources, op.logicalId);
   let refusedAsInvalid = false;
+  let heldUnsent = false;
   try {
     // Inside the try: these records are journal/state data, and the shared catch counts a bad one.
     addRecordNames(opMasker, op, stateResources[op.logicalId]);
@@ -110,6 +111,7 @@ export async function replaySingle(
       action === 'reverse-replacement-readopt'
     ) {
       const held = heldBehind?.();
+      heldUnsent = held !== undefined;
       if (held !== undefined) throw held;
     }
     switch (action) {
@@ -233,7 +235,8 @@ export async function replaySingle(
       error: maskedRollbackEventError(rollbackError, mask),
     });
   } finally {
-    if (action === 'revert')
+    // A held revert sent nothing: the ledger keeps whatever it last recorded.
+    if (action === 'revert' && !heldUnsent)
       noteRevertFailure(stackName, ctx.region, op.logicalId, refusedAsInvalid);
     inlinePolicyWriters.noteOutcome(
       op,

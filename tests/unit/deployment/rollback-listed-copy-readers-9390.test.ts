@@ -113,7 +113,7 @@ describe('a reversal whose new copy cannot be listed (#9390)', () => {
       if (arm === 'renamed') {
         expect(run.state['R']?.properties).toEqual({ DisplayName: 'r-1' });
         expect(run.warnings).toContainEqual(
-          expect.stringContaining('Rollback: leaving R as the deploy made it')
+          expect.stringContaining('Rollback: leaving R as the deploy left it')
         );
       }
     });

@@ -187,7 +187,7 @@ export async function replayFailedOperationsUnbound(
     const skippedBefore = result.skipped;
     try {
       addRecordNames(opMasker, op, stateResources[op.logicalId]);
-      refuseHeldBehindFailedOp(op, action, options.unrestoredReplacements, ctx);
+      refuseHeldBehindFailedOp(op, action, options.unrestoredReplacements, stackName, ctx);
       switch (action) {
         case 'skip-failed-noop':
           skipFailedNoop(skipScope, op, options);

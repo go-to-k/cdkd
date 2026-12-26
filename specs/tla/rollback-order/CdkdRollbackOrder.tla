@@ -186,7 +186,10 @@
    With OutsideFail the replay also goes on past a failure, as the code does:
    a grant refusal fails the write, and a delete whose new copy a held or kept
    copy still reads keeps it (a split one) or is refused (the rest), so the
-   new copy stays (replay-scope.ts#refuseRemovingOrphanReadersCopy).
+   new copy stays (replay-scope.ts#refuseRemovingOrphanReadersCopy).  The
+   reversals the code leaves for good (a hold for a lasting copy, a skip,
+   `--orphan`) are not modelled (A2): they hold the same way, and settle as a
+   skip rather than a failure, which tests/unit pins.
    ASSUMPTION CONFIG (not a finding): I3.cfg, Implicit = TRUE.  A grant only
    dag-builder's implicit edge orders (dag-builder.ts#buildGraph) is in no record,
    so the rollback never orders it.  CloudFormation has no such edge in
@@ -652,8 +655,8 @@ WritesNow(a, lv) ==
   \/ a.a \in {"revert", "recreateOld", "dfReverse", "recreateDel"}
   \/ (a.a \in {"survivor", "survivorAhead"} /\ "old" \notin lv[a.r])
 Deletes == {"delNew", "readopt", "survivor", "survivorDel", "dfReverse", "delete", "recreateDel"}
-\* The replacements r's old record depends on whose reversal did not run: a
-\* same-id ("df") one only after a failure, the one way it is not run here
+\* The replacements r's old record depends on whose reversal did not run, a
+\* same-id ("df") one too: its copy keeps the id, not what the old record named
 \* (unrestored-replacements.ts#unrestoredAfter, #heldBehind).
 HeldBy(r) == {d \in OldDeps(r) : d \in unrun /\ kind[d] \in NewId \cup {"df"}}
 Held(a) == Fix9401 /\ a.a \in Reverts /\ HeldBy(a.r) # {}

@@ -336,6 +336,20 @@ grep -qF "Not reverting HoldReader: its configuration before the deploy names th
   { echo "FAIL: state does not keep HoldReader on the new role (issue #9401)" >&2; exit 1; }
 echo "    OK: HoldReader held on the new role while HoldRole's reversal is refused (rollback rc=${HRB_RC})"
 
+echo "==> Phase 15b: cdkd rollback --orphan HoldRole leaves HoldReader on the new role too (same role name, a new ARN)"
+set +e
+HOR_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --orphan HoldRole --force 2>&1)
+HOR_RC=$?
+set -e
+printf '%s\n' "${HOR_OUT}"
+HOR_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${HOR_OUT}" | tr '\n' ' ' | tr -s ' ')
+[ "${HOR_RC}" -ne 0 ] || { echo "FAIL: premise: the --orphan rollback succeeded; HoldBucket's delete was meant to fail again" >&2; exit 1; }
+[ "$(hold_reader_value)" = "${HOLD_NEW_ARN}" ] ||
+  { echo "FAIL: --orphan HoldRole put HoldReader back onto ${HOLD_OLD_ARN}, an ARN no role holds (issue #9401)" >&2; exit 1; }
+grep -qF "Rollback: leaving HoldReader as the deploy left it: its configuration before the deploy names the copy of HoldRole from before it, and this rollback does not restore HoldRole" <<<"${HOR_FLAT}" ||
+  { echo "FAIL: the --orphan rollback did not say it leaves HoldReader (issue #9401)" >&2; exit 1; }
+echo "    OK: HoldReader left on the new role under --orphan HoldRole (rollback rc=${HOR_RC})"
+
 echo "==> Phase 16: empty HoldBucket; re-running the rollback reverses HoldRole, then HoldReader"
 aws s3 rm "s3://${HOLD_BUCKET}/keep.txt" --region "${REGION}" >/dev/null
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force ||

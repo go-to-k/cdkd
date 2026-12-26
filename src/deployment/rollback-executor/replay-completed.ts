@@ -41,9 +41,9 @@ import { warnIfReaderBehind } from './readers-behind.js';
 import {
   heldBehind,
   isLeftDependencyHold,
+  LEFT_DEPENDENCY_SKIP_CAUSE,
   leftDependencyHold,
-  recordStillOnNewCopy,
-  replacedUnderAnotherCopy,
+  orphanedReplacements,
   unrestoredAfter,
   unrestoredDependencyRefusal,
   type UnrestoredKind,
@@ -269,22 +269,19 @@ export async function replayRollbackUnbound(
   );
   const keptCreates = new Set<string>();
   // A revert naming one's old copy is held (#9401). `--orphan` leaves the new copy from the start.
-  const unrestoredCopies = new Map<string, UnrestoredKind>(
-    operations
-      .filter(
-        (op) =>
-          orphanLogicalIds.has(op.logicalId) &&
-          replacedUnderAnotherCopy(op) &&
-          recordStillOnNewCopy(op, stateResources)
-      )
-      .map((op) => [op.logicalId, 'left'] as const)
+  const unrestoredCopies: Map<string, UnrestoredKind> = orphanedReplacements(
+    operations,
+    stateResources,
+    orphanLogicalIds
   );
+  const heldIds = new Set<string>();
   const heldRevert = (op: CompletedOperation): Error | undefined => {
     const held = heldBehind(op.previousState, op.logicalId, unrestoredCopies);
     if (held === undefined) return undefined;
+    heldIds.add(op.logicalId);
     return held.failed.length > 0
       ? unrestoredDependencyRefusal(op.logicalId, held, ctx)
-      : leftDependencyHold(op.logicalId, held, stackName);
+      : leftDependencyHold(op.logicalId, held, stackName, ctx);
   };
   // The copies' own dependencies as the replay starts: a failed op's record may be its old one.
   const copyDeps = new Map(
@@ -500,7 +497,7 @@ export async function replayRollbackUnbound(
           recordRollbackSkip(
             { ctx, stackName, result, mask: (t) => t },
             op,
-            'Its previous configuration names the old copy of a replacement this rollback leaves as the deploy made it, so it is left as the deploy made it too.'
+            LEFT_DEPENDENCY_SKIP_CAUSE
           );
           settledHeldIds.add(op.logicalId);
           keptCreates.add(op.logicalId);
@@ -525,7 +522,10 @@ export async function replayRollbackUnbound(
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (result.failures > failuresBefore) failedReverts.add(op);
-      const kind = unrestoredAfter(op, stateResources, result.failures > failuresBefore);
+      const after = Object.hasOwn(stateResources, op.logicalId)
+        ? stateResources[op.logicalId]
+        : undefined;
+      const kind = unrestoredAfter(op, forwardRecord, after, result.failures > failuresBefore);
       if (kind !== undefined) unrestoredCopies.set(op.logicalId, kind);
       if (settledLostIds.has(op.logicalId) || settledHeldIds.has(op.logicalId)) {
         supersededSkips.add(op);
@@ -675,9 +675,10 @@ export async function replayRollbackUnbound(
         !reads(f, unrestored) &&
         (all ||
           (!reads(f, waiting) &&
+            // Its own dependencies too: their outcome decides whether it is held (#9401).
             [
-              ...(options.lateFailedOps?.awaits?.get(f) ??
-                stringDependencies(f.previousState?.dependencies)),
+              ...(options.lateFailedOps?.awaits?.get(f) ?? []),
+              ...stringDependencies(f.previousState?.dependencies),
             ].every((id) => !opIds.has(id) || reversalRan.has(id))))
     );
     if (all) {
@@ -832,7 +833,10 @@ export async function replayRollbackUnbound(
   // Must run even when interrupted.
   await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);
 
-  const failedResolvers = inPlaceResolverRecords(failedOps);
+  // A held resolver is never re-created from the old record it was held off.
+  const failedResolvers = inPlaceResolverRecords(
+    [...failedOps].filter((op) => !heldIds.has(op.logicalId))
+  );
   const unrestoredSecrets = new Set(unrestoredHere());
   await recreateLostResolvers({
     revertedSchemas: operations.filter(

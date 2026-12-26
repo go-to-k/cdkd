@@ -22,46 +22,57 @@ export type UnrestoredReplacements = ReadonlyMap<string, UnrestoredKind>;
 
 export const ROLLBACK_DEPENDENCY_UNRESTORED = 'ROLLBACK_DEPENDENCY_UNRESTORED';
 export const ROLLBACK_DEPENDENCY_LEFT = 'ROLLBACK_DEPENDENCY_LEFT';
+export const LEFT_DEPENDENCY_SKIP_CAUSE =
+  'Its previous configuration depends on a replacement this rollback does not restore, so it is left as the deploy left it.';
 
-/** The old copy is another resource than the new one, so an old configuration names a third id. */
-export function replacedUnderAnotherCopy(op: CompletedOperation): boolean {
-  const previous = op.previousState;
-  return (
-    isReplacementOp(op) &&
-    previous !== undefined &&
-    (previous.physicalId !== op.physicalId ||
-      (previous.resourceType ?? op.resourceType) !== op.resourceType)
-  );
-}
+type Records = Record<string, ResourceState>;
 
-/** No copy the reversal restored: the record is gone or still on the deploy's copy. */
-export function recordStillOnNewCopy(
-  op: CompletedOperation,
-  stateResources: Record<string, ResourceState>
-): boolean {
-  const record = Object.hasOwn(stateResources, op.logicalId)
-    ? stateResources[op.logicalId]
-    : undefined;
+const recordOf = (records: Records, id: string): ResourceState | undefined =>
+  Object.hasOwn(records, id) ? records[id] : undefined;
+
+function sameCopy(a: ResourceState | undefined, b: ResourceState | undefined): boolean {
   return (
-    record === undefined ||
-    (record.physicalId === op.physicalId &&
-      (record.resourceType ?? op.resourceType) === op.resourceType)
+    a !== undefined &&
+    b !== undefined &&
+    a.physicalId === b.physicalId &&
+    a.resourceType === b.resourceType
   );
 }
 
 /**
- * After a reversal that failed or was skipped. A same-id copy is under the old id whatever ran, so
- * only a failure, which may have deleted it, counts.
+ * After a reversal that failed or was skipped: unrestored unless its own step put a copy back, which
+ * moves the record. A same-id copy keeps the id but not its attributes (an IAM role's ARN with its
+ * path), and a record already on a third id is another segment's, so the id alone proves nothing.
  */
 export function unrestoredAfter(
   op: CompletedOperation,
-  stateResources: Record<string, ResourceState>,
+  before: ResourceState | undefined,
+  after: ResourceState | undefined,
   failed: boolean
 ): UnrestoredKind | undefined {
   if (!isReplacementOp(op)) return undefined;
-  if (!replacedUnderAnotherCopy(op)) return failed ? 'failed' : undefined;
-  if (!recordStillOnNewCopy(op, stateResources)) return undefined;
+  if (after !== undefined && !sameCopy(before, after)) return undefined;
   return failed ? 'failed' : 'left';
+}
+
+/**
+ * `--orphan`ed replacements, never reversed, known before the first pass: unrestored unless the
+ * record is already back on an old copy under its own id (a re-run after the reversal ran).
+ */
+export function orphanedReplacements(
+  operations: readonly CompletedOperation[],
+  stateResources: Records,
+  orphanLogicalIds: ReadonlySet<string>
+): Map<string, UnrestoredKind> {
+  const backOnOld = (op: CompletedOperation): boolean =>
+    op.previousState !== undefined &&
+    op.previousState.physicalId !== op.physicalId &&
+    recordOf(stateResources, op.logicalId)?.physicalId === op.previousState.physicalId;
+  return new Map(
+    operations
+      .filter((op) => orphanLogicalIds.has(op.logicalId) && isReplacementOp(op) && !backOnOld(op))
+      .map((op) => [op.logicalId, 'left'] as const)
+  );
 }
 
 export interface HeldBehind {
@@ -108,26 +119,28 @@ function cause(logicalId: string, held: HeldBehind): string {
   );
 }
 
+type MessageCtx = Pick<
+  RollbackExecutorContext,
+  'nestedChildRevert' | 'nestedChildStack' | 'region'
+>;
+
 /** A failure: the journal keeps the op, and a re-run reverts it once its dependency is restored. */
 export function unrestoredDependencyRefusal(
   logicalId: string,
   held: HeldBehind,
-  ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack' | 'region'>
+  ctx: MessageCtx
 ): CdkdError {
   const rerun = rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'));
   const tail =
     ctx.nestedChildRevert === true
       ? orphanRemedy(logicalId, ctx).clause
-      : held.failed.length > 0
-        ? safeMsg` Re-run ${rerun} once that failure is fixed, or pass --orphan for ` +
-          safeMsg`${named([...new Set([...held.failed, logicalId])].sort())} too to keep ` +
-          `them as the deploy made them.`
-        : safeMsg` Pass --orphan for ${shownLogicalId(logicalId)} on ${rerun} to keep it as the ` +
-          `deploy made it.`;
+      : safeMsg` Re-run ${rerun} once that failure is fixed, or pass --orphan for ` +
+        safeMsg`${named(held.failed)} to keep ${held.failed.length === 1 ? 'it' : 'them'} as the deploy made ` +
+        safeMsg`${held.failed.length === 1 ? 'it' : 'them'}, which leaves ${shownLogicalId(logicalId)} as it is too.`;
   return markNonRetryable(
     new CdkdError(
-      safeMsg`Not reverting ${shownLogicalId(logicalId)}: ${cause(logicalId, held)}; state and ` +
-        `the rollback journal keep it as the deploy made it.${tail}`,
+      safeMsg`Not reverting ${shownLogicalId(logicalId)}: ${cause(logicalId, held)}; the rollback ` +
+        `journal keeps it.${tail}`,
       ROLLBACK_DEPENDENCY_UNRESTORED
     )
   );
@@ -137,13 +150,17 @@ export function unrestoredDependencyRefusal(
 export function leftDependencyHold(
   logicalId: string,
   held: HeldBehind,
-  stackName: string
+  stackName: string,
+  ctx: Pick<RollbackExecutorContext, 'nestedChildRevert'>
 ): CdkdError {
+  const deploy =
+    ctx.nestedChildRevert === true
+      ? safeMsg`Re-deploy the top-level stack with ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} to re-converge it.`
+      : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName))} to re-converge it.`;
   return markNonRetryable(
     new CdkdError(
-      safeMsg`  Rollback: leaving ${shownLogicalId(logicalId)} as the deploy made it: ` +
-        `${cause(logicalId, held)}. ` +
-        safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName))} to re-converge it.`,
+      safeMsg`  Rollback: leaving ${shownLogicalId(logicalId)} as the deploy left it: ` +
+        `${cause(logicalId, held)}. ${deploy}`,
       ROLLBACK_DEPENDENCY_LEFT
     )
   );
@@ -154,11 +171,15 @@ export function refuseHeldBehindFailedOp(
   op: FailedOperation,
   action: FailedOpActionKind,
   unrestored: UnrestoredReplacements | undefined,
-  ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack' | 'region'>
+  stackName: string,
+  ctx: MessageCtx
 ): void {
   if (action !== 'revert-failed-update' && action !== 'recreate-failed-replaced-deleted') return;
   const held = heldBehind(op.previousState, op.logicalId, unrestored);
-  if (held !== undefined) throw unrestoredDependencyRefusal(op.logicalId, held, ctx);
+  if (held === undefined) return;
+  throw held.failed.length > 0
+    ? unrestoredDependencyRefusal(op.logicalId, held, ctx)
+    : leftDependencyHold(op.logicalId, held, stackName, ctx);
 }
 
 export function isLeftDependencyHold(error: unknown): error is CdkdError {

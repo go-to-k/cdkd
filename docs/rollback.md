@@ -79,11 +79,12 @@ command if `cdkd drift` reports it.
 When the rollback does not restore a replaced resource (its reversal failed or
 was refused, a copy the rollback keeps still reads its new one, or `--orphan`
 names it), a
-resource whose previous properties name that resource's old copy is not set
-back either: cdkd sends nothing for it and leaves it as the deploy made it,
-rather than point it at a copy that is not there. While the replacement's
-reversal failed, the rollback journal keeps both, and a re-run reverts them
-once the failure is fixed; otherwise the rollback names `cdkd deploy`.
+resource whose previous configuration depends on it (a reference, or a
+`DependsOn`) is not set back either: cdkd sends nothing for it and leaves it as
+the deploy left it, rather than point it at a copy that is not there. While the
+replacement's reversal failed, the rollback journal keeps both: a re-run
+reverts them once the failure is fixed, and `--orphan` for the replacement
+leaves both. Otherwise the rollback names `cdkd deploy`.
 
 A resource can still be busy with the update the rollback undoes: a Redshift
 Serverless namespace stays `MODIFYING` for minutes after a password change.
