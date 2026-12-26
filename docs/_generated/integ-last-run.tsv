@@ -428,7 +428,7 @@ kms-pending-deletion	2026-12-21T04:28:46Z	PASS	85	verify.sh	rc ok, orph clean
 kvs-import-source-replace	2026-12-22T05:46:07Z	PASS	73	verify.sh	#8844 plan refusal beside a pending row; own bucket us-east-1; destroy 0 err, 0 orph
 lakeformation-data-lake-settings	2026-12-23T16:42:00Z	PASS	171	verify.sh	PR 9012 (part of 9018 at d67336d29)
 lakeformation-role-switch	2026-12-22T10:03:16Z	PASS	201	verify.sh	us-east-1, PR #8839 f194a14bb; rc ok, orph clean
-lambda	2026-12-26T00:16:23Z	PASS	120	verify.sh	us-east-1, PR 9347 f6fca9824; rc=0 orph clean
+lambda	2026-12-26T04:10:34Z	PASS	121	verify.sh	PR 9361: rc ok, orph clean
 lambda-accelerator-config	2026-12-24T12:16:52Z	PASS	1083	verify.sh	PR #9136; rc ok, orph clean
 lambda-alias-provisioned-concurrency	2026-12-15T12:28:41Z	PASS	261	verify.sh	67ae2269a rc ok, orph clean
 lambda-arch-switch	2026-11-29T12:57:29Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -454,7 +454,7 @@ lambda-versioning	2026-12-15T12:28:41Z	PASS	60	standard	67ae2269a deploy + destr
 lambda-vpc-pending-consumers	2026-11-30T11:57:59Z	PASS	341	verify.sh	rc ok, orph clean
 lambda-vpc-update-while-pending	2026-12-08T15:52:50Z	PASS	332	verify.sh	rc ok, orph clean; #7888 non-VPC HookFn destroy ok, probe w/ old pairs fails Circular
 lambda-web-function-revision-replace	2026-12-23T01:10:12Z	PASS	491	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
-language-extensions	2026-12-26T02:53:18Z	PASS	185	verify.sh	rc ok, orph clean, solo rerun
+language-extensions	2026-12-26T04:10:34Z	PASS	180	verify.sh	PR 9361: rc ok, orph clean
 launchtemplate-asg-inplace	2026-12-24T17:42:24Z	PASS	382	verify.sh	us-east-1, PR #9155; rc ok, orph clean
 legacy-bucket-name-fallback	2026-11-29T13:02:39Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
 legacy-state-migration	2026-11-29T13:02:31Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
@@ -477,7 +477,7 @@ local-invoke-from-cfn-stack-multi-stack	2026-12-16T08:13:59Z	PASS	115	verify.sh	
 local-invoke-from-state	2026-12-23T07:09:43Z	PASS	234	verify.sh	rc ok, orph clean, docker clean; cdk-local 0.175.0 bump
 local-invoke-java	2026-11-05T06:48:29Z	PASS	25	verify.sh	rc ok, docker sweep clean, no AWS; 3/3 passed
 local-invoke-layers	2026-11-05T06:48:04Z	PASS	15	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 passed
-local-invoke-nested-stack-from-state	2026-11-29T13:53:29Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
+local-invoke-nested-stack-from-state	2026-12-26T04:10:34Z	PASS	176	verify.sh	PR 9361: rc ok, orph clean
 local-invoke-provided	2026-11-05T06:47:49Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 passed (provided.* + go1.x rejection)
 local-invoke-python	2026-11-12T09:17:14Z	PASS	23	verify.sh	rc ok, orph clean (PR 6136)
 local-invoke-ruby	2026-11-05T06:47:04Z	PASS	20	verify.sh	rc ok, docker sweep clean, no AWS; 4/4 invokes passed
@@ -532,7 +532,7 @@ nested-old-copy-retry	2026-12-23T18:09:38Z	PASS	199	verify.sh	rc ok, orph clean,
 nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
 nested-retained-child	2026-12-25T04:59:16Z	PASS	210	verify.sh	rc ok, orph clean
 nested-stack	2026-12-24T22:50:49Z	PASS	105	verify.sh	PR 9192: rc ok, orph clean
-nested-stack-3level	2026-12-23T15:55:36Z	PASS	516	verify.sh	rc ok, orph clean, #9031
+nested-stack-3level	2026-12-26T04:10:34Z	PASS	521	verify.sh	PR 9361: rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
 nested-stack-rollback	2026-12-24T08:31:15Z	PASS	96	verify.sh	#9099/#9124: rc ok, orph clean
