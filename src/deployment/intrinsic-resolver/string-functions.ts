@@ -338,17 +338,20 @@ function publicIndexPosition(
   // The render trims, so say what it hid.
   const padded = text.trim() === text ? '' : ', padded with whitespace';
   const shown = `${describeOperandShape(resolver, resolvedIndex, context)}${padded}`;
+  if (read === undefined) {
+    throw markNonRetryable(
+      new SelectIndexRefusalError(
+        `Fn::Select: the index (${shown}) is not ${/^[+-]?[0-9]+$/.test(text) ? 'a 32-bit integer' : 'an integer'}. CloudFormation refuses this template ` +
+          'too ("Fn::Select requires a list argument with two elements: an integer index and a ' +
+          'list"); give the index as decimal digits.'
+      )
+    );
+  }
   throw markNonRetryable(
-    read === undefined
-      ? new SelectIndexRefusalError(
-          `Fn::Select: the index (${shown}) is not ${/^[+-]?[0-9]+$/.test(text) ? 'a 32-bit integer' : 'an integer'}. CloudFormation refuses this template ` +
-            'too ("Fn::Select requires a list argument with two elements: an integer index and a ' +
-            'list"); give the index as decimal digits.'
-        )
-      : new SelectOutOfBoundsRefusalError(
-          `Fn::Select: the index (${shown}) is negative. CloudFormation refuses this template too ` +
-            '("Fn::Select cannot select nonexistent value"); select an index inside the list.'
-        )
+    new SelectOutOfBoundsRefusalError(
+      `Fn::Select: the index (${shown}) is negative. CloudFormation refuses this template too ` +
+        '("Fn::Select cannot select nonexistent value"); select an index inside the list.'
+    )
   );
 }
 
