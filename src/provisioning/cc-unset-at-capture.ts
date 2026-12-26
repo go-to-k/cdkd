@@ -198,7 +198,10 @@ export function unsetKeysForRead(
     readOnlyPaths?: readonly string[];
   }
 ): string[] {
-  const routeKeys = read.ccRead ? undefined : readbackKeysOf(read.provider, resourceType);
+  // The capture's own bag, so a list stamped before a provider narrowed its keys reads as now.
+  const routeKeys = read.ccRead
+    ? undefined
+    : readbackKeysOf(read.provider, resourceType, record.observedProperties);
   if (!read.ccRead && routeKeys === undefined) return [];
   const emptyUniverse = routeKeys ?? TOP_LEVEL_PROPERTIES.get(resourceType) ?? [];
   return unsetAtCaptureDriftKeys(

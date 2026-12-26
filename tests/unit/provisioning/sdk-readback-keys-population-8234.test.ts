@@ -180,13 +180,18 @@ describe('a declared key unset at capture and set out of band is drift on the SD
     // The captured read: empty, unless the provider withholds keys from an
     // empty read (one that could not have seen them, go-to-k/cdkd#8527); then
     // the smallest one that lists every declared key: one required member,
-    // which every full read returns.
+    // which every full read returns, or the keys AWS fills in after the create
+    // (go-to-k/cdkd#9351).
     const all = [...new Set(declared(provider, type))].sort();
     const listsAll = (observed: Record<string, unknown>) =>
       [...new Set(provider.getDriftReadbackKeys!(type, observed))].sort().join() === all.join();
+    const fromEmpty = provider.getDriftReadbackKeys!(type, {});
     const candidates: Array<Record<string, unknown>> = [
       {},
       ...(TOP_LEVEL_REQUIRED.get(type) ?? []).map((key) => ({ [key]: `${SENTINEL}-required` })),
+      Object.fromEntries(
+        all.filter((key) => !fromEmpty.includes(key)).map((key) => [key, `${SENTINEL}-late`])
+      ),
     ];
     const observed = candidates.find(listsAll);
     expect(observed, `${type}: no captured read lists every declared key`).toBeDefined();
