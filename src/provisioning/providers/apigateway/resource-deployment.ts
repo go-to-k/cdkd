@@ -127,7 +127,7 @@ export async function updateResource(
   previousProperties: Record<string, unknown>,
   log: MaskedLogSinks,
   driftRevert = false,
-  replaceHooks?: Pick<UpdateContext, 'beforeReplace' | 'beforeOldDelete'>
+  replaceHooks?: Pick<UpdateContext, 'beforeReplace' | 'beforeOldDelete' | 'retainOldOnReplace'>
 ): Promise<ResourceUpdateResult> {
   log.debug(`Updating API Gateway Resource ${logicalId}: ${physicalId}`);
 
@@ -148,6 +148,12 @@ export async function updateResource(
     );
 
     const createResult = await this.createResource(logicalId, resourceType, properties, log);
+    const base = {
+      physicalId: createResult.physicalId,
+      wasReplaced: true as const,
+      attributes: createResult.attributes ?? {},
+    };
+    if (replaceHooks?.retainOldOnReplace === true) return base;
 
     let orphanReason: string | undefined;
     let oldResourceSurvivor: 'kept' | 'unconfirmed' = 'unconfirmed';
@@ -181,11 +187,6 @@ export async function updateResource(
       );
     }
 
-    const base = {
-      physicalId: createResult.physicalId,
-      wasReplaced: true as const,
-      attributes: createResult.attributes ?? {},
-    };
     return orphanReason !== undefined
       ? {
           ...base,

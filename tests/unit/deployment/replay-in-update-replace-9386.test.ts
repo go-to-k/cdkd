@@ -41,7 +41,12 @@ const revertOp = (): CompletedOperation => ({
 
 const forwardRecord = () => rec(OLD, { properties: { DisplayName: 'after' } });
 
-function replacing(d: ReturnType<typeof driver>, live: Set<string>, throwsAfterDelete = false) {
+function replacing(
+  d: ReturnType<typeof driver>,
+  live: Set<string>,
+  throwsAfterDelete = false,
+  ignoresRetain = false
+) {
   const provider = d.provider as typeof d.provider & { update?: unknown };
   provider.update = vi.fn(
     async (
@@ -58,6 +63,9 @@ function replacing(d: ReturnType<typeof driver>, live: Set<string>, throwsAfterD
       await context?.beforeReplace?.('create-first');
       live.add(COPY);
       const made = { physicalId: COPY, attributes: { TopicArn: COPY } };
+      if (context?.retainOldOnReplace === true && !ignoresRetain) {
+        return { ...made, wasReplaced: true };
+      }
       try {
         await context?.beforeOldDelete?.(made);
         await d.provider.delete(logicalId, physicalId);
@@ -220,16 +228,53 @@ describe('a killed revert whose update() replaces create-first leaves every copy
     expect(supersededResourcesOf(before.saved).map((e) => e.state.physicalId)).toEqual([OLD]);
   });
 
-  it('a record kept on replacement (UpdateReplacePolicy: Retain) keeps the marker', async () => {
+  it('a record kept on replacement (UpdateReplacePolicy: Retain) keeps the old resource (#9397)', async () => {
+    const live = new Set([OLD]);
+    const warned: string[] = [];
+    const d = driver(live, {
+      Topic: rec(OLD, { properties: { DisplayName: 'after' }, updateReplacePolicy: 'Retain' }),
+    });
+    const logger = {
+      ...d.ctx.logger,
+      warn: (message: string) => {
+        warned.push(message);
+      },
+      child: () => logger,
+    } as unknown as typeof d.ctx.logger;
+    d.ctx.logger = logger;
+    replacing(d, live);
+    const result = await d.run([revertOp()]);
+    expect(result.failures).toBe(0);
+    expect(d.provider.delete).not.toHaveBeenCalled();
+    expect(live).toEqual(new Set([OLD, COPY]));
+    expect(d.store.saved.resources['Topic']?.physicalId).toBe(COPY);
+    expect(supersededResourcesOf(d.store.saved)).toEqual([]);
+    expect(d.store.saved.destroyUnsettled).toBeUndefined();
+    expect(warned.join('\n')).toContain(
+      `UpdateReplacePolicy: Retain kept the ${TYPE} (${OLD}) this rollback replaced`
+    );
+  });
+
+  it('a provider ignoring the Retain flag reaches a delete guard and sends no delete', async () => {
     const live = new Set([OLD]);
     const d = driver(live, {
       Topic: rec(OLD, { properties: { DisplayName: 'after' }, updateReplacePolicy: 'Retain' }),
     });
-    replacing(d, live);
+    replacing(d, live, false, true);
     await d.run([revertOp()]);
-    const before = d.kills.find((k) => k.at === `before deleting ${OLD}`)!;
-    expect(before.saved.resources['Topic']?.physicalId).toBe(OLD);
-    expect(before.saved.destroyUnsettled).toMatchObject({ inFlight: ['Topic'] });
-    expect(supersededResourcesOf(before.saved)).toEqual([]);
+    expect(d.provider.delete).not.toHaveBeenCalled();
+    expect(live.has(OLD)).toBe(true);
+  });
+
+  it('a record replaced under Delete or Snapshot still deletes its old copy', async () => {
+    for (const policy of ['Delete', 'Snapshot'] as const) {
+      const live = new Set([OLD]);
+      const d = driver(live, {
+        Topic: rec(OLD, { properties: { DisplayName: 'after' }, updateReplacePolicy: policy }),
+      });
+      replacing(d, live);
+      await d.run([revertOp()]);
+      expect(d.deleted, policy).toEqual([OLD]);
+    }
   });
 });

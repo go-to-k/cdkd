@@ -1,4 +1,8 @@
-import type { ReplacementCopy, UpdateContext } from '../../types/resource.js';
+import type {
+  ReplacementCopy,
+  ResourceUpdateResult,
+  UpdateContext,
+} from '../../types/resource.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import {
   inUpdateRepoint,
@@ -15,6 +19,10 @@ import type { RecordedSecretValues } from '../secret-redaction.js';
 import type { RollbackExecutorContext } from './types.js';
 import { redactRollbackRecord } from './replay-secrets.js';
 import { recordAfterRollbackUpdate } from './replay-retry.js';
+import { rollbackRetainsNewResource } from './messages.js';
+import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+import { getStackRecords } from '../stack-records-scope.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 
 export interface ReplayInUpdateRepointInput {
   logicalId: string;
@@ -45,6 +53,8 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
   const unlist = input.hooks?.onSupersededSettled;
   let entry: SupersededResourceRecord | undefined;
   const repoint = inUpdateRepoint({
+    logicalId,
+    retains: rollbackRetainsNewResource(current),
     repoint: async (copy) => {
       if (record === undefined || unlist === undefined || !listable(current, copy)) return false;
       const claimed = isStandaloneInlinePolicyType(current.resourceType)
@@ -89,15 +99,54 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
     },
     unsaved: (error) => replacementMarkerUnsaved('rollback', input.stackName, logicalId, error),
   });
+  const retains = rollbackRetainsNewResource(current);
   return {
     hooks: {
       ...replayReplaceHooks(marks, logicalId, input.onReplace),
-      // With neither a marker nor a superseded list, the hook would do nothing.
-      ...((marks !== undefined || record !== undefined) && {
+      ...(retains && { retainOldOnReplace: true }),
+      // With neither a marker, a superseded list nor a Retain refusal, the hook would do nothing.
+      ...((marks !== undefined || record !== undefined || retains) && {
         beforeOldDelete: (copy: ReplacementCopy) => repoint.beforeOldDelete(copy),
       }),
     },
-    repoint,
+    repoint: retains ? keepingRetained(repoint, logicalId, current) : repoint,
+  };
+}
+
+/** `UpdateReplacePolicy: Retain` on the record the revert replaced keeps that resource, untracked. */
+function keepingRetained(
+  repoint: InUpdateRepoint,
+  logicalId: string,
+  current: ResourceState
+): InUpdateRepoint {
+  const kept = async <T>(value: T): Promise<T> => {
+    const result = value as ResourceUpdateResult | undefined;
+    if (
+      result === undefined ||
+      result.wasReplaced !== true ||
+      result.physicalId === current.physicalId ||
+      result.outcome === 'partial'
+    ) {
+      return value;
+    }
+    await keepRetainedAccessKeys(current.resourceType, logicalId, current.physicalId);
+    getStackRecords()?.ccCreateKeys?.retain(logicalId, current);
+    return {
+      ...result,
+      outcome: 'partial',
+      reason:
+        `UpdateReplacePolicy: Retain kept the ${current.resourceType} ` +
+        `(${displayPhysicalId(current.resourceType, current.physicalId)}) this rollback ` +
+        `replaced; it is live and no longer tracked by cdkd`,
+    } as T;
+  };
+  return {
+    ...repoint,
+    settling: async (sent) => kept(await repoint.settling(sent)),
+    around:
+      (send) =>
+      async (...args) =>
+        kept(await repoint.around(send)(...args)),
   };
 }
 

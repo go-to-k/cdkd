@@ -49,6 +49,28 @@ export function isSecretDerivedValue(raw: unknown, mask: MaskerFn): raw is strin
   );
 }
 
+/** Installed by the deployment layer, not imported, so this module stays a leaf. */
+let boundSecretContainment: ((raw: string) => boolean) | undefined;
+
+/** `check` answers whether a value embeds a secret the running operation resolved, at any length. */
+export function installBoundSecretContainment(check: (raw: string) => boolean): void {
+  if (boundSecretContainment !== undefined) {
+    throw new Error('bound secret containment is already installed');
+  }
+  boundSecretContainment = check;
+}
+
+/**
+ * For choosing derived-name needles only. A resolved desired name hides a secret under
+ * BASE_MASKER_SUBSTRING_FLOOR from the base masker: the bound bags answer whether it embeds one.
+ */
+export function isSecretDerivedName(raw: unknown, base: MaskerFn): raw is string {
+  return (
+    isSecretDerivedValue(raw, base) ||
+    (typeof raw === 'string' && raw !== '' && boundSecretContainment?.(raw) === true)
+  );
+}
+
 /** Base masker runs before the needles: else a needle can split a longer secret and print the rest. */
 export function withDerivedNameMasks(
   logger: { debug(message: string): void; warn(message: string): void },
@@ -63,7 +85,7 @@ export function withDerivedNameMasks(
         pair[0] !== '' &&
         typeof pair[1] === 'string' &&
         pair[1] !== '' &&
-        isSecretDerivedValue(pair[0], base)
+        isSecretDerivedName(pair[0], base)
     )
     .map(([, derived]) => derived);
   if (derivedNames.length === 0) return sinks;

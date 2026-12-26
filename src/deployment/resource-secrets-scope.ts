@@ -1,6 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { installLogLineMaskerSource } from '../utils/log-line-masker.js';
-import { createUnionSecretMasker, hasMaskableValues } from './secret-redaction.js';
+import {
+  containsRecordedSecret,
+  createUnionSecretMasker,
+  hasMaskableValues,
+} from './secret-redaction.js';
+import { installBoundSecretContainment } from '../provisioning/masked-retry-logger.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 
 /**
@@ -16,6 +21,11 @@ installLogLineMaskerSource(() => {
   const bags = boundSecretBagsStore.getStore();
   if (bags === undefined || !bags.some((bag) => hasMaskableValues(bag))) return undefined;
   return createUnionSecretMasker(bags);
+});
+
+installBoundSecretContainment((raw) => {
+  const bags = boundSecretBagsStore.getStore();
+  return bags !== undefined && containsRecordedSecret(bags, raw);
 });
 
 export function withCurrentResourceSecrets<T>(secrets: RecordedSecretValues, fn: () => T): T {

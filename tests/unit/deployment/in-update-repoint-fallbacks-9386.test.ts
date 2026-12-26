@@ -52,7 +52,7 @@ function setup(opts: { bound?: boolean; old?: ResourceState; policy?: 'Retain' }
     template: undefined,
     typedPayloadLeaves: undefined,
     customResourceStackId: undefined,
-    updateReplacePolicy: opts.policy ?? (old.updateReplacePolicy as 'Retain' | undefined),
+    updateReplacePolicy: opts.policy,
     inlinePolicyClaimed: vi.fn(() => false),
   });
   return { repoint, resources, bodies, host, run };
@@ -74,8 +74,11 @@ describe("the deploy's re-point before a provider's old delete (#9386)", () => {
   });
 
   const fallbacks: Array<[string, Parameters<typeof setup>[0], ReplacementCopy]> = [
-    ['UpdateReplacePolicy: Retain', { old: { ...OLD, updateReplacePolicy: 'Retain' } }, COPY],
-    ['UpdateReplacePolicy: Retain added by the template', { policy: 'Retain' }, COPY],
+    [
+      'a record kept on replacement whose template no longer says so',
+      { old: { ...OLD, updateReplacePolicy: 'Retain' } },
+      COPY,
+    ],
     ['a copy with NoEcho attributes', {}, { ...COPY, noEchoAttributeNames: ['Arn'] }],
     ['a copy flagged NoEcho whole', {}, { ...COPY, noEchoAttributes: true }],
     [
@@ -95,6 +98,16 @@ describe("the deploy's re-point before a provider's old delete (#9386)", () => {
       expect(resources['Role']!.physicalId).toBe('role-a');
     });
   }
+
+  it("the template's UpdateReplacePolicy: Retain refuses the old delete: nothing saved or listed (#9397)", async () => {
+    const { repoint, bodies, resources, host } = setup({ policy: 'Retain' });
+    await expect(repoint.beforeOldDelete(COPY)).rejects.toThrow(
+      'UpdateReplacePolicy: Retain, so cdkd sent no delete'
+    );
+    expect(bodies).toEqual([]);
+    expect(resources['Role']!.physicalId).toBe('role-a');
+    expect(supersededResourcesOf(host)).toEqual([]);
+  });
 
   it('an unbound marker saves nothing and lists nothing', async () => {
     const { repoint, bodies, resources, host } = setup({ bound: false });
