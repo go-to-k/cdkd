@@ -22,6 +22,9 @@ import {
   valueAtCoordinate,
   recordPassedNoEchoParameters,
 } from '../../secret-redaction.js';
+import { builtAs, provenSentAgain, unreadVersions } from '../../secret-redaction/masked-sources.js';
+import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
+import { secretResendOf } from '../../secret-resends.js';
 import { sentVersionsOf } from './legacy-spelling.js';
 import { splitInputFingerprint } from '../../masked-property-fingerprints/core.js';
 import { unprovenProducerWarning } from '../../../analyzer/diff-calculator/redaction-masks.js';
@@ -315,13 +318,29 @@ export async function resolveUpdateInputs(
     sources: fingerprintSources,
   });
   for (const key of staleNonProofs.unmoved) movedMasked.delete(key);
+  await readVersionsToCompare(
+    engine.resolver,
+    unreadVersions(currentResource, 'properties', (path, source) =>
+      builtAs(source, valueAtCoordinate(resolvedProps, path.slice(1)), updateSecrets)
+    ),
+    context
+  );
+  /** Written another way, and the record proves the value is the one sent. */
+  const sentAgain = new Set(
+    Object.keys(desiredProps).filter(
+      (key) =>
+        secretResendOf(currentResource, key) === undefined &&
+        provenSentAgain(currentResource, resolvedProps, key, updateSecrets)
+    )
+  );
+  for (const key of sentAgain) movedMasked.delete(key);
   const staleUnmovedKeys = staleNonProofs.proven;
   // Never re-stamp an unprovable key's fingerprint: the same evidence must be weighed again next
   // deploy.
   const staleUnprovableKeys = staleNonProofs.unprovable;
   if (fingerprints !== undefined) {
     for (const key of recordedText.keys()) {
-      if (movedMasked.has(key) || !Object.hasOwn(desiredProps, key)) continue;
+      if (movedMasked.has(key) || sentAgain.has(key) || !Object.hasOwn(desiredProps, key)) continue;
       const recorded = currentResource.properties as Record<string, unknown> | undefined;
       if (recorded === undefined || recorded === null || !Object.hasOwn(recorded, key)) continue;
       if (!holdsMaskLeaf(recorded[key])) continue;
@@ -410,6 +429,7 @@ export async function resolveUpdateInputs(
     staleCoordinates,
     comparisonCoordinates,
     movedMasked,
+    sentAgain,
     inputFingerprintOf: fingerprints,
     /** Whether the value is written from the same references and public text as the one sent. */
     sameText: async (key: string): Promise<boolean> =>

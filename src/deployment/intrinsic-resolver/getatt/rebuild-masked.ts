@@ -41,21 +41,8 @@ export async function rebuildMaskedAttribute(
   if (leaves === undefined) return undefined;
   const own: RecordedSecretValues = new Map();
   const { provenanceSink: _reader, abandonedResolutions: _collected, ...rest } = context;
-  const resolve = async ({ ref, version, region }: MaskedReference): Promise<string> => {
-    const text = await withDetachedConsumption(() =>
-      resolveDynamicReferences(
-        region === undefined ? resolver : resolver.resolverForProducerRegion(region, context),
-        ref,
-        {
-          ...withoutProducerRegions(rest)!,
-          recordedSecretValues: own,
-          referencePins: new Map([[ref, version]]),
-        }
-      )
-    );
-    if (text === ref) throw new Error('the reference was not resolved');
-    return text;
-  };
+  const resolve = (reference: MaskedReference): Promise<string> =>
+    readVersion(resolver, reference, context, own);
   let value = structuredClone(recorded);
   try {
     for (const { path, source } of leaves) {
@@ -82,6 +69,45 @@ export async function rebuildMaskedAttribute(
   if (leavesRepeatedReference(value, context)) return undefined;
   carryStoredForm(resolver, value, recorded, undefined, own, bag, context, sourceKey, true);
   return { value };
+}
+
+async function readVersion(
+  resolver: IntrinsicFunctionResolver,
+  { ref, version, region }: MaskedReference,
+  context: ResolverContext,
+  own: RecordedSecretValues
+): Promise<string> {
+  const { provenanceSink: _reader, abandonedResolutions: _collected, ...rest } = context;
+  const text = await withDetachedConsumption(() =>
+    resolveDynamicReferences(
+      region === undefined ? resolver : resolver.resolverForProducerRegion(region, context),
+      ref,
+      {
+        ...withoutProducerRegions(rest)!,
+        recordedSecretValues: own,
+        referencePins: new Map([[ref, version]]),
+      }
+    )
+  );
+  if (text === ref) throw new Error('the reference was not resolved');
+  return text;
+}
+
+/** Reads versions a record names, only to compare what they held. One not read stays unknown. */
+export async function readVersionsToCompare(
+  resolver: IntrinsicFunctionResolver,
+  references: readonly MaskedReference[],
+  context: ResolverContext
+): Promise<void> {
+  for (const reference of references) {
+    try {
+      await readVersion(resolver, reference, context, new Map());
+    } catch (error) {
+      resolver.logger.debug(
+        safeMsg`Could not read an earlier secret version to compare: ${logOperand(resolver, describeAwsFailure(error).detail, context, { render: 'plain' })}`
+      );
+    }
+  }
 }
 
 function withLeaf(value: unknown, path: readonly (string | number)[], text: string): unknown {

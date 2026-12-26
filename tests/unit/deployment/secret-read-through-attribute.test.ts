@@ -1514,7 +1514,7 @@ describe('what a reader takes beside the value itself', () => {
     const e = engine([['P']]);
     await e.deploy(stack({ P: parameter(TOKEN) }, { O: { Value: attr('P') }, D: { Value: TOKEN } }));
     const provenance = (e.state() as unknown as Record<string, Record<string, unknown>>)['outputReferenceProvenance']!;
-    expect(provenance['D']![TOKEN]).toMatchObject({ region: 'us-east-1' });
+    expect(provenance['D']).toMatchObject({ [TOKEN]: { region: 'us-east-1' } });
     expect(provenance['O']).toMatchObject(provenance['D']!);
   });
 

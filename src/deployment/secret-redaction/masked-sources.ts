@@ -21,11 +21,17 @@ const sources = new Map<string, MaskedSource>();
 /** Texts with no source, such as a `NoEcho` value: none may stand in a stored literal. */
 const unsourced = new Set<string>();
 const whole = new Set<string>();
+/** The value of each reference version this process read. */
+const values = new Map<string, string>();
+
+const referenceKey = ({ ref, version, region }: MaskedReference): string =>
+  JSON.stringify([ref, version, region]);
 
 export function clearMaskedSources(): void {
   sources.clear();
   unsourced.clear();
   whole.clear();
+  values.clear();
 }
 
 export function noteSecretSource(text: string, source: MaskedSource): void {
@@ -44,7 +50,9 @@ export function noteReferenceSource(
   // A name part may be a short `NoEcho` value, which no needle finds.
   if (version === undefined || ref.split(/[^A-Za-z0-9]+/).some((part) => unsourced.has(part)))
     return;
-  noteSecretSource(text, { ref, version, ...(region !== undefined && { region }) });
+  const source = { ref, version, ...(region !== undefined && { region }) };
+  values.set(referenceKey(source), text);
+  noteSecretSource(text, source);
 }
 
 export function noteUnsourcedSecret(value: unknown): void {
@@ -354,6 +362,49 @@ export function maskedSourceAt(record: unknown, path: Path): MaskedSource | unde
   )?.source;
 }
 
+function referencesOf(source: MaskedSource): MaskedReference[] {
+  if (typeof source === 'string') return [];
+  if (Array.isArray(source)) return source.flatMap(referencesOf);
+  if ('base64' in source) return referencesOf(source.base64);
+  return 'cut' in source ? referencesOf(source.of) : [source];
+}
+
+/** What `source` renders, where this process read every reference in it. */
+function knownText(source: MaskedSource): string | undefined {
+  if (typeof source === 'string') return source;
+  if (Array.isArray(source)) {
+    const parts = source.map(knownText);
+    return parts.includes(undefined) ? undefined : parts.join('');
+  }
+  if ('base64' in source) {
+    const text = knownText(source.base64);
+    return text === undefined ? undefined : Buffer.from(text).toString('base64');
+  }
+  if ('cut' in source) return knownText(source.of)?.split(source.cut[0])[source.cut[1]];
+  return values.get(referenceKey(source));
+}
+
+/** The reference versions to read before `before` can be compared with a value of this run. */
+export function unreadVersions(
+  before: Attributed,
+  bag: (typeof BAGS)[number],
+  sameAsNow: (path: Path, source: MaskedSource) => boolean
+): MaskedReference[] {
+  const unread = maskedSourcesOf(before)
+    .filter(({ path, source }) => path[0] === bag && !sameAsNow(path, source))
+    .flatMap(({ source }) => referencesOf(source))
+    .filter((reference) => !values.has(referenceKey(reference)));
+  return [...new Map(unread.map((reference) => [referenceKey(reference), reference])).values()];
+}
+
+/** Whether `source` is what this run builds `text` from. */
+export function builtAs(source: MaskedSource, text: unknown, secrets: RecordedSecretValues) {
+  return (
+    typeof text === 'string' &&
+    JSON.stringify(source) === JSON.stringify(sourceOf(text, secrets) ?? '')
+  );
+}
+
 export async function rebuildText(
   source: MaskedSource,
   resolve: (reference: MaskedReference) => Promise<string>
@@ -386,6 +437,29 @@ export function provenAttributeMove(
   name: string,
   secrets: RecordedSecretValues
 ): 'same' | 'moved' | undefined {
+  return provenMove(before, now, ['attributes', name], secrets);
+}
+
+/** The same for one property, against the value this run would send. */
+export function provenSentAgain(
+  record: Attributed,
+  resolved: Record<string, unknown>,
+  key: string,
+  secrets: RecordedSecretValues
+): boolean {
+  const at = ['properties', key];
+  return (
+    maskedPaths(valueAt(record, at)).length > 0 &&
+    provenMove(record, { properties: resolved }, at, secrets) === 'same'
+  );
+}
+
+function provenMove(
+  before: Attributed,
+  now: Attributed,
+  at: Path,
+  secrets: RecordedSecretValues
+): 'same' | 'moved' | undefined {
   const known = maskedSourcesOf(before);
   const compare = (was: unknown, is: unknown, path: Path): 'same' | 'moved' | undefined => {
     // The text of a reference does not say which version was sent.
@@ -394,11 +468,13 @@ export function provenAttributeMove(
     if (typeof was === 'string' && typeof is === 'string') {
       if (was.includes(SECRET_MASK)) {
         const source = known.find((entry) => samePath(entry.path, path))?.source;
+        const text = source === undefined ? undefined : knownText(source);
+        if (text !== undefined && !is.includes(SECRET_MASK)) return text === is ? 'same' : 'moved';
         const current = is.includes(SECRET_MASK)
           ? maskedSourcesOf(now).find((entry) => samePath(entry.path, path))?.source
           : sourceOf(is, secrets);
         if (source === undefined || current === undefined) return undefined;
-        return JSON.stringify(source) === JSON.stringify(current) ? 'same' : 'moved';
+        return JSON.stringify(source) === JSON.stringify(current) ? 'same' : undefined;
       }
       return 'moved';
     }
@@ -417,7 +493,6 @@ export function provenAttributeMove(
     if (moves.includes(undefined)) return undefined;
     return moves.includes('moved') ? 'moved' : 'same';
   };
-  const at = ['attributes', name];
   const [was, is] = [valueAt(before, at), valueAt(now, at)];
   return was === undefined || is === undefined ? undefined : compare(was, is, at);
 }

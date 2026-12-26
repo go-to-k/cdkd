@@ -483,7 +483,11 @@ export async function provisionUpdate(
         ...otherFreshAt(pc.path),
         ...(pendingParameterLeaves.get(pc.path) ?? []),
       ];
-      if (!forced && !typeChanged && readsPublicPiece(pc.path)) {
+      if (
+        !forced &&
+        !typeChanged &&
+        (resolved.sentAgain.has(pc.path) || readsPublicPiece(pc.path))
+      ) {
         noEchoHeldPaths.add(pc.path);
         lowered.push({ ...pc, requiresReplacement: false });
         continue;

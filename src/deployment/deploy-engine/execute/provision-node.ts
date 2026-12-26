@@ -1,10 +1,16 @@
-import { provenAttributeMove } from '../../secret-redaction/masked-sources.js';
+import {
+  builtAs,
+  provenAttributeMove,
+  unreadVersions,
+} from '../../secret-redaction/masked-sources.js';
+import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
+import { valueAtCoordinate } from '../../secret-redaction.js';
 import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
 } from '../../masked-property-fingerprints.js';
 import type { JournaledSecretMove } from '../../rollback-executor/secret-moves.js';
-import { maskedInputSources } from '../resolver-context.js';
+import { buildResolverContext, maskedInputSources } from '../resolver-context.js';
 import { runAgainForOwed } from '../../secret-resends.js';
 import { dropReadersOfARewrite, noteOwedReaders } from '../owed-readers.js';
 import { forwardUnsettledField } from '../../../state/unsettled-properties.js';
@@ -193,6 +199,24 @@ export async function provisionCreateUpdateNode(
       const now = newResources[logicalId];
       if (before !== undefined && now !== undefined) {
         const secrets = engine.secretsRun.perResourceSecrets.get(logicalId) ?? new Map();
+        const read =
+          template !== undefined &&
+          Object.values({ ...template.Resources, ...template.Outputs }).some((item) =>
+            engine.templateParser.extractReferences(item).has(logicalId)
+          );
+        if (read) {
+          await readVersionsToCompare(
+            engine.resolver,
+            unreadVersions(before, 'attributes', (path, source) =>
+              builtAs(source, valueAtCoordinate({ ...now.attributes }, path.slice(1)), secrets)
+            ),
+            buildResolverContext(
+              engine.resolverContextDeps(),
+              { template, resources: newResources },
+              stackName
+            )
+          );
+        }
         engine.secretsRun.attributeMoves.set(logicalId, (attribute) =>
           provenAttributeMove(before, now, attribute, secrets)
         );
