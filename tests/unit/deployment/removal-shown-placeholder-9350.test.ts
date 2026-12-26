@@ -153,7 +153,8 @@ function stamped(prior: unknown, read: unknown, cc: boolean): boolean {
 describe('removal notes over generated read shapes (go-to-k/cdkd#9350)', () => {
   it('both routes note every read still holding the removed value or any non-empty leaf', () => {
     fc.assert(
-      fc.property(removed, tree, fc.boolean(), (prior, read, cc) => {
+      fc.property(removed, tree, fc.boolean(), fc.boolean(), (prior, other, lagged, cc) => {
+        const read = lagged ? structuredClone(prior) : other;
         const stale = JSON.stringify(read) === JSON.stringify(prior);
         const shallowEmpty =
           read === undefined ||
