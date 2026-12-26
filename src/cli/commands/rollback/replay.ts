@@ -150,6 +150,7 @@ import {
 import {
   remainingAfterFailedReplay,
   addRestoredMoves,
+  addTainted,
   firstFailedOpPass,
   popCarryingMoves,
   laterFailedOpPasses,
@@ -656,6 +657,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
         addRestoredMoves(revisionMoves, segment.restoredMoves);
+        addTainted(revisionMoves, segment.taintedLogicalIds);
         noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;

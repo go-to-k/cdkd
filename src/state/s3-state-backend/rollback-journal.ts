@@ -302,6 +302,11 @@ export async function reduceRollbackJournalToFailedOperations(
   return count;
 }
 
+function carryTainted(older: RollbackJournalSegment, carried: readonly string[]): void {
+  const tainted = new Set([...(older.taintedLogicalIds ?? []), ...carried]);
+  if (tainted.size > 0) older.taintedLogicalIds = [...tainted].sort();
+}
+
 export async function popRollbackJournalSegment(
   this: S3StateBackend,
   stackName: string,
@@ -309,7 +314,9 @@ export async function popRollbackJournalSegment(
   /** Moved ids are carried onto the next older segment in the same PUT as the pop. */
   restoredMoves?: Record<string, Record<string, string>>,
   /** Carried with them. */
-  regeneratedSecrets: Iterable<string> = []
+  regeneratedSecrets: Iterable<string> = [],
+  /** Logical ids this replay skipped as a later attempt's copy, carried the same way (#9435). */
+  taintedLogicalIds: Iterable<string> = []
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -327,6 +334,7 @@ export async function popRollbackJournalSegment(
       ...regeneratedSecrets,
     ]);
     if (regenerated.size > 0) older.regeneratedSecrets = [...regenerated];
+    carryTainted(older, [...(popped.taintedLogicalIds ?? []), ...taintedLogicalIds]);
     const carried: Record<string, Record<string, string>> = Object.fromEntries([
       ...Object.entries(popped.restoredMoves ?? {}),
       ...Object.entries(restoredMoves ?? {}),
@@ -427,7 +435,11 @@ export async function dropRollbackJournalSegments(
   const kept: RollbackJournalSegment[] = [];
   for (const segment of journal.segments) {
     if (!drop(segment)) kept.push(segment);
-    else carrySupersededIds(segment, kept[kept.length - 1]);
+    else {
+      carrySupersededIds(segment, kept[kept.length - 1]);
+      const older = kept[kept.length - 1];
+      if (older !== undefined) carryTainted(older, segment.taintedLogicalIds ?? []);
+    }
   }
   const removed = journal.segments.length - kept.length;
   if (removed === 0) return 0;

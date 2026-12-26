@@ -1,4 +1,8 @@
-import { addRestoredMoves, type RevisionMoves } from './rollback-executor/revision-readers.js';
+import {
+  addRestoredMoves,
+  addTainted,
+  type RevisionMoves,
+} from './rollback-executor/revision-readers.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
@@ -781,6 +785,7 @@ async function revertNestedChildScoped(args: {
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       addRestoredMoves(revisionMoves, segment.restoredMoves);
+      addTainted(revisionMoves, segment.taintedLogicalIds);
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);

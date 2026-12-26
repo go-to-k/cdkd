@@ -373,6 +373,21 @@ function runSet(
   return set;
 }
 
+/** The logical ids this run skipped as a later attempt's copy, to carry onto an older segment. */
+export function taintedLogicalIdsOf(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
+): string[] {
+  return [...runSet(TAINTED, moves)].sort();
+}
+
+/** Load a segment's carried skips into the run (#9435). */
+export function addTainted(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  logicalIds: readonly string[] | undefined
+): void {
+  for (const id of logicalIds ?? []) runSet(TAINTED, moves).add(id);
+}
+
 export function ownedMovesOf(
   moves: ReadonlyMap<string, ReadonlyMap<string, string>>
 ): RevisionMoves {

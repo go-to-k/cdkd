@@ -44,6 +44,7 @@ import {
 import type { RollbackOptions } from './options.js';
 import {
   addRestoredMoves,
+  addTainted,
   replayMovesOf,
   type RevisionMoves,
 } from '../../../deployment/rollback-executor/revision-readers.js';
@@ -131,6 +132,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       }
     }
     addRestoredMoves(moves, segment.restoredMoves);
+    addTainted(moves, segment.taintedLogicalIds);
     const plan = planRollback(
       completedOps.replay,
       planStateView,
