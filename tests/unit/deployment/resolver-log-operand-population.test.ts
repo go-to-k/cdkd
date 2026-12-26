@@ -126,7 +126,8 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   'dynamic-ref-lookups.ts: answer': ERROR,
   'dynamic-ref-lookups.ts: service': "the typed reference service ('ssm' | 'ssm-secure')",
   // An index over `AWS::StackId` only, gated on `loggedPosition === String(position)`.
-  'selectIndexPosition(resolvedIndex)': 'a Select index no mask altered, over AWS::StackId only',
+  'selectIndexPosition(resolvedIndex) ?? (publicText ? publicIndexPosition(resolver, resolvedIndex, context) : undefined)':
+    'a Select index no mask altered, over AWS::StackId only',
   'base64.ts: SECRET_MASK': 'the mask itself',
   'allStacks.length': COUNT,
   'resolvedList.length': COUNT,

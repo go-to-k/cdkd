@@ -49,16 +49,24 @@ import {
   passEarlierValues,
 } from '../../../src/deployment/deploy-engine/earlier-run.js';
 
-const EXPECTED = { Spelled: true, Canonical: false, Literal: true };
+const EXPECTED = { Spelled: true, Canonical: false, Literal: true, Indexed: true };
 
 function template(numberDefault?: string): CloudFormationTemplate {
   return {
-    Parameters: { N: { Type: 'Number', ...(numberDefault && { Default: numberDefault }) } },
+    Parameters: {
+      N: { Type: 'Number', ...(numberDefault && { Default: numberDefault }) },
+      // An index's map key reads a Default `01` as its text (#9402): `1` would pick 'a'.
+      Pad: { Type: 'Number', Default: '01' },
+    },
     Conditions: {
       Spelled: { 'Fn::Equals': [{ Ref: 'N' }, '1.50'] },
       Canonical: { 'Fn::Equals': [{ Ref: 'N' }, '1.5'] },
       Literal: { 'Fn::Equals': [{ 'Fn::Select': [0, [{ Ref: 'N' }]] }, '1.50'] },
+      Indexed: {
+        'Fn::Equals': [{ 'Fn::Select': [{ 'Fn::FindInMap': ['Idx', { Ref: 'Pad' }, 'I'] }, ['a', 'b']] }, 'b'],
+      },
     },
+    Mappings: { Idx: { '01': { I: '1' }, '1': { I: '0' } } },
     Resources: {
       P: {
         Type: 'AWS::SSM::Parameter',
@@ -87,6 +95,7 @@ const pick = (verdicts: Record<string, boolean>): Record<string, boolean> => ({
   Spelled: verdicts['Spelled']!,
   Canonical: verdicts['Canonical']!,
   Literal: verdicts['Literal']!,
+  Indexed: verdicts['Indexed']!,
 });
 
 function fakeEngine(parameters: Record<string, string>): DeployEngine {
