@@ -47,9 +47,11 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/deploy-engine/replacement/cleanup-old-id.ts': 2,
   'src/deployment/deploy-engine/replacement/create-first.ts': 8,
   'src/deployment/deploy-engine/replacement/delete-replaced.ts': 1,
-  'src/deployment/deploy-engine/replacement/in-update-repoint.ts': 1,
+  'src/deployment/deploy-engine/replacement/in-update-repoint.ts': 2,
   'src/deployment/deploy-engine/replacement/run-state.ts': 2,
-  'src/deployment/deploy-engine/update-in-place.ts': 1,
+  'src/deployment/deploy-engine/update-in-place.ts': 4,
+  'src/deployment/deploy-engine/update-in-place/repoint-on-copy.ts': 1,
+  'src/deployment/deploy-engine/update-in-place/retain-on-replace.ts': 1,
   'src/deployment/deploy-engine/update-in-place/replace-fallback.ts': 13,
   'src/deployment/deploy-engine/update-replace.ts': 5,
   'src/deployment/deploy-engine/update-replace/create-first.ts': 7,
@@ -58,6 +60,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/recreate-target-readers.ts': 1,
   'src/deployment/refused-in-place-updates.ts': 2,
   'src/deployment/replace-resource-targets.ts': 1,
+  'src/deployment/rollback-executor/in-update-repoint.ts': 4,
   'src/deployment/rollback-executor/journaled-orphans/success-rule.ts': 1,
   'src/deployment/rollback-executor/listed-copy-readers.ts': 1,
   'src/deployment/rollback-executor/messages.ts': 2,
@@ -75,9 +78,15 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts': 2,
   'src/deployment/rollback-executor/replay-revert.ts': 5,
   'src/deployment/stack-records-scope.ts': 5,
+  'src/provisioning/providers/acm-certificate/update.ts': 1,
+  'src/provisioning/providers/apigateway-provider.ts': 1,
+  'src/provisioning/providers/apigateway/resource-deployment.ts': 2,
   'src/provisioning/providers/ecs/service-removal-keep.ts': 1,
+  'src/provisioning/providers/iam-managed-policy/update.ts': 1,
+  'src/provisioning/providers/iam-role/update.ts': 1,
   'src/provisioning/providers/pipes/key-referent-detach.ts': 1,
   'src/state/kept-access-keys.ts': 1,
+  'src/types/resource/contexts.ts': 1,
   'src/types/state/helpers.ts': 2,
 };
 const CHOKE_POINT = /keepRetainedAccessKeys\(|noteRetainedResource\(/;
@@ -112,9 +121,12 @@ const REVIEWED: Record<string, string> = {
   'src/deployment/deploy-engine/replacement/delete-replaced.ts':
     'a handed-over delete, not a Retain decision',
   'src/deployment/deploy-engine/replacement/in-update-repoint.ts':
-    'Retain only picks the marker save over a superseded listing; it drops or overwrites no record',
+    'Retain refuses the old delete and picks the marker save; it drops or overwrites no record',
   'src/deployment/deploy-engine/replacement/run-state.ts': 'per-deploy sets',
-  'src/deployment/deploy-engine/update-in-place.ts': 'names the set in a comment only',
+  'src/deployment/deploy-engine/update-in-place.ts':
+    'passes the policy on; retain-on-replace.ts keeps the old key',
+  'src/deployment/deploy-engine/update-in-place/repoint-on-copy.ts':
+    'arms the delete refusal; drops or overwrites no record',
   'src/deployment/kept-in-history.ts': 'history license reads',
   'src/deployment/recreate-target-readers.ts': 'reader analysis only',
   'src/deployment/refused-in-place-updates.ts': 'plan refusals only',
@@ -135,7 +147,16 @@ const REVIEWED: Record<string, string> = {
   'src/deployment/rollback-executor/replay-reverse-replacement.ts':
     'refuses a Retain-pinned delete; recreate.ts keeps the key',
   'src/deployment/stack-records-scope.ts': 'survivor reads',
+  'src/provisioning/providers/acm-certificate/update.ts':
+    'skips its old delete; the caller keeps the key',
+  'src/provisioning/providers/apigateway-provider.ts': 'a type only',
+  'src/provisioning/providers/apigateway/resource-deployment.ts':
+    'skips its old delete; the caller keeps the key',
   'src/provisioning/providers/ecs/service-removal-keep.ts': 'ECS only',
+  'src/provisioning/providers/iam-managed-policy/update.ts':
+    'skips its old delete; the caller keeps the key',
+  'src/provisioning/providers/iam-role/update.ts': 'skips its old delete; the caller keeps the key',
+  'src/types/resource/contexts.ts': 'a type only',
   'src/provisioning/providers/pipes/key-referent-detach.ts': 'Pipes only',
   'src/types/state/helpers.ts': 'record shape helpers',
   'src/state/kept-access-keys.ts':
@@ -149,10 +170,12 @@ const CHOKE_CALLS: Record<string, number> = {
   'src/deployment/deploy-engine/replacement/cleanup-old-id.ts': 1,
   'src/deployment/deploy-engine/rollback/adopt-orphans.ts': 1,
   'src/deployment/deploy-engine/update-in-place/replace-fallback.ts': 1,
+  'src/deployment/deploy-engine/update-in-place/retain-on-replace.ts': 1,
   'src/deployment/deploy-engine/update-replace.ts': 1,
   'src/deployment/deploy-engine/update-replace/create-first.ts': 2,
   'src/deployment/deploy-engine/update-replace/recreate.ts': 1,
   'src/deployment/retained-readoption.ts': 1,
+  'src/deployment/rollback-executor/in-update-repoint.ts': 1,
   'src/deployment/rollback-executor/replay-failed.ts': 2,
   'src/deployment/rollback-executor/replay-moved-id-cleanup.ts': 1,
   'src/deployment/rollback-executor/replay-orphan-delete.ts': 4,

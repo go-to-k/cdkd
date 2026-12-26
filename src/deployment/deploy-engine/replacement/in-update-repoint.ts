@@ -7,6 +7,9 @@ import type { ReplacementCopy } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { DELETE_IDENTITY_ATTRIBUTES } from '../../recorded-identity-attributes.js';
 import { recordedIdentityId } from '../../../provisioning/recorded-identity.js';
+import { CdkdError } from '../../../utils/error-handler.js';
+import { safeMsg } from '../../../utils/display-safe.js';
+import { markNonRetryable } from '../../retryable-errors.js';
 
 /**
  * Whether the old resource may be listed for a later delete in place of the marker: never one kept
@@ -28,6 +31,8 @@ export function listable(
 }
 
 export interface InUpdateRepointSide {
+  /** `UpdateReplacePolicy: Retain` keeps the old resource: its delete is refused. */
+  retains?: boolean;
   /** Points the record at `copy` and lists the old resource; `false` when it cannot be listed. */
   repoint(copy: ReplacementCopy): Promise<boolean>;
   /** The record names the old resource again, and its entry leaves. */
@@ -38,6 +43,7 @@ export interface InUpdateRepointSide {
   /** The `destroyUnsettled` marker save naming the record: the guard when nothing is listed. */
   mark(): Promise<void>;
   unsaved(error: unknown): Error;
+  logicalId: string;
 }
 
 export interface InUpdateRepoint {
@@ -57,6 +63,7 @@ export function inUpdateRepoint(side: InUpdateRepointSide): InUpdateRepoint {
   let repointed: ReplacementCopy | undefined;
   const self: InUpdateRepoint = {
     beforeOldDelete: async (copy) => {
+      if (side.retains === true) throw retainedOldDeleteRefusal(side.logicalId);
       if (repointed !== undefined) {
         side.putBack();
         repointed = undefined;
@@ -89,4 +96,14 @@ export function inUpdateRepoint(side: InUpdateRepointSide): InUpdateRepoint {
         self.settling(send(...args)),
   };
   return self;
+}
+
+/** A provider that ignored `UpdateContext.retainOldOnReplace` reaches this, and sends no delete. */
+export function retainedOldDeleteRefusal(logicalId: string): Error {
+  return markNonRetryable(
+    new CdkdError(
+      safeMsg`${logicalId} has UpdateReplacePolicy: Retain, so cdkd sent no delete of the resource its update replaced`,
+      'RETAINED_OLD_DELETE_REFUSED'
+    )
+  );
 }

@@ -54,6 +54,8 @@ export function forwardInUpdateRepoint(
     entry = undefined;
   };
   return inUpdateRepoint({
+    logicalId,
+    retains: input.updateReplacePolicy === 'Retain',
     repoint: async (copy) => {
       const old = input.currentResource;
       const policy = input.updateReplacePolicy ?? old.updateReplacePolicy;
