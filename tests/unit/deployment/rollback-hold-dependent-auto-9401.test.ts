@@ -168,3 +168,155 @@ describe('the automatic rollback holds a late re-create behind a reversal that f
     });
   }
 });
+
+describe('the automatic rollback holds a failed update its unsettled-revert passes send (#9401)', () => {
+  const SECRET = 'AWS::SecretsManager::Secret';
+  const SECRET_ARN = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:s-1';
+  type Pass = 'handler' | 'deferred';
+
+  async function run(pass: Pass) {
+    const sent: string[] = [];
+    const provider = {
+      create: vi.fn(async (logicalId: string) => {
+        sent.push(`create ${logicalId}`);
+        if (logicalId === 'T') {
+          throw markNonRetryable(
+            new ProvisioningError('InvalidParameter: the create failed', TYPE, logicalId)
+          );
+        }
+        return { physicalId: `${logicalId.toLowerCase()}-re`, attributes: {} };
+      }),
+      delete: vi.fn(async () => undefined),
+      update: vi.fn(async (logicalId: string, physicalId: string) => {
+        sent.push(`update ${logicalId}`);
+        return { physicalId, wasReplaced: false };
+      }),
+      readCurrentState: vi.fn(async () => ({})),
+    };
+    const registry = {
+      getProvider: vi.fn().mockReturnValue(provider),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+      getCloudControlProvider: vi.fn().mockReturnValue(provider),
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+    };
+    const engine = new DeployEngine(
+      { getState: vi.fn(), saveState: vi.fn() } as unknown as never,
+      { acquireLockWithRetry: vi.fn(), releaseLock: vi.fn() } as unknown as never,
+      { buildGraph: vi.fn(), getExecutionLevels: vi.fn(), getDirectDependencies: vi.fn() } as never,
+      { calculateDiff: vi.fn(), hasChanges: vi.fn(), filterByType: vi.fn() } as never,
+      registry as unknown as never,
+      {},
+      'us-east-1'
+    );
+    const t: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 't-new',
+      previousState: rec('t-old'),
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: true,
+    };
+    // `handler`: L is a custom resource whose handler H the deploy updated, so L waits for H.
+    // `deferred`: L reads secret S, whose revert generates a new value, so L waits for the replay.
+    const other: CompletedOperation =
+      pass === 'handler'
+        ? {
+            logicalId: 'H',
+            changeType: 'UPDATE',
+            resourceType: 'AWS::Lambda::Function',
+            provisionedBy: 'sdk',
+            physicalId: 'h-fn',
+            previousState: { ...rec('h-fn'), resourceType: 'AWS::Lambda::Function' },
+          }
+        : {
+            logicalId: 'S',
+            changeType: 'UPDATE',
+            resourceType: SECRET,
+            provisionedBy: 'sdk',
+            physicalId: SECRET_ARN,
+            properties: { GenerateSecretString: { PasswordLength: 32 } },
+            previousState: {
+              physicalId: SECRET_ARN,
+              resourceType: SECRET,
+              properties: { GenerateSecretString: { PasswordLength: 16 } },
+              attributes: {},
+              dependencies: [],
+              provisionedBy: 'sdk',
+            },
+          };
+    const lType = pass === 'handler' ? 'Custom::Thing' : TYPE;
+    const forward =
+      pass === 'handler'
+        ? { ServiceToken: 'h-fn', Size: 'big' }
+        : { DisplayName: `{{resolve:secretsmanager:${SECRET_ARN}:SecretString}}` };
+    const before =
+      pass === 'handler' ? { ServiceToken: 'h-fn', Size: 'small' } : { DisplayName: 'l' };
+    const lRecord = (properties: Record<string, unknown>): ResourceState => ({
+      physicalId: 'l-1',
+      resourceType: lType,
+      properties,
+      attributes: {},
+      dependencies: [other.logicalId, 'T'],
+      provisionedBy: 'sdk',
+    });
+    const l: FailedOperation = {
+      logicalId: 'L',
+      changeType: 'UPDATE',
+      resourceType: lType,
+      provisionedBy: 'sdk',
+      physicalId: 'l-1',
+      previousState: lRecord(before),
+      attemptedProperties: forward,
+    };
+    const marked = Object.keys(forward)[pass === 'handler' ? 1 : 0]!;
+    const stateResources: Record<string, ResourceState> = {
+      T: rec('t-new'),
+      [other.logicalId]: {
+        ...other.previousState!,
+        ...(pass === 'deferred' && { properties: other.properties! }),
+      },
+      // The failed update's own unsettled mark: what its unsettled-revert pass converges.
+      L: { ...lRecord(forward), unsettledProperties: [marked] },
+    };
+    const hooks = {
+      runMarks: (logicalId: string) => ({
+        names: new Set(logicalId === 'L' ? [marked] : []),
+        items: new Map(),
+      }),
+      stillRunning: () => undefined,
+      recordMarks: vi.fn(),
+      onReverted: vi.fn(),
+    };
+    const result = await performRollback(
+      engine.rollbackDeps(),
+      [t, other],
+      stateResources,
+      'S',
+      {
+        version: 19,
+        stackName: 'S',
+        region: 'us-east-1',
+        resources: { T: rec('t-old'), L: lRecord(before) },
+        outputs: {},
+        lastModified: 1,
+      },
+      [l],
+      [],
+      hooks
+    );
+    return { result, sent };
+  }
+
+  for (const pass of ['handler', 'deferred'] as const) {
+    it(`${pass}: sends nothing for L while T's reversal failed`, async () => {
+      const { result, sent } = await run(pass);
+      expect(sent).toContain('create T');
+      expect(sent.filter((c) => c.endsWith(' L'))).toEqual([]);
+      expect(result.heldLogicalIds).toEqual(new Set(['L']));
+    });
+  }
+});
