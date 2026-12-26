@@ -1,6 +1,11 @@
 type Bag = Readonly<Record<string, unknown>>;
 
-const OWNED_ARN = /^arn:[^:]+:([^:]+:[^:]+:\d+):(?:.*[:/])?([^:/]+)$/;
+const OWNER = /^arn:[^:]+:([^:]+:[^:]+:\d+):/;
+const NAMED_ARN = /^arn:[^:]+:([^:]+:[^:]+:\d+):([^:/]+)[:/]([^:/]+)$/;
+
+/** Whether a property names that kind of resource, as `Queue` does `queues/<name>`: a text does not. */
+const names = (key: string, kind: string): boolean =>
+  key.toLowerCase().includes(kind.toLowerCase().replace(/s$/, ''));
 
 const isBag = (value: unknown): value is Bag =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -14,24 +19,24 @@ export function namesAsRead<T extends Bag>(
   sent: T,
   read: Bag | undefined
 ): T {
-  const owners = [physicalId, read?.['Arn']].flatMap((id) => OWNED_ARN.exec(String(id))?.[1] ?? []);
+  const owners = [physicalId, read?.['Arn']].flatMap((id) => OWNER.exec(String(id))?.[1] ?? []);
   if (owners.length === 0) return sent;
-  const spelled = (value: unknown, shown: unknown): unknown => {
+  const spelled = (value: unknown, shown: unknown, key: string): unknown => {
     if (typeof value === 'string' && typeof shown === 'string') {
-      const [, owner, name] = OWNED_ARN.exec(shown) ?? [];
-      return name === value && owners.includes(owner!) ? shown : value;
+      const [, owner, kind, name] = NAMED_ARN.exec(shown) ?? [];
+      return name === value && owners.includes(owner!) && names(key, kind!) ? shown : value;
     }
     if (Array.isArray(value) && Array.isArray(shown)) {
-      const next = value.map((item, at) => spelled(item, shown[at]));
+      const next = value.map((item, at) => spelled(item, shown[at], key));
       return next.some((item, at) => item !== value[at]) ? next : value;
     }
     if (!isBag(value) || !isBag(shown)) return value;
     let next = value;
-    for (const [key, member] of Object.entries(value)) {
-      const as = Object.hasOwn(shown, key) ? spelled(member, shown[key]) : member;
-      if (as !== member) next = { ...next, [key]: as };
+    for (const [name, member] of Object.entries(value)) {
+      const as = Object.hasOwn(shown, name) ? spelled(member, shown[name], name) : member;
+      if (as !== member) next = { ...next, [name]: as };
     }
     return next;
   };
-  return spelled(sent, read) as T;
+  return spelled(sent, read, '') as T;
 }

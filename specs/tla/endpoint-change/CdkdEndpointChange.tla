@@ -11,13 +11,15 @@
 
    Code map:
      Whole     sendRestApiPatch: the first call, every operation
-     Others    the call without the endpoint operations; a rollback only
+     Others    the call without the endpoint operations, and the tags; a
+               rollback only
      Again     the poll: what is left, every ENDPOINT_CHANGE_POLL_MS
      GiveUp    ENDPOINT_CHANGE_WAIT_MS passed
      Stop      Ctrl-C or --resource-timeout
    Not modelled: a refusal of `Others` because a setting needs the endpoint
    type, after which the poll sends the whole patch
-   (unit-pinned: apigateway-endpoint-change-9367.test.ts).
+   (unit-pinned: apigateway-endpoint-change-9367.test.ts); and the access
+   settings of an API going back to PRIVATE, which wait with the endpoint.
 
    AWS trait: `busy`, polls until the previous change is done; it can outlast
    the wait. *)

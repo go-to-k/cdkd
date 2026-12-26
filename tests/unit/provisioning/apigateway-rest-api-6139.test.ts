@@ -540,6 +540,78 @@ describe('ApiGatewayProvider: AWS::ApiGateway::RestApi (#6139)', () => {
       expect(sent('PutRestApiCommand')).toHaveLength(0);
     });
 
+    describe('while AWS applies the previous endpoint type (#9367)', () => {
+      const refuse = (command: Sent): Promise<unknown> => {
+        const ops = (command.input['patchOperations'] ?? []) as Array<{ path: string }>;
+        return ops.some((op) => op.path.startsWith('/endpointConfiguration'))
+          ? Promise.reject(
+              Object.assign(
+                new Error(
+                  'Unable to change the endpoint type while the previous endpoint type update is still in progress.'
+                ),
+                { name: 'BadRequestException' }
+              )
+            )
+          : Promise.resolve({});
+      };
+      const change = (context: Record<string, unknown> | undefined): Promise<unknown> => {
+        let clock = 0;
+        vi.spyOn(Date, 'now').mockImplementation(() => clock);
+        vi.spyOn(
+          provider as unknown as { sleep: (ms: number) => Promise<void> },
+          'sleep'
+        ).mockImplementation(async (ms) => {
+          clock += ms;
+        });
+        return provider
+          .update(
+            'Api',
+            'api123',
+            TYPE,
+            {
+              Name: 'a',
+              Description: 'old',
+              EndpointConfiguration: { Types: ['EDGE'] },
+              Tags: [{ Key: 'k', Value: 'old' }],
+            },
+            {
+              Name: 'a',
+              Description: 'new',
+              EndpointConfiguration: { Types: ['REGIONAL'] },
+              Tags: [{ Key: 'k', Value: 'new' }],
+            },
+            context as never
+          )
+          .catch((e: unknown) => e)
+          .finally(() => vi.restoreAllMocks());
+      };
+      const patches = (): string[][] =>
+        sent('UpdateRestApiCommand').map((c) =>
+          (c.input['patchOperations'] as Array<{ path: string }>).map((op) => op.path)
+        );
+
+      it.each([
+        ['a rollback', { replayingState: true }],
+        ['a revert of drift', { desiredFromAwsReadback: true }],
+      ])('%s restores the other settings and the tags, then reports the rest', async (_w, context) => {
+        mockSend.mockImplementation(refuse);
+        const error = await change(context);
+        expect((error as Error).message).toContain('Not restored: endpointConfiguration.');
+        expect(patches()[1]).toEqual(['/description']);
+        expect(sent('TagResourceCommand')).toHaveLength(1);
+        expect(names().indexOf('TagResourceCommand')).toBeLessThan(names().lastIndexOf('UpdateRestApiCommand'));
+      });
+
+      it('a deploy sends the patch whole or not at all', async () => {
+        mockSend.mockImplementation(refuse);
+        const error = await change(undefined);
+        expect((error as Error).message).toContain('still applying the previous endpoint type change');
+        expect(patches().length).toBeGreaterThan(2);
+        expect(patches().every((paths) => paths.length > 1)).toBe(true);
+        expect(sent('TagResourceCommand')).toHaveLength(0);
+      });
+    });
+
     it('puts a changed Body in overwrite mode, then re-applies the declared properties the put clobbered', async () => {
       const result = await provider.update(
         'Api',

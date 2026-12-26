@@ -283,6 +283,8 @@ export async function confirmLateApplyRevert(
   // A re-send detaches the Classic ELB policies again: only a read after it proves them attached.
   let attachmentsProven = false;
   let keptWarned = false;
+  // Names a read of the window left out: nothing showed them held.
+  const unshown = new Set<string>();
   for (;;) {
     const aliased = withAliasesRead(
       input.resourceType,
@@ -375,7 +377,9 @@ export async function confirmLateApplyRevert(
       throw failedUpdate(service, serviceNames(), input);
     }
     if (off.length === 0) {
+      if (heldSince === undefined) unshown.clear();
       heldSince ??= t;
+      for (const name of names) if (live?.[name] === undefined) unshown.add(name);
       if (t - heldSince >= LATE_APPLY_STABLE_MS) {
         input.debug(
           `${input.logicalId}: AWS held the sent ${names.join(', ')} for ${LATE_APPLY_STABLE_MS / 1000}s after ${resends} re-send(s) (go-to-k/cdkd#8098)`
@@ -394,11 +398,12 @@ export async function confirmLateApplyRevert(
               desired,
               live,
               context,
-              input.physicalId
+              input.physicalId,
+              input.previous
             )),
           ]
         );
-        return { ...confirmed, heldNames: names };
+        return { ...confirmed, heldNames: names.filter((name) => !unshown.has(name)) };
       }
     } else {
       heldSince = undefined;

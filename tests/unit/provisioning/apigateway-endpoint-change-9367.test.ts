@@ -10,11 +10,13 @@ import {
   ENDPOINT_CHANGE_WAIT_MS,
   sendRestApiPatch,
 } from '../../../src/provisioning/providers/apigateway/rest-api-endpoint-change.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import {
   disarmInterruptWatchForTests,
   interruptWatchTestSeam,
   InterruptedWaitError,
+  startInterruptWatch,
 } from '../../../src/provisioning/interrupt-watch.js';
 
 const NAME: PatchOperation = { op: 'replace', path: '/name', value: 'a' };
@@ -56,7 +58,11 @@ function world(freeAt: number, refuseWithout?: string) {
           return Promise.reject(busy());
         }
         if (refuseWithout !== undefined && !paths.includes(refuseWithout)) {
-          return Promise.reject(new Error('Invalid security policy for the endpoint type'));
+          return Promise.reject(
+            Object.assign(new Error('Invalid security policy for the endpoint type'), {
+              name: 'BadRequestException',
+            })
+          );
         }
         paths.forEach((p) => applied.add(p));
         return Promise.resolve({});
@@ -97,7 +103,7 @@ describe('an endpoint change AWS refuses while it applies the previous one (#936
     const error = await sendRestApiPatch(w.input([NAME, TYPE], restoring)).catch((e: unknown) => e);
     expect(isMarkedNonRetryable(error)).toBe(true);
     expect((error as Error).message).toContain('still applying the previous endpoint type change');
-    expect((error as Error).message.includes('Every other setting was restored')).toBe(restoring);
+    expect((error as Error).message.includes('Not restored: endpointConfiguration.')).toBe(restoring);
     expect([...w.applied]).toEqual(applied);
     expect(w.sent.length).toBeLessThanOrEqual(ENDPOINT_CHANGE_WAIT_MS / ENDPOINT_CHANGE_POLL_MS + 2);
   });
@@ -116,6 +122,101 @@ describe('an endpoint change AWS refuses while it applies the previous one (#936
       expect(w.applied.has(TYPE.path!)).toBe(true);
     } finally {
       clearResolvedResourceTimeouts();
+    }
+  });
+
+  it('restores the access settings of a private API only with its endpoint type', async () => {
+    const PRIVATE: PatchOperation = { ...TYPE, value: 'PRIVATE' };
+    const POLICY: PatchOperation = { op: 'replace', path: '/policy', value: '{}' };
+    const w = world(30_000);
+    await sendRestApiPatch(w.input([NAME, POLICY, PRIVATE], true));
+    expect(w.sent[1]).toEqual([NAME.path]);
+    expect(w.sent.slice(2).every((p) => p.join() === [POLICY.path, PRIVATE.path].join())).toBe(true);
+    const open = world(30_000);
+    await sendRestApiPatch(open.input([NAME, POLICY, TYPE], true));
+    expect(open.sent[1]).toEqual([NAME.path, POLICY.path]);
+  });
+
+  it('puts the rest back before it waits, in a rollback only', async () => {
+    for (const restoring of [true, false]) {
+      const w = world(Number.POSITIVE_INFINITY);
+      const restoreRest = vi.fn(async () => {});
+      const input = { ...w.input([NAME, TYPE], restoring), restoreRest };
+      await expect(sendRestApiPatch(input)).rejects.toThrow('still applying');
+      expect(restoreRest.mock.calls).toEqual(restoring ? [[[TYPE]]] : []);
+    }
+  });
+
+  it('does not send a restore again whose outcome is unknown', async () => {
+    const send = vi
+      .fn()
+      .mockRejectedValueOnce(busy())
+      .mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { name: 'TimeoutError' }));
+    await expect(
+      sendRestApiPatch({ ...world(0).input([NAME, TYPE], true), send })
+    ).rejects.toThrow('socket hang up');
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('passes another refusal on during the wait', async () => {
+    const send = vi.fn().mockRejectedValueOnce(busy()).mockRejectedValue(new Error('Not allowed'));
+    await expect(
+      sendRestApiPatch({ ...world(0).input([TYPE], false), send })
+    ).rejects.toThrow('Not allowed');
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it('never sends past its own bound', async () => {
+    setResolvedResourceTimeouts({ globalMs: 30_000, perTypeMs: {} });
+    try {
+      const w = world(Number.POSITIVE_INFINITY);
+      let slept = 0;
+      const sleep = async (ms: number): Promise<void> => {
+        slept += ms;
+        await w.input([], false).sleep(ms);
+      };
+      await expect(
+        sendRestApiPatch({ ...w.input([TYPE], false), sleep })
+      ).rejects.toThrow('still applying');
+      expect(slept).toBeLessThanOrEqual(15_000);
+    } finally {
+      clearResolvedResourceTimeouts();
+    }
+  });
+
+  it('sends nothing more once the operation deadline has passed', async () => {
+    const send = vi.fn(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      throw busy();
+    });
+    let inner: Promise<unknown> = Promise.resolve();
+    await withResourceDeadline(
+      () => (inner = sendRestApiPatch({ ...world(0).input([NAME, TYPE], true), send })),
+      { warnAfterMs: 10, timeoutMs: 20, onTimeout: () => new Error('deadline') }
+    ).catch(() => undefined);
+    await inner.catch(() => undefined);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops at a Ctrl-C during the refused call, before the other settings', async () => {
+    disarmInterruptWatchForTests();
+    interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+    interruptWatchTestSeam.forceQuit = () => undefined;
+    try {
+      const outer = startInterruptWatch('test');
+      const send = vi.fn(async () => {
+        process.emit('SIGINT');
+        throw busy();
+      });
+      await expect(
+        sendRestApiPatch({ ...world(0).input([NAME, TYPE], true), send })
+      ).rejects.toBeInstanceOf(InterruptedWaitError);
+      expect(send).toHaveBeenCalledTimes(1);
+      outer.dispose();
+    } finally {
+      disarmInterruptWatchForTests();
+      delete interruptWatchTestSeam.commandOwnsInterrupts;
+      delete interruptWatchTestSeam.forceQuit;
     }
   });
 

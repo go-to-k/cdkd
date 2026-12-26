@@ -261,6 +261,9 @@ RESPELLED="$(aws cloudcontrol get-resource --type-name AWS::DataBrew::Recipe --i
   --region "${REGION}" --query 'ResourceDescription.Properties' --output text \
   | jq -r '.Steps[0].Action | "\(.Operation)|\(.Parameters | keys | join(","))"')"
 assert_eq "arm 2d: AWS holds the restored step under its own key (premise)" "LOWER_CASE|SourceColumn" "${RESPELLED}"
+RETRY_ACTION="$(aws batch describe-job-definitions --job-definition-name "${STACK}-job" --status ACTIVE --region "${REGION}" \
+  --query 'sort_by(jobDefinitions, &revision)[-1].retryStrategy.evaluateOnExit[0].action' --output text)"
+assert_eq "arm 2d: AWS holds the restored retry action in lower case (premise)" "exit" "${RETRY_ACTION}"
 UNSETTLED="$(respelled_unsettled)"
 assert_eq "arm 2d: record unsettledProperties after the rollback" "" "${UNSETTLED}"
 DRIFT_JSON="$(mktemp)"

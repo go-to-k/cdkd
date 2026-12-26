@@ -33,6 +33,7 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import type { CloudFormationTemplate, UpdateContext } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -44,23 +45,27 @@ const entry = (Key: string, Value: string) => ({ Key, Value });
 async function deploy(
   recorded: Record<string, unknown>,
   desired: Record<string, unknown>,
-  result: Record<string, unknown> = {}
+  result: Record<string, unknown> = {},
+  cc?: { observed: Record<string, unknown>; reads: Record<string, unknown>[] }
 ) {
   const saves: StackState[] = [];
   const contexts: UpdateContext[] = [];
-  const provider = {
+  const provider = Object.assign(cc ? Object.create(CloudControlProvider.prototype) : {}, {
     create: vi.fn(),
     update: vi.fn(async (...args: unknown[]) => {
       contexts.push(args[5] as UpdateContext);
       return { physicalId: 'r', wasReplaced: false, ...result };
     }),
-    readCurrentState: vi.fn(async () => ({
-      ...desired,
-      [KEY]: [entry('level', 'debug'), entry('idle', '60')],
-    })),
+    readCurrentState: vi.fn(
+      async () =>
+        (cc && cc.reads.length > 1 ? cc.reads.shift() : cc?.reads[0]) ?? {
+          ...desired,
+          [KEY]: [entry('level', 'debug'), entry('idle', '60')],
+        }
+    ),
     delete: vi.fn(),
     getAttribute: vi.fn(),
-  };
+  });
   const state = {
     version: 13,
     stackName: 's',
@@ -70,6 +75,7 @@ async function deploy(
         physicalId: 'r',
         resourceType: TYPE,
         properties: recorded,
+        ...(cc && { observedProperties: cc.observed }),
         attributes: {},
         dependencies: [],
         provisionedBy: 'cc-api',
@@ -131,5 +137,19 @@ describe('a property an earlier failed update left unsettled (go-to-k/cdkd#8873)
   it('stays unsettled without that confirmation', async () => {
     const { record } = await deploy(recorded, desired);
     expect(record?.unsettledProperties).toEqual([KEY]);
+  });
+
+  it.each([
+    ['settles', ['Protocol'], undefined],
+    ['keeps', undefined, ['Protocol']],
+  ])('%s a Cloud Control value back at its own spelling, held=%s', async (_w, heldNames, kept) => {
+    const spelled = { Protocol: 'AWS spells it so' };
+    const { record } = await deploy(
+      { Protocol: 'HTTP' },
+      { Protocol: 'HTTP' },
+      heldNames ? { heldNames } : {},
+      { observed: spelled, reads: [{ Protocol: 'attempted' }, spelled] }
+    );
+    expect(record?.unsettledProperties).toEqual(kept);
   });
 });

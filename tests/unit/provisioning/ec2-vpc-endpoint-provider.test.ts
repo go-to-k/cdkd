@@ -452,6 +452,32 @@ describe('EC2VPCEndpointProvider (#6939)', () => {
       }
     });
 
+    it('adds nothing after a Ctrl-C during the read that shows it available', async () => {
+      disarmInterruptWatchForTests();
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+      interruptWatchTestSeam.forceQuit = () => undefined;
+      try {
+        const states = ['pending', 'pending', 'available'];
+        mockSend.mockReset();
+        mockSend.mockImplementation(async (command: unknown) => {
+          if (command instanceof ModifyVpcEndpointCommand) return {};
+          const State = states.length > 1 ? states.shift() : states[0];
+          if (State === 'available') process.emit('SIGINT');
+          return described({ State });
+        });
+        const error = await provider()
+          .update('Ep', ID, TYPE, { SubnetIds: ['a', 'b'] }, { SubnetIds: ['a'] })
+          .catch((e: unknown) => e);
+        expect(isInterruptedWaitError(error)).toBe(true);
+        const sent = mockSend.mock.calls.map(([command]) => command as unknown);
+        expect(sent.some((c) => c instanceof ModifyVpcEndpointCommand)).toBe(false);
+      } finally {
+        disarmInterruptWatchForTests();
+        delete interruptWatchTestSeam.commandOwnsInterrupts;
+        delete interruptWatchTestSeam.forceQuit;
+      }
+    });
+
     // The property twin of RecordIsLive in specs/tla/pending-id-add.
     it('leaves the last recorded subnets on the endpoint, whatever the timing', async () => {
       await fc.assert(

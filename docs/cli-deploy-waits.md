@@ -132,7 +132,9 @@ DNS options or IP address type returns the endpoint to `pending`. A
 `Fn::GetAtt` of `DnsEntries` or `NetworkInterfaceIds` after such an update
 waits for it to become available, through the same shared wait, and then
 reads the value from AWS. An endpoint an earlier `--no-wait` deploy left
-`pending` is waited for directly, up to 10 minutes.
+`pending` is waited for directly, up to 10 minutes. So is one an update adds a
+subnet, security group or route table to: EC2 can drop an id added back while
+it still applies the removal.
 
 ### EC2 instance
 
@@ -315,6 +317,11 @@ cdkd first reads the subnet for it, up to 10 times about 2 seconds apart. In-pla
 disassociation and association. Each wait polls at most 30 times and honors
 interrupts and resource deadlines. A failed create wait enters the cleanup for
 the newly created subnet.
+
+An `AWS::ApiGateway::RestApi` update that changes the endpoint type or IP
+address type waits in every mode while API Gateway still applies the previous
+such change and refuses this one: up to 5 minutes, or half an explicit
+`--resource-timeout`. A rollback restores the other settings before that wait.
 
 A Cloud Control update that sends again a property an earlier update left
 unsettled (its read-back still showed the old value after the update reported

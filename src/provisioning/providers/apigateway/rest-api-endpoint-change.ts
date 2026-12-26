@@ -8,7 +8,7 @@ import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { waitUnlessInterrupted } from '../../cloud-control/handler-settle.js';
-import { InterruptedWaitError } from '../../interrupt-watch.js';
+import { InterruptedWaitError, startInterruptWatch } from '../../interrupt-watch.js';
 import { halfTimeoutWaitCapMs } from '../../resource-timeout-registry.js';
 
 export const ENDPOINT_CHANGE_WAIT_MS = 300_000;
@@ -16,9 +16,20 @@ export const ENDPOINT_CHANGE_POLL_MS = 10_000;
 
 const IN_PROGRESS = /while the previous endpoint type update is still in progress/i;
 const WAITING = 'the REST API endpoint type change';
+const ACCESS = /^\/(?:policy|disableExecuteApiEndpoint|securityPolicy|endpointAccessMode)$/;
 
 function endpointChangeInProgress(error: unknown): boolean {
   return IN_PROGRESS.test(describeAwsFailure(error).detail);
+}
+
+function stopIfAsked(refusal: unknown): void {
+  throwIfDeadlineExpired(refusal);
+  const watch = startInterruptWatch(WAITING);
+  try {
+    if (watch.isInterrupted()) throw watch.onInterrupted();
+  } finally {
+    watch.dispose();
+  }
 }
 
 export interface RestApiPatchInput {
@@ -28,6 +39,8 @@ export interface RestApiPatchInput {
   readonly operations: readonly PatchOperation[];
   /** Puts earlier settings back: they must not stay behind with an endpoint change AWS refuses. */
   readonly restoring: boolean;
+  /** What the patch does not carry (tags), put back before the wait; `left` is what still waits. */
+  readonly restoreRest?: (left: readonly PatchOperation[]) => Promise<void>;
   readonly send: (operations: PatchOperation[]) => Promise<unknown>;
   readonly sleep: (ms: number) => Promise<void>;
   readonly now?: () => number;
@@ -52,19 +65,27 @@ export async function sendRestApiPatch(input: RestApiPatchInput): Promise<void> 
   }
   const isEndpoint = (op: PatchOperation): boolean =>
     op.path?.startsWith('/endpointConfiguration/') === true;
-  const others = left.filter((op) => !isEndpoint(op));
-  let restoredOthers = false;
+  const toPrivate = left.some((op) => isEndpoint(op) && op.value === 'PRIVATE');
+  // An open access setting of a private API must not reach it while it is still public.
+  const waits = (op: PatchOperation): boolean =>
+    isEndpoint(op) || (toPrivate && ACCESS.test(op.path ?? ''));
   const capMs = halfTimeoutWaitCapMs(resourceType, ENDPOINT_CHANGE_WAIT_MS);
   const minutes = Number((capMs / 60_000).toFixed(1));
-  if (input.restoring && others.length > 0) {
-    throwIfDeadlineExpired(refusal);
-    try {
-      await input.send(others);
-      left = left.filter(isEndpoint);
-      restoredOthers = true;
-    } catch {
-      // A setting can depend on the endpoint type (a security policy): it travels with it below.
+  stopIfAsked(refusal);
+  if (input.restoring) {
+    const others = left.filter((op) => !waits(op));
+    if (others.length > 0) {
+      try {
+        await input.send(others);
+        left = left.filter(waits);
+      } catch (error) {
+        // Refused: a setting can depend on the endpoint type, so it goes with it below. A call with
+        // an unknown outcome is not sent again.
+        if ((error as Error | undefined)?.name !== 'BadRequestException') throw error;
+      }
     }
+    await input.restoreRest?.(left);
+    stopIfAsked(refusal);
   }
   input.warn(
     safeMsg`${logicalId} (${resourceType}): API Gateway is still applying the previous endpoint type change and refuses this one; waiting up to ${minutes} minutes for it`
@@ -74,7 +95,7 @@ export async function sendRestApiPatch(input: RestApiPatchInput): Promise<void> 
     const last = refusal;
     const waited = await waitUnlessInterrupted(
       (ms) => deadlineRetrySleep(ms, last, input.sleep),
-      ENDPOINT_CHANGE_POLL_MS,
+      Math.min(ENDPOINT_CHANGE_POLL_MS, Math.max(0, start + capMs - now())),
       WAITING
     );
     if (!waited) throw new InterruptedWaitError(WAITING);
@@ -87,9 +108,11 @@ export async function sendRestApiPatch(input: RestApiPatchInput): Promise<void> 
       refusal = error;
     }
   }
+  const names = [...new Set(left.map((op) => op.path?.split('/')[1] ?? ''))].join(', ');
+  const notRestored = input.restoring ? `Not restored: ${names}. ` : '';
   throw markNonRetryable(
     new ProvisioningError(
-      safeMsg`Failed to update API Gateway RestApi ${logicalId}: API Gateway is still applying the previous endpoint type change, and refused this one for ${minutes} minutes. ${restoredOthers ? 'Every other setting was restored; the endpoint configuration was not. ' : ''}AWS can take more than 25 minutes; run the same command again later, or with a longer --resource-timeout ${resourceType}=<duration> (cdkd waits half of it).`,
+      safeMsg`Failed to update API Gateway RestApi ${logicalId}: API Gateway is still applying the previous endpoint type change, and refused this one for ${minutes} minutes. ${notRestored}AWS can take more than 25 minutes; run the same command again later, or with a longer --resource-timeout ${resourceType}=<duration> (cdkd waits half of it).`,
       resourceType,
       logicalId,
       physicalId,

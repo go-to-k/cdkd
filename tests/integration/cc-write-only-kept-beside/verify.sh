@@ -58,7 +58,7 @@ cleanup() {
     aws elasticache delete-user --user-id "${u}" --region "${REGION}" >/dev/null 2>&1
   done
   for l in $(aws route53resolver list-firewall-domain-lists --region "${REGION}" \
-    --query "FirewallDomainLists[?starts_with(Name, 'cdkd-wokb-fdl-')].Id" --output text 2>/dev/null); do
+    --query "FirewallDomainLists[?Name=='cdkd-wokb-fdl-${WOKB_SUFFIX}'].Id" --output text 2>/dev/null); do
     aws route53resolver delete-firewall-domain-list --firewall-domain-list-id "${l}" --region "${REGION}" >/dev/null 2>&1
   done
   for a in $(aws secretsmanager list-secrets --region "${REGION}" \
@@ -153,6 +153,11 @@ echo "    OK: tags removed in place on both users"
 
 [ "$(fdl_id)" = "${FDL_ID}" ] || { echo "FAIL: the firewall domain list was replaced" >&2; exit 1; }
 assert_domains_kept "phase 2 (Domains removed from the template)"
+FDL_ARN="$(aws route53resolver get-firewall-domain-list --firewall-domain-list-id "${FDL_ID}" --region "${REGION}" \
+  --query FirewallDomainList.Arn --output text)"
+FDL_TAG="$(aws route53resolver list-tags-for-resource --resource-arn "${FDL_ARN}" --region "${REGION}" \
+  --query "length(Tags[?Key=='phase'])" --output text)"
+[ "${FDL_TAG}" = "0" ] || { echo "FAIL: phase 2 did not update the firewall domain list (its phase tag is still there)" >&2; exit 1; }
 
 echo "==> UPDATE (phase 3: AccessString changed)"
 deploy_phase 3

@@ -90,7 +90,8 @@ api_values() { # endpoint type|description|minimum compression size
     --query "join('|', [endpointConfiguration.types[0], description, to_string(minimumCompressionSize)])" --output text
 }
 deploy_phase() { # usage: deploy_phase <phase>
-  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes -c "phase=$1"
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes -c "phase=$1" \
+    --resource-timeout AWS::ApiGateway::RestApi=40m
 }
 
 echo "==> Phase 1: deploy a REGIONAL API"

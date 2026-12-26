@@ -700,7 +700,21 @@ export async function updateRestApi(
       held,
       restored
     );
+    const applyTags = async (): Promise<void> => {
+      const arn = await restApiArn.call(this, physicalId);
+      await this.applyTagDiff(
+        arn,
+        resourceType,
+        logicalId,
+        previousProperties['Tags'],
+        properties['Tags'],
+        log,
+        arn
+      );
+    };
+    let tagsApplied = false;
     if (patchOperations.length > 0) {
+      let unsent: readonly PatchOperation[] = patchOperations;
       try {
         await sendRestApiPatch({
           logicalId,
@@ -712,11 +726,16 @@ export async function updateRestApi(
             this.apiGatewayClient.send(
               new UpdateRestApiCommand({ restApiId: physicalId, patchOperations: operations })
             ),
+          restoreRest: async (left) => {
+            unsent = left;
+            await applyTags();
+            tagsApplied = true;
+          },
           sleep: (ms) => this.sleep(ms),
           warn: (message) => log.warn(message),
         });
       } catch (error) {
-        warnLostHeldTypes(log, `${logicalId} (${resourceType})`, physicalId, held, patchOperations);
+        warnLostHeldTypes(log, `${logicalId} (${resourceType})`, physicalId, held, unsent);
         throw error;
       }
       log.debug(
@@ -724,16 +743,7 @@ export async function updateRestApi(
       );
     }
 
-    const arn = await restApiArn.call(this, physicalId);
-    await this.applyTagDiff(
-      arn,
-      resourceType,
-      logicalId,
-      previousProperties['Tags'],
-      properties['Tags'],
-      log,
-      arn
-    );
+    if (!tagsApplied) await applyTags();
 
     return {
       physicalId,
