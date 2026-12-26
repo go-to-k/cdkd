@@ -503,12 +503,14 @@ describe('reconcileImportedProperties of a nested name the template does not dec
 });
 
 describe('cdkd import keeps the template value for a key its read could not read (go-to-k/cdkd#9359)', () => {
-  async function importWith(noteUnread: boolean) {
+  async function importWith(noteUnread: boolean | string) {
     const state: StackState = {
       version: STATE_SCHEMA_VERSION_CURRENT,
       stackName: 'App',
       region: 'us-east-1',
-      resources: { Queue: record({ VisibilityTimeout: 45, DelaySeconds: 5 }) },
+      resources: {
+        Queue: record({ VisibilityTimeout: 45, DelaySeconds: 5, Tags: [{ Key: 'k', Value: 'v' }] }),
+      },
       outputs: {},
       lastModified: 0,
     };
@@ -520,8 +522,10 @@ describe('cdkd import keeps the template value for a key its read could not read
         _properties: unknown,
         context?: { unreadKeys?: Set<string> }
       ) => {
-        if (noteUnread) context?.unreadKeys?.add('VisibilityTimeout');
-        return { VisibilityTimeout: 0, DelaySeconds: 0 };
+        if (noteUnread) {
+          context?.unreadKeys?.add(noteUnread === true ? 'VisibilityTimeout' : noteUnread);
+        }
+        return { VisibilityTimeout: 0, DelaySeconds: 0, Tags: [] };
       },
     };
     const registry = { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) };
@@ -539,13 +543,19 @@ describe('cdkd import keeps the template value for a key its read could not read
 
   it('records the template value and warns by key', async () => {
     const { properties, log } = await importWith(true);
-    expect(properties).toEqual({ VisibilityTimeout: 45, DelaySeconds: 0 });
+    expect(properties).toMatchObject({ VisibilityTimeout: 45, DelaySeconds: 0 });
     expect(log.text()).toContain('cdkd could not read VisibilityTimeout from AWS');
     expect(log.text()).not.toMatch(/\b(0|45)\b/);
   });
 
   it('negative control: a key the read answered records the AWS value', async () => {
     const { properties } = await importWith(false);
-    expect(properties).toEqual({ VisibilityTimeout: 0, DelaySeconds: 0 });
+    expect(properties).toMatchObject({ VisibilityTimeout: 0, DelaySeconds: 0 });
+  });
+
+  it('keeps the declared tags when the tag read failed, and warns', async () => {
+    const { properties, log } = await importWith('Tags');
+    expect(properties?.['Tags']).toEqual([{ Key: 'k', Value: 'v' }]);
+    expect(log.text()).toContain('cdkd could not read Tags from AWS');
   });
 });

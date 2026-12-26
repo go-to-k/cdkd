@@ -129,7 +129,8 @@ async function runDrift(
     recordedProperties?: Record<string, unknown>
   ) => Promise<ReadonlySet<string>>,
   revertLands = true,
-  awsOf?: (physicalId: string, reverted: boolean) => Record<string, unknown>
+  awsOf?: (physicalId: string, reverted: boolean) => Record<string, unknown>,
+  unreadKey?: string
 ): Promise<{
   stdout: string;
   saved: StackState | undefined;
@@ -149,7 +150,16 @@ async function runDrift(
       ? { DeliveryStreamName: 'drifted', DeliveryStreamType: 'KinesisStreamAsSource' }
       : { DeliveryStreamName: physicalId, DeliveryStreamType: 'DirectPut' };
   mockGetProvider.mockImplementation(() => ({
-    readCurrentState: read,
+    readCurrentState: async (
+      physicalId: string,
+      _l: string,
+      _t: string,
+      _p: unknown,
+      context?: { unreadKeys?: Set<string> }
+    ) => {
+      if (unreadKey !== undefined) context?.unreadKeys?.add(unreadKey);
+      return read(physicalId);
+    },
     readUnsettled: async (physicalId: string, ...rest: unknown[]) => {
       const items = rest[5] as ReadonlyMap<string, ReadonlySet<string>> | undefined;
       attempted.push(Object.fromEntries([...(items ?? [])].map(([k, v]) => [k, [...v]])));
@@ -366,5 +376,32 @@ describe('drift --revert of a value AWS applied after the deploy read it (go-to-
     expect(saved).toBeDefined();
     expect(saved!.resources['Drifted']?.unsettledProperties).toEqual([LATE]);
     expect(saved!.resources['Drifted']?.unsettledReplacedKeys).toEqual([LATE]);
+  });
+});
+
+describe('drift --revert of a key its read could not read (go-to-k/cdkd#9359)', () => {
+  beforeEach(() => {
+    mockSaveState.mockClear();
+    logLines.length = 0;
+  });
+
+  it('never re-reads an unread unsettled key into the previous side', async () => {
+    const run = (unread?: string) =>
+      runDrift(
+        stateWith({ drifted: { unsettledProperties: [ENC] } }),
+        ['--revert', '--yes'],
+        undefined,
+        undefined,
+        true,
+        undefined,
+        unread
+      );
+    const unread = await run(ENC);
+    expect(unread.updates).toBe(1);
+    expect(unread.attempted).toEqual([]);
+    // Negative control: the same unsettled key, read, is re-read before the update.
+    const read = await run();
+    expect(read.updates).toBe(1);
+    expect(read.attempted.length).toBeGreaterThan(0);
   });
 });

@@ -81,11 +81,11 @@ export async function reconcileImportedProperties(args: {
   const recordable = withDeclaredAtMaskedPlaceholders(resourceType, observed, declared);
   const pending: string[] = [];
   const unread = new Set([...(args.unreadKeys ?? [])].map(unreadKeyOf));
+  for (const key of Object.keys(declared).sort()) {
+    if (unread.has(key)) unrecorded.push({ key, reason: 'not-read' });
+  }
   for (const key of [...differing].sort()) {
-    if (unread.has(key)) {
-      unrecorded.push({ key, reason: 'not-read' });
-      continue;
-    }
+    if (unread.has(key)) continue;
     if (secretBearingKey(resource, observed, key)) {
       unrecorded.push({ key, reason: 'secret' });
       continue;
@@ -96,7 +96,11 @@ export async function reconcileImportedProperties(args: {
   }
   // A recorded name the template does not declare would read as a removed name: a replacement.
   candidate = withoutGeneratedFallbackName(resourceType, declared, candidate);
-  if (hasOwnKey(declared, TAGS) && (hasOwnKey(observed, TAGS) || tagsCompared)) {
+  if (
+    hasOwnKey(declared, TAGS) &&
+    !unread.has(TAGS) &&
+    (hasOwnKey(observed, TAGS) || tagsCompared)
+  ) {
     const tags = mergedTags(declared[TAGS], hasOwnKey(observed, TAGS) ? observed[TAGS] : undefined);
     if (tags === 'shape') {
       unrecorded.push({ key: TAGS, reason: 'tags-shape' });

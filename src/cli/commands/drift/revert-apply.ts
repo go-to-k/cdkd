@@ -88,6 +88,7 @@ import {
   siblingRevertWarning,
 } from './revert-sibling.js';
 import { tryGetTopLevelWriteOnlyProperties } from '../../../provisioning/write-only-properties.js';
+import { unreadKeyOf } from '../../../provisioning/unread-keys.js';
 
 export function applyRevertUpdate(args: ApplyRevertUpdateArgs): Promise<void> {
   return withStackRecords(revertStackRecordsView(args.report.state.resources), () =>
@@ -110,8 +111,12 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
     newProperties,
   } = args;
   const keptMarks = await unappliedMarkKeys(stateResource, provider);
+  // A key the drift read could not read stays at the baseline: a re-read must not make it a change.
+  const unread = new Set((outcome.unreadKeys ?? []).map(unreadKeyOf));
   const convergeNames = new Set(
-    [...unsettledPropertiesOf(stateResource)].filter((n) => !keptMarks.includes(n))
+    [...unsettledPropertiesOf(stateResource)].filter(
+      (n) => !keptMarks.includes(n) && !unread.has(n)
+    )
   );
   // A failed revert is asked for no other mark: a later --revert reads the rest from AWS.
   const owedByFailure = owedMarks();
