@@ -185,13 +185,13 @@ export function planScrubNoEcho(
       const outputValue = (output as { Value?: unknown } | undefined)?.Value;
       if (!readsNoEchoSource(outputValue, outputSources)) continue;
       // A key already masked still masks its own alias, which may hold a plaintext; an alias
-      // naming a declared output is that output's, as on deploy.
+      // naming an output a deploy always publishes is that output's.
       const alias = aliasOf.get(key);
       const aliasValue =
         alias === undefined ? undefined : (stored as Record<string, unknown>)[alias];
       const aliasHeld =
         alias !== undefined &&
-        !Object.hasOwn(template.Outputs ?? {}, alias) &&
+        !alwaysPublishedOutputs(template).has(alias) &&
         Object.hasOwn(stored, alias) &&
         aliasValue !== undefined &&
         aliasValue !== null &&
@@ -227,11 +227,23 @@ export function scrubMigrationNeedles(
   return needles.size > 0 ? needles : undefined;
 }
 
+/** A condition-suppressed output does not reserve its name: a deploy may store an alias there. */
+export function alwaysPublishedOutputs(template: CloudFormationTemplate): ReadonlySet<string> {
+  return new Set(
+    Object.entries(template.Outputs ?? {})
+      .filter(
+        ([, output]) => (output as { Condition?: unknown } | undefined)?.Condition === undefined
+      )
+      .map(([name]) => name)
+  );
+}
+
 export function maskScrubNoEchoOutputs(
   outputs: Record<string, unknown> | undefined,
   keys: readonly string[],
   declared: ReadonlySet<string>,
-  aliasOf: ReadonlyMap<string, string>
+  aliasOf: ReadonlyMap<string, string>,
+  published: ReadonlySet<string>
 ): Record<string, unknown> | undefined {
   if (outputs === undefined || keys.length === 0) return outputs;
   const ownAliases = new Set(keys.flatMap((key) => (aliasOf.has(key) ? [aliasOf.get(key)!] : [])));
@@ -246,7 +258,7 @@ export function maskScrubNoEchoOutputs(
   for (const [key, value] of Object.entries(outputs)) {
     const byValue =
       !declared.has(key) && !otherAliases.has(key) && spellings.has(JSON.stringify(value));
-    const ownAlias = ownAliases.has(key) && !declared.has(key);
+    const ownAlias = ownAliases.has(key) && !published.has(key);
     masked[key] = keys.includes(key) || ownAlias || byValue ? maskWholeValue(value) : value;
   }
   return masked;

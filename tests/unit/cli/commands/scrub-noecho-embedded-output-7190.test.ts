@@ -65,7 +65,7 @@ function stateWith(outputs: Record<string, unknown>): StackState {
   };
 }
 
-describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text (#7190)', () => {
+describe('cdkd scrub - an output embedding a NoEcho value is stored *** whole (#9366)', () => {
   let stateBackend: Record<string, ReturnType<typeof vi.fn>>;
   const lockManager = {
     acquireLockWithRetry: vi.fn(async () => undefined),
@@ -153,5 +153,17 @@ describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text
     );
     expect(saved!.outputs['Emb']).toBe('***');
     expect(saved!.outputs['Public']).toBe('public-value');
+  });
+
+  it("masks a condition-suppressed output's key an Export.Name repeats: a deploy stores the alias there", async () => {
+    const tpl = template({
+      Emb: { Value: JOIN, Export: { Name: 'Public' } },
+      Public: { Value: 'public-value', Condition: 'Never' },
+    });
+    (tpl as { Conditions?: unknown }).Conditions = {
+      Never: { 'Fn::Equals': ['a', 'b'] },
+    };
+    const saved = await scrub(stateWith({ Emb: '***', Public: `token=${SHORT};` }), tpl);
+    expect(saved!.outputs['Public']).toBe('***');
   });
 });

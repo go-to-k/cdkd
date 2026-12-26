@@ -236,8 +236,8 @@ if [ "$(jq -r '.outputs.PseudoOut' "${WORK_DIR}/child-deployed.json")" != '***' 
   echo "FAIL: premise: the child's PseudoOut, which reads a NoEcho parameter, is not stored as *** whole after deploy" >&2
   exit 1
 fi
-# The child's AWS::StackName as the deploy resolved it: a seed spelling it is the one scrub's exact
-# mask could match.
+# The child's AWS::StackName as the deploy resolved it: a seed spelling it is the one a partial mask
+# would keep in the clear.
 CHILD_CFN_NAME="$(jq -r '.outputs.ChildName' "${WORK_DIR}/child-deployed.json")"
 if ! [[ "${CHILD_CFN_NAME}" =~ ^[A-Za-z][-A-Za-z0-9]*$ ]]; then
   echo "FAIL: premise: the child's ChildName output is not a CloudFormation stack name (got '${CHILD_CFN_NAME}')" >&2

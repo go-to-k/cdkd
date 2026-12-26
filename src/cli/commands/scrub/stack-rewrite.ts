@@ -60,6 +60,7 @@ import {
   planScrubNoEcho,
   scrubMigrationNeedles,
   maskScrubNoEchoOutputs,
+  alwaysPublishedOutputs,
   applyScrubNoEcho,
   noEchoFilledRowParameters,
 } from './noecho.js';
@@ -494,7 +495,8 @@ export async function scrubStackRewritePass({
     redactedOutputs,
     noEchoPlans.outputKeys,
     new Set(Object.keys(stack.template.Outputs ?? {})),
-    declaredAliasOf
+    declaredAliasOf,
+    alwaysPublishedOutputs(stack.template)
   );
   emitAbandonedScanNotes();
   // A stored key the template can't name and no pass rewrote is dropped, unless another stack

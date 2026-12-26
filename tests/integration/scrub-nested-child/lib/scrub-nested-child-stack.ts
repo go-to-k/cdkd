@@ -54,7 +54,7 @@ class SecretChild extends cdk.NestedStack {
     });
     sizeOutput.overrideLogicalId('Size4479');
 
-    // Every part but the token is a pseudo parameter, so scrub's exact mask can match a plaintext.
+    // Every part but the token is a pseudo parameter, the shape a partial mask would keep in clear.
     const pseudoToken = new cdk.CfnParameter(this, 'PseudoToken', { type: 'String', noEcho: true });
     pseudoToken.overrideLogicalId('PseudoToken');
     const pseudoOutput = new cdk.CfnOutput(this, 'PseudoOut', {
