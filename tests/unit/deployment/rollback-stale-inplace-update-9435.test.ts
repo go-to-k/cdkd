@@ -9,8 +9,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   replayRollback,
+  replayFailedOperations,
   classifyRollbackOp,
   type CompletedOperation,
+  type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import {
@@ -399,5 +401,38 @@ describe('withRecreatedFrom stamps only a copy the re-create made (#9435)', () =
 
   it('an id the record does not hold is not', () => {
     expect(stamp({ T: record(N, 'v2') })).toBeUndefined();
+  });
+});
+
+describe("a failed delete-first replacement's re-create stamps the evidence too (#9435)", () => {
+  it('the re-created old copy records where it came from', async () => {
+    const T_RE = 'arn:aws:sns:us-east-1:123456789012:t-recreated-2';
+    const provider = {
+      create: vi.fn(async () => ({ physicalId: T_RE, attributes: {} })),
+      update: vi.fn(),
+      delete: vi.fn(async () => undefined),
+    };
+    const ctx: RollbackExecutorContext = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    };
+    const failed: FailedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T0,
+      previousState: record(T0, 'v1'),
+      oldDeletedBeforeCreate: true,
+      attemptedProperties: { DisplayName: 'v2' },
+    } as FailedOperation;
+    const state: Record<string, ResourceState> = { T: record(T0, 'v1') };
+    await replayFailedOperations([failed], state, 'S', ctx, {});
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(state['T']!.physicalId).toBe(T_RE);
+    expect(state['T']!.recreatedFrom).toEqual({ from: T0, to: T_RE });
   });
 });
