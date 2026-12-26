@@ -2,7 +2,8 @@
  * Every way a rollback deletes a copy the failed deploy made (a created resource, the new copy of a
  * reversal in two steps or in one, a re-adopt's new copy) keeps it while a copy listed in
  * `supersededResources` and held by no record records a dependency on it, whichever way that copy
- * came to be listed, in both rollback drivers; and deletes it when no listed copy reads it.
+ * came to be listed, with and without a loaded list and a shared cleanup queue (the shapes
+ * `cdkd rollback` and the automatic rollback pass); and deletes it when no listed copy reads it.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
