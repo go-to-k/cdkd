@@ -1,9 +1,4 @@
-/**
- * Every intrinsic that builds text in Conditions from a Number parameter sees the text it was
- * given, as CloudFormation does, also for a NoEcho one and an integer given `01` / `1.0`
- * (go-to-k/cdkd#9388). Generated over intrinsic builders x parameter kinds; the NoEcho texts are
- * recorded for log masking only, never as a persisted-redaction needle.
- */
+/** In Conditions every intrinsic sees a Number parameter as the text it was given; a NoEcho text is a log-only value. */
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 const lines = vi.hoisted(() => [] as string[]);
@@ -37,13 +32,11 @@ const KINDS: readonly Kind[] = [
   { name: 'PadList', type: 'List<Number>', noEcho: false, given: '01, 2' },
 ];
 
-/** The texts CloudFormation reads, and the canonical spelling cdkd read before the fix. */
 function texts(kind: Kind): { text: string[]; canonical: string[] } {
   const text = kind.given.split(',').map((item) => item.trim());
   return { text, canonical: text.map((item) => String(Number(item))) };
 }
 
-/** Builds an operand over a scalar-yielding node, and the text it yields from a scalar text. */
 type Builder = readonly [string, (node: unknown, name: string) => unknown, (t: string) => string];
 
 const SCALAR_BUILDERS: readonly Builder[] = [
@@ -52,9 +45,9 @@ const SCALAR_BUILDERS: readonly Builder[] = [
   ['Fn::Split then Fn::Join', (n) => ({ 'Fn::Join': ['|', { 'Fn::Split': ['.', n] }] }), (t) => t.split('.').join('|')],
   ['Fn::FindInMap key', (n, name) => ({ 'Fn::FindInMap': [`M${name}`, n, 'K'] }), (t) => `text:${t}`],
   ['Fn::Select over a literal list', (n) => ({ 'Fn::Select': [0, [n, 'x']] }), (t) => t],
+  ['Fn::Base64', (n) => ({ 'Fn::Base64': n }), (t) => Buffer.from(t).toString('base64')],
 ];
 
-/** Scalar-yielding nodes per kind: the Ref itself, or a list member. */
 function scalarNodes(kind: Kind): Array<readonly [string, unknown, number]> {
   if (kind.type === 'Number') return [['Ref', { Ref: kind.name }, 0]];
   return [
@@ -105,7 +98,7 @@ function cases(): Case[] {
 }
 
 function template(conditions: Record<string, unknown>): CloudFormationTemplate {
-  const mappings: Record<string, unknown> = {};
+  const mappings: Record<string, unknown> = { At: { '007': { I: 2 }, '7': { I: 3 } } };
   for (const kind of KINDS) {
     const keys: Record<string, unknown> = {};
     const { text, canonical } = texts(kind);
@@ -147,7 +140,7 @@ const NOECHO_TEXTS = KINDS.filter((kind) => kind.noEcho).flatMap((kind) => {
   return [...text, ...canonical];
 });
 
-describe('text-building intrinsics in Conditions see a Number parameter as given (#9388)', () => {
+describe('text-building intrinsics in Conditions see a Number parameter as given', () => {
   const all = cases();
 
   it('every builder over every parameter kind gives CloudFormation answer', async () => {
@@ -180,7 +173,20 @@ describe('text-building intrinsics in Conditions see a Number parameter as given
       expect(bag.has(plaintext), plaintext).toBe(false);
       expect(isMaskOnlyPlaintext(bag, plaintext), plaintext).toBe(false);
     }
-    const unrelated = { A: '0', B: '007', C: 'x007y', D: '1e3', E: '4.50', F: ['06', '8.25'] };
+    const encoded = NOECHO_TEXTS.map((plaintext) => Buffer.from(plaintext).toString('base64'));
+    expect(encoded.filter((needle) => bag.has(needle) || isMaskOnlyPlaintext(bag, needle))).toEqual(
+      []
+    );
+    const unrelated = {
+      A: '0',
+      B: '007',
+      C: 'x007y',
+      D: '1e3',
+      E: '4.50',
+      F: ['06', '8.25'],
+      G: encoded,
+      H: encoded.map((needle) => `x${needle}y`),
+    };
     expect(redactSecretsForState(unrelated, bag)).toEqual(unrelated);
     expect(maskRecordedSecretsInText('v-007-1e3-4.50', bag)).toBe('v-007-1e3-4.50');
 
@@ -208,6 +214,31 @@ describe('an Fn::Select index from a Number parameter reads it by value', () => 
       },
     });
     expect(verdicts).toEqual({ C: true, Member: true });
+  });
+
+  it('an index looked up by the text as a mapping key reads that key', async () => {
+    const { verdicts } = await evaluate({
+      Secret: {
+        'Fn::Equals': [
+          { 'Fn::Select': [{ 'Fn::FindInMap': ['At', { Ref: 'SecretPad' }, 'I'] }, LIST] },
+          'v2',
+        ],
+      },
+      Joined: { 'Fn::Equals': [{ 'Fn::Select': [{ 'Fn::Join': ['', [{ Ref: 'Pad' }]] }, LIST] }, 'v1'] },
+    });
+    expect(verdicts).toEqual({ Secret: true, Joined: true });
+  });
+
+  it('Fn::Cidr counts by the text a Number parameter was given', async () => {
+    const { verdicts } = await evaluate({
+      C: {
+        'Fn::Equals': [
+          { 'Fn::Join': [',', { 'Fn::Cidr': ['10.0.0.0/16', { Ref: 'Pad' }, { Ref: 'SecretZero' }] }] },
+          '10.0.0.0/32',
+        ],
+      },
+    });
+    expect(verdicts).toEqual({ C: true });
   });
 
   it('while the list beside the index keeps its texts', async () => {
@@ -249,6 +280,58 @@ describe('a NoEcho Number text alone in its template is never printed', () => {
     );
     expect(leaks).toEqual([]);
     expect(bag.has(given) || isMaskOnlyPlaintext(bag, given)).toBe(false);
+  });
+});
+
+describe('a NoEcho Number text split into characters is never printed', () => {
+  it('Fn::Split by an empty delimiter, joined again', async () => {
+    lines.length = 0;
+    const t = {
+      Parameters: { S: { Type: 'Number', NoEcho: true } },
+      Conditions: {
+        C: {
+          'Fn::Equals': [
+            { 'Fn::Join': ['-', { 'Fn::Split': ['', { Ref: 'S' }] }] },
+            '0-0-1-2-3-4-5-6',
+          ],
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, { S: '00123456' }),
+      suppliedParameterTexts: { S: '00123456' },
+      recordedSecretValues: new Map(),
+    });
+    expect(verdicts).toEqual({ C: true });
+    expect(lines.some((line) => line.includes('Fn::Split'))).toBe(true);
+    expect(lines.filter((line) => /1.?2.?3.?4/.test(line))).toEqual([]);
+  });
+});
+
+describe("a plain Number parameter holding a parent stack's secret", () => {
+  it('keeps its bound number in Conditions, so the secret text is never built', async () => {
+    lines.length = 0;
+    const t = {
+      Parameters: { P: { Type: 'Number' } },
+      Conditions: {
+        Bound: { 'Fn::Equals': [{ 'Fn::Join': ['', ['x', { Ref: 'P' }]] }, 'x7'] },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const inheritedSecrets = new Map([['007', '{{resolve:secretsmanager:parent:SecretString}}']]);
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, { P: '007' }),
+      suppliedParameterTexts: { P: '007' },
+      inheritedSecrets,
+      recordedSecretValues: new Map(),
+    });
+    expect(verdicts).toEqual({ Bound: true });
+    expect(lines.filter((line) => line.startsWith('Resolved') && line.includes('007'))).toEqual([]);
   });
 });
 

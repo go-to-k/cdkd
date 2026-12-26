@@ -120,10 +120,26 @@ export function heldConditionText(
   if (context.conditionResolver === undefined || context.heldNoEcho?.own.has(name))
     return undefined;
   const text = context.heldParameterTexts?.get(name);
-  return typeof text === 'string' || text === undefined ? text : [...text];
+  if (text === undefined) return undefined;
+  const leaves = typeof text === 'string' ? [text] : [...text];
+  // A plain parameter has no secret provenance: a parent's secret in its text must stay unserved.
+  const declared = context.template.Parameters;
+  const definition = declared != null && Object.hasOwn(declared, name) ? declared[name] : undefined;
+  if (!declaresNoEcho(definition) && carriesInheritedSecret(leaves, context)) return undefined;
+  return typeof text === 'string' ? text : leaves;
 }
 
-/** `Fn::Select` reads its index by value: `selectIndexPosition` refuses `01`, CloudFormation reads 1. */
+function carriesInheritedSecret(leaves: readonly string[], context: ResolverContext): boolean {
+  const inherited = context.inheritedSecrets;
+  if (inherited === undefined || inherited.size === 0) return false;
+  const all = [...leaves, leaves.join(',')];
+  for (const plaintext of inherited.keys()) {
+    if (plaintext !== '' && all.some((leaf) => leaf.includes(plaintext))) return true;
+  }
+  return false;
+}
+
+/** Where a held text is no index (`selectIndexPosition` refuses `01`), CloudFormation reads its value. */
 export function boundValueScope(context: ResolverContext): ResolverContext {
   if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
     return context;

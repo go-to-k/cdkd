@@ -30,27 +30,17 @@ import {
 import { resolvePseudoParameter } from './functions.js';
 import { COMPOSITE_ID_SEPARATOR } from '../../provisioning/composite-id.js';
 import { ANOMALY_DETECTOR_TYPE } from '../../provisioning/anomaly-detector-id.js';
-import {
-  recordLogOnlyParameterValue,
-  recordPhysicalNameCopy,
-  SECRET_MASK,
-} from '../secret-redaction.js';
+import { recordLogOnlyParameterValue, recordPhysicalNameCopy } from '../secret-redaction.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { heldConditionText } from '../scalar-spelling.js';
-import { rememberLogTwin } from './masking.js';
 
-/** Masks a NoEcho text in debug lines at any length, also where it is joined to other text. */
-function hideTextInLog(
-  resolver: IntrinsicFunctionResolver,
-  text: string | string[],
-  context: ResolverContext
-): void {
+/**
+ * Log-only, never a log twin: `Fn::Base64` reads a twin as a secret position and records its
+ * encoding as a persisted needle. A short text is hidden by display taint instead.
+ */
+function hideTextInLog(text: string | string[], context: ResolverContext): void {
   if (context.recordedSecretValues !== undefined) {
     recordLogOnlyParameterValue(context.recordedSecretValues, text);
-  }
-  const items = Array.isArray(text) ? [...text, text.join(',')] : [text];
-  for (const item of items) {
-    if (item !== '') rememberLogTwin(resolver, context, item, SECRET_MASK);
   }
 }
 
@@ -220,7 +210,7 @@ export async function resolveRef(
     const text = heldConditionText(context, logicalId);
     // Secrets come from the bound number above: a text such as `0` must never become a mask-only
     // needle, so the text is hidden from logs only.
-    if (text !== undefined && declaresNoEcho(paramDef)) hideTextInLog(resolver, text, context);
+    if (text !== undefined && declaresNoEcho(paramDef)) hideTextInLog(text, context);
     const served = text ?? value;
     resolver.logger.debug(
       `Resolved Ref to parameter: ${logRender(resolver, logicalId, context)} resolved to ${logOperand(

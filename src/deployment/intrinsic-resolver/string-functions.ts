@@ -235,8 +235,13 @@ export async function resolveSelect(
   }
   const [index, list] = selectArgs as [unknown, unknown];
 
-  const resolvedIndex = await resolver.resolveValue(index, boundValueScope(context));
-  const position = selectIndexPosition(resolvedIndex);
+  let resolvedIndex = await resolver.resolveValue(index, context);
+  let position = selectIndexPosition(resolvedIndex);
+  const byValue = boundValueScope(context);
+  if (position === undefined && byValue !== context) {
+    resolvedIndex = await resolver.resolveValue(index, byValue);
+    position = selectIndexPosition(resolvedIndex);
+  }
   if (position === undefined) {
     const source = describeSplitValueSource(resolver, index);
     const sourceClause = source
