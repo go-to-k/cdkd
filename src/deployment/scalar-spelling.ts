@@ -11,6 +11,8 @@ import {
   type ParameterDefinition,
 } from './intrinsic-resolver/support.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
+import type { ResolverContext } from './intrinsic-resolver/context.js';
+import { isNestedRecordName } from '../state/nested-stack-name.js';
 
 export function sameScalar(a: unknown, b: unknown): boolean {
   if (a instanceof SpellingUnknownNumber || b instanceof SpellingUnknownNumber) {
@@ -109,6 +111,55 @@ export function heldParameterTexts(
     if (noEcho || kept) held.set(name, text);
   }
   return held;
+}
+
+/**
+ * The text a `Ref` serves inside Conditions for a parameter whose bound value is not its text.
+ * None for a secret: masking keys on the bound value, and a short text would become a needle.
+ */
+export function heldConditionText(
+  context: ResolverContext,
+  name: string
+): string | string[] | undefined {
+  if (
+    context.conditionResolver === undefined ||
+    context.servesBoundNumbers === true ||
+    context.heldNoEcho?.own.has(name)
+  ) {
+    return undefined;
+  }
+  const text = context.heldParameterTexts?.get(name);
+  if (text === undefined || mayHoldSecret(context, name)) return undefined;
+  return typeof text === 'string' ? text : [...text];
+}
+
+function mayHoldSecret(context: ResolverContext, name: string): boolean {
+  const declared = context.template.Parameters;
+  if (declared != null && Object.hasOwn(declared, name) && declaresNoEcho(declared[name])) {
+    return true;
+  }
+  // Not supplied: the text is the template's Default.
+  if (
+    context.suppliedParameterTexts === undefined ||
+    !Object.hasOwn(context.suppliedParameterTexts, name)
+  ) {
+    return false;
+  }
+  // A parent can pass a secret, and deploy and `cdkd diff` see different evidence of it there.
+  const { stackName } = context;
+  return (
+    context.inheritedSecrets !== undefined ||
+    stackName === undefined ||
+    isNestedRecordName(stackName)
+  );
+}
+
+/** `Fn::Select` reads its index over the bound numbers: `selectIndexPosition` refuses text like `01`. */
+export function boundValueScope(context: ResolverContext): ResolverContext {
+  if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
+    return context;
+  }
+  return { ...context, servesBoundNumbers: true };
 }
 
 /**

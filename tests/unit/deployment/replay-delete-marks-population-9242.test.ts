@@ -1,7 +1,7 @@
 /**
  * go-to-k/cdkd#9242: every replay delete is sent inside `markedReplayDelete`, and every revert
- * update carries `replayReplaceHooks`, unless an exemption below says why no record names what it
- * deletes when it is sent. A new replay arm that deletes or updates fails here until it is marked
+ * update carries `replayInUpdateRepoint(...).hooks` (#9386), unless an exemption below says why
+ * no record names what it deletes when it is sent. A new replay arm that deletes or updates fails here until it is marked
  * or exempted.
  */
 import { describe, it, expect } from 'vite-plus/test';
@@ -57,11 +57,38 @@ function insideCallTo(node: ts.Node, name: string): boolean {
   return false;
 }
 
-/** An update's context literal spreads `replayReplaceHooks(...)`. */
-function hooked(call: ts.CallExpression): boolean {
+/** Names bound to `replayInUpdateRepoint(...)`, whose `.hooks` carry `replayReplaceHooks`. */
+function repointBindings(source: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const visit = (n: ts.Node): void => {
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.initializer !== undefined &&
+      ts.isCallExpression(n.initializer) &&
+      calleeName(n.initializer) === 'replayInUpdateRepoint'
+    ) {
+      names.add(n.name.text);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(source);
+  return names;
+}
+
+/** An update's context literal spreads a repoint binding's hooks. */
+function hooked(call: ts.CallExpression, repoints: ReadonlySet<string>): boolean {
   let found = false;
   const visit = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && calleeName(n) === 'replayReplaceHooks') found = true;
+    if (
+      ts.isSpreadAssignment(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      n.expression.name.text === 'hooks' &&
+      ts.isIdentifier(n.expression.expression) &&
+      repoints.has(n.expression.expression.text)
+    ) {
+      found = true;
+    }
     ts.forEachChild(n, visit);
   };
   for (const arg of call.arguments) visit(arg);
@@ -71,6 +98,7 @@ function hooked(call: ts.CallExpression): boolean {
 function sitesOf(path: string): Sites {
   const source = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true);
   const sites: Sites = { providerDeletes: 0, deletes: 0, markedDeletes: 0, updates: 0, hookedUpdates: 0 };
+  const repoints = repointBindings(source);
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
       const callee = node.expression;
@@ -88,7 +116,7 @@ function sitesOf(path: string): Sites {
       }
       if (name === 'updateWithRollbackRetry') {
         sites.updates++;
-        if (hooked(node)) sites.hookedUpdates++;
+        if (hooked(node, repoints)) sites.hookedUpdates++;
       }
     }
     ts.forEachChild(node, visit);

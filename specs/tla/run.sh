@@ -94,6 +94,8 @@ CI_CONFIGS="$CI_CONFIGS cc-update-settle/U"
 BUG_CONFIGS="$BUG_CONFIGS cc-update-settle/U-prefix:NoFailedAppliedUpdate"
 BUG_CONFIGS="$BUG_CONFIGS cc-delete-settle/D-prefix:NoFailedAcceptedDelete cc-delete-settle/D-notfound-prefix:OkMeansGone cc-delete-settle/D-builtin-prefix:NoFailedAcceptedDelete"
 CI_CONFIGS="$CI_CONFIGS topic-recreate/T"
+CI_CONFIGS="$CI_CONFIGS in-update-replace/R"
+BUG_CONFIGS="$BUG_CONFIGS in-update-replace/R-prefix:NoUntrackedCopy"
 BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
 # lost-child-readers/CdkdLostChildReaders.tla.
 CI_CONFIGS="$CI_CONFIGS lost-child-readers/L"
@@ -335,6 +337,7 @@ module_for() {
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
     failed-create-recovery) echo CdkdFailedCreateRecovery.tla ;;
     topic-recreate) echo CdkdTopicRecreate.tla ;;
+    in-update-replace) echo CdkdInUpdateReplace.tla ;;
     lost-child-readers) echo CdkdLostChildReaders.tla ;;
     lost-resolvers) echo CdkdLostResolvers.tla ;;
     migrate-nested-outputs) echo CdkdMigrateNestedOutputs.tla ;;

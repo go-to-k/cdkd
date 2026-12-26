@@ -133,6 +133,57 @@ describe('every Conditions route reads a Number parameter as its given text (#92
     expect(pick(conditions)).toEqual(EXPECTED);
   });
 
+  it('deploy: a Number given 007 is joined as its text; a NoEcho one is no redaction needle', async () => {
+    const engine = fakeEngine({ P: '007', S: '007' });
+    const t = {
+      Parameters: { P: { Type: 'Number' }, S: { Type: 'Number', NoEcho: true } },
+      Conditions: {
+        Joined: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'P' }]] }, 'a007'] },
+        Secret: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'S' }]] }, 'a7'] },
+      },
+      Resources: {},
+    } as unknown as CloudFormationTemplate;
+    const { conditions } = await evaluateDeployConditions(engine, {
+      stackName: 'S',
+      template: t,
+      currentState: state('S'),
+      parameterValues: await engine.resolver.resolveParameters(t, { P: '007', S: '007' }),
+    });
+    expect(conditions['Joined']).toBe(true);
+    expect(conditions['Secret']).toBe(true);
+    const bag = engine.secretsRun.conditionsPassSecrets!;
+    expect([...bag.keys()].filter((plaintext) => plaintext.includes('7'))).toEqual([]);
+  });
+
+  const nestedTemplate = {
+    Parameters: { P: { Type: 'Number' } },
+    Conditions: { Bound: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'P' }]] }, 'a7'] } },
+    Resources: {},
+  } as unknown as CloudFormationTemplate;
+
+  it('diff of a nested child keeps the number of a Number its parent passed', async () => {
+    spyVerdicts();
+    const backend = { getState: async () => null } as unknown as S3StateBackend;
+    const name = 'MyStack~Child';
+    await computeStackDiff(state(name), nestedTemplate, 'us-east-1', name, backend, new DiffCalculator(), {
+      parameters: { P: '007' },
+    });
+    const all = await evaluated();
+    expect(all.length).toBeGreaterThan(0);
+    for (const verdicts of all) expect(verdicts['Bound']).toBe(true);
+  });
+
+  it("deploy of a nested child keeps the number of a Number its parent passed", async () => {
+    const engine = fakeEngine({ P: '007' });
+    const { conditions } = await evaluateDeployConditions(engine, {
+      stackName: 'MyStack~Child',
+      template: nestedTemplate,
+      currentState: state('MyStack~Child'),
+      parameterValues: await engine.resolver.resolveParameters(nestedTemplate, { P: '007' }),
+    });
+    expect(conditions['Bound']).toBe(true);
+  });
+
   it("deploy's earlier run, which binds what the earlier cdkd was given", async () => {
     const engine = new DeployEngine(
       {} as never,

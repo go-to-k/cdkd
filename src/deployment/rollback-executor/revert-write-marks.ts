@@ -12,6 +12,7 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
 export class RevertWriteMarks {
   private readonly pending = new Map<string, Set<string>>();
+  private readonly addressed = new Map<string, string>();
 
   /** Read before the replay changes `resources`. */
   constructor(ops: readonly CompletedOperation[], resources: Record<string, ResourceState>) {
@@ -30,6 +31,7 @@ export class RevertWriteMarks {
       const held = this.pending.get(op.logicalId) ?? new Set<string>();
       for (const name of names) held.add(name);
       this.pending.set(op.logicalId, held);
+      this.addressed.set(op.logicalId, record.physicalId);
     }
   }
 
@@ -52,7 +54,9 @@ export class RevertWriteMarks {
     const out = { ...resources };
     for (const [logicalId, names] of this.pending) {
       const record = Object.hasOwn(out, logicalId) ? out[logicalId] : undefined;
-      if (record !== undefined) out[logicalId] = withUnsettledProperties(record, names);
+      // A record moved to a copy a replacing revert created names a resource holding these values.
+      if (record === undefined || record.physicalId !== this.addressed.get(logicalId)) continue;
+      out[logicalId] = withUnsettledProperties(record, names);
     }
     return out;
   }

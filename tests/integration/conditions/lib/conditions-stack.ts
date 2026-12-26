@@ -75,6 +75,27 @@ export class ConditionsStack extends cdk.Stack {
       marker.cfnOptions.condition = condition;
     }
 
+    // Text built from a Number parameter is the text given ('007'), not its number (7).
+    const paddedParam = new cdk.CfnParameter(this, 'PaddedCount', { type: 'Number', default: '007' });
+    new cdk.CfnMapping(this, 'Pads', {
+      mapping: { '007': { Hit: 'text' }, '7': { Hit: 'number' } },
+    });
+    const paddedArms: Array<[string, unknown, string]> = [
+      ['PaddedJoined', cdk.Fn.join('', ['n', paddedParam.valueAsString]), 'n007'],
+      ['PaddedMapped', cdk.Fn.findInMap('Pads', paddedParam.valueAsString, 'Hit'), 'text'],
+    ];
+    for (const [name, operand, expected] of paddedArms) {
+      const condition = new cdk.CfnCondition(this, name, {
+        expression: cdk.Fn.conditionEquals(operand, expected),
+      });
+      const marker = new ssm.CfnParameter(this, `${name}Marker`, {
+        name: `/cdkd-integ/${this.stackName}/${name}`,
+        type: 'String',
+        value: expected,
+      });
+      marker.cfnOptions.condition = condition;
+    }
+
     // Create a basic bucket (always created)
     const basicBucket = new s3.Bucket(this, 'BasicBucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,

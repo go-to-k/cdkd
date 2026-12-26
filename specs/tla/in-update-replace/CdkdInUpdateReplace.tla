@@ -1,0 +1,121 @@
+------------------------- MODULE CdkdInUpdateReplace -------------------------
+(* go-to-k/cdkd#9386. A provider that replaces the resource inside its own
+   `update()` (an IAM role or managed policy renamed, an ACM certificate, an
+   API Gateway resource whose PathPart changed) creates the copy first, awaits
+   `beforeOldDelete`, then deletes the resource the record names; the caller
+   records the copy only once `update()` returns. A kill -9 after the delete
+   and before that save, then the next `cdkd deploy`: the deploy reads the
+   marked record gone, drops it and creates the resource again, while the
+   copy is live and named by no record. With an explicit name (the role
+   case) the create collides with the copy; otherwise the copy is untracked.
+   The window is the same on a deploy's in-update replacement and on a
+   rollback's in-place revert whose `update()` replaces.
+
+   Cited files (the tla-sync gate in .markgate.yml covers each):
+     src/deployment/deploy-engine/update-in-place.ts
+     src/deployment/deploy-engine/update-in-place/repoint-on-copy.ts
+     src/deployment/deploy-engine/replacement/in-update-repoint.ts
+     src/deployment/deploy-engine/replacement/delete-marker.ts
+     src/deployment/rollback-executor/in-update-repoint.ts
+     src/deployment/rollback-executor/replay-revert.ts
+     src/deployment/rollback-executor/replay-failed.ts
+     src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts
+
+   Code map:
+     Create     the provider's create of the copy (`update()`'s own create).
+     Hook       `beforeOldDelete(copy)`, one save:
+                Repoint = TRUE: replacement/in-update-repoint.ts#inUpdateRepoint saves the record
+                on the copy with the old resource listed in `supersededResources`
+                (repoint-on-copy.ts#forwardInUpdateRepoint for a deploy,
+                rollback-executor/in-update-repoint.ts#replayInUpdateRepoint for a revert);
+                Repoint = FALSE: the `destroyUnsettled` marker save naming the
+                record (delete-marker.ts#beforeOldDelete), its record still on the
+                old resource.
+     Delete     the provider's delete of the old resource; AWS takes it at once.
+     Save       the step's save after `update()` returns: the record on the
+                copy, the entry dropped (`settle`), the mark settled.
+     Kill       kill -9 after the hook's save: nothing more is written.
+     Deploy     the next deploy: destroy-unsettled.ts#reconcileDestroyUnsettled
+                drops a marked record AWS reports gone; the cleanup deletes each
+                listed copy (a gone one drops out); a resource left with no
+                record is created under the name the template declares, which
+                the copy holds.
+
+   ASSUMPTIONS: a kill between the copy's create and the hook's save is the
+   window every create has (no record yet names what it made) and is not
+   this model's; the hook's save lands (one that does not sends no delete and
+   is the unit tests'); a delete AWS takes is immediate; existence reads are
+   conclusive. `Repoint` is per call in the code: an old resource that cannot
+   be listed (`UpdateReplacePolicy: Retain`, a copy with NoEcho attributes, a
+   driver with no superseded list) takes the marker save, which is
+   `Repoint = FALSE`. An `update()` that throws after the hook keeps the
+   re-point, so the next save writes the hook's body again: the same state
+   as a kill at "delete" or "save". *)
+EXTENDS Naturals, FiniteSets
+
+CONSTANTS Repoint
+
+Copies == {"old", "copy", "re"}
+
+VARIABLES aws, rec, listed, marked, pc, collided
+
+vars == <<aws, rec, listed, marked, pc, collided>>
+
+Init ==
+  /\ aws = {"old"} /\ rec = "old" /\ listed = {} /\ marked = FALSE
+  /\ pc = "create" /\ collided = FALSE
+
+Create ==
+  /\ pc = "create"
+  /\ aws' = aws \cup {"copy"} /\ pc' = "hook"
+  /\ UNCHANGED <<rec, listed, marked, collided>>
+
+Hook ==
+  /\ pc = "hook"
+  /\ IF Repoint
+       THEN /\ rec' = "copy" /\ listed' = {"old"} /\ UNCHANGED marked
+       ELSE /\ marked' = TRUE /\ UNCHANGED <<rec, listed>>
+  /\ pc' = "delete"
+  /\ UNCHANGED <<aws, collided>>
+
+Delete ==
+  /\ pc = "delete"
+  /\ aws' = aws \ {"old"} /\ pc' = "save"
+  /\ UNCHANGED <<rec, listed, marked, collided>>
+
+Save ==
+  /\ pc = "save"
+  /\ rec' = "copy" /\ listed' = {} /\ marked' = FALSE /\ pc' = "done"
+  /\ UNCHANGED <<aws, collided>>
+
+Kill ==
+  /\ pc \in {"delete", "save"}
+  /\ pc' = "killed"
+  /\ UNCHANGED <<aws, rec, listed, marked, collided>>
+
+\* The next deploy, its template declaring the configuration the copy holds.
+Deploy ==
+  /\ pc \in {"killed", "done"}
+  /\ LET kept == IF marked /\ rec \notin aws THEN "none" ELSE rec
+         left == aws \ listed
+     IN /\ IF kept = "none"
+             THEN IF "copy" \in left
+                    THEN /\ collided' = TRUE /\ aws' = left /\ rec' = "none"
+                    ELSE /\ aws' = left \cup {"re"} /\ rec' = "re"
+                         /\ UNCHANGED collided
+             ELSE /\ aws' = left /\ rec' = kept /\ UNCHANGED collided
+  /\ listed' = {} /\ marked' = FALSE /\ pc' = "deployed"
+
+Next == Create \/ Hook \/ Delete \/ Save \/ Kill \/ Deploy
+
+Spec == Init /\ [][Next]_vars
+
+TypeOK ==
+  /\ aws \subseteq Copies /\ rec \in Copies \cup {"none"} /\ listed \subseteq Copies
+  /\ marked \in BOOLEAN /\ collided \in BOOLEAN
+  /\ pc \in {"create", "hook", "delete", "save", "done", "killed", "deployed"}
+
+\* After the next deploy, the record names every live copy and nothing collided.
+NoUntrackedCopy == pc = "deployed" => (~collided /\ aws = {rec})
+
+=============================================================================

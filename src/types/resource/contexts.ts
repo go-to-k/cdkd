@@ -1,4 +1,5 @@
 import type { SecretMasker } from '../../deployment/secret-redaction.js';
+import type { NoEchoAttributesResult } from './results.js';
 export type { SecretMasker } from '../../deployment/secret-redaction.js';
 
 /**
@@ -21,6 +22,12 @@ export interface SecretMaskingContext {
 export type DeclaredMembers = { readonly [name: string]: DeclaredNode };
 export type DeclaredNode = true | readonly DeclaredNode[] | DeclaredMembers;
 
+/** What a replacing `update()` created, as its result will name it. */
+export interface ReplacementCopy extends NoEchoAttributesResult {
+  physicalId: string;
+  attributes?: Record<string, unknown> | undefined;
+}
+
 export interface UpdateContext extends SecretMaskingContext {
   maskStackSecretNames?: ((text: string) => string) | undefined;
   desiredFromAwsReadback?: boolean;
@@ -32,8 +39,11 @@ export interface UpdateContext extends SecretMaskingContext {
    */
   beforeReplace?: ((order: 'create-first' | 'delete-first') => Promise<void>) | undefined;
 
-  /** Awaited before the old resource's delete is sent; a throw means send none. */
-  beforeOldDelete?: (() => Promise<void>) | undefined;
+  /**
+   * Awaited before the old resource's delete is sent, with the copy `update()` created; a throw
+   * means send none.
+   */
+  beforeOldDelete?: ((copy: ReplacementCopy) => Promise<void>) | undefined;
 
   declaredEmptyProperties?: ReadonlySet<string> | undefined;
 

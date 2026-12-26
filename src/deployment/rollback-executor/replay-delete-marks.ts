@@ -80,19 +80,21 @@ export function revertGate(
   };
 }
 
-/** A revert's `update()` may replace the resource, deleting the one its record names. */
+/**
+ * A revert's `update()` may replace the resource, deleting the one its record names; a
+ * create-first replacement's `beforeOldDelete` is `replayInUpdateRepoint`'s.
+ */
 export function replayReplaceHooks(
   marks: ReplayDeleteMarks | undefined,
   logicalId: string,
   onReplace?: () => void
-): Pick<UpdateContext, 'beforeReplace' | 'beforeOldDelete'> {
+): Pick<UpdateContext, 'beforeReplace'> {
   if (marks === undefined && onReplace === undefined) return {};
   return {
     beforeReplace: async (order) => {
       onReplace?.();
       if (order === 'delete-first') await marks?.beforeDelete(logicalId);
     },
-    ...(marks !== undefined && { beforeOldDelete: () => marks.beforeDelete(logicalId) }),
   };
 }
 
