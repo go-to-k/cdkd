@@ -275,11 +275,35 @@ if [ "${ADDR3_INSTANCE}" != "${INSTANCE3}" ]; then
 fi
 echo "    OK: EIP ${ALLOC3} is associated with ${INSTANCE3}"
 
-echo "==> Phase 3: destroy"
+echo "==> Phase 3: move the address to a network interface outside cdkd, then destroy (#9365)"
+STRAY_ENI="$(jq -r '.outputs.StrayInterfaceId // empty' <<<"${STATE3}")"
+if [ -z "${STRAY_ENI}" ]; then
+  echo "FAIL: could not read StrayInterfaceId from state" >&2
+  exit 1
+fi
+aws ec2 associate-address --allocation-id "${ALLOC3}" --network-interface-id "${STRAY_ENI}" \
+  --allow-reassociation --region "${REGION}" >/dev/null
+ADDR3_ENI="$(aws ec2 describe-addresses --allocation-ids "${ALLOC3}" --region "${REGION}" \
+  --query 'Addresses[0].NetworkInterfaceId' --output text)"
+if [ "${ADDR3_ENI}" != "${STRAY_ENI}" ]; then
+  echo "FAIL: EIP ${ALLOC3} is on '${ADDR3_ENI}' after the move, expected ${STRAY_ENI}" >&2
+  exit 1
+fi
+DESTROY_RC=0
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
-  --force
+  --force >"${DESTROY_LOG}" 2>&1 || DESTROY_RC=$?
+cat "${DESTROY_LOG}"
+if [ "${DESTROY_RC}" -ne 0 ]; then
+  echo "FAIL: issue #9365 — destroy exited ${DESTROY_RC} with the address on an interface cdkd did not attach it to" >&2
+  exit 1
+fi
+if ! sed $'s/\x1b\\[[0-9;]*m//g' "${DESTROY_LOG}" | grep -F "(${ALLOC3}) is still attached to a network interface" >/dev/null; then
+  echo "FAIL: issue #9365 — the destroy did not say it detached EIP ${ALLOC3} from ${STRAY_ENI}" >&2
+  exit 1
+fi
+echo "    OK: cdkd detached EIP ${ALLOC3} from ${STRAY_ENI} before release"
 assert_gone "EIP ${ALLOC3} is still allocated after the Phase 3 destroy" \
   aws ec2 describe-addresses --allocation-ids "${ALLOC3}" --region "${REGION}"
 assert_gone "VPC ${VPC3} still exists after the Phase 3 destroy" \
@@ -292,4 +316,4 @@ rm -f "${DESTROY_LOG}"
 trap - EXIT INT TERM
 
 echo ""
-echo "[verify] PASS — ec2-eip-instance-association: an EIP associated with a running instance in a non-default VPC was disassociated, released and its instance terminated on destroy (issue #6752), and under --no-wait the association waited for the instance (issue #6940)"
+echo "[verify] PASS — ec2-eip-instance-association: an EIP associated with a running instance in a non-default VPC was disassociated, released and its instance terminated on destroy (issue #6752), and under --no-wait the association waited for the instance (issue #6940); an address moved outside cdkd was detached and released (issue #9365)"

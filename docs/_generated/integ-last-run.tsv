@@ -233,7 +233,7 @@ drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph cle
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
 drift-revert-cc-sg-rule-direction	2026-12-24T12:09:00Z	PASS	240	verify.sh	rc ok, orph clean
 drift-revert-cloudfront-dependents	2026-12-25T04:34:59Z	PASS	782	verify.sh	#9260; rc ok, orph clean
-drift-revert-create-only	2026-12-15T13:42:43Z	PASS	223	verify.sh	862a2ecf9 rc ok, orph clean
+drift-revert-create-only	2026-12-26T04:34:11Z	PASS	411	verify.sh	PR for #9364 #9365 sha 19c8543ca0 us-east-1; rc ok, orph clean
 drift-revert-events-connection-basic	2026-12-11T01:01:50Z	PASS	153	verify.sh	rc ok, orph clean; #8019 07f4601d5
 drift-revert-firehose	2026-12-24T11:58:46Z	PASS	1569	verify.sh	PR #9136; rc ok, orph clean
 drift-revert-nested-write-only	2026-12-12T20:33:08Z	PASS	255	verify.sh	PR #8200 sha 2eaf3d865; rc ok, orph clean
@@ -269,7 +269,7 @@ dynamodb-table-policy-baseline	2026-12-25T21:34:03Z	PASS	997	verify.sh	PR 9330 a
 dynamodb-tableclass-switch	2026-12-23T19:00:55Z	PASS	571	verify.sh	PR #9053; rc ok, orph clean
 dynamodb-ttl-attr-change	2026-12-15T14:21:15Z	PASS	1964	verify.sh	us-east-1; destroy 0 errors, 0 orphans; dedicated bucket and versions purged
 ec2-association-replace	2026-12-22T20:41:35Z	PASS	310	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
-ec2-eip-instance-association	2026-12-22T20:44:17Z	PASS	162	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
+ec2-eip-instance-association	2026-12-26T04:23:33Z	PASS	205	verify.sh	PR for #9364 #9365 sha 19c8543ca0 us-east-1; rc ok, orph clean
 ec2-instance	2026-12-24T11:32:31Z	PASS	1202	verify.sh	PR #9136; rc ok, orph clean
 ec2-instance-fanout	2026-12-22T20:49:15Z	PASS	85	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 ec2-instance-volume-attachment-drift	2026-12-20T09:57:31Z	PASS	2119	verify.sh	rc ok, orph clean (#8714 844be5463)
@@ -540,7 +540,7 @@ nested-stack-secret	2026-12-24T04:28:09Z	PASS	422	verify.sh	PR for #9077 on the 
 nested-stack-transform	2026-12-23T18:19:29Z	PASS	160	verify.sh	#9050 shared diff walk, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
 networkmanager-nat-gateway-removal	2026-12-23T21:04:35Z	PASS	1970	verify.sh	#9041 PR #9044, us-west-2; rc ok, orph clean; RED at the merge base (refused at plan)
-nlb-eip-destroy	2026-12-25T09:57:16Z	PASS	401	verify.sh	us-east-1, PR #9306 at 72166375f4; rc ok, orph clean
+nlb-eip-destroy	2026-12-26T04:27:14Z	PASS	426	verify.sh	PR for #9364 #9365 sha 19c8543ca0 us-east-1; rc ok, orph clean
 nlb-private-link-enforcement-drift	2026-12-24T19:41:29Z	PASS	235	verify.sh	#9195: rc ok, orph clean
 nlb-quic-server-id	2026-11-29T14:39:59Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep
 nlb-source-nat	2026-12-25T09:46:08Z	PASS	405	verify.sh	us-east-1, PR #9306 at 72166375f4; rc ok, orph clean
@@ -777,7 +777,7 @@ vpc-nat-gateway	2026-12-15T22:42:56Z	PASS	2031	verify.sh	us-east-2; SDK and Clou
 vpclattice-default-name	2026-12-24T09:13:17Z	PASS	335	verify.sh	rc ok, orph clean; #9083 regression
 vpclattice-rule-update	2026-12-24T08:24:32Z	PASS	152	verify.sh	rc ok, orph clean
 vpclattice-vpc-association-sg	2026-12-24T17:53:59Z	PASS	1121	verify.sh	us-east-1, PR #9157; rc ok, orph clean
-wafv2	2026-12-05T07:34:16Z	PASS	251	verify.sh	PR #7737 sha 2e1bdc111 (#7731); rc=0, orph clean
+wafv2	2026-12-26T04:25:38Z	PASS	330	verify.sh	PR for #9364 #9365 sha 19c8543ca0 us-east-1; rc ok, orph clean
 wafv2-sets-update	2026-12-23T18:54:35Z	PASS	191	verify.sh	PR #9053; rc ok, orph clean
 wait-condition-ec2-signal	2026-11-29T11:03:31Z	PASS	292	verify.sh	rc ok, orph clean; #7208 full sweep
 wait-condition-handle	2026-11-29T12:51:34Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
