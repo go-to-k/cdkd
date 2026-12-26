@@ -18,6 +18,10 @@ This stack includes the following resources:
 ### Parameters
 - `Environment`: Environment type (Development or Production)
 - `EnableVersioning`: Whether to enable bucket versioning
+- `Replicas` (`Number`, JSON Default `0`) and `Ratio` (`Number`, Default `"1.50"`): each gates an
+  SSM parameter marker on an `Fn::Equals` against its text. CloudFormation compares the text
+  given, so `ReplicasIsZero` (`'0'`) and `RatioAsGiven` (`'1.50'`) hold and `RatioCanonical`
+  (`'1.5'`) does not (#9253)
 
 ### Conditions
 - `IsProduction`: Whether the environment is Production
