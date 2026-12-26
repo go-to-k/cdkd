@@ -146,6 +146,7 @@
         "importvalue-chain",
         "noecho-named-producer",
         "outputs-only-export",
+        "secret-split-piece",
         "shared-stackname-multi-region"
       ]
     },
