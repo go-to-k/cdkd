@@ -247,6 +247,7 @@ export function noteChildOutputs(
   const rewritten = new Map<string, SecretMove>();
   const earlier = new Map<string, SecretMove>();
   let builtAnew = false;
+  const unsent = ran?.changedNothing === true;
   // Another template may give an output of the same resources another value.
   const sameTemplate = !(change.propertyChanges ?? []).some(({ path }) => path === 'TemplateURL');
   for (const name of names) {
@@ -261,6 +262,8 @@ export function noteChildOutputs(
       keys.set(name, 'same');
     } else if (was === undefined || is === undefined) {
       keys.set(name, 'unknown');
+      // Only a run whose row a rollback put back leaves a generation the row does not name.
+      if (unsent && is !== undefined) earlier.set(name, 'unknown');
       if (passed !== undefined && ofParameters.has(keyOf(name))) rewritten.set(name, passed);
     } else if (partsOf(was)[0] !== partsOf(is)[0]) {
       const { move, rotation } = moveBetween(was, is);
@@ -278,7 +281,6 @@ export function noteChildOutputs(
       );
     }
   }
-  const unsent = ran?.changedNothing === true;
   // This row missed a run of the nested stack: the readers hold what it gave before that one.
   if (unsent && earlier.size > 0) engine.secretsRun.missedOutputMoves.set(logicalId, earlier);
   const settled =
