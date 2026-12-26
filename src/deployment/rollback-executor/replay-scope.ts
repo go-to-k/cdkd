@@ -79,6 +79,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   const started = new Set(readers.settledStarted ?? []);
   const heldKeys = new Set(readers.settledHeldKeys ?? []);
   const listed = new Set(readers.settledListed ?? []);
+  const queued = new Set(readers.settledListedQueued ?? []);
   const kept = new Set(readers.settledKept ?? []);
   const failed = new Set(readers.failedCopies ?? []);
   const kinds = new Set(
@@ -91,13 +92,15 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
             ? 'started'
             : lost.has(id)
               ? 'lost'
-              : listed.has(id)
-                ? 'listed'
-                : kept.has(id)
-                  ? 'kept'
-                  : failed.has(id)
-                    ? 'failed'
-                    : 'later'
+              : queued.has(id)
+                ? 'queued'
+                : listed.has(id)
+                  ? 'listed'
+                  : kept.has(id)
+                    ? 'kept'
+                    : failed.has(id)
+                      ? 'failed'
+                      : 'later'
     )
   );
   if (kinds.size === 1 && kinds.has('started')) {
@@ -118,6 +121,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   if (kinds.size === 1 && kinds.has('kept')) {
     return 'which this rollback keeps in state';
   }
+  if (kinds.size === 1 && kinds.has('queued')) {
+    return 'whose copy it moved off is deleted only at the end of this rollback';
+  }
   if (kinds.size === 1 && kinds.has('failed')) {
     return 'whose copy stays after its rollback step failed';
   }
@@ -129,6 +135,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
     ...(kinds.has('listed') ? ['with a copy the next deploy deletes'] : []),
     ...(kinds.has('kept') ? ['kept in state by this rollback'] : []),
+    ...(kinds.has('queued') ? ['with a moved-off copy this rollback deletes last'] : []),
     ...(kinds.has('failed') ? ['with a copy its failed rollback step kept'] : []),
   ].join(' or ');
 }

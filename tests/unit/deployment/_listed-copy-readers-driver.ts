@@ -120,6 +120,11 @@ export interface Scenario {
    */
   movedInPlace?: boolean;
   /**
+   * With `movedInPlace`: nothing is loaded, L's revert runs first, and its update leaves the id it
+   * moved off to this replay's cleanup, which lists that copy until it deletes it.
+   */
+  queuedCleanup?: boolean;
+  /**
    * With the `loaded` source: L's delete-first replacement reused id `l-1`, whose forward copy an
    * earlier run listed after re-creating L under `l-2`.
    */
@@ -244,16 +249,20 @@ export async function runScenario(sc: Scenario) {
     baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-1', ['T']) });
     live.add('l-1').add('l-2');
   } else if (sc.source === 'loaded' && sc.movedInPlace === true) {
-    ops.unshift({
+    const moved: CompletedOperation = {
       logicalId: 'L',
       changeType: 'UPDATE',
       resourceType: TYPE,
       provisionedBy: 'sdk',
       physicalId: 'l-1',
       previousState: { ...rec('l-1'), properties: { DisplayName: 'l-before' } },
-    });
+    };
+    if (sc.queuedCleanup === true) ops.push(moved);
+    else ops.unshift(moved);
     state['L'] = rec('l-1', ['T']);
-    baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-1', ['T']) });
+    if (sc.queuedCleanup !== true) {
+      baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-1', ['T']) });
+    }
     live.add('l-1');
   } else if (sc.source === 'loaded') {
     // A re-run after a first run kept L's new copy listed, its record back on the old copy.
@@ -341,7 +350,11 @@ export async function runScenario(sc: Scenario) {
     }),
     update: vi.fn(async (_l: string, physicalId: string) =>
       physicalId === 'l-1'
-        ? { physicalId: 'l-moved', wasReplaced: true }
+        ? {
+            physicalId: 'l-moved',
+            wasReplaced: true,
+            ...(sc.queuedCleanup === true && { oldPhysicalIdLeftForCleanup: true }),
+          }
         : { physicalId, wasReplaced: false }
     ),
     readCurrentState: vi.fn(async (physicalId: string) =>

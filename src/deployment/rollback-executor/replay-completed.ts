@@ -76,6 +76,7 @@ import {
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
 import { copyDeletingSteps, listedCopyReaders } from './listed-copy-readers.js';
+import { namesSameResource } from '../superseded-resources.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -296,11 +297,9 @@ export async function replayRollbackUnbound(
       ...recordedSuperseded,
     ];
     // A moved-off id this replay's cleanup still deletes is listed only until then.
-    const queued = new Set(
-      movedIdCleanups.pending.map((p) => `${p.logicalId}\0${String(p.sent.physicalId)}`)
-    );
+    const queued = movedIdCleanups.pending.filter((p) => p.superseded !== undefined);
     const rows = onlyQueued
-      ? listed.filter((row) => queued.has(`${row.logicalId}\0${String(row.state.physicalId)}`))
+      ? listed.filter((row) => queued.some((p) => namesSameResource(p.sent, row.state)))
       : listed;
     return listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords);
   }
@@ -509,7 +508,8 @@ export async function replayRollbackUnbound(
     forwardRecord: ResourceState | undefined
   ): Promise<void> => {
     const moved = noteReversalMove(revisionMoves, op, stateResources, forwardRecord);
-    if (moved === 'unmatchable') {
+    // A held reversal re-created nothing: its readers still map onto the copy it keeps.
+    if (moved === 'unmatchable' && !settledHeldIds.has(op.logicalId)) {
       const readers = Object.entries(stateResources)
         .filter(
           ([id, record]) =>

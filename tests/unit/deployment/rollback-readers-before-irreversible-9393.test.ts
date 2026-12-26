@@ -114,6 +114,8 @@ describe('a delete-first reversal under a kept chain (#9393)', () => {
           "not reversing the replacement of A: T, which this rollback keeps in state, still uses its new resource (a-new), which this reversal cannot keep, so it is left as the deploy made it. Run 'cdkd deploy S' to re-converge it."
         )
       );
+      // A was never re-created: no warning says it was.
+      expect(run.warnings.filter((w) => w.includes('Rollback re-created A'))).toEqual([]);
     });
   }
 
@@ -220,6 +222,27 @@ describe('a reversal held for a copy that stays (#9393)', () => {
     expect(run.result.failures).toBe(0);
     expect(run.warnings).toContainEqual(
       expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
+    );
+  });
+
+  it('keeps the journal over a copy this replay still deletes, so a re-run reverses it', async () => {
+    const run = await runScenario({
+      arm: 'inline',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      deleteFirst: true,
+      movedInPlace: true,
+      queuedCleanup: true,
+    });
+    expect(run.steps).toEqual(['L:all', 'T:all']);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+    expect(run.deleted).toContain('l-1');
+    expect(run.result.failures).toBe(1);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining(
+        'Not reversing the replacement of T: L, whose copy it moved off is deleted only at the end of this rollback'
+      )
     );
   });
 
