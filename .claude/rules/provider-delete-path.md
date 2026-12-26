@@ -34,15 +34,15 @@ A thrown failure that is not the resource's own not-found but may spell a needle
 
 ## Recursion and delegation
 
-`NestedStackProvider.delete` returns `skipped` on `interrupted` or a child skip a record holds, and THROWS on `errorCount > 0` (an attempted-and-failed child fails the parent's row). On a `stackDestroy`, journaled-orphan-only skips: `deleted` + `leftInPlace`, count via `childUnaddressed` (#4738). The child name is template-controlled, so the throw avoids the already-deleted needles (`deleteSkippedMessage` lists them) AND is `markNonRetryable` (#1889). Its remedy must name the CHILD's state file.
+`NestedStackProvider.delete` returns `skipped` on `interrupted` or a child skip a record holds, and THROWS on `errorCount > 0` (a failed child fails the parent's row). On a `stackDestroy`, journaled-orphan-only skips: `deleted` + `leftInPlace`, count via `childUnaddressed` (#4738). The child name is template-controlled, so the throw avoids the already-deleted needles (`deleteSkippedMessage` lists them) AND is `markNonRetryable` (#1889). Its remedy must name the CHILD's state file.
 
-A DELEGATING delete must `return await`. A REPLACE inside `update()` splits on ORDERING: create-then-delete cannot abort, so warns in orphan wording and reports `partial`; delete-then-create must ABORT before creating the replacement, on BOTH the skip and the throw arm.
+A DELEGATING delete must `return await`. A REPLACE inside `update()` splits on ORDERING: create-then-delete cannot abort: it warns in orphan wording and reports `partial`, or under `retainOldOnReplace` returns once the copy exists (#9397); delete-then-create ABORTS before creating, on both arms.
 
 Never interpolate a provider-supplied `reason` into a thrown message: `retryable-errors.ts` classifies by SUBSTRING, so `does not exist` or `Rate exceeded` in it burns the backoff. Interpolate the TEMPLATE logical id only, and `markNonRetryable` it.
 
 ## Skip quality
 
-- **EXHAUST every addressable source before skipping.** A skip keeps the record, warns, exits 2 and repeats forever, so reading ONE source is a defect wherever a second holds the value. Order sources by what was DEPLOYED.
+- **EXHAUST every addressable source before skipping.** A skip keeps the record and repeats every run, so reading ONE source is a defect wherever a second holds the value. Order sources by what was DEPLOYED.
 - **Validate a fallback source, or it is worse than the skip.** Apply the `typeof === 'string'` guard to BOTH sources: a truthy non-string coerces and can SUCCEED against the wrong resource. Check its REGION: a provider holds ONE client, so a cross-region ARN gets `ResourceNotFoundException`, which the idempotent arm reads as DELETED.
 - **A guard that admits a record must open a path that DOES something.** A record reaching a body whose every branch is skipped returns `undefined`, i.e. DELETED: trace it to an AWS call, with the SAME truthiness spelling as the branches downstream.
 - **A skip warning's remedy must be true on the path taken.** "Repair state.json and re-run" holds only where the record is kept (destroy, template-removal DELETE), not on a replacement or rollback one. Name `cdkd state orphan` via `stateOrphanRecordRemedy` (#4602).

@@ -15,6 +15,7 @@ import { currentLogLineMasker } from '../utils/log-line-masker.js';
 import {
   type RecordedSecretValues,
   carryLogOnlyValues,
+  containsRecordedSecret,
   createUnionSecretMasker,
   hasMaskableValues,
   maskSecretsInText,
@@ -52,6 +53,15 @@ export function secretNameNeedlesOf(
   const mask = (text: string): string => (bag === undefined ? text : maskSecretsInText(text, bag));
   const unresolved = (value: string): boolean =>
     value.includes('{{resolve:') || value === SECRET_MASK;
+  const embedded = options === undefined ? secrets : options.embedded;
+  const embeddedBag = embedded !== undefined && hasMaskableValues(embedded) ? embedded : undefined;
+  // A resolved name hides a secret under MIN_NEEDLE_LENGTH from `mask`: the record's own bag
+  // answers whether it embeds one, at any length.
+  const derivedFromSecret = (raw: unknown): raw is string =>
+    isSecretDerivedValue(raw, mask) ||
+    (typeof raw === 'string' &&
+      embeddedBag !== undefined &&
+      containsRecordedSecret([embeddedBag], raw));
   const named = {
     resourceType: record?.resourceType,
     properties: record?.properties,
@@ -62,14 +72,13 @@ export function secretNameNeedlesOf(
     if (typeof needle === 'string' && needle !== '') needles.add(needle);
   };
   for (const [raw, derived] of secretDerivedNamePairs({ ...named, physicalIds: [] })) {
-    if (typeof raw === 'string' && !unresolved(raw) && isSecretDerivedValue(raw, mask))
-      add(derived);
+    if (typeof raw === 'string' && !unresolved(raw) && derivedFromSecret(raw)) add(derived);
   }
   for (const [raw, spelling] of secretDerivedNamePairs({
     ...named,
     physicalIds: [physicalId ?? 'cdkd-no-physical-id-yet'],
   })) {
-    if (!isSecretDerivedValue(raw, mask)) continue;
+    if (!derivedFromSecret(raw)) continue;
     if (unresolved(raw)) {
       if (physicalId === undefined) continue;
       add(spelling);
@@ -85,8 +94,6 @@ export function secretNameNeedlesOf(
       : undefined;
   if (physicalId !== undefined && isSecretDerivedValue(path, mask)) add(physicalId);
   add(secretPhysicalIdSegment(record?.resourceType, physicalId));
-  const embedded = options === undefined ? secrets : options.embedded;
-  const embeddedBag = embedded !== undefined && hasMaskableValues(embedded) ? embedded : undefined;
   if (embeddedBag !== undefined && physicalId !== undefined) {
     for (const needle of printingCorpusOf(embeddedBag).keys()) {
       if (

@@ -7,6 +7,9 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { replacementHarness, type Harness } from './_replacement-delete-harness.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
+import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
+import { keepRetainedInUpdateOld } from '../../../src/deployment/deploy-engine/update-in-place/retain-on-replace.js';
 
 const printed = vi.hoisted(() => ({
   info: [] as string[],
@@ -123,8 +126,51 @@ describe("a provider's own create-first replacement under UpdateReplacePolicy: R
     expect(h.order).not.toContain('delete Link-a');
     expect(h.live.has('Link-a')).toBe(true);
     expect(state.resources['Link']!.physicalId).toBe('Link-b');
-    expect(completedOperations.find((o) => o.logicalId === 'Link')!.oldResourceMaySurvive).toBe(
-      'kept'
+    const op = completedOperations.find((o) => o.logicalId === 'Link')!;
+    expect(op.oldResourceMaySurvive).toBe('kept');
+    // Reported once, as the provider's survivor: never also as a Retain one.
+    expect(op.oldResourceRetained).toBe(false);
+    expect(printed.warn.join('\n')).not.toContain('UpdateReplacePolicy: Retain');
+  });
+
+  it('a delete-first replacement under Retain is not reported kept: its old resource is gone', async () => {
+    const { state, completedOperations } = await h.deploy({
+      entry: 'provider-delete-first',
+      updateReplacePolicy: 'Retain',
+    });
+    expect(h.order).toContain('delete Link-a');
+    expect(state.resources['Link']!.physicalId).toBe('Link-b');
+    expect(completedOperations.find((o) => o.logicalId === 'Link')!.oldResourceRetained).toBe(
+      false
     );
+    expect(printed.warn.join('\n')).not.toContain('UpdateReplacePolicy: Retain');
+  });
+});
+
+describe('keepRetainedInUpdateOld (#9397)', () => {
+  const old = { physicalId: 'old-id', resourceType: 'AWS::IAM::Role' } as ResourceState;
+  const engine = () => ({
+    replacementRun: new ReplacementRunState(),
+    logger: { warn: vi.fn() } as never,
+  });
+
+  it('keeps an old resource the replacement moved off', async () => {
+    const e = engine();
+    await keepRetainedInUpdateOld(e, 'R', old, { physicalId: 'new-id', wasReplaced: true });
+    expect(e.replacementRun.retainedOldOnReplacement.has('R')).toBe(true);
+  });
+
+  const notKept: Array<[string, Parameters<typeof keepRetainedInUpdateOld>[3]]> = [
+    ['an update in place', { physicalId: 'old-id', wasReplaced: false }],
+    ['a replacement under the same id', { physicalId: 'old-id', wasReplaced: true }],
+    [
+      "the provider's own partial survivor",
+      { physicalId: 'new-id', wasReplaced: true, outcome: 'partial', reason: 'not deleted' },
+    ],
+  ];
+  it.each(notKept)('keeps nothing for %s', async (_name, result) => {
+    const e = engine();
+    await keepRetainedInUpdateOld(e, 'R', old, result);
+    expect(e.replacementRun.retainedOldOnReplacement.size).toBe(0);
   });
 });

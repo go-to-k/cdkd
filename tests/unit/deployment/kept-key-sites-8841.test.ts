@@ -60,7 +60,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/recreate-target-readers.ts': 1,
   'src/deployment/refused-in-place-updates.ts': 2,
   'src/deployment/replace-resource-targets.ts': 1,
-  'src/deployment/rollback-executor/in-update-repoint.ts': 3,
+  'src/deployment/rollback-executor/in-update-repoint.ts': 4,
   'src/deployment/rollback-executor/journaled-orphans/success-rule.ts': 1,
   'src/deployment/rollback-executor/messages.ts': 2,
   'src/deployment/rollback-executor/orphan-identity.ts': 1,

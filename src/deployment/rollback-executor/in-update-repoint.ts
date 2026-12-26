@@ -40,8 +40,8 @@ export interface ReplayInUpdateRepointInput {
 
 /** A revert's `update()` hooks, re-pointing the record at the copy before the old one's delete. */
 export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
-  hooks: Pick<UpdateContext, 'beforeReplace' | 'beforeOldDelete'>;
-  repoint: InUpdateRepoint;
+  hooks: Pick<UpdateContext, 'beforeReplace' | 'beforeOldDelete' | 'retainOldOnReplace'>;
+  repoint: RevertRepoint;
 } {
   const { logicalId, stateResources, current, ctx } = input;
   const marks = ctx.deleteMarks;
@@ -96,34 +96,54 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
     unsaved: (error) => replacementMarkerUnsaved('rollback', input.stackName, logicalId, error),
   });
   const retains = rollbackRetainsNewResource(current);
+  const replaceHooks = replayReplaceHooks(marks, logicalId, input.onReplace);
+  let createdFirst = false;
   return {
     hooks: {
-      ...replayReplaceHooks(marks, logicalId, input.onReplace),
-      ...(retains && { retainOldOnReplace: true }),
+      ...replaceHooks,
+      ...(retains && {
+        retainOldOnReplace: true,
+        beforeReplace: async (order: 'create-first' | 'delete-first') => {
+          createdFirst = order === 'create-first';
+          await replaceHooks.beforeReplace?.(order);
+        },
+      }),
       // With neither a marker, a superseded list nor a Retain refusal, the hook would do nothing.
       ...((marks !== undefined || record !== undefined || retains) && {
         beforeOldDelete: (copy: ReplacementCopy) => repoint.beforeOldDelete(copy),
       }),
     },
-    repoint: retains ? keepingRetained(repoint, logicalId, current) : repoint,
+    repoint: retains ? keepingRetained(repoint, logicalId, current, () => createdFirst) : repoint,
   };
+}
+
+type RevertResult = ResourceUpdateResult | undefined;
+
+/** The re-point a revert's send goes through; its result is the provider's update result. */
+export interface RevertRepoint extends Pick<InUpdateRepoint, 'beforeOldDelete' | 'settle'> {
+  settling(sent: Promise<RevertResult>): Promise<RevertResult>;
+  around<A extends unknown[]>(
+    send: (...args: A) => Promise<RevertResult>
+  ): (...args: A) => Promise<RevertResult>;
 }
 
 /** `UpdateReplacePolicy: Retain` on the record the revert replaced keeps that resource, untracked. */
 function keepingRetained(
   repoint: InUpdateRepoint,
   logicalId: string,
-  current: ResourceState
-): InUpdateRepoint {
-  const kept = async <T>(value: T): Promise<T> => {
-    const result = value as ResourceUpdateResult | undefined;
+  current: ResourceState,
+  createdFirst: () => boolean
+): RevertRepoint {
+  // A delete-first replacement already deleted the record's resource: nothing is kept.
+  const kept = async (result: RevertResult): Promise<RevertResult> => {
     if (
+      !createdFirst() ||
       result === undefined ||
       result.wasReplaced !== true ||
       result.physicalId === current.physicalId ||
       result.outcome === 'partial'
     ) {
-      return value;
+      return result;
     }
     await keepRetainedAccessKeys(current.resourceType, logicalId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(logicalId, current);
@@ -134,7 +154,7 @@ function keepingRetained(
         `UpdateReplacePolicy: Retain kept the ${current.resourceType} ` +
         `(${displayPhysicalId(current.resourceType, current.physicalId)}) this rollback ` +
         `replaced; it is live and no longer tracked by cdkd`,
-    } as T;
+    };
   };
   return {
     ...repoint,

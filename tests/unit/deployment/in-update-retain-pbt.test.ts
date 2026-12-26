@@ -1,8 +1,10 @@
 /**
  * Property twin of `specs/tla/in-update-replace`'s RetainKeepsOld (go-to-k/cdkd#9397): whatever the
- * template's `UpdateReplacePolicy`, whether the provider honours `retainOldOnReplace`, and whether
- * the old delete fails, a provider's own create-first replacement under `Retain` sends no delete of
- * the old resource; under any other policy it sends one. The record always names the copy.
+ * template's `UpdateReplacePolicy`, the replacement's order, whether the provider honours
+ * `retainOldOnReplace`, and whether the old delete fails, a provider's own create-first replacement
+ * under `Retain` sends no delete of the old resource and journals it retained only when the
+ * provider kept it; under any other policy it sends one, and a delete-first one is never reported
+ * retained. The record always names the copy.
  * Replay a failure with the `{ seed, path, endOnFailure: true }` fast-check prints.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
@@ -66,22 +68,37 @@ describe('RetainKeepsOld, over policy x provider x delete outcome (#9397)', () =
     await fc.assert(
       fc.asyncProperty(
         fc.constantFrom('Retain', 'Delete', 'Snapshot', undefined),
+        fc.constantFrom('provider-create-first', 'provider-delete-first'),
         fc.boolean(),
         fc.boolean(),
-        async (policy, ignoresRetain, deleteFails) => {
+        async (policy, entry, ignoresRetain, deleteFails) => {
           const h = replacementHarness();
           h.ignoresRetain = ignoresRetain;
           if (deleteFails) {
             h.deleteFails.set('Link-a', () => new Error('InternalFailure: the delete failed'));
           }
-          const { state } = await h.deploy({
-            entry: 'provider-create-first',
-            ...(policy !== undefined && { updateReplacePolicy: policy }),
-          });
+          let state;
+          let completedOperations;
+          try {
+            ({ state, completedOperations } = await h.deploy({
+              entry,
+              ...(policy !== undefined && { updateReplacePolicy: policy }),
+            }));
+          } catch (error) {
+            // A delete-first replacement whose delete fails stops before its create.
+            expect(entry === 'provider-delete-first' && deleteFails, String(error)).toBe(true);
+            return;
+          }
           expect(state.resources['Link']!.physicalId).toBe('Link-b');
-          if (policy === 'Retain') {
+          const retained = completedOperations.find((o) => o.logicalId === 'Link')!;
+          if (entry === 'provider-delete-first') {
+            // #9407: the delete-first providers delete under Retain too, and nothing is kept.
+            expect(h.order).toContain('delete Link-a');
+            expect(retained.oldResourceRetained).toBe(false);
+          } else if (policy === 'Retain') {
             expect(h.order).not.toContain('delete Link-a');
             expect(h.live.has('Link-a')).toBe(true);
+            expect(retained.oldResourceRetained).toBe(!ignoresRetain);
           } else {
             expect(h.order).toContain('delete Link-a');
             expect(h.live.has('Link-a')).toBe(deleteFails);

@@ -13,6 +13,7 @@ import {
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { RevertWriteMarks } from '../../../src/deployment/rollback-executor/revert-write-marks.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
+import { CcCreateKeys } from '../../../src/deployment/cc-create-keys.js';
 import type { UpdateContext } from '../../../src/types/resource.js';
 import { driver, namedIds, nextDeploy, rec, OLD, TYPE } from './_replay-kill-driver.js';
 
@@ -82,6 +83,56 @@ function replacing(
     }
   );
 }
+
+/** As the delete-first providers do: delete the record's resource, then create the copy. */
+function deletingFirst(d: ReturnType<typeof driver>, live: Set<string>) {
+  const provider = d.provider as typeof d.provider & { update?: unknown };
+  provider.update = vi.fn(
+    async (
+      logicalId: string,
+      physicalId: string,
+      _type: string,
+      desired: Record<string, unknown>,
+      previous: Record<string, unknown>,
+      context?: UpdateContext
+    ) => {
+      if (desired['DisplayName'] === previous['DisplayName']) {
+        return { physicalId, wasReplaced: false, attributes: {} };
+      }
+      await context?.beforeReplace?.('delete-first');
+      await d.provider.delete(logicalId, physicalId);
+      live.add(COPY);
+      return { physicalId: COPY, attributes: { TopicArn: COPY }, wasReplaced: true };
+    }
+  );
+}
+
+function capturingWarnings(d: ReturnType<typeof driver>): string[] {
+  const warned: string[] = [];
+  const logger = {
+    ...d.ctx.logger,
+    warn: (message: string) => {
+      warned.push(message);
+    },
+    child: () => logger,
+  } as unknown as typeof d.ctx.logger;
+  d.ctx.logger = logger;
+  return warned;
+}
+
+const retainedRecord = () =>
+  rec(OLD, { properties: { DisplayName: 'after' }, updateReplacePolicy: 'Retain' });
+
+const failedRevertOp = (): FailedOperation =>
+  ({
+    logicalId: 'Topic',
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    provisionedBy: 'sdk',
+    physicalId: OLD,
+    previousState: rec(OLD, { properties: { DisplayName: 'before' } }),
+    attemptedProperties: { DisplayName: 'after' },
+  }) as FailedOperation;
 
 describe('a killed revert whose update() replaces create-first leaves every copy named (#9386)', () => {
   it('the body saved before the delete names the copy and lists the old resource', async () => {
@@ -230,20 +281,12 @@ describe('a killed revert whose update() replaces create-first leaves every copy
 
   it('a record kept on replacement (UpdateReplacePolicy: Retain) keeps the old resource (#9397)', async () => {
     const live = new Set([OLD]);
-    const warned: string[] = [];
-    const d = driver(live, {
-      Topic: rec(OLD, { properties: { DisplayName: 'after' }, updateReplacePolicy: 'Retain' }),
-    });
-    const logger = {
-      ...d.ctx.logger,
-      warn: (message: string) => {
-        warned.push(message);
-      },
-      child: () => logger,
-    } as unknown as typeof d.ctx.logger;
-    d.ctx.logger = logger;
+    const d = driver(live, { Topic: retainedRecord() });
+    const warned = capturingWarnings(d);
+    const retained = vi.spyOn(CcCreateKeys.prototype, 'retain');
     replacing(d, live);
     const result = await d.run([revertOp()]);
+    expect(retained).toHaveBeenCalledWith('Topic', expect.objectContaining({ physicalId: OLD }));
     expect(result.failures).toBe(0);
     expect(d.provider.delete).not.toHaveBeenCalled();
     expect(live).toEqual(new Set([OLD, COPY]));
@@ -257,13 +300,48 @@ describe('a killed revert whose update() replaces create-first leaves every copy
 
   it('a provider ignoring the Retain flag reaches a delete guard and sends no delete', async () => {
     const live = new Set([OLD]);
-    const d = driver(live, {
-      Topic: rec(OLD, { properties: { DisplayName: 'after' }, updateReplacePolicy: 'Retain' }),
-    });
+    const d = driver(live, { Topic: retainedRecord() });
+    const warned = capturingWarnings(d);
     replacing(d, live, false, true);
-    await d.run([revertOp()]);
+    const result = await d.run([revertOp()]);
+    expect(result.failures).toBe(0);
     expect(d.provider.delete).not.toHaveBeenCalled();
     expect(live.has(OLD)).toBe(true);
+    // The provider's own partial reason stands; the Retain survivor is not reported twice.
+    expect(warned.join('\n')).toContain('partial (not deleted)');
+    expect(warned.join('\n')).not.toContain('Retain kept the');
+  });
+
+  it('a delete-first replacement under Retain reports nothing kept: the old resource is gone', async () => {
+    const live = new Set([OLD]);
+    const d = driver(live, { Topic: retainedRecord() });
+    const warned = capturingWarnings(d);
+    const retained = vi.spyOn(CcCreateKeys.prototype, 'retain');
+    deletingFirst(d, live);
+    expect((await d.run([revertOp()])).failures).toBe(0);
+    expect(d.deleted).toEqual([OLD]);
+    expect(warned.join('\n')).not.toContain('Retain kept the');
+    expect(retained).not.toHaveBeenCalled();
+    expect(d.store.saved.resources['Topic']?.physicalId).toBe(COPY);
+  });
+
+  it("a failed update's revert (`--revert-failed`) under Retain keeps the old resource too", async () => {
+    const live = new Set([OLD]);
+    const state = { Topic: retainedRecord() };
+    const d = driver(live, state);
+    const warned = capturingWarnings(d);
+    replacing(d, live);
+    const result = await replayFailedOperations([failedRevertOp()], state, 'S', d.ctx, {
+      afterOp: () => d.saveAgain(),
+      ...segmentCleanupOptions(false, d.pending, d.base),
+    });
+    expect(result.failures).toBe(0);
+    expect(d.provider.delete).not.toHaveBeenCalled();
+    expect(live).toEqual(new Set([OLD, COPY]));
+    expect(state.Topic.physicalId).toBe(COPY);
+    expect(warned.join('\n')).toContain(
+      `UpdateReplacePolicy: Retain kept the ${TYPE} (${OLD}) this rollback replaced`
+    );
   });
 
   it('a record replaced under Delete or Snapshot still deletes its old copy', async () => {

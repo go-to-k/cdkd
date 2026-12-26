@@ -939,8 +939,9 @@ run_in_update_retain() { # usage: run_in_update_retain retain
     echo "FAIL: in-update-$1: IuRole was not replaced inside its provider's update(), so this arm proves nothing" >&2
     exit 1
   fi
-  if grep -qF -e "${IU_V2_NAME}" -e "${IU_V1_NAME}" <<<"${line}"; then
-    echo "FAIL: in-update-$1: the provider's replacement line prints a secret-derived role name (#9403)" >&2
+  # Every line of the deploy, the provider's and the engine's: both names come from a 2-char secret.
+  if grep -nF -e "${IU_V2_NAME}" -e "${IU_V1_NAME}" <<<"$(strip_ansi "${log}")" >&2; then
+    echo "FAIL: in-update-$1: the deploy prints a secret-derived role name (#9403), lines above" >&2
     exit 1
   fi
   line="$(grep -F "${IU_ID} has UpdateReplacePolicy: Retain" <<<"$(strip_ansi "${log}")" || true)"
@@ -952,7 +953,11 @@ run_in_update_retain() { # usage: run_in_update_retain retain
     echo "FAIL: in-update-$1: the Retain line's wording changed, update this arm: ${line}" >&2
     exit 1
   fi
-  v1_after="$(iu_role_id "${IU_V1_NAME}")" || { echo "FAIL: in-update-$1: ${IU_V1_NAME} was deleted under UpdateReplacePolicy: Retain" >&2; exit 1; }
+  if gone_probe aws iam get-role --role-name "${IU_V1_NAME}"; then
+    echo "FAIL: in-update-$1: ${IU_V1_NAME} was deleted under UpdateReplacePolicy: Retain" >&2
+    exit 1
+  fi
+  v1_after="$(iu_role_id "${IU_V1_NAME}")" || { echo "FAIL: in-update-$1: ${IU_V1_NAME} unreadable after the rename" >&2; return 1; }
   [ "${v1_after}" = "${v1_before}" ] \
     || { echo "FAIL: in-update-$1: ${IU_V1_NAME} was created again (${v1_before} -> ${v1_after})" >&2; exit 1; }
   iu_role_id "${IU_V2_NAME}" >/dev/null || { echo "FAIL: in-update-$1: ${IU_V2_NAME} unreadable after the rename" >&2; return 1; }

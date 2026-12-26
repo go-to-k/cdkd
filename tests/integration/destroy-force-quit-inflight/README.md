@@ -143,8 +143,8 @@ Then the in-update arm runs again under `UpdateReplacePolicy: Retain` (issue
 [#9397](https://github.com/go-to-k/cdkd/issues/9397)): with a fresh secret holding
 `v1` it deploys `IuRole` with `CDKD_TEST_IN_UPDATE_RETAIN=true`, sets the secret
 to `v2` and deploys the renamed template under `--verbose`. The provider's
-replacement line must print and must name neither role (the two-character
-secret only the bound bags can find, issue
+replacement line must print, and no line of that deploy may name either role
+(the two-character secret only the operation's own bags can find, issue
 [#9403](https://github.com/go-to-k/cdkd/issues/9403)); the deploy must warn that
 the old role is retained; `...-iu-role-v1` must keep its `RoleId`; and
 `state.json` must record `IuRole` as `...-iu-role-v2` with no superseded entry or

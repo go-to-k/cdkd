@@ -20,6 +20,8 @@ import { glueOperationSinks } from '../../../src/provisioning/providers/glue/nam
 import { lambdaOperationSinks } from '../../../src/provisioning/providers/lambda-function/shared.js';
 import { SecretsManagerSecretProvider } from '../../../src/provisioning/providers/secretsmanager-secret-provider.js';
 import type { MaskedLogSinks, MaskerFn } from '../../../src/provisioning/masked-retry-logger.js';
+import { secretNameNeedlesOf } from '../../../src/deployment/secret-name-needles.js';
+import { holdsSecretDerivedLeaf } from '../../../src/provisioning/cloud-control/id-log.js';
 
 vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({}),
@@ -104,28 +106,71 @@ const sources = readdirSync(join(repo, 'src'), { recursive: true, encoding: 'utf
     path: relative(repo, join(repo, 'src', file)).split(sep).join('/'),
     text: readFileSync(join(repo, 'src', file), 'utf8'),
   }))
-  .filter((file) => file.text.includes('withDerivedNameMasks('));
+  .filter((file) => file.path !== 'src/provisioning/masked-retry-logger.ts');
 
-describe('the builders filtering their own pairs see a sub-floor secret too (#9403 class)', () => {
-  it('every source picking pairs beside withDerivedNameMasks asks isSecretDerivedName', () => {
-    expect(sources.length).toBeGreaterThanOrEqual(30);
-    const picking = sources
-      .filter((file) => file.path !== 'src/provisioning/masked-retry-logger.ts')
-      .filter((file) => file.text.includes('isSecretDerivedName('))
-      .map((file) => file.path)
-      .sort();
-    expect(picking).toEqual([
+/**
+ * Every caller of the value predicate, by role. A log-needle choice must also see a sub-floor
+ * secret (`isSecretDerivedName`, or the record's own bag); a decision must not widen to it.
+ */
+const VALUE_PREDICATE_CALLERS: Record<string, string> = {
+  'src/deployment/secret-name-needles.ts': 'log needles, with containsRecordedSecret over the own bag',
+  'src/provisioning/cloud-control/id-log.ts': 'decides what a CC readback records (deploy-only key)',
+  'src/provisioning/providers/emr-cluster/update.ts': 'decides a resize match',
+  'src/provisioning/providers/iam-role/update.ts': 'decides whether a Path change is a secret rotation',
+  'src/provisioning/providers/scheduler-schedule/shared.ts': 'decides a recorded group name',
+  'src/provisioning/providers/scheduler-schedule/update.ts': 'decides a group move',
+  'src/provisioning/secret-reference-immutable.ts': 'decides an immutable-name guard',
+};
+
+describe('every derived-name needle choice sees a sub-floor secret too (#9403 class)', () => {
+  it('derived-name pairs reach withDerivedNameMasks from at least 30 sources', () => {
+    expect(sources.filter((f) => f.text.includes('withDerivedNameMasks(')).length).toBeGreaterThanOrEqual(30);
+  });
+
+  it('every caller of isSecretDerivedValue is classified; the needle choosers ask isSecretDerivedName', () => {
+    expect(
+      sources.filter((f) => f.text.includes('isSecretDerivedValue(')).map((f) => f.path).sort()
+    ).toEqual(Object.keys(VALUE_PREDICATE_CALLERS).sort());
+    expect(
+      sources.filter((f) => f.text.includes('isSecretDerivedName(')).map((f) => f.path).sort()
+    ).toEqual([
+      'src/provisioning/cloud-control/id-log.ts',
       'src/provisioning/providers/glue/names.ts',
       'src/provisioning/providers/lambda-function/shared.ts',
       'src/provisioning/providers/secretsmanager-secret-provider.ts',
     ]);
-    // The one value predicate left beside the helper decides a Path, not a log needle.
+  });
+
+  it("the engine's secret-named record needles take a name built from a sub-floor secret", () => {
+    const own = new Map([['v2', REF]]);
+    const needles = secretNameNeedlesOf(
+      'IuRole',
+      {
+        resourceType: 'AWS::IAM::Role',
+        physicalId: 'stack-iu-role-v2',
+        properties: { RoleName: 'stack-iu-role-v2' },
+      },
+      own,
+      { embedded: own }
+    );
+    expect([...(needles ?? [])]).toContain('stack-iu-role-v2');
+    // A stack-wide value outside the record's own bag is no evidence, as before.
     expect(
-      sources
-        .filter((file) => file.path !== 'src/provisioning/masked-retry-logger.ts')
-        .filter((file) => file.text.includes('isSecretDerivedValue('))
-        .map((file) => file.path)
-    ).toEqual(['src/provisioning/providers/iam-role/update.ts']);
+      secretNameNeedlesOf(
+        'IuRole',
+        { resourceType: 'AWS::IAM::Role', physicalId: 'role-v2', properties: { RoleName: 'role-v2' } },
+        own,
+        { embedded: undefined }
+      )
+    ).toBeUndefined();
+  });
+
+  it('a Cloud Control id is withheld for a desired leaf embedding a sub-floor secret', () => {
+    const bag = new Map([['q7', REF]]);
+    withCurrentResourceSecrets(bag, () => {
+      expect(holdsSecretDerivedLeaf({ Name: 'name-q7' }, createSecretMasker(bag))).toBe(true);
+      expect(holdsSecretDerivedLeaf({ Name: 'name-zz' }, createSecretMasker(bag))).toBe(false);
+    });
   });
 
   it.each(FILTERING_BUILDERS)('%s', (_name, build) => {

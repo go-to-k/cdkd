@@ -371,6 +371,7 @@ export async function updateInPlace(
   let attempts = 0;
   // The marker save failed, so the provider sent no delete of its old copy.
   let oldDeleteWithheld = false;
+  let replacedOrder: 'create-first' | 'delete-first' | undefined;
   const repoint = forwardInUpdateRepoint(engine, {
     ...{ logicalId, resourceType, stackName, currentResource, stateResources, resolvedProps },
     ...{ dependencies, template, typedPayloadLeaves, updateReplacePolicy, inlinePolicyClaimed },
@@ -417,6 +418,7 @@ export async function updateInPlace(
               maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
               expectedRegion: engine.stackRegion,
               beforeReplace: async (order) => {
+                replacedOrder = order;
                 accepted.stop();
                 replacing = true;
                 await clearForReplacement(attempts === 1);
@@ -489,7 +491,7 @@ export async function updateInPlace(
         result.oldResourceSurvivor === 'kept' || oldDeleteWithheld ? 'kept' : 'unconfirmed'
       );
     }
-    if (updateReplacePolicy === 'Retain') {
+    if (updateReplacePolicy === 'Retain' && replacedOrder === 'create-first') {
       await keepRetainedInUpdateOld(engine, logicalId, currentResource, result);
     }
     result = withoutInjectedRemovals(result, removal.injected);

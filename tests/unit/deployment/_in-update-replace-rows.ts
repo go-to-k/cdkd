@@ -87,4 +87,3 @@ export const ROWS: Record<string, Row> = {
     previous: { RestApiId: 'api', ParentId: 'root', PathPart: 'a' },
   },
 };
-
