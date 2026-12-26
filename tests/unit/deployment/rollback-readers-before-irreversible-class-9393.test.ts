@@ -180,8 +180,8 @@ describe('no copy a rollback keeps reads a new copy it deleted (#9393)', () => {
               (arm === 'inline' ||
                 (arm === 'renamed' && (deleteFirst || listability === 'unlistable')));
             expect(brokenReads(run)).toEqual(residual ? ['l-new -> t-new'] : []);
-            expect(run.warnings.filter((w) => w.includes('which this rollback deleted'))).toEqual(
-              residual ? [expect.stringContaining('the copy of L the rollback could not delete')] : []
+            expect(run.warnings.filter((w) => w.includes('which state no longer tracks'))).toEqual(
+              residual ? [expect.stringContaining('a copy of L stays recorded as superseded, and it uses the new T')] : []
             );
             expect(untracked(run)).toEqual([]);
             expect(staleRecordReads(run)).toEqual([]);

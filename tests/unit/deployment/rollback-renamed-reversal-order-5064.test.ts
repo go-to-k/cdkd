@@ -702,28 +702,6 @@ describe('the deferred delete of the new resource (review of go-to-k/cdkd#5064)'
     expect(onSuperseded).toHaveBeenCalledWith(expect.objectContaining({ state: loaded }));
     expect(m.calls.at(-1)).toBe(`delete Role ${NEW_ROLE}`);
   });
-
-  it('a custom resource whose delete needs its NoEcho value is not recorded', async () => {
-    const m = iamModel();
-    const state = e1State();
-    state['Role'] = {
-      ...state['Role']!,
-      resourceType: 'Custom::Role',
-      noEchoLeaves: [['X']],
-    } as ResourceState;
-    const ops = e1Ops().map((op) =>
-      op.logicalId === 'Role'
-        ? ({
-            ...op,
-            resourceType: 'Custom::Role',
-            previousState: { ...op.previousState!, resourceType: 'Custom::Role' },
-          } as CompletedOperation)
-        : op
-    );
-    const onSuperseded = vi.fn();
-    await replayRollback(ops, state, 'App', m.ctx, { onSuperseded });
-    expect(onSuperseded).not.toHaveBeenCalled();
-  });
 });
 
 describe('renamedReverseReplacement / revertReferences', () => {

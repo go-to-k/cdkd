@@ -764,10 +764,8 @@ export async function replayRollbackUnbound(
 
   await runCleanups();
 
-  const listedNow = options.listedCopies?.() ?? [
-    ...(ctx.supersededResources ?? []),
-    ...recordedSuperseded,
-  ];
+  // `recordedSuperseded` keeps entries a cleanup settled: only the saves' live list answers here.
+  const listedNow = options.listedCopies?.() ?? [];
   for (const [reader, target] of listedReadersOfDeletedCopies(
     operations,
     newCopies,
@@ -775,8 +773,8 @@ export async function replayRollbackUnbound(
     stateResources
   )) {
     ctx.logger.warn(
-      safeMsg`Rollback: the copy of ${shownLogicalId(reader)} the rollback could not delete stays recorded as superseded, and it uses the new ${shownLogicalId(target)}, which this rollback deleted. ` +
-        safeMsg`The next ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} deletes that copy, and its delete may fail without the new ${shownLogicalId(target)}; the copy then stays recorded.`
+      safeMsg`Rollback: a copy of ${shownLogicalId(reader)} stays recorded as superseded, and it uses the new ${shownLogicalId(target)}, which state no longer tracks: this rollback deleted it or left it to you. ` +
+        safeMsg`The next ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} deletes that copy, and the delete may fail without the new ${shownLogicalId(target)}.`
     );
     result.warnings++;
   }

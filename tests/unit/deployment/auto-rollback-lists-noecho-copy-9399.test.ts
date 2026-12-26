@@ -1,9 +1,9 @@
 /**
- * go-to-k/cdkd#9399: a deploy's automatic rollback that lists a replaced Lambda function's new
- * copy, holding a NoEcho environment value, in `supersededResources` (a listed custom resource
- * copy whose handler it is still reads it) saves it masked: the value reaches no saved state, no
- * rollback journal write and no log line, and the next deploy deletes the custom resource's copy
- * first.
+ * go-to-k/cdkd#9399, a regression guard: the automatic rollback already lists a replaced Lambda
+ * function's new copy this deploy made (in memory it carries no `noEchoLeaves`) while a listed
+ * custom resource copy whose handler it is still reads it. The copy is saved masked: its NoEcho
+ * value reaches no saved state, no rollback journal write and no log line, and the next deploy
+ * deletes the custom resource's copy first.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
