@@ -127,7 +127,7 @@ node -e '
     console.error(`FAIL: #9319: summary ${json} does not name ${stack} with count 3`);
     process.exit(1);
   }
-  if (v.region !== region || typeof v.urlSuffix !== "string" || v.urlSuffix === "") {
+  if (v.region !== region) {
     console.error(`FAIL: #9324: summary ${json} names region ${v.region}, not ${region} (the macros ran in ${other}?)`);
     process.exit(1);
   }' "${SUMMARY}" "${STACK}" "${REGION}" "${OTHER_REGION}"

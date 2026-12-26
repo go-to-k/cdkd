@@ -346,6 +346,30 @@ describe('Synthesizer — deferred / selection-aware macro expansion (issues #11
     expect(regions).toEqual(['us-west-2', 'ap-northeast-1']);
   });
 
+  it("expands an env-agnostic stack in the profile region, not a pinned sibling's", async () => {
+    mockStsConfigRegion.mockResolvedValue('eu-central-1');
+    const pinned = { stackName: 'Pinned', template: SAM_TEMPLATE, region: 'ap-northeast-1' };
+    const agnostic = { stackName: 'Agnostic', template: SAM_TEMPLATE, region: undefined };
+    mockAssemblyStacks.mockReturnValue([pinned, agnostic]);
+    await new Synthesizer().synthesize({ app: 'node app.js' });
+    const regions = mockExpandMacros.mock.calls.map((call) => (call[1] as { region: string }).region);
+    expect(regions).toEqual(['ap-northeast-1', 'eu-central-1']);
+  });
+
+  it('expands each stack in the region the command decided for it, when it passes one', async () => {
+    process.env['AWS_REGION'] = 'eu-west-1';
+    const pinned = { stackName: 'Pinned', template: SAM_TEMPLATE, region: 'ap-northeast-1' };
+    const agnostic = { stackName: 'Agnostic', template: SAM_TEMPLATE, region: undefined };
+    mockAssemblyStacks.mockReturnValue([pinned, agnostic]);
+    const s = new Synthesizer();
+    const { stacks } = await s.synthesize({ app: 'node app.js', deferMacroExpansion: true });
+    await s.expandMacrosForStacks(stacks, { app: 'node app.js' }, undefined, (stack) =>
+      stack.stackName === 'Agnostic' ? 'us-east-1' : undefined
+    );
+    const regions = mockExpandMacros.mock.calls.map((call) => (call[1] as { region: string }).region);
+    expect(regions).toEqual(['ap-northeast-1', 'us-east-1']);
+  });
+
   it('threads options.profile into the SDK default-region client', async () => {
     const { STSClient } = await import('@aws-sdk/client-sts');
     (STSClient as unknown as ReturnType<typeof vi.fn>).mockClear();

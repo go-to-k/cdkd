@@ -40,7 +40,6 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => ({
 import {
   PSEUDO_PARAMETER_NAMES,
   type PseudoParameterName,
-  isPseudoParameterName,
   pseudoParameterValue,
   resolvePseudoParameterValue,
 } from '../../../src/deployment/intrinsic-resolver/pseudo-parameter-values.js';
@@ -50,11 +49,14 @@ import {
 } from '../../../src/deployment/intrinsic-function-resolver.js';
 import type { ResolverContext } from '../../../src/deployment/intrinsic-resolver/context.js';
 import { stackIdTailFromInstanceId } from '../../../src/state/stack-id-tail.js';
+import { AWS_NO_VALUE } from '../../../src/deployment/intrinsic-resolver/ref-values.js';
 import { expandMacros } from '../../../src/synthesis/macro-expander.js';
 import { resolvePseudoParameterIntrinsics } from '../../../src/cli/commands/import.js';
 import { canonicalizeRegion, derivePartitionAndUrlSuffix } from '../../../src/utils/aws-partition.js';
 
 const INSTANCE_ID = '7d0c9a52-1f7e-4a8e-9a43-0c2a4c1a9e11';
+/** The tail every stack deployed with INSTANCE_ID already carries in its AWS::StackId. */
+const DERIVED_TAIL = 'a4365b25-aa80-41da-8bb7-bdd01d9339a5';
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
 const REGIONS = ['us-east-1', 'eu-west-1', 'cn-north-1', 'us-gov-west-1', 'EU-WEST-1'] as const;
 
@@ -248,7 +250,7 @@ function expectCfnShape(name: PseudoParameterName, value: unknown, region: strin
       expect(value).toBe(canonical);
       break;
     case 'AWS::AccountId':
-      expect(value).toMatch(/^\d{12}$/);
+      expect(value).toBe(ACCOUNT);
       break;
     case 'AWS::Partition':
       expect(value).toBe(partition);
@@ -265,6 +267,9 @@ function expectCfnShape(name: PseudoParameterName, value: unknown, region: strin
         new RegExp(
           `^arn:${partition}:cloudformation:${canonical}:\\d{12}:stack/[A-Za-z][A-Za-z0-9-]*/${UUID.source}$`
         )
+      );
+      expect(value).toBe(
+        `arn:${partition}:cloudformation:${canonical}:${ACCOUNT}:stack/${stackName}/${DERIVED_TAIL}`
       );
       break;
     case 'AWS::NotificationARNs':
@@ -313,16 +318,13 @@ describe('the entry point', () => {
         'AWS::URLSuffix',
       ].sort()
     );
-    expect(isPseudoParameterName('AWS::StackName')).toBe(true);
-    expect(isPseudoParameterName('AWS::Stackname')).toBe(false);
-    expect(isPseudoParameterName('MyParam')).toBe(false);
   });
 
   it('leaves a parameter unanswered when its input is not given', () => {
     for (const name of PSEUDO_PARAMETER_NAMES) {
       const value = pseudoParameterValue(name, {});
       if (name === 'AWS::NotificationARNs') expect(value).toEqual([]);
-      else if (name === 'AWS::NoValue') expect(typeof value).toBe('symbol');
+      else if (name === 'AWS::NoValue') expect(value).toBe(AWS_NO_VALUE);
       else expect(value).toBeUndefined();
     }
     expect(pseudoParameterValue('AWS::Unknown', { region: 'us-east-1' })).toBeUndefined();
@@ -337,9 +339,25 @@ describe('the entry point', () => {
   it('asks for the account and stack id only when the parameter reads it', async () => {
     const accountId = vi.fn(async () => ACCOUNT);
     const stackId = vi.fn(async () => 'arn:aws:cloudformation:us-east-1:1:stack/S/x');
+    const values: Record<string, unknown> = {};
     for (const name of PSEUDO_PARAMETER_NAMES) {
-      await resolvePseudoParameterValue(name, { region: 'us-east-1', accountId, stackId });
+      values[name] = await resolvePseudoParameterValue(name, {
+        region: 'us-east-1',
+        stackName: 'S',
+        accountId,
+        stackId,
+      });
     }
+    expect(values).toEqual({
+      'AWS::AccountId': ACCOUNT,
+      'AWS::NotificationARNs': [],
+      'AWS::NoValue': AWS_NO_VALUE,
+      'AWS::Partition': 'aws',
+      'AWS::Region': 'us-east-1',
+      'AWS::StackId': 'arn:aws:cloudformation:us-east-1:1:stack/S/x',
+      'AWS::StackName': 'S',
+      'AWS::URLSuffix': 'amazonaws.com',
+    });
     expect(accountId).toHaveBeenCalledTimes(1);
     expect(stackId).toHaveBeenCalledTimes(1);
   });
@@ -356,14 +374,14 @@ describe('the entry point', () => {
           stackIdTail: () => stackIdTailFromInstanceId(INSTANCE_ID),
         };
         const fromResolver = await resolver.resolve({ Ref: name }, context);
-        const stackId = await resolver.resolve({ Ref: 'AWS::StackId' }, context);
+        const { partition } = derivePartitionAndUrlSuffix(region);
         const entry = pseudoParameterValue(name, {
-          region: canonicalizeRegion(region),
+          region,
           accountId: ACCOUNT,
           stackName: 'MyStack',
-          stackId: stackId as string,
+          stackId: `arn:${partition}:cloudformation:${canonicalizeRegion(region)}:${ACCOUNT}:stack/MyStack/${DERIVED_TAIL}`,
         });
-        if (name === 'AWS::NoValue') expect(typeof entry).toBe('symbol');
+        if (name === 'AWS::NoValue') expect(entry).toBe(AWS_NO_VALUE);
         else expect(entry).toEqual(fromResolver);
       }
     }
@@ -375,10 +393,7 @@ describe('the entry point', () => {
       { template: { Resources: {} }, resources: {}, stackName: 'MyStack' }
     );
     expect(legacy).toBe(`arn:aws:cloudformation:us-east-1:${ACCOUNT}:stack/MyStack/cdkd`);
-    expect(stackIdTailFromInstanceId(INSTANCE_ID)).toBe(
-      stackIdTailFromInstanceId('7d0c9a52-1f7e-4a8e-9a43-0c2a4c1a9e11')
-    );
-    expect(stackIdTailFromInstanceId(INSTANCE_ID)).toMatch(new RegExp(`^${UUID.source}$`));
+    expect(stackIdTailFromInstanceId(INSTANCE_ID)).toBe(DERIVED_TAIL);
   });
 
   it("keeps cdkd import's pre-pass values byte for byte (Region, Partition, URLSuffix, AccountId)", async () => {
@@ -417,6 +432,15 @@ const VALUE_SHAPES: ReadonlyArray<{ shape: string; pattern: RegExp }> = [
   { shape: 'placeholder regex', pattern: new RegExp(`\\\\\\$\\\\\\{AWS::${PSEUDO}\\\\\\}`) },
   { shape: 'placeholder split', pattern: new RegExp(`split\\(\\s*'\\$\\{AWS::${PSEUDO}\\}'`) },
   { shape: 'restore target', pattern: new RegExp(`ref:\\s*'AWS::${PSEUDO}'`) },
+  // NoValue is left out: each walk spells its removal in a sentinel of its own.
+  {
+    shape: 'equality return',
+    pattern: new RegExp(
+      `===\\s*'AWS::(?!NoValue')${PSEUDO}'\\s*\\)\\s*(?:\\{\\s*)?return\\s+(?!true\\b|false\\b|undefined\\b|;)`
+    ),
+  },
+  { shape: 'object key', pattern: new RegExp(`(?<!case\\s{1,8})'AWS::${PSEUDO}'\\s*:`) },
+  { shape: 'placeholder constant', pattern: new RegExp(`=\\s*'\\$\\{AWS::${PSEUDO}\\}'`) },
 ];
 
 /**
@@ -437,7 +461,10 @@ const ALLOWED: Readonly<Record<string, string>> = {
   'assets/file-asset-publisher.ts': 'asset manifest placeholders, a cx-api contract',
   'assets/docker-asset-publisher.ts': 'asset manifest placeholders, a cx-api contract',
   'deployment/intrinsic-resolver/cdk-cross-account-ref.ts':
-    "the lookup role's asset manifest placeholder, a cx-api contract",
+    "the lookup role ARN's placeholder in the stack artifact, a cx-api contract",
+  'local/ecs-task-resolver/role-arn.ts':
+    "placeholders cdkd local run-task fills in a task role ARN (local-run-task/stack-account.ts)",
+  'provisioning/providers/glue/ids-catalog.ts': 'gives no value: detects a Ref or Sub of the account',
 };
 
 function sourceFiles(dir: string): string[] {
@@ -458,9 +485,13 @@ describe('ratchet: no src file gives a pseudo parameter a value on its own', () 
     }
   }
 
-  it('sees every shape it scans for', () => {
-    const seen = new Set([...hits.values()].flatMap((shapes) => [...shapes]));
-    expect([...seen].sort()).toEqual(VALUE_SHAPES.map((s) => s.shape).sort());
+  it('reads the real tree', () => {
+    expect([...(hits.get('deployment/intrinsic-resolver/pseudo-parameter-values.ts') ?? [])]).toContain(
+      'switch case'
+    );
+    expect([...(hits.get('local/ecs-task-resolver/role-arn.ts') ?? [])]).toContain(
+      'placeholder constant'
+    );
   });
 
   it('finds a value-giving shape only in an allowed file', () => {
@@ -473,8 +504,26 @@ describe('ratchet: no src file gives a pseudo parameter a value on its own', () 
     expect(stale).toEqual([]);
   });
 
-  it('catches a new file spelling one', () => {
-    const planted = "switch (n) { case 'AWS::StackName': return name; }";
-    expect(VALUE_SHAPES.some(({ pattern }) => pattern.test(planted))).toBe(true);
+  it('catches each shape a new file could spell', () => {
+    const planted: Record<string, string> = {
+      'switch case': "switch (n) { case 'AWS::StackName': return name; }",
+      'map entry': "new Map([['AWS::Region', region]])",
+      'map set': "values.set('AWS::AccountId', id)",
+      'placeholder regex': 'text.replace(/\\$\\{AWS::Region\\}/g, region)',
+      'placeholder split': "text.split('${AWS::Partition}').join(partition)",
+      'restore target': "{ pattern, ref: 'AWS::StackId' }",
+      'equality return': "if (name === 'AWS::Region') return region;",
+      'object key': "const bag = { 'AWS::Region': region };",
+      'placeholder constant': "const ACCOUNT = '${AWS::AccountId}';",
+    };
+    expect(Object.keys(planted).sort()).toEqual(VALUE_SHAPES.map((s) => s.shape).sort());
+    for (const { shape, pattern } of VALUE_SHAPES) expect(pattern.test(planted[shape]!), shape).toBe(true);
+    for (const detector of [
+      "if (ref === 'AWS::NoValue') return ABSENT;",
+      "if (key === 'Ref' && value === 'AWS::AccountId') return true;",
+      "const NAMES = new Set([\n  'AWS::Region',\n  'AWS::Partition',\n]);",
+    ]) {
+      expect(VALUE_SHAPES.filter(({ pattern }) => pattern.test(detector)), detector).toEqual([]);
+    }
   });
 });

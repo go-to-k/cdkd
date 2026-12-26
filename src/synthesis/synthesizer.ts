@@ -225,7 +225,9 @@ export class Synthesizer {
   async expandMacrosForStacks(
     stacks: StackInfo[],
     options: SynthesisOptions,
-    resolved?: { region: string | undefined; accountId?: string | undefined }
+    resolved?: { region: string | undefined; accountId?: string | undefined },
+    /** The region the command deploys each stack to, when it has decided that already. */
+    regionOf?: (stack: StackInfo) => string | undefined
   ): Promise<void> {
     const nestedWithMacros = new Map<StackInfo, string[]>();
     for (const s of stacks) {
@@ -237,11 +239,13 @@ export class Synthesizer {
     );
     if (stacksWithMacros.length === 0) return;
 
-    const region =
+    const namedRegion =
       resolved?.region ||
       options.region ||
       process.env['AWS_REGION'] ||
-      process.env['AWS_DEFAULT_REGION'] ||
+      process.env['AWS_DEFAULT_REGION'];
+    const region =
+      namedRegion ||
       stacksWithMacros[0]?.region ||
       (await resolveSdkDefaultRegion(options.profile));
     if (!region) {
@@ -253,6 +257,13 @@ export class Synthesizer {
           `in your CDK Stack constructor.`
       );
     }
+    // An env-agnostic stack deploys to the named or profile region, not a pinned sibling's.
+    const agnosticRegion =
+      namedRegion ||
+      (stacksWithMacros.some((s) => !s.region && !regionOf?.(s)) && stacksWithMacros[0]?.region
+        ? await resolveSdkDefaultRegion(options.profile)
+        : undefined) ||
+      region;
 
     let accountId = resolved?.accountId;
     if (resolved === undefined && !options.stateBucket) {
@@ -301,7 +312,7 @@ export class Synthesizer {
       // A transform writes the transient stack's region in as AWS::Region, and a stack's own
       // env.region is where it deploys, above --region and AWS_REGION.
       const expandOptions = {
-        region: stack.region || region,
+        region: regionOf?.(stack) || stack.region || agnosticRegion,
         ...(stateBucket !== undefined && { stateBucket }),
         ...(options.macroExpandS3ClientOpts && {
           s3ClientOpts: options.macroExpandS3ClientOpts,

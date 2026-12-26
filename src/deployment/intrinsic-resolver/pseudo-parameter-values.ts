@@ -14,12 +14,6 @@ export const PSEUDO_PARAMETER_NAMES = [
 
 export type PseudoParameterName = (typeof PSEUDO_PARAMETER_NAMES)[number];
 
-const NAMES: ReadonlySet<string> = new Set(PSEUDO_PARAMETER_NAMES);
-
-export function isPseudoParameterName(name: unknown): name is PseudoParameterName {
-  return typeof name === 'string' && NAMES.has(name);
-}
-
 /**
  * What CloudFormation knows of the stack. `stackName` / `stackId` are CloudFormation's, never a
  * cdkd state record name: a nested child's record name `<Parent>~<LogicalId>` is not one. An input

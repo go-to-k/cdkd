@@ -702,7 +702,7 @@ fresh transient stack only when that changeset serves none. Multi-stage macros
 (expansion output that itself contains a macro) remain out of scope.
 
 Each stack is expanded in the region it deploys to: its own `env.region` when
-it has one, otherwise the `--region` / `AWS_REGION` region. A transform such as
+it has one, otherwise the `--region`, `AWS_REGION` or profile region. A transform such as
 `AWS::LanguageExtensions` writes `AWS::Region`, `AWS::Partition` and
 `AWS::URLSuffix` in as literals of the region the changeset ran in.
 

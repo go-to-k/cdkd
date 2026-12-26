@@ -364,7 +364,9 @@ export async function deployCommand(
     });
 
     runClock.lap('stack selection, stack regions');
-    await synthesizer.expandMacrosForStacks(targetStacks, synthOptions);
+    await synthesizer.expandMacrosForStacks(targetStacks, synthOptions, undefined, (s) =>
+      stackRegions.get(s)
+    );
     runClock.lap('macro expansion');
     // Must run after macro expansion: HostedRotation's nested-stack row only exists once expanded.
     refuseRemoteNestedStackRows(targetStacks, (message) => logger.info(message));
