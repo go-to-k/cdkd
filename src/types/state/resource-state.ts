@@ -13,6 +13,23 @@ export interface SecretResend {
   producers?: string[];
 }
 
+/**
+ * How a masked text is rebuilt: public text, a secret reference at the version it was read at, a
+ * piece of either, its Base64, or these in a row. Never holds a secret or a digest of one.
+ */
+export type MaskedSource =
+  | string
+  | { ref: string; version: string; region?: string }
+  | { cut: [delimiter: string, index: number]; of: MaskedSource }
+  | { base64: MaskedSource }
+  | MaskedSource[];
+
+export interface MaskedAttributeSource {
+  /** The position in `attributes`. */
+  path: (string | number)[];
+  source: MaskedSource;
+}
+
 export interface ResourceState {
   physicalId: string;
 
@@ -223,6 +240,9 @@ export interface ResourceState {
    * this reader. The next send clears them. Holds no value and no digest of one.
    */
   secretResends?: Record<string, SecretResend> | undefined;
+
+  /** What rebuilds an attribute stored as `***`. Absent for one no reference gives. */
+  maskedAttributeSources?: MaskedAttributeSource[] | undefined;
 
   /**
    * KMS HMACs of last-sent NoEcho values. A failed update must drop its keys' entries; a send

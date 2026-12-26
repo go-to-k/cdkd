@@ -32,6 +32,7 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { noteSplitReferences, openPartReads } from './getatt/unresolved-reads.js';
 import { resolvedPlaintextOf } from '../secret-redaction/pairs.js';
+import { noteSplitSources } from '../secret-redaction/masked-sources.js';
 import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
 import {
   notePublicPiece,
@@ -589,6 +590,7 @@ export async function resolveSplit(
   // never read them.
   let lineContext = context;
   if (context.recordedSecretValues) {
+    noteSplitSources(resolvedValue, String(delimiter), result, context.recordedSecretValues);
     notePublicPieces(result, resolvedValue, String(delimiter), value, context.recordedSecretValues);
     noteCutInheritedSecrets(resolvedValue, String(delimiter), result, value, context);
     recordPersistedSecretSplitFragments(

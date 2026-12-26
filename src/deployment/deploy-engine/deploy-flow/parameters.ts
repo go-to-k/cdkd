@@ -7,6 +7,7 @@ import { childTemplateLoader } from '../../nested-output-templates.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
 import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { carriesInheritedRedaction } from '../../secret-redaction.js';
+import { noteUnsourcedSecret } from '../../secret-redaction/masked-sources.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
@@ -45,6 +46,7 @@ export async function resolveDeployParameters(
     engine.options.inheritedSecrets,
     engine.options.parameters
   );
+  for (const value of backfillNoEchoValues.keys()) noteUnsourcedSecret(value);
   engine.secretsRun.fingerprintNoEchoValues = backfillNoEchoValues;
   engine.secretsRun.noEchoSplitPieces = noEchoValueAndSplitPieceBag(template, parameterValues);
   // Decide from the REAL values so the diff (redacted bag) and provisioning fingerprints agree.

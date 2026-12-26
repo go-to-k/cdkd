@@ -116,26 +116,31 @@ function hideFromLines(
   }
 }
 
-/** The text `token` stands for. A nested stack's parameter reaches its pass without a pair. */
+/**
+ * The text `token` stands for in `value`. A nested stack's parameter reaches its pass without a
+ * pair, and a pass that met two versions of a secret may have sent the older one.
+ */
 function plaintextIn(
   value: unknown,
   token: string,
   from: RecordedSecretValues
 ): string | undefined {
-  const resolved = resolvedPlaintextOf(from, token);
-  if (resolved !== undefined) return resolved;
   const leaves = scalarLeaves(value);
-  return [...from].find(
-    ([plaintext, form]) =>
-      form === token && plaintext !== '' && leaves.some((leaf) => leaf.includes(plaintext))
-  )?.[0];
+  const held = (plaintext: string): boolean => leaves.some((leaf) => leaf.includes(plaintext));
+  const resolved = resolvedPlaintextOf(from, token);
+  if (resolved !== undefined && held(resolved)) return resolved;
+  return (
+    [...from].find(
+      ([plaintext, form]) => form === token && plaintext !== '' && held(plaintext)
+    )?.[0] ?? resolved
+  );
 }
 
 /**
  * Give the reader's pass what the producer's record will say about `value`, so both records agree
  * and an unchanged redeploy compares equal.
  */
-function carryStoredForm(
+export function carryStoredForm(
   resolver: IntrinsicFunctionResolver,
   value: unknown,
   stored: unknown,

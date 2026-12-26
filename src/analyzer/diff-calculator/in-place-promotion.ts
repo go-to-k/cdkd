@@ -109,7 +109,7 @@ export function promoteInPlaceAttributeDependents(
         })
       );
     });
-  /** No table lists the attribute, but its record holds a secret, as does a property that changes. */
+  /** No table lists the attribute, but its record holds a secret, which the update may send anew. */
   const hiddenMove = (
     upstreamId: string,
     attrs: ReadonlySet<string>
@@ -124,7 +124,7 @@ export function promoteInPlaceAttributeDependents(
     const hidden = Object.entries(change?.currentProperties ?? {}).filter(([, value]) =>
       hidesText(value)
     );
-    if (!hidden.some(([key]) => changed?.has(key))) return undefined;
+    if (hidden.length === 0) return undefined;
     return !onlyRechecks(change) && hidden.every(([key]) => changed?.has(key))
       ? 'moved'
       : 'unknown';

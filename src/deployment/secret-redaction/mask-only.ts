@@ -1,4 +1,5 @@
 import { type RecordedSecretValues, SECRET_MASK, mergeResolvedPairs } from './pairs.js';
+import { clearMaskedSources, noteUnsourcedSecret } from './masked-sources.js';
 import { MIN_NEEDLE_LENGTH } from './rules.js';
 
 /**
@@ -45,6 +46,7 @@ export function isRecordedSecretExpression(expression: string): boolean {
 export function clearRecordedSecretExpressions(): void {
   recordedSecretExpressions.clear();
   secretVerdictScopes.clear();
+  clearMaskedSources();
 }
 
 /**
@@ -190,7 +192,13 @@ export function recordNoEchoAttributeValues(
   const attributes = result.attributes;
   if (attributes === undefined) return undefined;
   const excluded = ownProperties === undefined ? undefined : wholeStringLeavesOf(ownProperties);
+  const hide = (value: unknown): void => {
+    for (const leaf of wholeStringLeavesOf(value)) {
+      if (excluded?.has(leaf) !== true) noteUnsourcedSecret(leaf);
+    }
+  };
   if (result.noEchoAttributes === true) {
+    hide(attributes);
     recordMaskOnlyValuesIn(attributes, secrets, excluded);
     return true;
   }
@@ -198,7 +206,10 @@ export function recordNoEchoAttributeValues(
     Object.hasOwn(attributes, name)
   );
   if (names.length === 0) return undefined;
-  for (const name of names) recordMaskOnlyValuesIn(attributes[name], secrets, excluded);
+  for (const name of names) {
+    hide(attributes[name]);
+    recordMaskOnlyValuesIn(attributes[name], secrets, excluded);
+  }
   return new Set(names);
 }
 

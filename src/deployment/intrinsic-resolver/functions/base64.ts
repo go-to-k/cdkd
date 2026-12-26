@@ -21,6 +21,7 @@ import {
 } from '../../secret-redaction.js';
 import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { noteBase64Source } from '../../secret-redaction/masked-sources.js';
 import { composedOfTemplateText } from '../../secret-redaction/public-provenance.js';
 
 export async function resolveBase64(
@@ -54,6 +55,9 @@ export async function resolveBase64(
   }
 
   const result = Buffer.from(resolvedValue).toString('base64');
+  if (context.recordedSecretValues) {
+    noteBase64Source(resolvedValue, result, context.recordedSecretValues);
+  }
 
   // Needles match literally, so register the encoding. Template-only input ignores the position
   // twin: a literal may equal a masked piece.

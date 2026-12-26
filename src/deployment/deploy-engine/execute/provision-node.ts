@@ -1,3 +1,4 @@
+import { provenAttributeMove } from '../../secret-redaction/masked-sources.js';
 import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
@@ -186,6 +187,16 @@ export async function provisionCreateUpdateNode(
       settledUpdates.add(logicalId);
       for (const readers of engine.noEchoRun.readersToSend.values()) readers.delete(logicalId);
       const replaced = physicalIdBefore !== newResources[logicalId]?.physicalId;
+      const before = Object.hasOwn(engine.healBaseline, logicalId)
+        ? engine.healBaseline[logicalId]
+        : undefined;
+      const now = newResources[logicalId];
+      if (before !== undefined && now !== undefined) {
+        const secrets = engine.secretsRun.perResourceSecrets.get(logicalId) ?? new Map();
+        engine.secretsRun.attributeMoves.set(logicalId, (attribute) =>
+          provenAttributeMove(before, now, attribute, secrets)
+        );
+      }
       noteOwedReaders(engine, logicalId, change, replaced, newResources, template, conditions);
       if (!replaced)
         await dropReadersOfARewrite(engine, logicalId, newResources, template, conditions, () =>

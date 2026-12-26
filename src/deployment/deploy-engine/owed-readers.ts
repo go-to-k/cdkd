@@ -13,7 +13,13 @@ import {
 import { takenFnIfArms } from '../recreate-target-readers.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
 import { noteMovedOutputs } from './output-generations.js';
-import { secretMoveOf, secretRotationOf, worstMove, type SecretMove } from './sent-verdicts.js';
+import {
+  provenMoveOf,
+  secretMoveOf,
+  secretRotationOf,
+  worstMove,
+  type SecretMove,
+} from './sent-verdicts.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
@@ -72,6 +78,7 @@ export function noteOwedReaders(
   }
   const sentMoveOf: MoveOf = (attribute) => secretMoveOf(engine, logicalId, attribute) ?? 'same';
   const moveOf: MoveOf = (attribute) =>
+    provenMoveOf(engine, logicalId, attribute) ??
     worstMove([anew ? 'unknown' : 'same', sentMoveOf(attribute)]);
   const holdsSecret = mayHoldSecret(run, logicalId, resources[logicalId]);
   noteMovedOutputs(
@@ -81,6 +88,7 @@ export function noteOwedReaders(
     conditions,
     moveOf,
     (attribute) =>
+      provenMoveOf(engine, logicalId, attribute) ??
       worstMove([
         anew ? 'unknown' : 'same',
         secretRotationOf(engine, logicalId, attribute) ?? 'same',

@@ -46,6 +46,7 @@ import { absorbOutputsPassSecrets, allRecordedSecrets, redactOutputs } from './m
 import { applyNoEchoPersist, noEchoPositionSources, withNoEchoExactEchoes } from './noecho.js';
 import { withOwedReadsMarked } from './owed-readers.js';
 import { withSecretResends } from '../secret-resends.js';
+import { withMaskedAttributeSources } from '../secret-redaction/masked-sources.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
   isSupersededHeldBySameType,
@@ -262,7 +263,12 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     resources[logicalId] = withChildOutputGenerations(
       this,
       logicalId,
-      unreverted === undefined ? owed : withSecretResends(owed, unreverted)
+      withMaskedAttributeSources(
+        healed,
+        unreverted === undefined ? owed : withSecretResends(owed, unreverted),
+        secrets ?? new Map<string, string>(),
+        Object.hasOwn(this.healBaseline, logicalId) ? this.healBaseline[logicalId] : undefined
+      )
     );
   }
   // `orphans` hold secrets too; use this deploy's secrets for a dropped record only if both

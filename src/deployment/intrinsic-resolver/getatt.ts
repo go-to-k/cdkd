@@ -56,6 +56,7 @@ import {
 } from './getatt-refusals.js';
 import { isOwnershipKey } from '../../provisioning/providers/lakeformation-data-lake-settings/settings-merge.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
+import { rebuildMaskedAttribute } from './getatt/rebuild-masked.js';
 import { recordProducerCredentialNeedles } from './cross-stack/producer-credentials.js';
 import { withoutConsumptionStamps } from '../secret-redaction/consumed-references.js';
 import { mayCarryUnjudgedCredential } from '../../provisioning/nested-output-credentials.js';
@@ -330,8 +331,11 @@ export async function resolveGetAtt(
                 nestedOrigin,
                 nestedSourceKey
               );
-        // Which text of the output is the secret is known, as for any other attribute.
-        const served = await withoutConsumptionStamps(read);
+        // Which text of the output is the secret is known, as for any other attribute. Not where an
+        // intrinsic names the output: two outputs may hold one value under different references.
+        const served = await (nestedSourceKey === undefined
+          ? read()
+          : withoutConsumptionStamps(read));
         noteServedReferences(flatValue, context);
         return served;
       }
@@ -507,6 +511,16 @@ async function evaluatedEcho(
   context: ResolverContext
 ): Promise<{ value: unknown } | undefined> {
   if (context.noEchoAttributeOverrides?.has(logicalId)) return undefined;
+  const rebuilt = await rebuildMaskedAttribute(
+    resolver,
+    logicalId,
+    resource,
+    attributeName,
+    recorded,
+    context,
+    sourceKeyOf(logicalId, attributeName)
+  );
+  if (rebuilt !== undefined) return rebuilt;
   const echoed = await evaluateRecordedSecretEcho(
     resolver,
     logicalId,

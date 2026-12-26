@@ -1,0 +1,83 @@
+import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
+import type { ResourceState } from '../../../types/state.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
+import type { RecordedSecretValues } from '../../secret-redaction.js';
+import {
+  noteSecretSource,
+  rebuildableLeaves,
+  rebuildText,
+  type MaskedReference,
+} from '../../secret-redaction/masked-sources.js';
+import { withDetachedConsumption } from '../../secret-redaction/consumed-references.js';
+import {
+  isDeliberateResolutionRefusal,
+  withoutProducerRegions,
+  type ResolverContext,
+} from '../context.js';
+import { resolveDynamicReferences } from '../dynamic-refs.js';
+import { logOperand } from '../masking-display.js';
+import { carryStoredForm } from './secret-echo.js';
+
+/**
+ * The value of an attribute the record masks, from the secret version its producer was sent.
+ * `undefined` where the record cannot rebuild it, which leaves the read to the caller's refusals.
+ */
+export async function rebuildMaskedAttribute(
+  resolver: IntrinsicFunctionResolver,
+  logicalId: string,
+  resource: ResourceState,
+  attributeName: string,
+  recorded: unknown,
+  context: ResolverContext,
+  sourceKey: string | undefined
+): Promise<{ value: unknown } | undefined> {
+  const bag = context.recordedSecretValues;
+  if (bag === undefined || context.provenanceCapture || context.skipDynamicReferences) {
+    return undefined;
+  }
+  const leaves = rebuildableLeaves(resource, attributeName);
+  if (leaves === undefined) return undefined;
+  const own: RecordedSecretValues = new Map();
+  const { provenanceSink: _reader, abandonedResolutions: _collected, ...rest } = context;
+  const resolve = async ({ ref, version, region }: MaskedReference): Promise<string> => {
+    const text = await withDetachedConsumption(() =>
+      resolveDynamicReferences(
+        region === undefined ? resolver : resolver.resolverForProducerRegion(region, context),
+        ref,
+        {
+          ...withoutProducerRegions(rest)!,
+          recordedSecretValues: own,
+          referencePins: new Map([[ref, version]]),
+        }
+      )
+    );
+    if (text === ref) throw new Error('the reference was not resolved');
+    return text;
+  };
+  let value = structuredClone(recorded);
+  try {
+    for (const { path, source } of leaves) {
+      const text = await rebuildText(source, resolve);
+      noteSecretSource(text, source);
+      value = withLeaf(value, path.slice(1), text);
+    }
+  } catch (error) {
+    if (isDeliberateResolutionRefusal(error)) throw error;
+    resolver.logger.warn(
+      safeMsg`Could not read the secret version ${displayIdent(logicalId)} was sent, which its attribute ${displayIdent(attributeName)} holds: ${logOperand(resolver, describeAwsFailure(error).detail, { ...rest, recordedSecretValues: own }, { render: 'plain' })}`
+    );
+    return undefined;
+  }
+  carryStoredForm(resolver, value, recorded, undefined, own, bag, context, sourceKey, true);
+  return { value };
+}
+
+function withLeaf(value: unknown, path: readonly (string | number)[], text: string): unknown {
+  const [segment, ...below] = path;
+  if (segment === undefined) return text;
+  const node = value as Record<string | number, unknown>;
+  // allow-template-keyed-bag-read: the path was found by a walk of this value
+  node[segment] = withLeaf(node[segment], below, text);
+  return node;
+}

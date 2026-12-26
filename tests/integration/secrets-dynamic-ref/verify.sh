@@ -2410,6 +2410,27 @@ echo_versions() {
   aws s3api list-object-versions --bucket "${STATE_BUCKET}" --prefix "${STATE_PREFIX}" --output json \
     | jq -r '.Versions // [] | .[] | "\(.Key) \(.VersionId)"' | sort
 }
+# echo_scan_versions <key prefix that must be among them>...: every object version this phase wrote.
+echo_scan_versions() {
+  local scanned=0 keys="" key version wanted
+  while read -r key version; do
+    [ -n "${key}" ] || continue
+    aws s3api get-object --bucket "${STATE_BUCKET}" --key "${key}" --version-id "${version}" "${ECHO_OBJECT}" >/dev/null
+    if grep -qF -e "${ECHO_HEAD}" -e "${ECHO_TAIL}" "${ECHO_OBJECT}"; then
+      echo "FAIL: a version of ${key} holds a secret read through Fn::GetAtt (issue #9160)" >&2
+      exit 1
+    fi
+    scanned=$((scanned + 1))
+    keys+="${key#"${STATE_PREFIX}"}"$'\n'
+  done < <(echo_versions | comm -13 "${ECHO_VERSIONS_BEFORE}" -)
+  for wanted in "$@"; do
+    if [[ $'\n'"${keys}" != *$'\n'"${wanted}"* ]]; then
+      echo "FAIL: premise: no version of ${wanted} was among the ${scanned} scanned (issue #9160)" >&2
+      exit 1
+    fi
+  done
+  echo "    OK: none of the ${scanned} object versions this phase wrote holds the secret (#9160)"
+}
 # echo_assert_state <what>: current state holds no plaintext, and each reader and
 # output its stored form.
 echo_assert_state() {
@@ -2558,6 +2579,8 @@ if [ "$(echo_live_description piece)" != "failed" ]; then
   echo "FAIL: premise: the --no-rollback deploy did not leave EchoPiece updated (issue #9160)" >&2
   exit 1
 fi
+# Now, because the rollback below deletes the journal and its versions when it succeeds.
+echo_scan_versions state.json rollback-journal.json deployments/
 set +e
 ECHO_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" --verbose --force 2>&1)
@@ -2574,28 +2597,7 @@ if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_descriptio
   exit 1
 fi
 echo_assert_state "state.json after the separate rollback"
-
-# Every object version this phase wrote: state.json, the journal, the events. Before the next deploy,
-# which deletes the journal and its versions when it succeeds.
-ECHO_SCANNED=0
-ECHO_SCANNED_KEYS=""
-while read -r echo_key echo_version; do
-  [ -n "${echo_key}" ] || continue
-  aws s3api get-object --bucket "${STATE_BUCKET}" --key "${echo_key}" --version-id "${echo_version}" "${ECHO_OBJECT}" >/dev/null
-  if grep -qF -e "${ECHO_HEAD}" -e "${ECHO_TAIL}" "${ECHO_OBJECT}"; then
-    echo "FAIL: a version of ${echo_key} holds a secret read through Fn::GetAtt (issue #9160)" >&2
-    exit 1
-  fi
-  ECHO_SCANNED=$((ECHO_SCANNED + 1))
-  ECHO_SCANNED_KEYS+="${echo_key#"${STATE_PREFIX}"}"$'\n'
-done < <(echo_versions | comm -13 "${ECHO_VERSIONS_BEFORE}" -)
-for echo_wanted in state.json rollback-journal.json deployments/; do
-  if [[ $'\n'"${ECHO_SCANNED_KEYS}" != *$'\n'"${echo_wanted}"* ]]; then
-    echo "FAIL: premise: no version of ${echo_wanted} was among the ${ECHO_SCANNED} scanned (issue #9160)" >&2
-    exit 1
-  fi
-done
-echo "    OK: none of the ${ECHO_SCANNED} object versions this phase wrote holds the secret (#9160)"
+echo_scan_versions state.json deployments/
 
 echo_deploy "the deploy after the separate rollback" edit
 if [ "$(echo_live piece Value)" != "${ECHO_TAIL}" ] || [ "$(echo_live_description piece)" != "edited" ]; then

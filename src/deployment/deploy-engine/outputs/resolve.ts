@@ -20,6 +20,7 @@ import {
 } from '../../outputs-export-alias.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { mirrorInheritedParameterReads } from '../../intrinsic-resolver/parameter-secrets.js';
+import { noteComposedSources } from '../../secret-redaction/masked-sources.js';
 import {
   carriesInheritedRedaction,
   inheritNestedStackParameterAssociations,
@@ -156,6 +157,7 @@ export async function resolveOutputs(
           throw markNonRetryable(new Error('the value resolved to nothing'));
         }
         outputs[outputKey] = resolved;
+        noteComposedSources(resolved, outputsPassSecrets);
       } catch (error) {
         handleOutputResolutionFailure(
           deps,

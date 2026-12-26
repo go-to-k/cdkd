@@ -83,6 +83,8 @@ export class SecretsRunState {
   writtenMoves = new Map<string, readonly string[]>();
   /** Per resource this run handled, whether the secrets it gives its readers moved. */
   sentVerdicts = new Map<string, SentVerdict>();
+  /** Per resource this run updated, what its records prove of each attribute. */
+  attributeMoves = new Map<string, (attribute: string) => SecretMove | undefined>();
   /** Of this nested stack: per output, a mark that changes when a resource it reads may have moved. */
   outputGenerations: OutputGenerations = {};
   /** Those of the state this run started from. */

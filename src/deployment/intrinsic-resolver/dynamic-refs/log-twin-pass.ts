@@ -35,6 +35,7 @@ import {
   recordSecretResolution,
 } from '../../secret-redaction.js';
 import { classifyReplaySecretRegion } from '../../secret-region-classification.js';
+import { noteReferenceSource } from '../../secret-redaction/masked-sources.js';
 import { recordReferenceResolution } from '../../secret-redaction/reference-provenance.js';
 
 import { resolveSSMReference, resolveSecretsManagerReference } from '../dynamic-ref-lookups.js';
@@ -64,8 +65,10 @@ function recordProvenanceOfResolution(
   resolver: IntrinsicFunctionResolver,
   context: ResolverContext | undefined,
   token: string,
-  version: string | undefined
+  version: string | undefined,
+  plaintext: string
 ): void {
+  noteReferenceSource(plaintext, token, version, canonicalizeRegion(resolver.explicitRegion));
   if (context === undefined || context.provenanceSuppressed === true) return;
   const route = context.provenanceRoute ?? ('literal' as const);
   const region = canonicalizeRegion(resolver.explicitRegion);
@@ -267,7 +270,7 @@ export async function resolveDynamicReferencesWithLogTwin(
           });
         }
         if (cached.secret && cached.value) {
-          recordProvenanceOfResolution(resolver, context, fullMatch, cached.version);
+          recordProvenanceOfResolution(resolver, context, fullMatch, cached.version, cached.value);
         }
         if (service === 'ssm' && !cached.secret && recorded && !resolver.producerRegionGuest) {
           recordProvenPublicExpression(recorded, fullMatch, cached.value);
@@ -422,7 +425,7 @@ export async function resolveDynamicReferencesWithLogTwin(
             pairEvidence: !pinnedGeneration,
           });
         }
-        recordProvenanceOfResolution(resolver, context, fullMatch, resolvedVersion);
+        recordProvenanceOfResolution(resolver, context, fullMatch, resolvedVersion, resolved);
         // Gate on spelling, not `isSecret`: pinning an unclassifiable ssm `Type` would stop the
         // next pass re-asking.
         if (service === 'secretsmanager' || service === 'ssm-secure') {

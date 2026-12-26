@@ -55,6 +55,17 @@ export function noteSentVerdict(
   });
 }
 
+/** What the records of `producer` from before and after its update prove. */
+export function provenMoveOf(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  producer: string,
+  attribute: string | undefined
+): SecretMove | undefined {
+  return attribute === undefined
+    ? undefined
+    : engine.secretsRun.attributeMoves.get(producer)?.(attribute);
+}
+
 /** Of one attribute of one producer; `undefined` where this run did not handle it. */
 export function secretMoveOf(
   engine: Pick<DeployEngine, 'secretsRun'>,
@@ -62,6 +73,8 @@ export function secretMoveOf(
   attribute: string | undefined
 ): SecretMove | undefined {
   const verdict = engine.secretsRun.sentVerdicts.get(producer);
+  const proven = provenMoveOf(engine, producer, attribute);
+  if (proven !== undefined) return proven;
   return verdict?.keys.get(attribute ?? '') ?? verdict?.rest;
 }
 
@@ -72,6 +85,7 @@ export function secretRotationOf(
   attribute: string | undefined
 ): SecretMove | undefined {
   return (
+    provenMoveOf(engine, producer, attribute) ??
     engine.secretsRun.sentVerdicts.get(producer)?.rewritten.get(attribute ?? '') ??
     secretMoveOf(engine, producer, attribute)
   );
@@ -91,7 +105,9 @@ export function secretMoveReadBy(
     const planned = engine.replacementRun.plan?.get(producer);
     const ran = planned !== undefined && planned.changeType !== 'NO_CHANGE';
     const move =
-      ran && isCustomResourceType(planned.resourceType) ? 'moved' : moveOf(engine, producer, name);
+      ran && isCustomResourceType(planned.resourceType)
+        ? (provenMoveOf(engine, producer, name) ?? 'moved')
+        : moveOf(engine, producer, name);
     if (move === undefined) unhandled = true;
     else moves.push(move);
   });
