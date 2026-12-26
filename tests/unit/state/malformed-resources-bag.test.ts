@@ -138,6 +138,7 @@ const DIFF_RECURSIVE_ORDER = [
   'moved-outputs.ts',
   'moved-permissions.ts',
   'outputs-failure.ts',
+  'output-changes.ts',
   'noecho-macs.ts',
   'noecho-notes.ts',
   'preview-record-heals.ts',
