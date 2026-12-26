@@ -400,7 +400,15 @@ describe('drift --revert of a key its read could not read (go-to-k/cdkd#9359)', 
     for (const unsettled of [[ENC], [ENC, LATE].sort()]) {
       mockSaveState.mockClear();
       logLines.length = 0;
-      const state = stateWith({ drifted: { unsettledProperties: unsettled } });
+      const token = '{{resolve:secretsmanager:s:SecretString:k::}}';
+      const state = stateWith({
+        drifted: {
+          unsettledProperties: unsettled,
+          referenceProvenance: {
+            [token]: { region: 'us-east-1', versions: ['v1'], versionsSent: true },
+          },
+        } as Partial<ResourceState>,
+      });
       const before = structuredClone(state.resources['Drifted']);
       mockSaveState.mockClear();
       const { updates, attempted } = await runDrift(
