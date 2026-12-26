@@ -163,7 +163,7 @@ SCRATCH_FILES=()
 diag_output() { # diag_output <text>
   if [[ "$1" == *"${CV_TOKEN_A}"* ]] || [[ "$1" == *"${CV_TOKEN_B}"* ]] || [[ "$1" == *"${CV_TOKEN_C}"* ]] \
     || [[ "$1" == *"${TOKEN}"* ]] || [[ "$1" == *"${STRING_TOKEN}"* ]] || [[ -n "${VA_NAME:-}" && "$1" == *"${VA_NAME}"* ]] || [[ "$1" == *"${SNAP_STEM}"* ]] || [[ "$1" == *"${SPLIT_A}"* ]] || [[ "$1" == *"${SPLIT_B}"* ]] \
-    || [[ "$1" == *"${ALIAS_TOKEN}"* ]] || [[ -n "${ALIAS_ENCODING:-}" && "$1" == *"${ALIAS_ENCODING}"* ]]; then
+    || [[ -n "${TOKEN_4R:-}" && "$1" == *"${TOKEN_4R}"* ]] || [[ "$1" == *"${ALIAS_TOKEN}"* ]] || [[ -n "${ALIAS_ENCODING:-}" && "$1" == *"${ALIAS_ENCODING}"* ]]; then
     echo "    (output withheld: it carries a NoEcho value, split piece or encoding)" >&2
   else
     printf '%s\n' "$1" | tail -40 >&2
@@ -187,7 +187,7 @@ masked_gone_probe() { # usage: masked_gone_probe aws <service> <read-verb> [args
   local err rc
   err=$( { gone_probe "$@"; } 2>&1 >/dev/null ) && rc=0 || rc=$?
   if [ -n "${err}" ]; then
-    mask_literals "${err}" "${TOKEN}" "${SNAP_STEM}" "${TOKEN_RN:-}" >&2
+    mask_literals "${err}" "${TOKEN}" "${SNAP_STEM}" "${TOKEN_RN:-}" "${TOKEN_4R:-}" >&2
     echo >&2
     exit 1
   fi
@@ -263,6 +263,9 @@ cleanup() {
   aws sns delete-topic --topic-arn "${RENAME_NEW_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${RN_NEW_ARN:-}" ]; then
     aws sns delete-topic --topic-arn "${RN_NEW_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${R4_NEW_ARN:-}" ]; then
+    aws sns delete-topic --topic-arn "${R4_NEW_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
   # A creating/modifying group or creating snapshot refuses delete, so wait and retry (bounded) to
   # avoid orphans.
@@ -1632,6 +1635,162 @@ assert_gone "the value-named topic still exists after Phase 4" \
   aws sns get-topic-attributes --topic-arn "${RENAME_NEW_ARN}" --region "${REGION}"
 echo "    OK: the replacement back masks the old, value-bearing name"
 assert_no_split_piece "the Phase 4 deploy output" "${DEPLOY_OUT_P4}"
+
+# After Phase 4, so the record holds the literal name again: the journal must hand it back
+# literal, not masked at the failed deploy's NoEcho positions.
+echo "==> Phase 4r: cdkd rollback re-adopts the literal-named topic, and its template redeploys with no replacement (go-to-k/cdkd#9423)"
+RENAME_LITERAL="cdkd-test-noecho-rename-${ACCOUNT_ID}-a"
+P4R_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")
+if [ "$(jq -r '.resources.NoEchoRenamed.properties.TopicName' <<< "${P4R_STATE}")" != "${RENAME_LITERAL}" ] \
+  || [ "$(jq -c '.resources.NoEchoRenamed.noEchoLeaves // "<absent>"' <<< "${P4R_STATE}")" != '[]' ]; then
+  echo "FAIL: premise: NoEchoRenamed's record does not hold the literal TopicName under an empty noEchoLeaves before Phase 4r" >&2
+  exit 1
+fi
+TOKEN_4R="$(gen_rb_token r4)"
+R4_NEW_NAME="cdkd-test-noecho-rename-${ACCOUNT_ID}-${TOKEN_4R}"
+R4_NEW_ARN="arn:aws:sns:${REGION}:${ACCOUNT_ID}:${R4_NEW_NAME}"
+r4_unname() { # r4_unname <text>
+  local t="${1//${R4_NEW_ARN}/<R4_ARN>}"
+  printf '%s' "${t//${R4_NEW_NAME}/<R4_NAME>}"
+}
+set +e
+DEPLOY_OUT_P4R=$(env -u CDKD_TEST_NOECHO_REJECT CDKD_TEST_NOECHO_TOKEN="${TOKEN_4R}" \
+  CDKD_TEST_NOECHO_FAIL=true CDKD_TEST_NOECHO_RENAME=true \
+  node "${LOCAL_DIST}" deploy --force-stateful-recreation "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --no-rollback \
+  --yes 2>&1)
+P4R_RC=$?
+set -e
+if [ "${P4R_RC}" -eq 0 ] || ! grep -qF 'NoEchoFailingQueue' <<< "${DEPLOY_OUT_P4R}"; then
+  echo "FAIL: premise: the Phase 4r deploy did not fail on NoEchoFailingQueue (rc ${P4R_RC})" >&2
+  diag_output "$(mask_literals "$(r4_unname "${DEPLOY_OUT_P4R}")" "${TOKEN_4R}")"
+  exit 1
+fi
+if [[ "$(r4_unname "${DEPLOY_OUT_P4R}")" == *"${TOKEN_4R}"* ]]; then
+  echo "FAIL: the Phase 4r deploy output carries the NoEcho value outside the new topic's name (issue #9423)" >&2
+  exit 1
+fi
+P4R_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")
+if [ "$(jq -r '.resources.NoEchoRenamed.physicalId' <<< "${P4R_STATE}")" != "${R4_NEW_ARN}" ] \
+  || masked_gone_probe aws sns get-topic-attributes --topic-arn "${RENAME_OLD_ARN}" --region "${REGION}"; then
+  echo "FAIL: premise: after the failed Phase 4r deploy the record does not name the new topic, or the literal-named one is gone -- no re-adopt can run" >&2
+  exit 1
+fi
+set +e
+ROLLBACK_OUT_P4R=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
+P4R_ROLLBACK_RC=$?
+set -e
+if [ "${P4R_ROLLBACK_RC}" -ne 0 ]; then
+  diag_output "$(mask_literals "$(r4_unname "${ROLLBACK_OUT_P4R}")" "${TOKEN_4R}")"
+  echo "FAIL: the Phase 4r cdkd rollback exited ${P4R_ROLLBACK_RC}" >&2
+  exit 1
+fi
+if [[ "${ROLLBACK_OUT_P4R}" == *"${TOKEN_4R}"* ]]; then
+  echo "FAIL: the Phase 4r rollback output carries the NoEcho value (issue #9423)" >&2
+  exit 1
+fi
+P4R_STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")
+if [ "$(jq -r '.resources.NoEchoRenamed.physicalId' <<< "${P4R_STATE}")" != "${RENAME_OLD_ARN}" ]; then
+  echo "FAIL: premise: after the Phase 4r rollback NoEchoRenamed is not back on the literal-named topic" >&2
+  exit 1
+fi
+P4R_TOPIC=$(jq -r '.resources.NoEchoRenamed.properties.TopicName // "<absent>"' <<< "${P4R_STATE}")
+P4R_LEAVES=$(jq -c '.resources.NoEchoRenamed.noEchoLeaves // []' <<< "${P4R_STATE}")
+if [ "${P4R_TOPIC}" != "${RENAME_LITERAL}" ] || [ "${P4R_LEAVES}" != '[]' ]; then
+  echo "FAIL: the Phase 4r rollback restored NoEchoRenamed.TopicName as '$(mask_literals "${P4R_TOPIC}" "${TOKEN}" "${TOKEN_4R}")' (noEchoLeaves ${P4R_LEAVES}), not its literal name -- the journal masked it at the failed deploy's NoEcho positions (issue #9423)" >&2
+  exit 1
+fi
+masked_assert_gone "the new topic survived the Phase 4r rollback" \
+  aws sns get-topic-attributes --topic-arn "${R4_NEW_ARN}" --region "${REGION}"
+if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}rollback-journal.json"; then
+  echo "FAIL: the rollback journal survived the clean Phase 4r rollback" >&2
+  exit 1
+fi
+DIFF_OUT_P4R=$(CDKD_TEST_NOECHO_RENAME=true env -u CDKD_TEST_NOECHO_REJECT \
+  node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --verbose 2>&1) || {
+  echo "FAIL: the Phase 4r 'cdkd diff --verbose' exited non-zero" >&2
+  diag_output "${DIFF_OUT_P4R}"
+  exit 1
+}
+if [[ "${DIFF_OUT_P4R}" == *"${TOKEN}"* ]] || [[ "${DIFF_OUT_P4R}" == *"${TOKEN_4R}"* ]]; then
+  echo "FAIL: the Phase 4r 'cdkd diff' output carries a NoEcho value (issue #9423)" >&2
+  exit 1
+fi
+P4R_BLOCK=$(awk -v hdr="${RENAMED_ROW}" '
+  {
+    gsub(/\033\[[0-9;]*m/, "")
+    sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]*Z (DEBUG|INFO |WARN |ERROR) /, "")
+  }
+  index($0, hdr) == 1 { inside = 1; print; next }
+  inside && /^  \[/ { exit }
+  inside { print }
+' <<< "${DIFF_OUT_P4R}")
+if [[ "${P4R_BLOCK}" != *'(previous NoEcho value)'* ]]; then
+  echo "FAIL: after the Phase 4r rollback the NoEchoRenamed diff row does not print its old side as the placeholder (issue #9423)" >&2
+  diag_output "${P4R_BLOCK:-<no NoEchoRenamed row block>}"
+  exit 1
+fi
+# A replacement keeps the ARN, so an out-of-band DisplayName marker is what proves none happened.
+P4R_MARKER="cdkd-noecho-p4r-${RANDOM}${RANDOM}"
+aws sns set-topic-attributes --region "${REGION}" --topic-arn "${RENAME_OLD_ARN}" \
+  --attribute-name DisplayName --attribute-value "${P4R_MARKER}" >/dev/null
+if ! REDEPLOY_OUT_P4R=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME \
+  node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --verbose \
+  --yes 2>&1); then
+  echo "FAIL: redeploying Phase 4's template after the Phase 4r rollback exited non-zero -- a restored masked TopicName planned a refused replacement (issue #9423)" >&2
+  diag_output "$(grep -F 'NoEchoRenamed' <<< "${REDEPLOY_OUT_P4R}" || true)"
+  exit 1
+fi
+if [[ "${REDEPLOY_OUT_P4R}" == *"${TOKEN}"* ]] || [[ "${REDEPLOY_OUT_P4R}" == *"${TOKEN_4R}"* ]]; then
+  echo "FAIL: the redeploy after the Phase 4r rollback printed a NoEcho value (issue #9423)" >&2
+  exit 1
+fi
+if [[ "${REDEPLOY_OUT_P4R}" == *"Replacing NoEchoRenamed"* ]] \
+  || grep -qF 'Property TopicName of AWS::SNS::Topic requires replacement' <<< "${REDEPLOY_OUT_P4R}"; then
+  echo "FAIL: redeploying Phase 4's template after the Phase 4r rollback replaced NoEchoRenamed (issue #9423)" >&2
+  exit 1
+fi
+P4R_DISPLAY=$(aws sns get-topic-attributes --region "${REGION}" --topic-arn "${RENAME_OLD_ARN}" \
+  --query 'Attributes.DisplayName' --output text)
+if [ "${P4R_DISPLAY}" != "${P4R_MARKER}" ]; then
+  echo "FAIL: the DisplayName marker is gone after the Phase 4r redeploy -- the topic was replaced under the same name (issue #9423)" >&2
+  exit 1
+fi
+P4R_VERSION_ROWS=$(aws s3api list-object-versions --bucket "${STATE_BUCKET}" \
+  --prefix "${STATE_PREFIX}" --output json \
+  | jq -r '.Versions // [] | .[] | "\(.Key)\t\(.VersionId)"')
+P4R_SCANNED=0
+while IFS=$'\t' read -r version_key version_id || [ -n "${version_key}" ]; do
+  [ -n "${version_key}" ] || continue
+  VERSION_FILE=$(mktemp)
+  SCRATCH_FILES+=("${VERSION_FILE}")
+  aws s3api get-object --bucket "${STATE_BUCKET}" --key "${version_key}" \
+    --version-id "${version_id}" "${VERSION_FILE}" >/dev/null
+  P4R_SCANNED=$((P4R_SCANNED + 1))
+  grep -qF -- "${TOKEN_4R}" "${VERSION_FILE}" || continue
+  if ! STRIPPED=$(jq -c --arg t "${TOKEN_4R}" "${RN_STRIP_JQ}" "${VERSION_FILE}" 2>/dev/null); then
+    echo "FAIL: ${version_key} (version ${version_id}) is not JSON and carries the Phase 4r NoEcho value (issue #9423)" >&2
+    exit 1
+  fi
+  if [[ "${STRIPPED}" == *"${TOKEN_4R}"* ]]; then
+    echo "FAIL: an object version of ${version_key} carries the Phase 4r NoEcho value outside a physicalId (issue #9423)" >&2
+    exit 1
+  fi
+done < <(printf '%s\n' "${P4R_VERSION_ROWS}")
+if [ "${P4R_SCANNED}" -lt 1 ]; then
+  echo "FAIL: premise: the Phase 4r version sweep read no object version under ${STATE_PREFIX}" >&2
+  exit 1
+fi
+echo "    OK: the rollback restored the literal name, the diff prints the placeholder, and the redeploy replaced nothing (${P4R_SCANNED} versions swept)"
 
 echo "==> Phase 4a: redeploy adding NoEchoSnapshotGroup (id rg-<value>, DeletionPolicy: Snapshot)"
 if ! DEPLOY_OUT_P4A=$(CDKD_TEST_NOECHO_SNAPSHOT=true env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME \
