@@ -46,8 +46,8 @@ const ACM_READBACK_KEYS: readonly string[] = [
 ];
 
 /**
- * ACM always holds these, but DescribeCertificate omits them for about a second after
- * RequestCertificate: absent from a capture means read too early, never unset.
+ * ACM always holds these, but DescribeCertificate omits them right after RequestCertificate:
+ * absent from a capture means read too early, never unset.
  */
 const ACM_LATE_FILLED_KEYS: readonly string[] = ['KeyAlgorithm', 'SubjectAlternativeNames'];
 

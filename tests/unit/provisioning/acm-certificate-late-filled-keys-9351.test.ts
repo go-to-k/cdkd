@@ -47,6 +47,16 @@ describe('ACM keys DescribeCertificate fills after the request (#9351)', () => {
     ]);
   });
 
+  it('a capture lacking them drops exactly those two keys', () => {
+    const full = provider.getDriftReadbackKeys(TYPE);
+    expect(provider.getDriftReadbackKeys(TYPE, {})).toEqual(
+      full.filter((key) => key !== 'KeyAlgorithm' && key !== 'SubjectAlternativeNames')
+    );
+    expect(provider.getDriftReadbackKeys(TYPE, { KeyAlgorithm: 'RSA_2048' })).toEqual(
+      full.filter((key) => key !== 'SubjectAlternativeNames')
+    );
+  });
+
   it('the full key list is read when no capture is given', () => {
     expect(provider.getDriftReadbackKeys(TYPE)).toEqual(
       expect.arrayContaining(['KeyAlgorithm', 'SubjectAlternativeNames'])

@@ -10,17 +10,18 @@
      src/provisioning/cc-unset-at-capture.ts
      src/provisioning/providers/acm-certificate-provider.ts
 
-   CaptureNarrows: acm-certificate-provider.ts#ACM_LATE_FILLED_KEYS leaves the
+   ProviderNarrows: acm-certificate-provider.ts#ACM_LATE_FILLED_KEYS leaves the
    late key out of the readback keys when the captured bag lacks it, so
    cc-unset-at-capture.ts#stampCcUnsetKeysAtCapture never stamps it.
-   ReadNarrows: cc-unset-at-capture.ts#unsetKeysForRead asks
+   ReadUsesCapture: cc-unset-at-capture.ts#unsetKeysForRead asks
    cc-unset-at-capture.ts#readbackKeysOf with the record's own captured bag,
-   so an older stamp reads as a fresh one would.
+   so an older stamp reads as a fresh one would; it narrows only what the
+   provider narrows.
    Property twin: the readback-keys-capture-read-agree-9351 unit test, generated
    over every registered SDK provider and captured-bag shape. *)
 EXTENDS Naturals
 
-CONSTANTS CaptureNarrows, ReadNarrows
+CONSTANTS ProviderNarrows, ReadUsesCapture
 
 VARIABLES lateLive, optLive, captured, lateSeen, optSeen, lateStamped,
           optStamped, legacy
@@ -45,7 +46,7 @@ Capture == /\ ~captured
            /\ captured' = TRUE
            /\ lateSeen' = lateLive
            /\ optSeen' = optLive
-           /\ lateStamped' = (~lateLive /\ (legacy \/ ~CaptureNarrows))
+           /\ lateStamped' = (~lateLive /\ (legacy \/ ~ProviderNarrows))
            /\ optStamped' = ~optLive
            /\ UNCHANGED <<lateLive, optLive, legacy>>
 
@@ -57,7 +58,8 @@ UserSetsOptional == /\ captured /\ ~optLive
 Next == AwsFills \/ Capture \/ UserSetsOptional
 Spec == Init /\ [][Next]_vars
 
-LateReported == captured /\ lateStamped /\ lateLive /\ ~lateSeen /\ ~ReadNarrows
+LateReported == /\ captured /\ lateStamped /\ lateLive /\ ~lateSeen
+                /\ ~(ProviderNarrows /\ ReadUsesCapture)
 OptReported == captured /\ optStamped /\ optLive /\ ~optSeen
 
 TypeOK == /\ lateLive \in BOOLEAN /\ optLive \in BOOLEAN /\ captured \in BOOLEAN

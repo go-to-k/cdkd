@@ -198,7 +198,7 @@ export function unsetKeysForRead(
     readOnlyPaths?: readonly string[];
   }
 ): string[] {
-  // The capture's own bag, so a list stamped before a provider narrowed its keys reads as now.
+  // Same bag as the capture: the read's key list must equal the one the stamp was made from.
   const routeKeys = read.ccRead
     ? undefined
     : readbackKeysOf(read.provider, resourceType, record.observedProperties);

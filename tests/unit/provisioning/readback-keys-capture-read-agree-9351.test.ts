@@ -6,12 +6,13 @@
  * reporting the late-filled key.
  *
  * Generated over every registered SDK provider type and, per type, the empty bag, the bag holding
- * every key (as a scalar, and as an object with a `Type` member), and each bag minus each key:
+ * every readback key and schema property (as a scalar, and as an object with a `Type` member),
+ * and each bag minus each key:
  *
  * - the narrowed list is a subset of the unnarrowed one;
+ * - a fresh capture's stamp lists nothing the narrowed list drops;
  * - a record stamped with every unnarrowed key the bag lacks (the pre-narrowing capture), read
- *   against AWS holding every key, reports only keys the narrowed list keeps;
- * - a fresh capture's stamp lists nothing the narrowed list drops.
+ *   against AWS holding every key, reports exactly what the fresh capture's record reports.
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { loadProviderRegistries } from '../_provider-registries.js';
@@ -20,6 +21,7 @@ import {
   stampCcUnsetKeysAtCapture,
   unsetKeysForRead,
 } from '../../../src/provisioning/cc-unset-at-capture.js';
+import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -45,14 +47,25 @@ function bagOf(keys: readonly string[], value: unknown = SENTINEL): Record<strin
   return Object.fromEntries(keys.map((key) => [key, value]));
 }
 
-function observedShapes(full: readonly string[]): Array<Record<string, unknown>> {
+function observedShapes(type: string, full: readonly string[]): Array<Record<string, unknown>> {
+  const keys = [...new Set([...full, ...(TOP_LEVEL_PROPERTIES.get(type) ?? [])])];
   return [
     {},
     ...VALUES.flatMap((value) => [
-      bagOf(full, value),
-      ...full.map((drop) => bagOf(full.filter((key) => key !== drop), value)),
+      bagOf(keys, value),
+      ...keys.map((drop) => bagOf(keys.filter((key) => key !== drop), value)),
     ]),
   ];
+}
+
+function readUnset(type: string, provider: ResourceProvider, state: ResourceState, aws: object) {
+  return unsetKeysForRead(type, state, aws as Record<string, unknown>, { ccRead: false, provider });
+}
+
+function freshCapture(type: string, provider: ResourceProvider, observed: Record<string, unknown>) {
+  const fresh = record(type, observed);
+  stampCcUnsetKeysAtCapture(fresh, provider, 'sdk');
+  return fresh;
 }
 
 function record(
@@ -76,7 +89,7 @@ describe('readback keys narrowed by the capture agree at capture and at read (#9
   it('sees every registered SDK provider type, narrowing ones included', () => {
     expect(CASES.length).toBeGreaterThan(40);
     const narrowing = CASES.filter(([type, provider, full]) =>
-      observedShapes(full).some(
+      observedShapes(type, full).some(
         (observed) => (readbackKeysOf(provider, type, observed) ?? []).length < full.length
       )
     ).map(([type]) => type);
@@ -87,33 +100,32 @@ describe('readback keys narrowed by the capture agree at capture and at read (#9
         'AWS::Lambda::MicrovmImage',
       ])
     );
+    const reporting = CASES.filter(
+      ([type, provider, full]) =>
+        readUnset(type, provider, freshCapture(type, provider, {}), bagOf(full)).length > 0
+    );
+    expect(reporting.length).toBeGreaterThan(CASES.length / 2);
   });
 
   it.each(CASES.map(([type, provider, full]) => ({ type, provider, full })))(
     '$type',
     ({ type, provider, full }) => {
       const aws = bagOf(full);
-      for (const observed of observedShapes(full)) {
+      for (const observed of observedShapes(type, full)) {
         const narrowed = readbackKeysOf(provider, type, observed) ?? [];
         const shape = JSON.stringify(Object.keys(observed));
         expect(full, shape).toEqual(expect.arrayContaining([...narrowed]));
 
-        const stale = full.filter((key) => !Object.hasOwn(observed, key));
-        const reported = unsetKeysForRead(type, record(type, observed, stale), aws, {
-          ccRead: false,
-          provider,
-        });
-        expect(
-          reported.filter((key) => !narrowed.includes(key)),
-          shape
-        ).toEqual([]);
-
-        const fresh = record(type, observed);
-        stampCcUnsetKeysAtCapture(fresh, provider, 'sdk');
+        const fresh = freshCapture(type, provider, observed);
         expect(
           (fresh.ccUnsetKeysAtCapture ?? []).filter((key) => !narrowed.includes(key)),
           shape
         ).toEqual([]);
+
+        const stale = full.filter((key) => !Object.hasOwn(observed, key));
+        expect(readUnset(type, provider, record(type, observed, stale), aws), shape).toEqual(
+          readUnset(type, provider, fresh, aws)
+        );
       }
     }
   );

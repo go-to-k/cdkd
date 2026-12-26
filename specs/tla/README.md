@@ -234,8 +234,8 @@ the model changed so that an invariant that held on main no longer does.
 | `late-default/LD` | the create reads the interim value; AWS then applies its default, and a user may write any value at any time (main) | NoPhantomDrift, RevertKeepsAwsDefault | holds (CI) |
 | `late-default/LD-prefix` | as LD without the late-default heal (main before #9273) | NoPhantomDrift | **violated: #9273**, pre-fix |
 | `late-fill/LF` | the capture may read before AWS fills the key; another key may be set out of band later; the record may come from an older binary (main) | NoPhantomDrift, OutOfBandSetReported | holds (CI) |
-| `late-fill/LF-prefix` | as LF with neither the capture nor the read narrowing the late key (main before #9351) | NoPhantomDrift | **violated: #9351**, pre-fix |
-| `late-fill/LF-legacy-prefix` | as LF with only the capture narrowing: an older record's stamp is read as written | NoPhantomDrift | **violated: #9351**, pre-fix |
+| `late-fill/LF-prefix` | as LF with the provider not narrowing the late key, the read asking with the captured bag (main before #9351's provider change) | NoPhantomDrift | **violated: #9351**, pre-fix |
+| `late-fill/LF-legacy-prefix` | as LF with the read asking without the captured bag: an older record's stamp is read as written | NoPhantomDrift | **violated: #9351**, pre-fix |
 | `late-role-refusal/L` | `Bound = 2` ticks of propagation, `Budget = 3` (main: `LATE_ROLE_REFUSAL_MAX_RETRIES`), `Force = TRUE` | NoPropagationFailureSurfaced, OldRoleOnce, NoAdoptedLeftover, UpdateKeepsService, FailedCreateLeavesNothing | holds (CI) — #9346 fixed |
 | `late-role-refusal/L-prefix` | as L with `Budget = 0` (main before #9346: the failed deployment was final) | NoPropagationFailureSurfaced | **violated: #9346**, pre-fix witness |
 | `late-role-refusal/L-unforced` | as L with `Force = FALSE`: ECS starts no deployment for an update equal to what the failed one left on the service | NoPropagationFailureSurfaced | violated: why the repeated update is forced then |
