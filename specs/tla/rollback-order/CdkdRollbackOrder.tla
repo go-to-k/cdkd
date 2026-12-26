@@ -14,6 +14,8 @@
      src/deployment/rollback-executor/replay-completed.ts
      src/deployment/rollback-executor/replay-reverse-replacement.ts
      src/deployment/rollback-executor/replay-revert.ts
+     src/deployment/rollback-executor/unrestored-replacements.ts
+     src/deployment/rollback-executor/replay-scope.ts
      src/deployment/deploy-engine/dependencies.ts
      src/deployment/deploy-engine/create.ts
      src/deployment/deploy-engine/execute.ts
@@ -174,6 +176,20 @@
    as a create-first replacement; the rollback re-created the old copy while
    the new one held the shared key, and AWS refused it (recurrence of #4690,
    which fixed this for the replacements the ENGINE runs delete-first).
+   FOUND, FIXED by #9401 (Fix9401; O3-9401.cfg lets a reversal not run
+   (OutsideFail: refused for a reader whose step failed, or its re-create
+   failing), with a fix-off copy O3-9401-prefix.cfg): a dependent whose OLD
+   record depends on that replacement was still reverted, its configuration
+   naming an old copy that was never restored (NoDanglingWrite).  The fix holds
+   it (unrestored-replacements.ts#heldBehind, replay-completed.ts
+   `unrestoredCopies`): it sends nothing, and its own reversal counts as not run.
+   With OutsideFail the replay also goes on past a failure, as the code does:
+   a grant refusal fails the write, and a delete whose new copy a held or kept
+   copy still reads keeps it (a split one) or is refused (the rest), so the
+   new copy stays (replay-scope.ts#refuseRemovingOrphanReadersCopy).  The
+   reversals the code leaves for good (a hold for a lasting copy, a skip,
+   `--orphan`) are not modelled (A2): they hold the same way, and settle as a
+   skip rather than a failure, which tests/unit pins.
    ASSUMPTION CONFIG (not a finding): I3.cfg, Implicit = TRUE.  A grant only
    dag-builder's implicit edge orders (dag-builder.ts#buildGraph) is in no record,
    so the rollback never orders it.  CloudFormation has no such edge in
@@ -221,8 +237,15 @@ CF == {"cfKeep", "cfGone", "cfKeepGone", "tcGone", "tcKeepGone"}
 NewId == CF \cup {"pdf"}
 Writes == {"inplace", "cfGone", "cfKeepGone", "tcGone", "tcKeepGone", "df", "pdf"}
 
-VARIABLES kind, edge, needs, phase, done, live, acts, pc, refused
-vars == <<kind, edge, needs, phase, done, live, acts, pc, refused>>
+VARIABLES kind, edge, needs, phase, done, live, acts, pc, refused, unrun, kept, dangling
+vars == <<kind, edge, needs, phase, done, live, acts, pc, refused, unrun, kept, dangling>>
+
+\* #9401: TRUE lets a reversal not run for a reason outside the order.
+OutsideFail == FALSE
+OutsideFailOn == TRUE
+\* #9401 fix: a write of an old record depending on such a replacement is held.
+Fix9401 == TRUE
+Fix9401Off == FALSE
 
 \* ---------------------------------------------------------------- helpers
 SetOf(s) == {s[i] : i \in DOMAIN s}
@@ -604,6 +627,9 @@ Init ==
   /\ acts = <<>>
   /\ pc = 1
   /\ refused = NoAct
+  /\ unrun = {}
+  /\ kept = {}
+  /\ dangling = FALSE
 
 Complete(r) ==
   /\ phase = "deploy"
@@ -612,27 +638,62 @@ Complete(r) ==
   /\ done' = Append(done, r)
   \* A cfKeepGone's old copy is kept by the deploy and gone by the rollback.
   /\ live' = [live EXCEPT ![r] = IF kind[r] = "cfKeep" THEN {"old", "new"} ELSE {"new"}]
-  /\ UNCHANGED <<kind, edge, needs, phase, acts, pc, refused>>
+  /\ UNCHANGED <<kind, edge, needs, phase, acts, pc, refused, unrun, kept, dangling>>
 
 \* The deploy fails (or a later step does) after the ops in `done`.
 Fail ==
   /\ phase = "deploy"
   /\ phase' = "replay"
   /\ acts' = Plan
-  /\ UNCHANGED <<kind, edge, needs, done, live, pc, refused>>
+  /\ UNCHANGED <<kind, edge, needs, done, live, pc, refused, unrun, kept, dangling>>
+
+\* #9401: the steps of a reversal or revert, any of which OutsideFail may stop,
+\* and those sending r's old configuration to AWS.
+Reverts == {"revert", "readopt", "survivor", "recreateOld", "dfReverse", "survivorAhead",
+            "recreateDel", "survivorDel"}
+WritesNow(a, lv) ==
+  \/ a.a \in {"revert", "recreateOld", "dfReverse", "recreateDel"}
+  \/ (a.a \in {"survivor", "survivorAhead"} /\ "old" \notin lv[a.r])
+Deletes == {"delNew", "readopt", "survivor", "survivorDel", "dfReverse", "delete", "recreateDel"}
+\* The replacements r's old record depends on whose reversal did not run, a
+\* same-id ("df") one too: its copy keeps the id, not what the old record named
+\* (unrestored-replacements.ts#unrestoredAfter, #heldBehind).
+HeldBy(r) == {d \in OldDeps(r) : d \in unrun /\ kind[d] \in NewId \cup {"df"}}
+Held(a) == Fix9401 /\ a.a \in Reverts /\ HeldBy(a.r) # {}
+Readers(r, lv) == {x \in Res \ {r} : "new" \in lv[x] /\ r \in RefNew(x)}
+\* A write naming a replaced d's old copy while it is gone, which AWS takes.
+Gone(r, lv) == \E d \in RefOld(r) : kind[d] \in NewId /\ "old" \notin lv[d]
+GrantOk(r, lv) == \A d \in needs[r] : "old" \in lv[d]
+SentOn(a) == IF a.a = "dfReverse" THEN [live EXCEPT ![a.r] = {}] ELSE live
+\* A delete of a new copy that a copy left on it (not run, or kept) still reads.
+KeptBy(a) == a.a \in Deletes /\ LET rs == Readers(a.r, live) IN rs # {} /\ rs \subseteq unrun \cup kept
+\* OutsideFail: steps the code takes in place of Step's.
+Around(a) ==
+  /\ OutsideFail
+  /\ \/ a.r \in unrun
+     \/ Held(a)
+     \/ WritesNow(a, live) /\ ~GrantOk(a.r, SentOn(a))
+     \/ KeptBy(a)
+WOk(r, lv) == IF OutsideFail THEN GrantOk(r, lv) ELSE WriteOk(r, lv)
+
+\* r's step sends nothing and counts as not run: held, failed or refused.
+Unrun(r) ==
+  /\ unrun' = unrun \cup {r} /\ pc' = pc + 1
+  /\ UNCHANGED <<phase, live, refused, kept, dangling>>
 
 Step ==
   /\ phase = "replay"
+  /\ pc <= Len(acts) => ~Around(acts[pc])
   /\ IF pc > Len(acts)
-     THEN /\ phase' = "end" /\ UNCHANGED <<live, pc, refused>>
+     THEN /\ phase' = "end" /\ UNCHANGED <<live, pc, refused, unrun, kept, dangling>>
      ELSE
        LET a == acts[pc]  r == a.r
            \* the outcome: <<ok, live after>>
            res ==
              CASE a.a = "revert" ->
-                    <<WriteOk(r, live), [live EXCEPT ![r] = {"old"}]>>
+                    <<WOk(r, live), [live EXCEPT ![r] = {"old"}]>>
                [] a.a = "recreateOld" ->
-                    <<WriteOk(r, live) /\ ~KeyClash(r, live), [live EXCEPT ![r] = @ \cup {"old"}]>>
+                    <<WOk(r, live) /\ ~KeyClash(r, live), [live EXCEPT ![r] = @ \cup {"old"}]>>
                [] a.a = "delNew" ->
                     <<~InUse(r, live), [live EXCEPT ![r] = @ \ {"new"}]>>
                [] a.a = "readopt" ->
@@ -641,27 +702,48 @@ Step ==
                \* a gone one re-created and the new copy deleted at once.
                [] a.a = "survivor" ->
                     IF "old" \in live[r] THEN <<~InUse(r, live), [live EXCEPT ![r] = {"old"}]>>
-                    ELSE <<WriteOk(r, live) /\ ~InUse(r, live), [live EXCEPT ![r] = {"old"}]>>
+                    ELSE <<WOk(r, live) /\ ~InUse(r, live), [live EXCEPT ![r] = {"old"}]>>
                \* #8674 pre-fix: re-creates the old copy and deletes the new one
                \* in one step no delete edge orders.
                [] a.a = "recreateDel" ->
-                    <<WriteOk(r, live) /\ ~InUse(r, live), [live EXCEPT ![r] = {"old"}]>>
+                    <<WOk(r, live) /\ ~InUse(r, live), [live EXCEPT ![r] = {"old"}]>>
                [] a.a = "survivorAhead" ->
                     IF "old" \in live[r] THEN <<TRUE, live>>
-                    ELSE <<WriteOk(r, live), [live EXCEPT ![r] = @ \cup {"old"}]>>
+                    ELSE <<WOk(r, live), [live EXCEPT ![r] = @ \cup {"old"}]>>
                [] a.a = "survivorDel" ->
                     <<~InUse(r, live), [live EXCEPT ![r] = {"old"}]>>
                [] a.a = "dfReverse" ->
                     LET gone == [live EXCEPT ![r] = {}] IN
-                    <<WriteOk(r, gone), IF WriteOk(r, gone) THEN [live EXCEPT ![r] = {"old"}] ELSE gone>>
+                    <<WOk(r, gone), IF WOk(r, gone) THEN [live EXCEPT ![r] = {"old"}] ELSE gone>>
                [] a.a = "delete" ->
                     <<~InUse(r, live), [live EXCEPT ![r] = {}]>>
        IN IF res[1]
-          THEN /\ live' = res[2] /\ pc' = pc + 1 /\ UNCHANGED <<phase, refused>>
-          ELSE /\ refused' = a /\ phase' = "end" /\ UNCHANGED <<live, pc>>
+          THEN /\ live' = res[2] /\ pc' = pc + 1 /\ UNCHANGED <<phase, refused, unrun, kept>>
+               /\ dangling' = (dangling \/ (OutsideFail /\ WritesNow(a, live) /\ Gone(r, live)))
+          ELSE /\ refused' = a /\ phase' = "end" /\ UNCHANGED <<live, pc, unrun, kept, dangling>>
   /\ UNCHANGED <<kind, edge, needs, done, acts>>
 
-Next == (\E r \in Res : Complete(r)) \/ Fail \/ Step
+\* #9401, OutsideFail only: the replay goes on past a step that does not run.
+StepAround ==
+  /\ OutsideFail
+  /\ phase = "replay"
+  /\ pc <= Len(acts)
+  /\ LET a == acts[pc]  r == a.r IN
+     \/ /\ Around(a)
+        /\ IF r \in unrun
+           \* A later step of a reversal that did not run: nothing.
+           THEN /\ pc' = pc + 1 /\ UNCHANGED <<phase, live, refused, unrun, kept, dangling>>
+           \* A split reversal's delete keeps the new copy for its reader (listed).
+           ELSE IF a.a = "delNew" /\ KeptBy(a)
+           THEN /\ kept' = kept \cup {r} /\ pc' = pc + 1
+                /\ UNCHANGED <<phase, live, refused, unrun, dangling>>
+           ELSE Unrun(r)
+     \* A revert or reversal refused or failing for a reason outside the order.
+     \/ /\ ~Around(a) /\ a.a \in Reverts
+        /\ Unrun(r)
+  /\ UNCHANGED <<kind, edge, needs, done, acts>>
+
+Next == (\E r \in Res : Complete(r)) \/ Fail \/ Step \/ StepAround
 
 Spec == Init /\ [][Next]_vars
 
@@ -670,9 +752,16 @@ TypeOK ==
   /\ phase \in {"deploy", "replay", "end"}
   /\ live \in [Res -> SUBSET {"old", "new"}]
   /\ Len(done) <= N
+  /\ unrun \subseteq Res /\ kept \subseteq Res /\ dangling \in BOOLEAN
 
 \* Every replayed op succeeds when cdkd's order is followed.
 NoRefusal == refused = NoAct
 \* ... and the stack ends in its pre-deploy state.
-Restored == (phase = "end" /\ refused = NoAct) => \A r \in Res : live[r] = Pre(r)
+Restored == (phase = "end" /\ refused = NoAct /\ unrun = {} /\ kept = {})
+              => \A r \in Res : live[r] = Pre(r)
+\* #9401: no write names a replaced resource's old copy while it is gone.
+NoDanglingWrite == ~dangling
+\* ... and every op whose steps all ran ends at its pre-deploy state.
+RestoredOutsideUnrun ==
+  (phase = "end" /\ refused = NoAct) => \A r \in Res \ (unrun \cup kept) : live[r] = Pre(r)
 =============================================================================

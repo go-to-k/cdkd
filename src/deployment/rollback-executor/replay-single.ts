@@ -55,7 +55,9 @@ export async function replaySingle(
   readersOnNewCopy?: (peek?: boolean) => NewCopyReaders,
   movedView?: ReplayMoves,
   onFailure?: (error: unknown) => boolean,
-  discardedProducers?: ReadonlySet<string>
+  discardedProducers?: ReadonlySet<string>,
+  /** A refusal to throw before an arm writes the op's old configuration or takes its old copy. */
+  heldBehind?: () => Error | undefined
 ): Promise<void> {
   const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, movedView);
   const { logger } = ctx;
@@ -91,6 +93,7 @@ export async function replaySingle(
 
   const recordBefore = ownRecord(stateResources, op.logicalId);
   let refusedAsInvalid = false;
+  let heldUnsent = false;
   try {
     // Inside the try: these records are journal/state data, and the shared catch counts a bad one.
     addRecordNames(opMasker, op, stateResources[op.logicalId]);
@@ -101,6 +104,15 @@ export async function replaySingle(
     ) {
       const producers = unrestorableCredentialProducers(op, stateResources, discardedProducers);
       if (producers.length > 0) throw unrestorableCredentialRefusal(op.logicalId, producers, ctx);
+    }
+    if (
+      action === 'revert' ||
+      action === 'reverse-replacement' ||
+      action === 'reverse-replacement-readopt'
+    ) {
+      const held = heldBehind?.();
+      heldUnsent = held !== undefined;
+      if (held !== undefined) throw held;
     }
     switch (action) {
       case 'unrecoverable-delete': {
@@ -223,7 +235,8 @@ export async function replaySingle(
       error: maskedRollbackEventError(rollbackError, mask),
     });
   } finally {
-    if (action === 'revert')
+    // A held revert sent nothing: the ledger keeps whatever it last recorded.
+    if (action === 'revert' && !heldUnsent)
       noteRevertFailure(stackName, ctx.region, op.logicalId, refusedAsInvalid);
     inlinePolicyWriters.noteOutcome(
       op,

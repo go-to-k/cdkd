@@ -1,3 +1,4 @@
+import { orphanedReplacements } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
 import {
@@ -754,7 +755,15 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     const failedResult = await firstFailedOpPass(
                       failedToReplay,
                       failedOpScope,
-                      failedOpOptions,
+                      {
+                        ...failedOpOptions,
+                        // Known before any reversal: a revert naming one's old copy waits (#9401).
+                        unrestoredReplacements: orphanedReplacements(
+                          completedOps,
+                          stateResources,
+                          orphanLogicalIds
+                        ),
+                      },
                       completedOps.length === 0
                     );
                     movedByFailedOps = failedResult.movedUpstreams ?? [];

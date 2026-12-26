@@ -75,5 +75,6 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | `skipped` | ops left as the failed deploy left them: the automatic rollback keeps the whole segment; `cdkd rollback` pops it after the warning |
 | `skippedOps` | the failed ops counted in `skipped`: handled, out of the journal |
 | `superseded` | the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources` |
+| `unrestoredReplacements` | replacements whose record stays on the new copy: a failed op replayed after the completed replay whose old record depends on one is refused unsent, kept on the segment |
 | `unrestoredSecrets` | secrets whose regenerating revert failed: a deleted resolver reading one is not put back yet |
 | `warnings` | a skip or a survivor warning: maps to exit 2; keeps nothing on its own |

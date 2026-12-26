@@ -24,7 +24,7 @@ dag/S1 dag/S2 dag/S3 dag/S4 dag/S5 dag/S6 dag/S8 dag/S9 dag/S10 dag/S10w dag/D1 
 traits/R traits/R-7632 traits/R-7723 traits/R-7725 traits/R-7725b traits/R-7747 traits/R-8534 traits/R-8803 traits/R-9025 traits/R-9121
 rollback-order/O3 rollback-order/O3n rollback-order/O4
 rollback-order/F1 rollback-order/F2 rollback-order/F3 rollback-order/F4 rollback-order/F5
-rollback-order/O3-8001 rollback-order/O3-8632 rollback-order/O3-8674"
+rollback-order/O3-8001 rollback-order/O3-8632 rollback-order/O3-8674 rollback-order/O3-9401"
 
 # Configs that MUST report a violation of the NAMED invariant: a bug that is
 # open on main (issue number in README.md) or an assumption switched off on
@@ -37,7 +37,7 @@ dag/S3-prefix:NoLostResource dag/S5-prefix:NoDispatchAfterFailure dag/S9-prefix:
 traits/R-7632-prefix:RefusedReplacementKeepsOld traits/R-7723-prefix:ReaderOnLiveCopy traits/R-7725-prefix:ReaderOnLiveCopy traits/R-7747-prefix:RerunConverges traits/R-7725b-prefix:LateRecreateConverges traits/R-8534-prefix:P2 traits/R-8803-prefix:DeployRefusalsRetried traits/R-9025-prefix:DeployRefusalsRetried traits/R-9106-prefix:P2 traits/R-9121-prefix:P2
 rollback-order/O3-6423-prefix:NoRefusal rollback-order/O3-7377-prefix:NoRefusal rollback-order/O3-7537-prefix:NoRefusal
 rollback-order/F1-prefix:NoRefusal rollback-order/F2-prefix:NoRefusal rollback-order/F3-prefix:NoRefusal rollback-order/F4-prefix:NoRefusal rollback-order/F5-prefix:NoRefusal
-rollback-order/O3-8001-prefix:NoRefusal rollback-order/O3-8632-prefix:NoRefusal rollback-order/O3-8674-prefix:NoRefusal
+rollback-order/O3-8001-prefix:NoRefusal rollback-order/O3-8632-prefix:NoRefusal rollback-order/O3-8674-prefix:NoRefusal rollback-order/O3-9401-prefix:NoDanglingWrite
 journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 # cognito-removals/CdkdCognitoRemovals.tla (#8325 and #8326).
 CI_CONFIGS="$CI_CONFIGS cognito-removals/C"

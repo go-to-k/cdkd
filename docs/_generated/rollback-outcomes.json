@@ -706,6 +706,10 @@
       "meaning": "the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources`"
     },
     {
+      "field": "unrestoredReplacements",
+      "meaning": "replacements whose record stays on the new copy: a failed op replayed after the completed replay whose old record depends on one is refused unsent, kept on the segment"
+    },
+    {
       "field": "unrestoredSecrets",
       "meaning": "secrets whose regenerating revert failed: a deleted resolver reading one is not put back yet"
     },

@@ -194,10 +194,10 @@ describe('cdkd under AWS timing traits (specs/tla/traits/CdkdTraits.tla)', () =>
       );
       if (process.env['CDKD_PBT_REACH'] !== undefined) console.log('REACH', JSON.stringify([...reached]));
       // These floors hold at the CI seed and run count. The kept CREATE shape is reached only past
-      // 300 runs, so pinned cases below cover it.
+      // 300 runs, and #7746's only through #9401 before its fix, so pinned cases below cover them.
       if (SEED === 7653 && NUM_RUNS >= 300) {
         for (const [shape, count] of reached) {
-          if (shape.includes('#7736') || shape.includes('#7735')) continue;
+          if (shape.includes('#7736') || shape.includes('#7735') || shape.includes('#7746')) continue;
           expect(count, shape).toBeGreaterThan(0);
         }
       }
@@ -604,6 +604,31 @@ describe('traits property: minimised shapes', () => {
     expect(liveRefs(world, 'R1')).toEqual([b]);
   });
 
+  // At the CI seed only #9401 reached this shape: a reader re-created onto a producer whose
+  // reversal failed. The case #7746 names reaches it here.
+  it("a re-run reads the copy a newer segment's replay re-created as the older op's (#7746, #7739)", async () => {
+    const key = "a copy an earlier replay put back read as this op's (#7746, #7739)";
+    const sc: Scenario = {
+      n: 2,
+      deps: [[], [0]],
+      kinds: ['deleteFirst', 'generic'],
+      traits: [none, none],
+      concurrency: 1,
+      cmds: [
+        plain([false, false]),
+        { ...plain([true, false]), fail: true, refuse: { target: 0, copy: 'old', mode: 'sync' } },
+        { ...plain([true, false]), fail: true, noRollback: true, overKeptSegments: true },
+        { kind: 'rollback' },
+      ],
+    };
+    const before = reached.get(key)!;
+    const world = await runWorld(sc, immediate);
+    countReach();
+    expect(reached.get(key)).toBe(before + 1);
+    expect(world.trace.at(-1)).toMatch(/^r3:ok/);
+    expect(world.violations).toEqual([]);
+  });
+
   it('a rollback that restores a reference already dangling before its deploy is not a P3rb violation', async () => {
     const t = (asyncDel: number, pend = 0, prop = 0): Traits => ({ prop, pend, asyncDel, inuse: false, conf: 0 });
     const sc: Scenario = {
@@ -620,9 +645,19 @@ describe('traits property: minimised shapes', () => {
         { ...plain([false, false, false, false, false]), fail: true },
       ],
     };
-    const world = await runWorld(sc, immediate);
+    // What each deploy reads as dangling when it starts: the last deploy's is the shape.
+    const atStart: Array<{ at: number; refs: Set<string> }> = [];
+    const world = await runWorld(sc, immediate, (w) => {
+      const read = w.danglingRefs.bind(w);
+      w.danglingRefs = () => {
+        const refs = read();
+        atStart.push({ at: w.trace.length, refs });
+        return refs;
+      };
+    });
     expect(world.trace.at(-1)).toMatch(/^d4:error/);
-    expect(world.danglingRefs().size).toBeGreaterThan(0);
+    // R3's re-create failed after its new copy was deleted, so R4 stays on that copy (#9401).
+    expect(atStart.find((s) => s.at === 4)?.refs).toEqual(new Set(['R4->R3-000007']));
     expect(world.violations).toEqual([]);
   });
 
