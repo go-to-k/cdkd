@@ -35,6 +35,33 @@ describe('movedSecretTest', () => {
     expect(moved.name('Other', 'x-q7Z')).toBe(false);
   });
 
+  it.each<[string, boolean]>([
+    [`{"S":[{"A":"${REF}"}]}`, false],
+    [`{"S":[{"A":"${REF}"},{"A":"***"}]}`, true],
+    [`{"S":[{"A":"${REF}"},{"A":"{{resolve:secretsmanager:other:SecretString:k}}"}]}`, true],
+  ])('a document declared as one text, %s: withholds a new text in its list: %s', (declared, isWithheld) => {
+    const baseline = { Doc: { S: [{ A: REF }] } };
+    const live = { Doc: { S: [{ A: 'the-value' }, { A: 'by-hand' }] } };
+    const resolved = { Doc: { S: [{ A: 'the-value' }] } };
+    const moved = testOf(baseline, live, { properties: { Doc: declared }, resolved });
+    expect(moved.value(['Doc', 'S', 1, 'A'], 'by-hand')).toBe(isWithheld);
+    expect(moved.isLost('Doc')).toBe(false);
+    expect(moved.value(['Doc', 'S', 1, 'A'], 'x-the-value')).toBe(true);
+  });
+
+  it('finds a known value that is no valid text', () => {
+    const value = 'broken-\ud800-text';
+    const moved = testOf({ Env: { A: REF } }, { Env: { A: value } }, { resolved: { Env: { A: value } } });
+    expect(moved.value(['Env', 'B'], 'as-is')).toBe(false);
+  });
+
+  it('shows a text in a list that holds a common value of a reference there', () => {
+    const live = { L: [{ Id: 'a', V: 'true' }, { Id: 'b', V: 'is true' }] };
+    const resolved = { L: [{ Id: 'a', V: 'true' }] };
+    const moved = testOf({ L: [{ Id: 'a', V: REF }] }, live, { resolved });
+    expect(moved.value(['L', 1, 'V'], 'is true')).toBe(false);
+  });
+
   it('takes a public name for no secret, though a masked member has the same value', () => {
     const publicTokens = new Set(['us-east-1']);
     const live = { A: 'us-east-1', B: 'us-east-1', C: 'q7Z' };

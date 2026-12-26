@@ -22,7 +22,7 @@ export interface MovedSecretRecord {
   /** What drift compares: the snapshot, or without one the template's properties. */
   readonly baseline: Bag;
   /** `baseline` with its references resolved, where that is known. */
-  readonly resolved?: Bag;
+  readonly resolved?: Bag | undefined;
   readonly properties: Bag;
   /** Paths a read never returns, `*` for each item of a list: their absence tells nothing. */
   readonly neverRead?: ReadonlyArray<readonly string[]> | undefined;
@@ -137,6 +137,36 @@ function referenceValuesIn(text: string, value: string): string[] {
     escapeRegExp(text.slice(from, spans[i]?.start))
   );
   return new RegExp(`^${around.join('(.+?)')}$`, 's').exec(value)?.slice(1) ?? [];
+}
+
+/** `value` as it stands in base64, at any offset, in a URL and in JSON. */
+function encodingsOf(value: string): string[] {
+  const bytes = Buffer.from(value, 'utf8');
+  const encoded = [0, 1, 2].flatMap((pad) => {
+    const text = Buffer.concat([Buffer.alloc(pad), bytes]).toString('base64');
+    const core = text.slice(Math.ceil((8 * pad) / 6), Math.floor((8 * (pad + bytes.length)) / 6));
+    return [core, core.replaceAll('+', '-').replaceAll('/', '_')];
+  });
+  const inUrl = encodeURIComponent(value.replace(/\p{Surrogate}/gu, '\ufffd'));
+  return [inUrl, JSON.stringify(value).slice(1, -1), ...encoded].filter(
+    (own) => own !== value && own.length >= MIN_PART_LENGTH
+  );
+}
+
+/** The texts in `value`, if it is a JSON document, which a secret can be. */
+function membersOf(value: string): string[] {
+  const texts: string[] = [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed !== null && typeof parsed === 'object') {
+      eachText(parsed, (text, _path, isKey) => {
+        if (!isKey && text.length >= MIN_PART_LENGTH) texts.push(text);
+      });
+    }
+  } catch {
+    return [];
+  }
+  return texts;
 }
 
 /** Items by their member. */
@@ -256,12 +286,32 @@ export function movedSecretTest(
     const value = valueAt(resolved[key], path);
     return typeof value === 'string' && value !== '' && !isSecretText(value) ? value : undefined;
   };
+  const isShared = (text: string): boolean =>
+    publicTokens?.has(text) === true || COMMON_VALUE.test(text);
   /** By property, the known values that are missing from their places. */
   const gone = new Map<string, string[]>();
+  /** By property, what a new text there must not hold: encodings and other texts of a known value. */
+  const traces = new Map<string, string[]>();
+  const wholes = new Map<string, string[]>();
+  const add = (values: Map<string, string[]>, key: string, own: readonly string[]): void =>
+    void values.set(key, [...(values.get(key) ?? []), ...own]);
+  /** Nothing tells a part of a value that left its place, or that a list has, from a new text. */
+  const addWhole = (key: string, value: string, leaf: string): void => {
+    for (const own of new Set([value, ...referenceValuesIn(leaf, value)])) {
+      if (isShared(own) || wholes.get(key)?.includes(own) === true) continue;
+      add(wholes, key, [own]);
+      const members = [...new Set(membersOf(own))].filter((member) => !isShared(member));
+      add(traces, key, [own, ...members, ...members.flatMap(encodingsOf)]);
+    }
+  };
+  const lose = (key: string, value: string, leaf: string): void => {
+    add(gone, key, [value]);
+    addWhole(key, value, leaf);
+  };
   const miss = (key: string, path: Path, leaf: unknown): void => {
     const value = mentionsMask(String(leaf)) ? undefined : resolvedAt(key, path);
     if (value === undefined) lost.add(key);
-    else gone.set(key, [...(gone.get(key) ?? []), value]);
+    else lose(key, value, String(leaf));
   };
   /** The places below a list where AWS returned what may be a secret. */
   const foundInLists = new Set<string>();
@@ -281,6 +331,14 @@ export function movedSecretTest(
     if (value !== undefined) learnValue(value, String(leaf));
     places.add(JSON.stringify([key, ...path]));
     if (!learn(key, now, leaf)) miss(key, path, leaf);
+    else if (value !== undefined && holdsReference(String(leaf)) && now !== value) {
+      lose(key, value, String(leaf));
+    } else if (value === undefined && record.resolved !== undefined && typeof now === 'string') {
+      // The value was rotated, so no other pass looks for the one that AWS holds.
+      for (const own of [now, ...referenceValuesIn(String(leaf), now)]) {
+        if (publicTokens?.has(own) !== true && !COMMON_VALUE.test(own)) needles.add(own);
+      }
+    }
   };
   const hasSecret = (value: unknown): boolean => secretLeavesOf(value).length > 0;
   /** What the template declares below `declared`, where a secret text covers all of its place. */
@@ -330,6 +388,7 @@ export function movedSecretTest(
     // The value of a resolved reference is known, so nothing has to tell it from another text.
     const accounted = new Set<string>();
     const resolvedCount = new Map<string, number>();
+    const found: string[] = [];
     for (const { path, text } of heldLeaves) {
       if (!isSecretText(text)) continue;
       recorded.add(text);
@@ -342,8 +401,12 @@ export function movedSecretTest(
       const own = live.find(
         (leaf) => !leaf.isKey && leaf.text === value && memberOf(leaf.path) === member
       );
-      if (own === undefined) gone.set(key, [...(gone.get(key) ?? []), value]);
-      else accounted.add(JSON.stringify(own.path));
+      if (own === undefined) lose(key, value, text);
+      else {
+        addWhole(key, value, text);
+        accounted.add(JSON.stringify(own.path));
+        found.push(text);
+      }
     }
     /** By member, how many secrets the list has. */
     const secrets = new Map<string, number>();
@@ -360,7 +423,14 @@ export function movedSecretTest(
       ).length;
       if (count > (secrets.get(member) ?? 0) && !isWhole) secrets.set(member, count);
     }
-    if (secrets.size === 0 && !isWhole) return;
+    // Each reference of a whole document stands in it, so no other text there can be a secret.
+    const isFoundWhole =
+      isWhole &&
+      !mentionsMask(declared) &&
+      dynamicReferenceSpans(declared).every(({ start, end }) =>
+        found.some((text) => text.includes(declared.slice(start, end)))
+      );
+    if (isFoundWhole || (secrets.size === 0 && !isWhole)) return;
     const liveTexts = new Set(live.filter(({ isKey }) => !isKey).map(memberAndText));
     const foldedAt = ({ path, text }: Leaf): string => memberAndText({ path, text: folded(text) });
     const liveFolded = new Set(live.filter(({ isKey }) => !isKey).map(foldedAt));
@@ -374,8 +444,6 @@ export function movedSecretTest(
     );
     const isPublic = (leaf: Leaf): boolean =>
       textsOf(key).has(leaf.text) || (!leaf.isKey && respelled.has(foldedAt(leaf)));
-    const isShared = (text: string): boolean =>
-      publicTokens?.has(text) === true || COMMON_VALUE.test(text);
     const fresh = live.filter(
       (leaf) =>
         !isPublic(leaf) &&
@@ -451,6 +519,9 @@ export function movedSecretTest(
       if (value === undefined) return;
       learnValue(value, text);
       for (const own of referenceValuesIn(text, value)) learnValue(own, text);
+      for (const own of [value, ...referenceValuesIn(text, value)]) {
+        add(traces, key, encodingsOf(own));
+      }
     });
     const [held, declared] = [stored, properties[key]].map((value) =>
       withFunctionsMasked(withoutNeverRead(value, [key], neverRead), hasSecret)
@@ -519,11 +590,15 @@ export function movedSecretTest(
     (!isOwn && known.has(own)) ||
     parts.some((part) => own.includes(part)) ||
     (isName && knownParts.some((part) => own.includes(part)));
+  const isOfKnownValue = (key: string, own: string): boolean =>
+    [gone, traces].some((texts) => texts.get(key)?.some((text) => own.includes(text)) === true) ||
+    (own.length >= MIN_PART_LENGTH &&
+      wholes.get(key)?.some((value) => value.includes(own)) === true);
   const isStray = (key: string, own: string, isName: boolean, isOwn = false): boolean =>
     isNew(key, own) &&
     (lost.has(key) ||
       unproven.get(key)?.has(own) === true ||
-      gone.get(key)?.some((value) => own.includes(value)) === true ||
+      isOfKnownValue(key, own) ||
       isLearned(own, isName, isOwn));
   return {
     name: (key, own) => isStray(key, own, true),

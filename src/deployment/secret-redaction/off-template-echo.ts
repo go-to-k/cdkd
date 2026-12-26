@@ -230,6 +230,8 @@ export interface OffTemplateEchoInput {
     readonly snapshot: Record<string, unknown> | undefined;
     readonly neverRead: ReadonlyArray<readonly string[]>;
     readonly maskedLeaves?: unknown;
+    readonly resolved?: Record<string, unknown> | undefined;
+    readonly provenPublic?: ProvenPublicValue | undefined;
     /** The bag is that snapshot with some changes, each checked before. */
     readonly isAccepted?: boolean;
   };
@@ -753,6 +755,7 @@ function movedTestOf(
   return movedSecretTest(
     {
       baseline: moved.snapshot ?? properties,
+      resolved: moved.resolved,
       properties,
       neverRead: moved.neverRead,
       publicTokens,
@@ -761,7 +764,7 @@ function movedTestOf(
       maskedLeaves: observedMaskedLeavesOf({ observedMaskedLeaves: moved.maskedLeaves }),
     },
     readback,
-    isSecretReference
+    moved.provenPublic ? secretReferenceTest(moved.provenPublic) : isSecretReference
   );
 }
 
