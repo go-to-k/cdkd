@@ -8,7 +8,7 @@ import {
   ambientCredentialConfig,
   credentialFingerprint,
 } from '../../../utils/ambient-client-defaults.js';
-import { canonicalizeRegion } from '../../../utils/aws-partition.js';
+import { canonicalizeRegion, sameRegion } from '../../../utils/aws-partition.js';
 import {
   type ResolverContext,
   cachedAvailabilityZones,
@@ -148,7 +148,7 @@ export async function resolveGetAZs(
   return azNames;
 }
 
-/** Zone names spell their region, so a masked region masks them. */
+/** A zone name starts with its region, so one spelling a masked region masks the list. */
 function zonesLogText(
   resolver: IntrinsicFunctionResolver,
   zones: readonly string[],
@@ -156,7 +156,11 @@ function zonesLogText(
   loggedRegionText: string | undefined,
   context: ResolverContext
 ): string {
-  return loggedRegionText !== undefined && loggedRegionText !== region
+  const spellsMaskedRegion =
+    loggedRegionText !== undefined &&
+    !sameRegion(loggedRegionText, region) &&
+    zones.some((zone) => sameRegion(zone.slice(0, region.length), region));
+  return spellsMaskedRegion
     ? JSON.stringify(SECRET_MASK)
     : JSON.stringify(maskValueLeaves(resolver, zones, context));
 }
