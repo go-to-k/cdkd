@@ -15,7 +15,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
 const lines = vi.hoisted(() => [] as string[]);
-const pin = vi.hoisted(() => ({ value: '' }));
+const pin = vi.hoisted(() => ({ value: '', zones: false }));
 vi.mock('../../../src/utils/logger.js', () => {
   const capture = (...args: unknown[]): void => {
     lines.push(args.map(String).join(' '));
@@ -31,21 +31,27 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => fns };
 });
 vi.mock('../../../src/utils/aws-clients.js', () => {
-  const clients: Record<string, unknown> = {
-    sts: { send: async () => ({ Account: '123456789012' }) },
-    ssm: {
-      send: async () => ({ Parameter: { Value: pin.value, Type: 'SecureString' } }),
-    },
-    ec2: {
-      send: vi.fn(async () => {
-        const e = new Error('You are not authorized to perform this operation.');
-        e.name = 'UnauthorizedOperation';
-        throw e;
-      }),
-    },
+  const make = (region: string): Record<string, unknown> => {
+    const clients: Record<string, unknown> = {
+      sts: { send: async () => ({ Account: '123456789012' }) },
+      ssm: {
+        send: async () => ({ Parameter: { Value: pin.value, Type: 'SecureString' } }),
+      },
+      ec2: {
+        send: vi.fn(async () => {
+          if (pin.zones) {
+            return { AvailabilityZones: [{ ZoneName: `${region}a`, ZoneType: 'availability-zone' }] };
+          }
+          const e = new Error('You are not authorized to perform this operation.');
+          e.name = 'UnauthorizedOperation';
+          throw e;
+        }),
+      },
+    };
+    clients['withRegion'] = (target: string) => make(target);
+    return clients;
   };
-  clients['withRegion'] = () => clients;
-  return { getAwsClients: () => clients };
+  return { getAwsClients: () => make('us-east-1') };
 });
 
 const { IntrinsicFunctionResolver, resetAccountInfoCache } = await import(
@@ -417,6 +423,27 @@ describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
       runs.push(result);
     }
     expect(runs[1]!.lines).toEqual(runs[0]!.lines);
+  });
+
+  it('GetAZs zones that spell a region built from a short secret are masked', async () => {
+    pin.zones = true;
+    try {
+      // A whole region is above the floor, so only a short secret inside one escapes the scan;
+      // a short reference has no name taint, only its position twin.
+      const node = { 'Fn::GetAZs': 'us-east-{{resolve:ssm-secure:/b}}' };
+      const runs: Run[] = [];
+      // Neither is the resolver's own region, so both build a region-scoped client.
+      for (const value of ['2', '3']) {
+        pin.value = value;
+        const result = await run('property', 'unused', node);
+        expect(result.value).toEqual([`us-east-${value}a`]);
+        expect(result.lines.some((line) => line.startsWith('Resolved Fn::GetAZs:'))).toBe(true);
+        runs.push(result);
+      }
+      expect(runs[1]!.lines).toEqual(runs[0]!.lines);
+    } finally {
+      pin.zones = false;
+    }
   });
 
   it('a cut mark alone hands no bag on, so persisted state is unchanged', () => {
