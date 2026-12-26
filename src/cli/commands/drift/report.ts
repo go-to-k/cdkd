@@ -85,12 +85,16 @@ export function displayDriftValue(
 }
 
 export function displayDriftPath(
-  outcome: { readonly printingNeedles?: RecordedSecretValues },
+  outcome: {
+    readonly printingNeedles?: RecordedSecretValues;
+    readonly withoutStrayKeys?: (path: string) => string;
+  },
   path: string
 ): string {
+  const shown = outcome.withoutStrayKeys?.(path) ?? path;
   const bag = outcome.printingNeedles;
-  if (bag === undefined || !hasMaskableValues(bag)) return path;
-  return maskSecretsInText(path, bag);
+  if (bag === undefined || !hasMaskableValues(bag)) return shown;
+  return maskSecretsInText(shown, bag);
 }
 
 function maskDriftDisplayLeaves(value: unknown, mask: (text: string) => string): unknown {

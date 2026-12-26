@@ -126,6 +126,12 @@ export function documentProofOf(
 const hidesOrSpells = (held: string, tokens: readonly string[]): boolean =>
   mentionsMask(held) || spellsEach(tokens, held);
 
+/** Whether AWS returned `sent` in another case or with other white space. */
+function isRespelled(returned: unknown, sent: string): boolean {
+  const plain = (text: string): string => text.replace(/\s+/g, ' ').trim().toLowerCase();
+  return typeof returned === 'string' && plain(returned) === plain(sent);
+}
+
 /** Whether `held` has, in order, every text the template puts around `tokens`, and one at least. */
 function fitsAround(text: string, tokens: readonly string[], held: string): boolean {
   let rest = text;
@@ -223,7 +229,14 @@ export function withDocumentsMasked(
     // The walks by value find no short text, and mask one they cannot place.
     if (own.sent !== undefined) {
       for (const place of places) {
-        if (valueAtCoordinate(readback, place) === own.sent) put(place, text);
+        const returned = valueAtCoordinate(readback, place);
+        if (returned === own.sent) put(place, text);
+        // The reference would never compare equal to another spelling.
+        else if (isRespelled(returned, own.sent)) {
+          const current = valueAtCoordinate(out, place);
+          if (isMaskLeaf(current)) onHidden(place);
+          else if (current === returned) put(place, SECRET_MASK);
+        }
       }
       continue;
     }

@@ -119,6 +119,19 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
     const code = { zipFile: 'def h(e, c): return {"hookStatus": "SUCCEEDED"}' };
     const runtime = { runtime: 'python3.13', handler: 'index.h', role: role.roleArn };
     const fn = new lambda.CfnFunction(this, 'Fn', { ...runtime, code, deadLetterConfig: {} });
+    const noEcho = (id: string, value: string): string =>
+      new cdk.CfnParameter(this, id, { noEcho: true, default: value }).valueAsString;
+    new lambda.CfnFunction(this, 'SecretFn', {
+      ...runtime,
+      code,
+      environment: {
+        variables: {
+          TOKEN: noEcho('Token', 'made-up-token-9228'),
+          PIN: noEcho('Pin', 'q7Z'),
+          PLAIN: 'as-is',
+        },
+      },
+    });
     const version = new lambda.CfnVersion(this, 'FnVersion', { functionName: fn.ref });
     new lambda.CfnAlias(this, 'FnAlias', {
       functionName: fn.ref,

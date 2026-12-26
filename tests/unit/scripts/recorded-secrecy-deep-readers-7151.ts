@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/secret-redaction/moved-secret.ts#publicTextsMaskedIn#recordedTexts.some(isMaskLeaf)': {
+    count: 1,
+    why: 'the snapshot holds a mask at the member, so a new text there may be the secret (go-to-k/cdkd#9228); a wrong yes withholds more',
+  },
   "src/analyzer/diff-calculator/resolved-create-only-move.ts#hidesValue#mentionsMask(value)": {
     count: 1,
     why: "go-to-k/cdkd#9079: a hit makes the value uncomparable, so neither the diff announces nor the deploy performs a replacement for it; it never unmasks, stores or prints a value",
@@ -422,7 +426,35 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   },
   'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#mentionsMask(held)': {
     count: 1,
-    why: 'a text the snapshot masks in part already (go-to-k/cdkd#9221); any other text where the template holds the mask is hidden whole',
+    why: 'a text the snapshot masks in part already (go-to-k/cdkd#9221); any other document text there is hidden whole',
+  },
+  'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#isMaskLeaf(current)': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): a respelled text an earlier walk of this save masked is listed at its place, and nothing is shown or unmasked by the answer',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#isNew#isMaskLeaf(own)': {
+    count: 1,
+    why: 'the mask itself is no text to withhold (go-to-k/cdkd#9228); any other text of a property that lost a secret is',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#learn#mentionsMask(leaf)': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): the value of a reference is found by other passes too, so only a masked one is searched for inside every longer text',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#miss#mentionsMask(String(leaf))': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): only a leaf without the mask has a resolved value to look for, and any other withholds the whole property',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#isSecretText#mentionsMask(text)': {
+    count: 1,
+    why: 'finds where the baseline holds a secret by its place alone (go-to-k/cdkd#9228); a wrong yes withholds new text of the property, never shows more',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#learnValue#mentionsMask(leaf)': {
+    count: 1,
+    why: 'asks for the mask KIND, as `learn` does (go-to-k/cdkd#9228)',
+  },
+  'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(text)': {
+    count: 1,
+    why: 'asks for the mask KIND (go-to-k/cdkd#9228): the value of a masked leaf is not known, so a list that holds one has to be unchanged else to tell its place',
   },
   'src/deployment/secret-redaction/off-template-echo/readback-documents.ts#withDocumentsMasked#isMaskLeaf(raw)': {
     count: 1,

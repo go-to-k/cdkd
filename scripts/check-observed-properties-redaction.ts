@@ -27,6 +27,10 @@ export const CARRIERS: Readonly<Record<string, { arg: number; why: string }>> = 
   markSameGenerationBag: { arg: 0, why: 'returns its argument with a generation mark' },
   carryRedactionMarks: { arg: 1, why: 'returns its second argument with the first one\'s marks' },
   placedLeaf: { arg: 1, why: 'masks its second argument, or spells a secret in it as the stored properties do' },
+  withPropertiesReplaced: {
+    arg: 0,
+    why: 'returns its first argument with some properties as the record holds them already, or with a masked list text in clear that `publicTextsMaskedIn` proved public: the template declares it in clear at that place, or each secret of the list stands elsewhere and no pass or record names the text; the critic cannot follow its rebuild through `Object.fromEntries`',
+  },
   withDocumentsMasked: { arg: 0, why: 'masks the documents of its first argument, or spells a secret in one as the stored properties do' },
   maskReadbackAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },
   maskObservedAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },
@@ -141,6 +145,22 @@ export interface Exemption {
 }
 
 export const EXEMPTIONS: readonly Exemption[] = [
+  {
+    file: 'src/deployment/secret-redaction/off-template-echo.ts',
+    fn: 'withSnapshotMasked',
+    count: 1,
+    reason:
+      'masks places of the stored bag (go-to-k/cdkd#9228), where an earlier version may have saved a ' +
+      'secret in clear, and adds no text',
+  },
+  {
+    file: 'src/deployment/secret-redaction/off-template-echo.ts',
+    fn: 'snapshotForDrift',
+    count: 1,
+    reason:
+      'the stored bag as cdkd drift compares it (go-to-k/cdkd#9228): masks places of it, adds no text, ' +
+      'and tells which of the texts left in clear the report withholds',
+  },
   {
     file: 'src/provisioning/providers/apigateway/method-cfn-shape.ts',
     fn: 'withCfnShapedMethodBaselines',

@@ -356,9 +356,9 @@ export function acceptRefusalReason(
   if (!maskedPaths.has(change.path)) return undefined;
   if (mentionsMask(change.path)) {
     return (
-      'its property NAME came back carrying a secret value, so cdkd cannot name the key to ' +
-      'write — and no redaction pass can clear it either, since they all walk values and never ' +
-      'keys. ROTATE the secret; that is the only remedy'
+      'its property NAME may carry a secret value, so cdkd cannot name the key to write — and no ' +
+      'redaction pass can clear it either, since they all walk values and never keys. If that ' +
+      'name holds a secret, ROTATE the secret; that is the only remedy'
     );
   }
   if (change.awsValue === undefined) {
@@ -381,11 +381,11 @@ export function acceptRefusalReason(
       'encoding of a secret value, cdkd never records the value, so no deploy replaces the mask'
     );
   }
-  if (
-    RENDERED_DEFINITION_KEYS.has(change.path.split('.', 1)[0]!) &&
-    !valueMentionsDynamicReference(change.stateValue)
-  ) {
-    return 'cdkd cannot tell whether it shows a secret of this definition that moved';
+  if (!valueMentionsDynamicReference(change.stateValue)) {
+    return (
+      'cdkd cannot tell whether it shows the value of a secret dynamic reference, or a secret of ' +
+      'this property that moved'
+    );
   }
   return (
     'it carries a secret dynamic reference and the value AWS currently holds is not the one ' +
@@ -405,6 +405,8 @@ export function redactDriftChanges(
   /** What of AWS may show a secret where the record is public: a value, or a key of the path. */
   mayShow: {
     readonly value: (change: PropertyDrift) => boolean;
+    /** The same of the recorded side. */
+    readonly state?: (change: PropertyDrift) => boolean;
     readonly key: (change: PropertyDrift, key: string) => boolean;
   } = { value: () => false, key: () => false }
 ): { changes: PropertyDrift[]; maskedPaths: SecretPathSet } {
@@ -415,7 +417,10 @@ export function redactDriftChanges(
     !hasMaskableValues(secrets) &&
     secretPaths.size === 0 &&
     maskPaths.size === 0 &&
-    !changes.some((change) => holdsMaskLeaf(change.stateValue))
+    !changes.some(
+      (change) =>
+        holdsMaskLeaf(change.stateValue) || mayShow.state?.(change) || mayShow.value(change)
+    )
   ) {
     return { changes, maskedPaths: new Set<string>() };
   }
@@ -448,7 +453,12 @@ export function redactDriftChanges(
       continue;
     }
     const literals = recordedLiteralsAt(recordedProperties, change.path);
-    const stateValue = redactDriftValue(change.stateValue, secrets, secretBearing, literals);
+    const stateValue = redactDriftValue(
+      change.stateValue,
+      secrets,
+      secretBearing || mayShow.state?.(change) === true,
+      literals
+    );
     const stray = mayShow.value(change);
     const awsValue = redactDriftValue(change.awsValue, secrets, secretBearing || stray, literals);
     if (

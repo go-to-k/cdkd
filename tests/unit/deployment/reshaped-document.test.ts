@@ -87,6 +87,44 @@ describe('a document read back in another form', () => {
     );
   });
 
+  it('lists each place it masks in a stored snapshot, and hides no more than the value', () => {
+    const maskedIn = (properties: Record<string, unknown>, bag: Record<string, unknown>) => {
+      const places: (readonly (string | number)[])[] = [];
+      const out = withDocumentsMasked(bag, properties, { isSecretReference, isStored: true }, (at) =>
+        places.push(at)
+      );
+      return { out, places };
+    };
+    expect(
+      maskedIn({ L: [{ T: `x-${REF}` }], M: 'm' }, { L: [{ T: 'x-q7Z', Added: 1 }], M: 'm' })
+    ).toEqual({ out: { L: [{ T: '***', Added: 1 }], M: 'm' }, places: [['L', 0, 'T']] });
+    expect(maskedIn({ O: { T: '***' } }, { O: { T: 'q7Z', Added: 1 } })).toEqual({
+      out: { O: { T: '***', Added: 1 } },
+      places: [['O', 'T']],
+    });
+  });
+
+  it.each([
+    ['trimmed', 'pin=q7Z ', 'pin=q7Z'],
+    ['in lower case', 'pin=q7Z', 'pin=q7z'],
+    ['with other white space', 'pin=  q7Z', 'pin= q7Z'],
+  ])('masks a text of a list that AWS returns %s', (_name, sent, returned) => {
+    const properties = { L: ['run', sent.replace('q7Z', REF)] };
+    const bag = { L: ['run', returned] };
+    const evidence = { isSecretReference, sent: { L: ['run', sent] }, readback: bag };
+    // An earlier walk may have masked it already, without its place.
+    for (const held of [bag, { L: ['run', '***'] }]) {
+      const places: (readonly (string | number)[])[] = [];
+      const out = withDocumentsMasked(held, properties, evidence, (at) => places.push(at));
+      expect(out).toEqual({ L: ['run', '***'] });
+      expect(places).toEqual([['L', 1]]);
+    }
+    const spelled = { L: ['run', sent.replace('q7Z', REF)] };
+    expect(withDocumentsMasked(spelled, properties, evidence)).toBe(spelled);
+    const other = { L: ['run', 'edited'] };
+    expect(withDocumentsMasked(other, properties, { ...evidence, readback: other })).toBe(other);
+  });
+
   it('masks the item a recorded mask names, even where another one declares its text', () => {
     const properties = {
       L: [
