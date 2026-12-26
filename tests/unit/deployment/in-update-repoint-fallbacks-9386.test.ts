@@ -54,7 +54,7 @@ function setup(opts: { bound?: boolean; old?: ResourceState; policy?: 'Retain' }
     updateReplacePolicy: opts.policy ?? (old.updateReplacePolicy as 'Retain' | undefined),
     inlinePolicyClaimed: vi.fn(() => false),
   });
-  return { repoint, resources, bodies, host };
+  return { repoint, resources, bodies, host, run };
 }
 
 const COPY: ReplacementCopy = { physicalId: 'role-b', attributes: { Arn: 'arn-b' } };
@@ -121,5 +121,23 @@ describe("the deploy's re-point before a provider's old delete (#9386)", () => {
     const { repoint, bodies } = setup();
     await repoint.beforeOldDelete({ ...COPY, secretNamedAttributeNames: ['Arn'] });
     expect(bodies[0]!.resources['Role']!.secretNamedAttributes).toEqual(['Arn']);
+  });
+
+  it('a retry after a kept re-point puts it back, then re-points at its own copy', async () => {
+    const { repoint, resources, host, run } = setup();
+    await expect(
+      repoint.settling(
+        (async () => {
+          await repoint.beforeOldDelete(COPY);
+          throw new Error('InternalFailure');
+        })()
+      )
+    ).rejects.toThrow('InternalFailure');
+    const second: ReplacementCopy = { physicalId: 'role-c', attributes: { Arn: 'arn-c' } };
+    await repoint.settling(repoint.beforeOldDelete(second));
+    expect(resources['Role']!.physicalId).toBe('role-c');
+    expect(supersededResourcesOf(host)).toEqual([]);
+    // The deploy's own map of what it listed must not keep the first try's entry.
+    expect(run.supersededEntries.has('Role')).toBe(false);
   });
 });
