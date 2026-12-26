@@ -1,6 +1,7 @@
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { invalidGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
+import { boundParameterText } from '../../../utils/parameter-types.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -171,6 +172,7 @@ function tokenValueForComparison(token: unknown, declaredType: string | undefine
   if (typeof token !== 'string' || declaredType === undefined) return token;
   const coerced = coerceParameterTypedValue(token, declaredType);
   if (coerced === token) return token;
+  if (typeof coerced === 'string') return coerced;
   if (!Array.isArray(coerced)) return token;
   if (!coerced.every((element) => typeof element === 'string')) return token;
   return coerced;
@@ -257,7 +259,7 @@ export async function bindParametersAndConditions({
           parentUnresolvedParameters?.has(name) !== true &&
           // CDK declares an unread BootstrapVersion in every stack; spare those the scan.
           (referencedNames ??= collectReferencedParameterNames(template)).has(name) &&
-          mayWriteSsm?.(path) === true
+          mayWriteSsm?.(boundParameterText(path)) === true
         );
       })
       .map(([name]) => name)
