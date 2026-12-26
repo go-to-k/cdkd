@@ -198,7 +198,10 @@ export function unsetKeysForRead(
     readOnlyPaths?: readonly string[];
   }
 ): string[] {
-  const routeKeys = read.ccRead ? undefined : readbackKeysOf(read.provider, resourceType);
+  // Same bag as the capture: the read's key list must equal the one the stamp was made from.
+  const routeKeys = read.ccRead
+    ? undefined
+    : readbackKeysOf(read.provider, resourceType, record.observedProperties);
   if (!read.ccRead && routeKeys === undefined) return [];
   const emptyUniverse = routeKeys ?? TOP_LEVEL_PROPERTIES.get(resourceType) ?? [];
   return unsetAtCaptureDriftKeys(
