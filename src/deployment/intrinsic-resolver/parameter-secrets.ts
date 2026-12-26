@@ -489,18 +489,26 @@ function occurrences(text: string, plaintext: string): number {
 }
 
 /**
- * The pair for a plaintext's trimmed text. Whitespace the expression also spells is literal frame
- * text and is cut from it; whitespace only the plaintext holds is the secret's own, so its
- * expression stays whole (re-resolving it yields the padded value).
+ * The pair for a plaintext's trimmed text. Edge whitespace the expression also spells is literal
+ * frame text and is cut from it; the rest is the secret's own, kept in the expression (re-resolving
+ * it yields the padded value).
  */
 function trimmedPairOf(plaintext: string, expression: string): [string, string] | undefined {
   const trimmed = boundParameterText(plaintext);
   if (trimmed === '') return undefined;
-  const lead = /^[\t\n\r ]*/.exec(plaintext)![0];
-  const trail = /[\t\n\r ]*$/.exec(plaintext)![0];
-  let spelled = expression;
-  if (lead !== '' && spelled.startsWith(lead)) spelled = spelled.slice(lead.length);
-  if (trail !== '' && spelled.endsWith(trail)) spelled = spelled.slice(0, -trail.length);
+  const lead = plaintext.length - plaintext.replace(/^[\t\n\r ]+/, '').length;
+  const trail = plaintext.length - plaintext.replace(/[\t\n\r ]+$/, '').length;
+  let from = 0;
+  while (from < lead && expression[from] === plaintext[from]) from++;
+  let cut = 0;
+  while (
+    cut < trail &&
+    cut < expression.length - from &&
+    expression[expression.length - 1 - cut] === plaintext[plaintext.length - 1 - cut]
+  ) {
+    cut++;
+  }
+  const spelled = expression.slice(from, expression.length - cut);
   return spelled === trimmed ? undefined : [trimmed, spelled];
 }
 
@@ -528,49 +536,48 @@ export function refuseCoercedInheritedSecret(
   // can read as transient.
   const loggedName = displayMasked(resolver, name);
   const loggedType = displayMasked(resolver, paramDef.Type);
-  // Per pair and per occurrence: the trim can cut a padded frame or a padded secret, and the child
-  // holds the cut text, which only a trimmed pair maps back to its expression.
-  const bound = boundParameterText(userValue);
-  for (const [plaintext, expression] of carried) {
-    if (occurrences(bound, plaintext) >= occurrences(userValue, plaintext)) continue;
-    const pair = trimmedPairOf(plaintext, expression);
-    const held = pair === undefined ? undefined : inherited.get(pair[0]);
-    if (pair === undefined || (held !== undefined && held !== pair[1])) {
-      throw markNonRetryable(
-        new IntrinsicResolutionRefusalError(
-          `Nested-stack parameter ${quotedRender(loggedName, "'")} is passed a value holding a ` +
-            `SECRET dynamic reference, and the value or the secret itself begins or ends with ` +
-            `whitespace. A parameter value binds with surrounding spaces, tabs and newlines ` +
-            `trimmed, as in CloudFormation, and cdkd cannot map the trimmed text back to one ` +
-            `{{resolve:...}} expression, so the DECRYPTED secret would be left in the child ` +
-            `stack's state.json. Remove the whitespace from the parent's Parameters value or ` +
-            `from the secret, or read the secret in the nested stack with its own ` +
-            `{{resolve:...}} reference.`,
-          undefined,
-          'NESTED_STACK_SECRET_PARAMETER_TYPE'
-        )
-      );
-    }
-    inherited.set(pair[0], pair[1]);
-  }
+  // Per pair and per occurrence, over what the child binds: the value trim or a list member trim
+  // can cut a padded frame or secret, which only a trimmed pair maps back to its expression; a
+  // coercion to a number, or a split through the secret, leaves no text to map.
   const coerced = resolver.coerceParameterValue(userValue, paramDef.Type);
   const texts = (Array.isArray(coerced) ? coerced : [coerced]).filter(
     (leaf): leaf is string => typeof leaf === 'string'
   );
   const count = (needle: string): number =>
     texts.reduce((sum, text) => sum + occurrences(text, needle), 0);
-  // A list member trim cuts like the value trim; a split through the secret cannot be paired.
-  const lost = carried.some(([plaintext, expression]) => {
-    const given = occurrences(bound, plaintext);
-    if (count(plaintext) >= given) return false;
+  const pairs: Array<[string, string]> = [];
+  let lost = false;
+  for (const [plaintext, expression] of carried) {
+    const given = occurrences(userValue, plaintext);
+    if (count(plaintext) >= given) continue;
     const pair = trimmedPairOf(plaintext, expression);
-    if (pair === undefined || count(pair[0]) < given) return true;
-    const held = inherited.get(pair[0]);
-    if (held !== undefined && held !== pair[1]) return true;
-    inherited.set(pair[0], pair[1]);
-    return false;
-  });
-  if (!lost) return;
+    const held = pair === undefined ? undefined : inherited.get(pair[0]);
+    if (pair === undefined || count(pair[0]) < given || (held !== undefined && held !== pair[1])) {
+      lost = true;
+      break;
+    }
+    pairs.push(pair);
+  }
+  if (!lost) {
+    for (const [plaintext, expression] of pairs) inherited.set(plaintext, expression);
+    return;
+  }
+  if (typeof coerced === 'string') {
+    throw markNonRetryable(
+      new IntrinsicResolutionRefusalError(
+        `Nested-stack parameter ${quotedRender(loggedName, "'")} is passed a value holding a ` +
+          `SECRET dynamic reference, and the value or the secret itself begins or ends with ` +
+          `whitespace. A parameter value binds with surrounding spaces, tabs and newlines ` +
+          `trimmed, as in CloudFormation, and cdkd cannot map the trimmed text back to one ` +
+          `{{resolve:...}} expression, so the DECRYPTED secret would be left in the child ` +
+          `stack's state.json. Remove the whitespace from the parent's Parameters value or ` +
+          `from the secret, or read the secret in the nested stack with its own ` +
+          `{{resolve:...}} reference.`,
+        undefined,
+        'NESTED_STACK_SECRET_PARAMETER_TYPE'
+      )
+    );
+  }
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
       `Nested-stack parameter ${quotedRender(loggedName, "'")} is declared ${QUOTABLE_RENDER.test(loggedType) ? `'Type: ${loggedType}'` : 'with a Type that is not a plain identifier'}, but the ` +

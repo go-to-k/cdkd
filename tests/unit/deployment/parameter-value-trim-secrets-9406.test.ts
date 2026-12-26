@@ -282,3 +282,39 @@ describe('a re-resolution of a padded secret (#9406)', () => {
     expect([...bag]).toEqual([['s3cret-value', EXPR]]);
   });
 });
+
+describe('the trimmed pair cuts only the frame whitespace the expression spells (#9406)', () => {
+  it('keeps the secret own newline in the expression and cuts the frame one', async () => {
+    const inherited: RecordedSecretValues = new Map([['s3cret-value\n\n', `${EXPR}\n`]]);
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await resolver.resolveParameters(tpl('String'), { P: 's3cret-value\n\n' }, { inheritedSecrets: inherited });
+    expect(inherited.get('s3cret-value')).toBe(EXPR);
+  });
+});
+
+describe('a trimmed pair the child cannot use (#9406)', () => {
+  it('refuses a padded secret a Number parameter coerces away', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(tpl('Number'), { P: ' 12345 ' }, { inheritedSecrets: new Map([[' 12345 ', EXPR]]) })
+    ).rejects.toThrow(/declared 'Type: Number'/);
+  });
+
+  it('refuses a trimmed text below the needle floor inside a longer value', async () => {
+    const inherited: RecordedSecretValues = new Map([[' abc', EXPR]]);
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(tpl('String'), { P: ' abc:tail' }, { inheritedSecrets: inherited })
+    ).rejects.toThrow(/cannot map the trimmed text back to one/);
+    expect(inherited.has('abc')).toBe(false);
+  });
+});
+
+describe('a resolved padded secret records the text AWS holds (#9406)', () => {
+  it('redacts a readback echoing the trimmed text at any position', () => {
+    const bag: RecordedSecretValues = new Map();
+    recordSecretResolution(bag, EXPR, ' s3cret-value\n', { pairEvidence: true });
+    expect(bag.get('s3cret-value')).toBe(EXPR);
+    expect(redactSecretsForState({ Echo: 'v=s3cret-value' }, bag)).toEqual({ Echo: `v=${EXPR}` });
+  });
+});

@@ -156,6 +156,11 @@ export function recordSecretResolution(
 ): void {
   secrets.set(plaintext, expression);
   if (options.pairEvidence) recordResolvedPair(secrets, expression, plaintext);
-  // A parameter binding the value holds it trimmed (a nested child, and what AWS reads back).
-  if (boundParameterText(plaintext) !== plaintext) recordLogOnlyValue(secrets, plaintext);
+  // A parameter binding the value holds it trimmed: a nested child, and what AWS reads back of it.
+  const trimmed = boundParameterText(plaintext);
+  if (trimmed === plaintext) return;
+  recordLogOnlyValue(secrets, plaintext);
+  if (trimmed !== '' && trimmed !== expression && !secrets.has(trimmed)) {
+    secrets.set(trimmed, expression);
+  }
 }
