@@ -154,9 +154,15 @@ export async function reresolveByRecordedRoutes(
     if (pin === undefined) continue;
     const route = routeOf(token);
     const read = await readsPinnedVersion(token, pin, route);
+    const warning = injectiveKey(token, pin, origin);
     if (read === 'read') {
       pins.set(token, pin);
-    } else if (read === 'failed' && context.provenanceCapture !== true) {
+    } else if (
+      context.provenanceCapture !== true &&
+      (read === 'failed' ||
+        (read === 'known' && defaults.proofs === undefined && !warnedPins(resolver).has(warning)))
+    ) {
+      warnedPins(resolver).add(warning);
       resolver.logger.warn(
         safeMsg`Could not read the secret version ${displayMasked(resolver, logicalId, context)} was deployed with for ${displayMasked(resolver, origin, context)} (it may have been deprecated or deleted); ${defaults.proofs === undefined ? 'serving its current value instead' : 'checking its current value against the physical id instead'}.`
       );
@@ -215,6 +221,15 @@ export async function reresolveByRecordedRoutes(
       )
     )
   );
+}
+
+const warnedReads = new WeakMap<IntrinsicFunctionResolver, Set<string>>();
+
+/** Each read served today's value instead is named, not only the first of a secret. */
+function warnedPins(resolver: IntrinsicFunctionResolver): Set<string> {
+  let warned = warnedReads.get(resolver);
+  if (warned === undefined) warnedReads.set(resolver, (warned = new Set()));
+  return warned;
 }
 
 const failedPins = new WeakMap<IntrinsicFunctionResolver, Set<string>>();

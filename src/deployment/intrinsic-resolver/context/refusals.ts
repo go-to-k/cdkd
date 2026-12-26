@@ -93,4 +93,6 @@ export interface RedactedAttributeRead {
   readonly display: string;
   /** Another stack's record names what the value was made from, but that secret version could not be read. */
   versionUnread?: boolean;
+  /** The other stack is in another account: no run of this one can supply the value. */
+  crossAccount?: true;
 }

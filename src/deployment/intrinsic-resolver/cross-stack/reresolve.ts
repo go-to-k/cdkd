@@ -124,6 +124,7 @@ export async function reresolveCrossStackValue(
         kind: 'cross-stack',
         display: loggedOrigin,
         ...(leaves !== undefined && { versionUnread: true }),
+        ...(producerOutput?.crossAccount === true && { crossAccount: true as const }),
       });
     }
   }

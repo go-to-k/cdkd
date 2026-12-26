@@ -522,6 +522,7 @@ export interface MaskedCrossStackRead {
   display: string;
   nestedRow?: string;
   identity?: true;
+  crossAccount?: true;
 }
 
 export async function findMaskedCrossStackReads(input: {
@@ -559,7 +560,12 @@ export async function findMaskedCrossStackReads(input: {
         continue;
       }
       for (const read of reads) {
-        if (read.kind === 'cross-stack') found.push({ consumer, display: read.display });
+        if (read.kind !== 'cross-stack') continue;
+        found.push({
+          consumer,
+          display: read.display,
+          ...(read.crossAccount === true && { crossAccount: true as const }),
+        });
       }
       // A credential served by this run must not feed a create-only property: the secret would end
       // up in the physical id/ARN.
@@ -694,9 +700,13 @@ function nestedOutputReadNodes(
 export function renderMaskedCrossStackReads(reads: readonly MaskedCrossStackRead[]): string {
   const nested = reads.filter((read) => read.nestedRow !== undefined);
   const identity = reads.filter((read) => read.identity === true);
-  const crossStack = reads.filter((read) => read.nestedRow === undefined && read.identity !== true);
+  const crossAccount = reads.filter((read) => read.crossAccount === true);
+  const crossStack = reads.filter(
+    (read) => read.nestedRow === undefined && read.identity !== true && read.crossAccount !== true
+  );
   return [
     ...(identity.length > 0 ? [renderCrossStackIdentityReads(identity)] : []),
+    ...(crossAccount.length > 0 ? [renderCrossAccountReads(crossAccount)] : []),
     ...(crossStack.length > 0 ? [renderCrossStackReads(crossStack)] : []),
     ...(nested.length > 0 ? [renderNestedOutputReads(nested)] : []),
   ].join('\n');
@@ -724,6 +734,18 @@ function renderNestedOutputReads(reads: readonly MaskedCrossStackRead[]): string
     `the same deploy: for an access key, change its Serial property inside the nested stack. ` +
     `The old key is then deleted, so everything that uses it must switch to the new one. For ` +
     `another value, change a property of the resource inside the nested stack that supplies it.`
+  );
+}
+
+function renderCrossAccountReads(reads: readonly MaskedCrossStackRead[]): string {
+  const lines = reads.map((read) => `  - ${displayIdent(read.consumer)} reads ${read.display}`);
+  return (
+    `Cannot create or update a resource that reads a value the state of a stack in another ` +
+    `account holds only as ***:\n${lines.join('\n')}\n` +
+    `The value is a secret or made from one, and cdkd does not read another account's secret ` +
+    `with these credentials. Output a value that is not secret instead (for example the ` +
+    `secret's ARN), let this account read the secret, and use its {{resolve:...}} reference in ` +
+    `this stack. Until then AWS keeps what it holds.`
   );
 }
 
