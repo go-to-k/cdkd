@@ -360,7 +360,7 @@ export async function runRevert(
       const keys = unreadUnsettledKeys(report.state.resources[o.logicalId], o);
       if (keys.length === 0) continue;
       unreadUnsettled.set(o, keys);
-      if (options.dryRun) out.write(`${unreadUnsettledRefusal(report.stackName, o, keys)}\n`);
+      out.write(`${unreadUnsettledRefusal(report.stackName, o, keys)}\n`);
     }
   }
 
