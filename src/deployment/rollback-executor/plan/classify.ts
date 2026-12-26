@@ -359,7 +359,21 @@ export function classifyRollbackOp(
     return 'skip-already-done';
   }
   if (movedIdLeftForCleanup(op) && current.physicalId !== op.physicalId) return 'skip-mismatch';
+  if (staleInPlaceId(op, current, moves)) return 'skip-mismatch';
   return 'revert';
+}
+
+/** The record names a copy a later attempt made, not the one this in-place update touched. */
+function staleInPlaceId(
+  op: CompletedOperation,
+  current: ResourceState,
+  moves: ReplayMoves
+): boolean {
+  return (
+    op.physicalId !== undefined &&
+    current.physicalId !== op.physicalId &&
+    moves.movedTo(op.physicalId) !== current.physicalId
+  );
 }
 
 export function templatePoliciesDiffer(

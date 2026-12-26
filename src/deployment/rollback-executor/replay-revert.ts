@@ -657,11 +657,13 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // `NoEcho` returned attributes must become needles BEFORE the redaction below, or they persist
   // in the clear.
   if (revertResult) recordNoEchoAttributeValues(revertResult, secrets, desiredProps);
-  // The forward moved to a new id and left the old one live: the update went to the new id, so
-  // keep that one.
+  // The update went to the record's id: the forward left the old id live, or this replay moved the
+  // op's id to the copy the record names, whose attributes are that copy's (#9435).
   const restoreBase = movedIdLeftForCleanup(op)
     ? { ...restored, physicalId: current.physicalId }
-    : restored;
+    : typeof op.physicalId === 'string' && current.physicalId !== op.physicalId
+      ? { ...restored, physicalId: current.physicalId, attributes: current.attributes }
+      : restored;
   const revertedRecord = withRegeneratedVersions(
     recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
       held: heldRecordOf(op) ?? previousState,
