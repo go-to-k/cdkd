@@ -108,73 +108,99 @@ describe('the automatic rollback returns what it kept (#9400)', () => {
   });
 });
 
+async function failedDeploy(saveFailsAfterRollback: boolean) {
+  let replayed = false;
+  replayRollback.mockImplementation(async () => {
+    keptCreatesFor('s').add('T');
+    replayed = true;
+    return clean;
+  });
+  const provider = {
+    create: vi.fn(),
+    update: vi.fn(async () => {
+      throw markNonRetryable(new Error('ValidationException: refused'));
+    }),
+    delete: vi.fn(),
+    getAttribute: vi.fn(),
+  };
+  const record: ResourceState = {
+    physicalId: 'x-1',
+    resourceType: TYPE,
+    properties: { DisplayName: 'one' },
+    attributes: {},
+    dependencies: [],
+    provisionedBy: 'sdk',
+  };
+  const state = {
+    version: 15,
+    stackName: 's',
+    region: 'us-east-1',
+    resources: { X: record },
+    outputs: {},
+    lastModified: 0,
+  } as StackState;
+  const template = {
+    Resources: { X: { Type: TYPE, Properties: { DisplayName: 'two' } } },
+  } as unknown as CloudFormationTemplate;
+  let failed = false;
+  const saveState = vi.fn(async () => {
+    if (saveFailsAfterRollback && replayed && !failed) {
+      failed = true;
+      throw Object.assign(new Error('At least one of the pre-conditions you specified did not hold'), {
+        name: 'PreconditionFailed',
+      });
+    }
+    return 'etag';
+  });
+  const popRollbackJournalSegment = vi.fn();
+  const engine = new DeployEngine(
+    {
+      getState: vi.fn(async () => ({ state, etag: 'e0' })),
+      saveState,
+      readOwnStateWrite: vi.fn(async () => ({ kind: 'own', etag: 'e-own' })),
+      stackRef: (stack: string, region: string) => `${stack} (${region})`,
+      getStateIfExists: vi.fn(async () => ({ state, etag: 'e0' })),
+      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
+      rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
+      warmConnections: vi.fn().mockResolvedValue(undefined),
+      appendRollbackJournalSegment: vi.fn(),
+      popRollbackJournalSegment,
+      deleteRollbackJournal: vi.fn(),
+    } as never,
+    { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
+    {
+      buildGraph: vi.fn().mockReturnValue({}),
+      getExecutionLevels: vi.fn().mockReturnValue([['X']]),
+      getDirectDependencies: vi.fn(() => []),
+    } as never,
+    new DiffCalculator(),
+    {
+      getProvider: vi.fn().mockReturnValue(provider),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+    } as never,
+    { dryRun: false },
+    'us-east-1'
+  );
+  await expect(engine.deploy('s', template)).rejects.toBeDefined();
+  return { popRollbackJournalSegment, failed: () => failed };
+}
+
 describe('the automatic rollback pops its segment carrying them (#9400)', () => {
   it('hands them to the pop that leaves the older kept segments', async () => {
-    replayRollback.mockImplementation(async () => {
-      keptCreatesFor('s').add('T');
-      return clean;
-    });
-    const provider = {
-      create: vi.fn(),
-      update: vi.fn(async () => {
-        throw markNonRetryable(new Error('ValidationException: refused'));
-      }),
-      delete: vi.fn(),
-      getAttribute: vi.fn(),
-    };
-    const record: ResourceState = {
-      physicalId: 'x-1',
-      resourceType: TYPE,
-      properties: { DisplayName: 'one' },
-      attributes: {},
-      dependencies: [],
-      provisionedBy: 'sdk',
-    };
-    const state = {
-      version: 15,
-      stackName: 's',
-      region: 'us-east-1',
-      resources: { X: record },
-      outputs: {},
-      lastModified: 0,
-    } as StackState;
-    const template = {
-      Resources: { X: { Type: TYPE, Properties: { DisplayName: 'two' } } },
-    } as unknown as CloudFormationTemplate;
-    const popRollbackJournalSegment = vi.fn();
-    const engine = new DeployEngine(
-      {
-        getState: vi.fn(async () => ({ state, etag: 'e0' })),
-        saveState: vi.fn(async () => 'etag'),
-        getStateIfExists: vi.fn(async () => ({ state, etag: 'e0' })),
-        loadRollbackJournal: vi.fn().mockResolvedValue(null),
-        purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
-        rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
-        warmConnections: vi.fn().mockResolvedValue(undefined),
-        appendRollbackJournalSegment: vi.fn(),
-        popRollbackJournalSegment,
-        deleteRollbackJournal: vi.fn(),
-      } as never,
-      { acquireLockWithRetry: vi.fn().mockResolvedValue(true), releaseLock: vi.fn() } as never,
-      {
-        buildGraph: vi.fn().mockReturnValue({}),
-        getExecutionLevels: vi.fn().mockReturnValue([['X']]),
-        getDirectDependencies: vi.fn(() => []),
-      } as never,
-      new DiffCalculator(),
-      {
-        getProvider: vi.fn().mockReturnValue(provider),
-        getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
-        getRegisteredTypes: vi.fn().mockReturnValue([]),
-        validateResourceTypes: vi.fn(),
-        validateResourceProperties: vi.fn(),
-      } as never,
-      { dryRun: false },
-      'us-east-1'
-    );
-    await expect(engine.deploy('s', template)).rejects.toBeDefined();
-    expect(popRollbackJournalSegment).toHaveBeenCalledOnce();
-    expect(popRollbackJournalSegment.mock.calls[0]![4]).toEqual({ s: ['T'] });
+    const run = await failedDeploy(false);
+    expect(run.popRollbackJournalSegment).toHaveBeenCalledOnce();
+    expect(run.popRollbackJournalSegment.mock.calls[0]![4]).toEqual({ s: ['T'] });
+  });
+
+  it('hands them on when the save after the rollback lands only on its retry', async () => {
+    const run = await failedDeploy(true);
+    expect(run.failed()).toBe(true);
+    expect(run.popRollbackJournalSegment).toHaveBeenCalledOnce();
+    expect(run.popRollbackJournalSegment.mock.calls[0]![4]).toEqual({ s: ['T'] });
   });
 });
 
