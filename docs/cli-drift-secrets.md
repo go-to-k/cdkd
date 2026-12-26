@@ -288,9 +288,14 @@ withheld too, also in another property.
 
 Drift resolves a `{{resolve:...}}` reference, so it knows the value also when its
 place is empty or holds another text. It withholds only the texts that hold the
-value, a part of it, or its base64 or URL encoding. `--accept` saves the other
-texts of the property, and declines only the removal of the reference. The rule
-for an empty place still applies where the value may not be the one AWS holds:
+value or its base64 or URL encoding and, where the place is empty or changed or
+is in a list, those that hold a part of the value. While the value stands at its
+place in a map, a copied part is not detected: the `password` member of a JSON
+secret under a new key is printed, and `--accept` saves it in the clear.
+
+`--accept` saves the other texts of the property, and declines only the removal
+of the reference. The rule for an empty place still applies where the value may
+not be the one AWS holds:
 
 - Drift cannot resolve the reference, or the secret was rotated after the deploy
   that sent it. AWS then still holds the older value, so new texts beside an
