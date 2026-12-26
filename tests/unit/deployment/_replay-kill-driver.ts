@@ -87,6 +87,9 @@ export function driver(
     deleteError?: Error;
     unlisted?: boolean;
     unmarked?: boolean;
+    /** The automatic rollback's shape: one shared queue, no loaded superseded list. */
+    automatic?: boolean;
+    failSave?: boolean;
   } = {}
 ) {
   const host: Pick<StackState, 'destroyUnsettled'> = {};
@@ -109,6 +112,7 @@ export function driver(
     host,
     async (onStart) => {
       onStart();
+      if (opts.failSave === true) throw new Error('SlowDown: the state was not saved');
       save('marker save');
     },
     'S'
@@ -142,9 +146,10 @@ export function driver(
       getCloudControlProvider: () => provider,
     } as unknown as RollbackExecutorContext['providerRegistry'],
     ...(opts.unmarked !== true && { deleteMarks: marks }),
-    supersededResources: supersededResourcesOf(base),
+    ...(opts.automatic !== true && { supersededResources: supersededResourcesOf(base) }),
   };
-  const cleanup = opts.unlisted === true ? {} : segmentCleanupOptions(false, pending, base);
+  const cleanup =
+    opts.unlisted === true ? {} : segmentCleanupOptions(opts.automatic === true, pending, base);
   const run = (ops: CompletedOperation[]) =>
     replayRollback(ops, state, 'S', ctx, { afterOp, ...cleanup });
   return { ctx, run, kills, deleted, provider, store, base, pending };

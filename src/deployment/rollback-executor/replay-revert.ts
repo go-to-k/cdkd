@@ -339,11 +339,16 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           }
         )
       );
-    const repoint = await repointBeforeNewCopyDelete(s, current, prev, readoptClaimed);
+    const repoint = await repointBeforeNewCopyDelete(s, current, prev, {
+      inlinePolicyClaimed: readoptClaimed,
+      finalSnapshotIdentifier,
+    });
     try {
-      // The marker save throws when it does not land: the re-point above may not have.
-      const readoptDelete = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
-        deleteWithRollbackRetry(newDeleteProvider, sendReadoptDelete, op.logicalId, s)
+      // Without a re-point save that throws, the marker save is the one that must land first.
+      const readoptDelete = await markedReplayDelete(
+        repoint?.saved === true ? undefined : ctx.deleteMarks,
+        op.logicalId,
+        () => deleteWithRollbackRetry(newDeleteProvider, sendReadoptDelete, op.logicalId, s)
       ).catch((error: unknown) => {
         throw markRethrownDeleteFailure(error, current.physicalId);
       });
@@ -363,7 +368,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
         }
       );
     } catch (error) {
-      repoint?.undo();
+      repoint?.kept(error);
       throw error;
     }
     repoint?.settle();

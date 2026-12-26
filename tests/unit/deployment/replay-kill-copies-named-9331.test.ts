@@ -6,6 +6,7 @@
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
+import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import {
   driver,
   namedIds,
@@ -64,7 +65,9 @@ describe('a killed reverse replacement leaves no live copy unnamed (#9331 class)
         const named = namedIds(next);
         for (const id of point.live) expect(named.has(id), `${point.at}: ${id}`).toBe(true);
         const rerunLive = new Set(point.live);
-        const rerun = driver(rerunLive, structuredClone(point.saved.resources));
+        const rerun = driver(rerunLive, structuredClone(point.saved.resources), {
+          base: structuredClone(supersededResourcesOf(point.saved)),
+        });
         await rerun.run([arm.op()]);
         // Only the replacement's new copy is ever the re-run's to delete.
         expect(rerun.deleted.filter((id) => id !== NEW), `${point.at}: re-run`).toEqual([]);

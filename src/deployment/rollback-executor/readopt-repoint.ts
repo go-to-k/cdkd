@@ -1,15 +1,22 @@
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import { withNameGenerationReached } from '../../state/name-generation.js';
-import { canRecordSuperseded, namesSameResource } from '../superseded-resources.js';
+import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { asIsMessage, safeMsg } from '../../utils/display-safe.js';
+import { CdkdError } from '../../utils/error-handler.js';
+import { markNonRetryable } from '../retryable-errors.js';
+import { canRecordSuperseded, supersededKeptRemedy } from '../superseded-resources.js';
 import { keptCopyIdentity } from './replaced-survivor.js';
-import { rollbackFinalSnapshotId } from './messages.js';
+import { shownLogicalId } from './messages.js';
 import type { ReplayOpScope } from './replay-scope.js';
 
 export interface ReadoptRepoint {
+  /** A throwing save carried the re-point: the delete needs no `destroyUnsettled` marker. */
+  readonly saved: boolean;
   /** The delete is done: the save that follows drops the new copy's entry. */
   settle(): void;
-  /** The delete failed: the record names the new copy again, as before the step. */
-  undo(): void;
+  /** The delete did not finish: the entry stays for the next deploy to delete. */
+  kept(error: unknown): void;
 }
 
 /**
@@ -21,16 +28,15 @@ export async function repointBeforeNewCopyDelete(
   s: ReplayOpScope,
   current: ResourceState,
   prev: ResourceState,
-  inlinePolicyClaimed: unknown
+  deleteContext: { inlinePolicyClaimed: unknown; finalSnapshotIdentifier: string | undefined }
 ): Promise<ReadoptRepoint | undefined> {
-  const { op, stateResources, ctx, afterOp } = s;
+  const { op, stateResources, ctx, afterOp, logger, mask, result, stackName } = s;
   const hooks = s.movedIdCleanups;
   const record = hooks?.onSuperseded;
   const drop = hooks?.onSupersededSettled;
   if (record === undefined || drop === undefined) return undefined;
-  if (!canRecordSuperseded(current, { inlinePolicyClaimed: inlinePolicyClaimed || undefined })) {
-    return undefined;
-  }
+  const inlinePolicyClaimed = deleteContext.inlinePolicyClaimed || undefined;
+  if (!canRecordSuperseded(current, { inlinePolicyClaimed })) return undefined;
   const { verifiable, recorded } = await keptCopyIdentity(
     ctx,
     current.resourceType ?? op.resourceType,
@@ -38,11 +44,7 @@ export async function repointBeforeNewCopyDelete(
   );
   if (!verifiable) return undefined;
   const policy = current.updateReplacePolicy;
-  const finalSnapshotIdentifier = rollbackFinalSnapshotId(
-    op.resourceType,
-    current,
-    op.provisionedBy
-  );
+  const { finalSnapshotIdentifier } = deleteContext;
   const entry: SupersededResourceRecord = {
     logicalId: op.logicalId,
     supersededAt: Date.now(),
@@ -53,21 +55,37 @@ export async function repointBeforeNewCopyDelete(
     }),
     ...(finalSnapshotIdentifier !== undefined && { finalSnapshotIdentifier }),
   };
-  // The save drops every entry a record now names: an undo lists the old copy's again.
-  const oldCopyEntries = (ctx.supersededResources ?? []).filter(
-    (row) => row.heldForCredentialReaders === undefined && namesSameResource(row.state, prev)
-  );
+  // Both live copies stay named from here on, whatever happens to the delete: never put it back.
   stateResources[op.logicalId] = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
   record(entry);
-  await afterOp?.(op.logicalId);
+  const shownNew = mask(String(displayPhysicalId(current.resourceType, current.physicalId)));
+  const saveNow = ctx.deleteMarks?.saveNow;
+  if (saveNow === undefined) {
+    await afterOp?.(op.logicalId);
+  } else {
+    try {
+      await saveNow();
+    } catch (error) {
+      throw markNonRetryable(
+        new CdkdError(
+          safeMsg`Could not save the state of ${stackName} naming the old ${shownLogicalId(op.logicalId)} before the rollback deletes its new resource (${shownNew}), so the delete was not sent: ` +
+            safeMsg`${asIsMessage(describeAwsFailure(error).detail)}. The next save records the old resource with the new one listed for the next ${'`cdkd deploy`'} to delete.`,
+          'ROLLBACK_READOPT_UNSAVED'
+        )
+      );
+    }
+  }
   return {
+    saved: saveNow !== undefined,
     settle: () => {
       drop(entry);
     },
-    undo: () => {
-      stateResources[op.logicalId] = current;
-      drop(entry);
-      for (const row of oldCopyEntries) record(row);
+    kept: (error) => {
+      logger.warn(
+        safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} is restored to its old resource, but its new resource (${shownNew}) was not deleted. ` +
+          safeMsg`${supersededKeptRemedy({ error, resourceType: current.resourceType, physicalId: current.physicalId })}.`
+      );
+      result.warnings++;
     },
   };
 }

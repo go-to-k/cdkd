@@ -88,7 +88,7 @@ ASSUME OnTaken \in {"delete", "keep", "drop"}
 
 \* #9331: TRUE splits the re-adopt of a Retain-kept old copy at its saves, with a kill
 \* between any two; FALSE is the atomic Readopt the other configs check. Operators, so
-\* those configs need no new assignment; R-kill*.cfg replace them.
+\* those configs need no new assignment; E-kill*.cfg replace them.
 KillReadopt == FALSE
 KillReadoptOn == TRUE
 \* #9331 fix: the record moves to the old copy before the newer copy's delete.
@@ -195,22 +195,24 @@ Recreate ==
 
 \* go-to-k/cdkd#9331: the re-adopt split at its saves (replay-revert.ts#replayReadopt), the
 \* old copy kept by `UpdateReplacePolicy: Retain` and so listed nowhere but the journal.
-\* RaStart is the marker save (replay-delete-marks.ts#markedReplayDelete) and, with
-\* ReadoptFirst, the re-point save before it:
-\* the record names the old copy and the newer copy is listed. RaDelete sends the newer
-\* copy's delete; RaFinish is the step's last save.
+\* With ReadoptFirst, RaStart is one save, which throws when it does not land, pointing the
+\* record at the old copy and listing the newer one (replay-delete-marks.ts#replayDeleteMarks'
+\* `saveNow`); without it, RaStart is the marker save (replay-delete-marks.ts#markedReplayDelete)
+\* over the record still naming the newer copy. RaDelete sends the newer copy's delete; RaFinish
+\* is the step's last save. A failed delete ends the step as Kill does: the save before it stands.
 RaStart ==
   /\ KillReadopt
   /\ phase = "rollback"
   /\ Old \in live
   /\ rec # Old
   /\ pend' = rec
-  /\ marked' = TRUE
   /\ phase' = "readopting"
   /\ IF ReadoptFirst
        THEN /\ rec' = Old
             /\ base' = (base \ {Old}) \cup {rec}
-       ELSE UNCHANGED <<rec, base>>
+            /\ UNCHANGED marked
+       ELSE /\ marked' = TRUE
+            /\ UNCHANGED <<rec, base>>
   /\ UNCHANGED <<k, olds, live, other, foreignDeleted, renamed, renamedDropped, readopted>>
 
 RaDelete ==
@@ -326,7 +328,9 @@ ForwardCopiesTracked == phase = "forwarded" => live = {rec}
 \* An entry goes on a taken name only when its copy is gone.
 NoRenamedCopyDropped == ~renamedDropped
 
-\* An old copy a re-adopt deleted the newer copy for stays named once the journal is gone.
+\* Every live copy is named by the record or an entry, but an old copy the journal kept and no
+\* re-adopt has taken back (Retain leaves it untracked once the journal goes, as CloudFormation does).
 ReadoptCopiesTracked ==
-  phase \in {"undone", "deployed"} => (readopted \cap live) \subseteq (Saved \cup {rec})
+  phase \in {"undone", "deployed"} =>
+    live \subseteq (Saved \cup {rec} \cup ({olds[i] : i \in 1..k} \ readopted))
 ==============================================================================

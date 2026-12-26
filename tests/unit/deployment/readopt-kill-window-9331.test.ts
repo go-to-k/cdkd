@@ -79,7 +79,9 @@ describe('a killed re-adopt leaves every live copy named (#9331)', () => {
       await d.run([readoptOp(entry)]);
       for (const point of d.kills.slice(1)) {
         const rerunLive = new Set(point.live);
-        const rerun = driver(rerunLive, structuredClone(point.saved.resources));
+        const rerun = driver(rerunLive, structuredClone(point.saved.resources), {
+          base: structuredClone(supersededResourcesOf(point.saved)),
+        });
         const result = await rerun.run([readoptOp(entry)]);
         expect(rerun.deleted, point.at).not.toContain(OLD);
         expect(rerunLive.has(OLD), point.at).toBe(true);
@@ -88,20 +90,44 @@ describe('a killed re-adopt leaves every live copy named (#9331)', () => {
     });
   }
 
-  it('a failed delete puts the record back on the new copy and lists the old copy again', async () => {
-    const state = { Topic: rec(NEW) };
-    const d = driver(new Set([OLD, NEW]), state, {
-      base: [{ logicalId: 'Topic', supersededAt: 1, state: rec(OLD) }],
-      deleteError: markNonRetryable(
-        new ProvisioningError('InternalFailure: the delete failed', TYPE, 'Topic', NEW)
-      ),
+  for (const automatic of [false, true]) {
+    it(`a failed delete keeps the old copy's record and lists the new copy (${automatic ? 'automatic' : 'cdkd rollback'})`, async () => {
+      const state = { Topic: rec(NEW) };
+      const d = driver(new Set([OLD, NEW]), state, {
+        automatic,
+        base: [{ logicalId: 'Topic', supersededAt: 1, state: rec(OLD) }],
+        deleteError: markNonRetryable(
+          new ProvisioningError('InternalFailure: the delete failed', TYPE, 'Topic', NEW)
+        ),
+      });
+      const result = await d.run([readoptOp('deferred')]);
+      expect(result.failures).toBe(1);
+      expect(state.Topic.physicalId).toBe(OLD);
+      const body = supersededAfterRollback(d.base, d.pending, state);
+      expect(supersededResourcesOf(body).map((e) => e.state.physicalId)).toEqual([NEW]);
+      expect(namedIds({ resources: state, ...body })).toEqual(new Set([OLD, NEW]));
+      // A re-run finds the op done and leaves both copies to the next deploy.
+      const rerun = driver(new Set([OLD, NEW]), structuredClone(state));
+      expect((await rerun.run([readoptOp('deferred')])).failures).toBe(0);
+      expect(rerun.deleted).toEqual([]);
     });
-    const result = await d.run([readoptOp('deferred')]);
+  }
+
+  it('a re-point save that does not land sends no delete', async () => {
+    const state = { Topic: rec(NEW) };
+    const d = driver(new Set([OLD, NEW]), state, { failSave: true });
+    const result = await d.run([readoptOp('kept')]);
     expect(result.failures).toBe(1);
-    expect(state.Topic.physicalId).toBe(NEW);
-    // The re-point save dropped the old copy's entry from the loaded list; the next save has it.
-    const body = supersededAfterRollback(d.base, d.pending, state);
-    expect(supersededResourcesOf(body).map((e) => e.state.physicalId)).toEqual([OLD]);
+    expect(d.provider.delete).not.toHaveBeenCalled();
+    expect(state.Topic.physicalId).toBe(OLD);
+    expect(supersededResourcesOf(d.pending).map((e) => e.state.physicalId)).toEqual([NEW]);
+  });
+
+  it('the re-point save names no record suspect: the next deploy reads nothing', async () => {
+    const d = driver(new Set([OLD, NEW]), { Topic: rec(NEW) });
+    await d.run([readoptOp('kept')]);
+    const before = d.kills.find((k) => k.at === `before deleting ${NEW}`)!;
+    expect(before.saved.destroyUnsettled).toBeUndefined();
   });
 
   it('the re-point is saved before the delete with no marker save to carry it', async () => {
