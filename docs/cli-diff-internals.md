@@ -274,9 +274,10 @@ CloudFormation change set prints `****`. This covers a property's `old:` /
 encoding the diff derives from the value (an `Fn::Base64`), each piece of an
 `Fn::Split` over it, and a nested child that receives the parent's value through
 a parameter it does not itself declare `NoEcho`, a list parameter split out of
-it included. A `NoEcho` parameter fed a SECRET `{{resolve:...}}` reference
-(`secretsmanager`, `ssm-secure`, or `ssm` to a `SecureString`) prints as that
-expression, like every secret reference here.
+it included. Where a `NoEcho` parameter holds a `{{resolve:...}}` reference,
+the reference is hidden as well, on a new resource too, and the diff reads no
+secret: a property already sent the value compares equal. A property an earlier
+cdkd sent the text of the reference is named, in nested stacks too.
 
 Since state schema `version: 11`, state stores `***` wherever a `NoEcho`
 parameter supplied a value, and `cdkd diff` compares the desired side masked the
@@ -333,11 +334,6 @@ Limits:
   is withheld, an unrelated one included. Likewise a stored `Fn::Split` piece of
   the current value prints once no `Fn::Split` over the value by that delimiter
   is left in the template.
-- A `NoEcho` parameter fed a plain `{{resolve:ssm:...}}` reference to a
-  `String` parameter prints its resolved value where an `Fn::Sub` / `Fn::Join`
-  embeds the reference, and the expression where a bare `Ref` serves it: a
-  `String` parameter is public configuration, and the diff resolves it as the
-  deploy does.
 
 The `--json` payload is deliberately not stripped — it is a machine interface,
 and mutating a name a consumer matches on would be worse than the display
@@ -521,15 +517,26 @@ fed such a reference reports a phantom change on every
 A child `Fn::Split` over such a parameter keeps each reference whole in its
 piece, as the deploy's child keeps the secret, when the parent's deploy
 resolves that reference before handing the value down: one the parent's row
-spells in a literal, `Fn::Join` or `Fn::Sub`, or one the parent itself received
-that way. Reference text the parent passes down as plain text (a `Ref` to its
-own parameter, an `Fn::FindInMap` value) is split as text, as the deploy splits
-it. A secret whose value itself holds the delimiter splits differently on the
+spells, one its own parameter or mapping holds, or one it received itself.
+Text the child's own parameter or mapping holds is split as text first, and the
+references left in the pieces are resolved, those of a `NoEcho` parameter by the
+deploy only. A secret whose value itself holds the delimiter splits differently on the
 deploy, so a resource reading such a split reports a change on every run.
 
 `cdkd diff` additionally warns for any parameter whose declared `Type` **could**
 lose the plaintext under coercion, because `cdkd deploy` refuses that parameter
 when the coercion actually destroys it.
+
+## When a condition reads a reference a parameter holds
+
+A condition compares the text of a reference its own stack's parameter holds.
+In a nested child whose parent passes such a parameter with `Ref`, it compares
+the value, as CloudFormation does. An earlier cdkd compared the text there too,
+so the first deploy after an upgrade can create or delete what the condition
+gates. For a public `ssm` parameter the diff shows that change. For a secret or
+a value of a `NoEcho` parameter it names the gated resources in a warning,
+because it does not read the value, and `--require-approval` asks once the
+deploy has it.
 
 ## When a recorded condition verdict is reused
 

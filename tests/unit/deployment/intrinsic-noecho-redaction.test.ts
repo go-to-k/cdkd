@@ -86,7 +86,7 @@ describe('NoEcho parameter redaction in debug logs (issue #1329)', () => {
   });
 
   it('redacts a NoEcho SSM-resolved value in resolveParameters', async () => {
-    ssmSend.mockResolvedValueOnce({ Parameter: { Value: SECRET } });
+    ssmSend.mockResolvedValueOnce({ Parameter: { Value: SECRET, Type: 'String' } });
     const template: CloudFormationTemplate = {
       Parameters: {
         SsmSecret: {

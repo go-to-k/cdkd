@@ -207,8 +207,8 @@ export function renderChangeLines(
                   ? ' [attribute propagated]'
                   : propChange.maskedExpressionChanged === true
                     ? ' [masked input or expression changed]'
-                    : propChange.unsettled === true
-                      ? ' [unsettled after a failed update; sent again]'
+                    : propChange.unsettled === true || propChange.awsUncertain === true
+                      ? ' [AWS may not hold this value; sent again]'
                       : propChange.newValueKnownAfterDeploy === true
                         ? ' [reads a resource this deploy changes]'
                         : '';
@@ -247,7 +247,7 @@ export function renderChangeLines(
           );
         } else if (change.nestedChildHeal === true) {
           logFn(
-            '      - [nested stack deployed to re-spell an SSM parameter name; go-to-k/cdkd#6282]'
+            '      - [nested stack deployed to correct a resource below it; see the note above]'
           );
         }
         if (change.nestedStackTagsChanged === true) {

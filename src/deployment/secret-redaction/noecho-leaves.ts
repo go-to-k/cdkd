@@ -10,7 +10,7 @@ import {
 } from './identity-keys.js';
 import { DYNAMIC_REFERENCE_TOKEN_SCAN } from './redact-path.js';
 import { carriesSecretMask } from './mask-only.js';
-import { maskWholeValue } from './mask-whole-value.js';
+import { maskWhole } from './mask-whole-value.js';
 import { maskSecretMembers } from './unpaired-list-members.js';
 export { maskWholeValue } from './mask-whole-value.js';
 
@@ -22,7 +22,12 @@ export interface NoEchoPositionSources {
   readonly parameters: ReadonlySet<string>;
   readonly attributeIsNoEcho?: (logicalId: string, attribute: string) => boolean;
   readonly conditions?: Readonly<Record<string, boolean>>;
+  /** Parameters that hold a reference: their positions hide its text too. */
+  readonly hidesReferences?: ReadonlySet<string>;
 }
+
+/** Coordinates at which `maskAtCoordinates` masks the text of a reference as well. */
+const hidesReferenceAt = new WeakSet<NoEchoCoordinate>();
 
 const SUB_VARIABLE = /\$\{([^}!][^}]*)\}/g;
 
@@ -123,8 +128,16 @@ export function noEchoCoordinatesOf(
 ): NoEchoCoordinate[] {
   if (embedded?.only === true && sources.attributeIsNoEcho === undefined) return [];
   const coordinates: NoEchoCoordinate[] = [];
+  const hiding: NoEchoPositionSources | undefined =
+    sources.hidesReferences !== undefined && sources.hidesReferences.size > 0
+      ? {
+          parameters: sources.hidesReferences,
+          ...(sources.conditions !== undefined && { conditions: sources.conditions }),
+        }
+      : undefined;
   const push = (path: NoEchoCoordinate, node: unknown, isEmbedded = false): void => {
     if (embedded?.only === true && !isEmbedded) return;
+    if (hiding !== undefined && readsNoEchoSource(node, hiding)) hidesReferenceAt.add(path);
     coordinates.push(path);
     onCoordinate?.(path, node);
   };
@@ -370,9 +383,10 @@ export function maskAtCoordinates<T>(bag: T, coordinates: readonly NoEchoCoordin
   if (coordinates.length === 0) return bag;
   let root: unknown = bag;
   for (const coordinate of coordinates) {
+    const hides = hidesReferenceAt.has(coordinate);
     if (!readAt(root, coordinate).found) continue;
     if (coordinate.length === 0) {
-      root = maskWholeValue(root);
+      root = maskWhole(root, hides);
       continue;
     }
     root = cloneContainer(root);
@@ -384,7 +398,7 @@ export function maskAtCoordinates<T>(bag: T, coordinates: readonly NoEchoCoordin
       node = next as Record<string | number, unknown>;
     }
     const last = coordinate[coordinate.length - 1]!;
-    node[last] = maskWholeValue(node[last]);
+    node[last] = maskWhole(node[last], hides);
   }
   return root as T;
 }
@@ -532,15 +546,23 @@ export function canonicalCoordinates(
   coordinates: readonly NoEchoCoordinate[]
 ): (string | number)[][] {
   const keyed = new Map<string, (string | number)[]>();
-  for (const coordinate of coordinates) keyed.set(JSON.stringify(coordinate), [...coordinate]);
+  const hiding: NoEchoCoordinate[] = [];
+  for (const coordinate of coordinates) {
+    keyed.set(JSON.stringify(coordinate), [...coordinate]);
+    if (hidesReferenceAt.has(coordinate)) hiding.push(coordinate);
+  }
   const all = [...keyed.values()];
   const covered = (inner: readonly (string | number)[]): boolean =>
     all.some(
       (outer) => outer.length < inner.length && outer.every((segment, i) => segment === inner[i])
     );
-  return all
-    .filter((coordinate) => !covered(coordinate))
-    .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+  const kept = all.filter((coordinate) => !covered(coordinate));
+  for (const coordinate of kept) {
+    if (hiding.some((inner) => coordinate.every((segment, i) => segment === inner[i]))) {
+      hidesReferenceAt.add(coordinate);
+    }
+  }
+  return kept.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
 }
 
 export function noEchoLeavesOf(record: { noEchoLeaves?: unknown }): NoEchoCoordinate[] | undefined {
@@ -677,10 +699,15 @@ export function noEchoComparison(options: {
 }) => { desired: Record<string, unknown>; current: Record<string, unknown> } | undefined {
   const { sources, values, minNeedleLength, publicTokens } = options;
   return ({ templateProperties, desired, current, resourceType }) => {
+    const coordinatesOfParameters: NoEchoCoordinate[] = [];
+    const parametersOnly: NoEchoPositionSources = { ...sources, attributeIsNoEcho: () => false };
     const coordinates = noEchoCoordinatesOf(
       templateProperties,
       desired,
-      resourceType ? { ...sources, resourceType, resolverOrder: true } : sources
+      resourceType ? { ...sources, resourceType, resolverOrder: true } : sources,
+      (coordinate, node) => {
+        if (readsNoEchoSource(node, parametersOnly)) coordinatesOfParameters.push(coordinate);
+      }
     );
     const needles: string[] = [];
     for (const name of noEchoParametersReadBy(templateProperties, sources)) {
@@ -698,6 +725,13 @@ export function noEchoComparison(options: {
     }
     if (coordinates.length === 0 && needles.length === 0) return undefined;
     let masked = maskAtCoordinates(desired, coordinates);
+    // `maskAtCoordinates` keeps the text of a reference, and that of a NoEcho parameter is hidden.
+    const texts = coordinatesOfParameters.flatMap((coordinate) => {
+      const value = valueAtCoordinate(masked, coordinate);
+      const hidden = maskReferenceTexts(value);
+      return hidden === value ? [] : [{ coordinate, value: hidden }];
+    });
+    if (texts.length > 0) masked = replaceAtCoordinates(masked, texts);
     if (needles.length > 0) {
       const walk = (node: unknown): unknown => {
         if (typeof node === 'string') {
@@ -739,6 +773,49 @@ export function noEchoComparison(options: {
     );
     return { desired: masked, current: shown };
   };
+}
+
+/**
+ * `recorded` with the mask in place of each text of `held` at `coordinates`: an earlier cdkd sent
+ * and recorded the text of a reference where this one sends what it stands for.
+ */
+export function maskHeldTexts<T>(
+  recorded: T,
+  coordinates: readonly NoEchoCoordinate[],
+  held: ReadonlyMap<string, unknown>
+): T {
+  if (held.size === 0) return recorded;
+  const texts = JSON.stringify([...held.values()]);
+  const walk = (value: unknown): unknown => {
+    if (typeof value === 'string') {
+      const isHeld =
+        isSingleDynamicReferenceToken(value) && texts.includes(JSON.stringify(value).slice(1, -1));
+      return isHeld ? SECRET_MASK : value;
+    }
+    if (!Array.isArray(value)) return value;
+    const out = value.map(walk);
+    return out.some((item, i) => item !== value[i]) ? out : value;
+  };
+  const entries = coordinates.flatMap((coordinate) => {
+    const value = valueAtCoordinate(recorded, coordinate);
+    const masked = walk(value);
+    return masked === value ? [] : [{ coordinate, value: masked }];
+  });
+  return entries.length === 0 ? recorded : replaceAtCoordinates(recorded, entries);
+}
+
+/** The mask in place of every string that holds a `{{resolve:...}}` reference. */
+export function maskReferenceTexts(value: unknown): unknown {
+  if (typeof value === 'string') return value.includes('{{resolve:') ? SECRET_MASK : value;
+  if (Array.isArray(value)) {
+    const out = value.map(maskReferenceTexts);
+    return out.some((item, i) => item !== value[i]) ? out : value;
+  }
+  if (!isPlainObject(value)) return value;
+  const entries = Object.entries(value).map(([key, item]) => [key, maskReferenceTexts(item)]);
+  return entries.some(([key, item]) => item !== value[key as string])
+    ? Object.fromEntries(entries)
+    : value;
 }
 
 function maskAtCoordinatesWith<T>(

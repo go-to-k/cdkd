@@ -1,4 +1,8 @@
-import { recordReferenceProvenanceEntry } from '../secret-redaction/reference-provenance.js';
+import { referenceTokensIn } from '../reference-provenance-record.js';
+import {
+  markThroughParameter,
+  recordReferenceProvenanceEntry,
+} from '../secret-redaction/reference-provenance.js';
 import {
   inheritedPseudoValue,
   recordInheritedParameterValue,
@@ -74,9 +78,14 @@ export function recordInheritedParameterSecrets(
   )) {
     const carried = carriedExpressionFor(inherited, parameterName, value, plaintext, expression);
     recorded.set(plaintext, carried);
-    const parentEntry = context.inheritedReferenceProvenance?.get(carried);
-    if (parentEntry !== undefined) {
-      recordReferenceProvenanceEntry(recorded, carried, parentEntry, 'read');
+    // A longer text is carried whole, so its short secret has no pair of its own.
+    for (const token of referenceTokensIn(carried)) {
+      const parentEntry = context.inheritedReferenceProvenance?.get(token);
+      if (parentEntry === undefined) continue;
+      // Rotating a secret that a parameter holds is no change, so nothing compares its version.
+      const held = context.passedParameterClasses?.get(parameterName) === 'held';
+      recordReferenceProvenanceEntry(recorded, token, parentEntry, held ? 'literal' : 'read');
+      if (parentEntry.throughParameter === true) markThroughParameter(recorded, token);
     }
     recordInheritedParameterRead(recorded, inherited, parameterName);
     if (mirror) recordInheritedParameterRead(mirror, inherited, parameterName);

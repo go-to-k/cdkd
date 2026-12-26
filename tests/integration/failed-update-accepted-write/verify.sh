@@ -23,11 +23,19 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 cd "$(dirname "$0")"
+. ../s3-versions.sh
 
 STACK=CdkdFailedUpdateAcceptedWrite
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 STATE_PREFIX="cdkd/${STACK}/${REGION}"
+
+export CDKD_TEST_SECRET="cdkd-accepted-write-$(date +%s)-$$"
+OLD_TEXT="cdkd-hidden-text-old"
+NEW_TEXT="cdkd-hidden-text-new"
+OLD_TAG="cdkd-hidden-tag-old"
+# Too long for a tag value.
+NEW_TAG="cdkd-hidden-tag-new-$(printf 'x%.0s' {1..300})"
 
 cleanup() {
   echo "==> Cleanup"
@@ -36,8 +44,10 @@ cleanup() {
   if [ -n "${STATE_BUCKET:-}" ]; then
     # The record stays when that destroy failed: it is the only list of what is left.
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_PREFIX}/lock.json" >/dev/null 2>&1
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}/" noncurrent
   fi
   aws s3 rb "s3://cdkd-9329-$(aws sts get-caller-identity --query Account --output text)-${REGION}" --force >/dev/null 2>&1
+  aws secretsmanager delete-secret --region "${REGION}" --secret-id "${CDKD_TEST_SECRET}" --force-delete-without-recovery >/dev/null 2>&1
   [ -n "${LOG:-}" ] && rm -f "${LOG}"
   set -eu
 }
@@ -60,6 +70,7 @@ deploy() { # usage: deploy <mode> [args...]
 deploy_failing() { # usage: deploy_failing <mode> [args...]
   local rc=0 needle='Failed to update IAM role Role: NoSuchEntity'
   [ "$1" = rules ] && needle='Failed to update SecurityGroup Group: InvalidParameterValue'
+  [ "$1" = masked ] && needle='Failed to update IAM role Masked:'
   [ "$1" = handler ] && needle='cdkd-9329 handler v2 always fails'
   deploy "$@" >"${LOG}" 2>&1 || rc=$?
   cat "${LOG}"
@@ -105,11 +116,43 @@ expect_asked() { # usage: expect_asked <when> <what the handler was last asked>
   echo "    $1: ${have}"
 }
 
+encoded() { printf '%s' "$1" | base64 | tr -d '\n'; }
+expect_masked() { # usage: expect_masked <when> <text>
+  local have want
+  want="$(encoded "$2") $(encoded "${OLD_TAG}")"
+  have="$(aws iam get-role --role-name "${MASKED}" --query 'Role.[Description,Tags[?Key==`cdkd-9209`]|[0].Value]' --output text | tr '\t\n' '  ')" || return 1
+  [ "${have% }" = "${want}" ] || { echo "FAIL: $1, the second role has [${have% }], expected [${want}]" >&2; exit 1; }
+  echo "    $1: the expected description and tag"
+}
+expect_hidden() { # usage: expect_hidden <where> <text>
+  local value
+  for value in cdkd-hidden- "$(encoded cdkd-hidden-)"; do
+    if grep -qF -- "${value}" <<<"$2"; then
+      echo "FAIL: $1 shows a secret value" >&2
+      exit 1
+    fi
+  done
+}
+expect_hidden_in_bucket() { # usage: expect_hidden_in_bucket <when> <state|rollback-journal>...
+  local when="$1" name body
+  shift
+  for name in "$@"; do
+    body="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/${name}.json" - --region "${REGION}")" || return 1
+    [ -n "${body}" ] || { echo "FAIL: ${when}, ${name}.json is empty" >&2; exit 1; }
+    expect_hidden "${when}, ${name}.json" "${body}"
+  done
+}
+
+aws secretsmanager create-secret --region "${REGION}" --name "${CDKD_TEST_SECRET}" --secret-string \
+  "{\"oldText\":\"${OLD_TEXT}\",\"newText\":\"${NEW_TEXT}\",\"oldTag\":\"${OLD_TAG}\",\"newTag\":\"${NEW_TAG}\"}" >/dev/null
+
 echo "==> Phase 1: base deploy"
 deploy base
 ROLE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/state.json" - --region "${REGION}" | jq -r '.resources.Role.physicalId')"
 GROUP="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/state.json" - --region "${REGION}" | jq -r '.resources.Group.physicalId')"
+MASKED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/state.json" - --region "${REGION}" | jq -r '.resources.Masked.physicalId')"
 expect_ports "after the first deploy" 443
+expect_masked "after the first deploy" "${OLD_TEXT}"
 expect_policies "after the first deploy" AmazonS3ReadOnlyAccess
 
 echo "==> Phase 2: the update fails after one attach (automatic rollback)"
@@ -161,10 +204,31 @@ deploy base
 expect_asked "after the old template" "value=one old=two handler=v1"
 expect_no_bucket "after the old template"
 
-echo "==> Phase 8: destroy"
+echo "==> Phase 8: a value state holds only as *** fails under --no-rollback, then the old template"
+deploy_failing masked --no-rollback
+expect_hidden "the failed deploy's output" "$(cat "${LOG}")"
+expect_masked "after the failed deploy" "${NEW_TEXT}"
+expect_hidden_in_bucket "after the failed deploy" state rollback-journal
+CDKD_TEST_MODE=base node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${LOG}" 2>&1 || { cat "${LOG}"; exit 1; }
+cat "${LOG}"
+expect_hidden "cdkd diff" "$(cat "${LOG}")"
+grep -q 'Masked' "${LOG}" || { echo "FAIL: cdkd diff does not list the resource the next deploy sends" >&2; exit 1; }
+deploy base >"${LOG}" 2>&1 || { cat "${LOG}"; exit 1; }
+cat "${LOG}"
+expect_hidden "the next deploy's output" "$(cat "${LOG}")"
+expect_masked "after the old template" "${OLD_TEXT}"
+expect_hidden_in_bucket "after the old template" state
+deploy base >"${LOG}" 2>&1
+grep -q 'No changes detected' "${LOG}" || { cat "${LOG}"; echo "FAIL: a second deploy of the same template still found changes" >&2; exit 1; }
+expect_masked "after one more deploy" "${OLD_TEXT}"
+
+echo "==> Phase 9: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "the role is still there after destroy" aws iam get-role --role-name "${ROLE}"
+assert_gone "the second role is still there after destroy" aws iam get-role --role-name "${MASKED}"
 assert_gone "the security group is still there after destroy" aws ec2 describe-security-groups --region "${REGION}" --group-ids "${GROUP}"
 assert_gone "the custom resource's parameter is still there after destroy" aws ssm get-parameter --region "${REGION}" --name "${PARAMETER}"
 assert_gone "the state is still there after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/state.json"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}/" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}/" "failed-update-accepted-write state teardown"
 echo "PASS: ${STACK}"

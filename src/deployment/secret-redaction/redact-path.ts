@@ -1,3 +1,4 @@
+import { persistedHeldList } from './held-lists.js';
 import { referencesConsumedBy } from './consumed-references.js';
 import { derivesTransformedSecret, holdsDerivedSecret } from './derived-secret-leaves.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
@@ -171,6 +172,10 @@ export function redactByPath(
     }
     if (tainted) return SECRET_MASK;
     if (subFloorRead) return scannedSubFloorRead(bag, source, secrets);
+  }
+  if (Array.isArray(bag) && rules.sourceIsTemplate === true) {
+    const held = persistedHeldList(bag, source, secrets);
+    if (held !== undefined) return held;
   }
   // A list holding consumed secret text is placed by cross-stack provenance or masked whole, never
   // by the list arms' search.

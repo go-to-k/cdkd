@@ -77,6 +77,10 @@ const REFUSED: Record<RefusalId, Record<string, unknown>[]> = {
       Outputs: { O: { Value: { Ref: 'P' } } },
     },
     { Parameters: { P: { Type: 'String' } }, Resources: { T: topic() } },
+    {
+      Parameters: { P: { Type: SSM, Default: '/secure' } },
+      Resources: { T: topic({ DisplayName: { Ref: 'P' } }) },
+    },
   ],
   'no-value-outputs': [
     {
@@ -255,7 +259,7 @@ beforeEach(() => {
   vi.spyOn(IntrinsicFunctionResolver.prototype, 'resolveSSMParameter').mockImplementation(
     async (path: string) => {
       if (path === '/gone') throw ssmFailure();
-      return 'value';
+      return { value: 'value', type: path === '/secure' ? 'SecureString' : 'String' };
     }
   );
 });

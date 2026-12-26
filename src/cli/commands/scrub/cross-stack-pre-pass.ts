@@ -356,10 +356,11 @@ export async function bindDefaultedParametersOneByOne(
     // refuses the stack.
     if ((definition as { Default?: unknown }).Default === '') continue;
     try {
-      const one = await resolver.resolveParameters({
-        ...template,
-        Parameters: { [name]: definition },
-      });
+      const one = await resolver.resolveParameters(
+        { ...template, Parameters: { [name]: definition } },
+        undefined,
+        { asDeployed: true }
+      );
       if (Object.hasOwn(one, name)) bound[name] = one[name];
     } catch (err) {
       logger.debug(

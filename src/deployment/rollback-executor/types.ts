@@ -119,6 +119,11 @@ export interface FailedOperation {
    */
   updatedViaSdk?: true | undefined;
   /**
+   * The properties this UPDATE sent as changed. Two values the journal and the record both mask
+   * look equal, so only this tells whether one was sent. Absent: unknown.
+   */
+  sentAsChanged?: string[] | undefined;
+  /**
    * Resolved desired properties; without them a Cloud Control revert patch (previous-vs-attempted)
    * is empty.
    */

@@ -5586,7 +5586,7 @@ describe('renderDiffTree - a property a failed update left unsettled (go-to-k/cd
     const lines: string[] = [];
     renderDiffTree(root, true, (m) => lines.push(m));
     expect(lines).toContain(
-      '      - DeliveryStreamEncryptionConfigurationInput: [unsettled after a failed update; sent again]'
+      '      - DeliveryStreamEncryptionConfigurationInput: [AWS may not hold this value; sent again]'
     );
     expect(lines).toContain('      - Name:');
   });

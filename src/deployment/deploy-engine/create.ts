@@ -1,4 +1,5 @@
 import { clearCreatedReport } from '../../provisioning/created-resource-sink.js';
+import { passHeldTexts } from './held-noecho.js';
 import { createOverOwnLeftover } from './create-over-leftover.js';
 import { coerceResolvedProperties } from './coerce-resolved.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
@@ -71,9 +72,12 @@ import {
   inputFingerprinter,
   maskedInputFingerprintsFor,
   maskedReferenceFingerprintsFor,
-  possiblyMaskedKeys,
+  maskedSpelledFingerprintsFor,
+  maskableKeysOf,
   publicReferencesOf,
   recordPassedParameterClasses,
+  passedParameterTextsFor,
+  recordPassedParameterTexts,
 } from '../masked-property-fingerprints.js';
 import {
   buildResolverContext,
@@ -86,6 +90,7 @@ import {
   noEchoPositionSources,
 } from './noecho.js';
 import {
+  boundCover,
   noEchoMacCover,
   noEchoMacInputBindingsFor,
   passedSecretMacEntriesFor,
@@ -167,10 +172,14 @@ export async function provisionCreate(
       engine.secretsRun.fingerprintNoEchoValues,
       engine.options.inheritedSecrets,
     ];
-    const keys = possiblyMaskedKeys(resolvedProps, corpora);
+    const keys = maskableKeysOf(desiredProps, resolvedProps, context.recordedSecretValues, corpora);
     engine.secretsRun.perResourceInputFingerprints.set(
       logicalId,
       await maskedInputFingerprintsFor(keys, fingerprinter)
+    );
+    engine.secretsRun.perResourceSpelledFingerprints.set(
+      logicalId,
+      await maskedSpelledFingerprintsFor(keys, fingerprinter)
     );
     engine.secretsRun.perResourceReferenceFingerprints.set(
       logicalId,
@@ -185,7 +194,7 @@ export async function provisionCreate(
   await noEchoMacInputBindingsFor(
     engine,
     logicalId,
-    macCover,
+    boundCover(resourceType, context.recordedSecretValues, macCover),
     fingerprinter,
     engine.secretsRun.perResourceInputFingerprints.get(logicalId)
   );
@@ -203,11 +212,16 @@ export async function provisionCreate(
       desiredProps['Parameters'],
       noEchoPositionSources(engine.noEchoRun, stateResources)
     );
+    await passHeldTexts(engine, createSecrets, desiredProps['Parameters'], context);
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
     recordPassedParameterClasses(
       createSecrets,
       await classifyPassedParameters(desiredProps['Parameters'], fingerprintSources)
+    );
+    recordPassedParameterTexts(
+      createSecrets,
+      await passedParameterTextsFor(desiredProps['Parameters'], fingerprintSources)
     );
   }
   // Must run before the provider call: the secret bag is keyed by plaintext, so equal values

@@ -29,6 +29,11 @@ import {
   maskedPropertyInputFingerprintsOf,
   parameterInputsFor,
 } from './masked-property-fingerprints.js';
+import {
+  heldNoEchoReadBy,
+  holdsReferenceText,
+  holdsSecureReference,
+} from './held-noecho-references.js';
 import { carriesResolvedSecret } from '../provisioning/custom-resource-secure-references.js';
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -288,6 +293,7 @@ export class TemplateNoEchoReresolver {
       .resolveParameters(this.options.template, this.options.parameters, {
         inheritedSecrets: this.newBag(),
         recordPseudoParameters: false,
+        asDeployed: true,
       })
       .catch(() => {
         this.logger.debug(
@@ -417,6 +423,11 @@ export class TemplateNoEchoReresolver {
     const fingerprinter = inputFingerprinter(templateProps, this.inputSources(parameters));
     const refused = this.options.maskedParameters ?? new Set<string>();
     const bag = await this.noEchoNeedles();
+    const held = new Map(
+      [...this.noEchoParameters]
+        .filter((name) => Object.hasOwn(parameters, name) && holdsReferenceText(parameters[name]))
+        .map((name) => [name, parameters[name]])
+    );
     const leaves: { coordinate: NoEchoCoordinate; value: unknown }[] = [];
     for (const coordinate of masked) {
       const key = canonicalJson(coordinate);
@@ -428,12 +439,18 @@ export class TemplateNoEchoReresolver {
       }
       let value: unknown;
       try {
+        const reads = heldNoEchoReadBy(node, held, undefined);
+        const values = reads.some((name) => holdsSecureReference(held.get(name)))
+          ? undefined
+          : await this.publicValuesOf(reads, held);
         value = await this.resolver.resolve(structuredClone(node), {
           template: this.options.template,
           resources: {},
-          parameters,
+          parameters: { ...parameters, ...values },
           stackName: this.options.stackName,
           recordedSecretValues: bag,
+          // A handler is given the text it was given before, never the secret.
+          ...(values === undefined && { skipDynamicReferences: true, keepHeldText: true }),
         });
       } catch {
         this.logger.debug(
@@ -447,6 +464,25 @@ export class TemplateNoEchoReresolver {
     }
     if (leaves.length === 0) return undefined;
     return { leaves, maskSecrets: createSecretMasker(bag) };
+  }
+
+  /** What the references stand for, or `undefined` where one of them names a secret. */
+  private async publicValuesOf(
+    names: readonly string[],
+    held: ReadonlyMap<string, unknown>
+  ): Promise<Record<string, unknown> | undefined> {
+    const values: Record<string, unknown> = {};
+    const secrets: RecordedSecretValues = new Map();
+    for (const name of names) {
+      values[name] = await this.resolver.resolve(structuredClone(held.get(name)), {
+        template: this.options.template,
+        resources: {},
+        stackName: this.options.stackName,
+        recordedSecretValues: secrets,
+      });
+    }
+    // `ssm` also names a SecureString.
+    return carriesResolvedSecret(secrets) ? undefined : values;
   }
 
   async forNestedChild(

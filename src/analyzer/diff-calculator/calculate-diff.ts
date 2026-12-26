@@ -36,11 +36,16 @@ import {
   maskedPropertyFingerprintsOf,
   movedMaskedProperties,
   publicReferencesMoved,
+  maskedSpelledFingerprintsFor,
+  unrecordedReferencesNote,
+  spelledReferencesVerdict,
+  type InputFingerprinter,
   type UnverifiedPassedSecret,
 } from '../../deployment/masked-property-fingerprints.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { displayStackName, safeMsg } from '../../utils/display-safe.js';
 import type { LockRecoveryContext } from '../../state/lock-contention-message.js';
+import { injectiveKey } from '../../state/record-keys.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
@@ -157,6 +162,14 @@ export async function calculateDiff(
     if (perProp.size > 0) rawGetAttRefs.set(logicalId, perProp);
   }
 
+  const unrecordedSpelled: Array<{
+    logicalId: string;
+    keys: string[];
+    shown: ReadonlySet<string>;
+    /** Verified, or warned of, by the value a parent passed. */
+    passed: ReadonlySet<string>;
+    fingerprinter: InputFingerprinter;
+  }> = [];
   for (const [logicalId, desiredResource] of Object.entries(desiredResources)) {
     if (desiredResource.Type === 'AWS::CDK::Metadata') {
       this.logger.debug(`Skipping metadata resource: ${logicalId}`);
@@ -436,7 +449,10 @@ export async function calculateDiff(
               return;
             rebaselined.push([key, fingerprint]);
           }),
-        (key, verdict) => unverified.push([key, verdict])
+        (key, verdict) => {
+          if (maskedInputs?.reportedKeys?.has(injectiveKey(logicalId, key)) === true) return;
+          unverified.push([key, verdict]);
+        }
       );
       if (rebaselined.length > 0) {
         maskedInputs!.rebaselined!.set(logicalId, Object.fromEntries(rebaselined));
@@ -450,6 +466,8 @@ export async function calculateDiff(
         rebaselined: new Map(rebaselined),
         warn: (message) => this.logger.warn(message),
       });
+      const unrecorded: string[] = [];
+      const passed = new Set<string>();
       if (maskedInputs !== undefined) {
         const recordedProps = (currentResource.properties ?? {}) as Record<string, unknown>;
         for (const key of maskedPropertyFingerprintsOf(currentResource).keys()) {
@@ -464,11 +482,33 @@ export async function calculateDiff(
                 maskedInputs.publicReferences,
                 maskedFingerprinter
               ))) ||
-            (await maskedInputs.readsMovedOutput?.(rawDesiredProps[key])) === true
+            (await maskedInputs.readsMovedOutput?.(rawDesiredProps[key])) === true ||
+            (await maskedInputs.readsOtherInputs?.(currentResource, key, rawDesiredProps)) === true
           ) {
             moved.push(key);
+            continue;
+          }
+          const spelled = await spelledReferencesVerdict(
+            currentResource,
+            key,
+            maskedFingerprinter || undefined
+          );
+          if (spelled === 'moved') moved.push(key);
+          if (spelled !== 'unrecorded') continue;
+          unrecorded.push(key);
+          if (maskedFingerprinter && (await maskedFingerprinter.passedSecretBinding(key))) {
+            passed.add(key);
           }
         }
+      }
+      if (unrecorded.length > 0 && maskedFingerprinter) {
+        unrecordedSpelled.push({
+          logicalId,
+          keys: unrecorded,
+          shown: reported,
+          passed,
+          fingerprinter: maskedFingerprinter,
+        });
       }
       for (const key of moved) {
         if (reported.has(key)) continue;
@@ -499,9 +539,13 @@ export async function calculateDiff(
       }
       // A key left unsettled by a failed update may hold either value in AWS, so re-send it even
       // if template and record agree.
-      const listed = new Set(propertyChanges.map((pc) => pc.path));
+      const listed = new Map(propertyChanges.map((pc) => [pc.path, pc]));
       for (const key of unsettledPropertiesOf(currentResource)) {
-        if (listed.has(key)) continue;
+        const change = listed.get(key);
+        if (change !== undefined) {
+          change.awsUncertain = true;
+          continue;
+        }
         propertyChanges.push({
           path: key,
           oldValue: currentCompared[key],
@@ -675,6 +719,29 @@ export async function calculateDiff(
   } while ([markRenames(), markImmutableTypes()].includes(true));
   // Must follow the replacement passes: a resource replaced anyway is not marked.
   dropSupersededProviderReplacements(changes);
+
+  for (const { logicalId, keys, shown, passed, fingerprinter } of unrecordedSpelled) {
+    const change = changes.get(logicalId);
+    const updated =
+      forcedReplacements.has(logicalId) ||
+      (change?.propertyChanges?.length ?? 0) > 0 ||
+      change?.providerReplacement !== undefined ||
+      change?.nestedChildHeal === true;
+    for (const key of keys) {
+      if (passed.has(key)) continue;
+      if (maskedInputs?.reportedKeys?.has(injectiveKey(logicalId, key)) === true) continue;
+      const pending = updated ? maskedInputs?.pendingNotes : undefined;
+      pending?.set(logicalId, new Map(pending.get(logicalId)).set(key, shown.has(key)));
+      if (shown.has(key) || pending !== undefined) continue;
+      this.logger.warn(unrecordedReferencesNote(logicalId, key, updated));
+    }
+    // Stamped before a planned update is sent, the entry would claim the new secret if AWS refuses.
+    if (updated) continue;
+    maskedInputs?.spelledBackfills?.set(
+      logicalId,
+      await maskedSpelledFingerprintsFor(keys, fingerprinter)
+    );
+  }
 
   const summary = this.getSummary(changes);
   this.logger.debug(

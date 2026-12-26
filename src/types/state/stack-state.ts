@@ -147,6 +147,11 @@ export interface ReferenceProvenance {
    * version (schema v18).
    */
   versionsSent?: true;
+  /**
+   * The token was resolved out of a parameter or a mapping. Absent where the template reads it
+   * that way: the record is from a cdkd that sent the reference text itself.
+   */
+  throughParameter?: true;
 }
 
 export interface PendingMoveOut {

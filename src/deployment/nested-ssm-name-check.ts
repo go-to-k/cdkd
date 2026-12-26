@@ -54,6 +54,15 @@ function readsAnyAttribute(node: unknown, depth = 0): boolean {
   return false;
 }
 
+/** A row with an unexplained stored mask would fail the deploy of an unchanged stack. */
+export function mayForceNestedRow(record: ResourceState | undefined, resource: unknown): boolean {
+  const marked = parameterOnlyCoordinates(
+    record,
+    isObject(resource) ? resource['Properties'] : undefined
+  );
+  return !holdsUnmarkedMask(record?.properties, marked);
+}
+
 function templateNodeAt(properties: unknown, coordinate: NoEchoCoordinate): unknown {
   let node = properties;
   for (const segment of coordinate) {
@@ -139,11 +148,7 @@ async function checkLevel(
       isObject(template.Resources) && Object.hasOwn(template.Resources, logicalId)
         ? template.Resources[logicalId]
         : undefined;
-    const marked = parameterOnlyCoordinates(
-      record,
-      isObject(resource) ? resource['Properties'] : undefined
-    );
-    (holdsUnmarkedMask(record?.properties, marked) ? deferredRows : forcedRows).add(logicalId);
+    (mayForceNestedRow(record, resource) ? forcedRows : deferredRows).add(logicalId);
   };
   await Promise.all(
     recordedNestedRows(template, records).rows.map(async (logicalId) => {

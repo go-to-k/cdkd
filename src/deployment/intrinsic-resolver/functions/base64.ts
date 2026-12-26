@@ -8,7 +8,8 @@ import {
   maskPrintedNeedlesForLog,
 } from '../masking.js';
 import { markNonRetryable } from '../../retryable-errors.js';
-import { type ResolverContext } from '../support.js';
+import { carriesDynamicReference, type ResolverContext } from '../support.js';
+import { alreadyResolvedByParent } from '../held-references.js';
 import { keepsSecretReferenceToken } from '../context.js';
 import {
   SECRET_MASK,
@@ -21,6 +22,23 @@ import {
 } from '../../secret-redaction.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { composedOfTemplateText } from '../../secret-redaction/public-provenance.js';
+import { attributionRefusedReadsOf } from '../../secret-redaction/nested-stack/refused-parameter-reads.js';
+import { literalTextHoldsSubFloorSecret } from '../../secret-redaction/positions.js';
+
+/** An earlier cdkd encoded such a text as it stood; every cdkd resolved what the others give. */
+const yieldsHeldText = (value: unknown): boolean =>
+  !carriesDynamicReference(value) &&
+  !/"Fn::(Join|Sub|GetAtt|ImportValue|GetStackOutput)"/.test(JSON.stringify(value));
+
+/** No needle finds a short secret of the parent stack, and no read of the encoding is placed. */
+const encodesInheritedShortSecret = (
+  value: unknown,
+  resolvedValue: string,
+  { inheritedSecrets }: ResolverContext
+): boolean =>
+  inheritedSecrets !== undefined &&
+  attributionRefusedReadsOf(value, inheritedSecrets) !== undefined &&
+  literalTextHoldsSubFloorSecret(resolvedValue, inheritedSecrets);
 
 export async function resolveBase64(
   resolver: IntrinsicFunctionResolver,
@@ -41,6 +59,11 @@ export async function resolveBase64(
     context.skipDynamicReferences === true &&
     keepsSecretReferenceToken(resolvedValue) &&
     !(
+      context.keepHeldText === 'as-sent' &&
+      yieldsHeldText(value) &&
+      !alreadyResolvedByParent(resolvedValue, context)
+    ) &&
+    !(
       context.recordedSecretValues !== undefined &&
       embedsFreshNoEchoValue(resolvedValue, context.recordedSecretValues)
     )
@@ -56,10 +79,13 @@ export async function resolveBase64(
   // Needles match literally, so register the encoding. Template-only input ignores the position
   // twin: a literal may equal a masked piece.
   const inputLogText = logTextOfLeaf(resolver, resolvedValue, context);
-  const positioned = !composedOfTemplateText(value) && inputLogText !== resolvedValue;
+  const positioned =
+    !composedOfTemplateText(value, context.template) && inputLogText !== resolvedValue;
   if (
     context.recordedSecretValues &&
-    (positioned || maskNeedlesForLog(resolver, resolvedValue, context) !== resolvedValue)
+    (positioned ||
+      encodesInheritedShortSecret(value, resolvedValue, context) ||
+      maskNeedlesForLog(resolver, resolvedValue, context) !== resolvedValue)
   ) {
     recordDerivedMaskOnlyValue(context.recordedSecretValues, result);
     // Mark only a FRESH NoEcho encoding as fresh; marking ordinary secrets would update the

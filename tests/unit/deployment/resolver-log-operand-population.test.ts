@@ -118,6 +118,7 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
     'the lookup role ARN cdkd derives from the account id',
   'response.Account': "STS's own account id",
   'displayMasked(resolver, String(paramType), context)': 'the SSM parameter Type AWS returned',
+  'ssmTypeRefusal(read.type)': 'the SSM parameter Type AWS returned, display-safe',
   'missingWhere(resolver)': "the resolver's own region, its masked log text where it has one",
   'dynamic-ref-lookups.ts: answer': ERROR,
   'dynamic-ref-lookups.ts: service': "the typed reference service ('ssm' | 'ssm-secure')",

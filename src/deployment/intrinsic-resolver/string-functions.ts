@@ -1,3 +1,4 @@
+import { readsHeldText, resolveKeepingHeldText, resolvePickedText } from './held-references.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import {
   displayMasked,
@@ -38,6 +39,7 @@ import {
   type IntrinsicLeafResolution,
   type RecordedSecretValues,
   intrinsicLeafResolutionOf,
+  recordIntrinsicLeafResolutionAs,
   SECRET_MASK,
   carryLogOnlyValues,
   crossStackSourceKey,
@@ -89,7 +91,11 @@ export async function resolveJoin(
 
   let values: unknown = rawValues;
   if (!Array.isArray(values)) {
-    values = await resolver.resolveValue(values, context);
+    const { value: items, noEcho } = await resolveKeepingHeldText(resolver, values, context);
+    values =
+      noEcho === undefined
+        ? items
+        : await resolvePickedText(resolver, items, { held: true, noEcho }, context, source);
   }
 
   if (!Array.isArray(values)) {
@@ -194,7 +200,8 @@ export async function resolveJoin(
 export async function resolveSelect(
   resolver: IntrinsicFunctionResolver,
   selectArgs: unknown,
-  context: ResolverContext
+  context: ResolverContext,
+  selectSource: object
 ): Promise<unknown> {
   if (!Array.isArray(selectArgs) || selectArgs.length !== 2) {
     throw markNonRetryable(
@@ -221,7 +228,7 @@ export async function resolveSelect(
     );
   }
 
-  const resolvedList = await resolver.resolveValue(list, context);
+  const { value: resolvedList, ...from } = await resolveKeepingHeldText(resolver, list, context);
 
   if (!Array.isArray(resolvedList)) {
     // Deliberately a plain Error: `cdkd scrub` abandons only this key for it, but the whole
@@ -256,7 +263,21 @@ export async function resolveSelect(
     );
   }
 
-  const result: unknown = resolvedList[position];
+  const result: unknown = await resolvePickedText(
+    resolver,
+    resolvedList[position],
+    from,
+    context,
+    selectSource
+  );
+  // allow-template-keyed-bag-read: a checked non-negative integer index into an array
+  const chosen: unknown = Array.isArray(list) ? list[position] : undefined;
+  if (context.recordedSecretValues !== undefined && readsHeldText(chosen, context.template)) {
+    const own = intrinsicLeafResolutionOf(context.recordedSecretValues, chosen as object);
+    if (own !== undefined && own.input !== own.output && own.output === result) {
+      recordIntrinsicLeafResolutionAs(context.recordedSecretValues, selectSource, chosen);
+    }
+  }
   resolver.logger.debug(
     // Mask leaves before JSON.stringify: escaping defeats the literal needle match.
     `Resolved Fn::Select: index ${logOperand(resolver, String(position), context, { render: () => loggedPosition })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, result, context)), context, { structured: true })}`
@@ -338,11 +359,12 @@ function splitValueResolvesReferences(value: unknown): boolean {
 export async function resolveSplit(
   resolver: IntrinsicFunctionResolver,
   splitArgs: [string, unknown],
-  context: ResolverContext
-): Promise<string[]> {
+  context: ResolverContext,
+  splitSource: object
+): Promise<unknown> {
   const [delimiter, value] = splitArgs;
 
-  const resolvedValue = await resolver.resolveValue(value, context);
+  const { value: resolvedValue, ...from } = await resolveKeepingHeldText(resolver, value, context);
 
   if (typeof resolvedValue !== 'string') {
     const source = describeSplitValueSource(resolver, value);
@@ -461,7 +483,7 @@ export async function resolveSplit(
   resolver.logger.debug(
     `Resolved Fn::Split: split by ${logOperand(resolver, String(delimiter), lineContext, { render: (text) => splitDelimiterRender(resolver, text, lineContext) })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, pieceTwins, lineContext)), lineContext, { structured: true })}`
   );
-  return result;
+  return (await resolvePickedText(resolver, result, from, context, splitSource)) as unknown[];
 }
 
 function readsStackId(node: unknown): boolean {

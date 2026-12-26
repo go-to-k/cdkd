@@ -107,7 +107,7 @@ afterEach(() => {
 
 function comparisonContext(extra: Partial<ResolverContext> = {}): ResolverContext {
   return {
-    template: { Resources: {} },
+    template: { Parameters: { Conn: { Type: 'String' } }, Resources: {} },
     resources: {},
     parameters: { Conn: SPELLING },
     skipDynamicReferences: true,
@@ -199,8 +199,11 @@ describe('skippedSecretReferences (go-to-k/cdkd#4929)', () => {
     expect(await skipped(`v=${SSM_PUBLIC_EXPR}`)).toEqual([]);
   });
 
-  it('never records token TEXT a Ref hands over, which the real pass does not resolve', async () => {
-    expect(await skipped({ Ref: 'Conn' })).toEqual([]);
+  it('records the tokens of a text a Ref hands over, which the real pass resolves', async () => {
+    expect(await skipped({ Ref: 'Conn' })).toHaveLength(2);
+  });
+
+  it('never records a token a split of that text cut', async () => {
     expect(await skipped(LIST)).toEqual([]);
   });
 });

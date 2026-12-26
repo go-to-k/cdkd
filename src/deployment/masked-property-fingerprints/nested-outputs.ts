@@ -1,12 +1,15 @@
 import { mentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { createHash } from 'node:crypto';
 import type { CloudFormationTemplate } from '../../types/resource.js';
+import { readsReference, textForm, spellsAnyReference } from '../encoded-reference-text.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import {
   canonicalJson,
   INPUT_FINGERPRINT_LAYOUT,
   INPUT_FINGERPRINT_PREFIX,
   maskedPropertyFingerprint,
+  SPELLED_FINGERPRINT_LAYOUT,
+  SPELLED_FINGERPRINT_PREFIX,
   TEXT_HALF_SEPARATOR,
 } from './core.js';
 import {
@@ -35,6 +38,8 @@ import {
   type ParameterInput,
   type Taint,
   type Walk,
+  type SpelledInput,
+  spellsReference,
 } from './input-walk.js';
 
 /**
@@ -376,6 +381,20 @@ export async function nestedOutputInput(
   return resolvedInput(node, walk);
 }
 
+export interface SpelledTexts {
+  /** One digest per kept input, taken or not. */
+  entry: string;
+  /**
+   * The digests of the inputs the property takes, each also as it is recorded where its reference
+   * could not be named. Compare only; never record.
+   */
+  used: ReadonlyArray<{ digest: string; unnamed: string }>;
+}
+
+const UNNAMED_DIGEST = '?';
+
+export const isUnnamed = (digest: string): boolean => digest.startsWith(UNNAMED_DIGEST);
+
 export async function maskedInputFingerprint(
   templateValue: unknown,
   sources: MaskedInputSources
@@ -383,17 +402,42 @@ export async function maskedInputFingerprint(
   return (await maskedInputWalk(templateValue, sources))?.fingerprint;
 }
 
+function spelledTexts(spelled: readonly SpelledInput[]): SpelledTexts | undefined {
+  if (spelled.length === 0) return undefined;
+  const hash = (value: object): string =>
+    createHash('sha256')
+      .update(canonicalJson({ layout: SPELLED_FINGERPRINT_LAYOUT, ...value }))
+      .digest('hex');
+  const unnamed = ({ node }: SpelledInput): string => `${UNNAMED_DIGEST}${hash({ node })}`;
+  const named = ({ node, text }: SpelledInput): string => hash({ node, text });
+  const digests = spelled.map((input) =>
+    input.text === undefined ? unnamed(input) : named(input)
+  );
+  return {
+    entry: `${SPELLED_FINGERPRINT_PREFIX}${[...new Set(digests)].sort().join(',')}`,
+    used: spelled
+      .filter((input) => input.used && input.text !== undefined)
+      .map((input) => ({ digest: named(input), unnamed: unnamed(input) })),
+  };
+}
+
 export async function maskedInputWalk(
   templateValue: unknown,
   sources: MaskedInputSources,
   covered?: ReadonlySet<string>
-): Promise<{ fingerprint: string; form: unknown; proven: boolean } | undefined> {
+): Promise<
+  | {
+      fingerprint: string;
+      form: unknown;
+      proven: boolean;
+      spelled: SpelledTexts | undefined;
+    }
+  | undefined
+> {
   let part: InputForm;
+  const spelled: SpelledInput[] = [];
   try {
-    part = await inputForm(
-      templateValue,
-      covered === undefined ? newWalk(sources) : newWalk(sources, undefined, covered)
-    );
+    part = await inputForm(templateValue, { ...newWalk(sources, undefined, covered), spelled });
   } catch (error) {
     if (error instanceof UnknownInput) return undefined;
     throw error;
@@ -402,15 +446,23 @@ export async function maskedInputWalk(
     fingerprint: inputFingerprintOf(part.form, templateValue),
     form: part.form,
     proven: covered !== undefined && isProven(part),
+    spelled: spelledTexts(spelled),
   };
 }
 
 export async function everyOtherInputConcrete(
   templateValue: unknown,
-  sources: MaskedInputSources
+  sources: MaskedInputSources,
+  textsCompared = true
 ): Promise<boolean> {
   try {
-    return (await inputForm(templateValue, { ...newWalk(sources), tokensConcrete: true })).concrete;
+    return (
+      await inputForm(templateValue, {
+        ...newWalk(sources),
+        tokensConcrete: true,
+        ...(textsCompared && { spelledConcrete: true }),
+      })
+    ).concrete;
   } catch {
     return false;
   }
@@ -459,13 +511,26 @@ export async function maskedInputProof(
     : undefined;
 }
 
-export type PassedParameterClass = 'clean' | 'secret' | 'unknown';
+/** `'held'`: a secret of which an earlier cdkd passed the text, so rotating it is no change. */
+export type PassedParameterClass = 'clean' | 'secret' | 'held' | 'unknown';
 
 export async function classifyPassedParameters(
   parameters: unknown,
   sources: MaskedInputSources
 ): Promise<Map<string, PassedParameterClass>> {
-  return classifyPassed(parameters, sources, { stackChain: new Set(), shared: newShared() });
+  const classes = await classifyPassed(parameters, sources, {
+    stackChain: new Set(),
+    shared: newShared(),
+  });
+  for (const [name, passed] of classes) {
+    if (passed !== 'secret') continue;
+    const held = await inputForm((parameters as Record<string, unknown>)[name], {
+      ...newWalk(sources),
+      heldConcrete: true,
+    }).catch(() => undefined);
+    if (held?.concrete === true) classes.set(name, 'held');
+  }
+  return classes;
 }
 
 async function classifyPassed(
@@ -490,6 +555,52 @@ async function classifyPassed(
 }
 
 /**
+ * What each passed parameter spells, with the texts of the references in it. A child cannot tell
+ * from a masked value that its parent now reads another secret.
+ */
+export async function passedParameterTextsFor(
+  parameters: unknown,
+  sources: MaskedInputSources
+): Promise<Map<string, unknown>> {
+  const texts = new Map<string, unknown>();
+  if (!isPlainObject(parameters)) return texts;
+  for (const [name, expression] of Object.entries(parameters)) {
+    try {
+      const { form } = await inputForm(expression, { ...newWalk(sources), spelledInForm: true });
+      if (spellsReference(form)) texts.set(name, form);
+      else {
+        let told = true;
+        const held = {
+          template: sources.template,
+          conditions: sources.conditions,
+          parameter: (parameter: string) => {
+            const input = sources.parameterInput(parameter);
+            if (input.kind === 'value') return input.value;
+            if (input.kind === 'secret' && typeof input.spelled === 'string') return input.spelled;
+            told = false;
+            return undefined;
+          },
+          resolve: async (node: unknown) => {
+            told = false;
+            return (await sources.resolve(node)).value;
+          },
+        };
+        if (!readsReference(expression, held)) continue;
+        const none = { value: undefined };
+        const { value: text } = await textForm(expression, held).catch(() => none);
+        // Known to hold no reference: an earlier parent that passed one is a change.
+        if (told && text !== undefined && !spellsAnyReference(text)) continue;
+        const { value } = await textForm(expression, { ...held, asSent: true }).catch(() => none);
+        if (value !== undefined) texts.set(name, value);
+      }
+    } catch (error) {
+      if (!(error instanceof UnknownInput)) throw error;
+    }
+  }
+  return texts;
+}
+
+/**
  * Keyed by the per-resource secrets bag, which `NestedStackProvider` reads through
  * `getCurrentResourceSecrets`.
  */
@@ -506,4 +617,16 @@ export function passedParameterClassesOf(
   bag: object | undefined
 ): ReadonlyMap<string, PassedParameterClass> | undefined {
   return bag === undefined ? undefined : passedParameterClasses.get(bag);
+}
+
+const passedParameterTexts = new WeakMap<object, ReadonlyMap<string, unknown>>();
+
+export function recordPassedParameterTexts(bag: object, texts: ReadonlyMap<string, unknown>): void {
+  passedParameterTexts.set(bag, texts);
+}
+
+export function passedParameterTextsOf(
+  bag: object | undefined
+): ReadonlyMap<string, unknown> | undefined {
+  return bag === undefined ? undefined : passedParameterTexts.get(bag);
 }
