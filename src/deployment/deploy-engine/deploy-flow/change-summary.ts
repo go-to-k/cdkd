@@ -9,7 +9,6 @@ import {
   pendingOldCopyDeletes,
   type OldCopiesKeptForConsumers,
 } from '../../../analyzer/destructive-changes.js';
-import { runsForOutputsOnly } from '../../nested-output-reads.js';
 import { green, red, yellow } from '../../../utils/colors.js';
 
 export interface PlannedChangeCounts {
@@ -17,8 +16,6 @@ export interface PlannedChangeCounts {
   update: number;
   delete: number;
   orphan: number;
-  /** Nested stacks that run only so that a reader gets their outputs. */
-  outputRuns?: number;
   oldCopies?: number;
   oldCopiesKept?: number;
 }
@@ -41,8 +38,7 @@ export function plannedChangeCounts(
     ...(oldCopiesKept > 0 && { oldCopiesKept }),
   };
   for (const change of changes) {
-    if (runsForOutputsOnly(change)) counts.outputRuns = (counts.outputRuns ?? 0) + 1;
-    else if (change.changeType === 'CREATE') counts.create++;
+    if (change.changeType === 'CREATE') counts.create++;
     else if (change.changeType === 'UPDATE') counts.update++;
     else if (change.changeType === 'DELETE') {
       const record = Object.hasOwn(records, change.logicalId)
@@ -63,9 +59,6 @@ export function plannedChangesLine(counts: PlannedChangeCounts): string {
     `Changes: ${green(counts.create)} to create, ${yellow(counts.update)} to update, ` +
     `${red(counts.delete)} to delete` +
     (counts.orphan > 0 ? `, ${yellow(counts.orphan)} to orphan` : '') +
-    ((counts.outputRuns ?? 0) > 0
-      ? `, ${yellow(counts.outputRuns ?? 0)} nested stack(s) to run again for their outputs`
-      : '') +
     (oldCopies > 0
       ? `, ${red(oldCopies)} old resource(s) an earlier deploy replaced to delete`
       : '') +

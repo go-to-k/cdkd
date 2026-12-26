@@ -50,8 +50,6 @@ export interface CompletedOperation {
    * whenever it holds one: absent means an older journal.
    */
   secretMoves?: Record<string, JournaledSecretMove> | undefined;
-  /** The nested stack ran only for its outputs, so its own journal may hold nothing for this run. */
-  nestedOutputsRead?: true | undefined;
   /**
    * false = updated in place even if physicalId changed (SQS QueuePolicy, SNS TopicPolicy);
    * absent: a changed id means replacement.

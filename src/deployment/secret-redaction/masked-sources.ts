@@ -6,6 +6,7 @@ import type {
 import { SECRET_MASK, type RecordedSecretValues } from './pairs.js';
 import { MIN_NEEDLE_LENGTH } from './rules.js';
 import { dynamicReferenceSpans } from './redact-path/reference-tokens.js';
+import { NESTED_OUTPUT_PREFIX } from '../masked-property-fingerprints/input-walk.js';
 
 export interface MaskedReference {
   ref: string;
@@ -149,18 +150,24 @@ function sourceOfReferences(
 ): MaskedSource | undefined {
   const parts: MaskedSource[] = [];
   let at = 0;
+  let known = true;
   for (const { start, end } of dynamicReferenceSpans(text)) {
     const ref = text.slice(start, end);
     const { versions, region } = record.referenceProvenance?.[ref] ?? {};
     if (versions?.length !== 1 || typeof versions[0] !== 'string') return undefined;
     if (isHiddenReference(ref)) return undefined;
     if (start > at) parts.push(text.slice(at, start));
-    parts.push({ ref, version: versions[0], ...(region !== undefined && { region }) });
+    const reference = { ref, version: versions[0], ...(region !== undefined && { region }) };
+    known &&= values.has(referenceKey(reference));
+    parts.push(reference);
     at = end;
   }
   if (parts.length === 0) return undefined;
   if (at < text.length) parts.push(text.slice(at));
-  if (parts.some((part) => typeof part === 'string' && doubtful(part, whole, secrets))) {
+  // A literal beside a value this process did not read may hold a part of it.
+  if (
+    parts.some((part) => typeof part === 'string' && (!known || doubtful(part, whole, secrets)))
+  ) {
     return undefined;
   }
   return parts.length === 1 ? parts[0] : parts;
@@ -242,6 +249,19 @@ function maskedPaths(stored: unknown, path: Path = []): Path[] {
   return Object.entries(stored).flatMap(([key, item]) => maskedPaths(item, [...path, key]));
 }
 
+/** Outputs held as text around a reference: the next deploy reads them as `***`. */
+function mixedOutputPaths(attributes: Record<string, unknown> | undefined): Path[] {
+  return Object.entries(attributes ?? {}).flatMap(([key, value]) =>
+    key.startsWith(NESTED_OUTPUT_PREFIX) && isMixedText(value) ? [['attributes', key]] : []
+  );
+}
+
+const isMixedText = (value: unknown): boolean =>
+  typeof value === 'string' &&
+  !value.includes(SECRET_MASK) &&
+  value.includes('{{resolve:') &&
+  dynamicReferenceSpans(value).some(({ start, end }) => end - start < value.length);
+
 function valueAt(value: unknown, path: Path): unknown {
   let at = value;
   for (const segment of path) {
@@ -274,10 +294,11 @@ export function withMaskedSources<T extends Attributed>(
   earlier: Attributed = raw
 ): T {
   const next: MaskedLeafSource[] = [];
-  for (const path of BAGS.flatMap((bag) => maskedPaths(stored[bag], [bag]))) {
+  const masked = BAGS.flatMap((bag) => maskedPaths(stored[bag], [bag]));
+  for (const path of [...masked, ...mixedOutputPaths(stored.attributes)]) {
     const value = valueAt(raw, path);
     const carried =
-      typeof value === 'string' && value.includes(SECRET_MASK)
+      typeof value === 'string' && (value.includes(SECRET_MASK) || isMixedText(value))
         ? [raw, earlier]
             .filter((record) => valueAt(record, path) === value)
             .flatMap((record) => maskedSourcesOf(record))
@@ -285,7 +306,7 @@ export function withMaskedSources<T extends Attributed>(
         : undefined;
     const referenced =
       typeof value === 'string' && value.includes('{{resolve:')
-        ? sourceOfReferences(value, raw, secrets)
+        ? sourceOfReferences(value, valueAt(stored, path) === value ? stored : raw, secrets)
         : undefined;
     const source =
       carried ?? referenced ?? (typeof value === 'string' ? sourceOf(value, secrets) : undefined);

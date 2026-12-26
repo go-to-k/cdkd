@@ -1,6 +1,6 @@
 import { noteChildOutputs } from './output-generations.js';
 import { NESTED_STACK_TYPE } from '../masked-property-fingerprints/input-walk.js';
-import { nestedInputsUnchanged, runsForOutputsOnly } from '../nested-output-reads.js';
+import { nestedInputsUnchanged } from '../nested-output-reads.js';
 import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
@@ -855,9 +855,7 @@ export async function updateInPlace(
   const updatePartial = updatePartialReason(result);
   if (counts) {
     if (updatePartial !== undefined) counts.updatePartial++;
-    else if (!runsForOutputsOnly(change) || !engine.secretsRun.unchangedChildRuns.has(logicalId)) {
-      counts.updated++;
-    }
+    else counts.updated++;
   }
   if (progress) progress.current++;
   const updatePrefix = progress ? `[${progress.current}/${progress.total}] ` : '  ';

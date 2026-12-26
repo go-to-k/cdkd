@@ -57,7 +57,6 @@ import {
   renderCredentialIdentityReads,
   renderMaskedCrossStackReads,
 } from '../../../deployment/create-only-credential-reads.js';
-import type { NestedOutputSupply } from '../../../deployment/nested-output-supply.js';
 import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
 
 export function deployRefusesPropertiesReason(logicalIds: readonly string[]): string {
@@ -506,7 +505,7 @@ export async function deployRefusalWarnings(
     replaceResources?: ReadonlySet<string>;
     knownConditions?: Readonly<Record<string, boolean>> | undefined;
     parameters?: Readonly<Record<string, unknown>> | undefined;
-    outputSupply?: NestedOutputSupply | undefined;
+    givesOutput?: ((row: string, attribute: string) => boolean) | undefined;
     resolveForRedactedReads?: (node: unknown, reads: RedactedAttributeRead[]) => Promise<unknown>;
     /** Collects the returned reasons that a deploy without flags may still not hit. */
     uncertain?: Set<string>;
@@ -608,7 +607,7 @@ export async function deployRefusalWarnings(
       changes,
       template: options.template,
       conditions: options.knownConditions,
-      supply: options.outputSupply,
+      gives: options.givesOutput,
       resolve: options.resolveForRedactedReads,
     });
     if (crossStackReads.length > 0) {

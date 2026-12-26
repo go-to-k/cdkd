@@ -560,8 +560,6 @@ async function revertNestedChildScoped(args: {
   childStackName: string;
   region: string;
   run: NestedRevertRun;
-  /** The child ran only for its outputs: one that changed nothing journaled nothing. */
-  mayHoldNoSegment?: boolean;
   logger: Logger;
   /** Absent reads as INCOMPLETE: the child then refuses every region-less secret reference. */
   inheritedProducerRegions?: ProducerRegionEvidence | undefined;
@@ -615,7 +613,6 @@ async function revertNestedChildScoped(args: {
         throw error;
       });
     const segments = (journal?.segments ?? []).filter((segment) => segment.runId === runId);
-    if (segments.length === 0 && args.mayHoldNoSegment === true) return { warnings: 0 };
     if (segments.length === 0) {
       refuse(
         'its rollback journal holds no segment for this deploy run, so there is no record of ' +

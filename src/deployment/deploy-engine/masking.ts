@@ -51,7 +51,6 @@ import {
   storedSecretNameNeedles,
 } from '../secret-name-needles.js';
 import { declaresNoEcho } from '../noecho-declared.js';
-import type { NestedOutputSupply } from '../nested-output-supply.js';
 import type { OwedReaders } from './owed-readers.js';
 import { maskOutputsByPosition, type NoEchoDeps } from './noecho.js';
 import { hasRepeatedMaskStamp } from '../secret-redaction/consumed-references.js';
@@ -92,7 +91,6 @@ export class SecretsRunState {
   childOutputGenerations = new Map<string, OutputGenerations>();
   /** What a nested stack's output resolves from while that stack does not run. */
   nestedOutputText: ((row: string, attribute: string) => unknown) | undefined;
-  nestedOutputSupply: NestedOutputSupply | undefined;
   owedReaders: OwedReaders = new Map();
   /** Per nested stack, the outputs that moved in an earlier run of it that its row missed. */
   missedOutputMoves = new Map<string, ReadonlyMap<string, SecretMove>>();

@@ -629,8 +629,8 @@ describe('a credential AWS returns only when it creates the key K', () => {
           const result = await deploy(target);
           // A nested stack that has to run needs each of its parameters.
           if (place === PLACES[2] && /Child reads K\.SecretAccessKey/.test(result)) continue;
-          expect(result, title).toBe('');
-          const told = WARNED.some((text) => /^(Rd|Child): \w+ was not sent: .* change its Serial property/.test(text));
+          const told = WARNED.some((text) => /^(Rd|Child): \w+ was not sent: .*\b(change )?its Serial\b/.test(text));
+          if (!told) expect(result, title).toBe('');
           expect(told || current(), title).toBe(true);
           if (told) named += 1;
           if (i > 0) expect(h.sent, title).toEqual([]);

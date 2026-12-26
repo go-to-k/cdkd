@@ -324,18 +324,20 @@ it.each(cross(each('passed', Object.keys(PASSED)), each('output', Object.keys(OU
     const h = started({});
     const stack = through({ ...ROWS[0]!, passed, output }, 'db', 'a');
     for (let deploys = 0; deploys < 2; deploys++) expect(await run(h, stack)).toBe('');
-    const before = JSON.stringify([...h.states]);
+    const written = (): string => JSON.stringify([...h.states]).replace(/"lastModified":\d+/g, '');
+    const before = written();
     h.saves = 0;
     h.reads = 0;
     CALLS.lookups = 0;
     CALLS.kms = 0;
     expect(await run(h, stack)).toBe('');
     expect(h.sent).toEqual([]);
-    expect(h.saves).toBe(0);
+    // A nested stack given a NoEcho value always runs, and its parent then saves.
+    expect(h.saves).toBe(passed === 'noecho' ? 1 : 0);
     // Each stack's record and journal; a MAC per NoEcho parameter.
     expect(h.reads).toBe(6);
     expect(CALLS).toEqual({ lookups: 0, kms: passed === 'noecho' ? 1 : 0 });
-    expect(JSON.stringify([...h.states])).toBe(before);
+    expect(written()).toBe(before);
   }
 );
 

@@ -52,7 +52,7 @@ import {
 } from '../../../deployment/masked-property-fingerprints.js';
 import { referenceTextOfOutput } from '../../../deployment/masked-property-fingerprints/value-text.js';
 import { changeChecks } from './allow-change.js';
-import { crossStackSupply, nestedOutputSupply } from '../../../deployment/nested-output-supply.js';
+import { nestedOutputGiver } from '../../../deployment/nested-output-reads.js';
 import { movedPermissionReads, withoutInputs } from './moved-permissions.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
@@ -761,20 +761,11 @@ async function stackDiffOf(
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
     knownConditions,
     parameters: mergedParameters,
-    outputSupply: nestedOutputSupply({
-      referenceText: (row, attribute) =>
-        maskedInputs.sources && referenceTextOfOutput(row, attribute, maskedInputs.sources),
-      stackName,
-      region,
-      template: effectiveTemplate,
-      resources: stateForDiff.resources,
-      loader: childTemplateLoader(options.nestedTemplates),
-      changes,
-      conditions: knownConditions,
-      crossStack: crossStackSupply(resolveForRedactedReads),
-      readRecord: async (name, childRegion) =>
-        (await stateBackend.getState(name, childRegion, { readOnly: true }))?.state,
-    }),
+    givesOutput: nestedOutputGiver(
+      stateForDiff.resources,
+      (row, attribute) =>
+        maskedInputs.sources && referenceTextOfOutput(row, attribute, maskedInputs.sources)
+    ),
     resolveForRedactedReads,
   })) {
     const certain = flagRefusalsBlock && !uncertainRefusals.has(reason);

@@ -223,18 +223,17 @@ export async function provisionUpdate(
     !readsMovedUnread(resolved, readMoveOf) &&
     change.nestedChildHeal !== true &&
     change.nestedStackTagsChanged !== true &&
-    change.nestedOutputsRead !== true &&
     !(change.providerReplacement !== undefined && change.propertyChanges?.length === 0);
   // Sending a redacted read would be refused; skip instead, leaving the parent unmarked so the
   // next deploy rechecks.
   const healRowReadsRedacted =
-    (change.nestedChildHeal === true || change.nestedOutputsRead === true) &&
+    change.nestedChildHeal === true &&
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
   if (healRowReadsRedacted && change.nestedChildUnfinished === true) {
     engine.logger.warn(unfinishedChildSkippedWarning(stackName, logicalId));
-  } else if (healRowReadsRedacted && change.nestedChildHeal === true) {
+  } else if (healRowReadsRedacted) {
     engine.logger.warn(
       safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );

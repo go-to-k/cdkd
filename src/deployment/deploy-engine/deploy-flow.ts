@@ -2,10 +2,7 @@ import { owesSecret } from '../secret-resends.js';
 import { outputGenerationsOf } from './output-generations.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
-import { markNestedOutputReadRuns } from '../nested-output-reads.js';
-import { crossStackSupply, nestedOutputSupply } from '../nested-output-supply.js';
-import { childTemplateLoader } from '../nested-output-templates.js';
-import { recreateTargetIdsFor } from '../recreate-target-promotion.js';
+import { nestedOutputGiver } from '../nested-output-reads.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
 import { maskLegacyTaintedRowOutputs } from '../legacy-row-output-mask.js';
 import { armSignalReceiver, ensureSignalReceiver, settledAfter } from './signal-receiver-run.js';
@@ -473,25 +470,6 @@ export async function doDeployWithPrefetch(
       inputSources && referenceTextOfOutput(row, attribute, inputSources);
     engine.secretsRun.nestedOutputText = (row, attribute) =>
       changes.get(row)?.changeType === 'NO_CHANGE' ? referenceText(row, attribute) : undefined;
-    const outputSupply = nestedOutputSupply({
-      referenceText,
-      stackName,
-      region: engine.stackRegion,
-      template: effectiveTemplate,
-      resources: currentState.resources,
-      loader: childTemplateLoader(getCurrentNestedStackContext()?.nestedTemplates),
-      changes,
-      conditions,
-      crossStack: crossStackSupply((node, reads) =>
-        engine.resolver.resolve(node, {
-          ...diffResolverContext,
-          redactedAttributeReads: reads,
-          recordedSecretValues: new Map(),
-        })
-      ),
-      readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
-    });
-    engine.secretsRun.nestedOutputSupply = outputSupply;
     const { deferredExports, lateExports } = await refuseUnsafePlan(engine, {
       stackName,
       ssmNameHeals,
@@ -502,7 +480,7 @@ export async function doDeployWithPrefetch(
       conditions,
       changes,
       diffResolverContext,
-      outputSupply,
+      givesOutput: nestedOutputGiver(currentState.resources, referenceText),
     });
     if (engine.options.dryRun !== true) {
       const unmoved = unmovedNoEchoRows(
@@ -513,16 +491,6 @@ export async function doDeployWithPrefetch(
         conditions
       );
       await noteReadersToSend(engine, changes, effectiveTemplate, conditions, unmoved);
-      await markNestedOutputReadRuns({
-        changes,
-        template: effectiveTemplate,
-        resources: currentState.resources,
-        recreated: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
-        nestedChild: engine.options.parentStackInfo !== undefined,
-        supply: outputSupply,
-        conditions,
-        unmoved,
-      });
     }
 
     if (firstDeployStateGate !== undefined) {
@@ -633,8 +601,7 @@ export async function doDeployWithPrefetch(
       keptForConsumers,
     });
 
-    const totalOperations =
-      planned.create + planned.update + planned.delete + (planned.outputRuns ?? 0);
+    const totalOperations = planned.create + planned.update + planned.delete;
     const progress = { current: 0, total: totalOperations };
 
     await armSignalReceiver(

@@ -20,7 +20,6 @@ import { containsCreateOnlyCredential } from './secret-redaction/create-only-cre
 import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { eachAttributeRead } from './nested-output-reads.js';
-import type { NestedOutputSupply } from './nested-output-supply.js';
 
 export interface CreateOnlyCredentialRead {
   consumer: string;
@@ -532,8 +531,8 @@ export async function findMaskedCrossStackReads(input: {
   conditions?: Readonly<Record<string, boolean>> | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
   createOnlyPaths?: (resourceType: string) => Promise<ReadonlyArray<readonly string[]>>;
-  /** A masked output the deploy gets by running the nested stack again is no finding. */
-  supply?: NestedOutputSupply | undefined;
+  /** A masked output whose value the deploy has is no finding. */
+  gives?: ((row: string, attribute: string) => boolean) | undefined;
 }): Promise<MaskedCrossStackRead[]> {
   const found: MaskedCrossStackRead[] = [];
   const definitions = input.template.Resources ?? {};
@@ -587,8 +586,8 @@ export async function findMaskedCrossStackReads(input: {
         continue;
       }
       const supplied =
-        reads.length > 0 && input.supply !== undefined
-          ? await suppliedRows(node, input.supply)
+        reads.length > 0 && input.gives !== undefined
+          ? suppliedRows(node, input.gives)
           : new Set<string>();
       for (const read of reads) {
         if (
@@ -604,12 +603,15 @@ export async function findMaskedCrossStackReads(input: {
   return found;
 }
 
-async function suppliedRows(node: unknown, supply: NestedOutputSupply): Promise<Set<string>> {
+function suppliedRows(
+  node: unknown,
+  gives: (row: string, attribute: string) => boolean
+): Set<string> {
   const reads: Array<[string, string | undefined]> = [];
   eachAttributeRead(node, (target, attribute) => reads.push([target, attribute]));
   const rows = new Set(reads.map(([target]) => target));
   for (const [target, attribute] of reads) {
-    if (attribute === undefined || !(await supply(target, attribute))) rows.delete(target);
+    if (attribute === undefined || !gives(target, attribute)) rows.delete(target);
   }
   return rows;
 }

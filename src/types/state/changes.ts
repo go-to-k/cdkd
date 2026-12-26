@@ -24,9 +24,6 @@ export interface ResourceChange {
   /** The engine must call the provider although no property changed (no no-change skip). */
   nestedStackTagsChanged?: true;
 
-  /** The child runs only so that this deploy can read an output recorded as `***`. */
-  nestedOutputsRead?: true;
-
   /** Display and approval only: must never set requiresReplacement. */
   providerReplacement?: string;
 

@@ -15,16 +15,12 @@ import {
   valueMentionsDynamicReference,
 } from '../../secret-redaction/recorded-secrecy.js';
 import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-only-credential-attributes.js';
-import type { RedactedAttributeRead } from '../../intrinsic-resolver/context/refusals.js';
 import { supplyAgain } from '../owed-readers.js';
-import { outputGenerationsOf } from '../output-generations.js';
-import { NESTED_STACK_TYPE } from '../../masked-property-fingerprints/input-walk.js';
 import type { SecretMove } from '../sent-verdicts.js';
 
 /**
- * Leaves an update that reads a value nothing can read again, where main's deploy goes on: only a
- * mark asks to send it, or an older cdkd held the value in the clear. It stays marked and is named
- * at each deploy. False where every deploy refuses such a read.
+ * Leaves an update that reads a value nothing can read again and that only a mark asks to send. It
+ * stays marked and is named at each deploy. False for an edit: the deploy refuses it by name.
  */
 export async function leavesUnresolvedReads(
   engine: DeployEngine,
@@ -73,7 +69,7 @@ export async function leavesUnresolvedReads(
     if (pc.unsettled !== true || !runsAgain(pc.path)) edited ||= !(await owedOnly(pc));
   }
   const marked = edited || update.unsettledNames.size > 0;
-  if (edited && reads.some((read) => alwaysMasked(read, context.resources))) return false;
+  if (edited) return false;
 
   const redacted = new Set(reads.map((read) => JSON.stringify([read.logicalId, read.key])));
   const left: Array<[string, SecretResend]> = [];
@@ -105,15 +101,14 @@ export async function leavesUnresolvedReads(
     })
   );
   const keys = left.map(([key]) => key);
-  const { nestedOutputSupply } = engine.secretsRun;
-  let credentials = nestedOutputSupply?.isCredential !== undefined;
-  for (const { kind, logicalId: target, key } of reads) {
-    credentials &&=
+  const credentials = reads.every(
+    ({ kind, logicalId: target, key }) =>
       kind === 'attribute' &&
-      target !== undefined &&
-      key !== undefined &&
-      (await nestedOutputSupply!.isCredential!(target, key));
-  }
+      isCreateOnlyCredentialAttribute(
+        context.resources[target ?? '']?.resourceType ?? '',
+        key ?? ''
+      )
+  );
   if (credentials) {
     warnOfUnsentCredential(engine, logicalId, keys, [...shown]);
     return true;
@@ -121,7 +116,6 @@ export async function leavesUnresolvedReads(
   engine.logger.warn(
     safeMsg`${displayIdent(logicalId)}: ${keys.map((key) => displayIdent(key)).join(', ')} was not sent: cdkd cannot read ${[...shown].join(', ')} again, and AWS may hold an earlier value there. ` +
       safeMsg`${asIsMessage(readersBehind(logicalId, context))}` +
-      (edited ? safeMsg`No other change of ${displayIdent(logicalId)} was sent either. ` : '') +
       safeMsg`To send it, ${asIsMessage(supplyAgain(producers, context))}. Each deploy until then says this again.`
   );
   return true;
@@ -148,23 +142,6 @@ function readersBehind(
 }
 
 type Resources = Readonly<Record<string, ResourceState>>;
-
-/** Whether an older cdkd would have stored the value `read` serves as `***` too, and refuses it. */
-function alwaysMasked(read: RedactedAttributeRead, resources: Resources): boolean {
-  if (read.kind !== 'attribute' || read.declaredNoEcho === true) return true;
-  const producer = resources[read.logicalId ?? ''];
-  const name = read.key ?? '';
-  if (producer === undefined || isCreateOnlyCredentialAttribute(producer.resourceType, name)) {
-    return true;
-  }
-  if (read.unresolvedReferences !== undefined || read.cutReference === true) return false;
-  if (producer.resourceType === NESTED_STACK_TYPE) {
-    const known = outputGenerationsOf(producer.nestedOutputGenerations);
-    return !Object.hasOwn(known, name.replace(/^Outputs\./, ''));
-  }
-  // Masked for what its producer was given, or else declared `NoEcho` in an older record.
-  return !holdsMaskLeaf(producer.properties) && !valueMentionsDynamicReference(producer.properties);
-}
 
 /** `reads`: each credential as `Producer.Attribute`. */
 export function warnOfUnsentCredential(

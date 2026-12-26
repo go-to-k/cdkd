@@ -432,15 +432,8 @@ describe.each([true, false])('a child given one value twice (reported %s)', (rep
     ['one secret, hidden and not, a child parameter without NoEcho', SECRET, SECRET, false, 0, []],
     // The ordinary parameter of a child, whose public value the diff does not read.
     ['one plain parameter', PUBLIC, PUBLIC, false, 0, ['R/C', 'R~C/G']],
-    // The record names the reference whose value it equals, so its MACs do not settle it.
-    [
-      'a literal that equals the secret',
-      'plain-secret-value',
-      SECRET,
-      false,
-      reported ? 0 : 1,
-      ['R/C', 'R~C/F'],
-    ],
+    // The record names the reference whose value it equals, which proves the value unchanged.
+    ['a literal that equals the secret', 'plain-secret-value', SECRET, false, 0, ['R/C', 'R~C/F']],
     ['two secrets', SECURE, SECRET, false, 0, []],
   ])('is sent each once: %s', async (_label, hidden, open, noEcho, again, shown) => {
     const w = new World(reported ? [] : ['Environment']);

@@ -597,7 +597,6 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
             maskStackSecretNames: replayStackMask(s),
             expectedRegion: ctx.region,
             replayingState: true,
-            ...(op.nestedOutputsRead === true && { nestedOutputsRead: true as const }),
             markAttempted: owed.markAttempted,
             ...replayReplaceHooks(ctx.deleteMarks, op.logicalId),
             ...restoredObservedContext(restored),

@@ -1999,21 +1999,21 @@ describe('a parent resource that reads a piece back as a nested output', () => {
           clean();
         });
 
-        it(`${title}: an edited and a new reader get the value from a run that changes no resource`, async () => {
+        it(`${title}: an edited and a new reader get the value, and the nested stack does not run`, async () => {
           const { parent, deploy, template, runs, clean } = start();
           await deploy('a');
           const { changes } = await diffOf(parent, template('b'), {});
           expect([...changes.values()].filter((c) => c.changeType !== 'NO_CHANGE').map((c) => c.logicalId)).toEqual(['R']);
           runs.length = 0;
           await deploy('b');
-          expect(parent.ops).toEqual(['update Child', 'update R']);
+          expect(parent.ops).toEqual(['update R']);
           expect(parent.sent.get('R')).toMatchObject({ Value: prefix + value, Description: 'b' });
-          expect(runs).toEqual(Array.from({ length: depth }, () => []));
           await deploy('b');
           expect(parent.ops).toEqual([]);
           await deploy('b', { N: parameter(read) });
-          expect(parent.ops).toEqual(['update Child', 'create N']);
+          expect(parent.ops).toEqual(['create N']);
           expect(parent.sent.get('N')!['Value']).toBe(prefix + value);
+          expect(runs).toEqual([]);
           clean();
         });
 
@@ -2036,7 +2036,7 @@ describe('a parent resource that reads a piece back as a nested output', () => {
           const { parent, deploy, clean } = start({ noRollback: true });
           await deploy('a');
           await deploy('b', {}, ['R']).catch(() => undefined);
-          expect(parent.ops).toEqual(['update Child']);
+          expect(parent.ops).toEqual([]);
           await deploy('b');
           expect(parent.sent.get('R')).toMatchObject({ Value: prefix + value, Description: 'b' });
           await deploy('b');
@@ -2189,23 +2189,14 @@ describe('a parent resource that reads a piece back as a nested output', () => {
     expect(H.lines.join('\n')).toMatch(/R restored successfully$/m);
   });
 
-  it('a recreated reader gets the value from a run of the nested stack', async () => {
+  it('a recreated reader gets the value without a run of the nested stack', async () => {
     const { parent, deploy } = rig({ passed: split(TOKEN), output: In, read: Out, depth: 1, options: {} });
     await deploy('a');
     parent.configure({ recreateTargets: { stackName: 'stack', viaCcApi: new Set(['R']), viaSdkProvider: new Set() }, forceStatefulRecreation: true });
     await deploy('a');
-    expect(parent.ops[0]).toBe('update Child');
+    expect(parent.ops).not.toContain('update Child');
     expect(parent.ops).toContain('create R');
     expect(parent.sent.get('R')!['Value']).toBe('QZXWVUTSRP');
-  });
-
-  it('the plan line names the run apart from the updates', async () => {
-    const { deploy } = rig({ passed: split(TOKEN), output: In, read: Out, depth: 1, options: {} });
-    await deploy('a');
-    H.lines.length = 0;
-    const result = (await deploy('b')) as DeployResult;
-    expect(H.lines.join('\n')).toMatch(/1.* to update, .*1.* nested stack\(s\) to run again for their outputs/);
-    expect(result).toMatchObject({ updated: 1 });
   });
 
   interface Rig {
@@ -2257,7 +2248,6 @@ describe('a parent resource that reads a piece back as a nested output', () => {
       const run = async (type: string, props: Record<string, unknown>, context?: Record<string, unknown>): Promise<void> => {
         if (type !== 'AWS::CloudFormation::Stack') return;
         if (context?.['replayingState'] === true) {
-          expect(context['nestedOutputsRead']).toBe(true);
           return;
         }
         const bag = getCurrentResourceSecrets();
@@ -3066,7 +3056,7 @@ describe('a piece of a secret an attribute returns', () => {
           let supply = 'b';
           if (e.sent.get(refused)!['Value'] !== real(MOVED)) {
             supply = 'c';
-            const how = kindName === 'accessKey' ? 'change its Serial' : 'change a property of ';
+            const how = kindName === 'accessKey' ? '(change its Serial|change a property of .*its Serial)' : 'change a property of ';
             const named = new RegExp(`^${refused}: Value was not sent: .*${how}`);
             for (const again of [false, true]) {
               const result = again ? ((H.lines.length = 0), await run(template('b'))) : retried;

@@ -15,9 +15,8 @@ import {
   wholeNoEchoEchoTest,
 } from '../../secret-redaction.js';
 import { noEchoPositionSources } from '../noecho.js';
-import { eachAttributeRead } from '../../nested-output-reads.js';
+import { eachAttributeRead, recordedAttribute } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
-import { recordedAttribute } from '../../nested-output-supply.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
 import type { MaskingDeps, SecretsRunState } from '../masking.js';
