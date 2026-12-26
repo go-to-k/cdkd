@@ -337,7 +337,7 @@ function publicIndexPosition(
   throw markNonRetryable(
     read === undefined
       ? new SelectIndexRefusalError(
-          `Fn::Select: the index (${shown}) is not an integer. CloudFormation refuses this template ` +
+          `Fn::Select: the index (${shown}) is not ${/^[+-]?[0-9]+$/.test(text) ? 'a 32-bit integer' : 'an integer'}. CloudFormation refuses this template ` +
             'too ("Fn::Select requires a list argument with two elements: an integer index and a ' +
             'list"); give the index as decimal digits.'
         )

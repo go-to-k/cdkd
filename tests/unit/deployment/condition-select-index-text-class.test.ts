@@ -267,6 +267,7 @@ describe('which index texts are public', () => {
     expect(isPublicIndexText({ 'Fn::FindInMap': ['Wide', { Ref: 'Pad' }, 'I'] }, c)).toBe(true);
     expect(isPublicIndexText({ 'Fn::FindInMap': ['Wide', { Ref: 'Pad' }, 'Body'] }, c)).toBe(false);
     expect(isPublicIndexText({ 'Fn::FindInMap': ['Wide', 'k', { Ref: 'Pad' }] }, c)).toBe(false);
+    expect(isPublicIndexText({ 'Fn::FindInMap': ['Wide', 'k', '{{resolve:ssm:/col}}'] }, c)).toBe(false);
   });
 
   it('a mapping holding a dynamic reference', () => {
@@ -325,6 +326,29 @@ describe('a public index text CloudFormation refuses fails the evaluation', () =
       stackName: 'TopLevel',
     });
     expect(verdicts).toEqual({ Picked: true, Joined: true, Equal: true });
+  });
+
+  it('names an integer past 32 bits as such', async () => {
+    const outcome = evaluate({ C: { 'Fn::Equals': [{ 'Fn::Select': ['2147483648', LIST] }, 'v1'] } });
+    await expect(outcome).rejects.toThrow(/is not a 32-bit integer/);
+  });
+
+  it('a Number parameter padded with a no-break space is not trimmed', async () => {
+    const t = {
+      Parameters: { N: { Type: 'Number' } },
+      Conditions: { Equal: { 'Fn::Equals': [{ 'Fn::Join': ['', [{ Ref: 'N' }]] }, '1'] } },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const supplied = { N: '1\u00a0' };
+    const parameters = await resolver.resolveParameters(t, supplied);
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters,
+      suppliedParameterTexts: supplied,
+      stackName: 'TopLevel',
+    });
+    expect(verdicts).toEqual({ Equal: false });
   });
 
   it('-0 selects the first element', async () => {

@@ -51,6 +51,11 @@ interface BoundText {
   readonly noEcho: boolean;
 }
 
+/** Java's `String.trim`: only characters up to U+0020, not NBSP or a BOM. */
+function javaTrim(text: string): string {
+  return text.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, '');
+}
+
 function boundTexts(
   template: CloudFormationTemplate,
   bound: Record<string, unknown> | undefined,
@@ -69,7 +74,7 @@ function boundTexts(
     if (!isDeepStrictEqual(coerceParameterTypedValue(text, type), value)) continue;
     out.set(name, {
       // CloudFormation trims a parameter's value (#9406).
-      text: type === 'Number' ? text.trim() : text.split(',').map((item) => item.trim()),
+      text: type === 'Number' ? javaTrim(text) : text.split(',').map((item) => item.trim()),
       value,
       noEcho: declaresNoEcho(definition),
     });
@@ -204,7 +209,8 @@ export function isPublicIndexText(node: unknown, context: ResolverContext): bool
 function isPublicLookup(args: readonly unknown[], context: ResolverContext): boolean {
   const [mapName, , column, options] = args;
   const maps = context.template.Mappings as Record<string, unknown> | undefined;
-  if (args.length < 3 || args.length > 4 || typeof mapName !== 'string') return false;
+  if (args.length < 3 || args.length > 4 || !isPublicIndexText(mapName, context)) return false;
+  if (typeof mapName !== 'string') return false;
   if (maps == null || !Object.hasOwn(maps, mapName)) return false;
   const map = maps[mapName];
   if (map === null || typeof map !== 'object') return false;
@@ -212,7 +218,7 @@ function isPublicLookup(args: readonly unknown[], context: ResolverContext): boo
   const values = Object.values(map as Record<string, unknown>).flatMap((keys) =>
     keys === null || typeof keys !== 'object'
       ? [keys]
-      : typeof column === 'string'
+      : typeof column === 'string' && !/[{}]/.test(column)
         ? Object.hasOwn(keys, column)
           ? [(keys as Record<string, unknown>)[column]]
           : []
