@@ -244,6 +244,9 @@ describe('a reversal held for a copy that stays (#9393)', () => {
         'Not reversing the replacement of T: L, whose copy it moved off is deleted only at the end of this rollback'
       )
     );
+    expect(run.warnings.find((w) => w.includes('Not reversing the replacement of T'))).toContain(
+      'once this rollback has deleted that copy, re-running `cdkd rollback'
+    );
   });
 
   const scopeWith = (readers: NewCopyReaders) =>
@@ -267,6 +270,9 @@ describe('a reversal held for a copy that stays (#9393)', () => {
     const listed = { blocking: [], settled: ['L'], settledListed: ['L'] };
     expect(codeOf(listed)).toBe('ROLLBACK_NEW_COPY_HELD');
     expect(codeOf({ ...listed, settledListedQueued: ['L'] })).toBe('ROLLBACK_NEW_COPY_IN_USE');
+    expect(codeOf({ ...listed, settledListedQueued: ['L'], settledKept: ['K'], settled: ['K', 'L'] })).toBe(
+      'ROLLBACK_NEW_COPY_IN_USE'
+    );
     expect(codeOf({ ...listed, failedCopies: ['L'] })).toBe('ROLLBACK_NEW_COPY_IN_USE');
     expect(codeOf({ blocking: [], settled: [] })).toBeUndefined();
   });

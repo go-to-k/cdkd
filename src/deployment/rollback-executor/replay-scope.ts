@@ -276,7 +276,9 @@ export function refuseRemovingOrphanReadersCopy(
             safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy'), '`')} to go forward with it.`
           : s.ctx.nestedChildRevert === true
             ? orphanRemedy(s.op.logicalId, s.ctx).clause.trimStart()
-            : safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`),
+            : holders.every((id) => readers.settledListedQueued?.includes(id) === true)
+              ? safeMsg`once this rollback has deleted that copy, re-running ${proseQuoted(cdkdRemedy('cdkd rollback'), '`')} reverses it.`
+              : safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`),
       'ROLLBACK_NEW_COPY_IN_USE'
     )
   );
