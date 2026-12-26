@@ -603,6 +603,7 @@ async function stackDiffOf(
           inherited: options.inheritedReferenceProvenance,
         }),
         ...crossStackSources(crossStackReads, crossStackReads, stateBackend),
+        parameterSources: options.inheritedParameterSources,
       },
       unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren),
       options.updatePolicy === true,

@@ -66,6 +66,9 @@ import {
 } from '../../../analyzer/destructive-changes.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import type { ReferenceProvenance } from '../../../types/state.js';
+import type { MaskedSource } from '../../../types/state/resource-state.js';
+import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
+import { passedSourcesOf } from '../../../deployment/secret-redaction/moved-source-reads.js';
 import { inheritedProvenanceForChildDiff } from '../../../deployment/read-provenance-sources.js';
 import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
 import {
@@ -193,6 +196,7 @@ export async function buildDiffTree(args: {
   inheritedNoEchoParametersAnyVerdict?: ReadonlySet<string>;
   refusalRecovery?: LockRecoveryContext;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
+  inheritedParameterSources?: ReadonlyMap<string, MaskedSource>;
   earlier?: EarlierInputs;
   inheritedInputs?: PassedInputs | undefined;
   inheritedSecretTokens?: SecretTokensByParameter;
@@ -245,6 +249,7 @@ export async function buildDiffTree(args: {
     inheritedNoEchoParametersAnyVerdict,
     refusalRecovery,
     inheritedReferenceProvenance,
+    inheritedParameterSources,
     earlier,
     inheritedInputs,
     inheritedSecretTokens,
@@ -375,6 +380,7 @@ export async function buildDiffTree(args: {
           ...(inheritedNoEchoParameters && { inheritedNoEchoParameters }),
           ...(inheritedNoEchoParametersAnyVerdict && { inheritedNoEchoParametersAnyVerdict }),
           ...(inheritedReferenceProvenance && { inheritedReferenceProvenance }),
+          ...(inheritedParameterSources && { inheritedParameterSources }),
           ...(earlier && { earlier }),
           ...(inheritedInputs && { inheritedInputs }),
           ...(inheritedSecretTokens && { inheritedSecretTokens }),
@@ -784,6 +790,13 @@ export async function buildDiffTree(args: {
         }),
         ...(refusalRecovery && { refusalRecovery }),
         ...(childReferenceProvenance && { inheritedReferenceProvenance: childReferenceProvenance }),
+        inheritedParameterSources: passedSourcesOf(
+          takenFnIfArms(resource.Properties?.['Parameters'], settledConditions ?? {}),
+          {
+            records: stateAfterAdoption.resources,
+            ...(inheritedParameterSources && { parameters: inheritedParameterSources }),
+          }
+        ),
         ...(childEarlier && { earlier: childEarlier }),
         inheritedInputs: childInputs,
         ...(childSecretTokens.size > 0 && { inheritedSecretTokens: childSecretTokens }),

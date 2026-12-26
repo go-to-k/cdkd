@@ -14,6 +14,11 @@ import { dispatchedIntrinsicKeyOf } from '../../deployment/secret-redaction/disp
 import { valueMentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { splitValueResolvesReferences } from '../../deployment/intrinsic-resolver/string-functions.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
+import {
+  builtParts,
+  holdsSecretPart,
+} from '../../deployment/secret-redaction/moved-source-reads.js';
+import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { IntrinsicResolveFn } from './shared.js';
 
 async function resolved(resolveFn: IntrinsicResolveFn, value: unknown): Promise<unknown> {
@@ -153,6 +158,29 @@ export async function keepUnreadPieces(args: {
     if (kept !== undefined) (out ??= { ...args.resolved })[key] = kept.value;
   }
   return out ?? args.resolved;
+}
+
+/**
+ * Public text cut from an attribute that repeats a secret, which a comparison does not cut. The
+ * producer's record shows that text, so no secret is read to see that it did not move.
+ */
+export function withPublicPieces(
+  record: ResourceState,
+  desired: Record<string, unknown>,
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  records: Readonly<Record<string, ResourceState>>
+): Record<string, unknown> {
+  let out: Record<string, unknown> | undefined;
+  for (const [key, value] of Object.entries(desired)) {
+    const recorded: unknown = Object.hasOwn(record.properties ?? {}, key)
+      ? record.properties[key]
+      : undefined;
+    if (typeof recorded !== 'string' || !holdsSplit(value)) continue;
+    const parts = builtParts(takenFnIfArms(value, conditions ?? {}), { records });
+    if (parts === undefined || holdsSecretPart(parts) || parts.join('') !== recorded) continue;
+    (out ??= { ...desired })[key] = recorded;
+  }
+  return out ?? desired;
 }
 
 async function isRecordedTemplate(

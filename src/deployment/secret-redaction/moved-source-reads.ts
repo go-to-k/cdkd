@@ -296,3 +296,18 @@ export function secretsRead(
   if ('cut' in node) return secretsRead(node.of, into);
   return into.add(JSON.stringify([node.ref, node.version, node.region]));
 }
+
+/** The same from the records of the parent alone, for a diff, which reads no secret. */
+export function passedSourcesOf(
+  /** The `Parameters` of the row, with each `Fn::If` replaced by its taken arm. */
+  values: unknown,
+  inputs: ReadInputs
+): ReadonlyMap<string, MaskedSource> {
+  const out = new Map<string, MaskedSource>();
+  if (values === null || typeof values !== 'object') return out;
+  for (const [name, value] of Object.entries(values)) {
+    const parts = builtParts(value, inputs);
+    if (parts !== undefined && holdsSecretPart(parts)) out.set(name, [...parts]);
+  }
+  return out;
+}

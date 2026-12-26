@@ -64,7 +64,7 @@ import { convertScalars, type DiffScalarConversion } from '../../deployment/scal
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
 import { markProvisionalSwitchOffs } from './provisional-switch-off.js';
-import { keepUnreadPieces } from './unread-pieces.js';
+import { keepUnreadPieces, withPublicPieces } from './unread-pieces.js';
 import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
@@ -313,11 +313,16 @@ export async function calculateDiff(
       const readProps = resolveFn
         ? await holdVersions(
             rawDesiredProps,
-            await this.resolveBestEffort(rawDesiredProps, resolveFn, {
-              keys: unmovedKeys,
-              members: maskedInputs?.members,
-              incomplete,
-            }),
+            withPublicPieces(
+              currentResource,
+              await this.resolveBestEffort(rawDesiredProps, resolveFn, {
+                keys: unmovedKeys,
+                members: maskedInputs?.members,
+                incomplete,
+              }),
+              scalarConversion?.conditions,
+              currentState.resources
+            ),
             currentResource.properties,
             versionSources,
             resolveFn

@@ -162,14 +162,26 @@ it.each(rows)(
       await h.rollback({ revertFailed: row.undone === 'revertFailed' }).catch(() => undefined);
     }
     h.refused.clear();
+    if (row.place !== 'stack') {
+      // A diff reads no secret, and shows the reader that the deploy sends.
+      h.stack = 'q';
+      const { changes, child } = await h.diff(...base);
+      const shown = [...changes, ...(child?.changes ?? [])].some(
+        ([id, change]) => id === 'R' && change.changeType !== 'NO_CHANGE'
+      );
+      await deploy(h, 'q', base);
+      expect(shown).toBe(h.sent.some((write) => write.endsWith(' R')));
+    }
     await settle();
     await settle();
     expect(held()).toBe(READS[row.read][1](returned));
     expect(JSON.stringify([...h.states])).not.toMatch(/alphaalpha|YWxwaGFhbHBoY/);
-    // Then nothing moves any more, and an unchanged deploy reads no secret.
+    // Then nothing moves any more, and an unchanged deploy reads no secret, except to compare an
+    // output built from one: once.
+    const compares = row.place === 'stack';
     const reads = STORE.reads;
     await settle();
     expect(h.sent).toEqual([]);
-    expect(STORE.reads - reads).toBe(0);
+    expect(STORE.reads - reads).toBeLessThanOrEqual(compares ? 1 : 0);
   }
 );

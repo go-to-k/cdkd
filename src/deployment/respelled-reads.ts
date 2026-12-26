@@ -17,6 +17,8 @@ import { withSecretResends } from './secret-resends.js';
 import { maskedSourcesOf, sourceOf, withMaskedSources } from './secret-redaction/masked-sources.js';
 import {
   attributeParts,
+  builtParts,
+  holdsSecretPart,
   propertyParts,
   secretsRead,
 } from './secret-redaction/moved-source-reads.js';
@@ -73,6 +75,9 @@ async function healOnce(
         continue;
       }
       if (!readsAcrossStacks(node) && !readsHiddenAttribute(node, input.resources)) continue;
+      // Public text cut from a value with a secret: the records show it, and no secret is read.
+      const built = builtParts(node, { records: input.resources });
+      if (built !== undefined && !holdsSecretPart(built)) continue;
       const before = input.resources[logicalId]!.attributes;
       const verdict = await compare(input, logicalId, key, node, stored);
       hidAttributes ||= input.resources[logicalId]!.attributes !== before;
