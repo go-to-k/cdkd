@@ -2,7 +2,6 @@ import {
   spelledReferencesVerdict,
   valueTextVerdict,
 } from '../../deployment/masked-property-fingerprints/spelled-references.js';
-import { holdsSplit } from '../../deployment/masked-property-fingerprints/split-reads.js';
 import { eachAttributeRead } from '../../deployment/nested-output-reads.js';
 import { secretResendOf } from '../../deployment/secret-resends.js';
 import {
@@ -175,9 +174,10 @@ export async function maskUnmovedRedactionMasks(
 
 /** Text beside a masked attribute: which piece of the value itself it stands for is not known. */
 function cutsAttribute(value: unknown): boolean {
+  if (value === null || typeof value !== 'object') return false;
   let reads = false;
-  if (holdsSplit(value)) eachAttributeRead(value, () => (reads = true));
-  return reads;
+  if (Object.hasOwn(value, 'Fn::Split')) eachAttributeRead(value, () => (reads = true));
+  return reads || Object.values(value).some(cutsAttribute);
 }
 
 function sameInputs(now: string | undefined, bound: string | undefined): boolean {

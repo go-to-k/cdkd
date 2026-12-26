@@ -243,10 +243,7 @@ const WHERE = ['map', 'list'] as const;
 /** What the comparison of the whole property already showed, and no proof of a leaf takes back. */
 const staysShown = (leaf: string, beside: string, inputs: false | undefined): boolean => {
   if (leaf === 'a piece of a parameter that holds a secret') {
-    if (beside === 'the whole secret' || beside === 'a piece') return false;
-    // Without the entry of its reference, the parameter is warned of and counts as unchanged.
-    if (beside === 'an attribute recorded masked') return inputs === false;
-    return inputs === false || beside === 'a NoEcho parameter';
+    return beside !== 'the whole secret' && beside !== 'a piece';
   }
   if (beside !== 'a NoEcho parameter') return false;
   return (

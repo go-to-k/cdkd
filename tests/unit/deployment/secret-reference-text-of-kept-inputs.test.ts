@@ -215,6 +215,7 @@ describe('an input pointed at another secret', () => {
         await h.deploy(at(A));
         expect(recordOf(h).properties[property]).toBe('***');
         delete recordOf(h).maskedPropertySpelledFingerprints;
+        delete recordOf(h).maskedSources;
         const { physicalId } = recordOf(h);
         const warnings = (): string[] =>
           log.lines.filter((line) => line.includes('cannot be proven unchanged'));
@@ -262,13 +263,14 @@ describe('an input pointed at another secret', () => {
   });
 
   describe.each([
-    // A masked value cannot be written back, so the rollback leaves the new one and its record.
-    ['its own update went through', 'Value', 'Z', 'dbtwo'],
+    ['its own update went through', 'Value', 'Z', 'dbone'],
     ['its own update failed', 'Value', 'R', 'dbone'],
     ['it was replaced', CREATE_ONLY, 'Z', 'dbone'],
   ] as const)('a failed deploy, where %s', (_when, property, refused, held) => {
     it.each(rows)('%s: the entry names the secret AWS holds', async (_name, row, text) => {
       const h = secretSplitHarness();
+      // Text beside a reference may be a password, so nothing recorded rebuilds the value.
+      const holds = property === 'Value' && refused === 'Z' && row.text !== undefined ? 'dbtwo' : held;
       const at = (reference: string, other: string): CloudFormationTemplate => {
         const template = row.template(text(reference), property);
         template.Resources['Z'] = {
@@ -287,14 +289,14 @@ describe('an input pointed at another secret', () => {
       if (refused === 'Z') expect(h.sent).toContain(property === CREATE_ONLY ? 'create R' : 'update R');
       if (property === CREATE_ONLY) expect(recordOf(h).physicalId).toBe(physicalId);
       expect(spelledOf(recordOf(h))[property]).toContain(
-        digestOf(row.pairs(text(held === 'dbone' ? A : B)))
+        digestOf(row.pairs(text(holds === 'dbone' ? A : B)))
       );
       for (const [reference, name] of [
         [A, 'dbone'],
         [B, 'dbtwo'],
       ] as const) {
         // Its own failed update may have reached AWS all the same, so either text is sent again.
-        const sent = refused === 'R' || name !== held;
+        const sent = refused === 'R' || name !== holds;
         expect((await h.diff(at(reference, 'one'))).changes.get('R')!.changeType).toBe(
           sent ? 'UPDATE' : 'NO_CHANGE'
         );
@@ -488,11 +490,11 @@ describe('an input whose text must not be hashed', () => {
 
   it.each([
     ['a NoEcho parameter', { template: declared({ NoEcho: true }) }],
-    ['a value the parent passed', { nestedChild: true, supplied: { Db: A } }],
-    ['a nested child whose supplied values are unknown', { nestedChild: true }],
+    ['a value the parent passed', { nestedChild: true, supplied: { Db: A } }, { passed: true }],
+    ['a nested child whose supplied values are unknown', { nestedChild: true }, { passed: true }],
     ['a masked value', { values: { Db: `***` } }],
-  ])('%s', (_name, args) => {
-    expect(kindOf(args)).toEqual({ kind: 'secret' });
+  ] as const)('%s', (_name, args, more = {}) => {
+    expect(kindOf(args as never)).toEqual({ kind: 'secret', ...more });
   });
 
   it('a public parameter and a child default are', () => {
@@ -519,7 +521,7 @@ describe('an input whose text must not be hashed', () => {
     await h.deploy(parent(A), {}, child);
     const row = h.states.get(PARENT)!.resources['Child']!;
     expect(spelledOf(row)['Parameters']).toContain(digestOf([[REF_DB, A]]));
-    expect(spelledOf(recordOf(h, CHILD))['Value']).toMatch(/^spelled-sha256:v[0-9a-f]{64},p[0-9a-f]{64}\+/);
+    expect(spelledOf(recordOf(h, CHILD))['Value']).toMatch(/^spelled-sha256:[0-9a-f]{64},v[0-9a-f]{64},p[0-9a-f]{64}\+/);
     expect((await h.diff(parent(A), child)).changes.get('Child')!.changeType).toBe('NO_CHANGE');
     expect((await h.diff(parent(B), child)).changes.get('Child')!.changeType).toBe('UPDATE');
   });

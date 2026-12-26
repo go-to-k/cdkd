@@ -51,7 +51,7 @@ export function readersOf(source: unknown): Record<string, unknown> {
  * Shown by `cdkd diff` though the deploy sends nothing: a map where a joined parameter stands
  * beside a readable reference, and a piece of a property that AWS was sent a reference's text for.
  */
-const SHOWN_UNCHANGED = ['Bag', 'XwholeTopiece', 'XpieceTopiece'];
+const SHOWN_UNCHANGED = ['Bag'];
 
 export interface Source {
   shownUnchanged?: readonly string[];

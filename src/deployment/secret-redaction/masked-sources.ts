@@ -462,8 +462,16 @@ function provenMove(
 ): 'same' | 'moved' | undefined {
   const known = maskedSourcesOf(before);
   const compare = (was: unknown, is: unknown, path: Path): 'same' | 'moved' | undefined => {
-    // The text of a reference does not say which version was sent.
-    if (typeof was === 'string' && was.includes('{{resolve:')) return undefined;
+    if (typeof was === 'string' && was.includes('{{resolve:')) {
+      // The text of a reference does not say which version was sent.
+      const source = sourceOfReferences(was, before, secrets);
+      const text = source === undefined ? undefined : knownText(source);
+      return text === undefined || typeof is !== 'string' || is.includes('{{resolve:')
+        ? undefined
+        : text === is
+          ? 'same'
+          : 'moved';
+    }
     if (was === is && !(typeof is === 'string' && is.includes(SECRET_MASK))) return 'same';
     if (typeof was === 'string' && typeof is === 'string') {
       if (was.includes(SECRET_MASK)) {

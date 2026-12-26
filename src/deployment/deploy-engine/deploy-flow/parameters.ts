@@ -8,7 +8,7 @@ import { parameterInputsFor } from '../../masked-property-fingerprints.js';
 import { childTemplateLoader } from '../../nested-output-templates.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
 import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
-import { carriesInheritedRedaction } from '../../secret-redaction.js';
+import { carriesInheritedRedaction, MIN_NEEDLE_LENGTH } from '../../secret-redaction.js';
 import { printingCorpusOf } from '../../secret-redaction/log-only.js';
 import { noteUnsourcedSecret } from '../../secret-redaction/masked-sources.js';
 import type { DeployEngine } from '../../deploy-engine.js';
@@ -79,6 +79,14 @@ export function settleParameters(
     for (const value of bag === undefined ? [] : printingCorpusOf(bag).keys()) {
       noteUnsourcedSecret(value);
     }
+  }
+  // Text beside a reference in a parameter may be a password written out.
+  for (const value of Object.values(parameterValues ?? {})) {
+    if (typeof value !== 'string' || !value.includes('{{resolve:')) continue;
+    value
+      .split(/\{\{resolve:[^}]*\}\}/)
+      .filter((text) => text.length >= MIN_NEEDLE_LENGTH)
+      .forEach(noteUnsourcedSecret);
   }
   // Decide from the REAL values so the diff (redacted bag) and provisioning fingerprints agree.
   engine.secretsRun.fingerprintParameters = parameterInputsFor({
