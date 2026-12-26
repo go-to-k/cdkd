@@ -42,8 +42,10 @@ describe('a listed copy keeps what it reads through the rollback (#9390)', () =>
           it(`${name}: ${reader ? 'kept' : 'deleted'}`, async () => {
             const run = await runScenario({ arm, source, shape, automatic });
             const listed = supersededResourcesOf(run.saved).map((e) => e.state.physicalId);
-            // The scenario reached the shape it names: L's record is back on its old copy.
+            // The scenario reached the shape it names: L's record is back on its old copy, and T's
+            // reversal ran in the steps its arm names.
             expect(run.state['L']?.physicalId).toMatch(/^l-old/);
+            expect(run.parts).toEqual(arm === 'renamed' ? ['recreate', 'delete-new'] : ['all']);
             expect(listed.includes(L_NEW)).toBe(shape === 'unheld');
             if (reader) {
               expect(run.deleted).not.toContain(T_NEW);

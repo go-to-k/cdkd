@@ -13,6 +13,7 @@ import {
   settlingAfterOp,
 } from '../../../src/deployment/rollback-executor/replay-delete-marks.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
+import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import {
   supersededAfterRollback,
   supersededResourcesOf,
@@ -105,6 +106,19 @@ export async function runScenario(sc: Scenario) {
     ops.push(replacementOp('T', 't', sc.arm === 'readopt'));
     if (sc.arm === 'readopt') live.add('t-old');
     if (sc.arm === 'inline') state['Twin'] = rec('t-old');
+    if (sc.arm === 'renamed') {
+      // A revert naming T sits between its re-create and its new copy's delete, so they stay apart.
+      ops.push({
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'r-1',
+        previousState: { ...rec('r-1', ['T']), properties: { DisplayName: 'r-before' } },
+      });
+      state['R'] = rec('r-1', ['T']);
+      live.add('r-1');
+    }
   }
   state['T'] = rec(T_NEW);
 
@@ -194,13 +208,16 @@ export async function runScenario(sc: Scenario) {
     ...(!sc.automatic && { supersededResources: supersededResourcesOf(base) }),
   };
   const cleanup = segmentCleanupOptions(sc.automatic, pending, base);
+  const parts = replaySteps(ops, structuredClone(state))
+    .filter((step) => step.op.logicalId === 'T')
+    .map((step) => step.part);
   const result = await replayRollback(ops, state, 'S', ctx, {
     afterOp: settlingAfterOp(marks, save),
     ...cleanup,
   });
   save();
   const warnings = logger.warn.mock.calls.map((c) => String(c[0]));
-  return { result, deleted, live, state, saved: saved.body, warnings };
+  return { result, deleted, live, state, saved: saved.body, warnings, parts };
 }
 
 /** Whether `T`'s copy the failed deploy made is still live and named by the saved state. */
