@@ -181,7 +181,7 @@ describe('a stamp that does not cover the producer, whose producer this deploy c
   });
 });
 
-it.each(PROPERTIES)('%s: moved text beside a part AWS returns is no proof', async (property) => {
+it.each(PROPERTIES)('%s: another text of the value it was sent is not sent', async (property) => {
   const child = stack(
     { W: READERS[property]({ Ref: 'In' }) },
     { Parameters: { In: { Type: 'String' } } }
@@ -203,7 +203,7 @@ it.each(PROPERTIES)('%s: moved text beside a part AWS returns is no proof', asyn
   KMS.down = true;
   await h.deploy(parent('A'), {}, child);
   await h.deploy(parent('B'), {}, child);
-  expect(h.sent).toEqual(property === 'Value' ? ['update W'] : []);
+  expect(h.sent).toEqual([]);
 });
 
 describe('a record without the text of the whole value', () => {

@@ -2259,7 +2259,7 @@ describe('a parent resource that reads a piece back as a nested output', () => {
           inheritedReferenceProvenance: snapshotPassProvenance(bag),
           ...(classes && { passedParameterClasses: classes }),
           passedNoEchoParameters: passedNoEchoParametersOf(bag),
-          parentStackInfo: { parentStack: below, parentLogicalId: 'Child', parentRegion: 'us-east-1' },
+          parentStackInfo: { parentStack: below, parentLogicalId: 'Child', parentRegion: 'us-east-1', parentResolvedStackName: () => 'stack' },
         });
         child.ops.length = 0;
         const result = await withNestedStackContext(inner ? ({ ...scope(stackName, level + 1), nestedTemplates: {} } as never) : scope(stackName, level + 1), () => child.deploy(written.get(level)!));

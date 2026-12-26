@@ -7,12 +7,13 @@ import { describe, expect, it, vi } from 'vite-plus/test';
 const VALUES: Record<string, string> = vi.hoisted(() => ({ one: 'alphaalpha-alphaone' }));
 const KMS = vi.hoisted(() => ({ down: false }));
 
+const warned = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
     setLevel: vi.fn(),
     debug: vi.fn(),
     info: vi.fn(),
-    warn: vi.fn(),
+    warn: (text: string) => void warned.push(text),
     error: vi.fn(),
     child: () => fns,
   };
@@ -135,14 +136,21 @@ describe('a nested stack given a NoEcho parameter', () => {
       await deploy('nnbbvv-ccxxzz', { Z: parameter(z) });
       expect({ z, sent: h.sent, ran: ran(h) }).toEqual({ z, sent: z === '2' ? ['update Z'] : [], ran: false });
     }
-    await deploy('nnbbvv-ccxxzz', { Z: parameter('2') }, 'b');
-    expect({ sent: h.sent, ran: ran(h) }).toEqual({ sent: ['update R'], ran: taken });
-    expect(valueOf(h, 'R')).toBe(expected('nnbbvv-ccxxzz'));
-    await deploy('nnbbvv-ccxxzz', { Z: parameter('2'), N: parameter(value) }, 'b');
-    expect({ sent: h.sent, ran: ran(h) }).toEqual({ sent: ['create N'], ran: taken });
-    expect(valueOf(h, 'N')).toBe(expected('nnbbvv-ccxxzz'));
+    // The value is in no record, and only a stack that runs with it can give it.
+    if (taken && row.depth === 2) {
+      await expect(deploy('nnbbvv-ccxxzz', { Z: parameter('2') }, 'b')).rejects.toThrow();
+      expect(h.sent).toEqual([]);
+    } else {
+      await deploy('nnbbvv-ccxxzz', { Z: parameter('2') }, 'b');
+      expect({ sent: h.sent, ran: ran(h) }).toEqual({ sent: ['update R'], ran: taken });
+      expect(valueOf(h, 'R')).toBe(expected('nnbbvv-ccxxzz'));
+      await deploy('nnbbvv-ccxxzz', { Z: parameter('2'), N: parameter(value) }, 'b');
+      expect({ sent: h.sent, ran: ran(h) }).toEqual({ sent: ['create N'], ran: taken });
+      expect(valueOf(h, 'N')).toBe(expected('nnbbvv-ccxxzz'));
+    }
     await deploy('other1-other2', { Z: parameter('2'), N: parameter(value) }, 'b');
-    expect([...h.sent].sort()).toEqual(taken ? ['update N', 'update R', 'update S'] : []);
+    const news = row.depth === 1 ? 'update N' : 'create N';
+    if (taken) expect([...h.sent].sort()).toEqual([news, 'update R', 'update S'].sort());
     for (const id of ['R', 'S', 'N']) expect(valueOf(h, id)).toBe(expected('other1-other2'));
     await deploy('other1-other2', { Z: parameter('2'), N: parameter(value) }, 'b');
     expect({ sent: h.sent, ran: ran(h) }).toEqual({ sent: [], ran: false });
@@ -173,7 +181,7 @@ describe('a nested stack given a NoEcho parameter', () => {
     }
   );
 
-  it.each([true, false])('a reader refused while the parameter moves is sent by the retry, noRollback %s', async (noRollback) => {
+  it.each([true, false])('a reader refused while the parameter moves is sent or named by the retry, noRollback %s', async (noRollback) => {
     KMS.down = false;
     for (const depth of [1, 2]) {
       const { h, deploy, expected } = rig({ pass: 'a piece', read: 'the output', depth });
@@ -181,6 +189,14 @@ describe('a nested stack given a NoEcho parameter', () => {
       h.refused.add('R');
       await expect(deploy('other1-other2', {}, 'a', { noRollback })).rejects.toThrow();
       h.refused.clear();
+      if (depth === 2) {
+        for (let i = 0; i < 2; i++) {
+          warned.length = 0;
+          await deploy('other1-other2');
+          expect(warned.join('\n')).toMatch(/R: Value was not sent: cdkd cannot read Child\.Outputs\.Out/);
+        }
+        continue;
+      }
       await deploy('other1-other2');
       expect(valueOf(h, 'R')).toBe(expected('other1-other2'));
       await deploy('other1-other2');
@@ -188,14 +204,15 @@ describe('a nested stack given a NoEcho parameter', () => {
     }
   });
 
-  it.each([1, 2])('a recreated reader starts the run, depth %s', async (depth) => {
+  it.each([1, 2])('a recreated reader of a value no record rebuilds is refused, depth %s', async (depth) => {
     KMS.down = false;
     const { h, deploy } = rig({ pass: 'a piece', read: 'the output', depth });
     await deploy('nnbbvv-ccxxzz');
     const recreateTargets = { stackName: 's', viaCcApi: new Set(['R']), viaSdkProvider: new Set() };
-    await deploy('nnbbvv-ccxxzz', {}, 'a', { recreateTargets, forceStatefulRecreation: true });
-    expect(h.sent).toContain('create R');
-    expect(h.sent.join()).not.toMatch(/ S/);
+    await expect(
+      deploy('nnbbvv-ccxxzz', {}, 'a', { recreateTargets, forceStatefulRecreation: true })
+    ).rejects.toMatchObject({ cause: { message: expect.stringContaining('Child.Outputs.Out') } });
+    expect(h.sent).toEqual([]);
     expect(valueOf(h, 'R')).toBe('nnbbvv');
   });
 

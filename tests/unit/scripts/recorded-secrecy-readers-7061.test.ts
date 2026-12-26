@@ -922,18 +922,6 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
-  'src/deployment/deploy-engine/update/compare-record.ts#compareWithRecord#holdsMaskLeaf(currentProps[key])': {
-    count: 1,
-    why: 'go-to-k/cdkd#9160: a hit keeps the unmoved value in memory for a rollback of this run; nothing is written or sent',
-  },
-  'src/deployment/nested-output-reads.ts#maskedOutputsOf#holdsMaskLeaf(attributes[name])': {
-    count: 1,
-    why: 'go-to-k/cdkd#9160: a hit only runs the nested stack again for a reader this deploy sends; a public literal costs that run',
-  },
-  'src/deployment/nested-output-supply.ts#read#holdsMaskLeaf(record.attributes)': {
-    count: 1,
-    why: 'go-to-k/cdkd#9160: an attribute named only at deploy; a hit REFUSES the reader (fails closed)',
-  },
   'src/deployment/rollback-executor/plan/classify.ts#movesHiddenByMasks#holdsMaskLeaf(current.properties[key])': {
     count: 1,
     why: 'go-to-k/cdkd#9160: needs a moved key as well; a hit replays the operation where this process holds the earlier value, or names the property in a warning; it never unmasks',
@@ -1046,6 +1034,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     why: 'a journaled request bag, not a record: no provenance field is in hand',
   },
   'src/deployment/deploy-engine/noecho.ts#noEchoAttributeNamesFor#holdsMaskLeaf(attributes[name])': { count: 1, why: BOTH },
+  'src/deployment/deploy-engine/noecho.ts#isRestoredSecretRow#valueMentionsDynamicReference(record.properties)': {
+    count: 1,
+    why: 'a nested row a rollback put back and that names a reference keeps the outputs it held, as before; it never unmasks one',
+  },
   'src/deployment/deploy-engine/noecho.ts#noEchoAttributeOverridesFor#holdsMaskLeaf(record.attributes?.[attribute])': {
     count: 1,
     why: BOTH,
@@ -1153,10 +1145,6 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     why: 'a wider `masked` would SKIP the delete, leaving the resource in place, for a ServiceToken the record holds in plaintext; that needs its own decision',
   },
   'src/analyzer/diff-calculator/calculate-diff.ts#calculateDiff#holdsMaskLeaf(recordedProps[key])': { count: 1, why: BOTH },
-  'src/deployment/deploy-engine/update/hidden-outputs.ts#hidesA#holdsMaskLeaf(recorded)': {
-    count: 1,
-    why: 'asks where the record hides the value: a reference it names is compared, so only the mask itself needs the warning, and no value is printed',
-  },
   'src/deployment/deploy-engine/update/resolve-inputs.ts#resolveUpdateInputs#holdsMaskLeaf(recorded[key])': { count: 1, why: BOTH },
   'src/deployment/deploy-engine/noecho.ts#noEchoAttributeNamesFor#holdsMaskLeaf(attribute)': {
     count: 1,
@@ -1314,14 +1302,6 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/deployment/deploy-engine/update/unsent-credential-reads.ts#readersBehind#holdsMaskLeaf(resources[reader]?.properties)': {
     count: 1,
     why: 'a hit names one more reader in a warning; it never unmasks',
-  },
-  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#alwaysMasked#holdsMaskLeaf(producer.properties)': {
-    count: 1,
-    why: 'a miss refuses the read; a hit leaves it unsent with a warning; it never unmasks',
-  },
-  'src/deployment/deploy-engine/update/unsent-credential-reads.ts#alwaysMasked#valueMentionsDynamicReference(producer.properties)': {
-    count: 1,
-    why: 'a miss refuses the read; a hit leaves it unsent with a warning; it never unmasks',
   },
 };
 

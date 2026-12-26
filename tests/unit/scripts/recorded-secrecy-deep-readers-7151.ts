@@ -24,6 +24,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a hit lets the key count as moved when the nested output it reads moved, so it is sent; it never unmasks',
   },
+  'src/deployment/rollback-executor/replay-props.ts#walk#mentionsMask(v)': {
+    count: 1,
+    why: 'a hit rebuilds the leaf from its recorded reference and version, or leaves the mask, which is refused where it is sent',
+  },
   'src/deployment/masked-property-fingerprints/value-text.ts#expand#mentionsDynamicReference(found)': {
     count: 1,
     why: 'template text of a mapping entry, no record bag: a hit keeps the text apart as one a parameter would hold',
@@ -869,10 +873,6 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
   },
-  "src/deployment/nested-output-supply.ts#read#holdsMaskLeaf(recordedAttribute(record, attribute))": {
-    count: 1,
-    why: "go-to-k/cdkd#9160: a hit asks whether a run can give the value and REFUSES the reader when it cannot; a public literal is refused only as a new reader of custom resource data",
-  },
   "src/deployment/masked-property-fingerprints/nested-outputs.ts#expressionClass#mentionsDynamicReference(text)": {
     count: 1,
     why: "go-to-k/cdkd#9160: reads the producer's template text, not a record; a hit hashes the expression as written",
@@ -928,10 +928,6 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/deployment/secret-redaction/repeated-property.ts#namesSecretService#mentionsDynamicReferenceTo(text, service)": {
     count: 1,
     why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
-  },
-  "src/cli/commands/diff-recursive/passed-ssm-tokens.ts#classifyPassedSsmTokens#opensDynamicReferenceTo(token, 'ssm')": {
-    count: 1,
-    why: 'a hit asks SSM for the type of the parameter the token names, to hide a SecureString; no value is read or shown',
   },
   'src/deployment/secret-redaction/repeated-property.ts#withOtherSecretsMasked#isMaskLeaf(stored)': {
     count: 1,

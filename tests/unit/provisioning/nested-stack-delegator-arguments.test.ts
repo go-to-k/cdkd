@@ -93,7 +93,7 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, string, number]> = [
   ['create', 'create-update', 'create', 4],
   ['refuseCreate', 'create-update', 'createPreflight', 4],
   ['update', 'create-update', 'update', 6],
-  ['revertFromChildJournal', 'create-update', 'revertFromChildJournal', 4],
+  ['revertFromChildJournal', 'create-update', 'revertFromChildJournal', 3],
   ['delete', 'delete', 'deleteImpl', 5],
   ['getAttribute', 'outputs', 'getAttribute', 3],
   ['runChildDeploy', 'child-deploy', 'runChildDeploy', 8],

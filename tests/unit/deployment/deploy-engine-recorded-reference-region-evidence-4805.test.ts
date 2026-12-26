@@ -243,7 +243,7 @@ describe('a reader of an unchanged queue with an assembled secret-derived name (
     expect(run.persistedValue).toBe(RECORDED_ARN);
   });
 
-  it('is left as it is, not sent the text of the reference, when the stack reads a stack in another region', async () => {
+  it('is refused by name, not sent the text of the reference, when the stack reads a stack in another region', async () => {
     const run = await deploy({
       queueVisibility: 60,
       readerDescription: 'b',
@@ -251,7 +251,7 @@ describe('a reader of an unchanged queue with an assembled secret-derived name (
       queueName: JOINED,
       outputReads: [{ sourceStack: 'P', sourceRegion: 'us-west-2', outputName: 'N' }],
     });
-    expect(run.thrown).toBeUndefined();
+    expect(String((run.thrown as Error).cause)).toMatch(/Cannot resolve \S+ for Reader/);
     expect(run.calls).toEqual([]);
     expect(run.sent).toEqual([]);
   });

@@ -945,7 +945,7 @@ describe('a recorded reference re-resolved at its recorded version (go-to-k/cdkd
     });
   });
 
-  it("CONTROL: the same rotation with no field is left and named, not sent the text of the reference", async () => {
+  it("CONTROL: the same rotation with no field is refused by name, not sent the text of the reference", async () => {
     const first = await deploy({ state: undefined, readerSpellsSecret: false });
     secret.queue = 'sdin-q-2';
     secret.version = V2;
@@ -956,8 +956,7 @@ describe('a recorded reference re-resolved at its recorded version (go-to-k/cdkd
       readerDescription: 'b',
     });
     expect(run.sent['Reader']).toBeUndefined();
-    expect(run.thrown).toBeUndefined();
-    expect(log.warn.some((w) => w.includes('Reader: Value was not sent'))).toBe(true);
+    expect(String((run.thrown as Error).cause)).toMatch(/Cannot resolve \S+ for Reader/);
     expect(log.warn.some((w) => w.includes('as recorded'))).toBe(true);
   });
 });
