@@ -822,7 +822,7 @@ export class CloudControlProvider implements ResourceProvider {
     return maskedMemberPaths(resourceType).map((path) => path.join('.'));
   }
 
-  /** Canonicalize the AWS side to the baseline's spelling; the baseline changes only at a late service default. */
+  /** Canonicalize the AWS side to the baseline's spelling; the baseline changes only at a late service default or a sibling-derived member. */
   async canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,

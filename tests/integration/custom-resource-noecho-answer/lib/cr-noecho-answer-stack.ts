@@ -3,9 +3,8 @@ import { Construct } from 'constructs';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 
 /**
- * A handler that answers every request with the `Fn::Base64` form of a NoEcho value in the
- * `PhysicalResourceId` and in a `Data` key. The create answers a plain id, so that the record holds
- * none of it.
+ * A handler that answers every request with the `Fn::Base64` form of a NoEcho value in a `Data` key,
+ * and a delete also in the `PhysicalResourceId`: a create or update answering it there would record it.
  * covers: AWS::CloudFormation::CustomResource
  */
 export class CrNoEchoAnswerStack extends cdk.Stack {

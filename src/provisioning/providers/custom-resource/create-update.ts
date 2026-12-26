@@ -182,6 +182,9 @@ export async function create(
   this.logger.debug(`Creating custom resource ${logicalId} (${resourceType})`);
 
   const serviceToken = createPreflight.call(this, logicalId, resourceType, properties, context);
+  // A needle under the masker's length floor matches only as the whole text, so a value handed over
+  // by the handler is masked alone before it joins a sentence.
+  const show = maskerOrIdentity(context?.maskSecrets);
 
   try {
     const cfnResponse = await this.invokeCustomResourceWithRetry(
@@ -204,15 +207,16 @@ export async function create(
 
     if (cfnResponse.Status === 'FAILED') {
       throw new Error(
-        `Custom resource handler returned FAILED: ${cfnResponse.Reason || 'Unknown reason'}`
+        `Custom resource handler returned FAILED: ${show(cfnResponse.Reason || 'Unknown reason')}`
       );
     }
 
     const physicalId: string = respondedPhysicalId(cfnResponse) ?? logicalId;
     const attributes: Record<string, unknown> = cfnResponse.Data || {};
 
-    const show = maskerOrIdentity(context?.maskSecrets);
-    this.logger.debug(show(`Successfully created custom resource ${logicalId}: ${physicalId}`));
+    this.logger.debug(
+      show(`Successfully created custom resource ${logicalId}: ${show(physicalId)}`)
+    );
 
     // Do not mask NoEcho attributes here: Fn::GetAtt must deliver the clear value, as
     // CloudFormation does.
@@ -250,7 +254,9 @@ export async function update(
   context?: UpdateContext
 ): Promise<ResourceUpdateResult> {
   const show = maskerOrIdentity(context?.maskSecrets);
-  this.logger.debug(show(`Updating custom resource ${logicalId}: ${physicalId} (${resourceType})`));
+  this.logger.debug(
+    show(`Updating custom resource ${logicalId}: ${show(physicalId)} (${resourceType})`)
+  );
 
   const serviceToken = properties['ServiceToken'];
 
@@ -301,7 +307,7 @@ export async function update(
 
     if (cfnResponse.Status === 'FAILED') {
       throw new Error(
-        `Custom resource handler returned FAILED: ${cfnResponse.Reason || 'Unknown reason'}`
+        `Custom resource handler returned FAILED: ${show(cfnResponse.Reason || 'Unknown reason')}`
       );
     }
 
@@ -311,7 +317,7 @@ export async function update(
 
     this.logger.debug(
       show(
-        `Successfully updated custom resource ${logicalId}: ${newPhysicalId}${wasReplaced ? ' (replaced)' : ''}`
+        `Successfully updated custom resource ${logicalId}: ${show(newPhysicalId)}${wasReplaced ? ' (replaced)' : ''}`
       )
     );
 
