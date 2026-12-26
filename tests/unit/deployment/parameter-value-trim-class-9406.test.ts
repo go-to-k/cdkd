@@ -52,7 +52,7 @@ import type { StackState } from '../../../src/types/state.js';
 
 const TRIMMED = [' ', '  ', '\t', '\n', '\r\n', ' \t\n '];
 // Measured: CloudFormation keeps these, so `Fn::Equals [!Ref P, x]` stays false.
-const KEPT = [' ', '　', ' ', '\u0085', '​'];
+const KEPT = [0x00a0, 0x3000, 0x2003, 0x0085, 0x200b].map((code) => String.fromCharCode(code));
 
 const TYPES: ReadonlyArray<[type: string, text: string]> = [
   ['String', 'x y'],
