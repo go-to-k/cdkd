@@ -146,6 +146,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'sg-default-egress/CdkdSgDefaultEgress.tla',
       'sibling-derived/CdkdSiblingDerived.tla',
       'sibling-recapture/CdkdSiblingRecapture.tla',
+      'stale-update/CdkdStaleUpdate.tla',
       'state-destroy-order/CdkdStateDestroyOrder.tla',
       'superseded-entries/CdkdSupersededEntries.tla',
       'table-tags/CdkdTableTags.tla',

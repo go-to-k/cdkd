@@ -26,6 +26,7 @@ import { updatePartialMessage, updatePartialReason } from '../update-outcome.js'
 import { redactRollbackRecord } from './replay-secrets.js';
 import { deepEqual, movedIdLeftForCleanup } from './plan.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
+import type { ResourceState } from '../../types/state.js';
 import {
   requireRestorableBaseline,
   replayPrefixScope,
@@ -662,7 +663,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const restoreBase = movedIdLeftForCleanup(op)
     ? { ...restored, physicalId: current.physicalId }
     : typeof op.physicalId === 'string' && current.physicalId !== op.physicalId
-      ? { ...restored, physicalId: current.physicalId, attributes: current.attributes }
+      ? onRecordedCopy(restored, current)
       : restored;
   const revertedRecord = withRegeneratedVersions(
     recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
@@ -781,4 +782,13 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     }),
   });
   return;
+}
+
+function onRecordedCopy(restored: ResourceState, current: ResourceState): ResourceState {
+  const { attributes: _journaled, ...rest } = restored;
+  return {
+    ...rest,
+    physicalId: current.physicalId,
+    ...(current.attributes !== undefined && { attributes: current.attributes }),
+  };
 }
