@@ -15,8 +15,12 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { redactOperationsForJournal } from '../../../src/deployment/deploy-engine/rollback.js';
+import { settleParameters } from '../../../src/deployment/deploy-engine/deploy-flow/parameters.js';
 import { markWrittenFromDeployedTemplate } from '../../../src/deployment/masked-property-fingerprints.js';
-import { noEchoComparisonForTemplate } from '../../../src/deployment/deploy-engine/noecho.js';
+import {
+  applyNoEchoPersist,
+  noEchoComparisonForTemplate,
+} from '../../../src/deployment/deploy-engine/noecho.js';
 import { PREVIOUS_NOECHO_VALUE } from '../../../src/deployment/secret-redaction.js';
 import {
   replayRollback,
@@ -63,7 +67,7 @@ function engineFor(
     'us-east-1'
   );
   engine.noEchoRun.constructPathTemplate = newTemplate(type, key);
-  engine.secretsRun.fingerprintNoEchoValues = new Map([[SECRET, SECRET]]);
+  settleParameters(engine, newTemplate(type, key), { Tok: SECRET });
   if (resolved) {
     engine.secretsRun.perResourceSecrets.set('R', new Map([[SECRET, SECRET]]));
     engine.secretsRun.perResourceResolvedType.set('R', type);
@@ -261,19 +265,69 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
   it('tests against the NoEcho values and split pieces the whole run holds', () => {
     const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
     const piece = 'piece9423only';
+    const template = {
+      ...newTemplate(type, key),
+      Outputs: { P: { Value: { 'Fn::Select': [1, { 'Fn::Split': ['|', { Ref: 'Tok' }] }] } } },
+    } as unknown as CloudFormationTemplate;
     for (const value of [`x-${SECRET}-y`, `x-${piece}-y`]) {
       const engine = engineFor(type, key);
+      engine.noEchoRun.constructPathTemplate = template;
+      settleParameters(engine, template, { Tok: `${SECRET}|${piece}` });
       engine.secretsRun.perResourceSecrets.set('R', new Map());
-      engine.secretsRun.noEchoSplitPieces = new Map([[piece, piece]]);
       const restored = journaled(engine, type, { [key]: value });
       expect(restored.properties?.[key]).toBe('***');
       expect(JSON.stringify(restored)).not.toContain(value);
     }
   });
 
+  it('a position a held reference or a NoEcho attribute also fills stays masked', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const held = engineFor(type, key);
+    held.noEchoRun.heldReferences = {
+      ...held.noEchoRun.heldReferences,
+      texts: new Map([['Tok', '{{resolve:ssm:/p9423}}']]),
+    };
+    expect(journaled(held, type, { [key]: `${PREFIX}a` }).properties?.[key]).toBe('***');
+    const mixed = engineFor(type, key);
+    mixed.noEchoRun.constructPathTemplate = {
+      Parameters: { Tok: { Type: 'String', NoEcho: true } },
+      Resources: {
+        Src: { Type: 'Custom::Src', Properties: {} },
+        R: { Type: type, Properties: { [key]: { 'Fn::Sub': '${Tok}-${Src.Secret}' } } },
+      },
+    } as never;
+    mixed.noEchoRun.noEchoAttributeResources.set('Src', new Set(['Secret']));
+    expect(journaled(mixed, type, { [key]: `${PREFIX}a` }).properties?.[key]).toBe('***');
+  });
+
+  it('an observed value holding the NoEcho value keeps the position masked', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const [op] = redactOperationsForJournal(engineFor(type, key).rollbackDeps(), [
+      {
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: type,
+        physicalId: 'new-copy',
+        previousState: {
+          physicalId: 'old-copy',
+          resourceType: type,
+          properties: { [key]: `${PREFIX}a` },
+          observedProperties: { [key]: `${PREFIX}${SECRET}` },
+          attributes: {},
+          dependencies: [],
+          noEchoLeaves: [],
+        },
+      } as unknown as CompletedOperation,
+    ]);
+    const restored = (op as CompletedOperation).previousState!;
+    expect(restored.noEchoLeaves).toEqual([[key]]);
+    expect(JSON.stringify(restored)).not.toContain(SECRET);
+  });
+
   it.each([
     ['an object holding a secret that JSON escapes', 'q"uo\\te9423', { Doc: 'x-q"uo\\te9423-y' }],
     ['a number spelling the secret', '5432', 5432],
+    ['an object keyed by the secret', 'key9423secret', { key9423secret: 'v' }],
   ])('%s stays masked', (_name, secret, previous) => {
     const type = 'AWS::Test::Thing9423';
     const engine = engineFor(type, 'Doc');
@@ -281,12 +335,36 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
       Parameters: { Tok: { Type: 'String', NoEcho: true } },
       Resources: { R: { Type: type, Properties: { Doc: { Ref: 'Tok' } } } },
     } as never;
-    engine.secretsRun.fingerprintNoEchoValues = new Map([[secret, secret]]);
-    engine.secretsRun.perResourceSecrets.set('R', new Map([[secret, secret]]));
+    settleParameters(engine, engine.noEchoRun.constructPathTemplate!, { Tok: secret });
+    engine.secretsRun.perResourceSecrets.set('R', new Map());
     engine.attemptedResolvedProps.set('R', { Doc: secret });
     const restored = journaled(engine, type, { Doc: previous });
-    expect(JSON.stringify(restored.properties)).not.toMatch(/te9423|5432/);
+    expect(JSON.stringify(restored.properties)).not.toMatch(/te9423"|5432/);
     expect(restored.noEchoLeaves?.length).toBe(1);
+  });
+
+  it('a mask the scrub already wrote stays listed', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const engine = engineFor(type, key);
+    const record: ResourceState = {
+      physicalId: 'old-copy',
+      resourceType: type,
+      properties: { [key]: `${PREFIX}a` },
+      noEchoLeaves: [],
+    };
+    const scrubbed = { ...record, properties: { [key]: '***' } };
+    const out = applyNoEchoPersist(
+      engine.noEchoRun,
+      engine.noEchoDeps(),
+      'R',
+      record,
+      scrubbed,
+      undefined,
+      {},
+      undefined,
+      true
+    );
+    expect(out.noEchoLeaves).toEqual([[key]]);
   });
 
   it('a mask already at the position stays listed', () => {

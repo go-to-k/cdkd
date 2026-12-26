@@ -15,6 +15,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { redactOperationsForJournal } from '../../../src/deployment/deploy-engine/rollback.js';
+import { settleParameters } from '../../../src/deployment/deploy-engine/deploy-flow/parameters.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../../../src/deployment/deploy-engine/carried-noecho.js';
 import type {
   CompletedOperation,
@@ -48,12 +49,13 @@ function engineFor(type: string, key: string): DeployEngine {
     'us-east-1'
   );
   const desired = { [key]: { 'Fn::Sub': `${PREFIX}\${Tok}` } };
-  engine.noEchoRun.constructPathTemplate = {
+  const template = {
     Parameters: { Tok: { Type: 'String', NoEcho: true } },
     Resources: { R: { Type: type, Properties: desired } },
   } as never;
-  engine.secretsRun.fingerprintNoEchoValues = new Map([[SECRET, SECRET]]);
-  engine.secretsRun.perResourceSecrets.set('R', new Map([[SECRET, SECRET]]));
+  engine.noEchoRun.constructPathTemplate = template;
+  settleParameters(engine, template, { Tok: SECRET });
+  engine.secretsRun.perResourceSecrets.set('R', new Map());
   engine.secretsRun.perResourceResolvedType.set('R', type);
   engine.secretsRun.perResourceTemplateProps.set('R', desired);
   engine.attemptedResolvedProps.set('R', { [key]: `${PREFIX}${SECRET}` });

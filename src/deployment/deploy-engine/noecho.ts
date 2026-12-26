@@ -39,6 +39,7 @@ import type { NoEchoMac, NoEchoValueMacs, PassedSecretMacsMember } from '../noec
 import { noEchoExactEchoLeavesOf } from './noecho/echo-fidelity.js';
 import {
   earlierGenerationEvidence,
+  readsBeyondPlainParameters,
   withoutEarlierPublicLeaves,
 } from './noecho/earlier-public-leaves.js';
 import { echoesPublicProperty } from '../secret-redaction/public-provenance.js';
@@ -195,18 +196,17 @@ export function noEchoLeavesFor(
   const positionsOf = (
     template: unknown,
     only = false,
-    narrowed: Partial<NoEchoPositionSources> = {}
+    onCoordinate?: (coordinate: NoEchoCoordinate, node: unknown) => void
   ): NoEchoCoordinate[] =>
     noEchoCoordinatesOf(
       template,
       record.properties,
       {
         ...sources,
-        ...narrowed,
         resourceType: record.resourceType,
         resolverOrder: isSameGenerationBag(record.properties),
       },
-      undefined,
+      onCoordinate,
       persisted === undefined ? undefined : { maskedAt: persisted, only }
     );
   if (templateProps !== undefined && isWrittenFromDeployedTemplate(record.properties)) {
@@ -240,16 +240,16 @@ export function noEchoLeavesFor(
     (templateProps !== undefined && resolvedAsSame ? templateProps : undefined) ??
     templatePropertiesFor(run, logicalId, record.resourceType);
   if (source === undefined) return undefined;
-  const positions = canonicalCoordinates(positionsOf(source));
+  const sticky: NoEchoCoordinate[] = [];
+  const positions = canonicalCoordinates(
+    positionsOf(source, false, (coordinate, node) => {
+      if (readsBeyondPlainParameters(node, sources)) sticky.push(coordinate);
+    })
+  );
   const evidence = earlierGenerationEvidence(deps, logicalId, record);
   if (evidence === undefined || positions.length === 0) return positions;
   return canonicalCoordinates(
-    withoutEarlierPublicLeaves(
-      record.properties,
-      positions,
-      positionsOf(source, false, { parameters: new Set() }),
-      evidence
-    )
+    withoutEarlierPublicLeaves(record, positions, sticky, evidence, persisted)
   );
 }
 

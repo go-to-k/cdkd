@@ -1,25 +1,52 @@
 import type { ResourceState } from '../../../types/state.js';
+import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { isMaskLeaf, holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { literalSplitDelimitersOf } from '../../secret-redaction/log-only.js';
 import {
   noEchoLeavesOf,
+  readsNoEchoSource,
   valueAtCoordinate,
   type NoEchoCoordinate,
+  type NoEchoPositionSources,
 } from '../../secret-redaction.js';
 import { isWrittenFromDeployedTemplate } from '../../masked-property-fingerprints.js';
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import type { NoEchoDeps } from '../noecho.js';
 
+/** Each value of the named parameters as sent, its list joins and its literal `Fn::Split` pieces. */
+export function noEchoParameterTextsOf(
+  template: CloudFormationTemplate,
+  values: Readonly<Record<string, unknown>>,
+  names: ReadonlySet<string>
+): Set<string> {
+  const texts = new Set<string>();
+  const delimiters = literalSplitDelimitersOf(template, names);
+  const add = (leaf: unknown): void => {
+    if (typeof leaf !== 'string' && typeof leaf !== 'number' && typeof leaf !== 'boolean') return;
+    const text = String(leaf);
+    texts.add(text);
+    for (const delimiter of delimiters) {
+      if (delimiter !== '' && text.includes(delimiter))
+        for (const p of text.split(delimiter)) texts.add(p);
+    }
+  };
+  for (const name of names) {
+    if (!Object.hasOwn(values, name)) continue;
+    const value = values[name];
+    if (Array.isArray(value)) {
+      for (const element of value) add(element);
+      add(value.map((element: unknown) => String(element)).join(','));
+    } else add(value);
+  }
+  return texts;
+}
+
 export interface EarlierGenerationEvidence {
   needles: string[];
-  /** What this run resolved and sent for the logical id. */
   resolved: unknown;
 }
 
-/**
- * What a leaf of an earlier template generation is tested against, or `undefined` (mask every
- * position) unless its own writer positioned the bag and found nothing (`[]`) and this run resolved
- * the logical id as the record's type (#9423).
- */
+/** `undefined` masks every position: only a bag its own deploy positioned (`[]`) may keep a leaf. */
 export function earlierGenerationEvidence(
   deps: Pick<
     NoEchoDeps,
@@ -42,36 +69,62 @@ export function earlierGenerationEvidence(
   return { needles: [...needles], resolved };
 }
 
-/**
- * Drops a position only the run's NoEcho parameters fill whose earlier value is neither what this
- * run resolved there nor shares text with any secret the run holds.
- */
+/** A template node read by anything but a plain NoEcho parameter keeps its position masked. */
+export function readsBeyondPlainParameters(node: unknown, sources: NoEchoPositionSources): boolean {
+  const held = sources.hidesReferences ?? new Set<string>();
+  const conditions = sources.conditions !== undefined && { conditions: sources.conditions };
+  return (
+    readsNoEchoSource(node, { ...sources, parameters: new Set() }) ||
+    (held.size > 0 && readsNoEchoSource(node, { parameters: held, ...conditions }))
+  );
+}
+
 export function withoutEarlierPublicLeaves(
-  bag: unknown,
+  record: ResourceState,
   positions: readonly NoEchoCoordinate[],
-  unparameterized: readonly NoEchoCoordinate[],
-  evidence: EarlierGenerationEvidence
+  sticky: readonly NoEchoCoordinate[],
+  evidence: EarlierGenerationEvidence,
+  persisted: unknown
 ): NoEchoCoordinate[] {
   const related = (a: NoEchoCoordinate, b: NoEchoCoordinate): boolean => {
     const n = Math.min(a.length, b.length);
     for (let i = 0; i < n; i++) if (String(a[i]) !== String(b[i])) return false;
     return true;
   };
+  const observed = record.observedProperties;
   return positions.filter((coordinate) => {
-    if (unparameterized.some((other) => related(other, coordinate))) return true;
-    const value = valueAtCoordinate(bag, coordinate);
-    if (value === undefined || holdsMaskLeaf(value)) return true;
+    if (sticky.some((other) => related(other, coordinate))) return true;
+    if (persisted !== undefined && holdsMaskLeaf(valueAtCoordinate(persisted, coordinate))) {
+      return true;
+    }
     const resolved = valueAtCoordinate(evidence.resolved, coordinate);
-    if (keyOrderFreeJson(value) === keyOrderFreeJson(resolved)) return true;
-    const texts = scalarTextsOf(value);
-    if (texts.length === 0) return true;
-    return texts.some((text) =>
-      evidence.needles.some((needle) => text.includes(needle) || needle.includes(text))
-    );
+    if (secretAt(record.properties, coordinate, resolved, evidence.needles)) return true;
+    if (observed === undefined) return false;
+    const top = coordinate[0];
+    if (valueAtCoordinate(observed, coordinate) === undefined) {
+      return observed !== null && typeof observed === 'object' && Object.hasOwn(observed, top!);
+    }
+    return secretAt(observed, coordinate, resolved, evidence.needles);
   });
 }
 
-/** Every scalar and key under `value` as text, so a secret needing JSON escapes is still found. */
+function secretAt(
+  bag: unknown,
+  coordinate: NoEchoCoordinate,
+  resolved: unknown,
+  needles: readonly string[]
+): boolean {
+  const value = valueAtCoordinate(bag, coordinate);
+  if (value === undefined || holdsMaskLeaf(value)) return true;
+  if (keyOrderFreeJson(value) === keyOrderFreeJson(resolved)) return true;
+  const texts = scalarTextsOf(value);
+  if (texts.length === 0) return true;
+  return texts.some((text) =>
+    needles.some((needle) => text.includes(needle) || needle.includes(text))
+  );
+}
+
+/** Scalars and keys as text: a secret JSON would escape is still found. */
 function scalarTextsOf(value: unknown): string[] {
   const texts: string[] = [];
   const seen = new Set<object>();

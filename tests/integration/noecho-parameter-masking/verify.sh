@@ -163,7 +163,7 @@ SCRATCH_FILES=()
 diag_output() { # diag_output <text>
   if [[ "$1" == *"${CV_TOKEN_A}"* ]] || [[ "$1" == *"${CV_TOKEN_B}"* ]] || [[ "$1" == *"${CV_TOKEN_C}"* ]] \
     || [[ "$1" == *"${TOKEN}"* ]] || [[ "$1" == *"${STRING_TOKEN}"* ]] || [[ -n "${VA_NAME:-}" && "$1" == *"${VA_NAME}"* ]] || [[ "$1" == *"${SNAP_STEM}"* ]] || [[ "$1" == *"${SPLIT_A}"* ]] || [[ "$1" == *"${SPLIT_B}"* ]] \
-    || [[ "$1" == *"${ALIAS_TOKEN}"* ]] || [[ -n "${ALIAS_ENCODING:-}" && "$1" == *"${ALIAS_ENCODING}"* ]]; then
+    || [[ -n "${TOKEN_4R:-}" && "$1" == *"${TOKEN_4R}"* ]] || [[ "$1" == *"${ALIAS_TOKEN}"* ]] || [[ -n "${ALIAS_ENCODING:-}" && "$1" == *"${ALIAS_ENCODING}"* ]]; then
     echo "    (output withheld: it carries a NoEcho value, split piece or encoding)" >&2
   else
     printf '%s\n' "$1" | tail -40 >&2
@@ -263,6 +263,9 @@ cleanup() {
   aws sns delete-topic --topic-arn "${RENAME_NEW_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   if [ -n "${RN_NEW_ARN:-}" ]; then
     aws sns delete-topic --topic-arn "${RN_NEW_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${R4_NEW_ARN:-}" ]; then
+    aws sns delete-topic --topic-arn "${R4_NEW_ARN}" --region "${REGION}" >/dev/null 2>&1 || true
   fi
   # A creating/modifying group or creating snapshot refuses delete, so wait and retry (bounded) to
   # avoid orphans.
@@ -1697,7 +1700,7 @@ fi
 P4R_TOPIC=$(jq -r '.resources.NoEchoRenamed.properties.TopicName // "<absent>"' <<< "${P4R_STATE}")
 P4R_LEAVES=$(jq -c '.resources.NoEchoRenamed.noEchoLeaves // []' <<< "${P4R_STATE}")
 if [ "${P4R_TOPIC}" != "${RENAME_LITERAL}" ] || [ "${P4R_LEAVES}" != '[]' ]; then
-  echo "FAIL: the Phase 4r rollback restored NoEchoRenamed.TopicName as '${P4R_TOPIC}' (noEchoLeaves ${P4R_LEAVES}), not its literal name -- the journal masked it at the failed deploy's NoEcho positions (issue #9423)" >&2
+  echo "FAIL: the Phase 4r rollback restored NoEchoRenamed.TopicName as '$(mask_literals "${P4R_TOPIC}" "${TOKEN}" "${TOKEN_4R}")' (noEchoLeaves ${P4R_LEAVES}), not its literal name -- the journal masked it at the failed deploy's NoEcho positions (issue #9423)" >&2
   exit 1
 fi
 masked_assert_gone "the new topic survived the Phase 4r rollback" \
@@ -1745,6 +1748,10 @@ if ! REDEPLOY_OUT_P4R=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAM
   --yes 2>&1); then
   echo "FAIL: redeploying Phase 4's template after the Phase 4r rollback exited non-zero -- a restored masked TopicName planned a refused replacement (issue #9423)" >&2
   diag_output "$(grep -F 'NoEchoRenamed' <<< "${REDEPLOY_OUT_P4R}" || true)"
+  exit 1
+fi
+if [[ "${REDEPLOY_OUT_P4R}" == *"${TOKEN}"* ]] || [[ "${REDEPLOY_OUT_P4R}" == *"${TOKEN_4R}"* ]]; then
+  echo "FAIL: the redeploy after the Phase 4r rollback printed a NoEcho value (issue #9423)" >&2
   exit 1
 fi
 if [[ "${REDEPLOY_OUT_P4R}" == *"Replacing NoEchoRenamed"* ]] \
