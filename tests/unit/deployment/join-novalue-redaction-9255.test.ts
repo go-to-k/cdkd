@@ -13,6 +13,7 @@ import {
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
 import { TEMPLATE_DERIVED_RULES } from '../../../src/deployment/secret-redaction/rules.js';
 import { recordDroppedArrayElements } from '../../../src/deployment/secret-redaction/resolver-outcomes.js';
+import { positionByIntrinsicSkeleton } from '../../../src/deployment/secret-redaction/positions/skeleton.js';
 
 const TOKEN = '{{resolve:secretsmanager:prod/db:SecretString:pin}}';
 const PIN = 'q7';
@@ -58,6 +59,17 @@ describe('a secret beside a dropped AWS::NoValue Fn::Join part is positioned for
         });
       }
     }
+  }
+
+  for (const drop of DROPS) {
+    it(`the skeleton positioner skips ${drop.name} for a whole-value secret join`, () => {
+      const secrets = secretsFor();
+      const list: unknown[] = [drop.part(), TOKEN];
+      if (drop.recorded) recordDroppedArrayElements(secrets, list, [0]);
+      expect(
+        positionByIntrinsicSkeleton(PIN, { 'Fn::Join': [':', list] }, secrets, new Set([TOKEN]))
+      ).toBe(TOKEN);
+    });
   }
 
   it('control: the same join with no AWS::NoValue part', () => {
