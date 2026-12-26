@@ -108,8 +108,13 @@ describe('a killed re-adopt leaves every live copy named (#9331)', () => {
       const body = supersededAfterRollback(d.base, d.pending, state);
       expect(supersededResourcesOf(body).map((e) => e.state.physicalId)).toEqual([NEW]);
       expect(namedIds({ resources: state, ...body })).toEqual(new Set([OLD, NEW]));
+      // What S3 holds if nothing saves again: the save before the delete.
+      expect(d.store.saved.resources['Topic']?.physicalId).toBe(OLD);
+      expect(supersededResourcesOf(d.store.saved).map((e) => e.state.physicalId)).toEqual([NEW]);
       // A re-run finds the op done and leaves both copies to the next deploy.
-      const rerun = driver(new Set([OLD, NEW]), structuredClone(state));
+      const rerun = driver(new Set([OLD, NEW]), structuredClone(d.store.saved.resources), {
+        base: structuredClone(supersededResourcesOf(d.store.saved)),
+      });
       expect((await rerun.run([readoptOp('deferred')])).failures).toBe(0);
       expect(rerun.deleted).toEqual([]);
     });
