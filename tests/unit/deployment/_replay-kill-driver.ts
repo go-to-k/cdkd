@@ -30,15 +30,10 @@ export const OLD = 'topic-old';
 export const NEW = 'topic-new';
 export const RECREATED = 'topic-old-2';
 
-/** Every warning since the last `driver()` call. */
-export const warnings: string[] = [];
-
 const logger = {
   debug: () => undefined,
   info: () => undefined,
-  warn: (message: string) => {
-    warnings.push(message);
-  },
+  warn: () => undefined,
   error: () => undefined,
   setLevel: () => undefined,
   child: () => logger,
@@ -99,7 +94,6 @@ export function driver(
     failSave?: boolean;
   } = {}
 ) {
-  warnings.length = 0;
   const host: Pick<StackState, 'destroyUnsettled'> = {};
   const base: Pick<StackState, 'supersededResources'> =
     opts.base === undefined ? {} : { supersededResources: [...opts.base] };

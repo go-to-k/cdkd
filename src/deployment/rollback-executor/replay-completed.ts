@@ -97,6 +97,7 @@ export async function replayRollbackUnbound(
     failedOperations?: readonly FailedOperation[] | undefined;
     onSuperseded?: (entry: SupersededResourceRecord) => void;
     onSupersededSettled?: (entry: SupersededResourceRecord) => void;
+    supersededNaming?: (state: ResourceState) => SupersededResourceRecord[];
     movedIdCleanups?: MovedIdCleanupQueue;
     revisionMoves?: RevisionMoves;
     reversalUpstreams?: readonly string[];
@@ -138,6 +139,7 @@ export async function replayRollbackUnbound(
     newMovedIdCleanupQueue({
       onSuperseded,
       onSupersededSettled: options.onSupersededSettled,
+      supersededNaming: options.supersededNaming,
     });
   const runCleanups = (): Promise<void> =>
     runMovedIdCleanups(movedIdCleanups, {
@@ -289,15 +291,6 @@ export async function replayRollbackUnbound(
         ),
     };
   }
-  /** A new copy this replay listed superseded and could not delete still reads what it read. */
-  function keptCopyReads(logicalId: string, target: string): boolean {
-    return recordedSuperseded.some(
-      (entry) =>
-        entry.logicalId === logicalId &&
-        Array.isArray(entry.state.dependencies) &&
-        entry.state.dependencies.includes(target)
-    );
-  }
   function readersAmong(
     target: CompletedOperation,
     include: (failed: CompletedOperation) => boolean
@@ -309,8 +302,7 @@ export async function replayRollbackUnbound(
             (failed) =>
               failed !== target &&
               include(failed) &&
-              (revertReferences(failed, stateResources).has(target.logicalId) ||
-                keptCopyReads(failed.logicalId, target.logicalId))
+              revertReferences(failed, stateResources).has(target.logicalId)
           )
           .map((failed) => failed.logicalId)
       ),

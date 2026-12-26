@@ -368,7 +368,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
         }
       );
     } catch (error) {
-      repoint?.kept(error);
+      await repoint?.undo(error);
       throw error;
     }
     repoint?.settle();

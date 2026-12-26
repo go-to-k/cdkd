@@ -199,7 +199,8 @@ Recreate ==
 \* record at the old copy and listing the newer one (replay-delete-marks.ts#replayDeleteMarks'
 \* `saveNow`); without it, RaStart is the marker save (replay-delete-marks.ts#markedReplayDelete)
 \* over the record still naming the newer copy. RaDelete sends the newer copy's delete; RaFinish
-\* is the step's last save. A failed delete ends the step as Kill does: the save before it stands.
+\* is the step's last save. RaFail is a failed delete: the record goes back to the newer copy,
+\* marked, and the step stops.
 RaStart ==
   /\ KillReadopt
   /\ phase = "rollback"
@@ -232,6 +233,17 @@ RaFinish ==
   /\ k' = k - 1
   /\ phase' = Popped
   /\ UNCHANGED <<olds, live, other, foreignDeleted, renamed, renamedDropped, readopted>>
+
+RaFail ==
+  /\ phase = "readopting"
+  /\ ReadoptFirst
+  /\ pend \in live
+  /\ rec' = pend
+  /\ base' = base \ {pend}
+  /\ marked' = TRUE
+  /\ pend' = 0
+  /\ phase' = "killed"
+  /\ UNCHANGED <<k, olds, live, other, foreignDeleted, renamed, renamedDropped, readopted>>
 
 \* A re-run finds the record naming the old copy (plan/classify.ts#recordNamesOldCopy).
 RaSkip ==
@@ -306,7 +318,7 @@ Forward ==
   /\ UNCHANGED <<k, olds, rec, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
 Next == Fail \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Outside \/ Deploy \/ Forward
-        \/ RaStart \/ RaDelete \/ RaFinish \/ RaSkip \/ Kill \/ RerunKilled \/ DeployKilled
+        \/ RaStart \/ RaDelete \/ RaFinish \/ RaFail \/ RaSkip \/ Kill \/ RerunKilled \/ DeployKilled
 
 Spec == Init /\ [][Next]_vars
 

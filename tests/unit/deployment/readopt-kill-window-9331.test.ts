@@ -12,6 +12,7 @@ import {
 } from '../../../src/deployment/superseded-resources.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { markDeleteChangedNothing } from '../../../src/provisioning/delete-started.js';
 import type { SupersededResourceRecord } from '../../../src/types/state.js';
 import {
   driver,
@@ -22,7 +23,6 @@ import {
   NEW,
   OLD,
   TYPE,
-  warnings,
   type ReadoptEntry,
 } from './_replay-kill-driver.js';
 
@@ -92,79 +92,71 @@ describe('a killed re-adopt leaves every live copy named (#9331)', () => {
     });
   }
 
+  const failing = (): Error =>
+    markNonRetryable(new ProvisioningError('InternalFailure: the delete failed', TYPE, 'Topic', NEW));
+
   for (const automatic of [false, true]) {
-    it(`a failed delete keeps the old copy's record and lists the new copy (${automatic ? 'automatic' : 'cdkd rollback'})`, async () => {
+    it(`a failed delete saves the record back on the new copy, marked, with the old copy's entry (${automatic ? 'automatic' : 'cdkd rollback'})`, async () => {
       const state = { Topic: rec(NEW) };
       const d = driver(new Set([OLD, NEW]), state, {
         automatic,
         base: [{ logicalId: 'Topic', supersededAt: 1, state: rec(OLD) }],
-        deleteError: markNonRetryable(
-          new ProvisioningError('InternalFailure: the delete failed', TYPE, 'Topic', NEW)
-        ),
+        deleteError: failing(),
       });
       const result = await d.run([readoptOp('deferred')]);
       expect(result.failures).toBe(1);
-      expect(state.Topic.physicalId).toBe(OLD);
-      const body = supersededAfterRollback(d.base, d.pending, state);
-      expect(supersededResourcesOf(body).map((e) => e.state.physicalId)).toEqual([NEW]);
-      expect(namedIds({ resources: state, ...body })).toEqual(new Set([OLD, NEW]));
-      // What S3 holds if nothing saves again: the save before the delete.
-      expect(d.store.saved.resources['Topic']?.physicalId).toBe(OLD);
-      expect(supersededResourcesOf(d.store.saved).map((e) => e.state.physicalId)).toEqual([NEW]);
-      // A re-run finds the op done and leaves both copies to the next deploy.
-      const rerun = driver(new Set([OLD, NEW]), structuredClone(d.store.saved.resources), {
+      expect(state.Topic.physicalId).toBe(NEW);
+      // What S3 holds if nothing saves again.
+      expect(d.store.saved.resources['Topic']?.physicalId).toBe(NEW);
+      expect(supersededResourcesOf(d.store.saved).map((e) => e.state.physicalId)).toEqual([OLD]);
+      expect(d.store.saved.destroyUnsettled).toBeDefined();
+      // A re-run from there re-adopts again.
+      const rerunLive = new Set([OLD, NEW]);
+      const rerun = driver(rerunLive, structuredClone(d.store.saved.resources), {
         base: structuredClone(supersededResourcesOf(d.store.saved)),
       });
       expect((await rerun.run([readoptOp('deferred')])).failures).toBe(0);
-      expect(rerun.deleted).toEqual([]);
+      expect(rerun.deleted).toEqual([NEW]);
+      expect(rerun.store.saved.resources['Topic']?.physicalId).toBe(OLD);
     });
   }
 
-  it('a new copy whose delete failed keeps what it reads from the same rollback', async () => {
-    const FN = 'fn-1';
-    const state = { Topic: rec(NEW, { dependencies: ['Fn'] }), Fn: rec(FN) };
-    const d = driver(new Set([OLD, NEW, FN]), state, {
-      deleteErrorFor: NEW,
-      deleteError: markNonRetryable(
-        new ProvisioningError('InternalFailure: the delete failed', TYPE, 'Topic', NEW)
-      ),
+  it('a delete that changed nothing saves the record back unmarked', async () => {
+    const d = driver(new Set([OLD, NEW]), { Topic: rec(NEW) }, {
+      deleteError: markDeleteChangedNothing(failing()),
     });
-    const ops: CompletedOperation[] = [
+    await d.run([readoptOp('kept')]);
+    expect(d.store.saved.resources['Topic']?.physicalId).toBe(NEW);
+    expect(d.store.saved.destroyUnsettled).toBeUndefined();
+  });
+
+  it('a new copy whose delete failed keeps what it reads, in this run and the re-run', async () => {
+    const FN = 'fn-1';
+    const ops = (): CompletedOperation[] => [
       { logicalId: 'Fn', changeType: 'CREATE', resourceType: TYPE, physicalId: FN },
       readoptOp('kept'),
     ];
-    await d.run(ops);
-    expect(state.Topic.physicalId).toBe(OLD);
+    const live = new Set([OLD, NEW, FN]);
+    const state = { Topic: rec(NEW, { dependencies: ['Fn'] }), Fn: rec(FN) };
+    const d = driver(live, state, { deleteErrorFor: NEW, deleteError: failing() });
+    await d.run(ops());
     expect(d.deleted).not.toContain(FN);
-    expect(state).toHaveProperty('Fn');
+    const rerun = driver(live, structuredClone(d.store.saved.resources), {
+      base: structuredClone(supersededResourcesOf(d.store.saved)),
+    });
+    await rerun.run(ops());
+    // The re-run deletes the new copy before what it reads.
+    expect(rerun.deleted).toEqual([NEW, FN]);
   });
 
-  it('a failed delete still warns of a survivor whose identity was not proven, and keeps the copy', async () => {
-    const seen: Record<string, string[]> = {};
-    for (const fail of [false, true]) {
-      const d = driver(new Set([OLD, NEW]), { Topic: rec(NEW) }, {
-        ...(fail && {
-          deleteError: markNonRetryable(
-            new ProvisioningError('InternalFailure: the delete failed', TYPE, 'Topic', NEW)
-          ),
-        }),
-      });
-      await d.run([readoptOp('deferred')]);
-      seen[String(fail)] = warnings.filter((w) => w.includes('could not prove'));
-    }
-    expect(seen['false']!.length).toBeGreaterThan(0);
-    expect(seen['true']).toEqual(seen['false']);
-    expect(warnings.some((w) => w.includes('was not deleted') && w.includes('next `cdkd deploy`'))).toBe(true);
-  });
-
-  it('a re-point save that does not land sends no delete', async () => {
+  it('a re-point save that does not land sends no delete and keeps the record', async () => {
     const state = { Topic: rec(NEW) };
     const d = driver(new Set([OLD, NEW]), state, { failSave: true });
     const result = await d.run([readoptOp('kept')]);
     expect(result.failures).toBe(1);
     expect(d.provider.delete).not.toHaveBeenCalled();
-    expect(state.Topic.physicalId).toBe(OLD);
-    expect(supersededResourcesOf(d.pending).map((e) => e.state.physicalId)).toEqual([NEW]);
+    expect(state.Topic.physicalId).toBe(NEW);
+    expect(supersededResourcesOf(d.pending)).toEqual([]);
   });
 
   it('the re-point save names no record suspect: the next deploy reads nothing', async () => {

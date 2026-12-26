@@ -238,14 +238,12 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
       logger.info(
         safeMsg`  Rollback: the old resource of ${safe(op.logicalId)} (${mask(String(displayPhysicalId(prev.resourceType, prev.physicalId)))}) was not deleted yet — re-adopting it`
       );
-      const verdict = survivor;
-      // Warn only once the record names the old resource, even if its new copy's delete failed.
-      await afterReadopt(s, replayReadopt(s, {}), () => {
-        if (identityUnverified) warnUnverifiedSurvivor(s, oldType);
-        if (verdict === 'identity-uncompared' || verdict === 'identity-unread') {
-          warnUnverifiedSurvivor(s, oldType, verdict);
-        }
-      });
+      await replayReadopt(s, {});
+      // Warn only after the re-adopt succeeds.
+      if (identityUnverified) warnUnverifiedSurvivor(s, oldType);
+      if (survivor === 'identity-uncompared' || survivor === 'identity-unread') {
+        warnUnverifiedSurvivor(s, oldType, survivor);
+      }
       return;
     }
     if (survivor === 'exists') {
@@ -259,18 +257,13 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
           safeMsg`with ${cdkdRemedy('cdkd drift')} after the rollback.${describedPhysicalIdPointer(oldShown)}`
       );
       result.warnings++;
-      await afterReadopt(
-        s,
-        replayReadopt(s, {
-          reason:
-            `the old resource survived a delete that was refused or never sent during the ` +
-            `deploy and was re-adopted instead of re-created; the provider may have run part of ` +
-            `that delete, so check it with ${cdkdRemedy('cdkd drift')}`,
-        }),
-        () => {
-          if (identityUnverified) warnUnverifiedSurvivor(s, oldType);
-        }
-      );
+      await replayReadopt(s, {
+        reason:
+          `the old resource survived a delete that was refused or never sent during the ` +
+          `deploy and was re-adopted instead of re-created; the provider may have run part of ` +
+          `that delete, so check it with ${cdkdRemedy('cdkd drift')}`,
+      });
+      if (identityUnverified) warnUnverifiedSurvivor(s, oldType);
       return;
     }
     if (survivor !== 'gone') throw survivorUnprovenRefusal(s, oldType, survivor);
@@ -702,19 +695,6 @@ function modifiedSurvivorRefusal(
 }
 
 /** `undefined` means an in-process rollback, whose deploy sent no cleanup: still pending. */
-/** Runs `warn` once the record names the old resource, whether or not the re-adopt then threw. */
-async function afterReadopt(
-  s: ReplayOpScope,
-  readopt: Promise<void>,
-  warn: () => void
-): Promise<void> {
-  try {
-    await readopt;
-  } finally {
-    if (s.stateResources[s.op.logicalId]?.physicalId === s.op.previousState?.physicalId) warn();
-  }
-}
-
 export function deferredDeleteStillPending(
   superseded: readonly SupersededResourceRecord[] | undefined,
   prev: ResourceState,
