@@ -237,7 +237,7 @@ export async function resolveSelect(
 
   const resolvedIndex = await resolver.resolveValue(index, context);
   const position =
-    selectIndexPosition(resolvedIndex) ?? conditionIndexPosition(resolvedIndex, context);
+    selectIndexPosition(resolvedIndex) ?? conditionIndexPosition(index, resolvedIndex, context);
   if (position === undefined) {
     const source = describeSplitValueSource(resolver, index);
     const sourceClause = source

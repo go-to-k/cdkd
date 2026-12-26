@@ -12,6 +12,7 @@ import {
 } from './intrinsic-resolver/support.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResolverContext } from './intrinsic-resolver/context.js';
+import { selectIndexPosition } from './intrinsic-resolver/context/refusals.js';
 
 export function sameScalar(a: unknown, b: unknown): boolean {
   if (a instanceof SpellingUnknownNumber || b instanceof SpellingUnknownNumber) {
@@ -139,16 +140,52 @@ function mayHoldSecret(context: ResolverContext, name: string): boolean {
   return context.inheritedSecrets !== undefined;
 }
 
-/** CloudFormation reads an index given as `01` or `1.0` by its value. */
+/**
+ * CloudFormation reads an index given as `01` or `1.0` by its value. Only for public text: the
+ * logged position must not spell out a secret's digits.
+ */
 export function conditionIndexPosition(
+  index: unknown,
   value: unknown,
   context: ResolverContext
 ): number | undefined {
   if (context.conditionResolver === undefined || typeof value !== 'string') return undefined;
-  const digits = /^\s*([0-9]+)(?:\.0*)?\s*$/.exec(value)?.[1];
+  if (!readsOnlyPublicText(index, context)) return undefined;
+  const ref = refOperandName(index);
+  if (ref !== undefined && heldConditionText(context, ref) === value) {
+    return selectIndexPosition(context.parameters?.[ref]);
+  }
+  const digits = /^([0-9]+)(?:\.0+)?$/.exec(value)?.[1];
   if (digits === undefined) return undefined;
   const n = Number(digits);
   return Number.isSafeInteger(n) ? n : undefined;
+}
+
+function refOperandName(node: unknown): string | undefined {
+  if (node === null || typeof node !== 'object' || Array.isArray(node)) return undefined;
+  const record = node as Record<string, unknown>;
+  return Object.keys(record).length === 1 && typeof record['Ref'] === 'string'
+    ? record['Ref']
+    : undefined;
+}
+
+const PUBLIC_TEXT_INTRINSICS = new Set(['Fn::Select', 'Fn::FindInMap', 'Fn::Join', 'Fn::Split']);
+
+/** Template literals and parameters `heldConditionText` would serve; anything else may be secret. */
+function readsOnlyPublicText(node: unknown, context: ResolverContext): boolean {
+  if (typeof node === 'string') return !node.includes('{{resolve:');
+  if (node === null || typeof node !== 'object') return true;
+  if (Array.isArray(node)) return node.every((item) => readsOnlyPublicText(item, context));
+  const entries = Object.entries(node as Record<string, unknown>);
+  if (entries.length !== 1) return false;
+  const [key, args] = entries[0]!;
+  if (key === 'Ref') {
+    if (typeof args !== 'string') return false;
+    const declared = context.template.Parameters;
+    if (declared == null || !Object.hasOwn(declared, args)) return false;
+    return !mayHoldSecret(context, args);
+  }
+  return PUBLIC_TEXT_INTRINSICS.has(key) && readsOnlyPublicText(args, context);
 }
 
 /**

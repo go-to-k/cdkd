@@ -224,6 +224,34 @@ describe('an Fn::Select index in a condition', () => {
     expect(verdicts).toEqual({ Keyed: true, Joined: true, Literal: true });
   });
 
+  it.each(['0000005', '0000001', '01'])(
+    'a NoEcho String index given %j is refused, never logged as its digits',
+    async (given) => {
+      lines.length = 0;
+      const t = {
+        Parameters: { S: { Type: 'String', NoEcho: true } },
+        Conditions: { C: { 'Fn::Equals': [{ 'Fn::Select': [{ Ref: 'S' }, ['v0', 'v1']] }, 'v1'] } },
+      } as unknown as CloudFormationTemplate;
+      const resolver = new IntrinsicFunctionResolver('us-east-1');
+      const verdicts = await resolver.evaluateConditions({
+        template: t,
+        resources: {},
+        parameters: await resolver.resolveParameters(t, { S: given }),
+        recordedSecretValues: new Map(),
+      });
+      expect(verdicts).toEqual({ C: false });
+      const digits = String(Number(given));
+      expect(lines.filter((line) => line.includes(given) || new RegExp(`index ${digits}\\b`).test(line))).toEqual([]);
+    }
+  );
+
+  it.each([' 1 ', '1.', '+1'])('a literal index %j stays refused', async (literal) => {
+    const { verdicts } = await evaluate({
+      C: { 'Fn::Equals': [{ 'Fn::Select': [literal, LIST] }, 'v1'] },
+    });
+    expect(verdicts).toEqual({ C: false });
+  });
+
   it('the list beside the index keeps its texts', async () => {
     const { verdicts } = await evaluate({
       C: { 'Fn::Equals': [{ 'Fn::Select': [{ Ref: 'Pad' }, { Ref: 'PadList' }] }, '2'] },
