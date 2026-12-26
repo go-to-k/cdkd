@@ -23,6 +23,9 @@ function settingAbsent(error: unknown): boolean {
   return error instanceof ResourceNotFoundException;
 }
 
+/** What the read spells for a function with no environment. */
+export const UNSET_ENVIRONMENT: Readonly<{ Variables: Readonly<Record<string, string>> }> =
+  Object.freeze({ Variables: Object.freeze({}) });
 export async function readUnsettled(
   this: LambdaFunctionProvider,
   physicalId: string,
@@ -136,7 +139,9 @@ export async function readCurrentState(
     if (cfg.Timeout !== undefined) result['Timeout'] = cfg.Timeout;
     if (cfg.MemorySize !== undefined) result['MemorySize'] = cfg.MemorySize;
     result['Description'] = cfg.Description ?? '';
-    result['Environment'] = { Variables: cfg.Environment?.Variables ?? {} };
+    result['Environment'] = cfg.Environment?.Variables
+      ? { Variables: cfg.Environment.Variables }
+      : structuredClone(UNSET_ENVIRONMENT);
     result['Layers'] = (cfg.Layers ?? []).map((l) => l.Arn).filter((arn): arn is string => !!arn);
     result['Architectures'] = cfg.Architectures ? [...cfg.Architectures] : [];
     if (cfg.PackageType !== undefined) result['PackageType'] = cfg.PackageType;

@@ -56,6 +56,30 @@ describe('StepFunctionsProvider.readCurrentState', () => {
     provider = new StepFunctionsProvider();
   });
 
+  it('reads a state machine with no tracing as the spelling it declares unset (go-to-k/cdkd#9350)', async () => {
+    mockSend.mockImplementation(async (command: unknown) =>
+      command instanceof DescribeStateMachineCommand
+        ? {
+            name: 'sm',
+            stateMachineArn: 'arn:aws:states:us-east-1:123456789012:stateMachine:sm',
+            definition: '{}',
+            roleArn: 'arn:aws:iam::123456789012:role/r',
+            type: 'STANDARD',
+          }
+        : { tags: [] }
+    );
+    const result = bagOf(
+      await provider.readCurrentState(
+        'arn:aws:states:us-east-1:123456789012:stateMachine:sm',
+        'Sm',
+        'AWS::StepFunctions::StateMachine'
+      )
+    );
+    const declared = provider.readUnsetSpellings();
+    expect(Object.keys(declared)).toEqual(['TracingConfiguration']);
+    expect(result?.['TracingConfiguration']).toEqual(declared['TracingConfiguration']);
+  });
+
   it('returns CFn-shaped fields from DescribeStateMachine (happy path)', async () => {
     mockSend.mockResolvedValueOnce({
       stateMachineArn: 'arn:aws:states:us-east-1:123:stateMachine:my-sm',

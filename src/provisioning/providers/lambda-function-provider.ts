@@ -66,6 +66,7 @@ import {
   readUnsettled,
   unsettledInTransition,
   readCurrentState,
+  UNSET_ENVIRONMENT,
 } from './lambda-function/read-state.js';
 import { deadlineSleep } from '../../deployment/resource-deadline.js';
 export { inlineCodeFileNameForRuntime } from './lambda-function/shared.js';
@@ -490,6 +491,10 @@ export class LambdaFunctionProvider implements ResourceProvider {
 
   getDriftReadbackKeys(_resourceType: string): readonly string[] {
     return FUNCTION_READBACK_KEYS;
+  }
+
+  readUnsetSpellings(): Readonly<Record<string, unknown>> {
+    return { Environment: UNSET_ENVIRONMENT };
   }
 
   readCurrentState(
