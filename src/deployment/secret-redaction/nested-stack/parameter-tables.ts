@@ -71,8 +71,7 @@ export function markCutSecretParameter(secrets: RecordedSecretValues, name: stri
 export function carriesSubFloorEvidence(secrets: RecordedSecretValues): boolean {
   return (
     (attributionRefusedParameters.get(secrets)?.size ?? 0) > 0 ||
-    (inheritedSubFloorPlaintexts.get(secrets)?.size ?? 0) > 0 ||
-    (cutSecretParameters.get(secrets)?.size ?? 0) > 0
+    (inheritedSubFloorPlaintexts.get(secrets)?.size ?? 0) > 0
   );
 }
 

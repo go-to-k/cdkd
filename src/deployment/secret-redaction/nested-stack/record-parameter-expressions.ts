@@ -43,8 +43,7 @@ import {
 } from './parameter-tables.js';
 import { inheritedRenderedSpan } from './inherited-parameters.js';
 import { recordNestedStackRowTagSpellings } from './row-tag-spellings.js';
-import { holdsSplit } from '../character-split.js';
-import { hasMaskableValues } from '../log-only.js';
+import { holdsSecretCut } from '../holds-split.js';
 
 /**
  * Expressions come from positioning the parent's source: the plaintext-keyed map collapses
@@ -63,13 +62,23 @@ export function recordNestedStackParameterExpressions(
   if (provenance === 'template-derived') {
     recordNestedStackRowTagSpellings(secrets, resourceType, resolvedProperties, sourceProperties);
   }
-  if (secrets.size === 0 && !carriesSubFloorEvidence(secrets)) return;
   if (!isPlainObject(resolvedProperties) || !isPlainObject(sourceProperties)) return;
   if (!Object.hasOwn(resolvedProperties, 'Parameters')) return;
   if (!Object.hasOwn(sourceProperties, 'Parameters')) return;
   const resolvedParameters = resolvedProperties['Parameters'];
   const sourceParameters = sourceProperties['Parameters'];
   if (!isPlainObject(resolvedParameters) || !isPlainObject(sourceParameters)) return;
+  // Before the gate: a short secret records only log-only values, and a list is still handed on.
+  for (const [name, sourceLeaf] of Object.entries(sourceParameters)) {
+    if (
+      typeof sourceLeaf === 'object' &&
+      sourceLeaf !== null &&
+      feedsCutSecret(sourceLeaf, secrets)
+    ) {
+      markCutSecretParameter(secrets, name);
+    }
+  }
+  if (secrets.size === 0 && !carriesSubFloorEvidence(secrets)) return;
 
   const positioned = withoutLiteralRendering(() =>
     redactAtProvenance({ ...resolvedParameters }, secrets, sourceParameters, provenance, true)
@@ -79,9 +88,6 @@ export function recordNestedStackParameterExpressions(
   for (const [name, resolvedValue] of Object.entries(resolvedParameters)) {
     const sourceLeaf = sourceParameters[name];
     if (typeof resolvedValue !== 'string') continue;
-    if (isPlainObject(sourceLeaf) && feedsCutSecret(sourceLeaf, secrets)) {
-      markCutSecretParameter(secrets, name);
-    }
     const spelling =
       typeof sourceLeaf === 'string'
         ? !isSingleDynamicReferenceToken(sourceLeaf) && positioned[name] === sourceLeaf
@@ -315,9 +321,9 @@ function substitutionSpelling(
     : spelled;
 }
 
-/** Cut by `Fn::Split` in a pass that recorded a secret, or reading a parameter that was. */
+/** Cut from a secret by `Fn::Split`, or reading a parameter that was. */
 function feedsCutSecret(sourceLeaf: object, secrets: RecordedSecretValues): boolean {
-  if (holdsSplit(sourceLeaf) && hasMaskableValues(secrets)) return true;
+  if (holdsSecretCut(sourceLeaf)) return true;
   const cut = cutSecretParameters.get(secrets);
   if (cut === undefined || cut.size === 0) return false;
   const reads = (node: unknown, depth: number): boolean => {

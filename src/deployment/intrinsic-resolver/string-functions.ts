@@ -286,7 +286,7 @@ export async function resolveSelect(
     }
     if (tail === undefined && loggedPosition === String(position) && readsStackId(list)) {
       resolver.logger.warn(
-        `Fn::Select: index ${position} out of bounds (array length: ${resolvedList.length}) ` +
+        `Fn::Select: index ${logOperand(resolver, String(position), context, { render: () => loggedPosition })} out of bounds (array length: ${resolvedList.length}) ` +
           "over this stack's AWS::StackId, which ends in `cdkd` because the stack was first " +
           'deployed before cdkd derived it from a UUID; the value is a placeholder'
       );
@@ -546,12 +546,14 @@ export async function resolveSplit(
   }
   // An empty delimiter yields characters no needle can mask: if the value holds a masked needle,
   // print `***`. Per-character log twins would move state.
-  const cutsSecret =
-    String(delimiter) === '' &&
+  const holdsSecret =
     maskRenderedNeedlesForLog(resolver, resolvedValue, lineContext) !== resolvedValue;
-  const pieceTwins = cutsSecret
-    ? result.map(() => SECRET_MASK)
-    : splitLogTwins(resolver, resolvedValue, delimiter, result, context);
+  const pieceTwins =
+    String(delimiter) === '' && holdsSecret
+      ? result.map(() => SECRET_MASK)
+      : splitLogTwins(resolver, resolvedValue, delimiter, result, context);
+  // A twin masks a piece's own text, not what an intrinsic computes from it (`Fn::Cidr`).
+  const cutsSecret = holdsSecret || pieceTwins.some((twin, index) => twin !== result[index]);
   resolver.logger.debug(
     `Resolved Fn::Split: split by ${logOperand(resolver, String(delimiter), lineContext, { render: (text) => splitDelimiterRender(resolver, text, lineContext) })} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, pieceTwins, lineContext)), lineContext, { structured: true })}`
   );

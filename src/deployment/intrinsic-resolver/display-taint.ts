@@ -8,7 +8,7 @@ import {
 } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
 import { readsNoEchoSource } from '../secret-redaction/noecho-leaves.js';
-import { holdsCharacterSplit } from '../secret-redaction/character-split.js';
+import { holdsSplit, noteSecretCut } from '../secret-redaction/holds-split.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { boundPrintingBags } from '../resource-secrets-scope.js';
 import {
@@ -47,6 +47,11 @@ export function parameterDisplayTainted(
   value: unknown,
   context: ResolverContext | undefined
 ): boolean {
+  const inherited = context?.inheritedSecrets;
+  // By name, before the value: a coerced `Number` holds no text.
+  if (inherited !== undefined && cutSecretParameters.get(inherited)?.has(name) === true) {
+    return true;
+  }
   const leaves = stringLeaves(value);
   if (leaves.length === 0) return false;
   if (
@@ -55,9 +60,6 @@ export function parameterDisplayTainted(
   ) {
     return true;
   }
-  const inherited = context?.inheritedSecrets;
-  if (inherited !== undefined && cutSecretParameters.get(inherited)?.has(name) === true)
-    return true;
   if (
     inherited !== undefined &&
     attributionRefusedParameters.get(inherited)?.get(name) === 'sub-floor' &&
@@ -209,11 +211,11 @@ export function withDisplayScope<T>(
 ): Promise<T> | undefined {
   const names = displayTaintedNames(context);
   // With no tainted names, still open the scope if the preview holds a tainted export or output,
-  // or the node can cut a secret into characters, so either can taint the enclosing calls.
+  // or the node can cut a secret, so either can taint the enclosing calls.
   if (
     names.size === 0 &&
     crossStackTaintOf(context)?.holdsAnyTaint() !== true &&
-    !holdsCharacterSplit(node)
+    !holdsSplit(node)
   ) {
     return undefined;
   }
@@ -236,6 +238,7 @@ export function markCrossStackReadTainted(): void {
 export function markSecretCutTainted(): void {
   for (let frame = scope.getStore(); frame !== undefined; frame = frame.parent) {
     frame.tainted = true;
+    noteSecretCut(frame.node);
   }
 }
 

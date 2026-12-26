@@ -29,9 +29,9 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
   return { getLogger: () => fns };
 });
-vi.mock('../../../src/utils/aws-clients.js', () => ({
-  getAwsClients: () => ({
-    sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  const clients: Record<string, unknown> = {
+    sts: { send: async () => ({ Account: '123456789012' }) },
     ec2: {
       send: vi.fn(async () => {
         const e = new Error('You are not authorized to perform this operation.');
@@ -39,8 +39,10 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
         throw e;
       }),
     },
-  }),
-}));
+  };
+  clients['withRegion'] = () => clients;
+  return { getAwsClients: () => clients };
+});
 
 const { IntrinsicFunctionResolver, resetAccountInfoCache } = await import(
   '../../../src/deployment/intrinsic-function-resolver.js'
@@ -48,16 +50,27 @@ const { IntrinsicFunctionResolver, resetAccountInfoCache } = await import(
 const { recordNestedStackParameterExpressions } = await import(
   '../../../src/deployment/secret-redaction/nested-stack/record-parameter-expressions.js'
 );
-const { inheritNestedStackParameterAssociations } = await import(
+const { inheritNestedStackParameterAssociations, carriesInheritedRedaction } = await import(
   '../../../src/deployment/secret-redaction/nested-stack/inherited-parameters.js'
 );
+const { subFloorDisplayTainted } = await import(
+  '../../../src/deployment/deploy-engine/sub-floor-display.js'
+);
+const { markCutSecretParameter } = await import(
+  '../../../src/deployment/secret-redaction/nested-stack/parameter-tables.js'
+);
 
-/** Same length, same `-` position, no character shared with each other. */
-const VALUES = ['Q7-Z9', 'K3-X5'] as const;
-const DELIMITERS = ['', '-'] as const;
+/** Pairs of the same length and `-` position, no character shared within a pair. */
+const VALUE_PAIRS: Record<string, readonly [string, string]> = {
+  mixed: ['Q7-Z9', 'K3-X5'],
+  short: ['Q-7', 'K-3'],
+  digits: ['17-39', '24-58'],
+};
+/** `[]` stringifies to `""` in the resolver. */
+const DELIMITERS: readonly unknown[] = ['', '-', []];
 
 const ref = { Ref: 'S' };
-const piece = (delimiter: string, index: number) => ({
+const piece = (delimiter: unknown, index: number) => ({
   'Fn::Select': [index, { 'Fn::Split': [delimiter, ref] }],
 });
 
@@ -130,6 +143,20 @@ const SHAPES: Shape[] = [
     conditions: false,
   },
   {
+    name: 'Cidr of a block built from a piece',
+    prefix: 'Resolving Fn::Cidr:',
+    node: (p) => ({ 'Fn::Cidr': [{ 'Fn::Sub': ['10.${V}.0.0/16', { V: p }] }, 1, 8] }),
+    value: (t) => (/^[0-9]{1,2}$/.test(t) ? [`10.${t}.0.0/24`] : undefined),
+    conditions: false,
+  },
+  {
+    name: 'List of pieces',
+    prefix: 'Resolved Fn::Select:',
+    node: (p) => [p, 'a'],
+    value: (t) => [t, 'a'],
+    conditions: false,
+  },
+  {
     name: 'GetAZs region',
     prefix: 'Fn::GetAZs',
     node: (p) => ({ 'Fn::GetAZs': p }),
@@ -141,7 +168,7 @@ const SHAPES: Shape[] = [
 function template(value: string, conditions?: Record<string, unknown>): CloudFormationTemplate {
   const keys: Record<string, { k: string }> = {};
   for (const delimiter of DELIMITERS) {
-    for (const p of value.split(delimiter)) keys[p] = { k: 'mapped' };
+    for (const p of value.split(String(delimiter))) keys[p] = { k: 'mapped' };
   }
   return {
     Parameters: { S: { Type: 'String', NoEcho: true } },
@@ -161,12 +188,28 @@ type Route = 'conditions' | 'property' | 'nested';
 
 const STACK = 'AWS::CloudFormation::Stack';
 const CHILD = {
-  Parameters: { P: { Type: 'String' }, Out: { Type: 'String' } },
+  Parameters: { P: { Type: 'String' }, G: { Type: 'String' } },
   Resources: {},
 } as unknown as CloudFormationTemplate;
-const CHILD_READS = [{ Ref: 'P' }, { 'Fn::Join': ['+', [{ Ref: 'P' }, 'c']] }];
+const READS = (name: string) => [
+  { Ref: name },
+  { 'Fn::Join': ['+', [{ Ref: name }, 'c']] },
+  { 'Fn::Sub': `\${${name}}+d` },
+];
+/** How the child hands its `P` on to the grandchild's `G`. */
+const HAND_ONS = [{ Ref: 'P' }, { 'Fn::Sub': '${P}' }, { 'Fn::Join': ['', [{ Ref: 'P' }, 'g']] }];
 
-/** The parent hands the piece to a child's `P`, the child hands `P` to a grandchild's `P`. */
+/** A child receives a string; one of digits binds as a coerced `Number`. */
+const bound = (handed: unknown): unknown => {
+  const text = Array.isArray(handed) ? handed.join(',') : String(handed);
+  return /^[0-9]+$/.test(text) ? Number(text) : text;
+};
+
+/**
+ * Parent -> child `P` -> grandchild `G`, each child engine handed `inheritedSecrets` only when
+ * `carriesInheritedRedaction` holds, as `child-deploy.ts` does. A grandchild whose handing row reads
+ * no secret of its own gets no bag: go-to-k/cdkd#9418.
+ */
 async function runNested(
   resolver: InstanceType<typeof IntrinsicFunctionResolver>,
   value: string,
@@ -186,24 +229,35 @@ async function runNested(
     { Parameters: { P: handed } },
     { Parameters: { P: node } }
   );
-  let inherited = parentBag;
-  for (const level of ['child', 'grandchild']) {
+  const engine = (inherited: Map<string, string>, parameters: Record<string, unknown>) => {
     const bag = new Map<string, string>();
-    inheritNestedStackParameterAssociations(bag, inherited);
-    const context = {
+    const passed = carriesInheritedRedaction(inherited);
+    if (passed) inheritNestedStackParameterAssociations(bag, inherited);
+    return {
       template: CHILD,
       resources: {},
-      parameters: { P: handed, Out: 'x' },
-      inheritedSecrets: inherited,
+      parameters,
+      ...(passed && { inheritedSecrets: inherited }),
       recordedSecretValues: bag,
     };
-    for (const read of CHILD_READS) await resolver.resolve(read, context as never);
-    if (level === 'child') {
-      const source = { Parameters: { P: { Ref: 'P' } } };
-      const resolved = await resolver.resolve(source, context as never);
-      recordNestedStackParameterExpressions(bag, STACK, resolved, source);
-    }
-    inherited = bag;
+  };
+  const child = engine(parentBag, { P: bound(handed), G: 'x' });
+  for (const read of READS('P')) await resolver.resolve(read, child as never);
+  for (const handOn of HAND_ONS) {
+    const source = { Parameters: { G: handOn } };
+    const resource = engine(parentBag, child.parameters);
+    const resolved = (await resolver.resolve(source, resource as never)) as {
+      Parameters: { G: unknown };
+    };
+    // The child's row also reads a secret of its own, so its bag is handed on: a cut mark alone
+    // never is (go-to-k/cdkd#9408 keeps persisted state as it was).
+    resource.recordedSecretValues.set('own-child-secret', '{{resolve:ssm-secure:/own}}');
+    recordNestedStackParameterExpressions(resource.recordedSecretValues, STACK, resolved, source);
+    const grandchild = engine(resource.recordedSecretValues, {
+      P: 'x',
+      G: bound(resolved.Parameters.G),
+    });
+    for (const read of READS('G')) await resolver.resolve(read, grandchild as never);
   }
   return handed;
 }
@@ -239,33 +293,35 @@ async function run(route: Route, value: string, node: unknown): Promise<Run> {
 }
 
 describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
-  for (const route of ['conditions', 'property', 'nested'] as const) {
-    for (const delimiter of DELIMITERS) {
-      const positions = VALUES[0].split(delimiter).length;
-      for (const shape of SHAPES) {
-        if (route === 'conditions' && shape.conditions === false) continue;
-        if (route === 'nested' && typeof shape.value(VALUES[0]) !== 'string') continue;
-        for (let index = 0; index < positions; index++) {
-          it(`${route}: ${shape.name} over piece ${index} of split by "${delimiter}"`, async () => {
-            const node = shape.node(piece(delimiter, index));
-            const runs: Run[] = [];
-            for (const value of VALUES) {
-              const result = await run(route, value, node);
-              const text = value.split(delimiter)[index]!;
-              const expected = route === 'conditions' ? false : shape.value(text);
-              if (expected !== undefined) {
-                expect(result.error, result.error).toBeUndefined();
-                expect(result.value).toEqual(expected);
+  for (const [pairName, values] of Object.entries(VALUE_PAIRS)) {
+    for (const route of ['conditions', 'property', 'nested'] as const) {
+      for (const delimiter of DELIMITERS) {
+        const positions = values[0].split(String(delimiter)).length;
+        for (const shape of SHAPES) {
+          if (route === 'conditions' && shape.conditions === false) continue;
+          if (route === 'nested' && shape.value(values[0]) === undefined) continue;
+          for (let index = 0; index < positions; index++) {
+            it(`${pairName} ${route}: ${shape.name} over piece ${index} of split by ${JSON.stringify(delimiter)}`, async () => {
+              const node = shape.node(piece(delimiter, index));
+              const runs: Run[] = [];
+              for (const value of values) {
+                const result = await run(route, value, node);
+                const text = value.split(String(delimiter))[index]!;
+                const expected = route === 'conditions' ? false : shape.value(text);
+                if (expected !== undefined) {
+                  expect(result.error, result.error).toBeUndefined();
+                  expect(result.value).toEqual(expected);
+                }
+                expect(
+                  [...result.lines, result.error ?? ''].some((line) => line.includes(shape.prefix)),
+                  result.lines.join('\n')
+                ).toBe(true);
+                runs.push(result);
               }
-              expect(
-                [...result.lines, result.error ?? ''].some((line) => line.includes(shape.prefix)),
-                result.lines.join('\n')
-              ).toBe(true);
-              runs.push(result);
-            }
-            expect(runs[1]!.lines).toEqual(runs[0]!.lines);
-            expect(runs[1]!.error).toEqual(runs[0]!.error);
-          });
+              expect(runs[1]!.lines).toEqual(runs[0]!.lines);
+              expect(runs[1]!.error).toEqual(runs[0]!.error);
+            });
+          }
         }
       }
     }
@@ -274,7 +330,7 @@ describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
   it('control: a public parameter cut the same way does print its pieces', async () => {
     const node = piece('', 0);
     const runs: string[][] = [];
-    for (const value of VALUES) {
+    for (const value of VALUE_PAIRS['mixed']!) {
       lines.length = 0;
       const resolver = new IntrinsicFunctionResolver('us-east-1');
       const tpl = template(value);
@@ -289,5 +345,31 @@ describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
     }
     expect(runs[1]).not.toEqual(runs[0]);
     expect(runs[0]!.join('\n')).toContain('resolved to "Q"');
+  });
+
+  it('a legacy stack id select over a cut index prints no piece in its warning', async () => {
+    const node = {
+      'Fn::Select': [piece('', 0), { 'Fn::Split': [',', { Ref: 'AWS::StackId' }] }],
+    };
+    const runs: string[][] = [];
+    for (const value of VALUE_PAIRS['digits']!) {
+      const result = await run('property', value, node);
+      expect(result.lines.some((line) => line.includes('out of bounds'))).toBe(true);
+      runs.push(result.lines);
+    }
+    expect(runs[1]).toEqual(runs[0]);
+  });
+
+  it('a cut mark alone hands no bag on, so persisted state is unchanged', () => {
+    const bag = new Map<string, string>();
+    markCutSecretParameter(bag, 'P');
+    expect(carriesInheritedRedaction(bag)).toBe(false);
+  });
+
+  it("the deploy change preview masks a child parameter its parent marked cut", () => {
+    const inherited = new Map<string, string>();
+    markCutSecretParameter(inherited, 'P');
+    expect(subFloorDisplayTainted(CHILD, { P: 'Q', G: 'x' }, inherited)).toEqual(new Set(['P']));
+    expect(subFloorDisplayTainted(CHILD, { P: 'Q', G: 'x' }, new Map())).toEqual(new Set());
   });
 });
