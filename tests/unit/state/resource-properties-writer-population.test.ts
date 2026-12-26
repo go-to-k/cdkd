@@ -131,11 +131,6 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'mask',
     why: 'NOT a write: a copy with one property, to ask whether anything names what its mask hides.',
   },
-  'src/deployment/sent-output-texts.ts#shownRecord': {
-    sites: 1,
-    kind: 'mask',
-    why: 'NOT a write: an in-memory copy with the secrets shown, to compare what an output gives; it is never saved.',
-  },
   'src/deployment/respelled-reads.ts#compare': {
     sites: 1,
     kind: 'mask',

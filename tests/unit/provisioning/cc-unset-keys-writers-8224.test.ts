@@ -61,6 +61,7 @@ const LEAVES: Readonly<Record<string, string>> = {
     'puts the sent value at keys the stored read holds, so no key becomes unset (go-to-k/cdkd#9094)',
   'src/deployment/earlier-comparison.ts':
     'puts what a save writes in place of a reference text at a key the bag already holds; keys unchanged',
+  'src/deployment/respelled-reads.ts': 'masks values of the same bag; keys unchanged',
   'src/provisioning/unread-keys.ts':
     'called after the stamp: takes the keys the read could not get out of the bag and out of the list',
   'src/deployment/unsent-baseline.ts': 'a copy for the drift comparator, never saved (go-to-k/cdkd#8969)',

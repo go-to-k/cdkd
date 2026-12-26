@@ -2,29 +2,29 @@
  * An older cdkd published a value that holds a secret in the clear, and the records of today hide
  * it. The value itself is then the evidence: whether it is what the records still give.
  */
-import type { DeployEngine } from './deploy-engine.js';
-import type { CloudFormationTemplate } from '../types/resource.js';
-import type { ResourceChange, ResourceState } from '../types/state.js';
-import type { MaskedSource } from '../types/state/resource-state.js';
-import type { ResolverContext } from './intrinsic-resolver/context.js';
-import { readVersionsToCompare } from './intrinsic-resolver/getatt/rebuild-masked.js';
-import { takenFnIfArms } from './recreate-target-readers.js';
-import { referenceTokensIn } from './reference-provenance-record.js';
+import type { DeployEngine } from '../deploy-engine.js';
+import type { CloudFormationTemplate } from '../../types/resource.js';
+import type { ResourceChange, ResourceState } from '../../types/state.js';
+import type { MaskedSource } from '../../types/state/resource-state.js';
+import type { ResolverContext } from '../intrinsic-resolver/context.js';
+import { readVersionsToCompare } from '../intrinsic-resolver/getatt/rebuild-masked.js';
+import { takenFnIfArms } from '../recreate-target-readers.js';
+import { referenceTokensIn } from '../reference-provenance-record.js';
 import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
-} from './masked-property-fingerprints.js';
-import { SECRET_MASK, type RecordedSecretValues } from './secret-redaction.js';
-import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
+} from '../masked-property-fingerprints.js';
+import { SECRET_MASK, type RecordedSecretValues } from '../secret-redaction.js';
+import { dispatchedIntrinsicKeyOf } from '../secret-redaction/dispatched-intrinsic.js';
 import {
   comparableSourcesOf,
   plaintextSent,
   rebuildText,
   sameText,
   unreadReferences,
-} from './secret-redaction/masked-sources.js';
-import { withLogMuted } from '../utils/log-mute.js';
-import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
+} from '../secret-redaction/masked-sources.js';
+import { withLogMuted } from '../../utils/log-mute.js';
+import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 
 /**
  * Whether two recipes give one text, each at the secret versions it names: `undefined` where one

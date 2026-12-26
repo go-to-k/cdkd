@@ -89,7 +89,7 @@ import {
   type LateExportWatch,
   type UnmovedExport,
 } from '../../export-change-guard.js';
-import { givesSameText, sentOutputTexts } from '../../sent-output-texts.js';
+import { givesSameText, sentOutputTexts } from '../sent-output-texts.js';
 import { scanActiveConsumers } from '../../../state/active-import-consumers.js';
 import { ExportInUseError } from '../../../utils/error-handler.js';
 import type { InUseExportChange } from '../../../utils/error-handler.js';
