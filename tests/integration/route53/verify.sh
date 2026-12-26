@@ -77,10 +77,17 @@ cleanup() {
   if [ -n "${PROTECTED_RECORD_NAME:-}" ]; then
     record_protection delete "${ZONE_ID}" "${PROTECTED_RECORD_NAME}" A >/dev/null 2>&1 || true
   fi
-  if [ -n "${ZONE_ID:-}" ]; then
-    delete_kept_record "${ZONE_ID}" >/dev/null 2>&1 || true
+  # The pre-run sweep has no zone yet: take a previous run's from its state.
+  local kept_zone="${ZONE_ID:-}"
+  if [ -z "${kept_zone}" ] && [ -n "${STATE_BUCKET:-}" ]; then
+    kept_zone=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
+      | jq -r '.outputs.HostedZoneId // empty' 2>/dev/null)
+    kept_zone="${kept_zone##*/}"
+  fi
+  if [ -n "${kept_zone}" ]; then
+    delete_kept_record "${kept_zone}" >/dev/null 2>&1 || true
     # A failed run can leave the renamed record untracked too; state destroy reads a gone one as deleted.
-    delete_kept_record "${ZONE_ID}" "kept-renamed.cdkd-test-${ACCOUNT_ID}.internal." >/dev/null 2>&1 || true
+    delete_kept_record "${kept_zone}" "kept-renamed.cdkd-test-${ACCOUNT_ID}.internal." >/dev/null 2>&1 || true
   fi
   if [ -x "${LOCAL_DIST}" ] && [ -n "${STATE_BUCKET:-}" ]; then
     # `state destroy` rejects `--force`. A failed destroy must keep state, or AWS resources are
