@@ -197,7 +197,7 @@ export async function invokeCustomResourceWithRetry(
         return {
           ...cfnResponse,
           Reason:
-            `${cfnResponse.Reason ?? 'Unknown reason'} ` +
+            `${shown(cfnResponse.Reason ?? 'Unknown reason')} ` +
             `[cdkd: the reason carried no authorization wording, but the backing function's ` +
             `invocation log matched the IAM-authorization signal "${logAuthzMatch.signal}" — ` +
             `see the cdkd warning for the log line, or the function's CloudWatch log group]`,

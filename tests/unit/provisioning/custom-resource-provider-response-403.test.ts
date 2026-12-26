@@ -193,7 +193,8 @@ describe('a handler that logged the refusal and returned', () => {
       provider.SYNC_RESPONSE_TIMEOUT_MS,
       false,
       true,
-      false
+      false,
+      undefined
     );
   });
 
@@ -215,7 +216,8 @@ describe('a handler that logged the refusal and returned', () => {
       provider.asyncResponseTimeoutMs,
       true,
       false,
-      false
+      false,
+      undefined
     );
   });
 
@@ -245,7 +247,8 @@ describe('a handler that logged the refusal and returned', () => {
       provider.asyncResponseTimeoutMs,
       true,
       false,
-      false
+      false,
+      undefined
     );
   });
 

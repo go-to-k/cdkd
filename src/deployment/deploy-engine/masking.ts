@@ -83,6 +83,8 @@ export class SecretsRunState {
   perResourceResolvedType = new Map<string, string>();
   fingerprintNoEchoValues: RecordedSecretValues | undefined = undefined;
   noEchoSplitPieces: RecordedSecretValues | undefined = undefined;
+  /** Persist-safe: every NoEcho parameter value, list join and literal split piece. */
+  noEchoParameterTexts: ReadonlySet<string> | undefined = undefined;
   subFloorTainted: ReadonlySet<string> | undefined = undefined;
   preDeploySecretNamedRecords: RecordedSecretValues | undefined = undefined;
   storedNoEchoNamingValues: ReadonlyMap<string, RecordedSecretValues> = new Map();
