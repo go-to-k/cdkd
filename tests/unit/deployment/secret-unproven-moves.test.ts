@@ -39,6 +39,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
   (await import('./_held-reference-doubles.js')).kmsModule(await actual<object>())
 );
 
+import { rewriteResourceReferences } from '../../../src/analyzer/orphan-rewriter/rewrite.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { secretSplitHarness, type Harness } from './_secret-split-harness.js';
 import MAIN from './_secret-main-moves.json' with { type: 'json' };
@@ -339,5 +340,45 @@ describe('records of an older cdkd', () => {
     expect(held(h)).toBe(textOf(over(read('P', attribute)), () => given));
     await h.deploy(template as never, {}, child as never);
     expect(h.sent).toEqual([]);
+  });
+});
+
+describe('a reader of a resource that `cdkd orphan` took out of the state', () => {
+  const FORMS: Record<string, Shape> = {
+    whole: bare,
+    piece: cut('-', 0),
+    base64,
+    joined: join('db=', ';'),
+    plain: () => 'nothing',
+  };
+  const names = Object.keys(FORMS);
+  const rows = names.flatMap((from) =>
+    names.filter((to) => to !== from).flatMap((to) =>
+      ['Url', 'Value'].map((attribute) => ({ from, to, attribute }))
+    )
+  );
+  it.each(rows)('is listed and follows it: $from to $to, $attribute', async ({ from, to, attribute }) => {
+    const h = harness();
+    const template = (form: string) => ({
+      Resources: {
+        P: parameter(FORMS[form]!(REF)),
+        R: parameter(join('x', 'y')(read('P', 'Value'))),
+        Z: parameter(read('R', attribute)),
+      },
+    });
+    await h.deploy(template(from) as never);
+    const value = String(held(h));
+    const [[key, state]] = [...h.states] as [[string, never]];
+    const getAttribute = async (_: string, __: string, name: string): Promise<string> =>
+      name === 'Url' ? `https://${value}@h` : value;
+    const registry = { getProvider: () => ({ getAttribute }) };
+    const done = await rewriteResourceReferences(state, ['R'], registry as never, { force: true });
+    h.states.set(key, done.state as never);
+    const { changes } = await h.diff(template(to) as never);
+    expect(changes.get('Z')?.changeType).toBe('UPDATE');
+    await h.deploy(template(to) as never);
+    const z = (h.live.get('Z') as { Value: string }).Value;
+    expect(z).toBe(attribute === 'Url' ? `https://${held(h)}@h` : held(h));
+    expect(stateText(h)).not.toMatch(SECRET_TEXT);
   });
 });
