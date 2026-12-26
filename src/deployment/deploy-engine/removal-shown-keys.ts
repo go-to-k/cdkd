@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import type { ResourceProvider } from '../../types/resource.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   CC_TOP_LEVEL_REMOVALS,
@@ -10,6 +12,8 @@ import {
   showsMeasuredRemovedShape,
 } from '../../provisioning/cc-read-only-removal-proof.js';
 
+type UnsetSpellingReader = Pick<ResourceProvider, 'readUnsetSpellings'> | undefined;
+
 function holdsSomething(value: unknown): boolean {
   if (value === undefined || value === null || value === '') return false;
   if (Array.isArray(value)) return value.length > 0;
@@ -17,43 +21,15 @@ function holdsSomething(value: unknown): boolean {
   return true;
 }
 
-function isBlank(value: unknown): boolean {
-  return value === undefined || value === null || value === '';
-}
-
-/**
- * An SDK read spells an unset block as a placeholder (`{ Arn: '' }`). Map keys are data
- * (`{ FLAG: '' }`) and list positions shift, so only an object whose every leaf blanks a removed
- * non-empty scalar is one.
- */
-function blanksEveryLeaf(removed: unknown, read: unknown): boolean {
-  if (isBlank(read)) return !isBlank(removed) && typeof removed !== 'object';
-  if (typeof read !== 'object' || Array.isArray(read)) return false;
-  const entries = Object.entries(read as Record<string, unknown>);
-  return (
-    entries.length > 0 &&
-    typeof removed === 'object' &&
-    removed !== null &&
-    !Array.isArray(removed) &&
-    entries.every(
-      ([key, item]) =>
-        Object.hasOwn(removed, key) &&
-        blanksEveryLeaf((removed as Record<string, unknown>)[key], item)
-    )
-  );
-}
-
-function stillShows(removed: unknown, read: unknown): boolean {
-  return holdsSomething(read) && !blanksEveryLeaf(removed, read);
-}
-
 /** A key the prior record sent, this one dropped, and the read still shows not at its default. */
 function shownRemovals(
   target: ResourceState,
   prior: ResourceState | undefined,
   observed: Readonly<Record<string, unknown>>,
-  more: (name: string) => boolean
+  more: (name: string) => boolean,
+  reader: UnsetSpellingReader
 ): string[] {
+  const unset = reader?.readUnsetSpellings?.(target.resourceType) ?? {};
   const before = prior?.properties ?? {};
   const after = target.properties ?? {};
   const defaults = TOP_LEVEL_DEFAULTS.get(target.resourceType) ?? {};
@@ -63,8 +39,9 @@ function shownRemovals(
         before[name] != null &&
         !holdsOnlyReadOnlyMembers(target.resourceType, name, before[name]) &&
         after[name] == null &&
-        stillShows(before[name], observed[name]) &&
+        holdsSomething(observed[name]) &&
         !(Object.hasOwn(defaults, name) && sameUncutValue(defaults[name], observed[name])) &&
+        !(Object.hasOwn(unset, name) && isDeepStrictEqual(unset[name], observed[name])) &&
         more(name)
     )
     .sort();
@@ -73,7 +50,8 @@ function shownRemovals(
 export function stampRemovalShownKeys(
   target: ResourceState,
   prior: ResourceState | undefined,
-  observed: Readonly<Record<string, unknown>>
+  observed: Readonly<Record<string, unknown>>,
+  reader: UnsetSpellingReader
 ): void {
   const kept = CC_TOP_LEVEL_REMOVALS.get(target.resourceType) ?? {};
   const shown = shownRemovals(
@@ -82,7 +60,8 @@ export function stampRemovalShownKeys(
     observed,
     (name) =>
       !showsMeasuredRemovedShape(target.resourceType, name, observed[name]) &&
-      !(kept[name] && keepsRemovedValue(kept[name]))
+      !(kept[name] && keepsRemovedValue(kept[name])),
+    reader
   );
   if (shown.length > 0) target.ccRemovalShownKeys = shown;
   else delete target.ccRemovalShownKeys;
@@ -92,9 +71,10 @@ export function stampRemovalShownKeys(
 export function stampSdkRemovalShownKeys(
   target: ResourceState,
   prior: ResourceState | undefined,
-  observed: Readonly<Record<string, unknown>>
+  observed: Readonly<Record<string, unknown>>,
+  reader: UnsetSpellingReader
 ): void {
-  const shown = shownRemovals(target, prior, observed, () => true);
+  const shown = shownRemovals(target, prior, observed, () => true, reader);
   if (shown.length > 0) target.sdkRemovalShownKeys = shown;
   else delete target.sdkRemovalShownKeys;
 }

@@ -63,7 +63,11 @@ import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { definedAttributes } from '../attribute-map.js';
 import { withRemovalDefaults } from '../update-removal.js';
 import { removedStatementIds } from '../event-bus-statements.js';
-import { declaresNoDeadLetterQueue, sanitizeDeadLetterConfig } from './eventbridge-bus-dlq.js';
+import {
+  declaresNoDeadLetterQueue,
+  sanitizeDeadLetterConfig,
+  UNSET_DEAD_LETTER_CONFIG,
+} from './eventbridge-bus-dlq.js';
 import {
   declaredMemberDocument,
   OWN_WRITE_REREAD_DELAYS_MS,
@@ -576,6 +580,10 @@ export class EventBridgeBusProvider implements ResourceProvider {
 
   readonly getDriftReadbackKeys = busReadbackKeys;
 
+  readUnsetSpellings(): Readonly<Record<string, unknown>> {
+    return { DeadLetterConfig: UNSET_DEAD_LETTER_CONFIG };
+  }
+
   /**
    * A sibling EventBusPolicy adds statements to the same document, so settling checks only the
    * declared ones.
@@ -638,7 +646,9 @@ export class EventBridgeBusProvider implements ResourceProvider {
       if (resp.Name !== undefined) result['Name'] = resp.Name;
       result['Description'] = resp.Description ?? '';
       result['KmsKeyIdentifier'] = resp.KmsKeyIdentifier ?? '';
-      result['DeadLetterConfig'] = { Arn: resp.DeadLetterConfig?.Arn ?? '' };
+      result['DeadLetterConfig'] = resp.DeadLetterConfig?.Arn
+        ? { Arn: resp.DeadLetterConfig.Arn }
+        : { ...UNSET_DEAD_LETTER_CONFIG };
       // LogConfig is emit-when-present: a placeholder would cause spurious drift.
       if (resp.LogConfig !== undefined) {
         const lc: Record<string, unknown> = {};

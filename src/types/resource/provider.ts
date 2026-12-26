@@ -330,6 +330,12 @@ export interface ResourceProvider {
     aws: Record<string, unknown>
   ): Record<string, unknown>;
 
+  /**
+   * Top-level keys `readCurrentState` spells as a placeholder when AWS holds nothing, by that
+   * spelling. Declare only a value AWS cannot hold as set: a read equal to it is read as unset.
+   */
+  readUnsetSpellings?(resourceType: string): Readonly<Record<string, unknown>>;
+
   /** List only keys the read reports whenever set: a wrong entry reports phantom drift. */
   getDriftReadbackKeys?(
     resourceType: string,

@@ -292,14 +292,14 @@ describe('stampRemovalShownKeys (go-to-k/cdkd#8509)', () => {
   it('names a removed key the read still holds; nothing for a key never declared, read empty, or kept by design', () => {
     const prior = target(TYPE, { A: 1, B: 'b', E: 'e' });
     const t = target(TYPE, { A: 1 });
-    stampRemovalShownKeys(t, prior, { A: 1, B: 'b', E: '', D: 'default' });
+    stampRemovalShownKeys(t, prior, { A: 1, B: 'b', E: '', D: 'default' }, undefined);
     expect(t.ccRemovalShownKeys).toEqual(['B']);
     const [keptType, rows] = [...CC_TOP_LEVEL_REMOVALS].find(([, r]) =>
       Object.values(r).some((row) => row.verdict === 'kept-cfn-parity')
     )!;
     const keptKey = Object.entries(rows).find(([, row]) => row.verdict === 'kept-cfn-parity')![0];
     const k = target(keptType, {});
-    stampRemovalShownKeys(k, target(keptType, { [keptKey]: 'v' }), { [keptKey]: 'v' });
+    stampRemovalShownKeys(k, target(keptType, { [keptKey]: 'v' }), { [keptKey]: 'v' }, undefined);
     expect(k.ccRemovalShownKeys).toBeUndefined();
   });
 
@@ -312,9 +312,9 @@ describe('stampRemovalShownKeys (go-to-k/cdkd#8509)', () => {
           .map(([k]) => [t, k] as const)
       )[0]!;
     const t = target(type, {});
-    stampRemovalShownKeys(t, target(type, { [key]: true }), { [key]: false });
+    stampRemovalShownKeys(t, target(type, { [key]: true }), { [key]: false }, undefined);
     expect(t.ccRemovalShownKeys).toBeUndefined();
-    stampRemovalShownKeys(t, target(type, { [key]: true }), { [key]: true });
+    stampRemovalShownKeys(t, target(type, { [key]: true }), { [key]: true }, undefined);
     expect(t.ccRemovalShownKeys).toEqual([key]);
   });
 
@@ -323,21 +323,21 @@ describe('stampRemovalShownKeys (go-to-k/cdkd#8509)', () => {
     const type = 'AWS::Lightsail::Instance';
     const t = target(type, {});
     const prior = target(type, { Hardware: { Disks: [{ DiskName: 'd', Path: '/dev/xvdf' }] } });
-    stampRemovalShownKeys(t, prior, { Hardware: { Disks: [], CpuCount: 2, RamSizeInGb: 1 } });
+    stampRemovalShownKeys(t, prior, { Hardware: { Disks: [], CpuCount: 2, RamSizeInGb: 1 } }, undefined);
     expect(t.ccRemovalShownKeys).toBeUndefined();
-    stampRemovalShownKeys(t, prior, { Hardware: { Disks: [{ DiskName: 'd', Path: '/dev/xvdf' }], CpuCount: 2 } });
+    stampRemovalShownKeys(t, prior, { Hardware: { Disks: [{ DiskName: 'd', Path: '/dev/xvdf' }], CpuCount: 2 } }, undefined);
     expect(t.ccRemovalShownKeys).toEqual(['Hardware']);
     // A previous value holding read-only members only sent no remove.
     const location = target(type, {});
     stampRemovalShownKeys(location, target(type, { Location: { RegionName: 'us-east-1' } }), {
       Location: { RegionName: 'us-east-1', AvailabilityZone: 'us-east-1a' },
-    });
+    }, undefined);
     expect(location.ccRemovalShownKeys).toBeUndefined();
   });
 
   it('drops a stale list when nothing applies, and with no prior record', () => {
     const t = { ...target(TYPE, {}), ccRemovalShownKeys: ['Old'] };
-    stampRemovalShownKeys(t, undefined, { Old: 'x' });
+    stampRemovalShownKeys(t, undefined, { Old: 'x' }, undefined);
     expect(t.ccRemovalShownKeys).toBeUndefined();
   });
 });

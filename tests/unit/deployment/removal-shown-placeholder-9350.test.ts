@@ -1,11 +1,13 @@
 /**
  * go-to-k/cdkd#9350: an SDK read spells an unset property as a placeholder (an EventBus with no
  * dead-letter queue reads `DeadLetterConfig: { Arn: '' }`). A deploy removing the property must not
- * record that read as a removal it still showed, and `drift --revert` must revert an out-of-band
- * change of a removed key whose baseline holds nothing, on both routes.
+ * record that read as a removal it still showed, so `drift --revert` reverts an out-of-band change.
+ * Only the provider that writes the placeholder can say it means unset (`readUnsetSpellings`): an
+ * empty-valued map is configuration (`{ FLAG: '' }`), so nothing else is read as unset.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import fc from 'fast-check';
+import { isDeepStrictEqual } from 'node:util';
 import { DescribeEventBusCommand } from '@aws-sdk/client-eventbridge';
 
 const mockEventBridgeSend = vi.fn();
@@ -21,13 +23,15 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 const { EventBridgeBusProvider } = await import(
   '../../../src/provisioning/providers/eventbridge-bus-provider.js'
 );
+const { sanitizeDeadLetterConfig } = await import(
+  '../../../src/provisioning/providers/eventbridge-bus-dlq.js'
+);
 const { stampRemovalShownKeys, stampSdkRemovalShownKeys } = await import(
   '../../../src/deployment/deploy-engine/removal-shown-keys.js'
 );
 const { deploySentKeys, sentUnshownDriftKeys } = await import(
   '../../../src/cli/commands/drift/revert-deploy-sent.js'
 );
-const { computeDriftChanges } = await import('../../../src/cli/commands/drift/compare-changes.js');
 import type { DriftedOutcome } from '../../../src/cli/commands/drift/outcome.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -67,32 +71,46 @@ describe('an EventBus read after its DeadLetterConfig removal (go-to-k/cdkd#9350
     });
   });
 
-  it('records no removal its read still showed when the read spells it unset', async () => {
-    const provider = new EventBridgeBusProvider();
-    const observed = await provider.readCurrentState(NAME, 'Bus', BUS, { Name: NAME }, {
+  async function readUnsetBus(): Promise<Record<string, unknown>> {
+    const read = await new EventBridgeBusProvider().readCurrentState(NAME, 'Bus', BUS, { Name: NAME }, {
       afterOwnWrite: true,
     } as never);
-    expect((observed as Record<string, unknown>)['DeadLetterConfig']).toEqual({ Arn: '' });
+    return read as Record<string, unknown>;
+  }
+
+  it('declares exactly what its read spells for no queue, a value the API reads as no queue', async () => {
+    const provider = new EventBridgeBusProvider();
+    const declared = provider.readUnsetSpellings();
+    const read = await readUnsetBus();
+    expect(read['DeadLetterConfig']).toEqual(declared['DeadLetterConfig']);
+    expect(sanitizeDeadLetterConfig(declared['DeadLetterConfig'])).toBeUndefined();
+  });
+
+  it('records no removal its read still showed when the read spells it unset', async () => {
+    const observed = await readUnsetBus();
     const prior = busRecord({ properties: { Name: NAME, DeadLetterConfig: { Arn: QUEUE } } });
-    const target = busRecord({ observedProperties: observed as Record<string, unknown> });
-    stampSdkRemovalShownKeys(target, prior, observed as Record<string, unknown>);
+    const target = busRecord({ observedProperties: observed });
+    stampSdkRemovalShownKeys(target, prior, observed, new EventBridgeBusProvider());
     expect(target.sdkRemovalShownKeys).toBeUndefined();
+    // Without the provider's word the placeholder is read as a value, and refuses.
+    stampSdkRemovalShownKeys(target, prior, observed, undefined);
+    expect(target.sdkRemovalShownKeys).toEqual(['DeadLetterConfig']);
   });
 
   it('still records it when the read shows the removed queue', () => {
     const prior = busRecord({ properties: { Name: NAME, DeadLetterConfig: { Arn: QUEUE } } });
     const observed = { Name: NAME, DeadLetterConfig: { Arn: QUEUE } };
     const target = busRecord({ observedProperties: observed });
-    stampSdkRemovalShownKeys(target, prior, observed);
+    stampSdkRemovalShownKeys(target, prior, observed, new EventBridgeBusProvider());
     expect(target.sdkRemovalShownKeys).toEqual(['DeadLetterConfig']);
   });
 
   it('then reverts a queue attached out of band', async () => {
+    const observed = await readUnsetBus();
     const prior = busRecord({ properties: { Name: NAME, DeadLetterConfig: { Arn: QUEUE } } });
-    const observed = { Name: NAME, DeadLetterConfig: { Arn: '' } };
     const record = busRecord({ observedProperties: observed });
-    stampSdkRemovalShownKeys(record, prior, observed);
-    const aws = { Name: NAME, DeadLetterConfig: { Arn: QUEUE } };
+    stampSdkRemovalShownKeys(record, prior, observed, new EventBridgeBusProvider());
+    const aws = { ...observed, DeadLetterConfig: { Arn: QUEUE } };
     const changes = [
       { path: 'DeadLetterConfig.Arn', stateValue: '', awsValue: QUEUE },
     ] as DriftedOutcome['changes'];
@@ -100,14 +118,18 @@ describe('an EventBus read after its DeadLetterConfig removal (go-to-k/cdkd#9350
     expect(sentUnshownDriftKeys(record, outcome)).toEqual([]);
     expect(await deploySentKeys(record, outcome, {} as ResourceProvider)).toEqual([]);
   });
+});
 
-  it('keeps a removed map whose values are empty: its keys are the configuration', () => {
+describe('an empty-valued map a provider does not declare (go-to-k/cdkd#9350)', () => {
+  it('keeps a lagged read of a removed map whose values are empty: its keys are the configuration', () => {
     const lambda = 'AWS::Lambda::Function';
     const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
       [{ FLAG: '' }, { Variables: { FLAG: '' } }],
       [{ FLAG: '' }, { Variables: {} }],
-      // A lagged read of a map that lost its other entry out of band.
+      // The other entry left out of band before the deploy.
       [{ FLAG: '', OTHER: 'x' }, { Variables: { FLAG: '' } }],
+      // The value changed to '' out of band before the deploy.
+      [{ FLAG: 'x' }, { Variables: { FLAG: '' } }],
     ];
     for (const [variables, read] of cases) {
       const prior: ResourceState = {
@@ -117,19 +139,11 @@ describe('an EventBus read after its DeadLetterConfig removal (go-to-k/cdkd#9350
       };
       const observed = { Environment: read };
       const target: ResourceState = { physicalId: 'fn', resourceType: lambda, properties: {} };
-      stampSdkRemovalShownKeys(target, prior, observed);
+      stampSdkRemovalShownKeys(target, prior, observed, {});
       expect(target.sdkRemovalShownKeys).toEqual(['Environment']);
     }
   });
 });
-
-/** Independent of the code under test: some leaf is a non-empty scalar. */
-function leafHeld(value: unknown): boolean {
-  if (value === undefined || value === null || value === '') return false;
-  if (Array.isArray(value)) return value.some(leafHeld);
-  if (typeof value === 'object') return Object.values(value).some(leafHeld);
-  return true;
-}
 
 const TYPE = 'Custom::Unmodelled';
 const scalar = fc.constantFrom<unknown>('', 'x', 'y', null, 0, false);
@@ -143,121 +157,59 @@ const tree = fc.letrec<{ node: unknown }>((tie) => ({
 })).node;
 const removed = tree.filter((v) => v !== null && v !== undefined);
 
-function shallowEmpty(value: unknown): boolean {
-  return (
-    value === undefined ||
-    value === null ||
-    value === '' ||
-    (typeof value === 'object' && Object.keys(value).length === 0)
-  );
+function shallowHolds(value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
 }
 
-/** A read that lags behind the removal but lost some members out of band. */
-function pruned(value: unknown, seed: number): unknown {
-  let n = Math.abs(seed) + 1;
-  const keep = (): boolean => {
-    n = (n * 1103515245 + 12345) % 2147483648;
-    return n % 3 !== 0;
-  };
-  const walk = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.filter(keep).map(walk);
-    if (typeof v === 'object' && v !== null) {
-      return Object.fromEntries(
-        Object.entries(v)
-          .filter(keep)
-          .map(([k, x]) => [k, walk(x)])
-      );
-    }
-    return v;
-  };
-  return walk(value);
-}
-
-function holdsEmptyContainer(value: unknown): boolean {
-  if (typeof value !== 'object' || value === null) return false;
-  const items = Object.values(value);
-  return items.length === 0 || items.some(holdsEmptyContainer);
-}
-
-/** The read of an unset block: each non-empty scalar of the removed value spelled ''. */
-function placeholderOf(value: unknown): unknown {
-  if (Array.isArray(value)) return value;
-  if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(
-      Object.entries(value)
-        .filter(([, x]) => leafHeld(x))
-        .map(([k, x]) => [k, placeholderOf(x)])
-    );
-  }
-  return leafHeld(value) ? '' : value;
-}
-
-function stamped(prior: unknown, read: unknown, cc: boolean): boolean {
-  const before: ResourceState = { physicalId: 'r', resourceType: TYPE, properties: { K: prior } };
-  const target: ResourceState = {
-    physicalId: 'r',
-    resourceType: TYPE,
-    properties: {},
-    ...(cc && { provisionedBy: 'cc-api' as const }),
-  };
-  if (cc) stampRemovalShownKeys(target, before, { K: read });
-  else stampSdkRemovalShownKeys(target, before, { K: read });
-  return ((cc ? target.ccRemovalShownKeys : target.sdkRemovalShownKeys) ?? []).includes('K');
-}
-
-describe('removal notes over generated read shapes (go-to-k/cdkd#9350)', () => {
-  it('both routes note a lagged read showing any part of the removed value, or any non-empty leaf', () => {
+describe('removal notes over generated reads and declared spellings (go-to-k/cdkd#9350)', () => {
+  it('both routes note a read that holds anything, unless it is exactly the declared spelling', () => {
     fc.assert(
-      fc.property(removed, tree, fc.boolean(), fc.integer(), fc.boolean(), (prior, other, lagged, seed, cc) => {
-        const read = lagged ? pruned(prior, seed) : other;
-        if (leafHeld(read) || (lagged && !shallowEmpty(read))) {
-          expect(stamped(prior, read, cc)).toBe(true);
+      fc.property(
+        removed,
+        tree,
+        fc.option(tree, { nil: undefined }),
+        fc.boolean(),
+        fc.boolean(),
+        (prior, other, declared, echo, cc) => {
+          const read = echo && declared !== undefined ? structuredClone(declared) : other;
+          const reader = declared === undefined ? undefined : { readUnsetSpellings: () => ({ K: declared }) };
+          const before: ResourceState = { physicalId: 'r', resourceType: TYPE, properties: { K: prior } };
+          const target: ResourceState = {
+            physicalId: 'r',
+            resourceType: TYPE,
+            properties: {},
+            ...(cc && { provisionedBy: 'cc-api' as const }),
+          };
+          if (cc) stampRemovalShownKeys(target, before, { K: read }, reader);
+          else stampSdkRemovalShownKeys(target, before, { K: read }, reader);
+          const listed = (cc ? target.ccRemovalShownKeys : target.sdkRemovalShownKeys) ?? [];
+          const spelledUnset = declared !== undefined && isDeepStrictEqual(read, declared);
+          expect(listed.includes('K')).toBe(shallowHolds(read) && !spelledUnset);
         }
-      }),
+      ),
       { numRuns: 1000 }
     );
   });
 
-  it('neither route notes a placeholder blanking each non-empty scalar of the removed value', () => {
+  it('a spelling declared for another type or key reads nothing as unset', () => {
     fc.assert(
-      fc.property(removed, fc.boolean(), (prior, cc) => {
-        const read = placeholderOf(prior);
-        if (!shallowEmpty(read) && !holdsEmptyContainer(read) && !JSON.stringify(read).includes('[')) {
-          expect(stamped(prior, read, cc)).toBe(false);
-        }
-      }),
-      { numRuns: 1000 }
-    );
-  });
-
-  it('a revert after the capture refuses the key exactly when the capture noted it', async () => {
-    await fc.assert(
-      fc.asyncProperty(removed, tree, tree, fc.boolean(), async (prior, read, live, cc) => {
+      fc.property(removed, tree, fc.boolean(), (prior, read, cc) => {
+        const reader = {
+          readUnsetSpellings: (type: string) => (type === TYPE ? { Other: read } : { K: read }),
+        };
         const before: ResourceState = { physicalId: 'r', resourceType: TYPE, properties: { K: prior } };
-        const record: ResourceState = {
+        const target: ResourceState = {
           physicalId: 'r',
           resourceType: TYPE,
           properties: {},
-          observedProperties: { K: read },
           ...(cc && { provisionedBy: 'cc-api' as const }),
         };
-        if (cc) stampRemovalShownKeys(record, before, { K: read });
-        else stampSdkRemovalShownKeys(record, before, { K: read });
-        const noted = ((cc ? record.ccRemovalShownKeys : record.sdkRemovalShownKeys) ?? []).length > 0;
-        const aws = { K: live };
-        const changes = await computeDriftChanges({
-          resource: record,
-          logicalId: 'R',
-          provider: {} as ResourceProvider,
-          comparisonBaseline: record.observedProperties!,
-          aws,
-          resolvePrincipalUniqueId: async () => undefined,
-        });
-        const outcome = outcomeOf(record, changes, aws);
-        const refused =
-          sentUnshownDriftKeys(record, outcome).includes('K') ||
-          (await deploySentKeys(record, outcome, {} as ResourceProvider)).includes('K');
-        expect(refused).toBe(changes.length > 0 && noted);
+        if (cc) stampRemovalShownKeys(target, before, { K: read }, reader);
+        else stampSdkRemovalShownKeys(target, before, { K: read }, reader);
+        const listed = (cc ? target.ccRemovalShownKeys : target.sdkRemovalShownKeys) ?? [];
+        expect(listed.includes('K')).toBe(shallowHolds(read));
       }),
       { numRuns: 500 }
     );

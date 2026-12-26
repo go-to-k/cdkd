@@ -380,14 +380,14 @@ export class ObservedCapture {
         }
         const leaves = leavesInOrderOf(target.observedProperties, before);
         if (leaves.length > 0) target.observedMaskedLeaves = leaves;
+        const route = stampProviderOf(this.deps.providerRegistry, target);
         if (sent !== undefined && recapturedFrom === undefined) {
           if (target.provisionedBy === 'cc-api') {
             target.ccReadModelOmittedKeys = readModelOmittedKeys(sent, observed, target.properties);
-            stampRemovalShownKeys(target, prior, observed);
-          } else stampSdkRemovalShownKeys(target, prior, observed);
+            stampRemovalShownKeys(target, prior, observed, route?.provider);
+          } else stampSdkRemovalShownKeys(target, prior, observed, route?.provider);
         }
         if (recapturedFrom === undefined) {
-          const route = stampProviderOf(this.deps.providerRegistry, target);
           stampCcUnsetKeysAtCapture(target, route?.provider, route?.provisionedBy);
           stampUndeclaredWrittenKeys(
             target,
