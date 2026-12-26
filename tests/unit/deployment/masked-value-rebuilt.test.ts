@@ -332,3 +332,61 @@ describe('a value stored masked is rebuilt for its readers', () => {
     }
   });
 });
+
+describe('`cdkd rollback` in a later process', () => {
+  const cases = (['parameter', 'readback', 'nested'] as const).flatMap((producer) =>
+    (['Equal', 'Combo'] as const).flatMap((form) =>
+      (['ours', 'older'] as const).flatMap((record) =>
+        [true, false].map((moved) => ({ producer, form, record, moved }))
+      )
+    )
+  );
+  it.each(cases)(
+    '$producer $form, record $record, the masked property moved $moved: the reader is put back',
+    async ({ producer, form, record, moved }) => {
+      STORE.current = 1;
+      STORE.gone = false;
+      const row: Row = {
+        producer,
+        form,
+        given: 'piece',
+        read: 'whole',
+        edit: 'reader',
+        rotated: false,
+        gone: false,
+        record,
+      };
+      const h = secretSplitHarness();
+      h.readsBack = true;
+      h.echo = (properties) => {
+        const sent = properties['Value'] ?? properties['Pass'];
+        return typeof sent === 'string' ? { ...properties, ...returned(sent) } : properties;
+      };
+      expect((await deployed(h, templates(row))).error).toBe('');
+      if (record === 'older') asOlder(h, row);
+      const before = structuredClone(h.live.get('R'));
+
+      const [root, child] = structuredClone(templates(row, { reader: 'b' }));
+      const { R } = root.Resources as Record<string, { Properties: Record<string, unknown> }>;
+      const value = R!.Properties['Value'];
+      if (moved) R!.Properties['Value'] = { 'Fn::Join': ['/', ['moved', value]] };
+      const failing = { Type: 'AWS::SSM::Parameter', DependsOn: ['R'], Properties: { Value: 'x' } };
+      (root.Resources as Record<string, unknown>)['Failing'] = failing;
+      h.refused.add('Failing');
+      await expect(h.deploy(root, { noRollback: true }, child)).rejects.toThrow();
+      const sent = h.live.get('R')!;
+      expect(sent['Description']).toBe('b');
+
+      PRINTED.length = 0;
+      await h.rollback();
+      // An older record masked by that cdkd has no source: what AWS holds stays, and is named.
+      const kept = record === 'older' && producer !== 'nested' && form === 'Equal' && moved;
+      expect(h.live.get('R')).toEqual(kept ? { ...before, Value: sent['Value'] } : before);
+      expect(PRINTED.some((line) => line.includes('the value AWS holds now'))).toBe(
+        kept || (record === 'older' && producer !== 'nested' && form === 'Equal')
+      );
+      expect(PRINTED.join('\n')).not.toMatch(SECRET_TEXT);
+      if (record === 'ours') expect(JSON.stringify([...h.states])).not.toMatch(SECRET_TEXT);
+    }
+  );
+});

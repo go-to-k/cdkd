@@ -5,6 +5,7 @@ import {
 } from '../../secret-redaction/masked-sources.js';
 import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
 import { valueAtCoordinate } from '../../secret-redaction.js';
+import { withAddedMasksListed } from '../../secret-redaction/derived-secret-leaves.js';
 import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
@@ -113,6 +114,10 @@ export async function provisionCreateUpdateNode(
   const previousState = currentState.resources[logicalId]
     ? withoutVersionAttestation({ ...currentState.resources[logicalId] })
     : undefined;
+  const recordedProperties = { properties: { ...previousState?.properties } };
+  /** The update masks an older record in place; only a listed mask is put back by a rollback. */
+  const journaledPrevious = (): ResourceState | undefined =>
+    previousState && withAddedMasksListed(recordedProperties, previousState);
 
   if (change.changeType === 'UPDATE') startedUpdates.add(logicalId);
   let settle!: (ok: boolean) => void;
@@ -326,7 +331,7 @@ export async function provisionCreateUpdateNode(
           extractTemplateAttributes(template, logicalId).deletionPolicy
         ),
       }),
-      ...(previousState && { previousState }),
+      ...(previousState && { previousState: journaledPrevious()! }),
       physicalId: createdId ?? statePhysicalId,
       ...(createdId !== undefined && {
         physicalIdRecoveredFromError: true,
@@ -478,7 +483,7 @@ export async function provisionCreateUpdateNode(
     changeType: change.changeType as 'CREATE' | 'UPDATE',
     resourceType: change.resourceType,
     provisionedBy: newResources[logicalId]?.provisionedBy ?? previousState?.provisionedBy,
-    previousState,
+    previousState: journaledPrevious(),
     physicalId: newResources[logicalId]?.physicalId,
     properties: newResources[logicalId]?.properties,
     // Set on every UPDATE, false included: an absent field means an old journal and triggers the

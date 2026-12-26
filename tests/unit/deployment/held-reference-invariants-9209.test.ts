@@ -314,8 +314,9 @@ describe.each(MOVES)('%s', (move) => {
         (move === 'its own value' && text !== 'public' && !level.includes('base64')) ||
         (move === 'rotation' && text !== 'public' && level === 'given an output of a sibling'));
     // A value that the record proves is the one sent needs no replacement.
-    const mayPass = move === 'its own value' && level.includes('base64');
-    const stopped = refused || (mayPass && REFUSED.test(second.error));
+    const mayPass =
+      move === 'its own value' && (level.includes('base64') || text === 'short and mixed');
+    const stopped = (refused && !mayPass) || (mayPass && REFUSED.test(second.error));
     if (stopped) {
       expect(second.error).toMatch(REFUSED);
       expect(second.sent).toEqual([]);

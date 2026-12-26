@@ -208,15 +208,15 @@ things are outside its reach:
   properties cdkd recorded at the last deploy. cdkd does not read the live
   resource first. If someone edited the resource in the console before the
   failed deploy, that edit is not restored.
-- **A secret value state holds only as `***`.** State never holds the earlier
-  value of a piece of a secret or of a `NoEcho` value, so the rollback puts back
-  everything else of the property and leaves that part at what AWS holds now. A
-  warning names the property, and the next deploy sends the value the template
-  asks for. Where it cannot read the value again it sends nothing to that
-  resource, says so, and says it on every deploy until the value can be read. A
-  value an access key or a `NoEcho` attribute gives only once is refused where
-  the resource has another change to send. Where AWS does not return the property, the rollback changes nothing in
-  that resource, names it and exits `2`.
+- **A `NoEcho` value, which state holds only as `***`.** A piece of a secret is
+  built again from the `{{resolve:...}}` reference recorded beside the mask.
+  Where no reference gives the earlier value (a `NoEcho` value, or a record from
+  an older cdkd), the rollback puts back everything else of the property and
+  leaves that part at what AWS holds now. A warning names the property, and the
+  next deploy sends the value the template asks for. Where that deploy cannot
+  build the value either, it leaves the resource and names it on every run, or
+  refuses it where you changed it. Where AWS does not return the property, the
+  rollback changes nothing in that resource, names it and exits `2`.
 - **A setting only the failed deploy declared, where AWS had none before.** Many
   AWS APIs keep a value an update leaves out, so sending the previous template
   does not clear a setting the failed deploy added. cdkd puts back the value AWS

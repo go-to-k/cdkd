@@ -1650,7 +1650,7 @@ if [[ "${DEPLOY_2D_OUT}" != *"UPDATE: PieceReader ("* ]]; then
   exit 1
 fi
 if grep -F "UPDATE: " <<<"${DEPLOY_2D_OUT}" | grep -vE 'UPDATE: (PieceReader|Child) \(' | grep -q .; then
-  echo "FAIL: running the child for its output planned an update of another resource (issue #9160)" >&2
+  echo "FAIL: the edit of a reader of a nested output planned an update of another resource (issue #9160)" >&2
   exit 1
 fi
 assert_eq "the child's resources kept their versions" "$(colon_version)" "${PIECE_COLON_VERSION}"
@@ -1712,19 +1712,13 @@ if [ "$(piece_live Version)" = "${PIECE_VERSION}" ]; then
   diag_output "${PIECE_OUT}"
   exit 1
 fi
-if [ "$(piece_live Value)" != "${PIECE_TAIL_VALUE}" ]; then
-  if ! grep -qF 'PieceReader restored except for a secret; Value keeps the value AWS holds now' <<<"${PIECE_OUT}"; then
-    echo "FAIL: AWS holds the new value, and the rollback does not say so (issue #9160)" >&2
-    diag_output "${PIECE_OUT}"
-    exit 1
-  fi
-  PIECE_MARK="$(aws s3 cp "s3://${STATE_BUCKET}/${PARENT_KEY}" - | jq -c '.resources.PieceReader.secretResends.Value // empty')"
-  if [ -z "${PIECE_MARK}" ]; then
-    echo "FAIL: AWS holds the new value, and the record of PieceReader does not say so (issue #9160)" >&2
-    exit 1
-  fi
+if [ "$(piece_live Value)" != "${PIECE_TAIL_VALUE}" ] ||
+  ! grep -qF 'PieceReader restored successfully' <<<"${PIECE_OUT}"; then
+  echo "FAIL: the rollback did not send the earlier piece again (issue #9160)" >&2
+  diag_output "${PIECE_OUT}"
+  exit 1
 fi
-deploy_2d "${PIECE_BASE_MODE},piece-edit" "the earlier template after the rollback that left the new value"
+deploy_2d "${PIECE_BASE_MODE},piece-edit" "the earlier template after the rollback"
 piece_assert "after deploying the earlier template again" "edited"
 
 echo "==> Phase 3: destroy"

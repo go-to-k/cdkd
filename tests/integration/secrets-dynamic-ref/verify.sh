@@ -2572,8 +2572,8 @@ fi
 echo_assert_state "state.json after the rollback of a piece's reader"
 echo "    OK: a failed deploy rolled the reader of a piece back to the real value (#9160)"
 
-# A separate rollback has only the journal, which must not hold the piece: it reads the value back
-# from AWS, where this deploy did not change it.
+# A separate rollback has only the journal, which must not hold the piece: it builds the value
+# again from the reference recorded beside the mask.
 echo_deploy_fails "the --no-rollback deploy that fails after EchoPiece" fail-piece --no-rollback
 if [ "$(echo_live_description piece)" != "failed" ]; then
   echo "FAIL: premise: the --no-rollback deploy did not leave EchoPiece updated (issue #9160)" >&2
@@ -2587,7 +2587,8 @@ ECHO_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCK
 ECHO_RC=$?
 set -e
 echo_no_leak "the output of 'cdkd rollback'" "${ECHO_OUT}"
-if [ "${ECHO_RC}" -ne 0 ] || [[ "${ECHO_OUT}" != *"EchoPiece restored successfully; Value keeps the value AWS holds now"* ]]; then
+if [ "${ECHO_RC}" -ne 0 ] || [[ "${ECHO_OUT}" != *"EchoPiece restored successfully"* ]] ||
+  [[ "${ECHO_OUT}" == *"the value AWS holds now"* ]]; then
   echo "FAIL: a separate rollback did not put the reader of a piece back (exit ${ECHO_RC}, issue #9160)" >&2
   echo_diag "${ECHO_OUT}"
   exit 1
