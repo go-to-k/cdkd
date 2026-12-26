@@ -39,7 +39,16 @@ import {
   sameText,
 } from './secret-redaction/masked-sources.js';
 import { referenceTokensIn } from './reference-provenance-record.js';
-import { cutsPastTheFirst, partsMove, partsOf } from './moved-source-reads.js';
+import {
+  attributeParts,
+  builtParts,
+  cutsPastTheFirst,
+  holdsSecretPart,
+  partsMove,
+  partsOf,
+  writtenParts,
+} from './moved-source-reads.js';
+import { recordedAttribute } from './nested-output-reads.js';
 import type { ResourceChange, StackState } from '../types/state.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import {
@@ -338,12 +347,37 @@ async function valueMayChange(
     desired = undefined;
   }
   if (hidesPublished(desired, publishedValue, read)) {
+    // Public text beside a secret, judged like any text that the records show.
+    const inputs = { records: resources ?? {} };
+    const built = builtParts(read, inputs);
+    const cutsSecret = holdsSecretPart(writtenParts(read, inputs) ?? []);
+    if (built && cutsSecret && !holdsSecretPart(built) && built.join('') === publishedValue) {
+      compared.equal = true;
+      return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
+    }
     const sent = await sentTexts?.(read, refs.keys());
     if (sent?.has(publishedValue)) {
       compared.equal = true;
       return readsUpdatedCustomResource ? 'deferred' : 'unchanged';
     }
     if (sent !== undefined && !touchesChangedResource) {
+      // It would be published with a mask inside its text, and nothing could rebuild it.
+      const records = resources ?? {};
+      const unsourced = [...refs].some(([id, reads]) =>
+        [...reads].some(
+          (name) =>
+            mentionsMask(Object.hasOwn(records, id) && recordedAttribute(records[id]!, name)) &&
+            attributeParts(records, id, name) === undefined
+        )
+      );
+      if (
+        unsourced &&
+        typeof desired === 'string' &&
+        !isMaskLeaf(desired) &&
+        !onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)
+      ) {
+        return 'changed';
+      }
       compared.unproven = 'clear';
       return 'unchanged';
     }
@@ -473,7 +507,8 @@ export async function findChangedDeferredExports(
   /** The records after the updates. */
   resources?: StackState['resources'],
   /** What this run built a value that holds a secret from. */
-  sourceOfValue?: (value: string) => MaskedSource | undefined
+  sourceOfValue?: (value: string) => MaskedSource | undefined,
+  givesSameText?: Parameters<typeof findAffectedExports>[0]['givesSameText']
 ): Promise<AffectedExport[]> {
   const changed: AffectedExport[] = [];
   for (const entry of deferred) {
@@ -488,9 +523,13 @@ export async function findChangedDeferredExports(
       }
       const source = typeof value === 'string' ? sourceOfValue?.(value) : undefined;
       const now = source === undefined ? undefined : partsOf(source);
+      // A cut of a value that holds a secret may give public text, which has no source.
       const same =
-        now !== undefined &&
-        (partsMove(now, entry.parts) === 'same' || sameText([...now], [...entry.parts]) === true);
+        (now !== undefined && partsMove(now, entry.parts) === 'same') ||
+        (typeof value === 'string' &&
+          !mentionsMask(value) &&
+          (sameText(value, [...entry.parts]) ?? (await givesSameText?.([value], entry.parts))) ===
+            true);
       if (!same) {
         const { exportName, upstreamOnly } = entry;
         changed.push({ exportName, reason: 'changed', ...(upstreamOnly && { upstreamOnly }) });

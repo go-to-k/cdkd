@@ -677,7 +677,7 @@ export async function replayFailedOperationsUnbound(
             stackName,
           });
           const resolvedProps = noEcho.desired;
-          refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
+          refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert, sending);
           const resolvedPrevious = noEcho.onPreviousSide(
             await resolveReplayProps(
               attemptedBag ?? current.properties,

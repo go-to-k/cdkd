@@ -184,7 +184,7 @@ export async function recreateFailedReplacedDeleted(
     ...replayCreateBags(oldType, resolvedPrevProps),
   });
   refuseMarkedNoEchoRecreate(resolvedPrevProps, noEchoLeavesOf(prev), op.logicalId);
-  refuseMaskedReplayBaseline(resolvedPrevProps, op.logicalId);
+  refuseMaskedReplayBaseline(resolvedPrevProps, op.logicalId, [], prev);
   // Use the prefix flag and name generation the OLD resource was created under; some types derive
   // even explicit names from it.
   const inOriginalPrefix = replayPrefixScope(

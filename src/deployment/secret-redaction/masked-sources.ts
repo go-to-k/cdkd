@@ -98,8 +98,18 @@ export function noteSplitSources(
   if (sources.size === 0 || delimiter === '' || pieces.length < 2) return;
   // The template may spell a delimiter that the secret holds; one from a secret is not recorded.
   if (doubtful(delimiter, [], secrets)) return;
-  const source = sourceOf(text, secrets);
+  const known = sourceOf(text, secrets);
+  const source = known ?? publicSourceOf(text, secrets);
   if (source === undefined || typeof source === 'string') return;
+  if (known === undefined) {
+    // Every piece of public text is public.
+    pieces.forEach((piece, index) => {
+      if (typeof piece === 'string' && piece !== '') {
+        publicCuts.set(piece, { cut: [delimiter, index], of: source });
+      }
+    });
+    return;
+  }
   const literals = Array.isArray(source) ? source.filter((part) => typeof part === 'string') : [];
   pieces.forEach((piece, index) => {
     if (typeof piece !== 'string') return;
@@ -120,6 +130,9 @@ export function noteBase64Source(
   const source = sourceOf(text, secrets);
   if (source !== undefined && typeof source !== 'string') {
     noteSecretSource(encoded, { base64: source });
+  } else if (source === undefined) {
+    const cut = publicSourceOf(text, secrets);
+    if (cut !== undefined && encoded !== '') publicCuts.set(encoded, { base64: cut });
   }
 }
 
@@ -258,6 +271,23 @@ export function comparableSourceOf(
   text: string,
   secrets: RecordedSecretValues
 ): MaskedSource | undefined {
+  return composedSourceOf(text, secrets, false);
+}
+
+/** What rebuilds public text made with a public cut. */
+function publicSourceOf(text: string, secrets: RecordedSecretValues): MaskedSource | undefined {
+  if (publicCuts.size === 0) return undefined;
+  const source = publicCuts.get(text) ?? composedSourceOf(text, secrets, true);
+  return source === undefined || typeof source === 'string' || isWithheld(source)
+    ? undefined
+    : source;
+}
+
+function composedSourceOf(
+  text: string,
+  secrets: RecordedSecretValues,
+  withCuts: boolean
+): MaskedSource | undefined {
   const known = sources.get(text);
   if (known !== undefined) return known;
   if (text.includes(SECRET_MASK)) return undefined;
@@ -266,8 +296,13 @@ export function comparableSourceOf(
       return undefined;
     }
   }
-  const candidates = [...sources.keys()]
-    .filter((piece) => piece.length >= MIN_NEEDLE_LENGTH && text.includes(piece))
+  const cuts = withCuts ? publicCuts : new Map<string, MaskedSource>();
+  const candidates = [...new Set([...sources.keys(), ...cuts.keys()])]
+    .filter(
+      (piece) =>
+        text.includes(piece) &&
+        (piece.length >= MIN_NEEDLE_LENGTH || (cuts.has(piece) && hasWordCharacter(piece)))
+    )
     .sort((a, b) => b.length - a.length);
   const parts: MaskedSource[] = [];
   let literal = '';
@@ -283,7 +318,7 @@ export function comparableSourceOf(
       continue;
     }
     flush();
-    parts.push(encoded?.source ?? sources.get(piece!)!);
+    parts.push(encoded?.source ?? sources.get(piece!) ?? cuts.get(piece!)!);
     at += encoded?.length ?? piece!.length;
   }
   flush();
@@ -475,7 +510,7 @@ export function withMaskedSources<T extends Attributed>(
     const source =
       known ??
       (typeof value === 'string'
-        ? (publicCuts.get(value) ?? comparableSourceOf(value, secrets))
+        ? (publicSourceOf(value, secrets) ?? comparableSourceOf(value, secrets))
         : undefined);
     if (source === undefined) continue;
     if (typeof value === 'string' && known !== undefined && !carried && !referenced) {

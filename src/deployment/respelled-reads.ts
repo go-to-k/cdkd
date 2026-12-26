@@ -16,6 +16,7 @@ import { redactForState, SECRET_MASK, type RecordedSecretValues } from './secret
 import { withSecretResends } from './secret-resends.js';
 import {
   comparableSourceOf,
+  isRecordable,
   maskedSourcesOf,
   rebuildableLeaves,
   withMaskedSources,
@@ -27,6 +28,7 @@ import {
   holdsSecretPart,
   propertyParts,
   secretsRead,
+  writtenParts,
 } from './moved-source-reads.js';
 import { withAddedMasksListed } from './secret-redaction/derived-secret-leaves.js';
 import { MIN_NEEDLE_LENGTH } from './secret-redaction/rules.js';
@@ -181,14 +183,18 @@ async function compare(
   if (hides(stored) && !(mentionsMask(shown) && referenceTokensIn(shown).size === 0)) {
     return 'other';
   }
-  const built = builtParts(node, {
-    records: input.resources,
-    outputs: await outputsRead(input, node),
-  });
+  const inputs = { records: input.resources, outputs: await outputsRead(input, node) };
+  const built = builtParts(node, inputs);
   if (built !== undefined && !holdsSecretPart(built)) {
     // Public text cut from a secret: the producer hides it, and so does the plan.
     if (built.join('') !== stored || !readsAcrossStacks(node)) return 'other';
     await respell(input, logicalId, key, node, { value: stored, secrets: new Map() }, shown);
+    // Without what it is built from, the next move of the text is not seen.
+    const record = input.resources[logicalId]!;
+    const source = [...(writtenParts(node, inputs) ?? [])];
+    if (mentionsMask(shown) && isRecordable(source, new Map())) {
+      input.resources[logicalId] = withPropertySource(record, key, source);
+    }
     return 'same';
   }
   const now = await input.read?.(structuredClone(node)).catch(() => undefined);
@@ -228,7 +234,11 @@ async function compare(
       ? ['the version of the secret it was built from', 'edit the property in the template']
       : [
           'what it was built from',
-          'change a property of the resource that its stack reads it from, and deploy that stack',
+          `change a property of the resource that its stack reads it from, and deploy ${
+            JSON.stringify(node).includes('"Fn::ImportValue"')
+              ? 'that stack and this one in one command'
+              : 'that stack'
+          }`,
         ];
   input.warn(
     safeMsg`${logicalId}: ${key} reads a value that holds a secret. An older cdkd recorded the value itself, and ${unread} cannot be read any more, so it is treated as unchanged and not sent. To send the value of today, ${wayOut}.`
@@ -246,18 +256,22 @@ async function compare(
   // doubt: the record no longer shows the value sent.
   input.resources[logicalId] =
     built !== undefined && shown === SECRET_MASK
-      ? ({
-          ...next,
-          maskedSources: [
-            ...maskedSourcesOf(next).filter(
-              ({ path }) => path[0] !== 'properties' || path[1] !== key
-            ),
-            { path: ['properties', key], source: [...built] },
-          ],
-        } as ResourceState)
+      ? withPropertySource(next, key, [...built])
       : withSecretResends(next, new Map([[key, { move: 'unknown' }]]));
   return 'same';
 }
+
+const withPropertySource = (
+  record: ResourceState,
+  key: string,
+  source: MaskedSource
+): ResourceState => ({
+  ...record,
+  maskedSources: [
+    ...maskedSourcesOf(record).filter(({ path }) => path[0] !== 'properties' || path[1] !== key),
+    { path: ['properties', key], source },
+  ],
+});
 
 /**
  * The value read now is the one the reader was sent, so each masked attribute it was built from is

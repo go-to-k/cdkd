@@ -45,7 +45,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     why: 'the value read for the comparison: a hit means that it could not be read, and the reader is named and not sent',
   },
   'src/deployment/respelled-reads.ts#compare#mentionsMask(shown)': {
-    count: 2,
+    count: 3,
     why: 'a hit lets a record in clear be compared with a producer that is masked now, and records what the mask is built from; the answer only masks the record or sends it',
   },
   'src/deployment/respelled-reads.ts#hidden#mentionsMask(spelled)': {
@@ -55,6 +55,18 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   'src/deployment/respelled-reads.ts#respell#mentionsMask(spelled)': {
     count: 1,
     why: 'a hit records what the masked value is built from beside it; it never unmasks',
+  },
+  'src/deployment/rollback-executor/replay-props.ts#hidesTextInside#mentionsMask(text)': {
+    count: 1,
+    why: 'a hit refuses to send a mask that stands inside longer text',
+  },
+  'src/deployment/rollback-executor/replay-props.ts#hidesTextInside#holdsMaskLeaf(text)': {
+    count: 1,
+    why: 'a whole mask is left to the refusal that names its causes',
+  },
+  'src/deployment/intrinsic-resolver/getatt/secrecy.ts#noteAttributeSecrecy#mentionsMask(value)': {
+    count: 1,
+    why: 'a hit lists the read of a nested output as redacted, and its reader is refused by name',
   },
   'src/deployment/rollback-executor/replay-props.ts#walk#mentionsMask(v)': {
     count: 1,

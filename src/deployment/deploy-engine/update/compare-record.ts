@@ -92,7 +92,7 @@ import { maskedReferenceTokens } from '../../secret-redaction/derived-secret-lea
 import { referenceProvenanceOf } from '../../reference-provenance-record.js';
 import { suppliesSentReader } from '../owed-readers.js';
 import { withUnreadComposedLeaves } from './unread-composed.js';
-import { maskedSourcesOf, sourceOf } from '../../secret-redaction/masked-sources.js';
+import { maskedSourcesOf, sameText, sourceOf } from '../../secret-redaction/masked-sources.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -446,8 +446,11 @@ export async function compareWithRecord(
     if (valueAtCoordinate(asRecorded, [key, ...path]) === plaintext) return true;
     const at = JSON.stringify(['properties', key, ...path]);
     const held = maskedSourcesOf(currentResource).find((e) => JSON.stringify(e.path) === at);
-    const now = held && sourceOf(plaintext, updateSecrets);
-    return now !== undefined && JSON.stringify(now) === JSON.stringify(held!.source);
+    if (held === undefined) return false;
+    const now = sourceOf(plaintext, updateSecrets);
+    // A cut may give public text, which has no source.
+    if (now === undefined) return sameText(plaintext, held.source) === true;
+    return JSON.stringify(now) === JSON.stringify(held.source);
   };
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
     const leaves = freshNoEchoLeafPositions(resolvedProps[key], updateSecrets, 'other');

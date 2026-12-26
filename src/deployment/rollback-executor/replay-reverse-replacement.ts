@@ -313,7 +313,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   const resolvedPrevProps =
     (await resolveReplayProps(prev.properties, resolver, secrets, ctx, op.logicalId, prev)) ?? {};
   refuseMarkedNoEchoRecreate(resolvedPrevProps, noEchoLeavesOf(prev), op.logicalId);
-  refuseMaskedReplayBaseline(resolvedPrevProps, op.logicalId);
+  refuseMaskedReplayBaseline(resolvedPrevProps, op.logicalId, [], prev);
   opMasker.addNamed({
     resourceType: oldType,
     properties: resolvedPrevProps,

@@ -533,7 +533,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     stackName,
   });
   const resolvedProps = noEcho.desired;
-  refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert);
+  refuseMaskedReplayBaseline(resolvedProps, op.logicalId, noEcho.inert, sending);
   const currentProps = noEcho.onPreviousSide(
     await resolveReplayProps(current.properties, resolver, secrets, ctx, op.logicalId, current)
   );

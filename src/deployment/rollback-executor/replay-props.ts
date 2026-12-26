@@ -35,10 +35,13 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import {
+  comparableSourcesOf,
   maskedSourceAt,
   noteSecretSource,
   rebuildText,
 } from '../secret-redaction/masked-sources.js';
+import { valueAtCoordinate } from '../secret-redaction/noecho-leaves.js';
+import { secretResendOf } from '../secret-resends.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
 import {
   ReplayResolvers,
@@ -341,6 +344,21 @@ class ReplayPins {
   }
 }
 
+/** Whether `props` holds the mask inside longer text where `record` hides one, not the user's own. */
+function hidesTextInside(
+  props: Record<string, unknown>,
+  record: ResourceState | undefined
+): boolean {
+  const hidden = comparableSourcesOf(record ?? {}).flatMap(({ path: [bag, ...at] }) =>
+    bag === 'properties' ? [at] : []
+  );
+  const marked = Object.keys(props).filter((key) => secretResendOf(record, key) !== undefined);
+  return [...hidden, ...marked.map((key) => [key])].some((at) => {
+    const text = valueAtCoordinate(props, at);
+    return mentionsMask(text) && !holdsMaskLeaf(text);
+  });
+}
+
 /**
  * Call on the written bag only; a mask in `previousProperties` is harmless and must not block the
  * rollback.
@@ -348,10 +366,14 @@ class ReplayPins {
 export function refuseMaskedReplayBaseline(
   props: Record<string, unknown> | undefined,
   logicalId: string,
-  inert: readonly NoEchoCoordinate[] = []
+  inert: readonly NoEchoCoordinate[] = [],
+  record?: ResourceState
 ): void {
-  if (props === undefined || !holdsMaskLeaf(props)) return;
-  if (inert.length > 0 && masksOnlyAt(props, inert)) return;
+  if (props === undefined) return;
+  if (!hidesTextInside(props, record)) {
+    if (!holdsMaskLeaf(props)) return;
+    if (inert.length > 0 && masksOnlyAt(props, inert)) return;
+  }
   throw new CdkdError(
     `Cannot roll ${shownLogicalId(logicalId)} back: its recorded baseline holds the redaction mask ` +
       `('${SECRET_MASK}'), so cdkd would write that literal to the live resource. There are ` +

@@ -1,5 +1,6 @@
 import {
   holdsMaskLeaf,
+  mentionsMask,
   mentionsDynamicReference,
 } from '../../secret-redaction/recorded-secrecy.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
@@ -73,13 +74,13 @@ export async function reresolveCrossStackValue(
       region: producerOutput.region || resolver.resolverRegion || '',
       outputKey: producerOutput.outputKey,
       carriesToken: carriesDynamicReference(value),
-      masked: holdsMaskLeaf(value),
+      masked: mentionsMask(value),
       ...(producerOutput.state !== undefined && { state: producerOutput.state }),
     });
   }
   // Must run before the `carriesDynamicReference` return: the mask is not a dynamic reference and
-  // would reach AWS as `***`.
-  if (holdsMaskLeaf(value)) {
+  // would reach AWS as `***`. The mask may stand inside longer text.
+  if (mentionsMask(value)) {
     const recovered =
       producerOutput === undefined || producerOutput.crossAccount === true
         ? undefined

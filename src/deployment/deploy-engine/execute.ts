@@ -1,3 +1,4 @@
+import type { ResolverContext } from '../intrinsic-resolver/context.js';
 import { preRollbackStateOf } from './execute/pre-rollback-state.js';
 import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { LeftoverRun } from './create-over-leftover.js';
@@ -403,23 +404,23 @@ async function executeDeploymentBody(
     await engine.importRecheck.settle(stackName, false);
 
     // Must stay inside this `try` and before any DELETE, so a refusal can still be rolled back.
+    const outputsContext = (): ResolverContext =>
+      engine.outputsDeps().buildResolverContext(
+        {
+          template,
+          resources: newResources,
+          ...(parameterValues && { parameters: parameterValues }),
+          ...(conditions && { conditions }),
+        },
+        stackName
+      );
     await refuseDeferredExportChanges(engine, {
       stackName,
       deferred: exportsToCompareAfterUpdates(engine, deferredExports),
       currentState,
       resources: newResources,
-      resolve: (value) => {
-        const context = engine.outputsDeps().buildResolverContext(
-          {
-            template,
-            resources: newResources,
-            ...(parameterValues && { parameters: parameterValues }),
-            ...(conditions && { conditions }),
-          },
-          stackName
-        );
-        return engine.resolver.resolve(value, context);
-      },
+      resolve: (value) => engine.resolver.resolve(value, outputsContext()),
+      context: outputsContext,
     });
   } catch (error) {
     // Repeated on purpose: a call abandoned at its deadline may mark after the failure was

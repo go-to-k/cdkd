@@ -18,6 +18,7 @@ import {
 import { noteFreshSecretEcho } from './secret-echo.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
 import { noteSecretEcho } from '../../secret-redaction/consumed-references.js';
+import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { credentialAttributeLeavesOf } from '../../../provisioning/secret-physical-id.js';
 import {
   hasPassProvenance,
@@ -129,7 +130,10 @@ export function noteAttributeSecrecy(
       sourceKeyOf(logicalId, attributeName)
     );
   }
-  if (context.redactedAttributeReads !== undefined && carriesSecretMask(value)) {
+  // An output of a nested stack may hold the mask inside longer text.
+  const hidden =
+    carriesSecretMask(value) || (attributeName.startsWith('Outputs.') && mentionsMask(value));
+  if (context.redactedAttributeReads !== undefined && hidden) {
     // `logicalId` stays raw (it is the routing key and the `--resource` id); only `display` is
     // sanitized.
     const maskedAttributeName = displayMasked(resolver, attributeName, context);

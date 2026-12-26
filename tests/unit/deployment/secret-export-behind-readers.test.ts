@@ -156,8 +156,11 @@ function verdictOf(row: Row, edit: Edit): 'refused' | 'named' | 'deployed' {
   if (type === 'nested' && planned) return 'refused';
   if (type === 'custom' && planned && edit.removed) return 'refused';
   if (!moves(row, edit)) return 'deployed';
-  // A piece under another attribute name is not known to follow the property, as before.
-  if (form === 'piece' && type !== 'custom') return 'deployed';
+  // A piece under another attribute name is not known to follow the property: only a template that
+  // gives another piece says so.
+  if (form === 'piece' && type !== 'custom') {
+    return edit.other === true && type !== 'behindNested' ? 'refused' : 'deployed';
+  }
   return type === 'behindNested' && edit.text === undefined ? 'named' : 'refused';
 }
 

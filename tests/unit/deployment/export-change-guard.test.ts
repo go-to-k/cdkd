@@ -946,6 +946,7 @@ describe('refuseDeferredExportChanges (#6865)', () => {
       resources: {},
       resolve: () =>
         resolved instanceof Error ? Promise.reject(resolved) : Promise.resolve(resolved),
+      context: () => ({ template: { Resources: {} }, resources: {} }),
     });
 
   it('resolves and scans nothing when no export was deferred', async () => {
@@ -957,6 +958,7 @@ describe('refuseDeferredExportChanges (#6865)', () => {
       currentState: state(),
       resources: {},
       resolve,
+      context: () => ({ template: { Resources: {} }, resources: {} }),
     });
     expect(resolve).not.toHaveBeenCalled();
     expect(listStacks).not.toHaveBeenCalled();

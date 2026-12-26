@@ -175,6 +175,9 @@ function cutParts(parts: Parts, delimiter: string, index: number): Parts | undef
   return pieces[index] && partsOf(pieces[index]);
 }
 
+/** `parts` with each cut that the text around the secrets tells replaced by the piece it takes. */
+export const resultParts = (parts: Parts): Parts => cutResult(parts).parts;
+
 /** What the template value `node` gives, or `undefined` for one that only the resolver knows. */
 export function builtParts(node: unknown, inputs: ReadInputs): Parts | undefined {
   const written = writtenParts(node, inputs);
@@ -193,7 +196,7 @@ export function templateMove(
 }
 
 /** The same with each cut of a text that holds a secret kept as a cut, as a record names it. */
-function writtenParts(node: unknown, inputs: ReadInputs): Parts | undefined {
+export function writtenParts(node: unknown, inputs: ReadInputs): Parts | undefined {
   if (typeof node === 'string') {
     if (!node.includes('{{resolve:')) return partsOf(node);
     if (inputs.versionOf === undefined) return undefined;
@@ -638,7 +641,13 @@ function cutResult(parts: Parts): { parts: Parts; skipped: string } {
   // What stands before a piece that a secret may shift.
   const skipped: MaskedSource[] = [];
   const reduce = (part: MaskedSource): MaskedSource => {
-    if (hasKey(part, 'base64')) return { base64: partsOf(part.base64).map(reduce) };
+    if (hasKey(part, 'base64')) {
+      const of = partsOf(partsOf(part.base64).map(reduce));
+      const text = holdsSecretPart(of) ? SECRET_MASK : of.join('');
+      return text.includes(SECRET_MASK)
+        ? { base64: [...of] }
+        : Buffer.from(text).toString('base64');
+    }
     if (!hasKey(part, 'cut')) return part;
     const [delimiter, index] = part.cut;
     const of = partsOf(partsOf(part.of).map(reduce));

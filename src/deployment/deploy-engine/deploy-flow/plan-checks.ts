@@ -591,7 +591,7 @@ async function refuseInUseExportChanges(
         return;
       }
       engine.logger.warn(
-        safeMsg`Export ${name} was published by an older cdkd that kept its secret in state, and nothing shows whether it is still what the stack gives. It is treated as unchanged. If a stack that imports it should follow, change a property of that stack's reader.`
+        safeMsg`Export ${name} was published by an older cdkd that kept its secret in state, and nothing shows whether it is still what the stack gives. It is treated as unchanged. If a stack that imports it should follow, change a property of the resource that the export reads, and deploy this stack and that stack in one command.`
       );
     },
   });
@@ -700,12 +700,15 @@ export async function refuseDeferredExportChanges(
     currentState,
     resources,
     resolve,
+    context,
   }: {
     stackName: string;
     deferred: readonly AffectedExport[];
     currentState: Pick<StackState, 'outputs'>;
     resources: StackState['resources'];
     resolve: (value: unknown) => Promise<unknown>;
+    /** What reads an earlier version of a secret. */
+    context: () => ResolverContext;
   }
 ): Promise<void> {
   if (deferred.length === 0) return;
@@ -715,7 +718,8 @@ export async function refuseDeferredExportChanges(
     currentState,
     resolve,
     resources,
-    (value) => sourceOf(value, secrets)
+    (value) => sourceOf(value, secrets),
+    (now, held) => givesSameText(engine.resolver, now, held, context())
   );
   const named = changed.filter((entry) => entry.upstreamOnly === true);
   await refuseInUseExports(

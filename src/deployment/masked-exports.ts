@@ -13,6 +13,7 @@ import {
   partsOf,
   propertyParts,
   referenceParts,
+  resultParts,
   secretsRead,
   templateMove,
 } from './moved-source-reads.js';
@@ -99,7 +100,13 @@ export function maskedExportVerdict(
             propertyParts(record, key).some((parts) => !parts.every(isCutOrText))
           )
       );
-    if (!follows) continue;
+    if (!follows) {
+      // The template itself shows another piece where the published value names the one sent.
+      const shown = resultParts(published);
+      const keys = Object.keys(record.properties ?? {});
+      if (keys.some((key) => moveOf(shown, id, key, plan) === 'moved')) return 'changed';
+      continue;
+    }
     const move = free
       ? 'unknown'
       : worst(Object.keys(record.properties ?? {}).map((key) => moveOf(published, id, key, plan)));
