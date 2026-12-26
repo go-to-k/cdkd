@@ -19,7 +19,7 @@ function rawString(value: unknown): string | undefined {
 
 export function rawParameterValues(
   template: CloudFormationTemplate,
-  supplied: Record<string, string> | undefined
+  supplied: Readonly<Record<string, string>> | undefined
 ): Map<string, string> {
   const raw = new Map<string, string>();
   const definitions = template.Parameters;

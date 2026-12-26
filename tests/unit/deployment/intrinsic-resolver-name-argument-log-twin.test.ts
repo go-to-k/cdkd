@@ -2848,10 +2848,14 @@ describe('the exports-index same-region read debug line masks through the secret
   const ALNUM_SECRET = 'ixRdQ7zpAlnum';
   const PREFIX = 'Same-region read for an exports index entry failed: ';
 
-  /** Resolve `secret` through a dynamic reference, then import through a cross-region index entry whose same-region read fails quoting `quoted`. */
+  /** Resolve `secret` through a dynamic reference, then import through a cross-region index entry whose same-region read fails quoting `quoted`, which refuses the import. */
   async function debugLinesAfterResolving(secret: string, quoted: string): Promise<string[]> {
     lookupBehaviour.secretAnswer = { SecretString: JSON.stringify({ k: secret }) };
     const getState = vi.fn(async (stackName: string, region?: string) => {
+      if (region === 'us-west-2') {
+        const outputs = { SharedExport: 'literal-v' };
+        return { state: { version: 13, stackName, region, resources: {}, outputs, exportNames: ['SharedExport'], lastModified: 1 } };
+      }
       const aws = new Error(
         `Access Denied: s3:GetObject on cdkd/${stackName}/${region}/state.json (x-amz-meta-note: ${quoted})`
       );
@@ -2861,7 +2865,13 @@ describe('the exports-index same-region read debug line masks through the secret
         aws
       );
     });
-    const stateBackend = { listStacks: vi.fn(async () => []), getState } as unknown as S3StateBackend;
+    const stateBackend = {
+      listStacks: vi.fn(async () => [
+        { stackName: 'Producer', region: 'us-east-1' },
+        { stackName: 'Producer', region: 'us-west-2' },
+      ]),
+      getState,
+    } as unknown as S3StateBackend;
     const exportIndex = {
       lookup: vi.fn(async () => ({
         value: 'literal-v',
@@ -2869,17 +2879,17 @@ describe('the exports-index same-region read debug line masks through the secret
         producerRegion: 'us-west-2',
       })),
     } as unknown as ExportIndexStore;
-    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const resolver = new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false });
     const context = makeContext({ stateBackend, exportIndex });
     expect(
       await resolver.resolve(`{{resolve:secretsmanager:${OTHER_ID}:SecretString:k}}`, context as never),
       'premise: the dynamic reference resolved to the secret'
     ).toBe(secret);
     expect(context.recordedSecretValues.size, 'premise: the secret reached the bag').toBeGreaterThan(0);
-    expect(
-      await resolver.resolve({ 'Fn::ImportValue': 'SharedExport' }, context as never),
-      'premise: the cross-region entry is kept after the failed read'
-    ).toBe('literal-v');
+    await expect(
+      resolver.resolve({ 'Fn::ImportValue': 'SharedExport' }, context as never),
+      "premise: an unread record of this region refuses the other region's entry"
+    ).rejects.toThrow(/the state of stack Producer in us-east-1 could not be read/);
     expect(getState, 'premise: the same-region read ran').toHaveBeenCalledWith('Producer', 'us-east-1', {
       readOnly: true,
     });

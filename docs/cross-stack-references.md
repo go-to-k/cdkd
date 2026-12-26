@@ -314,7 +314,9 @@ producer's record for that region from the same state bucket.
 Both kinds of reference can also read from a stack that CloudFormation
 manages. When cdkd finds no matching value in its own state, it asks
 CloudFormation: `ListExports` for `Fn::ImportValue`, and the stack's outputs
-for `Fn::GetStackOutput`. This works within one account only. A read with a
+for `Fn::GetStackOutput`. For `Fn::ImportValue` it also asks before it takes
+an export from another region, as CloudFormation binds the export of the
+consumer's own region. This works within one account only. A read with a
 `RoleArn` never asks CloudFormation.
 
 A value found this way is always a weak reference, even when the consumer

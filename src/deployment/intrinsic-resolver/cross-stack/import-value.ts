@@ -5,7 +5,8 @@ import { displayLeaf, displayMasked, logOperand } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { IntrinsicResolutionRefusalError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import type { ExportIndexEntry, ExportIndexStore } from '../../../state/export-index-store.js';
+import type { ExportIndexEntry } from '../../../state/export-index-store.js';
+import { lookupExportForRegion } from '../../../state/export-index-region.js';
 import {
   importableOutputKeys,
   type StackState,
@@ -19,36 +20,6 @@ import { cfnStackNameOfStackId } from '../cfn-fallback.js';
 import { refuseSecretDerivedName } from './derived-name.js';
 import { recordMarkedExportNeedles } from './producer-credentials.js';
 import { credentialValueJudgeOf } from '../../../provisioning/nested-output-credentials.js';
-
-async function sameRegionExportEntry(
-  resolver: IntrinsicFunctionResolver,
-  context: ResolverContext,
-  exportName: string,
-  entry: NonNullable<Awaited<ReturnType<ExportIndexStore['lookup']>>>
-): Promise<typeof entry | undefined> {
-  try {
-    const local = await context.stateBackend!.getState(
-      entry.producerStack,
-      resolver.resolverRegion,
-      { readOnly: true }
-    );
-    if (!local || !importableOutputKeys(local.state).includes(exportName)) return undefined;
-    // allow-template-keyed-bag-read: membership was just established by
-    // `importableOutputKeys(local.state).includes(exportName)` above.
-    const value = local.state.outputs[exportName];
-    return {
-      value,
-      producerStack: entry.producerStack,
-      producerRegion: resolver.resolverRegion,
-      ...(credentialValueJudgeOf(local.state)(value) && { credential: true as const }),
-    };
-  } catch (err) {
-    resolver.logger.debug(
-      safeMsg`Same-region read for an exports index entry failed: ${logOperand(resolver, describeAwsFailure(err).detail, context, { render: 'plain' })}`
-    );
-    return undefined;
-  }
-}
 
 export async function resolveImportValue(
   resolver: IntrinsicFunctionResolver,
@@ -102,9 +73,23 @@ export async function resolveImportValue(
   if (context.exportIndex) {
     // Keep this try around the lookup only: a re-resolution failure inside it would surface as
     // "export not found".
-    let entry: Awaited<ReturnType<ExportIndexStore['lookup']>>;
+    let entry: ExportIndexEntry | undefined;
     try {
-      entry = await context.exportIndex.lookup(exportName);
+      entry = await lookupExportForRegion(
+        context.exportIndex,
+        context.stateBackend,
+        exportName,
+        resolver.resolverRegion,
+        {
+          skip: (producer) =>
+            (context.stackName !== undefined && producer === context.stackName) ||
+            producer === removedFrom,
+          onReadFailure: (err) =>
+            resolver.logger.debug(
+              safeMsg`Same-region read for an exports index entry failed: ${logOperand(resolver, describeAwsFailure(err).detail, context, { render: 'plain' })}`
+            ),
+        }
+      );
     } catch (err) {
       resolver.logger.warn(
         `Exports index lookup failed for ${quotedRender(loggedExportName, "'", 'an export whose name is not a plain identifier')}: ` +
@@ -113,16 +98,11 @@ export async function resolveImportValue(
       );
       entry = undefined;
     }
-    // Same-named stacks in two regions overwrite each other's index entries, so a same-region
-    // producer must win.
-    if (
-      entry &&
-      !sameRegion(entry.producerRegion, resolver.resolverRegion) &&
-      entry.producerStack !== context.stackName
-    ) {
-      entry = (await sameRegionExportEntry(resolver, context, exportName, entry)) ?? entry;
+    if (entry && !sameRegion(entry.producerRegion, resolver.resolverRegion)) {
+      const cfn = await resolveFromCloudFormation(resolver, context, exportName, entry);
+      if (cfn) return cfn.value;
     }
-    if (entry && (!context.stackName || entry.producerStack !== context.stackName)) {
+    if (entry) {
       recordImport(resolver, context, exportName, entry.producerStack, entry.producerRegion);
       recordMarkedExportNeedles(context, entry);
       // Never log the value: state written by older binaries holds plaintext, and no needle exists
@@ -155,9 +135,10 @@ export async function resolveImportValue(
   );
 
   // Re-resolve outside the per-stack catch, or its failure is reported as "export not found".
-  let found:
-    | { value: unknown; refStack: string; lookupRegion: string; state: StackState }
-    | undefined;
+  type Found = { value: unknown; refStack: string; lookupRegion: string; state: StackState };
+  let found: Found | undefined;
+  // A record from before `exportNames` counts every output as an export, so a declared one wins.
+  let undeclared: Found | undefined;
 
   const inThisRegion = (r: { region?: string | undefined }): boolean =>
     r.region === undefined || sameRegion(r.region, resolver.resolverRegion);
@@ -165,8 +146,11 @@ export async function resolveImportValue(
     ...allStacks.filter(inThisRegion),
     ...allStacks.filter((r) => !inThisRegion(r)),
   ];
+  let homeUnread: string | undefined;
   for (const ref of scanOrder) {
     const { stackName: refStack, region: refRegion } = ref;
+    if (undeclared && inThisRegion({ region: undeclared.lookupRegion }) && !inThisRegion(ref))
+      break;
     if (refStack === removedFrom) continue;
     if (context.stackName && refStack === context.stackName) {
       resolver.logger.debug(
@@ -200,30 +184,15 @@ export async function resolveImportValue(
         // allow-template-keyed-bag-read: membership was just established by
         // `importableOutputKeys(state).includes(exportName)` above.
         const value = state.outputs[exportName];
-        resolver.logger.info(
-          `Resolved Fn::ImportValue: ${loggedExportName} (from stack: ${displayMasked(resolver, refStack, context)} / ${displayMasked(resolver, lookupRegion, context)}; ` +
-            `${carriesDynamicReference(value) ? 'redacted dynamic reference' : 'literal value'})`
-        );
-        if (context.exportIndex && scannedAt !== undefined) {
-          const scanned: ExportIndexEntry = {
-            value,
-            producerStack: refStack,
-            producerRegion: lookupRegion,
-            ...(credentialValueJudgeOf(state)(value) && { credential: true as const }),
-          };
-          context.exportIndex.patchEntry(exportName, scanned, { scannedAt }).catch((err) => {
-            resolver.logger.debug(
-              `Failed to patch exports index for ` +
-                `${quotedRender(logOperand(resolver, exportName, context, { render: 'plain' }), "'", 'an export whose name is not a plain identifier')}: ` +
-                `${logOperand(resolver, describeAwsFailure(err).detail, context, { render: 'plain' })}`
-            );
-          });
+        if (state.exportNames === undefined) {
+          undeclared ??= { value, refStack, lookupRegion, state };
+          continue;
         }
-        recordImport(resolver, context, exportName, refStack, lookupRegion);
         found = { value, refStack, lookupRegion, state };
         break;
       }
     } catch (error) {
+      if (inThisRegion(ref)) homeUnread ??= refStack;
       resolver.logger.warn(
         `Failed to read state for stack ${displayMasked(resolver, refStack, context)}: ` +
           `${logOperand(resolver, describeAwsFailure(error).detail, context, { render: 'plain' })}`
@@ -232,7 +201,56 @@ export async function resolveImportValue(
     }
   }
 
+  if (
+    undeclared &&
+    (!found ||
+      (inThisRegion({ region: undeclared.lookupRegion }) &&
+        !inThisRegion({ region: found.lookupRegion })))
+  ) {
+    found = undeclared;
+  }
+
+  if (found && !inThisRegion({ region: found.lookupRegion })) {
+    const cfn = await resolveFromCloudFormation(resolver, context, exportName, {
+      producerStack: found.refStack,
+      producerRegion: found.lookupRegion,
+    });
+    if (cfn) return cfn.value;
+    // CloudFormation binds an export of the consumer's region: an unread record of it may hold one.
+    if (homeUnread !== undefined) {
+      const { refStack, lookupRegion } = found;
+      throw new Error(
+        `Fn::ImportValue ${quotedRender(loggedExportName, "'")}: the state of stack ${displayMasked(resolver, homeUnread, context)} in ` +
+          `${displayMasked(resolver, resolver.resolverRegion, context)} could not be read, so cdkd cannot ` +
+          `tell whether that region exports it, and does not take the export of ` +
+          `${displayMasked(resolver, refStack, context)} (${displayMasked(resolver, lookupRegion, context)}) instead. ` +
+          `Retry, or restore read access to that record.`
+      );
+    }
+  }
+
   if (found) {
+    const { value, refStack, lookupRegion, state } = found;
+    resolver.logger.info(
+      `Resolved Fn::ImportValue: ${loggedExportName} (from stack: ${displayMasked(resolver, refStack, context)} / ${displayMasked(resolver, lookupRegion, context)}; ` +
+        `${carriesDynamicReference(value) ? 'redacted dynamic reference' : 'literal value'})`
+    );
+    if (context.exportIndex && scannedAt !== undefined) {
+      const scanned: ExportIndexEntry = {
+        value,
+        producerStack: refStack,
+        producerRegion: lookupRegion,
+        ...(credentialValueJudgeOf(state)(value) && { credential: true as const }),
+      };
+      context.exportIndex.patchEntry(exportName, scanned, { scannedAt }).catch((err) => {
+        resolver.logger.debug(
+          `Failed to patch exports index for ` +
+            `${quotedRender(logOperand(resolver, exportName, context, { render: 'plain' }), "'", 'an export whose name is not a plain identifier')}: ` +
+            `${logOperand(resolver, describeAwsFailure(err).detail, context, { render: 'plain' })}`
+        );
+      });
+    }
+    recordImport(resolver, context, exportName, refStack, lookupRegion);
     return await reresolveCrossStackValue(
       resolver,
       found.value,
@@ -249,43 +267,8 @@ export async function resolveImportValue(
     );
   }
 
-  if (resolver.cfnFallback) {
-    const cfnExport = await resolver.cfnFallbackCache.lookupCfnExport(exportName, context);
-    if (cfnExport) {
-      // Recorded under the record name the producer takes once migrated to cdkd (#9170).
-      const { exportingStackId } = cfnExport;
-      const exportingStack = cfnStackNameOfStackId(exportingStackId);
-      if (
-        exportingStackId !== undefined &&
-        exportingStack !== undefined &&
-        context.recordedImports
-      ) {
-        const recordName = await resolver.cfnFallbackCache.recordNameOfCfnStack(
-          exportingStackId,
-          resolver.resolverRegion,
-          `Fn::ImportValue ${quotedRender(loggedExportName, "'")}`
-        );
-        recordImport(
-          resolver,
-          context,
-          exportName,
-          recordName ?? exportingStack,
-          resolver.resolverRegion,
-          'cloudformation'
-        );
-      }
-      // not-in-class(cfnExport.exportingStackId ? `; exporting stack:
-      // ${cfnExport.exportingStackId}` : ''): AWS-assigned stack ARN. Never log the export value.
-      resolver.logger.info(
-        `Resolved Fn::ImportValue: ${loggedExportName} ` +
-          `(from CloudFormation exports${
-            cfnExport.exportingStackId ? `; exporting stack: ${cfnExport.exportingStackId}` : ''
-          }; weak reference — producer is not cdkd-managed)`
-      );
-      // Not re-resolved: CloudFormation treats `{{resolve:...}}` in an export value as a literal.
-      return cfnExport.value;
-    }
-  }
+  const cfn = await resolveFromCloudFormation(resolver, context, exportName);
+  if (cfn) return cfn.value;
 
   if (removedFrom !== undefined) {
     const producer = displayMasked(resolver, removedFrom, context);
@@ -301,6 +284,64 @@ export async function resolveImportValue(
       `${resolver.cfnFallback ? ' and CloudFormation exports' : ''}. ` +
       `Make sure the exporting stack has been deployed and the Output has an Export.Name property.`
   );
+}
+
+const warnedForeignChecks = new WeakSet<object>();
+
+/**
+ * `entry`: the other region's cdkd export the caller takes on a miss. A failed listing then warns
+ * once per resolver, naming that producer.
+ */
+async function resolveFromCloudFormation(
+  resolver: IntrinsicFunctionResolver,
+  context: ResolverContext,
+  exportName: string,
+  entry?: { producerStack: string; producerRegion: string }
+): Promise<{ value: unknown } | undefined> {
+  if (!resolver.cfnFallback) return undefined;
+  const loggedExportName = logOperand(resolver, exportName, context, { render: 'plain' });
+  const cache = resolver.cfnFallbackCache;
+  const onFailure = entry
+    ? (error: unknown): void => {
+        if (warnedForeignChecks.has(cache)) return;
+        warnedForeignChecks.add(cache);
+        resolver.logger.warn(
+          safeMsg`Fn::ImportValue ${quotedRender(loggedExportName, "'")}: cdkd could not list the CloudFormation exports of ${displayMasked(resolver, resolver.resolverRegion, context)} (${logOperand(resolver, describeAwsFailure(error).detail, context, { render: 'plain' })}), so a CloudFormation export there cannot outrank ${displayMasked(resolver, entry.producerStack, context)} (${displayMasked(resolver, entry.producerRegion, context)}). Grant cloudformation:ListExports, or pass --no-cfn-fallback.`
+        );
+      }
+    : undefined;
+  const cfnExport = await cache.lookupCfnExport(exportName, context, onFailure);
+  if (cfnExport) {
+    // Recorded under the record name the producer takes once migrated to cdkd (#9170).
+    const { exportingStackId } = cfnExport;
+    const exportingStack = cfnStackNameOfStackId(exportingStackId);
+    if (exportingStackId !== undefined && exportingStack !== undefined && context.recordedImports) {
+      const recordName = await resolver.cfnFallbackCache.recordNameOfCfnStack(
+        exportingStackId,
+        resolver.resolverRegion,
+        `Fn::ImportValue ${quotedRender(loggedExportName, "'")}`
+      );
+      recordImport(
+        resolver,
+        context,
+        exportName,
+        recordName ?? exportingStack,
+        resolver.resolverRegion,
+        'cloudformation'
+      );
+    }
+    // not-in-class(cfnExport.exportingStackId ? `; exporting stack:
+    // ${cfnExport.exportingStackId}` : ''): AWS-assigned stack ARN. Never log the export value.
+    resolver.logger.info(
+      `Resolved Fn::ImportValue: ${loggedExportName} ` +
+        `(from CloudFormation exports${
+          cfnExport.exportingStackId ? `; exporting stack: ${cfnExport.exportingStackId}` : ''
+        }; weak reference — producer is not cdkd-managed)`
+    );
+    // Not re-resolved: CloudFormation treats `{{resolve:...}}` in an export value as a literal.
+    return { value: cfnExport.value };
+  }
+  return undefined;
 }
 
 const cloudFormationImports = new WeakSet<StateImportEntry>();

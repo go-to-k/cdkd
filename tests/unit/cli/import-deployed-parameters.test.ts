@@ -310,6 +310,26 @@ describe('divergentParameterNames: the comparison mirrors what the resolver BOUN
     expect(names(p, { N: NaN }, [{ ParameterKey: 'N', ParameterValue: '****' }])).toEqual(['N']);
   });
 
+  it('a Number proves equal only by the Default text, which is what Conditions compare (#9253)', () => {
+    const p = {
+      N: { Type: 'Number', Default: '1.50' },
+      LN: { Type: 'List<Number>', Default: '1.50,2' },
+    };
+    const bound = { N: 1.5, LN: [1.5, 2] };
+    expect(
+      names(p, bound, [
+        { ParameterKey: 'N', ParameterValue: '1.50' },
+        { ParameterKey: 'LN', ParameterValue: '1.50, 2' },
+      ])
+    ).toEqual([]);
+    expect(
+      names(p, bound, [
+        { ParameterKey: 'N', ParameterValue: '1.5' },
+        { ParameterKey: 'LN', ParameterValue: '1.5,2' },
+      ])
+    ).toEqual(['N', 'LN']);
+  });
+
   it('CommaDelimitedList / List<> compare element-wise after the same trim the resolver applies', () => {
     const p = {
       L: { Type: 'CommaDelimitedList', Default: 'a,b' },

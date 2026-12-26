@@ -321,6 +321,7 @@ export async function scrubStack(
       secretNameNeedles,
       secretNameSink,
       ...(Object.keys(parameters).length > 0 && { parameters }),
+      ...(nestedInput && { suppliedParameterTexts: nestedInput.parameters }),
       ...(Object.keys(conditions).length > 0 && { conditions }),
       stackName: stack.stackName,
       stackIdTail: () => stackIdTailOf(state, stack.stackName),

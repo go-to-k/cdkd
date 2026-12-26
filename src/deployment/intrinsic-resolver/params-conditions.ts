@@ -5,6 +5,7 @@ import { stripControlChars } from '../../utils/regexp.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { withSharedDrainBudget } from '../drain-budget.js';
 import { recordAssumedConditions } from '../assumed-conditions.js';
+import { conditionParameterValues, heldParameterTexts } from '../scalar-spelling.js';
 import { ssmResolvedValueType, ssmTypeRefusal } from '../../utils/parameter-types.js';
 import {
   maskSecretsInText,
@@ -206,6 +207,22 @@ export async function evaluateConditions(
   const maskingContext: ResolverContext = context.recordedSecretValues
     ? context
     : { ...context, recordedSecretValues: new Map<string, string>() };
+  const conditionParameters = conditionParameterValues(
+    context.template,
+    context.parameters,
+    context.suppliedParameterTexts
+  );
+  const heldTexts = heldParameterTexts(
+    context.template,
+    context.parameters,
+    context.suppliedParameterTexts
+  );
+  const conditionContext: ResolverContext = {
+    ...maskingContext,
+    ...(conditionParameters !== context.parameters && { parameters: conditionParameters! }),
+    heldParameterTexts: heldTexts,
+    selectedPositions: new WeakMap<object, number>(),
+  };
 
   const inProgress = new Set<string>();
 
@@ -234,7 +251,7 @@ export async function evaluateConditions(
     inProgress.add(name);
     try {
       const result = await resolver.resolveValue(definition, {
-        ...maskingContext,
+        ...conditionContext,
         conditionResolver: evaluateByName,
       });
       const value = Boolean(result);

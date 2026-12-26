@@ -172,8 +172,9 @@ name, cdkd reads the stack's outputs with `DescribeStacks`.
 
 cdkd resolves each reference separately. One stack can therefore read some
 values from stacks cdkd deployed and others from CloudFormation stacks. If a
-cdkd stack and a CloudFormation stack export the same name, cdkd uses the one
-from the cdkd stack.
+cdkd stack and a CloudFormation stack export the same name in one region, cdkd
+uses the one from the cdkd stack. A CloudFormation export in the consumer's
+region still outranks a cdkd export of another region.
 
 ## Nothing protects the CloudFormation producer
 

@@ -416,6 +416,7 @@ export async function bindParametersAndConditions({
       stackIdOverride: () => currentState?.signalReceiverStackId,
       bestEffort: true,
       ...(mergedParameters && { parameters: mergedParameters }),
+      suppliedParameterTexts: userParameters,
       ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
       ...(attributeHealer && { attributeHealer }),
     });

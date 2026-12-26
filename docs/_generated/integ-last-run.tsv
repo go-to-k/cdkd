@@ -155,7 +155,7 @@ cognito-resource-server	2026-11-29T12:42:14Z	PASS	87	verify.sh	rc ok, orph clean
 cognito-schema-rollback	2026-12-24T07:40:33Z	PASS	75	verify.sh	PR #9120; rc ok, orph clean
 cognito-userpool-user-ref	2026-11-29T12:53:06Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 composite-stack	2026-12-03T13:10:28Z	PASS	50	standard	rc ok, orph clean (#7640 b3)
-conditions	2026-11-29T13:02:23Z	PASS	33	verify.sh	rc ok, orph clean; #7208 full sweep
+conditions	2026-12-26T09:44:57Z	PASS	41	verify.sh	PR 9384 at 96503b93cd: rc ok, orph clean, Step 3b Number-parameter arm
 conditions-and-if	2026-12-26T08:43:53Z	PASS	90	verify.sh	PR 9381 at 0239e9ee9 src: JoinedTierParam tier,end; rc ok, orph clean
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-campaigns	2026-12-14T14:10:48Z	PASS	591	verify.sh	Initialized journey and Lambda removed before offboarding, 0 errors, 0 orphans
@@ -393,7 +393,7 @@ import-attribute-readback-misc	2026-11-29T11:08:53Z	PASS	258	verify.sh	rc ok, or
 import-attribute-readback-network	2026-11-29T10:50:28Z	PASS	302	verify.sh	rc ok, orph clean; #7208 full sweep
 import-attributes	2026-12-16T20:41:31Z	PASS	75	verify.sh	rc ok, orph clean; Phase 6b ok (#8468, PR #8478)
 import-auto-mode	2026-12-23T16:48:52Z	PASS	115	verify.sh	rc ok, orph clean, #9034 #9045
-import-deployed-parameter-secret	2026-12-23T14:58:12Z	PASS	411	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
+import-deployed-parameter-secret	2026-12-26T09:44:57Z	PASS	411	verify.sh	PR 9384 at 96503b93cd: rc ok, orph clean
 import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -695,7 +695,7 @@ schema-v18-to-v19-migration	2026-12-24T03:12:43Z	PASS	706	verify.sh	PR 9073 at 8
 schema-v5-to-v6-migration	2026-11-29T12:49:13Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v6-to-v7-migration	2026-11-29T12:49:16Z	PASS	57	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v7-to-v8-migration	2026-11-29T11:38:43Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-schema-v8-to-v9-migration	2026-11-29T10:56:07Z	PASS	162	verify.sh	rc ok, orph clean; #7208 full sweep
+schema-v8-to-v9-migration	2026-12-26T09:30:10Z	PASS	156	verify.sh	rc ok, orph clean; #9249 run at 9833b57fd, us-east-2 own bucket
 schema-v9-to-v10-migration	2026-11-29T11:27:07Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
 scrub-nested-child	2026-12-26T07:25:53Z	PASS	236	verify.sh	PR for #9366 on the 729518518 build: rc ok, orph clean
 sdk-ccapi-crossref	2026-11-29T12:31:56Z	PASS	128	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -723,7 +723,7 @@ sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71
 sg-ingress-source-replacement	2026-12-23T14:16:17Z	PASS	125	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 sg-rule-description-update	2026-12-23T14:23:03Z	PASS	281	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
 sgw-file-share-encryption-removal	2026-12-21T17:20:19Z	PASS	2069	verify.sh	rc ok, orph clean; #8818 final head, all phases
-shared-stackname-multi-region	2026-11-29T12:43:19Z	PASS	112	verify.sh	rc ok, orph clean; #7208 full sweep
+shared-stackname-multi-region	2026-12-26T09:30:10Z	PASS	146	verify.sh	rc ok, orph clean; #9249 run at 9833b57fd, us-east-2/us-west-1 own bucket
 sns-event-source	2026-11-29T12:58:40Z	PASS	69	verify.sh	rc ok, orph clean; #7208 full sweep
 sns-inline-subscription	2026-12-22T20:42:38Z	PASS	63	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sns-pending-subscription	2026-12-05T02:07:13Z	PASS	75	verify.sh	rc ok, orph clean; Phase 1b pending subscription attributes updated in place (#7715); pre-fix probe RED at Phase 1b
@@ -761,7 +761,7 @@ superseded-sg-destroy-order	2026-12-23T18:16:36Z	PASS	617	verify.sh	rc ok, orph 
 superseded-stage-equal-id	2026-12-23T05:55:04Z	PASS	230	verify.sh	PR 8979 at c74010bd; rc ok, orph clean; own bucket
 synthetics-canary	2026-12-15T20:07:09Z	PASS	201	verify.sh	8e474f075 rc ok, orph clean, #8375 verified in us-east-1 and us-west-2
 tags-propagation	2026-12-25T08:07:36Z	PASS	351	verify.sh	#9296: rc ok, orph clean
-template-rules	2026-12-22T15:50:29Z	PASS	100	verify.sh	rc ok, orph clean, #8903
+template-rules	2026-12-26T09:44:57Z	PASS	100	verify.sh	PR 9384 at 96503b93cd: rc ok, orph clean
 termination-protection	2026-12-24T16:58:54Z	PASS	60	verify.sh	rc ok, orph clean; PR #9177 refusal summary arms
 throttle-wide-dag	2026-11-28T18:09:29Z	PASS	267	verify.sh	lane B #7208 destroy-dag sha 015a927c1; rc=0, rc ok, orph clean (verify.sh asserts)
 type-change-replacement	2026-11-29T11:22:24Z	PASS	223	verify.sh	rc ok, orph clean; #7208 full sweep

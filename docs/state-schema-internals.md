@@ -1062,9 +1062,11 @@ also what a v9 failure-path save writes when it carries a pre-v9 bag forward
 unchanged — the set travels with the bag it describes, and cdkd never invents
 `[]` for a bag it did not re-resolve.
 
-Two stacks that both EXPORT one name keep the index's latest-writer policy but
-now produce a warning on the producer's deploy (and on an index rebuild);
-CloudFormation refuses the second producer outright, so rename one of them.
+Two stacks of one region that both EXPORT one name keep the index's
+latest-writer policy but produce a warning on the producer's deploy (and on an
+index rebuild); CloudFormation refuses the second producer outright, so rename
+one of them. Across regions the pair is valid and draws no warning:
+`Fn::ImportValue` prefers its own region's producer.
 During the upgrade window that warning can also name a stack that merely holds
 a same-named PLAIN output under a pre-v9 record — that is its stale entry from
 before the field existed, and the stack's next deploy clears it.

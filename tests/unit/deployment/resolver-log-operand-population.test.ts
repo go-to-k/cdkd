@@ -104,6 +104,8 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   'displayMasked(resolver, entry.producerRegion, context)': PRODUCER,
   'displayMasked(resolver, fromOther.producerStack, context)': PRODUCER,
   'displayMasked(resolver, removedFrom, context)': PRODUCER,
+  'displayMasked(resolver, homeUnread, context)': PRODUCER,
+  'displayMasked(resolver, resolver.resolverRegion, context)': "the resolving stack's region (operator --region, the stack's env.region, the profile's, or a state record's region), never a resolved value",
   'log-twin-pass.ts: previewed.writerStack': PRODUCER,
   'removedSsmReason(displayIdent(parameterName), previewed.writerStack)': REMEDY,
   'removedSsmReason(shown, previewed.writerStack)': 'a cdkd-authored refusal; `shown` is the token through logOperand',

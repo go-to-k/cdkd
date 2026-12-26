@@ -22,6 +22,7 @@ import { hasReadableExportSet, importableOutputs } from '../types/state.js';
 import { malformedExportSourceWarning } from './malformed-resources-bag.js';
 import { indexRemovalFailedWarning, type ExportsRemovalOptions } from './stack-record-removal.js';
 import { credentialValueJudgeOf } from '../provisioning/nested-output-credentials.js';
+import { sameRegion } from '../utils/aws-partition.js';
 
 export const EXPORT_INDEX_VERSION = 1;
 
@@ -562,6 +563,9 @@ export class ExportIndexStore {
     producerRegion: string
   ): void {
     if (!existing || existing.producerStack === stackName) return;
+    // CloudFormation scopes an export to its region, and Fn::ImportValue prefers its own region's
+    // producer over this entry, so only a same-region pair is a conflict.
+    if (!sameRegion(existing.producerRegion, producerRegion)) return;
     // All operands are untrusted. Withhold non-ASCII export names: blanking characters could print
     // a secret verbatim.
     const theirs = displayStackName(existing.producerStack);
@@ -574,7 +578,7 @@ export class ExportIndexStore {
         `(${displayIdent(producerRegion)}); the exports ` +
         `index keeps the latest writer, so an Fn::ImportValue on it binds to whichever ` +
         `deployed last. CloudFormation refuses a second producer of the same export ` +
-        `name — rename one of the two exports. (If ${theirs} predates ` +
+        `name in one region — rename one of the two exports. (If ${theirs} predates ` +
         `cdkd's state schema v9, this is its stale entry for a plain output of that name, ` +
         `and its next deploy clears it.)`
     );

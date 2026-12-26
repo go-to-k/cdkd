@@ -270,6 +270,7 @@ export async function resolveSelect(
     );
   }
 
+  context.selectedPositions?.set(selectSource, position);
   const listReads = openPartReads(resolver, context);
   let kept: Awaited<ReturnType<typeof resolveKeepingHeldText>>;
   try {

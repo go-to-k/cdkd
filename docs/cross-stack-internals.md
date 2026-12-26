@@ -513,9 +513,11 @@ though it is informational and never destroy-blocking -- see the section above.
 resolveImportValue(exportName):
   if exportIndex:
     entry = await exportIndex.lookup(exportName)
-    if entry is from ANOTHER region:                   ← one GET, cross-region only
-      local = await stateBackend.getState(entry.producerStack, consumerRegion)
-      if local exports exportName: entry = local's export
+    if entry is from ANOTHER region:                   ← cross-region only
+      read every consumer-region record (any stack name)
+      if one exports exportName: entry = its export
+      else if a read failed: entry = none              ← scan decides
+      else if cfnFallback and CFn exports it here: return that
     if entry and entry.producerStack != context.stackName:
       recordImport(exportName, entry.producerStack, entry.producerRegion)
       if entry.credential:                             ← #7831, no read
@@ -530,6 +532,9 @@ resolveImportValue(exportName):
     if ref.stackName == context.stackName: continue
     state = await stateBackend.getState(ref.stackName, ref.region)
     if state.outputs[exportName]:
+      if ref is in ANOTHER region:
+        if cfnFallback and CFn exports it here: return that
+        if a consumer-region read failed: throw         ← never the other region's
       value = state.outputs[exportName]
       if exportIndex:
         exportIndex.patchEntry(exportName, ...)        ← write-through
@@ -548,17 +553,22 @@ resolveImportValue(exportName):
 
 ### Same region first
 
-A producer in the consumer's own region wins over a same-named export in
-another region ([#5176](https://github.com/go-to-k/cdkd/issues/5176)). Two
-CDK Stages deployed to two regions under one shared stackName publish the
-SAME export names, and the run's one index is keyed by export name, so the
-later deploy's entry replaces the earlier one's. A cross-region index entry
-therefore costs one read of that producer name's record in the consumer's
-region; a same-region entry, which is every single-region app's case, costs
-nothing. With no same-region producer, a cross-region import still resolves
-as before, in the producer's region. The index-miss scan reads the
-consumer's region (and region-less legacy records) first, so it reads the
-same records in a different order.
+A producer in the consumer's own region wins over an export of the same name
+in another region, whatever the two stacks are called, as CloudFormation
+scopes an export to its region
+([#5176](https://github.com/go-to-k/cdkd/issues/5176),
+[#9249](https://github.com/go-to-k/cdkd/issues/9249)). The run's one index is
+keyed by export name, so a later deploy's entry replaces an earlier one's
+from another region. A cross-region index entry therefore makes the consumer
+list the bucket and read its own region's records, on each such resolution; a
+same-region entry, which is every single-region app's case, costs nothing. A
+CloudFormation export in the consumer's region also outranks another region's
+cdkd export, and a consumer-region record that cannot be read refuses the
+import rather than take the other region's value.
+With no producer in its own region, a cross-region import still resolves as
+before, in the producer's region. The index-miss scan reads the consumer's
+region (and region-less legacy records) first, so it reads the same records in
+a different order. `cdkd local --from-state` applies the same preference.
 
 ### `reresolve` — a redacted secret is resolved before the consumer sees it
 
@@ -990,9 +1000,11 @@ The design points behind it:
   falls back to CloudFormation `DescribeStacks` and reads the stack's
   `Outputs` in the target region. The `RoleArn` path never takes the
   fallback.
-- **cdkd-first precedence is inherent.** The fallback only runs after a
+- **cdkd-first precedence within a region.** The fallback runs after a
   cdkd-state miss, so a name collision between a cdkd export and a
-  CloudFormation export resolves to the cdkd one.
+  CloudFormation export of one region resolves to the cdkd one. It also runs
+  before cdkd takes another region's export, since CloudFormation scopes an
+  export to its region: there the consumer region's CloudFormation export wins.
 - **CloudFormation-sourced resolutions are weak references, and they are
   recorded.** cdkd cannot stop CloudFormation deleting the producer, but the
   read is written to `state.imports` (`Fn::ImportValue`) or
@@ -1014,7 +1026,9 @@ The design points behind it:
 - **Graceful degradation.** A fallback lookup failure (most commonly a
   caller lacking `cloudformation:ListExports` /
   `cloudformation:DescribeStacks`) logs a warning and surfaces the original
-  not-found error.
+  not-found error. Beside another region's cdkd export, the warning names that
+  producer (once per stack), and the import takes it unless a record of the
+  consumer's region could not be read.
 - **`--no-cfn-fallback`** (on `deploy` and `diff`) disables the fallback. The
   diff resolvers honor the same flag so preview and apply resolve
   identically.
