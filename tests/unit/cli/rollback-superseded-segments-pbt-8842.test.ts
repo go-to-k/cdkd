@@ -535,7 +535,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
     ["its generation, so another owner's is told apart", BUCKET, 'owned', {}, {}, ['generation-1']],
     ['no entry when its generation could not be read', BUCKET, 'unknown', {}, {}, []],
     ['no entry when the template retains it', NAMED, 'owned', { updateReplacePolicy: 'Retain' }, {}, []],
-    ['no entry when a later run could not send its value', BUCKET, 'owned', NO_ECHO, { Tag: '***' }, []],
+    ['its NoEcho mask, as state holds it', BUCKET, 'owned', NO_ECHO, { Tag: '***' }, ['generation-1']],
   ])('records a new copy whose delete failed with %s', async (_label, type, kind, extra, props, identities) => {
     const bucket = (physicalId: string): ResourceState => ({
       physicalId,

@@ -613,7 +613,6 @@ export function recordSupersededForDeferral(
     !canRecordSuperseded(oldResource, {
       noEchoDeleteValues: context.noEchoDeleteValues,
       inlinePolicyClaimed: context.inlinePolicyClaimed,
-      persistedRecord: true,
     }) ||
     // Never record a copy another record of this deploy names: a later run would delete that live
     // resource.

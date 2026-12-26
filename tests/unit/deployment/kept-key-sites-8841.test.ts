@@ -62,6 +62,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/replace-resource-targets.ts': 1,
   'src/deployment/rollback-executor/in-update-repoint.ts': 4,
   'src/deployment/rollback-executor/journaled-orphans/success-rule.ts': 1,
+  'src/deployment/rollback-executor/listed-copy-readers.ts': 1,
   'src/deployment/rollback-executor/messages.ts': 2,
   'src/deployment/rollback-executor/orphan-identity.ts': 1,
   'src/deployment/rollback-executor/plan.ts': 1,
@@ -132,6 +133,8 @@ const REVIEWED: Record<string, string> = {
   'src/deployment/replace-resource-targets.ts': 'plan targets only',
   'src/deployment/rollback-executor/journaled-orphans/success-rule.ts':
     'gates an EIP / KMS alias warning; the Retain arm goes on to the journaled-orphan keep',
+  'src/deployment/rollback-executor/listed-copy-readers.ts':
+    'a Retain-kept new copy is left out of a warning; it keeps or drops no record',
   'src/deployment/rollback-executor/messages.ts': 'predicates and messages',
   'src/deployment/rollback-executor/orphan-identity.ts': 'identity reads',
   'src/deployment/rollback-executor/plan.ts': 'planning only',

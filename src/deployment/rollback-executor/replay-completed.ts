@@ -75,7 +75,12 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import { copyDeletingSteps, listedCopyReaders } from './listed-copy-readers.js';
+import {
+  copyDeletingSteps,
+  listedCopyReaders,
+  listedReadersOfDeletedCopies,
+  replacementNewCopies,
+} from './listed-copy-readers.js';
 import { namesSameResource } from '../superseded-resources.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
@@ -254,6 +259,7 @@ export async function replayRollbackUnbound(
       ([step, deps]) => [step.op.logicalId, deps]
     )
   );
+  const newCopies = replacementNewCopies(operations, stateResources, orphanLogicalIds);
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /** The kept rotated keys an IAM user `target` creates or replaces owns, with the user noted. */
@@ -757,6 +763,21 @@ export async function replayRollbackUnbound(
   pendingNewDeletes.clear();
 
   await runCleanups();
+
+  // `recordedSuperseded` keeps entries a cleanup settled: only the saves' live list answers here.
+  const listedNow = options.listedCopies?.() ?? [];
+  for (const [reader, target] of listedReadersOfDeletedCopies(
+    operations,
+    newCopies,
+    listedNow,
+    stateResources
+  )) {
+    ctx.logger.warn(
+      safeMsg`Rollback: a copy of ${shownLogicalId(reader)} stays recorded as superseded, and it uses the new ${shownLogicalId(target)}, which state no longer tracks: this rollback deleted it or left it to you. ` +
+        safeMsg`The next ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} deletes that copy, and the delete may fail without the new ${shownLogicalId(target)}.`
+    );
+    result.warnings++;
+  }
 
   // Must run even when interrupted.
   await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result);

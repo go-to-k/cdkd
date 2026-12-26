@@ -76,13 +76,15 @@ Out of scope:
   covers that name in the resource's `physicalId`; the name, or an identifier
   embedding it, wherever a resolved `Ref`, `Fn::GetAtt`, `Fn::Sub`,
   `Fn::ImportValue`, `Fn::GetStackOutput` or a nested stack's parameter carries it into another resource's record, a stack output, the exports index or the
-  rollback journal; an `orphans` record's physical id; the `physicalId` field
+  rollback journal; an `orphans` record's physical id; a `supersededResources`
+  entry's physical id; the `physicalId` field
   of a deployment event; and commands that print a stored
   record as it is, such as `cdkd state show` or `cdkd events`. CloudFormation uses the
   plaintext value in the primary identifier the same way and
   [advises against it](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references.html);
   see [Security and Best Practices](docs/state-management.md#security-and-best-practices).
-  This does not cover the resource's own `properties`, `attributes` or
+  This does not cover the resource's own `properties`, `attributes` (other
+  than one equal to its physical id, such as an SNS topic's `TopicArn`) or
   `observedProperties`, a different secret read through the same resource, or
   the name unmasked in any other CLI output, logs or a deployment event's
   text; reports of those remain welcome.

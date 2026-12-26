@@ -174,8 +174,7 @@ export const EXCEPTIONS: readonly Exception[] = [
     shape: 'deferral-exit',
     key:
       `${DELETE_REPLACED}:recordSupersededForDeferral: !canRecordSuperseded(oldResource, { ` +
-      'noEchoDeleteValues: context.noEchoDeleteValues, inlinePolicyClaimed: context.inlinePolicyClaimed, ' +
-      'persistedRecord: true, })',
+      'noEchoDeleteValues: context.noEchoDeleteValues, inlinePolicyClaimed: context.inlinePolicyClaimed, })',
     count: 1,
     kind: 'caller-decided',
     reason: 'decided by the `canRecordSuperseded` exits listed below',
@@ -195,15 +194,6 @@ export const EXCEPTIONS: readonly Exception[] = [
     kind: 'cleanup-phase',
     reason:
       "`deferToCleanupPhase`'s final return answers true for the same predicate: the delete waits in memory only (#6445)",
-  },
-  {
-    shape: 'deferral-exit',
-    key:
-      'src/deployment/superseded-resources.ts:canRecordSuperseded: deleteContext.persistedRecord !== true && ' +
-      'Array.isArray(record.noEchoLeaves) && record.noEchoLeaves.length > 0',
-    count: 1,
-    kind: 'outside-a-deploy',
-    reason: "the deferral's recording passes `persistedRecord: true` (recordSupersededForDeferral)",
   },
   {
     shape: 'deferral-exit',
@@ -693,7 +683,7 @@ export function audit(sites: readonly Site[], exceptions: readonly Exception[] =
 
 export const FLOORS: Readonly<Record<Shape, number>> = {
   'provider-delete-call': 6,
-  'deferral-exit': 13,
+  'deferral-exit': 12,
   'gate-argument': 5,
   'provider-replace-in-update': 5,
   'provider-own-delete': 6,

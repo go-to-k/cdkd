@@ -86,8 +86,9 @@ The value is stored in:
   in place of the name, except on the deploy that creates or replaces the
   queue, which stores it as read (the next deploy updates it to the
   reference);
-- stack outputs, the exports index, `rollback-journal.json`, and the queue's
-  `orphans` entry if a rollback keeps the queue;
+- stack outputs, the exports index, `rollback-journal.json`, the queue's
+  `orphans` entry if a rollback keeps the queue, and its `supersededResources`
+  entry while a deploy or rollback keeps a replaced copy for a later delete;
 - the `physicalId` field of a [deployment event](deployment-events.md).
 
 The queue's own `properties` still hold the reference, or `***` for a `NoEcho`
