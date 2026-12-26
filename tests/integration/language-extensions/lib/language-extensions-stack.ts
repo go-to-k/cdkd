@@ -62,6 +62,8 @@ export class LanguageExtensionsStack extends cdk.Stack {
             count: { 'Fn::Length': this.names },
             stack: { Ref: 'AWS::StackName' },
             id: { Ref: 'AWS::StackId' },
+            region: { Ref: 'AWS::Region' },
+            urlSuffix: { Ref: 'AWS::URLSuffix' },
           },
         },
       },

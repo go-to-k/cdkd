@@ -2,7 +2,10 @@ import { mentionsDynamicReference } from '../../../deployment/secret-redaction/r
 import { AccountIdUnavailableError } from '../../../utils/error-handler.js';
 import { getAccountInfo } from '../../../deployment/intrinsic-function-resolver.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
-import { canonicalizeRegion, derivePartitionAndUrlSuffix } from '../../../utils/aws-partition.js';
+import {
+  type PseudoParameterName,
+  resolvePseudoParameterValue,
+} from '../../../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 
 /**
  * AWS::StackName/StackId are excluded on purpose: cdkd's values differ from those in
@@ -13,7 +16,7 @@ const IMPORT_PREPASS_PSEUDO_PARAMETERS: ReadonlySet<string> = new Set([
   'AWS::Region',
   'AWS::Partition',
   'AWS::URLSuffix',
-]);
+] satisfies PseudoParameterName[]);
 
 const SUB_PLACEHOLDER = /\$\{(!)?([^}]*)\}/g;
 
@@ -103,13 +106,15 @@ export async function resolvePseudoParameterIntrinsics(
   value: unknown,
   region: string
 ): Promise<unknown> {
-  const canonicalRegion = canonicalizeRegion(region);
-  const { partition, urlSuffix } = derivePartitionAndUrlSuffix(canonicalRegion);
-  const values = new Map<string, string>([
-    ['AWS::Region', canonicalRegion],
-    ['AWS::Partition', partition],
-    ['AWS::URLSuffix', urlSuffix],
-  ]);
+  const accountId = async (): Promise<string | undefined> => {
+    try {
+      return (await getAccountInfo()).accountId;
+    } catch (error) {
+      if (error instanceof AccountIdUnavailableError) return undefined;
+      throw error;
+    }
+  };
+  const values = new Map<string, string>();
   const walk = async (node: unknown): Promise<unknown> => {
     if (node === null || typeof node !== 'object') return node;
     if (Array.isArray(node)) return Promise.all(node.map(walk));
@@ -117,15 +122,11 @@ export async function resolvePseudoParameterIntrinsics(
     if (isIntrinsicShape(obj)) {
       const needs = new Set<string>();
       if (!collectPseudoParameterClosure(obj, needs)) return node;
-      if (needs.has('AWS::AccountId')) {
-        let accountId: string;
-        try {
-          accountId = (await getAccountInfo()).accountId;
-        } catch (error) {
-          if (error instanceof AccountIdUnavailableError) return node;
-          throw error;
-        }
-        values.set('AWS::AccountId', accountId);
+      for (const name of needs) {
+        if (values.has(name)) continue;
+        const value = await resolvePseudoParameterValue(name, { region, accountId });
+        if (typeof value !== 'string') return node;
+        values.set(name, value);
       }
       const resolved = evaluatePseudoParameterClosure(obj, values);
       return mentionsDynamicReference(resolved) ? node : resolved;

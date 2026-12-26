@@ -29,6 +29,13 @@ cd "$(dirname "$0")"
 
 STACK="CdkdIntegLangExt"
 REGION="${AWS_REGION:-us-east-1}"
+# The stack is pinned to REGION; phase 1 deploys under another --region, where cdkd once expanded
+# the macros and AWS::LanguageExtensions wrote that region in as AWS::Region.
+export CDKD_INTEG_LANGEXT_REGION="${REGION}"
+case "${REGION}" in
+  us-west-2) OTHER_REGION="us-east-2" ;;
+  *) OTHER_REGION="us-west-2" ;;
+esac
 TOKEN="cdkd-integ-langext-token-value"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -70,9 +77,9 @@ fi
 echo "==> Pre-run cleanup"
 cleanup
 
-deploy_logged() { # usage: deploy_logged <stack> -> prints the plain log, keeps the rc
+deploy_logged() { # usage: deploy_logged <stack> [region] -> prints the plain log, keeps the rc
   local out rc=0
-  out="$(node "${LOCAL_DIST}" deploy "$1" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || rc=$?
+  out="$(node "${LOCAL_DIST}" deploy "$1" --state-bucket "${STATE_BUCKET}" --region "${2:-${REGION}}" --yes 2>&1)" || rc=$?
   printf '%s\n' "${out}" | strip_ansi
   return "${rc}"
 }
@@ -89,8 +96,8 @@ state_json() { # usage: state_json <record name>
   aws s3 cp "s3://${STATE_BUCKET}/cdkd/$1/${REGION}/state.json" - --region "${REGION}"
 }
 
-echo "==> Phase 1: deploy ${STACK} (AWS::LanguageExtensions root + nested child)"
-P1="$(CDKD_TEST_UPDATE= deploy_logged "${STACK}")" || {
+echo "==> Phase 1: deploy ${STACK} (AWS::LanguageExtensions root + nested child) under --region ${OTHER_REGION}"
+P1="$(CDKD_TEST_UPDATE= deploy_logged "${STACK}" "${OTHER_REGION}")" || {
   printf '%s\n' "${P1}" >&2
   echo "FAIL: deploy failed" >&2
   exit 1
@@ -113,13 +120,17 @@ done
 URL_ALPHA="$(queue_url "${STACK}-Alpha")"
 SUMMARY="$(ssm_value "/${STACK}/summary")"
 node -e '
-  const [json, stack, region] = process.argv.slice(1);
+  const [json, stack, region, other] = process.argv.slice(1);
   const v = JSON.parse(json);
   const want = new RegExp(`^arn:aws[a-z-]*:cloudformation:${region}:\\d{12}:stack/${stack}/`);
   if (v.count !== 3 || v.stack !== stack || !want.test(v.id)) {
     console.error(`FAIL: #9319: summary ${json} does not name ${stack} with count 3`);
     process.exit(1);
-  }' "${SUMMARY}" "${STACK}" "${REGION}"
+  }
+  if (v.region !== region || typeof v.urlSuffix !== "string" || v.urlSuffix === "") {
+    console.error(`FAIL: #9324: summary ${json} names region ${v.region}, not ${region} (the macros ran in ${other}?)`);
+    process.exit(1);
+  }' "${SUMMARY}" "${STACK}" "${REGION}" "${OTHER_REGION}"
 if [ "$(ssm_value "/${STACK}/token")" != "token=${TOKEN}" ]; then
   echo "FAIL: the NoEcho parameter did not reach /${STACK}/token" >&2
   exit 1

@@ -335,6 +335,17 @@ describe('Synthesizer — deferred / selection-aware macro expansion (issues #11
     expect(opts.region).toBe('ap-northeast-1');
   });
 
+  it('expands each stack in its own env region, which deploy targets above --region and AWS_REGION', async () => {
+    process.env['AWS_REGION'] = 'eu-west-1';
+    const pinned = { stackName: 'Pinned', template: SAM_TEMPLATE, region: 'ap-northeast-1' };
+    const agnostic = { stackName: 'Agnostic', template: SAM_TEMPLATE, region: undefined };
+    mockAssemblyStacks.mockReturnValue([agnostic, pinned]);
+    const s = new Synthesizer();
+    await s.synthesize({ app: 'node app.js', region: 'us-west-2' });
+    const regions = mockExpandMacros.mock.calls.map((call) => (call[1] as { region: string }).region);
+    expect(regions).toEqual(['us-west-2', 'ap-northeast-1']);
+  });
+
   it('threads options.profile into the SDK default-region client', async () => {
     const { STSClient } = await import('@aws-sdk/client-sts');
     (STSClient as unknown as ReturnType<typeof vi.fn>).mockClear();

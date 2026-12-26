@@ -297,14 +297,16 @@ export class Synthesizer {
       stateBucket = undefined;
     }
 
-    const expandOptions = {
-      region,
-      ...(stateBucket !== undefined && { stateBucket }),
-      ...(options.macroExpandS3ClientOpts && {
-        s3ClientOpts: options.macroExpandS3ClientOpts,
-      }),
-    };
     for (const stack of stacksWithMacros) {
+      // A transform writes the transient stack's region in as AWS::Region, and a stack's own
+      // env.region is where it deploys, above --region and AWS_REGION.
+      const expandOptions = {
+        region: stack.region || region,
+        ...(stateBucket !== undefined && { stateBucket }),
+        ...(options.macroExpandS3ClientOpts && {
+          s3ClientOpts: options.macroExpandS3ClientOpts,
+        }),
+      };
       if (containsMacro(stack.template)) {
         const macros = enumerateMacros(stack.template);
         this.logger.info(
