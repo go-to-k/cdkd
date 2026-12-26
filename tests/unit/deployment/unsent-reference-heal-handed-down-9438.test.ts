@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vite-plus/test';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
-import { healUnsentReferences, withTokensThroughParameter } from '../../../src/deployment/unsent-reference-heal.js';
+import { healUnsentReferences } from '../../../src/deployment/unsent-reference-heal.js';
 import { handedDownInputs } from '../../../src/cli/commands/diff-recursive/preview-record-heals.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -108,31 +108,6 @@ describe('a nested stack read the parent hands down, beside reads of its own (#9
     // one only where nothing says the parent resolved it and the resource also reads it inline.
     const sentAgain = !handedDown || (inline && !inherited);
     expect(unsettled).toEqual(sentAgain ? ['Value'] : []);
-  });
-});
-
-describe("a row's parameter read of a reference its stack was handed, or holds itself (#9438)", () => {
-  // The row is in a nested stack handed `P`; its own `Own` defaults to the same reference.
-  const marked = (node: unknown): boolean =>
-    withTokensThroughParameter(undefined, { X: node }, new Map([['X', new Set([SECRET])]]), {
-      template,
-      conditions: {},
-      isInheritedSecret: (token) => token === SECRET,
-      handedDownParameters: new Set(['P']),
-      inheritedProvenance: undefined,
-    })?.get(SECRET)?.throughParameter === true;
-
-  it('a stack default it passes on is a reference handed down unresolved, as before #9213', () => {
-    expect(marked({ Ref: 'Own' })).toBe(true);
-    expect(marked({ 'Fn::FindInMap': ['M', 'a', 'b'] })).toBe(true);
-    expect(marked({ 'Fn::FindInMap': ['M', { Ref: 'P' }, 'b'] })).toBe(true);
-    // One read of its own among several is enough.
-    expect(marked(['x', { Ref: 'P' }, { Ref: 'Own' }])).toBe(true);
-  });
-
-  it('a parameter its parent passed was resolved by the parent', () => {
-    expect(marked({ Ref: 'P' })).toBe(false);
-    expect(marked({ 'Fn::FindInMap': ['M', 'a', 'none', { DefaultValue: { Ref: 'P' } }] })).toBe(false);
   });
 });
 

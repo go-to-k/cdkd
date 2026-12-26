@@ -214,7 +214,6 @@ export function withTokensThroughParameter(
     template: CloudFormationTemplate;
     conditions: Record<string, boolean> | undefined;
     isInheritedSecret: (token: string) => boolean;
-    handedDownParameters: ReadonlySet<string>;
     inheritedProvenance: ReadonlyMap<string, ReferenceProvenance> | undefined;
   }
 ): ReadonlyMap<string, ReferenceProvenance> | undefined {
@@ -223,14 +222,9 @@ export function withTokensThroughParameter(
   for (const [name, tokens] of passed) {
     const node = (parameters as Record<string, unknown> | undefined)?.[name];
     const reads = referenceReads(node, undefined, parent.template, parent.conditions);
-    const direct = reads.filter((read) => read.kind === 'direct');
-    if (direct.length === 0) continue;
-    const handedDown = direct.every((read) =>
-      readsHandedDown(read.node, parent.handedDownParameters)
-    );
+    if (!reads.some((read) => read.kind === 'direct')) continue;
     for (const token of tokens) {
       if (
-        handedDown &&
         parent.isInheritedSecret(token) &&
         parent.inheritedProvenance?.get(token)?.throughParameter !== true
       ) {
