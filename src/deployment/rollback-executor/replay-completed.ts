@@ -250,12 +250,14 @@ export async function replayRollbackUnbound(
     )
   );
   const keptCreates = new Set<string>();
-  // Read before any op runs: an op whose record is still the one it wrote is this replay's to undo.
+  // Read before any op runs: a CREATE whose record a later attempt replaced is not this segment's
+  // to undo. An UPDATE's mismatch may be a copy a newer replay put back, which this one re-reads.
   const ownRecords = new Set(
     operations
       .filter(
         (op) =>
-          typeof op.physicalId === 'string' &&
+          op.changeType !== 'CREATE' ||
+          typeof op.physicalId !== 'string' ||
           stateResources[op.logicalId]?.physicalId === op.physicalId
       )
       .map((op) => op.logicalId)
@@ -327,8 +329,8 @@ export async function replayRollbackUnbound(
       .sort();
   }
   /**
-   * Records a newer segment's deploy wrote, unless this segment's own write is still the record:
-   * its rollback may have left them on that deploy's copy, so one reading the target keeps it.
+   * Records a newer segment's deploy wrote, unless this segment owns them: its rollback
+   * may have left them on that deploy's copy, so one reading the target keeps it.
    */
   function supersededReadersOf(target: CompletedOperation): string[] {
     return [...(options.newerIds ?? [])]
