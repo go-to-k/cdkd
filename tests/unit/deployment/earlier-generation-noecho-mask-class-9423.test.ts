@@ -56,6 +56,7 @@ function engineFor(type: string, key: string): DeployEngine {
   engine.secretsRun.perResourceSecrets.set('R', new Map([[SECRET, SECRET]]));
   engine.secretsRun.perResourceResolvedType.set('R', type);
   engine.secretsRun.perResourceTemplateProps.set('R', desired);
+  engine.attemptedResolvedProps.set('R', { [key]: `${PREFIX}${SECRET}` });
   return engine;
 }
 

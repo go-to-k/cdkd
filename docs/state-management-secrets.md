@@ -303,6 +303,16 @@ the read. A name chosen through a lookup over such a value (an `Fn::FindInMap`
 key, `Fn::GetAZs`, `Fn::Cidr`) or in an `Fn::If` branch the condition did not
 select is not refused.
 
+**A failed deploy moved a literal value onto a `NoEcho` parameter.** An
+earlier record that its own deploy found free of `NoEcho` values keeps that
+literal, in state and in the rollback journal, where only `NoEcho` parameters
+fill the position now and the value neither equals nor shares text with a
+`NoEcho` value the deploy holds. `cdkd rollback` restores it, so redeploying
+the earlier template replaces nothing. A value that holds a `NoEcho` value, or
+a position a `NoEcho` attribute fills, is stored as `***`: redeploying the
+earlier template sends it again, and replaces the resource for a create-only
+property.
+
 **Values that still reach the record in plain text:**
 
 - a value shorter than 4 characters, or a number, that lands somewhere the

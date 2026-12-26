@@ -5,39 +5,48 @@ import { isWrittenFromDeployedTemplate } from '../../masked-property-fingerprint
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import type { NoEchoDeps } from '../noecho.js';
 
+export interface EarlierGenerationEvidence {
+  needles: string[];
+  /** What this run resolved and sent for the logical id. */
+  resolved: unknown;
+}
+
 /**
- * The secret texts a leaf of an earlier template generation is tested against, or `undefined`
- * (mask every position) unless its own writer positioned the bag and found nothing (`[]`) and this
- * run resolved the logical id as the record's type (#9423).
+ * What a leaf of an earlier template generation is tested against, or `undefined` (mask every
+ * position) unless its own writer positioned the bag and found nothing (`[]`) and this run resolved
+ * the logical id as the record's type (#9423).
  */
-export function earlierGenerationNeedles(
-  deps: Pick<NoEchoDeps, 'perResourceSecrets' | 'perResourceResolvedType' | 'noEchoValueTexts'>,
+export function earlierGenerationEvidence(
+  deps: Pick<
+    NoEchoDeps,
+    'perResourceSecrets' | 'perResourceResolvedType' | 'noEchoValueTexts' | 'attemptedPropertiesOf'
+  >,
   logicalId: string,
   record: ResourceState
-): string[] | undefined {
+): EarlierGenerationEvidence | undefined {
   if (noEchoLeavesOf(record)?.length !== 0) return undefined;
   if (isWrittenFromDeployedTemplate(record.properties)) return undefined;
   if (deps.perResourceResolvedType().get(logicalId) !== record.resourceType) return undefined;
   const own = deps.perResourceSecrets().get(logicalId);
   const stack = deps.noEchoValueTexts?.();
-  if (own === undefined || stack === undefined) return undefined;
+  const resolved = deps.attemptedPropertiesOf?.(logicalId);
+  if (own === undefined || stack === undefined || resolved === undefined) return undefined;
   const needles = new Set<string>();
   for (const text of [...stack, ...own.keys()]) {
     if (typeof text === 'string' && text !== '' && !isMaskLeaf(text)) needles.add(text);
   }
-  return [...needles];
+  return { needles: [...needles], resolved };
 }
 
 /**
- * Drops a position only the run's NoEcho parameters fill, whose earlier value neither equals what
- * this run's NoEcho positions resolved to nor shares text with any secret the run holds.
+ * Drops a position only the run's NoEcho parameters fill whose earlier value is neither what this
+ * run resolved there nor shares text with any secret the run holds.
  */
 export function withoutEarlierPublicLeaves(
   bag: unknown,
   positions: readonly NoEchoCoordinate[],
   unparameterized: readonly NoEchoCoordinate[],
-  needles: readonly string[],
-  positioned: ReadonlySet<string> | undefined
+  evidence: EarlierGenerationEvidence
 ): NoEchoCoordinate[] {
   const related = (a: NoEchoCoordinate, b: NoEchoCoordinate): boolean => {
     const n = Math.min(a.length, b.length);
@@ -48,9 +57,10 @@ export function withoutEarlierPublicLeaves(
     if (unparameterized.some((other) => related(other, coordinate))) return true;
     const value = valueAtCoordinate(bag, coordinate);
     if (value === undefined || holdsMaskLeaf(value)) return true;
-    if (positioned?.has(keyOrderFreeJson(value)) === true) return true;
+    const resolved = valueAtCoordinate(evidence.resolved, coordinate);
+    if (keyOrderFreeJson(value) === keyOrderFreeJson(resolved)) return true;
     const text = typeof value === 'string' ? value : JSON.stringify(value);
     if (typeof text !== 'string') return true;
-    return needles.some((needle) => text.includes(needle) || needle.includes(text));
+    return evidence.needles.some((needle) => text.includes(needle) || needle.includes(text));
   });
 }

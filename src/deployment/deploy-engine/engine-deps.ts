@@ -145,6 +145,7 @@ export function noEchoDeps(this: DeployEngine): NoEchoDeps {
       const inherited = this.options.inheritedSecrets;
       return [...values.keys(), ...(pieces?.keys() ?? []), ...(inherited?.keys() ?? [])];
     },
+    attemptedPropertiesOf: (logicalId) => this.attemptedResolvedProps.get(logicalId),
     outputsRun: () => this.outputsRun,
     readReaderForFreshNoEchoCeiling: (...args) =>
       readReaderForFreshNoEchoCeiling(this.maskingDeps(), ...args),

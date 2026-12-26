@@ -71,6 +71,7 @@ function engineFor(
       [key]: { 'Fn::Sub': `${PREFIX}\${Tok}` },
     });
     engine.noEchoRun.noEchoPositionedValues.set('R', new Set([JSON.stringify(PREFIX + SECRET)]));
+    engine.attemptedResolvedProps.set('R', { [key]: PREFIX + SECRET });
   }
   return engine;
 }
@@ -230,6 +231,49 @@ describe('a journaled baseline keeps its own literal name (go-to-k/cdkd#9423)', 
     expect(change.oldValue).toBe(PREVIOUS_NOECHO_VALUE);
     expect(change.newValue).toBe('***');
     expect(change.requiresReplacement).toBe(true);
+  });
+
+  it('a value equal to what this run resolved there stays masked, however it was derived', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const derived = Buffer.from(SECRET).toString('base64');
+    const engine = engineFor(type, key);
+    engine.noEchoRun.noEchoPositionedValues.delete('R');
+    engine.attemptedResolvedProps.set('R', { [key]: derived });
+    const restored = journaled(engine, type, { [key]: derived });
+    expect(restored.properties?.[key]).toBe('***');
+    expect(JSON.stringify(restored)).not.toContain(derived);
+  });
+
+  it('fails closed when this run sent nothing for the resource', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const engine = engineFor(type, key);
+    engine.attemptedResolvedProps.delete('R');
+    expect(journaled(engine, type, { [key]: `${PREFIX}a` }).properties?.[key]).toBe('***');
+  });
+
+  it('fails closed when this run resolved the logical id as another type', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const engine = engineFor(type, key);
+    engine.secretsRun.perResourceResolvedType.set('R', 'AWS::SQS::Queue');
+    expect(journaled(engine, type, { [key]: `${PREFIX}a` }).properties?.[key]).toBe('***');
+  });
+
+  it('tests against the NoEcho values and split pieces the whole run holds', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    const piece = 'piece9423only';
+    for (const value of [`x-${SECRET}-y`, `x-${piece}-y`]) {
+      const engine = engineFor(type, key);
+      engine.secretsRun.perResourceSecrets.set('R', new Map());
+      engine.secretsRun.noEchoSplitPieces = new Map([[piece, piece]]);
+      const restored = journaled(engine, type, { [key]: value });
+      expect(restored.properties?.[key]).toBe('***');
+      expect(JSON.stringify(restored)).not.toContain(value);
+    }
+  });
+
+  it('a mask already at the position stays listed', () => {
+    const [type, key] = ['AWS::SNS::Topic', 'TopicName'];
+    expect(journaled(engineFor(type, key), type, { [key]: '***' }).noEchoLeaves).toEqual([[key]]);
   });
 
   it('a position a NoEcho attribute fills stays masked', () => {

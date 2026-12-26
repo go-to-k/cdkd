@@ -37,7 +37,7 @@ import { NO_HELD_NOECHO, type HeldNoEchoReferences } from '../held-noecho-refere
 import { declaresNoEcho } from '../noecho-declared.js';
 import type { NoEchoMac, NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
 import { noEchoExactEchoLeavesOf } from './noecho/echo-fidelity.js';
-import { earlierGenerationNeedles, withoutEarlierPublicLeaves } from './noecho/earlier-public-leaves.js';
+import { earlierGenerationEvidence, withoutEarlierPublicLeaves } from './noecho/earlier-public-leaves.js';
 import { echoesPublicProperty } from '../secret-redaction/public-provenance.js';
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 
@@ -96,6 +96,7 @@ export interface NoEchoDeps {
   perResourceResolvedType: () => SecretsRunState['perResourceResolvedType'];
   /** Every NoEcho value and split piece this run holds; absent, an earlier bag is masked whole. */
   noEchoValueTexts?: () => Iterable<string> | undefined;
+  attemptedPropertiesOf?: (logicalId: string) => unknown;
   outputsRun: () => DeployEngine['outputsRun'];
   readReaderForFreshNoEchoCeiling: (
     logicalId: string,
@@ -176,8 +177,8 @@ export function noEchoPositionSources(
 }
 
 /**
- * Empty noEchoLeaves is recomputed like a missing one; over-masking only costs a re-send,
- * under-masking keeps plaintext.
+ * Empty noEchoLeaves is recomputed like a missing one, less an earlier bag's provably public leaves
+ * (over-masking a create-only one replaces it); under-masking keeps plaintext.
  */
 export function noEchoLeavesFor(
   run: NoEchoRunState,
@@ -237,16 +238,14 @@ export function noEchoLeavesFor(
     templatePropertiesFor(run, logicalId, record.resourceType);
   if (source === undefined) return undefined;
   const positions = canonicalCoordinates(positionsOf(source));
-  // An earlier template wrote this bag: over-masking a create-only leaf would replace it (#9423).
-  const needles = earlierGenerationNeedles(deps, logicalId, record);
-  if (needles === undefined || positions.length === 0) return positions;
+  const evidence = earlierGenerationEvidence(deps, logicalId, record);
+  if (evidence === undefined || positions.length === 0) return positions;
   return canonicalCoordinates(
     withoutEarlierPublicLeaves(
       record.properties,
       positions,
       positionsOf(source, false, { parameters: new Set() }),
-      needles,
-      run.noEchoPositionedValues.get(logicalId)
+      evidence
     )
   );
 }
