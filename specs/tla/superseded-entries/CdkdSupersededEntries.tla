@@ -86,7 +86,14 @@
    listed copy still reads it (HDelete, rollback-executor/listed-copy-readers.ts); the
    next deploy cannot delete a listed copy whose H is gone and drops its entry
    (custom-resource/delete.ts), leaving the copy untracked. Before the fix
-   (KeepListedReaders replaced) the reader checks read records and failed ops only. *)
+   (KeepListedReaders replaced) the reader checks read records and failed ops only.
+
+   go-to-k/cdkd#9393: with EarlyHDelete, H's delete may also run during the replay, before a
+   newer copy's delete has settled (HDeleteEarly): a delete-first reversal of H, or the re-create
+   past which H's new copy, which no entry can list, is deleted whoever reads it. With the fix
+   (HoldPendingReaders) that step runs after each dependent's copy-deleting step
+   (plan/replay-order.ts, the `early` nodes) or refuses while one still to run reads H
+   (rollback-executor/listed-copy-readers.ts, replay-scope.ts). *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken, HeldUnrecorded
@@ -108,6 +115,12 @@ ListedReaderOn == TRUE
 \* #9390 fix: the rollback keeps H while an unheld listed copy depends on it.
 KeepListedReaders == TRUE
 DeleteListedReaders == FALSE
+\* #9393: TRUE lets H's delete run during the replay, before every newer copy's delete settles.
+EarlyHDelete == FALSE
+EarlyHDeleteOn == TRUE
+\* #9393 fix: that delete waits for, or refuses over, a copy still to settle that reads H.
+HoldPendingReaders == TRUE
+DropPendingReaders == FALSE
 
 VARIABLES phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped,
           pend, marked, readopted, hLive, readsH
@@ -333,6 +346,20 @@ HDelete ==
   /\ UNCHANGED <<phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped,
                  pend, marked, readopted, readsH>>
 
+\* #9393: the copies reading H whose delete the replay has yet to settle (the record's, and each
+\* older segment's newer copy), any of which a failed delete lists.
+PendingReaders == IF phase = "rollback" THEN ({rec} \cup {olds[i] : i \in 1..k}) \cap readsH ELSE {}
+
+HDeleteEarly ==
+  /\ ListedReader
+  /\ EarlyHDelete
+  /\ phase = "rollback"
+  /\ hLive
+  /\ HoldPendingReaders => (PendingReaders = {} /\ Saved \cap readsH = {})
+  /\ hLive' = FALSE
+  /\ UNCHANGED <<phase, k, olds, rec, base, live, other, foreignDeleted, renamed, renamedDropped,
+                 pend, marked, readopted, readsH>>
+
 \* The entries whose delete needs H, gone: the delete drops the entry and leaves the copy.
 Unreachable == IF hLive THEN {} ELSE readsH
 
@@ -355,7 +382,7 @@ Forward ==
   /\ phase' = "forwarded"
   /\ UNCHANGED <<k, olds, rec, other, foreignDeleted, renamed, renamedDropped, pend, marked, readopted>>
 
-Next == Fail \/ Deploy \/ HDelete
+Next == Fail \/ Deploy \/ HDelete \/ HDeleteEarly
         \/ (/\ \/ HandDelete \/ Start \/ Readopt \/ Recreate \/ Rerun \/ Take \/ Outside \/ Forward
                \/ RaStart \/ RaDelete \/ RaFinish \/ RaFail \/ RaSkip \/ Kill \/ RerunKilled
                \/ DeployKilled

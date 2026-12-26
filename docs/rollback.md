@@ -72,7 +72,7 @@ command if `cdkd drift` reports it.
 | --- | --- |
 | Created the resource | Deletes it, unless a resource the rollback could not revert still uses it, or a replaced resource's copy cdkd keeps in state for the next deploy to delete depends on it: then it is kept, and recorded |
 | Updated the resource | Sets it back to its previous properties. If those name a copy of another resource that was lost before the deploy, AWS refuses that for good: the rollback leaves it as the deploy made it, warns, and names `cdkd deploy` |
-| Replaced the resource | Re-creates the old one and deletes the new one |
+| Replaced the resource | Re-creates the old one and deletes the new one. When nothing could keep the new one past that step (the deploy deleted the old one first, or the new one holds a `NoEcho` value or is an inline IAM policy), that step waits until the resources the deploy created or replaced that read the new one are deleted or reversed, and refuses, keeping the new one in state, while one that cannot go first may still keep a copy that uses it |
 | Deleted the resource | Cannot restore it; warns and moves on |
 | Not touched the resource | Leaves it alone |
 

@@ -1,5 +1,58 @@
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import { namesSameResource, supersededHolderOf } from '../superseded-resources.js';
+import type { ReplayStep } from './plan/replay-order.js';
+import type { ReplayMoves } from './plan/classify.js';
+import { classifyRollbackOp } from './plan/classify.js';
+
+const COPY_DELETING_ACTIONS: ReadonlySet<string> = new Set([
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+]);
+
+/**
+ * Each step that deletes a copy the failed deploy made (a created resource, a reversal's new copy),
+ * with that copy's dependencies as the replay starts: a failed or held delete keeps the copy.
+ */
+export function copyDeletingSteps(
+  steps: readonly ReplayStep[],
+  stateResources: Record<string, ResourceState>,
+  orphanLogicalIds: Set<string>,
+  moves?: ReplayMoves
+): Map<ReplayStep, readonly string[]> {
+  const out = new Map<ReplayStep, readonly string[]>();
+  for (const step of steps) {
+    const { op } = step;
+    if (step.part === 'recreate' || orphanLogicalIds.has(op.logicalId)) continue;
+    const current = Object.hasOwn(stateResources, op.logicalId)
+      ? stateResources[op.logicalId]
+      : undefined;
+    if (current === undefined || !Array.isArray(current.dependencies)) continue;
+    const deletes =
+      op.changeType === 'CREATE'
+        ? typeof op.physicalId === 'string' && current.physicalId === op.physicalId
+        : op.changeType === 'UPDATE' &&
+          COPY_DELETING_ACTIONS.has(
+            classifyRollbackOp(op, stateResources, orphanLogicalIds, moves)
+          );
+    if (!deletes) continue;
+    out.set(
+      step,
+      current.dependencies.filter((id): id is string => typeof id === 'string')
+    );
+  }
+  return out;
+}
+
+/** The ops among `left` whose copy records a dependency on `targetId`. */
+export function pendingCopyReaders(
+  targetId: string,
+  left: ReadonlyMap<ReplayStep, readonly string[]>
+): string[] {
+  const ids = [...left]
+    .filter(([step, deps]) => step.op.logicalId !== targetId && deps.includes(targetId))
+    .map(([step]) => step.op.logicalId);
+  return [...new Set(ids)].sort();
+}
 
 /**
  * The logical ids whose copy listed in `supersededResources` records a dependency on `targetId`

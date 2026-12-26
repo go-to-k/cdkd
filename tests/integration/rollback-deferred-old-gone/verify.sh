@@ -38,6 +38,7 @@ PROFILE_NAME=""
 # Must match lib/rollback-deferred-old-gone-stack.ts's listedArm.
 READER_NAME="${STACK}-reader"
 LISTED_BREAKER_NAME="${STACK}-listed-breaker"
+READ_ROLE="${STACK}-read-role"
 LISTED_A=""
 LISTED_B=""
 
@@ -82,6 +83,7 @@ cleanup() {
   aws ssm delete-parameter --name "${LISTED_BREAKER_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   delete_bucket_whole "${LISTED_A}"
   delete_bucket_whole "${LISTED_B}"
+  delete_role_whole "${READ_ROLE}"
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" >/dev/null 2>&1 || true
@@ -177,10 +179,12 @@ echo "==> Phase 6: #9390 -- deploy the Listed bucket"
 env LISTED_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 [ "$(state_json | jq -r '.resources.Listed.physicalId')" = "${LISTED_A}" ] ||
   { echo "FAIL: premise: Listed is not recorded as ${LISTED_A}" >&2; exit 1; }
+[ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text)" = "/" ] ||
+  { echo "FAIL: premise: ReadRole ${READ_ROLE} is not at path /" >&2; exit 1; }
 
-echo "==> Phase 7: rename Listed and create Reader, which the new bucket names, while ListedBreaker fails, under --no-rollback"
+echo "==> Phase 7: rename Listed, replace ReadRole deleting it first, and create Reader, which the new bucket names and which names the new role, while ListedBreaker fails, under --no-rollback"
 set +e
-LFAIL_OUT=$(env LISTED_PHASE=fail node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --force-stateful-recreation --yes 2>&1)
+LFAIL_OUT=$(env LISTED_PHASE=fail node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --no-rollback --force-stateful-recreation --replace --yes 2>&1)
 LFAIL_RC=$?
 set -e
 printf '%s\n' "${LFAIL_OUT}"
@@ -197,6 +201,15 @@ grep -qF "Old Listed (${LISTED_A}) was not deleted: the deploy failed first" <<<
   { echo "FAIL: premise: the new Listed's record does not name Reader: $(state_json | jq -c '.resources.Listed.dependencies')" >&2; exit 1; }
 aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}" >/dev/null ||
   { echo "FAIL: premise: Reader was not created" >&2; exit 1; }
+LFAIL_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${LFAIL_OUT}" | tr '\n' ' ' | tr -s ' ')
+grep -qF -- "--replace is set — deleting old ReadRole (${READ_ROLE}) first..." <<<"${LFAIL_FLAT}" || {
+  echo "FAIL: premise: ReadRole was not replaced deleting the old role first (wording drift?)" >&2
+  exit 1
+}
+[ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text)" = "/cdkd-9393/" ] ||
+  { echo "FAIL: premise: the new ReadRole is not at path /cdkd-9393/" >&2; exit 1; }
+[ "$(state_json | jq -c '.resources.Reader.dependencies')" = '["ReadRole"]' ] ||
+  { echo "FAIL: premise: Reader's record does not name ReadRole: $(state_json | jq -c '.resources.Reader.dependencies')" >&2; exit 1; }
 
 echo "==> Phase 8: delete the old bucket out of band, and fill the new one so the rollback cannot delete it"
 aws s3api delete-bucket --bucket "${LISTED_A}" --region "${REGION}"
@@ -225,10 +238,19 @@ aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}" >/dev/null 2>
 grep -qF "keeping created Reader (${READER_NAME}): Listed, whose other copy state keeps for the next deploy to delete, still uses it" <<<"${LRB_FLAT}" ||
   { echo "FAIL: the rollback did not say it keeps Reader for the listed copy (issue #9390)" >&2; exit 1; }
 echo "    OK: Reader kept and recorded while ${LISTED_B} stays listed (rollback rc=${LRB_RC})"
+grep -qF "Not reversing the replacement of ReadRole: Reader, which this rollback keeps in state, still uses its new resource (${READ_ROLE})" <<<"${LRB_FLAT}" ||
+  { echo "FAIL: the rollback did not refuse to reverse ReadRole while it keeps Reader (issue #9393)" >&2; exit 1; }
+[ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text 2>/dev/null)" = "/cdkd-9393/" ] ||
+  { echo "FAIL: the rollback deleted the new ReadRole, which the kept Reader names (issue #9393)" >&2; exit 1; }
+[ "$(state_json | jq -r '.resources.ReadRole.properties.Path')" = "/cdkd-9393/" ] ||
+  { echo "FAIL: state does not keep ReadRole on its new role (issue #9393)" >&2; exit 1; }
+echo "    OK: ReadRole's new role kept in state while the kept Reader names it"
 
-echo "==> Phase 10: empty the new bucket; the next deploy deletes it, then Reader"
+echo "==> Phase 10: empty the new bucket; the next deploy deletes it, then Reader, and puts ReadRole back"
 aws s3 rm "s3://${LISTED_B}/keep.txt" --region "${REGION}" >/dev/null
-env LISTED_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+env LISTED_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --replace --yes
+[ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text)" = "/" ] ||
+  { echo "FAIL: the next deploy did not put ReadRole back at path /" >&2; exit 1; }
 assert_gone "the listed new bucket ${LISTED_B} survived the next deploy" aws s3api head-bucket --bucket "${LISTED_B}" --region "${REGION}"
 assert_gone "Reader survived the next deploy" aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}"
 [ "$(state_json | jq '(.supersededResources // []) | length')" = "0" ] ||
@@ -240,8 +262,9 @@ echo "==> Phase 11: Destroy + gone-probes"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 assert_gone "bucket ${LISTED_A} survived destroy" aws s3api head-bucket --bucket "${LISTED_A}" --region "${REGION}"
 assert_gone "SSM parameter ${LISTED_BREAKER_NAME} exists" aws ssm get-parameter --name "${LISTED_BREAKER_NAME}" --region "${REGION}"
+assert_gone "role ${READ_ROLE} survived destroy" aws iam get-role --role-name "${READ_ROLE}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
-echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads)"
+echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads, and what that reads)"

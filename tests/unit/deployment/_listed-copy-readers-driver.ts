@@ -90,6 +90,20 @@ export interface Scenario {
   unlistableTarget?: boolean;
   /** T's record depends on A, which the failed deploy also created. */
   targetReadsCreated?: boolean;
+  /**
+   * T's record depends on A, which the failed deploy replaced: deleting the old copy first
+   * (`delete-first`), creating the new one first under another name (`renamed`), or keeping the
+   * old one for a re-adopt (`readopt`).
+   */
+  targetReadsReplaced?: 'delete-first' | 'renamed' | 'readopt';
+  /** A's new copy holds a NoEcho value, so it cannot be listed. */
+  unlistableRead?: boolean;
+  /** With `delete-first`: A's new copy reuses its old copy's id (a custom name). */
+  sameIdRead?: boolean;
+  /** With the `recorded` source: L's old copy reads T too, so L is reversed after T's re-create. */
+  oldReadsTarget?: boolean;
+  /** A resource `C` the failed deploy created, reading T, whose delete fails. */
+  failingCreatedReader?: boolean;
   /** T's replacement deleted the old copy before creating the new one. */
   deleteFirst?: boolean;
   /** With the `deferred` source: L's re-adopt cannot delete its new copy. */
@@ -148,10 +162,56 @@ export async function runScenario(sc: Scenario) {
       live.add('r-1');
     }
   }
+  const readsA = sc.targetReadsCreated === true || sc.targetReadsReplaced !== undefined;
   state['T'] = {
-    ...rec(T_NEW, sc.targetReadsCreated === true ? ['A'] : []),
+    ...rec(T_NEW, readsA ? ['A'] : []),
     ...(sc.unlistableTarget === true && { noEchoLeaves: [['DisplayName']] }),
   };
+  const failFor = new Set<string>();
+  if (sc.targetReadsReplaced !== undefined) {
+    const how = sc.targetReadsReplaced;
+    const sameId = how === 'delete-first' && sc.sameIdRead === true;
+    ops.unshift({
+      ...replacementOp('A', 'a', how === 'readopt'),
+      ...(how === 'delete-first' && { oldDeletedBeforeCreate: true }),
+      ...(sameId && {
+        physicalId: 'a-new',
+        properties: { DisplayName: 'a-new' },
+        previousState: { ...rec('a-new'), properties: { DisplayName: 'a-before' } },
+      }),
+    });
+    state['A'] = {
+      ...rec('a-new'),
+      ...(sc.unlistableRead === true && { noEchoLeaves: [['DisplayName']] }),
+    };
+    live.add('a-new');
+    if (how !== 'delete-first') live.add('a-old');
+    if (how === 'renamed') {
+      // A revert naming A keeps its re-create apart from its new copy's delete.
+      ops.unshift({
+        logicalId: 'RA',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'ra-1',
+        previousState: { ...rec('ra-1', ['A']), properties: { DisplayName: 'ra-before' } },
+      });
+      state['RA'] = rec('ra-1', ['A']);
+      live.add('ra-1');
+    }
+  }
+  if (sc.failingCreatedReader === true) {
+    ops.push({
+      logicalId: 'C',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'c-1',
+    });
+    state['C'] = rec('c-1', ['T']);
+    live.add('c-1');
+    failFor.add('c-1');
+  }
   if (sc.targetReadsCreated === true) {
     ops.unshift({
       logicalId: 'A',
@@ -164,7 +224,6 @@ export async function runScenario(sc: Scenario) {
     live.add('a-1');
   }
 
-  const failFor = new Set<string>();
   let undoSaveFails = false;
   let failNextSave = false;
   if (sc.source === 'loaded' && sc.sameIdListed === true) {
@@ -220,7 +279,10 @@ export async function runScenario(sc: Scenario) {
       live.delete(L_NEW);
     }
   } else {
-    ops.push(replacementOp('L', 'l', sc.source === 'residue'));
+    ops.push({
+      ...replacementOp('L', 'l', sc.source === 'residue'),
+      ...(sc.oldReadsTarget === true && { previousState: rec('l-old', ['T']) }),
+    });
     state['L'] = rec(L_NEW, ['T']);
     live.add(L_NEW);
     if (sc.source === 'residue') live.add('l-old');
@@ -298,16 +360,17 @@ export async function runScenario(sc: Scenario) {
     ...(!sc.automatic && { supersededResources: supersededResourcesOf(base) }),
   };
   const cleanup = segmentCleanupOptions(sc.automatic, pending, base);
-  const parts = replaySteps(ops, structuredClone(state))
-    .filter((step) => step.op.logicalId === 'T')
-    .map((step) => step.part);
+  const steps = replaySteps(ops, structuredClone(state)).map(
+    (step) => `${step.op.logicalId}:${step.part}`
+  );
+  const parts = steps.filter((s) => s.startsWith('T:')).map((s) => s.slice(2));
   const result = await replayRollback(ops, state, 'S', ctx, {
     afterOp: settlingAfterOp(marks, save),
     ...cleanup,
   });
   save();
   const warnings = logger.warn.mock.calls.map((c) => String(c[0]));
-  return { result, deleted, live, state, saved: saved.body, warnings, parts };
+  return { result, deleted, live, state, saved: saved.body, warnings, parts, steps };
 }
 
 /** Whether `T`'s copy the failed deploy made is still live and named by the saved state. */

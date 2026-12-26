@@ -8,6 +8,7 @@ import { computeImplicitDeleteEdges } from '../../../analyzer/implicit-delete-de
 import { safeMsg } from '../../../utils/display-safe.js';
 import { shownLogicalId } from '../messages.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
+import { canRecordSuperseded } from '../../superseded-resources.js';
 
 export interface ReplayStep {
   readonly op: CompletedOperation;
@@ -24,6 +25,8 @@ interface Node {
   readonly leaveNew: boolean;
   readonly deletesNew: boolean;
   readonly walled: boolean;
+  /** Past this step, no later step of the op can keep its new copy. */
+  readonly early: boolean;
 }
 
 const stringDeps = (deps: unknown): string[] =>
@@ -54,6 +57,7 @@ export function orderReplaySteps(
       leaveNew: roles.leaveNew === true,
       deletesNew: roles.deletesNew === true,
       walled: roles.walled === true,
+      early: roles.early === true,
     });
   };
   const seen = new Set<string>();
@@ -80,9 +84,16 @@ export function orderReplaySteps(
         ? stateResources[op.logicalId]
         : undefined;
       if (op.oldDeletedBeforeCreate === true) {
-        nodeOf(op, 'all', { write: true, oldReady: true, leaveNew: true, walled: true });
+        nodeOf(op, 'all', {
+          write: true,
+          oldReady: true,
+          leaveNew: true,
+          walled: true,
+          early: true,
+        });
       } else if (renamed(op)) {
-        nodeOf(op, 'recreate', { write: true, oldReady: true });
+        const early = current !== undefined && !canRecordSuperseded(current, {});
+        nodeOf(op, 'recreate', { write: true, oldReady: true, early });
         nodeOf(op, 'delete-new', { leaveNew: true, deletesNew: true, walled: true });
       } else if (op.oldResourceMaySurvive !== undefined) {
         nodeOf(op, 'all', { leaveNew: true, deletesNew: true, walled: true });
@@ -247,6 +258,19 @@ export function orderReplaySteps(
         continue;
       }
       edge(from, at, !userFirst);
+    }
+  });
+
+  flush();
+
+  // A copy-deleting step of a dependent may keep that copy: its outcome must be known before a step
+  // that removes a new copy no later step can keep. A cycle (its re-create needs ours) drops it.
+  nodes.forEach((node, at) => {
+    if (!node.early) return;
+    for (const dependent of dependents.get(node.op.logicalId) ?? []) {
+      for (const by of nodesOf(dependent)) {
+        if (by.deletesNew) edge(indexOf.get(by)!, at, false);
+      }
     }
   });
 

@@ -514,7 +514,12 @@ UEdges(ns) ==
                   /\ IsDelete(ns[q[1]]) /\ IsLeaveNew(ns[q[2]])
                   /\ ns[q[2]].r # ns[q[1]].r
                   /\ ns[q[1]].r \in Nearest(ns[q[2]].r, CurDepsF, SetOf(done))}}
-  IN <<Intrinsic, T1, T2>>
+      \* A delete-first reversal after each dependent's copy delete (#9393, the `early` nodes).
+      T3 == {q \in (1..K) \X (1..K) :
+               /\ IsDelete(ns[q[1]]) /\ ns[q[2]].a = "dfReverse"
+               /\ ns[q[2]].r # ns[q[1]].r
+               /\ ns[q[2]].r \in Nearest(ns[q[1]].r, CurDepsF, SetOf(done))}
+  IN <<Intrinsic, T1, T2, T3>>
 \* Each edge unless it closes a cycle, class by class; within a class the
 \* edges along the base order first (replay-order.ts `flush`), each ascending.
 RECURSIVE AddEach(_, _, _)
@@ -536,7 +541,7 @@ UnifiedPlan ==
   LET ns == UNodes
       K == Len(ns)
       Es == UEdges(ns)
-      G == AddEdges(AddEdges(AddEdges({}, Es[1], K), Es[2], K), Es[3], K)
+      G == AddEdges(AddEdges(AddEdges(AddEdges({}, Es[1], K), Es[2], K), Es[3], K), Es[4], K)
   IN RKahn(ns, G, 1..K, <<>>)
 
 Plan == IF Fix7556 THEN UnifiedPlan ELSE PlanBefore7556

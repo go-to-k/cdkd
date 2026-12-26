@@ -570,6 +570,8 @@ export async function finishReverseReplacement(
       ...(leftInUse?.settledHeldKeys ?? []),
       ...(leftInUse?.settledListed ?? []),
       ...(leftInUse?.settledKept ?? []),
+      ...(leftInUse?.failedCopies ?? []),
+      ...(leftInUse?.pending ?? []),
     ]),
   ].sort();
   const recordable = leftInUse?.recordSuperseded !== undefined && canRecordSuperseded(current, {});

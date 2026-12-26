@@ -70,7 +70,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import { listedCopyReaders } from './listed-copy-readers.js';
+import { copyDeletingSteps, listedCopyReaders, pendingCopyReaders } from './listed-copy-readers.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -241,6 +241,9 @@ export async function replayRollbackUnbound(
     )
   );
   const keptCreates = new Set<string>();
+  const copySteps = copyDeletingSteps(steps, stateResources, orphanLogicalIds, movedView);
+  const copyStepsLeft = new Map(copySteps);
+  const copyStepIds = new Set([...copySteps.keys()].map((step) => step.op.logicalId));
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /** The kept rotated keys an IAM user `target` creates or replaces owns, with the user noted. */
@@ -318,6 +321,8 @@ export async function replayRollbackUnbound(
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
       settledKept: keptCreatesOf(target),
+      pending: pendingCopyReaders(target.logicalId, copyStepsLeft),
+      failedCopies: blocking.filter((id) => copyStepIds.has(id)),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
         credentialHoldFor(
@@ -615,7 +620,9 @@ export async function replayRollbackUnbound(
     for (const id of ran.movedUpstreams) reversalUpstreams.add(id);
     if (ran.interrupted) result.interrupted = true;
   };
-  for (const { op, part } of steps) {
+  for (const step of steps) {
+    const { op, part } = step;
+    copyStepsLeft.delete(step);
     if (options.isInterrupted?.()) {
       result.interrupted = true;
       break;

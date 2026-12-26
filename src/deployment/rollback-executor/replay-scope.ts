@@ -64,6 +64,10 @@ export interface NewCopyReaders {
   readonly settledListed?: readonly string[] | undefined;
   /** Created resources this replay kept in state, whose record depends on this one. */
   readonly settledKept?: readonly string[] | undefined;
+  /** Ops whose step, still to run, deletes a copy depending on this one and may keep it. */
+  readonly pending?: readonly string[] | undefined;
+  /** Failed ops whose copy depending on this one stays, in state or listed. */
+  readonly failedCopies?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   /** What a kept credential copy's entry must carry. */
   readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
@@ -76,6 +80,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   const heldKeys = new Set(readers.settledHeldKeys ?? []);
   const listed = new Set(readers.settledListed ?? []);
   const kept = new Set(readers.settledKept ?? []);
+  const pending = new Set(readers.pending ?? []);
+  const failed = new Set(readers.failedCopies ?? []);
   const kinds = new Set(
     readers.settled.map((id) =>
       orphaned.has(id)
@@ -90,7 +96,11 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
                 ? 'listed'
                 : kept.has(id)
                   ? 'kept'
-                  : 'later'
+                  : pending.has(id)
+                    ? 'pending'
+                    : failed.has(id)
+                      ? 'failed'
+                      : 'later'
     )
   );
   if (kinds.size === 1 && kinds.has('started')) {
@@ -111,6 +121,12 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
   if (kinds.size === 1 && kinds.has('kept')) {
     return 'which this rollback keeps in state';
   }
+  if (kinds.size === 1 && kinds.has('pending')) {
+    return 'whose own rollback step, still to run, may keep its copy';
+  }
+  if (kinds.size === 1 && kinds.has('failed')) {
+    return 'whose copy stays after its rollback step failed';
+  }
   return [
     ...(kinds.has('orphaned') ? ['left in place by --orphan'] : []),
     ...(kinds.has('started') ? ['maybe holding its new credential from the failed deploy'] : []),
@@ -119,6 +135,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
     ...(kinds.has('listed') ? ['with a copy the next deploy deletes'] : []),
     ...(kinds.has('kept') ? ['kept in state by this rollback'] : []),
+    ...(kinds.has('pending') ? ['with a rollback step still to run that may keep it'] : []),
+    ...(kinds.has('failed') ? ['with a copy its failed rollback step kept'] : []),
   ].join(' or ');
 }
 
@@ -187,18 +205,23 @@ export function refuseRemovingOrphanReadersCopy(
   deletedFirst: boolean
 ): void {
   const readers = s.readersOnNewCopy?.(true);
-  const holders = [
-    ...new Set([
-      ...(readers?.settledOrphaned ?? []),
-      ...(readers?.settledStarted ?? []),
-      ...(readers?.settledHeldKeys ?? []),
-      ...(readers?.settledListed ?? []),
-      ...(readers?.settledKept ?? []),
-    ]),
-  ].sort();
-  if (readers === undefined || holders.length === 0) return;
+  if (readers === undefined) return;
   const keepable = readers.recordSuperseded !== undefined && canRecordSuperseded(current, {});
   if (!deletedFirst && keepable) return;
+  // Not the hook: an unlisted copy's later delete is unchanged without one.
+  const pending = deletedFirst || !canRecordSuperseded(current, {}) ? (readers.pending ?? []) : [];
+  const holders = [
+    ...new Set([
+      ...(readers.settledOrphaned ?? []),
+      ...(readers.settledStarted ?? []),
+      ...(readers.settledHeldKeys ?? []),
+      ...(readers.settledListed ?? []),
+      ...(readers.settledKept ?? []),
+      ...(readers.failedCopies ?? []),
+      ...pending,
+    ]),
+  ].sort();
+  if (holders.length === 0) return;
   const one = holders.length === 1;
   throw markNonRetryable(
     new CdkdError(

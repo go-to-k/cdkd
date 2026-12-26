@@ -1,0 +1,267 @@
+/**
+ * A rollback step that removes a new copy no later step can keep (a delete-first reversal, the
+ * re-create of a reversal whose new copy no entry can list) runs only once the steps that may keep
+ * a copy reading it have run, or refuses up front when they cannot run first.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
+import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
+import {
+  copyDeletingSteps,
+  pendingCopyReaders,
+} from '../../../src/deployment/rollback-executor/listed-copy-readers.js';
+import { settledReadersWhy } from '../../../src/deployment/rollback-executor/replay-scope.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
+import { rec, runScenario, L_NEW, T_NEW, TYPE } from './_listed-copy-readers-driver.js';
+
+vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
+  return { ...actual, withRetry: vi.fn((fn: () => Promise<unknown>) => fn()) };
+});
+
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({}),
+  setAwsClients: vi.fn(),
+  AwsClients: vi.fn(),
+}));
+
+const listedIds = (run: Awaited<ReturnType<typeof runScenario>>): string[] =>
+  supersededResourcesOf(run.saved).map((e) => e.state.physicalId);
+
+describe('a two-step reversal whose new copy cannot be listed (#9393)', () => {
+  it('refuses at the re-create while a dependent still to run may keep a copy reading it', async () => {
+    const run = await runScenario({
+      arm: 'renamed',
+      source: 'recorded',
+      shape: 'unheld',
+      automatic: false,
+      unlistableTarget: true,
+      oldReadsTarget: true,
+    });
+    expect(run.steps).toEqual(['T:recreate', 'L:all', 'R:all', 'T:delete-new']);
+    expect(run.deleted).not.toContain(T_NEW);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+    expect(listedIds(run)).toContain(L_NEW);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining(
+        'Not reversing the replacement of T: L, whose own rollback step, still to run, may keep its copy, still uses its new resource (t-new), which this reversal cannot keep.'
+      )
+    );
+  });
+
+  it('reverses as before once the new copy can be listed', async () => {
+    const run = await runScenario({
+      arm: 'renamed',
+      source: 'recorded',
+      shape: 'unheld',
+      automatic: false,
+      oldReadsTarget: true,
+    });
+    expect(run.state['T']?.physicalId).toBe('t-old-2');
+    expect(listedIds(run)).toEqual(expect.arrayContaining([T_NEW, L_NEW]));
+  });
+
+  it("deletes a created dependent first, so the re-create sees that it stayed", async () => {
+    const run = await runScenario({
+      arm: 'renamed',
+      source: 'loaded',
+      shape: 'settled',
+      automatic: false,
+      unlistableTarget: true,
+      failingCreatedReader: true,
+    });
+    expect(run.steps.indexOf('C:all')).toBeLessThan(run.steps.indexOf('T:recreate'));
+    expect(run.deleted).not.toContain(T_NEW);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining(
+        'Not reversing the replacement of T: C, whose copy stays after its rollback step failed'
+      )
+    );
+  });
+});
+
+describe('a delete-first reversal under a kept chain (#9393)', () => {
+  for (const unlistable of [false, true]) {
+    it(`waits for the created resource reading it, and refuses once that one is kept (unlistable: ${unlistable})`, async () => {
+      const run = await runScenario({
+        arm: 'create',
+        source: 'loaded',
+        shape: 'unheld',
+        automatic: false,
+        targetReadsReplaced: 'delete-first',
+        unlistableRead: unlistable,
+      });
+      expect(run.steps).toEqual(['T:all', 'A:all']);
+      expect(run.deleted).toEqual([]);
+      expect(run.state['T']?.physicalId).toBe(T_NEW);
+      expect(run.state['A']?.physicalId).toBe('a-new');
+      expect(run.warnings).toContainEqual(
+        expect.stringContaining(
+          'Not reversing the replacement of A: T, which this rollback keeps in state, still uses its new resource (a-new)'
+        )
+      );
+    });
+  }
+
+  it('refuses the same way when the new copy reuses the old id (a custom name)', async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      targetReadsReplaced: 'delete-first',
+      sameIdRead: true,
+    });
+    expect(run.steps).toEqual(['T:all', 'A:all']);
+    expect(run.deleted).toEqual([]);
+    expect(run.state['A']?.properties).toEqual({ DisplayName: 'a-new' });
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining('Not reversing the replacement of A: T, which this rollback keeps in state')
+    );
+  });
+
+  it('reverses it when nothing keeps the created resource', async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'loaded',
+      shape: 'settled',
+      automatic: false,
+      targetReadsReplaced: 'delete-first',
+    });
+    expect(run.deleted).toEqual([T_NEW, 'a-new']);
+    expect(run.state['A']?.physicalId).toBe('a-old-2');
+  });
+
+  it('refuses up front over a dependent whose re-create needs its old copy, so it runs after', async () => {
+    const run = await runScenario({
+      arm: 'inline',
+      source: 'recorded',
+      shape: 'unheld',
+      automatic: false,
+      deleteFirst: true,
+      oldReadsTarget: true,
+    });
+    expect(run.steps).toEqual(['T:all', 'L:all']);
+    expect(run.deleted).toEqual([]);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining(
+        'Not reversing the replacement of T: L, whose own rollback step, still to run, may keep its copy'
+      )
+    );
+  });
+
+  it('refuses over a created resource whose delete failed', async () => {
+    const run = await runScenario({
+      arm: 'inline',
+      source: 'loaded',
+      shape: 'settled',
+      automatic: false,
+      deleteFirst: true,
+      failingCreatedReader: true,
+    });
+    expect(run.deleted).not.toContain(T_NEW);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+  });
+});
+
+describe('a two-step reversal of what a kept created resource reads (#9393)', () => {
+  it('refuses when its new copy cannot be listed', async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      targetReadsReplaced: 'renamed',
+      unlistableRead: true,
+    });
+    expect(run.steps.indexOf('T:all')).toBeLessThan(run.steps.indexOf('A:recreate'));
+    expect(run.deleted).not.toContain('a-new');
+    expect(run.state['A']?.physicalId).toBe('a-new');
+  });
+});
+
+describe('a one-step reversal under a created resource whose delete failed (#9393)', () => {
+  it('keeps the new copy listed', async () => {
+    const run = await runScenario({
+      arm: 'inline',
+      source: 'loaded',
+      shape: 'settled',
+      automatic: false,
+      failingCreatedReader: true,
+    });
+    expect(run.deleted).not.toContain(T_NEW);
+    expect(run.state['T']?.physicalId).toBe('t-old-2');
+    expect(listedIds(run)).toContain(T_NEW);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining(
+        'the new resource (t-new) was not deleted: C, whose copy stays after its rollback step failed, still uses it.'
+      )
+    );
+  });
+});
+
+describe('copyDeletingSteps / pendingCopyReaders', () => {
+  const create = (id: string): CompletedOperation => ({
+    logicalId: id,
+    changeType: 'CREATE',
+    resourceType: TYPE,
+    provisionedBy: 'sdk',
+    physicalId: `${id.toLowerCase()}-1`,
+  });
+  const revert = (id: string): CompletedOperation => ({
+    logicalId: id,
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    provisionedBy: 'sdk',
+    physicalId: `${id.toLowerCase()}-1`,
+    previousState: { ...rec(`${id.toLowerCase()}-1`, ['T']), properties: { DisplayName: 'x' } },
+  });
+  const replaced = (id: string): CompletedOperation => ({
+    logicalId: id,
+    changeType: 'UPDATE',
+    resourceType: TYPE,
+    provisionedBy: 'sdk',
+    physicalId: `${id.toLowerCase()}-new`,
+    previousState: rec(`${id.toLowerCase()}-old`, ['T']),
+  });
+
+  it('names created resources and reversals reading the target, not reverts, orphans or the target', () => {
+    const state = {
+      T: rec('t-1'),
+      C: rec('c-1', ['T']),
+      R: rec('r-1', ['T']),
+      X: rec('x-new', ['T']),
+      O: rec('o-1', ['T']),
+      U: rec('u-1', ['Other']),
+    };
+    const ops = [create('T'), create('C'), revert('R'), replaced('X'), create('O'), create('U')];
+    const steps = replaySteps(ops, structuredClone(state));
+    const left = copyDeletingSteps(steps, state, new Set(['O']));
+    expect(pendingCopyReaders('T', left)).toEqual(['C', 'X']);
+    expect(pendingCopyReaders('Other', left)).toEqual(['U']);
+  });
+
+  it('skips a created resource the record no longer names, and a malformed dependency list', () => {
+    const state = {
+      C: rec('c-other', ['T']),
+      M: { ...rec('m-1'), dependencies: 'T' as unknown as string[] },
+    };
+    const steps = replaySteps([create('C'), create('M')], structuredClone(state));
+    expect(pendingCopyReaders('T', copyDeletingSteps(steps, state, new Set()))).toEqual([]);
+  });
+
+  it('settledReadersWhy names a pending and a failed reader, alone and mixed', () => {
+    const base = { blocking: [], settled: ['P'] };
+    expect(settledReadersWhy({ ...base, pending: ['P'] })).toBe(
+      'whose own rollback step, still to run, may keep its copy'
+    );
+    expect(settledReadersWhy({ ...base, failedCopies: ['P'] })).toBe(
+      'whose copy stays after its rollback step failed'
+    );
+    expect(
+      settledReadersWhy({ blocking: [], settled: ['P', 'F'], pending: ['P'], failedCopies: ['F'] })
+    ).toBe('with a rollback step still to run that may keep it or with a copy its failed rollback step kept');
+  });
+});
