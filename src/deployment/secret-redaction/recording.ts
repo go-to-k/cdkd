@@ -5,7 +5,8 @@ import {
   mergePairTables,
   sharePairTable,
 } from './pairs.js';
-import { carryLogOnlyValues, shareLogOnlyValues } from './log-only.js';
+import { carryLogOnlyValues, recordLogOnlyValue, shareLogOnlyValues } from './log-only.js';
+import { boundParameterText } from '../../utils/parameter-types.js';
 import { carrySecretConsumption, shareSecretConsumption } from './consumed-references.js';
 import {
   carryMaskOnlyMarks,
@@ -155,4 +156,6 @@ export function recordSecretResolution(
 ): void {
   secrets.set(plaintext, expression);
   if (options.pairEvidence) recordResolvedPair(secrets, expression, plaintext);
+  // A parameter binding the value holds it trimmed (a nested child, and what AWS reads back).
+  if (boundParameterText(plaintext) !== plaintext) recordLogOnlyValue(secrets, plaintext);
 }

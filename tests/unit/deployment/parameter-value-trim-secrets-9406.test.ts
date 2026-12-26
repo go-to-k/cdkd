@@ -1,7 +1,8 @@
 /**
  * A trimmed binding must not leave a secret's text unmasked (go-to-k/cdkd#9406): a print-only
- * needle also masks its trimmed spelling, and a secret whose own value is padded cannot reach a
- * nested child, which would bind text no needle maps back to its reference.
+ * needle also masks its trimmed spelling, a resolved padded secret prints masked trimmed too, and a
+ * nested child binding the trimmed text of a parent's secret pair gets the trimmed pair, so its
+ * state holds the expression (the maintainer chose recording the pair over refusing).
  */
 import { describe, expect, it, vi } from 'vite-plus/test';
 
@@ -16,6 +17,8 @@ import {
   recordLogOnlyParameterValue,
   type RecordedSecretValues,
 } from '../../../src/deployment/secret-redaction.js';
+import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
+import { recordSecretResolution } from '../../../src/deployment/secret-redaction/recording.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import { refuseLiteralNoEcho } from '../../../src/synthesis/transient-stack-values.js';
@@ -45,20 +48,65 @@ describe('print-only needles cover the trimmed spelling (#9406)', () => {
 });
 
 describe('a padded secret passed to a nested stack (#9406)', () => {
+  const childReads = async (given: string, pairs: Array<[string, string]>, type = 'String') => {
+    const inherited: RecordedSecretValues = new Map(pairs);
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const template = tpl(type);
+    const parameters = await resolver.resolveParameters(template, { P: given }, { inheritedSecrets: inherited });
+    const recordedSecretValues: RecordedSecretValues = new Map();
+    const context = { template, resources: {}, parameters, recordedSecretValues, inheritedSecrets: inherited };
+    const value = await resolver.resolve({ Ref: 'P' }, context as never);
+    return { value, inherited, recordedSecretValues };
+  };
+
   it.each(['String', 'AWS::EC2::VPC::Id'])(
-    'refuses a %s parameter whose secret value is itself padded',
+    'binds a %s parameter given a padded secret trimmed, and the child redacts what it holds',
     async (type) => {
-      const secret = ' s3cret-value ';
-      const resolver = new IntrinsicFunctionResolver('us-east-1');
-      const outcome = resolver.resolveParameters(
-        tpl(type),
-        { P: secret },
-        { inheritedSecrets: new Map([[secret, EXPR]]) }
-      );
-      await expect(outcome).rejects.toThrow(/begins or ends with whitespace/);
-      await expect(outcome).rejects.not.toThrow(/s3cret-value/);
+      const { value, inherited, recordedSecretValues } = await childReads(' s3cret-value\n', [
+        [' s3cret-value\n', EXPR],
+      ], type);
+      expect(value).toBe('s3cret-value');
+      expect(inherited.get('s3cret-value')).toBe(EXPR);
+      expect(redactSecretsForState({ V: value }, recordedSecretValues)).toEqual({ V: EXPR });
+      expect(maskSecretsInText('got s3cret-value', recordedSecretValues)).not.toContain('s3cret');
     }
   );
+
+  it('cuts literal frame whitespace from the expression, so it re-resolves to the trimmed text', async () => {
+    const frame = ' port:q7-s3cret ';
+    const { value, inherited, recordedSecretValues } = await childReads(frame, [
+      [frame, ' port:{{resolve:ssm-secure:/p}} '],
+    ]);
+    expect(value).toBe('port:q7-s3cret');
+    expect(inherited.get('port:q7-s3cret')).toBe('port:{{resolve:ssm-secure:/p}}');
+    expect(redactSecretsForState({ V: value }, recordedSecretValues)).toEqual({
+      V: 'port:{{resolve:ssm-secure:/p}}',
+    });
+  });
+
+  it('records the cut occurrence of a padded secret whose other occurrence survives', async () => {
+    const secret = ' marker-s3cret';
+    const { value, recordedSecretValues } = await childReads(`${secret} X${secret} Y`, [[secret, EXPR]]);
+    expect(value).toBe('marker-s3cret X marker-s3cret Y');
+    expect(redactSecretsForState({ V: value }, recordedSecretValues)).not.toEqual({ V: value });
+    expect(maskSecretsInText(String(value), recordedSecretValues)).not.toContain('s3cret');
+  });
+
+  it('refuses when the trimmed text already maps to another expression', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await expect(
+      resolver.resolveParameters(
+        tpl('String'),
+        { P: ' s3cret-value ' },
+        {
+          inheritedSecrets: new Map([
+            [' s3cret-value ', EXPR],
+            ['s3cret-value', '{{resolve:secretsmanager:other:SecretString:::}}'],
+          ]),
+        }
+      )
+    ).rejects.toThrow(/cannot map the trimmed text back to one/);
+  });
 
   it('binds a padded value around an unpadded secret, which stays matchable', async () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
@@ -167,43 +215,7 @@ describe('the NoEcho seed of an SSM-typed parameter given a padded name (#9406)'
   });
 });
 
-describe('the padded-secret refusal decides by pair, not by count (#9406)', () => {
-  it('refuses when the trim cuts one occurrence of a padded secret and keeps another', async () => {
-    const secret = ' marker-s3cret';
-    const resolver = new IntrinsicFunctionResolver('us-east-1');
-    await expect(
-      resolver.resolveParameters(
-        tpl('String'),
-        { P: `${secret} X${secret} Y` },
-        { inheritedSecrets: new Map([[secret, EXPR]]) }
-      )
-    ).rejects.toThrow(/begins or ends with whitespace/);
-  });
-});
 
-describe('the padded-secret refusal around a padded frame (#9406)', () => {
-  it('refuses a frame pair the trim cuts, even with an unpadded sub-floor secret inside', async () => {
-    const resolver = new IntrinsicFunctionResolver('us-east-1');
-    await expect(
-      resolver.resolveParameters(
-        tpl('String'),
-        { P: ' port:q7 ' },
-        { inheritedSecrets: new Map([[' port:q7 ', ' port:{{resolve:ssm-secure:/p}} ']]) }
-      )
-    ).rejects.toThrow(/the value or the secret itself begins or ends with whitespace/);
-  });
-
-  it('binds a padded value whose padded secret survives the trim inside it', async () => {
-    const resolver = new IntrinsicFunctionResolver('us-east-1');
-    await expect(
-      resolver.resolveParameters(
-        tpl('String'),
-        { P: ' y s3cret-value  x ' },
-        { inheritedSecrets: new Map([[' s3cret-value ', EXPR]]) }
-      )
-    ).resolves.toEqual({ P: 'y s3cret-value  x' });
-  });
-});
 
 describe('a macro writing a padded NoEcho Default in (#9406)', () => {
   it('the whole trimmed value is a needle even when every member is below the floor', () => {
@@ -234,16 +246,14 @@ describe('a macro writing a padded NoEcho Default in (#9406)', () => {
 });
 
 describe('a padded secret repeated in a list parameter (#9406)', () => {
-  it('refuses when the member trim cuts one occurrence and keeps another', async () => {
+  it('records the trimmed pair for a member trim that cuts one occurrence and keeps another', async () => {
     const secret = 's3cret-value ';
+    const inherited: RecordedSecretValues = new Map([[secret, EXPR]]);
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     await expect(
-      resolver.resolveParameters(
-        tpl('CommaDelimitedList'),
-        { P: `${secret},${secret}x` },
-        { inheritedSecrets: new Map([[secret, EXPR]]) }
-      )
-    ).rejects.toThrow(/NESTED_STACK_SECRET_PARAMETER_TYPE|declared 'Type: CommaDelimitedList'/);
+      resolver.resolveParameters(tpl('CommaDelimitedList'), { P: `${secret},${secret}x` }, { inheritedSecrets: inherited })
+    ).resolves.toEqual({ P: ['s3cret-value', 's3cret-value x'] });
+    expect(inherited.get('s3cret-value')).toBe(EXPR);
   });
 
   it('binds a list whose members keep every occurrence whole', async () => {
@@ -255,5 +265,20 @@ describe('a padded secret repeated in a list parameter (#9406)', () => {
         { inheritedSecrets: new Map([['s3cret-value', EXPR]]) }
       )
     ).resolves.toEqual({ P: ['a', 's3cret-value', 'b'] });
+  });
+});
+
+describe('a re-resolution of a padded secret (#9406)', () => {
+  it('prints the trimmed text a child or AWS holds masked, as drift and rollback replay print it', () => {
+    const bag: RecordedSecretValues = new Map();
+    recordSecretResolution(bag, EXPR, ' s3cret-value\n', { pairEvidence: true });
+    expect(maskSecretsInText('aws holds s3cret-value', bag)).not.toContain('s3cret');
+    expect(maskSecretsInText('state holds  s3cret-value\n', bag)).not.toContain('s3cret');
+  });
+
+  it('adds nothing for an unpadded secret', () => {
+    const bag: RecordedSecretValues = new Map();
+    recordSecretResolution(bag, EXPR, 's3cret-value', { pairEvidence: true });
+    expect([...bag]).toEqual([['s3cret-value', EXPR]]);
   });
 });
