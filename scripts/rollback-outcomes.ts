@@ -109,7 +109,7 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
     pipeline: 'completed',
     forward: 'completed in-place UPDATE',
     replay:
-      'updates the resource back to the previous properties; restores the previous record. A revert AWS refuses for good because its previous properties name a copy no record holds (lost before the deploy) is settled as a recorded skip (warned, names `cdkd deploy`): the record stays as the deploy left it (go-to-k/cdkd#7747)',
+      'updates the resource back to the previous properties; restores the previous record, keeping the id and attributes of the copy the record names when that is another copy of this op (a move of this replay, or a copy holding what it wrote; go-to-k/cdkd#9435). A revert AWS refuses for good because its previous properties name a copy no record holds (lost before the deploy) is settled as a recorded skip (warned, names `cdkd deploy`): the record stays as the deploy left it (go-to-k/cdkd#7747)',
     callers: {
       auto: { decision: 'drop', recordMatchesAws: true },
       cli: { decision: 'drop', recordMatchesAws: true },
@@ -158,7 +158,8 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   },
   'skip-mismatch': {
     pipeline: 'completed',
-    forward: 'CREATE whose record now names another physical id (a later attempt\'s)',
+    forward:
+      'CREATE or UPDATE whose record now names another physical id (a later attempt\'s): no move of this replay, and for an in-place UPDATE no copy of what it wrote, ties the record to the op (go-to-k/cdkd#9435)',
     replay: 'sends nothing; leaves the record; the op\'s own resource is not proven gone',
     callers: {
       auto: { decision: 'keep', recordMatchesAws: false },
