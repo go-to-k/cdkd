@@ -39,6 +39,7 @@ export async function evaluateDeployConditions(
     },
     stackName
   );
+  if (engine.options.parameters) context.suppliedParameterTexts = engine.options.parameters;
   engine.secretsRun.conditionsPassSecrets = context.recordedSecretValues;
   const conditions = await engine.resolver.evaluateConditions(context);
   engine.logger.debug(

@@ -5,7 +5,7 @@
 
 import { displayIdent, displaySafe } from '../utils/display-safe.js';
 import { markNonRetryable } from './retryable-errors.js';
-import { SpellingUnknownNumber } from './parameter-constraints.js';
+import { sameScalar } from './scalar-spelling.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 
 const CDK_BOOTSTRAP_RULE = 'CheckBootstrapVersion';
@@ -105,14 +105,6 @@ function operands(fn: string, arg: unknown, count: number): unknown[] {
     throw new RuleEvaluationError(`${fn} takes ${count} arguments`);
   }
   return arg;
-}
-
-function sameScalar(a: unknown, b: unknown): boolean {
-  if (a instanceof SpellingUnknownNumber || b instanceof SpellingUnknownNumber) {
-    const [left, right] = [String(a), String(b)];
-    return left.trim() !== '' && right.trim() !== '' && Number(left) === Number(right);
-  }
-  return String(a) === String(b);
 }
 
 function sameValue(a: unknown, b: unknown): boolean {

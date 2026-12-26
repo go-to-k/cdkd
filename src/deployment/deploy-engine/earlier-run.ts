@@ -145,13 +145,14 @@ async function bindEarlierRun(
   const verdicts =
     other.length === 0
       ? conditions
-      : await engine.resolver.evaluateConditions(
-          buildResolverContext(
+      : await engine.resolver.evaluateConditions({
+          ...buildResolverContext(
             run.resolverContextDeps(),
             { template, resources: currentState.resources, parameters: values },
             stackName
-          )
-        );
+          ),
+          suppliedParameterTexts: { ...engine.options.parameters, ...passed?.parameters },
+        });
   const effective = engine.templateParser.filterResourcesByCondition(template, verdicts);
   run.noEchoRun.constructPathTemplate = effective;
   run.noEchoRun.noEchoConditions = verdicts;
