@@ -180,9 +180,14 @@ describe('listedCopyReaders', () => {
           row('R', 'r-old', ['T']),
         ],
         state,
-        new Map([['R', rec('r-old')]])
+        new Map([['R', rec('r-old', ['T'])]])
       )
     ).toEqual([]);
+  });
+
+  it('counts a row sharing only its id with the old record: it carries the newer record', () => {
+    const forward = { ...row('R', 'r-1', ['T']), state: { ...rec('r-1', ['T']), properties: { DisplayName: 'r-forward' } } };
+    expect(listedCopyReaders('T', [forward], state, new Map([['R', rec('r-1')]]))).toEqual(['R']);
   });
 
   it('reads no dependency from a malformed list', () => {
