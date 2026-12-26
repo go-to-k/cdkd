@@ -565,7 +565,7 @@ function readsStackId(node: unknown): boolean {
   return Object.values(record).some(readsStackId);
 }
 
-/** An index text CloudFormation refuses: no later value can change it. */
+/** An index text CloudFormation refuses; `cdkd diff` names the index, not the list, as what may change. */
 export function isSelectIndexRefusal(error: unknown): boolean {
   return causedBy(error, SelectIndexRefusalError);
 }
