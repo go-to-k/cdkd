@@ -246,11 +246,15 @@ export interface FailedOpReplayResult extends RollbackReplayResult {
   skippedOps?: FailedOperation[];
   deletedOutsideOps?: FailedOperation[];
   movedUpstreams?: string[];
+  /** Ops held unsent behind a replacement not restored: never re-created from their old record. */
+  heldOps?: FailedOperation[];
   newCopyOf?: (op: FailedOperation) => 'none' | 'pending' | 'left';
 }
 
 export interface RollbackReplayResult {
   failures: number;
+  /** Replacements whose record stays on the new copy: `failed` retried on a re-run, `left` kept. */
+  unrestoredReplacements?: ReadonlyMap<string, 'failed' | 'left'>;
   warnings: number;
   /** Non-zero must keep the journal segment, else the record of never-reverted ops is lost. */
   skipped: number;

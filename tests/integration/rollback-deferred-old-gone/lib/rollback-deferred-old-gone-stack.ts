@@ -16,6 +16,11 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 export class RollbackDeferredOldGoneStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
+    const holdPhase = process.env.HOLD_PHASE;
+    if (holdPhase !== undefined) {
+      this.holdArm(holdPhase === 'fail');
+      return;
+    }
     const listedPhase = process.env.LISTED_PHASE;
     if (listedPhase !== undefined) {
       this.listedArm(listedPhase === 'fail');
@@ -58,6 +63,49 @@ export class RollbackDeferredOldGoneStack extends cdk.Stack {
         allowedPattern: '^[0-9]+$',
       });
       breaker.node.addDependency(fn, profile);
+    }
+  }
+
+  /**
+   * #9401: the failed deploy replaces HoldRole deleting it first, moves HoldReader onto the new
+   * role, and creates HoldBucket, which names it too. verify.sh fills the bucket, so the rollback
+   * cannot delete it and refuses HoldRole's reversal; HoldReader's previous value names the old
+   * role, which is gone, so it must stay.
+   */
+  private holdArm(fail: boolean): void {
+    const holdRole = new iam.CfnRole(this, 'HoldRole', {
+      roleName: `${this.stackName}-hold-role`,
+      path: fail ? '/cdkd-9401/' : '/',
+      assumeRolePolicyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          {
+            Effect: 'Allow',
+            Principal: { Service: 'lambda.amazonaws.com' },
+            Action: 'sts:AssumeRole',
+          },
+        ],
+      },
+    });
+    holdRole.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    const holdReader = new ssm.CfnParameter(this, 'HoldReader', {
+      name: `${this.stackName}-hold-reader`,
+      type: 'String',
+      value: holdRole.attrArn,
+    });
+    if (fail) {
+      const bucket = new s3.CfnBucket(this, 'HoldBucket', {
+        bucketName: `cdkd-rdog-hold-${this.account}-${this.region}`,
+        tags: [{ key: 'role', value: holdRole.attrArn }],
+      });
+      bucket.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+      const breaker = new ssm.CfnParameter(this, 'HoldBreaker', {
+        name: `${this.stackName}-hold-breaker`,
+        type: 'String',
+        value: 'not-a-number',
+        allowedPattern: '^[0-9]+$',
+      });
+      breaker.node.addDependency(holdReader, bucket);
     }
   }
 

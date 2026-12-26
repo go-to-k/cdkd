@@ -62,6 +62,8 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | --- | --- |
 | `deletedOutsideOps` | the skipped ops AWS reports gone: the skip already printed the remedy (the automatic rollback warns from its own read instead) |
 | `failures` | a replay call threw: every caller keeps the whole segment |
+| `heldLogicalIds` | the automatic rollback's failed ops held behind a replacement not restored: left out of the end-of-rollback read and its `--revert-failed` remedy |
+| `heldOps` | failed ops held unsent behind a replacement the rollback did not restore: kept on the segment, and never re-created from their old record by the resolver put-back |
 | `interrupted` | a Ctrl-C stopped the replay: every caller keeps the whole segment |
 | `leftInPlace` | proven-orphan deletes that left part of what they wrote: handled, counted in warnings |
 | `movedUpstreams` | failed-op re-creates of a deleted old copy that moved its id: the reader sweep re-points their readers; `cdkd rollback` keeps each such op on a kept segment so a re-run rebuilds the move |
@@ -73,7 +75,8 @@ runs each row through each of them against a fake AWS and asserts the cell.
 | `rolledBackCreates` | CREATEs taken back: the caller retires each logical id's name generation |
 | `settledNested` | the nested rows the automatic rollback's replay settled: their child journals are dropped with the parent's |
 | `skipped` | ops left as the failed deploy left them: the automatic rollback keeps the whole segment; `cdkd rollback` pops it after the warning |
-| `skippedOps` | the failed ops counted in `skipped`: handled, out of the journal |
+| `skippedOps` | the failed ops counted in `skipped`: handled, out of the journal, unless also in `remainingFailedOps` (a skip that keeps the op pending, such as a hold behind a replacement not restored or a name another holder still holds) |
 | `superseded` | the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources` |
+| `unrestoredReplacements` | replacements whose record stays on the new copy: a failed op replayed after the completed replay whose old record depends on one is refused unsent, kept on the segment |
 | `unrestoredSecrets` | secrets whose regenerating revert failed: a deleted resolver reading one is not put back yet |
 | `warnings` | a skip or a survivor warning: maps to exit 2; keeps nothing on its own |

@@ -339,8 +339,10 @@ describe('reversing a renamed replacement before its dependents revert (go-to-k/
       e1Ops()[0]!,
     ];
     const result = await replayRollback(ops, state, 'App', m.ctx);
-    expect(m.calls).toEqual(['create Role', 'update Queue']);
-    expect(result.failures).toBe(1);
+    // Role's re-create runs once. Queue's old record depends on Role, whose old copy is not back,
+    // so Queue is held unsent too (#9401) and the journal keeps both for a re-run.
+    expect(m.calls).toEqual(['create Role']);
+    expect(result.failures).toBe(2);
   });
 
   // A caller that records superseded resources (`cdkd rollback`, the automatic
