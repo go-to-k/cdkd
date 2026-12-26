@@ -206,6 +206,17 @@ describe('the padded-secret refusal around a padded frame (#9406)', () => {
 });
 
 describe('a macro writing a padded NoEcho Default in (#9406)', () => {
+  it('the whole trimmed value is a needle even when every member is below the floor', () => {
+    expect(() =>
+      refuseLiteralNoEcho(
+        { Resources: {} },
+        { Resources: { R: { Properties: { V: 'abc,def' } } } },
+        [{ key: 'Pw', value: ' abc,def ' }],
+        ['AWS::LanguageExtensions']
+      )
+    ).toThrow(/NoEcho parameter Pw/);
+  });
+
   it.each([' s3cret-value ', 's3cret-value\n', '\ta-s3cret , b-s3cret '])(
     '%j: the trimmed text CloudFormation binds is refused too',
     (value) => {
