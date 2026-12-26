@@ -143,7 +143,12 @@ function mayHoldSecret(context: ResolverContext, name: string): boolean {
     return false;
   }
   // A parent can pass a secret, and deploy and `cdkd diff` see different evidence of it there.
-  return context.inheritedSecrets !== undefined || isNestedRecordName(context.stackName ?? '');
+  const { stackName } = context;
+  return (
+    context.inheritedSecrets !== undefined ||
+    stackName === undefined ||
+    isNestedRecordName(stackName)
+  );
 }
 
 /**

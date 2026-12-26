@@ -139,6 +139,7 @@ async function evaluate(
     resources: {},
     parameters: await resolver.resolveParameters(t, SUPPLIED),
     suppliedParameterTexts: SUPPLIED,
+    stackName: 'TopLevel',
     recordedSecretValues: bag,
     ...extra,
   });
@@ -278,6 +279,7 @@ describe('an Fn::Select index in a condition', () => {
       resources: {},
       parameters: await resolver.resolveParameters(t, { L: '1.0, 0' }),
       suppliedParameterTexts: { L: '1.0, 0' },
+      stackName: 'TopLevel',
     });
     expect(verdicts).toEqual({ C: true });
   });
@@ -295,6 +297,7 @@ describe('an Fn::Select index in a condition', () => {
       resources: {},
       parameters: await resolver.resolveParameters(t, { L: '1.0, 0' }),
       suppliedParameterTexts: { L: '1.0, 0' },
+      stackName: 'TopLevel',
     });
     expect(verdicts).toEqual({ C: true });
   });
@@ -354,6 +357,11 @@ describe('a supplied plain Number parameter of a nested stack keeps its number',
   it('of a top-level stack, it is its text', async () => {
     const { verdicts } = await evaluate(C, { stackName: 'TopLevel' });
     expect(verdicts).toEqual({ Joined: false });
+  });
+
+  it('of a context naming no stack, it keeps its number', async () => {
+    const { verdicts } = await evaluate(C, { stackName: undefined } as Partial<ResolverContext>);
+    expect(verdicts).toEqual({ Joined: true });
   });
 });
 
