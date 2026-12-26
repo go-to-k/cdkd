@@ -31,13 +31,13 @@ interface StackState {
   outputReferenceProvenance?: Record<string, Record<string, ReferenceProvenance>>; // v12+: key -> token
   stackInstanceId?: string; // v13+: this lifetime's id; absent = legacy
   stackIdFromInstance?: true; // v16+: see stackIdTailOf
-  migratedStackName?: string; // no bump: migrated child's CFn name = AWS::StackName (#9357)
+  migratedStackName?: string; migratedStackId?: string; // no bump: migrated child's CFn AWS::StackName (#9357); migrated stack's CFn StackId = AWS::StackId (#9363)
   retiredNameGenerations?: Record<string, number>; // v13+: logical id -> generation at exit
   pendingMovesOut?: PendingMoveOut[]; // no bump: unfinished `cdkd refactor` move out (ids); deploy/destroy refuse (#5212)
   terminationProtection?: true; // no bump: from synth (root only); destroy/state destroy refuse (#5238)
   nestedSsmNamesChecked?: true; // no bump: children checked for a pre-#6272 SSM name (#6282)
   nestedStackTags?: Record<string, Record<string, string>>; // no bump: row -> child's applied stack tags (#6871)
-  signalReceiverStackId?: string; // no bump: CFn signal receiver's StackId, AWS::StackId's value; destroy deletes it (#6705)
+  signalReceiverStackId?: string; // no bump: CFn signal receiver's StackId = AWS::StackId; destroy deletes it (#6705)
   supersededJournalSegments?: { timestamp: number; runId?: string }[]; // no bump: journal segments a SUCCESS save superseded; only success saves write it; `cdkd rollback` keeps only their proven orphans (#7524)
   destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?; by?: 'deploy' }; // no bump (#9194): unfinished destroy, deploy or rollback delete; all carry it; its end or a deploy settling each suspect clears it
   lastModified: number;
@@ -104,7 +104,7 @@ Readers use ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpe
 
 ## `stackInstanceId` and name generations (v13+, #5064)
 
-Minted at a stack's FIRST state write (deploy: the `stack-instance.json` sibling before any create, reused on a re-run; or `cdkd import`). Absent = legacy forever. Writers spread `stackInstanceIdCarriedFrom` (`stack-instance-id-carriers.test.ts`), carrying `retiredNameGenerations` and `supersededResources` too; read via `stackInstanceIdOf`. Never logged. v16 `stackIdFromInstance` (#6170): a context resolving `AWS::StackId` passes `stackIdTail`, else `cdkd`.
+Minted at a stack's FIRST state write (deploy: the `stack-instance.json` sibling before any create, reused on a re-run; or `cdkd import`). Absent = legacy forever. Writers spread `stackInstanceIdCarriedFrom` (`stack-instance-id-carriers.test.ts`); read via `stackInstanceIdOf`. Never logged. v16 `stackIdFromInstance` (#6170): a context resolving `AWS::StackId` passes `stackIdTail`, else `cdkd`.
 
 Id stacks only: the generated-name suffix hashes the generation (`src/state/name-generation.ts`), a pure function of the record: a replacement creates at `nextNameGeneration`, a re-added id at retired+1. Every path whose record leaves retires its generation (`retiredNameGenerationsAfter` / `retiredAfterRollback`), a rollback's taken-back CREATE too. An id `StackScope` needs `nameGenerationsOf`'s map. Read via `nameGenerationOf` / `retiredNameGenerationsOf` (malformed, or successor past safe integer = refuse); writers spread `nameGenerationCarriedFrom`/`nameGenerationField`.
 

@@ -8,6 +8,7 @@ import {
   stackNameResolverFor,
 } from '../../../src/state/nested-stack-name.js';
 import { MalformedStackInstanceIdError } from '../../../src/state/stack-instance-id.js';
+import { cfnStackIdTailOf, stackIdTailOf } from '../../../src/state/stack-id-tail.js';
 import { stackInstanceIdCarriedFrom } from '../../../src/types/state/helpers.js';
 
 const ID_A = '11111111-2222-4333-8444-555555555555';
@@ -150,5 +151,31 @@ describe('stackInstanceIdCarriedFrom and migratedStackName (go-to-k/cdkd#9357)',
       migratedStackName: 7,
     });
     expect(Object.hasOwn(stackInstanceIdCarriedFrom(undefined), 'migratedStackName')).toBe(false);
+  });
+});
+
+describe('migratedStackId (go-to-k/cdkd#9363)', () => {
+  const ARN = 'arn:aws-cn:cloudformation:cn-north-1:123456789012:stack/Src-Kid-1ABC/0a1b2c3d-1111-4222-8333-444455556666';
+
+  it('is carried verbatim, a malformed value too, so its reader refuses rather than derives', () => {
+    expect(stackInstanceIdCarriedFrom({ migratedStackId: ARN })).toEqual({ migratedStackId: ARN });
+    expect(stackInstanceIdCarriedFrom({ migratedStackId: 7 } as never)).toEqual({
+      migratedStackId: 7,
+    });
+    expect(Object.hasOwn(stackInstanceIdCarriedFrom(undefined), 'migratedStackId')).toBe(false);
+  });
+
+  it('answers whole over the derived tail and the legacy one, and a malformed value refuses', () => {
+    expect(stackIdTailOf({ migratedStackId: ARN }, 'Root~Kid')).toBe(ARN);
+    expect(
+      stackIdTailOf({ migratedStackId: ARN, stackInstanceId: ID_A, stackIdFromInstance: true }, 'Root~Kid')
+    ).toBe(ARN);
+    expect(cfnStackIdTailOf(ARN)).toBe('0a1b2c3d-1111-4222-8333-444455556666');
+    for (const bad of [7, '', 'arn:aws:cloudformation:us-east-1:1:stack/Src', `${ARN}/x`, 'not-an-arn']) {
+      expect(cfnStackIdTailOf(bad)).toBeUndefined();
+      expect(() => stackIdTailOf({ migratedStackId: bad }, 'Root~Kid')).toThrow(
+        /holds a migratedStackId that is not a CloudFormation StackId/
+      );
+    }
   });
 });

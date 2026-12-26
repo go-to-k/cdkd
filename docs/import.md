@@ -133,6 +133,9 @@ because a plain import looks only for a CloudFormation stack of the same name.
 cdkd import MyStack --migrate-from-cloudformation LegacyCfnStackName --yes
 ```
 
+Its `AWS::StackName` becomes `MyStack`, while its `AWS::StackId` stays the
+CloudFormation stack's, so a value built from the StackId does not change.
+
 A cdkd stack that already read this stack's exports recorded them under
 `LegacyCfnStackName`, so until it deploys again a `cdkd destroy MyStack` is not
 refused while it still imports them. The import warns before the prompt,
