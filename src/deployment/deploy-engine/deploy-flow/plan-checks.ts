@@ -572,8 +572,14 @@ async function refuseInUseExportChanges(
   const deferrable = deferralIsReversible(changes, replaces, {
     replaceFlag: engine.options.replace === true || engine.options.forceStatefulRecreation === true,
   });
+  const movedNow = new Set<AffectedExport>();
+  for (const entry of deferrable ? found : []) {
+    if (entry.oneWay !== true || entry.versionsOnly !== true) continue;
+    if (!(await versionsStand(engine, entry, diffResolverContext))) movedNow.add(entry);
+  }
   const deferred = found
     .filter((a) => a.reason === 'deferred' && (deferrable || a.upstreamOnly === true))
+    .filter((a) => !movedNow.has(a))
     // Where nothing undoes the deploy, a change found after it is only named.
     .map((a) => {
       const { upstreamOnly, ...rest } = a;
@@ -592,7 +598,7 @@ async function refuseInUseExportChanges(
       engine,
       stackName,
       found
-        .filter((a) => !held.has(a) && (a.reason !== 'deferred' || !deferrable))
+        .filter((a) => !held.has(a) && (a.reason !== 'deferred' || !deferrable || movedNow.has(a)))
         .map((a) =>
           a.reason === 'deferred' ? { exportName: a.exportName, reason: 'changed' } : a
         ),

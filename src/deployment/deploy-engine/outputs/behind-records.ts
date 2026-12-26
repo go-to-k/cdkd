@@ -6,6 +6,7 @@ import {
   movedParts,
   attributeParts,
   builtParts,
+  cutsPastTheFirst,
   secretsRead,
   splitsText,
 } from '../../moved-source-reads.js';
@@ -15,8 +16,13 @@ import {
   outputReferenceProvenanceOf,
   referenceTokensIn,
 } from '../../reference-provenance-record.js';
-import { rebuildableLeaves } from '../../secret-redaction/masked-sources.js';
-import { holdsMaskLeaf, isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { isHiddenUnsourced, rebuildableLeaves } from '../../secret-redaction/masked-sources.js';
+import { SECRET_MASK } from '../../secret-redaction/pairs.js';
+import {
+  holdsMaskLeaf,
+  isMaskLeaf,
+  mentionsMask,
+} from '../../secret-redaction/recorded-secrecy.js';
 
 type Conditions = Readonly<Record<string, boolean>>;
 
@@ -96,6 +102,34 @@ export function outputsOfUnknownVersion(
     }
   }
   return found;
+}
+
+/**
+ * The outputs an earlier cdkd recorded in the clear that this run hides, still the same value,
+ * without knowing what they are built from. A `NoEcho` value is none of them: its readers are
+ * refused, not left as they are.
+ */
+export function outputsHiddenUnsourced(
+  names: ReadonlySet<string>,
+  resources: Readonly<Record<string, ResourceState>>,
+  values: Readonly<Record<string, unknown>>,
+  before: PublishedState | undefined,
+  resolved: Readonly<Record<string, unknown>>
+): MaskedLeafSource[] {
+  const found = new Set(names);
+  for (const { output, record } of attributeReads(values, {}, resources)) {
+    const noEcho =
+      (record.noEchoLeaves?.length ?? 0) > 0 || (record.noEchoAttributeNames?.length ?? 0) > 0;
+    if (noEcho) found.delete(output);
+  }
+  return [...found]
+    .filter((name) => {
+      const earlier: unknown = before?.outputs?.[name];
+      if (typeof earlier !== 'string') return false;
+      if (mentionsMask(earlier)) return isHiddenUnsourced(before, name);
+      return earlier === resolved[name] || cutsPastTheFirst(values[name]);
+    })
+    .map((name) => ({ path: [name], source: SECRET_MASK }));
 }
 
 /**

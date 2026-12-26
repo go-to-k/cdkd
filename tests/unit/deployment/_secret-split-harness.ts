@@ -260,9 +260,7 @@ export function secretSplitHarness(): Harness {
     stackRef: (name: string) => name,
     purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
-    // A custom resource is given the stack's id.
-    stackInstanceIdForFirstWrite: async () =>
-      h.noEchoData && '11111111-2222-4333-8444-555555555555',
+    stackInstanceIdForFirstWrite: async () => '11111111-2222-4333-8444-555555555555',
     warmConnections: vi.fn().mockResolvedValue(undefined),
     saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
     ...Object.fromEntries(

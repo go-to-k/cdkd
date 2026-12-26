@@ -154,6 +154,7 @@ export async function calculateDeployDiff(
         conditions,
         resolve: (value) => withLogMuted(() => diffResolveFn(value)),
         outputSources: crossStack.maskedOutputs,
+        hidesUnsourced: crossStack.hidesUnsourced,
         read: async (node) => {
           const context = buildResolverContext(
             engine.resolverContextDeps(),

@@ -528,6 +528,12 @@ export function rebuildableOutput(
   return state === undefined ? undefined : rebuildableLeaves(asAttributes(state), name);
 }
 
+/** Whether the output is hidden though nothing says what it is built from: an older cdkd showed it. */
+export const isHiddenUnsourced = (state: Partial<OutputBag> | null | undefined, name: string) =>
+  comparableSourcesOf({ maskedSources: state?.outputMaskedSources }).some(
+    ({ path, source }) => path.length === 1 && path[0] === name && source === SECRET_MASK
+  );
+
 function isMaskedSource(value: unknown): value is MaskedSource {
   if (typeof value === 'string') return true;
   if (value === null || typeof value !== 'object') return false;
@@ -583,6 +589,14 @@ export function rebuildableLeaves(
   const paths = maskedPaths(valueAt(record, at), at);
   const found = paths.map((path) => known.find((entry) => samePath(entry.path, path)));
   return found.length > 0 && found.every((entry) => entry !== undefined) ? found : undefined;
+}
+
+/** Whether a property is stored as `***` that nothing recorded rebuilds: no rollback puts it back. */
+export function holdsUnsourcedProperty(record: Attributed): boolean {
+  const known = maskedSourcesOf(record);
+  return maskedPaths(record.properties, ['properties']).some(
+    (path) => !known.some((entry) => samePath(entry.path, path))
+  );
 }
 
 /** The properties for which two records that look alike were sent other secrets, as far as both tell. */

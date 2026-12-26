@@ -38,6 +38,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
   (await import('./_held-reference-doubles.js')).kmsModule(await actual<object>())
 );
 
+import { getLogger } from '../../../src/utils/logger.js';
 import { secretSplitHarness, type Harness } from './_secret-split-harness.js';
 import MAIN_RECORDS from './_secret-main-records.json' with { type: 'json' };
 
@@ -258,6 +259,88 @@ describe('records of an older cdkd', () => {
       const { shown, sent } = await run(h, [stack]).catch(() => ({ shown: ['R'], sent: [] }));
       for (const op of sent) expect(shown).toContain(op.split(' ')[1]);
     }
+  });
+});
+
+/**
+ * An older cdkd kept the attribute as `***` and the output cut from it in the clear. This one hides
+ * the output, and nothing says what it is built from.
+ */
+const HIDDEN: Record<string, Row> = Object.fromEntries(
+  ['output', 'import'].flatMap((route) => [
+    [
+      `base64_Url_sl_bare_${route}_Value`,
+      { secret: base64, attribute: 'Url', output: cut('//', 1), shape: bare, route, prop: 'Value' },
+    ],
+    [
+      `joinPiece_Value_eq_bare_${route}_Value`,
+      {
+        secret: (ref: unknown) => join('db=', ';')(cut('-', 0)(ref)),
+        attribute: 'Value',
+        output: cut('=', 1),
+        shape: bare,
+        route,
+        prop: 'Value',
+      },
+    ],
+  ])
+);
+describe('an output of an older cdkd that is hidden without its source', () => {
+  const failure = (h: Harness, all: Stack[]): Promise<string> =>
+    run(h, all).then(
+      () => '',
+      (thrown: unknown) => {
+        let text = '';
+        for (let at = thrown as Error | undefined; at; at = at.cause as Error | undefined) {
+          text += `${at.message}\n`;
+        }
+        return text;
+      }
+    );
+  const warn = vi.mocked(getLogger().warn);
+  /** Without the attributes: other resources read them, and the older record shows them already. */
+  const hiddenText = (h: Harness): string =>
+    JSON.stringify([...h.states], (key, value: unknown) => (key === 'attributes' ? undefined : value));
+
+  it.each(Object.entries(HIDDEN).flatMap(([id, row]) => [1, 2].map((version) => ({ id, row, version }))))(
+    'does not fail an unedited reader, and says so: $id, version $version',
+    async ({ id, row, version }) => {
+      const h = harnessOf(id);
+      STORE.current = version;
+      warn.mockClear();
+      const first = await run(h, stacks(row));
+      expect(first).toEqual({ shown: ['R'], sent: [] });
+      // Version 1 can still be read, and a piece of it is what the older record shows.
+      const proven = version === 1 && id.startsWith('joinPiece');
+      if (!proven) {
+        expect(warn.mock.calls.map(String).join('\n')).toMatch(
+          /R: Value reads a value that holds a secret/
+        );
+      }
+      for (let again = 0; again < 2; again++) expect((await run(h, stacks(row))).sent).toEqual([]);
+      expect(hiddenText(h)).not.toMatch(SECRET_TEXT);
+    }
+  );
+
+  it.each(Object.entries(HIDDEN))('refuses an edited reader by name: %s', async (id, row) => {
+    const h = harnessOf(id);
+    await run(h, stacks(row));
+    expect(await failure(h, stacks({ ...row, shape: join('x', '') }))).toMatch(/holds only as \*\*\*/);
+  });
+
+  it.each(Object.entries(HIDDEN))('follows its producer: %s', async (id, row) => {
+    const h = harnessOf(id);
+    await run(h, stacks(row));
+    STORE.current = 2;
+    if (row.route === 'import') {
+      expect(await failure(h, stacks(row, 'b'))).toMatch(/change or remove exports/);
+      const { Value } = h.live.get('P') as { Value: string };
+      expect(Value).toMatch(/alphaalpha|YWxwaGFhbHBoY/);
+      return;
+    }
+    expect((await run(h, stacks(row, 'b'))).sent).toEqual(['update P', 'update R']);
+    expect(await run(h, stacks(row, 'b'))).toEqual(NOTHING);
+    expect(stateText(h)).not.toMatch(SECRET_TEXT);
   });
 });
 

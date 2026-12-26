@@ -44,6 +44,8 @@ export interface RespelledReadsInput {
   resolve: (value: unknown) => Promise<unknown>;
   /** What the producers of the other stacks say their outputs are built from. */
   outputSources?: ((value: unknown) => Promise<readonly MaskedSource[]>) | undefined;
+  /** Whether another stack hides a value it showed before, and cannot say what it is built from. */
+  hidesUnsourced?: (value: unknown) => Promise<boolean>;
   /** The value itself, and the secrets it was built from. Absent where no secret may be read. */
   read?: (value: unknown) => Promise<{ value: unknown; secrets: RecordedSecretValues }>;
   /** Completes the record of a property that is stored masked. */
@@ -191,8 +193,9 @@ async function compare(
   }
   const wanted = await producerSecrets(input, node);
   // Nothing says what the producer holds, as where an older cdkd masked it too.
-  if (wanted.size === 0) return 'other';
-  if (now !== undefined) {
+  if (wanted.size === 0 && !(await input.hidesUnsourced?.(node))) return 'other';
+  if (now !== undefined && !mentionsMask(now.value)) {
+    if (wanted.size === 0) return 'other';
     const read = secretsIn(now);
     if ([...wanted].every((secret) => read.has(secret))) return 'moved';
   }
@@ -203,7 +206,7 @@ async function compare(
   const alike = JSON.stringify(node).includes('"Fn::Split"') || mayStandFor(shown, stored);
   if (!alike || !readsAcrossStacks(node)) return 'other';
   input.warn(
-    safeMsg`${logicalId}: ${key} reads a value that holds a secret. An older cdkd recorded the value itself, and the version of the secret it was built from cannot be read any more, so it is treated as unchanged and not sent. To send the value of today, edit the property in the template.`
+    safeMsg`${logicalId}: ${key} reads a value that holds a secret. An older cdkd recorded the value itself, and ${wanted.size > 0 ? 'the version of the secret it was built from' : 'what it was built from'} cannot be read any more, so it is treated as unchanged and not sent. To send the value of today, edit the property in the template.`
   );
   const record = input.resources[logicalId]!;
   const spelled = {

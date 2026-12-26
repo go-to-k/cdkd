@@ -32,6 +32,8 @@ import { importableOutputKeys } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
 import { producerRecordKey } from '../state/record-keys.js';
 import { SECRET_MASK } from './secret-redaction/pairs.js';
+import { holdsUnsourcedProperty, isHiddenUnsourced } from './secret-redaction/masked-sources.js';
+import { cutsPastTheFirst } from './moved-source-reads.js';
 import type { ResourceChange, StackState } from '../types/state.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import {
@@ -52,6 +54,8 @@ export interface AffectedExport {
   parts?: readonly MaskedSource[];
   /** Only a rotated secret can still move it. */
   versionsOnly?: true;
+  /** The update of what it reads cannot be rolled back, so it must be judged before. */
+  oneWay?: true;
   /** Only what a resource further up answers can move it, which no plan knows. */
   upstreamOnly?: true;
 }
@@ -146,7 +150,8 @@ export async function findAffectedExports({
       (id) =>
         takenFnIfArms(template.Resources?.[id]?.Properties, conditions) as
           | Record<string, unknown>
-          | undefined
+          | undefined,
+      isHiddenUnsourced(currentState, exportName)
     );
     if (verdict !== 'changed') {
       unmoved?.push({
@@ -170,6 +175,7 @@ export async function findAffectedExports({
         ...(respelledRefs.length > 0 ? { respelledRefs } : {}),
         ...(parts !== undefined && { parts }),
         ...(compared.versionsOnly === true && { versionsOnly: true }),
+        ...(compared.oneWay === true && { oneWay: true }),
         ...(compared.upstreamOnly === true && { upstreamOnly: true }),
       });
     }
@@ -180,6 +186,7 @@ export async function findAffectedExports({
 interface Compared {
   equal: boolean;
   versionsOnly?: boolean;
+  oneWay?: boolean;
   upstreamOnly?: boolean;
 }
 
@@ -195,7 +202,9 @@ async function valueMayChange(
   respelledRefs: Array<readonly [string, string]>,
   compared: Compared,
   parts: readonly MaskedSource[] | undefined,
-  propertiesOf: ExportPlan['propertiesOf']
+  propertiesOf: ExportPlan['propertiesOf'],
+  /** Published as `***` with nothing that says what it is built from. */
+  hidden: boolean
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
@@ -265,9 +274,18 @@ async function valueMayChange(
       },
     });
     compared.versionsOnly = verdict === 'versions';
+    compared.oneWay = [...refs.keys()].some((id) => {
+      const record = resources?.[id];
+      return (
+        changes.get(id)?.changeType === 'UPDATE' &&
+        record !== undefined &&
+        holdsUnsourcedProperty(record)
+      );
+    });
     compared.upstreamOnly = verdict === 'upstream';
     return verdict === 'versions' || verdict === 'upstream' ? 'deferred' : verdict;
   }
+  if (hidden && touchesChangedResource) return 'changed';
   if (isMaskLeaf(publishedValue)) return readsUpdatedCustomResource ? 'changed' : 'unchanged';
   // A masked published value would compare unequal to the real one after the update, so judge it
   // now.
@@ -287,7 +305,9 @@ async function valueMayChange(
   } catch {
     return touchesChangedResource ? 'changed' : 'unchanged';
   }
-  if (desired === undefined) return touchesChangedResource ? 'changed' : 'unchanged';
+  // The cut of a mask says nothing about a value that an older cdkd published in the clear.
+  if (desired === undefined || (mentionsMask(desired) && cutsPastTheFirst(read)))
+    return touchesChangedResource ? 'changed' : 'unchanged';
   if (onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)) return 'unchanged';
   for (const logicalId of anomalyDetectorReads) {
     const respelled = await anomalyDetectorRespelling(logicalId, resources, resolve);

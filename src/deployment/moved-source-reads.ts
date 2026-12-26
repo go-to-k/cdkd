@@ -481,6 +481,14 @@ const sure = (part: MaskedSource): boolean => !hasKey(part, 'cut') || partsOf(pa
 export const splitsText = (node: unknown): boolean =>
   (JSON.stringify(node) ?? '').includes('"Fn::Split"');
 
+/** Whether a piece other than the first is taken: a text without the delimiter has none. */
+export function cutsPastTheFirst(node: unknown): boolean {
+  if (node === null || typeof node !== 'object') return false;
+  const select = (node as Record<string, unknown>)['Fn::Select'];
+  if (Array.isArray(select) && Number(select[0]) > 0 && splitsText(select[1])) return true;
+  return Object.values(node).some(cutsPastTheFirst);
+}
+
 /** The secrets that `source` is built from, each with its version. */
 export function secretsRead(
   source: MaskedSource | Parts,

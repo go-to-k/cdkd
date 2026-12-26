@@ -1,6 +1,7 @@
 import { withChildOutputGenerations } from './output-generations.js';
 import {
   outputsOfOtherVersion,
+  outputsHiddenUnsourced,
   outputsOfUnknownVersion,
   withHeldVersions,
 } from './outputs/behind-records.js';
@@ -52,7 +53,7 @@ import { applyNoEchoPersist, noEchoPositionSources, withNoEchoExactEchoes } from
 import { withOwedReadsMarked } from './owed-readers.js';
 import { secretResendOf, withSecretResends } from '../secret-resends.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
-import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
+import { isMaskLeaf, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { eachAttributeRead } from '../nested-output-reads.js';
 import { readsAcrossStacks } from '../../analyzer/read-provenance-promotion.js';
 import {
@@ -462,21 +463,30 @@ export function outputMaskedSourcesOfRun(
     allRecordedSecrets(engine.secretsRun, engine.maskingDeps()),
     earlier
   );
-  if (built === undefined || resolved === undefined) return built;
+  if (resolved === undefined || !mentionsMask(redacted)) return built;
   const texts = outputsRun.maskedOutputTexts;
-  const sources = built.filter(({ path: [name], source }) => {
+  const sources = (built ?? []).filter(({ path: [name], source }) => {
     const text = texts.get(String(name));
     return text === undefined || maskedTextFits(text, source);
   });
   const values = outputsRun.outputsTemplateSource;
   const unknown = outputsOfUnknownVersion(resources, values);
   const other = outputsOfOtherVersion(sources, resources, values);
-  if (unknown.size === 0 && other.size === 0) return sources;
+  if (unknown.size === 0 && other.size === 0) return built && sources;
   // An older record names the value that was sent, in the clear.
   const known = ({ path: [name] }: (typeof sources)[number]): boolean =>
     !other.has(String(name)) &&
     (!unknown.has(String(name)) || baseline?.outputs?.[String(name)] === resolved[String(name)]);
-  return sources.filter(known);
+  const kept = sources.filter(known);
+  const unsourced = [...unknown].filter(
+    (name) => isMaskLeaf(redacted[name]) && !kept.some(({ path }) => path[0] === name)
+  );
+  const hidden = outputsHiddenUnsourced(new Set(unsourced), resources, values, baseline, resolved);
+  return hidden.length === 0
+    ? built && kept
+    : [...kept, ...hidden].sort((a, b) =>
+        JSON.stringify(a.path) < JSON.stringify(b.path) ? -1 : 1
+      );
 }
 
 export function outputReferenceProvenanceFor(

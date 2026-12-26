@@ -11,7 +11,7 @@ import {
 } from './reference-provenance-record.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import type { ReadProvenanceSources } from '../analyzer/read-provenance-promotion.js';
-import { rebuildableOutput } from './secret-redaction/masked-sources.js';
+import { isHiddenUnsourced, rebuildableOutput } from './secret-redaction/masked-sources.js';
 import { crossStackNodes, holdsSecretPart, referenceParts } from './moved-source-reads.js';
 import { crossStackSourceKey } from './secret-redaction.js';
 
@@ -25,7 +25,10 @@ export function crossStackSources(
   reads: ReadonlyMap<string, CrossStackRead>,
   scope: object,
   stateBackend: StateReader
-): Pick<ReadProvenanceSources, 'crossStackOutputs' | 'maskedOutputs'> {
+): Pick<ReadProvenanceSources, 'crossStackOutputs' | 'maskedOutputs'> & {
+  /** Whether a producer hides an output that an earlier cdkd showed, and cannot say its source. */
+  hidesUnsourced: (value: unknown) => Promise<boolean>;
+} {
   return {
     crossStackOutputs: crossStackOutputProvenanceSource(reads, scope, stateBackend),
     maskedOutputs: async (value) => {
@@ -54,6 +57,23 @@ export function crossStackSources(
         if (parts !== undefined && holdsSecretPart(parts)) out.push([...parts]);
       }
       return out;
+    },
+    hidesUnsourced: async (value) => {
+      for (const node of crossStackNodes(value)) {
+        const read = reads.get(crossStackSourceKey(node) ?? '');
+        if (read?.masked !== true) continue;
+        const { stackName, region, state: inHand } = read;
+        const state = await readProducerStateOnce(
+          scope,
+          stateBackend,
+          stackName,
+          region,
+          () => undefined,
+          inHand
+        );
+        if (isHiddenUnsourced(state, read.outputKey)) return true;
+      }
+      return false;
     },
   };
 }
