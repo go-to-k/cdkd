@@ -13,12 +13,12 @@ const sources = readdirSync(root, { recursive: true, encoding: 'utf8' })
   .filter((file) => file.endsWith('.ts'))
   .map((file) => [file, readFileSync(join(root, file), 'utf8')] as const);
 export const deleteFirst = sources
-  .filter(([, text]) => /beforeReplace\?\.\([^)]*'delete-first'/.test(text))
+  .filter(([, text]) => /beforeReplace\s*(\?\.)?\s*\([^)]*'delete-first'/.test(text))
   .map(([file]) => file)
   .sort();
 export const createFirst = sources
   .filter(([file]) => !deleteFirst.includes(file))
-  .filter(([, text]) => text.includes("beforeReplace?.('create-first')"))
+  .filter(([, text]) => /beforeReplace\s*(\?\.)?\s*\(\s*'create-first'/.test(text))
   .map(([file]) => file)
   .sort();
 

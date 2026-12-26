@@ -53,6 +53,8 @@ record_protection() {
 }
 
 KEPT_RECORD_NAME="kept.cdkd-test-${ACCOUNT_ID}.internal."
+# Set from this run's state only: cleanup deletes the kept record in this zone.
+ZONE_ID=""
 # The Retain survivor of RetainRenameRecord's rename (#9407): no record tracks it, and the zone's
 # delete refuses while it is there.
 delete_kept_record() { # usage: delete_kept_record <hosted zone id>
@@ -875,15 +877,16 @@ CDKD_TEST_RENAME=name node "${LOCAL_DIST}" deploy "${STACK}" \
 NAME_RENAMED_RECORDS=$(list_zone_records)
 expect_records "${NAME_RENAMED_RECORDS}" "${KEPT_RECORD_NAME}" A "" 1 "the Retain record's OLD name was deleted by its rename (#9407)"
 expect_records "${NAME_RENAMED_RECORDS}" "kept-renamed.${ZONE_NAME}" A "" 1 "the Retain record's NEW name is not live (#9407)"
-# Sentinel: the logical id plus the policy on one line; the second marker alone means the wording
-# drifted.
-KEPT_LINE=$(sed $'s/\x1b\\[[0-9;]*m//g' "${RENAME_LOG}" \
+# Parsed: the logical id, the policy and "no longer tracked" on one line. Sentinel: a line naming
+# the record with "RETAINED", the warning's other marker, means the parsed wording drifted.
+RENAME_PLAIN=$(sed $'s/\x1b\\[[0-9;]*m//g' "${RENAME_LOG}")
+KEPT_LINE=$(printf '%s\n' "${RENAME_PLAIN}" \
   | grep -F 'RetainRenameRecord has UpdateReplacePolicy: Retain' \
   | grep -F 'no longer tracked by cdkd' || true)
 if [ -z "${KEPT_LINE}" ]; then
-  if grep -qF 'RetainRenameRecord has UpdateReplacePolicy' "${RENAME_LOG}"; then
+  if grep -F 'RetainRenameRecord' <<<"${RENAME_PLAIN}" | grep -F 'RETAINED' >/dev/null; then
     echo "FAIL: the Retain warning for RetainRenameRecord changed wording; update this needle (#9407):" >&2
-    grep -F 'RetainRenameRecord' "${RENAME_LOG}" >&2
+    printf '%s\n' "${RENAME_PLAIN}" | grep -F 'RetainRenameRecord' >&2
   else
     echo "FAIL: the rename did not report RetainRenameRecord's old record as kept (#9407)" >&2
   fi

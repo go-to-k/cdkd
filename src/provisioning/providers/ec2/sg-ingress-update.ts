@@ -316,13 +316,12 @@ export async function updateSecurityGroupIngress(
 
   // Under Retain, CloudFormation authorizes the new rule and keeps the old one; EC2 keys a rule on
   // its protocol, ports and source, so a rule equal to the kept one cannot be authorized beside it.
-  const keepOld = retainOldOnReplace;
   const nothingKept = keptFor !== undefined || oldRuleGone;
+  const oldIdentity = comparableIngressIdentity(previousProperties['GroupId'], previousProperties);
   if (
-    keepOld &&
+    retainOldOnReplace &&
     !nothingKept &&
-    (identity === undefined ||
-      identity === comparableIngressIdentity(previousProperties['GroupId'], previousProperties))
+    (identity === undefined || oldIdentity === undefined || identity === oldIdentity)
   ) {
     throw markNonRetryable(
       new ProvisioningError(
@@ -337,7 +336,8 @@ export async function updateSecurityGroupIngress(
       )
     );
   }
-  await beforeReplace?.(keepOld ? 'create-first' : 'delete-first');
+  if (!retainOldOnReplace) await beforeReplace?.('delete-first');
+  else await beforeReplace?.('create-first');
   try {
     if (keptFor !== undefined) {
       this.logger.info(
@@ -345,7 +345,7 @@ export async function updateSecurityGroupIngress(
       );
     }
     const revoked =
-      keptFor !== undefined || keepOld
+      keptFor !== undefined || retainOldOnReplace
         ? undefined
         : await this.deleteSecurityGroupIngress(
             logicalId,
@@ -386,7 +386,7 @@ export async function updateSecurityGroupIngress(
       (message) => this.logger.warn(message),
       maskSecrets,
       replayingState,
-      keptFor !== undefined || keepOld
+      keptFor !== undefined || retainOldOnReplace
         ? undefined
         : typeof recordedAttributes?.['Id'] === 'string'
           ? recordedAttributes['Id']
@@ -395,7 +395,9 @@ export async function updateSecurityGroupIngress(
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
-      ...(keepOld && nothingKept && { nothingRetained: true as const }),
+      // The id names no source, so a source-only change keeps the old rule under the same id.
+      ...(retainOldOnReplace &&
+        (nothingKept ? { nothingRetained: true as const } : { oldRetained: true as const })),
       ...(createResult.attributes && { attributes: createResult.attributes }),
       ...(createResult.effectiveProperties && {
         effectiveProperties: createResult.effectiveProperties,

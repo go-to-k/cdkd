@@ -10,6 +10,7 @@ import type { UpdateContext } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
 import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { keepRetainedInUpdateOld } from '../../../src/deployment/deploy-engine/update-in-place/retain-on-replace.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 
 const printed = vi.hoisted(() => ({
   info: [] as string[],
@@ -156,6 +157,25 @@ describe("a provider's own create-first replacement under UpdateReplacePolicy: R
     expect(h.live.has('Link-a')).toBe(true);
   });
 
+  it("a first attempt's refusal is journaled as refused before applying; a later one's is not (#9407)", async () => {
+    h.ignoresRetain = true;
+    const first = await h
+      .deploy({ entry: 'provider-delete-first', updateReplacePolicy: 'Retain' })
+      .then(() => undefined, (e: unknown) => e);
+    expect(isRefusedBeforeApplying(first, 'Link')).toBe(true);
+
+    h = replacementHarness();
+    h.ignoresRetain = true;
+    h.deleteFirstThrottledOnce = true;
+    (h.provider as { disableOuterRetry?: boolean }).disableOuterRetry = false;
+    const later = await h
+      .deploy({ entry: 'provider-delete-first', updateReplacePolicy: 'Retain' })
+      .then(() => undefined, (e: unknown) => e);
+    expect(errorText(later)).toMatch(/replaces it by deleting it first/);
+    expect(h.deleteFirstThrottledOnce).toBe(false);
+    expect(isRefusedBeforeApplying(later, 'Link')).toBe(false);
+  });
+
   it.each([undefined, 'Delete', 'Snapshot'] as const)(
     'a delete-first provider under %s still deletes first',
     async (policy) => {
@@ -188,6 +208,16 @@ describe('keepRetainedInUpdateOld (#9397)', () => {
   it('keeps an old resource the replacement moved off', async () => {
     const e = engine();
     await keepRetainedInUpdateOld(e, 'R', old, { physicalId: 'new-id', wasReplaced: true });
+    expect(e.replacementRun.retainedOldOnReplacement.has('R')).toBe(true);
+  });
+
+  it('keeps an old resource the copy shares its id with, when the provider says so (#9407)', async () => {
+    const e = engine();
+    await keepRetainedInUpdateOld(e, 'R', old, {
+      physicalId: 'old-id',
+      wasReplaced: true,
+      oldRetained: true,
+    });
     expect(e.replacementRun.retainedOldOnReplacement.has('R')).toBe(true);
   });
 

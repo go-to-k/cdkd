@@ -34,6 +34,8 @@ import {
 import type { EC2Provider } from '../ec2-provider.js';
 import { sameCidrSpelling } from './cidr-spelling.js';
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
+import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
+import { isEc2NotFoundCode } from './common.js';
 
 /**
  * Must make no AWS call: a destroy-then-create replacement runs this before deleting the old
@@ -394,7 +396,8 @@ export async function updateRoute(
   // The copy is in another table or destination, so it sits beside the old route, which Retain
   // keeps as CloudFormation does; AWS refuses a create where a route already is.
   const keepOld = context?.retainOldOnReplace === true;
-  await context?.beforeReplace?.(keepOld ? 'create-first' : 'delete-first');
+  if (!keepOld) await context?.beforeReplace?.('delete-first');
+  else await context?.beforeReplace?.('create-first');
   try {
     if (!keepOld) {
       await this.deleteRoute(
@@ -404,6 +407,7 @@ export async function updateRoute(
         maskSecrets ? { maskSecrets } : undefined
       );
     }
+    const oldGone = keepOld && (await routeReadsGone(this, physicalId));
     const createResult = await this.createRoute(
       logicalId,
       resourceType,
@@ -415,6 +419,7 @@ export async function updateRoute(
     return {
       physicalId: createResult.physicalId,
       wasReplaced: true,
+      ...(oldGone && { nothingRetained: true as const }),
       ...(createResult.attributes && { attributes: createResult.attributes }),
       ...(createResult.effectiveProperties && {
         effectiveProperties: createResult.effectiveProperties,
@@ -642,4 +647,13 @@ function routeIdNames(physicalId: string, routeTableId: string, destination: str
     idDestination !== undefined &&
     sameCidrSpelling(idDestination, destination)
   );
+}
+
+/** Only a conclusive not-found reads gone: any other answer keeps reporting the route retained. */
+async function routeReadsGone(provider: EC2Provider, physicalId: string): Promise<boolean> {
+  try {
+    return (await provider.readRouteCurrentState(physicalId)) === RESOURCE_NOT_FOUND;
+  } catch (error) {
+    return isEc2NotFoundCode(error);
+  }
 }

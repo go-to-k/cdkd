@@ -142,7 +142,7 @@ function keepingRetained(
       !createdFirst() ||
       result === undefined ||
       result.wasReplaced !== true ||
-      result.physicalId === current.physicalId ||
+      (result.physicalId === current.physicalId && result.oldRetained !== true) ||
       result.outcome === 'partial' ||
       result.nothingRetained === true
     ) {

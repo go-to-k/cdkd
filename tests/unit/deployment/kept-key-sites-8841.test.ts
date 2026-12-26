@@ -83,7 +83,7 @@ const DECISIONS: Record<string, number> = {
   'src/provisioning/providers/apigateway/resource-deployment.ts': 2,
   'src/provisioning/providers/ec2/dispatch.ts': 1,
   'src/provisioning/providers/ec2/route.ts': 1,
-  'src/provisioning/providers/ec2/sg-ingress-update.ts': 2,
+  'src/provisioning/providers/ec2/sg-ingress-update.ts': 6,
   'src/provisioning/providers/ecs/service-removal-keep.ts': 1,
   'src/provisioning/providers/iam-managed-policy/update.ts': 1,
   'src/provisioning/providers/iam-role/update.ts': 1,
@@ -92,7 +92,7 @@ const DECISIONS: Record<string, number> = {
   'src/provisioning/providers/sns-subscription-provider.ts': 2,
   'src/state/kept-access-keys.ts': 1,
   'src/types/resource/contexts.ts': 1,
-  'src/types/resource/results.ts': 1,
+  'src/types/resource/results.ts': 2,
   'src/types/state/helpers.ts': 2,
 };
 const CHOKE_POINT = /keepRetainedAccessKeys\(|noteRetainedResource\(/;

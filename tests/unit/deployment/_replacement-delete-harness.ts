@@ -73,6 +73,8 @@ export interface Harness {
   throwsAfterOldDelete: boolean;
   /** A provider's own replacing `update()` ignores `UpdateContext.retainOldOnReplace`. */
   ignoresRetain: boolean;
+  /** A delete-first provider's first `update()` is throttled before it asks `beforeReplace`. */
+  deleteFirstThrottledOnce: boolean;
   provider: ResourceProvider;
   deploy(opts?: {
     entry?: Entry;
@@ -103,6 +105,7 @@ export function replacementHarness(): Harness {
     createFailsOnce: false,
     throwsAfterOldDelete: false,
     ignoresRetain: false,
+    deleteFirstThrottledOnce: false,
     createLeavesCopyOnce: false,
     handOver: new Set<string>(),
     skip: new Set<string>(),
@@ -181,6 +184,10 @@ export function replacementHarness(): Harness {
           throw error;
         }
         if (entry === 'provider-delete-first' && replacedIds.has(logicalId)) {
+          if (h.deleteFirstThrottledOnce) {
+            h.deleteFirstThrottledOnce = false;
+            throw Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' });
+          }
           if (context?.retainOldOnReplace === true && !h.ignoresRetain) {
             await context.beforeReplace?.('create-first');
             return { ...(await create(logicalId, _type, props)), wasReplaced: true };

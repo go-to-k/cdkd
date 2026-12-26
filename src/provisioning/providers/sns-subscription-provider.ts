@@ -416,7 +416,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         )
       );
     }
-    await context?.beforeReplace?.(keepOld ? 'create-first' : 'delete-first');
+    if (!keepOld) await context?.beforeReplace?.('delete-first');
+    else await context?.beforeReplace?.('create-first');
     if (!keepOld) {
       let deleteResult: void | ResourceDeleteResult = undefined;
       let deleteThrew = false;

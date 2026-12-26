@@ -120,8 +120,10 @@ list one that cdkd learns of only when AWS rejects an update; `requireApproval`
 stops before it. Neither stops a [few replacements](cli-deploy-safety-ci-flags.md#a-question-during-the-deploy)
 made inside one update, such as a custom resource whose handler returns a new
 ID. `RemovalPolicy.RETAIN` keeps the old resource through a replacement,
-except one made inside such an update: an SNS subscription or a Route 53 record
-set is swapped, not kept.
+including one made inside such an update. Where the new resource cannot sit
+beside the kept one (an SNS subscription to the same endpoint, a security group
+ingress rule with the same protocol, ports and source), the deploy refuses
+before it changes anything.
 
 An allowed change can still be refused: cdkd does not delete and re-create a
 [resource that holds data](cli-deploy-safety.md#stateful-resource-guard)

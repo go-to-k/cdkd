@@ -89,10 +89,15 @@ async function sns(
   return provider;
 }
 
-async function ec2(order: string[], create: string, del: string): Promise<ResourceProvider> {
+async function ec2(
+  order: string[],
+  create: string,
+  del: string,
+  made?: Record<string, unknown>
+): Promise<ResourceProvider> {
   const { EC2Provider } = await import('../../../src/provisioning/providers/ec2-provider.js');
   const provider = new EC2Provider();
-  spyWrites(provider, order, create, del);
+  spyWrites(provider, order, create, del, made);
   return provider;
 }
 
@@ -163,11 +168,25 @@ export const DELETE_FIRST_ROWS: Record<string, readonly DeleteFirstCase[]> = {
       name: 'other ports',
       underRetain: 'keeps',
       type: 'AWS::EC2::SecurityGroupIngress',
-      physicalId: 'sgr-old',
+      physicalId: 'sg-1|tcp|80|80',
       desired: { ...ingress, FromPort: 443, ToPort: 443 },
       previous: { ...ingress, FromPort: 80, ToPort: 80 },
       provider: (order) =>
         ec2(order, 'createSecurityGroupIngress', 'deleteSecurityGroupIngress'),
+    },
+    {
+      // The id names group, protocol and ports only: the copy has the old rule's id.
+      name: 'another source on the same ports',
+      underRetain: 'keeps',
+      type: 'AWS::EC2::SecurityGroupIngress',
+      physicalId: 'sg-1|tcp|22|22',
+      desired: { ...ingress, FromPort: 22, ToPort: 22, CidrIp: '10.0.0.0/8' },
+      previous: { ...ingress, FromPort: 22, ToPort: 22, CidrIp: '0.0.0.0/0' },
+      provider: (order) =>
+        ec2(order, 'createSecurityGroupIngress', 'deleteSecurityGroupIngress', {
+          physicalId: 'sg-1|tcp|22|22',
+          attributes: { Id: 'sgr-new' },
+        }),
     },
     {
       name: 'the same rule with a redacted description',

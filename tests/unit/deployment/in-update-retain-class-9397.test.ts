@@ -23,11 +23,15 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 const root = join(import.meta.dirname, '../../../src/provisioning/providers');
 const replacing = readdirSync(root, { recursive: true, encoding: 'utf8' })
   .filter((file) => file.endsWith('.ts'))
-  .filter((file) => /wasReplaced: (true|identityChanged)/.test(readFileSync(join(root, file), 'utf8')))
+  .filter((file) =>
+    /\bwasReplaced(: (?!false\b|boolean\b)|,|\s*\})/.test(readFileSync(join(root, file), 'utf8'))
+  )
   .sort();
 
 /** Replacements of a placeholder id, not a resource. */
 const NEITHER: Record<string, string> = {
+  [join('custom-resource', 'create-update.ts')]:
+    "the handler decides; the old id is left to the engine's cleanup, which reads the policy",
   'wait-condition-handle-provider.ts': 'a legacy placeholder id, no resource to keep',
 };
 
@@ -118,7 +122,8 @@ describe('a provider replacing inside update() keeps the old resource under Reta
       const result = await sent;
       expect(order).toEqual(['beforeReplace create-first', 'create']);
       expect(result).toMatchObject({ wasReplaced: true });
-      expect(result.physicalId).not.toBe(c.physicalId);
+      // Kept under the same id only when the result says so, or the engine reports nothing kept.
+      if (result.physicalId === c.physicalId) expect(result.oldRetained).toBe(true);
       expect(result.outcome).toBeUndefined();
     });
   });

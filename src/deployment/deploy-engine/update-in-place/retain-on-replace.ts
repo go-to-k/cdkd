@@ -18,7 +18,7 @@ export async function keepRetainedInUpdateOld(
   // A partial result means the delete guard fired: replacedOldMaySurvive already holds it.
   if (
     result.wasReplaced !== true ||
-    result.physicalId === old.physicalId ||
+    (result.physicalId === old.physicalId && result.oldRetained !== true) ||
     result.outcome === 'partial' ||
     result.nothingRetained === true
   ) {
