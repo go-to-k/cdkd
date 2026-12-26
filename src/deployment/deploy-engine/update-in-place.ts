@@ -373,6 +373,7 @@ export async function updateInPlace(
   const repoint = forwardInUpdateRepoint(engine, {
     ...{ logicalId, resourceType, stackName, currentResource, stateResources, resolvedProps },
     ...{ dependencies, template, typedPayloadLeaves, updateReplacePolicy, inlinePolicyClaimed },
+    customResourceStackId: currentResource.customResourceStackId,
     provisionedBy: updateDecision.provisionedBy,
   });
   try {

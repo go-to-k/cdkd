@@ -92,7 +92,10 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
   return {
     hooks: {
       ...replayReplaceHooks(marks, logicalId, input.onReplace),
-      beforeOldDelete: (copy) => repoint.beforeOldDelete(copy),
+      // With neither a marker nor a superseded list, the hook would do nothing.
+      ...((marks !== undefined || record !== undefined) && {
+        beforeOldDelete: (copy: ReplacementCopy) => repoint.beforeOldDelete(copy),
+      }),
     },
     repoint,
   };

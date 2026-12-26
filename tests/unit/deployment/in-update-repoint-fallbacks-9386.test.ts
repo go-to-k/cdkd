@@ -51,6 +51,7 @@ function setup(opts: { bound?: boolean; old?: ResourceState; policy?: 'Retain' }
     dependencies: undefined,
     template: undefined,
     typedPayloadLeaves: undefined,
+    customResourceStackId: undefined,
     updateReplacePolicy: opts.policy ?? (old.updateReplacePolicy as 'Retain' | undefined),
     inlinePolicyClaimed: vi.fn(() => false),
   });

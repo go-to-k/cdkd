@@ -31,6 +31,7 @@ export interface RepointOnCopyInput {
   dependencies: string[] | undefined;
   template: CloudFormationTemplate | undefined;
   typedPayloadLeaves: ResourceState['typedPayloadLeaves'];
+  customResourceStackId: ResourceState['customResourceStackId'];
   updateReplacePolicy: 'Delete' | 'Retain' | 'Snapshot' | undefined;
   inlinePolicyClaimed: unknown;
 }
@@ -111,6 +112,6 @@ function recordOnCopy(input: RepointOnCopyInput, copy: ReplacementCopy): Resourc
     ...(input.typedPayloadLeaves !== undefined && {
       typedPayloadLeaves: input.typedPayloadLeaves,
     }),
-    ...customResourceStackIdField(currentResource.customResourceStackId),
+    ...customResourceStackIdField(input.customResourceStackId),
   };
 }
