@@ -17,19 +17,34 @@ function holdsSomething(value: unknown): boolean {
   return true;
 }
 
-function holdsLeaf(value: unknown): boolean {
-  if (value === undefined || value === null || value === '') return false;
-  if (Array.isArray(value)) return value.some(holdsLeaf);
-  if (typeof value === 'object') return Object.values(value).some(holdsLeaf);
-  return true;
+function isBlank(value: unknown): boolean {
+  return value === undefined || value === null || value === '';
 }
 
 /**
- * An SDK read spells an unset block as an empty-leaved placeholder (`{ Arn: '' }`); a map's keys are
- * data (`{ FLAG: '' }`), so the placeholder counts as unset only when the removed value had a leaf.
+ * An SDK read spells an unset block as a placeholder (`{ Arn: '' }`). Map keys are data
+ * (`{ FLAG: '' }`) and list positions shift, so only an object whose every leaf blanks a removed
+ * non-empty scalar is one.
  */
+function blanksEveryLeaf(removed: unknown, read: unknown): boolean {
+  if (isBlank(read)) return !isBlank(removed) && typeof removed !== 'object';
+  if (typeof read !== 'object' || Array.isArray(read)) return false;
+  const entries = Object.entries(read as Record<string, unknown>);
+  return (
+    entries.length > 0 &&
+    typeof removed === 'object' &&
+    removed !== null &&
+    !Array.isArray(removed) &&
+    entries.every(
+      ([key, item]) =>
+        Object.hasOwn(removed, key) &&
+        blanksEveryLeaf((removed as Record<string, unknown>)[key], item)
+    )
+  );
+}
+
 function stillShows(removed: unknown, read: unknown): boolean {
-  return holdsSomething(read) && (holdsLeaf(read) || !holdsLeaf(removed));
+  return holdsSomething(read) && !blanksEveryLeaf(removed, read);
 }
 
 /** A key the prior record sent, this one dropped, and the read still shows not at its default. */

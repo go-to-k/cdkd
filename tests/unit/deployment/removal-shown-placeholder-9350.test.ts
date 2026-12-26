@@ -103,11 +103,17 @@ describe('an EventBus read after its DeadLetterConfig removal (go-to-k/cdkd#9350
 
   it('keeps a removed map whose values are empty: its keys are the configuration', () => {
     const lambda = 'AWS::Lambda::Function';
-    for (const read of [{ Variables: { FLAG: '' } }, { Variables: {} }]) {
+    const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
+      [{ FLAG: '' }, { Variables: { FLAG: '' } }],
+      [{ FLAG: '' }, { Variables: {} }],
+      // A lagged read of a map that lost its other entry out of band.
+      [{ FLAG: '', OTHER: 'x' }, { Variables: { FLAG: '' } }],
+    ];
+    for (const [variables, read] of cases) {
       const prior: ResourceState = {
         physicalId: 'fn',
         resourceType: lambda,
-        properties: { Environment: { Variables: { FLAG: '' } } },
+        properties: { Environment: { Variables: variables } },
       };
       const observed = { Environment: read };
       const target: ResourceState = { physicalId: 'fn', resourceType: lambda, properties: {} };
@@ -137,6 +143,55 @@ const tree = fc.letrec<{ node: unknown }>((tie) => ({
 })).node;
 const removed = tree.filter((v) => v !== null && v !== undefined);
 
+function shallowEmpty(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === '' ||
+    (typeof value === 'object' && Object.keys(value).length === 0)
+  );
+}
+
+/** A read that lags behind the removal but lost some members out of band. */
+function pruned(value: unknown, seed: number): unknown {
+  let n = Math.abs(seed) + 1;
+  const keep = (): boolean => {
+    n = (n * 1103515245 + 12345) % 2147483648;
+    return n % 3 !== 0;
+  };
+  const walk = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.filter(keep).map(walk);
+    if (typeof v === 'object' && v !== null) {
+      return Object.fromEntries(
+        Object.entries(v)
+          .filter(keep)
+          .map(([k, x]) => [k, walk(x)])
+      );
+    }
+    return v;
+  };
+  return walk(value);
+}
+
+function holdsEmptyContainer(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const items = Object.values(value);
+  return items.length === 0 || items.some(holdsEmptyContainer);
+}
+
+/** The read of an unset block: each non-empty scalar of the removed value spelled ''. */
+function placeholderOf(value: unknown): unknown {
+  if (Array.isArray(value)) return value;
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([, x]) => leafHeld(x))
+        .map(([k, x]) => [k, placeholderOf(x)])
+    );
+  }
+  return leafHeld(value) ? '' : value;
+}
+
 function stamped(prior: unknown, read: unknown, cc: boolean): boolean {
   const before: ResourceState = { physicalId: 'r', resourceType: TYPE, properties: { K: prior } };
   const target: ResourceState = {
@@ -151,26 +206,25 @@ function stamped(prior: unknown, read: unknown, cc: boolean): boolean {
 }
 
 describe('removal notes over generated read shapes (go-to-k/cdkd#9350)', () => {
-  it('both routes note every read still holding the removed value or any non-empty leaf', () => {
+  it('both routes note a lagged read showing any part of the removed value, or any non-empty leaf', () => {
     fc.assert(
-      fc.property(removed, tree, fc.boolean(), fc.boolean(), (prior, other, lagged, cc) => {
-        const read = lagged ? structuredClone(prior) : other;
-        const stale = JSON.stringify(read) === JSON.stringify(prior);
-        const shallowEmpty =
-          read === undefined ||
-          read === null ||
-          read === '' ||
-          (typeof read === 'object' && Object.keys(read).length === 0);
-        if (leafHeld(read) || (stale && !shallowEmpty)) expect(stamped(prior, read, cc)).toBe(true);
+      fc.property(removed, tree, fc.boolean(), fc.integer(), fc.boolean(), (prior, other, lagged, seed, cc) => {
+        const read = lagged ? pruned(prior, seed) : other;
+        if (leafHeld(read) || (lagged && !shallowEmpty(read))) {
+          expect(stamped(prior, read, cc)).toBe(true);
+        }
       }),
       { numRuns: 1000 }
     );
   });
 
-  it('neither route notes an empty-leaved placeholder after removing a value with a leaf', () => {
+  it('neither route notes a placeholder blanking each non-empty scalar of the removed value', () => {
     fc.assert(
-      fc.property(removed, tree, fc.boolean(), (prior, read, cc) => {
-        if (leafHeld(prior) && !leafHeld(read)) expect(stamped(prior, read, cc)).toBe(false);
+      fc.property(removed, fc.boolean(), (prior, cc) => {
+        const read = placeholderOf(prior);
+        if (!shallowEmpty(read) && !holdsEmptyContainer(read) && !JSON.stringify(read).includes('[')) {
+          expect(stamped(prior, read, cc)).toBe(false);
+        }
       }),
       { numRuns: 1000 }
     );
