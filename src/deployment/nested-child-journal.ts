@@ -677,7 +677,7 @@ async function revertNestedChildScoped(args: {
     const nextState = (): StackState => {
       const state = next();
       // The outputs may have been read before a resource was put back. The next run reads them again.
-      if (reverts !== undefined) {
+      if (!restoring && reverts !== undefined) {
         delete state.outputReferenceProvenance;
         if (state.outputMaskedSources !== undefined) state.outputMaskedSources = [];
       }
