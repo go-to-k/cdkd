@@ -302,12 +302,7 @@ describe.each(['P', 'R', 'Z'])('%s refused and rolled back', (id) => {
 });
 
 /** The value was returned once, and neither the record nor AWS gives it again. */
-const returnedOnce = (row: (typeof FLOWS)[number]): boolean =>
-  row.source === 'custom resource data' ||
-  (row.source === 'a reference' &&
-    row.produced === 'a piece of it' &&
-    row.attribute === 'Alias' &&
-    !row.readsBack);
+const returnedOnce = (row: (typeof FLOWS)[number]): boolean => row.source === 'custom resource data';
 
 const CREATE_ONLY: Record<string, (read: unknown) => unknown> = {
   whole: (read) => read,

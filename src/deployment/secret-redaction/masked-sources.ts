@@ -1,5 +1,5 @@
 import type {
-  MaskedAttributeSource,
+  MaskedLeafSource,
   MaskedSource,
   ResourceState,
 } from '../../types/state/resource-state.js';
@@ -46,7 +46,7 @@ export function noteReferenceSource(
 }
 
 export function noteUnsourcedSecret(value: unknown): void {
-  if (typeof value === 'string' && value.length > 1) unsourced.add(value);
+  if (typeof value === 'string') unsourced.add(value);
   else if (value !== null && typeof value === 'object') {
     Object.values(value).forEach(noteUnsourcedSecret);
   }
@@ -61,8 +61,12 @@ export function noteSplitSources(
   if (sources.size === 0 || delimiter === '') return;
   const source = sourceOf(text, secrets);
   if (source === undefined || typeof source === 'string') return;
+  const literals = Array.isArray(source) ? source.filter((part) => typeof part === 'string') : [];
   pieces.forEach((piece, index) => {
-    if (typeof piece === 'string') noteSecretSource(piece, { cut: [delimiter, index], of: source });
+    if (typeof piece !== 'string') return;
+    const isPublic =
+      literals.some((literal) => literal.includes(piece)) && !doubtful(piece, whole, secrets);
+    if (!isPublic) noteSecretSource(piece, { cut: [delimiter, index], of: source });
   });
 }
 
@@ -78,20 +82,24 @@ export function noteBase64Source(
   }
 }
 
+/** How many times over a literal is read as Base64. */
+const MAX_ENCODINGS = 3;
+
 const hasWordCharacter = (text: string): boolean => /[A-Za-z0-9]/.test(text);
 
 /** Whether `literal` may hold a secret or a part of one, in the clear or encoded. */
 function doubtful(
   literal: string,
   roots: Iterable<string>,
-  secrets: RecordedSecretValues
+  secrets: RecordedSecretValues,
+  depth = 0
 ): boolean {
   const holds = (text: string): boolean =>
-    text !== '' &&
-    (literal.includes(text) ||
-      (text.length >= MIN_NEEDLE_LENGTH &&
-        (literal.includes(encodeURIComponent(text)) ||
-          literal.includes(Buffer.from(text).toString('base64').replace(/=+$/, '')))));
+    literal === text ||
+    (text.length > 1 && literal.includes(text)) ||
+    (text.length >= MIN_NEEDLE_LENGTH &&
+      (literal.includes(encodeURIComponent(text)) ||
+        literal.includes(Buffer.from(text).toString('base64').replace(/=+$/, ''))));
   for (const text of unsourced) if (holds(text)) return true;
   for (const text of whole) if (holds(text)) return true;
   for (const text of secrets.keys()) if (holds(text)) return true;
@@ -103,7 +111,18 @@ function doubtful(
       if (literal.includes(root.slice(at, at + MIN_NEEDLE_LENGTH))) return true;
     }
   }
-  return false;
+  if (depth === MAX_ENCODINGS) return false;
+  // Encodings that stand side by side do not begin at the start of the run.
+  return (literal.match(/[A-Za-z0-9+/]{6,}/g) ?? []).some((run) =>
+    [0, 1, 2, 3].some((offset) =>
+      doubtful(
+        Buffer.from(run.slice(offset), 'base64').toString('latin1'),
+        roots,
+        secrets,
+        depth + 1
+      )
+    )
+  );
 }
 
 /** The source of a text the record held as references, which a later save masks whole. */
@@ -218,30 +237,33 @@ function valueAt(value: unknown, path: Path): unknown {
 const samePath = (a: Path, b: Path): boolean =>
   a.length === b.length && a.every((segment, at) => segment === b[at]);
 
+const BAGS = ['attributes', 'properties'] as const;
+
 interface Attributed {
   attributes?: Record<string, unknown> | undefined;
-  maskedAttributeSources?: MaskedAttributeSource[] | undefined;
+  properties?: Record<string, unknown> | undefined;
+  maskedSources?: MaskedLeafSource[] | undefined;
   referenceProvenance?: ResourceState['referenceProvenance'];
 }
 
 /**
- * `stored` with what rebuilds each attribute it masks. `raw` is the record before it was masked;
+ * `stored` with what rebuilds each value it masks. `raw` is the record before it was masked;
  * where that already held the mask, the source `earlier` recorded stands.
  */
-export function withMaskedAttributeSources<T extends Attributed>(
+export function withMaskedSources<T extends Attributed>(
   raw: Attributed,
   stored: T,
   secrets: RecordedSecretValues,
   earlier: Attributed = raw
 ): T {
-  const next: MaskedAttributeSource[] = [];
-  for (const path of maskedPaths(stored.attributes)) {
-    const value = valueAt(raw.attributes, path);
+  const next: MaskedLeafSource[] = [];
+  for (const path of BAGS.flatMap((bag) => maskedPaths(stored[bag], [bag]))) {
+    const value = valueAt(raw, path);
     const carried =
       typeof value === 'string' && value.includes(SECRET_MASK)
         ? [raw, earlier]
-            .filter((record) => valueAt(record.attributes, path) === value)
-            .flatMap((record) => maskedAttributeSourcesOf(record))
+            .filter((record) => valueAt(record, path) === value)
+            .flatMap((record) => maskedSourcesOf(record))
             .find((entry) => samePath(entry.path, path))?.source
         : undefined;
     const referenced =
@@ -256,9 +278,9 @@ export function withMaskedAttributeSources<T extends Attributed>(
     }
     next.push({ path: [...path], source });
   }
-  if (next.length === 0 && stored.maskedAttributeSources === undefined) return stored;
-  const { maskedAttributeSources: _before, ...rest } = stored;
-  return (next.length === 0 ? rest : { ...rest, maskedAttributeSources: next }) as T;
+  if (next.length === 0 && stored.maskedSources === undefined) return stored;
+  const { maskedSources: _before, ...rest } = stored;
+  return (next.length === 0 ? rest : { ...rest, maskedSources: next }) as T;
 }
 
 function isMaskedSource(value: unknown): value is MaskedSource {
@@ -283,17 +305,15 @@ function isMaskedSource(value: unknown): value is MaskedSource {
   );
 }
 
-export function maskedAttributeSourcesOf(record: {
-  maskedAttributeSources?: unknown;
-}): readonly MaskedAttributeSource[] {
-  const field = record.maskedAttributeSources;
+export function maskedSourcesOf(record: { maskedSources?: unknown }): readonly MaskedLeafSource[] {
+  const field = record.maskedSources;
   if (!Array.isArray(field)) return [];
   return (field as unknown[]).filter(
-    (entry): entry is MaskedAttributeSource =>
+    (entry): entry is MaskedLeafSource =>
       entry !== null &&
       typeof entry === 'object' &&
-      Array.isArray((entry as MaskedAttributeSource).path) &&
-      isMaskedSource((entry as MaskedAttributeSource).source)
+      Array.isArray((entry as MaskedLeafSource).path) &&
+      isMaskedSource((entry as MaskedLeafSource).source)
   );
 }
 
@@ -304,11 +324,32 @@ export function maskedAttributeSourcesOf(record: {
 export function rebuildableLeaves(
   record: Attributed,
   name: string
-): readonly MaskedAttributeSource[] | undefined {
-  const known = maskedAttributeSourcesOf(record);
-  const paths = maskedPaths(valueAt(record.attributes, [name]), [name]);
+): readonly MaskedLeafSource[] | undefined {
+  const known = maskedSourcesOf(record);
+  const at = ['attributes', name];
+  const paths = maskedPaths(valueAt(record, at), at);
   const found = paths.map((path) => known.find((entry) => samePath(entry.path, path)));
   return found.length > 0 && found.every((entry) => entry !== undefined) ? found : undefined;
+}
+
+/** Whether two records whose properties look alike were sent other secrets, as far as both tell. */
+export function hiddenPropertyMoved(before: Attributed, now: Attributed): boolean {
+  const earlier = maskedSourcesOf(before);
+  return maskedSourcesOf(now).some(({ path, source }) => {
+    const was = earlier.find((entry) => samePath(entry.path, path))?.source;
+    return (
+      path[0] === 'properties' &&
+      was !== undefined &&
+      JSON.stringify(was) !== JSON.stringify(source)
+    );
+  });
+}
+
+/** What rebuilds the masked text at `path` of `record`. */
+export function maskedSourceAt(record: unknown, path: Path): MaskedSource | undefined {
+  return maskedSourcesOf((record ?? {}) as { maskedSources?: unknown }).find((entry) =>
+    samePath(entry.path, path)
+  )?.source;
 }
 
 export async function rebuildText(
@@ -343,19 +384,21 @@ export function provenAttributeMove(
   name: string,
   secrets: RecordedSecretValues
 ): 'same' | 'moved' | undefined {
-  const known = maskedAttributeSourcesOf(before);
+  const known = maskedSourcesOf(before);
   const compare = (was: unknown, is: unknown, path: Path): 'same' | 'moved' | undefined => {
+    // The text of a reference does not say which version was sent.
+    if (typeof was === 'string' && was.includes('{{resolve:')) return undefined;
     if (was === is && !(typeof is === 'string' && is.includes(SECRET_MASK))) return 'same';
     if (typeof was === 'string' && typeof is === 'string') {
       if (was.includes(SECRET_MASK)) {
         const source = known.find((entry) => samePath(entry.path, path))?.source;
         const current = is.includes(SECRET_MASK)
-          ? maskedAttributeSourcesOf(now).find((entry) => samePath(entry.path, path))?.source
+          ? maskedSourcesOf(now).find((entry) => samePath(entry.path, path))?.source
           : sourceOf(is, secrets);
         if (source === undefined || current === undefined) return undefined;
         return JSON.stringify(source) === JSON.stringify(current) ? 'same' : 'moved';
       }
-      return was.includes('{{resolve:') ? undefined : 'moved';
+      return 'moved';
     }
     if (was === null || is === null || typeof was !== 'object' || typeof is !== 'object') {
       return 'moved';
@@ -372,7 +415,7 @@ export function provenAttributeMove(
     if (moves.includes(undefined)) return undefined;
     return moves.includes('moved') ? 'moved' : 'same';
   };
-  const was = valueAt(before.attributes, [name]);
-  const is = valueAt(now.attributes, [name]);
-  return was === undefined || is === undefined ? undefined : compare(was, is, [name]);
+  const at = ['attributes', name];
+  const [was, is] = [valueAt(before, at), valueAt(now, at)];
+  return was === undefined || is === undefined ? undefined : compare(was, is, at);
 }

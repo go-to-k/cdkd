@@ -1,4 +1,5 @@
 import { holdsMaskLeaf, mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
+import { hiddenPropertyMoved } from '../../secret-redaction/masked-sources.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
@@ -361,6 +362,7 @@ export function classifyRollbackOp(
     op.previousState &&
     deepEqual(current.properties, op.previousState.properties) &&
     unsettledPropertiesOf(current).size === 0 &&
+    !hiddenPropertyMoved(op.previousState, current) &&
     !(holdsValues && movesHiddenByMasks(op, current).length > 0)
   ) {
     if (templatePoliciesDiffer(current, op.previousState)) return 'restore-policies';

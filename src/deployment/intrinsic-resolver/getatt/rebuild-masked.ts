@@ -1,7 +1,7 @@
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import type { ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
+import { safeMsg } from '../../../utils/display-safe.js';
 import type { RecordedSecretValues } from '../../secret-redaction.js';
 import {
   noteSecretSource,
@@ -60,12 +60,13 @@ export async function rebuildMaskedAttribute(
     for (const { path, source } of leaves) {
       const text = await rebuildText(source, resolve);
       noteSecretSource(text, source);
-      value = withLeaf(value, path.slice(1), text);
+      value = withLeaf(value, path.slice(2), text);
     }
   } catch (error) {
     if (isDeliberateResolutionRefusal(error)) throw error;
+    const shown = { ...rest, recordedSecretValues: own };
     resolver.logger.warn(
-      safeMsg`Could not read the secret version ${displayIdent(logicalId)} was sent, which its attribute ${displayIdent(attributeName)} holds: ${logOperand(resolver, describeAwsFailure(error).detail, { ...rest, recordedSecretValues: own }, { render: 'plain' })}`
+      safeMsg`Could not read the secret version ${logOperand(resolver, logicalId, shown, { render: 'plain' })} was sent, which its attribute ${logOperand(resolver, attributeName, shown, { render: 'plain' })} holds: ${logOperand(resolver, describeAwsFailure(error).detail, shown, { render: 'plain' })}`
     );
     return undefined;
   }

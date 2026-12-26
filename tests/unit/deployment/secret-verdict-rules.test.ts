@@ -29,6 +29,7 @@ describe('what an output of a nested stack did since the row above was saved', (
       sentVerdicts: new Map<string, SentVerdict>(),
       childOutputGenerations: new Map(),
       missedOutputMoves: new Map(),
+      attributeMoves: new Map(),
     };
     noteChildOutputs(
       { secretsRun } as never,

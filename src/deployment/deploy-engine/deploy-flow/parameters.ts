@@ -9,6 +9,7 @@ import { childTemplateLoader } from '../../nested-output-templates.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
 import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import { carriesInheritedRedaction } from '../../secret-redaction.js';
+import { printingCorpusOf } from '../../secret-redaction/log-only.js';
 import { noteUnsourcedSecret } from '../../secret-redaction/masked-sources.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -72,9 +73,13 @@ export function settleParameters(
     engine.options.inheritedSecrets,
     engine.options.parameters
   );
-  for (const value of backfillNoEchoValues.keys()) noteUnsourcedSecret(value);
   engine.secretsRun.fingerprintNoEchoValues = backfillNoEchoValues;
   engine.secretsRun.noEchoSplitPieces = noEchoValueAndSplitPieceBag(template, parameterValues);
+  for (const bag of [backfillNoEchoValues, engine.secretsRun.noEchoSplitPieces]) {
+    for (const value of bag === undefined ? [] : printingCorpusOf(bag).keys()) {
+      noteUnsourcedSecret(value);
+    }
+  }
   // Decide from the REAL values so the diff (redacted bag) and provisioning fingerprints agree.
   engine.secretsRun.fingerprintParameters = parameterInputsFor({
     template,

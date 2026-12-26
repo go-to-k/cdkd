@@ -397,12 +397,9 @@ it.each(
     ];
     expect(await run(h, stack(1))).toBe('');
     const before = valueOf(h, 'R');
-    const there = await run(h, stack(6));
-    // The child is not sent, so only its record could give the piece of `Alias`.
-    if (there !== '') expect(there).toMatch(/Cannot resolve Child\.Outputs\.O for R\b/);
-    expect(there === '').toBe(attribute === 'Value' || text === 'whole' || !kms);
-    const wanted = there === '' ? FIRST.split('a')[6] : before;
-    expect(valueOf(h, 'R')).toBe(wanted);
+    // The child is not sent, so only its record gives the piece of `Alias`.
+    expect(await run(h, stack(6))).toBe('');
+    expect(valueOf(h, 'R')).toBe(FIRST.split('a')[6]);
     const back = await run(h, stack(1));
     expect([back, valueOf(h, 'R')]).toEqual(['', before]);
     expectNoSecret(h);

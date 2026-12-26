@@ -4,6 +4,7 @@ import {
   holdsMaskLeaf,
   isMaskLeaf,
   mentionsDynamicReference,
+  mentionsMask,
 } from '../secret-redaction/recorded-secrecy.js';
 import {
   cdkdRemedy,
@@ -32,6 +33,11 @@ import {
   type NoEchoCoordinate,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import {
+  maskedSourceAt,
+  noteSecretSource,
+  rebuildText,
+} from '../secret-redaction/masked-sources.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
 import {
   ReplayResolvers,
@@ -70,8 +76,33 @@ export async function resolveReplayProps(
     recordedSecretValues: secrets,
   };
   const pins = new ReplayPins(record, resolvers, execCtx, logicalId);
-  const walk = async (v: unknown, path: string): Promise<unknown> => {
+  const rebuild = async (at: readonly (string | number)[]): Promise<string | undefined> => {
+    const source =
+      sentNow === undefined ? undefined : maskedSourceAt(record, ['properties', ...at]);
+    if (source === undefined) return undefined;
+    try {
+      const text = await rebuildText(source, ({ ref, version, region }) =>
+        pins.read(ref, version, region)
+      );
+      if (text.length < MIN_NEEDLE_LENGTH) return undefined;
+      recordDerivedMaskOnlyValue(secrets, text);
+      noteSecretSource(text, source);
+      return text;
+    } catch (err) {
+      if (isDeliberateResolutionRefusal(err)) throw err;
+      getLogger().warn(
+        safeMsg`Rollback of ${logicalId} could not read a secret at the version its record names (it may have been deprecated or deleted).`
+      );
+      return undefined;
+    }
+  };
+  const walk = async (
+    v: unknown,
+    path: string,
+    at: readonly (string | number)[] = []
+  ): Promise<unknown> => {
     if (typeof v === 'string') {
+      if (mentionsMask(v)) return (await rebuild(at)) ?? v;
       if (!mentionsDynamicReference(v)) return v;
       // Decide the region of every reference in this leaf before fetching any of them.
       refuseUnprovenReplaySecret(v, path, logicalId, execCtx, recordedRegions);
@@ -88,7 +119,7 @@ export async function resolveReplayProps(
     }
     if (Array.isArray(v)) {
       const out: unknown[] = new Array(v.length) as unknown[];
-      for (let i = 0; i < v.length; i++) out[i] = await walk(v[i], `${path}[${i}]`);
+      for (let i = 0; i < v.length; i++) out[i] = await walk(v[i], `${path}[${i}]`, [...at, i]);
       return out;
     }
     if (v !== null && typeof v === 'object') {
@@ -96,7 +127,7 @@ export async function resolveReplayProps(
       // prototype, since providers receive this object.
       const out: Record<string, unknown> = {};
       for (const [k, val] of Object.entries(v))
-        defineOwnKey(out, k, await walk(val, path === '' ? k : `${path}.${k}`));
+        defineOwnKey(out, k, await walk(val, path === '' ? k : `${path}.${k}`, [...at, k]));
       return out;
     }
     return v;
@@ -209,6 +240,26 @@ class ReplayPins {
     for (const [token, entry] of Object.entries(field ?? {})) {
       if (entry.versions?.length === 1) this.recorded.set(token, entry.versions[0]!);
     }
+  }
+
+  /** The secret at the version the deploy that sent it read. */
+  async read(ref: string, version: string, region: string | undefined): Promise<string> {
+    if (readsRegenerated(ref, region, this.resolvers, this.execCtx.region)) {
+      throw new Error('the secret was regenerated');
+    }
+    const text = await resolveDynamicReferences(
+      region === undefined ? this.resolvers.primary : this.resolvers.forRecordedRegion(region),
+      ref,
+      {
+        template: { Resources: {} },
+        resources: {},
+        recordedSecretValues: new Map(),
+        provenanceSuppressed: true,
+        referencePins: new Map([[ref, version]]),
+      }
+    );
+    if (text === ref) throw new Error('the reference was not resolved');
+    return text;
   }
 
   async forLeaf(

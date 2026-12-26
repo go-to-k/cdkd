@@ -24,8 +24,8 @@ export type MaskedSource =
   | { base64: MaskedSource }
   | MaskedSource[];
 
-export interface MaskedAttributeSource {
-  /** The position in `attributes`. */
+export interface MaskedLeafSource {
+  /** The position in the record: `attributes` or `properties` first. */
   path: (string | number)[];
   source: MaskedSource;
 }
@@ -241,8 +241,8 @@ export interface ResourceState {
    */
   secretResends?: Record<string, SecretResend> | undefined;
 
-  /** What rebuilds an attribute stored as `***`. Absent for one no reference gives. */
-  maskedAttributeSources?: MaskedAttributeSource[] | undefined;
+  /** What rebuilds each value stored as `***`. Absent for one no reference gives. */
+  maskedSources?: MaskedLeafSource[] | undefined;
 
   /**
    * KMS HMACs of last-sent NoEcho values. A failed update must drop its keys' entries; a send
