@@ -1,3 +1,4 @@
+import { isNestedRecordName, resolvedStackNameFrom } from '../../../state/nested-stack-name.js';
 import { refuseDetachingSource } from '../../../deployment/retained-nested-child.js';
 import { readFileSync } from 'node:fs';
 import * as nodePath from 'node:path';
@@ -132,8 +133,19 @@ export function flattenCdkdStateTreeRootFirst(
   }
 }
 
-export function cdkd2cfnStackName(cdkdStackName: string): string {
-  const cfnName = cdkdStackName.replace(/~/g, '-');
+/** A nested child's default is its `AWS::StackName`, so values cdkd resolved survive the export. */
+export function cdkd2cfnStackName(
+  cdkdStackName: string,
+  recordOf?: (recordName: string) => { stackInstanceId?: unknown } | null | undefined
+): string {
+  if (isNestedRecordName(cdkdStackName) && recordOf === undefined) {
+    throw new Error(
+      `cdkd stack name ${quotedOrNotShown(cdkdStackName)} names a nested stack, whose CloudFormation ` +
+        'name derives from its parents; export its root stack, or name this one with --cfn-stack-name.'
+    );
+  }
+  const cfnName =
+    recordOf === undefined ? cdkdStackName : resolvedStackNameFrom(cdkdStackName, recordOf);
   if (!/^[a-zA-Z][-a-zA-Z0-9]*$/.test(cfnName)) {
     throw new Error(
       `cdkd stack name ${quotedOrNotShown(cdkdStackName)} maps to CFn stack name ` +

@@ -6,6 +6,7 @@ import { getLogger } from '../../../utils/logger.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import { stackNameResolverFor, stateRecordReader } from '../../../state/nested-stack-name.js';
 import { isSelectOutOfBounds } from '../../../deployment/intrinsic-resolver/string-functions.js';
 import {
   IntrinsicFunctionResolver,
@@ -169,6 +170,11 @@ export async function resolveImportedProperties(
     stateBackend,
     stackName: stackState.stackName,
     stackIdTail: () => stackIdTailOf(stackState, stackState.stackName),
+    resolvedStackName: stackNameResolverFor(
+      stackState.stackName,
+      stackState,
+      stateRecordReader(stateBackend, region)
+    ),
     stackIdOverride: () => stackState?.signalReceiverStackId,
     recordedImports,
     recordedOutputReads,

@@ -293,6 +293,9 @@ export class DeployEngine {
    * @internal
    */
   runStackIdTail: (() => string | undefined) | undefined = undefined;
+  /** This deploy's `AWS::StackName`, set beside `runStackIdTail`; a grandchild reads it. */
+  runResolvedStackName: (() => string | undefined | Promise<string | undefined>) | undefined =
+    undefined;
   /** @internal */
   deployChanges: ReadonlyMap<string, ResourceChange> = new Map();
   /** @internal */

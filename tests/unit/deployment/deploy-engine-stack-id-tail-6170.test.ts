@@ -16,6 +16,7 @@ import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { resetAccountInfoCache } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { stackIdTailFromInstanceId } from '../../../src/state/stack-id-tail.js';
+import { resolvedChildStackName } from '../../../src/state/nested-stack-name.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
@@ -454,5 +455,68 @@ describe('DeployEngine — AWS::StackId tail (go-to-k/cdkd#6170)', () => {
       expect(backend['stackInstanceIdForFirstWrite']).not.toHaveBeenCalled();
       expect(h.provider.create).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('DeployEngine — a nested child resolves its AWS::StackName to CloudFormation\'s shape (go-to-k/cdkd#9320)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetAccountInfoCache();
+  });
+
+  const nestedTemplate: CloudFormationTemplate = {
+    Resources: {
+      A: {
+        Type: 'AWS::S3::Bucket',
+        Properties: {
+          Name: { Ref: 'AWS::StackName' },
+          Sub: { 'Fn::Sub': '/${AWS::StackName}/p' },
+          Id: { Ref: 'AWS::StackId' },
+        },
+      },
+    },
+  };
+
+  it('a child first deploy names itself from the instance id it writes, under its parent', async () => {
+    const h = buildHarness({
+      engineOptions: {
+        parentStackInfo: { parentStack: 'Root', parentLogicalId: 'Kid', parentRegion: 'us-east-1' },
+      },
+    });
+    await h.engine.deploy('Root~Kid', nestedTemplate);
+    const name = resolvedChildStackName('Root', 'Kid', { stackInstanceId: INSTANCE_ID }, 'Root~Kid');
+    expect(name).toMatch(/^Root-Kid-[A-Z0-9]{12}$/);
+    expect(createdProperties(h)).toEqual({
+      Name: name,
+      Sub: `/${name}/p`,
+      Id: `arn:aws:cloudformation:us-east-1:123456789012:stack/${name}/${DERIVED}`,
+    });
+  });
+
+  it("a grandchild's prefix is the name its parent engine resolved", async () => {
+    const h = buildHarness({
+      engineOptions: {
+        parentStackInfo: {
+          parentStack: 'Root~Kid',
+          parentLogicalId: 'Grand',
+          parentRegion: 'us-east-1',
+          parentResolvedStackName: () => 'Root-Kid-PARENTSUFFIX',
+        },
+      },
+    });
+    await h.engine.deploy('Root~Kid~Grand', nestedTemplate);
+    expect((createdProperties(h)['Name'] as string)).toMatch(
+      /^Root-Kid-PARENTSUFFIX-Grand-[A-Z0-9]{12}$/
+    );
+  });
+
+  it('a child whose nested parent gave no name refuses rather than serve the record name', async () => {
+    const h = buildHarness({
+      engineOptions: {
+        parentStackInfo: { parentStack: 'Root~Kid', parentLogicalId: 'Grand', parentRegion: 'us-east-1' },
+      },
+    });
+    await expect(h.engine.deploy('Root~Kid~Grand', nestedTemplate)).rejects.toThrow();
+    expect(h.provider.create).not.toHaveBeenCalled();
   });
 });

@@ -53,6 +53,7 @@ import {
   judgeAcceptRefused,
 } from '../state-refresh-observed.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
+import { resolvedStackNameOf, stateRecordReader } from '../../../state/nested-stack-name.js';
 import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { formatStackRefSafe } from './refs.js';
 import { stampCcUnsetKeysAtCapture } from '../../../provisioning/cc-unset-at-capture.js';
@@ -111,8 +112,14 @@ export async function refreshObservedForStack(
     const record = Object.hasOwn(state.resources, accept.logicalId)
       ? state.resources[accept.logicalId]
       : undefined;
+    const resolvedStackName = await resolvedStackNameOf(
+      stackName,
+      state,
+      stateRecordReader(stateBackend, region)
+    ).catch(() => undefined);
     const verdict = judgeAcceptRefused(record, accept.logicalId, accept.template, {
       stackName,
+      ...(resolvedStackName !== undefined && { resolvedStackName }),
       region,
       resources: state.resources,
     });

@@ -229,6 +229,8 @@ function readsParametersOnly(
 export interface TemplateNoEchoReresolverOptions {
   template: CloudFormationTemplate;
   stackName: string;
+  /** `AWS::StackName` of a nested child; `stackName` stays its record name. */
+  resolvedStackName?: (() => string | undefined) | undefined;
   region: string;
   nestedTemplates?: Readonly<Record<string, string>> | undefined;
   parameters?: Record<string, string> | undefined;
@@ -323,6 +325,7 @@ export class TemplateNoEchoReresolver {
           resources: {},
           parameters: bound,
           stackName: this.options.stackName,
+          resolvedStackName: () => this.options.resolvedStackName?.(),
           recordedSecretValues: secrets,
           skipDynamicReferences: true,
         });
@@ -448,6 +451,7 @@ export class TemplateNoEchoReresolver {
           resources: {},
           parameters: { ...parameters, ...values },
           stackName: this.options.stackName,
+          resolvedStackName: () => this.options.resolvedStackName?.(),
           recordedSecretValues: bag,
           // A handler is given the text it was given before, never the secret.
           ...(values === undefined && { skipDynamicReferences: true, keepHeldText: true }),
@@ -478,6 +482,7 @@ export class TemplateNoEchoReresolver {
         template: this.options.template,
         resources: {},
         stackName: this.options.stackName,
+        resolvedStackName: () => this.options.resolvedStackName?.(),
         recordedSecretValues: secrets,
       });
     }
@@ -492,7 +497,7 @@ export class TemplateNoEchoReresolver {
       noEchoLeaves: readonly NoEchoCoordinate[] | undefined;
       values: NoEchoDeleteValues | undefined;
     },
-    childStackName: string,
+    childName: { recordName: string; resolvedName: () => string | undefined },
     load: (templatePath: string) => {
       template: CloudFormationTemplate;
       nestedTemplates: Record<string, string>;
@@ -551,7 +556,8 @@ export class TemplateNoEchoReresolver {
         ...(passedClasses !== undefined && { passedClasses }),
         ...(printingSeed !== undefined && { printingSeed }),
         template: child.template,
-        stackName: childStackName,
+        stackName: childName.recordName,
+        resolvedStackName: childName.resolvedName,
         region: this.options.region,
         nestedTemplates: child.nestedTemplates,
         parameters,

@@ -1005,7 +1005,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     const createCalls = calls.filter((c) => c.name === 'CreateChangeSet');
     expect(
       createCalls.map((c) => `${String(c.input['StackName'])}:${String(c.input['ChangeSetType'])}`)
-    ).toEqual(['Root-Child:IMPORT', 'Root-Child:UPDATE', 'Root:IMPORT', 'Root:IMPORT']);
+    ).toEqual(['Root-Child-ZIGS2TSDI3K3:IMPORT', 'Root-Child-ZIGS2TSDI3K3:UPDATE', 'Root:IMPORT', 'Root:IMPORT']);
     const bodyOf = (i: number) =>
       JSON.parse(String(createCalls[i]!.input['TemplateBody'])) as Record<string, unknown>;
     expect(bodyOf(0)).not.toHaveProperty('Outputs');
@@ -1018,11 +1018,11 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     expect(calls.findIndex((c) => c.name === 'GetTemplate')).toBeGreaterThan(childUpdate);
     const info = infoSpy.mock.calls.map((c) => String(c[0]));
     expect(info).toContain(
-      "  ✓ Phase 2: stack 'Root-Child' updated to the full synthesized template, its Outputs included."
+      "  ✓ Phase 2: stack 'Root-Child-ZIGS2TSDI3K3' updated to the full synthesized template, its Outputs included."
     );
     // The plan names it; the parent, whose template phase 1 submits whole, has none.
     expect(info).toContain(
-      "  ['Root~Child'] → CFn stack 'Root-Child': 1 leaf import(s), a phase-2 UPDATE restoring its Outputs"
+      "  ['Root~Child'] → CFn stack 'Root-Child-ZIGS2TSDI3K3': 1 leaf import(s), a phase-2 UPDATE restoring its Outputs"
     );
     expect(info.filter((l) => l.includes('a phase-2 UPDATE restoring its Outputs'))).toHaveLength(1);
   });
@@ -1226,7 +1226,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     expect(result.importedStacks).toHaveLength(2);
     // Leaf-first iteration: child first, then root parent.
     expect(result.importedStacks[0]!.cdkdStackName).toBe('Root~Child');
-    expect(result.importedStacks[0]!.cfnStackName).toBe('Root-Child'); // cdkd2cfnStackName mapping
+    expect(result.importedStacks[0]!.cfnStackName).toBe('Root-Child-ZIGS2TSDI3K3'); // cdkd2cfnStackName mapping
     expect(result.importedStacks[1]!.cdkdStackName).toBe('Root');
     expect(result.importedStacks[1]!.cfnStackName).toBe('Root');
 
@@ -1237,7 +1237,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     const createCalls = calls.filter((c) => c.name === 'CreateChangeSet');
     expect(createCalls).toHaveLength(3);
     expect(createCalls.map((c) => c.input['StackName'])).toEqual([
-      'Root-Child', // leaf Phase 1A
+      'Root-Child-ZIGS2TSDI3K3', // leaf Phase 1A
       'Root', // parent Phase 1A (leaves only)
       'Root', // parent Phase 1B (nested-child adoption via UPDATE-via-IMPORT)
     ]);
@@ -1269,7 +1269,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     expect(adoption['LogicalResourceId']).toBe('Child');
     // ResourceIdentifier.StackId must be the child's just-IMPORTed CFn ARN.
     const childArn = (adoption['ResourceIdentifier'] as { StackId: string }).StackId;
-    expect(childArn).toContain('stack/Root-Child/');
+    expect(childArn).toContain('stack/Root-Child-ZIGS2TSDI3K3/');
 
     // Phase 1B's template must carry the nested-stack row with
     // DeletionPolicy: Retain + the rewritten TemplateURL pointing at the
@@ -1300,7 +1300,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — parent + leaf', () => {
     // as a non-importable status for nesting). Root never gets flipped.
     const updateStackCalls = calls.filter((c) => c.name === 'UpdateStack');
     expect(updateStackCalls).toHaveLength(1);
-    expect(updateStackCalls[0]!.input['StackName']).toBe('Root-Child');
+    expect(updateStackCalls[0]!.input['StackName']).toBe('Root-Child-ZIGS2TSDI3K3');
     expect(updateStackCalls[0]!.input['UsePreviousTemplate']).toBe(true);
     const flipTags = updateStackCalls[0]!.input['Tags'] as Array<{ Key: string }>;
     expect(flipTags[0]!.Key).toBe('cdkd:nested-export-flip');
@@ -1863,7 +1863,7 @@ describe('runPerStackImportLoop — stack tags (go-to-k/cdkd#6887)', () => {
     );
 
     const updates = calls.filter((c) => c.name === 'UpdateStack');
-    expect(updates.map((c) => c.input['StackName'])).toEqual(['Root-Child', 'Root']);
+    expect(updates.map((c) => c.input['StackName'])).toEqual(['Root-Child-ZIGS2TSDI3K3', 'Root']);
     const flipTags = updates[0]!.input['Tags'] as Array<{ Key: string; Value: string }>;
     expect(flipTags.slice(0, -1)).toEqual([
       { Key: 'team', Value: 'core' },
@@ -1893,7 +1893,7 @@ describe('runPerStackImportLoop — stack tags (go-to-k/cdkd#6887)', () => {
     const calls = await run({ 'Fn::If': ['C', [], []] }, { team: 'core' });
 
     const flip = calls.find(
-      (c) => c.name === 'UpdateStack' && c.input['StackName'] === 'Root-Child'
+      (c) => c.name === 'UpdateStack' && c.input['StackName'] === 'Root-Child-ZIGS2TSDI3K3'
     )!;
     const flipTags = flip.input['Tags'] as Array<{ Key: string; Value: string }>;
     expect(flipTags.slice(0, -1)).toEqual([{ Key: 'team', Value: 'core' }]);
@@ -1910,7 +1910,7 @@ describe('runPerStackImportLoop — stack tags (go-to-k/cdkd#6887)', () => {
   it('exports a child with 49 stack tags: its flip sends 50', async () => {
     const calls = await run(undefined, nTags(49));
     const flip = calls.find(
-      (c) => c.name === 'UpdateStack' && c.input['StackName'] === 'Root-Child'
+      (c) => c.name === 'UpdateStack' && c.input['StackName'] === 'Root-Child-ZIGS2TSDI3K3'
     )!;
     expect((flip.input['Tags'] as unknown[]).length).toBe(50);
   });
@@ -1942,7 +1942,7 @@ describe('runPerStackImportLoop — stack tags (go-to-k/cdkd#6887)', () => {
     const calls = await run(undefined, undefined);
 
     const updates = calls.filter((c) => c.name === 'UpdateStack');
-    expect(updates.map((c) => c.input['StackName'])).toEqual(['Root-Child']);
+    expect(updates.map((c) => c.input['StackName'])).toEqual(['Root-Child-ZIGS2TSDI3K3']);
     expect((updates[0]!.input['Tags'] as unknown[]).length).toBe(1);
   });
 });
@@ -2251,7 +2251,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — gates and failure semanti
       const { client: cfnClient } = buildCfnClient({
         // CreateChangeSet for the leaf throws.
         createChangeSet: async (input) => {
-          if (input['StackName'] === 'Root-Child') {
+          if (input['StackName'] === 'Root-Child-ZIGS2TSDI3K3') {
             throw new Error('Simulated CFn IMPORT validation error');
           }
           return {};
@@ -2313,7 +2313,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — gates and failure semanti
           },
         })
       ).rejects.toThrow(
-        /Phase 1A IMPORT changeset failed for cdkd stack 'Root~Child' \(CFn name 'Root-Child'\)/
+        /Phase 1A IMPORT changeset failed for cdkd stack 'Root~Child' \(CFn name 'Root-Child-ZIGS2TSDI3K3'\)/
       );
 
       // NO state was deleted — error preserved cdkd state for retry.
@@ -2443,7 +2443,7 @@ describe('runPerStackImportLoop (issue #464 PR B2) — gates and failure semanti
       // leaf child AND the parent's Phase 1A) so the user knows the
       // CFn-side state is partial.
       const matchingCalls = createChangeSetCallsByStack;
-      expect(matchingCalls.get('Root-Child')).toBe(1);
+      expect(matchingCalls.get('Root-Child-ZIGS2TSDI3K3')).toBe(1);
       expect(matchingCalls.get('Root')).toBe(2);
 
       // The child template uploaded for the failed adoption is still cleaned
@@ -2611,8 +2611,8 @@ describe('runPerStackImportLoop (issue #464 PR B2) — 3-level tree (post-Phase-
 
       expect(result.outcome).toBe('success');
       expect(result.importedStacks.map((s) => s.cfnStackName)).toEqual([
-        'Root-Middle-Grandchild', // leaf-first iter 1 (Phase 1A only)
-        'Root-Middle', // iter 2 (Phase 1A + Phase 1B, with flips before AND after)
+        'Root-Middle-YF031P3KGQA6-Grandchild-ADEG3E5DKT2M', // leaf-first iter 1 (Phase 1A only)
+        'Root-Middle-YF031P3KGQA6', // iter 2 (Phase 1A + Phase 1B, with flips before AND after)
         'Root', // iter 3 (Phase 1A + Phase 1B, root flip suppressed)
       ]);
 
@@ -2622,9 +2622,9 @@ describe('runPerStackImportLoop (issue #464 PR B2) — 3-level tree (post-Phase-
       //   - Root Phase 1A (leaves) + Phase 1B (nested adoption)
       const createCalls = calls.filter((c) => c.name === 'CreateChangeSet');
       expect(createCalls.map((c) => c.input['StackName'])).toEqual([
-        'Root-Middle-Grandchild',
-        'Root-Middle',
-        'Root-Middle',
+        'Root-Middle-YF031P3KGQA6-Grandchild-ADEG3E5DKT2M',
+        'Root-Middle-YF031P3KGQA6',
+        'Root-Middle-YF031P3KGQA6',
         'Root',
         'Root',
       ]);
@@ -2634,9 +2634,9 @@ describe('runPerStackImportLoop (issue #464 PR B2) — 3-level tree (post-Phase-
       // in 2-level trees). Root never flips (always suppressed).
       const updateStackCalls = calls.filter((c) => c.name === 'UpdateStack');
       expect(updateStackCalls.map((c) => c.input['StackName'])).toEqual([
-        'Root-Middle-Grandchild', // post-Phase-1A flip
-        'Root-Middle', // post-Phase-1A flip
-        'Root-Middle', // post-Phase-1B flip (the previously-untested branch)
+        'Root-Middle-YF031P3KGQA6-Grandchild-ADEG3E5DKT2M', // post-Phase-1A flip
+        'Root-Middle-YF031P3KGQA6', // post-Phase-1A flip
+        'Root-Middle-YF031P3KGQA6', // post-Phase-1B flip (the previously-untested branch)
       ]);
 
       // Both non-root non-leaf parent (Middle) AND leaf grandchild get
@@ -2794,9 +2794,9 @@ describe('runPerStackImportLoop (issue #464 PR B2) — 3-level tree (post-Phase-
       expect(result.outcome).toBe('success');
       const updates = calls.filter((c) => c.name === 'UpdateStack');
       expect(updates.map((c) => c.input['StackName'])).toEqual([
-        'Root-Middle-Grandchild',
-        'Root-Middle',
-        'Root-Middle',
+        'Root-Middle-YF031P3KGQA6-Grandchild-ADEG3E5DKT2M',
+        'Root-Middle-YF031P3KGQA6',
+        'Root-Middle-YF031P3KGQA6',
         'Root',
       ]);
       const tagsOf = (i: number) =>
@@ -3261,7 +3261,7 @@ describe('runPerStackImportLoop (issue #589) — review-residual coverage', () =
 
     // The child's Phase 1A IMPORT changeset carries the RESOLVED Parameter.
     const childCreate = calls.find(
-      (c) => c.name === 'CreateChangeSet' && c.input['StackName'] === 'Root-Child'
+      (c) => c.name === 'CreateChangeSet' && c.input['StackName'] === 'Root-Child-ZIGS2TSDI3K3'
     );
     expect(childCreate).toBeDefined();
     const childParams = childCreate!.input['Parameters'] as Array<{

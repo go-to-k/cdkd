@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { resolvedStackNameFrom } from '../../../src/state/nested-stack-name.js';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -236,6 +237,9 @@ function regionPerSide(): void {
     return side === 'emulator' ? r : { ...r, region: 'eu-west-1' };
   });
 }
+
+/** The name cdkd resolves for a child record holding no stack instance id. */
+const legacyName = (record: string): string => resolvedStackNameFrom(record, () => undefined);
 
 describe('the side-aware --from-state factory', () => {
   it('outside AWS Emulator (no side) is the plain S3 provider (the flag decides where it reads)', async () => {
@@ -529,13 +533,13 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     const a = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
     await a.load(nested, 'us-east-1');
     expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBeUndefined();
-    // --from-cfn-stack (bare), emulator copy in cdkd's state: cdkd's record name.
+    // --from-cfn-stack (bare), emulator copy in cdkd's state: the name cdkd resolved (#9320).
     loaderAnswers({ emulator: 'hit', real: 'hit' });
     cfn.emulator = undefined;
     cfn.real = cfnRecord('Real');
     const b = createLocalStateProvider(CFN_OPTIONS as never, nested, 'us-east-1')!;
     await b.load(nested, 'us-east-1');
-    expect(withDeployedStackName({}, { fromCfnStack: true }, nested).stackName).toBe(nested);
+    expect(withDeployedStackName({}, { fromCfnStack: true }, nested).stackName).toBe(legacyName(nested));
     // An explicit name reads CloudFormation only: unresolved whatever was read before.
     expect(withDeployedStackName({}, { fromCfnStack: 'Other' }, nested).stackName).toBeUndefined();
   });
@@ -550,7 +554,9 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
       emuCfn.holds = parentInEmulatorCfn;
       const p = createLocalStateProvider(OPTIONS as never, nested, 'us-east-1')!;
       await p.load(nested, 'us-east-1');
-      expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBe(nested);
+      expect(withDeployedStackName({}, { fromCfnStack: undefined }, nested).stackName).toBe(
+        legacyName(nested)
+      );
     }
     // Decided from the record served, never by asking CloudFormation itself,
     // so no region (a differing --stack-region included) can point it wrong.
@@ -559,7 +565,7 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     expect(emuCfn.asked).toEqual([]);
   });
 
-  it('--aws-emulator alone: a nested child served from the emulator CloudFormation is unresolved, a missing one keeps the name', async () => {
+  it('--aws-emulator alone: a nested child served from the emulator CloudFormation is unresolved, and so is a missing one', async () => {
     setActiveWorkloadAwsWiring({ mode: 'emulator', dispose: () => {} } as never);
     setAwsEndpointOverrideSource(() => OVERRIDE);
     loaderAnswers({ emulator: 'miss', real: 'miss' });
@@ -570,7 +576,8 @@ describe('mixed mode through cdk-local (the go-to-k/cdkd#8374 combinations)', ()
     cfn.real = undefined;
     const b = createLocalStateProvider(OPTIONS as never, 'App~Two', 'us-east-1')!;
     await b.load('App~Two', 'us-east-1');
-    expect(withDeployedStackName({}, { fromCfnStack: undefined }, 'App~Two').stackName).toBe('App~Two');
+    // Nothing was read, so no name is known: unresolved, never the record name (#9320).
+    expect(withDeployedStackName({}, { fromCfnStack: undefined }, 'App~Two').stackName).toBeUndefined();
   });
 
   it('a CloudFormation child whose rows are all excepted, or none, is still a served copy: unresolved', async () => {

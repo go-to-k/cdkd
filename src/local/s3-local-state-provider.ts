@@ -13,6 +13,7 @@ import {
   repairMalformedResourcesForReadOnly,
 } from '../state/malformed-resources-bag.js';
 import type { LockRecoveryContext } from '../state/lock-contention-message.js';
+import { isNestedRecordName, resolvedStackNameOf } from '../state/nested-stack-name.js';
 import type { ResourceState } from '../types/state.js';
 import {
   cfnRefValueFromPhysicalId,
@@ -38,6 +39,13 @@ export interface S3LocalStateProviderOptions {
   warn?: (message: string) => void;
   scopedClients?: boolean;
   workload?: AwsEmulatorWorkload;
+}
+
+const deployedStackNames = new Map<string, string>();
+
+/** The `AWS::StackName` of a nested stack this process loaded from cdkd state, if any. */
+export function deployedNestedStackNameOf(stackName: string): string | undefined {
+  return deployedStackNames.get(stackName);
 }
 
 /**
@@ -105,6 +113,15 @@ export class S3LocalStateProvider implements LocalStateProvider {
     const loaded = await loadStateForStack(stackName, synthRegion, loadOpts);
     if (!loaded) return undefined;
     this.loadedRegion = loaded.region;
+    if (isNestedRecordName(stackName)) {
+      const name = await resolvedStackNameOf(
+        stackName,
+        loaded.state,
+        async (ancestor) => (await loadStateForStack(ancestor, synthRegion, loadOpts))?.state
+      ).catch(() => undefined);
+      if (name === undefined) deployedStackNames.delete(stackName);
+      else deployedStackNames.set(stackName, name);
+    }
     // Use the bucket the record was read from, not the raw flag, so a pasted `cdkd state show`
     // reads the same record.
     const refusalRecovery: LockRecoveryContext = {

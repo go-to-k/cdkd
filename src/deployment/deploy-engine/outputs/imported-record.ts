@@ -18,6 +18,7 @@ import { conditionsAssumedFalse } from '../../assumed-conditions.js';
 import { maskLegacyTaintedRowOutputs } from '../../legacy-row-output-mask.js';
 import { childTemplateLoader } from '../../nested-output-templates.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import { stackNameResolverFor, stateRecordReader } from '../../../state/nested-stack-name.js';
 import { isKnownTokenFreeState } from '../../../state/token-free-state.js';
 import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -90,6 +91,11 @@ export async function recordOutputsOfImportedRecord(
       producerRegionEvidence(engine.rollbackDeps(), stackState);
     engine.signalReceiverStackId = stackState.signalReceiverStackId;
     engine.runStackIdTail = () => stackIdTailOf(stackState, stackName);
+    engine.runResolvedStackName = stackNameResolverFor(
+      stackName,
+      stackState,
+      stateRecordReader(engine.stateBackend, region)
+    );
     const { parameterValues } = await resolveDeployParameters(engine, template);
     const { conditions } = await evaluateDeployConditions(engine, {
       stackName,

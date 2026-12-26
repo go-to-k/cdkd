@@ -313,7 +313,7 @@ describe('TemplateNoEchoReresolver.forNestedChild (a nested child inheriting a N
     const child = await parent.forNestedChild(
       'Child',
       { properties: row.properties, noEchoLeaves: row.noEchoLeaves, values: rowValues },
-      'Parent-Child',
+      { recordName: 'Parent-Child', resolvedName: () => undefined },
       load,
       extract
     );
@@ -329,12 +329,24 @@ describe('TemplateNoEchoReresolver.forNestedChild (a nested child inheriting a N
     expect(childValues?.leaves).toEqual([{ coordinate: ['Token'], value: `${VALUE}:p` }]);
     expect(childValues!.maskSecrets(`x ${VALUE} y`)).not.toContain(VALUE);
 
+    // go-to-k/cdkd#9320: the child's resolved AWS::StackName never replaces its record name as
+    // the key its template is lent under.
+    const named = await parent.forNestedChild(
+      'Child',
+      { properties: row.properties, noEchoLeaves: row.noEchoLeaves, values: rowValues },
+      { recordName: 'Parent~Child', resolvedName: () => 'Parent-Child-RESOLVED01' },
+      load,
+      extract
+    );
+    expect(named!.templateOf('Parent~Child')).toBeDefined();
+    expect(named!.templateOf('Parent-Child-RESOLVED01')).toBeUndefined();
+
     // The parent could NOT re-resolve the row: the child refuses to read the
     // parameter still holding the mask, rather than sending it.
     const blind = await parent.forNestedChild(
       'Child',
       { properties: row.properties, noEchoLeaves: row.noEchoLeaves, values: undefined },
-      'Parent-Child',
+      { recordName: 'Parent-Child', resolvedName: () => undefined },
       load,
       extract
     );
@@ -377,7 +389,7 @@ describe('TemplateNoEchoReresolver.forNestedChild (a nested child inheriting a N
     const child = await parent.forNestedChild(
       'Child',
       { properties, noEchoLeaves: undefined, values: undefined },
-      'Parent-Child',
+      { recordName: 'Parent-Child', resolvedName: () => undefined },
       (p: string) => ({
         template: JSON.parse(fs.readFileSync(p, 'utf-8')) as CloudFormationTemplate,
         nestedTemplates: {},
@@ -444,7 +456,7 @@ describe('TemplateNoEchoReresolver.forNestedChild (a nested child inheriting a N
     const child = await parent.forNestedChild(
       'Child',
       { ...row, values: rowValues },
-      'Parent-Child',
+      { recordName: 'Parent-Child', resolvedName: () => undefined },
       (p: string) => ({
         template: JSON.parse(fs.readFileSync(p, 'utf-8')) as CloudFormationTemplate,
         nestedTemplates: {},
@@ -473,7 +485,7 @@ describe('TemplateNoEchoReresolver.forNestedChild (a nested child inheriting a N
     const child = await parent.forNestedChild(
       'Child',
       { properties: {}, noEchoLeaves: [], values: undefined },
-      'Parent-Child',
+      { recordName: 'Parent-Child', resolvedName: () => undefined },
       () => {
         throw new Error('not reached');
       },
@@ -581,7 +593,7 @@ describe('review round 1 (PR #4742)', () => {
         noEchoLeaves: [['Parameters', 'ChildList']],
         values: undefined,
       },
-      'Parent-Child',
+      { recordName: 'Parent-Child', resolvedName: () => undefined },
       load,
       extract
     );
@@ -624,7 +636,7 @@ describe('review round 1 (PR #4742)', () => {
     const nested = await parent.forNestedChild(
       'Child',
       { properties: row.properties, noEchoLeaves: row.noEchoLeaves, values: rowValues },
-      'Parent-Child',
+      { recordName: 'Parent-Child', resolvedName: () => undefined },
       load,
       extract
     );

@@ -243,6 +243,7 @@ export function resolverContextDeps(this: DeployEngine): ResolverContextDeps {
     recordedOutputReads: () => this.recordedOutputReads,
     runProducerRegionEvidence: () => this.runProducerRegionEvidence,
     runStackIdTail: () => this.runStackIdTail,
+    runResolvedStackName: () => this.runResolvedStackName,
     signalReceiverStackId: () => this.signalReceiverStackId,
     asEarlier: this.asEarlier,
   };

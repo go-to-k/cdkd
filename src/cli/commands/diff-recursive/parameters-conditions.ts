@@ -34,6 +34,7 @@ import { SSM_VALUE_PARAMETER_PREFIX, type MayWriteSsm } from './run-written-ssm.
 import { isMarkedNonRetryable } from '../../../deployment/retryable-errors.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import { isSelectOutOfBounds } from '../../../deployment/intrinsic-resolver/string-functions.js';
 
 export function collectRefTargets(value: unknown, refs: Set<string>): void {
@@ -171,6 +172,7 @@ export async function bindParametersAndConditions({
   template,
   parameters,
   stackName,
+  resolvedStackName,
   stateBackend,
   currentState,
   intrinsicResolver,
@@ -185,6 +187,7 @@ export async function bindParametersAndConditions({
   template: CloudFormationTemplate;
   parameters: Record<string, unknown> | undefined;
   stackName: string;
+  resolvedStackName: () => Promise<string>;
   stateBackend: S3StateBackend;
   currentState: StackState;
   intrinsicResolver: IntrinsicFunctionResolver;
@@ -382,7 +385,9 @@ export async function bindParametersAndConditions({
     // A first deploy mints the id; a recorded stack keeps its own.
     ...(currentState.stackInstanceId !== undefined || Object.keys(currentState.resources).length > 0
       ? []
-      : ['AWS::StackId']),
+      : isNestedRecordName(stackName)
+        ? ['AWS::StackId', 'AWS::StackName']
+        : ['AWS::StackId']),
   ]);
   const unsettledConditions = new Set([
     // A recorded verdict is the last deploy's; the secret behind it may have changed since.
@@ -404,6 +409,7 @@ export async function bindParametersAndConditions({
       stateBackend,
       stackName,
       stackIdTail: () => stackIdTailOf(currentState, stackName),
+      resolvedStackName,
       stackIdOverride: () => currentState?.signalReceiverStackId,
       bestEffort: true,
       ...(mergedParameters && { parameters: mergedParameters }),
@@ -481,6 +487,7 @@ export async function bindParametersAndConditions({
               stateBackend,
               stackName,
               stackIdTail: () => stackIdTailOf(currentState, stackName),
+              resolvedStackName,
               stackIdOverride: () => currentState?.signalReceiverStackId,
               bestEffort: true,
             }

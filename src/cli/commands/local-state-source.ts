@@ -15,10 +15,12 @@ import {
   settleEmulatorCopySource,
 } from '../../local/mixed-mode-state.js';
 import {
+  deployedNestedStackNameOf,
   S3LocalStateProvider,
   type S3LocalStateProviderOptions,
 } from '../../local/s3-local-state-provider.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
+import { isNestedRecordName } from '../../state/nested-stack-name.js';
 import { cdkdRemedy, commandHole } from '../../utils/pasteable-command.js';
 
 export {
@@ -117,7 +119,7 @@ export function withDeployedStackName(
   stackName: string
 ): PseudoParameters {
   // A CDK nested stack's CloudFormation name is generated, so leave it unresolved when read from
-  // CloudFormation.
+  // CloudFormation; from cdkd state it is the name cdkd resolved, never the record name.
   const fromCfnStack = options.fromCfnStack;
   const source = emulatorCopySource(stackName);
   const readFromCfn =
@@ -125,8 +127,9 @@ export function withDeployedStackName(
     (source === 'cdkd' || source === 'cloudformation'
       ? source === 'cloudformation'
       : fromCfnStack === true);
-  if (readFromCfn && stackName.includes('~')) {
-    return { ...pseudo };
+  if (isNestedRecordName(stackName)) {
+    const deployed = readFromCfn ? undefined : deployedNestedStackNameOf(stackName);
+    return deployed === undefined ? { ...pseudo } : { ...pseudo, stackName: deployed };
   }
   return {
     ...pseudo,

@@ -26,6 +26,10 @@ import { standInTokensOf } from './printing.js';
 import { collectRefTargets, isScalarList } from './parameters-conditions.js';
 import { rowValueTrusted } from './trust.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import {
+  previewStackNameResolverFor,
+  stateRecordReader,
+} from '../../../state/nested-stack-name.js';
 import type { SsmWriteLookup } from '../../../deployment/intrinsic-resolver/previewed-ssm.js';
 import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
@@ -143,6 +147,11 @@ export async function resolveChildStackParameters(
     recorded !== null && typeof recorded === 'object' ? recorded : {}
   ) as Record<string, unknown>;
   const versionSources = heldVersionSources(parentState.resources);
+  const resolvedStackName = previewStackNameResolverFor(
+    parentStackName,
+    parentState,
+    stateRecordReader(stateBackend, region)
+  );
   const resolved: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(rawParams as Record<string, unknown>)) {
     if (trust === undefined || !rowValueTrusted(value, parentState, parentConditions, trust)) {
@@ -161,6 +170,7 @@ export async function resolveChildStackParameters(
         stackName: parentStackName,
         ...(crossStackPreview && { crossStackPreview }),
         stackIdTail: () => stackIdTailOf(parentState, parentStackName),
+        resolvedStackName,
         stackIdOverride: () => parentState?.signalReceiverStackId,
         bestEffort: true,
         ...(parentParameters && { parameters: parentParameters }),

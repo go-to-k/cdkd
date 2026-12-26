@@ -65,6 +65,7 @@ import { scrubStackResolvePass } from './stack-resolve.js';
 import { scrubStackRewritePass } from './stack-rewrite.js';
 import { copiesOfParentRow } from './noecho.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
+import { stackNameResolverFor, stateRecordReader } from '../../../state/nested-stack-name.js';
 
 export async function scrubStack(
   stack: StackInfo,
@@ -300,6 +301,11 @@ export async function scrubStack(
       );
     }
     const resolverStateBackend = memoizeCrossStackStateReads(stateBackend);
+    const resolvedStackName = stackNameResolverFor(
+      stack.stackName,
+      state,
+      stateRecordReader(stateBackend, region)
+    );
     // Print-only: masks a resource name built from a secret in resolver lines. Keep it out of each
     // resource's own bag, which positions what is persisted.
     const secretNameSink: RecordedSecretValues = new Map();
@@ -314,6 +320,7 @@ export async function scrubStack(
       ...(Object.keys(conditions).length > 0 && { conditions }),
       stackName: stack.stackName,
       stackIdTail: () => stackIdTailOf(state, stack.stackName),
+      resolvedStackName,
       stackIdOverride: () => state?.signalReceiverStackId,
       stateBackend: resolverStateBackend,
       ...(recordedSecretValues && { recordedSecretValues }),

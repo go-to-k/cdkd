@@ -25,9 +25,10 @@ cdkd asks for one tree-wide confirmation before it exports the first stack.
 
 ## Child stack names
 
-cdkd names a nested stack `<parent>~<childLogicalId>`. CloudFormation does not
-allow `~` in a stack name, so the export names the CloudFormation stack
-`<parent>-<childLogicalId>`.
+cdkd records a nested stack as `<parent>~<childLogicalId>`. The export names
+the CloudFormation stack after the child's `AWS::StackName` as cdkd resolves
+it, `<parent>-<childLogicalId>-<SUFFIX>`, so every value built from the stack
+name or stack ID is unchanged after the hand-over.
 
 To choose a different name for one child, pass `--cfn-child-stack-name` with
 the cdkd name and the CloudFormation name. The flag can be repeated:
