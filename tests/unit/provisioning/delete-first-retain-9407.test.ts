@@ -121,6 +121,38 @@ describe('Route 53 record set under Retain (#9407)', () => {
   });
 });
 
+describe('security group ingress under Retain (#9407)', () => {
+  it('re-authorizes a rule AWS no longer has, sending no revoke, with nothing retained', async () => {
+    const { EC2Provider } = await import('../../../src/provisioning/providers/ec2-provider.js');
+    const provider = new EC2Provider();
+    const gone = Object.assign(new Error('The specified rule does not exist'), {
+      name: 'InvalidPermission.NotFound',
+    });
+    provider.ec2Client = { send: vi.fn(async () => Promise.reject(gone)) } as never;
+    const methods = provider as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const order: string[] = [];
+    vi.spyOn(methods, 'createSecurityGroupIngress').mockImplementation(async () => {
+      order.push('create');
+      return { physicalId: 'sgr-new', attributes: { Id: 'sgr-new' } };
+    });
+    vi.spyOn(methods, 'deleteSecurityGroupIngress').mockImplementation(async () => {
+      order.push('delete');
+      return undefined;
+    });
+    const rule = { GroupId: 'sg-1', IpProtocol: 'tcp', CidrIp: '10.0.0.0/8', FromPort: 80, ToPort: 80 };
+    const result = await provider.update(
+      'Rule',
+      'sgr-old',
+      'AWS::EC2::SecurityGroupIngress',
+      { ...rule, Description: 'new' },
+      { ...rule, Description: 'old' },
+      retain(order)
+    );
+    expect(order).toEqual(['create-first', 'create']);
+    expect(result).toMatchObject({ physicalId: 'sgr-new', wasReplaced: true, nothingRetained: true });
+  });
+});
+
 describe('SNS subscription under Retain (#9407)', () => {
   const TOPIC = 'arn:aws:sns:us-east-1:123456789012:t';
   const subscription = {
