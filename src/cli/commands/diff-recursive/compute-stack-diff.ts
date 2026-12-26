@@ -208,7 +208,7 @@ async function stackDiffOf(
     inheritedSecrets !== undefined && hasMaskableValues(inheritedSecrets)
       ? inheritedSecrets
       : undefined;
-  const secretStandInTokens = standInTokensOf(inheritedSecretTokens, options.handedDownTokens);
+  const secretStandInTokens = standInTokensOf(inheritedSecretTokens);
   const previewedSsm = ssmWriteLookup(
     {
       region,

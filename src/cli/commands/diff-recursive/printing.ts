@@ -27,11 +27,10 @@ export function credentialAttributeNeedles(state: unknown): RecordedSecretValues
  * `Fn::Split`.
  */
 export function standInTokensOf(
-  byParameter: SecretTokensByParameter | undefined,
-  handedDown?: ReadonlySet<string>
+  byParameter: SecretTokensByParameter | undefined
 ): ReadonlySet<string> | undefined {
-  const all = new Set<string>(handedDown);
-  if (byParameter === undefined) return all.size > 0 ? all : undefined;
+  if (byParameter === undefined) return undefined;
+  const all = new Set<string>();
   for (const tokens of byParameter.values()) for (const token of tokens) all.add(token);
   return all.size > 0 ? all : undefined;
 }

@@ -64,12 +64,6 @@ const READS: Record<string, Bag> = {
   },
 };
 
-/** Reads only an ARN can take: the part after the account, as `Arn.extractResourceName` reads it. */
-const NAME = { 'Fn::Select': [5, { 'Fn::Split': [':', P] }] };
-const ARN_READS: Record<string, Bag> = {
-  'split out of the ARN': { Value: NAME },
-  'split out of the ARN, beside the secret inline': { Value: NAME, Description: SECRET },
-};
 const ATTRIBUTE = 'an attribute of a resource named from it';
 
 const DEPTHS = [1, 2];
@@ -77,7 +71,7 @@ const DEPTHS = [1, 2];
 /** `depth` nested stacks, the last holding the reader; each level passes `P` and `Other` on. */
 function templateOf(w: World, source: string, read: string, depth: number, other: string): Bag {
   const parameters = { P: { Type: 'String' }, Other: { Type: 'String' } };
-  const reads = READS[read] ?? ARN_READS[read];
+  const reads = READS[read];
   let level: Bag = {
     Parameters: parameters,
     Resources: {
@@ -112,7 +106,7 @@ const leafIds = (ids: readonly string[]): string[] =>
 beforeEach(() => resetDoubles());
 
 const CASES = Object.keys(SOURCES).flatMap((source) =>
-  [...Object.keys(READS), ...(source === ATTRIBUTE ? Object.keys(ARN_READS) : [])].flatMap((read) =>
+  Object.keys(READS).flatMap((read) =>
     DEPTHS.map((depth) => ({ source, read, depth }))
   )
 );
@@ -123,7 +117,7 @@ const rewrittenOnce = (source: string, read: string): string[] =>
 
 describe('a nested stack reading a value its parent resolved from a secret (#9438)', () => {
   it('covers every source, read and depth', () => {
-    expect(CASES).toHaveLength((5 * 5 + 2) * 2);
+    expect(CASES).toHaveLength(5 * 5 * 2);
   });
 
   it.each(CASES)('$source, read $read, at depth $depth', async ({ source, read, depth }) => {

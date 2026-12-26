@@ -1,7 +1,7 @@
 /**
- * go-to-k/cdkd#9438: `cdkd diff --recursive` takes a reference the parent hands a nested stack for
- * a value the parent's deploy resolves only when it is a secret's. Other reference text, such as a
- * custom resource's answer holding a public one, the deploy leaves as it is.
+ * go-to-k/cdkd#9438: reference text the parent hands a nested stack that the parent's deploy leaves
+ * as it is, such as a custom resource's answer holding a public reference, diffs as the deploy reads
+ * it: a split of it in the child splits that text.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -58,7 +58,7 @@ function st(resources: Record<string, ResourceState>, stackName: string): StackS
   return { stackName, region: 'us-east-1', resources, outputs: {}, version: 19, lastModified: 0 } as StackState;
 }
 
-describe('cdkd diff --recursive: only a secret the parent hands down is taken as resolved (#9438)', () => {
+describe('cdkd diff --recursive: reference text a nested stack is handed as text (#9438)', () => {
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'cdkd-diff-9438-'));
