@@ -62,6 +62,8 @@ export interface NewCopyReaders {
   readonly settledHeldKeys?: readonly string[] | undefined;
   /** Logical ids whose copy listed in `supersededResources` records a dependency on this one. */
   readonly settledListed?: readonly string[] | undefined;
+  /** Of `settledListed`, those whose copy this replay's moved-id cleanup still deletes. */
+  readonly settledListedQueued?: readonly string[] | undefined;
   /** Created resources this replay kept in state, whose record depends on this one. */
   readonly settledKept?: readonly string[] | undefined;
   /** Failed ops whose copy depending on this one stays, in state or listed. */
@@ -242,6 +244,7 @@ export function refuseRemovingOrphanReadersCopy(
     ...(readers.settledStarted ?? []),
     ...(readers.settledHeldKeys ?? []),
     ...(readers.failedCopies ?? []),
+    ...(readers.settledListedQueued ?? []),
   ]);
   if (holders.every((id) => lasting.has(id) && !transient.has(id))) {
     throw markNonRetryable(

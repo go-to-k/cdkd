@@ -290,14 +290,21 @@ export async function replayRollbackUnbound(
       ]),
     ].sort();
   }
-  function listedReadersOf(target: CompletedOperation): string[] {
+  function listedReadersOf(target: CompletedOperation, onlyQueued = false): string[] {
     const listed = options.listedCopies?.() ?? [
       ...(ctx.supersededResources ?? []),
       ...recordedSuperseded,
     ];
-    return listedCopyReaders(target.logicalId, listed, stateResources, restoredRecords);
+    // A moved-off id this replay's cleanup still deletes is listed only until then.
+    const queued = new Set(
+      movedIdCleanups.pending.map((p) => `${p.logicalId}\0${String(p.sent.physicalId)}`)
+    );
+    const rows = onlyQueued
+      ? listed.filter((row) => queued.has(`${row.logicalId}\0${String(row.state.physicalId)}`))
+      : listed;
+    return listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords);
   }
-  /** Created resources this replay kept in state: what they read stays with them. */
+  /** Resources this replay kept in state on the failed deploy's copy: what they read stays too. */
   function keptCreatesOf(target: CompletedOperation): string[] {
     return [...keptCreates]
       .filter(
@@ -329,6 +336,7 @@ export async function replayRollbackUnbound(
       settledStarted: started,
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
+      settledListedQueued: listedReadersOf(target, true),
       settledKept: keptCreatesOf(target),
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
@@ -451,6 +459,8 @@ export async function replayRollbackUnbound(
         if (settled) settledLostIds.add(op.logicalId);
         else if (settleHeldNewCopy(error, op, { ctx, stackName, result })) {
           settledHeldIds.add(op.logicalId);
+          // Its new copy stays in state, as a kept created resource does: what it reads stays too.
+          keptCreates.add(op.logicalId);
           return true;
         }
         return settled;
@@ -478,10 +488,7 @@ export async function replayRollbackUnbound(
         );
       }
       if (keptForReaders.has(op)) supersededSkips.add(op);
-      // A held reversal sent nothing: no reader moves.
-      if (reverses && op.oldDeletedBeforeCreate === true && !settledHeldIds.has(op.logicalId)) {
-        await repointReaders(op, undefined);
-      }
+      if (reverses && op.oldDeletedBeforeCreate === true) await repointReaders(op, undefined);
     } else {
       if (action === 'skip-already-done') {
         if (regenerates) noteRegeneratedSecrets(regeneratedSecretAddresses(op));

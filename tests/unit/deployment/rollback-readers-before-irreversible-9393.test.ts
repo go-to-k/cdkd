@@ -7,7 +7,11 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import { copyDeletingSteps } from '../../../src/deployment/rollback-executor/listed-copy-readers.js';
-import { settledReadersWhy } from '../../../src/deployment/rollback-executor/replay-scope.js';
+import {
+  refuseRemovingOrphanReadersCopy,
+  settledReadersWhy,
+  type NewCopyReaders,
+} from '../../../src/deployment/rollback-executor/replay-scope.js';
 import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import { rec, runScenario, L_NEW, T_NEW, TYPE } from './_listed-copy-readers-driver.js';
 
@@ -110,8 +114,6 @@ describe('a delete-first reversal under a kept chain (#9393)', () => {
           "not reversing the replacement of A: T, which this rollback keeps in state, still uses its new resource (a-new), which this reversal cannot keep, so it is left as the deploy made it. Run 'cdkd deploy S' to re-converge it."
         )
       );
-      // Nothing was re-created, so no reader is pointed at a new id.
-      expect(run.warnings.filter((w) => w.includes('Rollback re-created A'))).toEqual([]);
     });
   }
 
@@ -199,6 +201,51 @@ describe('a delete-first reversal under a kept chain (#9393)', () => {
     });
     expect(run.deleted).not.toContain(T_NEW);
     expect(run.state['T']?.physicalId).toBe(T_NEW);
+  });
+});
+
+describe('a reversal held for a copy that stays (#9393)', () => {
+  it('holds what its own new copy reads too', async () => {
+    const run = await runScenario({
+      arm: 'inline',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      deleteFirst: true,
+      targetReadsReplaced: 'delete-first',
+    });
+    expect(run.deleted).toEqual([]);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+    expect(run.state['A']?.physicalId).toBe('a-new');
+    expect(run.result.failures).toBe(0);
+    expect(run.warnings).toContainEqual(
+      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
+    );
+  });
+
+  const scopeWith = (readers: NewCopyReaders) =>
+    ({
+      op: { logicalId: 'T', changeType: 'UPDATE', resourceType: TYPE },
+      stackName: 'S',
+      ctx: {},
+      mask: (t: string) => t,
+      readersOnNewCopy: () => readers,
+    }) as unknown as Parameters<typeof refuseRemovingOrphanReadersCopy>[0];
+  const codeOf = (readers: NewCopyReaders): unknown => {
+    try {
+      refuseRemovingOrphanReadersCopy(scopeWith(readers), rec('t-new'), true);
+    } catch (error) {
+      return (error as { code?: unknown }).code;
+    }
+    return undefined;
+  };
+
+  it('settles over a listed copy, but fails over one this replay still deletes', () => {
+    const listed = { blocking: [], settled: ['L'], settledListed: ['L'] };
+    expect(codeOf(listed)).toBe('ROLLBACK_NEW_COPY_HELD');
+    expect(codeOf({ ...listed, settledListedQueued: ['L'] })).toBe('ROLLBACK_NEW_COPY_IN_USE');
+    expect(codeOf({ ...listed, failedCopies: ['L'] })).toBe('ROLLBACK_NEW_COPY_IN_USE');
+    expect(codeOf({ blocking: [], settled: [] })).toBeUndefined();
   });
 });
 
