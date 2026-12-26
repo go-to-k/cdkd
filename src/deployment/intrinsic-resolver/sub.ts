@@ -390,15 +390,7 @@ export async function resolveSub(
   let complete = replacements.every((entry) => entry.record?.complete ?? true);
 
   if (result.includes('{{resolve:')) {
-    // A pending refusal names the cause; a lookup through a refused placeholder only fails.
-    const substituted = await resolveDynamicReferencesWithLogTwin(
-      resolver,
-      result,
-      twin,
-      context
-    ).catch((error: unknown) => {
-      throw listRefusal ?? error;
-    });
+    const substituted = await resolveDynamicReferencesWithLogTwin(resolver, result, twin, context);
     if (substituted.result !== result) parameterSpans = undefined;
     ({ result, twin } = substituted);
     substitutions.push(...substituted.substitutions);

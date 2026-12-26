@@ -69,7 +69,7 @@ export function droppedArrayElementsOf(
 
 /**
  * The parts of an `Fn::Join` list that reach the joined text: a part that resolved to
- * `AWS::NoValue` drops out with its delimiter (#9255).
+ * `AWS::NoValue` drops out with its delimiter.
  */
 export function keptJoinParts(
   secrets: RecordedSecretValues | undefined,
