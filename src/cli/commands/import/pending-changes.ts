@@ -114,7 +114,7 @@ export async function reconcileImportedProperties(args: {
     }
   }
   for (const key of Object.keys(declared).sort()) {
-    if (differing.has(key) || key === TAGS) continue;
+    if (differing.has(key) || key === TAGS || unread.has(key)) continue;
     if (recordedSecrecyOf(resource, { field: 'properties', key }) !== 'clear') {
       unrecorded.push({ key, reason: 'secret-not-compared' });
     }

@@ -385,23 +385,34 @@ describe('drift --revert of a key its read could not read (go-to-k/cdkd#9359)', 
     logLines.length = 0;
   });
 
-  it('never re-reads an unread unsettled key into the previous side', async () => {
-    const run = (unread?: string) =>
-      runDrift(
-        stateWith({ drifted: { unsettledProperties: [ENC] } }),
-        ['--revert', '--yes'],
-        undefined,
-        undefined,
-        true,
-        undefined,
-        unread
-      );
-    const unread = await run(ENC);
-    expect(unread.updates).toBe(1);
-    expect(unread.attempted).toEqual([]);
-    // Negative control: the same unsettled key, read, is re-read before the update.
-    const read = await run();
-    expect(read.updates).toBe(1);
-    expect(read.attempted.length).toBeGreaterThan(0);
+  const run = (unsettled: string[], unread?: string) =>
+    runDrift(
+      stateWith({ drifted: { unsettledProperties: unsettled } }),
+      ['--revert', '--yes'],
+      undefined,
+      undefined,
+      true,
+      undefined,
+      unread
+    );
+
+  it('refuses the resource, sends nothing and keeps every mark', async () => {
+    for (const unsettled of [[ENC], [ENC, LATE].sort()]) {
+      mockSaveState.mockClear();
+      logLines.length = 0;
+      const { updates, attempted, saved } = await run(unsettled, ENC);
+      expect(updates).toBe(0);
+      expect(attempted).toEqual([]);
+      expect(logLines.join('\n')).toContain(`left ${ENC} unsettled and cdkd could not read it`);
+      if (saved !== undefined) {
+        expect(saved.resources['Drifted']?.unsettledProperties).toEqual(unsettled);
+      }
+    }
+  });
+
+  it('negative control: the same unsettled key, read, converges and reverts', async () => {
+    const { updates, attempted } = await run([ENC]);
+    expect(updates).toBe(1);
+    expect(attempted.length).toBeGreaterThan(0);
   });
 });
