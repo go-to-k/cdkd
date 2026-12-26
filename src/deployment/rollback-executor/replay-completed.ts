@@ -227,10 +227,14 @@ export async function replayRollbackUnbound(
     orphanedReaders.set(id, new Set([...(orphanedReaders.get(id) ?? []), ...refs]));
   }
   // The old copies a replacement this replay reverses takes back: they predate this deploy's copies.
-  // An in-place update's id the rollback moves off is not one: its entry carries the newer record.
+  // Not when the old id is also the new copy's (an in-place update's id the rollback moves off, a
+  // delete-first or same-id re-create): a row on that id may carry the newer record.
   const restoredRecords = new Map(
     operations.flatMap((op) =>
-      isReplacementOp(op) && op.previousState !== undefined
+      isReplacementOp(op) &&
+      op.oldDeletedBeforeCreate !== true &&
+      op.previousState !== undefined &&
+      op.previousState.physicalId !== op.physicalId
         ? [[op.logicalId, op.previousState] as const]
         : []
     )

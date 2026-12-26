@@ -216,6 +216,18 @@ describe('which old copies a rollback takes back (#9390)', () => {
     expect(run.deleted).not.toContain(T_NEW);
     expect(run.state['T']?.physicalId).toBe(T_NEW);
   });
+
+  it("counts a delete-first replacement's reused id: its listed row is the forward copy", async () => {
+    const run = await runScenario({
+      arm: 'create',
+      source: 'loaded',
+      shape: 'unheld',
+      automatic: false,
+      sameIdListed: true,
+    });
+    expect(run.deleted).not.toContain(T_NEW);
+    expect(run.state['T']?.physicalId).toBe(T_NEW);
+  });
 });
 
 describe("segmentCleanupOptions' listedCopies", () => {

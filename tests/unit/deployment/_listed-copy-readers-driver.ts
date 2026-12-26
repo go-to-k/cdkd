@@ -101,6 +101,11 @@ export interface Scenario {
    * record, and the rollback's update moves L to another id.
    */
   movedInPlace?: boolean;
+  /**
+   * With the `loaded` source: L's delete-first replacement reused id `l-1`, whose forward copy an
+   * earlier run listed after re-creating L under `l-2`.
+   */
+  sameIdListed?: boolean;
 }
 
 export const T_NEW = 't-new';
@@ -160,7 +165,20 @@ export async function runScenario(sc: Scenario) {
   const failFor = new Set<string>();
   let undoSaveFails = false;
   let failNextSave = false;
-  if (sc.source === 'loaded' && sc.movedInPlace === true) {
+  if (sc.source === 'loaded' && sc.sameIdListed === true) {
+    ops.unshift({
+      logicalId: 'L',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      provisionedBy: 'sdk',
+      physicalId: 'l-1',
+      previousState: rec('l-1'),
+      oldDeletedBeforeCreate: true,
+    });
+    state['L'] = rec('l-2');
+    baseRows.push({ logicalId: 'L', supersededAt: 1, state: rec('l-1', ['T']) });
+    live.add('l-1').add('l-2');
+  } else if (sc.source === 'loaded' && sc.movedInPlace === true) {
     ops.unshift({
       logicalId: 'L',
       changeType: 'UPDATE',
