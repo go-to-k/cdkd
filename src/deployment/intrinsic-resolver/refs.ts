@@ -32,6 +32,7 @@ import { COMPOSITE_ID_SEPARATOR } from '../../provisioning/composite-id.js';
 import { ANOMALY_DETECTOR_TYPE } from '../../provisioning/anomaly-detector-id.js';
 import { recordPhysicalNameCopy } from '../secret-redaction.js';
 import { declaresNoEcho } from '../noecho-declared.js';
+import { heldConditionText } from '../scalar-spelling.js';
 
 /**
  * Don't also return true for names missing from template.Resources: some callers pass state
@@ -196,20 +197,21 @@ export async function resolveRef(
     recordNoEchoParameterValue(resolver, paramDef, value, context);
     // Record secrets before the debug line, which relies on them for masking.
     recordInheritedParameterSecrets(resolver, logicalId, value, context);
+    const served = heldConditionText(context, logicalId) ?? value;
     resolver.logger.debug(
       `Resolved Ref to parameter: ${logRender(resolver, logicalId, context)} resolved to ${logOperand(
         resolver,
-        stringifyParameterForLog(paramDef, maskValueLeaves(resolver, value, context)),
+        stringifyParameterForLog(paramDef, maskValueLeaves(resolver, served, context)),
         context,
         {
-          structured: isStructured(value),
+          structured: isStructured(served),
           redacted: declaresNoEcho(paramDef),
-          parameter: { name: logicalId, value },
+          parameter: { name: logicalId, value: served },
         }
       )}`
     );
     onParameter?.();
-    return value;
+    return served;
   }
 
   const pseudoValue = await resolvePseudoParameter(resolver, logicalId, context);
