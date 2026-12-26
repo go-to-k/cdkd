@@ -356,7 +356,9 @@ const EXPECTED_STACK_NAME_RENDERS = 5;
 // 52 -> 53 (go-to-k/cdkd#7726): the `skip-failed-mismatch` plan label renders
 // the op's change type (a failed UPDATE takes it too now), as the
 // `skip-failed-noop` row does.
-const EXPECTED_SAFE_REFERENCES = 53;
+// 53 -> 55 (go-to-k/cdkd#9435): the `skip-mismatch` label of an op a newer skip tainted renders
+// the op's logical id and type.
+const EXPECTED_SAFE_REFERENCES = 55;
 
 /**
  * Bare `safeRoleArn` references -- 1 declaration plus the role-ARN renders of

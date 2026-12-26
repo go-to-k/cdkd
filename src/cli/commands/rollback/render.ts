@@ -358,7 +358,9 @@ export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean):
     case 'unrecoverable-delete':
       return `  - (cannot restore) ${safe(op.logicalId)} (${safe(op.resourceType)}) — was DELETED, unrecoverable`;
     case 'skip-mismatch':
-      return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — physical id changed, needs manual attention`;
+      return item.taintedSkip === true
+        ? `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — an earlier skip left it on a state the older segments did not write, needs manual attention`
+        : `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — physical id changed, needs manual attention`;
     case 'skip-absent':
       return `  - skip     ${safe(op.logicalId)} (${safe(op.resourceType)}) — no longer in state`;
     case 'refuse-replacement-routing': {

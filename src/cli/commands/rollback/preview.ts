@@ -188,6 +188,8 @@ export async function previewNestedChildRevert(
       ]);
     }
     const view: Record<string, ResourceState> = { ...childState.state.resources };
+    // The child's segments share one run, as its replay does (#9435).
+    const childMoves = replayMovesOf(new Map());
     const lines = [`      ${shown} replays its own journal:`];
     const failed = nestedChildFailedOps(segments, childState.state.resources);
     for (let s = segments.length - 1; s >= 0; s--) {
@@ -208,7 +210,7 @@ export async function previewNestedChildRevert(
         );
       }
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
-      const childPlan = planRollback(childOps.replay, view, new Set<string>(), undefined, {
+      const childPlan = planRollback(childOps.replay, view, new Set<string>(), childMoves, {
         outputsPublished: true,
       });
       for (const item of childPlan) lines.push(`    ${actionLabel(item, skipFinalSnapshot)}`);

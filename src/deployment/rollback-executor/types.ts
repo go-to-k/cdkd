@@ -234,6 +234,8 @@ export interface RollbackPlanItem extends PlannedRoute {
   keptNewKeyCommand?: string;
   /** Readers whose revert is refused for the new key's secret: the new key stays the record. */
   keyStaysForReaders?: string[];
+  /** Skipped because a newer op on the resource previews skipped (#9435). */
+  taintedSkip?: true;
 }
 
 /**

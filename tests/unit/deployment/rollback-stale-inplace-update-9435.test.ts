@@ -11,6 +11,7 @@ import {
   replayRollback,
   replayFailedOperations,
   classifyRollbackOp,
+  planRollback,
   type CompletedOperation,
   type FailedOperation,
   type RollbackExecutorContext,
@@ -25,6 +26,7 @@ import {
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
 import { runScenario } from './_listed-copy-readers-driver.js';
+import { actionLabel } from '../../../src/cli/commands/rollback/render.js';
 import { planSubscriptionAttributes } from '../../../src/provisioning/providers/sns-subscription/attribute-plan.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
@@ -655,5 +657,29 @@ describe('round 5 (#9435): moved ids, the skip taint and orphaned ids', () => {
       []
     );
     expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+});
+
+describe('the plan applies the skip taint as the run does (#9435)', () => {
+  it('after a newer op previews skipped, an older op on it previews skipped with that reason', () => {
+    const revisionMoves: RevisionMoves = new Map([['T', new Map([[T0, T_RE]])]]);
+    const view = replayMovesOf(revisionMoves);
+    const state = { T: record(T_RE, 'v1') };
+    const create: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T0,
+      properties: { DisplayName: 'v1' },
+    };
+    expect(planRollback([create], state, new Set(), replayMovesOf(new Map(revisionMoves))).map((i) => i.action)).toEqual(['delete']);
+    const [newer] = planRollback([olderUpdate], state, new Set(), view);
+    expect(newer!.action).toBe('skip-mismatch');
+    expect(newer!.taintedSkip).toBeUndefined();
+    const [older] = planRollback([create], state, new Set(), view);
+    expect(older!.action).toBe('skip-mismatch');
+    expect(older!.taintedSkip).toBe(true);
+    expect(actionLabel(older!, false)).toContain('an earlier skip left it on a state');
   });
 });
