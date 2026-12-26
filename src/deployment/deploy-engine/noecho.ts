@@ -37,7 +37,10 @@ import { NO_HELD_NOECHO, type HeldNoEchoReferences } from '../held-noecho-refere
 import { declaresNoEcho } from '../noecho-declared.js';
 import type { NoEchoMac, NoEchoValueMacs, PassedSecretMacsMember } from '../noecho-value-macs.js';
 import { noEchoExactEchoLeavesOf } from './noecho/echo-fidelity.js';
-import { earlierGenerationEvidence, withoutEarlierPublicLeaves } from './noecho/earlier-public-leaves.js';
+import {
+  earlierGenerationEvidence,
+  withoutEarlierPublicLeaves,
+} from './noecho/earlier-public-leaves.js';
 import { echoesPublicProperty } from '../secret-redaction/public-provenance.js';
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 

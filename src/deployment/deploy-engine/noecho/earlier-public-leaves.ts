@@ -1,6 +1,10 @@
 import type { ResourceState } from '../../../types/state.js';
 import { isMaskLeaf, holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
-import { noEchoLeavesOf, valueAtCoordinate, type NoEchoCoordinate } from '../../secret-redaction.js';
+import {
+  noEchoLeavesOf,
+  valueAtCoordinate,
+  type NoEchoCoordinate,
+} from '../../secret-redaction.js';
 import { isWrittenFromDeployedTemplate } from '../../masked-property-fingerprints.js';
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import type { NoEchoDeps } from '../noecho.js';
