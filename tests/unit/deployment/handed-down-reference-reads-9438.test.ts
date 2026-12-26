@@ -3,7 +3,8 @@
  * However the child reads it (directly, built into text, beside an inline read of the same secret)
  * and however deep, neither `cdkd deploy` nor `cdkd diff --recursive` takes the read for text an
  * earlier cdkd sent, and the two agree on what changes. Generated over every source the parent
- * hands the value from, every way the child reads it, and every depth.
+ * hands the value from, every way the child reads it, and every depth. The other direction, text an
+ * earlier cdkd did send through a nested stack's parameter, is `diff-held-reference-upgrade-9209`'s.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -127,10 +128,12 @@ describe('a nested stack reading a value its parent resolved from a secret (#943
     const first = templateOf(w, source, read, depth, 'one');
     expect(await w.deploy(first)).toBeUndefined();
     // A reader created in the deploy that creates its source keeps what that deploy read; the next
-    // writes the record a long-lived stack holds, read from the source's record.
+    // writes the record a long-lived stack holds, read from the source's record. The diff says so.
+    const afterCreate = await w.diff(first);
     expect(await w.deploy(first)).toBeUndefined();
     const leaves = (): string[] => w.sent.map((s) => s.id).filter((id) => !['Child', 'Inner'].includes(id));
     expect(leaves()).toEqual(rewrittenOnce(source, read));
+    expect(leafIds(afterCreate.changed)).toEqual(leaves());
 
     // Nothing changed: the diff shows nothing, and the deploy sends nothing.
     expect((await w.diff(first)).changed).toEqual([]);
