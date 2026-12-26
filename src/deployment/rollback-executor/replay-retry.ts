@@ -24,7 +24,7 @@ import { deadlineAllowsRetryAfter } from '../resource-deadline.js';
 import { withRetry } from '../retry.js';
 import { isRetryableDeleteFailure } from '../retryable-errors.js';
 import { runDeleteAttempt } from '../../provisioning/providers/deletion-protection-compensation.js';
-import { replaysAmbiguousCreate } from '../idempotent-create.js';
+import { replaysAmbiguousCreate, replaysCreatedResource } from '../idempotent-create.js';
 import { MAX_CAUSE_CHAIN_DEPTH } from '../retryable-errors/marks.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { CloudControlProvider } from '../../provisioning/cloud-control-provider.js';
@@ -171,12 +171,14 @@ export async function updateWithRollbackRetry(
         shownId,
         {
           logger: maskedLogger,
+          ...(replaysCreatedResource(provider, resourceType) && { replayCreatedResource: true }),
           ...interrupt('Rollback interrupted while retrying a resource update'),
         }
       ),
     shownId,
     {
       ...UNSETTLED_REVERT_RETRY_SCHEDULE,
+      ...(replaysCreatedResource(provider, resourceType) && { replayCreatedResource: true }),
       logger: maskedLogger,
       ...interrupt('Rollback interrupted while waiting for a resource to settle'),
       isRetryable: (_text, error) => {
@@ -272,6 +274,9 @@ export async function createWithRollbackRetry(
           ...(replaysAmbiguousCreate(provider, outer.resourceType) && {
             replayAmbiguousSocketError: true,
           }),
+          ...(replaysCreatedResource(provider, outer.resourceType) && {
+            replayCreatedResource: true,
+          }),
           ...(isInterrupted && {
             isInterrupted,
             onInterrupted: () =>
@@ -281,6 +286,9 @@ export async function createWithRollbackRetry(
       shownId,
       {
         ...RECREATE_RETRY_SCHEDULE,
+        ...(replaysCreatedResource(provider, outer.resourceType) && {
+          replayCreatedResource: true,
+        }),
         logger: maskedLogger,
         ...(isInterrupted && {
           isInterrupted,

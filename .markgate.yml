@@ -388,6 +388,7 @@ gates:
       - "src/deployment/rollback-executor/replay-orphan-delete.ts"
       - "src/deployment/rollback-executor/replay-retry.ts"
       - "src/deployment/retry.ts"
+      - "src/deployment/idempotent-create.ts"
       - "src/deployment/retryable-errors/fresh-principal-provenance.ts"
       - "src/deployment/retryable-errors/late-role-refusal.ts"
       - "src/deployment/retryable-errors/dependent-release.ts"

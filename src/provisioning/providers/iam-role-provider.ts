@@ -58,6 +58,7 @@ const ROLE_KEYS: readonly string[] = [
 ];
 
 export class IAMRoleProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::IAM::Role']);
   iamClient: IAMClient;
   readonly createClient = new IamCreateClientCache(() => this.iamClient);
   logger: ConsoleLogger = getLogger().child('IAMRoleProvider');

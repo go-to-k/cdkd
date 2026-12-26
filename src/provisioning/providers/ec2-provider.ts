@@ -119,6 +119,10 @@ type EC2ProviderMixins = typeof orphansMethods &
 export interface EC2Provider extends EC2ProviderMixins {}
 
 export class EC2Provider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set([
+    'AWS::EC2::Instance',
+    'AWS::EC2::NatGateway',
+  ]);
   ec2Client: EC2Client;
   /** Client for the standalone-ingress Authorize: exactly one send per call. */
   ec2AuthorizeClient: EC2Client;

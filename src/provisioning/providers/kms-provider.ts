@@ -42,6 +42,7 @@ import { OWN_WRITE_REREAD_DELAYS_MS } from '../settle-after-own-write.js';
 export { resetKmsCreateRetryStateForTests } from './kms/shared.js';
 
 export class KMSProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::KMS::Key']);
   client: KMSClient | undefined;
   createClient: KMSClient | undefined;
   readonly providerRegion = ambientRegion();

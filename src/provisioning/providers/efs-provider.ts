@@ -103,6 +103,10 @@ const EFS_READBACK_KEYS: Record<string, readonly string[]> = {
 };
 
 export class EFSProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set([
+    'AWS::EFS::FileSystem',
+    'AWS::EFS::AccessPoint',
+  ]);
   client: EFSClient | undefined;
   mountTargetCreateClient: EFSClient | undefined;
   readonly providerRegion = ambientRegion();

@@ -56,6 +56,7 @@ import {
 const WHAT = 'CloudWatch Logs delivery destination';
 
 export class LogsDeliveryDestinationProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::Logs::DeliveryDestination']);
   private client: CloudWatchLogsClient;
   private logger = getLogger().child('LogsDeliveryDestinationProvider');
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;

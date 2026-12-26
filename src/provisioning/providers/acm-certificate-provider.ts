@@ -49,6 +49,9 @@ const ACM_READBACK_KEYS: readonly string[] = [
  * region.
  */
 export class ACMCertificateProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set([
+    'AWS::CertificateManager::Certificate',
+  ]);
   acmClient: ACMClient;
   logger: ConsoleLogger = getLogger().child('ACMCertificateProvider');
 

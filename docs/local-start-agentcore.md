@@ -78,7 +78,7 @@ requirements.
 | `--host <ip>` | `127.0.0.1` | Address the local server binds to. |
 | `--session-id <id>` | new UUID per request | One AgentCore session ID for every request. |
 | `--bearer-token <jwt>` | — | Token for a request with no `Authorization` header. |
-| `--no-verify-auth` | off | Skip JWT verification. |
+| `--no-verify-auth` | off | Skip inbound verification on the served port: the JWT check, or the SigV4 check. |
 | `--sigv4` | off | Sign each forwarded request with AWS SigV4. |
 | `--timeout <ms>` | `120000` | How long the container has to become ready. |
 | `--watch` | off | Reload the container when the source changes. |
@@ -117,7 +117,9 @@ The command also accepts every common flag listed in
 [Local Execution](local-emulation.md). Two of them behave in a way specific to
 this command: the `--env-vars` file is keyed by the runtime's logical ID or
 display path, and `--container-host` sets the IP the agent container's port
-binds to.
+binds to. A non-loopback `--container-host` stops the command at startup while
+an inbound check is on, since that port answers without the check; pass
+`--no-verify-auth` to serve there unchecked.
 
 > [!NOTE]
 > Under `--role-arn`, the agent container and everything cdkd resolves for it
@@ -191,8 +193,6 @@ Which check applies depends on whether the runtime declares a
 on the `invoke-agentcore` page introduces the two kinds. When the runtime
 declares one, it always takes precedence.
 
-`GET /ping` is never authenticated.
-
 ### `customJwtAuthorizer` runtimes
 
 The server verifies the `Authorization` header of every request, as the
@@ -210,7 +210,7 @@ curl -X POST http://127.0.0.1:8080/invocations \
 | No token, and no `--bearer-token` | `401` |
 
 A token fails verification when its signature, issuer, expiry, audience or
-scope check fails.
+scope check fails. `GET /ping` is not authenticated on these runtimes.
 
 Two flags change this:
 
@@ -227,10 +227,28 @@ Two flags change this:
 
 ### Runtimes with no `customJwtAuthorizer`
 
-By default the server forwards requests unauthenticated. `--sigv4` makes it
-sign each forwarded request with SigV4 for the `bedrock-agentcore` service, so
-the container sees the `Authorization` and `X-Amz-*` headers it would receive
-when deployed.
+A deployed runtime with no `customJwtAuthorizer` authenticates callers with
+IAM, so the server checks each request's SigV4 signature. Through the served
+port, a request reaches the agent only when it is signed with your local AWS credentials for service
+`bedrock-agentcore` and, when one is known, for the stack's literal region or
+`--region`. This covers every path, `GET /ping` and the `/ws` upgrade
+included. Anything else gets 403 `{"Message":"Forbidden"}`. The agent
+container's own port, published on loopback, still answers any local process
+without the check.
+
+```bash
+curl --aws-sigv4 "aws:amz:us-east-1:bedrock-agentcore" \
+  --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+  -X POST http://127.0.0.1:8080/invocations -d '{"prompt":"hello"}'
+```
+
+IAM policies are not evaluated, and a presigned (query-string) URL is not
+accepted. A browser's `WebSocket` cannot sign, so pass `--no-verify-auth` to
+serve the runtime to unsigned clients.
+
+`--sigv4` is separate: it makes the server sign each forwarded request with
+SigV4 for the `bedrock-agentcore` service, so the container sees the
+`Authorization` and `X-Amz-*` headers it would receive when deployed.
 
 On a runtime that declares a `customJwtAuthorizer`, `--sigv4` is ignored with
 a warning.

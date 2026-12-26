@@ -469,7 +469,10 @@ export async function updateInPlace(
       logicalId,
       undefined,
       undefined,
-      updateProvider
+      updateProvider,
+      undefined,
+      undefined,
+      resourceType
     );
     if (resourceType === NESTED_STACK_TYPE && updateDecision.provisionedBy !== 'cc-api') {
       const ran = getCurrentNestedStackContext()?.childUnaddressed?.last;

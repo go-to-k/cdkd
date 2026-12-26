@@ -130,6 +130,7 @@ const FILE_SYSTEM_KEYS: readonly string[] = [
 ];
 
 export class FSxFileSystemProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::FSx::FileSystem']);
   readonly disableCcApiFallback = true;
 
   client: FSxClient | undefined;

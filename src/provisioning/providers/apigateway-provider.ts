@@ -91,6 +91,7 @@ import { driftCfnMethodChildShape } from './apigateway/method-cfn-shape.js';
 export { resetApiGatewayCreateRetryStateForTests, methodChildCalls } from './apigateway/shared.js';
 
 export class ApiGatewayProvider implements ResourceProvider {
+  readonly resumingCreateTypes: ReadonlySet<string> = new Set(['AWS::ApiGateway::Method']);
   apiGatewayClient: APIGatewayClient;
   logger: ConsoleLogger = getLogger().child('ApiGatewayProvider');
   ownWriteRereadDelaysMs: readonly number[] = OWN_WRITE_REREAD_DELAYS_MS;
