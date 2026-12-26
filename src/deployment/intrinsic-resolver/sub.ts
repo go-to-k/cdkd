@@ -9,7 +9,10 @@ import {
   recordLeafResolution,
   rememberLogTwin,
 } from './masking.js';
-import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
+import {
+  IntrinsicResolutionRefusalError,
+  SubNoValueRefusalError,
+} from '../../utils/error-handler.js';
 import {
   type ResolverContext,
   isUnboundTemplateParameter,
@@ -105,7 +108,7 @@ export function subListRefusal(
 ): IntrinsicResolutionRefusalError | undefined {
   if (value === AWS_NO_VALUE) {
     return markNonRetryable(
-      new IntrinsicResolutionRefusalError(
+      new SubNoValueRefusalError(
         `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to AWS::NoValue, ` +
           `which has no text to substitute; CloudFormation rejects this template too. ` +
           `Remove the reference, or move the Fn::If that selects ` +

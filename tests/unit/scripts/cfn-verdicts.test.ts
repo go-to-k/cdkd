@@ -119,7 +119,7 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     reason: 'Fn::Select and Fn::Split are template-language semantics.',
   },
   'src/deployment/intrinsic-resolver/sub.ts': {
-    hits: 1,
+    hits: 2,
     reason: 'Fn::Sub variable typing is template-language semantics.',
   },
   'src/provisioning/providers/lambda-event-invoke-config-provider.ts': {

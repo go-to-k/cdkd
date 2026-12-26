@@ -24,6 +24,15 @@ export class SelectOutOfBoundsRefusalError extends IntrinsicResolutionRefusalErr
   }
 }
 
+/** `AWS::NoValue` in an Fn::Sub, re-raised like the above. */
+export class SubNoValueRefusalError extends IntrinsicResolutionRefusalError {
+  constructor(message: string) {
+    super(message, undefined, 'SUB_NO_VALUE');
+    this.name = 'SubNoValueRefusalError';
+    Object.setPrototypeOf(this, SubNoValueRefusalError.prototype);
+  }
+}
+
 /**
  * Only for PERMANENT refusals: scrub records a finding and continues. User-fixable refusals must
  * not use this class.

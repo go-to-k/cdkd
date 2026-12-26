@@ -21,6 +21,7 @@ import {
 import {
   IntrinsicResolutionRefusalError,
   SelectOutOfBoundsRefusalError,
+  SubNoValueRefusalError,
 } from '../../utils/error-handler.js';
 import {
   type LogTwin,
@@ -522,8 +523,16 @@ function readsStackId(node: unknown): boolean {
 }
 
 export function isSelectOutOfBounds(error: unknown): boolean {
+  return causedBy(error, SelectOutOfBoundsRefusalError);
+}
+
+export function isSubNoValueRefusal(error: unknown): boolean {
+  return causedBy(error, SubNoValueRefusalError);
+}
+
+function causedBy(error: unknown, type: new (message: string) => Error): boolean {
   for (let link = error, depth = 0; link instanceof Error && depth < 16; depth++) {
-    if (link instanceof SelectOutOfBoundsRefusalError) return true;
+    if (link instanceof type) return true;
     link = (link as { cause?: unknown }).cause;
   }
   return false;
