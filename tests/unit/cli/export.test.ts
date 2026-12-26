@@ -5713,19 +5713,6 @@ describe('buildResolvedParametersPerStack (issue #464 follow-up — root-first p
       ]);
     });
 
-    it('hands the child the stored value trimmed, as CloudFormation binds it (#9406)', async () => {
-      const read = vi.fn(async () => ({ value: '  RealRole\n', type: 'String' }));
-      const { paramsByCdkdName } = await run(
-        rootWith('AWS::SSM::Parameter::Value<String>', {
-          RoleParam: { 'Fn::Join': ['', ['[', { Ref: 'RootRole' }, ']']] },
-        }),
-        read
-      );
-      expect(paramsByCdkdName.get('Root~Child')).toEqual([
-        { ParameterKey: 'RoleParam', ParameterValue: '[RealRole]' },
-      ]);
-    });
-
     it('makes a list-typed SSM parameter a list to Fn::Join and Fn::Select in the row', async () => {
       const read = vi.fn(async () => ({ value: 'a, b,c', type: 'StringList' }));
       for (const type of [

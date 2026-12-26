@@ -7,7 +7,6 @@ import type { ResourceState } from '../../types/state.js';
 import { pseudoParameterValue } from '../../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { displayIdent, STACK_REF_MAX_CODE_POINTS } from '../../utils/display-safe.js';
-import { boundParameterText } from '../../utils/parameter-types.js';
 import { parseCfnTemplateWithFormat } from '../yaml-cfn.js';
 import { confirmOrRefuse } from './confirm-prompt.js';
 import { fsReadErrorCause } from './export.js';
@@ -373,8 +372,6 @@ function parameterDefaultInProperties(
     else if (typeof raw === 'number' && Number.isFinite(raw)) text = String(raw);
     if (text === undefined || text === '') continue;
     if (!needles.has(text)) needles.set(text, name);
-    const bound = boundParameterText(text);
-    if (bound !== '' && !needles.has(bound)) needles.set(bound, name);
     const type: unknown = (decl as Record<string, unknown>)['Type'];
     if (typeof type === 'string' && (type === 'CommaDelimitedList' || type.startsWith('List<'))) {
       for (const item of text.split(',')) {

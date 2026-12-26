@@ -1,6 +1,5 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
 import { pseudoParameterValue } from '../deployment/intrinsic-resolver/pseudo-parameter-values.js';
-import { boundParameterText } from '../utils/parameter-types.js';
 
 export interface CrossStackScanStack {
   stackName: string;
@@ -241,7 +240,7 @@ function staticRef(name: string, scope: CrossStackNameScope): string | undefined
   // An SSM-typed parameter's Default is a parameter name, not the value the deploy reads.
   if (type !== 'String' && type !== 'Number') return undefined;
   if (typeof fallback !== 'string' && typeof fallback !== 'number') return undefined;
-  if (type === 'String') return boundParameterText(String(fallback));
+  if (type === 'String') return String(fallback);
   // The deploy coerces a Number parameter, so "05" reaches Fn::Sub as 5.
   const coerced = Number(fallback);
   return typeof fallback === 'number' || (fallback.trim() !== '' && Number.isFinite(coerced))

@@ -1,4 +1,3 @@
-import { boundParameterText } from '../../utils/parameter-types.js';
 import {
   SECRET_MASK,
   maskMatchSpans,
@@ -220,7 +219,7 @@ export function noEchoParameterValueSeed(
         ssmTyped &&
         typeof value === 'string' &&
         (typeof spelled === 'string' || typeof spelled === 'number') &&
-        value === boundParameterText(String(spelled));
+        value === String(spelled);
       if (!boundIsSsmName) recordLogOnlyParameterValue(seed, value);
       if (
         !ssmTyped &&

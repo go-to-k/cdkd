@@ -309,17 +309,9 @@ export function parentSuppliedValues(
     if (tokens.has(name)) continue;
     const definition = declared[name];
     const fallback = isPlainObject(definition) ? definition['Default'] : undefined;
-    if (fallback === undefined || boundTextOf(fallback) !== boundTextOf(value)) names.add(name);
+    if (fallback === undefined || String(fallback) !== String(value)) names.add(name);
   }
   return names;
-}
-
-function boundTextOf(value: unknown): string {
-  if (typeof value === 'string') return boundParameterText(value);
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (Array.isArray(value))
-    return boundParameterText(value.map((item) => boundTextOf(item)).join(','));
-  return JSON.stringify(value) ?? '';
 }
 
 export function conditionVerdictRecordsEqual(

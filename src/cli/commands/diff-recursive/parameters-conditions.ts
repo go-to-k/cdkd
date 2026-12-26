@@ -172,7 +172,6 @@ function tokenValueForComparison(token: unknown, declaredType: string | undefine
   if (typeof token !== 'string' || declaredType === undefined) return token;
   const coerced = coerceParameterTypedValue(token, declaredType);
   if (coerced === token) return token;
-  if (typeof coerced === 'string') return coerced;
   if (!Array.isArray(coerced)) return token;
   if (!coerced.every((element) => typeof element === 'string')) return token;
   return coerced;

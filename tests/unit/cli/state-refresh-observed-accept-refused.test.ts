@@ -637,15 +637,6 @@ describe('judgeAcceptRefused (issue #3466)', () => {
       expect(judge(numeric, 'Fn', t).ok).toBe(false);
       expect(withDescription('', '').ok).toBe(true);
     });
-
-    it('refuses a leaf holding a padded Default as the trimmed text a deploy binds (#9406)', () => {
-      const t = template({
-        fnExtra: { Description: 'padded-root' },
-        parameters: { Padded: { Type: 'String', Default: ' \tpadded-root\n' } },
-      });
-      const recorded = refusedFn({ properties: { ...refusedFn().properties, Description: 'padded-root' } });
-      expect(reasonOf(judge(recorded, 'Fn', t))).toMatch(/parameter Padded/);
-    });
   });
 });
 

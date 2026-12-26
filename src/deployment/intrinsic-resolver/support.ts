@@ -1,7 +1,7 @@
 import { stringifyValue } from '../../utils/stringify.js';
 import { displayIdent, UNRENDERABLE } from '../../utils/display-safe.js';
 import { isInertUnquoted } from '../../utils/pasteable-command.js';
-import { boundParameterText, isListParameterType } from '../../utils/parameter-types.js';
+import { isListParameterType } from '../../utils/parameter-types.js';
 import {
   MIN_NEEDLE_LENGTH,
   SECRET_MASK,
@@ -77,8 +77,8 @@ export function isUnboundTemplateParameter(
 }
 
 /**
- * Must keep a comma with whitespace around it, which list coercion splits and trims on, and no
- * whitespace at its ends: it probes the real coercion for types that can shred a secret.
+ * Must keep a comma and surrounding whitespace, the separators coercion splits or trims on: it
+ * probes the real coercion for types that can shred a secret.
  */
 export const SECRET_IDENTITY_CANARY = 'a, b';
 
@@ -86,8 +86,7 @@ export function parameterTypeMayLoseSecretIdentity(type: string): boolean {
   return coerceParameterTypedValue(SECRET_IDENTITY_CANARY, type) !== SECRET_IDENTITY_CANARY;
 }
 
-export function coerceParameterTypedValue(given: string, type: string): unknown {
-  const value = boundParameterText(given);
+export function coerceParameterTypedValue(value: string, type: string): unknown {
   switch (type) {
     case 'Number':
       return Number(value);

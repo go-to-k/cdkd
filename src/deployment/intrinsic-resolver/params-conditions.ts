@@ -164,7 +164,7 @@ export async function resolveParameters(
         const resolvedType = ssmResolvedValueType(paramDef.Type);
         parameters[name] =
           resolvedType === undefined
-            ? boundParameterText(resolved)
+            ? resolved
             : resolver.coerceParameterValue(resolved, resolvedType);
         resolver.logger.debug(
           `Parameter ${maskInherited(name)}: resolved SSM value ${logOperand(
@@ -193,6 +193,27 @@ export async function resolveParameters(
   return parameters;
 }
 
+/**
+ * CloudFormation decides Conditions over the trimmed text of a parameter value. Only the condition
+ * scope trims: a property still receives the value as given.
+ */
+function trimmedTexts(
+  template: CloudFormationTemplate,
+  parameters: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (parameters === undefined) return parameters;
+  let trimmed: Record<string, unknown> | undefined;
+  for (const name of Object.keys(template.Parameters ?? {})) {
+    if (!Object.hasOwn(parameters, name)) continue;
+    const value = parameters[name];
+    if (typeof value !== 'string' || boundParameterText(value) === value) continue;
+    // Null prototype: a parameter may be named __proto__.
+    trimmed ??= Object.assign(Object.create(null) as Record<string, unknown>, parameters);
+    trimmed[name] = boundParameterText(value);
+  }
+  return trimmed ?? parameters;
+}
+
 export async function evaluateConditions(
   resolver: IntrinsicFunctionResolver,
   context: ResolverContext
@@ -216,10 +237,9 @@ export async function evaluateConditions(
   const maskingContext: ResolverContext = context.recordedSecretValues
     ? context
     : { ...context, recordedSecretValues: new Map<string, string>() };
-  const conditionParameters = conditionParameterValues(
+  const conditionParameters = trimmedTexts(
     context.template,
-    context.parameters,
-    context.suppliedParameterTexts
+    conditionParameterValues(context.template, context.parameters, context.suppliedParameterTexts)
   );
   const heldTexts = heldParameterTexts(
     context.template,

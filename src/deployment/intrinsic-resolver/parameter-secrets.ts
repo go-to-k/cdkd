@@ -536,9 +536,9 @@ export function refuseCoercedInheritedSecret(
   // can read as transient.
   const loggedName = displayMasked(resolver, name);
   const loggedType = displayMasked(resolver, paramDef.Type);
-  // Per pair and per occurrence, over what the child binds: the value trim or a list member trim
-  // can cut a padded frame or secret, which only a trimmed pair maps back to its expression; a
-  // coercion to a number, or a split through the secret, leaves no text to map.
+  // Per pair and per occurrence, over what the child binds: a list member trim can cut a padded
+  // frame or secret, which only a trimmed pair maps back to its expression; a coercion to a number,
+  // or a split through the secret, leaves no text to map.
   const coerced = resolver.coerceParameterValue(userValue, paramDef.Type);
   const texts = (Array.isArray(coerced) ? coerced : [coerced]).filter(
     (leaf): leaf is string => typeof leaf === 'string'
@@ -568,22 +568,6 @@ export function refuseCoercedInheritedSecret(
   if (!lost) {
     for (const [plaintext, expression] of pairs) inherited.set(plaintext, expression);
     return;
-  }
-  if (typeof coerced === 'string') {
-    throw markNonRetryable(
-      new IntrinsicResolutionRefusalError(
-        `Nested-stack parameter ${quotedRender(loggedName, "'")} is passed a value holding a ` +
-          `SECRET dynamic reference, and the value or the secret itself begins or ends with ` +
-          `whitespace. A parameter value binds with surrounding spaces, tabs and newlines ` +
-          `trimmed, as in CloudFormation, and cdkd cannot map the trimmed text back to one ` +
-          `{{resolve:...}} expression, so the DECRYPTED secret would be left in the child ` +
-          `stack's state.json. Remove the whitespace from the parent's Parameters value or ` +
-          `from the secret, or read the secret in the nested stack with its own ` +
-          `{{resolve:...}} reference.`,
-        undefined,
-        'NESTED_STACK_SECRET_PARAMETER_TYPE'
-      )
-    );
   }
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(

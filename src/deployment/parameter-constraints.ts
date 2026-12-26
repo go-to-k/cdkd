@@ -72,7 +72,10 @@ function members(raw: string, type: string): string[] {
 
 const isNumericType = (type: string): boolean => type === 'Number' || type === 'List<Number>';
 
-/** Rules compare a Number parameter as the string given ("1.0" is not "1"), not the coerced number. */
+/**
+ * Rules compare a Number parameter as the string given ("1.0" is not "1"), not the coerced number,
+ * and every text trimmed.
+ */
 export function ruleParameterValues(
   template: CloudFormationTemplate,
   bound: Record<string, unknown>,
@@ -86,6 +89,9 @@ export function ruleParameterValues(
     if (typeof type !== 'string' || value === undefined) continue;
     if (spellingUnknown.has(name)) values[name] = new SpellingUnknownNumber(value);
     else if (isNumericType(type)) values[name] = type === 'Number' ? value : members(value, type);
+    else if (typeof values[name] === 'string') {
+      values[name] = boundParameterText(values[name] as string);
+    }
   }
   return values;
 }

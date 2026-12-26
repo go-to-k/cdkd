@@ -3,11 +3,9 @@ import {
   carryLeafResolutions,
   recordResolvedPair,
   mergePairTables,
-  recordTrimmedAlias,
   sharePairTable,
 } from './pairs.js';
-import { carryLogOnlyValues, recordLogOnlyValue, shareLogOnlyValues } from './log-only.js';
-import { boundParameterText } from '../../utils/parameter-types.js';
+import { carryLogOnlyValues, shareLogOnlyValues } from './log-only.js';
 import { carrySecretConsumption, shareSecretConsumption } from './consumed-references.js';
 import {
   carryMaskOnlyMarks,
@@ -157,12 +155,4 @@ export function recordSecretResolution(
 ): void {
   secrets.set(plaintext, expression);
   if (options.pairEvidence) recordResolvedPair(secrets, expression, plaintext);
-  // A parameter binding the value holds it trimmed: a nested child, and what AWS reads back of it.
-  const trimmed = boundParameterText(plaintext);
-  if (trimmed === plaintext) return;
-  recordLogOnlyValue(secrets, plaintext);
-  if (trimmed !== '' && trimmed !== expression && !secrets.has(trimmed)) {
-    secrets.set(trimmed, expression);
-    recordTrimmedAlias(secrets, trimmed, expression);
-  }
 }

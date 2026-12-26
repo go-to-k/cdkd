@@ -1,7 +1,7 @@
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { displayIdent } from '../../../utils/display-safe.js';
-import { boundParameterText, ssmTypeRefusal } from '../../../utils/parameter-types.js';
+import { ssmTypeRefusal } from '../../../utils/parameter-types.js';
 import { type Parameter } from '@aws-sdk/client-cloudformation';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -61,15 +61,13 @@ export function resolveTemplateParameters(
   for (const [name, raw] of Object.entries(tplParams as Record<string, unknown>)) {
     known.add(name);
     const def = (raw ?? {}) as { Default?: unknown };
-    const override = Object.hasOwn(userOverrides, name) ? userOverrides[name] : undefined;
+    const override = userOverrides[name];
     if (override !== undefined) {
-      parameters.push({ ParameterKey: name, ParameterValue: boundParameterText(override) });
+      parameters.push({ ParameterKey: name, ParameterValue: override });
       continue;
     }
     if ('Default' in def) {
-      const value = boundParameterText(
-        typeof def.Default === 'string' ? def.Default : String(def.Default)
-      );
+      const value = typeof def.Default === 'string' ? def.Default : String(def.Default);
       parameters.push({ ParameterKey: name, ParameterValue: value });
       continue;
     }
@@ -148,7 +146,7 @@ export function extractChildImportParameters(
   const intrinsicSkipped: string[] = [];
   for (const [k, v] of Object.entries(rawParams as Record<string, unknown>)) {
     if (typeof v === 'string') {
-      out.push({ ParameterKey: k, ParameterValue: boundParameterText(v) });
+      out.push({ ParameterKey: k, ParameterValue: v });
     } else if (typeof v === 'number' || typeof v === 'boolean') {
       out.push({ ParameterKey: k, ParameterValue: String(v) });
     } else {
@@ -213,13 +211,13 @@ export async function resolveChildImportParameters(
       continue;
     }
     if (typeof result === 'string') {
-      resolvedParams.push({ ParameterKey: key, ParameterValue: boundParameterText(result) });
+      resolvedParams.push({ ParameterKey: key, ParameterValue: result });
     } else if (typeof result === 'number' || typeof result === 'boolean') {
       resolvedParams.push({ ParameterKey: key, ParameterValue: String(result) });
     } else if (Array.isArray(result)) {
       resolvedParams.push({
         ParameterKey: key,
-        ParameterValue: boundParameterText((result as unknown[]).map((e) => String(e)).join(',')),
+        ParameterValue: (result as unknown[]).map((e) => String(e)).join(','),
       });
     } else {
       stillSkipped.push(key);
@@ -395,10 +393,7 @@ export async function buildResolvedParametersPerStack(args: {
         typeof p.ParameterValue !== 'string' ||
         !childRowMentionsParameter(parentNode.template, parentLogicalId, p.ParameterKey)
       ) {
-        parentParamValues[p.ParameterKey] =
-          typeof p.ParameterValue === 'string'
-            ? boundParameterText(p.ParameterValue)
-            : p.ParameterValue;
+        parentParamValues[p.ParameterKey] = p.ParameterValue;
         continue;
       }
       const stored = await resolveSsmParameterForChild({
@@ -406,13 +401,13 @@ export async function buildResolvedParametersPerStack(args: {
         parentIsRoot: parentStackName === args.rootStackName,
         childStackName: node.cdkdName,
         parameterKey: p.ParameterKey,
-        ssmName: boundParameterText(p.ParameterValue),
+        ssmName: p.ParameterValue,
         read: args.readSsmParameter,
         cache: ssmCache,
       });
       parentParamValues[p.ParameterKey] = isSsmListParameterType(type)
         ? stored.split(',').map((v) => v.trim())
-        : boundParameterText(stored);
+        : stored;
     }
     const parentResolverContext: ResolverContext = {
       template: parentNode.template as unknown as ResolverContext['template'],

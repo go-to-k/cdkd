@@ -1,5 +1,4 @@
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
-import { boundParameterText } from '../../../utils/parameter-types.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import type { getLogger } from '../../../utils/logger.js';
 import {
@@ -355,8 +354,7 @@ export async function bindDefaultedParametersOneByOne(
     }
     // An empty Default stays unbound: bound, it can assemble a nameless ssm-secure reference that
     // refuses the stack.
-    const fallback = (definition as { Default?: unknown }).Default;
-    if (typeof fallback === 'string' && boundParameterText(fallback) === '') continue;
+    if ((definition as { Default?: unknown }).Default === '') continue;
     try {
       const one = await resolver.resolveParameters(
         { ...template, Parameters: { [name]: definition } },
