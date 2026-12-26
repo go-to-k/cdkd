@@ -3,13 +3,19 @@ import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.j
 import { markNonRetryable } from '../retryable-errors.js';
 import { stripControlChars } from '../../utils/regexp.js';
 import { displaySafe } from '../../utils/display-safe.js';
+import { defineOwnKey } from '../../utils/own-keys.js';
 import { withSharedDrainBudget } from '../drain-budget.js';
 import { recordAssumedConditions } from '../assumed-conditions.js';
 import { conditionParameterValues, heldParameterTexts } from '../scalar-spelling.js';
-import { ssmResolvedValueType, ssmTypeRefusal } from '../../utils/parameter-types.js';
+import {
+  boundParameterText,
+  ssmResolvedValueType,
+  ssmTypeRefusal,
+} from '../../utils/parameter-types.js';
 import {
   maskSecretsInText,
   hasMaskableValues,
+  recordLogOnlyValue,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
@@ -115,7 +121,7 @@ export async function resolveParameters(
           );
           continue;
         }
-        const ssmPath = String(paramDef.Default);
+        const ssmPath = boundParameterText(String(paramDef.Default));
         resolver.logger.debug(
           `Parameter ${maskInherited(name)}: resolving SSM parameter path ${maskInherited(ssmPath)}`
         );
@@ -189,6 +195,29 @@ export async function resolveParameters(
   return parameters;
 }
 
+/**
+ * CloudFormation decides Conditions over the trimmed text of a parameter value. Only the condition
+ * scope trims: a property still receives the value as given.
+ */
+function trimmedTexts(
+  template: CloudFormationTemplate,
+  parameters: Record<string, unknown> | undefined,
+  onTrim: (given: string, trimmed: string) => void
+): Record<string, unknown> | undefined {
+  if (parameters === undefined) return parameters;
+  let trimmed: Record<string, unknown> | undefined;
+  for (const name of Object.keys(template.Parameters ?? {})) {
+    if (!Object.hasOwn(parameters, name)) continue;
+    const value = parameters[name];
+    if (typeof value !== 'string' || boundParameterText(value) === value) continue;
+    // Null prototype: a parameter may be named __proto__.
+    trimmed ??= Object.assign(Object.create(null) as Record<string, unknown>, parameters);
+    defineOwnKey(trimmed, name, boundParameterText(value));
+    onTrim(value, boundParameterText(value));
+  }
+  return trimmed ?? parameters;
+}
+
 export async function evaluateConditions(
   resolver: IntrinsicFunctionResolver,
   context: ResolverContext
@@ -212,10 +241,17 @@ export async function evaluateConditions(
   const maskingContext: ResolverContext = context.recordedSecretValues
     ? context
     : { ...context, recordedSecretValues: new Map<string, string>() };
-  const conditionParameters = conditionParameterValues(
+  // A secret's text the scope trims is masked like the secret, on every line the pass prints.
+  const bags = [maskingContext.recordedSecretValues, context.inheritedSecrets].filter(
+    (bag): bag is RecordedSecretValues => bag !== undefined && hasMaskableValues(bag)
+  );
+  const conditionParameters = trimmedTexts(
     context.template,
-    context.parameters,
-    context.suppliedParameterTexts
+    conditionParameterValues(context.template, context.parameters, context.suppliedParameterTexts),
+    (given, trimmed) => {
+      if (!bags.some((bag) => maskSecretsInText(given, bag) !== given)) return;
+      for (const bag of bags) recordLogOnlyValue(bag, trimmed);
+    }
   );
   const heldTexts = heldParameterTexts(
     context.template,
