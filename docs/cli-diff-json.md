@@ -178,8 +178,8 @@ state, which the deploy deletes (its `logicalId` is the replaced resource's).
 | `may-before-create` / `may-during-deploy` | As above, unless a value marked "may require replacement" moves, when the deploy creates the replacement first |
 
 A failed deploy's rollback re-creates such a resource from its recorded
-properties only. Under `UpdateReplacePolicy: Retain` the deploy keeps the old
-resource or refuses instead; `earlyDelete` is set all the same. See
+properties only. Under `UpdateReplacePolicy: Retain` a renamed Route 53 record
+set keeps the old record instead; `earlyDelete` is set all the same. See
 [`--fail-on`](cli-diff.md#destructive).
 
 | `impact` | Text output |

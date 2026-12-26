@@ -419,8 +419,8 @@ export async function updateInPlace(
               maskSecrets: createSecretMasker(updateSecrets),
               maskStackSecretNames: stackSecretNameMasker(engine.secretsRun),
               expectedRegion: engine.stackRegion,
-              beforeReplace: async (order) => {
-                if (order === 'delete-first' && retainOld) {
+              beforeReplace: async (order, change) => {
+                if (order === 'delete-first' && retainOld && change?.cfnUpdatesInPlace !== true) {
                   const refusal = retainedDeleteFirstRefusal(logicalId);
                   throw attempts === 1 ? markRefusedBeforeApplying(refusal) : refusal;
                 }

@@ -85,7 +85,7 @@ function replacing(
 }
 
 /** As the delete-first providers do: delete the record's resource, then create the copy. */
-function deletingFirst(d: ReturnType<typeof driver>, live: Set<string>) {
+function deletingFirst(d: ReturnType<typeof driver>, live: Set<string>, cfnInPlace = false) {
   const provider = d.provider as typeof d.provider & { update?: unknown };
   provider.update = vi.fn(
     async (
@@ -99,7 +99,10 @@ function deletingFirst(d: ReturnType<typeof driver>, live: Set<string>) {
       if (desired['DisplayName'] === previous['DisplayName']) {
         return { physicalId, wasReplaced: false, attributes: {} };
       }
-      await context?.beforeReplace?.('delete-first');
+      await context?.beforeReplace?.(
+        'delete-first',
+        cfnInPlace ? { cfnUpdatesInPlace: true } : undefined
+      );
       await d.provider.delete(logicalId, physicalId);
       live.add(COPY);
       return { physicalId: COPY, attributes: { TopicArn: COPY }, wasReplaced: true };
@@ -320,6 +323,15 @@ describe('a killed revert whose update() replaces create-first leaves every copy
     expect(d.deleted).toEqual([]);
     expect(live).toEqual(new Set([OLD]));
     expect(d.store.saved.resources['Topic']?.physicalId).toBe(OLD);
+  });
+
+  it('a delete-first re-create CloudFormation updates in place still deletes first under Retain (#9407)', async () => {
+    const live = new Set([OLD]);
+    const d = driver(live, { Topic: retainedRecord() });
+    deletingFirst(d, live, true);
+    expect((await d.run([revertOp()])).failures).toBe(0);
+    expect(d.deleted).toEqual([OLD]);
+    expect(d.store.saved.resources['Topic']?.physicalId).toBe(COPY);
   });
 
   it('a delete-first replacement without Retain still deletes first', async () => {

@@ -507,40 +507,10 @@ fi
 rm -f "${DIFF_LOG_2C}"
 echo "    OK: cdkd diff reports the replacement and --fail-on=destructive fails"
 
-echo "==> Phase 2c-retain: the 2c change under UpdateReplacePolicy: Retain is refused before anything is sent (#9407)"
-POLICY_PRE_2C=$(filter_policy_of "${SUB_ARN_1}")
-RETAIN_LOG_2C="$(mktemp)"
-RETAIN_RC_2C=0
-CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,filter-c,retain-replace node "${LOCAL_DIST}" deploy "${STACK}" \
-  --state-bucket "${STATE_BUCKET}" \
-  --region "${REGION}" \
-  --yes </dev/null >"${RETAIN_LOG_2C}" 2>&1 || RETAIN_RC_2C=$?
-RETAIN_TEXT_2C=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${RETAIN_LOG_2C}")
-rm -f "${RETAIN_LOG_2C}"
-# Parsed: the refusal's cause; sentinel: its "Nothing was changed" on the same line.
-RETAIN_LINE_2C=$(grep -F 'Cannot replace SNS subscription StandaloneSubscription' <<<"${RETAIN_TEXT_2C}" \
-  | grep -F 'UpdateReplacePolicy: Retain keeps the old subscription' || true)
-if [ "${RETAIN_RC_2C}" -eq 0 ] || [ -z "${RETAIN_LINE_2C}" ]; then
-  if grep -F 'StandaloneSubscription' <<<"${RETAIN_TEXT_2C}" | grep -F 'Nothing was changed' >/dev/null; then
-    echo "FAIL: phase 2c-retain: the Retain refusal changed wording; update this needle (#9407)" >&2
-  else
-    echo "FAIL: phase 2c-retain: the deploy (rc ${RETAIN_RC_2C}) did not refuse the replacement under Retain (#9407)" >&2
-  fi
-  printf '%s\n' "${RETAIN_TEXT_2C}" >&2
-  exit 1
-fi
-assert_exactly_one_subscription "phase 2c-retain"
-if [ "$(sub_arn)" != "${SUB_ARN_1}" ] || [ "$(filter_policy_of "${SUB_ARN_1}")" != "${POLICY_PRE_2C}" ]; then
-  echo "FAIL: phase 2c-retain: the refused deploy changed the subscription (now $(sub_arn)) (#9407)" >&2
-  exit 1
-fi
-if [ "$(state_sub_physical_id)" != "${SUB_ARN_1}" ]; then
-  echo "FAIL: phase 2c-retain: state no longer names ${SUB_ARN_1} after the refusal (#9407)" >&2
-  exit 1
-fi
-echo "    OK: under Retain the deploy refused, and ${SUB_ARN_1} is unchanged and still recorded"
 
-CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,filter-c node "${LOCAL_DIST}" deploy "${STACK}" \
+# UpdateReplacePolicy: Retain on this deploy (#9407): CloudFormation updates a filter change in
+# place, so Retain keeps nothing and the re-create below still leaves one subscription.
+CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,filter-c,retain-replace node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --yes

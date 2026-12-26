@@ -3,6 +3,8 @@
  * (`retainOldOnReplace`), per provider shape the class test does not reach.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { NotFoundException } from '@aws-sdk/client-sns';
 import { Route53Provider } from '../../../src/provisioning/providers/route53-provider.js';
 import { SNSSubscriptionProvider } from '../../../src/provisioning/providers/sns-subscription-provider.js';
@@ -69,8 +71,8 @@ function route53(live: boolean | readonly string[]) {
 
 const retain = (order: string[] = []): UpdateContext => ({
   retainOldOnReplace: true,
-  beforeReplace: async (o) => {
-    order.push(o);
+  beforeReplace: async (o, change) => {
+    order.push(change?.cfnUpdatesInPlace === true ? `${o} in-place` : o);
   },
 });
 
@@ -212,7 +214,7 @@ describe('Route 53 record set under Retain (#9407)', () => {
 });
 
 describe('security group ingress under Retain (#9407)', () => {
-  it('re-authorizes a rule AWS no longer has, sending no revoke, with nothing retained', async () => {
+  it('a description change CloudFormation updates in place revokes and authorizes as without Retain', async () => {
     const { EC2Provider } = await import('../../../src/provisioning/providers/ec2-provider.js');
     const provider = new EC2Provider();
     const gone = Object.assign(new Error('The specified rule does not exist'), {
@@ -238,8 +240,10 @@ describe('security group ingress under Retain (#9407)', () => {
       { ...rule, Description: 'old' },
       retain(order)
     );
-    expect(order).toEqual(['create-first', 'create']);
-    expect(result).toMatchObject({ physicalId: 'sgr-new', wasReplaced: true, nothingRetained: true });
+    expect(order).toEqual(['delete-first in-place', 'delete', 'create']);
+    expect(result).toMatchObject({ physicalId: 'sgr-new', wasReplaced: true });
+    expect(result.nothingRetained).toBeUndefined();
+    expect(result.oldRetained).toBeUndefined();
   });
 });
 
@@ -396,22 +400,41 @@ describe('SNS subscription under Retain (#9407)', () => {
     return { provider, sent };
   }
 
-  it('refuses a same-endpoint replacement before it sends anything, naming the cause and the next step', async () => {
+  const OTHER = 'arn:aws:sqs:us-east-1:123456789012:other';
+  /** The template moved the endpoint: CloudFormation replaces the subscription. */
+  const moved = { ...subscription, Endpoint: OTHER };
+
+  it('a removed SubscriptionRoleArn, which CloudFormation updates, unsubscribes and subscribes as without Retain', async () => {
     const { provider, sent } = sns({
       ...subscription,
       PendingConfirmation: 'false',
       SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r',
     });
     const order: string[] = [];
+    const result = await provider.update(
+      'Sub',
+      `${TOPIC}:old`,
+      'AWS::SNS::Subscription',
+      subscription,
+      { ...subscription, SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r' },
+      retain(order)
+    );
+    expect(order).toEqual(['delete-first in-place']);
+    expect(sent.indexOf('UnsubscribeCommand')).toBeGreaterThan(-1);
+    expect(sent.indexOf('SubscribeCommand')).toBeGreaterThan(sent.indexOf('UnsubscribeCommand'));
+    expect(result).toMatchObject({ wasReplaced: true, oldDeletedBeforeCreate: true });
+    expect(result.nothingRetained).toBeUndefined();
+  });
+
+  it('refuses a moved endpoint whose live subscription is already the new one, before it sends anything', async () => {
+    const { provider, sent } = sns({
+      ...moved,
+      PendingConfirmation: 'false',
+      SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r',
+    });
+    const order: string[] = [];
     await expect(
-      provider.update(
-        'Sub',
-        `${TOPIC}:old`,
-        'AWS::SNS::Subscription',
-        subscription,
-        { ...subscription, SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r' },
-        retain(order)
-      )
+      provider.update('Sub', `${TOPIC}:old`, 'AWS::SNS::Subscription', moved, subscription, retain(order))
     ).rejects.toThrow(
       /UpdateReplacePolicy: Retain keeps the old subscription.*Nothing was changed\. Remove UpdateReplacePolicy: Retain/s
     );
@@ -430,24 +453,20 @@ describe('SNS subscription under Retain (#9407)', () => {
     };
     const order: string[] = [];
     await expect(
-      provider.update('Sub', `${TOPIC}:old`, 'AWS::SNS::Subscription', subscription, subscription, retain(order))
+      provider.update('Sub', `${TOPIC}:old`, 'AWS::SNS::Subscription', moved, subscription, retain(order))
     ).rejects.toThrow(/AWS returned no attributes for it.*UpdateReplacePolicy: Retain/s);
     expect(order).toEqual([]);
     expect(sent).toEqual(['GetSubscriptionAttributesCommand']);
   });
 
-  it('subscribes beside a live subscription to another endpoint and keeps it', async () => {
-    const { provider, sent } = sns({
-      ...subscription,
-      Endpoint: 'arn:aws:sqs:us-east-1:123456789012:other',
-      PendingConfirmation: 'false',
-    });
+  it('subscribes the moved endpoint beside the live old subscription and keeps it', async () => {
+    const { provider, sent } = sns({ ...subscription, PendingConfirmation: 'false' });
     const order: string[] = [];
     const result = await provider.update(
       'Sub',
       `${TOPIC}:old`,
       'AWS::SNS::Subscription',
-      subscription,
+      moved,
       subscription,
       retain(order)
     );
@@ -464,7 +483,7 @@ describe('SNS subscription under Retain (#9407)', () => {
       'Sub',
       'PendingConfirmation',
       'AWS::SNS::Subscription',
-      subscription,
+      moved,
       subscription,
       retain()
     );
@@ -478,7 +497,7 @@ describe('SNS subscription under Retain (#9407)', () => {
       'Sub',
       `${TOPIC}:old`,
       'AWS::SNS::Subscription',
-      subscription,
+      moved,
       subscription,
       retain()
     );
@@ -489,5 +508,30 @@ describe('SNS subscription under Retain (#9407)', () => {
       nothingRetained: true,
       oldDeletedBeforeCreate: true,
     });
+  });
+});
+
+describe('Retain applies only to what CloudFormation replaces (#9407)', () => {
+  const schemaCreateOnly = (file: string): string[] =>
+    (
+      JSON.parse(
+        readFileSync(join(import.meta.dirname, '../../fixtures/cfn-schemas', file), 'utf8')
+      ) as { createOnlyProperties: string[] }
+    ).createOnlyProperties.map((path) => path.replace(/^\/properties\//, ''));
+
+  it.each([
+    ['AWS-EC2-Route.json', 'route'],
+    ['AWS-EC2-SecurityGroupIngress.json', 'ingress'],
+    ['AWS-SNS-Subscription.json', 'subscription'],
+  ] as const)('%s: the keys gating Retain are its create-only properties', async (file, which) => {
+    const keys =
+      which === 'route'
+        ? (await import('../../../src/provisioning/providers/ec2/route.js')).ROUTE_CREATE_ONLY_KEYS
+        : which === 'ingress'
+          ? (await import('../../../src/provisioning/providers/ec2/sg-ingress-update.js'))
+              .SG_INGRESS_CREATE_ONLY_KEYS
+          : (await import('../../../src/provisioning/providers/sns-subscription-provider.js'))
+              .CREATE_ONLY_FIELDS;
+    expect([...keys].sort()).toEqual(schemaCreateOnly(file).sort());
   });
 });

@@ -1,9 +1,11 @@
 /**
  * Every provider source whose own `update()` replaces the resource delete-first (it asks
  * `beforeReplace('delete-first')`), with cases driving that path. Each case says what the
- * provider does under `UpdateReplacePolicy: Retain`: `keeps` (creates the copy and sends no
- * delete) or `refuses` (the copy cannot sit beside the kept resource; nothing is sent). A new
- * delete-first provider fails the class test until it has a row.
+ * provider does under `UpdateReplacePolicy: Retain`. Where CloudFormation replaces (a create-only
+ * key changed): `keeps` (creates the copy and sends no delete) or `refuses` (the copy cannot sit
+ * beside the kept resource; nothing is sent). Where CloudFormation updates in place: `cfn-update`
+ * (deletes first as without Retain, saying so to the hook). A new delete-first provider fails the
+ * class test until it has a row.
  */
 import { NotFoundException } from '@aws-sdk/client-sns';
 import { vi } from 'vite-plus/test';
@@ -12,7 +14,7 @@ import type { ResourceProvider } from '../../../src/types/resource.js';
 
 export interface DeleteFirstCase {
   name: string;
-  underRetain: 'keeps' | 'refuses';
+  underRetain: 'keeps' | 'refuses' | 'cfn-update';
   type: string;
   physicalId: string;
   desired: Record<string, unknown>;
@@ -121,8 +123,8 @@ export const DELETE_FIRST_ROWS: Record<string, readonly DeleteFirstCase[]> = {
   ],
   'sns-subscription-provider.ts': [
     {
-      name: 'a removed SubscriptionRoleArn, the same endpoint',
-      underRetain: 'refuses',
+      name: 'a removed SubscriptionRoleArn, which CloudFormation updates',
+      underRetain: 'cfn-update',
       type: 'AWS::SNS::Subscription',
       physicalId: `${TOPIC}:old`,
       desired: subscription,
@@ -134,20 +136,34 @@ export const DELETE_FIRST_ROWS: Record<string, readonly DeleteFirstCase[]> = {
         }),
     },
     {
-      name: 'a live endpoint other than the template one',
+      name: 'a moved endpoint, the old one live',
       underRetain: 'keeps',
       type: 'AWS::SNS::Subscription',
       physicalId: `${TOPIC}:old`,
-      desired: subscription,
+      desired: { ...subscription, Endpoint: `${QUEUE}-other` },
       previous: subscription,
-      provider: (order) => sns(order, { ...liveSubscription, Endpoint: `${QUEUE}-other` }),
+      provider: (order) => sns(order, liveSubscription),
     },
     {
-      name: 'a subscription AWS no longer has',
+      name: 'the moved endpoint already live with other attributes',
+      underRetain: 'refuses',
+      type: 'AWS::SNS::Subscription',
+      physicalId: `${TOPIC}:old`,
+      desired: { ...subscription, Endpoint: `${QUEUE}-other` },
+      previous: { ...subscription, SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r' },
+      provider: (order) =>
+        sns(order, {
+          ...liveSubscription,
+          Endpoint: `${QUEUE}-other`,
+          SubscriptionRoleArn: 'arn:aws:iam::123456789012:role/r',
+        }),
+    },
+    {
+      name: 'a moved endpoint, the old subscription gone',
       underRetain: 'keeps',
       type: 'AWS::SNS::Subscription',
       physicalId: `${TOPIC}:old`,
-      desired: subscription,
+      desired: { ...subscription, Endpoint: `${QUEUE}-other` },
       previous: subscription,
       provider: (order) => sns(order, 'gone'),
     },
@@ -160,6 +176,16 @@ export const DELETE_FIRST_ROWS: Record<string, readonly DeleteFirstCase[]> = {
       physicalId: 'rtb-1|10.0.0.0/16',
       desired: { RouteTableId: 'rtb-1', DestinationCidrBlock: '10.1.0.0/16', GatewayId: 'igw-1' },
       previous: { RouteTableId: 'rtb-1', DestinationCidrBlock: '10.0.0.0/16', GatewayId: 'igw-1' },
+      provider: (order) => ec2(order, 'createRoute', 'deleteRoute'),
+    },
+    {
+      // The id names another destination, but the template changed only the target.
+      name: 'a target change under an id naming another destination, which CloudFormation updates',
+      underRetain: 'cfn-update',
+      type: 'AWS::EC2::Route',
+      physicalId: 'rtb-1|10.9.0.0/16',
+      desired: { RouteTableId: 'rtb-1', DestinationCidrBlock: '10.1.0.0/16', GatewayId: 'igw-2' },
+      previous: { RouteTableId: 'rtb-1', DestinationCidrBlock: '10.1.0.0/16', GatewayId: 'igw-1' },
       provider: (order) => ec2(order, 'createRoute', 'deleteRoute'),
     },
   ],
@@ -189,8 +215,18 @@ export const DELETE_FIRST_ROWS: Record<string, readonly DeleteFirstCase[]> = {
         }),
     },
     {
-      name: 'the same rule with a redacted description',
+      name: 'a protocol respelled, the same rule to EC2',
       underRetain: 'refuses',
+      type: 'AWS::EC2::SecurityGroupIngress',
+      physicalId: 'sgr-old',
+      desired: { ...ingress, IpProtocol: '6', FromPort: 80, ToPort: 80, Description: '***' },
+      previous: { ...ingress, FromPort: 80, ToPort: 80, Description: 'web' },
+      provider: (order) =>
+        ec2(order, 'createSecurityGroupIngress', 'deleteSecurityGroupIngress'),
+    },
+    {
+      name: 'the same rule with a redacted description, which CloudFormation updates',
+      underRetain: 'cfn-update',
       type: 'AWS::EC2::SecurityGroupIngress',
       physicalId: 'sgr-old',
       desired: { ...ingress, FromPort: 80, ToPort: 80, Description: '***' },

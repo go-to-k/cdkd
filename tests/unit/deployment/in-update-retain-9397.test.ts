@@ -176,6 +176,18 @@ describe("a provider's own create-first replacement under UpdateReplacePolicy: R
     expect(isRefusedBeforeApplying(later, 'Link')).toBe(false);
   });
 
+  it('a delete-first re-create CloudFormation updates in place deletes first under Retain (#9407)', async () => {
+    h.deleteFirstCfnInPlace = true;
+    const { state, completedOperations } = await h.deploy({
+      entry: 'provider-delete-first',
+      updateReplacePolicy: 'Retain',
+    });
+    expect(h.order.indexOf('create Link-b')).toBeGreaterThan(h.order.indexOf('delete Link-a'));
+    expect(h.order.indexOf('delete Link-a')).toBeGreaterThanOrEqual(0);
+    expect(state.resources['Link']!.physicalId).toBe('Link-b');
+    expect(completedOperations.find((o) => o.logicalId === 'Link')!.oldResourceRetained).toBe(false);
+  });
+
   it.each([undefined, 'Delete', 'Snapshot'] as const)(
     'a delete-first provider under %s still deletes first',
     async (policy) => {

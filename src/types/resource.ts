@@ -27,7 +27,9 @@ export type {
   InlinePolicyClaimed,
   CreateContext,
   RefuseCreateAfterReadsContext,
+  ReplaceChange,
 } from './resource/contexts.js';
+export { CFN_UPDATES_IN_PLACE } from './resource/contexts.js';
 export { RESOURCE_NOT_FOUND, DriftReadRefusedError } from './resource/read-state.js';
 export type {
   ResourceNotFound,

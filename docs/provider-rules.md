@@ -1193,11 +1193,15 @@ the same for all of them:
 
 Under `UpdateReplacePolicy: Retain` a delete-then-create replacement (Route 53
 record rename, SNS subscription, EC2 route, security group ingress rule) reads
-`UpdateContext.retainOldOnReplace` too: where the new resource can sit beside
-the old one, ask `beforeReplace('create-first')`, create it and return, sending
-no delete. Where it cannot (the same SNS endpoint, the same ingress rule),
-refuse before any write, naming the cause and the next step. The caller refuses
-a `beforeReplace('delete-first')` under Retain (issue
+`UpdateContext.retainOldOnReplace` too, but Retain governs only what
+CloudFormation replaces: a change to a create-only property (a record's
+`Name`). There, where the new resource can sit beside the old one, ask
+`beforeReplace('create-first')`, create it and return, sending no delete;
+where it cannot, refuse before any write, naming the cause and the next step.
+A re-create CloudFormation would apply as an update (an SNS filter or role
+change, an ingress rule's description) deletes first as without Retain, passing
+`CFN_UPDATES_IN_PLACE` to `beforeReplace('delete-first')`, which the caller
+otherwise refuses under Retain (issue
 [#9407](https://github.com/go-to-k/cdkd/issues/9407)).
 
 State the premise as **"the resource was not destroyed"**, never as "no AWS

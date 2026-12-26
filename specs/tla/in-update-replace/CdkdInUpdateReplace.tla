@@ -23,7 +23,9 @@
    under `retainOldOnReplace`, it creates the copy first and returns, or
    refuses before sending anything where the copy cannot sit beside the kept
    resource; the engine's and the rollback's `beforeReplace('delete-first')`
-   refuse a provider that ignores the flag (`CreateFirstOnRetain`).
+   refuse a provider that ignores the flag (`CreateFirstOnRetain`). A re-create
+   of a change CloudFormation updates in place is not a Retain replacement: it
+   is this model's `Retain = FALSE`.
 
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/deploy-engine/update-in-place.ts

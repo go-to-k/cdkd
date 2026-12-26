@@ -44,7 +44,7 @@ import type {
   ResourceNotFound,
   ReadCurrentStateContext,
 } from '../../types/resource.js';
-import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
+import { CFN_UPDATES_IN_PLACE, RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { sendAttributePlan } from './sns-subscription/filter-policy-swap.js';
 
 /**
@@ -54,7 +54,7 @@ import { sendAttributePlan } from './sns-subscription/filter-policy-swap.js';
 export const SNS_SUBSCRIPTION_DELETE_THREW_REASON =
   'the Unsubscribe call did not complete, so the old subscription is unproven';
 
-const CREATE_ONLY_FIELDS = ['TopicArn', 'Protocol', 'Endpoint'] as const;
+export const CREATE_ONLY_FIELDS = ['TopicArn', 'Protocol', 'Endpoint'] as const;
 
 /** `old`: where the subscription a replacement re-creates stands against the copy. */
 interface PlannedReplacement {
@@ -245,7 +245,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
     physicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
-    _previousProperties: Record<string, unknown>,
+    previousProperties: Record<string, unknown>,
     context?: UpdateContext
   ): Promise<ResourceUpdateResult> {
     this.logger.debug(`Updating SNS subscription ${logicalId}: ${physicalId}`);
@@ -260,7 +260,15 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       if (isDriftRevert(context)) {
         throw revertReplacementRefusal(resourceType, logicalId, plan.replace);
       }
-      return this.replace(logicalId, physicalId, resourceType, properties, plan, context);
+      return this.replace(
+        logicalId,
+        physicalId,
+        resourceType,
+        properties,
+        previousProperties,
+        plan,
+        context
+      );
     }
     const mask = maskerOrIdentity(context?.maskSecrets);
     const sendOne = async ([name, value]: (typeof plan)[number]): Promise<void> => {
@@ -390,18 +398,26 @@ export class SNSSubscriptionProvider implements ResourceProvider {
   }
 
   /**
-   * Under `retainOldOnReplace`, SNS keys a subscription on its topic, protocol and endpoint, so a
-   * copy of the same endpoint cannot be subscribed beside the old one Retain keeps.
+   * CloudFormation replaces a subscription only on a create-only change, so only then does
+   * `retainOldOnReplace` keep the old one; any other re-create is how cdkd applies an update.
+   * SNS keys a subscription on its topic, protocol and endpoint: a kept one's copy cannot share
+   * them.
    */
   private async replace(
     logicalId: string,
     physicalId: string,
     resourceType: string,
     properties: Record<string, unknown>,
+    previousProperties: Record<string, unknown>,
     plan: PlannedReplacement,
     context: UpdateContext | undefined
   ): Promise<ResourceUpdateResult> {
-    const keepOld = context?.retainOldOnReplace === true;
+    const retain = context?.retainOldOnReplace === true;
+    const keepOld =
+      retain &&
+      CREATE_ONLY_FIELDS.some(
+        (field) => stringifyValue(previousProperties[field]) !== stringifyValue(properties[field])
+      );
     if (keepOld && (plan.old === 'same-endpoint' || plan.old === 'unknown')) {
       throw markNonRetryable(
         new ProvisioningError(
@@ -416,7 +432,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         )
       );
     }
-    if (!keepOld) await context?.beforeReplace?.('delete-first');
+    if (!retain) await context?.beforeReplace?.('delete-first');
+    else if (!keepOld) await context?.beforeReplace?.('delete-first', CFN_UPDATES_IN_PLACE);
     else await context?.beforeReplace?.('create-first');
     if (!keepOld) {
       let deleteResult: void | ResourceDeleteResult = undefined;

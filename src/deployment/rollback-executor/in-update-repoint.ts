@@ -1,4 +1,9 @@
-import type { ReplacementCopy, ResourceUpdateResult, UpdateContext } from '../../types/resource.js';
+import type {
+  ReplaceChange,
+  ReplacementCopy,
+  ResourceUpdateResult,
+  UpdateContext,
+} from '../../types/resource.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import {
   inUpdateRepoint,
@@ -104,8 +109,10 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
       ...replaceHooks,
       ...(retains && {
         retainOldOnReplace: true,
-        beforeReplace: async (order: 'create-first' | 'delete-first') => {
-          if (order === 'delete-first') throw retainedDeleteFirstRefusal(logicalId);
+        beforeReplace: async (order: 'create-first' | 'delete-first', change?: ReplaceChange) => {
+          if (order === 'delete-first' && change?.cfnUpdatesInPlace !== true) {
+            throw retainedDeleteFirstRefusal(logicalId);
+          }
           createdFirst = order === 'create-first';
           await replaceHooks.beforeReplace?.(order);
         },

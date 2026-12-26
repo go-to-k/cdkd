@@ -40,6 +40,22 @@ import {
 } from './sg-support.js';
 import { updateSgRuleDescription } from './sg-rule-description.js';
 import { revertReplacementRefusal } from '../../revert-no-replace.js';
+import { CFN_UPDATES_IN_PLACE } from '../../../types/resource.js';
+
+/** The rule's create-only properties in the CloudFormation schema. */
+export const SG_INGRESS_CREATE_ONLY_KEYS = [
+  'CidrIp',
+  'CidrIpv6',
+  'FromPort',
+  'GroupId',
+  'GroupName',
+  'IpProtocol',
+  'SourcePrefixListId',
+  'SourceSecurityGroupId',
+  'SourceSecurityGroupName',
+  'SourceSecurityGroupOwnerId',
+  'ToPort',
+] as const;
 import type { EC2Provider } from '../ec2-provider.js';
 
 /**
@@ -261,7 +277,6 @@ export async function updateSecurityGroupIngress(
   }
 
   const identity = comparableIngressIdentity(properties['GroupId'], properties);
-  let oldRuleGone = false;
   if (
     identity !== undefined &&
     identity === comparableIngressIdentity(previousProperties['GroupId'], previousProperties) &&
@@ -301,7 +316,6 @@ export async function updateSecurityGroupIngress(
         ...(narrowed !== properties && { effectiveProperties: narrowed }),
       };
     }
-    oldRuleGone = true;
   }
 
   if (driftRevert) {
@@ -314,13 +328,17 @@ export async function updateSecurityGroupIngress(
     );
   }
 
-  // Under Retain, CloudFormation authorizes the new rule and keeps the old one; EC2 keys a rule on
-  // its protocol, ports and source, so a rule equal to the kept one cannot be authorized beside it.
-  const nothingKept = keptFor !== undefined || oldRuleGone;
+  // CloudFormation replaces a rule only when a create-only key changed, and under Retain keeps the
+  // old one: EC2 keys a rule on its protocol, ports and source, so the copy must differ there.
+  const keepOld =
+    retainOldOnReplace &&
+    SG_INGRESS_CREATE_ONLY_KEYS.some(
+      (key) => JSON.stringify(previousProperties[key]) !== JSON.stringify(properties[key])
+    );
   const oldIdentity = comparableIngressIdentity(previousProperties['GroupId'], previousProperties);
   if (
-    retainOldOnReplace &&
-    !nothingKept &&
+    keepOld &&
+    keptFor === undefined &&
     (identity === undefined || oldIdentity === undefined || identity === oldIdentity)
   ) {
     throw markNonRetryable(
@@ -337,6 +355,7 @@ export async function updateSecurityGroupIngress(
     );
   }
   if (!retainOldOnReplace) await beforeReplace?.('delete-first');
+  else if (!keepOld) await beforeReplace?.('delete-first', CFN_UPDATES_IN_PLACE);
   else await beforeReplace?.('create-first');
   try {
     if (keptFor !== undefined) {
@@ -345,7 +364,7 @@ export async function updateSecurityGroupIngress(
       );
     }
     const revoked =
-      keptFor !== undefined || retainOldOnReplace
+      keptFor !== undefined || keepOld
         ? undefined
         : await this.deleteSecurityGroupIngress(
             logicalId,
@@ -386,7 +405,7 @@ export async function updateSecurityGroupIngress(
       (message) => this.logger.warn(message),
       maskSecrets,
       replayingState,
-      keptFor !== undefined || retainOldOnReplace
+      keptFor !== undefined || keepOld
         ? undefined
         : typeof recordedAttributes?.['Id'] === 'string'
           ? recordedAttributes['Id']
@@ -396,8 +415,10 @@ export async function updateSecurityGroupIngress(
       physicalId: createResult.physicalId,
       wasReplaced: true,
       // The id names no source, so a source-only change keeps the old rule under the same id.
-      ...(retainOldOnReplace &&
-        (nothingKept ? { nothingRetained: true as const } : { oldRetained: true as const })),
+      ...(keepOld &&
+        (keptFor !== undefined
+          ? { nothingRetained: true as const }
+          : { oldRetained: true as const })),
       ...(createResult.attributes && { attributes: createResult.attributes }),
       ...(createResult.effectiveProperties && {
         effectiveProperties: createResult.effectiveProperties,

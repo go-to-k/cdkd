@@ -93,8 +93,8 @@ describe('a provider replacing inside update() keeps the old resource under Reta
       const provider = await c.provider(order);
       const hooked: UpdateContext = {
         ...context,
-        beforeReplace: async (o) => {
-          order.push(`beforeReplace ${o}`);
+        beforeReplace: async (o, change) => {
+          order.push(`beforeReplace ${o}${change?.cfnUpdatesInPlace === true ? ' in-place' : ''}`);
         },
         beforeOldDelete: async () => {
           order.push('beforeOldDelete');
@@ -112,8 +112,20 @@ describe('a provider replacing inside update() keeps the old resource under Reta
       expect(order.indexOf('create')).toBeGreaterThan(order.indexOf('delete'));
     });
 
-    it(`under Retain ${c.underRetain === 'keeps' ? 'creates first and sends no delete' : 'refuses before sending anything'}`, async () => {
+    const verdict = {
+      keeps: 'creates first and sends no delete',
+      refuses: 'refuses before sending anything',
+      'cfn-update': 'deletes first as without it, saying CloudFormation updates in place',
+    }[c.underRetain];
+    it(`under Retain ${verdict}`, async () => {
       const { order, sent } = await run({ retainOldOnReplace: true });
+      if (c.underRetain === 'cfn-update') {
+        expect((await sent).wasReplaced).toBe(true);
+        expect(order[0]).toBe('beforeReplace delete-first in-place');
+        expect(order.indexOf('create')).toBeGreaterThan(order.indexOf('delete'));
+        expect(order.indexOf('delete')).toBeGreaterThan(0);
+        return;
+      }
       if (c.underRetain === 'refuses') {
         await expect(sent).rejects.toThrow(/UpdateReplacePolicy: Retain/);
         expect(order).toEqual([]);

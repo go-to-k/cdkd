@@ -132,9 +132,9 @@ deploy will treat that property.
   [Names prefixed with the stack name](#names-prefixed-with-the-stack-name).
   Since the old resource is gone before the deploy succeeds, the line ends
   `— a failed deploy's rollback does not restore what AWS held for it beyond
-  its recorded properties`. Under `UpdateReplacePolicy: Retain` the deploy
-  instead keeps the old resource, or refuses where the new one cannot sit
-  beside it (the same SNS endpoint); the line does not say so.
+  its recorded properties`. Under `UpdateReplacePolicy: Retain` a Route 53
+  record set's renamed record keeps the old one instead; the line does not say
+  so.
 - `[requires replacement: AWS cannot update this resource type in place; ...]`:
   Cloud Control manages the resource and its type has no update handler, so any
   change replaces it. The rest of the line says when the old one is deleted. `may require replacement` means that only the deploy can tell whether

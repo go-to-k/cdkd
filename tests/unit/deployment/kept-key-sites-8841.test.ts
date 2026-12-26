@@ -83,7 +83,7 @@ const DECISIONS: Record<string, number> = {
   'src/provisioning/providers/apigateway/resource-deployment.ts': 2,
   'src/provisioning/providers/ec2/dispatch.ts': 1,
   'src/provisioning/providers/ec2/route.ts': 1,
-  'src/provisioning/providers/ec2/sg-ingress-update.ts': 6,
+  'src/provisioning/providers/ec2/sg-ingress-update.ts': 3,
   'src/provisioning/providers/ecs/service-removal-keep.ts': 1,
   'src/provisioning/providers/iam-managed-policy/update.ts': 1,
   'src/provisioning/providers/iam-role/update.ts': 1,
