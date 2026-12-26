@@ -248,6 +248,7 @@ export async function provisionUpdate(
     stateResources,
     desiredProps,
     template,
+    sentAgain: resolved.sentAgain,
     provenanceUnchanged,
     judgedSplits: splitPieces.judged,
   };
@@ -590,7 +591,14 @@ export async function provisionUpdate(
           lowered.push({ ...pc, requiresReplacement: false });
           continue;
         }
-        if (unread && (move === 'unknown' || (sameText && move !== 'moved'))) {
+        // An older record does not show what moved, and AWS may hold a secret rotated since.
+        const unshown =
+          verdict === 'differs' &&
+          !forced &&
+          move === 'unknown' &&
+          !moved &&
+          compared.keptMasks.has(pc.path);
+        if (unshown || (unread && (move === 'unknown' || (sameText && move !== 'moved')))) {
           const text =
             move === 'unknown'
               ? unprovenProducerWarning(logicalId, pc.path)

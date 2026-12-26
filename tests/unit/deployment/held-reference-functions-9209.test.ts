@@ -262,6 +262,7 @@ describe.each(Object.keys(LEVELS))('%s', (level) => {
       for (const { resources } of w.states.values()) {
         for (const record of Object.values(resources)) {
           delete record.maskedPropertySpelledFingerprints;
+          delete record.maskedSources;
         }
       }
       const warned = (): number =>
@@ -295,6 +296,7 @@ it.each(['Fn::Base64', 'Fn::Join', 'Fn::Cidr'])(
     const record = w.states.get('R')!.resources['F']!;
     const isMasked = JSON.stringify(record.properties).includes('***');
     delete record.maskedPropertySpelledFingerprints;
+    delete record.maskedSources;
     expect((await run(SECRET)).sent).toBe(0);
     expect(warned()).toHaveLength(isMasked ? 1 : 0);
     expect((await run(SECRET)).sent).toBe(0);

@@ -291,3 +291,24 @@ export function withOwedReadsMarked(
   }
   return withSecretResends(record, marks);
 }
+
+/** Where a reader finds that `key` moved, so that its mark still says so if it is not sent. */
+export function noteReadMoved(
+  engine: Pick<DeployEngine, 'secretsRun'>,
+  logicalId: string,
+  key: string,
+  resources: Record<string, ResourceState>
+): void {
+  const { owedReaders } = engine.secretsRun;
+  let marked = false;
+  for (const readers of owedReaders.values()) {
+    const moves = readers.get(logicalId);
+    if (moves?.get(key) !== 'unknown') continue;
+    moves.set(key, 'moved');
+    marked = true;
+  }
+  const record = resources[logicalId];
+  if (marked && record !== undefined) {
+    resources[logicalId] = withOwedReadsMarked(owedReaders, logicalId, record);
+  }
+}

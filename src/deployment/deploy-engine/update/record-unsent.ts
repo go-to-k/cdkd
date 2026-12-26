@@ -22,6 +22,7 @@ import {
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { withSplitTextRecorded } from './settle-split-pieces.js';
+import { stampRepairedKeys } from './repeated-secret-repair.js';
 
 /** What a run that proved everything unchanged still records. */
 export interface UnsentUpdate {
@@ -31,6 +32,8 @@ export interface UnsentUpdate {
   stateResources: Record<string, ResourceState>;
   desiredProps: Record<string, unknown>;
   template: CloudFormationTemplate | undefined;
+  /** Properties written another way that hold the value sent before. */
+  sentAgain: ReadonlySet<string>;
   provenanceUnchanged: Parameters<typeof withRefreshedReadVersions>[1];
   judgedSplits: Parameters<typeof withSplitTextRecorded>[1];
 }
@@ -46,6 +49,19 @@ export function recordUnsentUpdate(
   }
   if (provenanceUnchanged.length > 0) {
     stateResources[logicalId] = withRefreshedReadVersions(now(), provenanceUnchanged);
+  }
+  if (unsent.sentAgain.size > 0) {
+    // Else the next comparison finds the property written another way again.
+    const stamped = { ...now() };
+    stampRepairedKeys(
+      stamped,
+      unsent.sentAgain,
+      unsent.desiredProps,
+      engine.secretsRun.perResourceInputFingerprints.get(logicalId) ?? {}
+    );
+    const spelled = engine.secretsRun.perResourceSpelledFingerprints.get(logicalId);
+    stateResources[logicalId] =
+      spelled === undefined ? stamped : withSpelledBackfill(stamped, spelled);
   }
   if (judgedSplits.size > 0) {
     stateResources[logicalId] = withSplitTextRecorded(

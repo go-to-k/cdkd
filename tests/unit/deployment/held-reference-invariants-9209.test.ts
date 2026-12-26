@@ -218,16 +218,17 @@ const rows: Rows = Object.entries(FORMS).flatMap(([name, form]) =>
 /**
  * What the older cdkd sends after a rotation, one letter per level: `n`othing, `r`eplaces,
  * `u`pdates; `t` nothing, as it sent the text of the reference, which did not change. In capitals
- * where its diff lists the resource. `!` where its own deploy fails.
+ * where its diff lists the resource. `!` where its own deploy fails. This version also sends a
+ * reader of a sibling's secret beside a `NoEcho` value.
  */
 const ROTATED: Record<string, Record<string, string>> = {
-  'beside a NoEcho value': { secret: 'tTTtttNtr', public: 'tTTtttntn', mixed: 'tTTttt!t!', 'short and mixed': 'tTTttt!t!', script: 'tTTttt!t!' },
+  'beside a NoEcho value': { secret: 'tTTtttrtr', public: 'tTTtttntn', mixed: 'tTTttt!t!', 'short and mixed': 'tTTttt!t!', script: 'tTTttt!t!' },
   'alone': { secret: 'TTTTTTrTn', public: 'TTTTTTnTn', mixed: 'TTTTTT!T!', 'short and mixed': 'TTTTTT!T!', script: 'TTTTTT!T!' },
   'joined with a NoEcho value': { secret: 'ttttttrtr', public: 'ttttttntn', mixed: 'tttttt!t!', 'short and mixed': 'tttttt!t!', script: 'tttttt!t!' },
   'joined with a NoEcho value and another reference': { secret: 'ttttttrtr', public: 'ttttttntn', mixed: 'tttttt!t!', 'short and mixed': 'tttttt!t!', script: 'tttttt!t!' },
   'a selected part': { secret: 'NTTNNNRNN', public: 'nTTnnnnnn', mixed: 'NTTNNN!NN', 'short and mixed': 'NTTNNN!NN', script: 'NTTNNN!NN' },
   'a name that cannot be replaced': { secret: 'tTTttt!tn', public: 'tTTtttntn', mixed: 'tTTttt!tN', 'short and mixed': 'tTTttt!tN', script: 'tTTttt!tN' },
-  'changed in place beside a NoEcho value': { secret: 'TTTTTTNTu', public: 'TTTTTTnTn', mixed: 'TTTTTT!T!', 'short and mixed': 'TTTTTT!T!', script: 'TTTTTT!T!' },
+  'changed in place beside a NoEcho value': { secret: 'TTTTTTuTu', public: 'TTTTTTnTn', mixed: 'TTTTTT!T!', 'short and mixed': 'TTTTTT!T!', script: 'TTTTTT!T!' },
 };
 const OPS: Record<string, string[]> = { n: [], t: [], r: ['create'], u: ['update'] };
 
@@ -245,17 +246,12 @@ const hiddenOutput = (form: Form, text: string, level: string): boolean => {
   if (level === 'given an output of a sibling') return true;
   return level === 'an output of a child' && text !== 'secret' && form !== FORMS['a selected part'];
 };
-/**
- * The diff lists the new reference and the deploy does not send it, as before (or, where the older
- * one cannot deploy twice, as its first deploy does).
- */
-const neverSent = (form: Form, text: string, level: string, move: string): boolean => {
-  if (move !== 'another reference' || text === 'public') return false;
-  if (level === 'an output of a child' && form === FORMS['alone']) return true;
-  const refuses =
-    form === FORMS['a name that cannot be replaced'] && level === 'given an output of a sibling';
-  return hiddenOutput(form, text, level) && form !== FORMS['a selected part'] && !refuses;
-};
+/** No needle finds so short a secret, so the parent passes it as hidden: the deploy says so. */
+const unproven = (form: Form, text: string, level: string, move: string): boolean =>
+  move === 'another reference' &&
+  text === 'short and mixed' &&
+  level === 'given an output of a sibling' &&
+  form === FORMS['beside a NoEcho value'];
 
 /** The diff lists a value that it cannot compare, as it did before; the deploy then sends nothing. */
 const shownUnproven = (form: Form, text: string, level: string, move: string): boolean =>
@@ -311,14 +307,16 @@ describe.each(MOVES)('%s', (move) => {
     if (second.sent.includes('create') && !second.noted && !unlisted) {
       expect(second.shown).toHaveLength(1);
     }
-    const unsent = neverSent(form, text, level, move);
     // Only a database refuses its replacement, and only where its value changed.
     const refused =
       form === FORMS['a name that cannot be replaced'] &&
-      ((move === 'another reference' && !unsent) ||
-        (move === 'its own value' && text !== 'public') ||
+      (move === 'another reference' ||
+        (move === 'its own value' && text !== 'public' && !level.includes('base64')) ||
         (move === 'rotation' && text !== 'public' && level === 'given an output of a sibling'));
-    if (refused) {
+    // A value that the record proves is the one sent needs no replacement.
+    const mayPass = move === 'its own value' && level.includes('base64');
+    const stopped = refused || (mayPass && REFUSED.test(second.error));
+    if (stopped) {
       expect(second.error).toMatch(REFUSED);
       expect(second.sent).toEqual([]);
     } else {
@@ -345,10 +343,9 @@ describe.each(MOVES)('%s', (move) => {
       } else {
         const right = new World([]);
         expect(await right.deploy(LEVELS[level]!(right, form, to))).toBeUndefined();
-        if (unsent) {
+        if (unproven(form, text, level, move)) {
           expect(second.sent).toEqual([]);
-          expect(second.shown).toHaveLength(1);
-          expect(w.live.get('F')).not.toEqual(right.live.get('F'));
+          expect(second.lines).toContain('cannot be proven unchanged');
         } else expect(w.live.get('F')).toEqual(right.live.get('F'));
       }
     }
@@ -356,7 +353,7 @@ describe.each(MOVES)('%s', (move) => {
     const third = await run(to);
     expect(third.lines).not.toMatch(TEXT_AT_AWS);
     expect(third.sent).toEqual([]);
-    if (refused) return expect(third.error).toMatch(REFUSED);
+    if (stopped) return expect(third.error).toMatch(REFUSED);
     expect(third.error).toBe('');
     if (!shownUnproven(form, text, level, move)) expect(third.shown).toEqual([]);
   });

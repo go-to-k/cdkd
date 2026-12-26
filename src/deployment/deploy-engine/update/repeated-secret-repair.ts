@@ -166,7 +166,7 @@ export function repairRepeatedSecretReads(args: {
 }
 
 /** The save stamps no record whose other properties are still to be sent, so stamp these here. */
-function stampRepairedKeys(
+export function stampRepairedKeys(
   record: ResourceState,
   keys: ReadonlySet<string>,
   templateProps: Record<string, unknown>,

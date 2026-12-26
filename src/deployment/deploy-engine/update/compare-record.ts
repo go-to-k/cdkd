@@ -119,7 +119,9 @@ export async function compareWithRecord(
     comparisonCoordinates,
     movedMasked,
   } = resolved;
+  const keptMasks = new Set<string>();
   const desiredForSkipCheck = await withUnreadComposedLeaves({
+    kept: keptMasks,
     desired: maskAtCoordinates(
       redactForState(resolvedProps, {
         provenance: 'template-derived',
@@ -588,6 +590,7 @@ export async function compareWithRecord(
   );
   /** A public edit sends the whole resource, with a secret rotated since. */
   const versionMoveOf = (key: string, valueProven = false): SecretMove => {
+    if (resolved.sentAgain.has(key)) return 'same';
     const stored = desiredForSkipCheck[key];
     const tokens = new Set([
       ...maskedReferenceTokens({ [key]: desiredProps[key] }, { [key]: stored }, updateSecrets),
@@ -707,6 +710,7 @@ export async function compareWithRecord(
   return {
     splitPieces,
     desiredForSkipCheck,
+    keptMasks,
     desiredForSkipCheckAsWritten,
     readsMovedVersion,
     allowedForRecord,

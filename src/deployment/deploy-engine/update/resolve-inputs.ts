@@ -1,6 +1,7 @@
 import { noEchoMacParametersOf } from '../../noecho-value-macs.js';
 import { comparedBefore } from '../../earlier-comparison.js';
 import { readsMovedNestedOutput } from '../producer-moves.js';
+import { noteReadMoved } from '../owed-readers.js';
 import { passEarlierValues } from '../earlier-run.js';
 import { passHeldTexts } from '../held-noecho.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
@@ -298,6 +299,7 @@ export async function resolveUpdateInputs(
       readsMovedNestedOutput(engine, desiredProps[key], stateResources, conditions)
     ) {
       movedMasked.add(key);
+      noteReadMoved(engine, logicalId, key, stateResources);
     }
   }
   const corpora = [

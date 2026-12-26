@@ -51,6 +51,25 @@ import { World } from './_held-reference-world.js';
 const ACTIONS = JSON.parse(
   readFileSync(new URL('./_held-reference-rotation.json', import.meta.url), 'utf8')
 ) as Record<'rotated' | 'shorter' | 'both', Record<string, string>>;
+/**
+ * What this version does otherwise. Its records name the version a producer was sent, so a reader
+ * follows a newer one also beside a `NoEcho` value; so does one whose AWS value differs from the
+ * output it reads.
+ */
+const OTHERWISE: Record<string, string[]> = {
+  'lenv secret sib': ['update'],
+  'rdsj secret sib': ['create'],
+  'tdXYQ secret sib': ['create'],
+  'udY secret sib': ['create'],
+  // No key, and no needle for so short a value: the deploy warns how to apply it.
+  'tdXYQ short outread': [],
+};
+const OTHERWISE_OLDER: Record<string, string[]> = {
+  'ecb secret outread': ['update'],
+  'ecb secure outread': ['update'],
+  'tdXbYQ secret outread': ['create'],
+};
+const keyOfRow = (row: Row): string => `${row.form} ${row.text} ${row.level}`;
 const OPS: Record<string, string[]> = {
   n: [],
   t: [],
@@ -127,6 +146,11 @@ function expectAsBefore(row: Row, now: Step, main: ReturnType<typeof actionOf>):
   // Also where the older cdkd fails.
   expect(now.failed).toBe(false);
   if (main.ops === undefined) return;
+  const otherwise = OTHERWISE[keyOfRow(row)];
+  if (otherwise !== undefined) {
+    expect(now).toMatchObject({ ops: otherwise, warned: true });
+    return;
+  }
   if (!main.sendsText) expect(now.ops).toEqual(main.ops);
   // The reference it sent was not rotated. No key: nothing proves the hidden value beside it.
   else if (now.ops.length > 0 && !IN_PLACE.has(row.form) && main.ops.length === 0) {
@@ -180,7 +204,8 @@ describe('the NoEcho value beside it is shortened', () => {
     const now = await step(w, row, 'shorter');
     await expectSent(w, row, 'shorter', now);
     const main = actionOf(rotated ? 'both' : 'shorter', row);
-    if (main.ops !== undefined) expect(now.ops).toEqual(main.ops);
+    const ops = rotated ? (OTHERWISE[keyOfRow(row)] ?? main.ops) : main.ops;
+    if (main.ops !== undefined) expect(now.ops).toEqual(ops);
     // Not sent, as before: a readback that may be inexact proves no change, and the deploy says so.
     if (now.ops.length === 0) expect(now.warned).toBe(true);
   });
@@ -209,7 +234,8 @@ describe('a secret is rotated under the records of the older cdkd', () => {
     const now = await step(w, row, 'same');
     await expectSent(w, row, 'same', now);
     const main = actionOf('rotated', row);
-    if (main.ops !== undefined && !main.sendsText) expect(now.ops).toEqual(main.ops);
+    if (main.ops !== undefined && !main.sendsText)
+      expect(now.ops).toEqual(OTHERWISE_OLDER[keyOfRow(row)] ?? main.ops);
     // A deploy that sent the text corrects it in place once, and replaces nothing.
     if (main.sendsText && main.ops!.length === 0) expect(now.ops).not.toContain('create');
   });
