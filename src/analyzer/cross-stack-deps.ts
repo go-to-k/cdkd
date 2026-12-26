@@ -1,4 +1,5 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
+import { pseudoParameterValue } from '../deployment/intrinsic-resolver/pseudo-parameter-values.js';
 
 export interface CrossStackScanStack {
   stackName: string;
@@ -47,8 +48,8 @@ export function inferCrossStackDepsByStack<
     const outputs = stack.template.Outputs;
     if (!outputs) continue;
     for (const output of Object.values(outputs)) {
-      const name = output?.Export?.Name;
-      if (typeof name === 'string' && name !== '') {
+      const name = staticCrossStackName(output?.Export?.Name, stack);
+      if (name !== undefined && name !== '') {
         const list = exporters.get(name) ?? [];
         if (!list.includes(stack)) list.push(stack);
         exporters.set(name, list);
@@ -68,8 +69,9 @@ export function inferCrossStackDepsByStack<
       let found: T[] = [];
       if (kind === 'ImportValue') {
         if (!wantImportValue) return;
-        if (typeof value === 'string') {
-          const owners = (exporters.get(value) ?? []).filter((s) => s !== stack);
+        const name = staticCrossStackName(value, stack);
+        if (name !== undefined) {
+          const owners = (exporters.get(name) ?? []).filter((s) => s !== stack);
           found = preferRegion(owners, stack.region);
         }
       } else {
@@ -107,6 +109,99 @@ export function inferCrossStackDepsByStack<
   }
 
   return result;
+}
+
+export interface CrossStackNameScope extends CrossStackScanStack {
+  region?: string | undefined;
+  account?: string | undefined;
+}
+
+/** The export names the template's Fn::ImportValue reads; `unresolved` when one is not static. */
+export function importedExportNames(stack: CrossStackNameScope): {
+  names: Set<string>;
+  unresolved: boolean;
+} {
+  const names = new Set<string>();
+  let unresolved = false;
+  collectTemplateCrossStackRefs(stack.template, (kind, value) => {
+    if (kind !== 'ImportValue') return;
+    const name = staticCrossStackName(value, stack);
+    if (name === undefined) unresolved = true;
+    else names.add(name);
+  });
+  return { names, unresolved };
+}
+
+/**
+ * The name an Export.Name or Fn::ImportValue argument takes at deploy, or undefined when it needs
+ * a value only the deploy knows (an attribute, an env-agnostic region, an SSM parameter).
+ */
+export function staticCrossStackName(
+  value: unknown,
+  scope: CrossStackNameScope
+): string | undefined {
+  return staticString(value, scope, 0);
+}
+
+function staticString(
+  value: unknown,
+  scope: CrossStackNameScope,
+  depth: number
+): string | undefined {
+  if (depth > 16) return undefined;
+  if (typeof value === 'string') return value;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length !== 1) return undefined;
+  const [fn, arg] = entries[0]!;
+  if (fn === 'Ref') return typeof arg === 'string' ? staticRef(arg, scope) : undefined;
+  if (fn === 'Fn::Join') {
+    if (!Array.isArray(arg) || arg.length !== 2 || typeof arg[0] !== 'string') return undefined;
+    if (!Array.isArray(arg[1])) return undefined;
+    const parts = arg[1].map((part) => staticString(part, scope, depth + 1));
+    return parts.every((p) => p !== undefined) ? parts.join(arg[0]) : undefined;
+  }
+  if (fn === 'Fn::Sub') {
+    const [body, rawVars] = Array.isArray(arg) ? arg : [arg, undefined];
+    if (typeof body !== 'string') return undefined;
+    if (Array.isArray(arg) && (arg.length !== 2 || !rawVars || typeof rawVars !== 'object')) {
+      return undefined;
+    }
+    const subVars = new Map(Object.entries((rawVars ?? {}) as Record<string, unknown>));
+    let failed = false;
+    const out = body.replace(/\$\{([^}]*)\}/g, (_whole, inner: string) => {
+      if (inner.startsWith('!')) return `\${${inner.slice(1)}}`;
+      const resolved = subVars.has(inner)
+        ? staticString(subVars.get(inner), scope, depth + 1)
+        : inner.includes('.')
+          ? undefined
+          : staticRef(inner, scope);
+      if (resolved === undefined) failed = true;
+      return resolved ?? '';
+    });
+    return failed ? undefined : out;
+  }
+  return undefined;
+}
+
+function staticRef(name: string, scope: CrossStackNameScope): string | undefined {
+  if (name.startsWith('AWS::')) {
+    const value = pseudoParameterValue(name, {
+      stackName: scope.stackName,
+      region: scope.region || undefined,
+      accountId: scope.account || undefined,
+    });
+    return typeof value === 'string' ? value : undefined;
+  }
+  const parameters = scope.template.Parameters as Record<string, unknown> | undefined;
+  const definition = parameters && Object.hasOwn(parameters, name) ? parameters[name] : undefined;
+  if (!definition || typeof definition !== 'object') return undefined;
+  const { Type: type, Default: fallback } = definition as Record<string, unknown>;
+  // An SSM-typed parameter's Default is a parameter name, not the value the deploy reads.
+  if (type !== 'String' && type !== 'Number') return undefined;
+  return typeof fallback === 'string' || typeof fallback === 'number'
+    ? String(fallback)
+    : undefined;
 }
 
 type OnCrossStackRef = (

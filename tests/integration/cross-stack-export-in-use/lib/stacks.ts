@@ -178,3 +178,39 @@ export class LateConsumerStack extends cdk.Stack {
     });
   }
 }
+
+/**
+ * go-to-k/cdkd#9250: exports a queue's ARN under a computed `Export.Name`. `CDKD_TEST_RENAME`
+ * picks the queue's suffix (`<prefix>1` by default), so a rename replaces it.
+ */
+export class NamedExportProducerStack extends cdk.Stack {
+  constructor(
+    scope: Construct,
+    id: string,
+    props: cdk.StackProps & { queuePrefix: string; renamed: boolean }
+  ) {
+    super(scope, id, props);
+    const queue = new sqs.Queue(this, 'Queue', {
+      queueName: `${props.queuePrefix}${props.renamed ? '2' : '1'}`,
+    });
+    new cdk.CfnOutput(this, 'Arn', {
+      value: queue.queueArn,
+      exportName: cdk.Fn.sub('${AWS::StackName}-QueueArn'),
+    });
+  }
+}
+
+/** Imports `<producer>-QueueArn` with no `addDependency`, by `importName`. */
+export class NamedImportConsumerStack extends cdk.Stack {
+  constructor(
+    scope: Construct,
+    id: string,
+    props: cdk.StackProps & { parameterName: string; importName: string }
+  ) {
+    super(scope, id, props);
+    new ssm.StringParameter(this, 'Arn', {
+      parameterName: props.parameterName,
+      stringValue: cdk.Fn.importValue(props.importName),
+    });
+  }
+}

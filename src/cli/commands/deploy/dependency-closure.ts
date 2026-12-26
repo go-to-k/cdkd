@@ -1,4 +1,8 @@
-import { inferCrossStackDepsByStack } from '../../../analyzer/cross-stack-deps.js';
+import {
+  importedExportNames,
+  inferCrossStackDepsByStack,
+} from '../../../analyzer/cross-stack-deps.js';
+import { inRunConsumersOf, type InRunConsumers } from '../../../deployment/in-run-consumers.js';
 import type { CrossStackScanStack } from '../../../analyzer/cross-stack-deps.js';
 import { stacksForDependency } from '../../stack-matcher.js';
 import type { StackLike } from '../../stack-matcher.js';
@@ -79,4 +83,23 @@ export function withDependencyStacks<T extends ClosureStack>(
   allStacks: readonly T[]
 ): T[] {
   return dependencyWalker(allStacks)(selected);
+}
+
+/** Each producer's view of the run, ordered by the same edges the deploy's work graph waits on. */
+export function deployRunConsumers<
+  T extends ClosureStack & { account?: string | undefined; nestedTemplates?: unknown },
+>(args: {
+  targetStacks: readonly T[];
+  allStacks: readonly T[];
+  inferred: ReadonlyMap<T, ReadonlySet<T>>;
+  leftOut: ReadonlySet<T>;
+  keyOf: (stack: T) => string;
+}): (producer: T) => InRunConsumers {
+  const { targetStacks, allStacks, inferred, leftOut, keyOf } = args;
+  return inRunConsumersOf(targetStacks, {
+    keyOf,
+    dependenciesOf: (s) => dependenciesInPool(s, inferred, targetStacks, allStacks, leftOut),
+    // A nested child's imports are not in this template.
+    importsOf: (s) => (s.nestedTemplates === undefined ? importedExportNames(s) : undefined),
+  });
 }

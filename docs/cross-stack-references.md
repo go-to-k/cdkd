@@ -138,7 +138,7 @@ resolves differently. It is removed when no output declares it any more. The
 refusal comes before any resource change and the command exits `1`:
 
 ```text
-Cannot deploy stack 'ProducerStack' (us-east-1): this deploy would change or remove exports that other stacks still import via Fn::ImportValue:
+Cannot deploy stack 'ProducerStack' (us-east-1): this deploy would change or remove exports that other stacks may still import via Fn::ImportValue.
   - ConsumerStack (us-east-1): imports export 'ProducerStack:ExportsOutputFnGetAttQueueArn', which this deploy would change
 ```
 
@@ -157,17 +157,30 @@ Without the refusal, the consumer would keep a value naming a resource the
 deploy had deleted. `cdkd drift` cannot see that, because the consumer still
 matches its own state.
 
-A consumer deployed in the same run is not refused. With CDK's references it
-deploys after the producer and picks up the new value, so these go through:
+A consumer deployed in the same run is not refused when the run deploys it
+after the producer, so it picks up the new value. With CDK's references it
+does, so these go through:
 
 ```bash
 cdkd deploy ProducerStack ConsumerStack
 cdkd deploy --all
 ```
 
-That includes the case where the consumer drops its reference and the
+cdkd orders a consumer after a producer when the consumer depends on it
+(`addDependency`), or when the `Fn::ImportValue` name matches the producer's
+`Export.Name`. Either name may be a literal, or an `Fn::Sub` / `Fn::Join` over
+parameter defaults, `AWS::StackName`, and `AWS::Region` / `AWS::AccountId` of a
+stack with an explicit env. A name that needs anything else (an attribute, an
+SSM parameter, the region of an env-agnostic stack) gives no order. A consumer
+of the run that nothing orders after the producer would deploy at the same time
+and could keep the old value, so the deploy refuses it as it refuses one
+outside the run, adding `(it deploys in this run, but nothing orders it after
+this stack)` to its line.
+
+That leaves the case where the consumer drops its reference and the
 producer drops the resource in the same change, which CloudFormation cannot
-deploy in one step. If the consumer's own deploy then fails, it keeps the old
+deploy in one step: a consumer whose template no longer imports the export is
+not refused, ordered or not. If the consumer's own deploy then fails, it keeps the old
 value until you deploy it again. Otherwise, remove the `Fn::ImportValue` from
 the consumer and deploy it first, as for a refused destroy.
 

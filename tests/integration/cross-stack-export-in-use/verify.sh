@@ -55,20 +55,30 @@ R_NAMED1="cdkd-integ-eiu-${Q1}"
 R_NAMED2="cdkd-integ-eiu-${Q2}"
 R_BYVAL1="cdkd-integ-eiu-byval-v1"
 R_BYVAL2="cdkd-integ-eiu-byval-v2"
+SPROD="CdkdExportInUseSubProd"
+SCONS="CdkdExportInUseSubCons"
+UPROD="CdkdExportInUseUnordProd"
+UCONS="CdkdExportInUseUnordCons"
+QS1="cdkd-integ-export-in-use-sub1"
+QS2="cdkd-integ-export-in-use-sub2"
+QU1="cdkd-integ-export-in-use-unord1"
+QU2="cdkd-integ-export-in-use-unord2"
+P_SUB="/cdkd-integ/export-in-use/sub-arn"
+P_UNORD="/cdkd-integ/export-in-use/unord-arn"
 
 cleanup() {
   local rc=$?
   set +eu
   echo ""
   echo "==> Cleanup (errors during this block are tolerated)"
-  for s in "${CONS}" "${ECONS}" "${CRCONS}" "${LATECONS}" "${PROD}" "${EPROD}" "${CRPROD}" "${LATEPROD}"; do
+  for s in "${CONS}" "${ECONS}" "${CRCONS}" "${LATECONS}" "${SCONS}" "${UCONS}" "${PROD}" "${EPROD}" "${CRPROD}" "${LATEPROD}" "${SPROD}" "${UPROD}"; do
     ${CDKD} destroy "${s}" --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force >/dev/null 2>&1
   done
-  for q in "${Q1}" "${Q2}" "${QL1}" "${QL2}"; do
+  for q in "${Q1}" "${Q2}" "${QL1}" "${QL2}" "${QS1}" "${QS2}" "${QU1}" "${QU2}"; do
     url=$(aws sqs get-queue-url --queue-name "${q}" --region "${AWS_REGION}" --query QueueUrl --output text 2>/dev/null)
     [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
-  for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}"; do
+  for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}"; do
     aws ssm delete-parameter --name "${p}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
   for lg in ${CR_LOG_GROUPS}; do
@@ -121,6 +131,9 @@ expect_refusal() { # usage: expect_refusal <stack> <consumer> <change|remove>
 }
 
 echo "==> Step 1: deploy --all (phase 1)"
+# go-to-k/cdkd#9250: the two computed-name producers go first, so a consumer that nothing orders
+# after its producer still finds the export on its first deploy.
+${CDKD} deploy "${SPROD}" "${UPROD}" --exclusively --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
 ${CDKD} deploy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
 expect_eq "consumer's queue ARN" "$(param "${P_ARN}")" "$(queue_arn "${Q1}")"
 expect_eq "consumer's queue URL" "$(param "${P_URL}")" "$(queue_url "${Q1}")"
@@ -137,6 +150,8 @@ expect_eq "custom resource value after step 1" "${CR_VAL0:-}" "v1"
 expect_eq "custom resource export after step 1" "${CR_EXP0:-}" "v1"
 expect_eq "consumer's custom resource value" "$(param "${P_CR}")" "v1"
 expect_eq "consumer's late-named queue ARN" "$(param "${P_LATE}")" "$(queue_arn "${QL1}")"
+expect_eq "consumer's computed-export queue ARN" "$(param "${P_SUB}")" "$(queue_arn "${QS1}")"
+expect_eq "unordered consumer's queue ARN" "$(param "${P_UNORD}")" "$(queue_arn "${QU1}")"
 
 echo "==> Step 1b: the custom-resource producer alone, same value, deploys (go-to-k/cdkd#6865)"
 ${CDKD} deploy "${CRPROD}" --exclusively --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
@@ -271,6 +286,20 @@ fi
 assert_gone "the diff created ${Q2}" aws sqs get-queue-url --queue-name "${Q2}" --region "${AWS_REGION}"
 aws iam get-role --role-name "${R_NAMED1}" --query Role.RoleName --output text >/dev/null
 
+echo "==> Step 3d: a consumer of the run that nothing orders after the producer is refused (go-to-k/cdkd#9250)"
+UNORD_RC=0
+UNORD_OUT=$(CDKD_TEST_UNORDERED_RENAME=true ${CDKD} deploy "${UPROD}" "${UCONS}" --exclusively \
+  --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) || UNORD_RC=$?
+echo "${UNORD_OUT}" | tail -25
+expect_eq "exit code of the run with the unordered consumer" "${UNORD_RC}" "1"
+if ! grep -qF "  - ${UCONS} (${AWS_REGION}): imports export 'CdkdExportInUseUnordProd-QueueArn', which this deploy would change (it deploys in this run, but nothing orders it after this stack)" <<<"${UNORD_OUT}"; then
+  echo "FAIL: the refusal does not name ${UCONS} as unordered" >&2
+  exit 1
+fi
+queue_url "${QU1}" >/dev/null
+assert_gone "the refused deploy created ${QU2}" aws sqs get-queue-url --queue-name "${QU2}" --region "${AWS_REGION}"
+expect_eq "unordered consumer's queue ARN after the refusal" "$(param "${P_UNORD}")" "$(queue_arn "${QU1}")"
+
 echo "==> Step 4: phase 2 deploy --all goes through"
 CDKD_TEST_UPDATE=true ${CDKD} deploy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
 expect_eq "consumer's queue ARN" "$(param "${P_ARN}")" "$(queue_arn "${Q2}")"
@@ -284,17 +313,24 @@ expect_eq "consumer's late-named queue ARN" "$(param "${P_LATE}")" "$(queue_arn 
 queue_url "${QL2}" >/dev/null
 assert_gone "${QL1} survived its replacement" aws sqs get-queue-url --queue-name "${QL1}" --region "${AWS_REGION}"
 expect_eq "embrace consumer's value" "$(param "${P_EMBRACE}")" "inlined"
+# go-to-k/cdkd#9250: ordered by the computed Export.Name alone, the consumer read the new ARN.
+expect_eq "consumer's computed-export queue ARN" "$(param "${P_SUB}")" "$(queue_arn "${QS2}")"
+assert_gone "${QS1} survived its replacement" aws sqs get-queue-url --queue-name "${QS1}" --region "${AWS_REGION}"
 assert_gone "bucket ${BUCKET} survived its removal" aws s3api head-bucket --bucket "${BUCKET}" --region "${AWS_REGION}"
 
 echo "==> Step 5: destroy --all"
+# Nothing orders the unordered pair for destroy either: its consumer goes first.
+${CDKD} destroy "${UCONS}" --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
 CDKD_TEST_UPDATE=true ${CDKD} destroy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
-for s in "${PROD}" "${CONS}" "${EPROD}" "${ECONS}" "${CRPROD}" "${CRCONS}" "${LATEPROD}" "${LATECONS}"; do
+for s in "${PROD}" "${CONS}" "${EPROD}" "${ECONS}" "${CRPROD}" "${CRCONS}" "${LATEPROD}" "${LATECONS}" "${SPROD}" "${SCONS}" "${UPROD}" "${UCONS}"; do
   assert_gone "state of ${s} survived destroy" aws s3api head-object --bucket "${STATE_BUCKET}" \
     --key "cdkd/${s}/${AWS_REGION}/state.json"
 done
 assert_gone "${Q2} survived destroy" aws sqs get-queue-url --queue-name "${Q2}" --region "${AWS_REGION}"
 assert_gone "${QL2} survived destroy" aws sqs get-queue-url --queue-name "${QL2}" --region "${AWS_REGION}"
-for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}"; do
+assert_gone "${QS2} survived destroy" aws sqs get-queue-url --queue-name "${QS2}" --region "${AWS_REGION}"
+assert_gone "${QU1} survived destroy" aws sqs get-queue-url --queue-name "${QU1}" --region "${AWS_REGION}"
+for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}"; do
   assert_gone "parameter ${p} survived destroy" aws ssm get-parameter --name "${p}" --region "${AWS_REGION}"
 done
 assert_gone "role ${R_NAMED2} survived destroy" aws iam get-role --role-name "${R_NAMED2}"
