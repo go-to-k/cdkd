@@ -239,10 +239,10 @@ export async function deployWithoutChanges(
       resolvedOutputs
     );
     const sources = sourcesOf(outputsToPersist);
-    const outputsChanged =
-      !outputMapsEqual(persistedOutputs, outputsToPersist) || sources === 'moved';
+    const outputsChanged = !outputMapsEqual(persistedOutputs, outputsToPersist);
+    const outputsMoved = outputsChanged || sources === 'moved';
     // The export set can change with identical values (pre-v9 record, self-named export); keep
-    // this out of `outputsChanged`.
+    // this out of `outputsMoved`.
     const persistExportSet = new Set(exportNamesToPersist ?? []);
     const exportSetChanged =
       exportNamesToPersist !== undefined &&
@@ -299,13 +299,13 @@ export async function deployWithoutChanges(
     // unchanged deploy would fail.
     if (
       !oldCopiesApproved &&
-      (outputsChanged || (exportSetChanged && currentState.exportNames !== undefined))
+      (outputsMoved || (exportSetChanged && currentState.exportNames !== undefined))
     ) {
       await requireOutputsOnlyApproval({ options: engine.options, stackName });
     }
 
     const outputProvenanceBackfill =
-      !outputsChanged &&
+      !outputsMoved &&
       currentState.outputReferenceProvenance === undefined &&
       engine.provenanceBaseline?.tokenFree === false &&
       engine.outputReferenceProvenanceFor(
@@ -332,7 +332,7 @@ export async function deployWithoutChanges(
       sources !== 'same' ||
       recordRewritten ||
       conditionVerdictsChanged ||
-      outputsChanged ||
+      outputsMoved ||
       exportSetChanged ||
       skippedOutputsChanged ||
       supersededChanged ||
@@ -355,7 +355,7 @@ export async function deployWithoutChanges(
           ...orphansCarriedFrom(currentState),
           ...stackInstanceIdCarriedFrom(currentState),
           ...supersededJournalSegmentsField(engine.journalSegmentsAtStart),
-          outputs: (outputsChanged || sources !== 'same'
+          outputs: (outputsMoved || sources !== 'same'
             ? outputsToPersist
             : persistedOutputs) as Record<string, string>,
           ...(exportNamesToPersist === undefined
@@ -388,9 +388,9 @@ export async function deployWithoutChanges(
         const outputsHoldCredential = containsCreateOnlyCredential(
           JSON.stringify(persistedOutputs ?? {})
         );
-        if (outputsChanged || exportSetChanged || outputsHoldCredential) {
+        if (outputsMoved || exportSetChanged || outputsHoldCredential) {
           persistedOutputs = refreshedState.outputs;
-          if (outputsChanged) {
+          if (outputsMoved) {
             engine.logger.info('Persisted Outputs-only change (no resource diff).');
           } else {
             engine.logger.debug(

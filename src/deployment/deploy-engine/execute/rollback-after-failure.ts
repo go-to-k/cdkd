@@ -27,7 +27,7 @@ import type { SettledNestedRows } from '../../nested-child-journal.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import type { RolledBackCreate } from '../../../state/name-generation.js';
 import { owesSecret, secretResendOf } from '../../secret-resends.js';
-import { returnsOtherText } from '../../secret-redaction/moved-source-reads.js';
+import { returnsOtherText } from '../../moved-source-reads.js';
 import { settleChildOutputGenerations } from '../output-generations.js';
 import {
   leavesHiddenMoves,
@@ -410,7 +410,7 @@ export async function rollbackFailedDeploy(
     await engine.stateBackend.saveState(
       stackName,
       engine.stackRegion,
-      engine.withParentInfo(postRollbackState(), rollbackSteps?.reverts),
+      engine.withParentInfo(postRollbackState()),
       {
         ...(currentEtag !== undefined && { expectedEtag: currentEtag }),
       }
@@ -444,7 +444,7 @@ export async function rollbackFailedDeploy(
         engine.stateBackend,
         stackName,
         engine.stackRegion,
-        engine.withParentInfo(postRollbackState(), rollbackSteps?.reverts)
+        engine.withParentInfo(postRollbackState())
       );
       engine.logger.debug('State saved after deployment failure (retry succeeded)');
       if (autoRollbackClean) {

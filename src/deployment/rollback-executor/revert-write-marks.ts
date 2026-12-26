@@ -143,6 +143,7 @@ export class RevertWriteMarks {
       const lost = (this.marked.get(logicalId) ?? []).filter(
         (key) =>
           holdsMaskLeaf(record?.properties?.[key]) &&
+          (this.nested.size > 0 || !record!.noEchoLeaves?.some((path) => path[0] === key)) &&
           !maskedSourcesOf(record!).some(({ path }) => path[0] === 'properties' && path[1] === key)
       );
       if (record === undefined || lost.length === 0) continue;

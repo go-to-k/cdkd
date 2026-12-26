@@ -2,6 +2,8 @@ import { referenceTokensIn } from '../reference-provenance-record.js';
 import {
   markThroughParameter,
   recordReferenceProvenanceEntry,
+  isGivenNow,
+  noteGivenNow,
 } from '../secret-redaction/reference-provenance.js';
 import {
   inheritedPseudoValue,
@@ -89,6 +91,7 @@ export function recordInheritedParameterSecrets(
       const held = context.passedParameterClasses?.get(parameterName) === 'held';
       recordReferenceProvenanceEntry(recorded, token, parentEntry, held ? 'literal' : 'read');
       if (parentEntry.throughParameter === true) markThroughParameter(recorded, token);
+      noteGivenNow(recorded, token, isGivenNow(inherited, token));
     }
     recordInheritedParameterRead(recorded, inherited, parameterName);
     if (mirror) recordInheritedParameterRead(mirror, inherited, parameterName);

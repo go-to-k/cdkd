@@ -2,6 +2,7 @@
 // is loading.
 export { maskedRecordRemedyFor } from './masking/remedy.js';
 import { DeployEngine, EMPTY_SECRETS } from '../deploy-engine.js';
+import type { RevertWriteMarks } from '../rollback-executor/revert-write-marks.js';
 import type { OutputGenerations } from './output-generations.js';
 import type { SecretMove, SentVerdict } from './sent-verdicts.js';
 import type { ChildTemplateLoader, parameterInputsFor } from '../masked-property-fingerprints.js';
@@ -98,6 +99,8 @@ export class SecretsRunState {
   provenHeldKeys = new Map<string, ReadonlySet<string>>();
   /** Per resource, the masked keys whose mark every save of this run writes: not put back, or not sent. */
   unrevertedReaders = new Map<string, ReadonlyMap<string, SecretResend>>();
+  /** The reverts of this run's own rollback. */
+  reverts?: Pick<RevertWriteMarks, 'reported'>;
   /** Resources whose update AWS refused: they hold the secrets from before. */
   refusedByAws = new Set<string>();
   /** An update failed that AWS may have applied. */

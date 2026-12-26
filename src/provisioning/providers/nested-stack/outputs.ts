@@ -2,7 +2,10 @@ import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-sec
 import type { NestedStackProvider } from '../nested-stack-provider.js';
 import { getCurrentResourceSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { secretNamedAttributeNamesOf } from '../../../deployment/secret-name-needles.js';
-import { recordReferenceProvenanceEntry } from '../../../deployment/secret-redaction/reference-provenance.js';
+import {
+  noteGivenNow,
+  recordReferenceProvenanceEntry,
+} from '../../../deployment/secret-redaction/reference-provenance.js';
 import { outputReferenceProvenanceOf } from '../../../deployment/reference-provenance-record.js';
 import { refuseMalformedNestedChildOutputs } from '../../../state/malformed-resources-bag.js';
 import type { NestedStackProviderContext } from '../../nested-stack-context.js';
@@ -68,6 +71,7 @@ export async function readChildOutputsAsAttributes(
       if (entries === undefined) continue;
       for (const [token, entry] of Object.entries(entries)) {
         recordReferenceProvenanceEntry(rowSecrets, token, entry, 'read');
+        noteGivenNow(rowSecrets, token, entry.throughParameter === true);
       }
     }
   }

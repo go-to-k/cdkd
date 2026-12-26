@@ -3,6 +3,7 @@ import {
   provenAttributeMove,
   unreadVersions,
 } from '../../secret-redaction/masked-sources.js';
+import { noteSentVerdict } from '../sent-verdicts.js';
 import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
 import { valueAtCoordinate } from '../../secret-redaction.js';
 import { withAddedMasksListed } from '../../secret-redaction/derived-secret-leaves.js';
@@ -233,6 +234,16 @@ export async function provisionCreateUpdateNode(
         engine.secretsRun.attributeMoves.set(logicalId, (attribute) =>
           provenAttributeMove(before, now, attribute, secrets)
         );
+      }
+      if (before === undefined && now !== undefined) {
+        // Its readers were built from a resource that the state no longer names.
+        const readBefore = Object.values(engine.healBaseline).some((record) =>
+          record.dependencies?.includes(logicalId)
+        );
+        if (readBefore) {
+          noteSentVerdict(engine, logicalId, new Map(), true);
+          engine.secretsRun.attributeMoves.set(logicalId, () => 'unknown');
+        }
       }
       noteOwedReaders(engine, logicalId, change, replaced, newResources, template, conditions);
       if (!replaced)

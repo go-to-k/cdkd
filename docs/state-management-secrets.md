@@ -51,7 +51,8 @@ which piece was cut from it. It never holds the value or a hash of it. The
 reader gets the value of that version, which is the one the resource it reads
 holds. After you rotate a secret, a reader that spells the reference itself
 receives today's value when it is sent. A deploy that has nothing to send reads
-no secret for this.
+a secret for this only where an output of the stack, or of a nested stack, is
+built from the value.
 
 Where the record holds a reference and cdkd cannot confirm that the resource
 still holds the value the reference gives now, cdkd does not send the text of

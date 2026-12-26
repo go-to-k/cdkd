@@ -1,10 +1,17 @@
-import type { ReferenceProvenance, ResourceState } from '../../types/state.js';
-import type { MaskedSource } from '../../types/state/resource-state.js';
-import { eachAttributeRead } from '../nested-output-reads.js';
-import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
-import { maskedSourcesOf, sourceOf } from './masked-sources.js';
-import { SECRET_MASK, type RecordedSecretValues } from './pairs.js';
-import { dynamicReferenceSpans } from './redact-path/reference-tokens.js';
+import type { ReferenceProvenance, ResourceState } from '../types/state.js';
+import type { MaskedSource } from '../types/state/resource-state.js';
+import { eachAttributeRead } from './nested-output-reads.js';
+import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
+import {
+  comparableSourcesOf,
+  maskedTextFits,
+  type MaskedReference,
+  maskedSourcesOf,
+  sourceOf,
+} from './secret-redaction/masked-sources.js';
+import { SECRET_MASK, type RecordedSecretValues } from './secret-redaction/pairs.js';
+import { isGivenNow } from './secret-redaction/reference-provenance.js';
+import { dynamicReferenceSpans } from './secret-redaction/redact-path/reference-tokens.js';
 
 /** Text and secrets in a row: no two texts side by side, and no row inside a row. */
 type Parts = readonly MaskedSource[];
@@ -51,18 +58,21 @@ export function holdsParts(outer: Parts, inner: Parts): boolean {
   });
 }
 
-/** Whether the value recorded for the property `key` was not built from what `outputs` hold now. */
-export function readsMovedSource(
-  record: { maskedSources?: unknown },
-  key: string,
-  outputs: readonly MaskedSource[]
-): boolean {
-  const read = maskedSourcesOf(record).filter(
-    ({ path }) => path[0] === 'properties' && path[1] === key
-  );
-  if (read.length === 0) return false;
-  const recorded = read.map(({ source }) => partsOf(source));
-  return outputs.some((source) => !recorded.some((held) => holdsParts(held, partsOf(source))));
+/**
+ * For a reference that the template of a stack above spells out: a parameter passes the value of
+ * today, and a rotation alone sends nothing.
+ */
+const GIVEN_NOW = '';
+
+function withReferences(
+  source: MaskedSource,
+  of: (reference: MaskedReference) => MaskedReference
+): MaskedSource {
+  if (typeof source === 'string') return source;
+  if (Array.isArray(source)) return source.map((part: MaskedSource) => withReferences(part, of));
+  if ('base64' in source) return { base64: withReferences(source.base64, of) };
+  if ('cut' in source) return { ...source, of: withReferences(source.of, of) };
+  return of(source as MaskedReference);
 }
 
 type Records = Readonly<Record<string, ResourceState>>;
@@ -73,6 +83,12 @@ export interface ReadInputs {
   parameters?: ReadonlyMap<string, MaskedSource>;
   /** Those of them that the template value reads. */
   names?: ReadonlySet<string>;
+  /** Gives a reference the template spells out its version; without it such text is not built. */
+  versionOf?: (ref: string) => ReferenceProvenance;
+  /** What each read of another stack gives, by the text of its node. */
+  outputs?: ReadonlyMap<string, readonly MaskedSource[]>;
+  /** For a comparison: which references of an output have no version of their own to compare. */
+  marksGiven?: true;
 }
 
 /** What a text that shows its references is built from, or `undefined` without their versions. */
@@ -112,6 +128,20 @@ export function attributeParts(records: Records, target: string, name: string): 
   return referenceParts(value, record.referenceProvenance);
 }
 
+/** As `attributeParts`, for a value that a template reads. */
+function readParts(inputs: ReadInputs, target: string, name: string): Parts | undefined {
+  const parts = attributeParts(inputs.records, target, name);
+  const record = inputs.records[target];
+  if (!inputs.marksGiven || record?.resourceType !== 'AWS::CloudFormation::Stack') return parts;
+  return parts?.map((part) =>
+    withReferences(part, (reference) =>
+      record.referenceProvenance?.[reference.ref]?.throughParameter === true
+        ? { ...reference, version: GIVEN_NOW }
+        : reference
+    )
+  );
+}
+
 /** What each secret text in the property `key` is built from, where the record says. */
 export function propertyParts(record: ResourceState, key: string): Parts[] {
   const out: Array<Parts | undefined> = maskedSourcesOf(record)
@@ -145,7 +175,19 @@ function cutParts(parts: Parts, delimiter: string, index: number): Parts | undef
 
 /** What the template value `node` gives, or `undefined` for one that only the resolver knows. */
 export function builtParts(node: unknown, inputs: ReadInputs): Parts | undefined {
-  if (typeof node === 'string') return node.includes('{{resolve:') ? undefined : partsOf(node);
+  if (typeof node === 'string') {
+    if (!node.includes('{{resolve:')) return partsOf(node);
+    if (inputs.versionOf === undefined) return undefined;
+    const tokens = dynamicReferenceSpans(node).map(({ start, end }) => node.slice(start, end));
+    // A reference put together from several texts is not seen here.
+    if (tokens.reduce((rest, token) => rest.replace(token, ''), node).includes('{{resolve:')) {
+      return undefined;
+    }
+    return referenceParts(
+      node,
+      Object.fromEntries(tokens.map((token) => [token, inputs.versionOf!(token)]))
+    );
+  }
   if (typeof node === 'number' || typeof node === 'boolean') return [String(node)];
   if (typeof node !== 'object' || node === null) return undefined;
   const name = dispatchedIntrinsicKeyOf(node);
@@ -158,11 +200,13 @@ export function builtParts(node: unknown, inputs: ReadInputs): Parts | undefined
   if (name === 'Fn::GetAtt') {
     const read: Array<Parts | undefined> = [];
     eachAttributeRead(node, (target, attribute) => {
-      read.push(
-        attribute === undefined ? undefined : attributeParts(inputs.records, target, attribute)
-      );
+      read.push(attribute === undefined ? undefined : readParts(inputs, target, attribute));
     });
     return read[0];
+  }
+  if (name === 'Fn::ImportValue' || name === 'Fn::GetStackOutput') {
+    const read = inputs.outputs?.get(JSON.stringify(node));
+    return read?.length === 1 ? partsOf(read[0]!) : undefined;
   }
   if (name === 'Fn::Base64') {
     const of = builtParts(operand, inputs);
@@ -216,6 +260,59 @@ function publicTextMoved(node: unknown, recorded: unknown, inputs: ReadInputs): 
 }
 
 /**
+ * Whether what `template` builds, or else the secrets it reads, prove that the property `key` was
+ * built from another value.
+ */
+function movedByTemplate(
+  record: ResourceState,
+  key: string,
+  template: unknown,
+  read: readonly MaskedSource[],
+  inputs: ReadInputs
+): boolean {
+  const own = comparableSourcesOf(record).filter(
+    ({ path }) => path[0] === 'properties' && path[1] === key
+  );
+  const refsOf = (secrets: ReadonlySet<string>): string[][] =>
+    [...secrets].map((secret) => JSON.parse(secret) as string[]);
+  const recorded = refsOf(secretsRead(own.map(({ source }) => source)));
+  const versionOf = (token: string): ReferenceProvenance => {
+    const [, version, region] = recorded.find(([ref]) => ref === token) ?? [token, 'not read'];
+    return { versions: [version!], ...(typeof region === 'string' && { region }) };
+  };
+  // Any version of a reference given now is the one recorded.
+  const settled = (source: MaskedSource): MaskedSource =>
+    withReferences(source, (reference) => {
+      if (reference.version !== GIVEN_NOW) return reference;
+      const held = recorded.find(
+        ([ref, , region]) => ref === reference.ref && (region ?? undefined) === reference.region
+      );
+      return held === undefined ? reference : { ...reference, version: held[1]! };
+    });
+  const parameters =
+    inputs.parameters &&
+    new Map([...inputs.parameters].map(([name, source]) => [name, settled(source)]));
+  return own.some(({ path, source }) => {
+    let node = template;
+    for (const step of path.slice(2)) {
+      const inside = typeof node === 'object' && node !== null ? node : {};
+      node = dispatchedIntrinsicKeyOf(inside)
+        ? undefined
+        : (inside as Record<string | number, unknown>)[step];
+    }
+    const built = builtParts(node, { ...inputs, ...(parameters && { parameters }), versionOf });
+    if (built !== undefined) {
+      return movedParts(built.map(settled), partsOf(source), splitsText(node));
+    }
+    const reads = secretsRead(read.map(settled));
+    const text = JSON.stringify(template);
+    return refsOf(secretsRead(source)).some(
+      (secret) => !reads.has(JSON.stringify(secret)) && !text.includes(secret[0]!)
+    );
+  });
+}
+
+/**
  * Whether the property `key` was built from another value than its template reads now, as after a
  * rollback whose handler returned other text around the same secret. Two masks look alike; what
  * they are built from does not.
@@ -224,19 +321,21 @@ export function readsMovedInput(
   record: ResourceState,
   key: string,
   template: unknown,
-  inputs: ReadInputs
+  given: ReadInputs
 ): boolean {
+  const inputs: ReadInputs = { ...given, marksGiven: true };
   const read: MaskedSource[] = [...(inputs.names ?? [])].flatMap((name) => {
     const source = inputs.parameters?.get(name);
     return source === undefined ? [] : [source];
   });
   eachAttributeRead(template, (target, attribute) => {
-    const parts = attribute && attributeParts(inputs.records, target, attribute);
+    const parts = attribute && readParts(inputs, target, attribute);
     if (parts && holdsSecretPart(parts)) read.push([...parts]);
   });
+  read.push(...[...(inputs.outputs?.values() ?? [])].flat());
   if (read.length === 0) return false;
   return (
-    readsMovedSource(record, key, read) ||
+    movedByTemplate(record, key, template, read, inputs) ||
     publicTextMoved(template, record.properties?.[key], inputs)
   );
 }
@@ -267,6 +366,24 @@ export function returnsOtherText(
   });
 }
 
+/** Each `Fn::ImportValue` and `Fn::GetStackOutput` in the template value. */
+export function crossStackNodes(
+  value: unknown,
+  into: Record<string, unknown>[] = []
+): Record<string, unknown>[] {
+  if (Array.isArray(value)) {
+    for (const item of value) crossStackNodes(item, into);
+    return into;
+  }
+  if (value === null || typeof value !== 'object') return into;
+  const keys = Object.keys(value);
+  if (keys.length === 1 && (keys[0] === 'Fn::ImportValue' || keys[0] === 'Fn::GetStackOutput')) {
+    into.push(value as Record<string, unknown>);
+  }
+  for (const item of Object.values(value)) crossStackNodes(item, into);
+  return into;
+}
+
 /** What each parameter that a parent passed a secret in is built from, as this run knows it. */
 export function parameterSourcesOf(
   values: Readonly<Record<string, unknown>>,
@@ -276,10 +393,69 @@ export function parameterSourcesOf(
   if (inherited === undefined) return out;
   for (const [name, value] of Object.entries(values)) {
     const source = typeof value === 'string' ? sourceOf(value, inherited) : undefined;
-    if (source !== undefined && typeof source !== 'string') out.set(name, source);
+    if (source === undefined || typeof source === 'string') continue;
+    out.set(
+      name,
+      withReferences(source, (reference) =>
+        isGivenNow(inherited, reference.ref) ? { ...reference, version: GIVEN_NOW } : reference
+      )
+    );
   }
   return out;
 }
+
+/**
+ * Whether two recipes are proven to give different values. One value can be written in more than
+ * one way (a secret, its pieces with the delimiter between them, a cut of a longer text), so a
+ * recipe that only looks different proves nothing.
+ */
+export function movedParts(
+  now: Parts,
+  held: Parts,
+  /** The template cuts the value itself: of a secret without the delimiter, a cut is the whole. */
+  cuts = false
+): boolean {
+  if (JSON.stringify(now) === JSON.stringify(held)) return false;
+  const [had, reads, whole] = [secretsRead(held), secretsRead(now), secretsRead(now.filter(sure))];
+  if ([...had].some((read) => !reads.has(read))) return true;
+  // The text a record withholds may be a secret too short to name.
+  const withheld = JSON.stringify([now, held]).includes(SECRET_MASK);
+  if (!withheld && [...whole].some((read) => !had.has(read))) return true;
+  if (now.length !== held.length) return !withheld && !holdsCut(now) && !holdsCut(held);
+  let otherText = false;
+  let undecided = false;
+  now.forEach((part, at) => {
+    const other = held[at]!;
+    if (JSON.stringify(part) === JSON.stringify(other)) return;
+    // `***` stands for text that a record withholds.
+    if (isText(part) && isText(other)) otherText ||= !maskedTextFits(other, part);
+    else if (hasKey(part, 'base64') && hasKey(other, 'base64')) {
+      if (movedParts(partsOf(part.base64), partsOf(other.base64), cuts)) otherText = true;
+      else undecided = true;
+    } else if (!holdsCut([part]) && !holdsCut([other])) otherText = true;
+    else if (!cuts && JSON.stringify(uncut(part)) === JSON.stringify(uncut(other))) {
+      otherText = true;
+    } else undecided = true;
+  });
+  return otherText && !undecided;
+}
+
+const hasKey = <K extends 'base64' | 'cut'>(
+  part: MaskedSource,
+  key: K
+): part is Extract<MaskedSource, Record<K, unknown>> =>
+  !isText(part) && !Array.isArray(part) && key in part;
+
+const holdsCut = (parts: Parts): boolean => JSON.stringify(parts).includes('"cut":');
+
+/** What a cut is taken of; anything else stands for itself. */
+const uncut = (part: MaskedSource): Parts => (hasKey(part, 'cut') ? partsOf(part.of) : [part]);
+
+/** Whether the value surely holds each secret of `part`: a cut of a longer text may leave one out. */
+const sure = (part: MaskedSource): boolean => !hasKey(part, 'cut') || partsOf(part.of).length === 1;
+
+export const splitsText = (node: unknown): boolean =>
+  (JSON.stringify(node) ?? '').includes('"Fn::Split"');
 
 /** The secrets that `source` is built from, each with its version. */
 export function secretsRead(
@@ -306,7 +482,7 @@ export function passedSourcesOf(
   const out = new Map<string, MaskedSource>();
   if (values === null || typeof values !== 'object') return out;
   for (const [name, value] of Object.entries(values)) {
-    const parts = builtParts(value, inputs);
+    const parts = builtParts(value, { ...inputs, marksGiven: true });
     if (parts !== undefined && holdsSecretPart(parts)) out.set(name, [...parts]);
   }
   return out;

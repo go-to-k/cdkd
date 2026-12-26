@@ -504,12 +504,15 @@ function notePublicPieces(
   const echo = secretEchoOf(secrets, source);
   if ((echo === undefined && read.length === 0) || read.includes(undefined)) return;
   const spans: { start: number; end: number; cut: boolean }[] = [];
-  for (const value of new Set([...(echo?.derived ?? []), ...(echo?.whole ?? []), ...read])) {
+  // The attribute may hold an earlier version than the one the reference has now.
+  const held = [...(echo?.derived ?? []), ...(echo?.whole ?? []), ...read, ...secrets.keys()];
+  for (const value of new Set(held)) {
     if (value === undefined || value === '') continue;
     for (let at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + 1)) {
       spans.push({ start: at, end: at + value.length, cut: value.includes(delimiter) });
     }
   }
+  if (spans.length === 0) return;
   let start = 0;
   publicPieces.set(pieces, {
     pieces: pieces.map((piece) => {

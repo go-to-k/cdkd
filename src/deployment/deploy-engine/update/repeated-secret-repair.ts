@@ -173,9 +173,14 @@ export function stampRepairedKeys(
   record: ResourceState,
   keys: ReadonlySet<string>,
   templateProps: Record<string, unknown>,
-  inputs: Readonly<Record<string, string>>
+  inputs: Readonly<Record<string, string>>,
+  /** The save masks these. */
+  newlyHidden: readonly string[] = []
 ): void {
-  const masked = [...keys].filter((key) => holdsMaskLeaf(record.properties[key]));
+  const masked = [
+    ...[...keys].filter((key) => holdsMaskLeaf(record.properties[key])),
+    ...newlyHidden,
+  ];
   if (masked.length === 0) return;
   const stamped = withRebaselinedFingerprints(
     {

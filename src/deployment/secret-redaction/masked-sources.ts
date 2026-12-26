@@ -244,6 +244,18 @@ export function noteResolvedText(
 
 /** What rebuilds `text`, or `undefined` where a part of it may be a secret without a source. */
 export function sourceOf(text: string, secrets: RecordedSecretValues): MaskedSource | undefined {
+  const source = comparableSourceOf(text, secrets);
+  return source !== undefined && isWithheld(source) ? undefined : source;
+}
+
+/**
+ * The same with `***` for public text that may hold a part of a secret. It rebuilds nothing; it
+ * still tells one version of a secret from another.
+ */
+export function comparableSourceOf(
+  text: string,
+  secrets: RecordedSecretValues
+): MaskedSource | undefined {
   const known = sources.get(text);
   if (known !== undefined) return known;
   if (text.includes(SECRET_MASK)) return undefined;
@@ -274,10 +286,18 @@ export function sourceOf(text: string, secrets: RecordedSecretValues): MaskedSou
   }
   flush();
   if (parts.every((part) => typeof part === 'string')) return undefined;
-  const literals = parts.filter((part) => typeof part === 'string');
-  if (literals.some((part) => doubtful(part, whole, secrets))) return undefined;
-  return parts.length === 1 ? parts[0] : parts;
+  const shown = parts.map((part) =>
+    typeof part === 'string' && doubtful(part, whole, secrets) ? SECRET_MASK : part
+  );
+  return shown.length === 1 ? shown[0] : shown;
 }
+
+const isWithheld = (source: MaskedSource): boolean => {
+  if (typeof source === 'string') return source.includes(SECRET_MASK);
+  if (Array.isArray(source)) return source.some(isWithheld);
+  if ('base64' in source) return isWithheld(source.base64);
+  return 'cut' in source && isWithheld(source.of);
+};
 
 /** Call for the outputs of a nested stack: the stack above records them, and knows no source. */
 export function noteComposedSources(value: unknown, secrets: RecordedSecretValues): void {
@@ -441,7 +461,7 @@ export function withMaskedSources<T extends Attributed>(
       typeof value === 'string' && (value.includes(SECRET_MASK) || isMixedText(value))
         ? [raw, earlier]
             .filter((record) => valueAt(record, path) === value)
-            .flatMap((record) => maskedSourcesOf(record))
+            .flatMap((record) => comparableSourcesOf(record))
             .find((entry) => samePath(entry.path, path))?.source
         : undefined;
     const referenced =
@@ -450,7 +470,11 @@ export function withMaskedSources<T extends Attributed>(
         : undefined;
     const known =
       carried ?? referenced ?? (typeof value === 'string' ? sourceOf(value, secrets) : undefined);
-    const source = known ?? (typeof value === 'string' ? publicCuts.get(value) : undefined);
+    const source =
+      known ??
+      (typeof value === 'string'
+        ? (publicCuts.get(value) ?? comparableSourceOf(value, secrets))
+        : undefined);
     if (source === undefined) continue;
     if (typeof value === 'string' && known !== undefined && !carried && !referenced) {
       noteSecretSource(value, source);
@@ -470,7 +494,7 @@ type OutputBag = {
 const asAttributes = ({ outputs, outputMaskedSources }: OutputBag): Attributed => ({
   attributes: outputs,
   ...(outputMaskedSources !== undefined && {
-    maskedSources: maskedSourcesOf({ maskedSources: outputMaskedSources }).map(
+    maskedSources: comparableSourcesOf({ maskedSources: outputMaskedSources }).map(
       ({ path, source }) => ({ path: ['attributes', ...path], source })
     ),
   }),
@@ -526,7 +550,15 @@ function isMaskedSource(value: unknown): value is MaskedSource {
   );
 }
 
+/** What rebuilds the masked texts of `record`. */
 export function maskedSourcesOf(record: { maskedSources?: unknown }): readonly MaskedLeafSource[] {
+  return comparableSourcesOf(record).filter(({ source }) => !isWithheld(source));
+}
+
+/** With those that rebuild nothing: they only tell whether a value moved. */
+export function comparableSourcesOf(record: {
+  maskedSources?: unknown;
+}): readonly MaskedLeafSource[] {
   const field = record.maskedSources;
   if (!Array.isArray(field)) return [];
   return (field as unknown[]).filter(

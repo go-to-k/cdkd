@@ -14,11 +14,8 @@ import { dispatchedIntrinsicKeyOf } from '../../deployment/secret-redaction/disp
 import { valueMentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { splitValueResolvesReferences } from '../../deployment/intrinsic-resolver/string-functions.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
-import {
-  builtParts,
-  propertyParts,
-  holdsSecretPart,
-} from '../../deployment/secret-redaction/moved-source-reads.js';
+import { builtParts, propertyParts, holdsSecretPart } from '../../deployment/moved-source-reads.js';
+import { comparableSourcesOf } from '../../deployment/secret-redaction/masked-sources.js';
 import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import { readsAcrossStacks } from '../read-provenance-promotion.js';
 import type { IntrinsicResolveFn } from './shared.js';
@@ -196,7 +193,10 @@ export function comparesByParts(
   conditions: Readonly<Record<string, boolean>> | undefined,
   records: Readonly<Record<string, ResourceState>>
 ): boolean {
-  if (propertyParts(record, key).length === 0) return false;
+  const compared = comparableSourcesOf(record).some(
+    ({ path }) => path[0] === 'properties' && path[1] === key
+  );
+  if (!compared && propertyParts(record, key).length === 0) return false;
   if (maskedPropertyFingerprintsOf(record).get(key) !== maskedPropertyFingerprint(template)) {
     return false;
   }

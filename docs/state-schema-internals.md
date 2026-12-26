@@ -2437,12 +2437,13 @@ How to build each text the record stores as `***` again, where a
 with the secret version it was read at (and its region), a piece cut from a
 source (`cut`), its Base64 (`base64`), or a list of these in a row. It never
 holds a secret or a digest of one: public text is stored only when no secret
-the run knows, nor a part of 4 characters or an encoding of one, is in it, and
-otherwise the entry is left out. An older record gets the entries with the save
-that masks it. A deploy reads them only for a reader it has to send, resolves
-the reference at that version and registers the result as a secret. A missing
-entry means that nothing rebuilds the value, and the reader is refused or named
-as before. An older cdkd ignores the field.
+the run knows, nor a part of 4 characters or an encoding of one, is in it.
+Other text is stored as `***`: such an entry rebuilds nothing and only shows
+whether the value was built from other text or another version. An older record
+gets the entries with the save that masks it. A deploy reads them only for a
+reader it has to send, resolves the reference at that version and registers the
+result as a secret. A missing entry means that nothing rebuilds the value, and
+the reader is refused or named as before. An older cdkd ignores the field.
 
 `outputMaskedSources` on the stack is the same for `outputs`: its `path` starts
 with the output or export name. A stack that reads the output with

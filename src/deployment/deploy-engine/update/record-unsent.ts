@@ -32,6 +32,8 @@ export interface UnsentUpdate {
   desiredProps: Record<string, unknown>;
   /** Properties written another way that hold the value sent before. */
   sentAgain: ReadonlySet<string>;
+  /** Recorded in the clear until now: the save masks them. */
+  newlyHidden: readonly string[];
   provenanceUnchanged: Parameters<typeof withRefreshedReadVersions>[1];
   judgedSplits: Parameters<typeof withSplitTextRecorded>[1];
 }
@@ -48,14 +50,15 @@ export function recordUnsentUpdate(
   if (provenanceUnchanged.length > 0) {
     stateResources[logicalId] = withRefreshedReadVersions(now(), provenanceUnchanged);
   }
-  if (unsent.sentAgain.size > 0) {
+  if (unsent.sentAgain.size + unsent.newlyHidden.length > 0) {
     // Else the next comparison finds the property written another way again.
     const stamped = { ...now() };
     stampRepairedKeys(
       stamped,
       unsent.sentAgain,
       unsent.desiredProps,
-      engine.secretsRun.perResourceInputFingerprints.get(logicalId) ?? {}
+      engine.secretsRun.perResourceInputFingerprints.get(logicalId) ?? {},
+      unsent.newlyHidden
     );
     const spelled = engine.secretsRun.perResourceSpelledFingerprints.get(logicalId);
     stateResources[logicalId] =

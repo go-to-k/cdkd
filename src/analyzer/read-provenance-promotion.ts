@@ -9,11 +9,8 @@ import { asGivenNow } from '../deployment/intrinsic-resolver/recorded-reference-
 import { NESTED_STACK_RESOURCE_TYPE } from '../deployment/secret-redaction/nested-stack/parameter-tables.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import { takenFnIfArms } from '../deployment/recreate-target-readers.js';
-import { maskedSourcesOf } from '../deployment/secret-redaction/masked-sources.js';
-import {
-  readsMovedInput,
-  readsMovedSource,
-} from '../deployment/secret-redaction/moved-source-reads.js';
+import { comparableSourcesOf } from '../deployment/secret-redaction/masked-sources.js';
+import { crossStackNodes, readsMovedInput } from '../deployment/moved-source-reads.js';
 import { TemplateParser } from './template-parser.js';
 
 export interface ReadProvenanceSources {
@@ -102,7 +99,7 @@ export async function readProvenancePromotions(args: {
       ? records[logicalId]
       : undefined;
     const readVersions = recordedReadVersions(record);
-    const masked = record !== undefined && maskedSourcesOf(record).length > 0;
+    const masked = record !== undefined && comparableSourcesOf(record).length > 0;
     const respelled = sources?.respelledMoves?.get(logicalId);
     if (readVersions === undefined && !masked && !hidesInput && !respelled) continue;
     const resource = Object.hasOwn(desiredTemplate.Resources, logicalId)
@@ -123,29 +120,26 @@ export async function readProvenancePromotions(args: {
     if (reads.length === 0) continue;
 
     const keys: ReadProvenancePromotion['keys'] = [];
-    for (const { key, value, resources: upstreams, parameters } of hidesInput && record
+    for (const { key, value, resources: upstreams, parameters, crossStack } of hidesInput && record
       ? reads
       : []) {
-      if (upstreams.length === 0 && !parameters) continue;
+      const outputsOf = crossStack && masked ? sources?.maskedOutputs : undefined;
+      if (upstreams.length === 0 && !parameters && !outputsOf) continue;
       const taken = takenFnIfArms(value, args.conditions ?? {});
       const names = new Set(
         [...parser.extractReferences(taken)].filter((name) => passed.has(name))
       );
       const inDoubt = sources?.parametersInDoubt === true && names.size > 0;
-      const inputs = { records, parameters: passed, names };
+      const outputs = new Map<string, readonly MaskedSource[]>();
+      for (const node of outputsOf ? crossStackNodes(taken) : []) {
+        outputs.set(JSON.stringify(node), await outputsOf!(node));
+      }
+      const inputs = { records, parameters: passed, names, outputs };
       if (inDoubt || readsMovedInput(record!, key, taken, inputs)) keys.push({ key, upstreams });
     }
     for (const { key, resources: upstreams } of respelled ? reads : []) {
       if (respelled!.has(key) && !keys.some((found) => found.key === key)) {
         keys.push({ key, upstreams });
-      }
-    }
-    if (masked && sources?.maskedOutputs !== undefined) {
-      for (const { key, value, crossStack } of reads) {
-        if (!crossStack || keys.some((found) => found.key === key)) continue;
-        if (readsMovedSource(record, key, await sources.maskedOutputs(value))) {
-          keys.push({ key, upstreams: [] });
-        }
       }
     }
 

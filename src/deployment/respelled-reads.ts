@@ -15,9 +15,9 @@ import { referenceTokensIn, withReferenceProvenance } from './reference-provenan
 import { redactForState, SECRET_MASK, type RecordedSecretValues } from './secret-redaction.js';
 import { withSecretResends } from './secret-resends.js';
 import {
+  comparableSourceOf,
   maskedSourcesOf,
   rebuildableLeaves,
-  sourceOf,
   withMaskedSources,
 } from './secret-redaction/masked-sources.js';
 import {
@@ -26,7 +26,9 @@ import {
   holdsSecretPart,
   propertyParts,
   secretsRead,
-} from './secret-redaction/moved-source-reads.js';
+} from './moved-source-reads.js';
+import { withAddedMasksListed } from './secret-redaction/derived-secret-leaves.js';
+import { MIN_NEEDLE_LENGTH } from './secret-redaction/rules.js';
 import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
 import { resolvedPlaintextOf } from './secret-redaction/pairs.js';
 import { tokenVersionKept } from './deploy-engine/update/legacy-spelling.js';
@@ -183,7 +185,7 @@ async function compare(
     secretsIn(now).size > 0 &&
     isDeepStrictEqual(now.value, sentText(input, logicalId, stored, now))
   ) {
-    await respell(input, logicalId, key, node, shown, now);
+    await respell(input, logicalId, key, node, now);
     await nameProducerSources(input, node);
     return 'same';
   }
@@ -194,27 +196,26 @@ async function compare(
     const read = secretsIn(now);
     if ([...wanted].every((secret) => read.has(secret))) return 'moved';
   }
+  // A diff reads no secret to compare with: it lists the reader, and the deploy decides.
+  if (input.read === undefined) return 'other';
   // Text around the secret that differs is a change of its own, and a producer of this stack may
   // be updated by this very run.
   const alike = JSON.stringify(node).includes('"Fn::Split"') || mayStandFor(shown, stored);
   if (!alike || !readsAcrossStacks(node)) return 'other';
   input.warn(
-    safeMsg`${logicalId}: ${key} reads a value that holds a secret. An older cdkd recorded the value itself, and ${
-      input.read === undefined
-        ? 'a diff reads no secret to compare it with: it is shown as unchanged, and `cdkd deploy` compares it'
-        : 'the version of the secret it was built from cannot be read any more, so it is treated as unchanged and not sent. To send the value of today, edit the property in the template'
-    }.`
+    safeMsg`${logicalId}: ${key} reads a value that holds a secret. An older cdkd recorded the value itself, and the version of the secret it was built from cannot be read any more, so it is treated as unchanged and not sent. To send the value of today, edit the property in the template.`
   );
   const record = input.resources[logicalId]!;
-  const next = {
+  const spelled = {
     ...record,
+    ...withoutCopiesOf(record, stored),
     properties: { ...record.properties, [key]: shown },
   } as ResourceState;
+  const next = mentionsMask(shown)
+    ? ((await input.recorded?.(spelled, logicalId, key)) ?? spelled)
+    : spelled;
   // The mark keeps the doubt for the next deploy: the record no longer shows the value sent.
-  input.resources[logicalId] =
-    input.read === undefined
-      ? next
-      : withSecretResends(next, new Map([[key, { move: 'unknown' }]]));
+  input.resources[logicalId] = withSecretResends(next, new Map([[key, { move: 'unknown' }]]));
   return 'same';
 }
 
@@ -247,6 +248,25 @@ async function nameProducerSources(input: RespelledReadsInput, node: unknown): P
   }
 }
 
+/** The read-back of `record`, with each text that repeats one of `stored` masked: nothing reads it. */
+function withoutCopiesOf(record: ResourceState, stored: unknown): Partial<ResourceState> {
+  const texts = new Set<string>();
+  eachText(stored, (text) => {
+    if (!hides(text)) texts.add(text);
+    return text;
+  });
+  const clean = <T>(bag: T): T =>
+    eachText(bag, (text) =>
+      texts.has(text) ||
+      [...texts].some((copy) => copy.length >= MIN_NEEDLE_LENGTH && text.includes(copy))
+        ? SECRET_MASK
+        : text
+    ) as T;
+  return {
+    ...(record.observedProperties && { observedProperties: clean(record.observedProperties) }),
+  };
+}
+
 /** The secrets, each with its version, that the producers' records name. */
 async function producerSecrets(
   { resources, outputSources }: RespelledReadsInput,
@@ -270,7 +290,7 @@ function secretsIn({
   const read = new Set<string>();
   const visit = (leaf: unknown): void => {
     if (typeof leaf === 'string') {
-      const source = sourceOf(leaf, secrets);
+      const source = comparableSourceOf(leaf, secrets);
       if (source !== undefined) for (const secret of secretsRead(source)) read.add(secret);
     } else if (leaf !== null && typeof leaf === 'object') Object.values(leaf).forEach(visit);
   };
@@ -283,7 +303,6 @@ async function respell(
   logicalId: string,
   key: string,
   node: unknown,
-  shown: unknown,
   { value, secrets }: { value: unknown; secrets: RecordedSecretValues }
 ): Promise<void> {
   const record = input.resources[logicalId]!;
@@ -296,40 +315,51 @@ async function respell(
       generation: 'same-generation',
     }
   );
-  // The next plan compares with what the producer shows. No needle finds a short cut.
-  if (typeof shown === 'string' && mentionsMask(shown)) redacted[key] = shown;
-  else if (typeof value === 'string' && !hides(redacted[key]) && sourceOf(value, secrets)) {
-    redacted[key] = SECRET_MASK;
-  }
-  const raw = { ...record, properties: { ...record.properties, [key]: value } } as ResourceState;
-  const holdsSecret = (text: unknown): boolean =>
-    typeof text === 'string' && !hides(text) && secretsIn({ value: text, secrets }).size > 0;
-  // As a run that updates the resource spells it.
-  const hidden = (text: unknown): unknown => {
+  // As a run that updates the resource spells it. No needle finds a short cut.
+  const hidden = (text: string): string => {
     const spelled = redactForState(text, { provenance: 'value-scan', secrets });
-    return hides(spelled) ? spelled : SECRET_MASK;
+    return referenceTokensIn(spelled).size > 0 && !mentionsMask(spelled) ? spelled : SECRET_MASK;
   };
-  const copies = Object.entries((record.attributes ?? {}) as Record<string, unknown>).filter(
-    ([name, text]) => holdsSecret(text) || (name === key && isDeepStrictEqual(text, value))
-  );
-  let next = withMaskedSources(
+  const spelled = eachText(redacted[key], (text, path) => {
+    if (mentionsMask(text)) return SECRET_MASK;
+    const sent = path.reduce<unknown>((at, name) => (at as Record<string, unknown>)[name], value);
+    if (typeof sent !== 'string') return text;
+    // A reference without its version would not say what was sent; the source does.
+    const named = [...referenceTokensIn(text)].every(
+      (token) => passProvenanceFor(secrets, token)?.versions !== undefined
+    );
+    return (!hides(text) || !named) && comparableSourceOf(sent, secrets) ? SECRET_MASK : text;
+  });
+  const raw = { ...record, properties: { ...record.properties, [key]: value } } as ResourceState;
+  const copies = (bag: Record<string, unknown> | undefined): Record<string, unknown> | undefined =>
+    bag &&
+    Object.fromEntries(
+      Object.entries(bag).map(([name, copy]) => [
+        name,
+        name === key && isDeepStrictEqual(copy, value)
+          ? spelled
+          : eachText(copy, (text) =>
+              !hides(text) && secretsIn({ value: text, secrets }).size > 0 ? hidden(text) : text
+            ),
+      ])
+    );
+  let next = withAddedMasksListed(
     raw,
-    {
-      ...raw,
-      properties: { ...record.properties, ...redacted },
-      ...(copies.length > 0 && {
-        attributes: {
-          ...record.attributes,
-          ...Object.fromEntries(
-            copies.map(([name, text]) => [name, name === key ? redacted[key] : hidden(text)])
-          ),
-        },
-      }),
-    } as ResourceState,
-    secrets,
-    record
+    withMaskedSources(
+      raw,
+      {
+        ...raw,
+        properties: { ...record.properties, [key]: spelled },
+        ...(record.attributes && { attributes: copies(record.attributes) }),
+        ...(record.observedProperties && {
+          observedProperties: copies(record.observedProperties),
+        }),
+      } as ResourceState,
+      secrets,
+      record
+    )
   );
-  const tokens = [...referenceTokensIn(redacted)];
+  const tokens = [...referenceTokensIn(spelled)];
   if (tokens.length > 0) {
     const read = tokens.map((token): [string, ReferenceProvenance] => [
       token,
@@ -340,9 +370,25 @@ async function respell(
       ...Object.fromEntries(read),
     });
   }
-  input.resources[logicalId] = mentionsMask(redacted)
+  input.resources[logicalId] = mentionsMask(spelled)
     ? ((await input.recorded?.(next, logicalId, key)) ?? next)
     : next;
+}
+
+/** `value` with each text in it replaced; what has none keeps its identity. */
+function eachText(
+  value: unknown,
+  replace: (text: string, path: readonly string[]) => string,
+  path: readonly string[] = []
+): unknown {
+  if (typeof value === 'string') return replace(value, path);
+  if (value === null || typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item, at) => eachText(item, replace, [...path, String(at)]));
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([name, item]) => [name, eachText(item, replace, [...path, name])])
+  );
 }
 
 /** What the record says was sent, or `undefined` where a reference in it had another version. */

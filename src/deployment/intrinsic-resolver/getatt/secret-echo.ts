@@ -37,6 +37,8 @@ import {
   withDetachedConsumption,
 } from '../../secret-redaction/consumed-references.js';
 import {
+  isGivenNow,
+  noteGivenNow,
   passProvenanceFor,
   recordReferenceProvenanceEntry,
 } from '../../secret-redaction/reference-provenance.js';
@@ -558,6 +560,11 @@ export async function evaluateRecordedSecretEcho(
     if (evaluated !== undefined) {
       const { value, stored, own } = evaluated;
       carryStoredForm(resolver, value, stored, text, own, bag, context, sourceKey);
+      for (const leaf of wholeStringLeavesOf(stored)) {
+        for (const token of dynamicReferenceTokens(leaf)) {
+          noteGivenNow(bag, token, isGivenNow(own, token));
+        }
+      }
       return { value };
     }
   }
@@ -762,9 +769,9 @@ function namesResource(physicalId: unknown, name: string): boolean {
 export function noteServedReferences(recorded: unknown, context: ResolverContext): void {
   const bag = context.recordedSecretValues;
   if (bag === undefined || !valueMentionsDynamicReference(recorded)) return;
-  const whole = [...wholeStringLeavesOf(recorded)].flatMap((leaf) =>
-    dynamicReferenceTokens(leaf).flatMap((token) => resolvedPlaintextOf(bag, token) ?? [])
-  );
+  const tokens = new Set([...wholeStringLeavesOf(recorded)].flatMap(dynamicReferenceTokens));
+  // Every version read: the one it was served with may not be the one the reference has now.
+  const whole = [...bag].flatMap(([text, token]) => (tokens.has(token) ? [text] : []));
   if (whole.length > 0) noteSecretEcho(bag, undefined, whole);
 }
 

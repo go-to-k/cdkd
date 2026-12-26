@@ -56,13 +56,12 @@ import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { eachAttributeRead } from '../nested-output-reads.js';
 import { readsAcrossStacks } from '../../analyzer/read-provenance-promotion.js';
 import {
-  maskedSourcesOf,
+  comparableSourcesOf,
   maskedTextFits,
   outputMaskedSourcesFor,
   withMaskedSources,
   withVersionsOfReplacedText,
 } from '../secret-redaction/masked-sources.js';
-import type { RevertWriteMarks } from '../rollback-executor/revert-write-marks.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
   isSupersededHeldBySameType,
@@ -182,7 +181,7 @@ function newlyHidden(
 ): string[] {
   if (nodes === undefined) return [];
   const sourced = new Set(
-    maskedSourcesOf(stored).flatMap(({ path }) => (path[0] === 'properties' ? [path[1]] : []))
+    comparableSourcesOf(stored).flatMap(({ path }) => (path[0] === 'properties' ? [path[1]] : []))
   );
   return Object.keys(stored.properties ?? {}).filter((key) => {
     if (!mentionsMask(stored.properties?.[key]) || mentionsMask(record.properties?.[key])) {
@@ -190,7 +189,8 @@ function newlyHidden(
     }
     let reads = readsAcrossStacks(nodes[key]);
     eachAttributeRead(nodes[key], () => (reads = true));
-    return reads && !sourced.has(key);
+    // A NoEcho value is compared by its own MAC.
+    return reads && !sourced.has(key) && !stored.noEchoLeaves?.some((path) => path[0] === key);
   });
 }
 
@@ -677,16 +677,12 @@ export function crossStackReadKeyNormalizer(this: DeployEngine): (name: string) 
 }
 
 /** Every `saveState` must wrap its state here: this is where secret plaintext is redacted. */
-/** `reverts` reads the masks, so it follows the redaction. */
-export function withParentInfo(
-  this: DeployEngine,
-  state: StackState,
-  reverts?: Pick<RevertWriteMarks, 'reported'>
-): StackState {
+export function withParentInfo(this: DeployEngine, state: StackState): StackState {
   const masked = timePhaseSync('state saves (every stack)', 'redact for persist', () =>
     this.redactStateForPersist(state)
   );
-  const redacted = reverts?.reported(masked) ?? masked;
+  // This reads the masks, so it follows the redaction.
+  const redacted = this.secretsRun.reverts?.reported(masked) ?? masked;
   if (!this.options.parentStackInfo) return redacted;
   const { parentStack, parentLogicalId, parentRegion } = this.options.parentStackInfo;
   return {

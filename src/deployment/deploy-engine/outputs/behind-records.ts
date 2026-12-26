@@ -1,12 +1,8 @@
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ReferenceProvenance, ResourceState, StackState } from '../../../types/state.js';
 import type { MaskedLeafSource } from '../../../types/state/resource-state.js';
-import { movedParts, publishedParts, type PublishedState } from '../../masked-exports.js';
-import {
-  attributeParts,
-  builtParts,
-  secretsRead,
-} from '../../secret-redaction/moved-source-reads.js';
+import { publishedParts, type PublishedState } from '../../masked-exports.js';
+import { movedParts, attributeParts, builtParts, secretsRead } from '../../moved-source-reads.js';
 import { eachAttributeRead, recordedAttribute } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
 import {

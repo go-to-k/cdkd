@@ -12,28 +12,11 @@ import {
 import type { MaskedSource } from '../types/state/resource-state.js';
 import type { ReadProvenanceSources } from '../analyzer/read-provenance-promotion.js';
 import { rebuildableOutput } from './secret-redaction/masked-sources.js';
-import { holdsSecretPart, referenceParts } from './secret-redaction/moved-source-reads.js';
+import { crossStackNodes, holdsSecretPart, referenceParts } from './moved-source-reads.js';
 import { crossStackSourceKey } from './secret-redaction.js';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-function crossStackNodes(
-  value: unknown,
-  into: Record<string, unknown>[] = []
-): Record<string, unknown>[] {
-  if (Array.isArray(value)) {
-    for (const item of value) crossStackNodes(item, into);
-    return into;
-  }
-  if (!isPlainObject(value)) return into;
-  const keys = Object.keys(value);
-  if (keys.length === 1 && (keys[0] === 'Fn::ImportValue' || keys[0] === 'Fn::GetStackOutput')) {
-    into.push(value);
-  }
-  for (const item of Object.values(value)) crossStackNodes(item, into);
-  return into;
 }
 
 type StateReader = Pick<NonNullable<ResolverContext['stateBackend']>, 'getState'> | undefined;

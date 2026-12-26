@@ -187,6 +187,7 @@ export async function provisionUpdate(
     versionMoveOf,
     rotationOf,
     repairedRepeats,
+    newlyHidden,
     unsettledNames,
     movedAsWritten,
     applyAttributeOnlyUpdate,
@@ -204,9 +205,7 @@ export async function provisionUpdate(
   });
   const readMoveOf = (key: string): SecretMove =>
     secretMoveReadBy(engine, desiredProps[key], conditions) ?? 'same';
-  const readsOther = (key: string): boolean =>
-    readAtOtherVersion(key) || resolved.readsOtherSecret(key);
-  const readsMove = (key: string): boolean => readMoveOf(key) !== 'same' || readsOther(key);
+  const readsMove = (key: string): boolean => readMoveOf(key) !== 'same' || readAtOtherVersion(key);
   // The migration deploy must take the echo readback before the no-change skip below can return.
   if (
     witnessMigrates &&
@@ -249,6 +248,7 @@ export async function provisionUpdate(
     stateResources,
     desiredProps,
     sentAgain: resolved.sentAgain,
+    newlyHidden,
     provenanceUnchanged,
     judgedSplits: splitPieces.judged,
   };
@@ -529,7 +529,7 @@ export async function provisionUpdate(
       }
       const hidden =
         freshLeaves.length === 0 && !nested && !typeChanged && readsMove(pc.path)
-          ? readsOther(pc.path)
+          ? readAtOtherVersion(pc.path)
             ? 'moved'
             : versionMoveOf(pc.path)
           : 'same';

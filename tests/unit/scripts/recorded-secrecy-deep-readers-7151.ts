@@ -41,16 +41,16 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     why: 'a hit lets the key count as moved when what it reads moved, so it is sent; it never unmasks',
   },
   'src/deployment/respelled-reads.ts#compare#mentionsMask(shown)': {
-    count: 1,
-    why: 'a hit lets a record in clear be compared with a producer that is masked now; the answer only masks it or sends it',
+    count: 2,
+    why: 'a hit lets a record in clear be compared with a producer that is masked now, and records what the mask is built from; the answer only masks the record or sends it',
   },
-  'src/deployment/respelled-reads.ts#respell#mentionsMask(redacted)': {
+  'src/deployment/respelled-reads.ts#hidden#mentionsMask(spelled)': {
+    count: 1,
+    why: 'a hit stores the whole text as the mask, not only the part that a needle finds',
+  },
+  'src/deployment/respelled-reads.ts#respell#mentionsMask(spelled)': {
     count: 1,
     why: 'a hit records what the masked value is built from beside it; it never unmasks',
-  },
-  'src/deployment/respelled-reads.ts#respell#mentionsMask(shown)': {
-    count: 1,
-    why: 'a hit writes the mask the producer shows into the record; it never unmasks',
   },
   'src/deployment/rollback-executor/replay-props.ts#walk#mentionsMask(v)': {
     count: 1,

@@ -16,6 +16,7 @@ import {
 } from '../secret-redaction.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { injectiveKey } from '../../state/record-keys.js';
+import { noteGivenNow } from '../secret-redaction/reference-provenance.js';
 import { isThrottlingError } from '../retryable-errors.js';
 import {
   type ResolverContext,
@@ -27,6 +28,8 @@ export interface RecordedTokenRoute {
   region: string | undefined;
   pin: string | undefined;
   versions?: readonly string[];
+  /** No version is recorded for it: each read gives the value of today. */
+  givenNow?: boolean;
 }
 
 function tokensOf(value: unknown): string[] {
@@ -79,6 +82,7 @@ function routesOf(
     const pin = entry?.versions?.length === 1 ? entry.versions[0] : undefined;
     if (region !== undefined || pin !== undefined) recorded = true;
     routes.set(token, {
+      givenNow: entry !== undefined && entry.versions === undefined,
       region,
       pin,
       ...(entry?.versions !== undefined && { versions: entry.versions }),
@@ -129,6 +133,9 @@ export async function reresolveByRecordedRoutes(
   defaults: RecordedRouteDefaults
 ): Promise<unknown> {
   const tokens = [...routes.keys()];
+  for (const [token, { givenNow }] of context.recordedSecretValues ? routes : []) {
+    noteGivenNow(context.recordedSecretValues!, token, givenNow === true);
+  }
   const regionOf = (token: string): string | undefined =>
     routes.get(token)?.region ?? defaults.region;
   const unrouted = tokens.filter((token) => routes.get(token)?.region === undefined);

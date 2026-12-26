@@ -1,7 +1,11 @@
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayMasked } from '../masking-display.js';
 import { rememberLogTwin } from '../masking.js';
-import { type RedactedAttributeRead, type ResolverContext } from '../support.js';
+import {
+  NESTED_STACK_RESOURCE_TYPE,
+  type RedactedAttributeRead,
+  type ResolverContext,
+} from '../support.js';
 import {
   carriesSecretMask,
   crossStackSourceKey,
@@ -18,6 +22,8 @@ import { credentialAttributeLeavesOf } from '../../../provisioning/secret-physic
 import {
   hasPassProvenance,
   passProvenanceFor,
+  isGivenNow,
+  noteGivenNow,
   recordReferenceProvenanceEntry,
 } from '../../secret-redaction/reference-provenance.js';
 
@@ -174,6 +180,8 @@ function recordProducerSecretPairs(
       const entry = passProvenanceFor(producer, expression);
       if (entry === undefined) continue;
       recordReferenceProvenanceEntry(bag, expression, entry, 'read');
+      const child = context.resources[logicalId]?.resourceType === NESTED_STACK_RESOURCE_TYPE;
+      noteGivenNow(bag, expression, child && isGivenNow(producer, expression));
       if (context.provenanceSink !== undefined) {
         recordReferenceProvenanceEntry(context.provenanceSink, expression, entry, 'read');
       }

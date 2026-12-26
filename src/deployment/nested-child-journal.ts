@@ -1,7 +1,7 @@
 import { heldValuesOfChildRun } from './child-run-held-values.js';
 import { owesSecret } from './secret-resends.js';
 import { outputGenerationsOf, unprovenGenerations } from './deploy-engine/output-generations.js';
-import { returnsOtherText } from './secret-redaction/moved-source-reads.js';
+import { returnsOtherText } from './moved-source-reads.js';
 import { leavesHiddenMoves, leavesSecretInDoubt } from './rollback-executor/restored-producers.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';

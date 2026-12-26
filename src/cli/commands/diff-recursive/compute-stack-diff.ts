@@ -110,6 +110,7 @@ import {
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
 import { memoizeCrossStackStateReads } from '../scrub/cross-stack-refusals.js';
+import { readsAcrossStacks } from '../../../analyzer/read-provenance-promotion.js';
 import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import {
   holdsUnknownSsmWrite,
@@ -134,9 +135,9 @@ export async function computeStackDiff(
   diffCalculator: DiffCalculator,
   options: ComputeStackDiffOptions = {}
 ): Promise<StackDiffResult> {
-  // Only those are compared twice: the second one reads no producer again.
   const comparesTwice =
     options.earlier !== undefined ||
+    readsAcrossStacks(template.Resources) ||
     valueMentionsDynamicReference([options.parameters, template.Parameters, template.Mappings]);
   return (await stackDiffOf(
     loadedState,

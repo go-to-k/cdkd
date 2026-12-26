@@ -23,6 +23,21 @@ interface PassEntry {
 
 const passProvenanceOf = new WeakMap<RecordedSecretValues, Map<string, PassEntry>>();
 
+/** False once a producer's record named the version: the value moves with that producer. */
+const givenNow = new WeakMap<RecordedSecretValues, Map<string, boolean>>();
+
+/** `given`: a template spells the reference out, so its value is the one of today on every read. */
+export function noteGivenNow(secrets: RecordedSecretValues, token: string, given: boolean): void {
+  let table = givenNow.get(secrets);
+  if (table === undefined) givenNow.set(secrets, (table = new Map()));
+  table.set(token, given && table.get(token) !== false);
+}
+
+/** Whether another version of the reference is a rotation alone, which sends nothing. */
+export function isGivenNow(secrets: RecordedSecretValues, token: string): boolean {
+  return givenNow.get(secrets)?.get(token) ?? passReadVersionsFor(secrets, token) === undefined;
+}
+
 export const MAX_REFERENCE_VERSIONS = 8;
 
 function provenanceTableFor(secrets: RecordedSecretValues): Map<string, PassEntry> {
@@ -123,6 +138,9 @@ export function mergeReferenceProvenance(
   from: RecordedSecretValues,
   to: RecordedSecretValues
 ): void {
+  if (from !== to) {
+    for (const [token, given] of givenNow.get(from) ?? []) noteGivenNow(to, token, given);
+  }
   const source = passProvenanceOf.get(from);
   if (source === undefined || from === to) return;
   for (const [token, entry] of source) {

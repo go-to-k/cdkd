@@ -79,6 +79,7 @@ export function rollbackStepSaves(
 ): RollbackStepSaves {
   const keepDisplacedKeys = displacedKeyRecorder(stackName, engine.logger);
   const reverts = new RevertWriteMarks(completedOperations, newResources, 'all');
+  engine.secretsRun.reverts = reverts;
   // Another process wrote the record: no later step writes over it.
   let declined = false;
   return {
@@ -102,7 +103,7 @@ export function rollbackStepSaves(
         etag.current = await engine.stateBackend.saveState(
           stackName,
           engine.stackRegion,
-          engine.withParentInfo(stepState, reverts),
+          engine.withParentInfo(stepState),
           {
             ...(etag.current !== undefined && { expectedEtag: etag.current }),
           }
@@ -114,7 +115,7 @@ export function rollbackStepSaves(
             engine.stateBackend,
             stackName,
             engine.stackRegion,
-            engine.withParentInfo(stepState, reverts)
+            engine.withParentInfo(stepState)
           );
           return true;
         } catch (retryError) {

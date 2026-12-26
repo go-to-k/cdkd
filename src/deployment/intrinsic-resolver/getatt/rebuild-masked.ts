@@ -10,6 +10,7 @@ import {
   rebuildText,
   type MaskedReference,
 } from '../../secret-redaction/masked-sources.js';
+import { noteGivenNow } from '../../secret-redaction/reference-provenance.js';
 import { withDetachedConsumption } from '../../secret-redaction/consumed-references.js';
 import {
   isDeliberateResolutionRefusal,
@@ -89,8 +90,10 @@ async function rebuildMasked(
   if (leaves === undefined) return undefined;
   const own: RecordedSecretValues = new Map();
   const { provenanceSink: _reader, abandonedResolutions: _collected, ...rest } = context;
-  const resolve = (reference: MaskedReference): Promise<string> =>
-    readVersion(resolver, reference, context, own);
+  const resolve = (reference: MaskedReference): Promise<string> => {
+    noteGivenNow(bag, reference.ref, false);
+    return readVersion(resolver, reference, context, own);
+  };
   let value = structuredClone(recorded);
   try {
     for (const { path, source } of leaves) {

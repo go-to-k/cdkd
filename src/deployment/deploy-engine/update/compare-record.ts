@@ -91,6 +91,7 @@ import { maskedReferenceTokens } from '../../secret-redaction/derived-secret-lea
 import { referenceProvenanceOf } from '../../reference-provenance-record.js';
 import { suppliesSentReader } from '../owed-readers.js';
 import { withUnreadComposedLeaves } from './unread-composed.js';
+import { maskedSourcesOf, sourceOf } from '../../secret-redaction/masked-sources.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -119,6 +120,8 @@ export async function compareWithRecord(
     comparisonCoordinates,
     movedMasked,
   } = resolved;
+  // Before the repairs below hide what an older cdkd recorded in the clear.
+  const asRecorded = structuredClone(currentResource.properties);
   const keptMasks = new Set<string>();
   const desiredForSkipCheck = await withUnreadComposedLeaves({
     keptKeys: keptMasks,
@@ -428,6 +431,15 @@ export async function compareWithRecord(
       readsMove(key) &&
       tokenVersionMoved(currentResource, tokensIn(desiredForSkipCheck[key]), updateSecrets)
   );
+  /** The record shows the very text, or the source of it with the same versions. */
+  const heldAsSent = (key: string, { path, plaintext }: FreshNoEchoLeaf): boolean => {
+    if (typeof plaintext !== 'string') return false;
+    if (valueAtCoordinate(asRecorded, [key, ...path]) === plaintext) return true;
+    const at = JSON.stringify(['properties', key, ...path]);
+    const held = maskedSourcesOf(currentResource).find((e) => JSON.stringify(e.path) === at);
+    const now = held && sourceOf(plaintext, updateSecrets);
+    return now !== undefined && JSON.stringify(now) === JSON.stringify(held!.source);
+  };
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
     const leaves = freshNoEchoLeafPositions(resolvedProps[key], updateSecrets, 'other');
     for (const leaf of positionalLeavesAt(
@@ -438,7 +450,7 @@ export async function compareWithRecord(
         leaves.push(leaf);
       }
     }
-    return leaves.filter((leaf) => !witnessConfirms(key, leaf));
+    return leaves.filter((leaf) => !witnessConfirms(key, leaf) && !heldAsSent(key, leaf));
   };
   const pendingParameterLeaves = new Map<string, FreshNoEchoLeaf[]>();
   const onlyThroughProducers = new Set<string>();
@@ -737,6 +749,9 @@ export async function compareWithRecord(
     versionMoveOf,
     rotationOf,
     repairedRepeats: repeatedRepairs.size > 0,
+    newlyHidden: Object.keys(asRecorded ?? {}).filter(
+      (key) => holdsMaskLeaf(desiredForSkipCheck[key]) && !holdsMaskLeaf(asRecorded[key])
+    ),
     unsettledNames,
     movedAsWritten,
     applyAttributeOnlyUpdate,

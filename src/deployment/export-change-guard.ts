@@ -35,12 +35,12 @@ import { SECRET_MASK } from './secret-redaction/pairs.js';
 import type { ResourceChange, StackState } from '../types/state.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import {
+  type ExportPlan,
   maskedExportVerdict,
   publishedParts,
-  movedParts,
   type PublishedState,
 } from './masked-exports.js';
-import { partsOf } from './secret-redaction/moved-source-reads.js';
+import { movedParts, partsOf } from './moved-source-reads.js';
 import type { CloudFormationTemplate, TemplateOutput } from '../types/resource.js';
 
 export interface AffectedExport {
@@ -50,6 +50,10 @@ export interface AffectedExport {
   respelledRefs?: ReadonlyArray<readonly [string, string]>;
   /** What a value that holds a secret was built from; its text cannot be compared. */
   parts?: readonly MaskedSource[];
+  /** Only a rotated secret can still move it. */
+  versionsOnly?: true;
+  /** Only what a resource further up answers can move it, which no plan knows. */
+  upstreamOnly?: true;
 }
 
 /** An export the plan does not move, so only a replacement decided during the deploy can. */
@@ -125,7 +129,7 @@ export async function findAffectedExports({
       continue;
     }
     const respelledRefs: Array<readonly [string, string]> = [];
-    const compared = { equal: false };
+    const compared: Compared = { equal: false };
     const parts = publishedParts(currentState, exportName);
     const verdict = await valueMayChange(
       output,
@@ -138,7 +142,11 @@ export async function findAffectedExports({
       currentState.resources,
       respelledRefs,
       compared,
-      parts
+      parts,
+      (id) =>
+        takenFnIfArms(template.Resources?.[id]?.Properties, conditions) as
+          | Record<string, unknown>
+          | undefined
     );
     if (verdict !== 'changed') {
       unmoved?.push({
@@ -161,10 +169,18 @@ export async function findAffectedExports({
         value: output.Value,
         ...(respelledRefs.length > 0 ? { respelledRefs } : {}),
         ...(parts !== undefined && { parts }),
+        ...(compared.versionsOnly === true && { versionsOnly: true }),
+        ...(compared.upstreamOnly === true && { upstreamOnly: true }),
       });
     }
   }
   return affected;
+}
+
+interface Compared {
+  equal: boolean;
+  versionsOnly?: boolean;
+  upstreamOnly?: boolean;
 }
 
 async function valueMayChange(
@@ -177,8 +193,9 @@ async function valueMayChange(
   legacyMaskedReads: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
   resources: StackState['resources'] | undefined,
   respelledRefs: Array<readonly [string, string]>,
-  compared: { equal: boolean },
-  parts: readonly MaskedSource[] | undefined
+  compared: Compared,
+  parts: readonly MaskedSource[] | undefined,
+  propertiesOf: ExportPlan['propertiesOf']
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
@@ -238,7 +255,18 @@ async function valueMayChange(
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
   }
   if (parts !== undefined) {
-    return maskedExportVerdict(parts, read, refs, changes, resources ?? {});
+    const verdict = maskedExportVerdict(parts, read, refs, {
+      changes,
+      records: resources ?? {},
+      propertiesOf,
+      answersFreely: (id) => {
+        const type = resources?.[id]?.resourceType ?? '';
+        return isCustomResourceType(type) || type === 'AWS::CloudFormation::Stack';
+      },
+    });
+    compared.versionsOnly = verdict === 'versions';
+    compared.upstreamOnly = verdict === 'upstream';
+    return verdict === 'versions' || verdict === 'upstream' ? 'deferred' : verdict;
   }
   if (isMaskLeaf(publishedValue)) return readsUpdatedCustomResource ? 'changed' : 'unchanged';
   // A masked published value would compare unequal to the real one after the update, so judge it
@@ -382,7 +410,8 @@ export async function findChangedDeferredExports(
       }
       const source = typeof value === 'string' ? sourceOfValue?.(value) : undefined;
       if (source === undefined || movedParts(partsOf(source), entry.parts)) {
-        changed.push({ exportName: entry.exportName, reason: 'changed' });
+        const { exportName, upstreamOnly } = entry;
+        changed.push({ exportName, reason: 'changed', ...(upstreamOnly && { upstreamOnly }) });
       }
       continue;
     }

@@ -345,6 +345,7 @@ expect_parameter "Phase 5d" "Piece" "${MOVED}/piece" Value "${MOVED_2}"
 if node "${LOCAL_DIST}" deploy "${CONSUMER}" --exclusively --yes --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" >"${LOG}" 2>&1; then
   echo "FAIL (Phase 5d): the deploy that moves a create-only name was not refused" >&2
+  show_log >&2
   exit 1
 fi
 if has_secret "$(cat "${LOG}")"; then
@@ -385,7 +386,8 @@ for stack in "${CONSUMER}" "${PRODUCER}" "${STACK}"; do
   show_log
 done
 for name in "${PREFIX}/plain" "${PREFIX}/reader" "${PREFIX}/same-plain" "${FIRST}" "${UNCUT}" \
-  "${MOVED}/piece" "${MOVED}/whole" "${MOVED}/in-place" "${MOVED}/derived" "${MOVED}/by-${MOVED_1}"; do
+  "${MOVED}/piece" "${MOVED}/whole" "${MOVED}/in-place" "${MOVED}/derived" "${MOVED}/by-${MOVED_1}" \
+  "${MOVED}/by-${MOVED_2}"; do
   assert_gone "a parameter still exists after destroy" aws ssm get-parameter --name "${name}" --region "${REGION}"
 done
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

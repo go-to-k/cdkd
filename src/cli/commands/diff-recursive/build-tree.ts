@@ -68,7 +68,7 @@ import type { LockRecoveryContext } from '../../../state/lock-contention-message
 import type { ReferenceProvenance } from '../../../types/state.js';
 import type { MaskedSource } from '../../../types/state/resource-state.js';
 import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
-import { passedSourcesOf } from '../../../deployment/secret-redaction/moved-source-reads.js';
+import { passedSourcesOf } from '../../../deployment/moved-source-reads.js';
 import { inheritedProvenanceForChildDiff } from '../../../deployment/read-provenance-sources.js';
 import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
 import {

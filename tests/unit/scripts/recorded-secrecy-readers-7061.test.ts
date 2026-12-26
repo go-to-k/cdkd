@@ -1239,13 +1239,13 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a hit keeps the mark of a create-only property left as AWS holds it; it never unmasks',
   },
+  'src/deployment/deploy-engine/update/compare-record.ts#compareWithRecord#holdsMaskLeaf(asRecorded[key])': {
+    count: 1,
+    why: 'a miss names a key that is masked now and was recorded in the clear, whose fingerprint is then stamped; no value is written',
+  },
   'src/deployment/deploy-engine/update/resolve-inputs.ts#clearCopyVerdict#mentionsMask(record.properties?.[key])': {
     count: 1,
     why: 'a hit compares the value with the clear copy an older cdkd left in an attribute; it decides what is sent and stores nothing',
-  },
-  'src/deployment/deploy-engine/update/resolve-inputs.ts#readsOtherSecret#isMaskLeaf(record.properties?.[key])': {
-    count: 1,
-    why: 'a hit compares the recorded secret versions, so a key at another version is sent; it never unmasks',
   },
   'src/deployment/respelled-reads.ts#healOnce#mentionsMask(stored)': {
     count: 1,
