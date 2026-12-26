@@ -10,6 +10,7 @@ import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackScope } from '../../../provisioning/resource-name.js';
 import { revertFailedHasNothingToDo } from '../rollback/applied-nothing.js';
+import { sentByFailedUpdates, updatesToResend } from '../../resent-updates.js';
 import { previousRunOutcome } from '../../previous-run-outcome.js';
 import {
   isSegmentSupersededBySuccess,
@@ -120,6 +121,8 @@ export async function settleJournalAtStart(
     const loaded = journalAtStart;
     noteJournalKeptAccessKeys(loaded);
     engine.replacementRun.ccCreateSegments = loaded?.segments;
+    engine.replacementRun.resentUpdates = updatesToResend(currentState, loaded?.segments);
+    engine.replacementRun.sentByFailedUpdates = sentByFailedUpdates(currentState, loaded?.segments);
     engine.journalSegmentsAtStart =
       engine.options.parentStackInfo !== undefined
         ? undefined
@@ -185,7 +188,16 @@ export async function settleJournalAtStart(
             : safeMsg`A previous deploy of ${displayStackName(stackName)} ${outcome}. Revert it, ` +
                 `or continue deploying to fix forward.` +
                 safeMsg`\nRevert it with: ${
-                  pasteableCommand('cdkd rollback', [{ value: stackName, hole: 'stack' }]).command
+                  pasteableCommand('cdkd rollback', [
+                    { value: stackName, hole: 'stack' },
+                    // Without the flag, a nested stack's rollback drops its failed update unreverted.
+                    ...(engine.options.parentStackInfo &&
+                    journal.segments.some((s) =>
+                      (s.failedOperations ?? []).some((op) => !revertFailedHasNothingToDo(op))
+                    )
+                      ? [{ literal: '--revert-failed' }]
+                      : []),
+                  ]).command
                 }`
         );
     }

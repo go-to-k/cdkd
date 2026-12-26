@@ -58,6 +58,13 @@ const replay = vi.hoisted(() => ({
 // module, so the factory would wait on itself. The scope readers are wired in
 // below, after the real imports resolve.
 vi.mock('../../../src/deployment/rollback-executor.js', () => ({
+  // Reverts every op, and saves after each.
+  replayFailedOperations: vi.fn(
+    async (ops: unknown[], _state: unknown, _stack: string, _ctx: unknown, options: { afterOp: () => Promise<void> }) => {
+      for (const _op of ops) await options.afterOp();
+      return { failures: 0, warnings: 0, remainingFailedOps: [], movedUpstreams: [] };
+    }
+  ),
   replayRollback: vi.fn(
     async (
       ops: Array<{ logicalId: string }>,
@@ -109,6 +116,19 @@ vi.mock('../../../src/deployment/rollback-executor.js', () => ({
     }
   ),
 }));
+
+/** What the kept access key check before each save answers; empty: the real check. */
+const mayStore = vi.hoisted(() => [] as boolean[]);
+vi.mock('../../../src/deployment/retained-readoption.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/deployment/retained-readoption.js')>();
+  return {
+    ...real,
+    displacedKeyRecorder: (...args: Parameters<typeof real.displacedKeyRecorder>) => {
+      const check = real.displacedKeyRecorder(...args);
+      return async (...given: Parameters<typeof check>) => mayStore.shift() ?? (await check(...given));
+    },
+  };
+});
 
 vi.mock('../../../src/utils/logger.js', () => {
   const l = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => l };
@@ -219,6 +239,7 @@ function harness(opts: {
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+    listRetiringExports: vi.fn(async () => undefined),
     releaseLock: vi.fn().mockResolvedValue(undefined),
   };
   const exportIndexStore = { updateForStack: vi.fn().mockResolvedValue(undefined) };
@@ -894,6 +915,54 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     await expect(h.run('run-1')).rejects.toThrow(/no segment for this deploy run/);
     expect(replay.calls).toHaveLength(0);
     expect(h.lockManager.releaseLock).toHaveBeenCalledWith(CHILD, REGION);
+  });
+
+  it.each([
+    ['failed', { failedOperations: [{ logicalId: 'Child' }] }, true],
+    ['completed', { operations: [{ logicalId: 'Child' }] }, false],
+    ['both', { operations: [{ logicalId: 'Child' }], failedOperations: [{ logicalId: 'Child' }] }, false],
+  ])('the missing segment names a plain rollback only for a row that failed: %s', async (_name, row, named) => {
+    const h = harness({});
+    h.stateBackend.loadRollbackJournal.mockImplementation(async (stack: string) =>
+      stack === 'Parent' ? { segments: [seg('run-1', [], row as never)] } : null
+    );
+
+    const error: Error = await h.run('run-1').then(
+      () => expect.unreachable('it was reverted'),
+      (e: Error) => e
+    );
+    expect(error.message).toContain('holds no segment for this deploy run');
+    expect(error.message.includes("cdkd rollback Parent (")).toBe(named);
+  });
+
+  it.each([
+    ['saved', [true, true], 1],
+    ['held back at the last operation', [true, false], 0],
+  ])('drops reverted failed operations only once the state is %s', async (_name, answers, drops) => {
+    const failed = (logicalId: string) => ({
+      logicalId,
+      resourceType: 'AWS::SQS::Queue',
+      changeType: 'UPDATE',
+      physicalId: logicalId,
+      previousState: { physicalId: logicalId, resourceType: 'AWS::SQS::Queue', properties: {} },
+      attemptedProperties: { DelaySeconds: 1 },
+    });
+    const h = harness({
+      segments: [
+        seg('run-1', [], {
+          reason: 'no-rollback-failure',
+          failedOperations: [failed('Q'), failed('R')],
+        } as never),
+      ],
+    });
+    const drop = vi.fn().mockResolvedValue(2);
+    Object.assign(h.stateBackend, { dropRollbackJournalFailedOperations: drop });
+    mayStore.push(...answers);
+
+    await h.run('run-1');
+
+    expect(mayStore, 'premise: one save per operation').toEqual([]);
+    expect(drop).toHaveBeenCalledTimes(drops);
   });
 
   it('REFUSES when there is no child journal at all', async () => {

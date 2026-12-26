@@ -1,6 +1,7 @@
 import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
+import { withDefinitionsMasked } from '../../../deployment/secret-redaction/off-template-echo.js';
 import { getLogger, type ConsoleLogger } from '../../../utils/logger.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
@@ -22,13 +23,17 @@ import {
   type StackState,
   stackInstanceIdCarriedFrom,
 } from '../../../types/state.js';
-import { unsettledPropertiesOf, unsettledItemsOf } from '../../../state/unsettled-properties.js';
+import {
+  unsettledPropertiesOf,
+  unsettledItemsOf,
+  withUnsettledProperties,
+} from '../../../state/unsettled-properties.js';
 import { secretNamePrintingBag } from '../../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { type StackDriftReport, matchOutcome, type DriftedOutcome } from './outcome.js';
 import { DriftSecretResolvers } from './secret-resolution.js';
 import { maskMarkedNoEchoBaseline } from './redaction.js';
-import { revertDriftedOutcome } from './revert-outcome.js';
+import { type ApplyRevertUpdateArgs, revertDriftedOutcome } from './revert-outcome.js';
 import {
   movedOutputs,
   readersLeftOnOldRevision,
@@ -43,6 +48,7 @@ import { ccUpdateRefusedRevertReason } from '../../../provisioning/cc-update-ref
 import {
   blockedOutcomes,
   noteUnappliedRefusal,
+  promotedKeysOf,
   refuseUnappliedMarkChanges,
   unappliedMarkRefusal,
   withRevertMarks,
@@ -58,6 +64,7 @@ import {
   siblingRevertWarning,
 } from './revert-sibling.js';
 import { type UnsetKeyRevert, unsetKeyRevertSplit } from './revert-unset-keys.js';
+import { sentByFailedUpdates } from '../../../deployment/resent-updates.js';
 import {
   type RevertRedetect,
   type RevertedResource,
@@ -343,7 +350,7 @@ export async function runRevert(
     unsetRefused: unsetKeyRefused,
   });
   for (const [o, r] of unappliedRefusals)
-    out.write(`${unappliedMarkRefusal(r.stack, o, r.keys, blocked)}\n`);
+    out.write(`${unappliedMarkRefusal(r.stack, o, r.keys, blocked, options.dryRun === true)}\n`);
 
   if (options.dryRun) {
     logger.info('--dry-run: AWS will NOT be modified. Re-run without --dry-run to apply.');
@@ -420,7 +427,14 @@ export async function runRevert(
         deleted: () => [],
       })
     );
-    if (driftedOutcomes.length === 0) {
+    // A refused key whose read did not show the deploy's value is marked for the next deploy.
+    const promotedByLogicalId = new Map<string, readonly string[]>();
+    for (const o of report.outcomes) {
+      if (o.kind !== 'drifted') continue;
+      const keys = promotedKeysOf(o);
+      if (keys.length > 0) promotedByLogicalId.set(o.logicalId, keys);
+    }
+    if (driftedOutcomes.length === 0 && promotedByLogicalId.size === 0) {
       continue;
     }
     const scope = regionScope(report.region);
@@ -480,6 +494,11 @@ export async function runRevert(
         }
         const revertSecretResolvers = new DriftSecretResolvers(report.region);
         const revertProducerRegions = report.producerRegions;
+        let journalRead: ReturnType<ApplyRevertUpdateArgs['sentByFailedUpdates']> | undefined;
+        const sentOfFailedUpdates = (): NonNullable<typeof journalRead> =>
+          (journalRead ??= stateBackend
+            .loadRollbackJournal(report.stackName, report.region)
+            .then((journal) => sentByFailedUpdates(report.state, journal?.segments)));
         const tasks = driftedOutcomes.map(
           (outcome) => () =>
             withPrintingSecrets(
@@ -496,6 +515,7 @@ export async function runRevert(
                   narrowedByLogicalId,
                   reRecordedByLogicalId,
                   settledByRevert,
+                  sentByFailedUpdates: sentOfFailedUpdates,
                   outcome,
                   writeOnlyResend: writeOnlyResend.get(outcome) ?? [],
                   writeOnlyLookupFailed: writeOnlyUnknown.has(outcome),
@@ -511,7 +531,8 @@ export async function runRevert(
         if (
           narrowedByLogicalId.size > 0 ||
           reRecordedByLogicalId.size > 0 ||
-          settledByRevert.size > 0
+          settledByRevert.size > 0 ||
+          promotedByLogicalId.size > 0
         ) {
           const resources: Record<string, ResourceState> = { ...report.state.resources };
           let settledCount = 0;
@@ -528,6 +549,15 @@ export async function runRevert(
               [...items].some((item) => itemsBefore.get(path)?.has(item) !== true)
             );
             if (newItem || [...left].some((name) => !before.has(name))) leftCount++;
+          }
+          let promotedCount = 0;
+          for (const [logicalId, keys] of promotedByLogicalId) {
+            const existing = resources[logicalId];
+            if (!existing) continue;
+            const marked = withUnsettledProperties(existing, keys);
+            if (marked === existing) continue;
+            resources[logicalId] = marked;
+            promotedCount++;
           }
           let recordedCount = 0;
           const liveByLogicalId = new Map<string, Record<string, unknown>>();
@@ -595,7 +625,11 @@ export async function runRevert(
             };
           }
 
-          if (recordedCount === 0 && reRecordedCount === 0 && settledCount + leftCount === 0) {
+          if (
+            recordedCount === 0 &&
+            reRecordedCount === 0 &&
+            settledCount + leftCount + promotedCount === 0
+          ) {
             return;
           }
           const recordedParts: string[] = [];
@@ -616,6 +650,11 @@ export async function runRevert(
           }
           const leftWhat = 'which properties the revert left for the next deploy to send again';
           if (leftCount > 0) recordedParts.push(`${leftWhat} on ${leftCount} resource(s)`);
+          if (promotedCount > 0) {
+            recordedParts.push(
+              `which refused properties the next deploy sends again on ${promotedCount} resource(s)`
+            );
+          }
           const recordedWhat = recordedParts.join(' and ');
 
           // Every writer that rebuilds state outside a deploy drops `skippedOutputs`.
@@ -626,7 +665,7 @@ export async function runRevert(
             ...stackInstanceIdCarriedFrom(report.state),
             // The save itself checks this stack's records only.
             resources: resourcesWithoutRedactedSiblingMembers(
-              resources,
+              withDefinitionsMasked(resources),
               report.crossStackWriters?.siblings ?? {}
             ),
             outputs: movedOutputs(report.state, moves, report.stackName, logger, 'revert'),
@@ -660,6 +699,9 @@ export async function runRevert(
                 ? ["that a failed deploy's unsettled properties are settled"]
                 : []),
               ...(leftCount > 0 ? [leftWhat] : []),
+              ...(promotedCount > 0
+                ? ['which refused properties the next deploy sends again']
+                : []),
             ].join(' and ');
             logger.warn(
               `Reverted ${report.stackName} (${report.region}), but could not record ${unrecorded}: ` +
@@ -753,6 +795,7 @@ export interface RevertDriftedOutcomeArgs {
     }
   >;
   settledByRevert: Map<string, ResourceState>;
+  sentByFailedUpdates: ApplyRevertUpdateArgs['sentByFailedUpdates'];
   outcome: DriftedOutcome;
   writeOnlyResend: readonly string[];
   writeOnlyLookupFailed: boolean;

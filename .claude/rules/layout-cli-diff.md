@@ -11,7 +11,7 @@ paths:
 
 `cdkd validate` (`validate.ts`) prints the refusals only, over the same
 `createStackTreeReader` (`stack-trees.ts`), with `NodePreflight.withoutFlags`:
-a refusal only a flag lifts blocks. It never expands a macro (a change set).
+a refusal only a flag lifts blocks. It never expands a macro.
 `stack-trees.ts` diffs producers first; a ROOT node records the exports its deploy
 changes into the run's `CrossStackPreview`, which every resolver reads before
 state (#6796).
@@ -19,7 +19,7 @@ state (#6796).
 `diff-recursive/*.ts` (`computeStackDiff` in `compute-stack-diff.ts`,
 `buildDiffTree` in `build-tree.ts`, `loadStateOrEmpty` in `load-state.ts`, `producerStatesFrom` in `producer-states-from.ts`).
 `withReadOnceStateReads` (`read-once-backend.ts`, #7409) copies each read
-before repairs. `kept-old-copies.ts`: copies a deploy keeps (#8666). `previewed-stacks.ts`: diff and validate choose stacks through the deploy's `selectDeployStacks`. `preflight-refusals.ts`: the deploy's `TEMPLATE_PREFLIGHT_STEPS`, a verdict per check id, run only where the deploy runs that node's engine (`node-refusals.ts`, #8796); `binding-refusals.ts`: its `BINDING_CHECKS`; `run-written-ssm.ts`: SSM paths the run may write first (never a refusal). `ownNameHolders`: a replacement asking for a name its state holds, a WARNING (#8751), never `blocking`: only the deploy reads whether the holder exists.
+before repairs. `kept-old-copies.ts`: copies a deploy keeps (#8666). `unsettled-suspects.ts`: marked records read in AWS as the deploy does. `previewed-stacks.ts`: diff and validate choose stacks through the deploy's `selectDeployStacks`. `preflight-refusals.ts`: the deploy's `TEMPLATE_PREFLIGHT_STEPS`, a verdict per check id, run only where the deploy runs that node's engine (`node-refusals.ts`, #8796); `binding-refusals.ts`: its `BINDING_CHECKS`; `run-written-ssm.ts`: SSM paths the run may write first (never a refusal); `src/analyzer/run-ssm-writes.ts`: the values it writes, scoped to what a stack is ordered after. `ownNameHolders`: a replacement asking for a name its state holds, a WARNING (#8751), never `blocking`: only the deploy reads whether the holder exists.
 `destructive` and `broadening` (`src/analyzer/security-diff.ts`) walk nested stacks. `src/cli/commands/allow-change.ts` loads rules,
 `src/cli/commands/diff-recursive/allow-change.ts` applies `src/analyzer/allow-change.ts`
 only to checks. Plain
@@ -64,13 +64,12 @@ returned rather than appended to `blocking` in place precisely so that ONE gate
 governs both, and the root test is the explicit `isNestedChild` argument rather
 than `ancestorTemplatePaths` being empty — that set is for CYCLE detection, and
 keying the exit code on it would let a future caller unset exit 3 by seeding a
-parameter that has nothing to do with the decision. Nested nodes are excluded as a CONSERVATIVE choice rather than because
-reachability is unknowable: the deploy skips an unchanged nested-stack row and
+parameter that has nothing to do with the decision. Nested nodes are excluded CONSERVATIVELY: the deploy skips an unchanged nested-stack row and
 an attribute-only UPDATE, so a reason there would report a refusal over a deploy
 that succeeds — while a CREATE row, a DELETE row or a property-changing UPDATE
 does say the child is reached, which is where a later lane should start.
 `readNestedTemplate` / `indexNestedChildTemplates` duplicate
-`NestedStackProvider`'s copies to keep the CLI off provisioning; their refusals
+`NestedStackProvider`'s to keep the CLI off provisioning; their refusals
 use `displaySafe`, as does the synth-time twin in `assembly-reader.ts`
 (#3277). Both twins run
 `resolveAssemblyPath` beside their absolute-path tripwire, against the PARENT

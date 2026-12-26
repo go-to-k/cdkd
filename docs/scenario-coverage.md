@@ -9,7 +9,7 @@ unlisted: true
 
 Run `vp run scenario-coverage` to regenerate.
 
-**101 / 102 canonical scenarios** have at least one integ fixture exercising them. **246 / 768 integ fixtures** carry a `.scenarios.json` sidecar (with 0+ tags); the rest are un-annotated and contributor-reviewed below.
+**101 / 102 canonical scenarios** have at least one integ fixture exercising them. **248 / 780 integ fixtures** carry a `.scenarios.json` sidecar (with 0+ tags); the rest are un-annotated and contributor-reviewed below.
 
 ## How this is computed
 
@@ -46,11 +46,11 @@ These canonical scenarios have NO integ fixture tagged with them. Each is a real
 | `cc-api-getatt-enrichment-opensearch-domain` | CC-API attribute enrichment for `AWS::OpenSearchService::Domain` (no SDK provider): `Fn::GetAtt(<Domain>, DomainEndpoint / Arn)` must resolve to the real `*.es.amazonaws.com` endpoint / `arn:aws:es:...:domain/...` ARN via DescribeDomain, not fall through to the physicalId (the domain name). | [`opensearch-domain-getatt`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/opensearch-domain-getatt/) |
 | `cc-api-getatt-enrichment-redshift-cluster` | CC-API attribute enrichment for `AWS::Redshift::Cluster` (no SDK provider): `Fn::GetAtt(<Cluster>, Endpoint.Address / Endpoint.Port)` must resolve to the real Redshift endpoint via DescribeClusters, not fall through to the physicalId (the cluster id). | [`redshift-cluster-getatt`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/redshift-cluster-getatt/) |
 | `cdk-defensive-vpc-deps-relax` | CDK-defensive route DependsOn relaxation for VPC Lambda parallelization. | [`bench-cdk-sample`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/bench-cdk-sample/) |
-| `cdkd-asset-storage` | cdkd-owned asset storage lifecycle against real AWS: `cdkd bootstrap` creates the asset bucket + container repo + per-region marker (default or custom `--asset-bucket` / `--container-repo` names), deploy-time asset-mode detection + publish redirection into the marker-named storage, and `cdkd bootstrap --destroy` marker-driven teardown with zero residue (issues #1002 / #1007 / #1010 / #1011). | [`asset-auto-create`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-auto-create/)<br>[`asset-bootstrap`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-bootstrap/)<br>[`asset-bucket-kms`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-bucket-kms/)<br>[`asset-migration`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-migration/)<br>[`gc-custom-asset-names`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/gc-custom-asset-names/) |
+| `cdkd-asset-storage` | cdkd-owned asset storage lifecycle against real AWS: `cdkd bootstrap` creates the asset bucket + container repo + per-region marker (default or custom `--asset-bucket` / `--container-repo` names), deploy-time asset-mode detection + publish redirection into the marker-named storage, and `cdkd bootstrap --destroy` marker-driven teardown with zero residue (issues #1002 / #1007 / #1010 / #1011). | [`asset-auto-create`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-auto-create/)<br>[`asset-bootstrap`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-bootstrap/)<br>[`asset-bucket-kms`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-bucket-kms/)<br>[`asset-migration`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-migration/)<br>[`asset-storage-ownership`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-storage-ownership/)<br>[`gc-custom-asset-names`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/gc-custom-asset-names/) |
 | `cdkd-asset-storage-import` | Import-driven adoption into a cdkd-assets region against real AWS (issue #1652): a stack deployed by the UPSTREAM `cdk deploy` (so AWS holds `cdk-<qualifier>-assets-*` everywhere, including the `AWS::IAM::Policy` that `s3deploy.BucketDeployment` grants on the asset bucket) is adopted with `cdkd import --migrate-from-cloudformation`; state must record the PRE-rewrite `cdk-*` values, `cdkd diff` must report a real UPDATE on that policy (pre-fix it classified NO_CHANGE because the rewrite reached `state.properties`), and the post-import `cdkd deploy` must leave the LIVE policy document naming the cdkd asset bucket. | [`asset-migration`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-migration/) |
-| `cdkd-gc` | `cdkd gc` garbage-collection precision against real AWS: whole-bucket state-file reference scan keeps every referenced asset, an unreferenced seeded object plus an unreferenced seeded ECR image are the only deletion candidates, `--dry-run` deletes nothing, `--older-than` age guard honored (issue #1012). Since issues #1792 / #1793 the ECR half is DISCRIMINATING rather than a re-run of the plain path: two live images are referenced only through WIDENED host forms — an UPPER-cased host carrying an UPPER-cased digest (collected yet unmatchable against ECR lower-case digests before the insert-time fold, so the live image was deleted) and the dual-stack FIPS `<acct>.dkr-ecr-fips.<region>.on.aws` form the grammar had missed entirely — and both must SURVIVE the run, since a missed reference deletes irreversibly. | [`gc-custom-asset-names`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/gc-custom-asset-names/) |
+| `cdkd-gc` | `cdkd gc` garbage-collection precision against real AWS: whole-bucket state-file reference scan keeps every referenced asset, an unreferenced seeded object plus an unreferenced seeded ECR image are the only deletion candidates, `--dry-run` deletes nothing, `--older-than` age guard honored (issue #1012). Since issues #1792 / #1793 the ECR half is DISCRIMINATING rather than a re-run of the plain path: two live images are referenced only through WIDENED host forms — an UPPER-cased host carrying an UPPER-cased digest (collected yet unmatchable against ECR lower-case digests before the insert-time fold, so the live image was deleted) and the dual-stack FIPS `<acct>.dkr-ecr-fips.<region>.on.aws` form the grammar had missed entirely — and both must SURVIVE the run, since a missed reference deletes irreversibly. | [`asset-storage-ownership`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asset-storage-ownership/)<br>[`gc-custom-asset-names`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/gc-custom-asset-names/) |
 | `cfn-fallback-cross-stack` | CloudFormation fallback for cross-stack references (issue #1697): a cdkd-deployed consumer references a producer stack managed by CloudFormation ONLY (no cdkd state record) — `Fn::ImportValue` via the `ListExports` fallback AND `Fn::GetStackOutput` via the `DescribeStacks` outputs fallback — plus the weak-reference contract (no imports[]/outputReads[] recorded) and the `--no-cfn-fallback` opt-out failing at resolve time. | [`cross-stack-cfn-fallback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cross-stack-cfn-fallback/)<br>[`export-stale-import`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/export-stale-import/) |
-| `cfn-macro-expansion` | CloudFormation macro / `Fn::Transform` expansion via transient CFn changeset round-trip (SAM, AWS::Include, AWS::LanguageExtensions, custom macros). See `docs/design/463-cfn-macros.md`. | [`macro-expansion`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/macro-expansion/) |
+| `cfn-macro-expansion` | CloudFormation macro / `Fn::Transform` expansion via transient CFn changeset round-trip (SAM, AWS::Include, AWS::LanguageExtensions, custom macros). See `docs/design/463-cfn-macros.md`. | [`language-extensions`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/language-extensions/)<br>[`macro-expansion`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/macro-expansion/) |
 | `cloudfront-oai-attribute-enrichment` | CloudFront OAI `S3CanonicalUserId` attribute enrichment (the attribute is not on `GetCloudFrontOriginAccessIdentity` directly). | [`s3-cloudfront`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/s3-cloudfront/) |
 | `conditions-and-if` | CloudFormation Conditions section + resource-level `Condition:` key + `Fn::If` / `Fn::Equals` / `Fn::And` / `Fn::Or` / `Fn::Not` evaluated by cdkd itself. Two deploys flip a CDK-context-driven CfnParameter Default so the SAME stack is asserted in both settings: condition-gated resource creation (PRESENT vs ABSENT on AWS), `Fn::If` property + tag branch values reaching AWS, and `Fn::If` -> `AWS::NoValue` genuinely OMITTING a property. | [`conditions-and-if`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/conditions-and-if/) |
 | `conditions-update-semantics` | Harder CloudFormation-Conditions-on-UPDATE semantics beyond the simple flip in `conditions-and-if` (which surfaced #840). A CDK-context phase flip (-c phase=a\|b) redeploys the SAME stack in place and asserts: a resource that MOVES gating conditions (IsPhaseA-gated -> condition-false -> DELETED) and its reverse (IsPhaseB-gated absent -> CREATED); `Fn::If` -> `AWS::NoValue` REMOVING a nested property block (SQS RedrivePolicy) on an in-place UPDATE (same physical id, not a replacement); a condition-gated OUTPUT present vs absent in cdkd state outputs; a `DependsOn` to a condition-EXCLUDED resource being dropped (the depender still deploys); and a `Ref` to a condition-excluded resource living inside another condition-excluded resource (both pruned together, no dangling-ref crash). | [`conditions-update-2`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/conditions-update-2/) |
@@ -142,7 +142,7 @@ These canonical scenarios have NO integ fixture tagged with them. Each is a real
 | `warn-arm-effective-properties` | A provider warn arm that SKIPS or SUBSTITUTES a malformed DECLARED value must record what it actually SENT (`effectiveProperties`), not the declared value. The deploy SUCCEEDS, so recording the declared bag makes state describe something AWS does not hold: `readCurrentState` can never match it, every later `cdkd drift` re-reports the same difference, and `drift --revert` re-issues the same skipped call (issues #1591 / #1612 / #1653 / #1654). Only a real deploy can produce the record and only a real read-side run can prove it converges, so a mocked client agrees with whatever wire assumption the author had. Covered arms: the DynamoDB GlobalTable `StreamSpecification` warn-and-SKIP (retains the PREVIOUS value; drops it when the previous side is malformed too) and the Lambda URL `AuthType` warn-and-SUBSTITUTE (records the previous value on the substituted arm, drops the key on the OMITTED arm) — each asserting the recorded value, the untouched LIVE resource, and that the corrected template then diffs clean against that record (a `cdkd drift` assertion would be vacuous here: drift prefers the `observedProperties` baseline, which is a live read and therefore matches AWS either way). The Lambda arm additionally asserts the security consequence directly (the URL is still IAM-guarded) and that a reverse-replacement replay of a record with no `AuthType` ANNOUNCES the PUBLIC default it falls back to. | [`dynamodb-globaltable`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/dynamodb-globaltable/)<br>[`lambda-url-authtype-replay`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/lambda-url-authtype-replay/) |
 | `wide-dag-throttle-retry` | Wide (~100-resource: 80 SSM Parameters + 10 IAM Roles + 10 SNS Topics, 10-deep SSM Fn::Sub chain) single-stack burst deployed under a HIGH `--concurrency` to stress the concurrency limiter + event-driven DAG executor + throttle/retry classifier: a `TooManyRequests` / `Rate exceeded` / HTTP 429 during the burst must be RETRIED (deploy still succeeds) not fatal, the chained subset proves strict DAG ordering, and the destroy burst absorbs ~100 deletes with 0 orphans. | [`throttle-wide-dag`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/throttle-wide-dag/) |
 
-## Un-annotated fixtures (522)
+## Un-annotated fixtures (532)
 
 These integ fixtures have no `.scenarios.json` sidecar. They may or may not exercise a canonical scenario — contributor review needed. To opt out (per-service smoke tests with no canonical pattern), add a sidecar with `{ "scenarios": [] }`.
 
@@ -164,6 +164,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`appconfig`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appconfig/)
 - [`appconfig-environment-delete-protection`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appconfig-environment-delete-protection/)
 - [`appsync-schema-update-drift`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/appsync-schema-update-drift/)
+- [`aps-workspace-late-default`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/aps-workspace-late-default/)
 - [`asg-destroy-running-instances`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asg-destroy-running-instances/)
 - [`asg-ecs-capacity-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asg-ecs-capacity-removal/)
 - [`asg-rolling-signals`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/asg-rolling-signals/)
@@ -193,6 +194,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`cc-exclusive-filled-member`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-exclusive-filled-member/)
 - [`cc-failed-update-revert`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-failed-update-revert/)
 - [`cc-final-snapshot-handlers`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-final-snapshot-handlers/)
+- [`cc-flink-emr-settle`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-flink-emr-settle/)
 - [`cc-glue-catalog-encryption`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-glue-catalog-encryption/)
 - [`cc-handler-default-name`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-handler-default-name/)
 - [`cc-kept-removal-omission`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/cc-kept-removal-omission/)
@@ -277,6 +279,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`custom-resource-physid-replace`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/custom-resource-physid-replace/)
 - [`custom-resource-service-token-change`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/custom-resource-service-token-change/)
 - [`datasync-location-role`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/datasync-location-role/)
+- [`declared-default-in-place`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/declared-default-in-place/)
 - [`depends-on-flip`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/depends-on-flip/)
 - [`deploy-first-force-quit`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/deploy-first-force-quit/)
 - [`deploy-force-quit-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/deploy-force-quit-rollback/)
@@ -287,6 +290,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`destroy-network-gaps`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/destroy-network-gaps/)
 - [`detective-graph-tags`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/detective-graph-tags/)
 - [`diagnose-failed-deploy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diagnose-failed-deploy/)
+- [`diff-cross-stack-ssm`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-cross-stack-ssm/)
 - [`diff-fail-on-destructive`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-fail-on-destructive/)
 - [`diff-orphan-retained-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-orphan-retained-removal/)
 - [`diff-prefix-migration`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/diff-prefix-migration/)
@@ -312,6 +316,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`drift-revert-nested-write-only`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-nested-write-only/)
 - [`drift-revert-readback-placeholders`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-readback-placeholders/)
 - [`drift-revert-storage-lens`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-storage-lens/)
+- [`drift-revert-untouched-list-entries`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-revert-untouched-list-entries/)
 - [`drift-rotation-schedule-revert`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-rotation-schedule-revert/)
 - [`drift-s3-fresh-bucket-baseline`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-s3-fresh-bucket-baseline/)
 - [`drift-sdk-unset-keys`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/drift-sdk-unset-keys/)
@@ -352,6 +357,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`ecr-scanning`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecr-scanning/)
 - [`ecs-cluster-capacity-settings`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-cluster-capacity-settings/)
 - [`ecs-gateway-role-propagation`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-gateway-role-propagation/)
+- [`ecs-hook-role-late-refusal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-hook-role-late-refusal/)
 - [`ecs-schedule-targets`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-schedule-targets/)
 - [`ecs-service-circuit-breaker-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-circuit-breaker-rollback/)
 - [`ecs-service-crash-loop`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/ecs-service-crash-loop/)
@@ -374,6 +380,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`eventbridge-scheduler`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/eventbridge-scheduler/)
 - [`eventbus-policy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/eventbus-policy/)
 - [`export-nested-stack`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/export-nested-stack/)
+- [`failed-update-accepted-write`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/failed-update-accepted-write/)
 - [`fallback-recreate-children`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fallback-recreate-children/)
 - [`fifo-sqs-event-source`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/fifo-sqs-event-source/)
 - [`final-snapshot-delete-parameters`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/final-snapshot-delete-parameters/)
@@ -494,6 +501,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`nested-cleanup-at-root`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nested-cleanup-at-root/)
 - [`nested-old-copy-retry`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nested-old-copy-retry/)
 - [`nested-required-preflight`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nested-required-preflight/)
+- [`nested-retained-child`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nested-retained-child/)
 - [`nested-stack`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nested-stack/)
 - [`nested-stack-deep`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nested-stack-deep/)
 - [`nested-stack-replace-guard`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nested-stack-replace-guard/)
@@ -501,6 +509,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`nested-stack-transform`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nested-stack-transform/)
 - [`network-firewall-keep-nat-gateways`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/network-firewall-keep-nat-gateways/)
 - [`networkmanager-nat-gateway-removal`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/networkmanager-nat-gateway-removal/)
+- [`nlb-eip-destroy`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nlb-eip-destroy/)
 - [`nlb-private-link-enforcement-drift`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nlb-private-link-enforcement-drift/)
 - [`nlb-quic-server-id`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/nlb-quic-server-id/)
 - [`no-wait-agentcore-runtime-endpoint`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/no-wait-agentcore-runtime-endpoint/)
@@ -563,6 +572,7 @@ These integ fixtures have no `.scenarios.json` sidecar. They may or may not exer
 - [`remove-protection-journaled-orphan`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/remove-protection-journaled-orphan/)
 - [`rename-refactor`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rename-refactor/)
 - [`renamed-named-table-create-advice`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/renamed-named-table-create-advice/)
+- [`rendered-definition-secrets`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/rendered-definition-secrets/)
 - [`replace-delete-first-failed-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/replace-delete-first-failed-rollback/)
 - [`replace-predelete-snapshot-failed-rollback`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/replace-predelete-snapshot-failed-rollback/)
 - [`replace-resource-flag`](https://github.com/go-to-k/cdkd/tree/main/tests/integration/replace-resource-flag/)

@@ -37,8 +37,8 @@ interface StackState {
   nestedSsmNamesChecked?: true; // no bump: children checked for a pre-#6272 SSM name (#6282)
   nestedStackTags?: Record<string, Record<string, string>>; // no bump: row -> child's applied stack tags (#6871)
   signalReceiverStackId?: string; // no bump: CFn signal receiver's StackId, AWS::StackId's value; destroy deletes it (#6705)
-  supersededJournalSegments?: { timestamp: number; runId?: string }[]; // no bump: journal segments a SUCCESS save superseded; only success saves write it, never a failure save; `cdkd rollback` keeps only their proven orphans (#7524)
-  destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?; by?: 'deploy' }; // no bump (#9194): unfinished destroy or deploy delete; all carry it; its end or a deploy settling each suspect clears it
+  supersededJournalSegments?: { timestamp: number; runId?: string }[]; // no bump: journal segments a SUCCESS save superseded; only success saves write it; `cdkd rollback` keeps only their proven orphans (#7524)
+  destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?; by?: 'deploy' }; // no bump (#9194): unfinished destroy, deploy or rollback delete; all carry it; its end or a deploy settling each suspect clears it
   lastModified: number;
 }
 
@@ -55,10 +55,11 @@ interface ResourceState {
   ccUnsetKeysAtCapture?: string[]; // no bump: CC snapshot/SDK-declared keys a read lacked (#8224, #8234)
   undeclaredWrittenKeys?: string[]; // no bump: drift skips these (#8255)
   sameContentVersions?: Record<string, { current: string; earlier: string[] }>; // no bump: versions a revert proved equal to the recorded one; void unless `current` is the attribute (#9140)
-  ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509)
+  ccRemovalShownKeys?: string[]; // no bump: removed keys the CC read right after still showed; a re-add confirms (#8509); twins `sdkRemovalShownKeys`, `sentUnshownKeys` (#9108)
   awsReadRecordedKeys?: string[]; // no bump: keys whose `properties` value came from AWS's read (import #8212, rollback live keep); no nested removal on their re-send (#8724); `[]` beside no baseline = an import refused it (#9001)
   lateReadPathsUnsetAtCapture?: string[]; // no bump: late-read paths a read left unset (#8456)
   unreadKeysAtCapture?: string[]; // no bump: keys the capture's read failed to get (#9150)
+  provenDefinitionHash?: string; // no bump: sha256 of the MASKED observed definition; absent or unequal = secrets' places unproven, readers mask it whole (#9221)
   observedCaptureMissed?: true; // no bump: no post-write baseline; drift partial (#8569, #8575)
   attributes?: Record<string, unknown>; // Fn::GetAtt values
   attributesReadAfterApply?: string; // no bump: stale-shape input hash; persist merge only (#7015)
@@ -87,17 +88,17 @@ interface ResourceState {
 }
 ```
 
-`acceptedCreateOnlyDrops` is EVIDENCE, read only via `acceptedCreateOnlyDropsOf` (malformed = none): the #2790 refusal fires only for a key it names (an imported or pre-v7 record holds create-only keys AWS holds). Create, replacement and rollback re-create rebuild it; an in-place update carries what `properties` keeps (`acceptedCreateOnlyDropsEvidence`); CC clears it; other spreaders keep it.
+`acceptedCreateOnlyDrops` is EVIDENCE, read only via `acceptedCreateOnlyDropsOf` (malformed = none): the #2790 refusal fires only for a key it names (an import's or pre-v7 record holds create-only keys). Create, replacement, rollback re-create rebuild it; an in-place update carries what `properties` keeps (`acceptedCreateOnlyDropsEvidence`); CC clears it; others keep it.
 
-Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent keeps the pre-#4451 comparison.
+Neither field hashes a secret-derived value. `noEchoValueMacs` (KMS MAC, no oracle): `docs/state-schema-internals.md`. The input field is SEPARATE so an older binary still sends template edits; an input entry whose `+sha256:` half differs from the text entry is stale and is re-baselined without sending. A template literal equal to a `NoEcho` value or a resolved needle gets `REFUSED_FINGERPRINT` (no hash). Helpers: `src/deployment/masked-property-fingerprints.ts`; the save rebuilds both only for a bag `propertiesToRecord` wrote this deploy; absent: the pre-#4451 comparison.
 
 `secretNamedAttributes` (#3869): PRINT-ONLY attribute KEYS, read by `secretNameNeedlesOf`, rewritten per write; absent = unknown.
 
 ## `exportNames` (v9+)
 
-`outputs` is keyed by output NAME, and an output carrying `Export:` is ADDITIONALLY aliased under its export name in the same bag (`src/deployment/outputs-export-alias.ts`).
+`outputs` is keyed by output NAME, and an output carrying `Export:` is ADDITIONALLY aliased under its export name (`src/deployment/outputs-export-alias.ts`).
 
-Readers use ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpers.ts`): `exportNames` within the bag when present, else every key. The FIELD is the discriminator, not `version`: `undefined` = NOT KNOWN (the legacy rule), `[]` = KNOWN to export nothing. A save that RE-RESOLVES outputs writes the set, `[]` included (unlike `imports` / `outputReads`); one that CARRIES a bag spreads `exportNamesCarriedFrom(previous)`.
+Readers use ONE predicate, `importableOutputKeys(state)` (`src/types/state/helpers.ts`): `exportNames` within the bag when present, else every key. The FIELD is the discriminator, not `version`: `undefined` = NOT KNOWN, `[]` = KNOWN to export nothing. A save that RE-RESOLVES outputs writes the set, `[]` included (unlike `imports` / `outputReads`); one that CARRIES a bag spreads `exportNamesCarriedFrom(previous)`.
 
 ## `stackInstanceId` and name generations (v13+, #5064)
 
@@ -166,6 +167,6 @@ Set per create/update/import by a fire-and-forget `readCurrentState`, drained at
 
 ## Rollback journal (NOT part of the state schema)
 
-`rollback-journal.json` is a **sibling** of `state.json` (same prefix, own `journalVersion`). One `segment` per failed deploy attempt whose rollback did not complete: verbatim `CompletedOperation[]` (UPDATE ops carry the ADDITIVE `previousResourceType`, #2668, `forwardUnsettledValues` for the keys left unsettled, redacted like `attemptedProperties`, #8726, and replacements `nameGeneration`) plus ADDITIVE `failedOperations` (each failed op's `previousState`, resolved `attemptedProperties`), and a provider-proven CREATE orphan's `physicalIdRecoveredFromError` + `deletionPolicy` (#1710) (no bump; an older classifier skips the op). A credential rotation carries `readersPresent`, and each reading op's start marks it `readerStarted` / `startedReaders` (#8841, no bump; no `readersPresent` or a malformed mark keeps the copy). `cdkd rollback` reads it (`--revert-failed`: `failedOperations`); popped per replayed segment, deleted on the next successful deploy (kept reduced while an orphan delete fails, #4600), clean rollback or destroy. A NESTED child's success APPENDS a `nested-pending-parent` segment (ADDITIVE reason and `previousOutputs`, no bump) its parent's revert replays by `runId`; the ROOT's success deletes all descendant journals (#3754). Unknown `journalVersion` errors.
+`rollback-journal.json` is a **sibling** of `state.json` (same prefix, own `journalVersion`). One `segment` per failed deploy attempt whose rollback did not complete: verbatim `CompletedOperation[]` (UPDATE ops carry the ADDITIVE `previousResourceType`, #2668, `forwardUnsettledValues` for the keys left unsettled, redacted like `attemptedProperties`, #8726, and replacements `nameGeneration`) plus ADDITIVE `failedOperations` (each failed op's `previousState`, resolved `attemptedProperties`, `acceptedWrite` #9326), and a provider-proven CREATE orphan's `physicalIdRecoveredFromError` + `deletionPolicy` (#1710) (no bump; an older classifier skips the op). A credential rotation carries `readersPresent`, and each reading op's start marks it `readerStarted` / `startedReaders` (#8841, no bump; no `readersPresent` or a malformed mark keeps the copy). `cdkd rollback` reads it (`--revert-failed`: `failedOperations`); popped per replayed segment, deleted on the next successful deploy (kept reduced while an orphan delete fails, #4600), clean rollback or destroy. A NESTED child's success APPENDS a `nested-pending-parent` segment (ADDITIVE reason and `previousOutputs`, no bump) its parent's revert replays by `runId`; the ROOT's success deletes all descendant journals (#3754). Unknown `journalVersion` errors.
 
 **Secret redaction.** Its `properties` / `attemptedProperties` / `previousState` take `state.json`'s redaction (a public `String` / `StringList` ssm value stays resolved). The replay RE-RESOLVES them before `create()` / `update()` and re-redacts the rebuilt record.

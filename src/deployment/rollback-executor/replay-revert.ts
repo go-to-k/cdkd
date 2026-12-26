@@ -63,6 +63,7 @@ import {
   recordAfterRollbackUpdate,
 } from './replay-retry.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
+import { markedReplayDelete, replayReplaceHooks } from './replay-delete-marks.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import {
@@ -86,10 +87,11 @@ import {
   recordedUnsettledValues,
   unsettledContextOf,
   owedDeleteContext,
+  unsettledPropertiesOf,
 } from '../../state/unsettled-properties.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { namesToConfirm } from '../confirmed-lists.js';
-import { withUnprovenUnsettled } from '../unsettled-convergence.js';
+import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 
 /**
@@ -336,11 +338,8 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           }
         )
       );
-    const readoptDelete = await deleteWithRollbackRetry(
-      newDeleteProvider,
-      sendReadoptDelete,
-      op.logicalId,
-      s
+    const readoptDelete = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
+      deleteWithRollbackRetry(newDeleteProvider, sendReadoptDelete, op.logicalId, s)
     ).catch((error: unknown) => {
       throw markRethrownDeleteFailure(error, current.physicalId);
     });
@@ -487,7 +486,11 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     unsettledContextOf(current, restored),
     restored,
     current.properties,
-    revertVia
+    revertVia,
+    (name) =>
+      ctx.ownsEveryAttempt?.(op.logicalId) === true &&
+      (!unsettledPropertiesOf(current).has(name) ||
+        Object.hasOwn(op.forwardUnsettledValues ?? {}, name))
   );
   const noEcho = await substituteMarkedNoEchoLeaves({
     desired: await resolveReplayProps(
@@ -588,6 +591,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
             expectedRegion: ctx.region,
             replayingState: true,
             markAttempted: owed.markAttempted,
+            ...replayReplaceHooks(ctx.deleteMarks, op.logicalId),
             ...restoredObservedContext(restored),
             ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
             recordedAttributes: current.attributes,
@@ -612,6 +616,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         ctx.logOnlyNeedlesFor?.(op.logicalId)
       )
     );
+  await ctx.beforeRevert?.(op.logicalId);
   const reverted = await sendEarlierOrKeep({
     ...{ logicalId: op.logicalId, resourceType: op.resourceType, earlier },
     ...{ desired: resolvedProps, record: restored },
@@ -709,6 +714,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         attemptedItems: itemsNotReported(converge.unsettledItems, revertResult),
       }),
       restoredObserved: restored.observedProperties,
+      baseline: restoredBaseline(op.previousState!, desiredProps),
       forwardProperties: current.properties,
     },
     (message) => logger.warn(mask(message))

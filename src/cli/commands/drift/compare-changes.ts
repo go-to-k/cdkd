@@ -56,6 +56,7 @@ import {
   unattributableArchiveRulesKeys,
   undeclaredArchiveRulesComparedKeys,
 } from '../../../provisioning/undeclared-archive-rules.js';
+import { withReferenceScalars } from './reference-scalars.js';
 import { unknownListPaths, withoutUnreadWriteOnlyLeaves } from './write-only-gaps.js';
 import {
   PATTERN_B_NAME_PROPERTIES,
@@ -68,6 +69,8 @@ export interface ComputeDriftChangesArgs {
   provider: ResourceProvider;
   logger?: Pick<ConsoleLogger, 'info'>;
   comparisonBaseline: Record<string, unknown>;
+  /** `comparisonBaseline` as state spells it. */
+  recordedBaseline?: Record<string, unknown>;
   aws: Record<string, unknown>;
   resolvePrincipalUniqueId: PrincipalUniqueIdResolver;
   readContext?: ReadCurrentStateContext;
@@ -378,7 +381,11 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
   return calculateResourceDrift(comparedBaseline, comparedAws, {
     ignorePaths: extraIgnorePaths.length ? [...ignorePaths, ...extraIgnorePaths] : ignorePaths,
     unionWalkObjects: useObserved,
-    sentScalarTypes: useObserved ? undefined : await scalarTypeTreeFor(resource.resourceType),
+    sentScalarTypes: withReferenceScalars(
+      useObserved ? undefined : await scalarTypeTreeFor(resource.resourceType),
+      args.recordedBaseline ?? {},
+      args.comparisonBaseline
+    ),
     unorderedPaths,
     unionWalkPaths: verbatimEchoDriftKeys(resource.resourceType),
     resourceType: resource.resourceType,

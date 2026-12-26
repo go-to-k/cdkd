@@ -227,6 +227,19 @@ Cloud Control create that may have made a resource (no remnant identifier and a 
 `AccessDenied`, `InvalidCredentials` or `NotFound`). The same scope applies:
 `cdkd deploy` only.
 
+**A role AWS could not assume after it accepted the request**
+([#9346](https://github.com/go-to-k/cdkd/issues/9346)) covers `AWS::ECS::Service`.
+ECS accepts the service and fails its deployment later (`ECS was unable to
+assume role ...`), so there is no refused request to match. cdkd reads the role
+from the service's events and sends the request again when this deploy wrote
+that role, the role's trust policy names the service that assumes it, and the
+role was under 120 seconds old when AWS accepted the request. It retries at
+most 3 times, after 10, 20 and 30 seconds. A create is repeated only after cdkd
+deleted the failed service; an update keeps the service and starts another
+deployment. A new role that can never be assumed (a condition in its trust
+policy, for example) costs those retries before the same error surfaces.
+`cdkd deploy` only, and never with `--no-wait`.
+
 **Name cooldown** covers `QueueDeletedRecently`, Step Functions'
 `StateMachineDeleting` and S3's `conflicting conditional operation`. It is a
 separate class because SQS's own message names a 60-second window, and a 47s

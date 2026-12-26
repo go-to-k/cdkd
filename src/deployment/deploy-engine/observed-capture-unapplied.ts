@@ -8,6 +8,7 @@ import {
   withUnsettledProperties,
   withoutUnsettledProperties,
 } from '../../state/unsettled-properties.js';
+import { setSentUnshownKeys } from '../../state/sent-unshown-keys.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { ownAliasItems } from '../../provisioning/cc-read-model-aliases.js';
@@ -22,8 +23,10 @@ import {
 } from '../secret-redaction/recorded-secrecy.js';
 import { baselineHoldingExpected } from '../expected-baseline.js';
 import { withoutDroppedTags } from '../dropped-tags.js';
+import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
+import { withoutUntouchedListEntries } from './untouched-list-entries.js';
 
 export function comparableRecordedValue(value: unknown): boolean {
   return (
@@ -59,6 +62,7 @@ export function unappliedSentCandidates(
     .filter(
       (key) =>
         !(unread && key === 'Tags') &&
+        !neverAppliesUpdate(record.resourceType, key) &&
         Object.hasOwn(before, key) &&
         Object.hasOwn(readback, key) &&
         comparableRecordedValue(current[key]) &&
@@ -71,11 +75,34 @@ export function unappliedSentCandidates(
     .sort();
 }
 
+/** Comparable keys this write changed or added, a read of which may still lag. */
+export function changedComparableKeys(
+  prior: ResourceState | undefined,
+  record: ResourceState
+): string[] {
+  const previous = prior?.properties;
+  const current = record.properties;
+  if (previous === undefined || current === undefined) return [];
+  const unread = listsOwnTags(record.resourceType);
+  return Object.keys(current)
+    .filter(
+      (key) =>
+        !(unread && key === 'Tags') &&
+        comparableRecordedValue(current[key]) &&
+        (isAdded(previous, key) ||
+          (comparableRecordedValue(previous[key]) &&
+            keyOrderFreeJson(current[key]) !== keyOrderFreeJson(previous[key])))
+    )
+    .sort();
+}
+
 interface StillShownKeys {
   /** AWS still shows the replaced value. */
   readonly proven: string[];
   /** AWS may instead spell the sent value its own way: only a resource it is changing shows more. */
   readonly possible: string[];
+  /** The read does not show the sent value, and nothing proves AWS still holds the replaced one. */
+  readonly unshown: string[];
 }
 
 interface SentReadback {
@@ -92,8 +119,9 @@ export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {
 async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
   const { provider, prior, record, readback } = args;
   const candidates = unappliedSentCandidates(prior, record, readback);
-  const out: StillShownKeys = { proven: [], possible: [] };
-  if (candidates.length === 0) return out;
+  const changed = changedComparableKeys(prior, record);
+  const out: StillShownKeys = { proven: [], possible: [], unshown: [] };
+  if (changed.length === 0) return out;
   try {
     const cmp = await sentValueComparator(
       provider,
@@ -102,38 +130,55 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
       record.properties
     );
     const previous = prior!.properties!;
-    const before = prior!.observedProperties!;
     const current = record.properties!;
-    // AWS may have removed the dropped tags already, and not have applied the rest.
-    const [was, now] = [before, readback].map((bag) =>
-      withoutDroppedTags(bag, [previous], current)
-    );
-    const sentPrevious = sentDesiredOf(cmp, previous);
     const sentCurrent = sentDesiredOf(cmp, current);
-    for (const key of candidates) {
-      const proven = isAdded(previous, key)
-        ? unrespellable(current[key], cmp.sentScalarTypes?.[key])
-        : !sentValueUnheld(cmp, key, previous, sentPrevious, before);
-      const moved = calculateResourceDrift(
-        cmp.canonical({ [key]: was![key] }),
-        cmp.canonical({ [key]: now![key] }),
-        {
-          ignorePaths: cmp.ignorePaths,
-          unorderedPaths: cmp.unorderedPaths,
-          resourceType: cmp.resourceType,
-          // Fold both reads under the previous template, which the baseline was written under.
-          declaredProperties: previous,
-          unionWalkObjects: true,
-        }
+    // An unsettled key's update starts from the live read, so it may remove entries neither
+    // template names.
+    const liveStart = unsettledPropertiesOf(prior!);
+    const shows = (key: string): boolean =>
+      !sentValueUnheld(
+        cmp,
+        key,
+        current,
+        sentCurrent,
+        liveStart.has(key)
+          ? readback
+          : withoutUntouchedListEntries(record.resourceType, key, readback, previous, current)
       );
-      if (moved.length > 0 || !sentValueUnheld(cmp, key, current, sentCurrent, readback)) continue;
-      if (proven) out.proven.push(key);
-      // An added string is often AWS's own value under another name (a KMS alias).
-      else if (!isAdded(previous, key) || Array.isArray(current[key])) out.possible.push(key);
+    if (candidates.length > 0) {
+      const before = prior!.observedProperties!;
+      // AWS may have removed the dropped tags already, and not have applied the rest.
+      const [was, now] = [before, readback].map((bag) =>
+        withoutDroppedTags(bag, [previous], current)
+      );
+      const sentPrevious = sentDesiredOf(cmp, previous);
+      for (const key of candidates) {
+        const proven = isAdded(previous, key)
+          ? unrespellable(current[key], cmp.sentScalarTypes?.[key])
+          : !sentValueUnheld(cmp, key, previous, sentPrevious, before);
+        const moved = calculateResourceDrift(
+          cmp.canonical({ [key]: was![key] }),
+          cmp.canonical({ [key]: now![key] }),
+          {
+            ignorePaths: cmp.ignorePaths,
+            unorderedPaths: cmp.unorderedPaths,
+            resourceType: cmp.resourceType,
+            // Fold both reads under the previous template, which the baseline was written under.
+            declaredProperties: previous,
+            unionWalkObjects: true,
+          }
+        );
+        if (moved.length > 0 || shows(key)) continue;
+        if (proven) out.proven.push(key);
+        // An added string is often AWS's own value under another name (a KMS alias).
+        else if (!isAdded(previous, key) || Array.isArray(current[key])) out.possible.push(key);
+      }
     }
+    const proven = new Set(out.proven);
+    out.unshown.push(...changed.filter((key) => !proven.has(key) && !shows(key)));
     return out;
   } catch {
-    return { proven: [], possible: [] };
+    return { proven: [], possible: [], unshown: changed };
   }
 }
 
@@ -171,7 +216,15 @@ async function sentUnheldMarkKeys(
       properties
     );
     const sent = sentDesiredOf(cmp, properties);
-    return keys.filter((key) => sentValueUnheld(cmp, key, properties, sent, baseline));
+    return keys.filter((key) =>
+      sentValueUnheld(
+        cmp,
+        key,
+        properties,
+        sent,
+        withoutUntouchedListEntries(record.resourceType, key, baseline, properties, properties)
+      )
+    );
   } catch {
     return keys;
   }
@@ -187,14 +240,22 @@ export async function markUnappliedSentKeys(
   readContext?: () => ReadCurrentStateContext
 ): Promise<void> {
   const provider = route?.provider;
-  if (provider === undefined || prior === undefined) return;
+  if (prior === undefined) {
+    setSentUnshownKeys(record, []);
+    return;
+  }
+  if (provider === undefined) {
+    setSentUnshownKeys(record, changedComparableKeys(prior, record));
+    return;
+  }
   // The recorded mask positions are the read's.
   if (record.observedProperties !== undefined && record.observedMaskedLeaves === undefined) {
     const read = record.observedProperties;
     const left = withoutDroppedTags(read, [prior.properties], record.properties);
     if (left !== read) record.observedProperties = markSameGenerationBag(left);
   }
-  const { proven, possible } = await stillShownKeys({ provider, prior, record, readback });
+  const { proven, possible, unshown } = await stillShownKeys({ provider, prior, record, readback });
+  setSentUnshownKeys(record, unshown);
   const waits = process.env['CDKD_NO_WAIT'] !== 'true';
   const asked = waits ? [...proven, ...possible] : possible;
   const moving =

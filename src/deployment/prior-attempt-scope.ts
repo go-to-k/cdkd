@@ -74,6 +74,17 @@ export function provenOrphanIdsInJournal(
   return ids;
 }
 
+/** A failed CREATE of the id that no later operation superseded: that run's leftovers are its own. */
+export function hasFailedCreateInJournal(
+  journal: RollbackJournal | null,
+  logicalId: string,
+  resourceType: string
+): boolean {
+  return unsupersededFailedOps(journal, logicalId, resourceType).some(
+    (op) => op.changeType === 'CREATE'
+  );
+}
+
 function unsupersededFailedOps(
   journal: RollbackJournal | null,
   logicalId: string,

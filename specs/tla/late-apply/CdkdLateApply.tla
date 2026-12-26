@@ -28,7 +28,11 @@
      src/cli/commands/drift/revert-unapplied-mark.ts
      src/cli/commands/drift/revert-deploy-sent.ts
      src/cli/commands/drift/report-json.ts
+     src/cli/commands/drift/revert.ts
+     src/cli/commands/drift/accept.ts
+     src/cli/commands/drift/accept-notes.ts
      src/state/unsettled-properties.ts
+     src/state/sent-unshown-keys.ts
 
    ONE resource R routed through Cloud Control, ONE property P.  AWS holds
    `visible` (what a read returns) and `pending` (an accepted write not yet
@@ -127,9 +131,18 @@
      A8  The record's value of P is a template's, never one copied from an
          AWS read (`awsReadRecordedKeys`: an import or a kept live removal,
          #8724); such a value is replaced by the read as before.
-     A9  Under "sent", P's value is unmasked, holds no dynamic reference, is
-         compared by drift's own normalization and is no ELBv2 attribute
-         list; the revert never refuses such a P this way (#9108 residue).
+     A9  Under "sent", P's value is unmasked and holds no dynamic reference;
+         the revert never refuses a masked or secret-referencing member this
+         way, and compares its siblings as P (#9108 residue).  A
+         spelling a provider's pair canonicalizer folds, and an ELBv2
+         attribute compared per attribute, are `Respell`'s "fold".
+     A10 AWS can apply P: a property its service has no update API for
+         (cloud-control/never-applied-updates.ts, #9302) is announced and
+         recorded settled at the template's value, outside RecordTruthful.
+     A11 "Shows d" is equality here.  The confirmation also takes a list whose
+         only surplus is scalars AWS filled in as d, where no update since
+         AWS last held the record's value named them (attemptsKnown, #9303;
+         cloud-control/filled-list-members.ts, tested over its input space).
 
    FORWARD REMOVAL ON THE CLOUD CONTROL ROUTE (#8493).  A forward removal
    whose read-back lags is recorded applied (A6); the rollback's re-add was a
@@ -237,22 +250,86 @@
    name, so its lagging removal stays open.  LV-removal-sent.cfg holds both
    properties; LV-sent.cfg (an SDK route, no drain mark: a drain that cannot
    tell the late value from AWS's spelling, #9108 cases 3-4) holds
-   RevertKeepsDeploy, and LV-sent-prefix.cfg ("gate") violates it. *)
+   RevertKeepsDeploy, and LV-sent-prefix.cfg ("gate") violates it.
+
+   THE WHOLE REVERT GUARD (#9108 residue).  On top of "sent":
+     SdkRemovalNote  the SDK route records a removal its read still showed
+                     (`sdkRemovalShownKeys`, removal-shown-keys.ts#stampSdkRemovalShownKeys); the
+                     Cloud Control route always did (`Detect`).  LV-removal.cfg holds
+                     RevertKeepsRemoval on an SDK route; LV-removal-prefix.cfg
+                     (FALSE) violates it.
+     Respell         AWS holds each value in its own spelling `form[v]`: "fold"
+                     (drift's normalization or a provider's pair canonicalizer
+                     equates it with the sent value) or "nofold" (nothing does:
+                     a KMS alias read back as an ARN).  Drift compares two reads
+                     of AWS by value; the guard compares the sent value with AWS's
+                     under `EqS`.
+     OutOfBandOn     a user changes AWS outside cdkd (`OutOfBand`).
+     AcceptOn        `cdkd drift --accept` of P (`DriftAccept`).
+     OldBinary       a deploy by a binary predating this change: it stamps no
+                     SDK removal and no `sentUnshownKeys`, and either carries the
+                     record's fields (a spread) or drops them.
+     UnshownMode     the capture names a changed or added P whose read right
+                     after did not show the sent value (`unote`:
+                     `sentUnshownKeys`, observed-capture-unapplied.ts#markUnappliedSentKeys),
+                     cleared when the write leaves P unchanged and by an accept of P:
+                       "promote" (main): the revert refuses P and marks it
+                         unsettled in its own state write (revert.ts#runRevert,
+                         revert-unapplied-mark.ts#promotedKeysOf), so the next
+                         deploy sends the template's value again;
+                       "resend": the revert sends the record's value instead of
+                         the stale baseline (rejected: an accept writes only the
+                         baseline, and a whole-key send skips the overlay merges);
+                       "force": the stamp itself marks P unsettled at capture;
+                       "none": no stamp (main before).
+   Properties:
+     RevertKeepsDeploy / RevertKeepsRemoval  as above, for a deploy by this
+                     binary (`goalNew`); an older binary's deploy carries no
+                     promise, and a field it kept or dropped must not break the
+                     promise for a later deploy by this one (OldBinary configs).
+     OobRestorable   after an out-of-band change of P from the value of a deploy
+                     that succeeded, the revert sends that value back, or refuses
+                     with a mark the next deploy acts on (it sends the template's
+                     value); a failed deploy's value is `cdkd rollback`'s business.
+     OobRestoresAccepted  the same for a value the user accepted, except a change
+                     back to the template's value, which "sent" refuses as the
+                     deploy's own (AWS then matches the template).
+     UnsExplained    P is unsettled only by the update machinery or by a
+                     revert's refusal: the stamp alone forces no deploy update.
+   LV-full.cfg ("promote") holds RevertKeepsDeploy, RevertKeepsRemoval,
+   OobRestorable and UnsExplained; LV-full-none-prefix.cfg violates
+   RevertKeepsDeploy (a value AWS respells beyond drift's normalization);
+   LV-full-resend-prefix.cfg and LV-full-force-prefix.cfg are the rejected
+   designs (see the README rows for the invariant each violates). *)
 EXTENDS Naturals
 
 CONSTANTS Vals, MaxDeploys, MarkUnsettled, Resend, ClassifyGate, Confirm,
           Detect, Removed, InitUnsettled, ProveRemoval, ConfirmRemoval,
           DetectRemoval, ConfirmForwardRemoval, ConfirmReadd,
-          DrainMark, Drops, Lags, DrainAdd, DriftRevertMode
+          DrainMark, Drops, Lags, DrainAdd, DriftRevertMode,
+          SdkRemovalNote, Respell, OutOfBandOn, AcceptOn, OldBinary, UnshownMode
 
 None == "none"
-Rec(v, u) == [val |-> v, uns |-> u, obs |-> v, late |-> FALSE]
+Rec(v, u) == [val |-> v, uns |-> u, obs |-> v, late |-> FALSE, rnote |-> FALSE, unote |-> FALSE,
+              nobase |-> FALSE]
 \* `obs`: the record's snapshot of P, the read-back right after its update.
 \* `late`: P is in `unsettledReplacedKeys` (#9108).
-RecO(v, u, o) == [val |-> v, uns |-> u, obs |-> o, late |-> FALSE]
+\* `rnote`: a removal its read still showed (`ccRemovalShownKeys` / `sdkRemovalShownKeys`).
+\* `unote`: P is in `sentUnshownKeys`.
+\* `nobase`: no drift baseline (a failure save drains no capture); drift compares the record.
+RecO(v, u, o) == [val |-> v, uns |-> u, obs |-> o, late |-> FALSE, rnote |-> FALSE, unote |-> FALSE,
+                  nobase |-> FALSE]
 
-VARIABLES visible, pending, rec, phase, seg, n, rbGoal, fresh, goal, undone, undoneRemoval
-vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh, goal, undone, undoneRemoval>>
+Spellings == IF Respell THEN {"exact", "fold", "nofold"} ELSE {"exact"}
+
+VARIABLES visible, pending, rec, phase, seg, n, rbGoal, fresh, goal, undone, undoneRemoval,
+          form, goalNew, want, accd, wantAcc, machUns, promoted
+vars == <<visible, pending, rec, phase, seg, n, rbGoal, fresh, goal, undone, undoneRemoval,
+          form, goalNew, want, accd, wantAcc, machUns, promoted>>
+guard == <<form, goalNew, want, accd, wantAcc, machUns, promoted>>
+
+\* The guard's comparison of the sent value with AWS's: equal unless AWS's spelling is "nofold".
+EqS(sent, aws) == sent = aws /\ form[aws] # "nofold"
 
 \* ------------------------------------------------- one Cloud Control update
 \* <<visible', pending', record'>> of an update of desired d from record r
@@ -307,10 +384,11 @@ CUpdate(d, r, u, lagged, drop, ok, revert, vis, pend) ==
 Revert(prev, cur, lagged, ok, vis, pend) ==
   IF cur.val = prev.val /\ (~ClassifyGate \/ ~cur.uns)
   THEN <<vis, pend, prev, TRUE>>                          \* skip-already-done
-  ELSE CUpdate(prev.val, cur,
-               cur.uns \/ prev.uns
-                 \/ (ConfirmForwardRemoval /\ cur.val = Removed /\ prev.val # Removed),
-               lagged, FALSE, ok, TRUE, vis, pend)
+  ELSE LET up == CUpdate(prev.val, cur,
+                         cur.uns \/ prev.uns
+                           \/ (ConfirmForwardRemoval /\ cur.val = Removed /\ prev.val # Removed),
+                         lagged, FALSE, ok, TRUE, vis, pend)
+       IN <<up[1], up[2], [up[3] EXCEPT !.rnote = prev.rnote, !.unote = prev.unote], up[4]>>
 
 \* ------------------------------------------------- spec
 Init ==
@@ -326,6 +404,13 @@ Init ==
   /\ goal = None
   /\ undone = FALSE
   /\ undoneRemoval = FALSE
+  /\ form \in {f \in [Vals -> Spellings] : f[Removed] = "exact"}
+  /\ goalNew = TRUE
+  /\ want = None
+  /\ accd = None
+  /\ wantAcc = None
+  /\ machUns = rec.uns
+  /\ promoted = FALSE
 
 \* #8509 (ConfirmReadd = TRUE, main): a deploy re-adding P the record omits
 \* while its snapshot still shows P (a removal whose read-back lagged) names P
@@ -356,7 +441,19 @@ Drain(r, f, hide) ==
 \* drain leaves a removal out, as CloudFormation keeps several removed values);
 \* Drops = "changed" also never an addition (the drain needs the previous
 \* record to declare P), "any" lets one through (DR-add, the assumption off).
-Deploy(t, out, lag1, lag2, ok1, ok2, drop, hide) ==
+\* The capture's notes on the record a successful deploy leaves (observed-capture.ts#drainObservedCaptures):
+\* `old`: an older binary, `carry`: its record spread the earlier notes.
+Noted(r, f, read, old, carry) ==
+  LET removalShown == f.val = Removed /\ r.val # Removed /\ read # Removed
+      unshown == UnshownMode # "none" /\ f.val # Removed /\ f.val # r.val
+                 /\ ~EqS(f.val, read) /\ ~f.uns
+      kept(b) == carry /\ b
+  IN [f EXCEPT
+        !.rnote = IF Detect \/ (SdkRemovalNote /\ ~old) THEN removalShown ELSE kept(r.rnote),
+        !.unote = IF old THEN kept(r.unote) ELSE unshown,
+        !.uns = @ \/ (UnshownMode = "force" /\ ~old /\ unshown)]
+
+Deploy(t, out, lag1, lag2, ok1, ok2, drop, hide, old, carry) ==
   /\ n < MaxDeploys
   /\ n' = n + 1
   /\ (t # rec.val \/ rec.uns)
@@ -367,7 +464,11 @@ Deploy(t, out, lag1, lag2, ok1, ok2, drop, hide) ==
          rb == fwd[4] /\ out = "failRb"
          \* `hide` only while AWS is still changing P.
          drained == IF out = "ok" THEN Drain(rec, fwd[3], hide /\ fwd[2] # None) ELSE fwd[3]
-         after == IF rb THEN rv ELSE <<fwd[1], fwd[2], drained, FALSE>>
+         \* A failure save drains no capture: the record has no baseline, so drift compares
+         \* against the record's own value, and carries no note (the record is rebuilt).
+         noted == IF out = "ok" THEN Noted(rec, drained, drained.obs, old, carry)
+                  ELSE [drained EXCEPT !.nobase = TRUE, !.rnote = FALSE, !.unote = FALSE]
+         after == IF rb THEN rv ELSE <<fwd[1], fwd[2], noted, FALSE>>
          restored == rb /\ rv[4]
      IN /\ visible' = after[1] /\ pending' = after[2] /\ rec' = after[3]
         /\ phase' = IF fwd[4] /\ (out = "failNoRb" \/ (rb /\ ~restored)) THEN "noRb" ELSE "idle"
@@ -375,7 +476,10 @@ Deploy(t, out, lag1, lag2, ok1, ok2, drop, hide) ==
         /\ rbGoal' = IF restored THEN rec.val ELSE None
         /\ fresh' = (~rb /\ rec.uns)
         /\ goal' = IF DriftRevertMode # "none" /\ fwd[4] /\ out # "failRb" THEN t ELSE None
-  /\ UNCHANGED <<undone, undoneRemoval>>
+        /\ machUns' = (after[3].uns /\ ~(UnshownMode = "force" /\ ~rb /\ noted.unote /\ ~drained.uns))
+  /\ goalNew' = ~old
+  /\ want' = None /\ accd' = None /\ wantAcc' = None /\ promoted' = FALSE
+  /\ UNCHANGED <<undone, undoneRemoval, form>>
 
 ManualRollback(lagged, ok) ==
   /\ phase = "noRb"
@@ -384,34 +488,69 @@ ManualRollback(lagged, ok) ==
      /\ phase' = IF rv[4] THEN "idle" ELSE "noRb"
      /\ rbGoal' = IF rv[4] THEN seg.val ELSE None
      /\ goal' = IF rv[4] THEN None ELSE goal
+     /\ machUns' = rv[3].uns
   /\ fresh' = FALSE
-  /\ UNCHANGED <<seg, n, undone, undoneRemoval>>
+  /\ want' = None /\ accd' = None /\ wantAcc' = None /\ promoted' = FALSE
+  /\ UNCHANGED <<seg, n, undone, undoneRemoval, form, goalNew>>
 
 Land ==
   /\ pending # None
   /\ visible' = pending
   /\ pending' = None
   /\ fresh' = FALSE
-  /\ UNCHANGED <<rec, phase, seg, n, rbGoal, goal, undone, undoneRemoval>>
+  /\ want' = None /\ wantAcc' = None
+  /\ UNCHANGED <<rec, phase, seg, n, rbGoal, goal, undone, undoneRemoval, form, goalNew, accd,
+                 machUns, promoted>>
 
 \* `cdkd drift --revert` of P (#9108): AWS differs from the snapshot.
+Base == IF rec.nobase THEN rec.val ELSE rec.obs
+
+HeldRefused ==
+  DriftRevertMode = "sent"
+  /\ IF rec.val = Removed THEN visible = Removed /\ rec.rnote ELSE EqS(rec.val, visible)
+
+\* So does a removal its read still showed once AWS holds another value: the snapshot holds the
+\* value the deploy removed (one AWS holds nothing at is HeldRefused's).
+UnshownRefused ==
+  UnshownMode \in {"promote", "force"}
+  /\ (rec.unote \/ (rec.val = Removed /\ rec.rnote /\ visible # Removed))
+
 RevertRefused ==
-  \/ rec.uns /\ rec.val # rec.obs
+  \/ rec.uns /\ rec.val # Base
   \/ DriftRevertMode \in {"gate", "dropstamp", "sent"} /\ rec.uns /\ rec.late
-  \/ DriftRevertMode = "sent" /\ visible = rec.val /\ (rec.val # Removed \/ Detect)
+  \/ HeldRefused
+  \/ UnshownRefused
+
+\* What a revert of P sends.
+Sends == IF UnshownMode = "resend" /\ rec.unote THEN rec.val ELSE Base
 
 DriftRevert ==
   /\ DriftRevertMode # "none"
   /\ pending = None
-  /\ visible # rec.obs
+  /\ visible # Base
   /\ ~RevertRefused
-  /\ visible' = rec.obs
-  /\ rec' = [rec EXCEPT !.uns = FALSE, !.late = FALSE]
-  /\ LET undoes == goal # None /\ visible = goal /\ rec.obs # goal IN
+  /\ visible' = Sends
+  /\ rec' = [rec EXCEPT !.uns = FALSE, !.late = FALSE, !.obs = Sends, !.nobase = FALSE]
+  /\ LET undoes == goal # None /\ goalNew /\ visible = goal /\ Sends # goal IN
      /\ undone' = (undone \/ (undoes /\ goal # Removed))
      /\ undoneRemoval' = (undoneRemoval \/ (undoes /\ goal = Removed))
   /\ fresh' = FALSE
-  /\ UNCHANGED <<pending, phase, seg, n, rbGoal, goal>>
+  /\ want' = None /\ wantAcc' = None /\ machUns' = FALSE /\ promoted' = FALSE
+  /\ UNCHANGED <<pending, phase, seg, n, rbGoal, goal, form, goalNew, accd>>
+
+\* A revert refusing an unshown P marks it unsettled in its own state write.
+RevertPromote ==
+  /\ DriftRevertMode # "none"
+  /\ UnshownMode = "promote"
+  /\ pending = None
+  /\ visible # Base
+  /\ UnshownRefused
+  /\ ~rec.uns
+  /\ rec' = [rec EXCEPT !.uns = TRUE]
+  /\ promoted' = TRUE
+  /\ fresh' = FALSE
+  /\ UNCHANGED <<visible, pending, phase, seg, n, rbGoal, goal, undone, undoneRemoval, form,
+                 goalNew, want, accd, wantAcc, machUns>>
 
 \* A revert of another key (not modelled, A1) while P is refused.
 PartialRevert ==
@@ -420,18 +559,51 @@ PartialRevert ==
   /\ rec' = [rec EXCEPT !.late = @ /\ DriftRevertMode # "dropstamp"]
   /\ fresh' = FALSE
   /\ UNCHANGED <<visible, pending, phase, seg, n, rbGoal, goal, undone, undoneRemoval>>
+  /\ UNCHANGED guard
+
+\* `cdkd drift --accept` of P: the snapshot takes AWS's value, and its marks and notes go
+\* (accept-notes.ts#withoutAcceptedNotes).
+DriftAccept ==
+  /\ AcceptOn
+  /\ visible # Base
+  \* Design B ("resend") sends `properties`, which an accept never writes.
+  /\ rec' = [rec EXCEPT !.obs = visible, !.uns = FALSE, !.late = FALSE, !.rnote = FALSE,
+                        !.unote = @ /\ UnshownMode = "resend", !.nobase = FALSE]
+  /\ goal' = None
+  /\ accd' = visible
+  /\ want' = None /\ wantAcc' = None /\ machUns' = FALSE /\ promoted' = FALSE
+  /\ fresh' = FALSE
+  /\ UNCHANGED <<visible, pending, phase, seg, n, rbGoal, undone, undoneRemoval, form, goalNew>>
+
+\* A user changes P in AWS outside cdkd; `want`: the deploy's value AWS held just before.
+OutOfBand(x) ==
+  /\ OutOfBandOn
+  /\ x # visible
+  /\ visible' = x
+  /\ want' = IF want # None THEN want
+             ELSE IF pending = None /\ phase = "idle" /\ goalNew /\ goal # None /\ visible = rec.val
+                  THEN visible ELSE None
+  /\ wantAcc' = IF wantAcc # None THEN wantAcc
+                ELSE IF pending = None /\ accd # None /\ visible = accd THEN visible ELSE None
+  /\ fresh' = FALSE
+  /\ UNCHANGED <<pending, rec, phase, seg, n, rbGoal, goal, undone, undoneRemoval, form, goalNew,
+                 accd, machUns, promoted>>
 
 LagSet == IF Lags THEN BOOLEAN ELSE {FALSE}
 
 Next ==
   \/ \E t \in Vals, out \in {"ok", "failRb", "failNoRb"}, l1, l2 \in LagSet,
        k1, k2 \in BOOLEAN, drop \in IF Drops = "none" THEN {FALSE} ELSE BOOLEAN,
-       hide \in IF DrainMark /\ Lags THEN BOOLEAN ELSE {FALSE} :
-       Deploy(t, out, l1, l2, k1, k2, drop, hide)
+       hide \in IF DrainMark /\ Lags THEN BOOLEAN ELSE {FALSE},
+       old \in IF OldBinary THEN BOOLEAN ELSE {FALSE}, carry \in IF OldBinary THEN BOOLEAN ELSE {FALSE} :
+       Deploy(t, out, l1, l2, k1, k2, drop, hide, old, carry)
   \/ \E l \in LagSet, ok \in BOOLEAN : ManualRollback(l, ok)
   \/ Land
   \/ DriftRevert
+  \/ RevertPromote
   \/ PartialRevert
+  \/ DriftAccept
+  \/ \E x \in Vals : OutOfBand(x)
 
 Spec == Init /\ [][Next]_vars
 
@@ -440,6 +612,8 @@ TypeOK ==
   /\ visible \in Vals
   /\ pending \in Vals \cup {None}
   /\ rec.val \in Vals /\ rec.uns \in BOOLEAN /\ rec.obs \in Vals /\ rec.late \in BOOLEAN
+  /\ rec.rnote \in BOOLEAN /\ rec.unote \in BOOLEAN /\ rec.nobase \in BOOLEAN
+  /\ want \in Vals \cup {None} /\ accd \in Vals \cup {None} /\ wantAcc \in Vals \cup {None}
   /\ rbGoal \in Vals \cup {None}
   /\ fresh \in BOOLEAN
   /\ goal \in Vals \cup {None}
@@ -455,4 +629,20 @@ SettledShown == (fresh /\ ~rec.uns) => visible = rec.val
 RevertKeepsDeploy == ~undone
 
 RevertKeepsRemoval == ~undoneRemoval
+
+\* After an out-of-band change, drift reports P and the revert puts the value back, or refuses
+\* with a mark the next deploy sends again.  A change back to the snapshot is not reported.
+Restorable(w, held) ==
+  (w # None /\ pending = None /\ visible # w /\ visible # Base)
+    => \/ ~RevertRefused /\ Sends = w
+       \/ RevertRefused /\ (rec.uns \/ (UnshownMode = "promote" /\ UnshownRefused))
+       \/ held /\ HeldRefused
+
+OobRestorable == Restorable(want, FALSE)
+
+\* A change back to the template's value after an accept is refused as the deploy's own: AWS then
+\* matches the template, and `--accept` records it.
+OobRestoresAccepted == Restorable(wantAcc, TRUE)
+
+UnsExplained == rec.uns => (machUns \/ promoted)
 =============================================================================

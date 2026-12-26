@@ -26,6 +26,9 @@
      DelExpired     lock-manager/acquire.ts#acquireLock  DELETE lock IfMatch:<read etag>
      PutAfterDel    lock-manager/acquire.ts#acquireLock  PUT lock IfNoneMatch:'*' (retry once)
      Renew          lock-manager/renewal.ts#doRenewLock   PUT lock IfMatch:<held etag>, 412/404 => lost
+                    (also lock-manager/renewal.ts#listRetiringExports, one such renewal
+                    whose body adds the names; it waits for any renewal in flight and
+                    is refused once the release has begun)
      Release        lock-manager/release.ts#doReleaseLock   DELETE lock IfMatch:<held etag>, skip if lost
      ForceUnlock    lock-manager/release.ts#forceReleaseLock  DELETE lock, unconditional
      ReadState      state/s3-state-backend/state-record.ts#getState GET state

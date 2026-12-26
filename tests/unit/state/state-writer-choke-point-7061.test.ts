@@ -75,7 +75,8 @@ const SITES: Record<string, Site> = {
   [`${ENGINE}/execute.ts#executeDeploymentBody#engine.withParentInfo(preRollbackState)`]: { kind: 'redacted', count: 1 },
   [`${ENGINE}/execute.ts#savePartialState#engine.withParentInfo(partialState)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/execute.ts#persistStateAfterOutputFailure#engine.withParentInfo(buildState())`]: { kind: 'redacted', count: 2 },
-  [`${ENGINE}/execute/rollback-after-failure.ts#rollbackFailedDeploy#engine.withParentInfo(postRollbackState)`]: { kind: 'redacted', count: 2 },
+  [`${ENGINE}/execute/rollback-after-failure.ts#rollbackFailedDeploy#engine.withParentInfo(postRollbackState())`]: { kind: 'redacted', count: 2 },
+  [`${ENGINE}/execute/rollback-step-save.ts#save#engine.withParentInfo(stepState)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/execute/pre-rollback-state.ts#savePendingHolds#engine.withParentInfo(held)`]: { kind: 'redacted', count: 2 },
   [`${ENGINE}/nested-cleanup.ts#persistDropped#engine.withParentInfo(next)`]: { kind: 'redacted', count: 1 },
 
@@ -91,7 +92,7 @@ const SITES: Record<string, Site> = {
   },
   [`${ENGINE}/rollback/settle.ts#orphanUntakenResumes#<callback:41526ccfc9>`]: { kind: 'carry', why: CC_SETTLE, count: 1 },
   ['src/deployment/cc-pending-requests.ts#settlePending#<callback:c9c6248da5>']: { kind: 'carry', why: CC_SETTLE, count: 1 },
-  [`${ENGINE}/execute/own-update-marks.ts#journalOwnUpdateMarks#<callback:876f6cdfb3>`]: {
+  [`${ENGINE}/execute/own-update-marks.ts#journalOwnUpdateMarks#<callback:f35cfcec19>`]: {
     kind: 'carry',
     why: 'rewrites an operation already journaled: sets or clears ownUpdateMarked, a boolean',
     count: 1,
@@ -141,22 +142,24 @@ const SITES: Record<string, Site> = {
     count: 1,
   },
   ['src/cli/commands/import/capture-with-other-stacks.ts#captureAfterChildren#state']: { kind: 'scrubbed', via: IMPORT_VIA, count: 1 },
-  ['src/cli/commands/import/locked-import.ts#runLockedImport#stackState']: { kind: 'scrubbed', via: IMPORT_VIA, count: 1 },
+  // The second save is the outputs pass after the children's records (#9198).
+  ['src/cli/commands/import/locked-import.ts#runLockedImport#stackState']: { kind: 'scrubbed', via: IMPORT_VIA, count: 2 },
   ['src/cli/commands/import/deployed-only-cross-stack.ts#dropRecordsHeldElsewhere#rewritten']: {
     kind: 'carry',
     why: 'writes back the record read under the lock, minus the dropped rows and the dependencies naming them',
     count: 1,
   },
+  // The second save is the outputs pass after the grandchildren's records (#9198).
   ['src/cli/commands/import/nested.ts#importNestedStackChildrenRecursive#childStackState']: {
     kind: 'scrubbed',
     via: IMPORT_VIA,
-    count: 1,
+    count: 2,
   },
   ['src/cli/commands/rollback/replay.ts#saveState#next()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
   ['src/cli/commands/rollback/replay.ts#runRollbackReplayScoped#<ref>']: {
     kind: 'carry',
-    why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp, and calls it before the first and after the last step (the failed-op passes share one option set with the completed replay, go-to-k/cdkd#7725)',
-    count: 4,
+    why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp, and calls it before the first and after the last step (the failed-op passes share one option set with the completed replay, go-to-k/cdkd#7725), and from the marker save and the revert gate before a delete or a revert is sent',
+    count: 6,
   },
   ['src/cli/commands/rollback/replay.ts#set#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   ['src/deployment/nested-child-state-saver.ts#save#built()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
@@ -164,6 +167,26 @@ const SITES: Record<string, Site> = {
     { kind: 'carry', why: "rewrites only the loaded records' dependency lists", count: 1 },
   ['src/cli/commands/orphan.ts#orphanCommand#rewriteResult.state']: { kind: 'scrubbed', via: ORPHAN_VIA, count: 1 },
   ['src/cli/commands/state/orphan.ts#stateOrphanResources#rewriteResult.state']: { kind: 'scrubbed', via: ORPHAN_VIA, count: 1 },
+  ['src/deployment/retained-nested-child.ts#detachKeptNestedChild#copyOf(entry, region)']: {
+    kind: 'carry',
+    why: 'copies a loaded record to its kept-stack name, only its parent fields rewritten',
+    count: 1,
+  },
+  ['src/deployment/retained-nested-child.ts#detachKeptNestedChild#{ ...entry.state, detachingTo: entry.target } as DetachedRecord']: {
+    kind: 'carry',
+    why: 'writes back the source record it read under If-Match, only marked with the copy it moves to',
+    count: 1,
+  },
+  ['src/deployment/retained-nested-child.ts#markRemoving#{ ...read.state, detachedFrom: { ...from, removing: true } } as DetachedRecord']: {
+    kind: 'carry',
+    why: 'writes back the copy it read under If-Match, only its detachedFrom marked removing',
+    count: 1,
+  },
+  ['src/deployment/retained-nested-child.ts#markComplete#{ ...read.state, detachedFrom: { ...from, complete: true } } as DetachedRecord']: {
+    kind: 'carry',
+    why: 'writes back the copy it read under If-Match, only its detachedFrom marked complete',
+    count: 1,
+  },
   ['src/cli/commands/refactor/apply.ts#applyStackRefactor#renamed']: {
     kind: 'carry',
     why: 'renames loaded records and rewrites references to the new logical ids',

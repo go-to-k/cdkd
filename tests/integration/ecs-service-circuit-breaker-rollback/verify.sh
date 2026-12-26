@@ -116,6 +116,41 @@ if [ "${CFG_P1}" != "False|False|100|200" ]; then
   exit 1
 fi
 
+service_target() {
+  aws ecs describe-services --cluster "${CLUSTER}" --services "${SVC}" --region "${REGION}" \
+    --query 'services[0].[taskDefinition, desiredCount]' --output text | tr '\t' '|'
+}
+echo "==> Phase 1b: an image that cannot be pulled (automatic rollback, issue #9326)"
+TARGET_P1="$(service_target)"
+P2_LOG="$(mktemp -t cdkd-ecs-cb-rollback-p1b.XXXXXX)"
+set +e
+CDKD_TEST_BAD_IMAGE=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --resource-timeout AWS::ECS::Service=2m >"${P2_LOG}" 2>&1
+P1B_RC=$?
+set -e
+cat "${P2_LOG}"
+if [ "${P1B_RC}" -eq 0 ] || ! grep -qF 'did not reach steady state' "${P2_LOG}"; then
+  echo "FAIL: the bad image did not fail the service's steady-state wait (rc=${P1B_RC}); the arm was not exercised" >&2
+  exit 1
+fi
+TARGET_P1B="$(service_target)"
+echo "    taskDefinition|desiredCount: ${TARGET_P1} -> ${TARGET_P1B}"
+if [ "${TARGET_P1B}" != "${TARGET_P1}" ]; then
+  echo "FAIL: the automatic rollback left the service on '${TARGET_P1B}', expected '${TARGET_P1}' (issue #9326)" >&2
+  exit 1
+fi
+TD_STATUS="$(aws ecs describe-task-definition --task-definition "${TARGET_P1B%%|*}" --region "${REGION}" --query 'taskDefinition.status' --output text)"
+if [ "${TD_STATUS}" != "ACTIVE" ]; then
+  echo "FAIL: the service's task definition is '${TD_STATUS}' after the rollback, expected ACTIVE (issue #9326)" >&2
+  exit 1
+fi
+UNSETTLED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" | jq -c '[.resources[] | select(.resourceType == "AWS::ECS::Service") | .unsettledProperties // []] | add')"
+if [ "${UNSETTLED}" != "[]" ]; then
+  echo "FAIL: the reverted service is still recorded as unsettled: ${UNSETTLED} (issue #9326)" >&2
+  exit 1
+fi
+rm -f "${P2_LOG}"
+
 echo "==> Phase 2: deploy the update with a failing queue (automatic rollback)"
 P2_LOG="$(mktemp -t cdkd-ecs-cb-rollback-p2.XXXXXX)"
 deploy_failing "${P2_LOG}"

@@ -167,6 +167,7 @@ function install(
     stateBackend: backend,
     lockManager: {
       acquireLockWithRetry: vi.fn().mockResolvedValue(undefined),
+      listRetiringExports: vi.fn(async () => undefined),
       releaseLock: vi.fn().mockResolvedValue(undefined),
     },
     awsClients: {},
@@ -402,7 +403,11 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     }
     const thrown = await run();
     expect(seen).not.toContain(false);
-    if (seen.length === 0) expect(thrown?.code).toBe('ROLLBACK_KEY_HOLD_UNSAVED');
+    // No provider call either because the hold was not saved, or because every step's marker save
+    // after the landed hold failed (go-to-k/cdkd#9242), which sends nothing either.
+    if (seen.length === 0) {
+      expect(thrown?.code).toBe(protectedNow() ? KEPT : 'ROLLBACK_KEY_HOLD_UNSAVED');
+    }
     else expect(protectedNow() || currentKey(stored!)).toBe(true);
     // One failed write is retried: the rollback itself always starts.
     if (kind === 'alone') expect(seen.length).toBeGreaterThan(0);
@@ -539,9 +544,12 @@ describe('cdkd rollback holds a started rotation before its first destructive st
     const backend = install([{ operations: [keyCreate] }]) as unknown as Record<string, ReturnType<typeof vi.fn>>;
     await run();
     expect(backend['saveState']!.mock.calls.some((c) => holdsKey(c[2] as StackState))).toBe(false);
-    expect(Math.min(...provider.delete.mock.invocationCallOrder)).toBeLessThan(
-      backend['saveState']!.mock.invocationCallOrder[0]!
+    // The only save ahead of the first delete is that delete's marker (go-to-k/cdkd#9242).
+    const firstDelete = Math.min(...provider.delete.mock.invocationCallOrder);
+    const ahead = backend['saveState']!.mock.calls.filter(
+      (_, i) => backend['saveState']!.mock.invocationCallOrder[i]! < firstDelete
     );
+    expect(ahead.map((c) => (c[2] as StackState).destroyUnsettled !== undefined)).toEqual([true]);
   });
 
   it("a malformed journal of a stack recording an access key stops with the keep-the-journal remedy", async () => {

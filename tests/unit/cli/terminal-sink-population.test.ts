@@ -71,7 +71,7 @@ const RAW: Readonly<Record<string, { readonly sites: number; readonly why: strin
     why: 'ConsoleLogger itself: every message is terminalSafe-d while it is formatted.',
   },
   'src/utils/aws-client-defaults.ts': {
-    sites: 2,
+    sites: 3,
     why: "The AWS SDK credential chain's own warnings, about the operator's local AWS config.",
   },
   'src/utils/docker-cmd/spawn.ts': {
@@ -189,7 +189,7 @@ describe('direct terminal sinks in src/', () => {
 
   it('holds LITERAL totals, so the table shrinking is visible on its own', () => {
     const { raw, sanitized } = scan();
-    expect(Object.values(raw).reduce((a, b) => a + b, 0)).toBe(55);
+    expect(Object.values(raw).reduce((a, b) => a + b, 0)).toBe(56);
     expect(Object.keys(RAW)).toHaveLength(28);
     expect(sanitized).toBe(19);
   });

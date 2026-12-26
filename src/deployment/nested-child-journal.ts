@@ -60,6 +60,7 @@ import {
   refuseMalformedState,
 } from '../state/malformed-resources-bag.js';
 import {
+  replayFailedOperations,
   replayRollback,
   type CompletedOperation,
   type RollbackExecutorContext,
@@ -102,8 +103,20 @@ import {
   ledgerForStack,
   withCreateTokenLedger,
 } from '../provisioning/providers/create-token-ledger.js';
+import {
+  childFailedOpLeftWarning,
+  dropHandledChildFailedOps,
+  nestedChildFailedOps,
+  rolledBackOnItsOwnHint,
+} from './nested-child-failed-ops.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
+import {
+  replayDeleteMarks,
+  revertGate,
+  settlingAfterOp,
+} from './rollback-executor/replay-delete-marks.js';
+import { RevertWriteMarks } from './rollback-executor/revert-write-marks.js';
 
 export const NESTED_PENDING_PARENT_REASON = 'nested-pending-parent' as const;
 
@@ -575,7 +588,15 @@ async function revertNestedChildScoped(args: {
     if (segments.length === 0) {
       refuse(
         'its rollback journal holds no segment for this deploy run, so there is no record of ' +
-          'what it held before.'
+          'what it held before.' +
+          (await rolledBackOnItsOwnHint({
+            stateBackend: ctx.stateBackend,
+            parentStackName: ctx.parentStackName,
+            logicalId,
+            childStackName,
+            region,
+            runId: runId!,
+          }))
       );
     }
 
@@ -594,6 +615,7 @@ async function revertNestedChildScoped(args: {
     // Stays false during the replay: restore outputs/reads only if no op failed, or consumers read
     // old exports over unreverted resources.
     let restoring = false;
+    let reverts: RevertWriteMarks | undefined;
     const { skippedOutputs: _dropped, ...carried } = withoutSuperseded(base);
     const next = (): StackState => ({
       ...carried,
@@ -604,7 +626,7 @@ async function revertNestedChildScoped(args: {
       ),
       version: STATE_SCHEMA_VERSION_CURRENT,
       region,
-      resources: { ...stateResources },
+      resources: { ...(reverts?.overlay(stateResources) ?? stateResources) },
       ...orphansAfterRollback(base, mintedOrphans),
       ...retiredAfterRollback(base, mintedOrphans, rolledBackCreates),
       ...(restoring && restoredOutputs && { outputs: { ...restoredOutputs.outputs } }),
@@ -698,6 +720,27 @@ async function revertNestedChildScoped(args: {
       nestedTemplates: undefined,
     };
 
+    execCtx.deleteMarks = replayDeleteMarks(
+      base,
+      async (onStart) => {
+        onStart();
+        await save();
+        if (displacedUnsaved || !saver.persisted()) throw new Error('the state was not saved');
+      },
+      childStackName
+    );
+    execCtx.beforeRevert = revertGate(
+      () => reverts,
+      async () => {
+        await save();
+        return !displacedUnsaved && saver.persisted();
+      },
+      childStackName
+    );
+    const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
+      reverts?.done(id);
+      await save();
+    });
     const noteFailures = trackNestedRevert(childStackName, region);
     let failures = 0;
     let warnings = 0;
@@ -723,17 +766,58 @@ async function revertNestedChildScoped(args: {
     saver.begin();
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
+    const failedOps = nestedChildFailedOps(segments, stateResources);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
+      reverts = new RevertWriteMarks(split.replay, stateResources);
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
             withCreateTokenLedger(childLedger, () =>
               withReplaySegmentStart(segment.timestamp, () =>
                 withNestedRevertRun(runId, async (inner) => {
+                  const failed = failedOps.replay.get(segment);
+                  const options = {
+                    afterOp: saveAfterStep,
+                    onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
+                    onRolledBackCreate: (create: RolledBackCreate) =>
+                      rolledBackCreates.push(create),
+                    inlinePolicyWriters,
+                    ...segmentCleanupOptions(
+                      failed !== undefined && split.replay.length > 0,
+                      supersededHost,
+                      base
+                    ),
+                  };
+                  const below =
+                    failed &&
+                    (await withPrintingSecrets(
+                      journaledOrphanPrintingBag(failed, stateResources),
+                      () =>
+                        replayFailedOperations(
+                          failed,
+                          stateResources,
+                          childStackName,
+                          execCtx,
+                          options
+                        )
+                    ));
+                  if (below && !saver.persisted()) await save();
+                  if (below && saver.persisted() && !displacedUnsaved) {
+                    await dropHandledChildFailedOps({
+                      stateBackend: ctx.stateBackend,
+                      childStackName,
+                      region,
+                      segment,
+                      ops: failed,
+                      result: below,
+                      entries: failedOps.entries,
+                      logger,
+                    });
+                  }
                   const replayed = await withPrintingSecrets(
                     journaledOrphanPrintingBag(
                       completedReplayEntries(split.replay),
@@ -741,16 +825,16 @@ async function revertNestedChildScoped(args: {
                     ),
                     () =>
                       replayRollback(split.replay, stateResources, childStackName, execCtx, {
-                        afterOp: save,
-                        onOrphan: (record) => mintedOrphans.push(record),
-                        onRolledBackCreate: (create) => rolledBackCreates.push(create),
-                        inlinePolicyWriters,
+                        ...options,
                         failedOperations: segment.failedOperations,
-                        ...segmentCleanupOptions(false, supersededHost, base),
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);
-                  return { ...replayed, warnings: replayed.warnings + inner.warnings };
+                  return {
+                    ...replayed,
+                    failures: replayed.failures + (below?.failures ?? 0),
+                    warnings: replayed.warnings + (below?.warnings ?? 0) + inner.warnings,
+                  };
                 })
               )
             )
@@ -768,6 +852,8 @@ async function revertNestedChildScoped(args: {
         );
       }
     }
+    warnings += failedOps.left.length;
+    for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));
     restoring = failures === 0;
     noteFailures(failures);
     if (restoring) {

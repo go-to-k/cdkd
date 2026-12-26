@@ -331,7 +331,10 @@ re-create. A failed UPDATE whose own call reached AWS and marked keys
 unsettled records `ownUpdateMarked: true` (additive, no bump; #8662), so a
 later `--revert-failed` that finds its resource gone re-creates it, as the
 automatic rollback does on the run's marks. An absent value (an older binary's
-journal) leaves the record's unsettled names to decide. A create-first
+journal) leaves the record's unsettled names to decide. One with a write AWS
+accepted that its marks may not describe records `acceptedWrite: true`
+(additive, no bump; #9326): the next deploy sends the template's values again;
+absent, it sends only what differs from the record or is recorded unsettled. A create-first
 replacement of a resource with a create-only credential (an access key rotated
 by `Serial`) records `readersPresent` (whether anything in the template or
 state reads it), and its Outputs reading the credential as
@@ -422,7 +425,13 @@ and template references are rewritten to match — see the asset-destinations
 section in [`cdkd bootstrap`](cli-bootstrap.md#asset-destinations-after-opt-in-cdkd-assets-mode); no state schema
 change, the deployed `properties` simply carry the cdkd names); present but
 bucket/repo deleted → hard error
-(never a silent fallback). `cdkd bootstrap --destroy` removes the marker and
+(never a silent fallback). Two optional fields, `assetBucketTagged` and
+`containerRepoTagged`, record that the storage carries cdkd's
+`cdkd:asset-storage` ownership tag; `cdkd gc` and `cdkd bootstrap --destroy`
+then read the tag, and a marker without them is trusted as written. They are
+additive, so `assetSupportVersion` stays 1 and an older binary ignores them
+(see [Existing storage and ownership](cli-bootstrap.md#existing-storage-and-ownership)).
+`cdkd bootstrap --destroy` removes the marker and
 purges its noncurrent
 versions as well — the marker carries no secret (it names the region's asset
 bucket and container repo), so that is class completeness rather than a
@@ -1195,6 +1204,7 @@ reports it; none holds any part of a value:
 | `noEchoAttributeNames` | the record's own `attributes` its provider declared `NoEcho`: every attribute of a custom resource that answered `NoEcho: true`, a nested stack's masked outputs, and an attribute that echoes a `NoEcho` value, never one equal to the property of its name that the record stores in the clear (#7847). Each is stored as `***` whatever its type or length |
 | `noEchoExactEchoLeaves` | the `noEchoLeaves` positions, under a create-only property, at which AWS was seen to report exactly what cdkd sent (no version bump; see the table below) |
 | `observedMaskedLeaves` | the positions in `observedProperties`, under a key the template does not set, stored as `***` because the readback echoed a `NoEcho` value or a secret reference's plaintext there, or because the template removed a key the previous record held a secret at (#7602: kept, and re-masked on every readback, until the template sets the key again); `cdkd drift` reports them as `maskedEcho`, never as drift (no version bump: an older binary ignores the field and reports such a position as drift) |
+| `provenDefinitionHash` | the sha256 of the already masked definition in `observedProperties`, written by a save that saw each secret of a state machine or flow definition at its place, or of the parsed documents whose text state holds only as `***`; when it is absent or does not match, a reader that cannot find the places itself masks the definition whole (no version bump: an older binary ignores the field, and what it writes no longer matches) |
 | `derivedSecretLeaves` | the positions in `properties` (and the same paths of `observedProperties`) a deploy stored as `***` because an intrinsic DERIVED the value from a secret (an `Fn::Split` piece, an `Fn::Base64` encoding), decided by the resolver's provenance stamps when the record was written from its template (#7844); `cdkd drift` reports a difference that is only the mask there as `derivedSecret`, never as drift, and every other mask keeps its class (no version bump: an older binary ignores the field and reports such a position as drift) |
 
 An ABSENT field means "not known", which is every record an older cdkd wrote.
@@ -1796,7 +1806,14 @@ still changing; `Tags` keeps the record's side. After the update (the deploy,
 both rollback revert arms and `drift --revert`) the name is cleared only when
 AWS is no longer changing it and holds the requested value under drift's
 comparator (a block sent whole for #9131 instead when the confirmation above saw
-the value of each declared member AWS does not show held under another name); otherwise it stays on the new record. `drift --accept` clears it
+the value of each declared member AWS does not show held under another name),
+or shows again what it showed before the failed update (#9327). In a
+deploy's own rollback, a scalar AWS filled in inside a list element is left out
+of that comparison when neither the record nor the reverted update set it. A
+name an earlier deploy may still have a hand in is excluded
+(`UpdateContext.attemptsKnown`, #9303). A deploy never keeps a property whose
+service has no update API for it unsettled (`never-applied-updates.ts`, #9302).
+Otherwise it stays on the new record. `drift --accept` clears it
 without that check: it records the live value, so record and AWS agree by
 construction. The record the update writes carries no field, which clears it.
 `recordAfterRollbackUpdate` drops it (a rollback revert, `--revert-failed`,
@@ -1908,6 +1925,17 @@ Every field-enumerating writer carries it through `stackInstanceIdCarriedFrom`.
 A v15 document is read unchanged.
 
 ## Fields added without a version bump
+
+`sdkRemovalShownKeys` and `sentUnshownKeys` (issue
+[#9108](https://github.com/go-to-k/cdkd/issues/9108)) need no bump. Each only
+makes `drift --revert` refuse a key, never send one. An older binary ignores
+them: its revert behaves as it did before. An older binary's deploy rebuilds the
+record of a resource it updates, so the field is dropped there; on a record it
+does not rewrite, the field stays as the last capture by a newer binary left it,
+and a stale entry can only refuse a revert (marking the key for the next deploy
+to send the template's value again). The next capture by a newer binary rewrites
+both, and `--accept` of every change under the key clears its entry in
+`sentUnshownKeys`, `sdkRemovalShownKeys` and `ccRemovalShownKeys`.
 
 
 
@@ -2934,6 +2962,8 @@ interface ResourceState {
   lateReadPathsUnsetAtCapture?: string[] // optional, no bump: the provider's late-read paths (blocks its read returns since a later release) a capture's read, or an --accept, found unset; drift compares a baseline lacking an unlisted one with the live block (issue #8456)
   unreadKeysAtCapture?: string[]              // optional, no bump: keys a failed AWS call kept the capture's read from returning, so `observedProperties` says nothing about them; drift compares a declared one with `properties` and reports an undeclared one as not compared (`propertyNotRead`), and an older binary ignores it (issue #9150)
   ccRemovalShownKeys?: string[]               // optional, no bump: keys an in-place Cloud Control update removed that the read right after still showed; a deploy re-adding one confirms it (issue #8509)
+  sdkRemovalShownKeys?: string[]              // optional, no bump: the same for an in-place SDK update; only `drift --revert` reads it (issue #9108)
+  sentUnshownKeys?: string[]                  // optional, no bump: changed or added keys whose read right after an in-place update did not show the sent value (every changed key when that comparison or read failed); `drift --revert` refuses one and marks it unsettled, `--accept` of the key and the next capture clear it (issue #9108)
   awsReadRecordedKeys?: string[]              // optional, no bump: keys whose `properties` value was copied from AWS's read (`cdkd import`'s pending changes, a rollback keeping a live value); a Cloud Control re-send of an unsettled key removes no nested member on its strength, and a successful deploy's rebuilt record drops it unless the key stays unsettled (issue #8724); an import that refuses the baseline it read writes at least an empty list, so no deploy takes one from before it (issue #9001)
   observedCaptureMissed?: true                // optional, no bump: the read right after cdkd's own create / update (or a rollback re-create) found the resource missing or failed, or the deploy failed before its drain installed the baseline (set when the record is built, issue #8575), so there is no observedProperties; drift reports the record as not compared (`captureMissed`) while it has no baseline, and an older binary ignores it (issue #8569)
   attributes?: Record<string, unknown>         // Attributes for Fn::GetAtt
@@ -2950,6 +2980,7 @@ interface ResourceState {
   noEchoAttributeNames?: string[]              // v11+: `attributes` the provider declared NoEcho, each stored as `***`
   noEchoExactEchoLeaves?: string[][]           // optional, no bump: `noEchoLeaves` positions AWS reports exactly
   observedMaskedLeaves?: (string | number)[][] // optional, no bump: `observedProperties` positions under template-absent keys stored as `***` (issue #7158)
+  provenDefinitionHash?: string                // optional, no bump: sha256 of the masked observed definition or documents (issue #9221)
   derivedSecretLeaves?: (string | number)[][] // optional, no bump: `properties` positions stored as `***` for a value derived from a secret (issue #7844)
   referenceProvenance?: Record<string, ReferenceProvenance> // v12+: token → { region?, versions?, readVersions?, versionsSent? (v18+, written only with one) }; absent = not known
   acceptedCreateOnlyDrops?: string[] // optional, no bump: create-only properties the SDK route was told to drop, so never sent

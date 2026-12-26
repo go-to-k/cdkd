@@ -10,6 +10,10 @@
  * `destroyEmptyStack` are exercised; harness from
  * `destroy-runner-empty-state-lock.test.ts`.
  */
+import {
+  withNestedStackContext,
+  type NestedStackProviderContext,
+} from '../../../src/provisioning/nested-stack-context.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -105,7 +109,12 @@ function makeCtx(records: Record<string, StackState>, elsewhere: string[] = []) 
       deleted.push(name);
       store.delete(name);
     }),
-    saveState: vi.fn(),
+    saveState: vi.fn(async (name: string, _region: string, state: StackState) => {
+      store.set(name, state);
+      return 'e';
+    }),
+    loadRetainedRecord: vi.fn(async () => null),
+    saveRetainedResources: vi.fn(async () => undefined),
     listStacks,
     loadRollbackJournal: vi.fn(async () => null),
     // go-to-k/cdkd#7710: no create-token ledger.
@@ -182,7 +191,7 @@ describe('destroy retires the nested-child records no parent row addresses (go-t
     ]);
   });
 
-  it("leaves a retained nested row's child alone, without a warning", async () => {
+  it("keeps a retained nested row's child as a stack of its own, without a warning (go-to-k/cdkd#9241)", async () => {
     const parent = record(PARENT, {
       resources: {
         ChildNestedStackResource: {
@@ -197,9 +206,22 @@ describe('destroy retires the nested-child records no parent row addresses (go-t
       [PARENT]: parent,
       [CHILD]: childRecord(CHILD, PARENT, { resources: { P: RESOURCE } }),
     });
-    const result = await runDestroyForStack(PARENT, parent, h.ctx);
+    // Every destroy entry point binds the nested-stack scope the keep reads.
+    const result = await withNestedStackContext(
+      {
+        stateBackend: h.ctx.stateBackend,
+        exportIndexStore: h.ctx.exportIndexStore,
+        parentStackName: PARENT,
+        parentRegion: REGION,
+      } as unknown as NestedStackProviderContext,
+      () => runDestroyForStack(PARENT, parent, h.ctx)
+    );
     expect(result.retainedCount).toBe(1);
-    expect(h.deleted).toEqual([PARENT]);
+    expect(h.deleted).toEqual([CHILD, PARENT]);
+    const kept = (h.ctx.stateBackend.saveState as ReturnType<typeof vi.fn>).mock.calls
+      .map((c) => c[0] as string)
+      .filter((n) => n.includes('-retained-'));
+    expect(kept.length).toBeGreaterThan(0);
     expect(quiet.warn.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(
       /Kept the nested-stack record/
     );

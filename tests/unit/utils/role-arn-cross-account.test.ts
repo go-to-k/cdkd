@@ -45,7 +45,10 @@ import {
 } from '../../../src/utils/role-arn.js';
 
 // awsClientDefaults()'s connect-bounded request handler (go-to-k/cdkd#8597).
-const PLAIN_HANDLER = { requestHandler: expect.any(NodeHttpHandler) };
+const PLAIN_HANDLER = {
+  requestHandler: expect.any(NodeHttpHandler),
+  logger: expect.any(Object),
+};
 
 describe('parseIamRoleArn', () => {
   it('parses a standard arn:aws:iam:: role ARN', () => {

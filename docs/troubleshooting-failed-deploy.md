@@ -41,9 +41,11 @@ On this page:
                         └─────────────┘ └───────────────┘ └──────────────┘
 ```
 
-The resource whose update failed is not reverted by the automatic rollback.
-When its update had already sent a change that AWS applies on its own time
-(today, a Firehose delivery stream's encryption Start or Stop), cdkd records
+The automatic rollback also sets back the resource whose update failed, when
+AWS had accepted part of that update
+([The resource whose update failed](rollback.md#the-resource-whose-update-failed)).
+When the update had already sent a change that AWS applies on its own time
+(such as a Firehose delivery stream's encryption Start or Stop), cdkd records
 the property as unsettled on that resource, because AWS may finish the change
 or keep the old setting. `cdkd drift` lists such properties. The next
 `cdkd deploy` sends them again, whichever template it deploys, and the
@@ -58,7 +60,10 @@ up to 3, never more than half an explicit `--resource-timeout`), since the
 service may apply the earlier change after reporting success. If it does not settle in
 that time, a rollback fails naming the properties (run it again later), and a
 deploy warns and keeps them unsettled. If AWS never applies the value, record
-what it holds with `cdkd drift --accept`.
+what it holds with `cdkd drift --accept`. A property AWS has no API to change
+on an existing resource, such as a Managed Flink application's
+`ApplicationDescription`, is reported once instead and not sent again;
+`cdkd drift` then compares with the value AWS kept.
 
 A failed deploy can also leave an orphaned resource, which is one that exists
 in AWS but is in no cdkd state file. cdkd saves state after every completed

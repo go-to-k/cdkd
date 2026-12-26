@@ -342,6 +342,63 @@ aws s3 rm "s3://${STATE_BUCKET}/${PRODUCER_LOCK_KEY}" >/dev/null
 PLANTED_LOCK=
 ${CDKD} destroy ${CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
 echo "    the deploy stopped on the producer's destroy lock and rolled back (✓)"
+
+echo "==> Step 4-9308: a consumer deploy while a producer deploy's lock names the imported export stops after its first save"
+# plant_deploy_lock <export name the lock lists>: stands in for a producer deploy that removes that
+# export, listed in its lock before its consumer scan.
+plant_deploy_lock() {
+  local body
+  body="$(mktemp)"
+  python3 -c 'import json, sys, time; now = int(time.time() * 1000); print(json.dumps({"owner": "integ-9308-simulated-deploy", "timestamp": now, "expiresAt": now + 15 * 60 * 1000, "operation": "deploy", "retiringExports": [sys.argv[1]]}))' "$1" >"${body}" || { rm -f "${body}"; exit 1; }
+  PLANTED_LOCK=1
+  aws s3api put-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_LOCK_KEY}" --body "${body}" >/dev/null
+  rm -f "${body}"
+}
+plant_deploy_lock "IntegBucketArn"
+for attempt in 1 2; do
+  set +e
+  output=$(${CDKD} deploy ${CONSUMER} -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1)
+  rc=$?
+  set -e
+  if [[ "${rc}" -eq 0 ]]; then
+    echo "FAIL: attempt ${attempt}: the consumer deployed while a producer deploy's lock named the export it imports (#9308)"
+    echo "${output}"
+    exit 1
+  fi
+  if ! grep -q "a cdkd deploy of that stack is removing or changing this export (its lock lists it)" <<<"${output}"; then
+    echo "FAIL: attempt ${attempt}: the consumer deploy failed for another reason than the producer's deploy lock (#9308)"
+    echo "${output}"
+    exit 1
+  fi
+  if ! grep -q "Rollback: ImportedArnParam.* deleted successfully" <<<"${output}"; then
+    echo "FAIL: premise: attempt ${attempt}: the parameter that reads the import was not created and rolled back"
+    echo "${output}"
+    exit 1
+  fi
+  assert_gone "the rolled-back parameter of ${CONSUMER} still exists" aws ssm get-parameter --name "/cdkd-integ/import-value-strong-ref/imported-bucket-arn" --region "${AWS_REGION}"
+done
+# Negative control: a deploy lock naming another export does not stop the import.
+plant_deploy_lock "IntegSomeOtherExport"
+${CDKD} deploy ${CONSUMER} -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+aws s3 rm "s3://${STATE_BUCKET}/${PRODUCER_LOCK_KEY}" >/dev/null
+PLANTED_LOCK=
+${CDKD} destroy ${CONSUMER} --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" --force
+echo "    the deploy stopped on the lock naming its import, and went through one naming another export (✓)"
+
+echo "==> Step 4-9308b: a producer deploy that removes an export lists it in its real lock and releases it"
+CDKD_INTEG_RETIRING_PROBE=1 ${CDKD} deploy ${PRODUCER} -e --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
+output=$(${CDKD} deploy ${PRODUCER} -e --verbose --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}" 2>&1) || {
+  echo "FAIL: the producer deploy that removes IntegRetiringProbe failed (#9308)"
+  echo "${output}"
+  exit 1
+}
+if ! grep -q "Listed 1 export(s) this deploy removes or changes in the lock of stack ${PRODUCER}" <<<"${output}"; then
+  echo "FAIL: the producer deploy did not write IntegRetiringProbe into its lock (#9308)"
+  echo "${output}"
+  exit 1
+fi
+assert_gone "the producer's lock is still there after its deploy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PRODUCER_LOCK_KEY}"
+echo "    the producer deploy listed the removed export in its lock and released it (✓)"
 # fail_first_deploy <stack> <parameter> <state key> <expected failed operations in the journal>
 fail_first_deploy() {
   local stack="$1" param="$2" key="$3" want="$4" output rc

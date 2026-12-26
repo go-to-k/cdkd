@@ -545,6 +545,11 @@
       "scenarios": []
     },
     {
+      "name": "aps-workspace-late-default",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "asg-destroy-running-instances",
       "annotated": false,
       "scenarios": []
@@ -596,6 +601,14 @@
       "scenarios": [
         "cdkd-asset-storage",
         "cdkd-asset-storage-import"
+      ]
+    },
+    {
+      "name": "asset-storage-ownership",
+      "annotated": true,
+      "scenarios": [
+        "cdkd-asset-storage",
+        "cdkd-gc"
       ]
     },
     {
@@ -770,6 +783,11 @@
     },
     {
       "name": "cc-final-snapshot-handlers",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "cc-flink-emr-settle",
       "annotated": false,
       "scenarios": []
     },
@@ -1352,6 +1370,11 @@
       "scenarios": []
     },
     {
+      "name": "declared-default-in-place",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "deep-getatt-chains",
       "annotated": true,
       "scenarios": [
@@ -1470,6 +1493,11 @@
     },
     {
       "name": "diagnose-failed-deploy",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "diff-cross-stack-ssm",
       "annotated": false,
       "scenarios": []
     },
@@ -1632,6 +1660,11 @@
     },
     {
       "name": "drift-revert-storage-lens",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "drift-revert-untouched-list-entries",
       "annotated": false,
       "scenarios": []
     },
@@ -1894,6 +1927,11 @@
       "scenarios": []
     },
     {
+      "name": "ecs-hook-role-late-refusal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "ecs-schedule-targets",
       "annotated": false,
       "scenarios": []
@@ -2094,6 +2132,11 @@
         "cfn-fallback-cross-stack",
         "exports-index-entries-leave-with-record"
       ]
+    },
+    {
+      "name": "failed-update-accepted-write",
+      "annotated": false,
+      "scenarios": []
     },
     {
       "name": "fallback-recreate-children",
@@ -2796,6 +2839,13 @@
       "scenarios": []
     },
     {
+      "name": "language-extensions",
+      "annotated": true,
+      "scenarios": [
+        "cfn-macro-expansion"
+      ]
+    },
+    {
       "name": "launchtemplate-asg-inplace",
       "annotated": false,
       "scenarios": []
@@ -3253,6 +3303,11 @@
       "scenarios": []
     },
     {
+      "name": "nested-retained-child",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "nested-stack",
       "annotated": false,
       "scenarios": []
@@ -3298,6 +3353,11 @@
     },
     {
       "name": "networkmanager-nat-gateway-removal",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "nlb-eip-destroy",
       "annotated": false,
       "scenarios": []
     },
@@ -3692,6 +3752,11 @@
     },
     {
       "name": "renamed-named-table-create-advice",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rendered-definition-secrets",
       "annotated": false,
       "scenarios": []
     },
@@ -4680,6 +4745,7 @@
         "asset-bootstrap",
         "asset-bucket-kms",
         "asset-migration",
+        "asset-storage-ownership",
         "gc-custom-asset-names"
       ]
     },
@@ -4694,6 +4760,7 @@
       "scenario": "cdkd-gc",
       "description": "`cdkd gc` garbage-collection precision against real AWS: whole-bucket state-file reference scan keeps every referenced asset, an unreferenced seeded object plus an unreferenced seeded ECR image are the only deletion candidates, `--dry-run` deletes nothing, `--older-than` age guard honored (issue #1012). Since issues #1792 / #1793 the ECR half is DISCRIMINATING rather than a re-run of the plain path: two live images are referenced only through WIDENED host forms — an UPPER-cased host carrying an UPPER-cased digest (collected yet unmatchable against ECR lower-case digests before the insert-time fold, so the live image was deleted) and the dual-stack FIPS `<acct>.dkr-ecr-fips.<region>.on.aws` form the grammar had missed entirely — and both must SURVIVE the run, since a missed reference deletes irreversibly.",
       "fixtures": [
+        "asset-storage-ownership",
         "gc-custom-asset-names"
       ]
     },
@@ -4709,6 +4776,7 @@
       "scenario": "cfn-macro-expansion",
       "description": "CloudFormation macro / `Fn::Transform` expansion via transient CFn changeset round-trip (SAM, AWS::Include, AWS::LanguageExtensions, custom macros). See `docs/design/463-cfn-macros.md`.",
       "fixtures": [
+        "language-extensions",
         "macro-expansion"
       ]
     },
@@ -5464,6 +5532,7 @@
     "appconfig",
     "appconfig-environment-delete-protection",
     "appsync-schema-update-drift",
+    "aps-workspace-late-default",
     "asg-destroy-running-instances",
     "asg-ecs-capacity-removal",
     "asg-rolling-signals",
@@ -5493,6 +5562,7 @@
     "cc-exclusive-filled-member",
     "cc-failed-update-revert",
     "cc-final-snapshot-handlers",
+    "cc-flink-emr-settle",
     "cc-glue-catalog-encryption",
     "cc-handler-default-name",
     "cc-kept-removal-omission",
@@ -5577,6 +5647,7 @@
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
     "datasync-location-role",
+    "declared-default-in-place",
     "depends-on-flip",
     "deploy-first-force-quit",
     "deploy-force-quit-rollback",
@@ -5587,6 +5658,7 @@
     "destroy-network-gaps",
     "detective-graph-tags",
     "diagnose-failed-deploy",
+    "diff-cross-stack-ssm",
     "diff-fail-on-destructive",
     "diff-orphan-retained-removal",
     "diff-prefix-migration",
@@ -5612,6 +5684,7 @@
     "drift-revert-nested-write-only",
     "drift-revert-readback-placeholders",
     "drift-revert-storage-lens",
+    "drift-revert-untouched-list-entries",
     "drift-rotation-schedule-revert",
     "drift-s3-fresh-bucket-baseline",
     "drift-sdk-unset-keys",
@@ -5652,6 +5725,7 @@
     "ecr-scanning",
     "ecs-cluster-capacity-settings",
     "ecs-gateway-role-propagation",
+    "ecs-hook-role-late-refusal",
     "ecs-schedule-targets",
     "ecs-service-circuit-breaker-rollback",
     "ecs-service-crash-loop",
@@ -5674,6 +5748,7 @@
     "eventbridge-scheduler",
     "eventbus-policy",
     "export-nested-stack",
+    "failed-update-accepted-write",
     "fallback-recreate-children",
     "fifo-sqs-event-source",
     "final-snapshot-delete-parameters",
@@ -5794,6 +5869,7 @@
     "nested-cleanup-at-root",
     "nested-old-copy-retry",
     "nested-required-preflight",
+    "nested-retained-child",
     "nested-stack",
     "nested-stack-deep",
     "nested-stack-replace-guard",
@@ -5801,6 +5877,7 @@
     "nested-stack-transform",
     "network-firewall-keep-nat-gateways",
     "networkmanager-nat-gateway-removal",
+    "nlb-eip-destroy",
     "nlb-private-link-enforcement-drift",
     "nlb-quic-server-id",
     "no-wait-agentcore-runtime-endpoint",
@@ -5863,6 +5940,7 @@
     "remove-protection-journaled-orphan",
     "rename-refactor",
     "renamed-named-table-create-advice",
+    "rendered-definition-secrets",
     "replace-delete-first-failed-rollback",
     "replace-predelete-snapshot-failed-rollback",
     "replace-resource-flag",

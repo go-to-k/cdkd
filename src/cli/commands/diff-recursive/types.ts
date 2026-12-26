@@ -1,3 +1,4 @@
+import type { SsmWrites } from '../../../analyzer/run-ssm-writes.js';
 import type { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import type { MovedTo, RefactorSides } from '../../../analyzer/refactor-hints.js';
 import type {
@@ -17,6 +18,7 @@ import type { StateNamingSecrets } from '../../../deployment/secret-name-needles
 import type { StaleAttributeHealer } from '../../../deployment/stale-attribute-heal.js';
 import type { LiveDbInstanceZoneReader } from '../../../deployment/zoneless-db-instance-heal.js';
 import type { DestructiveChange, KeptOldCopy } from '../../../analyzer/destructive-changes.js';
+import type { SettledRead } from '../../../analyzer/moved-grants.js';
 import type { SecurityDiff } from '../../../analyzer/security-diff.js';
 import type { AllowedChange, ChangeAllowance } from '../../../analyzer/allow-change.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
@@ -35,6 +37,7 @@ export interface DiffTreeNode {
   constructPath?: StackDiffResult['constructPath'];
   checkChanges?: StackDiffResult['checkChanges'];
   securityDiff?: StackDiffResult['securityDiff'];
+  settledOutput?: StackDiffResult['settledOutput'];
   ccApiRoutes: Map<string, string[]>;
   refactorHints?: ReadonlyMap<string, MovedTo>;
   refactorSides?: RefactorSides;
@@ -71,14 +74,22 @@ export interface StackDiffResult {
     allowance: ChangeAllowance,
     check: 'any-change' | 'destructive' | 'broadening',
     checkedChildren?: ReadonlySet<string>
-  ) => {
+  ) => Promise<{
     allowed: AllowedChange[];
     hasResourceChanges: boolean;
     outputsUncertain: boolean;
     destructiveChanges: DestructiveChange[];
-  };
+  }>;
+  /** What this deploy makes of an output of this stack; UNMASKED, like `securityDiff`'s input. */
+  settledOutput: (name: string) => Promise<SettledRead>;
+  /** What this deploy makes of a value a nested stack's `Parameters` pass. */
+  settledValue: (raw: unknown) => Promise<SettledRead>;
+  /** Every nested stack must be noted before `securityDiff` or `settledOutput` is asked. */
+  noteNestedOutputs: (logicalId: string, output: StackDiffResult['settledOutput']) => void;
   childStackTags?: ReadonlyMap<string, Record<string, string> | undefined>;
   readsMoved: (nestedOutputs: MovedNestedOutputs) => (value: unknown) => boolean;
+  /** What this stack's own resources write to SSM, by logical ID. */
+  ssmWrites: (nestedOutputs: MovedNestedOutputs) => Promise<Map<string, SsmWrites>>;
   movedOutputs: (
     nestedOutputs: MovedNestedOutputs,
     parentRow: ParentRowInputs
@@ -114,6 +125,7 @@ export type SecretTokensByParameter = ReadonlyMap<string, ReadonlySet<string>>;
 export interface ComputeStackDiffOptions {
   ssmNameHeal?: 'apply' | 'pending';
   forcedNestedChildRuns?: ReadonlySet<string>;
+  unfinishedChildren?: ReadonlySet<string>;
   stackTags?: Readonly<Record<string, string>>;
   parameters?: Record<string, unknown>;
   canonicalizeProperties?: CanonicalizePropertiesFn;
@@ -152,8 +164,11 @@ export interface ComputeStackDiffOptions {
   parentUnresolvedParameters?: ReadonlySet<string>;
   /** Parameters fed by a value the parent's own plan moves: their readers are unknown here. */
   parentMovedParameters?: ReadonlySet<string>;
+  settledParentParameter?: (name: string) => Promise<SettledRead>;
   parentSecretParameters?: ReadonlySet<string>;
   mayWriteSsm?: MayWriteSsm;
+  /** What the deploy has written to SSM by the time it reaches this stack. */
+  ssmWritesBefore?: SsmWrites;
   /**
    * Set for the user-named stack only: a child's preview never resolves parent-supplied secrets
    * and could report a false change.

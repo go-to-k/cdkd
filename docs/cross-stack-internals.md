@@ -442,9 +442,30 @@ when:
 - the deployed CloudFormation template still declares an export.
 
 A non-empty `outputs` bag makes the destroy scan anyway. The exports index gets
-the stack's entries as the record holds them, so an empty bag retires them. A
-nested child's record leaves `exportNames` out too: its parameters come from
-the parent's row, which only a deploy resolves.
+the stack's entries as the record holds them, so an empty bag retires them.
+
+A migration runs the same pass over each nested child's record
+([#9198](https://github.com/go-to-k/cdkd/issues/9198)). The child's
+parameters are the values the parent's record holds for the nested-stack row's
+`Parameters`, as a deploy passes them; one the parent passes as a secret, a
+masked value or an unresolved intrinsic stays unbound and loses its `Default`,
+so the child's pass fails (no outputs, export set unknown) instead of taking
+the `Default`. A stack whose Outputs read a nested stack's (`Fn::GetAtt
+[<child>, Outputs.<key>]`, CDK's export of a nested resource another stack
+references) runs its pass after the children's records are written, over their
+plain outputs, and is saved again; an output it reads that is masked or names
+a secret is left out, which leaves the export set unknown.
+
+A migration under another name than CloudFormation's (`cdkd import <name>
+--migrate-from-cloudformation <cfn-name>`) cannot move a read already recorded
+under `<cfn-name>` (or `<cfn-name>~<logicalId>`): no record carries that name
+afterwards, so a destroy of `<name>` is not refused for an `Fn::ImportValue`
+until the consumer deploys again and records the new name
+([#9199](https://github.com/go-to-k/cdkd/issues/9199)). Before the prompt, the
+import lists every cdkd record and warns about each whose `imports[]` (or,
+in a second warning, only `outputReads[]`) names `<cfn-name>` in this region,
+naming the top-level stack to `cdkd deploy`. It warns rather than refuses: the
+consumer can only record the new name once the migrated record exists.
 
 ### A FAILED consumer deploy used to leave the same hole
 
@@ -1027,13 +1048,15 @@ in [`src/state/active-import-consumers.ts`](https://github.com/go-to-k/cdkd/blob
    nothing of it is left: no lock, no unsettled journal or create-token ledger
    entry, no nested stack holding anything. What it cannot prove or read counts.
 6. Any remaining match throws `StackHasActiveImportsError` with the full
-   consumer list.
+   consumer list. A record the scan cannot read (an S3 read that fails after
+   retries, a malformed body, a schema newer than this cdkd) throws it too,
+   naming each such stack and region: it may hold an importer. Every destroy
+   scan goes through `refuseDestroyOfImportedProducer`.
 
 The scan is not delegated to the exports index. The index does not store the
 consumer-side reverse mapping (a `ListImports` equivalent), and trusting a
 stale index here could let a destructive destroy through. Destroy is not the
-performance-critical path, so the O(N) scan is accepted. A record the scan
-cannot read is skipped at destroy.
+performance-critical path, so the O(N) scan is accepted.
 
 CloudFormation offers no force flag for this refusal and cdkd matches that.
 A producer that must be destroyable independently uses `Fn::GetStackOutput`
@@ -1045,8 +1068,10 @@ side closes the race with a deploy that records the import later
 After the save that persists a new import of a cdkd producer, the deploy
 reads that producer's `lock.json` (and the top-level stack's for a nested
 producer) and, only after that read returns, its `state.json`. An unexpired
-lock with `operation: 'destroy'`, a record that is gone, a record that no
-longer exports the name, or a read that fails stops the deploy with
+lock with `operation: 'destroy'`, an unexpired lock whose `retiringExports`
+lists the name (a producer deploy that removes or changes it, below), a
+record that is gone, a record that no longer exports the name, or a read that
+fails stops the deploy with
 `ImportedProducerRetiredError`. Because the destroy deletes the record before
 it releases the lock, one of the two reads sees it; read at the same time,
 both could miss it. During provisioning the refusal halts the DAG and the
@@ -1087,8 +1112,9 @@ in the plan checks, after the diff and before any provider call, in two halves:
    the export stays `changed` and is refused before anything is touched.
 2. Only when that list is non-empty does it call `scanActiveConsumers`, the
    same O(N) scan destroy uses. A consumer in `DeployEngineOptions.inRunStacks`
-   (every stack this `cdkd deploy` deploys) is exempt. Unlike destroy, a
-   record the scan cannot read refuses the deploy: it may hold an importer.
+   (every stack this `cdkd deploy` deploys) is exempt. As at destroy, a
+   record the scan cannot read refuses the deploy, unless its stack is in the
+   run.
 
 A deferred export is judged by `refuseDeferredExportChanges`
 (`deploy-flow/plan-checks.ts`), which `execute.ts` calls after the create /
@@ -1110,6 +1136,21 @@ compared after the create / update phase, as a deferred one is, unless the
 published value is masked or holds a dynamic reference. Without such a
 replacement neither step resolves or reads anything. CloudFormation creates
 the new resource first and then refuses; both roll back to the old one.
+
+Every one of these scans runs in `refuseInUseExports`, which first writes the
+names it is about to check into the producer's held `lock.json` as
+`retiringExports` ([#9308](https://github.com/go-to-k/cdkd/issues/9308)):
+one conditional write on the lock's ETag, made through the lock renewal, and
+none when every name is already listed or under `--dry-run`. Each later
+renewal keeps the list, and it goes with the lock at release, after the final
+save that drops the export. A consumer deploy that saves its import after the
+scan then reads the name in the lock (the consumer check above); one that
+saved before is seen by the scan. A write that fails twice, a lost lock, or a
+bucket that returns no ETag for the lock stops the deploy before the scan. The
+consumer's refusal names the lock's expiry and the `cdkd force-unlock` command
+for a lock a crashed run left behind. The names come from the producer's own record, so the lock carries
+nothing its `state.json` does not. An older cdkd writes no list, and its
+deploys keep the race.
 
 Not seen: a change inside a dynamic reference's text, which the check never
 resolves, and an export name that is itself computed from a resource

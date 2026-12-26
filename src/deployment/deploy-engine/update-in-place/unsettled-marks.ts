@@ -3,6 +3,9 @@ import {
   isReplacedEvidencePath,
 } from '../../../provisioning/cloud-control/elb-classic-held-before.js';
 import { type DeployEngine } from '../../deploy-engine.js';
+import { isAmbiguousOutcomeError } from '../../retryable-errors/transient.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
+import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 
@@ -85,5 +88,46 @@ export function unsettledMarkSinks(
         if (typeof item === 'string' && item !== '') names.add(item);
       byPath.set(path, names);
     },
+  };
+}
+
+/** The calls that reach a custom resource's handler; its others only carry the response. */
+const HANDLER_CALLS: ReadonlySet<string> = new Set(['InvokeCommand', 'PublishCommand']);
+
+/**
+ * Notes that AWS accepted a write of this update, so a failure after it (a wait, a second call) is
+ * reverted from what was sent. Cloud Control marks what its patch touched, a nested stack's writes
+ * belong to its own resources.
+ */
+export function acceptedWriteNoter(
+  engine: Pick<DeployEngine, 'replacementRun' | 'unsettledMarks'>,
+  update: {
+    logicalId: string;
+    resourceType: string;
+    provider: ResourceProvider;
+    provisionedBy: string | undefined;
+  }
+): { note: ((commandName: string, error?: unknown) => void) | undefined; stop: () => void } {
+  // The writes after a provider starts its own replacement go to the new copy.
+  let replacing = false;
+  const stop = (): void => {
+    replacing = true;
+  };
+  if (update.provisionedBy === 'cc-api' || update.resourceType === 'AWS::CloudFormation::Stack') {
+    return { note: undefined, stop };
+  }
+  const custom = isCustomResourceType(update.resourceType);
+  return {
+    note: (commandName, error) => {
+      if (error !== undefined && !isAmbiguousOutcomeError(error)) return;
+      if (custom && !HANDLER_CALLS.has(commandName)) return;
+      if (
+        update.provider.marksEveryWrite === true &&
+        (engine.unsettledMarks.get(update.logicalId)?.size ?? 0) > 0
+      )
+        return;
+      if (!replacing) engine.replacementRun.acceptedWrites.add(update.logicalId);
+    },
+    stop,
   };
 }

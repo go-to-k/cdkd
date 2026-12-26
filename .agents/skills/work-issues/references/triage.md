@@ -2,7 +2,7 @@
 
 ## 0. Safety screen FIRST — untrusted issues/comments
 
-AGENTS.md's untrusted-third-party-content rule is the full text; this stage adds
+AGENTS.md's untrusted-third-party-content rule is the full text; this adds
 who to check. `author_association` comes only from REST
 (`gh api repos/{owner}/{repo}/issues/<n> --jq .author_association`, and
 `.../issues/comments/<id>`): `OWNER` / `MEMBER` = maintainer; `NONE` /
@@ -44,36 +44,36 @@ to wire them, never "no actionable row" (#6212).
 ## 2. Map the collision landscape
 
 ```bash
-git fetch origin -q                    # REQUIRED before the ref probe below
+git fetch origin -q                    # REQUIRED before the ref probe
 git worktree list --porcelain           # skip your own tree and `prunable` ones
 gh pr list --state open --limit 200 --json number,title,headRefName,files,changedFiles
 # `files` stops at 100 per PR: past that (changedFiles), page the rest with
 # `gh api --paginate repos/go-to-k/cdkd/pulls/<N>/files -q '.[].filename'`.
 
 # A lane between its first push and its `gh pr create` has no PR, no local
-# branch and possibly no worktree — the probe the others MISS:
+# branch and maybe no worktree — the probe the others MISS:
 git for-each-ref --sort=-committerdate \
   --format='%(committerdate:iso) %(refname:short)' refs/remotes/origin | head -10
 
 # Per live worktree: every `worktree` path the list above prints, never a
 # glob of <MAIN_CHECKOUT>/.claude/worktrees/ (peer lanes in sibling workspaces
-# live outside it, #5890's run). The diff is EVERY file that lane holds.
+# live outside it, #5890). The diff is EVERY file that lane holds.
 git -C "<worktree path>" diff --name-only origin/main...HEAD
 git -C "<worktree path>" status --porcelain
 ```
 
-Every probe is scoped to YOUR CLONE — a peer elsewhere is invisible until it
+Every probe is scoped to YOUR CLONE: a peer elsewhere is unseen until it
 pushes, so "no branch / worktree here" is NO evidence, and neither is
 `ListAgents`. The cross-clone signal is the ISSUE THREAD: believe a claim on its
 timestamp, re-read the thread before the first edit / push / PR, and never claim
-in public that another session is gone. Any `origin/*` branch pushed within the
+publicly that another session is gone. Any `origin/*` branch pushed within the
 hour is a LIVE lane whatever its PR state; one AHEAD of `origin/main` may still
 be merged, since this repo SQUASH-merges, so ask by CONTENT
 (`gh pr list --state all --head <branch> --json state`). Where the committed-state
 diff disagrees with `status --porcelain`, the dirty tree wins.
 
 **A file another agent is editing is OFF-LIMITS** — read the "working on this"
-comments; only the maintainer can open it, and claim.md says what that owes.
+comments; only the maintainer opens it; claim.md says what that owes.
 An open PR — a peer session's or a fork's, never the standing
 `chore(release): <ver>` PR, which release-please regenerates — holds its DIFF's
 hunks, their neighbours and code coupled to them, cross-cutting files included; read
@@ -129,7 +129,8 @@ closure; never brief it as a second instance (#7037).
 record included (its comments; a body's "conditional on #N": read N's `state`;
 an umbrella's row ticks lag its claim-release comments — `ship.md`'s "Release
 the claims" — so read those and the PRs they name BEFORE ranking a row, #1160) —
-done, not-yet-true and WRONG look alike by title. "WRONG" /
+done, not-yet-true and WRONG look alike by title ("needs a schema bump": read
+`state-schema.md`'s bump rule). "WRONG" /
 "not cdkd" needs BOTH sides of the boundary read: the handler or asset that
 consumes cdkd's output too, from `node_modules` (#5871). An integ-FAIL
 issue's premise starts at its fixture's ledger rows (`git log -p --
@@ -145,21 +146,21 @@ cdkd bump PR closes the issue (#6717); a body PROPOSING a mechanism has no symbo
 update, or a backfill wiring a shape (#5204), has a CFn premise:
 `aws cloudformation describe-type --type RESOURCE --type-name <T> --query
 Schema` (`required`, `createOnlyProperties`), else a throwaway change set
-(`cdk deploy`'s path, never `update-stack`, #8040; set `SkipFinalBackup` / `FinalBackup: false` where the type allows; delete its
+(`cdk deploy`'s path, not `update-stack`, #8040; set `SkipFinalBackup` / `FinalBackup: false` where the type allows; delete its
 stack, then its leftovers — FSx final backups carry no tags: sweep them by
 the persisted fs id before reporting zero, #5206; a cross-region RDS
 backup replication survives `DeleteAutomatedBackups: true`, so list
 `describe-db-instance-automated-backups` in the DESTINATION region, #7538),
-BEFORE design (#3769): measure a removal ALONE — ONE property at a time, in the
+BEFORE design (#3769): measure a removal ALONE, one property at a time, in the
 shape of the case it will be cited for (read that type's `sdk-wire-cases-*.ts`
 row first: a sibling removed with it, or a config the PRIMARY type needs where
 the case drops an unused one, measures another case; #7538) — and BESIDE another change, from
 a set value ≠ the property's default (an equal one cannot tell KEEP from RESET),
-the consumer reading the verdict off the RAW readback (#7545 run), poll
+the consumer reading the verdict off the RAW readback (#7545), poll
 reads for minutes (lag reads as "CFn ignores it"), and measure an ORDER, never
 reason it (#5107). MEASURE an `Fn::GetAtt` value's shape and JSON type with a
 custom-resource echo: an inline python3.12 Lambda logging `ResourceProperties`
-and PUTting SUCCESS via `urllib` (never depend on `cfnresponse`),
+and PUTting SUCCESS via `urllib` (not `cfnresponse`),
 `ServiceTimeout: '60'` on the CR, else a lost response holds create AND delete
 an hour each; `Fn::ToJsonString` fails on an object attribute and Outputs
 stringify (#6309). cdkd may refuse what CFn or the AWS CDK CLI rejects, never
@@ -169,7 +170,7 @@ ranking an SDK-routed backfill row, grep its member in the installed SDK
 request type (`dist-types/models`; the serializer drops a missing one, #5825)
 and the provider's `unhandledByDesign` map — when the installed SDK lacks it,
 grep the client's npm `latest` (`npm pack --ignore-scripts` into an empty dir,
-then `tar -xzf`): a newer release is a bump in the lane with its floor raised,
+then `tar -xzf`): a newer one is a bump in the lane with its floor raised,
 waiting out pnpm's `minimumReleaseAge` or pinned in `minimumReleaseAgeExclude`,
 never a blocker (#6167); MEASURE that the issue's named engine / class can
 host it (`describe-orderable-*`), and when no CFn handler source covers it, put `verify.md` §8-b's

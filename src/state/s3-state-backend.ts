@@ -380,6 +380,7 @@ export class S3StateBackend {
     state: StackState,
     options: {
       expectedEtag?: string;
+      mustNotExist?: boolean;
       migrateLegacy?: boolean;
       deferCleanup?: (cleanup: Promise<void>) => void;
     } = {}
@@ -778,9 +779,10 @@ export class S3StateBackend {
   dropRollbackJournalFailedOperations(
     stackName: string,
     region: string,
-    drop: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
+    drop: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
+    regenerated?: Iterable<string>
   ): Promise<number> {
-    return dropRollbackJournalFailedOperations.call(this, stackName, region, drop);
+    return dropRollbackJournalFailedOperations.call(this, stackName, region, drop, regenerated);
   }
 
   rewriteRollbackJournalFailedOperations(

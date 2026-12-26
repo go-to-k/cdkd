@@ -21,6 +21,12 @@ import { AwsClients, runWithStackAwsClients } from '../../../utils/aws-clients.j
 import { stackRegionResolver } from '../../region-options.js';
 import { resolveUpdatePolicy, resolveUseCdkBootstrapAssets } from '../../config-loader.js';
 import { describeStack, stacksForDependency } from '../../stack-matcher.js';
+import {
+  mergeSsmWrites,
+  NO_SSM_WRITES,
+  type SsmWrites,
+  ssmWritesAcross,
+} from '../../../analyzer/run-ssm-writes.js';
 import { CrossStackPreview, orderProducersFirst } from '../../../analyzer/cross-stack-preview.js';
 import { markAppProducerTaint } from './cross-stack-taint.js';
 import { withReadOnceStateReads } from './read-once-backend.js';
@@ -42,6 +48,7 @@ import { producerLookupOver } from '../../../deployment/intrinsic-resolver/cdk-c
 import type { StackInfo } from '../../../synthesis/assembly-reader.js';
 import type { EffectiveRegion } from '../../region-options.js';
 import type { ProviderClasses } from '../../../provisioning/register-providers.js';
+import { unsettledSuspectReader } from './unsettled-suspects.js';
 
 export interface StackTreeOptions {
   region?: string;
@@ -193,6 +200,13 @@ export function createStackTreeReader(args: {
       }).provider,
     inRegion: (healRegion, fn) => runWithStackAwsClients(stackRegionScope(healRegion).clients, fn),
   });
+  const readUnsettledSuspects = unsettledSuspectReader({
+    registryFor: (suspectRegion) => stackRegionScope(suspectRegion).registry,
+    inRegion: (suspectRegion, read) =>
+      runWithStackAwsClients(stackRegionScope(suspectRegion).clients, read),
+    stateBackend,
+    logger,
+  });
   const liveDbInstanceZoneReaderFor = (zoneRegion: string) => (identifier: string) =>
     runWithStackAwsClients(stackRegionScope(zoneRegion).clients, () =>
       readDbInstanceAvailabilityZone(identifier, zoneRegion)
@@ -212,10 +226,30 @@ export function createStackTreeReader(args: {
   const crossStackPreview = new CrossStackPreview();
   markAppProducerTaint(crossStackPreview, allStacks);
   const inferredProducers = inferCrossStackDepsByStack(targetStacks);
-  const ordered = orderProducersFirst(targetStacks, (stack) => [
+  const producersOf = (stack: StackInfo): StackInfo[] => [
     ...stack.dependencyNames.flatMap((name) => stacksForDependency(name, stack, targetStacks)),
     ...(inferredProducers.get(stack) ?? []),
-  ]);
+  ];
+  const ordered = orderProducersFirst(targetStacks, producersOf);
+  const ssmWritesOf = new Map<StackInfo, SsmWrites>();
+  const producersOfAny = new Set(ordered.flatMap(producersOf));
+  // Only a producer: the deploy runs any other stack at the same time as the reader.
+  const deployedBefore = (stack: StackInfo): StackInfo[] => {
+    const producers = new Set<StackInfo>();
+    const pending = [...producersOf(stack)];
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      if (next === stack || producers.has(next)) continue;
+      producers.add(next);
+      pending.push(...producersOf(next));
+    }
+    return ordered.filter((one) => producers.has(one));
+  };
+  const ssmWritesBefore = (stack: StackInfo): SsmWrites =>
+    mergeSsmWrites(
+      deployedBefore(stack).map((one) =>
+        ssmWritesAcross(ssmWritesOf.get(one) ?? NO_SSM_WRITES, one.account, stack.account)
+      )
+    );
   const sharedNames = new Set(
     ordered.map((s) => s.stackName).filter((name, i, names) => names.indexOf(name) !== i)
   );
@@ -281,16 +315,23 @@ export function createStackTreeReader(args: {
       },
       ...(assetRedirect && { assetRedirect }),
       mayWriteSsm: mayWriteSsmBefore(stackInfo),
+      ssmWritesBefore: ssmWritesBefore(stackInfo),
+      ...(producersOfAny.has(stackInfo) && {
+        onSsmWrites: (writes: SsmWrites) => ssmWritesOf.set(stackInfo, writes),
+      }),
       ...(deployBoundParameters && { parentUnresolvedParameters: deployBoundParameters }),
       ...(options.cfnFallback === false && { cfnFallback: false }),
       ...(resolveUpdatePolicy(options.updatePolicy) === true && { updatePolicy: true }),
       ...(replaceResources && { replaceResources: replaceResources.logicalIds }),
       producerLookup,
-      crossStackPreview,
+      crossStackPreview: crossStackPreview.seenAfter(
+        deployedBefore(stackInfo).map((one) => one.stackName)
+      ),
       ...(stackInfo.account && { consumerAccount: stackInfo.account }),
       previewOrphanAdoption,
       attributeHealerFor,
       liveDbInstanceZoneReaderFor,
+      readUnsettledSuspects,
       isNestedChild: false,
       refusalRecovery,
       keptOldCopiesFor: keptFor(stackInfo.stackName, stackRegion),

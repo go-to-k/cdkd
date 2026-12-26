@@ -14,6 +14,8 @@ import {
   withDisplayScope,
 } from './intrinsic-resolver/display-taint.js';
 import { getLogger } from '../utils/logger.js';
+import { displayIdent } from '../utils/display-safe.js';
+import { removedSsmReason, type SsmWriteLookup } from './intrinsic-resolver/previewed-ssm.js';
 import { canonicalizeRegion, sameRegion } from '../utils/aws-partition.js';
 import { withSharedDrainBudget } from './drain-budget.js';
 import { SECRET_MASK, crossStackSourceKey } from './secret-redaction.js';
@@ -110,6 +112,10 @@ export interface IntrinsicFunctionResolverOptions {
   consumerAccount?: string;
   /** Log nothing: for a pass whose results are never shown. */
   quiet?: boolean;
+  /** Only for a preview: what an earlier stack of the run leaves in an SSM parameter. */
+  previewedSsm?: SsmWriteLookup;
+  /** Told of each read that fails once an earlier stack of the run has deployed. */
+  onRemovedRead?: (reason: string) => void;
 }
 
 export class IntrinsicFunctionResolver {
@@ -159,6 +165,10 @@ export class IntrinsicFunctionResolver {
   /** @internal */
   readonly consumerAccount: string | undefined;
   /** @internal */
+  readonly previewedSsm: SsmWriteLookup | undefined;
+  /** @internal */
+  readonly onRemovedRead: ((reason: string) => void) | undefined;
+  /** @internal */
   readonly cdkCrossAccountRefVerdicts = new Map<string, CdkCrossAccountRefVerdict>();
   /** Reset at deploy start and again before provisioning, or diff-phase fallbacks count twice. */
   /** @internal */
@@ -189,6 +199,8 @@ export class IntrinsicFunctionResolver {
     this.cfnFallback = options?.cfnFallback ?? true;
     this.producerLookup = options?.producerLookup;
     this.consumerAccount = options?.consumerAccount;
+    this.previewedSsm = options?.previewedSsm;
+    this.onRemovedRead = options?.onRemovedRead;
     // `explicitRegionLogText` and `logger` change after construction, so read them live.
     this.clients = new ResolverClients({
       explicitRegion: this.explicitRegion,
@@ -218,6 +230,13 @@ export class IntrinsicFunctionResolver {
    * @internal
    */
   async resolveSSMParameter(parameterName: string): Promise<string> {
+    const previewed = this.previewedSsm?.(parameterName, true);
+    if (previewed?.kind === 'known') return previewed.value;
+    if (previewed?.kind === 'removed') {
+      throw markNonRetryable(
+        new Error(removedSsmReason(displayIdent(parameterName), previewed.writerStack))
+      );
+    }
     const client = this.clients.clientsForRegion(this.explicitRegion).ssm;
     const response = await client.send(new GetParameterCommand({ Name: parameterName }));
     return response.Parameter?.Value ?? '';

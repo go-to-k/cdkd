@@ -21,6 +21,7 @@ import {
   safeMsg,
 } from '../../../utils/display-safe.js';
 import { recordWithPendingChildDeletes } from './shared.js';
+import { withKeptChildGuard } from './kept-child-create.js';
 
 export function createPreflight(
   this: NestedStackProvider,
@@ -86,7 +87,7 @@ export async function create(
   let pendingChildDeletes: Awaited<ReturnType<NestedStackProvider['runChildDeploy']>>;
   try {
     pendingChildDeletes = await this.runChildDeploy(
-      ctx,
+      withKeptChildGuard(ctx, logicalId, childStackName, context?.replayingState === true),
       logicalId,
       childStackName,
       childRegion,
@@ -168,7 +169,7 @@ export async function update(
   );
 
   const pendingChildDeletes = await this.runChildDeploy(
-    ctx,
+    withKeptChildGuard(ctx, logicalId, childStackName, false, 'update'),
     logicalId,
     childStackName,
     childRegion,

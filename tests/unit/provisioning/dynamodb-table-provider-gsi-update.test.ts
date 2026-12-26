@@ -30,6 +30,8 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { DynamoDBTableProvider } from '../../../src/provisioning/providers/dynamodb-table-provider.js';
 
+import { settleUnsettledPrevious } from '../../../src/deployment/unsettled-convergence.js';
+
 const TABLE_NAME = 'my-table';
 const TABLE_ARN = 'arn:aws:dynamodb:us-east-1:123:table/my-table';
 const TYPE = 'AWS::DynamoDB::Table';
@@ -311,6 +313,60 @@ describe('DynamoDBTableProvider GSI in-place update', () => {
     it('treats a key-order-only difference as unchanged', async () => {
       await provider.update('L', TABLE_NAME, TYPE, table(readbackOrdered), table(templateOrdered));
       expect(findCalls(UpdateTableCommand)).toHaveLength(0);
+    });
+
+    it('treats another NonKeyAttributes order as unchanged (issue #9327)', async () => {
+      await provider.update(
+        'L',
+        TABLE_NAME,
+        TYPE,
+        table(readbackOrdered),
+        table({
+          ...readbackOrdered,
+          Projection: { ProjectionType: 'INCLUDE', NonKeyAttributes: ['b', 'a'] },
+        })
+      );
+      expect(findCalls(UpdateTableCommand)).toHaveLength(0);
+    });
+
+    it('resets an index limit only the failed update declared (issue #9327)', async () => {
+      mockSend.mockImplementation((cmd: unknown) =>
+        Promise.resolve(
+          cmd instanceof DescribeTableCommand
+            ? {
+                Table: {
+                  TableArn: TABLE_ARN,
+                  TableStatus: 'ACTIVE',
+                  BillingModeSummary: { BillingMode: 'PAY_PER_REQUEST' },
+                  GlobalSecondaryIndexes: [
+                    {
+                      ...readbackOrdered,
+                      IndexStatus: 'ACTIVE',
+                      OnDemandThroughput: { MaxReadRequestUnits: 10, MaxWriteRequestUnits: -1 },
+                    },
+                  ],
+                },
+              }
+            : {}
+        )
+      );
+      const recorded = { ...table(templateOrdered), BillingMode: 'PAY_PER_REQUEST' };
+      const limited = { ...templateOrdered, OnDemandThroughput: { MaxReadRequestUnits: 10 } };
+      const previous = await settleUnsettledPrevious({
+        provider,
+        logicalId: 'L',
+        physicalId: TABLE_NAME,
+        resourceType: TYPE,
+        recordedProperties: recorded,
+        names: new Set(['GlobalSecondaryIndexes']),
+        previous: recorded,
+        desired: recorded,
+        sent: [{ ...recorded, GlobalSecondaryIndexes: [limited] }],
+      });
+      await provider.update('L', TABLE_NAME, TYPE, recorded, previous);
+      expect(findCalls(UpdateTableCommand).map((c) => c.input.GlobalSecondaryIndexUpdates)).toEqual([
+        [{ Update: { IndexName: 'gsi1', OnDemandThroughput: { MaxReadRequestUnits: -1 } } }],
+      ]);
     });
 
     it('still throws on a real Projection change', async () => {

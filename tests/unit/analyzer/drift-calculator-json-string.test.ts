@@ -18,6 +18,20 @@ const reformatted =
   '"countType":"imageCountMoreThan", "countNumber": 5 }, "action": {"type":"expire"} } ] }';
 
 describe('calculateResourceDrift — JSON-string content (issue #7496)', () => {
+  it.each([
+    ['json', '{"a":[1,"t"]}'],
+    ['yaml', 'a:\n  - 1\n  - t\n'],
+  ])('compares a %s text with an object on either side', (_name, text) => {
+    const parsed = { a: [1, 't'] };
+    expect(calculateResourceDrift({ D: text }, { D: parsed })).toEqual([]);
+    expect(calculateResourceDrift({ D: parsed }, { D: text })).toEqual([]);
+    expect(calculateResourceDrift({ D: text }, { D: { a: [1, 'u'] } })).toHaveLength(1);
+    expect(calculateResourceDrift({ D: { a: [1, 'u'] } }, { D: text })).toHaveLength(1);
+    const own = { D: 'a: &x\n  b: *x\n' };
+    expect(calculateResourceDrift(own, { D: parsed })).toHaveLength(1);
+    expect(calculateResourceDrift({ D: `${text}*` }, { D: parsed })).toHaveLength(1);
+  });
+
   it('reports no drift when the live JSON string differs only in whitespace', () => {
     expect(
       calculateResourceDrift({ LifecyclePolicy: policy }, { LifecyclePolicy: reformatted })

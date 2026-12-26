@@ -359,7 +359,6 @@ error. The command fails on:
 
 - a crash while synthesizing the app,
 - an AWS authentication error,
-- a cross-stack reference that cannot be resolved,
 - a stack pattern that matches nothing,
 - an app with more than one stack when none was selected,
 - a cyclic nested template.
@@ -369,8 +368,8 @@ exits `3`.
 
 ### Exit `3` — the deploy would refuse
 
-Exit `3` means the diff found something that makes `cdkd deploy` stop before
-it changes anything. The preview is printed in full first, and the reasons
+Exit `3` means the diff found something that makes `cdkd deploy` of that stack
+stop before it changes anything. The preview is printed in full first, and the reasons
 follow under a heading:
 
 ```text
@@ -388,7 +387,7 @@ Running the diff again does not clear exit `3`. One of these has to be fixed:
 | A resource's `Type` changes to or from `AWS::CloudFormation::Stack` | Give the new resource a different logical ID, or remove it in one deploy and add the replacement in the next. |
 | A custom resource's `ServiceToken` changes | Give the custom resource a new logical ID. |
 | The template fails a check `cdkd deploy` runs on it before anything else: a custom resource passing a secure dynamic reference, mutually exclusive properties, a missing required property or member, a value of the wrong kind or scalar type, a property its type does not declare | Fix the template as the reason says. |
-| A template parameter has no value: the SSM parameter behind an `AWS::SSM::Parameter::Value<...>` does not exist, or it has no `Default` and nothing supplies it | Create the SSM parameter, or fix the path; give the parameter a `Default`. |
+| A template parameter has no value: the SSM parameter behind an `AWS::SSM::Parameter::Value<...>` does not exist or a stack this run deploys first deletes it, or the parameter has no `Default` and nothing supplies it | Create or keep the SSM parameter, or fix the path; give the parameter a `Default`. |
 | A parameter value breaks the parameter's constraints, a template `Rules` assertion fails, or an output evaluates to `AWS::NoValue` | Fix the value or the template as the reason says. |
 | A condition selects past the end of a list, or resources depend on each other in a circle | Fix the template as the reason says. |
 | A removed property AWS cannot remove, on a type cdkd has measured (an `AWS::VpcLattice::ServiceNetworkVpcAssociation`'s `SecurityGroupIds`) | Follow the next step the reason names, e.g. keep at least one security group. See [Per-Type Behaviour Notes](supported-resources-type-notes.md#vpc-lattice-removing-every-security-group-from-a-vpc-association). |
@@ -397,7 +396,7 @@ In CDK, a new logical ID means a new construct ID or a call to
 `overrideLogicalId`. The second and third rows are described under
 [cdkd diff: incomplete or malformed state](cli-diff-state-records.md#when-the-state-record-is-malformed).
 
-Eight cases are warnings and do not exit `3`:
+Nine cases are warnings and do not exit `3`:
 
 - An SSM parameter behind an `AWS::SSM::Parameter::Value<...>` does not exist,
   and another stack of the run, or a nested stack or its parent, may write it
@@ -427,6 +426,10 @@ Eight cases are warnings and do not exit `3`:
   `--force-stateful-recreation`, which the diff does not take, and for a
   resource whose declared name the replacement would reuse, or one with
   deletion protection on, a change to the template or the resource as well.
+- An `Fn::ImportValue`, an `Fn::GetStackOutput` or a `{{resolve:ssm:...}}`
+  reference reads something another stack of the run removes first. The deploy
+  starts, and the reader fails. The diff shows the reference unresolved. See
+  [deploying across stacks](cross-stack-references.md).
 - An SSM parameter the diff could not read for a reason other than its absence,
   such as a missing `ssm:GetParameter` permission. The deploy may run with
   credentials that can read it.
@@ -624,8 +627,14 @@ property that only reads a parameter or another stack's output can count as
 changed when that value moved. A secret value is shown as `***`, and a masked
 policy or rule that changed fails the check, since whether it broadens cannot
 be told.
-[`--require-approval`](cli-deploy-safety-ci-flags.md#broadening) explains the
-comparison.
+
+A rule or policy that reads a value the same deploy changes is judged by the
+new value, also when it passes through nested stacks. Some values are known
+only during the deploy, such as an attribute a custom resource returns. The
+diff prints a warning that names the permissions that read one, and does not
+fail on them; `cdkd deploy --require-approval=broadening` asks when it learns
+the value. [`--require-approval`](cli-deploy-safety-ci-flags.md#broadening)
+explains the comparison.
 
 ## `--allow-change`
 

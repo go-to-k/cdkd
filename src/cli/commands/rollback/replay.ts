@@ -1,3 +1,4 @@
+import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
 import {
   noteRegeneratedSecrets,
@@ -93,6 +94,12 @@ import { heldFromSweep, orphanReaders } from '../../../deployment/rollback-execu
 import { snapshotSegmentSurvivors } from '../../../deployment/rollback-executor/replaced-survivor.js';
 import { withoutUnheldVersions } from '../../../deployment/same-content-versions.js';
 import { segmentCleanupOptions } from '../../../deployment/rollback-executor/replay-moved-id-cleanup.js';
+import {
+  replayDeleteMarks,
+  revertGate,
+  settlingAfterOp,
+} from '../../../deployment/rollback-executor/replay-delete-marks.js';
+import { RevertWriteMarks } from '../../../deployment/rollback-executor/revert-write-marks.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
   type ResourceState,
@@ -306,23 +313,19 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         const orphaned = options.orphan?.includes(logicalId) === true;
         if (options.revertFailed && !orphaned) continue;
         const child = nestedChildStackName(stackName, logicalId);
-        const childJournal = await setup.stateBackend
-          .loadRollbackJournal(child, region)
-          .catch((error: unknown) => {
-            // Without --orphan the child's own revert refuses an unreadable journal.
-            if (orphaned) throw error;
-            return null;
-          });
-        const unreverted = (childJournal?.segments ?? []).some(
-          (s) =>
-            s.runId === segment.runId &&
-            s.reason !== NESTED_PENDING_PARENT_REASON &&
-            splitImportedOps(s.operations, s).replay.length > 0
-        );
+        const unreverted = await failedChildHoldsOperations({
+          child,
+          region,
+          runId: segment.runId,
+          loadJournal: (name, childRegion) =>
+            setup.stateBackend.loadRollbackJournal(name, childRegion),
+          // Without --orphan the child's own revert refuses an unreadable journal.
+          strict: orphaned,
+        });
         if (unreverted) {
           throw new Error(
             `Nested stack ${plainOrDescribed(child, 'nested stack name')} failed during a deploy this journal records, and its ` +
-              `own journal still holds that deploy's completed operations. Re-run with ` +
+              `own journal still holds operations of that deploy that are not reverted. Re-run with ` +
               `--revert-failed${orphaned ? ' and without --orphan for it' : ''} so they are reverted in order with the parent's.`
           );
         }
@@ -504,6 +507,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const keepDisplacedKeys = displacedKeyRecorder(stackName, logger);
     let started = false;
     let stateSaved = true;
+    let reverts: RevertWriteMarks | undefined;
     const saveState = async (): Promise<void> => {
       stateSaved = false;
       if (declinedRewrite) return;
@@ -524,7 +528,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         ),
         version: STATE_SCHEMA_VERSION_CURRENT,
         region,
-        resources: { ...stateResources },
+        resources: { ...(reverts?.overlay(stateResources) ?? stateResources) },
         outputs: movedOutputs(baseState, revisionMoves, stackName, logger, 'rollback'),
         ...orphansAfterRollback(baseState, mintedOrphans),
         ...retiredAfterRollback(baseState, mintedOrphans, rolledBackCreates),
@@ -586,6 +590,27 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       }
     };
 
+    ctx.deleteMarks = replayDeleteMarks(
+      baseState,
+      async (onStart) => {
+        onStart();
+        await saveState();
+        if (!stateSaved || displacedUnsaved) throw new Error('the state was not saved');
+      },
+      stackName
+    );
+    ctx.beforeRevert = revertGate(
+      () => reverts,
+      async () => {
+        await saveState();
+        return stateSaved && !displacedUnsaved;
+      },
+      stackName
+    );
+    const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
+      reverts?.done(logicalId);
+      await saveState();
+    });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;
     let totalWarnings = 0;
@@ -633,6 +658,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
+        reverts = new RevertWriteMarks(completedOps, stateResources);
         const cleanup = segmentCleanupOptions(completedOps.length > 0, supersededHost, baseState);
         const displaced = [
           ...completedSplit.displaced,
@@ -677,6 +703,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     now: failedToReplay,
                     deferred: deferredReaders,
                     late: lateRecreates,
+                    awaits,
                   } = splitDeferredReaders(
                     failedOpsToReplay(
                       failedOps.replay,
@@ -713,7 +740,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     journal,
                   };
                   const failedOpOptions = {
-                    afterOp: saveState,
+                    afterOp: saveAfterStep,
                     isInterrupted: () => interrupted,
                     ...cleanup,
                     onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
@@ -785,7 +812,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                           stateResources
                         ),
                         ...(lateRecreates.length > 0 && {
-                          lateFailedOps: { ops: lateRecreates, run: passes.late },
+                          lateFailedOps: { ops: lateRecreates, run: passes.late, awaits },
                         }),
                       })
                   );

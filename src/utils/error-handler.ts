@@ -33,6 +33,7 @@ export {
 export type {
   ActiveImportConsumer,
   InUseExportChange,
+  UnreadableConsumer,
   RetiringImport,
 } from './error-handler/deploy-errors.js';
 export {

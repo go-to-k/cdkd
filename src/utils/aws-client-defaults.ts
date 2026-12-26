@@ -14,6 +14,7 @@ import { ProxyRoutingAgent } from './proxy-routing-agent.ts';
 import { SharedConnectionAgent } from './shared-connection-agent.ts';
 import { currentStackAwsScope } from './stack-aws-scope.ts';
 import { sdkCallLogConfig } from './sdk-call-log.ts';
+import { notingAcceptedCalls, type CallLogger } from './accepted-writes.ts';
 
 export interface AwsClientDefaultsOptions {
   profile?: string | undefined;
@@ -38,7 +39,7 @@ export interface AwsClientDefaults {
   requestHandler?: NodeHttpHandler;
   endpoint?: string;
   credentials?: ReturnType<typeof defaultProvider> | AssumedRoleCredentials | CallerEnvCredentials;
-  logger?: NonNullable<ReturnType<typeof sdkCallLogConfig>>['logger'];
+  logger?: CallLogger;
 }
 
 /** Naming the default profile makes the SDK chain skip its env link (which holds the assumed role). */
@@ -68,6 +69,20 @@ export const CHAIN_LOGGER = {
     console.error(...args);
   },
 };
+
+const drop = (..._args: unknown[]): void => {};
+
+/** Of the few lines the SDK prints itself when it has no logger, cdkd keeps the credential one. */
+const DEFAULT_CLIENT_LOGGER: CallLogger = notingAcceptedCalls({
+  trace: drop,
+  debug: drop,
+  info: drop,
+  warn: (...args) => {
+    if (args.some((a) => typeof a === 'string' && a.includes(MULTIPLE_CREDENTIAL_SOURCES_WARNING)))
+      console.warn(...args);
+  },
+  error: drop,
+});
 
 export const PROXY_ENV_VARS = [
   'HTTPS_PROXY',
@@ -271,7 +286,9 @@ export function awsClientDefaults(options: AwsClientDefaultsOptions = {}): AwsCl
       ? endpointOverrideDefaults(override)
       : credentialAndHandlerDefaults(options);
   const callLog = sdkCallLogConfig();
-  const withLog = callLog === undefined ? defaults : { ...defaults, ...callLog };
+  const logger =
+    callLog === undefined ? DEFAULT_CLIENT_LOGGER : notingAcceptedCalls(callLog.logger);
+  const withLog = { ...defaults, logger };
   return scopeRegion === undefined ? withLog : { region: scopeRegion, ...withLog };
 }
 

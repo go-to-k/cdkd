@@ -245,6 +245,7 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
 const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> = {
   'src/deployment/deploy-engine/create-over-leftover.ts': { count: 1, reason: "re-sends the refused create once this resource's own leftover is deleted; nothing undone" },
   'src/deployment/deploy-engine/signal-receiver.ts': { count: 3, reason: "engine-level, not under a per-resource deadline" },
+  'src/deployment/refused-undo.ts': { count: 1, reason: "re-sends the refused update with less to undo; checks the deadline first" },
   'src/provisioning/cloud-control/datasync-secret-move.ts': { count: 1, reason: "re-sends the refused update without a KMS key DataSync cannot use; checks the deadline first" },
   'src/provisioning/cloud-control/delete.ts': { count: 2, reason: "the compensation's reEnable callbacks, which deleteWithProtectionCompensation runs keep-going" },
   'src/provisioning/cloud-control/model-dependent-deletes.ts': { count: 1, reason: "a read (readLive), not a write" },
@@ -255,7 +256,6 @@ const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> 
   'src/provisioning/providers/cloudtrail/tags.ts': { count: 1, reason: "forward tag diff: removes dropped keys, adds desired ones" },
   'src/provisioning/providers/cloudtrail/update.ts': { count: 1, reason: "Stop and Start are alternate branches applying the desired IsLogging" },
   'src/provisioning/providers/ec2/gateway-attachment.ts': { count: 1, reason: "re-sends a refused detach inside the swap's own wait" },
-  'src/provisioning/providers/ec2/igw-eip.ts': { count: 1, reason: "retries the same release after the disassociation" },
   'src/provisioning/providers/ec2/instance-apply.ts': { count: 1, reason: "starts again an instance cdkd left stopped earlier, whose change failed before any stop of this call (the swap's own recovery handles its stop)" },
   'src/provisioning/providers/ec2/instance-lifecycle.ts': { count: 2, reason: "remove and associate are alternate branches applying the desired profile; the compensation's reEnable callback (run keep-going)" },
   'src/provisioning/providers/ecs/service-update.ts': { count: 1, reason: "resends the same update with forceNewDeployment" },

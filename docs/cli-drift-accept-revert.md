@@ -39,6 +39,16 @@ by an older cdkd, gets one: `--accept` captures it from AWS, as
 properties stay as they were too.
 A list entry added in AWS and accepted is not read as an entry to remove.
 
+> [!NOTE]
+> An accepted list entry that is later removed outside cdkd is not reported
+> once the list holds exactly what your template declares again, as
+> CloudFormation, which compares with the template, does not. This includes
+> an IAM role's, user's or group's managed and inline policies, a user's groups,
+> a managed policy's attachments, an instance profile's roles, a security
+> group's rules, and a Secrets Manager secret's or DynamoDB table's tags. For a
+> security group's rules, and for an IAM list your template does not declare,
+> the removal is not reported even while other accepted entries remain.
+
 A later `cdkd deploy` keeps what you accepted as long as the deploy does not
 update that resource. A deploy that updates it for another change sends the
 values in your template, and can put the accepted property back. To keep the
@@ -134,7 +144,7 @@ the resource:
 | `update-not-supported` | The type cannot be updated in place. |
 | `possible sibling writer` | Another resource, in this stack or in another stack of the same state bucket and region, may manage a property the update would change, or another stack's state could not be read. |
 | `reference-unresolvable` | cdkd could not work out a secret value to send. |
-| `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS, and the snapshot (taken by an older cdkd, or of a resource deployed through Cloud Control) holds AWS's value; the revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
+| `unapplied-write refused` | A property the last deploy sent was never seen applied by AWS, and the snapshot (taken by an older cdkd, or of a resource deployed through Cloud Control) holds AWS's value; or the read right after the last deploy did not show what it sent there. The revert sent nothing for it. cdkd still tries the resource's other drifted properties; a resource another row also refuses is counted there only. |
 | `naming a resource deleted outside cdkd` | The update would send a value (its id, an ARN, a DNS name, ...) of a resource the same run reports deleted; cdkd made no AWS call for it. |
 
 What to do for each:
@@ -176,7 +186,13 @@ What to do for each:
   the value the last deploy sent, and the snapshot (from an older cdkd, or of a Cloud Control resource) and AWS
   still hold the one before it. Reverting would send AWS the value it already holds and hide the
   difference. Run `cdkd deploy` to send the value again, or
-  `cdkd drift --accept` to keep what AWS holds.
+  `cdkd drift --accept` to keep what AWS holds. When the line says the read
+  right after the last deploy did not show what it left there, AWS may have
+  applied that deploy late: the revert marks the property unsettled, so the
+  next `cdkd deploy` sends your app's value again (`--dry-run` marks nothing).
+  An entry the deploy left in place in a list it changed, such as a managed
+  policy or a security group rule added outside cdkd, does not count as not
+  shown, so the revert removes it.
 - **`naming a resource deleted outside cdkd`** is printed as
   `✗ <stack>/<id> (<type>): refused to revert — its revert would send the id of ...`,
   naming the deleted resource. The revert would point the resource at one
@@ -326,8 +342,10 @@ a member the update leaves out, so removing it is not enough:
 
 Drift does not report every member set outside cdkd, and the revert leaves one it
 does not report. Most of these are compared once your template declares them,
-such as a DynamoDB table's `WarmThroughput` and a REST API stage's
-`MethodSettings` members.
+such as a DynamoDB table's `WarmThroughput`. In a REST API stage's
+`MethodSettings`, an entry added for another path or method is reported, and the
+revert removes it. In an entry your template declares, only the members it
+declares are compared.
 
 A member your template declares is never cleared this way.
 

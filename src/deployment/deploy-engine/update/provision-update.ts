@@ -1,3 +1,4 @@
+import { unfinishedChildSkippedWarning } from '../../unfinished-nested-children.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
@@ -45,7 +46,11 @@ import { resolveUpdateInputs } from './resolve-inputs.js';
 import { compareWithRecord } from './compare-record.js';
 import { finishUpdate } from './finish.js';
 import { routeUnplannedPrefixRename } from './prefix-rename-route.js';
-import { askUnaskedReplacement, lateReplacementApproval } from './late-approval.js';
+import {
+  askGrantsBeyondPlan,
+  askUnaskedReplacement,
+  lateReplacementApproval,
+} from './late-approval.js';
 import {
   emptiedKeys,
   filledInByDeploy,
@@ -164,7 +169,8 @@ export async function provisionUpdate(
     lostChild === undefined &&
     recreateDirectionFor(engine.options, stackName, logicalId) === undefined &&
     recordMatchesDesired &&
-    unsettledNames.size === 0;
+    unsettledNames.size === 0 &&
+    !engine.replacementRun.resentUpdates.has(logicalId);
   const mayTakeNoChangeSkip =
     unchangedApartFromHeal &&
     change.nestedChildHeal !== true &&
@@ -177,7 +183,9 @@ export async function provisionUpdate(
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
-  if (healRowReadsRedacted) {
+  if (healRowReadsRedacted && change.nestedChildUnfinished === true) {
+    engine.logger.warn(unfinishedChildSkippedWarning(stackName, logicalId));
+  } else if (healRowReadsRedacted) {
     engine.logger.warn(
       safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
     );
@@ -228,7 +236,17 @@ export async function provisionUpdate(
     );
   }
 
-  // Keep below the refusal: a refused UPDATE attempted nothing.
+  await askGrantsBeyondPlan(engine, {
+    stackName,
+    change,
+    resourceType,
+    currentProps,
+    resolvedProps,
+    stateResources,
+    template,
+  });
+
+  // Keep below the refusals: a refused UPDATE attempted nothing.
   engine.attemptedResolvedProps.set(logicalId, resolvedProps);
 
   // `requiresReplacement` may be only a ceiling; NoEcho is recorded as `***`, so only an AWS

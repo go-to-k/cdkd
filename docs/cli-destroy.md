@@ -98,7 +98,7 @@ Each resource ends in one of five ways, and the summary line counts them:
 | Summary line | The resource in AWS | Its entry in the state record |
 | --- | --- | --- |
 | `N deleted` | Gone | Removed |
-| `N retained` | Kept, because of `DeletionPolicy: Retain` | Removed |
+| `N retained` | Kept, because of `DeletionPolicy: Retain` | Removed once the whole destroy succeeds |
 | `N skipped` | May still exist | Kept |
 | `N blocked` | Kept, not deleted | Kept |
 | `N errors` | May still exist | Kept |
@@ -125,6 +125,17 @@ A destroy that exits `0` can still leave these behind:
 
 - **Resources with `DeletionPolicy: Retain`.** The policy asks cdkd to keep
   them. cdkd no longer tracks them, so delete them in AWS when you are done.
+- **A nested stack with `DeletionPolicy: Retain`.** Like CloudFormation, cdkd
+  keeps it as a stack of its own, named `<parent>-<id>-retained-<hash>`, and
+  prints that name. The same holds for a deploy that removes the row, or a
+  rollback of the row's create. Delete its resources with
+  `cdkd state destroy <that name>`. A row added back under the same id gets a
+  new, empty nested stack. A nested stack that exports values, whose rollback journal
+  still records failed operations, or whose create-token ledger names creates
+  no record holds yet, is not kept. The destroy
+  or deploy fails, and the row stays. If the move is interrupted, re-run the
+  same command to finish it; until then cdkd refuses to deploy, delete,
+  export or import that nested stack, and to delete the kept one.
 - **Final snapshots of `DeletionPolicy: Snapshot` resources.** AWS bills for
   them. Delete them in AWS, or pass `--skip-final-snapshot` next time. See
   [final snapshots](cli-destroy-guards.md#deletionpolicy-snapshot-final-snapshots-on-delete-skip-final-snapshot).

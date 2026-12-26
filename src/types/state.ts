@@ -193,4 +193,7 @@ export interface LockInfo {
   expiresAt: number;
 
   operation?: string;
+
+  /** Exports the holding deploy removes or changes; read a body from S3 only through `lockRetiresExport`. */
+  retiringExports?: readonly string[];
 }

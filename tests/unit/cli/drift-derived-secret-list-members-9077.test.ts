@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test'
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { resetAccountInfoCache } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
+import { provenDefinitionHashOf } from '../../../src/deployment/secret-redaction/rendered-definition.js';
 
 /**
  * go-to-k/cdkd#9077, the comparison side: drift reports an edit beside a secret-derived value in a
@@ -362,10 +363,12 @@ describe('cdkd drift beside a secret-derived value in a list element (#9077)', (
 
   it('a state machine reports ARNs of its definition in another order', async () => {
     const arn = (name: string): string => `arn:aws:sns:us-east-1:123456789012:${name}`;
+    const observedProperties = { Definition: { Result: [M, arn('b')] } };
     const record = {
       resourceType: MACHINE,
       properties: { DefinitionString: M },
-      observedProperties: { Definition: { Result: [M, arn('b')] } },
+      observedProperties,
+      provenDefinitionHash: provenDefinitionHashOf(observedProperties),
       noEchoLeaves: [['DefinitionString']],
     } as never;
     expect((await drift(record, { Definition: { Result: [arn('z'), arn('b')] } })).code).toBe(0);
@@ -387,17 +390,27 @@ describe('cdkd drift beside a secret-derived value in a list element (#9077)', (
   });
 
   it('a state machine names the masked part of its definition, and reports the rest', async () => {
-    const record = {
+    const observedProperties = { Definition: definition(M) };
+    const unproven = {
       resourceType: MACHINE,
       properties: { DefinitionString: M },
-      observedProperties: { Definition: definition(M) },
+      observedProperties,
       derivedSecretLeaves: [['DefinitionString']],
+    };
+    const record = {
+      ...unproven,
+      provenDefinitionHash: provenDefinitionHashOf(observedProperties),
     } as never;
     const clean = await drift(record, { Definition: definition(PIECE) });
     expect(clean.code).toBe(0);
     expect(clean.text).toContain('at DefinitionString, Definition.States,');
     exitSpy.mockClear();
     expect((await drift(record, { Definition: definition(PIECE, 'T') })).code).toBe(1);
+    exitSpy.mockClear();
+    // An earlier version may have left a short secret beside the mask.
+    const hidden = await drift(unproven as never, { Definition: definition(PIECE, 'T') });
+    expect(hidden.code).toBe(2);
+    expect(hidden.text).toContain('could not pair');
   });
 
   it('a state machine whose mask stands for a plain reference stays incomplete', async () => {

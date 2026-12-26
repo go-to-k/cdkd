@@ -3,7 +3,8 @@ import type { ProvisionCounts } from '../../deploy-engine.js';
 import { CdkdError } from '../../../utils/error-handler.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../../../types/state.js';
-import { approveLateReplacement } from '../../deployment-approval.js';
+import { approveLateGrants, approveLateReplacement } from '../../deployment-approval.js';
+import { grantsBeyondPlan } from '../../../analyzer/moved-grants.js';
 import { findDestructiveChanges } from '../../../analyzer/destructive-changes.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
@@ -196,4 +197,51 @@ function shownAsReplaced(reader: ResourceChange): ResourceChange {
       ({ noEchoPromoted: _promoted, ...pc }) => pc
     ),
   };
+}
+
+/** Must run before anything of the update is sent, and after the no-change skip. */
+export async function askGrantsBeyondPlan(
+  engine: DeployEngine,
+  ctx: {
+    stackName: string;
+    change: ResourceChange;
+    resourceType: string;
+    currentProps: Record<string, unknown>;
+    resolvedProps: Record<string, unknown>;
+    stateResources: Record<string, ResourceState>;
+    template: CloudFormationTemplate | undefined;
+  }
+): Promise<void> {
+  const { stackName, change, resourceType, currentProps, resolvedProps } = ctx;
+  const unjudged = engine.replacementRun.unjudgedGrants.get(change.logicalId);
+  if (unjudged === undefined) return;
+  const paths = grantsBeyondPlan(resourceType, currentProps, resolvedProps, unjudged);
+  if (paths.length === 0) return;
+  const approved = await approveLateGrants({
+    options: engine.options,
+    stackName,
+    change: {
+      ...change,
+      propertyChanges: paths.map((path) => ({
+        path,
+        oldValue: currentProps[path],
+        newValue: resolvedProps[path],
+        requiresReplacement: false,
+        newValueKnownAfterDeploy: true,
+      })),
+    },
+    records: ctx.stateResources,
+    template: ctx.template,
+    onAsked: () => engine.generatedNameGuard?.noteApprovalPrompted(),
+    reportAllowed: (message) => engine.logger.info(message),
+  });
+  if (approved) return;
+  throw markRefusedBeforeApplying(
+    markNonRetryable(
+      new CdkdError(
+        safeMsg`${change.logicalId}: ${paths.join(', ')} reads a value this deploy changed and grants more than the plan showed, and that was not approved (--require-approval=broadening). ${change.logicalId} was not changed. Deploy again and approve it, or change the value back. Without a terminal, approve it with "broadening=<construct path>" in allowChange.`,
+        'LATE_GRANT_NOT_APPROVED'
+      )
+    )
+  );
 }

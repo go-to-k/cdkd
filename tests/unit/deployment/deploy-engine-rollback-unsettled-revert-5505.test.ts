@@ -41,6 +41,9 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
 });
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
+import { noteAcceptedCall } from '../../../src/utils/accepted-writes.js';
+import { ResourceUpdateNotSupportedError } from '../../../src/utils/error-handler.js';
+import { acceptedWriteNoter } from '../../../src/deployment/deploy-engine/update-in-place/unsettled-marks.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
@@ -88,7 +91,9 @@ async function deploy(opts: {
   /** `unsettledInTransition`'s answer per poll; absent = no hook. */
   moving?: (poll: number) => string[];
   /** What AWS holds now, per read (`readUnsettled`). */
-  live?: (call: number) => Record<string, unknown>;
+  live?: (call: number, asked: Record<string, unknown>) => Record<string, unknown>;
+  /** `unsettledReadHides`: the paths a read leaves out unless asked. */
+  hides?: string[];
   options?: Record<string, unknown>;
   /** Set the user's Ctrl-C (`userInterrupted`) when this answers true for a poll. */
   interruptAt?: (poll: number) => boolean;
@@ -96,7 +101,14 @@ async function deploy(opts: {
   read?: () => Promise<unknown>;
   /** The provider's `create` (a rollback re-create, go-to-k/cdkd#8642). */
   create?: (props: Record<string, unknown>) => Promise<unknown>;
+  /** The journal an earlier deploy left. */
+  journal?: Array<Record<string, unknown>>;
+  /** Only a Cloud Control handler can remove the resource it updates. */
+  route?: 'sdk' | 'cc-api';
+  /** The resource's type; a Firehose stream by default. */
+  type?: string;
 }): Promise<Run> {
+  const route = opts.route ?? 'sdk';
   const calls: Call[] = [];
   const segments: Array<Record<string, unknown>> = [];
   let polls = 0;
@@ -136,7 +148,12 @@ async function deploy(opts: {
   if (opts.read !== undefined) provider['readCurrentState'] = vi.fn(opts.read);
   if (opts.live !== undefined) {
     const live = opts.live;
-    provider['readUnsettled'] = vi.fn(async () => live(calls.length));
+    provider['readUnsettled'] = vi.fn(async (...args: unknown[]) =>
+      live(calls.length, args[4] as Record<string, unknown>)
+    );
+  }
+  if (opts.hides !== undefined) {
+    provider['unsettledReadHides'] = (path: string) => opts.hides!.includes(path);
   }
   const state: StackState = {
     version: 15,
@@ -145,10 +162,11 @@ async function deploy(opts: {
     resources: {
       S: {
         physicalId: 'stream',
-        resourceType: TYPE,
+        resourceType: opts.type ?? TYPE,
         properties: { DeliveryStreamName: 'stream' },
         attributes: {},
         dependencies: [],
+        ...(route === 'cc-api' && { provisionedBy: route }),
         ...opts.record,
       } as ResourceState,
     },
@@ -164,7 +182,9 @@ async function deploy(opts: {
         return 'etag';
       }),
       getStateIfExists: vi.fn(async () => ({ state, etag: 'e0' })),
-      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      loadRollbackJournal: vi.fn(async () =>
+        opts.journal === undefined ? null : { version: 1, stackName: 's', segments: opts.journal }
+      ),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),
@@ -199,7 +219,7 @@ async function deploy(opts: {
     new DiffCalculator(),
     {
       getProvider: vi.fn().mockReturnValue(provider),
-      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'sdk' }),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: route }),
       getRegisteredTypes: vi.fn().mockReturnValue([]),
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
@@ -331,6 +351,7 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
   it('re-creates a resource its own failed update removed, never "deleted outside cdkd"', async () => {
     const created: Array<Record<string, unknown>> = [];
     const run = await deploy({
+      route: 'cc-api',
       template: encrypted,
       update: failsThen(async () => {
         throw failure('ResourceNotFoundException');
@@ -384,6 +405,7 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
   it('re-creates a resource whose update re-marked only an earlier deploy\'s name', async () => {
     const created: unknown[] = [];
     const run = await deploy({
+      route: 'cc-api',
       record: { unsettledProperties: [ENC] },
       template: encrypted,
       update: failsThen(async () => {
@@ -407,6 +429,7 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
   // for --revert-failed instead of being called "deleted outside cdkd".
   it('keeps a re-marked removal whose re-create failed, never "deleted outside cdkd"', async () => {
     const run = await deploy({
+      route: 'cc-api',
       record: { unsettledProperties: [ENC] },
       template: encrypted,
       update: failsThen(async () => {
@@ -425,6 +448,7 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
 
   it('keeps the op for --revert-failed when the re-create of a removed resource fails', async () => {
     const run = await deploy({
+      route: 'cc-api',
       template: encrypted,
       update: failsThen(async () => {
         throw failure('ResourceNotFoundException');
@@ -549,6 +573,141 @@ describe('the automatic rollback reverts what a failed update left unsettled (go
     // A key the attempt sent but did not leave unsettled is not reverted.
     expect(run.calls[1]!.prev).not.toHaveProperty('Other');
     expect(run.calls[1]!.prev).toHaveProperty('DeliveryStreamName', 'stream');
+  });
+});
+
+describe('a resource deleted outside cdkd, updated on the SDK route (go-to-k/cdkd#9318)', () => {
+  const answers = {
+    'no transition hook': undefined,
+    'a hook that settles': (): string[] => [],
+    'a hook that never settles': (): string[] => [ENC],
+  };
+  const records: Record<string, Partial<ResourceState>> = {
+    'a clean record': {},
+    "an earlier deploy's unsettled name": { unsettledProperties: [ENC] },
+  };
+  for (const [hook, moving] of Object.entries(answers)) {
+    for (const [held, record] of Object.entries(records)) {
+      for (const noRollback of [false, true]) {
+        it(`${hook}, ${held}, ${noRollback ? '--no-rollback' : 'rollback'}: no wait, no re-create`, async () => {
+          const create = vi.fn(async () => ({ physicalId: 'stream', attributes: {} }));
+          const run = await deploy({
+            record,
+            template: encrypted,
+            // The provider marks right before the call AWS answers with not-found.
+            update: async (_call, context) => {
+              context?.markUnsettled?.(ENC);
+              throw failure('ResourceNotFoundException');
+            },
+            ...(moving !== undefined &&
+              // The pre-update check of an already unsettled record settles; later reads do not.
+              { moving: (poll: number) => (poll === 0 && held !== 'a clean record' ? [] : moving()) }),
+            live: () => ({}),
+            read: async () => RESOURCE_NOT_FOUND,
+            create,
+            options: { noRollback, unsettledRevertWait: { timeoutMs: 60_000, pollMs: 5 } },
+          });
+          expect(run.thrown).toBeDefined();
+          expect(run.calls).toHaveLength(1);
+          expect(create).not.toHaveBeenCalled();
+          expect(infoed('to settle before reverting')).toBe(false);
+          expect(run.segments.some((s) => JSON.stringify(s).includes('ownUpdateMarked'))).toBe(
+            false
+          );
+          expect(run.saved?.resources['S']?.unsettledProperties).toEqual(
+            record.unsettledProperties
+          );
+          if (!noRollback) {
+            expect(warned('AWS reports this resource no longer exists (deleted outside cdkd)')).toBe(
+              true
+            );
+            expect(keptForRevertFailed(run)).toBe(false);
+          }
+        });
+      }
+    }
+  }
+
+  // The read right after the failure finds the resource (still deleting) or cannot answer; it is
+  // gone only later, while the rollback waits.
+  for (const [first, answer] of [
+    ['finds the resource', async () => ({ DeliveryStreamName: 'stream' })],
+    [
+      'fails',
+      async () => {
+        throw new Error('ThrottlingException');
+      },
+    ],
+  ] as const) {
+    it(`never re-creates a resource that goes missing after a first read that ${first}`, async () => {
+      const create = vi.fn(async () => ({ physicalId: 'stream', attributes: {} }));
+      let failed = false;
+      let reads = 0;
+      const run = await deploy({
+        template: encrypted,
+        update: async (_call, context) => {
+          context?.markUnsettled?.(ENC);
+          failed = true;
+          throw failure('ResourceInUseException');
+        },
+        moving: () => [ENC],
+        live: () => ({}),
+        read: async () => {
+          if (!failed) return { DeliveryStreamName: 'stream' };
+          return ++reads === 1 ? answer() : RESOURCE_NOT_FOUND;
+        },
+        create,
+        options: { unsettledRevertWait: { timeoutMs: 60_000, pollMs: 5 } },
+      });
+      expect(reads).toBeGreaterThan(1);
+      expect(infoed('to settle before reverting')).toBe(true);
+      expect(create).not.toHaveBeenCalled();
+      expect(infoed('re-creating')).toBe(false);
+      expect(warned('AWS reports this resource no longer exists (deleted outside cdkd)')).toBe(true);
+      expect(keptForRevertFailed(run)).toBe(false);
+    });
+  }
+
+  it('keeps the marks when the read cannot say the resource is gone', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: failsThen(),
+      moving: () => [],
+      read: async () => {
+        throw new Error('AccessDenied');
+      },
+      options: { noRollback: true },
+    });
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual([ENC]);
+  });
+
+  it.each(['sdk', 'cc-api'] as const)('journals which route made the update (%s)', async (route) => {
+    const run = await deploy({
+      route,
+      template: encrypted,
+      update: failsThen(),
+      options: { noRollback: true },
+    });
+    const ops = run.segments.flatMap((segment) => segment.failedOperations ?? []);
+    expect(ops.map((op) => (op as { updatedViaSdk?: true }).updatedViaSdk)).toEqual([
+      route === 'sdk' ? true : undefined,
+    ]);
+  });
+
+  it('refuses the next update of an unsettled record as deleted, not as still changing', async () => {
+    const run = await deploy({
+      record: { unsettledProperties: [ENC] },
+      template: encrypted,
+      update: async () => undefined,
+      moving: () => [ENC],
+      read: async () => RESOURCE_NOT_FOUND,
+      options: { noRollback: true },
+    });
+    expect(run.calls).toHaveLength(0);
+    const text = String((run.thrown as Error & { cause?: Error }).cause ?? run.thrown);
+    expect(text).toContain('AWS reports this resource no longer exists');
+    expect(text).toContain('remove it from the CDK app and deploy');
+    expect(text).not.toContain('once the resource has settled');
   });
 });
 
@@ -839,6 +998,7 @@ describe("the journal carries the failed update's own marks (go-to-k/cdkd#8662)"
   // record cannot tell, so the op itself says its update reached AWS.
   it('marks the re-marked op in every segment that keeps it', async () => {
     const run = await deploy({
+      route: 'cc-api',
       record: { unsettledProperties: [ENC] },
       template: encrypted,
       update: failsThen(async () => {
@@ -986,6 +1146,26 @@ describe('waitForUnsettledSettled (go-to-k/cdkd#5505)', () => {
       isInterrupted: () => false,
     });
     expect(verdict).toBe('moving');
+  });
+
+  it('ends the wait for a resource AWS reports gone, whatever the hook answers', async () => {
+    for (const unsettledInTransition of [
+      async () => new Set([ENC]),
+      async () => {
+        throw new Error('ResourceNotFoundException');
+      },
+    ]) {
+      const verdict = await waitForUnsettledSettled({
+        ...identity,
+        timeoutMs: 60_000,
+        provider: {
+          unsettledInTransition,
+          readCurrentState: async () => RESOURCE_NOT_FOUND,
+        } as never,
+        isInterrupted: () => false,
+      });
+      expect(verdict).toBe('settled');
+    }
   });
 
   it('stops on an interrupt', async () => {
@@ -1177,5 +1357,628 @@ describe('revertUnsettledFailedUpdates, called directly (go-to-k/cdkd#5505 revie
     await replayRollback([], state, 's', ctx, cleanup);
     expect(calls).toEqual(['update Res name-1', 'delete Res name-1']);
     expect(host.supersededResources ?? []).toEqual([]);
+  });
+});
+
+/** What the SDK logs once AWS accepts a call. */
+const accept = (commandName: string, clientName = 'ECSClient'): void =>
+  noteAcceptedCall({ clientName, commandName });
+
+describe('an update that fails after AWS accepted a write, in a provider that marks nothing (go-to-k/cdkd#9326)', () => {
+  /** The deploy's update writes, then its wait fails. */
+  const writesThenFails =
+    (...commands: string[]) =>
+    async (call: number): Promise<void> => {
+      if (call > 0) return;
+      await Promise.resolve();
+      for (const command of commands) accept(command);
+      throw failure('did not reach steady state');
+    };
+
+  const attempted = { DeliveryStreamName: 'stream', [ENC]: { KeyType: 'AWS_OWNED_CMK' } };
+  const failedOps = (run: Run): FailedOperation[] =>
+    (run.segments.at(-1)?.['failedOperations'] ?? []) as FailedOperation[];
+  const leftFailed = () =>
+    deploy({
+      template: encrypted,
+      update: writesThenFails('UpdateServiceCommand'),
+      options: { noRollback: true },
+    });
+
+  it('is undone from what it sent, never from a read of what others put there', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: writesThenFails('UpdateServiceCommand'),
+      read: async () => ({ ...attempted, Tags: [{ Key: 'sibling', Value: 'x' }] }),
+    });
+    expect(run.thrown).toBeDefined();
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]!.props).toEqual({ DeliveryStreamName: 'stream' });
+    expect(run.calls[1]!.prev).toEqual(attempted);
+    expect(run.saved?.resources['S']).not.toHaveProperty('unsettledProperties');
+    expect(keptForRevertFailed(run)).toBe(false);
+  });
+
+  it('is undone when the provider marks nothing for this update but has a transition hook', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: writesThenFails('UpdateServiceCommand'),
+      moving: () => [],
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]!.prev).toEqual(attempted);
+  });
+
+  it('leaves a name an earlier failed deploy marked to the next deploy', async () => {
+    const run = await deploy({
+      record: {
+        properties: { DeliveryStreamName: 'stream', Policy: 'p' },
+        unsettledProperties: ['Policy'],
+      },
+      template: templateOf({ ...attempted, Policy: 'p' }),
+      update: writesThenFails('UpdateServiceCommand'),
+      read: async () => ({ Policy: 'q' }),
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]!.prev['Policy']).toBe('p');
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual(['Policy']);
+  });
+
+  it('keeps the journal entry and warns when the revert fails too', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: async () => {
+        accept('UpdateServiceCommand');
+        throw failure('refused');
+      },
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(keptForRevertFailed(run)).toBe(true);
+    expect(failedOps(run)[0]?.acceptedWrite).toBe(true);
+    expect(warned('could not revert the failed update')).toBe(true);
+  });
+
+  it('leaves a key an earlier failed deploy marked out of the revert, also when this one changed it', async () => {
+    const run = await deploy({
+      record: {
+        properties: { DeliveryStreamName: 'stream', Policy: 'p' },
+        unsettledProperties: ['Policy'],
+      },
+      template: templateOf({ ...attempted, Policy: 'q' }),
+      update: writesThenFails('UpdateServiceCommand'),
+      read: async () => ({ Policy: 'live' }),
+    });
+    expect(run.calls[1]).toMatchObject({ props: { Policy: 'p' }, prev: { Policy: 'p' } });
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual(['Policy']);
+  });
+
+  it('is not noted for what the update wrote to a new copy', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: async (_call, context) => {
+        await context?.beforeReplace?.('create-first');
+        accept('CreateServiceCommand');
+        throw failure('the new copy failed');
+      },
+      options: { noRollback: true },
+    });
+    expect(run.calls).toHaveLength(1);
+    expect(failedOps(run)[0]).not.toHaveProperty('acceptedWrite');
+  });
+
+  it('is forgotten once a retry of the update succeeded', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: async (call) => {
+        accept('UpdateServiceCommand');
+        if (call === 0) throw Object.assign(new Error('slow down'), { name: 'ThrottlingException' });
+      },
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls).toHaveLength(2);
+    expect(run.segments).toHaveLength(0);
+  });
+
+  it('is undone from what AWS holds when AWS refuses to undo it all', async () => {
+    const run = await deploy({
+      record: { properties: { DeliveryStreamName: 'stream', Cidrs: ['a'] } },
+      template: templateOf({ DeliveryStreamName: 'stream', Cidrs: ['a', 'open', 'bad'] }),
+      update: async (call) => {
+        if (call === 0) {
+          accept('AuthorizeSecurityGroupIngressCommand');
+          throw failure('bad is malformed');
+        }
+        if (call === 1)
+          throw Object.assign(failure('bad is malformed'), { $metadata: { httpStatusCode: 400 } });
+      },
+      read: async () => ({ Cidrs: ['a', 'open'] }),
+    });
+    expect(run.calls.map((c) => c.prev['Cidrs'])).toEqual([
+      ['a'],
+      ['a', 'open', 'bad'],
+      ['a', 'open'],
+    ]);
+    expect(keptForRevertFailed(run)).toBe(false);
+    expect(warned('AWS refused to undo all')).toBe(true);
+  });
+
+  const rejected = () =>
+    Object.assign(failure('bad is malformed'), { $metadata: { httpStatusCode: 400 } });
+  const openedThenFailed = () =>
+    deploy({
+      record: { properties: { DeliveryStreamName: 'stream', Cidrs: ['a'] } },
+      template: templateOf({ DeliveryStreamName: 'stream', Cidrs: ['a', 'open', 'bad'] }),
+      update: writesThenFails('AuthorizeSecurityGroupIngressCommand'),
+      options: { noRollback: true },
+    });
+
+  it.each([
+    ['is undone from what AWS holds by the next deploy too', false, 2],
+    ['is not sent again once a replacement has begun', true, 1],
+  ])('%s', async (_title, replaces, sends) => {
+    const record = { properties: { DeliveryStreamName: 'stream', Cidrs: ['a'] } };
+    const run = await deploy({
+      record,
+      template: templateOf(record.properties),
+      journal: (await openedThenFailed()).segments,
+      update: async (call, context) => {
+        if (call > 0) return;
+        if (replaces) await context?.beforeReplace?.('create-first');
+        throw rejected();
+      },
+      read: async () => ({ Cidrs: ['a', 'open'] }),
+      options: { noRollback: true },
+    });
+    expect(run.calls).toHaveLength(sends);
+    expect(run.calls.at(-1)!.prev['Cidrs']).toContain('open');
+    expect(run.thrown === undefined).toBe(!replaces);
+  });
+
+  it.each([
+    ['sends the revert again from what AWS holds', false, 3],
+    ['does not once the revert has begun a replacement', true, 2],
+  ])('%s', async (_title, replaces, calls) => {
+    const run = await deploy({
+      record: { properties: { DeliveryStreamName: 'stream', Cidrs: ['a'] } },
+      template: templateOf({ DeliveryStreamName: 'stream', Cidrs: ['a', 'open', 'bad'] }),
+      update: async (call, context) => {
+        accept('AuthorizeSecurityGroupIngressCommand');
+        if (call > 1) return;
+        if (call === 1 && replaces) await context?.beforeReplace?.('create-first');
+        throw rejected();
+      },
+      read: async () => ({ Cidrs: ['a', 'open'] }),
+    });
+    expect(run.calls).toHaveLength(calls);
+  });
+
+  it('warns of an entry it cannot remove because it holds a secret', async () => {
+    const record = { properties: { DeliveryStreamName: 'stream', Keys: ['a'] } };
+    const first = await deploy({
+      record,
+      template: templateOf({ DeliveryStreamName: 'stream', Keys: ['a', 'b'] }),
+      update: writesThenFails('UpdateServiceCommand'),
+      options: { noRollback: true },
+    });
+    const [segment] = first.segments;
+    const ops = segment!['failedOperations'] as FailedOperation[];
+    const masked = ops.map((op) => ({
+      ...op,
+      attemptedProperties: { ...op.attemptedProperties, Keys: ['a', '***'] },
+    }));
+    await deploy({
+      record,
+      template: templateOf(record.properties),
+      journal: [{ ...segment, failedOperations: masked }],
+      update: async () => undefined,
+    });
+    expect(warned('may have added something to Keys that holds a secret')).toBe(true);
+  });
+
+  it('stays journaled when AWS denies the undo, whatever the read shows', async () => {
+    const run = await deploy({
+      record: { properties: { DeliveryStreamName: 'stream', Users: ['u1'] } },
+      template: templateOf({ DeliveryStreamName: 'stream', Users: ['u1', 'u2', 'missing'] }),
+      update: async (call) => {
+        accept('AddUserToGroupCommand');
+        if (call === 0) throw failure('missing not found');
+        throw Object.assign(failure('denied'), { $metadata: { httpStatusCode: 403 } });
+      },
+      read: async () => ({ Users: ['u1'] }),
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(keptForRevertFailed(run)).toBe(true);
+  });
+
+  it('under --no-rollback goes to the journal, and the old template is then sent again', async () => {
+    const first = await leftFailed();
+    expect(first.calls).toHaveLength(1);
+    expect(first.saved?.resources['S']).not.toHaveProperty('unsettledProperties');
+    expect(failedOps(first)[0]?.acceptedWrite).toBe(true);
+
+    const second = await deploy({
+      template: templateOf({ DeliveryStreamName: 'stream' }),
+      journal: first.segments,
+      update: async () => undefined,
+    });
+    expect(second.thrown).toBeUndefined();
+    expect(second.calls).toHaveLength(1);
+    expect(second.calls[0]!.props).toEqual({ DeliveryStreamName: 'stream' });
+    expect(second.calls[0]!.prev).toEqual(attempted);
+    expect(second.calls[0]!.context?.changedProperties).toEqual(new Set([ENC]));
+    expect(second.saved?.resources['S']).not.toHaveProperty('unsettledProperties');
+  });
+
+  it('sends a template that still differs from the record as on any deploy', async () => {
+    const run = await deploy({
+      template: encrypted,
+      journal: (await leftFailed()).segments,
+      update: async () => undefined,
+    });
+    expect(run.calls).toHaveLength(1);
+    expect(run.calls[0]!.prev).toEqual({ DeliveryStreamName: 'stream' });
+  });
+
+  it.each<[string, (op: FailedOperation) => FailedOperation]>([
+    ['AWS accepted nothing', ({ acceptedWrite: _dropped, ...op }) => op as FailedOperation],
+    [
+      'the record moved since',
+      (op) => ({ ...op, previousState: { ...op.previousState!, properties: { A: 'b' } } }),
+    ],
+    ['the update went to a new copy', (op) => ({ ...op, replacementAttempt: 'old-untouched' })],
+  ])('sends nothing again when %s', async (_why, edit) => {
+    const [segment] = (await leftFailed()).segments;
+    const ops = segment!['failedOperations'] as FailedOperation[];
+    const run = await deploy({
+      template: templateOf({ DeliveryStreamName: 'stream' }),
+      journal: [{ ...segment, failedOperations: ops.map(edit) }],
+      update: async () => undefined,
+    });
+    expect(run.calls).toHaveLength(0);
+  });
+
+  it('is undone when AWS accepts the write after the deadline gave the call up', async () => {
+    const run = await deploy({
+      template: encrypted,
+      update: async (call) => {
+        if (call > 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 120));
+        accept('UpdateServiceCommand');
+        throw failure('late');
+      },
+      options: { resourceTimeoutMs: 40, resourceWarnAfterMs: 20 },
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]!.prev).toEqual(attempted);
+  });
+
+  it.each([
+    ['no call was accepted', []],
+    ['only reads were', ['DescribeServicesCommand', 'GetFunctionCommand', 'ListTagsCommand']],
+  ])('stays opt-in when %s', async (_why, commands) => {
+    const run = await deploy({ template: encrypted, update: writesThenFails(...commands) });
+    expect(run.calls).toHaveLength(1);
+    expect(run.saved?.resources['S']).not.toHaveProperty('unsettledProperties');
+    expect(keptForRevertFailed(run)).toBe(true);
+  });
+
+  // An RDS instance: the modify marks nothing, the role calls after it mark AssociatedRoles.
+  const partlyMarked = (options: Record<string, unknown>, live?: Record<string, unknown>) =>
+    deploy({
+      template: templateOf({
+        DeliveryStreamName: 'stream',
+        [ENC]: { KeyType: 'AWS_OWNED_CMK' },
+        Size: 20,
+      }),
+      record: { properties: { DeliveryStreamName: 'stream', Size: 10 } },
+      update: async (call, context) => {
+        if (call > 0) return;
+        accept('ModifyDBInstanceCommand');
+        context?.markUnsettled?.(ENC);
+        throw failure('the role was refused');
+      },
+      moving: () => [],
+      live: () => live ?? {},
+      options,
+    });
+
+  it('undoes the unmarked keys from what was sent and the marked one from AWS', async () => {
+    const run = await partlyMarked({}, { [ENC]: { KeyType: 'LIVE' } });
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]).toMatchObject({
+      props: { Size: 10 },
+      prev: { Size: 20, [ENC]: { KeyType: 'LIVE' } },
+    });
+    expect(run.calls[1]?.context?.unsettledProperties).toEqual(new Set([ENC]));
+  });
+
+  it('keeps both words in the journal under --no-rollback', async () => {
+    const run = await partlyMarked({ noRollback: true });
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual([ENC]);
+    expect(failedOps(run)[0]).toMatchObject({ ownUpdateMarked: true, acceptedWrite: true });
+  });
+});
+
+describe('a member the read hides (go-to-k/cdkd#9327)', () => {
+  const recorded = { DeliveryStreamName: 'stream', [ENC]: { KeyType: 'A' } };
+  const failing = templateOf({ DeliveryStreamName: 'stream', [ENC]: { KeyType: 'B', Hidden: 'sent' } });
+  const hiding = (Hidden: string) => ({
+    hides: [`${ENC}.Hidden`],
+    live: (_call: number, asked: Record<string, unknown>) => {
+      const shown = 'Hidden' in (asked[ENC] as object);
+      return { [ENC]: { KeyType: 'B', ...(shown && { Hidden }) } };
+    },
+  });
+  const laterDeploy = async (Hidden: string, journaled = true): Promise<Run> => {
+    const first = await deploy({
+      record: { properties: recorded },
+      template: failing,
+      update: failsThen(),
+      options: { noRollback: true },
+    });
+    return deploy({
+      record: first.saved!.resources['S']!,
+      template: templateOf(recorded),
+      ...(journaled && { journal: first.segments }),
+      update: async () => undefined,
+      ...hiding(Hidden),
+    });
+  };
+
+  it('is undone by the automatic rollback', async () => {
+    const run = await deploy({
+      record: { properties: recorded },
+      template: failing,
+      update: failsThen(),
+      ...hiding('sent'),
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]!.prev[ENC]).toEqual({ KeyType: 'B', Hidden: 'sent' });
+  });
+
+  it('is undone by the next deploy after --no-rollback', async () => {
+    const run = await laterDeploy('sent');
+    expect(run.calls.map((call) => call.prev[ENC])).toEqual([{ KeyType: 'B', Hidden: 'sent' }]);
+  });
+
+  it('is named as possibly left when the journal is gone', async () => {
+    const run = await laterDeploy('sent', false);
+    expect(run.calls.map((call) => call.prev[ENC])).toEqual([{ KeyType: 'B' }]);
+    expect(warned(`left ${ENC} unsettled, and cdkd no longer has what it sent`)).toBe(true);
+    log.warn.mockClear();
+    await laterDeploy('sent');
+    expect(warned('no longer has what it sent')).toBe(false);
+  });
+
+  it('is left alone, with a warning, when AWS holds another value', async () => {
+    const run = await laterDeploy('theirs');
+    expect(run.calls.map((call) => call.prev[ENC])).toEqual([{ KeyType: 'B' }]);
+    expect(warned(`${ENC}.Hidden`)).toBe(true);
+  });
+});
+
+describe('a whole policy a refused write named (go-to-k/cdkd#9333)', () => {
+  const policy = (Action: string, Principal: unknown = '*') => ({
+    PolicyDocument: { Statement: [{ Effect: 'Allow', Principal, Action }] },
+  });
+  const plain = { DeliveryStreamName: 'stream' };
+  const run = (held: unknown) =>
+    deploy({
+      record: { properties: plain },
+      template: templateOf({ ...plain, [ENC]: policy('a:sent') }),
+      update: failsThen(),
+      hides: [],
+      live: () => ({ [ENC]: held }),
+    });
+
+  it.each<[string, unknown]>([
+    ['as sent', policy('a:sent')],
+    ["with a deleted role's id for its principal", policy('a:sent', { AWS: 'AROAEXAMPLE' })],
+  ])('is undone where AWS holds it %s', async (_label, held) => {
+    const { calls } = await run(held);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]!.prev[ENC]).toEqual(held);
+  });
+
+  it('is left alone, with one warning, where AWS holds another one', async () => {
+    const { calls, saved } = await run(policy('a:theirs'));
+    expect(calls.slice(1).every((call) => call.prev[ENC] === undefined)).toBe(true);
+    expect(log.warn.mock.calls.flat().filter((m) => String(m).includes(`set ${ENC}, and AWS holds`))).toHaveLength(1);
+    expect(saved?.resources['S']?.unsettledProperties).toBeUndefined();
+  });
+});
+
+describe('a key the next deploy cannot set back in place (go-to-k/cdkd#9326)', () => {
+  it('is sent from the record the second time, so the rest of the update goes on', async () => {
+    const first = await deploy({
+      record: { properties: { K: 1 } },
+      template: templateOf({ K: 2 }),
+      update: async () => {
+        accept('UpdateServiceCommand');
+        throw failure('did not reach steady state');
+      },
+      options: { noRollback: true },
+    });
+    const run = await deploy({
+      record: { properties: { K: 1 } },
+      template: templateOf({ K: 1 }),
+      journal: first.segments,
+      update: async (call) => {
+        if (call === 0) throw new ResourceUpdateNotSupportedError(TYPE, 'S', 'K cannot change');
+      },
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.calls.map((call) => call.prev['K'])).toEqual([2, 1]);
+    expect(warned('K')).toBe(true);
+  });
+});
+
+describe('acceptedWriteNoter', () => {
+  const noted = (resourceType: string, provisionedBy = 'sdk', replaced = false): boolean => {
+    const acceptedWrites = new Set<string>();
+    const noter = acceptedWriteNoter({ replacementRun: { acceptedWrites }, unsettledMarks: new Map() } as never, {
+      logicalId: 'R',
+      resourceType,
+      provider: {} as never,
+      provisionedBy,
+    });
+    if (replaced) noter.stop();
+    noter.note?.('UpdateThingCommand');
+    return acceptedWrites.has('R');
+  };
+
+  it.each<[string, boolean, Parameters<typeof noted>]>([
+    ['an SDK provider', true, ['AWS::ECS::Service']],
+    ['Cloud Control', false, ['AWS::ECS::Service', 'cc-api']],
+    ['a nested stack', false, ['AWS::CloudFormation::Stack']],
+    ['a custom resource', false, ['Custom::Thing']],
+    ['AWS::CloudFormation::CustomResource', false, ['AWS::CloudFormation::CustomResource']],
+    ['a write to a new copy', false, ['AWS::IAM::Role', 'sdk', true]],
+  ])('%s: %s', (_title, expected, args) => {
+    expect(noted(...args)).toBe(expected);
+  });
+});
+
+describe("a value AWS always reads back in its own spelling (go-to-k/cdkd#9327)", () => {
+  const declared = { Statement: { Principal: '111122223333' } };
+  const spelled = { Statement: { Principal: 'arn:aws:iam::111122223333:root' } };
+  const attempted = { Statement: { Principal: 'arn:aws:iam::111122223333:role/x' } };
+  const record = {
+    properties: { DeliveryStreamName: 'stream', Policy: declared },
+    observedProperties: { DeliveryStreamName: 'stream', Policy: spelled },
+  };
+  const next = templateOf({ DeliveryStreamName: 'stream', Policy: attempted });
+  const fails = async (call: number, context: UpdateContext | undefined): Promise<void> => {
+    if (call > 0) return;
+    context?.markUnsettled?.('Policy');
+    throw failure('a later call failed');
+  };
+
+  it('settles once AWS shows what it showed before the failed update', async () => {
+    const run = await deploy({
+      record,
+      template: next,
+      update: fails,
+      live: (call) => ({ Policy: call < 2 ? attempted : spelled }),
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(run.saved?.resources['S']).not.toHaveProperty('unsettledProperties');
+  });
+
+  it('stays unsettled while AWS shows the attempted value', async () => {
+    const run = await deploy({
+      record,
+      template: next,
+      update: fails,
+      live: () => ({ Policy: attempted }),
+    });
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual(['Policy']);
+  });
+
+  it.each([
+    ['settles on the next deploy that moves AWS back', attempted, undefined],
+    // The baseline may be a read taken after the marks: no proof without a move.
+    ['stays when AWS showed the baseline before the update too', spelled, ['Policy']],
+  ])('%s', async (_title, before, left) => {
+    const run = await deploy({
+      record: { ...record, unsettledProperties: ['Policy'] },
+      template: templateOf(record.properties),
+      update: async () => undefined,
+      live: (call) => ({ Policy: call < 1 ? before : spelled }),
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.saved?.resources['S']?.unsettledProperties).toEqual(left);
+  });
+});
+
+describe('a custom resource whose handler fails its Update (go-to-k/cdkd#9329)', () => {
+  const CR = 'Custom::Thing';
+  const before = { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:h', Name: 'old' };
+  const after = { ...before, Name: 'new' };
+  const template = {
+    Resources: { S: { Type: CR, Properties: after } },
+  } as unknown as CloudFormationTemplate;
+  const failed = (commandName: string, clientName: string, revert?: () => void) =>
+    deploy({
+      type: CR,
+      record: { properties: before },
+      template,
+      update: async (call) => {
+        accept(commandName, clientName);
+        if (call === 0) throw failure('the handler reported FAILED');
+        revert?.();
+      },
+    });
+
+  it.each([
+    ['InvokeCommand', 'LambdaClient'],
+    ['PublishCommand', 'SNSClient'],
+  ])('calls the handler again with the previous properties after %s', async (command, client) => {
+    const run = await failed(command, client);
+    expect(run.calls).toHaveLength(2);
+    expect(run.calls[1]).toMatchObject({ props: before, prev: after });
+    expect(run.saved?.resources['S']?.properties).toEqual(before);
+    expect(keptForRevertFailed(run)).toBe(false);
+  });
+
+  it.each([
+    ['the connection dropped', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }), 2],
+    ['AWS answered 500', Object.assign(new Error('x'), { $metadata: { httpStatusCode: 500 } }), 2],
+    ['AWS refused the call', Object.assign(new Error('x'), { $metadata: { httpStatusCode: 403 } }), 1],
+  ])('when %s, the rollback calls the handler only if it may have run', async (_name, error, calls) => {
+    const run = await deploy({
+      type: CR,
+      record: { properties: before },
+      template,
+      update: async (call) => {
+        if (call > 0) return;
+        noteAcceptedCall({ clientName: 'LambdaClient', commandName: 'InvokeCommand', error });
+        throw failure('the call failed');
+      },
+    });
+    expect(run.calls).toHaveLength(calls);
+  });
+
+  it('warns on the next deploy when the handler gets a mask for a value to undo', async () => {
+    const first = await deploy({
+      type: CR,
+      record: { properties: before },
+      template: { Resources: { S: { Type: CR, Properties: { ...before, Key: 'k' } } } } as never,
+      update: async () => {
+        accept('InvokeCommand', 'LambdaClient');
+        throw failure('the handler reported FAILED');
+      },
+      options: { noRollback: true },
+    });
+    const [segment] = first.segments;
+    const masked = (segment!['failedOperations'] as FailedOperation[]).map((op) => ({
+      ...op,
+      attemptedProperties: { ...op.attemptedProperties, Key: '***' },
+    }));
+    const next = await deploy({
+      type: CR,
+      record: { properties: before },
+      template: { Resources: { S: { Type: CR, Properties: before } } } as never,
+      journal: [{ ...segment, failedOperations: masked }],
+      update: async () => undefined,
+    });
+    expect(next.calls.map((call) => call.prev['Key'])).toEqual(['***']);
+    expect(warned('may have added something to Key that holds a secret')).toBe(true);
+  });
+
+  it('is not called again when the request never reached the handler', async () => {
+    // cdkd's own placeholder for the response, written before the handler is called.
+    const run = await failed('PutObjectCommand', 'S3Client');
+    expect(run.calls).toHaveLength(1);
+    expect(keptForRevertFailed(run)).toBe(true);
+  });
+
+  it('is called once for the rollback, and kept for a retry, when that call fails too', async () => {
+    const run = await failed('InvokeCommand', 'LambdaClient', () => {
+      throw failure('the handler reported FAILED again');
+    });
+    expect(run.calls).toHaveLength(2);
+    expect(keptForRevertFailed(run)).toBe(true);
+    expect(warned('could not revert the failed update')).toBe(true);
   });
 });

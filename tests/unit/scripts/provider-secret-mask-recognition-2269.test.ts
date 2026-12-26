@@ -848,6 +848,10 @@ const NOT_A_MESSAGE_FACTORY: ReadonlyMap<string, string> = new Map([
     "records an EXISTING error object as worded for a drift revert (#7362); its argument is that error, never a message",
   ],
   [
+    'noteServiceAtVerdict',
+    'records the ECS service an EXISTING error was judged on (#9346); its first argument is that error, never a message',
+  ],
+  [
     'markNotGone',
     'marks an EXISTING delete failure as not proving the resource gone (#7977); its argument is that error, never a message',
   ],

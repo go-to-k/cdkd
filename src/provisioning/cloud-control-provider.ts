@@ -124,6 +124,7 @@ import {
 import { withoutEmptyNestedName } from './resource-name.js';
 import { registryDriftUnorderedPaths } from './registry-unordered-paths.js';
 import { alignCidrSpellings } from './providers/ec2/cidr-spelling.js';
+import { withLateServiceDefaultsSettled } from './cloud-control/late-service-defaults.js';
 import { projectInstanceEbsBag } from './providers/ec2/instance-drift-ebs.js';
 import { enrichResourceAttributes } from './cloud-control/enrich.js';
 import {
@@ -152,6 +153,7 @@ export {
   CC_DELETE_REGION_IDENTITY_GUARD,
   deletesThroughSdkProvider,
 } from './cloud-control/delete-guards.js';
+import { renderedDefinitionSecretPaths } from '../deployment/secret-redaction/rendered-definition.js';
 import { heldAccessKeyDeleteSkip } from './held-key-delete-guard.js';
 export { RESUME_COMMAND } from './cloud-control/id-log.js';
 
@@ -817,13 +819,14 @@ export class CloudControlProvider implements ResourceProvider {
     return maskedMemberPaths(resourceType).map((path) => path.join('.'));
   }
 
-  /** Canonicalize only the AWS side to the baseline's spelling; never rewrite the baseline. */
+  /** Canonicalize the AWS side to the baseline's spelling; the baseline changes only at a late service default. */
   async canonicalizeDriftPair(
     resourceType: string,
     baseline: Record<string, unknown>,
     aws: Record<string, unknown>,
     properties?: Record<string, unknown>
   ): Promise<{ baseline: Record<string, unknown>; aws: Record<string, unknown> }> {
+    baseline = withLateServiceDefaultsSettled(resourceType, baseline, aws, properties ?? {});
     const aligned = alignCidrSpellings(resourceType, baseline, aws);
     if (isRdsParameterGroup(resourceType)) {
       const io = {
@@ -903,6 +906,19 @@ export class CloudControlProvider implements ResourceProvider {
     }
 
     return resourceType.startsWith('AWS::');
+  }
+
+  getDriftSecretPathAliases(
+    resourceType: string,
+    properties: Record<string, unknown>,
+    secretPaths: ReadonlySet<string>
+  ): string[] {
+    // A flow fills the placeholders of a text body only, and reads an object back as written.
+    if (resourceType === 'AWS::Bedrock::Flow' && properties['DefinitionString'] === undefined) {
+      return [];
+    }
+    const paths = renderedDefinitionSecretPaths(properties, secretPaths);
+    return paths.length === 0 ? [] : ['DefinitionString', ...paths];
   }
 
   readCurrentState(

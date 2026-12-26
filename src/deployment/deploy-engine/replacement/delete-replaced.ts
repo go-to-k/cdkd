@@ -13,6 +13,7 @@ import {
   canRecordSuperseded,
   deleteNeedsThisRunsNoEchoValues,
   isInlinePolicyType,
+  namesSameResource,
   removeSuperseded,
   retryWhileInUse,
 } from '../../superseded-resources.js';
@@ -456,7 +457,7 @@ async function takeOwedSnapshot(
   const tracking = (): 'kept' | 'held' | 'untracked' =>
     recorded !== undefined
       ? 'kept'
-      : oldIdHeldByAnotherRecord(deps, logicalId, oldResource)
+      : oldCopyNamedByAnotherRecord(deps, logicalId, oldResource)
         ? 'held'
         : 'untracked';
   if (isRetry && deps.interrupted()) {
@@ -557,13 +558,14 @@ function deferToCleanupPhase(
   // Keep this check above the arms below: none of them may defer any of the four inline-policy
   // types, AWS::IAM::Policy included, in memory or in state.
   if (isInlinePolicyType(oldResource.resourceType)) return false;
-  if (oldIdHeldByAnotherRecord(deps, logicalId, oldResource)) return true;
   recordSupersededForDeferral(run, deps, logicalId, oldResource, {
     updateReplacePolicy,
     finalSnapshotIdentifier: context.finalSnapshotIdentifier,
     noEchoDeleteValues: context.noEchoDeleteValues,
     inlinePolicyClaimed: undefined,
   });
+  // An id another record holds is never deleted inline, recorded or not.
+  if (oldIdHeldByAnotherRecord(deps, logicalId, oldResource)) return true;
   if (run.supersededEntries.get(logicalId)?.state === oldResource) return true;
   return deleteNeedsThisRunsNoEchoValues(oldResource, context.noEchoDeleteValues);
 }
@@ -575,6 +577,21 @@ function oldIdHeldByAnotherRecord(
 ): boolean {
   return Object.entries(deps.deployStateResources()).some(
     ([id, record]) => id !== logicalId && record?.physicalId === oldResource.physicalId
+  );
+}
+
+/** A record of another type under the same id names another resource (a bucket's policy). */
+function oldCopyNamedByAnotherRecord(
+  deps: ReplacementDeps,
+  logicalId: string,
+  oldResource: ResourceState
+): boolean {
+  return Object.entries(deps.deployStateResources()).some(
+    ([id, record]) =>
+      id !== logicalId &&
+      typeof record === 'object' &&
+      record !== null &&
+      namesSameResource(oldResource, record)
   );
 }
 
@@ -598,9 +615,9 @@ export function recordSupersededForDeferral(
       inlinePolicyClaimed: context.inlinePolicyClaimed,
       persistedRecord: true,
     }) ||
-    // Never record an id another record of this deploy holds: a later run would delete that live
+    // Never record a copy another record of this deploy names: a later run would delete that live
     // resource.
-    oldIdHeldByAnotherRecord(deps, logicalId, oldResource)
+    oldCopyNamedByAnotherRecord(deps, logicalId, oldResource)
   ) {
     return;
   }

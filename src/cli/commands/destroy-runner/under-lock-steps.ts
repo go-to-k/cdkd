@@ -21,11 +21,7 @@ import { nameScopeOf } from '../../../state/name-generation.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import type { StackState, SupersededResourceRecord } from '../../../types/state.js';
 import { accountArgs, withheldAccountClause } from '../../../state/malformed-resources-bag.js';
-import {
-  CdkdError,
-  StackHasActiveImportsError,
-  StackTerminationProtectionError,
-} from '../../../utils/error-handler.js';
+import { CdkdError, StackTerminationProtectionError } from '../../../utils/error-handler.js';
 import {
   loadJournaledOrphans,
   sameJournaledOrphans,
@@ -49,7 +45,7 @@ import {
   lostKeyRows,
   mayPublishImportedExports,
   refuseNewPendingRequests,
-  scanActiveConsumers,
+  refuseDestroyOfImportedProducer,
 } from './helpers.js';
 import type { HeldStackLock } from '../stack-lock-guard.js';
 
@@ -120,16 +116,11 @@ export async function recheckUnderLock({
       });
       restoreBaseRegionAndClients();
     };
-    let consumers: Awaited<ReturnType<typeof scanActiveConsumers>>;
     try {
-      consumers = await scanActiveConsumers(stackName, regionForState, ctx);
+      await refuseDestroyOfImportedProducer(stackName, regionForState, ctx);
     } catch (error) {
       await releaseThenUnregister();
       throw error;
-    }
-    if (consumers.length > 0) {
-      await releaseThenUnregister();
-      throw new StackHasActiveImportsError(stackName, regionForState, consumers);
     }
   }
 }

@@ -1,4 +1,4 @@
-import type { CompletedOperation, FailedOperation } from '../types.js';
+import type { CompletedOperation, FailedOperation, FailedOpReplayResult } from '../types.js';
 import { movedIdLeftForCleanup } from './classify.js';
 
 /**
@@ -102,6 +102,19 @@ export function seedsDeleteFirstGuard(op: FailedOperation): boolean {
   return (
     op.changeType === 'UPDATE' &&
     (op.oldDeletedBeforeCreate === true || op.replacementOrphaned === 'delete-first')
+  );
+}
+
+/** A handled op that must stay journaled: a re-run still needs it. */
+export function keptAfterHandled(
+  op: FailedOperation,
+  result: FailedOpReplayResult,
+  completedOpsRemain: boolean
+): boolean {
+  return (
+    seedsDeleteFirstGuard(op) &&
+    !result.remainingFailedOps.includes(op) &&
+    (completedOpsRemain || (result.movedUpstreams ?? []).includes(op.logicalId))
   );
 }
 
