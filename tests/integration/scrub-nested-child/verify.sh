@@ -71,6 +71,8 @@ PW_VALUE="cdkd-scrub-nested-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 export PW_VALUE
 API_VALUE="cdkd-scrub-nested-api-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 export API_VALUE
+CDKD_PSEUDO_TOKEN="cdkd-scrub-pseudo-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+export CDKD_PSEUDO_TOKEN
 
 # Needles go via a 0600 file, never argv; written lazily as WORK_DIR is re-created after pre-run
 # cleanup.
@@ -230,6 +232,18 @@ if [ "${LIVE}" != "${PW_VALUE}" ]; then
   echo "FAIL: the live child parameter does not hold the resolved secret" >&2
   exit 1
 fi
+if [ "$(jq -r '.outputs.PseudoOut' "${WORK_DIR}/child-deployed.json")" != '***' ]; then
+  echo "FAIL: premise: the child's PseudoOut, which reads a NoEcho parameter, is not stored as *** whole after deploy" >&2
+  exit 1
+fi
+# The child's CloudFormation name, which its AWS::StackName resolves to: a seed spelling it is the
+# one scrub's exact mask could match.
+CHILD_PHYSICAL_ID="$(jq -r '.resources.Child.physicalId' "${WORK_DIR}/parent-deployed.json")"
+if ! [[ "${CHILD_PHYSICAL_ID}" =~ :stack/([A-Za-z][-A-Za-z0-9]*)/ ]]; then
+  echo "FAIL: premise: the parent's Child row holds no stack ARN (got '${CHILD_PHYSICAL_ID}')" >&2
+  exit 1
+fi
+CHILD_CFN_NAME="${BASH_REMATCH[1]}"
 echo "    OK: child record holds the expression; the live parameter holds the secret"
 
 echo "==> Phase 1b: cdkd diff --recursive --fail over a secret-fed condition (#4479)"
@@ -437,7 +451,31 @@ for prefix in "${CHILD_PREFIX}" "${PARENT_PREFIX}"; do
 done
 echo "    OK: no version of either record, nor under either stack's prefix, holds the plaintext"
 
-echo "==> Phase 6: cdkd scrub --dry-run --fail exits 0 over the repaired child and parent"
+echo "==> Phase 5b: cdkd scrub stores a child output embedding a NoEcho parameter as the deploy does (#9366)"
+aws s3api get-object --bucket "${STATE_BUCKET}" --key "${CHILD_KEY}" --region "${REGION}" \
+  "${WORK_DIR}/child-before-pseudo.json" >/dev/null
+PSEUDO_PLAIN="${ACCOUNT_ID}:${CHILD_CFN_NAME}:${CDKD_PSEUDO_TOKEN}"
+export PSEUDO_PLAIN
+jq '.outputs.PseudoOut = env.PSEUDO_PLAIN' "${WORK_DIR}/child-before-pseudo.json" \
+  > "${WORK_DIR}/child-pseudo-seeded.json"
+aws s3api put-object --bucket "${STATE_BUCKET}" --key "${CHILD_KEY}" --region "${REGION}" \
+  --body "${WORK_DIR}/child-pseudo-seeded.json" >/dev/null
+run_cdkd scrub-pseudo scrub "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+if [ "${CDKD_RC}" -ne 0 ]; then
+  echo "FAIL: cdkd scrub over the seeded PseudoOut exited ${CDKD_RC}" >&2
+  tail -20 "${WORK_DIR}/scrub-pseudo.txt" >&2
+  exit 1
+fi
+aws s3api get-object --bucket "${STATE_BUCKET}" --key "${CHILD_KEY}" --region "${REGION}" \
+  "${WORK_DIR}/child-pseudo-scrubbed.json" >/dev/null
+PSEUDO_SCRUBBED="$(jq -r '.outputs.PseudoOut' "${WORK_DIR}/child-pseudo-scrubbed.json")"
+if [ "${PSEUDO_SCRUBBED}" != '***' ]; then
+  echo "FAIL: cdkd scrub stored PseudoOut as '${PSEUDO_SCRUBBED//${CDKD_PSEUDO_TOKEN}/<token>}', not the deploy's '***'" >&2
+  exit 1
+fi
+echo "    OK: scrub stored the seeded PseudoOut exactly as the deploy did"
+
+echo "==> Phase 6:cdkd scrub --dry-run --fail exits 0 over the repaired child and parent"
 run_cdkd scrub-clean scrub "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
   --dry-run --fail
 CLEAN_RC=${CDKD_RC}

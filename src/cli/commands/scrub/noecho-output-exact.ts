@@ -111,6 +111,8 @@ export function exactNoEchoOutputMask(
 ): unknown {
   const whole = maskWholeValue(stored);
   if (typeof stored !== 'string' || stored.length > MAX_STORED_LENGTH) return whole;
+  // A deploy stores an output reading a NoEcho parameter as `***` whole.
+  if (readsNoEchoSource(templateValue, { parameters: sources.parameters })) return whole;
   const segments = segmentsOf(templateValue, sources, pseudo)?.filter(
     (segment) => !('literal' in segment) || segment.literal !== ''
   );

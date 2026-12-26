@@ -124,7 +124,8 @@ export async function scrubStackRewritePass({
     conditions,
     nestedInput?.noEchoParameters ?? [],
     nestedInput?.noEchoConditionalParameters ?? [],
-    pseudoValues
+    pseudoValues,
+    declaredAliasOf
   );
   const storedRows = storedNoEchoRows(state.orphans, state.supersededResources);
   const storedNoEcho = planScrubStoredNoEcho(

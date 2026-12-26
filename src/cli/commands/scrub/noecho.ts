@@ -45,7 +45,8 @@ export function planScrubNoEcho(
   conditions: Record<string, boolean>,
   passedParameters: readonly string[] = [],
   conditionalParameters: readonly string[] = [],
-  pseudo: ReadonlyMap<string, string> = new Map()
+  pseudo: ReadonlyMap<string, string> = new Map(),
+  aliasOf: ReadonlyMap<string, string> = new Map()
 ): {
   byLogicalId: Map<string, ScrubNoEchoPlan>;
   outputKeys: string[];
@@ -182,11 +183,24 @@ export function planScrubNoEcho(
     for (const [key, output] of Object.entries(template.Outputs ?? {})) {
       if (!Object.hasOwn(stored, key)) continue;
       const value = (stored as Record<string, unknown>)[key];
-      if (value === undefined || value === null || persisted(value)) continue;
+      if (value === undefined || value === null) continue;
       const outputValue = (output as { Value?: unknown } | undefined)?.Value;
       if (!readsNoEchoSource(outputValue, outputSources)) continue;
-      const exact = exactNoEchoOutputMask(value, outputValue, outputSources, pseudo);
-      if (JSON.stringify(exact) === JSON.stringify(value)) continue;
+      // A key already in its deploy form still masks its own alias, which may hold a plaintext.
+      const alias = aliasOf.get(key);
+      const aliasValue =
+        alias === undefined ? undefined : (stored as Record<string, unknown>)[alias];
+      const aliasHeld =
+        alias !== undefined &&
+        Object.hasOwn(stored, alias) &&
+        aliasValue !== undefined &&
+        aliasValue !== null &&
+        !persisted(aliasValue);
+      if (!aliasHeld) {
+        if (persisted(value)) continue;
+        const exact = exactNoEchoOutputMask(value, outputValue, outputSources, pseudo);
+        if (JSON.stringify(exact) === JSON.stringify(value)) continue;
+      }
       outputKeys.push(key);
     }
   }

@@ -12,7 +12,6 @@ export async function scrubPseudoValues(
   const values = new Map<string, string>();
   for (const name of PSEUDO_PARAMETER_NAMES) {
     if (!text.includes(name)) continue;
-    // An unanswered name stays a masked hole.
     const value = await resolve(name).catch(() => undefined);
     if (typeof value === 'string') values.set(name, value);
   }

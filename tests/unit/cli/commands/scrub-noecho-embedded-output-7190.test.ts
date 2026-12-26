@@ -87,12 +87,13 @@ describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text
 
   async function scrub(
     state: StackState,
-    tpl: CloudFormationTemplate
+    tpl: CloudFormationTemplate,
+    region = 'us-east-1'
   ): Promise<StackState | undefined> {
     stateBackend['getState']!.mockResolvedValue({ state, etag: 'etag-1' });
     await scrubStack(
       { stackName: 'EmbeddedOutputStack', template: tpl } as never,
-      'us-east-1',
+      region,
       stateBackend as never,
       lockManager as never,
       { dryRun: false, logger: logger as never }
@@ -135,18 +136,19 @@ describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text
     expect(saved!.outputs['Emb']).toBe('token=***;');
   });
 
-  it('masks an older plaintext embedding a short NoEcho parameter (Fn::Sub) as token=***;', async () => {
-    const saved = await scrub(
-      stateWith({ Emb: `token=${SHORT};` }),
-      template({ Emb: { Value: { 'Fn::Sub': 'token=${Short};' } } })
-    );
-    expect(saved!.outputs['Emb']).toBe('token=***;');
+  it('masks whole an older plaintext embedding a NoEcho parameter, as a deploy stores it', async () => {
+    const value = { 'Fn::Sub': '${AWS::Region}/token=${Short};' };
+    const saved = await scrub(stateWith({ Emb: `us-east-1/token=${SHORT};` }), template({ Emb: { Value: value } }));
+    expect(saved!.outputs['Emb']).toBe('***');
+    const compare = noEchoOutputsComparison({ Emb: value }, { parameters: new Set(['Short']) });
+    const { current, desired } = compare(saved!.outputs, { Emb: `us-east-1/token=${SHORT};` });
+    expect(current!['Emb']).toEqual(desired['Emb']);
   });
 
   it('keeps a pseudo parameter in the clear and masks every other part', async () => {
     const saved = await scrub(
       stateWith({ Emb: `us-east-1/${SHORT}` }),
-      template({ Emb: { Value: { 'Fn::Sub': '${AWS::Region}/${Short}' } } })
+      template({ Emb: { Value: { 'Fn::Sub': '${AWS::Region}/${Tok.Token}' } } })
     );
     expect(saved!.outputs['Emb']).toBe('us-east-1/***');
   });
@@ -170,7 +172,7 @@ describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text
     'AWS::StackName',
     'AWS::URLSuffix',
   ])('keeps %s as the deploy resolver gives it', async (name) => {
-    const tpl = template({ Emb: { Value: { 'Fn::Sub': `\${${name}}/\${Short}` } } });
+    const tpl = template({ Emb: { Value: { 'Fn::Sub': `\${${name}}/\${Tok.Token}` } } });
     const deployed = await new IntrinsicFunctionResolver('us-east-1').resolve(
       { Ref: name },
       { template: tpl, resources: {}, stackName: 'EmbeddedOutputStack' }
@@ -180,10 +182,30 @@ describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text
     expect(saved!.outputs['Emb']).toBe(`${deployed as string}/***`);
   });
 
+  it('keeps AWS::Region folded, as the deploy resolver gives it, under a mis-cased region', async () => {
+    const tpl = template({ Emb: { Value: { 'Fn::Sub': '${AWS::Region}/${Tok.Token}' } } });
+    const deployed = await new IntrinsicFunctionResolver('US-EAST-1').resolve(
+      { Ref: 'AWS::Region' },
+      { template: tpl, resources: {}, stackName: 'EmbeddedOutputStack' }
+    );
+    expect(deployed).toBe('us-east-1');
+    const saved = await scrub(stateWith({ Emb: `us-east-1/${SHORT}` }), tpl, 'US-EAST-1');
+    expect(saved!.outputs['Emb']).toBe('us-east-1/***');
+  });
+
+  it('masks the plaintext alias of an output already in its deploy form', async () => {
+    const saved = await scrub(
+      stateWith({ Emb: 'token=***;', EmbAlias: `token=${SHORT};` }),
+      template({ Emb: { Value: JOIN, Export: { Name: 'EmbAlias' } } })
+    );
+    expect(saved!.outputs['Emb']).toBe('token=***;');
+    expect(saved!.outputs['EmbAlias']).toBe('***');
+  });
+
   it('masks a pseudo parameter scrub cannot resolve', async () => {
     const saved = await scrub(
       stateWith({ Emb: `x/${SHORT}` }),
-      template({ Emb: { Value: { 'Fn::Sub': '${AWS::NotificationARNs}/${Short}' } } })
+      template({ Emb: { Value: { 'Fn::Sub': '${AWS::NotificationARNs}/${Tok.Token}' } } })
     );
     expect(saved!.outputs['Emb']).toBe('***/***');
   });
@@ -192,7 +214,7 @@ describe('cdkd scrub - an output embedding a NoEcho value keeps its literal text
     const saved = await scrub(
       stateWith({ Emb: 'bkt-us-east-1-SECA-SECB' }),
       template({
-        Emb: { Value: { 'Fn::Sub': ['${Other}-${AWS::Region}-${Short}', { Other: { Ref: 'Short' } }] } },
+        Emb: { Value: { 'Fn::Sub': ['${Other}-${AWS::Region}-${Tok.Token}', { Other: { 'Fn::GetAtt': ['Tok', 'Token'] } }] } },
       })
     );
     expect(saved!.outputs['Emb']).toBe('***-us-east-1-***');
