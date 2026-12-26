@@ -252,6 +252,26 @@ describe('a NoEcho Number text alone in its template is never printed', () => {
   });
 });
 
+describe('a NoEcho Number Default is read as its text', () => {
+  it('with no value supplied', async () => {
+    const t = {
+      Parameters: { S: { Type: 'Number', NoEcho: true, Default: '007' } },
+      Mappings: { Pads: { '007': { Hit: 'text' }, '7': { Hit: 'number' } } },
+      Conditions: {
+        J: { 'Fn::Equals': [{ 'Fn::Join': ['', ['n', { Ref: 'S' }]] }, 'n007'] },
+        F: { 'Fn::Equals': [{ 'Fn::FindInMap': ['Pads', { Ref: 'S' }, 'Hit'] }, 'text'] },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const verdicts = await resolver.evaluateConditions({
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, {}),
+    });
+    expect(verdicts).toEqual({ J: true, F: true });
+  });
+});
+
 describe('the held text is served only inside Conditions', () => {
   it('a context carrying held texts but no condition resolver reads the bound number', async () => {
     const t = { Parameters: { N: { Type: 'Number' } } } as unknown as CloudFormationTemplate;

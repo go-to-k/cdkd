@@ -63,7 +63,7 @@ if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/n
   echo "FAIL: state already exists at ${STATE_KEY} - clean up first." >&2
   exit 1
 fi
-for name in ReplicasIsZero RatioAsGiven RatioCanonical; do
+for name in ReplicasIsZero RatioAsGiven RatioCanonical SecretJoined SecretMapped; do
   assert_gone "marker /cdkd-integ/${STACK}/${name} left by an earlier run - clean up first" \
     aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
 done
@@ -107,6 +107,23 @@ assert_gone "RatioCanonicalMarker exists: CloudFormation compares the Default '1
   aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/RatioCanonical"
 echo "    OK: Number parameters compared by their text"
 
+echo "==> Step 3c (LOAD-BEARING, #9388): text built from a NoEcho Number is its given text, and no redaction needle"
+for name in SecretJoined SecretMapped; do
+  if ! aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}" >/dev/null 2>&1; then
+    echo "FAIL: ${name}Marker missing: CloudFormation builds the NoEcho Number's text '007', not '7'" >&2
+    exit 1
+  fi
+done
+STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+for name in SecretJoined SecretMapped; do
+  RECORDED="$(jq -r --arg id "${name}Marker" '.resources[$id].properties.Value // "<absent>"' <<<"${STATE_JSON}")"
+  if [ "${RECORDED}" != "007" ]; then
+    echo "FAIL: state records ${name}Marker Value as '${RECORDED}', not its template literal '007'" >&2
+    exit 1
+  fi
+done
+echo "    OK: NoEcho Number text served to Join / FindInMap; an unrelated '007' stays unmasked in state"
+
 echo "==> Step 4: destroy"
 set +e
 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -125,7 +142,7 @@ assert_gone "state file still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "basic bucket ${BASIC_BUCKET} still exists after destroy" \
   aws s3api head-bucket --bucket "${BASIC_BUCKET}"
-for name in ReplicasIsZero RatioAsGiven; do
+for name in ReplicasIsZero RatioAsGiven SecretJoined SecretMapped; do
   assert_gone "${name}Marker still exists after destroy" \
     aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
 done

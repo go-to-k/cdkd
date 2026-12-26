@@ -22,6 +22,9 @@ This stack includes the following resources:
   SSM parameter marker on an `Fn::Equals` against its text. CloudFormation compares the text
   given, so `ReplicasIsZero` (`'0'`) and `RatioAsGiven` (`'1.50'`) hold and `RatioCanonical`
   (`'1.5'`) does not (#9253)
+- `SecretCount` (`Number`, NoEcho, Default `"007"`): `SecretJoined` (`Fn::Join`) and
+  `SecretMapped` (`Fn::FindInMap` key) see the text `007`, not `7`, and gate markers whose
+  literal Value `007` must reach state unmasked (#9388)
 
 ### Conditions
 - `IsProduction`: Whether the environment is Production
