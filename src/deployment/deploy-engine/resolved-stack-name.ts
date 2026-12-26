@@ -19,7 +19,7 @@ export function engineResolvedStackName(
 
 type RunIdentity = Pick<
   StackState,
-  'stackInstanceId' | 'stackIdFromInstance' | 'migratedStackName'
+  'stackInstanceId' | 'stackIdFromInstance' | 'migratedStackName' | 'migratedStackId'
 >;
 
 /** The record identity a run's `AWS::StackName` / `AWS::StackId` derive from. */
@@ -35,6 +35,9 @@ export function engineRunIdentity(
     ...(firstDeployIdentity.stackIdFromInstance && { stackIdFromInstance: true }),
     ...(currentState.migratedStackName !== undefined && {
       migratedStackName: currentState.migratedStackName,
+    }),
+    ...(currentState.migratedStackId !== undefined && {
+      migratedStackId: currentState.migratedStackId,
     }),
   };
 }

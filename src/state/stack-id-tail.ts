@@ -20,11 +20,34 @@ export function stackIdTailFromInstanceId(stackInstanceId: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** A bad marker must refuse, not fall back: resources were named from the derived value. */
+const CFN_STACK_ID =
+  /^arn:[^:]+:cloudformation:[^:]+:[^:]+:stack\/[a-zA-Z][-a-zA-Z0-9]{0,127}\/([a-zA-Z0-9-]+)$/;
+
+/** A CloudFormation StackId's tail; `undefined` for anything else. */
+export function cfnStackIdTailOf(stackId: unknown): string | undefined {
+  return typeof stackId === 'string' ? CFN_STACK_ID.exec(stackId)?.[1] : undefined;
+}
+
+/**
+ * The tail, or a migrated stack's whole CloudFormation StackId, which `stackIdArn` serves as it
+ * is. A bad value or marker must refuse, not fall back: resources were named from the value.
+ */
 export function stackIdTailOf(
-  state: { stackIdFromInstance?: unknown; stackInstanceId?: unknown } | null | undefined,
+  state:
+    | { stackIdFromInstance?: unknown; stackInstanceId?: unknown; migratedStackId?: unknown }
+    | null
+    | undefined,
   stackLabel: string
 ): string | undefined {
+  const migrated = state?.migratedStackId;
+  if (migrated !== undefined) {
+    if (cfnStackIdTailOf(migrated) !== undefined) return migrated as string;
+    throw new Error(
+      `The state record of ${stackLabel} holds a migratedStackId that is not a CloudFormation ` +
+        'StackId. cdkd does not derive another AWS::StackId, since resources may be named from ' +
+        'it; restore the field from an earlier version of state.json.'
+    );
+  }
   const marker = state?.stackIdFromInstance;
   if (marker === undefined) return undefined;
   if (marker !== true) {
