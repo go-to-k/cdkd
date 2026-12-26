@@ -103,12 +103,19 @@ describe('a reversal whose new copy cannot be listed (#9390)', () => {
       expect(run.state['T']?.physicalId).toBe(T_NEW);
       // The listed copy stays on every re-run (#9393): the reversal is settled, not retried.
       expect(run.result.failures).toBe(0);
-      expect(run.result.skipped).toBe(1);
+      // R's old configuration names T's old copy, which is not back, so R stays too (#9401).
+      expect(run.result.skipped).toBe(arm === 'renamed' ? 2 : 1);
       expect(run.warnings).toContainEqual(
         expect.stringContaining(
           "not reversing the replacement of T: L, whose other copy state keeps for the next deploy to delete, still uses its new resource (t-new), which this reversal cannot keep, so it is left as the deploy made it. Run 'cdkd deploy S' to re-converge it."
         )
       );
+      if (arm === 'renamed') {
+        expect(run.state['R']?.properties).toEqual({ DisplayName: 'r-1' });
+        expect(run.warnings).toContainEqual(
+          expect.stringContaining('Rollback: leaving R as the deploy left it')
+        );
+      }
     });
   }
 });

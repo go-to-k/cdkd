@@ -654,6 +654,14 @@
       "meaning": "a replay call threw: every caller keeps the whole segment"
     },
     {
+      "field": "heldLogicalIds",
+      "meaning": "the automatic rollback's failed ops held behind a replacement not restored: left out of the end-of-rollback read and its `--revert-failed` remedy"
+    },
+    {
+      "field": "heldOps",
+      "meaning": "failed ops held unsent behind a replacement the rollback did not restore: kept on the segment, and never re-created from their old record by the resolver put-back"
+    },
+    {
       "field": "interrupted",
       "meaning": "a Ctrl-C stopped the replay: every caller keeps the whole segment"
     },
@@ -711,11 +719,15 @@
     },
     {
       "field": "skippedOps",
-      "meaning": "the failed ops counted in `skipped`: handled, out of the journal"
+      "meaning": "the failed ops counted in `skipped`: handled, out of the journal, unless also in `remainingFailedOps` (a skip that keeps the op pending, such as a hold behind a replacement not restored or a name another holder still holds)"
     },
     {
       "field": "superseded",
       "meaning": "the automatic rollback's renamed reversals whose new copy is still to delete: saved on `StackState.supersededResources`"
+    },
+    {
+      "field": "unrestoredReplacements",
+      "meaning": "replacements whose record stays on the new copy: a failed op replayed after the completed replay whose old record depends on one is refused unsent, kept on the segment"
     },
     {
       "field": "unrestoredSecrets",

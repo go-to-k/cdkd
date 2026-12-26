@@ -136,7 +136,9 @@ export async function replayFailedOperations(
               const left = new Set([...result.remainingFailedOps, ...(result.skippedOps ?? [])]);
               const revertedSchemas = ops.filter((op) => isSchemaUpdate(op) && !left.has(op));
               const leave = options.leaveResolvers ?? new Set<string>();
-              const failedRecords = inPlaceResolverRecords(left);
+              // A held op is never re-created from the old record it was held off (#9401).
+              const held = new Set(result.heldOps ?? []);
+              const failedRecords = inPlaceResolverRecords([...left].filter((op) => !held.has(op)));
               const settled = await recreateLostResolvers({
                 revertedSchemas,
                 leftAlone: new Set([

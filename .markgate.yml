@@ -405,6 +405,7 @@ gates:
       - "src/deployment/rollback-executor/replay-scope.ts"
       - "src/deployment/rollback-executor/replaced-survivor.ts"
       - "src/deployment/rollback-executor/replay-revert.ts"
+      - "src/deployment/rollback-executor/unrestored-replacements.ts"
       - "src/deployment/rollback-executor/revision-readers.ts"
       - "src/deployment/stack-records-scope.ts"
       - "src/deployment/unsettled-convergence.ts"

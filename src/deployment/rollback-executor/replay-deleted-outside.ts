@@ -9,6 +9,11 @@ import { recordRollbackSkip, refusalResourceType, shownLogicalId } from './messa
 import { safeMsg } from '../../utils/display-safe.js';
 import { recordFailedOpRevertFailure } from './replay-failed-failure.js';
 import {
+  isLeftDependencyHold,
+  isUnrestoredDependencyRefusal,
+  LEFT_DEPENDENCY_SKIP_CAUSE,
+} from './unrestored-replacements.js';
+import {
   recreateFailedReplacedDeleted,
   type ReplacedDeletedScope,
 } from './replay-failed-replaced-deleted.js';
@@ -46,7 +51,19 @@ export async function settleFailedOpRevertError(
   pending: Set<FailedOperation>
 ): Promise<void> {
   let failure: unknown = revertError;
-  const gone = await goneUnderRecord(action, op, s);
+  if (isLeftDependencyHold(revertError)) {
+    s.ctx.logger.warn(revertError.message);
+    recordRollbackSkip(s, op, LEFT_DEPENDENCY_SKIP_CAUSE);
+    // Unsent: a kept segment replays it again, when the replacement may be restored.
+    pending.add(op);
+    (s.result.heldOps ??= []).push(op);
+    return;
+  }
+  if (isUnrestoredDependencyRefusal(revertError)) (s.result.heldOps ??= []).push(op);
+  // Refused before any call: reading AWS for a gone resource would add one.
+  const gone = isUnrestoredDependencyRefusal(revertError)
+    ? undefined
+    : await goneUnderRecord(action, op, s);
   if (gone === 'own-update') {
     const keys = getStackRecords()?.ccCreateKeys;
     keys?.confirmOwnRemoval(op.logicalId);
