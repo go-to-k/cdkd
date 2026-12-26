@@ -413,6 +413,7 @@ describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
       pin.value = value;
       const result = await run('nested', 'unused', node);
       expect(result.value).toBe(value);
+      expect(result.lines.some((line) => line.includes('Resolved Ref to parameter: P'))).toBe(true);
       runs.push(result);
     }
     expect(runs[1]!.lines).toEqual(runs[0]!.lines);
