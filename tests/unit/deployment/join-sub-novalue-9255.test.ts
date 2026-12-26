@@ -209,12 +209,15 @@ describe('Fn::Sub refuses to substitute AWS::NoValue (#9255)', () => {
         });
       }
 
+      // CloudFormation validates every map value: an unused one is refused too.
       it(`${pass.name}: a variable-map value from ${shape.name}, never substituted`, async () => {
-        const result = await resolver.resolve(
+        const error = await refusalOf(
           { 'Fn::Sub': ['a-${W}-b', { V: shape.part, W: 'w' }] },
           contextFor(pass.extra)
         );
-        expect(result).toBe('a-w-b');
+        expect(error).toBeInstanceOf(IntrinsicResolutionRefusalError);
+        expect((error as Error).message).toContain('the variable-map value V');
+        expect((error as Error).message).toContain('resolves to AWS::NoValue');
       });
     }
   }

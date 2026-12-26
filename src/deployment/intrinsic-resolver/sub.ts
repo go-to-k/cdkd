@@ -107,7 +107,8 @@ export function subListRefusal(
     return markNonRetryable(
       new IntrinsicResolutionRefusalError(
         `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to AWS::NoValue, ` +
-          `which has no text to substitute. Remove the reference, or move the Fn::If that selects ` +
+          `which has no text to substitute; CloudFormation rejects this template too. ` +
+          `Remove the reference, or move the Fn::If that selects ` +
           `it outside the Fn::Sub so each branch is a whole value; Fn::Join drops an AWS::NoValue part.`
       )
     );
@@ -184,15 +185,13 @@ export async function resolveSub(
             ? await resolver.resolveValue(val, context)
             : await resolveKeyUnit(resolver, key, val, context, context.abandonedResolutions);
         variableSources[key] = val;
-        // CloudFormation validates every map value, whether or not the template uses it. An
-        // AWS::NoValue one is refused only where the template substitutes it.
-        if (variables[key] !== AWS_NO_VALUE)
-          listRefusal ??= subListRefusal(
-            resolver,
-            `the variable-map value ${key}`,
-            variables[key],
-            context
-          );
+        // CloudFormation validates every map value, whether or not the template uses it.
+        listRefusal ??= subListRefusal(
+          resolver,
+          `the variable-map value ${key}`,
+          variables[key],
+          context
+        );
       }
     }
   } else {
@@ -244,16 +243,8 @@ export async function resolveSub(
     let parameterSpans: ParameterSpans = [];
 
     if (Object.hasOwn(variables, varNameStr)) {
-      const noValue = variables[varNameStr] === AWS_NO_VALUE;
-      if (noValue) {
-        listRefusal ??= subListRefusal(
-          resolver,
-          `the variable-map value ${varNameStr}`,
-          AWS_NO_VALUE,
-          context
-        );
-      }
-      replacement = noValue ? match[0] : String(variables[varNameStr]);
+      replacement =
+        variables[varNameStr] === AWS_NO_VALUE ? match[0] : String(variables[varNameStr]);
       twinReplacement = Object.hasOwn(variableTwins, varNameStr)
         ? variableTwins[varNameStr]
         : productLogTwin(resolver, variables[varNameStr], context);
