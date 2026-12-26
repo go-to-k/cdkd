@@ -1706,6 +1706,13 @@ if [ "$(jq -r '.resources.Row.attributes["Outputs.Piece"]' <<<"${P7097_SEEDED}")
   fail "#7097: premise: the seeded producer record does not hold the pin in Row's Outputs.Piece"
 fi
 aws s3 cp - "s3://${BUCKET_7097}/${P7097_KEY}" --region "${REGION}" <<<"${P7097_SEEDED}" >/dev/null
+# Seed the index as the legacy writer left it: the first deploy already publishes ***, so without
+# this the redeploy has nothing to rewrite and the index scan below reads no version.
+I7097_SEEDED="$(aws s3 cp "s3://${BUCKET_7097}/${INDEX_KEY}" - --region "${REGION}" \
+  | jq --arg pin "${PIN_7097}" --arg exp "${EXPORT_7097}" --arg p "${P7097}" \
+    'if .exports[$exp].producerStack == $p then .exports[$exp].value = $pin else error("no entry") end')" \
+  || fail "#7097: premise: the exports index holds no entry of ${P7097} for ${EXPORT_7097} to seed"
+aws s3 cp - "s3://${BUCKET_7097}/${INDEX_KEY}" --region "${REGION}" <<<"${I7097_SEEDED}" >/dev/null
 sleep 2
 SEED_EPOCH_7097=$(date -u +%s)
 sleep 2
