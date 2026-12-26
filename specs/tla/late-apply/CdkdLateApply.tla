@@ -510,10 +510,11 @@ HeldRefused ==
   /\ IF rec.val = Removed THEN visible = Removed /\ rec.rnote ELSE EqS(rec.val, visible)
 
 \* So does a removal its read still showed once AWS holds another value: the snapshot holds the
-\* value the deploy removed (one AWS holds nothing at is HeldRefused's).
+\* value the deploy removed (one AWS holds nothing at is HeldRefused's). A baseline holding nothing
+\* there is the removal itself (revert-deploy-sent.ts#removalShown, #9350); `rnote` implies it holds one.
 UnshownRefused ==
   UnshownMode \in {"promote", "force"}
-  /\ (rec.unote \/ (rec.val = Removed /\ rec.rnote /\ visible # Removed))
+  /\ (rec.unote \/ (rec.val = Removed /\ rec.rnote /\ Base # Removed /\ visible # Removed))
 
 RevertRefused ==
   \/ rec.uns /\ rec.val # Base
