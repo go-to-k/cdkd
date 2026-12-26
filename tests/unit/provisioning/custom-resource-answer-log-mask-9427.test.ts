@@ -36,7 +36,7 @@ vi.mock('@aws-sdk/s3-request-presigner', () => ({
 }));
 
 import { CustomResourceProvider } from '../../../src/provisioning/providers/custom-resource-provider.js';
-import { SECRET_MASK } from '../../../src/deployment/secret-redaction.js';
+import { SECRET_MASK, createSecretMasker } from '../../../src/deployment/secret-redaction.js';
 import { resetAccountInfoCache } from '../../../src/deployment/intrinsic-function-resolver.js';
 
 const VALUE = 'noecho "value" 9427';
@@ -49,7 +49,7 @@ const TOKENS = {
 const maskSecrets = (text: string): string =>
   text.split(VALUE).join(SECRET_MASK).split(ENCODED).join(SECRET_MASK);
 
-function answerWith(status: string, id: string): void {
+function answerWith(status: string, id: string, reason = 'because'): void {
   mockS3Send.mockImplementation((cmd: { constructor: { name: string } }) =>
     Promise.resolve(
       cmd.constructor.name === 'GetObjectCommand'
@@ -59,7 +59,7 @@ function answerWith(status: string, id: string): void {
                 Promise.resolve(
                   JSON.stringify({
                     Status: status,
-                    Reason: 'because',
+                    Reason: reason,
                     PhysicalResourceId: id,
                     Data: { [`k-${id}`]: 'v' },
                   })
@@ -100,6 +100,7 @@ describe('a custom resource answer that repeats a NoEcho value', () => {
   it.each(cases)('%s, %s, %s: logs no %s form', async (route, operation, status, _form, text) => {
     // Past the 200-character cap of one field, so a cut value is covered too.
     for (const id of [`id-${text}`, `${'x'.repeat(190)}${text}`]) {
+      logged.length = 0;
       answerWith(status, id);
       const provider = new CustomResourceProvider({ responseBucket: 'test-bucket' });
       const properties = { ServiceToken: TOKENS[route], A: 'b' };
@@ -110,14 +111,50 @@ describe('a custom resource answer that repeats a NoEcho value', () => {
             ? provider.update('Cr', id, TYPE, properties, { ...properties, A: 'a' }, { maskSecrets })
             : provider.delete('Cr', id, TYPE, properties, { maskSecrets, stackDestroy: true });
       await Promise.resolve(run).catch(() => undefined);
-    }
 
-    const all = logged.join('\n');
-    expect(all).toContain('Got S3 response for Cr');
-    expect(all).toContain(SECRET_MASK);
-    expect(all).not.toContain(text);
-    expect(all).not.toContain(JSON.stringify(text).slice(1, -1));
-    // What a cut leaves of the value.
-    expect(all).not.toContain(`x${text.slice(0, 6)}`);
+      const all = logged.join('\n');
+      expect(all).toContain('Got S3 response for Cr');
+      expect(all).toContain(SECRET_MASK);
+      expect(all).not.toContain(text);
+      expect(all).not.toContain(JSON.stringify(text).slice(1, -1));
+      // What a cut leaves of the value.
+      expect(all).not.toContain(`x${text.slice(0, 6)}`);
+    }
   });
+
+  const short = (['Lambda', 'SNS'] as const).flatMap((route) =>
+    (['create', 'update', 'delete'] as const).flatMap((operation) =>
+      (['SUCCESS', 'FAILED'] as const).map((status) => [route, operation, status] as const)
+    )
+  );
+  it.each(short)(
+    '%s, %s, %s: shows no value under the masker floor that is the whole id or reason',
+    async (route, operation, status) => {
+      const text = '~9Q';
+      const bag = new Map([[text, 'the parameter']]);
+      const mask = createSecretMasker(bag);
+      expect(mask(`a sentence with ${text} in it`)).toContain(text);
+      answerWith(status, text, text);
+      const provider = new CustomResourceProvider({ responseBucket: 'test-bucket' });
+      const properties = { ServiceToken: TOKENS[route], A: 'b' };
+      const context = { maskSecrets: mask };
+      const run =
+        operation === 'create'
+          ? provider.create('Cr', TYPE, properties, context)
+          : operation === 'update'
+            ? provider.update('Cr', text, TYPE, properties, { ...properties, A: 'a' }, context)
+            : provider.delete('Cr', text, TYPE, properties, { ...context, stackDestroy: true });
+      const failure = await Promise.resolve(run).then(
+        () => undefined,
+        (error: unknown) => (error as Error).message
+      );
+      expect(failure !== undefined).toBe(status === 'FAILED' && operation !== 'delete');
+
+      const all = [...logged, failure ?? ''].filter((l) => !l.includes('Data keys')).join('\n');
+      expect(all).toContain(SECRET_MASK);
+      expect(all).not.toContain(text);
+      const answer = logged.find((l) => l.includes('Got S3 response for Cr'));
+      expect(answer).toContain(`PhysicalResourceId="${SECRET_MASK}"`);
+    }
+  );
 });

@@ -169,7 +169,7 @@ export async function deleteImpl(
     payload === properties ? undefined : reresolved?.maskSecrets
   );
   const show = (text: string): string => (deleteMask === undefined ? text : deleteMask(text));
-  this.logger.debug(show(`Physical id of custom resource ${logicalId}: ${physicalId}`));
+  this.logger.debug(show(`Physical id of custom resource ${logicalId}: ${show(physicalId)}`));
 
   // Probe first: the readiness waiters retry ResourceNotFoundException for 10 min. Delete only;
   // create/update must fail loudly.
@@ -244,7 +244,7 @@ export async function deleteImpl(
       this.logger.warn(
         show(
           `Custom resource delete handler returned FAILED for ${logicalId}: ` +
-            `${cfnResponse.Reason || 'Unknown reason'}. The handler reported that it did NOT ` +
+            `${show(cfnResponse.Reason || 'Unknown reason')}. The handler reported that it did NOT ` +
             `delete, so anything this custom resource manages is LEFT IN PLACE${handlerSkipRemedy(context, logicalId)}`
         )
       );

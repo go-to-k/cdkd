@@ -69,7 +69,7 @@ describe('a Glue schema checkpoint beside later versions', () => {
     ]);
   });
 
-  it("gives --revert's desired bag the live flag, so the patch leaves it alone", async () => {
+  it("gives --revert's desired bag the live flag", async () => {
     const pair = await new CloudControlProvider().canonicalizeDriftPair(
       TYPE,
       read(1, false),
