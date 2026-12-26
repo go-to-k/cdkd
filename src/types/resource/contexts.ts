@@ -1,4 +1,5 @@
 import type { SecretMasker } from '../../deployment/secret-redaction.js';
+import type { NoEchoAttributesResult } from './results.js';
 export type { SecretMasker } from '../../deployment/secret-redaction.js';
 
 /**
@@ -22,7 +23,7 @@ export type DeclaredMembers = { readonly [name: string]: DeclaredNode };
 export type DeclaredNode = true | readonly DeclaredNode[] | DeclaredMembers;
 
 /** What a replacing `update()` created, as its result will name it. */
-export interface ReplacementCopy {
+export interface ReplacementCopy extends NoEchoAttributesResult {
   physicalId: string;
   attributes?: Record<string, unknown> | undefined;
 }

@@ -729,7 +729,8 @@ export async function replayFailedOperationsUnbound(
           const owed = owedMarks();
           const undone = keysUndoneAsSent(op, sentOwn, attemptedProps, resolvedProps);
           let replacing = false;
-          const inUpdate = replayInUpdateRepoint({ logicalId: op.logicalId, stateResources, current, restored: () => prev, finish: (record) => withNameGenerationReached(record, op.logicalId, op.nameGeneration), ctx, hooks: options.movedIdCleanups, afterOp: options.afterOp, secrets, stackName, inlinePolicyClaimed: revertFailedClaimed, onReplace: () => (replacing = true) }); // prettier-ignore
+          let keptRecord: Promise<ResourceState> | undefined;
+          const inUpdate = replayInUpdateRepoint({ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? prev, finish: (record) => withNameGenerationReached(record, op.logicalId, op.nameGeneration), ctx, hooks: options.movedIdCleanups, afterOp: options.afterOp, secrets, stackName, inlinePolicyClaimed: revertFailedClaimed, onReplace: () => (replacing = true) }); // prettier-ignore
           const sendRevert = (desired: Record<string, unknown>) =>
             inOriginalPrefix(() =>
               undoSent(
@@ -794,9 +795,9 @@ export async function replayFailedOperationsUnbound(
             ...{ desired: resolvedProps, record: prev },
             ...{ isInterrupted: options.isInterrupted, mask, logger, send: sentOnce },
             keep: (record) =>
-              keepLive(record, (message) => {
+              (keptRecord = keepLive(record, (message) => {
                 if (!keptWarnings.includes(message)) logger.warn(mask(message));
-              }),
+              })),
             refuseSecrets: (bag) => refuseKeptPlaintextSecrets(bag, kept, mask, op.logicalId),
           }).catch((error: unknown) => {
             stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);

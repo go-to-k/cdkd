@@ -45,7 +45,12 @@
    window every create has (no record yet names what it made) and is not
    this model's; the hook's save lands (one that does not sends no delete and
    is the unit tests'); a delete AWS takes is immediate; existence reads are
-   conclusive. *)
+   conclusive. `Repoint` is per call in the code: an old resource that cannot
+   be listed (`UpdateReplacePolicy: Retain`, a copy with NoEcho attributes, a
+   driver with no superseded list) takes the marker save, which is
+   `Repoint = FALSE`. An `update()` that throws after the hook keeps the
+   re-point, so the next save writes the hook's body again: the same state
+   as a kill at "delete" or "save". *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Repoint

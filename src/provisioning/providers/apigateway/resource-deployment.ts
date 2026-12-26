@@ -163,10 +163,7 @@ export async function updateResource(
             `may be orphaned and require manual cleanup.`
         );
       } else {
-        await replaceHooks?.beforeOldDelete?.({
-          physicalId: createResult.physicalId,
-          attributes: createResult.attributes,
-        });
+        await replaceHooks?.beforeOldDelete?.(createResult);
         await this.deleteResource(logicalId, physicalId, resourceType, previousProperties, {
           maskSecrets: log.mask,
         });

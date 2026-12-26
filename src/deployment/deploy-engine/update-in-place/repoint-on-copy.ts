@@ -10,8 +10,13 @@ import {
   propertiesToRecord,
 } from '../record-shape.js';
 import { recordSupersededForDeferral } from '../replacement/delete-replaced.js';
-import { inUpdateRepoint, type InUpdateRepoint } from '../replacement/in-update-repoint.js';
 import { replacementMarkerUnsaved } from '../replacement/delete-marker.js';
+import { isStandaloneInlinePolicyType } from '../../inline-policy-claims.js';
+import {
+  inUpdateRepoint,
+  listable,
+  type InUpdateRepoint,
+} from '../replacement/in-update-repoint.js';
 
 export interface RepointOnCopyInput {
   logicalId: string;
@@ -48,13 +53,15 @@ export function forwardInUpdateRepoint(
   };
   return inUpdateRepoint({
     repoint: async (copy) => {
-      if (!run.deleteMarking.canSave) return false;
+      if (!run.deleteMarking.canSave || !listable(input.currentResource, copy)) return false;
       prior = run.supersededEntries.get(logicalId);
       recordSupersededForDeferral(run, engine.replacementDeps(), logicalId, input.currentResource, {
         updateReplacePolicy: input.updateReplacePolicy,
         finalSnapshotIdentifier: undefined,
         noEchoDeleteValues: undefined,
-        inlinePolicyClaimed: input.inlinePolicyClaimed || undefined,
+        inlinePolicyClaimed: isStandaloneInlinePolicyType(input.currentResource.resourceType)
+          ? input.inlinePolicyClaimed || undefined
+          : undefined,
       });
       const listed = run.supersededEntries.get(logicalId);
       if (listed === undefined || listed === prior || listed.state !== input.currentResource) {

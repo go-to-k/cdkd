@@ -23,6 +23,9 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
   fi
 }
 
+# The in-update arm names a role from a secret: sweep the state's object versions too.
+. "$(cd "$(dirname "$0")/.." && pwd)/s3-versions.sh"
+
 cd "$(dirname "$0")"
 
 export AWS_CLI_AUTO_PROMPT=off AWS_PAGER=
@@ -31,6 +34,7 @@ STACK="CdkdDestroyForceQuitInflight"
 REGION="${AWS_REGION:-us-east-1}"
 PREFIX="cdkd/${STACK}/${REGION}"
 STATE_KEY="${PREFIX}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 LOCK_KEY="${PREFIX}/lock.json"
 
 TABLE_NAME="${STACK}-table"
@@ -49,7 +53,9 @@ RA_BAD_NAME="${STACK}-ra-bad"
 IU_V1_NAME="${STACK}-iu-role-v1"
 IU_V2_NAME="${STACK}-iu-role-v2"
 IU_ID="IuRole"
-IU_PARAM="/cdkd-integ/${STACK}/iu-name"
+# Per run: a force-deleted secret's name can stay taken for a while.
+IU_SECRET="cdkd-integ/${STACK}/iu-name-$(date +%s)"
+export CDKD_TEST_IU_SECRET="${IU_SECRET}"
 Q_ID="Q63C6E3AB"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -94,7 +100,8 @@ sweep_unrecorded_leftovers() {
       done
       aws iam delete-role --role-name "${r}" >/dev/null 2>&1
     done
-    aws ssm delete-parameter --region "${REGION}" --name "${IU_PARAM}" >/dev/null 2>&1
+    aws secretsmanager delete-secret --region "${REGION}" --secret-id "${IU_SECRET}" \
+      --force-delete-without-recovery >/dev/null 2>&1
   )
 }
 
@@ -115,6 +122,7 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
       --region "${REGION}" --yes >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/${PREFIX}/" --recursive >/dev/null 2>&1
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" noncurrent
   fi
   sweep_unrecorded_leftovers
   [ -n "${LOG_DIR}" ] && rm -rf "${LOG_DIR}"
@@ -787,12 +795,18 @@ iu_role_id() { # usage: iu_role_id <role name>
 }
 
 iu_name_is() { # usage: iu_name_is v1|v2
-  aws ssm put-parameter --region "${REGION}" --name "${IU_PARAM}" --type String \
-    --value "$1" --overwrite >/dev/null
+  if [ "$1" = "v1" ]; then
+    aws secretsmanager create-secret --region "${REGION}" --name "${IU_SECRET}" \
+      --secret-string v1 >/dev/null
+  else
+    aws secretsmanager put-secret-value --region "${REGION}" --secret-id "${IU_SECRET}" \
+      --secret-string "$1" >/dev/null
+  fi
 }
 
-# The parameter naming IuRole moves to v2 and the template changes it in place: the plan sees no
-# rename, so its provider creates the v2 role, then strips and deletes the v1 role inside update().
+# The secret naming IuRole moves to v2 and the template changes it in place: the plan does not
+# resolve the secret, so it sees no rename, and the role's provider creates the v2 role, then
+# strips and deletes the v1 role inside update().
 # Killed once the save before that delete is in S3, before the row's own save (#9386).
 run_interrupted_in_update() { # usage: run_interrupted_in_update kill
   local mode="$1" log="${LOG_DIR}/in-update-$1.log" rc waited=0 body
@@ -897,7 +911,7 @@ redeploy_after_in_update() { # usage: redeploy_after_in_update kill
     echo "FAIL: in-update-$1: state.json still carries a marker after the deploy" >&2
     exit 1
   fi
-  echo "    OK: in-update-$1: the deploy kept ${IU_V2_NAME} as it was, ${IU_V1_NAME} is gone, no copy is untracked"
+  echo "    OK: in-update-$1 (stopped ${IU_STOP}): the deploy kept ${IU_V2_NAME} as it was, ${IU_V1_NAME} is gone, no copy is untracked"
 }
 
 # Back to the base template, so the final destroy meets the fixture's own resources only.
@@ -1028,7 +1042,8 @@ for mode in ${CDKD_INTEG_IN_UPDATE_STOP_MODES:-kill}; do
   node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
   assert_gone "in-update-${mode}: ${IU_V2_NAME} left after the base template's deploy" \
     aws iam get-role --role-name "${IU_V2_NAME}"
-  aws ssm delete-parameter --region "${REGION}" --name "${IU_PARAM}" >/dev/null
+  aws secretsmanager delete-secret --region "${REGION}" --secret-id "${IU_SECRET}" \
+    --force-delete-without-recovery >/dev/null
 done
 
 echo "==> Final: destroy to completion"
@@ -1062,6 +1077,12 @@ assert_gone "role ${IU_V1_NAME} left after destroy" \
 assert_gone "role ${IU_V2_NAME} left after destroy" \
   aws iam get-role --role-name "${IU_V2_NAME}"
 echo "    OK: every resource and state.json are gone"
+
+trap - EXIT INT TERM
+sweep_unrecorded_leftovers
+[ -n "${LOG_DIR}" ] && rm -rf "${LOG_DIR}"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "destroy-force-quit-inflight state teardown"
 
 echo ""
 echo "[verify] PASS"

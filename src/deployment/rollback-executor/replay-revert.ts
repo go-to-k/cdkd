@@ -586,8 +586,9 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       ? await ccIdentifierFromSdkRecord(current)
       : current.physicalId;
   const owed = owedMarks();
+  let keptRecord: typeof restored | undefined;
   const inUpdate = replayInUpdateRepoint({
-    ...{ logicalId: op.logicalId, stateResources, current, restored: () => restored },
+    ...{ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? restored },
     ...{ ctx, hooks: s.movedIdCleanups, afterOp, secrets, stackName },
     inlinePolicyClaimed: revertClaimed,
   });
@@ -643,10 +644,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ...{ isInterrupted, mask, logger },
     send: inUpdate.repoint.around(sendRevert),
     keep: (record) =>
-      keepRecordedCcRemovals({
+      (keptRecord = keepRecordedCcRemovals({
         ...{ logicalId: op.logicalId, resourceType: op.resourceType, restored: record, current },
         ...{ held: kept, viaCloudControl, warn: warnKept },
-      }),
+      })),
   }).catch((error: unknown) => {
     stateResources[op.logicalId] = owed.keptOn(stateResources[op.logicalId]!);
     throw error;

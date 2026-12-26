@@ -99,6 +99,7 @@ describe("a deploy killed inside a provider's create-first replacement (#9386)",
     const killed = h.atDelete.get('Link-a')!;
     expect(killed.resources['Link']!.physicalId).toBe('Link-b');
     expect(killed.resources['Link']!.properties).toMatchObject({ Side: 'b' });
+    expect(killed.resources['Link']!.attributes).toStrictEqual({});
     expect(supersededResourcesOf(killed).map((e) => e.state.physicalId)).toEqual(['Link-a']);
     expect(killed.destroyUnsettled).toBeUndefined();
     expect(state.resources['Link']!.physicalId).toBe('Link-b');
@@ -160,5 +161,15 @@ describe("a deploy killed inside a provider's create-first replacement (#9386)",
     const { state } = await h.deploy({ entry: 'provider-create-first' });
     expect(state.resources['Link']!.physicalId).toBe('Link-b');
     expect(supersededResourcesOf(state)).toEqual([]);
+  });
+
+  it('an update() that throws after the old delete keeps the copy recorded and the old listed', async () => {
+    h.throwsAfterOldDelete = true;
+    await expect(h.deploy({ entry: 'provider-create-first', noRollback: true })).rejects.toThrow();
+    const left = h.store.state!;
+    expect(left.resources['Link']!.physicalId).toBe('Link-b');
+    expect(supersededResourcesOf(left).map((e) => e.state.physicalId)).toEqual(['Link-a']);
+    const ids = named(left);
+    for (const id of h.live.keys()) expect(ids.has(id), id).toBe(true);
   });
 });

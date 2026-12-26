@@ -2,8 +2,10 @@ import type { ReplacementCopy, UpdateContext } from '../../types/resource.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import {
   inUpdateRepoint,
+  listable,
   type InUpdateRepoint,
 } from '../deploy-engine/replacement/in-update-repoint.js';
+import { isStandaloneInlinePolicyType } from '../inline-policy-claims.js';
 import { replacementMarkerUnsaved } from '../deploy-engine/replacement/delete-marker.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
 import { keptCopyIdentity } from './replaced-survivor.js';
@@ -20,7 +22,7 @@ export interface ReplayInUpdateRepointInput {
   /** The record the revert's `update()` addresses: the copy it deletes. */
   current: ResourceState;
   /** What the step records once `update()` returns, before its result is applied. */
-  restored: () => ResourceState;
+  restored: () => ResourceState | Promise<ResourceState>;
   /** Applied to the re-pointed record as the step applies it to its own. */
   finish?: ((record: ResourceState) => ResourceState) | undefined;
   ctx: Pick<RollbackExecutorContext, 'deleteMarks' | 'providerRegistry' | 'region'>;
@@ -44,14 +46,11 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
   let entry: SupersededResourceRecord | undefined;
   const repoint = inUpdateRepoint({
     repoint: async (copy) => {
-      if (record === undefined || unlist === undefined) return false;
-      if (
-        !canRecordSuperseded(current, {
-          inlinePolicyClaimed: input.inlinePolicyClaimed || undefined,
-        })
-      ) {
-        return false;
-      }
+      if (record === undefined || unlist === undefined || !listable(current, copy)) return false;
+      const claimed = isStandaloneInlinePolicyType(current.resourceType)
+        ? input.inlinePolicyClaimed || undefined
+        : undefined;
+      if (!canRecordSuperseded(current, { inlinePolicyClaimed: claimed })) return false;
       const { verifiable, recorded } = await keptCopyIdentity(
         ctx,
         current.resourceType,
@@ -68,7 +67,7 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
           updateReplacePolicy: policy,
         }),
       };
-      stateResources[logicalId] = repointedRecord(input, copy);
+      stateResources[logicalId] = repointedRecord(input, copy, await input.restored());
       record(entry);
       return true;
     },
@@ -93,7 +92,7 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
   return {
     hooks: {
       ...replayReplaceHooks(marks, logicalId, input.onReplace),
-      beforeOldDelete: repoint.beforeOldDelete,
+      beforeOldDelete: (copy) => repoint.beforeOldDelete(copy),
     },
     repoint,
   };
@@ -102,8 +101,11 @@ export function replayInUpdateRepoint(input: ReplayInUpdateRepointInput): {
 /** Module scope: gen-provider-replace-branches.ts reads one in a walked body as a replace site. */
 const REPLACED = { wasReplaced: true } as const;
 
-function repointedRecord(input: ReplayInUpdateRepointInput, copy: ReplacementCopy): ResourceState {
-  const base = input.restored();
+function repointedRecord(
+  input: ReplayInUpdateRepointInput,
+  copy: ReplacementCopy,
+  base: ResourceState
+): ResourceState {
   const replaced = recordAfterRollbackUpdate(base, {
     ...REPLACED,
     physicalId: copy.physicalId,

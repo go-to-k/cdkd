@@ -69,6 +69,8 @@ export interface Harness {
   createLeavesCopyOnce: boolean;
   /** Fails only the next create. */
   createFailsOnce: boolean;
+  /** A provider's create-first `update()` throws after its old delete. */
+  throwsAfterOldDelete: boolean;
   provider: ResourceProvider;
   deploy(opts?: {
     entry?: Entry;
@@ -95,6 +97,7 @@ export function replacementHarness(): Harness {
     deleteFails: new Map<string, () => Error>(),
     createFails: false,
     createFailsOnce: false,
+    throwsAfterOldDelete: false,
     createLeavesCopyOnce: false,
     handOver: new Set<string>(),
     skip: new Set<string>(),
@@ -193,6 +196,7 @@ export function replacementHarness(): Harness {
               reason: 'the old copy could not be deleted',
             };
           }
+          if (h.throwsAfterOldDelete) throw new Error('InternalFailure: the update failed');
           return { ...made, wasReplaced: true };
         }
         if (h.live.has(physicalId)) {

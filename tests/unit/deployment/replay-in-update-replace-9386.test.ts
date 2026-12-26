@@ -179,15 +179,48 @@ describe('a killed revert whose update() replaces create-first leaves every copy
     expect((await nextDeploy(after)).resources['Topic']?.physicalId).toBe(COPY);
   });
 
-  it('an update() that throws after the re-point names the old resource again, marked', async () => {
+  it('an update() that throws after the re-point keeps it: the copy recorded, the old listed', async () => {
     const live = new Set([OLD]);
     const state = { Topic: forwardRecord() };
     const d = driver(live, state);
     replacing(d, live, true);
     const result = await d.run([revertOp()]);
     expect(result.failures).toBe(1);
-    expect(state.Topic.physicalId).toBe(OLD);
-    expect(supersededResourcesOf(d.pending)).toEqual([]);
-    expect(d.store.saved.destroyUnsettled).toMatchObject({ inFlight: ['Topic'] });
+    expect(state.Topic.physicalId).toBe(COPY);
+    expect(live.has(COPY)).toBe(true);
+    const named = namedIds(d.store.saved);
+    for (const id of live) expect(named.has(id), id).toBe(true);
+    expect(supersededResourcesOf(d.store.saved).map((e) => e.state.physicalId)).toEqual([OLD]);
+  });
+
+  it("an IAM role's revert is re-pointed though its own inline policies claim names", async () => {
+    const ROLE = 'AWS::IAM::Role';
+    const live = new Set([OLD]);
+    const d = driver(live, {
+      Topic: rec(OLD, { resourceType: ROLE, properties: { DisplayName: 'after' } }),
+    });
+    replacing(d, live);
+    const op = {
+      ...revertOp(),
+      resourceType: ROLE,
+      previousState: rec(OLD, { resourceType: ROLE, properties: { DisplayName: 'before' } }),
+    };
+    expect((await d.run([op])).failures).toBe(0);
+    const before = d.kills.find((k) => k.at === `before deleting ${OLD}`)!;
+    expect(before.saved.resources['Topic']?.physicalId).toBe(COPY);
+    expect(supersededResourcesOf(before.saved).map((e) => e.state.physicalId)).toEqual([OLD]);
+  });
+
+  it('a record kept on replacement (UpdateReplacePolicy: Retain) keeps the marker', async () => {
+    const live = new Set([OLD]);
+    const d = driver(live, {
+      Topic: rec(OLD, { properties: { DisplayName: 'after' }, updateReplacePolicy: 'Retain' }),
+    });
+    replacing(d, live);
+    await d.run([revertOp()]);
+    const before = d.kills.find((k) => k.at === `before deleting ${OLD}`)!;
+    expect(before.saved.resources['Topic']?.physicalId).toBe(OLD);
+    expect(before.saved.destroyUnsettled).toMatchObject({ inFlight: ['Topic'] });
+    expect(supersededResourcesOf(before.saved)).toEqual([]);
   });
 });

@@ -112,10 +112,7 @@ export async function update(
     let orphanReason: string | undefined;
     let oldResourceSurvivor: 'kept' | 'unconfirmed' = 'unconfirmed';
     try {
-      await context?.beforeOldDelete?.({
-        physicalId: createResult.physicalId,
-        attributes: createResult.attributes,
-      });
+      await context?.beforeOldDelete?.(createResult);
       const deleteResult = await this.delete(
         logicalId,
         physicalId,

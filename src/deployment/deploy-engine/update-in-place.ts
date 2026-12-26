@@ -503,7 +503,6 @@ export async function updateInPlace(
       );
     }
   } catch (updateError) {
-    await repoint.undo();
     // Classify update-unsupported structurally, never by AWS message text; pass logicalId so a
     // nested child's error cannot replace the whole child stack.
     const ccUnsupported = isUpdateUnsupportedError(updateError, logicalId);

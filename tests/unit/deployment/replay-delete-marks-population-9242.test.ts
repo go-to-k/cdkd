@@ -1,7 +1,7 @@
 /**
  * go-to-k/cdkd#9242: every replay delete is sent inside `markedReplayDelete`, and every revert
- * update carries `replayReplaceHooks`, unless an exemption below says why no record names what it
- * deletes when it is sent. A new replay arm that deletes or updates fails here until it is marked
+ * update carries `replayInUpdateRepoint(...).hooks` (#9386), unless an exemption below says why
+ * no record names what it deletes when it is sent. A new replay arm that deletes or updates fails here until it is marked
  * or exempted.
  */
 import { describe, it, expect } from 'vite-plus/test';
@@ -76,11 +76,10 @@ function repointBindings(source: ts.SourceFile): Set<string> {
   return names;
 }
 
-/** An update's context literal spreads `replayReplaceHooks(...)`, or a repoint binding's hooks. */
+/** An update's context literal spreads a repoint binding's hooks. */
 function hooked(call: ts.CallExpression, repoints: ReadonlySet<string>): boolean {
   let found = false;
   const visit = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && calleeName(n) === 'replayReplaceHooks') found = true;
     if (
       ts.isSpreadAssignment(n) &&
       ts.isPropertyAccessExpression(n.expression) &&
