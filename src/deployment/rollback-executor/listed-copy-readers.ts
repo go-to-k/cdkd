@@ -11,7 +11,7 @@ const COPY_DELETING_ACTIONS: ReadonlySet<string> = new Set([
 
 /**
  * Each step that deletes a copy the failed deploy made (a created resource, a reversal's new copy),
- * with that copy's dependencies as the replay starts: a failed or held delete keeps the copy.
+ * with that copy's dependencies as the replay starts: a failed delete keeps the copy.
  */
 export function copyDeletingSteps(
   steps: readonly ReplayStep[],
@@ -41,17 +41,6 @@ export function copyDeletingSteps(
     );
   }
   return out;
-}
-
-/** The ops among `left` whose copy records a dependency on `targetId`. */
-export function pendingCopyReaders(
-  targetId: string,
-  left: ReadonlyMap<ReplayStep, readonly string[]>
-): string[] {
-  const ids = [...left]
-    .filter(([step, deps]) => step.op.logicalId !== targetId && deps.includes(targetId))
-    .map(([step]) => step.op.logicalId);
-  return [...new Set(ids)].sort();
 }
 
 /**

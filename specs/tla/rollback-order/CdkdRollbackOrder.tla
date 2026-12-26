@@ -516,7 +516,7 @@ UEdges(ns) ==
                   /\ ns[q[1]].r \in Nearest(ns[q[2]].r, CurDepsF, SetOf(done))}}
       \* A delete-first reversal after each dependent's copy delete (#9393, the `early` nodes).
       T3 == {q \in (1..K) \X (1..K) :
-               /\ IsDelete(ns[q[1]]) /\ ns[q[2]].a = "dfReverse"
+               /\ (IsDelete(ns[q[1]]) \/ ns[q[1]].a = "dfReverse") /\ ns[q[2]].a = "dfReverse"
                /\ ns[q[2]].r # ns[q[1]].r
                /\ ns[q[2]].r \in Nearest(ns[q[1]].r, CurDepsF, SetOf(done))}
   IN <<Intrinsic, T1, T2, T3>>

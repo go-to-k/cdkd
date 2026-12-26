@@ -269,7 +269,10 @@ export function orderReplaySteps(
     if (!node.early) return;
     for (const dependent of dependents.get(node.op.logicalId) ?? []) {
       for (const by of nodesOf(dependent)) {
-        if (by.deletesNew) edge(indexOf.get(by)!, at, false);
+        // A delete-first reversal deletes its new copy without the role.
+        if (by.deletesNew || (by.early && by.op.oldDeletedBeforeCreate === true)) {
+          edge(indexOf.get(by)!, at, false);
+        }
       }
     }
   });

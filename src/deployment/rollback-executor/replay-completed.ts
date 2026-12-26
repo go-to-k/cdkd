@@ -70,7 +70,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import { copyDeletingSteps, listedCopyReaders, pendingCopyReaders } from './listed-copy-readers.js';
+import { copyDeletingSteps, listedCopyReaders } from './listed-copy-readers.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -241,9 +241,12 @@ export async function replayRollbackUnbound(
     )
   );
   const keptCreates = new Set<string>();
-  const copySteps = copyDeletingSteps(steps, stateResources, orphanLogicalIds, movedView);
-  const copyStepsLeft = new Map(copySteps);
-  const copyStepIds = new Set([...copySteps.keys()].map((step) => step.op.logicalId));
+  // The copies' own dependencies as the replay starts: a failed op's record may be its old one.
+  const copyDeps = new Map(
+    [...copyDeletingSteps(steps, stateResources, orphanLogicalIds, movedView)].map(
+      ([step, deps]) => [step.op.logicalId, deps]
+    )
+  );
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /** The kept rotated keys an IAM user `target` creates or replaces owns, with the user noted. */
@@ -321,8 +324,7 @@ export async function replayRollbackUnbound(
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
       settledKept: keptCreatesOf(target),
-      pending: pendingCopyReaders(target.logicalId, copyStepsLeft),
-      failedCopies: blocking.filter((id) => copyStepIds.has(id)),
+      failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
         credentialHoldFor(
@@ -466,7 +468,14 @@ export async function replayRollbackUnbound(
         );
       }
       if (keptForReaders.has(op)) supersededSkips.add(op);
-      if (reverses && op.oldDeletedBeforeCreate === true) await repointReaders(op, undefined);
+      // A refusal leaves the record as it was: nothing moved.
+      if (
+        reverses &&
+        op.oldDeletedBeforeCreate === true &&
+        stateResources[op.logicalId] !== forwardRecord
+      ) {
+        await repointReaders(op, undefined);
+      }
     } else {
       if (action === 'skip-already-done') {
         if (regenerates) noteRegeneratedSecrets(regeneratedSecretAddresses(op));
@@ -620,9 +629,7 @@ export async function replayRollbackUnbound(
     for (const id of ran.movedUpstreams) reversalUpstreams.add(id);
     if (ran.interrupted) result.interrupted = true;
   };
-  for (const step of steps) {
-    const { op, part } = step;
-    copyStepsLeft.delete(step);
+  for (const { op, part } of steps) {
     if (options.isInterrupted?.()) {
       result.interrupted = true;
       break;

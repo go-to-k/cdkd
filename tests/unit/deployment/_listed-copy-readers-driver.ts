@@ -102,6 +102,10 @@ export interface Scenario {
   sameIdRead?: boolean;
   /** With the `recorded` source: L's old copy reads T too, so L is reversed after T's re-create. */
   oldReadsTarget?: boolean;
+  /** With the `recorded` source: L's replacement deleted its old copy first, and completed before T's. */
+  readerDeleteFirst?: boolean;
+  /** The replay is a nested stack's revert inside its parent's rollback. */
+  nested?: boolean;
   /** A resource `C` the failed deploy created, reading T, whose delete fails. */
   failingCreatedReader?: boolean;
   /** T's replacement deleted the old copy before creating the new one. */
@@ -279,10 +283,14 @@ export async function runScenario(sc: Scenario) {
       live.delete(L_NEW);
     }
   } else {
-    ops.push({
+    const readerOp: CompletedOperation = {
       ...replacementOp('L', 'l', sc.source === 'residue'),
       ...(sc.oldReadsTarget === true && { previousState: rec('l-old', ['T']) }),
-    });
+      ...(sc.readerDeleteFirst === true && { oldDeletedBeforeCreate: true }),
+    };
+    // Completed before T, so the rollback's base order reaches it after T.
+    if (sc.readerDeleteFirst === true) ops.unshift(readerOp);
+    else ops.push(readerOp);
     state['L'] = rec(L_NEW, ['T']);
     live.add(L_NEW);
     if (sc.source === 'residue') live.add('l-old');
@@ -357,6 +365,7 @@ export async function runScenario(sc: Scenario) {
       getCloudControlProvider: () => provider,
     } as unknown as RollbackExecutorContext['providerRegistry'],
     deleteMarks: marks,
+    ...(sc.nested === true && { nestedChildRevert: true }),
     ...(!sc.automatic && { supersededResources: supersededResourcesOf(base) }),
   };
   const cleanup = segmentCleanupOptions(sc.automatic, pending, base);

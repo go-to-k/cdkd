@@ -92,8 +92,9 @@
    newer copy's delete has settled (HDeleteEarly): a delete-first reversal of H, or the re-create
    past which H's new copy, which no entry can list, is deleted whoever reads it. With the fix
    (HoldPendingReaders) that step runs after each dependent's copy-deleting step
-   (plan/replay-order.ts, the `early` nodes) or refuses while one still to run reads H
-   (rollback-executor/listed-copy-readers.ts, replay-scope.ts). *)
+   (plan/replay-order.ts, the `early` nodes), and refuses over a copy one kept
+   (replay-scope.ts). A dependent whose re-create needs H's old copy cannot go first; it is
+   go-to-k/cdkd#9399, outside this model. *)
 EXTENDS Naturals, Sequences
 
 CONSTANTS Fix, RecordFailed, Minted, Deploys, OutsideChange, OnTaken, HeldUnrecorded
@@ -118,7 +119,7 @@ DeleteListedReaders == FALSE
 \* #9393: TRUE lets H's delete run during the replay, before every newer copy's delete settles.
 EarlyHDelete == FALSE
 EarlyHDeleteOn == TRUE
-\* #9393 fix: that delete waits for, or refuses over, a copy still to settle that reads H.
+\* #9393 fix: that delete waits for each copy still to settle that reads H.
 HoldPendingReaders == TRUE
 DropPendingReaders == FALSE
 

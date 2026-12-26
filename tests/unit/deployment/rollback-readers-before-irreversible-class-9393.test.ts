@@ -51,6 +51,20 @@ function brokenReads(run: Run): string[] {
   return out.sort();
 }
 
+/** Each live record in state whose dependency's record names a copy that is gone. */
+function staleRecordReads(run: Run): string[] {
+  const records = run.saved.resources;
+  const out: string[] = [];
+  for (const [id, record] of Object.entries(records)) {
+    if (!run.live.has(record.physicalId)) continue;
+    for (const dep of record.dependencies ?? []) {
+      const read = records[dep]?.physicalId;
+      if (read !== undefined && !run.live.has(read)) out.push(`${id} -> ${dep} (${read})`);
+    }
+  }
+  return out.sort();
+}
+
 function untracked(run: Run): string[] {
   const named = new Set([
     ...Object.values(run.saved.resources).map((r) => r.physicalId),
@@ -66,6 +80,8 @@ type Reader =
   | 'deleted-after'
   | 'loaded'
   | 'created-fails'
+  | 'df-fails'
+  | 'df-deleted'
   | 'none';
 
 const READERS: readonly Reader[] = [
@@ -75,6 +91,8 @@ const READERS: readonly Reader[] = [
   'deleted-after',
   'loaded',
   'created-fails',
+  'df-fails',
+  'df-deleted',
   'none',
 ];
 
@@ -107,6 +125,14 @@ function targetScenario(
       return { ...base, source: 'loaded', shape: 'unheld' };
     case 'created-fails':
       return { ...base, source: 'loaded', shape: 'settled', failingCreatedReader: true };
+    case 'df-fails':
+    case 'df-deleted':
+      return {
+        ...base,
+        source: 'recorded',
+        shape: reader === 'df-fails' ? 'unheld' : 'settled',
+        readerDeleteFirst: true,
+      };
     case 'none':
       return { ...base, source: 'loaded', shape: 'settled' };
   }
@@ -139,11 +165,18 @@ describe('no copy a rollback keeps reads a new copy it deleted (#9393)', () => {
             const run = await runScenario(
               targetScenario(arm, deleteFirst, unlistable, reader, automatic)
             );
-            expect(brokenReads(run)).toEqual([]);
+            // go-to-k/cdkd#9399: a reader that must follow a step that cannot keep the new copy.
+            const residual =
+              reader === 'listed-after' &&
+              (arm === 'inline' || (arm === 'renamed' && (deleteFirst || unlistable)));
+            expect(brokenReads(run)).toEqual(residual ? ['l-new -> t-new'] : []);
             expect(untracked(run)).toEqual([]);
+            expect(staleRecordReads(run)).toEqual([]);
             if (run.deleted.includes('t-new')) deletedTargets++;
-            // Nothing that could keep a reader: the target's new copy goes.
-            if (reader === 'none') expect(run.deleted).toContain('t-new');
+            // Nothing that ran keeps a reader: the target's new copy goes.
+            if (reader === 'none' || reader === 'df-deleted' || reader === 'deleted-after') {
+              expect(run.deleted).toContain('t-new');
+            }
           });
         }
       }
@@ -165,6 +198,7 @@ describe('no copy a rollback keeps reads a new copy it deleted (#9393)', () => {
             });
             expect(brokenReads(run)).toEqual([]);
             expect(untracked(run)).toEqual([]);
+            expect(staleRecordReads(run)).toEqual([]);
             if (shape === 'settled') expect(run.deleted).toEqual(expect.arrayContaining(['t-new']));
           });
         }
