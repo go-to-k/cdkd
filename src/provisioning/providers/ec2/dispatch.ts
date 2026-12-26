@@ -130,7 +130,8 @@ export async function applyUpdate(
         context?.replayingState === true,
         context?.recordedAttributes,
         context?.desiredFromAwsReadback === true,
-        context?.beforeReplace
+        context?.beforeReplace,
+        context?.retainOldOnReplace === true
       );
     case 'AWS::EC2::Instance':
       return this.updateInstance(

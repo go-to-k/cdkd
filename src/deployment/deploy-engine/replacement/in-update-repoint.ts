@@ -98,6 +98,21 @@ export function inUpdateRepoint(side: InUpdateRepointSide): InUpdateRepoint {
   return self;
 }
 
+/**
+ * A provider that ignored `UpdateContext.retainOldOnReplace` asks to delete first: refused before
+ * it sends anything.
+ */
+export function retainedDeleteFirstRefusal(logicalId: string): Error {
+  return markNonRetryable(
+    new CdkdError(
+      safeMsg`${logicalId} has UpdateReplacePolicy: Retain, but its update replaces it by deleting ` +
+        `it first, so cdkd sent nothing. Remove UpdateReplacePolicy: Retain to let the update ` +
+        `delete and re-create it, or make the change in two deploys that each update in place.`,
+      'RETAINED_DELETE_FIRST_REFUSED'
+    )
+  );
+}
+
 /** A provider that ignored `UpdateContext.retainOldOnReplace` reaches this, and sends no delete. */
 export function retainedOldDeleteRefusal(logicalId: string): Error {
   return markNonRetryable(

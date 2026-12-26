@@ -1,19 +1,19 @@
 /**
- * CloudFormation judges constraints on the raw string (supplied, else Default), never the coerced
- * or SSM-resolved value.
+ * CloudFormation judges constraints on the bound string (supplied, else Default, trimmed), never
+ * the coerced or SSM-resolved value. It trims `AllowedValues` entries the same way.
  */
 
 import { displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
-import { isListParameterType } from '../utils/parameter-types.js';
+import { boundParameterText, isListParameterType } from '../utils/parameter-types.js';
 import { markNonRetryable } from './retryable-errors.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ParameterDefinition } from './intrinsic-resolver/support.js';
 
 function rawString(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') return boundParameterText(value);
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (Array.isArray(value)) return value.map((item) => String(item)).join(',');
+  if (Array.isArray(value)) return boundParameterText(value.map((item) => String(item)).join(','));
   return undefined;
 }
 
@@ -60,7 +60,9 @@ export function parentSuppliedNumbers(
   for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
     const type = (definition as ParameterDefinition | undefined)?.Type;
     if (typeof type !== 'string' || isListParameterType(type)) continue;
-    const value = Object.hasOwn(supplied, name) ? rawString(supplied[name]) : undefined;
+    // As given: a padded text is the parent's own spelling, not a number it stringified.
+    const given = Object.hasOwn(supplied, name) ? supplied[name] : undefined;
+    const value = typeof given === 'string' ? given : rawString(given);
     if (value !== undefined && isCanonicalNumber(value)) names.add(name);
   }
   return names;
@@ -72,7 +74,10 @@ function members(raw: string, type: string): string[] {
 
 const isNumericType = (type: string): boolean => type === 'Number' || type === 'List<Number>';
 
-/** Rules compare a Number parameter as the string given ("1.0" is not "1"), not the coerced number. */
+/**
+ * Rules compare a Number parameter as the string given ("1.0" is not "1"), not the coerced number,
+ * and every text trimmed.
+ */
 export function ruleParameterValues(
   template: CloudFormationTemplate,
   bound: Record<string, unknown>,
@@ -86,6 +91,9 @@ export function ruleParameterValues(
     if (typeof type !== 'string' || value === undefined) continue;
     if (spellingUnknown.has(name)) values[name] = new SpellingUnknownNumber(value);
     else if (isNumericType(type)) values[name] = type === 'Number' ? value : members(value, type);
+    else if (typeof values[name] === 'string') {
+      values[name] = boundParameterText(values[name] as string);
+    }
   }
   return values;
 }

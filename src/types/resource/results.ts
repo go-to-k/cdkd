@@ -50,6 +50,16 @@ interface ResourceUpdateResultBase
    */
   oldDeletedBeforeCreate?: true;
   /**
+   * A replacement under `retainOldOnReplace` whose old resource was gone or is another record's:
+   * Retain keeps nothing.
+   */
+  nothingRetained?: true;
+  /**
+   * Under `retainOldOnReplace`: the copy was created first and the old resource kept, even where the
+   * copy has its physical id.
+   */
+  oldRetained?: true;
+  /**
    * Names only, never values; callers add them to the record's unsettledProperties so they are
    * sent again.
    */

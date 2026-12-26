@@ -2,6 +2,7 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
+import { boundParameterText } from '../utils/parameter-types.js';
 import {
   mentionsDynamicReference,
   mentionsMask,
@@ -341,7 +342,7 @@ export function ssmFedParameters(
     const { Type: type, Default: path } = (definition ?? {}) as unknown as Record<string, unknown>;
     if (typeof type !== 'string' || !type.startsWith('AWS::SSM::Parameter::Value<')) continue;
     if (typeof path !== 'string' || (supplied && Object.hasOwn(supplied, name))) continue;
-    const write = lookup(path, true);
+    const write = lookup(boundParameterText(path), true);
     if (write === undefined) continue;
     previewed.add(name);
     if (write.kind === 'unknown') unknown.add(name);

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { MacroExpansionError } from '../utils/error-handler.js';
 import { displayIdent } from '../utils/display-safe.js';
+import { boundParameterText } from '../utils/parameter-types.js';
 import { MIN_NEEDLE_LENGTH } from '../deployment/secret-redaction/rules.js';
 
 /**
@@ -233,7 +234,12 @@ export function refuseLiteralNoEcho(
   const before = bodyText(original);
   const after = bodyText(expanded);
   for (const { key, value } of literals) {
-    const needles = [value, ...value.split(',')]
+    // CloudFormation binds the value trimmed, list members too, before the macro reads it.
+    const needles = [
+      value,
+      boundParameterText(value),
+      ...value.split(',').flatMap((m) => [m, m.trim()]),
+    ]
       .filter((n) => n.length >= MIN_NEEDLE_LENGTH)
       .map((n) => JSON.stringify(n).slice(1, -1));
     if (needles.some((n) => after.includes(n) && !before.includes(n))) {
