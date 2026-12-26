@@ -29,7 +29,6 @@ import {
   type KeptKeyEntry,
 } from './kept-keys.js';
 import { heldRotationKey } from '../../deployment/credential-rotation-marks.js';
-import { unionKeptCreates } from '../../deployment/rollback-executor/kept-creates-run.js';
 import type { StackState } from '../../types/state.js';
 import { journalKeyRows } from '../kept-access-keys.js';
 
@@ -310,9 +309,7 @@ export async function popRollbackJournalSegment(
   /** Moved ids are carried onto the next older segment in the same PUT as the pop. */
   restoredMoves?: Record<string, Record<string, string>>,
   /** Carried with them. */
-  regeneratedSecrets: Iterable<string> = [],
-  /** Per stack record name; replaces the popped segment's own when given. */
-  keptCreates?: Readonly<Record<string, Iterable<string>>>
+  regeneratedSecrets: Iterable<string> = []
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -330,8 +327,6 @@ export async function popRollbackJournalSegment(
       ...regeneratedSecrets,
     ]);
     if (regenerated.size > 0) older.regeneratedSecrets = [...regenerated];
-    // The caller's run set started from the popped segment's and dropped what it replayed again.
-    carryKeptCreates(older, keptCreates ?? popped.keptCreates);
     const carried: Record<string, Record<string, string>> = Object.fromEntries([
       ...Object.entries(popped.restoredMoves ?? {}),
       ...Object.entries(restoredMoves ?? {}),
@@ -361,35 +356,6 @@ export async function popRollbackJournalSegment(
     JSON.stringify(journal, null, 2)
   );
   return journal.segments.length;
-}
-
-function carryKeptCreates(
-  older: RollbackJournalSegment,
-  source: Readonly<Record<string, Iterable<string>>> | undefined
-): void {
-  const merged = unionKeptCreates(older.keptCreates, source);
-  if (merged !== undefined) older.keptCreates = merged;
-}
-
-/** On the newest segment of `runId`: a re-run that skips a reverted nested row still reads them. */
-export async function addRollbackJournalKeptCreates(
-  this: S3StateBackend,
-  stackName: string,
-  region: string,
-  runId: string,
-  keptCreates: Readonly<Record<string, Iterable<string>>>
-): Promise<void> {
-  if (unionKeptCreates(keptCreates) === undefined) return;
-  const journal = await this.loadRollbackJournal(stackName, region);
-  const segment = journal?.segments.findLast((s) => s.runId === runId);
-  if (!journal || !segment) return;
-  const before = JSON.stringify(segment.keptCreates ?? {});
-  carryKeptCreates(segment, keptCreates);
-  if (JSON.stringify(segment.keptCreates ?? {}) === before) return;
-  await this.putRawObject(
-    this.getRollbackJournalKey(stackName, region),
-    JSON.stringify(journal, null, 2)
-  );
 }
 
 export async function markRollbackJournalSuperseded(
@@ -461,11 +427,7 @@ export async function dropRollbackJournalSegments(
   const kept: RollbackJournalSegment[] = [];
   for (const segment of journal.segments) {
     if (!drop(segment)) kept.push(segment);
-    else {
-      carrySupersededIds(segment, kept[kept.length - 1]);
-      const older = kept[kept.length - 1];
-      if (older !== undefined) carryKeptCreates(older, segment.keptCreates);
-    }
+    else carrySupersededIds(segment, kept[kept.length - 1]);
   }
   const removed = journal.segments.length - kept.length;
   if (removed === 0) return 0;

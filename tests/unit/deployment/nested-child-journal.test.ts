@@ -176,10 +176,6 @@ import {
   withRegeneratedSecrets,
 } from '../../../src/deployment/rollback-executor/regenerated-scope.js';
 import { noteRetainedResource, noteTokenCreated } from '../../../src/provisioning/providers/create-token-ledger.js';
-import {
-  keptCreatesFor,
-  withKeptCreatesRun,
-} from '../../../src/deployment/rollback-executor/kept-creates-run.js';
 
 replay.readNested = getCurrentNestedStackContext;
 replay.readRun = getNestedRevertRun;
@@ -247,7 +243,6 @@ function harness(opts: {
     stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
-    addRollbackJournalKeptCreates: vi.fn().mockResolvedValue(undefined),
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
@@ -418,9 +413,14 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(handed[1]).toBe(handed[0]);
   });
 
-  it('hands every segment replay ONE kept-creates set, seeded from the journal (go-to-k/cdkd#9400)', async () => {
+  it("tells each segment replay the ids every newer child segment's deploy wrote (go-to-k/cdkd#9400)", async () => {
     const h = harness({
-      segments: [seg('run-1', ['Old1'], { keptCreates: { [CHILD]: ['K'] } }), seg('run-1', ['New1'])],
+      segments: [
+        seg('run-1', ['Old1']),
+        seg('run-0', ['Other']),
+        seg('run-1', ['New1'], { supersededLogicalIds: ['Popped'] }),
+        seg('run-2', ['Newest'], { supersededLogicalIds: ['Beyond'] }),
+      ],
     });
     vi.mocked(replayRollback).mockClear();
 
@@ -428,62 +428,11 @@ describe('revertNestedChildFromJournal (#3754)', () => {
 
     const handed = vi
       .mocked(replayRollback)
-      .mock.calls.map((c) => (c[4] as { keptCreates?: Set<string> }).keptCreates);
-    expect(handed).toHaveLength(2);
-    expect(handed[0]).toBeInstanceOf(Set);
-    expect(handed[1]).toBe(handed[0]);
-    expect([...handed[1]!]).toEqual(['K']);
-  });
-
-  it("shares the run's set across the parent's segments, and seeds a grandchild's (go-to-k/cdkd#9400)", async () => {
-    const h = harness({
-      segments: [
-        seg('run-1', ['Old1'], { keptCreates: { [`${CHILD}~Grand`]: ['G'] } }),
-        seg('run-2', ['New1']),
-      ],
-    });
-    vi.mocked(replayRollback).mockClear();
-
-    await withKeptCreatesRun(async (run) => {
-      await h.run('run-2');
-      await h.run('run-1');
-      expect(run.get(`${CHILD}~Grand`)).toEqual(new Set(['G']));
-      const handed = vi
-        .mocked(replayRollback)
-        .mock.calls.map((c) => (c[4] as { keptCreates?: Set<string> }).keptCreates);
-      expect(handed[0]).toBe(run.get(CHILD));
-      expect(handed[1]).toBe(run.get(CHILD));
-    });
-  });
-
-  it("writes the child's kept creates onto the parent's segment of the run before returning (go-to-k/cdkd#9400)", async () => {
-    const h = harness({ segments: [seg('run-1', ['Old1']), seg('run-1', ['New1'])] });
-    replay.duringReplay = () => {
-      keptCreatesFor(CHILD).add('T');
-      keptCreatesFor(`${CHILD}~Grand`).add('G');
-      keptCreatesFor('Elsewhere').add('X');
-    };
-    await withKeptCreatesRun(() => h.run('run-1'));
-    expect(h.stateBackend.addRollbackJournalKeptCreates).toHaveBeenCalledWith('Parent', REGION, 'run-1', {
-      [CHILD]: ['T'],
-      [`${CHILD}~Grand`]: ['G'],
-    });
-    const wrote = h.stateBackend.addRollbackJournalKeptCreates.mock.invocationCallOrder[0]!;
-    const lastSave = h.stateBackend.saveState.mock.invocationCallOrder.at(-1)!;
-    expect(wrote).toBeLessThan(lastSave);
-  });
-
-  it('writes nothing when the child kept nothing or failed (go-to-k/cdkd#9400)', async () => {
-    const quiet = harness({ segments: [seg('run-1', ['Q'])] });
-    await withKeptCreatesRun(() => quiet.run('run-1'));
-    expect(quiet.stateBackend.addRollbackJournalKeptCreates).not.toHaveBeenCalled();
-    const failing = harness({ segments: [seg('run-1', ['Q'])] });
-    replay.failuresFor.add('Q');
-    replay.duringReplay = () => {
-      keptCreatesFor(CHILD).add('T');
-    };
-    await withKeptCreatesRun(() => failing.run('run-1')).catch(() => undefined);
-    expect(failing.stateBackend.addRollbackJournalKeptCreates).not.toHaveBeenCalled();
+      .mock.calls.map((c) => [...((c[4] as { newerIds?: Set<string> }).newerIds ?? [])].sort());
+    expect(handed).toEqual([
+      ['Beyond', 'Newest', 'Popped'],
+      ['Beyond', 'New1', 'Newest', 'Other', 'Popped'],
+    ]);
   });
 
   it("replays under the CHILD's own create-token ledger (go-to-k/cdkd#4438)", async () => {

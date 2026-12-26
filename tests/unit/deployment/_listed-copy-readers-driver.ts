@@ -15,11 +15,6 @@ import {
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import {
-  keptCreatesRecord,
-  noteJournaledKeptCreates,
-  withKeptCreatesRun,
-} from '../../../src/deployment/rollback-executor/kept-creates-run.js';
-import {
   supersededAfterRollback,
   supersededResourcesOf,
 } from '../../../src/deployment/superseded-resources.js';
@@ -141,13 +136,7 @@ export interface Scenario {
    * the newest. Replayed newest first, as `cdkd rollback` does.
    */
   segments?: readonly (readonly string[])[];
-  /**
-   * With `segments`: one run replays the newest this many, then stops; a second run, seeded with
-   * what the first carried onto the journal, replays the rest. Without it every segment
-   * replays in one run.
-   */
-  rerunAfter?: number;
-  /** With `segments`: each replay keeps its own kept set, as before the run shared one. */
+  /** With `segments`: no replay is told which ids newer segments' deploys wrote. */
   unsharedSegments?: boolean;
   /** With the `create` arm: T's op is one the replay skips, leaving T's record where it is. */
   targetSkip?: TargetSkip;
@@ -156,10 +145,18 @@ export interface Scenario {
    * record from before it, which reads no copy of A.
    */
   olderTargetUpdate?: boolean;
+  /**
+   * With `segments`: the oldest segment created T as another copy (`t-1`), which a later attempt
+   * replaced, so its replay skips T as a mismatch.
+   */
+  olderTargetMismatch?: boolean;
+  /** With `segments`: the oldest segment's replay runs with `--orphan T`. */
+  orphanOlderTarget?: boolean;
 }
 
 /**
- * The controls: `gone` leaves T no record, `mismatch` a record a later attempt replaced. The others leave T's record on the failed
+ * The controls: `gone` leaves T no record, `mismatch` a record a later attempt replaced, and
+ * `restored` (not in `TARGET_SKIPS`) reverts T cleanly onto a record that still depends on A. The others leave T's record on the failed
  * deploy's copy: a CREATE with no journaled id, an UPDATE with no previous state, an in-place
  * revert or a reversal with no previous properties, a record with no usable id, and a revert AWS
  * refuses for good because its previous record names a copy of A lost before this deploy.
@@ -172,7 +169,8 @@ export type TargetSkip =
   | 'unaddressable'
   | 'lost-copy'
   | 'gone'
-  | 'mismatch';
+  | 'mismatch'
+  | 'restored';
 
 export const TARGET_SKIPS: readonly TargetSkip[] = [
   'create-no-id',
@@ -205,6 +203,8 @@ function skippedTarget(skip: TargetSkip): CompletedOperation {
       return update({ ...rec(T_NEW), properties: undefined as never });
     case 'replacement-absent-baseline':
       return update({ ...rec('t-old'), properties: undefined as never });
+    case 'restored':
+      return update({ ...rec(T_NEW, ['A']), properties: { DisplayName: 't-before' } });
     case 'mismatch':
       return { logicalId: 'T', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: T_NEW };
     case 'lost-copy':
@@ -489,13 +489,19 @@ export async function runScenario(sc: Scenario) {
     (step) => `${step.op.logicalId}:${step.part}`
   );
   const parts = steps.filter((s) => s.startsWith('T:')).map((s) => s.slice(2));
-  const replayOps = (segmentOps: CompletedOperation[]) =>
+  const replayOps = (
+    segmentOps: CompletedOperation[],
+    newerIds?: ReadonlySet<string>,
+    orphanLogicalIds?: Set<string>
+  ) =>
     replayRollback(segmentOps, state, 'S', ctx, {
       afterOp: settlingAfterOp(marks, save),
       ...cleanup,
-      ...(sc.unsharedSegments === true && { keptCreates: new Set<string>() }),
+      ...(orphanLogicalIds && { orphanLogicalIds }),
+      ...(newerIds !== undefined && sc.unsharedSegments !== true && { newerIds }),
     });
-  const carried: Record<string, string[]>[] = [];
+  /** Per replayed segment, newest first: the ids its replay was told newer deploys wrote. */
+  const newerSeen: string[][] = [];
   let result: Awaited<ReturnType<typeof replayRollback>>;
   if (sc.segments === undefined) {
     result = await replayOps(ops);
@@ -513,29 +519,41 @@ export async function runScenario(sc: Scenario) {
         previousState: { ...rec(T_NEW, ['A']), properties: { DisplayName: 't-older' } },
       });
     }
+    if (sc.olderTargetMismatch === true) {
+      bySegment[0]!.push({
+        logicalId: 'T',
+        changeType: 'CREATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 't-1',
+      });
+    }
     const total = { failures: 0, warnings: 0, skipped: 0 };
     let last: Awaited<ReturnType<typeof replayRollback>> | undefined;
-    const newestFirst = [...bySegment].reverse();
-    const cut = sc.rerunAfter ?? newestFirst.length;
-    const runs = [newestFirst.slice(0, cut), newestFirst.slice(cut)].filter((r) => r.length > 0);
-    for (const segmentsOfRun of runs) {
-      await withKeptCreatesRun(async (run) => {
-        // What the last pop wrote onto the segment the re-run starts with.
-        noteJournaledKeptCreates(carried[carried.length - 1]);
-        for (const segmentOps of segmentsOfRun) {
-          last = await replayOps(segmentOps);
-          total.failures += last.failures;
-          total.warnings += last.warnings;
-          total.skipped += last.skipped;
-        }
-        carried.push(keptCreatesRecord(run));
-      });
+    // Each pop carries the popped segment's op ids onto the next older one (`supersededLogicalIds`),
+    // so a re-run reads the same set the first run accumulated.
+    const superseded: Set<string>[] = bySegment.map(() => new Set<string>());
+    for (let i = bySegment.length - 1; i >= 0; i--) {
+      const newerIds = new Set(superseded[i]);
+      newerSeen.push([...newerIds].sort());
+      last = await replayOps(
+        bySegment[i]!,
+        newerIds,
+        i === 0 && sc.orphanOlderTarget === true ? new Set(['T']) : undefined
+      );
+      total.failures += last.failures;
+      total.warnings += last.warnings;
+      total.skipped += last.skipped;
+      if (i > 0) {
+        for (const id of newerIds) superseded[i - 1]!.add(id);
+        for (const op of bySegment[i]!) superseded[i - 1]!.add(op.logicalId);
+      }
     }
     result = { ...last!, ...total };
   }
   save();
   const warnings = logger.warn.mock.calls.map((c) => String(c[0]));
-  return { result, deleted, live, state, saved: saved.body, warnings, parts, steps, carried };
+  return { result, deleted, live, state, saved: saved.body, warnings, parts, steps, newerSeen };
 }
 
 /** Whether `T`'s copy the failed deploy made is still live and named by the saved state. */

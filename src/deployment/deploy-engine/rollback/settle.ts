@@ -1,10 +1,6 @@
 import { recordStackAccessKeys, withStackAccessKeys } from '../../stack-access-keys.js';
 import { keptAccessKeyWriter } from '../../retained-readoption.js';
 import { movesRecord } from '../../rollback-executor/revision-readers.js';
-import {
-  keptCreatesRecord,
-  type KeptCreatesRun,
-} from '../../rollback-executor/kept-creates-run.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { withoutPendingRequest } from '../../cc-pending-requests.js';
 import { CcCreateKeys } from '../../cc-create-keys.js';
@@ -283,21 +279,12 @@ export async function settleJournalAfterCleanRollback(
   initialDeploy: boolean,
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>,
   removedByOwn?: (op: FailedOperation) => boolean,
-  regeneratedSecrets?: ReadonlySet<string>,
-  keptCreates?: KeptCreatesRun
+  regeneratedSecrets?: ReadonlySet<string>
 ): Promise<boolean> {
-  const carried: [
-    ReturnType<typeof movesRecord>?,
-    (ReadonlySet<string> | undefined)?,
-    (Record<string, string[]> | undefined)?,
-  ] =
-    revisionMoves === undefined && regeneratedSecrets === undefined && keptCreates === undefined
+  const carried: [ReturnType<typeof movesRecord>?, (ReadonlySet<string> | undefined)?] =
+    revisionMoves === undefined && regeneratedSecrets === undefined
       ? []
-      : [
-          movesRecord(revisionMoves ?? new Map()),
-          regeneratedSecrets,
-          keptCreates && keptCreatesRecord(keptCreates),
-        ];
+      : [movesRecord(revisionMoves ?? new Map()), regeneratedSecrets];
   const popAttempt = async (): Promise<void> => {
     await deps.stateBackend.popRollbackJournalSegment(stackName, deps.stackRegion, ...carried);
     noteChildProgress(stackName, 'popped');

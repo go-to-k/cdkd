@@ -75,7 +75,6 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import { keptCreatesFor } from './kept-creates-run.js';
 import { copyDeletingSteps, listedCopyReaders } from './listed-copy-readers.js';
 import { namesSameResource } from '../superseded-resources.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
@@ -112,8 +111,8 @@ export async function replayRollbackUnbound(
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
-    /** Shared by every segment replayed over this record in one run, newest first. */
-    keptCreates?: Set<string>;
+    /** Logical ids a newer journal segment's deploy wrote: a record of one may hold its copy. */
+    newerIds?: ReadonlySet<string>;
     lateFailedOps?: {
       ops: readonly FailedOperation[];
       run: (ops: FailedOperation[]) => Promise<LateFailedOpsRun>;
@@ -221,7 +220,6 @@ export async function replayRollbackUnbound(
   const failedOps = new Set<CompletedOperation>();
   // A skipped restore generates nothing, now or on a re-run: only a failed one is worth waiting for.
   const failedReverts = new Set<CompletedOperation>();
-  const skippedHere = new Set<CompletedOperation>();
   const unrestoredHere = (): string[] =>
     [...failedReverts]
       .filter((op) => revertRegeneratesSecret(op, stateResources))
@@ -251,11 +249,17 @@ export async function replayRollbackUnbound(
         : []
     )
   );
-  const keptCreates = options.keptCreates ?? keptCreatesFor(stackName);
-  // A newer segment's verdict on an id this segment replays again is this replay's to give.
-  for (const op of operations) {
-    if (!orphanLogicalIds.has(op.logicalId)) keptCreates.delete(op.logicalId);
-  }
+  const keptCreates = new Set<string>();
+  // Read before any op runs: an op whose record is still the one it wrote is this replay's to undo.
+  const ownRecords = new Set(
+    operations
+      .filter(
+        (op) =>
+          typeof op.physicalId === 'string' &&
+          stateResources[op.logicalId]?.physicalId === op.physicalId
+      )
+      .map((op) => op.logicalId)
+  );
   // The copies' own dependencies as the replay starts: a failed op's record may be its old one.
   const copyDeps = new Map(
     [...copyDeletingSteps(steps, stateResources, orphanLogicalIds, movedView)].map(
@@ -296,6 +300,7 @@ export async function replayRollbackUnbound(
         ...heldKeysOf(target),
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
+        ...supersededReadersOf(target),
       ]),
     ].sort();
   }
@@ -317,6 +322,21 @@ export async function replayRollbackUnbound(
       .filter(
         (id) =>
           id !== target.logicalId &&
+          stateResources[id]?.dependencies?.includes(target.logicalId) === true
+      )
+      .sort();
+  }
+  /**
+   * Records a newer segment's deploy wrote, unless this segment's own write is still the record:
+   * its rollback may have left them on that deploy's copy, so one reading the target keeps it.
+   */
+  function supersededReadersOf(target: CompletedOperation): string[] {
+    return [...(options.newerIds ?? [])]
+      .filter(
+        (id) =>
+          id !== target.logicalId &&
+          !ownRecords.has(id) &&
+          Object.hasOwn(stateResources, id) &&
           stateResources[id]?.dependencies?.includes(target.logicalId) === true
       )
       .sort();
@@ -344,7 +364,7 @@ export async function replayRollbackUnbound(
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
       settledListedQueued: listedReadersOf(target, true),
-      settledKept: keptCreatesOf(target),
+      settledKept: [...new Set([...keptCreatesOf(target), ...supersededReadersOf(target)])].sort(),
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
@@ -483,7 +503,6 @@ export async function replayRollbackUnbound(
     if (result.failures > failuresBefore || result.skipped > skippedBefore) {
       failedOps.add(op);
       if (result.failures > failuresBefore) failedReverts.add(op);
-      else skippedHere.add(op);
       if (settledLostIds.has(op.logicalId) || settledHeldIds.has(op.logicalId)) {
         supersededSkips.add(op);
         settledSkips.add(op);
@@ -682,10 +701,8 @@ export async function replayRollbackUnbound(
         movedIdCleanups,
         (peek) => newCopyReaders(op, peek)
       );
-      if (result.failures > failuresBefore || result.skipped > skippedBefore) {
-        failedOps.add(op);
-        if (result.failures === failuresBefore) skippedHere.add(op);
-      } else if (
+      if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
+      else if (
         typeof op.physicalId === 'string' &&
         Object.hasOwn(stateResources, op.logicalId) &&
         stateResources[op.logicalId]?.physicalId === op.physicalId
@@ -817,27 +834,7 @@ export async function replayRollbackUnbound(
     ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
   }
   if (unrestoredSecrets.size > 0) result.unrestoredSecrets = unrestoredSecrets;
-  // Only once the segment is done: a skip leaves the record on the failed deploy's copy, and the
-  // segment still pops, so an older segment must count it as a reader.
-  for (const op of skippedHere) {
-    if (leftOnFailedCopy(op, stateResources)) keptCreates.add(op.logicalId);
-  }
   return result;
-}
-
-/** A record whose id is another copy's (a later attempt's) is not this op's to keep. */
-function leftOnFailedCopy(
-  op: CompletedOperation,
-  stateResources: Record<string, ResourceState>
-): boolean {
-  if (!Object.hasOwn(stateResources, op.logicalId)) return false;
-  const recorded = stateResources[op.logicalId]?.physicalId;
-  return (
-    typeof op.physicalId !== 'string' ||
-    typeof recorded !== 'string' ||
-    recorded === '' ||
-    recorded === op.physicalId
-  );
 }
 
 const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([

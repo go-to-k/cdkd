@@ -196,7 +196,7 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     );
   });
 
-  it('keeps the new copy the kept resource reads, and carries the kept id on the pop', async () => {
+  it('keeps the new copy the kept resource reads, in one run', async () => {
     const backend = install([older(), newer]);
     expect(await run()).toBe('PartialFailureError');
     expect(deleted()).not.toContain('a-new');
@@ -204,11 +204,11 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(warned()).toContainEqual(
       expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
     );
-    expect(backend.popRollbackJournalSegment.mock.calls[0]![4]).toEqual({ S: ['T'] });
+    expect(backend.popRollbackJournalSegment).toHaveBeenCalledTimes(2);
   });
 
-  it('a re-run reads what the popped newer segment carried onto the older one', async () => {
-    install([older({ keptCreates: { S: ['T'] } })]);
+  it('a re-run reads the op ids the popped newer segment carried onto the older one', async () => {
+    install([older({ supersededLogicalIds: ['T'] })]);
     expect(await run()).toBe('PartialFailureError');
     expect(deleted()).not.toContain('a-new');
     expect(warned()).toContainEqual(
@@ -229,7 +229,7 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
       runId: 'gone-run',
       initialDeploy: false,
       operations: [],
-      keptCreates: { 'P~C': ['T'] },
+      supersededLogicalIds: ['T'],
     };
     install([older(), pending], 'P~C');
     expect(await run('P~C')).toBe('PartialFailureError');
@@ -237,5 +237,11 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(warned()).toContainEqual(
       expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
     );
+  });
+
+  it("a nested child's direct rollback after its parent's last pop reads the ids the drop carried (#9400)", async () => {
+    install([older({ supersededLogicalIds: ['T'] })], 'P~C');
+    expect(await run('P~C')).toBe('PartialFailureError');
+    expect(deleted()).not.toContain('a-new');
   });
 });

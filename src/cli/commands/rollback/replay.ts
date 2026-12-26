@@ -141,7 +141,7 @@ import {
   judgeNestedPendingRecords,
 } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
-import { setAsideSuperseded } from './superseded-segments.js';
+import { setAsideSuperseded, withoutPendingParentSegments } from './superseded-segments.js';
 import {
   retryStateSaveOverOwnWrite,
   StateOverwriteRefusedError,
@@ -149,9 +149,6 @@ import {
 import {
   remainingAfterFailedReplay,
   addRestoredMoves,
-  noteJournaledKeptCreates,
-  withKeptCreatesRun,
-  withoutSegmentsCarryingKeptCreates,
   firstFailedOpPass,
   popCarryingMoves,
   laterFailedOpPasses,
@@ -180,7 +177,7 @@ export interface RollbackReplayContext {
 export function runRollbackReplay(ctx: RollbackReplayContext): Promise<void> {
   return withStackAccessKeys(
     false,
-    () => withRegeneratedSecrets(() => withKeptCreatesRun(() => runRollbackReplayScoped(ctx))),
+    () => withRegeneratedSecrets(() => runRollbackReplayScoped(ctx)),
     bucketKeyRecords(ctx.setup.stateBackend),
     keptAccessKeyWriter(ctx.setup.stateBackend, ctx.stackName, ctx.region)
   );
@@ -270,13 +267,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       ? await judgeNestedPendingRecords(setup, stackName, region, journal.segments)
       : 0;
     if (journal && orphanedPending > 0) {
-      journal = {
-        ...journal,
-        segments: withoutSegmentsCarryingKeptCreates(
-          journal.segments,
-          (s) => s.reason === NESTED_PENDING_PARENT_REASON
-        ),
-      };
+      journal = { ...journal, segments: withoutPendingParentSegments(journal.segments) };
     }
     if (!journal || (journal.segments.length === 0 && orphanedPending === 0)) {
       throw new Error(
@@ -657,11 +648,13 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         ],
         sdkProviders(providerRegistry)
       );
+      // What the pops carry onto the next older segment on disk, mirrored for the in-memory one.
+      const poppedIds = new Set<string>();
       while (journal.segments.length > 0) {
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
+        const newerIds = new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]);
         addRestoredMoves(revisionMoves, segment.restoredMoves);
-        noteJournaledKeptCreates(segment.keptCreates);
         noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
@@ -811,6 +804,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                         ...failedOpOptions,
                         orphanLogicalIds,
                         orphanedReaders: orphaned,
+                        newerIds,
                         failedOperations: failedForGuard,
                         reversalUpstreams: movedByFailedOps,
                         heldReaders: heldFromSweep(
@@ -878,6 +872,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           regeneratedSecretsSoFar()
         );
         journal.segments.pop();
+        for (const id of newerIds) poppedIds.add(id);
+        for (const op of segment.operations) poppedIds.add(op.logicalId);
         // Drop after the pop, so after a failed pop the re-run still finds these segments.
         await dropSettledNestedJournals({
           stateBackend: setup.stateBackend,

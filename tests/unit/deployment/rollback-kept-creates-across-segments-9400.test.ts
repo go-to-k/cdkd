@@ -1,17 +1,9 @@
 /**
- * A created resource a newer journal segment's rollback keeps in state counts as a reader of what
- * it depends on when an older segment replays: within one run, and across runs through the
- * journal.
+ * A record a newer journal segment's deploy wrote, which that segment's rollback left in state,
+ * counts as a reader of what it depends on when an older segment replays.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { runScenario, T_NEW, type Scenario } from './_listed-copy-readers-driver.js';
-import {
-  keptCreatesFor,
-  keptCreatesRecord,
-  keptCreatesRunSoFar,
-  noteJournaledKeptCreates,
-  withKeptCreatesRun,
-} from '../../../src/deployment/rollback-executor/kept-creates-run.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -48,7 +40,7 @@ describe('a kept created resource in a newer segment (#9400)', () => {
     expect(run.warnings).toContainEqual(expect.stringContaining(REFUSAL));
   });
 
-  it('deleted the copy before the run shared its kept set', async () => {
+  it('deleted the copy before the replay was told the newer ids', async () => {
     const run = await runScenario(issue({ unsharedSegments: true }));
     expect(run.deleted).toContain('a-new');
     expect(run.state['T']?.physicalId).toBe(T_NEW);
@@ -64,52 +56,44 @@ describe('a kept created resource in a newer segment (#9400)', () => {
     expect(pre.deleted).toContain('a-new');
   });
 
-  it('a re-run after the newer segment popped still refuses, from what the pop carried', async () => {
-    const run = await runScenario(issue({ rerunAfter: 1 }));
-    expect(run.carried[0]).toEqual({ S: ['T'] });
-    expect(run.deleted).toEqual([]);
+  it('tells the older segment which ids the newer deploy wrote', async () => {
+    const run = await runScenario(issue());
+    expect(run.newerSeen).toEqual([[], ['T']]);
+  });
+
+  it('counts T when the older segment created another copy of it that a later attempt replaced', async () => {
+    const run = await runScenario(issue({ olderTargetMismatch: true }));
+    expect(run.live.has('a-new')).toBe(true);
     expect(run.state['A']?.physicalId).toBe('a-new');
-    expect(run.warnings).toContainEqual(expect.stringContaining(REFUSAL));
+    expect(run.result.failures).toBe(0);
+  });
+
+  it('lets A go when the older segment reverts T onto its own record', async () => {
+    const run = await runScenario(issue({ olderTargetUpdate: true }));
+    expect(run.state['T']?.properties).toEqual({ DisplayName: 't-older' });
+    expect(run.deleted).toContain('a-new');
+    expect(run.result.failures).toBe(0);
+  });
+
+  it('an older segment run with --orphan T keeps the copy T reads', async () => {
+    const run = await runScenario(issue({ olderTargetUpdate: true, orphanOlderTarget: true }));
+    expect(run.live.has('a-new')).toBe(true);
+    expect(run.state['A']?.physicalId).toBe('a-new');
+  });
+
+  it('a re-adopt that cannot list the new copy T reads keeps the journal and names cdkd deploy', async () => {
+    const run = await runScenario(issue({ targetReadsReplaced: 'readopt', unlistableRead: true }));
+    expect(run.result.failures).toBe(1);
+    expect(run.live.has('a-new')).toBe(true);
+    const refusal = run.warnings.find((w) => w.includes('Not re-adopting the surviving old A yet'));
+    expect(refusal).toContain('a re-run keeps it too, so run');
+    expect(refusal).toContain('cdkd deploy S');
+    expect(refusal).not.toContain('reverts it first');
   });
 
   it('reverses the older segment when nothing keeps T', async () => {
     const run = await runScenario(issue({ shape: 'settled' }));
     expect(run.deleted).toEqual([T_NEW, 'a-new']);
     expect(run.state['A']?.physicalId).toBe('a-old-2');
-  });
-});
-
-describe('the kept-creates run store (#9400)', () => {
-  it('answers a fresh set per call when no run is bound', () => {
-    keptCreatesFor('S').add('T');
-    expect(keptCreatesFor('S').size).toBe(0);
-    expect(keptCreatesRunSoFar().size).toBe(0);
-  });
-
-  it('shares one set per record name within a run and reuses an enclosing run', () => {
-    withKeptCreatesRun((outer) => {
-      keptCreatesFor('S').add('T');
-      keptCreatesFor('S~Child').add('U');
-      withKeptCreatesRun((inner) => {
-        expect(inner).toBe(outer);
-        expect([...keptCreatesFor('S')]).toEqual(['T']);
-      });
-      expect(keptCreatesRecord(outer)).toEqual({ S: ['T'], 'S~Child': ['U'] });
-    });
-  });
-
-  it('seeds the run from a segment’s journaled field, record names kept apart', () => {
-    withKeptCreatesRun((run) => {
-      noteJournaledKeptCreates({ S: ['B', 'A'], 'S~Child': ['C'] });
-      noteJournaledKeptCreates(undefined);
-      expect(keptCreatesRecord(run)).toEqual({ S: ['A', 'B'], 'S~Child': ['C'] });
-    });
-  });
-
-  it('records no empty set', () => {
-    withKeptCreatesRun((run) => {
-      keptCreatesFor('S');
-      expect(keptCreatesRecord(run)).toEqual({});
-    });
   });
 });

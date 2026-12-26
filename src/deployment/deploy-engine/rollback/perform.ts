@@ -54,12 +54,6 @@ import { revertUnsettledFailedUpdates } from './unsettled-revert.js';
 import { rollbackExecutorContext } from './context.js';
 import { type RollbackStepSaves, rollbackStepHooks } from './step-saves.js';
 import { outsideEnclosingDeadlines } from '../../resource-deadline.js';
-import {
-  keptCreatesRecord,
-  keptCreatesRunSoFar,
-  withKeptCreatesRun,
-  type KeptCreatesRun,
-} from '../../rollback-executor/kept-creates-run.js';
 
 /** Each field needs a RESULT_FIELDS line in scripts/rollback-outcomes.ts. */
 export interface PerformRollbackResult {
@@ -75,7 +69,6 @@ export interface PerformRollbackResult {
   remainingFailedOps: FailedOperation[];
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>;
   regeneratedSecrets?: ReadonlySet<string>;
-  keptCreates?: KeptCreatesRun;
 }
 
 /** Whether no earlier deploy's journal, read when this one started, still names the resource. */
@@ -103,13 +96,7 @@ export async function performRollback(
   );
 }
 
-function performRollbackBody(
-  ...args: Parameters<typeof performRollbackInRun>
-): Promise<PerformRollbackResult> {
-  return withKeptCreatesRun(() => performRollbackInRun(...args));
-}
-
-async function performRollbackInRun(
+async function performRollbackBody(
   deps: RollbackDeps,
   completedOperations: CompletedOperation[],
   stateResources: Record<string, ResourceState>,
@@ -457,8 +444,5 @@ async function performRollbackInRun(
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
     ...(revisionMoves.size > 0 && { revisionMoves }),
     ...(regeneratedSecretsSoFar().size > 0 && { regeneratedSecrets: regeneratedSecretsSoFar() }),
-    ...(Object.keys(keptCreatesRecord(keptCreatesRunSoFar())).length > 0 && {
-      keptCreates: keptCreatesRunSoFar(),
-    }),
   };
 }

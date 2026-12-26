@@ -8,7 +8,6 @@ import {
   writeRollbackJournalSegment,
 } from '../rollback.js';
 import { secretNameBagFor } from '../masking.js';
-import type { KeptCreatesRun } from '../../rollback-executor/kept-creates-run.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { unionOfSecretBags } from '../../secret-redaction.js';
 import { orphanRecordsPrintingBag } from '../../secret-name-needles.js';
@@ -124,7 +123,6 @@ export async function rollbackFailedDeploy(
   let rollbackRemainingFailedOps: FailedOperation[] = failedOperations;
   let rollbackRevisionMoves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined;
   let rollbackRegeneratedSecrets: ReadonlySet<string> | undefined;
-  let rollbackKeptCreates: KeptCreatesRun | undefined;
   let rollbackSteps: RollbackStepSaves | undefined;
   const postRollbackState = (): StackState =>
     postRollbackStateOf(
@@ -351,7 +349,6 @@ export async function rollbackFailedDeploy(
     rollbackRemainingFailedOps = rollbackResult.remainingFailedOps;
     rollbackRevisionMoves = rollbackResult.revisionMoves;
     rollbackRegeneratedSecrets = rollbackResult.regeneratedSecrets;
-    rollbackKeptCreates = rollbackResult.keptCreates;
   }
 
   // Only once every reader is back: one left forward may still return to an earlier version.
@@ -398,8 +395,7 @@ export async function rollbackFailedDeploy(
           initialDeploy,
           rollbackRevisionMoves,
           ownRunMarked,
-          rollbackRegeneratedSecrets,
-          rollbackKeptCreates
+          rollbackRegeneratedSecrets
         )
       );
     }
@@ -430,8 +426,7 @@ export async function rollbackFailedDeploy(
             initialDeploy,
             rollbackRevisionMoves,
             ownRunMarked,
-            rollbackRegeneratedSecrets,
-            rollbackKeptCreates
+            rollbackRegeneratedSecrets
           )
         );
       }
