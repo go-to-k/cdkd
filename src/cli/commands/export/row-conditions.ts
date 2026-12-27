@@ -10,7 +10,7 @@ import { type RecordedSecretValues } from '../../../deployment/secret-redaction/
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { isSsmParameterType } from '../../../utils/parameter-types.js';
-import { unknownConditionNames } from '../diff-recursive/parameters-conditions.js';
+import { unknownConditionNames } from '../../../deployment/unknown-conditions.js';
 
 function plainRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

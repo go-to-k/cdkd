@@ -57,6 +57,11 @@ const ROUTES: Readonly<Record<string, { route: Route; calls: number; why: string
     calls: 1,
     why: "import's outputs pass",
   },
+  'src/cli/commands/export/row-conditions.ts': {
+    route: 'evaluates',
+    calls: 1,
+    why: 'export adopts what an earlier deploy left in AWS',
+  },
   'src/deployment/nested-unsent-references.ts': {
     route: 'evaluates',
     calls: 1,
