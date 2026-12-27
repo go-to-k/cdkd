@@ -5,7 +5,12 @@ import {
   secretReferencesConsumedBy,
 } from './consumed-references.js';
 import { dynamicReferenceSpans, dynamicReferenceTokens } from './redact-path/reference-tokens.js';
-import { SECRET_MASK, resolvedPlaintextOf, type RecordedSecretValues } from './pairs.js';
+import {
+  SECRET_MASK,
+  isTrimmedAlias,
+  resolvedPlaintextOf,
+  type RecordedSecretValues,
+} from './pairs.js';
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import {
   isMarkedCoordinate,
@@ -206,7 +211,10 @@ export function flattenDerivedSecretText<T>(value: T, secrets: RecordedSecretVal
   // before comparing.
   const plaintextOf = new Map<string, string>();
   for (const [plaintext, expression] of secrets) {
-    if (expression !== SECRET_MASK) plaintextOf.set(expression, plaintext);
+    // A trimmed alias names the same expression: render it back to the plaintext it stands for.
+    if (expression !== SECRET_MASK && !isTrimmedAlias(secrets, plaintext, expression)) {
+      plaintextOf.set(expression, plaintext);
+    }
   }
   const rendered = (leaf: string): string => {
     let out = '';

@@ -121,7 +121,8 @@ describe('Conditions see the trimmed value (#9406)', () => {
       SecretSet: true,
       Inner: true,
     });
-    expect(parameters['Stage']).toBe(p.pad('prod'));
+    // A property receives the trimmed text too (#9422).
+    expect(parameters['Stage']).toBe('prod');
   });
 
   it('a Unicode space CloudFormation keeps still decides a condition false', async () => {

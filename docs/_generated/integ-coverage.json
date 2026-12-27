@@ -9647,6 +9647,7 @@
       "resourceType": "AWS::IAM::ManagedPolicy",
       "integs": [
         "cc-to-sdk-reroute-common-types",
+        "conditions-and-if",
         "declared-default-in-place",
         "diff-prefix-migration",
         "drift-revert",
@@ -9675,6 +9676,9 @@
         "cc-to-sdk-reroute-common-types": [
           "l1",
           "literal"
+        ],
+        "conditions-and-if": [
+          "l1"
         ],
         "declared-default-in-place": [
           "l1"

@@ -182,6 +182,14 @@ if [ "${OR_TAG}" != "yes" ]; then
 fi
 echo "    OK: Fn::Or condition branch reached AWS == 'yes'"
 
+PADDED_POLICY_ARN=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
+  | jq -r '.outputs.PaddedPolicyArn // empty')
+if [ -z "${PADDED_POLICY_ARN}" ]; then
+  echo "FAIL: could not resolve PaddedPolicyArn from cdkd state output" >&2
+  exit 1
+fi
+echo "    OK: PaddedPolicy created with a literal padded Description (${PADDED_POLICY_ARN})"
+
 echo ""
 echo "==> Phase 2: redeploy with -c tier=basic (conditions flip)"
 node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -196,6 +204,18 @@ if [ "${LABEL}" != "tier-is-basic" ]; then
   exit 1
 fi
 echo "    OK: Fn::If property branch flipped on AWS == 'tier-is-basic'"
+
+PHASE2_POLICY_ARN=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
+  | jq -r '.outputs.PaddedPolicyArn // empty')
+if [ "${PHASE2_POLICY_ARN}" != "${PADDED_POLICY_ARN}" ]; then
+  echo "FAIL: PaddedPolicy was replaced (${PADDED_POLICY_ARN} -> ${PHASE2_POLICY_ARN}): its create-only Description now comes from a parameter whose Default is the same padded text, which an untrimmed binding gives unchanged (go-to-k/cdkd#9422)" >&2
+  exit 1
+fi
+if gone_probe aws iam get-policy --policy-arn "${PADDED_POLICY_ARN}"; then
+  echo "FAIL: PaddedPolicy ${PADDED_POLICY_ARN} is gone after phase 2 (go-to-k/cdkd#9422)" >&2
+  exit 1
+fi
+echo "    OK: PaddedPolicy kept its physical id when its padded Description moved to a parameter"
 
 JOINED=$(ssm_value "${JOINED_TIER_PARAM}")
 if [ "${JOINED}" != "tier,end" ]; then
@@ -267,6 +287,27 @@ fi
 echo "    OK: unchanged basic redeploy is a no-op"
 
 echo ""
+echo "==> Phase 2c: a real change of the padded Description reaches AWS trimmed (go-to-k/cdkd#9422)"
+node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  -c tier=basic \
+  -c description=other \
+  --yes
+CHANGED_POLICY_ARN=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null \
+  | jq -r '.outputs.PaddedPolicyArn // empty')
+if [ -z "${CHANGED_POLICY_ARN}" ]; then
+  echo "FAIL: could not resolve PaddedPolicyArn after the Description change" >&2
+  exit 1
+fi
+CHANGED_DESCRIPTION=$(aws iam get-policy --policy-arn "${CHANGED_POLICY_ARN}" --query 'Policy.Description' --output text)
+if [ "${CHANGED_DESCRIPTION}" != "other" ]; then
+  echo "FAIL: PaddedPolicy Description is '${CHANGED_DESCRIPTION}', expected 'other': a parameter Default '  other\\t\\n' binds trimmed, as CloudFormation does (go-to-k/cdkd#9422)" >&2
+  exit 1
+fi
+echo "    OK: a changed padded Default reached AWS trimmed (${CHANGED_POLICY_ARN})"
+
+echo ""
 echo "==> Phase 3: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" \
@@ -284,6 +325,8 @@ fi
 for padded in "${PADDED_ONLY_PARAM}"; do
   assert_gone "SSM parameter '${padded}' still exists after destroy" aws ssm get-parameter --name "${padded}" --region "${REGION}"
 done
+assert_gone "IAM policy '${PADDED_POLICY_ARN}' still exists after destroy" aws iam get-policy --policy-arn "${PADDED_POLICY_ARN}"
+assert_gone "IAM policy '${CHANGED_POLICY_ARN}' still exists after destroy" aws iam get-policy --policy-arn "${CHANGED_POLICY_ARN}"
 assert_gone "SNS topic '${TOPIC_ARN}' still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 echo "    OK: all AWS resources gone after destroy"
 

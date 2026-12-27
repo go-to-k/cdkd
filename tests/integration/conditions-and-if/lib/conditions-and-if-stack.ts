@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as sns from 'aws-cdk-lib/aws-sns';
+import * as iam from 'aws-cdk-lib/aws-iam';
 
 export class ConditionsAndIfStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -94,6 +95,26 @@ export class ConditionsAndIfStack extends cdk.Stack {
       value: 'present-when-trimmed',
     });
     paddedOnlyParam.cfnOptions.condition = isPaddedPremium;
+
+    // #9422: a record an earlier cdkd wrote holds a property built from a padded parameter untrimmed.
+    // Premium deploys that value as a literal, basic builds it from the parameter: the value an
+    // untrimmed binding gives did not change, so the create-only Description replaces nothing.
+    const paddedDescription = '  cdkd padded policy\t\n';
+    // `-c description=<text>` really changes the value: it then reaches AWS trimmed.
+    const descriptionFromContext = this.node.tryGetContext('description') as string | undefined;
+    const descriptionParam = new cdk.CfnParameter(this, 'PaddedDescription', {
+      type: 'String',
+      default:
+        descriptionFromContext === undefined ? paddedDescription : `  ${descriptionFromContext}\t\n`,
+    });
+    const paddedPolicy = new iam.CfnManagedPolicy(this, 'PaddedPolicy', {
+      description: tierFromContext === 'premium' ? paddedDescription : descriptionParam.valueAsString,
+      policyDocument: {
+        Version: '2012-10-17',
+        Statement: [{ Effect: 'Allow', Action: 'sns:ListTopics', Resource: '*' }],
+      },
+    });
+    new cdk.CfnOutput(this, 'PaddedPolicyArn', { value: paddedPolicy.ref });
 
     const topic = new sns.CfnTopic(this, 'NotificationTopic', {
       displayName: cdk.Fn.conditionIf(

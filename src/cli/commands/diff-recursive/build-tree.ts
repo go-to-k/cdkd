@@ -81,6 +81,7 @@ import type {
   PassedInputs,
   CcRouteUnavailableReason,
   StackDiffResult,
+  BoundForChildren,
   EarlierInputs,
   SecretTokensByParameter,
   NodePreflight,
@@ -199,6 +200,7 @@ export async function buildDiffTree(args: {
   refusalRecovery?: LockRecoveryContext;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
   earlier?: EarlierInputs;
+  untrimmed?: { parameters: Record<string, unknown> };
   inheritedInputs?: PassedInputs | undefined;
   inheritedSecretTokens?: SecretTokensByParameter;
   stackTags?: Readonly<Record<string, string>>;
@@ -251,6 +253,7 @@ export async function buildDiffTree(args: {
     refusalRecovery,
     inheritedReferenceProvenance,
     earlier,
+    untrimmed,
     inheritedInputs,
     inheritedSecretTokens,
     stackTags,
@@ -387,6 +390,7 @@ export async function buildDiffTree(args: {
             ),
           }),
           ...(earlier && { earlier }),
+          ...(untrimmed && { untrimmed }),
           ...(inheritedInputs && { inheritedInputs }),
           ...(inheritedSecretTokens && { inheritedSecretTokens }),
           ...(attributeHealer && { attributeHealer }),
@@ -666,10 +670,9 @@ export async function buildDiffTree(args: {
         inheritedProvenance: inheritedReferenceProvenance,
       }
     );
-    const childEarlier =
-      stackDiff.earlier &&
-      (await withLogMuted(async (): Promise<EarlierInputs> => {
-        const bound = await stackDiff.earlier!();
+    const childPassFor = (bind: () => Promise<BoundForChildren>, asEarlier?: true) =>
+      withLogMuted(async (): Promise<EarlierInputs> => {
+        const bound = await bind();
         const unresolved = new Set<string>();
         const tokens = new Map<string, ReadonlySet<string>>();
         const passed = await underPassedSecretNeedles(() =>
@@ -693,7 +696,7 @@ export async function buildDiffTree(args: {
             { inherited: earlier?.inheritedSecretTokens ?? inheritedSecretTokens, child: tokens },
             crossStackPreview,
             undefined,
-            true,
+            asEarlier,
             previewedSsm
           )
         );
@@ -703,7 +706,11 @@ export async function buildDiffTree(args: {
           inheritedSecretTokens: tokens,
           ...(recordedRowProvenance && { inheritedReferenceProvenance: recordedRowProvenance }),
         };
-      }));
+      });
+    const childEarlier = stackDiff.earlier && (await childPassFor(stackDiff.earlier, true));
+    const childUntrimmed = stackDiff.untrimmed && {
+      parameters: (await childPassFor(stackDiff.untrimmed)).parameters,
+    };
     const childInputs = await stackDiff.passedInputs?.(resource.Properties?.['Parameters']);
     // Unpruned: a condition this diff settles as false may hold on deploy.
     const rowsBesideMayWriteSsm = templatesMayWriteSsm(() => [
@@ -792,6 +799,7 @@ export async function buildDiffTree(args: {
         ...(refusalRecovery && { refusalRecovery }),
         ...(childReferenceProvenance && { inheritedReferenceProvenance: childReferenceProvenance }),
         ...(childEarlier && { earlier: childEarlier }),
+        ...(childUntrimmed && { untrimmed: childUntrimmed }),
         inheritedInputs: childInputs,
         ...(childSecretTokens.size > 0 && { inheritedSecretTokens: childSecretTokens }),
         stackTags: stackDiff.childStackTags?.get(logicalId) ?? childStackTags(stackTags, {}),

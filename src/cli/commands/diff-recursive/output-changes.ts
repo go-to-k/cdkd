@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+import { sameAroundPadding } from '../../../deployment/padded-comparison.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, StackState } from '../../../types/state.js';
 import type { DiffCalculator } from '../../../analyzer/diff-calculator.js';
@@ -38,6 +40,7 @@ export async function previewOutputChanges({
   everyConditionKnown,
   diffCalculator,
   stackName,
+  untrimmedResolve,
 }: {
   outputsDigestSource: CloudFormationTemplate;
   currentState: StackState;
@@ -59,6 +62,8 @@ export async function previewOutputChanges({
   everyConditionKnown: boolean;
   diffCalculator: DiffCalculator;
   stackName: string;
+  /** The resolution with the untrimmed bindings, where one was padded: as the deploy keeps an output. */
+  untrimmedResolve?: (value: unknown) => Promise<unknown>;
 }) {
   // Must be decided after `changes`: an output referencing a resource being changed must not bind
   // to the skipped record.
@@ -104,6 +109,32 @@ export async function previewOutputChanges({
     },
     heldVersionSources(stateForDiff.resources)
   );
+  // An output an untrimmed binding gives as recorded is kept, as the deploy keeps it.
+  if (untrimmedResolve !== undefined) {
+    const kept: string[] = [];
+    for (const [name, definition] of Object.entries(effectiveTemplate.Outputs ?? {})) {
+      const stored = currentState.outputs?.[name];
+      const now = resolved.outputs[name];
+      if (stored === undefined || now === undefined || isDeepStrictEqual(stored, now)) continue;
+      const bound = await untrimmedResolve(
+        structuredClone((definition as { Value?: unknown } | undefined)?.Value)
+      ).catch(() => undefined);
+      if (isDeepStrictEqual(bound, stored) && sameAroundPadding(bound, now)) {
+        resolved.outputs[name] = stored;
+        kept.push(name);
+      }
+    }
+    // An export alias carries its output's value: the alias of a kept output is kept with it.
+    for (const name of kept) {
+      const exported = (effectiveTemplate.Outputs?.[name] as { Export?: { Name?: unknown } })
+        ?.Export?.Name;
+      if (exported === undefined) continue;
+      const alias = await resolveFn(structuredClone(exported)).catch(() => undefined);
+      if (typeof alias !== 'string' || !resolved.exportNames.has(alias)) continue;
+      const stored = currentState.outputs?.[alias];
+      if (isDeepStrictEqual(stored, currentState.outputs?.[name])) resolved.outputs[alias] = stored;
+    }
+  }
   const templateHasSecretReference =
     resolved.templateHasSecretReference ||
     inheritSecretBearingTemplate === true ||

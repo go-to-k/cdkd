@@ -8,6 +8,12 @@ import { withSharedDrainBudget } from '../drain-budget.js';
 import { recordAssumedConditions } from '../assumed-conditions.js';
 import { conditionParameterValues, heldParameterTexts } from '../scalar-spelling.js';
 import {
+  type Padding,
+  paddingOfText,
+  recordPaddedBindings,
+  untrimmedValues,
+} from '../untrimmed-bindings.js';
+import {
   boundParameterText,
   ssmResolvedValueType,
   ssmTypeRefusal,
@@ -50,6 +56,8 @@ export async function resolveParameters(
     hidden?: ReadonlySet<string>;
     /** Binds what an earlier cdkd sent for a SecureString: for a caller that sends nothing new. */
     asDeployed?: true;
+    /** Binds each text as given, untrimmed, as every cdkd before #9422 did. */
+    asGiven?: true;
   }
 ): Promise<Record<string, unknown>> {
   const inheritedSecrets = options?.inheritedSecrets;
@@ -78,6 +86,15 @@ export async function resolveParameters(
   }
 
   let referencedNames: Set<string> | undefined;
+  const padding = new Map<string, Padding>();
+  const noteTrim = (name: string, given: unknown): void => {
+    // A Number's text is padded too: only a text value takes the padding back.
+    const bound = parameters[name];
+    if (typeof given !== 'string' || (typeof bound !== 'string' && typeof bound !== 'number'))
+      return;
+    const padded = paddingOfText(given);
+    if (padded !== undefined) padding.set(name, padded);
+  };
 
   for (const [name, definition] of Object.entries(templateParameters)) {
     const paramDef = definition as ParameterDefinition;
@@ -95,6 +112,7 @@ export async function resolveParameters(
       if (userValue !== undefined) {
         refuseCoercedInheritedSecret(resolver, name, paramDef, userValue, inheritedSecrets);
         parameters[name] = resolver.coerceParameterValue(userValue, paramDef.Type);
+        noteTrim(name, userValue);
         resolver.logger.debug(
           `Parameter ${maskInherited(name)}: using user-provided value ${logOperand(
             resolver,
@@ -166,8 +184,9 @@ export async function resolveParameters(
         const resolvedType = ssmResolvedValueType(paramDef.Type);
         parameters[name] =
           resolvedType === undefined
-            ? resolved
+            ? boundParameterText(resolved)
             : resolver.coerceParameterValue(resolved, resolvedType);
+        noteTrim(name, resolved);
         resolver.logger.debug(
           `Parameter ${maskInherited(name)}: resolved SSM value ${logOperand(
             resolver,
@@ -180,6 +199,7 @@ export async function resolveParameters(
       }
 
       parameters[name] = coerceParameterDefault(paramDef.Default, paramDef.Type);
+      noteTrim(name, paramDef.Default);
       resolver.logger.debug(
         `Parameter ${maskInherited(name)}: using default value ${logOperand(
           resolver,
@@ -192,12 +212,16 @@ export async function resolveParameters(
     }
   }
 
-  return parameters;
+  if (options?.asGiven !== true) {
+    recordPaddedBindings(parameters, padding);
+    return parameters;
+  }
+  return untrimmedValues(parameters, padding);
 }
 
 /**
- * CloudFormation decides Conditions over the trimmed text of a parameter value. Only the condition
- * scope trims: a property still receives the value as given.
+ * CloudFormation decides Conditions over the trimmed text of a parameter value, a supplied text a
+ * condition reads as written included.
  */
 function trimmedTexts(
   template: CloudFormationTemplate,

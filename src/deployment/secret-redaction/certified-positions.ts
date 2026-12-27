@@ -1,4 +1,4 @@
-import { type RecordedSecretValues, CONFLICTING_PLAINTEXT } from './pairs.js';
+import { type RecordedSecretValues, CONFLICTING_PLAINTEXT, isTrimmedAlias } from './pairs.js';
 import {
   type CrossStackAssociation,
   crossStackSourceKey,
@@ -13,6 +13,7 @@ import { redactForState } from './context.js';
 export function plaintextIndexOf(secrets: RecordedSecretValues): Map<string, string | symbol> {
   const plaintextOf = new Map<string, string | symbol>();
   for (const [plaintext, expression] of secrets) {
+    if (isTrimmedAlias(secrets, plaintext, expression)) continue;
     plaintextOf.set(expression, plaintextOf.has(expression) ? CONFLICTING_PLAINTEXT : plaintext);
   }
   return plaintextOf;

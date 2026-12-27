@@ -60,6 +60,9 @@ import {
 } from './preview-record-heals.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earlier-comparison.js';
+import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
+import { paddingBetween } from '../../../deployment/padded-comparison.js';
+import { asLoadedOf, comparedAroundPadding, macPaddingOf, reuseOf } from './untrimmed-binding.js';
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
@@ -125,6 +128,8 @@ export async function computeStackDiff(
   // Only those are compared twice: the second one reads no producer again.
   const comparesTwice =
     options.earlier !== undefined ||
+    options.untrimmed !== undefined ||
+    mayBindPadded(template, options.parameters) ||
     valueMentionsDynamicReference([options.parameters, template.Parameters, template.Mappings]);
   return (await stackDiffOf(
     loadedState,
@@ -152,7 +157,8 @@ async function stackDiffOf(
   stateBackend: S3StateBackend,
   diffCalculator: DiffCalculator,
   options: ComputeStackDiffOptions,
-  asEarlier?: BoundInputs
+  asEarlier?: BoundInputs,
+  referenceText: 'as-sent' | 'resolved' = 'as-sent'
 ): Promise<StackDiffResult | EarlierStackDiff> {
   const {
     parameters,
@@ -226,7 +232,9 @@ async function stackDiffOf(
 
   const bindWith = (
     values: Record<string, unknown> | undefined,
-    deployBinds = deployRunsPreflight({ ...options, ssmNameHeal })
+    deployBinds = deployRunsPreflight({ ...options, ssmNameHeal }),
+    asGiven?: true,
+    reuse?: Parameters<typeof bindParametersAndConditions>[0]['reuse']
   ): Promise<BoundInputs> =>
     bindParametersAndConditions({
       template,
@@ -243,6 +251,8 @@ async function stackDiffOf(
       attributeHealer,
       deployBinds,
       mayWriteSsm,
+      ...(asGiven && { asGiven }),
+      ...(reuse && { reuse }),
     });
   const {
     refusals: bindingRefusals,
@@ -255,6 +265,8 @@ async function stackDiffOf(
     trustedConditions,
     stillUnknown,
     unsettledConditions,
+    padded,
+    padding,
   } = asEarlier ?? (await bindWith(options.parameters));
 
   const ssmFed = ssmFedParameters(template, parameters, previewedSsm);
@@ -297,7 +309,7 @@ async function stackDiffOf(
   const scalarConversion = diffScalarConversion(
     [diffSecrets, inheritedSecrets, splitPieces, derivedNames],
     template,
-    { parameters, conditions, unknown: stillUnknown }
+    { parameters, conditions, unknown: stillUnknown, asGiven: asEarlier !== undefined }
   );
   recordNoEchoParameterNeedles(template, mergedParameters, diffSecrets, splitPieces);
   // Judge with this pre-walk copy: the resolver later adds `Fn::Split` fragments to `diffSecrets`,
@@ -397,7 +409,7 @@ async function stackDiffOf(
         // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
         // resolving would print plaintext.
         skipDynamicReferences: true,
-        ...(asEarlier && { keepHeldText: 'as-sent' as const }),
+        ...(asEarlier && referenceText === 'as-sent' && { keepHeldText: 'as-sent' as const }),
         ...(attributeHealer && { attributeHealer }),
       };
       try {
@@ -444,6 +456,21 @@ async function stackDiffOf(
     resolveFn,
     readLiveDbInstanceZone
   );
+  const untrimmedParameters = { ...parameters, ...options.untrimmed?.parameters };
+  const reuse = reuseOf(
+    mergedParameters,
+    template,
+    padding,
+    options.untrimmed,
+    parameters,
+    unboundParameterNames
+  );
+  const untrimmedBinding =
+    asEarlier === undefined && (padded || options.untrimmed !== undefined)
+      ? once(() => withLogMuted(() => bindWith(untrimmedParameters, false, true, reuse)))
+      : undefined;
+  // What an earlier cdkd sent was built from the untrimmed texts.
+  const asBound = untrimmedBinding && (await untrimmedBinding()).mergedParameters;
   const stateForDiff = asEarlier
     ? loadedForDiff
     : await previewUnsentReferenceHeal(loadedForDiff, {
@@ -452,6 +479,20 @@ async function stackDiffOf(
         parameters: mergedParameters,
         conditions,
         resolve: resolveFn,
+        ...(asBound && {
+          untrimmed: {
+            resolve: resolveRecordingInto(
+              diffSecrets,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              asBound
+            ),
+            parameters: asBound,
+          },
+        }),
         compareProperties: comparingQuietly(diffCalculator),
         ...handedDownInputs(options, secretStandInTokens, inheritedForResolver),
         inheritedProvenance: options.inheritedReferenceProvenance,
@@ -461,7 +502,9 @@ async function stackDiffOf(
     asEarlier === undefined &&
     (options.earlier !== undefined ||
       valueMentionsDynamicReference([mergedParameters, effectiveTemplate.Mappings]))
-      ? once(() => withLogMuted(() => bindWith(options.earlier?.parameters ?? parameters, false)))
+      ? once(() =>
+          withLogMuted(() => bindWith(options.earlier?.parameters ?? parameters, false, true))
+        )
       : undefined;
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;
@@ -520,7 +563,7 @@ async function stackDiffOf(
         ...(Object.keys(classified.bound).length > 0 && { parameters: classified.bound }),
         ...(conditions && Object.keys(conditions).length > 0 && { conditions }),
         skipDynamicReferences: true,
-        ...(asEarlier && { keepHeldText: 'as-sent' as const }),
+        ...(asEarlier && referenceText === 'as-sent' && { keepHeldText: 'as-sent' as const }),
         ...(crossStackPreview && { crossStackPreview }),
         staleAttributeHeal: { phase: 'probe' },
       });
@@ -528,7 +571,8 @@ async function stackDiffOf(
     },
   };
   if (nestedChild) {
-    if (!asEarlier && options.inheritedInputs !== undefined)
+    // The untrimmed comparison judges masked inputs as this one does.
+    if ((!asEarlier || referenceText === 'resolved') && options.inheritedInputs !== undefined)
       maskedInputs.readsOtherInputs = (record, key, properties) =>
         readsOtherInputs(record, key, inputFingerprinter(properties, inputSources));
   } else {
@@ -615,16 +659,39 @@ async function stackDiffOf(
     );
     return run as EarlierStackDiff;
   });
+  const untrimmedDiff = once(async () => {
+    const run = await withLogMuted(async () =>
+      stackDiffOf(
+        // The records as this diff's heal left them, as the deploy compares them.
+        structuredClone(stateForDiff),
+        template,
+        region,
+        stackName,
+        stateBackend,
+        withoutWarnings(diffCalculator),
+        { ...asLoadedOf(options), parameters: untrimmedParameters },
+        await untrimmedBinding!(),
+        'resolved'
+      )
+    );
+    return (run as EarlierStackDiff).changes;
+  });
+  const compareAround = (forced: ReadonlySet<string> | undefined, calculator: DiffCalculator) =>
+    comparedAroundPadding(
+      untrimmedBinding && untrimmedDiff,
+      () => compareWith(forced, calculator),
+      paddingBetween(asBound, mergedParameters)
+    );
   const diffWith = (forcedReplacements: ReadonlySet<string> | undefined, quiet?: boolean) => {
     const calculator = quiet === true ? withoutWarnings(diffCalculator) : diffCalculator;
-    if (earlierBinding === undefined) return compareWith(forcedReplacements, calculator);
+    if (earlierBinding === undefined) return compareAround(forcedReplacements, calculator);
     return changesSinceEarlier({
       resources: stateForDiff.resources,
       template: effectiveTemplate,
       conditions,
       earlier: async () => (await earlierDiff()).changes,
       calculator,
-      now: (one) => compareWith(forcedReplacements, one),
+      now: (one) => compareAround(forcedReplacements, one),
       resolve: resolveFn,
       asSent: async (node) => (await earlierDiff()).resolve(node),
       sources: inputSources,
@@ -675,6 +742,7 @@ async function stackDiffOf(
       ...(knownConditions !== undefined && { conditions: knownConditions }),
     },
     nestedChild: inheritedSecrets !== undefined || inheritedNoEchoParameters !== undefined,
+    untrimmed: macPaddingOf(padding, options.untrimmed?.parameters, mergedParameters),
     stackName,
     region,
     stackInstanceId: stateForDiff.stackInstanceId,
@@ -760,6 +828,17 @@ async function stackDiffOf(
       parameters,
       resolveFn,
       resolveInto: (bag) => resolveRecordingInto(bag, diffSecrets),
+      ...(asBound && {
+        untrimmedResolve: resolveRecordingInto(
+          new Map(),
+          diffSecrets,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          asBound
+        ),
+      }),
       conditions,
       knownConditions,
       outputsPassSecrets,
@@ -889,6 +968,7 @@ async function stackDiffOf(
     namingSecretsFor: noEchoJudge,
     resolvedParameters: mergedParameters,
     ...(earlierBinding && { earlier: earlierBinding }),
+    ...(untrimmedBinding && { untrimmed: untrimmedBinding }),
     conditions,
     knownConditions,
     settledConditions,

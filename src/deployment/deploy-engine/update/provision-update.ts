@@ -43,7 +43,7 @@ import {
   keyOrderFreeJson,
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
-import { earlierSentOf } from '../earlier-run.js';
+import { liveHoldsSentTextOf } from '../earlier-run.js';
 import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
 import {
   unrecordedReferencesNote,
@@ -351,33 +351,14 @@ export async function provisionUpdate(
   // Never sent, so keep the previous NoEcho MAC: each MAC must describe what was last sent.
   const keepMac = keptNoEchoMacSink(engine, logicalId, parameterCreateOnlyPaths);
   for (const key of parameterCreateOnlyPaths) keepMac(key);
-  const earlierText = new Map<string, Promise<unknown>>();
   /** Whether AWS holds what an earlier cdkd sent for today's template: a reference as text. */
-  const liveHoldsReferenceText = async (
-    live: Record<string, unknown>,
-    key: string,
-    leaves: Parameters<typeof liveHoldsFreshLeaves>[3]
-  ): Promise<boolean> => {
-    if (engine.earlier === undefined) return false;
-    if (!earlierText.has(key)) {
-      earlierText.set(
-        key,
-        earlierSentOf(engine.earlier, stateResources, stackName, desiredProps[key]).catch(
-          () => undefined
-        )
-      );
-    }
-    const sent = await earlierText.get(key);
-    return (
-      sent !== undefined &&
-      liveHoldsFreshLeaves(
-        live,
-        resolved,
-        key,
-        leaves.map((leaf) => ({ ...leaf, plaintext: valueAtCoordinate(sent, leaf.path) }))
-      )
-    );
-  };
+  const liveHoldsReferenceText = liveHoldsSentTextOf(engine.earlier, {
+    resources: stateResources,
+    stackName,
+    desiredProps,
+    resolved,
+    untrimmed: engine.untrimmed,
+  });
   const createOnlyInputs = {
     engine,
     logicalId,
