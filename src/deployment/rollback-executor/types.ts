@@ -119,7 +119,7 @@ export interface FailedOperation {
   /** AWS accepted a write of this UPDATE, and no unsettled mark says which keys it reached. */
   acceptedWrite?: true | undefined;
   /**
-   * An SDK provider made the UPDATE, which never removes its resource, so a missing one was deleted
+   * An SDK provider made the UPDATE and sent no delete of its resource, so a missing one was deleted
    * outside cdkd. `provisionedBy` is the record's route, not always the update's. Absent: unknown.
    */
   updatedViaSdk?: true | undefined;
