@@ -473,7 +473,7 @@ describe('a result computed or looked up from a masked operand prints none of it
       true
     );
     expect(result.value).toEqual({ B: 'kept' });
-    expect(result.lines.some((line) => line.startsWith('Resolved Fn::FindInMap:'))).toBe(true);
+    expect(result.lines).toContain('Resolved Fn::FindInMap: D.absent.k resolved to {"Ref":"AWS::NoValue"}');
   });
 
   it('a FindInMap default read from a NoEcho value prints masked with no secret bag', async () => {
