@@ -404,4 +404,66 @@ describe('a result computed or looked up from a masked operand prints none of it
     expect(text).toContain('Resolved Fn::Join: x-public');
     expect(text).not.toContain('item17');
   });
+
+  const resolveOnce = async (
+    node: unknown,
+    parameters: Record<string, string>,
+    mappings: Record<string, unknown>,
+    bag: boolean
+  ): Promise<Run> => {
+    lines.length = 0;
+    resetAccountInfoCache();
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const value = await resolver.resolve(node, {
+      template: {
+        Parameters: {
+          S: { Type: 'String', NoEcho: true },
+          L: { Type: 'String', NoEcho: true },
+        },
+        Mappings: mappings,
+        Resources: {},
+      } as unknown as CloudFormationTemplate,
+      resources: {},
+      parameters,
+      ...(bag && { recordedSecretValues: new Map() }),
+    } as never);
+    return { lines: [...lines], value };
+  };
+
+  it('a FindInMap default of AWS::NoValue drops the property', async () => {
+    const result = await resolveOnce(
+      {
+        A: { 'Fn::FindInMap': ['D', 'absent', 'k', { DefaultValue: { Ref: 'AWS::NoValue' } }] },
+        B: 'kept',
+      },
+      { S: 'x', L: 'x' },
+      { D: { present: { k: 'v' } } },
+      true
+    );
+    expect(result.value).toEqual({ B: 'kept' });
+    expect(result.lines.some((line) => line.startsWith('Resolved Fn::FindInMap:'))).toBe(true);
+  });
+
+  it('a FindInMap default read from a NoEcho value prints masked with no secret bag', async () => {
+    const result = await resolveOnce(
+      { 'Fn::FindInMap': ['D', 'absent', 'k', { DefaultValue: { Ref: 'L' } }] },
+      { S: 'x', L: 'default-secret-text' },
+      { D: { present: { k: 'v' } } },
+      false
+    );
+    expect(result.value).toBe('default-secret-text');
+    expect(result.lines.join('\n')).not.toContain('default-secret-text');
+  });
+
+  it('a piece spelled as the mask text still taints its lookup', async () => {
+    const node = {
+      'Fn::FindInMap': ['M', { 'Fn::Select': [0, { 'Fn::Split': ['-', { Ref: 'S' }] }] }, 'k'],
+    };
+    const mappings = { M: { '***': { k: tag('mask') }, abc: { k: tag('abc') } } };
+    const a = await resolveOnce(node, { S: '***-foo', L: 'x' }, mappings, true);
+    const b = await resolveOnce(node, { S: 'abc-foo', L: 'x' }, mappings, true);
+    expect(a.value).toBe(tag('mask'));
+    expect(b.value).toBe(tag('abc'));
+    expect(b.lines).toEqual(a.lines);
+  });
 });
