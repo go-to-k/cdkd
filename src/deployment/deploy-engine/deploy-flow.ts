@@ -419,6 +419,7 @@ export async function doDeployWithPrefetch(
       stackName,
       region: engine.stackRegion,
       nestedTemplates,
+      conditions,
       readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
       withoutMacs: true,
       compareProperties: comparingQuietly(engine.diffCalculator),

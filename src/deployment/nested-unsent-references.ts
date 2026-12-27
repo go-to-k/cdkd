@@ -17,6 +17,11 @@ import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { getCreateOnlyPropertyPaths } from '../provisioning/create-only-properties.js';
 import { healUnsentReferences } from './unsent-reference-heal.js';
+import {
+  nestedRowParameterReadings,
+  type RowParameterReading,
+  UNKNOWN_PASSED,
+} from './secret-redaction/nested-row-parameters.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
@@ -32,6 +37,8 @@ interface NestedReferenceCheck {
    * which then does what a top-level stack does.
    */
   withoutMacs: boolean;
+  /** This level's condition verdicts, which select the branch of a row's `Fn::If` Parameters. */
+  conditions?: Readonly<Record<string, boolean>> | undefined;
 }
 
 interface LevelCheck extends NestedReferenceCheck {
@@ -69,17 +76,25 @@ async function checkLevel(
       if (declared?.Type !== NESTED_STACK_TYPE || row?.resourceType !== NESTED_STACK_TYPE) return;
       const child = loader(logicalId);
       if (child === undefined || chain.has(child.identity)) return;
-      const given: unknown = declared.Properties?.['Parameters'];
-      const own = ownParameters(
-        child.template,
-        isReadableBag(given) ? Object.keys(given ?? {}) : []
-      );
+      // A block no name can be read from: as if it passed none.
+      const readings = nestedRowParameterReadings(
+        declared.Properties?.['Parameters'],
+        args.conditions
+      ) ?? [{}];
+      const owns = readings.map((reading) => ownParameters(child.template, reading));
       const nested = Object.values(child.template.Resources ?? {}).some(
         (resource) => resource?.Type === NESTED_STACK_TYPE
       );
-      const holds = JSON.stringify([own, child.template.Mappings ?? {}]).includes('{{resolve:');
-      if (!holds && !nested) return;
-      if (!holds && !belowHolds(child.template, child.childTemplate, new Set(chain))) return;
+      const holding = owns.filter((own) =>
+        JSON.stringify([own, child.template.Mappings ?? {}]).includes('{{resolve:')
+      );
+      if (holding.length === 0 && !nested) return;
+      if (
+        holding.length === 0 &&
+        !belowHolds(child.template, child.childTemplate, new Set(chain))
+      ) {
+        return;
+      }
       const stackName = `${args.stackName}~${logicalId}`;
       let state: StackState | null | undefined;
       try {
@@ -88,11 +103,20 @@ async function checkLevel(
         return;
       }
       if (!state || !isReadableBag(state.resources)) return;
-      const level = { ...args, template: child.template, resources: state.resources, stackName };
-      const below =
-        holds &&
-        ((await holdsSentText(level, state, own)) ||
-          (await holdsSentNoEchoText(level, state, own)));
+      // Its own conditions have no verdict from here.
+      const level = {
+        ...args,
+        conditions: undefined,
+        template: child.template,
+        resources: state.resources,
+        stackName,
+      };
+      let below = false;
+      for (const own of holding) {
+        below ||=
+          (await holdsSentText(level, state, own)) ||
+          (await holdsSentNoEchoText(level, state, own));
+      }
       if (
         (below ||
           (await checkLevel(level, child.childTemplate, new Set(chain).add(child.identity))).size >
@@ -127,14 +151,19 @@ function belowHolds(
   });
 }
 
+/** The parameters the check binds: each default, and each literal the row passes in its stead. */
 function ownParameters(
   template: CloudFormationTemplate,
-  given: readonly string[]
+  passed: RowParameterReading
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
-    const { Default: value, Type: type } = (definition ?? {}) as unknown as Record<string, unknown>;
-    if (given.includes(name) || value === undefined || isSsmTyped(type)) continue;
+    const { Default: declared, Type: type } = (definition ?? {}) as unknown as Record<
+      string,
+      unknown
+    >;
+    const value = Object.hasOwn(passed, name) ? passed[name] : declared;
+    if (value === undefined || value === UNKNOWN_PASSED || isSsmTyped(type)) continue;
     // As an earlier cdkd bound it: a text untrimmed.
     const coerced = coerceParameterTypedValue(String(value), String(type));
     out[name] = typeof coerced === 'string' ? String(value) : coerced;
