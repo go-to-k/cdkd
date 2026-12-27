@@ -20,10 +20,6 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
-  'src/deployment/nested-supplied-ssm-keys.ts#sentTexts#holdsMaskLeaf(value)': {
-    count: 1,
-    why: 'go-to-k/cdkd#9468: a masked value the parent row recorded is no text to bind, so a hit only leaves the parameter out of the comparison; it never unmasks, stores or prints a value',
-  },
   'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(declared)': {
     count: 1,
     why: 'a document declared as one text with a mask in it has a secret that no value tells (go-to-k/cdkd#9355); a wrong yes withholds more',
