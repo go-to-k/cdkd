@@ -300,6 +300,19 @@ if [ "${CHILD_SSM_STAGE}" != "${SSM_STAGE_VALUE}" ]; then
 fi
 echo "[verify] step 9c ok: child SsmStageParam=${SSM_STAGE_VALUE}"
 
+echo "[verify] step 9d: the child was imported with the Fn::If branch the deploy took (go-to-k/cdkd#9477)"
+for pair in SizeParam=large-9477 SsmSizeParam=ssm-yes-9477; do
+  key="${pair%%=*}"
+  want="${pair#*=}"
+  got=$(echo "${CHILD_DESC}" | KEY="${key}" python3 -c \
+    'import os, sys, json; p = json.load(sys.stdin)["Stacks"][0].get("Parameters", []); print(",".join(x["ParameterValue"] for x in p if x["ParameterKey"] == os.environ["KEY"]))')
+  if [ "${got}" != "${want}" ]; then
+    echo "[verify] FAIL: child CFn stack ${key}='${got}', expected '${want}', the branch the deploy took"
+    exit 1
+  fi
+done
+echo "[verify] step 9d ok: child SizeParam=large-9477, SsmSizeParam=ssm-yes-9477"
+
 echo "[verify] step 10: assert AWS resources survived the migration (export = no AWS change)"
 aws ssm get-parameter --name "${PARENT_PARAM_NAME}" --region "${REGION}" >/dev/null
 aws ssm get-parameter --name "${CHILD_PARAM_NAME}" --region "${REGION}" >/dev/null
