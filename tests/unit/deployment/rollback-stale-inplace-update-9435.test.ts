@@ -12,6 +12,7 @@ import {
   replayFailedOperations,
   classifyRollbackOp,
   planRollback,
+  planFailedOps,
   type CompletedOperation,
   type FailedOperation,
   type RollbackExecutorContext,
@@ -657,6 +658,197 @@ describe('round 5 (#9435): moved ids, the skip taint and orphaned ids', () => {
       []
     );
     expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+});
+
+describe('round 6 (#9435): kept copies are known, and failed ops honour the skip taint', () => {
+  let provider: {
+    create: ReturnType<typeof vi.fn>;
+    update: ReturnType<typeof vi.fn>;
+    delete: ReturnType<typeof vi.fn>;
+  };
+  let ctx: RollbackExecutorContext;
+  beforeEach(() => {
+    warned.length = 0;
+    provider = {
+      create: vi.fn(async () => ({ physicalId: T_RE, attributes: {} })),
+      update: vi.fn(async (_l: string, physicalId: string) => ({
+        physicalId,
+        wasReplaced: false,
+        attributes: {},
+      })),
+      delete: vi.fn(async () => undefined),
+    };
+    ctx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: {
+        getProviderFor: () => ({ provider, provisionedBy: 'sdk' }),
+      } as unknown as RollbackExecutorContext['providerRegistry'],
+    };
+  });
+  const recreatedFrom = (moves: RevisionMoves, createdId: string): void =>
+    noteRecreatedCopy(moves, {}, { logicalId: 'Z', fromId: T0, createdId, replacedId: 'z-1' }, []);
+  const tainted = (): RevisionMoves => {
+    const moves: RevisionMoves = new Map();
+    replayMovesOf(moves).taint!('T');
+    return moves;
+  };
+
+  it("a failed CREATE's Retain notes the id it left as known", async () => {
+    const failedCreate = {
+      logicalId: 'Kept',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_RE,
+      attemptedProperties: { DisplayName: 'v1' },
+    } as FailedOperation;
+    const state: Record<string, ResourceState> = {
+      Kept: { ...record(T_RE, 'v1'), deletionPolicy: 'Retain' },
+    };
+    const revisionMoves: RevisionMoves = new Map();
+    await replayFailedOperations([failedCreate], state, 'S', ctx, { revisionMoves });
+    expect(provider.delete).not.toHaveBeenCalled();
+    recreatedFrom(revisionMoves, T_RE);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  it("a re-adopt's kept new copy is known", async () => {
+    const readopt: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v2' },
+      previousState: record(T0, 'v1'),
+      wasReplaced: true,
+      oldResourceRetained: true,
+      oldDeletedBeforeCreate: false,
+    };
+    const state: Record<string, ResourceState> = {
+      T: { ...record(T_NEW, 'v2'), updateReplacePolicy: 'Retain' },
+    };
+    const revisionMoves: RevisionMoves = new Map();
+    await replayRollback([readopt], state, 'S', ctx, { revisionMoves });
+    expect(state['T']!.physicalId).toBe(T0);
+    expect(provider.delete).not.toHaveBeenCalled();
+    recreatedFrom(revisionMoves, T_NEW);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  it("a reversal's Retain-kept new copy is known", async () => {
+    const reversal: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v2' },
+      previousState: record(T0, 'v1'),
+      wasReplaced: true,
+      oldResourceRetained: false,
+      oldDeletedBeforeCreate: false,
+    };
+    const state: Record<string, ResourceState> = {
+      T: { ...record(T_NEW, 'v2'), updateReplacePolicy: 'Retain' },
+    };
+    const revisionMoves: RevisionMoves = new Map();
+    await replayRollback([reversal], state, 'S', ctx, { revisionMoves });
+    expect(state['T']!.physicalId).toBe(T_RE);
+    expect(provider.delete).not.toHaveBeenCalled();
+    ownedMovesOf(revisionMoves).clear();
+    recreatedFrom(revisionMoves, T_NEW);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  it('a CREATE --orphan lets go is known', async () => {
+    const create: CompletedOperation = {
+      logicalId: 'Kept',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_RE,
+      properties: { DisplayName: 'v1' },
+    };
+    const revisionMoves: RevisionMoves = new Map();
+    await replayRollback([create], { Kept: record(T_RE, 'v1') }, 'S', ctx, {
+      revisionMoves,
+      orphanLogicalIds: new Set(['Kept']),
+    });
+    expect(provider.delete).not.toHaveBeenCalled();
+    recreatedFrom(revisionMoves, T_RE);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  it('after a newer skip, an older failed CREATE on the record id is not deleted', async () => {
+    const failedCreate = {
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_RE,
+      attemptedProperties: { DisplayName: 'v1' },
+    } as FailedOperation;
+    const state: Record<string, ResourceState> = { T: record(T_RE, 'v1') };
+    const outcome = await replayFailedOperations([failedCreate], state, 'S', ctx, {
+      revisionMoves: tainted(),
+    });
+    expect(provider.delete).not.toHaveBeenCalled();
+    expect(state['T']!.physicalId).toBe(T_RE);
+    expect(outcome.skipped).toBe(1);
+    expect(warned.some((l) => l.includes('an earlier skip left it on a state'))).toBe(true);
+    await replayFailedOperations([failedCreate], state, 'S', ctx, { revisionMoves: new Map() });
+    expect(provider.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it('after a newer skip, an older failed delete-first replacement does not re-create', async () => {
+    const failed = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T0,
+      previousState: record(T0, 'v1'),
+      oldDeletedBeforeCreate: true,
+      attemptedProperties: { DisplayName: 'v2' },
+    } as FailedOperation;
+    const state: Record<string, ResourceState> = { T: record(T0, 'v1') };
+    await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves: tainted() });
+    expect(provider.create).not.toHaveBeenCalled();
+    expect(state['T']!.physicalId).toBe(T0);
+  });
+
+  it('after a newer skip, a failed UPDATE is not force-reverted', async () => {
+    const failed = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_RE,
+      previousState: record(T_RE, 'v1'),
+      attemptedProperties: { DisplayName: 'v2' },
+    } as FailedOperation;
+    const state: Record<string, ResourceState> = { T: record(T_RE, 'v2') };
+    await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves: tainted() });
+    expect(provider.update).not.toHaveBeenCalled();
+    await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves: new Map() });
+    expect(provider.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('the failed-op plan previews the taint as the run does', () => {
+    const failedCreate = {
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_RE,
+      attemptedProperties: { DisplayName: 'v1' },
+    } as FailedOperation;
+    const view: Record<string, ResourceState> = { T: record(T_RE, 'v1') };
+    expect(planFailedOps([failedCreate], view, tainted())[0]!.action).toBe('skip-failed-mismatch');
+    expect(planFailedOps([failedCreate], view)[0]!.action).toBe('delete-failed-create');
   });
 });
 

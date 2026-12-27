@@ -91,6 +91,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     for (const op of [...failedOps.displaced, ...completedOps.displaced]) {
       logger.info(displacedOpLabel(op, segment));
     }
+    addRestoredMoves(moves, segment.restoredMoves);
+    addTainted(moves, segment.taintedLogicalIds);
     const failedToReplay = failedOpsToReplay(
       failedOps.replay,
       options.revertFailed === true,
@@ -99,7 +101,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     if (failedOps.replay.length > 0) {
       if (failedToReplay.length > 0) {
         const failedPlan = await inSegmentScope(segment, () =>
-          recheckFailedPlan(planFailedOps(failedToReplay, planStateView), planStateView, {
+          recheckFailedPlan(planFailedOps(failedToReplay, planStateView, moves), planStateView, {
             providerRegistry,
             region,
             logger,
@@ -134,8 +136,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         );
       }
     }
-    addRestoredMoves(moves, segment.restoredMoves);
-    addTainted(moves, segment.taintedLogicalIds);
     const plan = planRollback(
       completedOps.replay,
       planStateView,
@@ -205,7 +205,9 @@ export async function previewNestedChildRevert(
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
-      const failedPlan = planFailedOps(failed.replay.get(segments[s]!) ?? [], view);
+      addRestoredMoves(ownMoves, segments[s]!.restoredMoves);
+      addTainted(ownMoves, segments[s]!.taintedLogicalIds);
+      const failedPlan = planFailedOps(failed.replay.get(segments[s]!) ?? [], view, ownMoves);
       for (const item of failedPlan) {
         lines.push(`    ${failedActionLabel(item, skipFinalSnapshot, failedPlan)}`);
         if (item.action.startsWith('skip-') || revertedNestedRowIds([item.op]).length === 0) {
@@ -226,8 +228,6 @@ export async function previewNestedChildRevert(
         );
       }
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
-      addRestoredMoves(ownMoves, segments[s]!.restoredMoves);
-      addTainted(ownMoves, segments[s]!.taintedLogicalIds);
       const childPlan = planRollback(childOps.replay, view, new Set<string>(), ownView, {
         outputsPublished: true,
       });

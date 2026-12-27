@@ -96,6 +96,7 @@ import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { isTainted, noteKnownCopy } from './revision-readers.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
   itemsNotReported,
@@ -194,7 +195,17 @@ export async function replayFailedOperationsUnbound(
           break;
 
         case 'skip-failed-mismatch':
-          skipFailedMismatch(skipScope, op);
+          if (isTainted(options.revisionMoves, op.logicalId)) {
+            logger.warn(
+              safeMsg`  Rollback: Skipping failed ${safe(op.changeType)} of ${safe(op.logicalId)} — an earlier skip ` +
+                `left it on a state the older segments did not write; manual attention may be required`
+            );
+            recordRollbackSkip(
+              skipScope,
+              op,
+              'An earlier skip left it on a state the older segments did not write, so the rollback left it as it is; manual attention may be required.'
+            );
+          } else skipFailedMismatch(skipScope, op);
           break;
 
         case 'skip-failed-replaced-deleted':
@@ -290,6 +301,8 @@ export async function replayFailedOperationsUnbound(
             failedCreateRecord?.physicalId,
             op.physicalId
           );
+          noteKnownCopy(options.revisionMoves, op.physicalId);
+          noteKnownCopy(options.revisionMoves, failedCreateRecord?.physicalId);
           const orphanRecord = failedCreateRecord ?? keptKey;
           if (orphanRecord) {
             const orphaned = {
@@ -419,6 +432,7 @@ export async function replayFailedOperationsUnbound(
                 op,
                 `The failed CREATE created its resource before failing, but ${keep}, so it is left in AWS; ${finish}.`
               );
+              noteKnownCopy(options.revisionMoves, op.physicalId);
               break;
             }
           }
@@ -933,6 +947,9 @@ export async function replayFailedOperationsUnbound(
             logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
           }
           if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));
+          if (stateResources[op.logicalId]?.physicalId !== current.physicalId) {
+            noteKnownCopy(options.revisionMoves, current.physicalId);
+          }
           await queueMovedIdCleanup(
             options.movedIdCleanups,
             skipScope,

@@ -2071,7 +2071,7 @@ describe('dropSettledNestedJournals — after a settled rollback (#3754)', () =>
       await settle(b, run.settled);
     });
     const carried = Object.fromEntries(
-      b.stateBackend.dropRollbackJournalSegments.mock.calls.map((c) => [c[0], c[3]])
+      b.stateBackend.dropRollbackJournalSegments.mock.calls.map((c) => [c[0], (c as unknown[])[3]])
     );
     expect(carried).toEqual({ 'Root~Child': ['Q'], 'Root~Child~Grand': ['G'] });
   });

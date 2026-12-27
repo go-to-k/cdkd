@@ -251,6 +251,10 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       )
     );
   }
+  // A new copy the re-adopt keeps live is no re-create's (#9435).
+  if (keepAsSuperseded || rollbackRetainsNewResource(current)) {
+    s.moves?.noteKnown?.(current.physicalId);
+  }
   if (keepAsSuperseded) {
     const { verifiable, recorded } = await keptCopyIdentity(
       ctx,
@@ -750,6 +754,10 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   const revertedId = stateResources[op.logicalId]?.physicalId;
   if (typeof revertedId === 'string' && revertedId !== previousState.physicalId) {
     s.moves?.noteOwned?.(op.logicalId, previousState.physicalId, revertedId);
+  }
+  // The copy the revert moved the record off is kept or cleaned up, never a re-create's.
+  if (typeof revertedId === 'string' && revertedId !== current.physicalId) {
+    s.moves?.noteKnown?.(current.physicalId);
   }
   await queueMovedIdCleanup(s.movedIdCleanups, s, op, current, revertResult, {
     provider,

@@ -52,6 +52,7 @@ import { awaitPendingLambdaFunctionsReferencedBy } from '../../provisioning/lamb
 import {
   noteReversalMove,
   withMovedDependencyValues,
+  noteKnownCopy,
   noteRecreatedCopy,
   type RevisionMoves,
 } from './revision-readers.js';
@@ -259,6 +260,7 @@ export async function recreateFailedReplacedDeleted(
         isInterrupted: s.options.isInterrupted,
         ctx,
         secrets,
+        noteKnown: (id) => noteKnownCopy(s.options.revisionMoves, id),
       });
     }
     throw createError;
