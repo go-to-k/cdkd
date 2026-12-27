@@ -8,6 +8,7 @@ import {
 import type { ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { isPhysicalNameText, namesResource } from './physical-name-text.js';
 import { pushRedactedAttributeRead } from './secrecy.js';
 import { rememberLogTwin } from '../masking.js';
 import { displayMasked, logOperand } from '../masking-display.js';
@@ -151,11 +152,20 @@ export function carryStoredForm(
   to: RecordedSecretValues,
   context: ResolverContext,
   sourceKey: string | undefined,
-  composed = false,
-  throughNestedStack = false
+  {
+    composed = false,
+    throughNestedStack = false,
+    producer,
+  }: {
+    composed?: boolean;
+    throughNestedStack?: boolean;
+    /** Whose attribute it is: its physical name is public. */
+    producer?: ResourceState | undefined;
+  } = {}
 ): void {
   carryGivenNow(from, to, throughNestedStack);
-  const hiddenText = derivedTextIn(value, stored);
+  const isName = isPhysicalNameText(value, producer, from);
+  const hiddenText = isName ? undefined : derivedTextIn(value, stored);
   const derived = hiddenText ?? [];
   let masked = hiddenText !== undefined;
   const whole: string[] = [];
@@ -167,6 +177,7 @@ export function carryStoredForm(
         continue;
       }
       if (plaintext === undefined || plaintext.length < MIN_NEEDLE_LENGTH) {
+        if (isName) continue;
         masked = true;
         derived.push(...scalarLeaves(value));
         continue;
@@ -191,7 +202,7 @@ export function carryStoredForm(
   // As if the reader had consumed them itself: readers of a pass take one without a pair as one
   // that met no secret.
   if (masked) carryConsumedPairs(source, from, to);
-  if (!masked && whole.length === 0) return;
+  if (isName || (!masked && whole.length === 0)) return;
   const text = derived.filter((leaf) => leaf !== '');
   hideFromLines(resolver, text, to, context);
   noteSecretEcho(to, masked ? text : undefined, whole, { composed: composed && masked });
@@ -244,6 +255,8 @@ export function noteFreshSecretEcho(
         producer,
         [record?.physicalId]
       );
+  const hides = derivedTextIn(value, stored) !== undefined;
+  if (hides && isPhysicalNameText(value, record, producer)) return repeats;
   if (
     holdsProducerName(value, stored, producer, [
       record?.physicalId,
@@ -253,17 +266,9 @@ export function noteFreshSecretEcho(
     return repeats;
   }
   if (!repeats && !mayCarryPairs(value, stored, producer)) return false;
-  carryStoredForm(
-    resolver,
-    value,
-    stored,
-    source?.value,
-    producer,
-    bag,
-    context,
-    sourceKey,
-    !repeats
-  );
+  carryStoredForm(resolver, value, stored, source?.value, producer, bag, context, sourceKey, {
+    composed: !repeats,
+  });
   if (!repeats) maskComposedText(value, stored, producer, bag, record?.physicalId);
   return repeats;
 }
@@ -421,6 +426,10 @@ export function hideRepeatedSecretFromLines(
 ): void {
   const bag = context.recordedSecretValues;
   if (bag === undefined || !repeatsSecret(logicalId, attributeName, context)) return;
+  const producer = Object.hasOwn(context.resources, logicalId)
+    ? context.resources[logicalId]
+    : undefined;
+  if (isPhysicalNameText(value, producer, bag)) return;
   hideFromLines(resolver, scalarLeaves(value), bag, context);
 }
 
@@ -451,7 +460,9 @@ export async function settleLiveSecretEcho(
   if (!repeatsSecret(logicalId, attributeName, context)) return value;
   if (context.skipDynamicReferences) {
     const held = propertyNamedBy(resource.properties, attributeName)?.value;
-    hideFromLines(resolver, scalarLeaves(value), bag, context);
+    if (!isPhysicalNameText(value, resource, bag)) {
+      hideFromLines(resolver, scalarLeaves(value), bag, context);
+    }
     if (carriesSecretMask(held)) return held;
     if (!valueMentionsDynamicReference(held)) return value;
     noteSecretEcho(bag, undefined);
@@ -474,7 +485,9 @@ export async function settleLiveSecretEcho(
     canonicalJson(scalarLeaves(evaluated.value)) === canonicalJson(scalarLeaves(value))
   ) {
     const { stored, own } = evaluated;
-    carryStoredForm(resolver, value, stored, source.value, own, bag, context, sourceKey);
+    carryStoredForm(resolver, value, stored, source.value, own, bag, context, sourceKey, {
+      producer: resource,
+    });
     return value;
   }
   // A `NoEcho` value, or a secret from before a rotation: no reference renders it.
@@ -560,7 +573,9 @@ export async function evaluateRecordedSecretEcho(
         : await evaluateSource(resolver, logicalId, attributeName, text, context, { warn: true });
     if (evaluated !== undefined) {
       const { value, stored, own } = evaluated;
-      carryStoredForm(resolver, value, stored, text, own, bag, context, sourceKey, false, true);
+      carryStoredForm(resolver, value, stored, text, own, bag, context, sourceKey, {
+        throughNestedStack: true,
+      });
       return { value };
     }
   }
@@ -584,7 +599,9 @@ export async function evaluateRecordedSecretEcho(
   }
   // An older cdkd recorded this in the clear: keep it out of the lines until a deploy repairs it.
   const older = !hidden && repeatsSecret(logicalId, attributeName, context);
-  if (older) hideFromLines(resolver, scalarLeaves(recorded), bag, context);
+  if (older && !isPhysicalNameText(recorded, resource, bag)) {
+    hideFromLines(resolver, scalarLeaves(recorded), bag, context);
+  }
   if (context.skipDynamicReferences) {
     noteUnreadReference();
     return undefined;
@@ -656,7 +673,9 @@ export async function evaluateRecordedSecretEcho(
       });
     }
   }
-  carryStoredForm(resolver, value, stored, source.value, own, bag, context, sourceKey);
+  carryStoredForm(resolver, value, stored, source.value, own, bag, context, sourceKey, {
+    producer: resource,
+  });
   return { value: hidden ? value : recorded };
 }
 
@@ -747,18 +766,6 @@ function sentVersions(resource: ResourceState): ReadonlyMap<string, string> {
     if (versions?.length === 1) pins.set(ref, versions[0]!);
   }
   return pins;
-}
-
-/** Exact: a rotated name can be part of the old one. Services may store a name in lower case. */
-function namesResource(physicalId: unknown, name: string): boolean {
-  if (typeof physicalId !== 'string' || name === '') return false;
-  const names = [physicalId];
-  if (physicalId.startsWith('https://')) names.push(physicalId.split('/').at(-1)!);
-  if (physicalId.startsWith('arn:')) {
-    const resource = physicalId.replace(ARN_FRAME, '');
-    names.push(resource, resource.replace(/^[^:/]*[:/]/, ''));
-  }
-  return names.some((held) => held === name || held === name.toLowerCase());
 }
 
 /** The secrets a recorded text was served with, so that the reader's cut of it is masked. */

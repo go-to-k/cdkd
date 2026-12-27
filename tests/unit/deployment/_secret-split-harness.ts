@@ -77,6 +77,8 @@ export interface Harness {
   repeats: boolean;
   /** The attributes AWS returns for the properties sent, where they are not just those. */
   echo?: (properties: Record<string, unknown>) => Record<string, unknown>;
+  /** The physical id AWS gives for the properties sent, where it is built from them. */
+  physicalIdOf?: (properties: Record<string, unknown>) => string | undefined;
   /** The `NoEcho` `Data` a custom resource returns for the properties sent, if it returns any. */
   noEchoData?: (properties: Record<string, unknown>) => Record<string, unknown> | undefined;
   /** `cdkd rollback` in a later process. */
@@ -177,11 +179,12 @@ export function secretSplitHarness(): Harness {
       applied(id);
       created += 1;
       const result = returned(type, properties);
-      copies.set(`p-${created}`, {
+      const physicalId = h.physicalIdOf?.(properties) ?? `p-${created}`;
+      copies.set(physicalId, {
         ...structuredClone(properties),
         ...(type === 'AWS::IAM::AccessKey' && result.attributes),
       });
-      return { physicalId: `p-${created}`, ...result };
+      return { physicalId, ...result };
     },
     update: async (id: string, physicalId: string, type: string, properties: Record<string, unknown>) => {
       refuse(id);

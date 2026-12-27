@@ -63,6 +63,7 @@ import {
   refuseUnexposedRecordedIdentity,
 } from './getatt-refusals.js';
 import { isOwnershipKey } from '../../provisioning/providers/lakeformation-data-lake-settings/settings-merge.js';
+import { SECRET_MASK } from '../secret-redaction/pairs.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
 import { rebuildMaskedAttribute } from './getatt/rebuild-masked.js';
 import { recordProducerCredentialNeedles } from './cross-stack/producer-credentials.js';
@@ -85,6 +86,7 @@ import {
   sentAsReferenceText,
   settleLiveSecretEcho,
 } from './getatt/secret-echo.js';
+import { isPhysicalNameText, nameFromPhysicalId } from './getatt/physical-name-text.js';
 import { pushUnresolvedRead, referenceTokensIn } from './getatt/unresolved-reads.js';
 import { reresolveRecordedReferences } from './getatt/reresolve.js';
 import { assembleFlatObjectAttribute } from './getatt/flat-object-attributes.js';
@@ -237,6 +239,9 @@ export async function resolveGetAtt(
           outcome
         );
       }
+      const name =
+        flatValue === SECRET_MASK ? nameFromPhysicalId(resource, attributeName) : undefined;
+      if (name !== undefined) return name;
       const echoed = await evaluatedEcho(
         resolver,
         logicalId,
@@ -518,7 +523,12 @@ async function servedFromRecord(
     display,
     sourceKey
   );
-  noteServedReferences(value, context);
+  const producer = Object.hasOwn(context.resources, logicalId)
+    ? context.resources[logicalId]
+    : undefined;
+  if (!isPhysicalNameText(served, producer, context.recordedSecretValues)) {
+    noteServedReferences(value, context);
+  }
   if (
     leavesRepeatedReference(served, context) &&
     !(await sentAsReferenceText(resolver, logicalId, served, context))

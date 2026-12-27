@@ -15,6 +15,7 @@ import {
   SECRET_MASK,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
+import { isPhysicalNameText } from './physical-name-text.js';
 import { noteFreshSecretEcho } from './secret-echo.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
 import { noteSecretEcho } from '../../secret-redaction/consumed-references.js';
@@ -117,7 +118,13 @@ export function noteAttributeSecrecy(
     const secret = [...wholeStringLeavesOf(value)].filter(
       (leaf) => leaf !== '' && !(custom && publicTokens.has(leaf))
     );
-    if (secret.length > 0 || !custom) {
+    const record = Object.hasOwn(context.resources, logicalId)
+      ? context.resources[logicalId]
+      : undefined;
+    if (
+      (secret.length > 0 || !custom) &&
+      !isPhysicalNameText(value, record, context.recordedSecretValues)
+    ) {
       noteSecretEcho(context.recordedSecretValues, secret, [], { repeats: false });
     }
   }

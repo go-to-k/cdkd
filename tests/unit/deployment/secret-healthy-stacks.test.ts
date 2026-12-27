@@ -282,3 +282,170 @@ describe('healthy stacks around a connection string', () => {
     });
   }
 });
+
+describe('readers of a resource whose name is built from a secret', () => {
+  const ARN = 'arn:aws:sqs:us-east-1:123456789012:';
+  const TYPES = {
+    queue: { type: 'AWS::SQS::Queue', named: 'QueueName', edit: (KmsMasterKeyId: string) => ({ KmsMasterKeyId }) },
+    bucket: {
+      type: 'AWS::S3::Bucket',
+      named: 'BucketName',
+      edit: (Id: string) => ({ MetricsConfigurations: [{ Id }] }),
+    },
+    topic: { type: 'AWS::SNS::Topic', named: 'TopicName', edit: (DisplayName: string) => ({ DisplayName }) },
+  };
+  const NAMES = { whole: REF, piece: cut(0, '-', REF), joined: join('app-', REF) };
+  const inArn = (v: unknown) => cut(5, ':', v);
+  const READERS: Record<string, Node> = { ...ONE, map: (a) => lambda({ A: a, B: 'x' }) };
+  const withNames = (): Harness => {
+    const h = harness();
+    h.physicalIdOf = ({ QueueName: queue, BucketName: bucket, TopicName: topic }) =>
+      queue !== undefined
+        ? `https://sqs.us-east-1.amazonaws.com/123456789012/${String(queue)}`
+        : bucket !== undefined
+          ? String(bucket)
+          : topic !== undefined
+            ? `arn:aws:sns:us-east-1:123456789012:${String(topic)}`
+            : undefined;
+    h.echo = ({ QueueName: queue, BucketName: bucket, Value }) =>
+      queue !== undefined
+        ? { Arn: `${ARN}${String(queue)}`, QueueName: queue }
+        : bucket !== undefined
+          ? { Arn: `arn:aws:s3:::${String(bucket)}` }
+          : { Value };
+    return h;
+  };
+  const rows = Object.keys(TYPES).flatMap((type) =>
+    Object.keys(NAMES).flatMap((name) => {
+      const reads: Array<[string, unknown, Node]> = [
+        ['Ref', { Ref: 'N' }, (v) => v],
+        ['a cut of the Ref', { Ref: 'N' }, (v) => cut(0, '-', v)],
+      ];
+      if (type === 'topic') reads.push(['a cut of the Arn', { Ref: 'N' }, inArn]);
+      // Of a queue, one that holds a whole reference is compared as the reference.
+      if (type === 'bucket' || (type === 'queue' && name === 'piece')) {
+        reads.push(['Arn', read('N', 'Arn'), (v) => v]);
+        reads.push(['a cut of the Arn', read('N', 'Arn'), inArn]);
+      }
+      if (type === 'queue' && name === 'piece') {
+        reads.push(['the name attribute', read('N', 'QueueName'), (v) => v]);
+      }
+      return reads.flatMap(([what, node, of]) =>
+        ['same', 'output', 'import', 'nested']
+          // An earlier rule masks a name attribute in the row of a nested stack.
+          .filter((route) => what !== 'the name attribute' || route !== 'nested')
+          .map((route) => ({ type, name, what, node, of, route }))
+      );
+    })
+  );
+
+  it.each(rows)('stay quiet and in the clear: $type, $name, $what, $route', async (row) => {
+    const { type, named, edit } = TYPES[row.type as keyof typeof TYPES];
+    for (const [reader, reads] of Object.entries(READERS)) {
+      vi.clearAllMocks();
+      const h = withNames();
+      const all = (value: string): Stacks => {
+        const N = {
+          Type: type,
+          Properties: { [named]: NAMES[row.name as keyof typeof NAMES], ...edit(value) },
+        };
+        const R = (from: unknown) => ({ R: reads(row.of(from)) });
+        const Outputs = (more = {}) => ({ O: { Value: row.node, ...more } });
+        if (row.route === 'same') return [['q', { Resources: { N, ...R(row.node) } }]];
+        if (row.route === 'nested') {
+          const child = { Resources: { N }, Outputs: Outputs() };
+          return [['q', { Resources: { Child: nested(child), ...R(read('Child', 'Outputs.O')) } }, child]];
+        }
+        return row.route === 'import'
+          ? [
+              ['q', { Resources: { N }, Outputs: Outputs({ Export: { Name: 'o' } }) }],
+              ['c', { Resources: R({ 'Fn::ImportValue': 'o' }) }],
+            ]
+          : [
+              ['q', { Resources: { N }, Outputs: Outputs() }],
+              ['c', { Resources: R({ 'Fn::GetStackOutput': { StackName: 'q', OutputName: 'O' } }) }],
+            ];
+      };
+      const expectSettled = async (stacksNow: Stacks): Promise<void> => {
+        warn.mockClear();
+        for (let run = 0; run < 3; run++) {
+          for (const [stack, template, child] of stacksNow) {
+            expect(await listed(h, stack, template, child), reader).toEqual([]);
+            expect(await deploy(h, stack, template, child), reader).toBe('');
+            const { sent, saves } = h;
+            expect({ sent, saves, reads: STORE.reads }).toEqual({ sent: [], saves: 0, reads: 0 });
+          }
+        }
+        expect(warn).not.toHaveBeenCalled();
+        const record = h.states.get(stacksNow.at(-1)![0])!.resources['R']!;
+        // The identifier is public: what was sent is what is recorded, with nothing beside it.
+        expect(record.properties, reader).toEqual(h.live.get('R'));
+        expect(JSON.stringify(record)).not.toMatch(/\*\*\*|masked|derivedSecret/i);
+      };
+      await deployAll(h, all('a'));
+      await expectSettled(all('a'));
+      const sent = await deployAll(h, all('b'));
+      expect(sent, reader).toEqual(['update N']);
+      await expectSettled(all('b'));
+    }
+  });
+
+  it('keep a name in the clear after a rollback', async () => {
+    const h = withNames();
+    const template = (value: string, more = {}): Template => ({
+      Resources: {
+        N: {
+          Type: 'AWS::SQS::Queue',
+          Properties: { QueueName: NAMES.piece, KmsMasterKeyId: value },
+        },
+        R: lambda({ A: read('N', 'Arn') }),
+        ...more,
+      },
+    });
+    expect(await deploy(h, 'q', template('a'))).toBe('');
+    h.refused.add('F');
+    const F = { F: { ...parameter('f'), DependsOn: ['R', 'N'] } };
+    expect(await deploy(h, 'q', template('b', F))).toContain('refused by AWS');
+    expect(h.states.get('q')!.resources['N']!.attributes!['Arn']).toBe(`${ARN}alphaalpha`);
+    expect(await deploy(h, 'q', template('a'))).toBe('');
+    expect(h.states.get('q')!.resources['R']!.properties).toEqual(h.live.get('R'));
+  });
+
+  it('keep a piece of a name from a NoEcho parameter in the clear', async () => {
+    const h = withNames();
+    const template = {
+      Parameters: { Pw: { Type: 'String', NoEcho: true, Default: 'pwpwpwpw-pwone' } },
+      Resources: {
+        N: { Type: 'AWS::SQS::Queue', Properties: { QueueName: { Ref: 'Pw' } } },
+        R: lambda({
+          A: cut(0, '-', cut(5, ':', read('N', 'Arn'))),
+          B: cut(0, '-', read('N', 'QueueName')),
+        }),
+      },
+    };
+    expect(await deploy(h, 'q', template)).toBe('');
+    expect(h.states.get('q')!.resources['R']!.properties).toEqual(h.live.get('R'));
+  });
+
+  it('still hide another secret that is read through the same resource', async () => {
+    const h = withNames();
+    h.echo = ({ QueueName, KmsMasterKeyId }) => ({
+      Arn: `${ARN}${String(QueueName)}`,
+      KmsMasterKeyId,
+    });
+    const template: Template = {
+      Resources: {
+        N: {
+          Type: 'AWS::SQS::Queue',
+          Properties: { QueueName: cut(0, '-', REF), KmsMasterKeyId: cut(1, '-', REF) },
+        },
+        R: lambda({ A: read('N', 'Arn'), B: read('N', 'KmsMasterKeyId') }),
+      },
+    };
+    expect(await deploy(h, 'q', template)).toBe('');
+    const { Variables } = h.states.get('q')!.resources['R']!.properties['Environment'] as {
+      Variables: object;
+    };
+    expect(Variables).toEqual({ A: `${ARN}alphaalpha`, B: '***' });
+  });
+});

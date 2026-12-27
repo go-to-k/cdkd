@@ -78,9 +78,9 @@ property built from a secret, cdkd does not add it to the record, and reads it
 again on each deploy that needs it.
 
 cdkd also follows a secret, and a piece cut from one, into an attribute with
-another name, and into longer text such as an ARN or a URL. The exception is a
+another name, and into longer text such as a URL. The exception is a
 piece shorter than 4 characters: under another name it is stored in plain text.
-A piece that is part of the resource's own name stays in plain text too, so do
+A resource's name, and an ID or ARN that holds it, stay in plain text too, so do
 not build a resource name from a piece of a secret.
 
 A nested stack's output that holds such a piece is stored as `***` too, and is

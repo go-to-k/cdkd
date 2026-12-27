@@ -44,6 +44,7 @@ export async function rebuildMaskedAttribute(
     {
       holder: (shown) =>
         safeMsg`${logOperand(resolver, logicalId, shown, { render: 'plain' })} was sent, which its attribute ${logOperand(resolver, attributeName, shown, { render: 'plain' })} holds`,
+      producer: resource,
       settle: (value, own) =>
         reresolveRecordedReferences(
           resolver,
@@ -81,6 +82,7 @@ async function rebuildMasked(
   about: {
     holder: (shown: ResolverContext) => string;
     settle?: (value: unknown, own: ResolverContext) => Promise<unknown>;
+    producer?: ResourceState;
   }
 ): Promise<{ value: unknown } | undefined> {
   const bag = context.recordedSecretValues;
@@ -111,7 +113,10 @@ async function rebuildMasked(
     return undefined;
   }
   if (leavesRepeatedReference(value, context)) return undefined;
-  carryStoredForm(resolver, value, recorded, undefined, own, bag, context, sourceKey, true);
+  carryStoredForm(resolver, value, recorded, undefined, own, bag, context, sourceKey, {
+    composed: true,
+    producer: about.producer,
+  });
   return { value };
 }
 

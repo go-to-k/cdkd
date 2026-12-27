@@ -1,3 +1,4 @@
+import { isPhysicalNameText } from '../intrinsic-resolver/getatt/physical-name-text.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import { withAddedMasksListed } from '../secret-redaction/derived-secret-leaves.js';
 import { isMaskLeaf } from '../secret-redaction/recorded-secrecy.js';
@@ -288,9 +289,27 @@ export function redactRollbackRecord(
             generation: redactionClaimOf(record.properties),
           }),
         };
-  const scrubbed = scrubResourceRecord(positioned, secrets, undefined, undefined, {
-    observed: isSameGenerationBag(positioned.observedProperties) ? 'same-generation' : 'unproven',
-  });
+  const names = recordedNameAttributes(record, journaledAttributes, secrets);
+  const scrubbed = scrubResourceRecord(
+    withoutKeys(positioned, names),
+    secrets,
+    undefined,
+    undefined,
+    {
+      observed: isSameGenerationBag(positioned.observedProperties) ? 'same-generation' : 'unproven',
+    }
+  );
+  if (names.size > 0) {
+    scrubbed.attributes = Object.fromEntries(
+      Object.entries(record.attributes!).flatMap(([name, value]) =>
+        names.has(name)
+          ? [[name, value]]
+          : Object.hasOwn(scrubbed.attributes ?? {}, name)
+            ? [[name, scrubbed.attributes![name]]]
+            : []
+      )
+    );
+  }
   return withSecretAttributeKeysDropped(
     withAddedMasksListed(
       record,
@@ -304,6 +323,30 @@ export function redactRollbackRecord(
     persistedAttributeNames,
     publicTokens
   );
+}
+
+/** The attributes the record held in the clear before because they only hold the physical name. */
+function recordedNameAttributes(
+  record: ResourceState,
+  journaled: Record<string, unknown> | undefined,
+  secrets: RecordedSecretValues
+): ReadonlySet<string> {
+  return new Set(
+    Object.entries(record.attributes ?? {}).flatMap(([name, value]) =>
+      journaled !== undefined &&
+      Object.hasOwn(journaled, name) &&
+      journaled[name] === value &&
+      isPhysicalNameText(value, record, secrets)
+        ? [name]
+        : []
+    )
+  );
+}
+
+function withoutKeys(record: ResourceState, names: ReadonlySet<string>): ResourceState {
+  if (names.size === 0) return record;
+  const attributes = Object.entries(record.attributes!).filter(([name]) => !names.has(name));
+  return { ...record, attributes: Object.fromEntries(attributes) };
 }
 
 export function keepPersistedPlainRecordLeaves<T extends ResourceState>(
