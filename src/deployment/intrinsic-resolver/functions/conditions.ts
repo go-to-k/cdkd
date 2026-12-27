@@ -8,6 +8,9 @@ import { type ResolverContext } from '../support.js';
 import { recordTakenIfBranchIn } from '../parameter-secrets.js';
 import { recordIntrinsicLeafResolutionAs } from '../../secret-redaction.js';
 import { heldOperandText, sameConditionOperand } from '../../scalar-spelling.js';
+import { readsWithheld, withheldTextOperands } from '../withheld-condition-text.js';
+
+const WITHHELD_OPERAND = '(an operand compared with a parameter that may hold a secret)';
 
 export async function resolveIf(
   resolver: IntrinsicFunctionResolver,
@@ -73,17 +76,30 @@ export async function resolveEquals(
 ): Promise<boolean> {
   const [value1, value2] = equalsArgs;
 
-  const resolved1 = await resolver.resolveValue(value1, context);
-  const resolved2 = await resolver.resolveValue(value2, context);
+  const [withheld1, withheld2] =
+    (await withheldTextOperands(resolver, [value1, value2], context)) ?? [];
+  const resolved1 = withheld1 ?? { value: await resolver.resolveValue(value1, context) };
+  const resolved2 = withheld2 ?? { value: await resolver.resolveValue(value2, context) };
 
   const held = context.heldParameterTexts;
   const result = sameConditionOperand(
-    heldOperandText(value1, held, context.selectedPositions) ?? resolved1,
-    heldOperandText(value2, held, context.selectedPositions) ?? resolved2
+    withheld1?.value ?? heldOperandText(value1, held, context.selectedPositions) ?? resolved1.value,
+    withheld2?.value ?? heldOperandText(value2, held, context.selectedPositions) ?? resolved2.value
   );
 
+  // The other operand beside the verdict would spell the withheld text.
+  const hidden = readsWithheld(equalsArgs, context);
+  const shown = (operand: { value: unknown }): string =>
+    hidden
+      ? WITHHELD_OPERAND
+      : logOperand(
+          resolver,
+          JSON.stringify(maskValueLeaves(resolver, operand.value, context)),
+          context,
+          { structured: true }
+        );
   resolver.logger.debug(
-    `Resolved Fn::Equals: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, resolved1, context)), context, { structured: true })} === ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, resolved2, context)), context, { structured: true })} resolved to ${logOperand(resolver, String(result), context, { render: String })}`
+    `Resolved Fn::Equals: ${shown(resolved1)} === ${shown(resolved2)} resolved to ${logOperand(resolver, String(result), context, { render: String })}`
   );
 
   return result;
