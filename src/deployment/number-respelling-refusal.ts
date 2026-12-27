@@ -46,13 +46,14 @@ function onlyRespelled(
   recorded: unknown,
   now: unknown,
   node: unknown,
-  spellings: ParameterSpellings
+  spellings: ParameterSpellings,
+  /** A replacing row: a masked record there shows no text to compare, so it fails closed. */
+  replacing: boolean
 ): boolean {
   const read = spellingsReadBy(node, spellings);
   const all = new Map([...read.values()].flatMap((each) => [...each]));
-  if (all.size === 0) return false;
-  // A masked record shows no text to compare: fail closed where the value reads a respelled one.
-  if (mentionsMask(recorded)) return true;
+  if (all.size === 0 || sameAroundPadding(recorded, now, '')) return false;
+  if (mentionsMask(recorded)) return replacing;
   return sameAroundPadding(recorded, now, '', all);
 }
 
@@ -78,10 +79,10 @@ export function numberRespellingReplacements(
     const rows = (change.propertyChanges ?? []).filter(
       (row) =>
         (nested && row.path === 'Parameters') ||
-        (row.requiresReplacement && (row.inPlacePropagated !== true || row.noEchoPromoted === true))
+        (row.requiresReplacement && row.inPlacePropagated !== true)
     );
     const respelled = (row: (typeof rows)[number]): boolean =>
-      onlyRespelled(row.oldValue, row.newValue, nodeOf(row.path), spellings);
+      onlyRespelled(row.oldValue, row.newValue, nodeOf(row.path), spellings, !nested);
     if (rows.length === 0 || !rows.every(respelled)) continue;
     const names = [
       ...spellingsReadBy(
@@ -119,7 +120,7 @@ export function numberRespellingOutputs(
   for (const [name, value] of Object.entries(now)) {
     const node = (template.Outputs?.[name] as { Value?: unknown } | undefined)?.Value;
     if (!Object.hasOwn(recorded, name)) continue;
-    if (!onlyRespelled(recorded[name], value, node, spellings)) continue;
+    if (!onlyRespelled(recorded[name], value, node, spellings, false)) continue;
     const names = [...spellingsReadBy(node, spellings).keys()].map((each) => displayIdent(each));
     refusals.push(
       safeMsg`Output ${displayIdent(name)} of this nested stack would change only because it reads Number parameter ${names.join(', ')} through Fn::Join / Fn::Sub as the text it was given, as CloudFormation writes it, where the record holds the number's text (what cdkd wrote before #9493); a parent property reading it could be replaced. ${FIX.charAt(0).toUpperCase()}${FIX.slice(1)}. cdkd has no option to accept this change.`
