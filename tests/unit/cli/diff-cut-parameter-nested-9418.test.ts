@@ -47,6 +47,7 @@ import {
 } from '../../../src/cli/commands/diff-recursive.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
+import { resolveChildStackParameters } from '../../../src/cli/commands/diff-recursive/child-parameters.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -461,4 +462,42 @@ describe('cdkd diff --recursive prints no piece cut from a NoEcho parameter (#94
       expect(runs[1]).toEqual(runs[0]);
     });
   }
+
+  it("a row's own NoEcho values mask its cut piece with no printing bag, and a public list prints", async () => {
+    const template = {
+      Parameters: {
+        S: { Type: 'CommaDelimitedList', NoEcho: true },
+        Pub: { Type: 'CommaDelimitedList' },
+      },
+      Resources: {
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: {
+            Parameters: {
+              P: { 'Fn::Select': [0, { 'Fn::Split': ['-', { 'Fn::Select': [0, { Ref: 'S' }] }] }] },
+              Q: { 'Fn::Select': [0, { Ref: 'Pub' }] },
+            },
+          },
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const runs: string[][] = [];
+    for (const value of ['Q7-Z9', 'K3-X5']) {
+      lines.length = 0;
+      const resolved = await resolveChildStackParameters(
+        template.Resources['Child']!,
+        template,
+        st({}, 'Parent'),
+        'us-east-1',
+        'Parent',
+        backendOf({}),
+        { S: [value, 'tail'], Pub: ['public-value', 'other'] },
+        undefined
+      );
+      expect(resolved).toEqual({ P: value.split('-')[0], Q: 'public-value' });
+      expect(lines.join('\n')).toContain('"public-value"');
+      runs.push([...lines]);
+    }
+    expect(runs[1]).toEqual(runs[0]);
+  });
 });
