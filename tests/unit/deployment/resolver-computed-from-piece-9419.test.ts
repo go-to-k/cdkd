@@ -11,6 +11,12 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
 const lines = vi.hoisted(() => [] as string[]);
+/** An entry unrelated to its key's text, so no needle or twin of the key can match it. */
+const tag = vi.hoisted(
+  () =>
+    (text: string): string =>
+      `q${[...text].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1_000_003, 7).toString(36)}`
+);
 vi.mock('../../../src/utils/logger.js', () => {
   const capture = (...args: unknown[]): void => {
     lines.push(args.map(String).join(' '));
@@ -31,7 +37,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
       sts: { send: async () => ({ Account: '123456789012' }) },
       ec2: {
         send: vi.fn(async () => ({
-          AvailabilityZones: [{ ZoneName: `${region}a`, ZoneType: 'availability-zone' }],
+          AvailabilityZones: [{ ZoneName: `zone-${tag(region)}`, ZoneType: 'availability-zone' }],
         })),
       },
     };
@@ -77,11 +83,11 @@ const REGION_OPERAND: Operand = {
   source: 'piece',
 };
 
-/** Single digits: a region spelled from one is masked by nothing but its twin. */
+/** 4 characters, so not a short NoEcho value: a region spelled from a piece has only its twin. */
 const DIGIT_OPERAND: Operand = {
-  name: 'single digits by -',
+  name: 'region digits by -',
   delimiter: '-',
-  values: ['1-2', '2-1'],
+  values: ['3-12', '4-21'],
   source: 'piece',
 };
 
@@ -112,25 +118,25 @@ const LOOKUPS: readonly Lookup[] = [
     name: 'FindInMap top key',
     prefix: 'Resolved Fn::FindInMap:',
     node: (p) => ({ 'Fn::FindInMap': ['M', p, 'k'] }),
-    value: (t) => `v${t}`,
+    value: (t) => `v${tag(t)}`,
   },
   {
     name: 'FindInMap second key',
     prefix: 'Resolved Fn::FindInMap:',
     node: (p) => ({ 'Fn::FindInMap': ['N', 'top', p] }),
-    value: (t) => `w${t}`,
+    value: (t) => `w${tag(t)}`,
   },
   {
     name: 'FindInMap map name',
     prefix: 'Resolved Fn::FindInMap:',
     node: (p) => ({ 'Fn::FindInMap': [p, 'top', 'k'] }),
-    value: (t) => `m${t}`,
+    value: (t) => `m${tag(t)}`,
   },
   {
     name: 'FindInMap default chosen by a missing key',
-    prefix: 'Fn::FindInMap',
+    prefix: 'Resolved Fn::FindInMap:',
     node: (p) => ({ 'Fn::FindInMap': ['D', p, 'k', { DefaultValue: 'dflt' }] }),
-    value: (t) => (t === '17' || t === '12' || t === '17-secret' ? `d${t}` : 'dflt'),
+    value: (t) => (t === '17' || t === '12' || t === '17-secret' ? `d${tag(t)}` : 'dflt'),
   },
   {
     name: 'FindInMap refusal over a list key',
@@ -172,7 +178,7 @@ const LOOKUPS: readonly Lookup[] = [
     name: 'GetAZs over a region operand',
     prefix: 'Fn::GetAZs',
     node: (p) => ({ 'Fn::Select': [0, { 'Fn::GetAZs': p }] }),
-    value: (t) => `${t.toLowerCase()}a`,
+    value: (t) => `zone-${tag(t.toLowerCase())}`,
     operands: [REGION_OPERAND],
     conditions: false,
   },
@@ -180,7 +186,7 @@ const LOOKUPS: readonly Lookup[] = [
     name: 'GetAZs over a region spelled from the operand',
     prefix: 'Fn::GetAZs',
     node: (p) => ({ 'Fn::Select': [0, { 'Fn::GetAZs': { 'Fn::Sub': ['ap-south-${V}', { V: p }] } }] }),
-    value: (t) => `ap-south-${t}a`,
+    value: (t) => `zone-${tag(`ap-south-${t}`)}`,
     operands: [DIGIT_OPERAND],
     conditions: false,
   },
@@ -244,12 +250,12 @@ function template(conditions?: Record<string, unknown>): CloudFormationTemplate 
   const byName: Record<string, unknown> = {};
   texts.add('public');
   for (const text of texts) {
-    m[text] = { k: `v${text}` };
-    n[text] = `w${text}`;
-    byName[text] = { top: { k: `m${text}` } };
+    m[text] = { k: `v${tag(text)}` };
+    n[text] = `w${tag(text)}`;
+    byName[text] = { top: { k: `m${tag(text)}` } };
   }
   // Only the first value of each pair holds a `D` key, so the default answers the second.
-  for (const text of ['17', '12', '17-secret']) d[text] = { k: `d${text}` };
+  for (const text of ['17', '12', '17-secret']) d[text] = { k: `d${tag(text)}` };
   return {
     Parameters: {
       S: { Type: 'String', NoEcho: true },
@@ -365,7 +371,7 @@ describe('a result computed or looked up from a masked operand prints none of it
       'Fn::Join': ['+', [{ 'Fn::FindInMap': ['M', { Ref: 'P' }, 'k'] }, 'a']],
     });
     expect(result.error).toBeUndefined();
-    expect(result.lines.join('\n')).toContain('Resolved Fn::Join: vpublic+a');
+    expect(result.lines.join('\n')).toContain(`Resolved Fn::Join: v${tag('public')}+a`);
   });
 
   it('a lookup over a secret masks only its own frame chain, not a sibling lookup', async () => {
@@ -373,10 +379,10 @@ describe('a result computed or looked up from a masked operand prints none of it
       A: { 'Fn::FindInMap': ['M', operandNode(OPERANDS[0]!, 0), 'k'] },
       B: { 'Fn::Join': ['+', [{ 'Fn::FindInMap': ['N', 'top', '12'] }, 'b']] },
     });
-    expect(result.value).toEqual({ A: 'v17', B: 'w12+b' });
+    expect(result.value).toEqual({ A: `v${tag('17')}`, B: `w${tag('12')}+b` });
     const text = result.lines.join('\n');
-    expect(text).not.toContain('v17');
-    expect(text).toContain('Resolved Fn::Join: w12+b');
+    expect(text).not.toContain(tag('17'));
+    expect(text).toContain(`Resolved Fn::Join: w${tag('12')}+b`);
   });
 
   it('a literal operand equal to a cut piece taints nothing around it', async () => {

@@ -833,15 +833,15 @@ if [ "${LOOKUP_SHAPE}" != "true" ]; then
   exit 1
 fi
 LOOKUP_LINES=$(grep -E 'Resolved Fn::(FindInMap|Select|Join):|Fn::Cidr result:|Resolving Fn::Cidr:' <<< "${DEPLOY_OUT_P1}" || true)
-for prefix in 'Resolved Fn::FindInMap: NoEchoLookupMap.***.k resolved to' 'Fn::Cidr result:'; do
+for prefix in 'Resolved Fn::FindInMap: NoEchoLookupMap.***.k resolved to' 'Fn::Cidr result:' 'Resolved Fn::Select: index *** resolved to' 'Resolved Fn::Join:'; do
   if ! grep -qF -- "${prefix}" <<< "${LOOKUP_LINES}"; then
     echo "FAIL: premise: the Phase 1 --verbose log carries no '${prefix}' line -- the lookup arm did not run, or the line's wording drifted" >&2
     exit 1
   fi
 done
-if grep -qE 'lkv[0-9]|item17|count=7,' <<< "${DEPLOY_OUT_P1}"; then
+if grep -qE 'lkv[0-9]|item17|count=7,|index 17|10\.0\.0\.0/28' <<< "${DEPLOY_OUT_P1}"; then
   echo "FAIL: a Phase 1 --verbose line prints a value looked up or computed from a NoEcho value (go-to-k/cdkd#9419):" >&2
-  grep -E 'lkv[0-9]|item17|count=7,' <<< "${DEPLOY_OUT_P1}" | sed 's/^/    /' >&2
+  grep -E 'lkv[0-9]|item17|count=7,|index 17|10\.0\.0\.0/28' <<< "${DEPLOY_OUT_P1}" | sed 's/^/    /' >&2
   exit 1
 fi
 if grep -F 'Fn::Cidr result:' <<< "${LOOKUP_LINES}" | grep -qvF 'Fn::Cidr result: ***'; then
