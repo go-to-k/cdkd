@@ -299,6 +299,19 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
       if (process.env['CDKD_TEST_NOECHO_RENAME'] === 'true') failing.addDependency(renamed);
     }
 
+    if (process.env['CDKD_TEST_NOECHO_JSON'] === 'true') {
+      const quoted = new cdk.CfnParameter(this, 'NoEchoQuotedToken', {
+        type: 'String',
+        noEcho: true,
+        default: process.env['CDKD_TEST_NOECHO_QUOTED_TOKEN'] ?? 'CdkdNoEchoQuotedUnset',
+      });
+      // Never an ARN, so SQS rejects the policy and quotes it as JSON.
+      new sqs.CfnQueue(this, 'NoEchoJsonReject', {
+        queueName: `cdkd-test-noecho-json-${account}`,
+        redrivePolicy: { deadLetterTargetArn: quoted.valueAsString, maxReceiveCount: 3 },
+      });
+    }
+
     if (process.env['CDKD_TEST_NOECHO_REJECT'] === 'true') {
       new ssm.CfnParameter(this, 'NoEchoReject', {
         name: `cdkd-test-noecho-reject-${account}`,

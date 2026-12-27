@@ -13,8 +13,15 @@ export function printingNeedles(values: Iterable<string>): string[] {
     out.add(value);
     const flat = flattenedSpelling(value);
     if (flat !== undefined && flat.trim().length >= MIN_NEEDLE_LENGTH) out.add(flat);
+    for (const quoted of jsonSpellings(value)) out.add(quoted);
   }
   return [...out];
+}
+
+/** An error text can quote a request as JSON, and a handler's error can wrap that text once more. */
+function jsonSpellings(value: string): string[] {
+  const once = JSON.stringify(value).slice(1, -1);
+  return once === value ? [] : [once, JSON.stringify(once).slice(1, -1)];
 }
 
 const FLATTENED_MEMO_CAP = 4096;
