@@ -291,7 +291,7 @@ function substituted(text: string): string[] {
   return [...text.matchAll(/\$\{([^!}][^}]*)\}/g)].map((m) => m[1]!.trim());
 }
 
-/** Conditions over a parameter whose value the record hides, so their verdict is not known here. */
+/** Conditions over a hidden parameter value or a secret reference: their verdict is not known here. */
 function conditionsOnHiddenParameters(
   template: CloudFormationTemplate,
   passed: Readonly<Record<string, string>>
@@ -301,7 +301,11 @@ function conditionsOnHiddenParameters(
   const found = new Set<string>();
   const reads = (node: unknown): boolean => {
     if (typeof node === 'string') {
-      return substituted(node).some(hides);
+      return (
+        substituted(node).some(hides) ||
+        countDynamicReferenceOpenings(node, 'secretsmanager') > 0 ||
+        countDynamicReferenceOpenings(node, 'ssm-secure') > 0
+      );
     }
     if (typeof node !== 'object' || node === null) return false;
     return Object.entries(node).some(([key, value]: [string, unknown]) => {
@@ -565,7 +569,12 @@ async function outputsVerdict(
     if (!present) continue;
     if (reads(exported)) {
       const now = await resolve(exported);
-      if (typeof now === 'string' && !mentionsMask(now) && !exportNames.has(now)) {
+      // Two exports may have swapped their names.
+      if (
+        typeof now === 'string' &&
+        !mentionsMask(now) &&
+        (!exportNames.has(now) || outputText(recorded[now]) !== outputText(recorded[name]))
+      ) {
         return 'moved';
       }
     }

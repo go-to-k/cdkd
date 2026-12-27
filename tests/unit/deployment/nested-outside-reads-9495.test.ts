@@ -472,6 +472,45 @@ describe('a read the child does not make', () => {
     expect(w.states.get('R~C')!.outputs).toEqual({ V: 'fixed', [next]: 'fixed' });
     expect((await w.diff(template)).changed).toEqual([]);
   });
+
+  it('two exports that swap their names have moved', async () => {
+    const w = new World();
+    const named = (Value: string, key: string): Bag => ({ Value, Export: { Name: { Ref: key } } });
+    store.set('/x', 'X').set('/y', 'Y');
+    const template = {
+      Resources: {
+        C: w.nested({
+          Parameters: { P: { ...SSM_TYPED, Default: '/x' }, Q: { ...SSM_TYPED, Default: '/y' } },
+          Resources: { U: topic('u') },
+          Outputs: { A: named('red', 'P'), B: named('blue', 'Q') },
+        }),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect((await w.diff(template)).changed).toEqual([]);
+    store.set('/x', 'Y').set('/y', 'X');
+    expect((await w.diff(template)).changed).toContain('R/C');
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.states.get('R~C')!.outputs).toEqual({ A: 'red', B: 'blue', X: 'blue', Y: 'red' });
+  });
+
+  it('a read behind a condition over a secret reference runs the child', async () => {
+    const w = new World();
+    const secret = '{{resolve:secretsmanager:s:SecretString:short}}';
+    const template = {
+      Resources: {
+        C: w.nested({
+          Conditions: { Use: { 'Fn::Equals': [secret, 'q7'] } },
+          Resources: { T: topic({ 'Fn::If': ['Use', REF, 'off'] }) },
+        }),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(display(w)).toBe('one');
+    store.set('/feed', 'two');
+    expect(await ranBelow(() => w.deploy(template))).toEqual(['R~C']);
+    expect(display(w)).toBe('two');
+  });
 });
 
 describe('a row the check cannot force', () => {
