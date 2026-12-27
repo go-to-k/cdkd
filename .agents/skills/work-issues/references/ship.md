@@ -36,12 +36,14 @@ step 4** — its isolation rules are not per-lane:
 - a `cdkd gc` or `custom-resource-provider` fixture runs ALONE (`/run-integ` step 4);
 - `local-*` fixtures run one per HOST: `/run-integ` step 10 and many `verify.sh`
   traps remove EVERY `cdkd-local-*` container, run-task pins a subnet (#6353);
-- every PR's set takes its OWN state bucket (`cdkd-state-iso<PR>-<acct>`,
-  `/run-integ` step 4) and a bootstrapped non-`us-east-1` region its headers
-  allow (§8-f) from its FIRST run, not after a collision: a peer session shows
-  no lock between its runs nor from another host, and a rollback-journal
-  reader fails closed on its records (#5104);
-  a hard-coded global name (an IAM role) collides in any region (step 4's probe);
+- every PR's set leaves the shared defaults from its FIRST run, not after a
+  collision: its own buckets (`cdkd-state-iso<PR>-<acct>`, one per reader or
+  planter, by `/run-integ` step 4's bootstrap and `cls3`), and a region other
+  than `us-east-1` wherever step 4's region pick and `verify.sh` allow one
+  (`grep -nE 'us-east-1|^REGION=' verify.sh`; a pinned fixture keeps it and
+  step 4's live-peer wait). A peer session shows no lock between its runs nor
+  from another host (#5104 is why readers fail closed); a hard-coded global
+  name (an IAM role) collides in any region (step 4's probe);
 - cap fixtures in flight per region at what the account's VPC / EIP / NAT
   quotas carry, else spread across regions;
 - a building fixture runs alone in its tree (`/run-integ` step 1's grep,

@@ -130,7 +130,7 @@ verify, clean up.
 
    - `cd tests/integration/<test-name>/`; `npm install` if no `node_modules`.
    - **If `verify.sh` exists**:
-     `AWS_REGION=us-east-1 STATE_BUCKET=<bucket> bash verify.sh` — steps 6/7 STILL
+     `AWS_REGION=<region> STATE_BUCKET=<bucket> bash verify.sh` — steps 6/7 STILL
      run after. Propagate its exit code; never swallow a failure.
    - **Otherwise** (standard flow):
      - `node ../../../dist/cli.js synth --region us-east-1`
