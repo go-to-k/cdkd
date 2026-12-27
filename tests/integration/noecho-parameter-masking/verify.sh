@@ -1456,7 +1456,7 @@ if ! grep -F 'deadLetterTargetArn' <<< "${DEPLOY_OUT_P2J}" | grep -F 'RedrivePol
   diag_output "${DEPLOY_OUT_P2J}"
   exit 1
 fi
-P2J_SCANNED=0
+P2J_FAILED_EVENTS=0
 while IFS= read -r event_key || [ -n "${event_key}" ]; do
   [ -n "${event_key}" ] || continue
   grep -qxF -- "${event_key}" <<< "${P2J_KEYS_BEFORE}" && continue
@@ -1464,11 +1464,13 @@ while IFS= read -r event_key || [ -n "${event_key}" ]; do
   SCRATCH_FILES+=("${EVENT_FILE}")
   aws s3 cp "s3://${STATE_BUCKET}/${event_key}" "${EVENT_FILE}" --quiet
   assert_no_quoted_token "deployment events object ${event_key}" "$(cat "${EVENT_FILE}")"
-  P2J_SCANNED=$((P2J_SCANNED + 1))
+  if grep -F 'RESOURCE_FAILED' "${EVENT_FILE}" | grep -F 'NoEchoJsonReject' >/dev/null; then
+    P2J_FAILED_EVENTS=$((P2J_FAILED_EVENTS + 1))
+  fi
 done <<< "$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" \
   --prefix "${STATE_PREFIX}deployments/" --output json | jq -r '.Contents // [] | .[].Key')"
-if [ "${P2J_SCANNED}" -lt 1 ]; then
-  echo "FAIL: Phase 2j: no new deployment events object -- the scan passes for free" >&2
+if [ "${P2J_FAILED_EVENTS}" -lt 1 ]; then
+  echo "FAIL: Phase 2j: no new deployment events object records the failure of NoEchoJsonReject -- the scan passes for free" >&2
   exit 1
 fi
 echo "    OK: the policy SQS quoted as JSON is printed and stored without the NoEcho value"

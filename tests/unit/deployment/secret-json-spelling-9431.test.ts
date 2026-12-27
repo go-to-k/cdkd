@@ -22,6 +22,17 @@ describe('a secret quoted as JSON in a failure text', () => {
     }
   }
 
+  // As Python 3 prints them: json.dumps(...), then str({...}), each once and inside json.dumps.
+  it.each([
+    ['Café"p9', String.raw`Caf\u00e9\"p9`, String.raw`Caf\\u00e9\\\"p9`],
+    ['秘密の値です', String.raw`\u79d8\u5bc6\u306e\u5024\u3067\u3059`, String.raw`\\u79d8\\u5bc6\\u306e\\u5024\\u3067\\u3059`],
+    [`a"b'cd`, String.raw`a"b\'cd`, String.raw`a\"b\\'cd`],
+    [`a"b'c\\d`, String.raw`a"b\'c\\d`, String.raw`a\"b\\'c\\\\d`],
+  ])('%s, as Python spells it', (secret, once, twice) => {
+    const bag = new Map([[secret, '***']]);
+    expect(maskSecretsInText(`<${once}> <${twice}>`, bag)).toBe('<***> <***>');
+  });
+
   it('is left to the printing maskers: what decides on stored values searches the value itself', () => {
     const text = JSON.stringify({ password: 'a"bcd' });
     expect(maskRecordedSecretsInText(text, new Map([['a"bcd', '***']]))).toBe(text);
