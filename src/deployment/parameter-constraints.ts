@@ -6,7 +6,11 @@
 
 import { displayIdent, displaySafe, safeMsg } from '../utils/display-safe.js';
 import { getLogger } from '../utils/logger.js';
-import { boundParameterText, isListParameterType } from '../utils/parameter-types.js';
+import {
+  boundParameterText,
+  isListParameterType,
+  isSsmParameterType,
+} from '../utils/parameter-types.js';
 import { markNonRetryable } from './retryable-errors.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ParameterDefinition } from './intrinsic-resolver/support.js';
@@ -60,7 +64,8 @@ export function parentSuppliedNumbers(
   if (!supplied) return names;
   for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
     const type = (definition as ParameterDefinition | undefined)?.Type;
-    if (typeof type !== 'string' || isListParameterType(type)) continue;
+    // An SSM-typed one binds what its key names, never the key.
+    if (typeof type !== 'string' || isListParameterType(type) || isSsmParameterType(type)) continue;
     // As given: a padded text is the parent's own spelling, not a number it stringified.
     const given = Object.hasOwn(supplied, name) ? supplied[name] : undefined;
     const value = typeof given === 'string' ? given : rawString(given);

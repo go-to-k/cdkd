@@ -214,9 +214,9 @@ it('knows every caller, and which of them sends what it binds', () => {
     'cli/commands/scrub/cross-stack-pre-pass.ts': 'as deployed',
     'cli/commands/scrub/stack.ts': 'as deployed',
     'deployment/deploy-engine/deploy-flow/parameters.ts': 'sends',
-    // Binds only what a parent passed, which reads no Parameter Store.
+    // Binds only what a parent passed: an SSM-typed key it reads as the deploy does.
     'deployment/deploy-engine/earlier-run.ts': 'sends',
-    // Binds only the untrimmed texts a parent passed, which reads no Parameter Store.
+    // Binds only the untrimmed texts a parent passed: an SSM-typed key it reads as the deploy does.
     'deployment/deploy-engine/untrimmed-run.ts': 'sends',
     'deployment/noecho-delete-reresolution.ts': 'as deployed',
   });

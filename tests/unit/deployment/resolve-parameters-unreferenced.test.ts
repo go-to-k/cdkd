@@ -252,18 +252,20 @@ describe('resolveParameters - unreferenced SSM parameter skip', () => {
     expect(parameters).not.toHaveProperty('Shadowed');
   });
 
-  it('user-provided value for an unreferenced SSM parameter still takes precedence, with no SSM call', async () => {
+  it('a user-provided key for an unreferenced SSM parameter is still read, as CloudFormation reads it', async () => {
     const template = {
       Parameters: { BootstrapVersion: bootstrapVersionParam },
       Resources: {
         Bucket: { Type: 'AWS::S3::Bucket', Properties: {} },
       },
     } as unknown as CloudFormationTemplate;
+    mockSsmSend.mockResolvedValue({ Parameter: { Value: '21', Type: 'String' } });
 
-    const parameters = await resolver.resolveParameters(template, { BootstrapVersion: '99' });
+    const parameters = await resolver.resolveParameters(template, { BootstrapVersion: '/k/v' });
 
-    expect(mockSsmSend).not.toHaveBeenCalled();
-    expect(parameters['BootstrapVersion']).toBe('99');
+    expect(mockSsmSend).toHaveBeenCalledTimes(1);
+    expect(mockSsmSend.mock.calls[0]![0].input).toEqual({ Name: '/k/v' });
+    expect(parameters['BootstrapVersion']).toBe('21');
   });
 
   it('unreferenced NON-SSM parameters keep their literal default (behavior unchanged)', async () => {

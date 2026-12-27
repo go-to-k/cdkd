@@ -11,7 +11,27 @@ export const PARAMETER_PATH = '/cdkd-integ-6380/topic-display-name';
 /** Must match DYNAMIC_PATH in verify.sh. */
 export const DYNAMIC_PATH = '/cdkd-integ-8904/missing';
 
-/** covers: AWS::SNS::Topic */
+/** Must match MISSING_DEFAULT_PATH in verify.sh: never created. */
+export const MISSING_DEFAULT_PATH = '/cdkd-integ-9468/missing-default';
+
+/** A parent's `Parameters` give its SSM-typed parameter the key PARAMETER_PATH. */
+class SuppliedKeyChild extends cdk.NestedStack {
+  readonly topicArn: string;
+  constructor(scope: Construct, id: string, props: cdk.NestedStackProps) {
+    super(scope, id, props);
+    const key = new cdk.CfnParameter(this, 'Key', {
+      type: 'AWS::SSM::Parameter::Value<String>',
+      default: MISSING_DEFAULT_PATH,
+    });
+    const topic = new sns.Topic(this, 'ChildTopic', {
+      topicName: `${cdk.Stack.of(scope).stackName}-child-9468`,
+      displayName: key.valueAsString,
+    });
+    this.topicArn = topic.topicArn;
+  }
+}
+
+/** covers: AWS::SNS::Topic, AWS::CloudFormation::Stack */
 export class SsmTypedParameterNotFoundStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -28,6 +48,12 @@ export class SsmTypedParameterNotFoundStack extends cdk.Stack {
       });
     }
     new cdk.CfnOutput(this, 'TopicArn', { value: topic.topicArn });
+    if (process.env.CDKD_TEST_SUPPLIED === '1') {
+      const child = new SuppliedKeyChild(this, 'Child', {
+        parameters: { Key: PARAMETER_PATH },
+      });
+      new cdk.CfnOutput(this, 'ChildTopicArn', { value: child.topicArn });
+    }
   }
 }
 

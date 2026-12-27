@@ -327,8 +327,9 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
     expect(parameters).not.toHaveProperty('BootstrapVersion');
   });
 
-  it('CARVE-OUT: a USER-SUPPLIED value for an SSM-typed parameter keeps the OUTER type and is NOT split', async () => {
+  it('a USER-SUPPLIED key is read whole, and the value it names is split by the INNER type', async () => {
     // The comma in the user value is deliberate: a leaked inner-type peel would split the key.
+    mockSsmSend.mockResolvedValue({ Parameter: { Value: 'subnet-1, subnet-2', Type: 'StringList' } });
     const parameters = await resolver.resolveParameters(
       templateWith(
         {
@@ -342,8 +343,9 @@ describe('resolveParameters: the SSM-resolved default path coerces by the INNER 
       { Subnets: '/app/a,/app/b' }
     );
 
-    expect(mockSsmSend).not.toHaveBeenCalled();
-    expect(parameters['Subnets']).toBe('/app/a,/app/b');
+    expect(mockSsmSend).toHaveBeenCalledTimes(1);
+    expect(mockSsmSend.mock.calls[0]![0].input).toEqual({ Name: '/app/a,/app/b' });
+    expect(parameters['Subnets']).toEqual(['subnet-1', 'subnet-2']);
   });
 
   it('a GetParameter response carrying no Value binds the empty-string coercion, not undefined', async () => {
