@@ -11,8 +11,8 @@ import {
   resolvedPlaintextOf,
   type RecordedSecretValues,
 } from './pairs.js';
-import { recordLogOnlyValue } from './log-only.js';
-import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken, maskShortValues } from './rules.js';
+import { recordPrintOnlyValue } from './log-only.js';
+import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import {
   isMarkedCoordinate,
   maskedLeafCoordinatesOf,
@@ -166,8 +166,8 @@ export function recordDerivedSecretText(
 }
 
 /**
- * Record for the printing maskers a text a short secret cannot be found in: a sentence, or its
- * base64. Never a single word, which may be a public name (`us-east-1` for the secret `1`).
+ * Record for the printing maskers a text a short secret cannot be found in (`mysql -pz8`, a basic
+ * authorization header). Never a text that may be a public name: `us-east-1` for the secret `1`.
  */
 function recordTextsAroundShortSecrets(
   result: unknown,
@@ -178,13 +178,13 @@ function recordTextsAroundShortSecrets(
     (text): text is string => !!text?.trim() && text.length < MIN_NEEDLE_LENGTH
   );
   if (short.length === 0) return;
-  const holds = (text: string): boolean =>
-    maskShortValues(text, short, 'alone', SECRET_MASK) !== text;
+  const holds = (text: string): boolean => short.some((secret) => text.includes(secret));
   const walk = (value: unknown): void => {
     if (typeof value === 'string') {
       if (value.length < MIN_NEEDLE_LENGTH) return;
-      if (/\s/.test(value) ? holds(value) : holds(decodedText(value))) {
-        recordLogOnlyValue(secrets, value);
+      const encoded = value.split(/[^A-Za-z0-9+/=]+/).some((part) => holds(decodedText(part)));
+      if (encoded || (/[^A-Za-z0-9:-]/.test(value) && holds(value))) {
+        recordPrintOnlyValue(secrets, value);
       }
     } else if (Array.isArray(value)) value.forEach(walk);
     else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
@@ -192,12 +192,12 @@ function recordTextsAroundShortSecrets(
   walk(result);
 }
 
-/** Empty unless `value` is base64 of text: a plain word decodes to bytes that are not. */
+/** Empty unless `value` is base64 of printable text: a plain word decodes to other bytes. */
 function decodedText(value: string): string {
   const bytes = Buffer.from(value, 'base64');
   if (bytes.toString('base64') !== value) return '';
   const text = bytes.toString('utf8');
-  return text.includes('\uFFFD') ? '' : text;
+  return /[\uFFFD\p{Cc}]/u.test(text.replace(/[\t\r\n]/g, '')) ? '' : text;
 }
 
 function containsIntrinsic(node: unknown, key: string): boolean {

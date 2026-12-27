@@ -63,6 +63,7 @@ export {
   literalSplitDelimitersOf,
   printingCorpusOf,
   logOnlyValueCount,
+  printedSideValuesOf,
   unionOfSecretBags,
   containsRecordedSecret,
   createUnionSecretMasker,

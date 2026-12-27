@@ -7,7 +7,7 @@ import {
   createUnionSecretMasker,
   hasMaskableValues,
   isSingleDynamicReferenceToken,
-  logOnlyValueCount,
+  printedSideValuesOf,
   printingCorpusOf,
   recordLogOnlyValue,
   type RecordedSecretValues,
@@ -82,7 +82,7 @@ export function createDiffPrintingMasker(
   let masker: MaskerFn = (text) => text;
   const refresh = (): void => {
     const now = [...present, ...maskOnly]
-      .map((bag) => `${bag.size}:${logOnlyValueCount(bag)}`)
+      .map((bag) => `${bag.size}:${printedSideValuesOf(bag).length}`)
       .join(',');
     if (now === stamp) return;
     corpus = diffPrintingSecrets(present);

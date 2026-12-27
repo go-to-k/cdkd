@@ -4,7 +4,11 @@ import {
   withPrintingSecrets,
 } from '../../../src/deployment/resource-secrets-scope.js';
 import { recordDerivedSecretText } from '../../../src/deployment/secret-redaction/derived-secret-leaves.js';
-import { logOnlyValuesOf } from '../../../src/deployment/secret-redaction/log-only.js';
+import {
+  printedSideValuesOf,
+  printingCorpusOf,
+} from '../../../src/deployment/secret-redaction/log-only.js';
+import { possiblyMaskedKeys } from '../../../src/deployment/masked-property-fingerprints.js';
 import { recordMaskOnlyValuesIn } from '../../../src/deployment/secret-redaction/mask-only.js';
 import { maskSecretsInError } from '../../../src/deployment/secret-redaction.js';
 import { currentLogLineMasker } from '../../../src/utils/log-line-masker.js';
@@ -63,11 +67,21 @@ describe('a secret of 1 to 3 characters in a failure text', () => {
   it.each([
     ['a sentence', '-', 'login - now', true],
     ['the base64 of a text', 'z8', Buffer.from('login z8\n').toString('base64'), true],
+    ['a command', 'z8', 'mysql -uapp -pz8 db', true],
+    ['a URL', 'z8', 'db://app:z8@host', true],
+    ['a header', 'z8', `Basic ${Buffer.from('app:z8').toString('base64')}`, true],
     ['a public name that holds the character', '-', 'us-east-1', false],
     ['a word', 'a', 'Password', false],
   ])('records the text around it: %s', (_what, secret, text, recorded) => {
     const bag = new Map<string, string>();
     recordDerivedSecretText({ Ref: 'Pin' }, text, bag, true, () => new Map([['Pin', [secret]]]));
-    expect(logOnlyValuesOf.get(bag)?.has(text) ?? false).toBe(recorded);
+    expect(printedSideValuesOf(bag).includes(text)).toBe(recorded);
+    expect([...printingCorpusOf(bag).keys()]).not.toContain(text);
+  });
+
+  it('keeps a short answer of a custom resource out of what decides the sent value', () => {
+    const bag = new Map<string, string>();
+    recordMaskOnlyValuesIn({ Port: '443', Size: 5432 }, bag);
+    expect(possiblyMaskedKeys({ Port: '443', Size: '5432' }, [bag])).toEqual([]);
   });
 });

@@ -1,5 +1,5 @@
 import { type RecordedSecretValues, SECRET_MASK, mergeResolvedPairs } from './pairs.js';
-import { recordLogOnlyValue } from './log-only.js';
+import { recordPrintOnlyValue } from './log-only.js';
 import { MIN_NEEDLE_LENGTH } from './rules.js';
 
 /**
@@ -115,7 +115,7 @@ export function provenPublicValue(
  */
 export function recordMaskOnlyValue(secrets: RecordedSecretValues, plaintext: string): void {
   if (plaintext.length < MIN_NEEDLE_LENGTH) {
-    recordLogOnlyValue(secrets, plaintext);
+    recordPrintOnlyValue(secrets, plaintext);
     return;
   }
   const existing = secrets.get(plaintext);
@@ -150,7 +150,7 @@ export function recordMaskOnlyValuesIn(
       return;
     }
     if (typeof node === 'number') {
-      if (excluded?.has(String(node)) !== true) recordLogOnlyValue(secrets, String(node));
+      if (excluded?.has(String(node)) !== true) recordPrintOnlyValue(secrets, String(node));
       return;
     }
     if (node === null || typeof node !== 'object') return;
