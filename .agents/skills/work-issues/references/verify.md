@@ -6,10 +6,10 @@
 
 - **After round two, name what the rounds share**, take the narrow fix,
   FILE the structural one, across PRs too (#3979); ask for it first.
-- **A cascade stops when the artifact CLAIMS LESS** — once two rounds running
-  find a NEW blocker in one mechanism, tally them by PART of the diff and offer
-  the maintainer (`AskUserQuestion`) that part's DELETION or a FAIL-CLOSED
-  refusal (#9417: 11 rounds); a shape CFn refuses is refused pre-flight (#5614).
+- **A cascade stops when the artifact CLAIMS LESS** — two rounds running with a
+  NEW blocker in one mechanism: stop patching, question its SHAPE, tally by
+  PART, and offer (`AskUserQuestion`) that part's DELETION or a FAIL-CLOSED
+  refusal (#9417), pre-flight for a shape CFn refuses (#5614).
 
 ### 8-b. Integ ordering vs review rounds and rebases
 
