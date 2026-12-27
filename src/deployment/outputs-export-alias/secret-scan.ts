@@ -194,7 +194,7 @@ export function isNoEchoOnlyExposure(
   return exposure.size > 0;
 }
 
-/** Seed the operator's spelling too: a Number is coerced before binding (0x1F2A binds as 7978). */
+/** Seed the operator's spelling too: a Number is coerced before binding (7.978e3 binds as 7978). */
 export function noEchoParameterValueSeed(
   parameters:
     | Record<string, { NoEcho?: unknown; Default?: unknown; Type?: unknown } | undefined>

@@ -191,6 +191,8 @@ export interface ComputeStackDiffOptions {
   /** What each parameter passed a secret is built from, as the records of the parent say. */
   inheritedParameterSources?: ReadonlyMap<string, MaskedSource> | undefined;
   inheritedReferenceProvenance?: ReadonlyMap<string, ReferenceProvenance>;
+  /** The secret references a nested stack is handed: what its parent's deploy resolves for it. */
+  handedDownTokens?: ReadonlySet<string>;
   /** What an earlier cdkd's diff handed the nested stack. */
   earlier?: EarlierInputs;
 }

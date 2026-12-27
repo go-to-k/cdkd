@@ -120,6 +120,9 @@ export async function calculateDeployDiff(
         compareProperties: comparingQuietly(engine.diffCalculator),
         isInheritedSecret: (token) =>
           standsForInheritedSecret(engine.options.inheritedSecrets, token),
+        handedDownParameters: new Set(
+          engine.options.inheritedSecrets ? Object.keys(engine.options.parameters ?? {}) : []
+        ),
         inheritedProvenance: engine.options.inheritedReferenceProvenance,
         region: engine.stackRegion,
         warn: (line) => engine.logger.warn(line),

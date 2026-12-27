@@ -154,10 +154,13 @@ new sqs.Queue(this, 'Queue', {
 });
 ```
 
-The queue's name is now the secret's value. A name cannot be hidden, because
-cdkd needs it to find the queue again and every resource that refers to the
-queue receives it. The same applies to a `NoEcho` parameter used as a name.
-The value is stored in:
+The queue's name is now the secret's value, and that value is no longer
+secret: AWS shows the name in its console, API responses, ARNs and
+CloudTrail, cdkd needs it to find the queue again, and every resource that
+refers to the queue receives it. cdkd treats such a name as public, so it may
+also appear unmasked in CLI output, logs and deployment events. Keep secrets
+out of names. The same applies to a `NoEcho` parameter used as a name. The
+value is stored in:
 
 - the queue's `physicalId`;
 - another resource's resolved copy of the name, or of an identifier that

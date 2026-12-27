@@ -16,9 +16,12 @@ import {
   healZonelessDbInstanceRecords,
   type LiveDbInstanceZoneReader,
 } from '../../../deployment/zoneless-db-instance-heal.js';
+import { standsForInheritedSecret } from '../../../deployment/secret-redaction/nested-stack/reread.js';
+import type { RecordedSecretValues } from '../../../deployment/secret-redaction.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import { logger } from './logger.js';
+import type { ComputeStackDiffOptions } from './types.js';
 
 export function previewSsmNameHeal(
   state: StackState,
@@ -76,4 +79,27 @@ export async function previewUnsentReferenceHeal(
   await healUnsentReferences({ ...input, resources, warn });
   await healRespelledReads({ ...input, resources, warn });
   return { ...state, resources };
+}
+
+/**
+ * What the parent hands a nested stack, as the deploy's `inheritedSecrets` and `parameters` say:
+ * its deploy resolves every reference among them. A top-level stack is handed nothing.
+ */
+export function handedDownInputs(
+  options: Pick<ComputeStackDiffOptions, 'handedDownTokens' | 'parameters'>,
+  standIns: ReadonlySet<string> | undefined,
+  inherited: RecordedSecretValues | undefined
+): Pick<UnsentReferenceHealInput, 'isInheritedSecret' | 'handedDownParameters'> {
+  const tokens = options.handedDownTokens;
+  return {
+    isInheritedSecret: (token) =>
+      tokens?.has(token) === true ||
+      standIns?.has(token) === true ||
+      standsForInheritedSecret(inherited, token),
+    handedDownParameters: new Set(
+      [tokens, standIns, inherited].some((set) => set !== undefined)
+        ? Object.keys(options.parameters ?? {})
+        : []
+    ),
+  };
 }

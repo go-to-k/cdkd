@@ -109,6 +109,11 @@ assert_refused "Phase 1b" constraint "Parameter 'Size' must be a number not less
 assert_gone "Phase 1b: ${TOP} exists after a refused deploy" aws ssm get-parameter --name "${TOP}" --region "${REGION}"
 assert_gone "Phase 1b: state file written by a refused deploy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
+echo "==> Phase 1c: a Number default that is not a number refuses a fresh deploy"
+assert_refused "Phase 1c" not-a-number "Parameter 'Size' must be a number." "${CONSTRAINT_SENTINEL}"
+assert_gone "Phase 1c: ${TOP} exists after a refused deploy" aws ssm get-parameter --name "${TOP}" --region "${REGION}"
+assert_gone "Phase 1c: state file written by a refused deploy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+
 echo "==> Phase 2: every rule holds, including the Ref AWS::Region one"
 env -u CDKD_TEST_RULE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -133,6 +138,18 @@ CHILD3B="$(param_value "${CHILD}")"
 [ "${CHILD3B}" = "ok" ] || { echo "FAIL: Phase 3b: ${CHILD} changed to '${CHILD3B}' by a refused deploy" >&2; exit 1; }
 echo "    ${CHILD} still ok"
 
+echo "==> Phase 3c: a non-number the parent passes to a child Number parameter refuses the update"
+assert_refused "Phase 3c" nested-number "Parameter 'ChildCount' must be a number." "${CONSTRAINT_SENTINEL}"
+CHILD3C="$(param_value "${CHILD}")"
+[ "${CHILD3C}" = "ok" ] || { echo "FAIL: Phase 3c: ${CHILD} changed to '${CHILD3C}' by a refused deploy" >&2; exit 1; }
+echo "    ${CHILD} still ok"
+
+echo "==> Phase 3d: a child Default that is not a number refuses the update though the parent passes a number"
+assert_refused "Phase 3d" nested-default "Parameter 'ChildCount' must be a number." "${CONSTRAINT_SENTINEL}"
+CHILD3D="$(param_value "${CHILD}")"
+[ "${CHILD3D}" = "ok" ] || { echo "FAIL: Phase 3d: ${CHILD} changed to '${CHILD3D}' by a refused deploy" >&2; exit 1; }
+echo "    ${CHILD} still ok"
+
 echo "==> Phase 4: destroy"
 env -u CDKD_TEST_RULE node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "${TOP} still exists after destroy" aws ssm get-parameter --name "${TOP}" --region "${REGION}"
@@ -148,4 +165,4 @@ echo "    parameters and state removed"
 
 trap - EXIT INT TERM
 rm -f "${LOG}"
-echo "[verify] PASS — template Rules: top-level refusal on a fresh stack (nothing created), Ref AWS::Region rule passes, parameter-constraint refusals (top default + parent-passed child value), nested child refusal on a deployed stack (value intact), clean destroy, 6 phases passed"
+echo "[verify] PASS — template Rules: top-level refusal on a fresh stack (nothing created), Ref AWS::Region rule passes, parameter-constraint refusals (top default + parent-passed child value), Number values that are not numbers (top default, parent-passed child value, child default under a passed value), nested child refusal on a deployed stack (value intact), clean destroy, 9 phases passed"

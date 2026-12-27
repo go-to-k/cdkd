@@ -70,21 +70,18 @@ Out of scope:
   `Fn::GetAtt` can read it (an `AWS::IAM::AccessKey`'s `SecretAccessKey`, a
   Cognito user pool client's `ClientSecret`), nor a `NoEcho` parameter's value,
   nor a custom resource's `NoEcho` `Data`; reports of those remain welcome.
-- **A physical name derived from a secret, recorded in state and in what
-  carries it.** A `{{resolve:...}}` reference or a `NoEcho` parameter used in a
-  name or other identifier property becomes the resource's identity. This
-  covers that name in the resource's `physicalId`; the name, or an identifier
-  embedding it, wherever a resolved `Ref`, `Fn::GetAtt`, `Fn::Sub`,
-  `Fn::ImportValue`, `Fn::GetStackOutput` or a nested stack's parameter carries it into another resource's record, a stack output, the exports index or the
-  rollback journal; an `orphans` record's physical id; a `supersededResources`
-  entry's physical id; the `physicalId` field
-  of a deployment event; and commands that print a stored
-  record as it is, such as `cdkd state show` or `cdkd events`. CloudFormation uses the
-  plaintext value in the primary identifier the same way and
+- **A physical name derived from a secret, wherever it appears.** A
+  `{{resolve:...}}` reference or a `NoEcho` parameter used in a name or other
+  identifier property becomes the resource's identity, which AWS itself shows
+  in its console, API responses, ARNs and CloudTrail. Such a name, or an
+  identifier embedding it, is public: in state (the resource's `physicalId`,
+  another resource's record, a stack output, the exports index, the rollback
+  journal, an `orphans` or `supersededResources` entry), in any CLI output or
+  log, and in a deployment event. CloudFormation uses the plaintext value in
+  the primary identifier the same way and
   [advises against it](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/dynamic-references.html);
   see [Security and Best Practices](docs/state-management.md#security-and-best-practices).
-  This does not cover the resource's own `properties`, `attributes` (other
-  than one equal to its physical id, such as an SNS topic's `TopicArn`) or
-  `observedProperties`, a different secret read through the same resource, or
-  the name unmasked in any other CLI output, logs or a deployment event's
-  text; reports of those remain welcome.
+  This does not cover the resource's own `properties` (where the reference
+  stays as written, or `***` for a `NoEcho` value), its `observedProperties`,
+  or a different secret read through the same resource; reports of those
+  remain welcome.

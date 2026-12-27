@@ -1,4 +1,3 @@
-import { standsForInheritedSecret } from '../../../deployment/secret-redaction/nested-stack/reread.js';
 import {
   markUnfinishedChildRuns,
   unionOfRows,
@@ -66,6 +65,7 @@ import {
   noteAdoptedSsmNameHeals,
   previewSsmNameHeal,
   previewUnsentReferenceHeal,
+  handedDownInputs,
   previewZonelessDbInstanceHeal,
 } from './preview-record-heals.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
@@ -473,9 +473,7 @@ async function stackDiffOf(
         conditions,
         resolve: resolveFn,
         compareProperties: comparingQuietly(diffCalculator),
-        isInheritedSecret: (token) =>
-          secretStandInTokens?.has(token) === true ||
-          standsForInheritedSecret(inheritedForResolver, token),
+        ...handedDownInputs(options, secretStandInTokens, inheritedForResolver),
         inheritedProvenance: options.inheritedReferenceProvenance,
         region,
       });
