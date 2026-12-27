@@ -942,7 +942,7 @@ describe('issue #3150: Fn::GetAZs region, transformed by canonicalizeRegion', ()
     await resolver.resolve({ 'Fn::GetAZs': sub('US-SOUTH-${P}') }, makeContext() as never);
     expect(everyLine()).toEqual(
       expect.arrayContaining([
-        // Zones are computed from the masked region (go-to-k/cdkd#9419).
+        // Zones are computed from the masked region.
         'Resolved Fn::GetAZs: us-south-*** resolved to ***',
         'Resolved Fn::GetAZs from cache: us-south-*** resolved to ***',
       ])

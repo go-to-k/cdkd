@@ -1,7 +1,7 @@
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
 import { SECRET_MASK } from '../secret-redaction.js';
-import { logTextOfLeaf, maskSecretsRaw } from './masking.js';
+import { logTextOfLeaf, maskRenderedNeedlesForLog, registeredLogTwin } from './masking.js';
 import { markSecretCut } from './display-taint.js';
 import type { ResolverContext } from './support.js';
 
@@ -27,15 +27,17 @@ function logMasked(
   if (composedOfTemplateText(node, context.template)) return false;
   return leavesOf(value).some(
     (leaf) =>
+      // A secret spelled `***` masks to itself.
+      leaf.includes(SECRET_MASK) ||
       logTextOfLeaf(resolver, leaf, context) !== leaf ||
-      maskSecretsRaw(resolver, leaf, context) !== leaf
+      registeredLogTwin(resolver, leaf, context) !== undefined ||
+      maskRenderedNeedlesForLog(resolver, leaf, context) !== leaf
   );
 }
 
 /**
  * A result computed or looked up from an operand whose log text is masked is new text no twin or
- * needle matches. Render the operands first, then taint the display frame chain, so the result
- * prints in no later line of this intrinsic or of any intrinsic around it.
+ * needle matches.
  */
 export function maskedOperands(
   resolver: IntrinsicFunctionResolver,
@@ -45,6 +47,7 @@ export function maskedOperands(
   return operands.map((operand) => logMasked(resolver, operand, context));
 }
 
+/** Call after the operands are rendered: the result then prints in no line of this frame chain. */
 export function taintComputedResult(masked: readonly boolean[]): void {
   if (masked.includes(true)) markSecretCut(true);
 }

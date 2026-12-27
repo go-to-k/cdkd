@@ -1,5 +1,5 @@
 /**
- * go-to-k/cdkd#9419: a result an intrinsic computes or looks up from a masked operand prints none
+ * A result an intrinsic computes or looks up from a masked operand prints none
  * of it, in its own line, its refusal, or any enclosing intrinsic's line.
  *
  * Generated over lookup / compute shapes x enclosing consumers x routes x piece positions. The
@@ -69,10 +69,27 @@ const OPERANDS: readonly Operand[] = [
   { name: 'digits by -', delimiter: '-', values: ['17-12', '24-16'], source: 'piece' },
   { name: 'long whole', delimiter: '', values: ['17-secret', '24-secret'], source: 'whole' },
 ];
+/** Upper case: the canonical region, and so each zone, matches no needle or twin. */
 const REGION_OPERAND: Operand = {
   name: 'regions by |',
   delimiter: '|',
-  values: ['ap-south-1|eu-west-3', 'eu-west-3|ap-south-1'],
+  values: ['AP-SOUTH-1|EU-WEST-3', 'EU-WEST-3|AP-SOUTH-1'],
+  source: 'piece',
+};
+
+/** Single digits: a region spelled from one is masked by nothing but its twin. */
+const DIGIT_OPERAND: Operand = {
+  name: 'single digits by -',
+  delimiter: '-',
+  values: ['1-2', '2-1'],
+  source: 'piece',
+};
+
+/** `Number()` drops the leading zero, and with it the twin. */
+const PADDED_OPERAND: Operand = {
+  name: 'zero-padded digits by -',
+  delimiter: '-',
+  values: ['07-12', '09-16'],
   source: 'piece',
 };
 
@@ -133,14 +150,14 @@ const LOOKUPS: readonly Lookup[] = [
     prefix: 'Fn::Cidr result:',
     node: (p) => ({ 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/8', p, 4] }] }),
     value: () => '10.0.0.0/28',
-    operands: [OPERANDS[0]!],
+    operands: [OPERANDS[0]!, PADDED_OPERAND],
   },
   {
     name: 'Cidr cidrBits',
     prefix: 'Fn::Cidr result:',
     node: (p) => ({ 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/8', 1, p] }] }),
     value: (t) => `10.0.0.0/${32 - Number(t)}`,
-    operands: [OPERANDS[0]!],
+    operands: [OPERANDS[0]!, PADDED_OPERAND],
   },
   {
     name: 'Cidr over a block built from the operand',
@@ -155,8 +172,24 @@ const LOOKUPS: readonly Lookup[] = [
     name: 'GetAZs over a region operand',
     prefix: 'Fn::GetAZs',
     node: (p) => ({ 'Fn::Select': [0, { 'Fn::GetAZs': p }] }),
-    value: (t) => `${t}a`,
+    value: (t) => `${t.toLowerCase()}a`,
     operands: [REGION_OPERAND],
+    conditions: false,
+  },
+  {
+    name: 'GetAZs over a region spelled from the operand',
+    prefix: 'Fn::GetAZs',
+    node: (p) => ({ 'Fn::Select': [0, { 'Fn::GetAZs': { 'Fn::Sub': ['ap-south-${V}', { V: p }] } }] }),
+    value: (t) => `ap-south-${t}a`,
+    operands: [DIGIT_OPERAND],
+    conditions: false,
+  },
+  {
+    name: 'Select out of bounds over a Cidr list counted by the operand',
+    prefix: 'Fn::Select: the index',
+    node: (p) => ({ 'Fn::Select': [40, { 'Fn::Cidr': ['10.0.0.0/8', p, 4] }] }),
+    value: () => undefined,
+    operands: [OPERANDS[0]!, PADDED_OPERAND],
     conditions: false,
   },
 ];
@@ -202,7 +235,7 @@ function textsOf(operand: Operand, value: string): string[] {
 /** The same template for both values of a pair: every candidate key maps. */
 function template(conditions?: Record<string, unknown>): CloudFormationTemplate {
   const texts = new Set<string>();
-  for (const operand of [...OPERANDS, REGION_OPERAND]) {
+  for (const operand of [...OPERANDS, REGION_OPERAND, DIGIT_OPERAND, PADDED_OPERAND]) {
     for (const value of operand.values) for (const text of textsOf(operand, value)) texts.add(text);
   }
   const m: Record<string, { k: string }> = {};
@@ -354,5 +387,15 @@ describe('a result computed or looked up from a masked operand prints none of it
     expect(result.value).toEqual({ A: '17', B: 'item17+b' });
     expect(result.lines.join('\n')).toContain('Resolved Fn::Join: item17+b');
   });
-});
 
+  it('a masked Select index leaves the lines of the list it picks from readable', async () => {
+    const list = [{ 'Fn::Join': ['-', ['x', { Ref: 'P' }]] }, ...LIST.slice(1)];
+    const result = await run('property', '17-12', {
+      'Fn::Select': [operandNode(OPERANDS[0]!, 0), list],
+    });
+    expect(result.value).toBe('item17');
+    const text = result.lines.join('\n');
+    expect(text).toContain('Resolved Fn::Join: x-public');
+    expect(text).not.toContain('item17');
+  });
+});

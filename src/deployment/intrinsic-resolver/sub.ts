@@ -117,7 +117,15 @@ export function subListRefusal(
     );
   }
   if (!Array.isArray(value)) return undefined;
-  const count = `${value.length} item${value.length === 1 ? '' : 's'}`;
+  // The length of a list computed from a secret spells it.
+  const count = logOperand(
+    resolver,
+    `${value.length} item${value.length === 1 ? '' : 's'}`,
+    context,
+    {
+      render: String,
+    }
+  );
   return markNonRetryable(
     new SubValueRefusalError(
       `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to a list (an array of ${count}), ` +

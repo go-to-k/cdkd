@@ -3,7 +3,9 @@ import { logOperand, maskValueLeaves } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { type ResolverContext, quotedRender } from '../support.js';
 import { readsHeldText, resolveHeldReferences } from '../held-references.js';
-import { recordIntrinsicLeafResolutionAs } from '../../secret-redaction.js';
+import { SECRET_MASK, recordIntrinsicLeafResolutionAs } from '../../secret-redaction.js';
+import { composedOfTemplateText } from '../../secret-redaction/public-provenance.js';
+import { AWS_NO_VALUE } from '../ref-values.js';
 import {
   type ComputedOperand,
   computedOperandText,
@@ -57,13 +59,20 @@ export async function resolveFindInMap(
       recordIntrinsicLeafResolutionAs(context.recordedSecretValues, source, node);
     }
     // The same line as a found entry: a masked key must not show whether it is in the mapping.
-    logResolved(value);
+    // A default read from anything but template text may hold a secret no bag records here.
+    logResolved(
+      composedOfTemplateText(node, context.template)
+        ? value === AWS_NO_VALUE
+          ? '{"Ref":"AWS::NoValue"}'
+          : JSON.stringify(maskValueLeaves(resolver, value, context))
+        : SECRET_MASK
+    );
     return value;
   };
-  const logResolved = (result: unknown): void => {
+  const logResolved = (resultText: string): void => {
     resolver.logger.debug(
       `Resolved Fn::FindInMap: ${loggedMap}.${loggedTop}.${loggedSecond} resolved to ` +
-        `${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, result, context)), context, { structured: true })}`
+        `${logOperand(resolver, resultText, context, { structured: true })}`
     );
   };
 
@@ -117,6 +126,6 @@ export async function resolveFindInMap(
   }
 
   const result = topLevel[secondLevelKey];
-  logResolved(result);
+  logResolved(JSON.stringify(maskValueLeaves(resolver, result, context)));
   return await resolveHeldReferences(resolver, result, context, source, true);
 }
