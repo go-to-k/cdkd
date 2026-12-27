@@ -18,7 +18,7 @@ export function printingNeedles(values: Iterable<string>): string[] {
   return [...out];
 }
 
-const PLAIN_IN_ANY_QUOTE = /^[ !#-[\]-~]*$/;
+const PLAIN_IN_ANY_QUOTE = /^[ !#-&(-[\]-~]*$/;
 const inJson = (text: string): string => JSON.stringify(text).slice(1, -1);
 /** Python's `json.dumps` writes every character outside printable ASCII as an escape. */
 const inAsciiJson = (text: string): string =>
@@ -26,9 +26,15 @@ const inAsciiJson = (text: string): string =>
     /[\u007f-\uffff]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
   );
-/** Python prints a text holding `"` between `'`, so it leaves `"` as it is. */
+/**
+ * Python prints a text holding `"` between `'`. The text around the value may hold the `"`, so
+ * this spelling does not depend on the value holding one.
+ */
 const inPythonQuotes = (text: string): string =>
-  text.includes('"') ? inJson(text).replace(/\\"/g, '"').replace(/'/g, "\\'") : text;
+  inJson(text)
+    .replace(/\\"/g, '"')
+    .replace(/'/g, "\\'")
+    .replace(/[\u007f-\u00a0\u00ad]/g, (char) => `\\x${char.charCodeAt(0).toString(16)}`);
 
 /** How an error text spells the value when it quotes a request, and quotes that text once more. */
 function quotedSpellings(value: string): string[] {

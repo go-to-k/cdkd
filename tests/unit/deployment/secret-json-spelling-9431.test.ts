@@ -25,11 +25,14 @@ describe('a secret quoted as JSON in a failure text', () => {
   // As Python 3 prints them: json.dumps(...), then str({...}), each once and inside json.dumps.
   it.each([
     ['Café"p9', String.raw`Caf\u00e9\"p9`, String.raw`Caf\\u00e9\\\"p9`],
-    ['秘密の値です', String.raw`\u79d8\u5bc6\u306e\u5024\u3067\u3059`, String.raw`\\u79d8\\u5bc6\\u306e\\u5024\\u3067\\u3059`],
+    ['\u79d8\u5bc6\u306e\u5024\u3067\u3059', String.raw`\u79d8\u5bc6\u306e\u5024\u3067\u3059`, String.raw`\\u79d8\\u5bc6\\u306e\\u5024\\u3067\\u3059`],
     [`a"b'cd`, String.raw`a"b\'cd`, String.raw`a\"b\\'cd`],
     [`a"b'c\\d`, String.raw`a"b\'c\\d`, String.raw`a\"b\\'c\\\\d`],
     [`a"b\\cd`, String.raw`a"b\\cd`, String.raw`a\"b\\\\cd`],
     ['{"k":"v\n1"}', String.raw`{"k":"v\n1"}`, String.raw`{\"k\":\"v\\n1\"}`],
+    // `"` stands in the text around the value; U+00A0 is a no-break space.
+    ["O'Brien7", String.raw`O\'Brien7`, String.raw`O\\'Brien7`],
+    ['p4ss\u00a0word', String.raw`p4ss\xa0word`, String.raw`p4ss\\xa0word`],
   ])('%s, as Python spells it', (secret, once, twice) => {
     const bag = new Map([[secret, '***']]);
     expect(maskSecretsInText(`<${once}> <${twice}>`, bag)).toBe('<***> <***>');
