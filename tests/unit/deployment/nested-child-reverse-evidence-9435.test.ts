@@ -328,4 +328,110 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     expect(refused[0]).toContain('re-deploy the top-level stack');
     expect(refused[0]).not.toContain('--orphan');
   });
+
+  describe('the preview treats each parent row as the run does (#9435)', () => {
+    const stackRow = (props: Record<string, unknown>) => ({
+      physicalId: 'child-arn',
+      resourceType: 'AWS::CloudFormation::Stack',
+      provisionedBy: 'sdk',
+      properties: props,
+      attributes: {},
+      dependencies: [],
+    });
+    const row = (from: Record<string, unknown>, to: Record<string, unknown>) => ({
+      logicalId: 'Child',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::CloudFormation::Stack',
+      provisionedBy: 'sdk',
+      physicalId: 'child-arn',
+      properties: to,
+      previousState: stackRow(from),
+    });
+    const recreate = (from: string, to: string) => ({
+      logicalId: 'NestedTopic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: to,
+      provisionedBy: 'sdk',
+      properties: { DisplayName: 'v3' },
+      previousState: topicRecord(from, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    });
+    async function preview(
+      parentSegments: Record<string, unknown>[],
+      parentView: Record<string, unknown>,
+      childSegments: RollbackJournalSegment[]
+    ): Promise<string[]> {
+      const info: string[] = [];
+      await printRollbackPlanSegments({
+        journal: { journalVersion: 1, stackName: PARENT, region: REGION, segments: parentSegments },
+        logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+        options: {},
+        inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+        planStateView: { Child: parentView },
+        providerRegistry: {},
+        region: REGION,
+        setup: {
+          stateBackend: {
+            getState: vi.fn(async () => ({
+              state: stateOf(CHILD, { NestedTopic: topicRecord(LATER, 'v3') }),
+            })),
+            loadRollbackJournal: vi.fn().mockResolvedValue({ segments: childSegments }),
+          },
+        },
+        stackName: PARENT,
+        orphanLogicalIds: new Set(),
+      } as never);
+      return info;
+    }
+    const OLD_ARN = 'arn:aws:sns:us-east-1:123456789012:param-old';
+    const NEW_ARN = 'arn:aws:sns:us-east-1:123456789012:param-new';
+
+    // The row's previous Parameters.Topic is a moved ARN: the run substitutes the move and reverts
+    // the row, replaying the child; the preview must classify the row the same way.
+    it("classifies the parent row against the run's moved values", async () => {
+      const moved = (from: Record<string, unknown>, to: Record<string, unknown>) => {
+        const r = row(from, to);
+        return { ...r, previousState: { ...r.previousState, dependencies: ['Up'] } };
+      };
+      const lines = await preview(
+        [
+          { ...segment('r1', [row({ T: 'w' }, { T: 'x' })]), reason: 'no-rollback-failure' },
+          {
+            ...segment('r2', [moved({ Parameters: { Topic: OLD_ARN } }, { Parameters: { Topic: 'z' } })]),
+            reason: 'no-rollback-failure',
+            restoredMoves: { Up: { [OLD_ARN]: NEW_ARN } },
+          },
+        ],
+        stackRow({ Parameters: { Topic: OLD_ARN } }),
+        [segment('r1', [inPlace]), segment('r2', [recreate(BEFORE, LATER)])]
+      );
+      expect(lines.filter((l) => l.includes('(REFUSED) NestedTopic'))).toEqual([]);
+      expect(lines.some((l) => l.includes('- revert   NestedTopic'))).toBe(true);
+    });
+
+    // Newest row reverts (its child re-creates), the middle row is already reverted (the run
+    // replays no child for it), the oldest row's child update reads the carried re-create.
+    it("previews no child replay for a row the run skips, and carries the evidence past it", async () => {
+      const lines = await preview(
+        [
+          { ...segment('r1', [row({ T: 'w' }, { T: 'x' })]), reason: 'no-rollback-failure' },
+          { ...segment('r2', [row({ T: 'v' }, { T: 'x2' })]), reason: 'no-rollback-failure' },
+          { ...segment('r3', [row({ T: 'v' }, { T: 'x' })]), reason: 'no-rollback-failure' },
+        ],
+        stackRow({ T: 'x' }),
+        [
+          segment('r1', [inPlace]),
+          segment('r2', [{ ...inPlace, physicalId: 'arn:aws:sns:us-east-1:123456789012:mid' }]),
+          segment('r3', [recreate(BEFORE, LATER)]),
+        ]
+      );
+      expect(lines.filter((l) => l.includes('(REFUSED) NestedTopic'))).toEqual([]);
+      expect(lines.filter((l) => l.includes('replays its own journal'))).toHaveLength(2);
+      // The oldest row's child update reads the carried re-create and reverts.
+      expect(lines.some((l) => l.includes('- revert   NestedTopic'))).toBe(true);
+    });
+  });
 });

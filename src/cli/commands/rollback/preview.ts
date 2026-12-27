@@ -45,6 +45,7 @@ import type { RollbackOptions } from './options.js';
 import {
   addRestoredMoves,
   replayMovesOf,
+  withRevisionReaderProperties,
   type RevisionMoves,
 } from '../../../deployment/rollback-executor/revision-readers.js';
 
@@ -133,23 +134,24 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       }
     }
     addRestoredMoves(moves, segment.restoredMoves);
+    // Classified against the moved values the replay substitutes (replay-completed.ts).
     const plan = planRollback(
-      completedOps.replay,
+      completedOps.replay.map((op) => withRevisionReaderProperties(op, moves)),
       planStateView,
       orphanLogicalIds,
       replayMovesOf(moves)
     );
     for (const item of plan) {
       logger.info(actionLabel(item, options.skipFinalSnapshot === true));
-      if (revertedNestedRowIds([item.op]).length > 0) {
+      // Only a reverted row replays its child; any other leaves the child's journal as it is.
+      if (item.action === 'revert' && revertedNestedRowIds([item.op]).length > 0) {
         for (const line of await previewNestedChildRevert(
           setup.stateBackend,
           nestedChildStackName(stackName, item.op.logicalId),
           region,
           segment.runId,
           options.skipFinalSnapshot === true,
-          // Only a reverted row replays its child, so only its re-creates carry on (#9435).
-          item.action === 'revert' ? childViews : new Map()
+          childViews
         )) {
           logger.info(line);
         }

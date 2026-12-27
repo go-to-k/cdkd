@@ -150,7 +150,7 @@ export interface ReplayMoves {
    * The copy a re-create of THIS run made from `physicalId` for `logicalId`: what ties another id
    * to an older op. Never a held or refused reversal's re-point move (#9435).
    */
-  ownedTo: (logicalId: string, physicalId: string) => string | undefined;
+  ownedTo?: (logicalId: string, physicalId: string) => string | undefined;
   /** Record a re-create's own result, when it succeeds. */
   noteRecreated?: (
     stateResources: Record<string, ResourceState>,
@@ -435,7 +435,7 @@ function staleInPlaceId(
     hasAddressablePhysicalId(current) &&
     current.physicalId !== op.physicalId &&
     current.physicalId !== op.previousState?.physicalId &&
-    moves.ownedTo(op.logicalId, op.physicalId) !== current.physicalId
+    moves.ownedTo?.(op.logicalId, op.physicalId) !== current.physicalId
   );
 }
 

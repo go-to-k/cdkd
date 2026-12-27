@@ -171,7 +171,7 @@ const owns = (c: Case): boolean =>
   c.op.physicalId === undefined ||
   c.current.physicalId === c.op.physicalId ||
   (inPlace(c) && c.current.physicalId === c.op.previousState?.physicalId) ||
-  c.moves.ownedTo(c.op.logicalId, c.op.physicalId) === c.current.physicalId;
+  c.moves.ownedTo?.(c.op.logicalId, c.op.physicalId) === c.current.physicalId;
 
 describe('an arm acts on a record with another id only on re-create evidence (#9435 class)', () => {
   const all = [...cases()].map((c) => {
