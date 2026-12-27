@@ -181,7 +181,7 @@ custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc 
 custom-resource-noecho-answer	2026-12-26T18:48:50Z	PASS	65	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-noecho-nested	2026-12-27T14:17:07Z	PASS	1713	verify.sh	PR 9499 at 8e0800647: rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-custom-resource-physid-replace	2026-12-26T18:48:50Z	PASS	202	verify.sh	PR 9430; rc ok, orph clean
+custom-resource-physid-replace	2026-12-27T16:36:16Z	PASS	296	verify.sh	PR 9513; rc ok, orph clean
 custom-resource-provider	2026-12-26T18:48:50Z	PASS	282	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-resolved-secret	2026-12-26T18:48:50Z	PASS	505	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-service-token-change	2026-11-29T12:29:11Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
