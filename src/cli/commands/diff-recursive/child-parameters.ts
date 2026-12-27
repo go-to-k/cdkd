@@ -136,8 +136,8 @@ export async function resolveChildStackParameters(
   previewedSsm?: SsmWriteLookup,
   /** The parent's Number parameter texts, which the child gets as the deploy hands them. */
   numberText?: ReadonlyMap<string, string>,
-  /** The child parameters a NoEcho source feeds; their text is masked in `printingSecrets`. */
-  noEchoFed?: ReadonlySet<string>
+  /** This stack's NoEcho-held parameters: a text passed from one is masked in `printingSecrets`. */
+  noEchoParameters?: ReadonlySet<string>
 ): Promise<Record<string, unknown>> {
   const rawParams = nestedRowParametersByName(parentStackRow.Properties?.['Parameters']);
   if (rawParams === undefined) return {};
@@ -235,7 +235,11 @@ export async function resolveChildStackParameters(
     parentStackRow.Properties?.['Parameters'],
     numberText,
     parentConditions,
-    printingSecrets && noEchoFed && { bag: printingSecrets, fed: (child) => noEchoFed.has(child) }
+    printingSecrets &&
+      noEchoParameters && {
+        bag: printingSecrets,
+        fed: (_child, parameter) => noEchoParameters.has(parameter),
+      }
   ) as Record<string, unknown>;
 }
 

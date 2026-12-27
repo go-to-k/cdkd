@@ -38,17 +38,35 @@ import type { StackState } from '../../../src/types/state.js';
 /** Each binds to a number whose own spelling is not the text. */
 const SECRETS = ['1e3', '1.2345e5', '0042', '1.50'] as const;
 
-const parentTemplate = (secret: string): CloudFormationTemplate =>
+/** How the row passes N; the second hides the taken branch's keys from a reader without verdicts. */
+const ROWS: Record<string, unknown> = {
+  ref: { C: { Ref: 'N' } },
+  resolverOnlyBranch: {
+    'Fn::If': ['Always', { C: { Ref: 'N' } }, { 'Fn::Select': [0, [{ C: 'other' }]] }],
+  },
+};
+
+const parentTemplate = (secret: string, row: unknown = ROWS['ref'], noEcho = true): CloudFormationTemplate =>
   ({
-    Parameters: { N: { Type: 'Number', NoEcho: true, Default: secret } },
+    Parameters: { N: { Type: 'Number', ...(noEcho && { NoEcho: true }), Default: secret } },
+    Conditions: { Always: { 'Fn::Equals': ['a', 'a'] } },
     Resources: {
       Child: {
         Type: 'AWS::CloudFormation::Stack',
         Metadata: { 'aws:asset:path': 'child.json' },
-        Properties: { TemplateURL: 'https://example.com/child.json', Parameters: { C: { Ref: 'N' } } },
+        // A fresh copy: resolution keys side tables on template nodes.
+        Properties: { TemplateURL: 'https://example.com/child.json', Parameters: structuredClone(row) },
       },
     },
   }) as unknown as CloudFormationTemplate;
+
+/** Public texts of the same shapes as the secrets. */
+const PUBLIC = ['2e3', '2.2345e5', '0043', '2.50'] as const;
+
+const CASES = Object.keys(ROWS).flatMap((row) => [
+  ...SECRETS.map((secret) => ({ secret: secret as string, row, noEcho: true })),
+  ...PUBLIC.map((secret) => ({ secret: secret as string, row, noEcho: false })),
+]);
 
 const childTemplate = {
   Parameters: { C: { Type: 'String' } },
@@ -57,9 +75,17 @@ const childTemplate = {
   },
 } as unknown as CloudFormationTemplate;
 
+/** No secret-bearing reader: a public Number's text prints there. */
+const plainChildTemplate = {
+  Parameters: { C: { Type: 'String' } },
+  Resources: {
+    Read: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: { Ref: 'C' } } },
+  },
+} as unknown as CloudFormationTemplate;
+
 function stateOf(stackName: string): StackState {
   const resources =
-    stackName === 'Parent'
+    !stackName.includes('~')
       ? {
           Child: {
             physicalId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/child/1',
@@ -86,6 +112,7 @@ let dir: string;
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'cdkd-nested-noecho-9385-'));
   writeFileSync(join(dir, 'child.json'), JSON.stringify(childTemplate));
+  writeFileSync(join(dir, 'child-plain.json'), JSON.stringify(plainChildTemplate));
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 afterEach(() => {
@@ -111,18 +138,27 @@ function exposed(secret: string): string[] {
     .filter((line) => line.includes(secret) || line.includes(String(Number(secret))));
 }
 
+/** The child's own line printing C as the text: a public Number's text must not be masked there. */
+const childPrints = (text: string): boolean =>
+  logs.some(
+    (line) =>
+      line.includes(`parameter: C resolved to ${text}`) ||
+      line.includes(`Parameter C: using user-provided value ${text}`)
+  );
+
 /** A child line that reads C, so a vacuous pass (the child never ran) fails. */
-const readsC = (): boolean => logs.some((line) => line.includes('parameter: C'));
+const readsC = (): boolean => logs.some((line) => /parameter:? C\b/i.test(line));
 
 describe('a NoEcho Number handed to a nested stack as its text stays masked there (#9385)', () => {
-  it.each(SECRETS)('diff --recursive --verbose: %s', async (secret) => {
+  // The diff hands a child nothing from a block it cannot split by name.
+  it.each(CASES.filter((c) => c.row === 'ref'))('diff --recursive --verbose: $secret via $row, NoEcho $noEcho', async ({ secret, row, noEcho }) => {
     captureLogs();
     await buildDiffTree({
       stackName: 'Parent',
       displayName: 'Parent',
       region: 'us-east-1',
-      template: parentTemplate(secret),
-      nestedTemplates: { Child: join(dir, 'child.json') },
+      template: parentTemplate(secret, ROWS[row], noEcho),
+      nestedTemplates: { Child: join(dir, noEcho ? 'child.json' : 'child-plain.json') },
       recursive: true,
       stateBackend: { getState: async (name: string) => ({ state: stateOf(name), etag: 'e' }) } as never,
       diffCalculator: new DiffCalculator(),
@@ -130,10 +166,12 @@ describe('a NoEcho Number handed to a nested stack as its text stays masked ther
       cfnFallback: false,
     } as never);
     expect(readsC()).toBe(true);
-    expect(exposed(secret)).toEqual([]);
+    // A public Number's text prints: the mask is by the NoEcho source, not by value.
+    expect(exposed(secret).length === 0).toBe(noEcho);
+    expect(childPrints(secret)).toBe(!noEcho);
   });
 
-  it.each(SECRETS)('scrub --verbose of the parent, then of its child: %s', async (secret) => {
+  it.each(CASES)('scrub --verbose, parent then child: $secret via $row, NoEcho $noEcho', async ({ secret, row, noEcho }) => {
     captureLogs();
     const backend = {
       getState: async (name: string) => ({ state: stateOf(name), etag: 'e' }),
@@ -159,12 +197,13 @@ describe('a NoEcho Number handed to a nested stack as its text stays masked ther
             ...(nestedChild !== undefined && { nestedChild }),
           } as never)
       );
-    const parent = await run('Parent', parentTemplate(secret));
+    const parent = await run('Parent', parentTemplate(secret, ROWS[row], noEcho));
     const child = parent.nestedChildren.find((c) => c.logicalId === 'Child');
     expect(child?.input?.parameters['C']).toBe(secret);
-    await run('Parent~Child', childTemplate, child);
+    await run('Parent~Child', noEcho ? childTemplate : plainChildTemplate, child);
     expect(readsC()).toBe(true);
-    expect(exposed(secret)).toEqual([]);
+    expect(exposed(secret).length === 0).toBe(noEcho);
+    expect(childPrints(secret)).toBe(!noEcho);
   });
 
   it.each(SECRETS)("deploy: a plain Number's text is no needle in the row's bag: %s", async (text) => {

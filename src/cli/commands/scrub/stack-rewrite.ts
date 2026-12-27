@@ -192,7 +192,10 @@ export async function scrubStackRewritePass({
             rowParameters: templateResources[logicalId]?.Properties?.['Parameters'],
             text: numberText,
             conditions,
-            secrets: { bag: rowSecrets, fed: (child) => filled.names.includes(child) },
+            secrets: {
+              bag: rowSecrets,
+              fed: (_child, parameter) => noEchoPlans.parameters.has(parameter),
+            },
           })
         : undefined;
     if (parameters === undefined) {
