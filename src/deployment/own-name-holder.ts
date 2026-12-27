@@ -12,7 +12,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { markRefusedBeforeApplying } from './prior-attempt-scope.js';
 import { hasReplayMayCollide } from './retryable-errors.js';
 import { replacementCreateAdoptsName } from './replacement-name-holder.js';
-import { nameKeyFor, valueAt } from './replacement-name-holder/holder-probe.js';
+import { nameKeyFor, unreadableAt, valueAt } from './replacement-name-holder/holder-probe.js';
 import { SENT_NAME_REWRITTEN } from './replacement-name-holder/name-keys.js';
 
 function rollbackCommand(stackName: string): string {
@@ -202,23 +202,35 @@ export function supersededCopyNamed(
   };
 }
 
-/** True only on two readable, different names; anything unread may be the holder. */
-function holdsAnotherName(
+/** The first path present is the name: past an unreadable one, a later path names something else. */
+function readableName(
+  resourceType: string,
+  bag: Record<string, unknown> | undefined
+): string | undefined {
+  for (const path of nameKeyFor(resourceType)?.name ?? []) {
+    const value = valueAt(bag, path);
+    if (value === undefined && !unreadableAt(bag, path)) continue;
+    // Some providers send `_` as `-`, and some services fold case.
+    return usableRecordedName(value)
+      ?.toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-');
+  }
+  return undefined;
+}
+
+function underAnotherParent(
   resourceType: string,
   recorded: Record<string, unknown>,
   desired: Record<string, unknown> | undefined
 ): boolean {
-  for (const path of nameKeyFor(resourceType)?.name ?? []) {
+  return (nameKeyFor(resourceType)?.scope ?? []).some((path) => {
     const held = usableRecordedName(valueAt(recorded, path));
     const asked = usableRecordedName(valueAt(desired, path));
-    if (held !== undefined && asked !== undefined) {
-      return held.toLowerCase() !== asked.toLowerCase();
-    }
-  }
-  return false;
+    return held !== undefined && asked !== undefined && held !== asked;
+  });
 }
 
-/** A name-only match is unproven; never advise deleting the copy. */
+/** Only an exact match is proof; never advise deleting the copy. */
 export function ownNameHolderAdvice(
   host: OwnRecordsHost | null | undefined,
   stackName: string,
@@ -227,33 +239,36 @@ export function ownNameHolderAdvice(
   desiredProperties: Record<string, unknown> | undefined
 ): string | undefined {
   const match = supersededCopyNamed(host, logicalId, resourceType, desiredProperties);
-  if (match === undefined) {
-    const mayHold = OWN_RECORD_READERS.supersededResources(host ?? {}).some(
-      (row) =>
-        row.logicalId === logicalId &&
-        row.state.resourceType === resourceType &&
-        !holdsAnotherName(resourceType, row.state.properties, desiredProperties)
-    );
-    return mayHold
-      ? `This stack's state keeps an old copy of ${displaySafe(logicalId)}, which an earlier ` +
-          `deploy replaced and has not deleted yet. If the holder is that copy, run ` +
-          `${rollbackCommand(stackName)} to go back to it, and do not delete it by hand: it is ` +
-          `the resource as it was before that deploy. Otherwise choose a name no other resource ` +
-          `holds.`
-      : undefined;
-  }
-  if (match.exact) {
+  if (match?.exact === true) {
     return (
       `This stack's state keeps an old copy of this resource under that name, so the holder is ` +
       `most likely it. ` +
       ownStateRecordRemedy(match.record, stackName)
     );
   }
+  const asked = readableName(resourceType, desiredProperties);
+  const mayHold =
+    match !== undefined ||
+    OWN_RECORD_READERS.supersededResources(host ?? {}).some((row) => {
+      // The old copy can have another type, whose name sits under another property.
+      if (row.logicalId !== logicalId) return false;
+      const { resourceType: heldType, properties } = row.state;
+      if (
+        heldType === resourceType &&
+        underAnotherParent(heldType, properties, desiredProperties)
+      ) {
+        return false;
+      }
+      const held = readableName(heldType, properties);
+      return held === undefined || asked === undefined || held === asked;
+    });
+  if (!mayHold) return undefined;
   return (
-    `This stack's state keeps an old copy of ${displaySafe(logicalId)} recorded under that ` +
-    `name, which an earlier deploy replaced and has not deleted yet. If the holder is that ` +
-    `copy, run ${rollbackCommand(stackName)} to go back to it, and do not delete it by hand: it ` +
-    `is the resource as it was before that deploy. Otherwise choose a name no other resource ` +
+    `This stack's state keeps an old copy of ${displaySafe(logicalId)}` +
+    `${match === undefined ? '' : ' recorded under that name'}, which an earlier deploy replaced ` +
+    `and has not deleted yet. If the holder is that copy, do not delete it by hand: it is the ` +
+    `resource as it was before that deploy. If that deploy failed, run ` +
+    `${rollbackCommand(stackName)} to go back to it. Otherwise choose a name no other resource ` +
     `holds.`
   );
 }

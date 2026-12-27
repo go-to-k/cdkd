@@ -178,11 +178,52 @@ describe('ownNameHolderAdvice (#8751)', () => {
     expect(advise('AWS::SSM::Document', { Name: 'App-A' }, { Name: 'app-a' })).toContain('If the holder is that copy');
   });
 
-  it("gives no advice for another resource's copy or another type", () => {
+  it("gives no advice for another resource's copy", () => {
     expect(advise('AWS::SSM::Document', { Name: 'app-a' }, { Name: 'app-a' }, 'Other')).toBeUndefined();
-    expect(
-      ownNameHolderAdvice(copyOf({ Name: 'app-a' }), 'MyStack', 'NamedQ', 'AWS::SSM::Document', { Name: 'app-a' })
-    ).toBeUndefined();
+  });
+
+  it('reads an old copy of another type by its own name property', () => {
+    const table = (name: string) =>
+      ownNameHolderAdvice(
+        copyOf({ TableName: name }, { resourceType: 'AWS::DynamoDB::Table' }),
+        'MyStack',
+        'NamedQ',
+        'AWS::DynamoDB::GlobalTable',
+        { TableName: 'app-a' }
+      );
+    expect(table('app-a')).toContain('If the holder is that copy');
+    expect(table('app-b')).toBeUndefined();
+  });
+
+  it('takes a name a provider rewrites as the one it sends', () => {
+    expect(advise('AWS::IAM::Role', { RoleName: 'app_a' }, { RoleName: 'app-a' })).toContain('If the holder is that copy');
+    expect(advise('AWS::IAM::Role', { RoleName: 'app_a' }, { RoleName: 'app-b' })).toBeUndefined();
+  });
+
+  it('does not read a second name path past a masked first one', () => {
+    const DB = 'AWS::Glue::Database';
+    expect(REVERSE_REPLACEMENT_NAME_KEYS[DB]?.name).toEqual([['DatabaseInput', 'Name'], ['DatabaseName']]);
+    const asked = { DatabaseInput: { Name: 'app-a' }, DatabaseName: 'app-y' };
+    expect(advise(DB, { DatabaseInput: { Name: '***' }, DatabaseName: 'app-x' }, asked)).toContain(
+      'If the holder is that copy'
+    );
+    expect(advise(DB, { DatabaseInput: { Name: { Ref: 'P' } }, DatabaseName: 'app-x' }, asked)).toContain(
+      'If the holder is that copy'
+    );
+    expect(advise(DB, { DatabaseName: 'app-b' }, asked)).toBeUndefined();
+  });
+
+  it('gives no advice for a copy of that name under another parent', () => {
+    const stage = (api: string) =>
+      advise('AWS::ApiGateway::Stage', { StageName: 'prod', RestApiId: 'api1' }, { StageName: 'prod', RestApiId: api });
+    expect(stage('api2')).toBeUndefined();
+    expect(stage('api1')).toContain('If the holder is that copy');
+  });
+
+  it('offers cdkd rollback only for a deploy that failed', () => {
+    expect(advise('AWS::SSM::Document', { Name: 'app-a' }, { Name: 'app-a' })).toContain(
+      'If that deploy failed, run'
+    );
   });
 });
 

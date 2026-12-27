@@ -150,13 +150,15 @@ export async function createFirstThenDeleteOld(
               `requested name: ${renderReplacementNameChange(input.change, input.createProps, input.oldResourceType)}. The old resource was not deleted` +
               (retainOld ? ` (UpdateReplacePolicy: Retain keeps the old resource in place)` : '') +
               `. ` +
-              (ownNameHolderAdvice(
-                deps.ownStateRecords?.(),
-                input.stackName,
-                logicalId,
-                resourceType,
-                input.resolvedProps
-              ) ??
+              ((input.change?.generated === true
+                ? undefined
+                : ownNameHolderAdvice(
+                    deps.ownStateRecords?.(),
+                    input.stackName,
+                    logicalId,
+                    resourceType,
+                    input.resolvedProps
+                  )) ??
                 `Choose a name no other resource holds, or delete the resource holding it if it ` +
                   `is yours.`) +
               generatedReplacementHolderAdvice({

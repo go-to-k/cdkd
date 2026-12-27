@@ -281,13 +281,17 @@ export async function replaceCreateFirst(
       mask: maskOldAndNew,
     });
     if (!holder.holds) {
-      const ownCopyAdvice = ownNameHolderAdvice(
-        engine.replacementRun.supersededHost,
-        stackName,
-        logicalId,
-        resourceType,
-        resolvedProps
-      );
+      // A next-generation name is newer than any old copy.
+      const ownCopyAdvice =
+        nameChange?.generated === true
+          ? undefined
+          : ownNameHolderAdvice(
+              engine.replacementRun.supersededHost,
+              stackName,
+              logicalId,
+              resourceType,
+              resolvedProps
+            );
       const flagClause =
         engine.options.replace === true
           ? ` --replace was NOT applied and nothing was deleted.`

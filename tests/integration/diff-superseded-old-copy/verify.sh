@@ -293,14 +293,14 @@ assert_gone "bucket ${BUCKET_B} survived its removal from the template" \
 echo "==> Phase 4e: reverting a failed rename of a type outside the adoption name table (#9511)"
 CDKD_TEST_UPDATE=desc,doc run_cdkd deploy "${STACK}" --yes
 expect_rc 0 "deploy of the document"
-CDKD_TEST_UPDATE=desc,doc,docb,fail run_cdkd deploy "${STACK}" --no-rollback --yes
+CDKD_TEST_UPDATE=desc,doc,docb,fail run_cdkd deploy "${STACK}" --no-rollback --force-stateful-recreation --yes
 if [ "${RC}" = "0" ]; then
   echo "FAIL: the document rename with the refused queue succeeded" >&2
   cat "${LOG}" >&2
   exit 1
 fi
 [ "$(superseded_ids)" = "${DOC_A}" ] || { echo "FAIL: state does not keep ${DOC_A} as superseded" >&2; cat "${LOG}" >&2; exit 1; }
-CDKD_TEST_UPDATE=desc,doc run_cdkd deploy "${STACK}" --yes
+CDKD_TEST_UPDATE=desc,doc run_cdkd deploy "${STACK}" --force-stateful-recreation --yes
 if [ "${RC}" = "0" ]; then
   echo "FAIL: the deploy putting ${DOC_A} back over the kept old copy succeeded" >&2
   cat "${LOG}" >&2

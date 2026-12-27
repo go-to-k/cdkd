@@ -211,7 +211,7 @@ When the check fails or cannot decide, the deploy fails with
 suggest `--replace`. Remove or rename whatever holds the name if it is yours.
 If the holder is the resource being replaced, delete it by hand. Then re-run.
 
-If state still keeps an old copy that an earlier failed deploy replaced, the
+If state still keeps an old copy of the resource that may hold the name, the
 error points to `cdkd rollback` instead. Do not delete that copy: it is the
 resource as it was before that deploy.
 
