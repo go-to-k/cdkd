@@ -1,5 +1,5 @@
 import type { SecretMasker } from '../../deployment/secret-redaction.js';
-import type { NoEchoAttributesResult } from './results.js';
+import type { NoEchoAttributesResult, ResourceDeleteResult } from './results.js';
 export type { SecretMasker } from '../../deployment/secret-redaction.js';
 
 /**
@@ -29,6 +29,12 @@ export interface ReplaceChange {
 /** A re-create CloudFormation would apply as an in-place update: Retain keeps nothing. */
 export const CFN_UPDATES_IN_PLACE: ReplaceChange = Object.freeze({ cfnUpdatesInPlace: true });
 
+/** A delete-first re-create's delete of its old resource: before it is sent, then how it ended. */
+export type OldDeleteEvent =
+  | { readonly step: 'sending' }
+  | { readonly step: 'returned'; readonly result: void | ResourceDeleteResult }
+  | { readonly step: 'threw'; readonly error: unknown };
+
 /** What a replacing `update()` created, as its result will name it. */
 export interface ReplacementCopy extends NoEchoAttributesResult {
   physicalId: string;
@@ -55,6 +61,12 @@ export interface UpdateContext extends SecretMaskingContext {
    * means send none.
    */
   beforeOldDelete?: ((copy: ReplacementCopy) => Promise<void>) | undefined;
+
+  /**
+   * After `beforeReplace('delete-first')`, told of each delete of the old resource sent apart from
+   * the create (`deleteOldFirst`), so a failed create's journal says the old resource is gone.
+   */
+  onOldDelete?: ((event: OldDeleteEvent) => void) | undefined;
 
   /**
    * `UpdateReplacePolicy: Retain`: a create-first replacement keeps the old resource. Return once

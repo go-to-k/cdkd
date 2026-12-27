@@ -34,6 +34,7 @@ import {
 import type { EC2Provider } from '../ec2-provider.js';
 import { sameCidrSpelling } from './cidr-spelling.js';
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
+import { deleteOldFirst } from '../../old-delete-first.js';
 import { CFN_UPDATES_IN_PLACE, RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { isEc2NotFoundCode } from './common.js';
 
@@ -403,11 +404,13 @@ export async function updateRoute(
   else await context?.beforeReplace?.('create-first');
   try {
     if (!keepOld) {
-      await this.deleteRoute(
-        logicalId,
-        physicalId,
-        resourceType,
-        maskSecrets ? { maskSecrets } : undefined
+      await deleteOldFirst(context, () =>
+        this.deleteRoute(
+          logicalId,
+          physicalId,
+          resourceType,
+          maskSecrets ? { maskSecrets } : undefined
+        )
       );
     }
     const oldGone = keepOld && (await routeReadsGone(this, physicalId));

@@ -40,6 +40,7 @@ import {
 } from './sg-support.js';
 import { updateSgRuleDescription } from './sg-rule-description.js';
 import { revertReplacementRefusal } from '../../revert-no-replace.js';
+import { deleteOldFirst } from '../../old-delete-first.js';
 import { CFN_UPDATES_IN_PLACE } from '../../../types/resource.js';
 
 /** The rule's create-only properties in the CloudFormation schema. */
@@ -212,7 +213,8 @@ export async function updateSecurityGroupIngress(
   recordedAttributes?: Readonly<Record<string, unknown>>,
   driftRevert = false,
   beforeReplace?: UpdateContext['beforeReplace'],
-  retainOldOnReplace = false
+  retainOldOnReplace = false,
+  onOldDelete?: UpdateContext['onOldDelete']
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating SecurityGroupIngress ${logicalId}: ${physicalId}`);
 
@@ -366,17 +368,19 @@ export async function updateSecurityGroupIngress(
     const revoked =
       keptFor !== undefined || keepOld
         ? undefined
-        : await this.deleteSecurityGroupIngress(
-            logicalId,
-            physicalId,
-            resourceType,
-            previousProperties,
-            recordedAttributes || maskSecrets
-              ? {
-                  ...(recordedAttributes && { recordedAttributes }),
-                  ...(maskSecrets && { maskSecrets }),
-                }
-              : undefined
+        : await deleteOldFirst({ onOldDelete }, () =>
+            this.deleteSecurityGroupIngress(
+              logicalId,
+              physicalId,
+              resourceType,
+              previousProperties,
+              recordedAttributes || maskSecrets
+                ? {
+                    ...(recordedAttributes && { recordedAttributes }),
+                    ...(maskSecrets && { maskSecrets }),
+                  }
+                : undefined
+            )
           );
     const revokeSkip = deleteSkipReason(revoked);
     if (revokeSkip !== undefined) {

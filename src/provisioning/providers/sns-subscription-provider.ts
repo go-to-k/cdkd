@@ -32,6 +32,7 @@ import { readSubscriptionAbsence } from './sns-subscription/absence.js';
 import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
 import { SNS_SUBSCRIPTION_READBACK_KEYS } from './sns-subscription/readback-keys.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
+import { deleteOldFirst } from '../old-delete-first.js';
 import type {
   CreateContext,
   UpdateContext,
@@ -439,10 +440,12 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       let deleteResult: void | ResourceDeleteResult = undefined;
       let deleteThrew = false;
       try {
-        deleteResult = await this.delete(logicalId, physicalId, resourceType, undefined, {
-          expectedRegion: context?.expectedRegion,
-          ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
-        });
+        deleteResult = await deleteOldFirst(context, () =>
+          this.delete(logicalId, physicalId, resourceType, undefined, {
+            expectedRegion: context?.expectedRegion,
+            ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
+          })
+        );
       } catch (error) {
         deleteThrew = true;
         this.logger.warn(
