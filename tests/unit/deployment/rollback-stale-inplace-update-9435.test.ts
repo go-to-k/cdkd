@@ -111,6 +111,17 @@ describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (
     );
   });
 
+  it('a view without ownedTo is no evidence: refused', () => {
+    const bare: ReplayMoves = {
+      withMoves: (r) => r.properties,
+      movedTo: () => undefined,
+      isMoveTarget: () => false,
+    };
+    expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v3') }, new Set(), bare)).toBe(
+      'refuse-stale-update'
+    );
+  });
+
   it('the same id: revert', () => {
     expect(classifyRollbackOp(olderUpdate, { T: record(T0, 'v2') }, new Set())).toBe('revert');
   });
