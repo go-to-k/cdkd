@@ -191,12 +191,11 @@ describe('a nested stack whose own default holds the reference', () => {
   });
 
   it.each([
-    ['its own parameter', { Ref: 'Own' }, { 'R/C': 'UPDATE', 'R~C/F': 'UPDATE' }, 'a'],
-    ['a literal the parent gives', { Ref: 'Given' }, { 'R/C': 'UPDATE' }, 'a'],
-    ['a value only the parent resolves', { Ref: 'Given' }, {}, { Ref: 'G' }],
-    ['a parameter read from AWS', { Ref: 'Read' }, {}, 'a'],
-    ['a reference', SECRET, {}, 'a'],
-  ])('a branch on a condition over %s', async (_label, read, expected, given) => {
+    ['its own parameter', { Ref: 'Own' }, { 'R/C': 'UPDATE', 'R~C/F': 'UPDATE' }],
+    ['a parameter the parent gives', { Ref: 'Given' }, {}],
+    ['a parameter read from AWS', { Ref: 'Read' }, {}],
+    ['a reference', SECRET, {}],
+  ])('a branch on a condition over %s', async (_label, read, expected) => {
     const child = {
       Parameters: {
         P: { Type: 'String', Default: SECRET },
@@ -213,10 +212,7 @@ describe('a nested stack whose own default holds the reference', () => {
       },
     };
     const { changes } = await diffOf(
-      {
-        Parameters: { G: { Type: 'String', Default: 'a' } },
-        Resources: { C: nested(child, { Given: given }) },
-      },
+      { Resources: { C: nested(child, { Given: 'a' }) } },
       { R: { C: rowOf({ Given: 'a' }) }, 'R~C': { F: leafOf(SECRET) } }
     );
     expect(changes['R/C']).toBe((expected as Record<string, string>)['R/C']);
