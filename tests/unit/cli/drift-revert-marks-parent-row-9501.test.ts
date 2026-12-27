@@ -88,6 +88,7 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
   })),
 }));
 
+import { TAKEN_AWAY_MOVED_ATTRS } from '../../../src/analyzer/diff-calculator/moved-attr-lifetime.js';
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
 
@@ -177,6 +178,26 @@ describe("drift --revert of a nested stack's resource", () => {
     await revert();
     expect(live).toBe('DirectPut');
     expect(saves()).not.toContain('P');
+  });
+
+  it('marks the row when the revert moved an address its readers still hold', async () => {
+    const [type, [attr]] = Object.entries(TAKEN_AWAY_MOVED_ATTRS).map(
+      ([name, attrs]) => [name, [...attrs]] as const
+    )[0]!;
+    const S = { ...row(type, { DebugLogging: false }), attributes: { [attr!]: 'old' } };
+    stored.set('P~C', recordOf('P~C', { S }));
+    let live = true;
+    mockGetProvider.mockImplementation(() => ({
+      readCurrentState: async () => ({ DebugLogging: live }),
+      update: async () => {
+        live = false;
+        return { physicalId: 'x2', wasReplaced: true, attributes: { [attr!]: 'new' } };
+      },
+    }));
+    await revert();
+    expect(stored.get('P~C')!.resources['S']!.attributes).toMatchObject({ [attr!]: 'new' });
+    expect(stored.get('P~C')!.resources['S']!.unsettledProperties).toBeUndefined();
+    expect(child()).toEqual({ TemplateURL: 'u', 'cdkd:ChildRecordChanged': true });
   });
 
   it('says so when another run holds the parent, and leaves its record alone', async () => {

@@ -20,7 +20,13 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { markNestedRowsForNextDeploy } from '../../../src/cli/commands/nested-child-record-mark.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan/classify.js';
-import { CHILD_RECORD_CHANGED_KEY as KEY } from '../../../src/state/nested-child-record.js';
+import {
+  CHILD_RECORD_CHANGED_KEY as KEY,
+  keepingCommandMark,
+  withChildRecordChanged,
+  withoutChildRecordMark,
+} from '../../../src/state/nested-child-record.js';
+import type { ResourceState } from '../../../src/types/state.js';
 import { resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
@@ -91,7 +97,9 @@ describe.each(Object.keys(SHAPES))('the record of a %s', (shape) => {
     expect(await w.deploy(template)).toBeUndefined();
     change(w, stack);
     expect(await mark(w, stack)).toEqual({});
-    expect((await w.diff(template)).changed).toContain(`${stack}/U`);
+    const shown = await w.diff(template);
+    expect(shown.changed).toContain(`${stack}/U`);
+    expect(JSON.stringify(shown)).not.toContain(KEY);
     expect(await w.deploy(template)).toBeUndefined();
     expect(sentIds(w)).toEqual([sent]);
     expect(w.live.get('U')).toEqual({ DisplayName: 'u' });
@@ -182,10 +190,13 @@ describe('a rollback that leaves a key to be sent again below the row', () => {
     expect(await w.deploy(template)).toBeUndefined();
     const get = w.states.get.bind(w.states);
     const broken = vi.spyOn(w.states, 'get').mockImplementation((name) => {
-      if (name === 'R~C' && w.sent.length > 0) throw new Error('unreadable');
+      if (name === 'R~C' && failed) throw new Error('unreadable');
       return get(name);
     });
     w.failing.add('U');
+    let failed = false;
+    const add = w.failing.delete.bind(w.failing);
+    vi.spyOn(w.failing, 'delete').mockImplementation((id) => (failed = true) && add(id));
     const moved = { Resources: { C: w.nested({ Resources: { U: topic('u2'), V: topic('v') } }) } };
     expect(await w.deploy(moved, run('run-1'))).toBeInstanceOf(Error);
     broken.mockRestore();
@@ -243,6 +254,24 @@ describe('a rollback that leaves a key to be sent again below the row', () => {
     if (stack === 'R~C~D') expect(marked(w, 'R~C', 'D')).toBe(true);
     expect(await w.deploy(template('u', 'z'), run('run-2'))).toBeUndefined();
     expect(sentIds(w)).toEqual(left ? ['update U'] : []);
+  });
+});
+
+describe('the two marks', () => {
+  const row = (mark?: unknown, resourceType = 'AWS::CloudFormation::Stack'): ResourceState =>
+    ({ resourceType, properties: { p: 1, ...(mark !== undefined && { [KEY]: mark }) } }) as never;
+  it("a command's one replaces the other, and is never replaced by it", () => {
+    expect(withChildRecordChanged(row('unsettled')).properties![KEY]).toBe(true);
+    expect(withChildRecordChanged(row(true), 'unsettled').properties![KEY]).toBe(true);
+  });
+  it("only a command's one is kept over a revert", () => {
+    expect(keepingCommandMark(row(true), row()).properties).toEqual({ p: 1, [KEY]: true });
+    expect(keepingCommandMark(row('unsettled'), row()).properties).toEqual({ p: 1 });
+  });
+  it('a property of that name on another type is its own', () => {
+    const own = row(true, 'Custom::Example');
+    expect(withoutChildRecordMark(own.resourceType, own.properties)).toBe(own.properties);
+    expect(withoutChildRecordMark(row().resourceType, row(true).properties)).toEqual({ p: 1 });
   });
 });
 

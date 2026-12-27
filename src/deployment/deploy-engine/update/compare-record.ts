@@ -277,7 +277,7 @@ export async function compareWithRecord(
   const allowedForRecord = allowedSdkUnwired ?? new Set<string>();
   const createOnlyEvidence = acceptedCreateOnlyDropsOf(currentResource);
   const currentPropsConverted = (
-    await convertScalars(resourceType, withoutChildRecordMark(currentProps), {
+    await convertScalars(resourceType, withoutChildRecordMark(resourceType, currentProps), {
       secretCorpora: deploySecretCorpora(engine, updateSecrets),
     })
   ).properties;

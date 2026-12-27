@@ -136,10 +136,10 @@ function landed(
   record: Pick<ResourceState, 'properties'>
 ): boolean {
   if (op.properties === undefined) return false;
-  const written = withoutChildRecordMark(op.properties);
+  const written = withoutChildRecordMark(NESTED_STACK_TYPE, op.properties);
   return (
-    deepEqual(written, withoutChildRecordMark(record.properties)) &&
-    !deepEqual(withoutChildRecordMark(op.previousState?.properties), written)
+    deepEqual(written, withoutChildRecordMark(NESTED_STACK_TYPE, record.properties)) &&
+    !deepEqual(withoutChildRecordMark(NESTED_STACK_TYPE, op.previousState?.properties), written)
   );
 }
 

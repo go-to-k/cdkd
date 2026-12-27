@@ -412,8 +412,8 @@ export function classifyRollbackOp(
   if (
     op.previousState &&
     deepEqual(
-      withoutChildRecordMark(current.properties),
-      withoutChildRecordMark(op.previousState.properties)
+      withoutChildRecordMark(op.resourceType, current.properties),
+      withoutChildRecordMark(op.resourceType, op.previousState.properties)
     ) &&
     unsettledPropertiesOf(current).size === 0 &&
     !childMovedUnderSameRow(op, op.previousState)
@@ -435,7 +435,10 @@ function childMovedUnderSameRow(op: CompletedOperation, previous: ResourceState)
     // Set only where the deploy ran the child.
     op.wasReplaced === false &&
     op.properties !== undefined &&
-    deepEqual(withoutChildRecordMark(op.properties), withoutChildRecordMark(previous.properties))
+    deepEqual(
+      withoutChildRecordMark(op.resourceType, op.properties),
+      withoutChildRecordMark(op.resourceType, previous.properties)
+    )
   );
 }
 

@@ -28,8 +28,13 @@ export function withChildRecordChanged(
   };
 }
 
-export function withoutChildRecordMark<T extends Record<string, unknown> | undefined>(bag: T): T {
-  if (bag === undefined || bag === null || !hasOwnKey(bag, CHILD_RECORD_CHANGED_KEY)) return bag;
+/** Any other type may declare a property of that name: its bag is answered as it is. */
+export function withoutChildRecordMark<T extends Record<string, unknown> | undefined>(
+  resourceType: string,
+  bag: T
+): T {
+  if (resourceType !== NESTED_STACK_TYPE || bag === undefined || bag === null) return bag;
+  if (!hasOwnKey(bag, CHILD_RECORD_CHANGED_KEY)) return bag;
   const { [CHILD_RECORD_CHANGED_KEY]: _mark, ...rest } = bag;
   return carryRedactionMarks(bag, rest) as T;
 }

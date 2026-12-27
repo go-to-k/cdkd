@@ -218,7 +218,7 @@ export async function calculateDiff(
       const recordedForCompare = (
         await convertScalars(
           desiredResource.Type,
-          withoutChildRecordMark(currentResource.properties),
+          withoutChildRecordMark(currentResource.resourceType, currentResource.properties),
           {
             ...(scalarConversion?.secretCorpora && {
               secretCorpora: scalarConversion.secretCorpora,
