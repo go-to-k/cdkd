@@ -49,14 +49,11 @@ function collectConditionTargets(node: unknown, names: Set<string>, depth: numbe
   for (const inner of Object.values(node)) collectConditionTargets(inner, names, depth + 1);
 }
 
-/** The conditions a nested row's `Parameters` reads, with every condition those read in turn. */
-export function conditionsReadByRow(
-  template: Record<string, unknown>,
-  logicalId: string
+function withConditionsTheyRead(
+  definitions: Record<string, unknown>,
+  seeds: Iterable<string>
 ): Set<string> {
-  const names = new Set<string>();
-  collectIfConditions(rowParametersBlock(template, logicalId), names, 0);
-  const definitions = plainRecord(template['Conditions']) ?? {};
+  const names = new Set(seeds);
   const pending = [...names];
   while (pending.length > 0) {
     const name = pending.pop()!;
@@ -72,6 +69,16 @@ export function conditionsReadByRow(
   return names;
 }
 
+/** The conditions a nested row's `Parameters` reads, with every condition those read in turn. */
+export function conditionsReadByRow(
+  template: Record<string, unknown>,
+  logicalId: string
+): Set<string> {
+  const names = new Set<string>();
+  collectIfConditions(rowParametersBlock(template, logicalId), names, 0);
+  return withConditionsTheyRead(plainRecord(template['Conditions']) ?? {}, names);
+}
+
 export function conditionDefinitionsReadByRow(
   template: Record<string, unknown>,
   logicalId: string
@@ -82,12 +89,7 @@ export function conditionDefinitionsReadByRow(
     .map((name) => definitions[name]);
 }
 
-/**
- * The verdicts the deploy took for the conditions a nested row reads. A condition is left out
- * when export cannot know its deploy-time value: an input export has no value for, a masked or
- * dynamic-reference value (the deploy compared what it resolves to), or an evaluation that failed
- * and would otherwise read as false.
- */
+/** Leaves out every condition whose deploy-time verdict export cannot know; never guesses false. */
 export async function rowConditionVerdicts(args: {
   template: Record<string, unknown>;
   logicalId: string;
@@ -110,6 +112,7 @@ export async function rowConditionVerdicts(args: {
       continue;
     }
     const value = given[name];
+    // The deploy compared what a masked or `{{resolve:...}}` value stands for.
     if (mentionsMask(value ?? null) || carriesDynamicReference(value)) {
       unknownInputs.add(name);
       continue;
@@ -129,24 +132,43 @@ export async function rowConditionVerdicts(args: {
   const evaluable = [...read].filter(
     (name) => !unknown.has(name) && Object.hasOwn(definitions, name)
   );
-  if (evaluable.length === 0) return verdicts;
-  const scoped = nullPrototypeRecord<unknown>();
-  for (const name of evaluable) scoped[name] = definitions[name];
-  let evaluated: Record<string, boolean>;
-  try {
-    evaluated = await resolver.evaluateConditions({
+  const evaluate = async (names: Iterable<string>): Promise<Record<string, boolean>> => {
+    const scoped = nullPrototypeRecord<unknown>();
+    for (const name of names)
+      if (Object.hasOwn(definitions, name)) scoped[name] = definitions[name];
+    const evaluated = await resolver.evaluateConditions({
       ...context,
       template: { ...context.template, Conditions: scoped } as ResolverContext['template'],
       parameters: bound,
       suppliedParameterTexts: supplied,
       evaluateRefusedConditionSection: true,
     });
+    const assumed = conditionsAssumedFalse(evaluated);
+    const known = nullPrototypeRecord<boolean>();
+    for (const [name, verdict] of Object.entries(evaluated)) {
+      if (!assumed.has(name)) known[name] = verdict;
+    }
+    return known;
+  };
+  if (evaluable.length === 0) return verdicts;
+  let known: Record<string, boolean> | undefined;
+  try {
+    known = await evaluate(evaluable);
   } catch {
-    return verdicts;
+    known = undefined;
   }
-  const assumed = conditionsAssumedFalse(evaluated);
   for (const name of evaluable) {
-    if (Object.hasOwn(evaluated, name) && !assumed.has(name)) verdicts[name] = evaluated[name]!;
+    if (known === undefined) {
+      // One refused condition must not hide the verdicts of the others.
+      try {
+        const alone = await evaluate(withConditionsTheyRead(definitions, [name]));
+        if (Object.hasOwn(alone, name)) verdicts[name] = alone[name]!;
+      } catch {
+        continue;
+      }
+    } else if (Object.hasOwn(known, name)) {
+      verdicts[name] = known[name]!;
+    }
   }
   return verdicts;
 }

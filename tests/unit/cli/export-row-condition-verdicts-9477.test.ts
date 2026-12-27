@@ -5,10 +5,22 @@ import type { StackState } from '../../../src/types/state.js';
 import type { CdkdStateStackTree } from '../../../src/cli/commands/export/render.js';
 import type { Parameter } from '@aws-sdk/client-cloudformation';
 
-vi.mock('../../../src/utils/logger.js', () => {
-  const l = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  return { getLogger: () => ({ ...l, child: () => l }) };
-});
+const l = vi.hoisted(() => ({
+  setLevel: vi.fn(),
+  debug: vi.fn(),
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+}));
+vi.mock('../../../src/utils/logger.js', () => ({
+  getLogger: () => ({ ...l, child: () => l }),
+}));
+
+function loggedText(): string {
+  return [l.debug, l.info, l.warn, l.error]
+    .flatMap((fn) => fn.mock.calls.map((call) => JSON.stringify(call)))
+    .join('\n');
+}
 
 vi.mock('../../../src/deployment/intrinsic-resolver/account-drain.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/deployment/intrinsic-resolver/account-drain.js')>()),
@@ -19,11 +31,6 @@ vi.mock('../../../src/deployment/intrinsic-resolver/account-drain.js', async (im
   })),
 }));
 
-/**
- * go-to-k/cdkd#9477: `cdkd export` passes a nested stack the branch of each `Fn::If` in its
- * row's `Parameters` that the deploy took, deciding the parent's conditions over the values export
- * binds. A condition it cannot decide skips the key by name, never its FALSE branch.
- */
 
 const NO_VALUE = { Ref: 'AWS::NoValue' };
 const IS_PROD = { 'Fn::Equals': [{ Ref: 'Stage' }, 'prod'] };
@@ -339,6 +346,184 @@ describe('export decides a nested row condition as the deploy did (go-to-k/cdkd#
       const run = noEcho('hunter2-9477');
       run.rootParameters.push(...stage('prod'));
       expect((await exportChild(run)).params).toEqual({ Pw: 'hunter2-9477' });
+    });
+  });
+
+  describe('round-1 review cases', () => {
+    const SECRET = 'Hunter2SuperSecretValue';
+
+    it('masks a NoEcho value an ancestor passes to a parameter its child declares plain', async () => {
+      for (const fn of [l.debug, l.info, l.warn, l.error]) fn.mockClear();
+      const got = await exportChild({
+        rootTemplate: rootWith(
+          { S: { Ref: 'Secret' } },
+          {},
+          { Secret: { Type: 'String', NoEcho: true } }
+        ),
+        rootParameters: [{ ParameterKey: 'Secret', ParameterValue: SECRET }],
+        childTemplate: {
+          Parameters: { S: { Type: 'String' } },
+          Mappings: { M: { other: { k: 'v' } } },
+          Conditions: { C: { 'Fn::Equals': [{ 'Fn::FindInMap': ['M', { Ref: 'S' }, 'k'] }, 'v'] } },
+          Resources: {
+            Grand: {
+              Type: 'AWS::CloudFormation::Stack',
+              Properties: { Parameters: { X: { 'Fn::If': ['C', 'a', 'b'] }, Y: { Ref: 'S' } } },
+            },
+          },
+        },
+        grandchild: true,
+      });
+      expect(got.params).toEqual({ Y: SECRET });
+      expect(got.skipped).toEqual(['X']);
+      const logged = loggedText();
+      expect(logged).toContain('Failed to evaluate condition');
+      expect(logged).not.toContain(SECRET);
+    });
+
+    it('withholds the SSM key of a NoEcho parameter that only a condition reads', async () => {
+      const err = await exportChild({
+        rootTemplate: rootWith(
+          { Size: { 'Fn::If': ['IsProd', 'large', 'small'] } },
+          { IsProd: IS_PROD },
+          { Stage: { Type: 'AWS::SSM::Parameter::Value<String>', NoEcho: true } }
+        ),
+        rootParameters: stage('/hidden/key-9477'),
+      }).then(
+        () => new Error('resolved'),
+        (e: unknown) => e as Error
+      );
+      expect(err).toBeInstanceOf(Error);
+      expect(err.message).toContain('<redacted>');
+      expect(err.message).not.toContain('/hidden/key-9477');
+    });
+
+    it('skips, never guesses, a key whose Fn::If is nested past the walk depth', async () => {
+      let value: unknown = { 'Fn::If': ['IsProd', 'large', 'small'] };
+      for (let i = 0; i < 22; i++) value = { 'Fn::Join': ['', [value]] };
+      const got = await exportChild({
+        rootTemplate: rootWith({ Size: value }),
+        rootParameters: stage('prod'),
+      });
+      expect(got.params).toEqual({});
+      expect(got.skipped).toEqual(['Size']);
+    });
+
+    it('a decided whole block keeps its decided keys beside an undecided one, and still refuses a mask', async () => {
+      const block = {
+        'Fn::If': [
+          'IsProd',
+          { A: 'a', B: { 'Fn::If': ['Missing', 'x', 'y'] }, Pw: { Ref: 'Secret' } },
+          { A: 'other' },
+        ],
+      };
+      const params = {
+        Stage: { Type: 'String' },
+        Secret: { Type: 'String', NoEcho: true },
+      };
+      await expect(
+        exportChild({
+          rootTemplate: rootWith(block, { IsProd: IS_PROD }, params),
+          rootParameters: [...stage('prod'), { ParameterKey: 'Secret', ParameterValue: '***' }],
+        })
+      ).rejects.toMatchObject({ code: 'EXPORT_MASKED_CHILD_PARAMETER' });
+      const got = await exportChild({
+        rootTemplate: rootWith(block, { IsProd: IS_PROD }, params),
+        rootParameters: [...stage('prod'), { ParameterKey: 'Secret', ParameterValue: 'pw' }],
+      });
+      expect(got.params).toEqual({ A: 'a', Pw: 'pw' });
+      expect(got.skipped).toEqual(['B']);
+    });
+
+    it('a list parameter read by both the condition and the branch is the same list', async () => {
+      const got = await exportChild({
+        rootTemplate: rootWith(
+          { Size: { 'Fn::If': ['IsProd', { 'Fn::Select': [1, { Ref: 'Stage' }] }, 'small'] } },
+          { IsProd: { 'Fn::Equals': [{ 'Fn::Select': [1, { Ref: 'Stage' }] }, 'prod'] } },
+          { Stage: { Type: 'CommaDelimitedList' } }
+        ),
+        rootParameters: stage('dev, prod'),
+      });
+      expect(got.params).toEqual({ Size: 'prod' });
+    });
+
+    it('a key the grandparent row does not pass is decided on its Default', async () => {
+      const got = await exportChild({
+        rootTemplate: rootWith({}),
+        rootParameters: [],
+        childTemplate: {
+          Parameters: { Stage: { Type: 'String', Default: 'prod' } },
+          Conditions: { IsProd: IS_PROD },
+          Resources: {
+            Grand: {
+              Type: 'AWS::CloudFormation::Stack',
+              Properties: { Parameters: { Size: { 'Fn::If': ['IsProd', 'large', 'small'] } } },
+            },
+          },
+        },
+        grandchild: true,
+      });
+      expect(got.params).toEqual({ Size: 'large' });
+    });
+
+    it('a key the grandparent row skipped stays undecided, whatever its Default', async () => {
+      const got = await exportChild({
+        rootTemplate: rootWith({ Stage: { 'Fn::If': ['Missing', 'prod', 'dev'] } }),
+        rootParameters: [],
+        childTemplate: {
+          Parameters: { Stage: { Type: 'String', Default: 'prod' } },
+          Conditions: { IsProd: IS_PROD },
+          Resources: {
+            Grand: {
+              Type: 'AWS::CloudFormation::Stack',
+              Properties: { Parameters: { Size: { 'Fn::If': ['IsProd', 'large', 'small'] } } },
+            },
+          },
+        },
+        grandchild: true,
+      });
+      expect(got.skipped).toEqual(['Size']);
+    });
+
+    it('one refused condition leaves the others decided', async () => {
+      const got = await exportChild({
+        rootTemplate: rootWith(
+          { A: { 'Fn::If': ['IsProd', 'a', 'b'] }, B: { 'Fn::If': ['Oob', 'x', 'y'] } },
+          {
+            IsProd: IS_PROD,
+            Oob: { 'Fn::Equals': [{ 'Fn::Select': [5, ['only']] }, 'x'] },
+          }
+        ),
+        rootParameters: stage('prod'),
+      });
+      expect(got.params).toEqual({ A: 'a' });
+      expect(got.skipped).toEqual(['B']);
+    });
+
+    it('a Number parameter is compared as the text it was given', async () => {
+      const got = await exportChild({
+        rootTemplate: rootWith(
+          { Size: { 'Fn::If': ['Is007', 'large', 'small'] } },
+          { Is007: { 'Fn::And': [{ 'Fn::Equals': [{ Ref: 'N' }, '007'] }, { 'Fn::Equals': [{ Ref: 'D' }, '1.50'] }] } },
+          { N: { Type: 'Number' }, D: { Type: 'Number' } }
+        ),
+        rootParameters: [
+          { ParameterKey: 'N', ParameterValue: '007' },
+          { ParameterKey: 'D', ParameterValue: '1.50' },
+        ],
+      });
+      expect(got.params).toEqual({ Size: 'large' });
+    });
+
+    it('a pseudo parameter is decided', async () => {
+      const got = await exportChild({
+        rootTemplate: rootWith(
+          { Size: { 'Fn::If': ['East', 'large', 'small'] } },
+          { East: { 'Fn::Equals': [{ Ref: 'AWS::Region' }, 'us-east-1'] } }
+        ),
+        rootParameters: stage('prod'),
+      });
+      expect(got.params).toEqual({ Size: 'large' });
     });
   });
 });

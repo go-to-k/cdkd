@@ -292,7 +292,8 @@ supported for changeSet type: IMPORT`).
 Intrinsic-valued Parameters (`{Ref: <ParentParam>}`,
 `{Fn::GetAtt: [ParentResource, Attr]}`) are resolved at import time against the
 parent's resolved Parameters and cdkd state, in a root-first pre-pass: a
-child's Parameters resolve against its parent's.
+child's Parameters resolve against its parent's. A parameter of a nested
+parent that its own row does not pass takes its Default, as on deploy.
 
 An `Fn::If` in the row's Parameters takes the branch the deploy took: cdkd
 decides the parent's conditions the row reads over those same Parameter
