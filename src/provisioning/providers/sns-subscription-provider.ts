@@ -441,10 +441,12 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       let deleteThrew = false;
       try {
         deleteResult = await deleteOldFirst(context, (reporting) => {
-          // The plan's read already found the subscription gone.
-          if (plan.old === 'absent') reporting.onNothingRemoved?.();
+          // The plan's read already found the subscription gone: no later answer can undo that.
+          const absent = plan.old === 'absent';
+          if (absent) reporting.onNothingRemoved?.();
           return this.delete(logicalId, physicalId, resourceType, undefined, {
             ...reporting,
+            ...(absent && { onMayHaveRemoved: undefined }),
             expectedRegion: context?.expectedRegion,
             ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
           });

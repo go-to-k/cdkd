@@ -393,3 +393,39 @@ describe("a delete-first provider's delete says when it removed nothing (#9437)"
     expect(returned.mayHaveRemoved === true).toBe(arm.mayHaveRemoved === true);
   });
 });
+
+describe('SNS: a subscription its plan read gone stays gone, whatever the Unsubscribe answers (#9437)', () => {
+  it.each([
+    ['a first answer', 1],
+    ['a resend', 2],
+  ] as const)('Unsubscribe not found on %s, then the create fails', async (_name, attempts) => {
+    const provider = await sns(async (command) => {
+      const name = command.constructor.name;
+      if (name === 'GetSubscriptionAttributesCommand' || name === 'UnsubscribeCommand') {
+        throw Object.assign(
+          new NotFoundException({ message: 'Subscription does not exist', $metadata: {} }),
+          { $metadata: { attempts: name === 'UnsubscribeCommand' ? attempts : 1 } }
+        );
+      }
+      throw new InvalidParameterException({ message: 'Invalid parameter: Endpoint', $metadata: {} });
+    });
+    const events: OldDeleteEvent[] = [];
+    await expect(
+      provider.update(
+        'Res',
+        SUB_ARN,
+        'AWS::SNS::Subscription',
+        { ...subscription, Endpoint: `${subscription.Endpoint}-other` },
+        subscription,
+        {
+          beforeReplace: async () => undefined,
+          onOldDelete: (event) => events.push(event),
+        }
+      )
+    ).rejects.toThrow();
+    expect(events).toEqual([
+      { step: 'sending' },
+      { step: 'returned', result: undefined, removedNothing: true },
+    ]);
+  });
+});
