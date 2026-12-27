@@ -4,7 +4,7 @@
  * fails (its create after the delete, or the delete itself, with the old resource gone or not),
  * and which rollback driver runs (the automatic one, `cdkd rollback --revert-failed` after it, or
  * that command alone after `--no-rollback`), the record ends on a live resource and nothing is
- * reported deleted outside cdkd. Replay a failure with the `{ seed, path, endOnFailure: true }`
+ * reported deleted outside cdkd; no revert sends `update()` to a resource AWS no longer has. Replay a failure with the `{ seed, path, endOnFailure: true }`
  * fast-check prints.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
@@ -141,6 +141,12 @@ describe('FailedRollbackRestores: a failed delete-first re-create ends on a live
           const h = replacementHarness();
           if (policy === 'Retain') h.deleteFirstCfnInPlace = true;
           arrange(h, failure);
+          const sentToGone: string[] = [];
+          const update = h.provider.update.bind(h.provider);
+          h.provider.update = vi.fn(async (...args: Parameters<typeof update>) => {
+            if (!h.live.has(args[1])) sentToGone.push(args[1]);
+            return update(...args);
+          });
           await expect(
             h.deploy({
               entry: 'provider-delete-first',
@@ -151,11 +157,15 @@ describe('FailedRollbackRestores: a failed delete-first re-create ends on a live
           h.deleteFails.clear();
           h.skip.clear();
           const state = structuredClone(h.store.state!.resources);
+          if (driver === 'automatic rollback' && failure === 'create after the delete') {
+            expect(h.live.has(state['Link']!.physicalId)).toBe(true);
+          }
           const op = lastJournaledFailure(h);
           if (op !== undefined && !h.live.has(state['Link']!.physicalId)) {
             await replayFailedOperations([op], state, 'MyStack', commandContext(h));
           }
           expect(h.live.has(state['Link']!.physicalId)).toBe(true);
+          expect(sentToGone).toEqual([]);
           expect(printed.warn.join('\n')).not.toContain('deleted outside cdkd');
         }
       ),

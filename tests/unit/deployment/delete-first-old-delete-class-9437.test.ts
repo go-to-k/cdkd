@@ -13,7 +13,11 @@ import { join } from 'node:path';
 import type { OldDeleteEvent, UpdateContext } from '../../../src/types/resource.js';
 import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
-import { removedByOwnUpdate } from '../../../src/deployment/deleted-outside-cdkd.js';
+import {
+  partitionDeletedOutsideCdkd,
+  removedByOwnUpdate,
+} from '../../../src/deployment/deleted-outside-cdkd.js';
+import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import { parseRollbackJournal, ROLLBACK_JOURNAL_VERSION } from '../../../src/types/rollback-journal.js';
 import type { ResourceState } from '../../../src/types/state.js';
@@ -156,6 +160,22 @@ describe("a provider's delete-first old delete is journaled at every failure poi
       const op = journaled(events, c, driver);
       const current: ResourceState = { ...op.previousState! };
       const action = classifyFailedOp(op, { Res: current });
+      // AWS reads the old resource gone after any delete the provider sent, a failed one included.
+      const { gone } = await partitionDeletedOutsideCdkd(
+        {
+          providerRegistry: {
+            getProviderFor: () => ({
+              provider: {
+                readCurrentState: async () =>
+                  c.oldDelete === 'apart' ? RESOURCE_NOT_FOUND : { ...c.previous },
+              },
+            }),
+          } as never,
+        },
+        [op],
+        (o) => o.replacementAttempt === 'old-delete-sent'
+      );
+      expect(gone).toEqual([]);
       if (c.oldDelete === 'apart' && fails !== 'delete') {
         expect(op.oldDeletedBeforeCreate).toBe(true);
         expect(op.updatedViaSdk).toBeUndefined();
