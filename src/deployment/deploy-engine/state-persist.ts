@@ -67,7 +67,7 @@ import {
   outputMaskedSourcesFor,
   withMaskedSources,
   withVersionsOfReplacedText,
-} from '../secret-redaction/masked-sources.js';
+} from '../secret-redaction/masked-sources/records.js';
 import { withNameTextsShown } from '../intrinsic-resolver/getatt/physical-name-text.js';
 import { ownTextOutputs } from '../secret-redaction/user-asterisks.js';
 import { withRecipesAsWritten } from '../moved-source-reads.js';

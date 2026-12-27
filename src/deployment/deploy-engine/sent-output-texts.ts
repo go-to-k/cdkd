@@ -22,7 +22,7 @@ import {
   rebuildText,
   sameText,
   unreadReferences,
-} from '../secret-redaction/masked-sources.js';
+} from '../secret-redaction/masked-sources/records.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { withLogMuted } from '../../utils/log-mute.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';

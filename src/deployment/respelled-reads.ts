@@ -18,10 +18,12 @@ import {
   comparableSourceOf,
   hidesPartOf,
   isRecordable,
+} from './secret-redaction/masked-sources.js';
+import {
   maskedSourcesOf,
   rebuildableLeaves,
   withMaskedSources,
-} from './secret-redaction/masked-sources.js';
+} from './secret-redaction/masked-sources/records.js';
 import {
   attributeParts,
   builtParts,

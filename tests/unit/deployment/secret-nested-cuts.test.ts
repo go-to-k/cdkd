@@ -36,13 +36,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 );
 
 import { getLogger } from '../../../src/utils/logger.js';
-import {
-  clearMaskedSources,
-  noteComposedSources,
-  noteReferenceSource,
-  noteSplitSources,
-  sourceOf,
-} from '../../../src/deployment/secret-redaction/masked-sources.js';
+import { clearMaskedSources, noteComposedSources, noteReferenceSource, noteSplitSources, sourceOf } from '../../../src/deployment/secret-redaction/masked-sources.js';
 import { secretSplitHarness, type Harness } from './_secret-split-harness.js';
 
 const REF = '{{resolve:secretsmanager:db}}';

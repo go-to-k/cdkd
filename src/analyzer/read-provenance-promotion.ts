@@ -9,7 +9,7 @@ import { asGivenNow } from '../deployment/intrinsic-resolver/recorded-reference-
 import { NESTED_STACK_RESOURCE_TYPE } from '../deployment/secret-redaction/nested-stack/parameter-tables.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import { takenFnIfArms } from '../deployment/recreate-target-readers.js';
-import { comparableSourcesOf } from '../deployment/secret-redaction/masked-sources.js';
+import { comparableSourcesOf } from '../deployment/secret-redaction/masked-sources/records.js';
 import { crossStackNodes, readsMovedInput } from '../deployment/moved-source-reads.js';
 import { TemplateParser } from './template-parser.js';
 

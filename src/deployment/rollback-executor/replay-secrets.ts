@@ -1,4 +1,4 @@
-import { withMaskedSources } from '../secret-redaction/masked-sources.js';
+import { withMaskedSources } from '../secret-redaction/masked-sources/records.js';
 import { withRepeatedPropertiesMasked } from '../secret-redaction/repeated-property.js';
 import { isPhysicalNameText } from '../intrinsic-resolver/getatt/physical-name-text.js';
 import { injectiveKey } from '../../state/record-keys.js';

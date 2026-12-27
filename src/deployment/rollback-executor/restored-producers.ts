@@ -4,7 +4,10 @@ import { withSecretResends } from '../secret-resends.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
 import type { JournaledSecretMove } from './secret-moves.js';
 import { maskedPropertyFingerprintsOf } from '../masked-property-fingerprints.js';
-import { comparableSourcesOf, hiddenPropertyMoves } from '../secret-redaction/masked-sources.js';
+import {
+  comparableSourcesOf,
+  hiddenPropertyMoves,
+} from '../secret-redaction/masked-sources/records.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 import {
   holdsMaskLeaf,

@@ -31,7 +31,7 @@ import {
 import {
   comparableSourcesOf,
   maskedSourcesOf,
-} from '../../deployment/secret-redaction/masked-sources.js';
+} from '../../deployment/secret-redaction/masked-sources/records.js';
 import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import { readsAcrossStacks } from '../read-provenance-promotion.js';
 import type { IntrinsicResolveFn } from './shared.js';

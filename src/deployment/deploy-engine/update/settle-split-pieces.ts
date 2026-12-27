@@ -8,7 +8,7 @@ import {
 import { holdsSplit } from '../../masked-property-fingerprints/split-reads.js';
 import { dynamicReferenceTokens, type RecordedSecretValues } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
-import { plaintextSent } from '../../secret-redaction/masked-sources.js';
+import { plaintextSent } from '../../secret-redaction/masked-sources/records.js';
 import { tokensIn, tokenVersionKept, tokenVersionMoved } from './legacy-spelling.js';
 import {
   holdsMaskLeaf,

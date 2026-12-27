@@ -3,15 +3,17 @@ import type { MaskedSource } from '../types/state/resource-state.js';
 import { eachAttributeRead } from './nested-output-reads.js';
 import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
 import {
-  comparableSourcesOf,
   isRecordable,
   isWithheld,
   type MaskedReference,
-  maskedSourcesOf,
   outputRecipeOf,
-  sameText,
   sourceOf,
 } from './secret-redaction/masked-sources.js';
+import {
+  comparableSourcesOf,
+  maskedSourcesOf,
+  sameText,
+} from './secret-redaction/masked-sources/records.js';
 import { crossStackSourceKey } from './secret-redaction/cross-stack.js';
 import { SECRET_MASK, type RecordedSecretValues } from './secret-redaction/pairs.js';
 import { isGivenNow } from './secret-redaction/reference-provenance.js';

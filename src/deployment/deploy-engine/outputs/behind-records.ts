@@ -16,11 +16,11 @@ import {
   outputReferenceProvenanceOf,
   referenceTokensIn,
 } from '../../reference-provenance-record.js';
+import { WITHHELD } from '../../secret-redaction/masked-sources.js';
 import {
   isHiddenUnsourced,
   rebuildableLeaves,
-  WITHHELD,
-} from '../../secret-redaction/masked-sources.js';
+} from '../../secret-redaction/masked-sources/records.js';
 import {
   holdsMaskLeaf,
   isMaskLeaf,

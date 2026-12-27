@@ -3,7 +3,7 @@ import type { RecordedSecretValues } from '../pairs.js';
 import { mentionsDynamicReference, mentionsMask } from '../recorded-secrecy.js';
 import { redactForState, redactAtProvenance } from '../context.js';
 import { flattenComposedSecretText } from '../derived-secret-leaves.js';
-import { withMaskedSources } from '../masked-sources.js';
+import { withMaskedSources } from '../masked-sources/records.js';
 import {
   attributeIdCopiesOf,
   physicalNameCopiesOf,

@@ -23,7 +23,7 @@ import {
   sameResourceId,
 } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
-import { hiddenPropertyMoves } from '../../secret-redaction/masked-sources.js';
+import { hiddenPropertyMoves } from '../../secret-redaction/masked-sources/records.js';
 import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
 import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
 import { seedsDeleteFirstGuard } from './delete-first.js';

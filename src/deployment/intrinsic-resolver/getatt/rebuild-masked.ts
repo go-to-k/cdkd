@@ -4,12 +4,8 @@ import type { MaskedLeafSource } from '../../../types/state/resource-state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
 import type { RecordedSecretValues } from '../../secret-redaction.js';
-import {
-  noteSecretSource,
-  rebuildableLeaves,
-  rebuildText,
-  type MaskedReference,
-} from '../../secret-redaction/masked-sources.js';
+import { noteSecretSource, type MaskedReference } from '../../secret-redaction/masked-sources.js';
+import { rebuildableLeaves, rebuildText } from '../../secret-redaction/masked-sources/records.js';
 import { noteGivenNow } from '../../secret-redaction/reference-provenance.js';
 import { withDetachedConsumption } from '../../secret-redaction/consumed-references.js';
 import {

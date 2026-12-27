@@ -36,14 +36,16 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import {
-  comparableSourcesOf,
   isKnownText,
-  maskedSourceAt,
   noteSecretSource,
-  rebuildText,
   showsHiddenParts,
   spelledSource,
 } from '../secret-redaction/masked-sources.js';
+import {
+  comparableSourcesOf,
+  maskedSourceAt,
+  rebuildText,
+} from '../secret-redaction/masked-sources/records.js';
 import { publicTextOf } from '../moved-source-reads.js';
 import { valueAtCoordinate } from '../secret-redaction/noecho-leaves.js';
 import { secretResendOf } from '../secret-resends.js';

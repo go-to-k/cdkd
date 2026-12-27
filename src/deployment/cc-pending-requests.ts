@@ -9,7 +9,7 @@ import { asIsMessage, displaySafe, displayStackName, safeMsg } from '../utils/di
 import { CdkdError } from '../utils/error-handler.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
 import { dropFailedCommands } from './rollback-executor/journaled-orphans.js';
-import { displacedPhysicalIdShown } from './nested-child-journal.js';
+import { displacedPhysicalIdShown } from './nested-child-journal/displaced-ops.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,

@@ -39,7 +39,7 @@ import {
 import { SecretsRunState } from '../../../src/deployment/deploy-engine/masking.js';
 import { splitCompositePhysicalId } from '../../../src/cli/commands/export/composite-id-splitters.js';
 import { revertReplacementOf } from '../../../src/cli/commands/drift/revert-apply.js';
-import { displacedPhysicalIdShown } from '../../../src/deployment/nested-child-journal.js';
+import { displacedPhysicalIdShown } from '../../../src/deployment/nested-child-journal/displaced-ops.js';
 
 const IMPORT =
   "import { displayPhysicalId, withSecretPhysicalIdMasked } from '../provisioning/secret-physical-id.js';\n";

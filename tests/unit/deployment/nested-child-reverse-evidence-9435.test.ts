@@ -32,10 +32,7 @@ vi.mock('../../../src/deployment/rollback-executor.js', async (importOriginal) =
   return { ...actual, replayRollback: vi.fn(actual.replayRollback) };
 });
 
-import {
-  revertNestedChildFromJournal,
-  type NestedRevertRun,
-} from '../../../src/deployment/nested-child-journal.js';
+import { revertNestedChildFromJournal, type NestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
 import {
   previewNestedChildRevert,

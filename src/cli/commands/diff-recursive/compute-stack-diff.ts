@@ -42,7 +42,7 @@ import {
   type MaskedInputSources,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
-import { nestedOutputGiver } from '../../../deployment/nested-output-reads.js';
+import { nestedOutputGiver, nestedOutputTexts } from '../../../deployment/nested-output-reads.js';
 import { movedPermissionReads, withoutInputs } from './moved-permissions.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
@@ -803,7 +803,10 @@ async function stackDiffOf(
     ...(options.replaceResources !== undefined && { replaceResources: options.replaceResources }),
     knownConditions,
     parameters: mergedParameters,
-    givesOutput: nestedOutputGiver(stateForDiff.resources, maskedInputs.sources),
+    givesOutput: nestedOutputGiver(
+      stateForDiff.resources,
+      nestedOutputTexts(maskedInputs.sources, mergedParameters, asBound, stateForDiff.resources)
+    ),
     resolveForRedactedReads: (node, reads) => {
       const producers = producerStatesFrom(crossStackReads, stateBackend);
       return resolveRecordingInto(new Map(), undefined, undefined, reads, producers)(node);

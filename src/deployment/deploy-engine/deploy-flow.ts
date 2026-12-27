@@ -2,7 +2,7 @@ import { owesSecret } from '../secret-resends.js';
 import { outputGenerationsOf } from './output-generations.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
-import { nestedOutputGiver } from '../nested-output-reads.js';
+import { nestedOutputGiver, nestedOutputTexts } from '../nested-output-reads.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
 import { maskLegacyTaintedRowOutputs } from '../legacy-row-output-mask.js';
 import { armSignalReceiver, ensureSignalReceiver, settledAfter } from './signal-receiver-run.js';
@@ -51,7 +51,6 @@ import {
   withRebaselinedFingerprints,
   withSpelledBackfill,
 } from '../masked-property-fingerprints.js';
-import { referenceTextOfOutput } from '../masked-property-fingerprints/value-text.js';
 import { withPassedSecretBackfill } from '../noecho-value-macs.js';
 import { withProducerRegions } from '../producer-regions-scope.js';
 import {
@@ -473,9 +472,13 @@ export async function doDeployWithPrefetch(
       currentState.resources[logicalId] = withPassedSecretBackfill(record, members);
     }
 
-    const inputSources = maskedInputs?.sources;
-    const referenceText = (row: string, attribute: string): unknown =>
-      inputSources && referenceTextOfOutput(row, attribute, inputSources);
+    const referenceText = nestedOutputTexts(
+      maskedInputs?.sources,
+      parameterValues,
+      engine.untrimmed?.parameterValues,
+      currentState.resources,
+      legacyMaskedReads
+    );
     engine.secretsRun.nestedOutputText = (row, attribute) =>
       changes.get(row)?.changeType === 'NO_CHANGE' ? referenceText(row, attribute) : undefined;
     const { deferredExports, lateExports } = await refuseUnsafePlan(engine, {
@@ -488,7 +491,7 @@ export async function doDeployWithPrefetch(
       conditions,
       changes,
       diffResolverContext,
-      givesOutput: nestedOutputGiver(currentState.resources, maskedInputs?.sources),
+      givesOutput: nestedOutputGiver(currentState.resources, referenceText),
     });
     if (engine.options.dryRun !== true) {
       const unmoved = unmovedNoEchoRows(

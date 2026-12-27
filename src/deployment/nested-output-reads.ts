@@ -11,7 +11,9 @@ import {
 import { referenceTextOfOutput } from './masked-property-fingerprints/value-text.js';
 import { getAttAttribute } from './masked-property-fingerprints/nested-outputs.js';
 import { noEchoLeavesOf } from './secret-redaction/noecho-leaves.js';
-import { rebuildableLeaves } from './secret-redaction/masked-sources.js';
+import { sameAroundPadding } from './padded-comparison.js';
+import type { LegacyMaskedReads } from './legacy-row-output-mask.js';
+import { rebuildableLeaves } from './secret-redaction/masked-sources/records.js';
 
 /** Calls `read` for each attribute `value` reads; an attribute name computed at deploy is undefined. */
 export function eachAttributeRead(
@@ -63,17 +65,49 @@ export function recordedAttribute(record: ResourceState, attribute: string): unk
 }
 
 /**
+ * What a nested stack's output is written from, for a reader of a masked record. A record of an
+ * earlier cdkd may hold the text with the whitespace it bound untrimmed: the recorded text, or the
+ * one `masked` took out of the record, proves which of the two AWS holds. Without that proof there
+ * is none to give.
+ */
+export function nestedOutputTexts(
+  sources: MaskedInputSources | undefined,
+  bound: Readonly<Record<string, unknown>>,
+  untrimmed: Readonly<Record<string, unknown>> | undefined,
+  resources: Readonly<Record<string, ResourceState>>,
+  masked?: LegacyMaskedReads
+): (row: string, attribute: string) => unknown {
+  if (sources === undefined) return () => undefined;
+  if (untrimmed === undefined) return (row, name) => referenceTextOfOutput(row, name, sources);
+  return (row, attribute) => {
+    let padded = false;
+    const text = referenceTextOfOutput(row, attribute, {
+      ...sources,
+      parameterInput: (name) => {
+        padded ||= untrimmed[name] !== bound[name];
+        return sources.parameterInput(name);
+      },
+    });
+    if (!padded || text === undefined) return text;
+    const record = Object.hasOwn(resources, row) ? resources[row] : undefined;
+    const before =
+      masked?.get(row)?.get(attribute) ?? (record && recordedAttribute(record, attribute));
+    return before !== undefined && sameAroundPadding(before, text) ? before : undefined;
+  };
+}
+
+/**
  * Whether the deploy has the value that the record of nested stack `row` holds as `***`: from the
  * sources recorded beside it, or from the references its output is built of.
  */
 export function nestedOutputGiver(
   resources: Readonly<Record<string, ResourceState>>,
-  sources: MaskedInputSources | undefined
+  givesText: (row: string, attribute: string) => unknown
 ): (row: string, attribute: string) => boolean {
   return (row, attribute) =>
     (Object.hasOwn(resources, row) &&
       rebuildableLeaves(resources[row]!, attribute) !== undefined) ||
-    (sources !== undefined && referenceTextOfOutput(row, attribute, sources) !== undefined);
+    givesText(row, attribute) !== undefined;
 }
 
 /**

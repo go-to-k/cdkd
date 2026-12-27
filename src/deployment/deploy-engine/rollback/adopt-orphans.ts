@@ -25,7 +25,7 @@ import {
 } from '../../secret-redaction.js';
 import { withNameTextsShown } from '../../intrinsic-resolver/getatt/physical-name-text.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
-import { withMaskedSources } from '../../secret-redaction/masked-sources.js';
+import { withMaskedSources } from '../../secret-redaction/masked-sources/records.js';
 import { withDefinitionsMasked } from '../../secret-redaction/off-template-echo.js';
 import type { RollbackDeps } from './deps.js';
 

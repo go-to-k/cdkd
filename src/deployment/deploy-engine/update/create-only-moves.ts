@@ -356,3 +356,32 @@ export async function raiseResolvedCreateOnlyReplacements(
   ];
   engine.replacementRun.replacedFromInPlaceRow.add(logicalId);
 }
+
+/** By the schema as well: the diff flag misses write-only keys and failed lookups. */
+export function parameterCreateOnlyPathsOf(
+  change: ResourceChange,
+  pendingParameterLeaves: ReadonlyMap<
+    string,
+    readonly { readonly path: readonly (string | number)[] }[]
+  >,
+  schemaCreateOnly: readonly (readonly string[])[],
+  otherFreshAt: (key: string) => readonly unknown[]
+): Set<string> {
+  const isSchemaCreateOnly = (key: string): boolean =>
+    (pendingParameterLeaves.get(key) ?? []).some((leaf) => {
+      const full = [key, ...leaf.path.map(String)];
+      return schemaCreateOnly.some(
+        (path) => path.length <= full.length && path.every((segment, i) => segment === full[i])
+      );
+    });
+  return new Set(
+    (change.propertyChanges ?? [])
+      .filter(
+        (pc) =>
+          (pc.requiresReplacement || isSchemaCreateOnly(pc.path)) &&
+          pendingParameterLeaves.has(pc.path) &&
+          otherFreshAt(pc.path).length === 0
+      )
+      .map((pc) => pc.path)
+  );
+}

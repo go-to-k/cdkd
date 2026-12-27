@@ -5,8 +5,9 @@ import { displayIdent, displayStackName } from '../utils/display-safe.js';
 import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
 import { boundParameterText } from '../utils/parameter-types.js';
 import { SECRET_MASK } from './secret-redaction.js';
-import { maskedSourceAt } from './secret-redaction/masked-sources.js';
+import { maskedSourceAt } from './secret-redaction/masked-sources/records.js';
 import { partsOf } from './moved-source-reads.js';
+import { sameAroundPadding } from './padded-comparison.js';
 import { readsNoEchoSource, type NoEchoPositionSources } from './secret-redaction/noecho-leaves.js';
 import { SPELLED_SECRET_REFERENCE_PREFIXES } from './secret-redaction/anchors.js';
 import { isCustomResourceType } from './export-change-guard.js';
@@ -78,8 +79,12 @@ export function maskLegacyTaintedRowOutputs(
       // Its recipe spells every secret in it as the reference it holds.
       if (isSpelledAsBuilt(record, key, attributes[key] as string)) continue;
       // The output is a parameter as recorded, its reference still in it.
-      if (mentionsDynamicReference(attributes[key] as string) && passed.includes(attributes[key]))
+      if (
+        mentionsDynamicReference(attributes[key] as string) &&
+        passed.some((value) => sameAroundPadding(value, attributes[key]))
+      ) {
         continue;
+      }
       let reads = masked.get(logicalId);
       if (reads === undefined) masked.set(logicalId, (reads = new Map()));
       reads.set(key, attributes[key] as string);

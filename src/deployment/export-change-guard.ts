@@ -37,7 +37,7 @@ import {
   isHiddenUnsourced,
   maskedTextFits,
   sameText,
-} from './secret-redaction/masked-sources.js';
+} from './secret-redaction/masked-sources/records.js';
 import { referenceTokensIn } from './reference-provenance-record.js';
 import {
   attributeParts,

@@ -18,7 +18,8 @@ import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 import { journaledOrphanPrintingBag, maskEventTextWithBoundBags } from '../secret-name-needles.js';
-import { NESTED_PENDING_PARENT_REASON, displacedPhysicalIdShown } from '../nested-child-journal.js';
+import { NESTED_PENDING_PARENT_REASON } from '../nested-child-journal.js';
+import { displacedPhysicalIdShown } from '../nested-child-journal/displaced-ops.js';
 import {
   type CompletedOperation,
   type FailedOperation,

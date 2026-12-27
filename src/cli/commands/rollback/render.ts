@@ -14,7 +14,7 @@ import {
   displacedOpClause,
   displacedPhysicalIdShown,
   type DisplacedOp,
-} from '../../../deployment/nested-child-journal.js';
+} from '../../../deployment/nested-child-journal/displaced-ops.js';
 import { confirmOrRefuse } from '../confirm-prompt.js';
 import {
   isJournaledOrphan,

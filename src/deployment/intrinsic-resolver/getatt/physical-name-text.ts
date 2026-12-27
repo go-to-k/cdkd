@@ -5,7 +5,7 @@ import {
   SECRET_MASK,
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
-import { maskedSourceAt } from '../../secret-redaction/masked-sources.js';
+import { maskedSourceAt } from '../../secret-redaction/masked-sources/records.js';
 import { derivedSecretTextOf } from '../../secret-redaction/consumed-references.js';
 
 const ARN_FRAME = /^arn:[^:]*:[^:]*:[^:]*:[^:]*:/;

@@ -383,7 +383,9 @@ function standsInTheClear(
   eachAttributeRead(node, (target, attribute) => {
     const record = Object.hasOwn(resources, target) ? resources[target] : undefined;
     const recorded = attribute && record && recordedAttribute(record, attribute);
-    shown.push(typeof recorded === 'string' && !mentionsMask(recorded));
+    shown.push(
+      typeof recorded === 'string' && !mentionsMask(recorded) && !mentionsDynamicReference(recorded)
+    );
   });
   return shown.length > 0 && shown.every(Boolean);
 }

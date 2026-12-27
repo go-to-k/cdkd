@@ -11,7 +11,7 @@ import {
 } from './reference-provenance-record.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import type { ReadProvenanceSources } from '../analyzer/read-provenance-promotion.js';
-import { isHiddenUnsourced, rebuildableOutput } from './secret-redaction/masked-sources.js';
+import { isHiddenUnsourced, rebuildableOutput } from './secret-redaction/masked-sources/records.js';
 import { crossStackNodes, holdsSecretPart, referenceParts } from './moved-source-reads.js';
 import { crossStackSourceKey } from './secret-redaction.js';
 

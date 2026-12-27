@@ -76,6 +76,7 @@ import {
   addUnplannedSecretMoves,
   readersReplacedWith,
   withoutUnmovedCreateOnly,
+  parameterCreateOnlyPathsOf,
 } from './create-only-moves.js';
 import { settleAsEarlierUpdate } from './earlier-verdict.js';
 import { staleKeyWarning, unwrittenCreateOnlyRefusal, warnHealSkipped } from './refusal-text.js';
@@ -365,45 +366,28 @@ export async function provisionUpdate(
   // readback proves such a value unmoved.
   const noEchoHeldPaths = new Set<string>();
   const readHeldPaths = new Set<string>();
-  // Take before the block below lowers them. Use the SCHEMA: the diff flag misses write-only keys
-  // and failed lookups.
-  const isSchemaCreateOnly = (key: string): boolean =>
-    (pendingParameterLeaves.get(key) ?? []).some((leaf) => {
-      const full = [key, ...leaf.path.map(String)];
-      return schemaCreateOnly.some(
-        (path) => path.length <= full.length && path.every((segment, i) => segment === full[i])
-      );
-    });
-  const parameterCreateOnlyPaths = new Set(
-    (change.propertyChanges ?? [])
-      .filter(
-        (pc) =>
-          (pc.requiresReplacement || isSchemaCreateOnly(pc.path)) &&
-          pendingParameterLeaves.has(pc.path) &&
-          otherFreshAt(pc.path).length === 0
-      )
-      .map((pc) => pc.path)
+  // Take before the block below lowers them.
+  const parameterCreateOnlyPaths = parameterCreateOnlyPathsOf(
+    change,
+    pendingParameterLeaves,
+    schemaCreateOnly,
+    otherFreshAt
   );
   for (const key of staleUnprovableKeys)
     engine.logger.warn(staleKeyWarning(logicalId, key, parameterCreateOnlyPaths.has(key)));
   // Never sent, so keep the previous NoEcho MAC: each MAC must describe what was last sent.
   const keepMac = keptNoEchoMacSink(engine, logicalId, parameterCreateOnlyPaths);
   for (const key of parameterCreateOnlyPaths) keepMac(key);
-  /** Whether AWS holds what an earlier cdkd sent for today's template: a reference as text. */
-  const liveHoldsReferenceText = liveHoldsSentTextOf(engine.earlier, {
-    resources: stateResources,
-    stackName,
-    desiredProps,
-    resolved,
-    untrimmed: engine.untrimmed,
-  });
-  const liveHoldsUntrimmedValue = liveHoldsSentTextOf(undefined, {
-    resources: stateResources,
-    stackName,
-    desiredProps,
-    resolved,
-    untrimmed: engine.untrimmed,
-  });
+  const liveHoldsTextOf = (
+    earlier: typeof engine.earlier
+  ): ReturnType<typeof liveHoldsSentTextOf> =>
+    liveHoldsSentTextOf(earlier, {
+      resources: stateResources,
+      stackName,
+      desiredProps,
+      resolved,
+      untrimmed: engine.untrimmed,
+    });
   const createOnlyInputs = {
     engine,
     logicalId,
@@ -562,7 +546,7 @@ export async function provisionUpdate(
           pc.path,
           async (live) =>
             liveHoldsFreshLeaves(live, resolved, pc.path, freshLeaves) ||
-            (await liveHoldsReferenceText(live, pc.path, freshLeaves))
+            (await liveHoldsTextOf(engine.earlier)(live, pc.path, freshLeaves))
         );
         const parameterLeaves = pendingParameterLeaves.get(pc.path) ?? [];
         if (
@@ -680,8 +664,8 @@ export async function provisionUpdate(
     movedAsWritten,
     warnWitnessReplacement,
     heldKeys,
-    liveHoldsReferenceText,
-    liveHoldsUntrimmedValue,
+    liveHoldsReferenceText: liveHoldsTextOf(engine.earlier),
+    liveHoldsUntrimmedValue: liveHoldsTextOf(undefined),
     provenChangedAt,
     createOnlyInputs,
     staleCoordinates,

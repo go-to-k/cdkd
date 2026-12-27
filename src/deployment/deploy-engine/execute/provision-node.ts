@@ -4,7 +4,7 @@ import {
   provenAttributeMove,
   unreadVersions,
   withVersionsOfReplacedText,
-} from '../../secret-redaction/masked-sources.js';
+} from '../../secret-redaction/masked-sources/records.js';
 import { noteSentVerdict } from '../sent-verdicts.js';
 import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
 import { valueAtCoordinate } from '../../secret-redaction.js';

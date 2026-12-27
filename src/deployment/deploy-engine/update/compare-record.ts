@@ -92,12 +92,12 @@ import { maskedReferenceTokens } from '../../secret-redaction/derived-secret-lea
 import { referenceProvenanceOf } from '../../reference-provenance-record.js';
 import { suppliesSentReader } from '../owed-readers.js';
 import { withUnreadComposedLeaves } from './unread-composed.js';
+import { sourceOf } from '../../secret-redaction/masked-sources.js';
 import {
   maskedSourcesOf,
   sameText,
-  sourceOf,
   withVersionsOfReplacedText,
-} from '../../secret-redaction/masked-sources.js';
+} from '../../secret-redaction/masked-sources/records.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(

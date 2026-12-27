@@ -5,7 +5,7 @@ import type { ProvisionedBy } from '../../provisioning/provider-registry.js';
 import type { ResourceProvider } from '../../types/resource.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { DeployEngine } from '../deploy-engine.js';
-import { displacedPhysicalIdShown } from '../nested-child-journal.js';
+import { displacedPhysicalIdShown } from '../nested-child-journal/displaced-ops.js';
 import type { FailedOperation } from '../rollback-executor.js';
 import { redactOperationsForJournal } from './rollback.js';
 

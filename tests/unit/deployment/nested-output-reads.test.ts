@@ -32,7 +32,7 @@ describe('a reader of a nested stack output the record holds masked', () => {
       template,
       gives: nestedOutputGiver(
         { ...resources, ...Object.fromEntries(given.map((id) => [id, rebuildable])) },
-        undefined
+        () => undefined
       ),
       resolve: async (node, reads) => {
         for (const row of rows) {

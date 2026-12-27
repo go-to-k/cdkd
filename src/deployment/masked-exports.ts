@@ -1,7 +1,10 @@
 import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
 import type { MaskedSource } from '../types/state/resource-state.js';
 import { outputReferenceProvenanceOf } from './reference-provenance-record.js';
-import { holdsUnsourcedProperty, rebuildableOutput } from './secret-redaction/masked-sources.js';
+import {
+  holdsUnsourcedProperty,
+  rebuildableOutput,
+} from './secret-redaction/masked-sources/records.js';
 import { eachAttributeRead } from './nested-output-reads.js';
 import type { ReferenceProvenance } from '../types/state.js';
 import {

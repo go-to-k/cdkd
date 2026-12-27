@@ -1,12 +1,7 @@
 import type { ResourceState, StackState } from '../../types/state.js';
 import type { RecordedSecretValues } from './pairs.js';
-import {
-  comparableSourcesOf,
-  isMaskedText,
-  noteRanOutputs,
-  rendersAs,
-  spelledSource,
-} from './masked-sources.js';
+import { noteRanOutputs, spelledSource, rendersAs } from './masked-sources.js';
+import { comparableSourcesOf, isMaskedText } from './masked-sources/records.js';
 import { holdsMaskLeaf, mentionsMask, valueMentionsDynamicReference } from './recorded-secrecy.js';
 
 type Records = Readonly<Record<string, ResourceState>>;

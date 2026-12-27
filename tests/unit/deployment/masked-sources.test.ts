@@ -1,21 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import type { MaskedLeafSource } from '../../../src/types/state/resource-state.js';
-import {
-  clearMaskedSources,
-  maskedSourcesOf,
-  noteBase64Source,
-  noteReferenceSource,
-  noteResolvedText,
-  noteSplitSources,
-  noteUnsourcedSecret,
-  provenSentAgain,
-  rebuildableLeaves,
-  rebuildText,
-  sourceOf,
-  withMaskedSources,
-  withVersionsOfReplacedText,
-  WITHHELD,
-} from '../../../src/deployment/secret-redaction/masked-sources.js';
+import { clearMaskedSources, noteBase64Source, noteReferenceSource, noteResolvedText, noteSplitSources, noteUnsourcedSecret, sourceOf, WITHHELD } from '../../../src/deployment/secret-redaction/masked-sources.js';
+import { maskedSourcesOf, provenSentAgain, rebuildableLeaves, rebuildText, withMaskedSources, withVersionsOfReplacedText } from '../../../src/deployment/secret-redaction/masked-sources/records.js';
 import { withRecipesAsWritten } from '../../../src/deployment/moved-source-reads.js';
 
 const REF = '{{resolve:secretsmanager:db}}';

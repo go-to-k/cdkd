@@ -14,10 +14,8 @@ import {
   type FailedOperation,
 } from '../../deployment/rollback-executor.js';
 import { isHandledOrphan } from '../../deployment/rollback-executor/journaled-orphans.js';
-import {
-  NESTED_PENDING_PARENT_REASON,
-  displacedPhysicalIdShown,
-} from '../../deployment/nested-child-journal.js';
+import { NESTED_PENDING_PARENT_REASON } from '../../deployment/nested-child-journal.js';
+import { displacedPhysicalIdShown } from '../../deployment/nested-child-journal/displaced-ops.js';
 import { journaledOrphanPrintingBag } from '../../deployment/secret-name-needles.js';
 import { withPrintingSecrets } from '../../deployment/resource-secrets-scope.js';
 import { logicalIdShown, resourceTypeShown } from '../../provisioning/composite-id.js';

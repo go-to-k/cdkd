@@ -35,7 +35,8 @@ import {
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
 import { hidesOutputText } from '../../secret-redaction/user-asterisks.js';
-import { noteOutputRecipe, rebuildableOutput } from '../../secret-redaction/masked-sources.js';
+import { noteOutputRecipe } from '../../secret-redaction/masked-sources.js';
+import { rebuildableOutput } from '../../secret-redaction/masked-sources/records.js';
 import { referenceParts } from '../../moved-source-reads.js';
 import { rebuildMaskedOutput } from '../getatt/rebuild-masked.js';
 import { physicalIdsOf, producerStateOnce } from './producer-state.js';

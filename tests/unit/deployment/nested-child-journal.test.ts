@@ -142,18 +142,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => l };
 });
 
-import {
-  dropNestedChildJournals,
-  dropSettledNestedJournals,
-  getNestedRevertRun,
-  nestedPendingSnapshot,
-  recordChildTemplateDependencies,
-  revertNestedChildFromJournal,
-  revertedNestedRowIds,
-  withNestedRevertRun,
-  type NestedRevertRun,
-  type SettledNestedRows,
-} from '../../../src/deployment/nested-child-journal.js';
+import { dropNestedChildJournals, dropSettledNestedJournals, getNestedRevertRun, nestedPendingSnapshot, recordChildTemplateDependencies, revertNestedChildFromJournal, revertedNestedRowIds, withNestedRevertRun, type NestedRevertRun, type SettledNestedRows } from '../../../src/deployment/nested-child-journal.js';
 import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../../src/deployment/inline-policy-claims.js';

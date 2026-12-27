@@ -54,10 +54,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => l };
 });
 
-import {
-  revertNestedChildFromJournal,
-  type NestedRevertRun,
-} from '../../../src/deployment/nested-child-journal.js';
+import { revertNestedChildFromJournal, type NestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
 
 const REGION = 'us-east-1';
 const CHILD = 'Parent~Child';

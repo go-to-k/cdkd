@@ -1,5 +1,5 @@
 import { holdsMaskLeaf, mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
-import { hiddenPropertyMoves } from '../../secret-redaction/masked-sources.js';
+import { hiddenPropertyMoves } from '../../secret-redaction/masked-sources/records.js';
 import { cdkdRemedy } from '../../../utils/pasteable-command.js';
 import type { ResourceState } from '../../../types/state.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';

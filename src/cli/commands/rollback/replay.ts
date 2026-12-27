@@ -48,11 +48,11 @@ import {
   NESTED_PENDING_PARENT_REASON,
   dropSettledNestedJournals,
   nestedChildStackName,
-  recordDisplacedSkips,
   revertedNestedRowIds,
   withNestedRevertRun,
   type NestedRevertRun,
 } from '../../../deployment/nested-child-journal.js';
+import { recordDisplacedSkips } from '../../../deployment/nested-child-journal/displaced-ops.js';
 import { withSkipPrefix, withStackScope } from '../../../provisioning/resource-name.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { recordForReplay } from './first-deploy-record.js';

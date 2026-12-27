@@ -8,7 +8,10 @@ import {
   withUnsettledProperties,
 } from '../../state/unsettled-properties.js';
 import type { ResourceState } from '../../types/state.js';
-import { hiddenPropertyMoves, maskedSourcesOf } from '../secret-redaction/masked-sources.js';
+import {
+  hiddenPropertyMoves,
+  maskedSourcesOf,
+} from '../secret-redaction/masked-sources/records.js';
 import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,

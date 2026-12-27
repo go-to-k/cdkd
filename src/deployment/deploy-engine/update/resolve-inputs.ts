@@ -31,13 +31,13 @@ import {
   valueAtCoordinate,
   recordPassedNoEchoParameters,
 } from '../../secret-redaction.js';
+import { sourceOf } from '../../secret-redaction/masked-sources.js';
 import {
   builtAs,
   maskedSourcesOf,
   provenSentAgain,
-  sourceOf,
   unreadVersions,
-} from '../../secret-redaction/masked-sources.js';
+} from '../../secret-redaction/masked-sources/records.js';
 import { secretsRead } from '../../moved-source-reads.js';
 import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
 import { secretResendOf } from '../../secret-resends.js';

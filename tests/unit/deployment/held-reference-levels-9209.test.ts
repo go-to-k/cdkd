@@ -125,6 +125,19 @@ it('has a record for each row', () => {
   expect(rows.filter((row) => JSON.stringify(row.live).includes('{{resolve:')).length).toBeGreaterThan(100);
 });
 
+it('replaces nothing for whitespace once another edit runs the nested stack that reads the output', async () => {
+  const at = SAMPLE.flatMap((row, i) =>
+    row.text === 'script' && row.level === 'sib' && ['fnY', 'rds'].includes(row.form) && row.usable ? [i] : []
+  );
+  expect(at.length).toBeGreaterThan(1);
+  for (const i of at) {
+    const w = worldOf(SAMPLE[i]!, rows[i]!);
+    expect((await step(w, SAMPLE[i]!, rows[i]!, 'same')).ops).toEqual([]);
+    const edited = await step(w, SAMPLE[i]!, rows[i]!, 'q');
+    expect([edited.failed, edited.ops]).toEqual([false, []]);
+  }
+});
+
 describe.each(Object.keys(FORMS))('%s', (form) => {
   const own = SAMPLE.flatMap((row, at) =>
     row.form === form

@@ -20,7 +20,7 @@ import {
   withSpelledBackfill,
 } from '../../masked-property-fingerprints.js';
 import type { ResolvedUpdateInputs } from './resolve-inputs.js';
-import { withPropertySourcesOf } from '../../secret-redaction/masked-sources.js';
+import { withPropertySourcesOf } from '../../secret-redaction/masked-sources/records.js';
 import { withRefreshedReadVersions } from '../read-provenance-moved.js';
 import { withSplitTextRecorded } from './settle-split-pieces.js';
 import { stampRepairedKeys } from './repeated-secret-repair.js';
