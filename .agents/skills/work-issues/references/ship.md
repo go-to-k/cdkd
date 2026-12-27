@@ -25,8 +25,7 @@ even commit-without-push (the marker hashes that tree's delta, not the sha its
 `HEAD:<branch>` (bash reads `verify.sh` live), and fast-forwards the integ's tree
 before the marker, re-running an integ the fix touches. Never two
 merges at once, nor two integs on the SAME fixture (one stack name, one state
-prefix; another REGION is no isolation: cdkd refuses
-"state in multiple regions", #6048): queue
+prefix, #6048): queue
 the later lane behind the earlier one's merge and rebase it. A
 merge during another lane's integ is allowed but moves `main` under it (#4864): before ITS merge, re-read its marker per `verify.md` §8-b and
 re-run if main changed a scoped file it changes or code its fixture
@@ -37,8 +36,12 @@ step 4** — its isolation rules are not per-lane:
 - a `cdkd gc` or `custom-resource-provider` fixture runs ALONE (`/run-integ` step 4);
 - `local-*` fixtures run one per HOST: `/run-integ` step 10 and many `verify.sh`
   traps remove EVERY `cdkd-local-*` container, run-task pins a subnet (#6353);
-- a rollback-journal reader or `cdkd rollback` caller gets its own state
-  bucket (#5104);
+- every PR's set takes its OWN state bucket (`cdkd-state-iso<PR>-<acct>`,
+  `/run-integ` step 4) and a bootstrapped non-`us-east-1` region its headers
+  allow (§8-f) from its FIRST run, not after a collision: a peer session shows
+  no lock between its runs nor from another host, and a rollback-journal
+  reader fails closed on its records (#5104);
+  a hard-coded global name (an IAM role) collides in any region (step 4's probe);
 - cap fixtures in flight per region at what the account's VPC / EIP / NAT
   quotas carry, else spread across regions;
 - a building fixture runs alone in its tree (`/run-integ` step 1's grep,
