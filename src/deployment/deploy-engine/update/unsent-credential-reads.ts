@@ -63,6 +63,7 @@ export async function leavesUnresolvedReads(
   const runsAgain = (key: string): boolean => isRunAgainKey(record.resourceType, key);
   let edited =
     change.propertyChanges === undefined ||
+    change.nestedStackTagsChanged === true ||
     engine.replacementRun.resentUpdates.has(logicalId) ||
     [...update.unsettledNames].some((key) => !runsAgain(key));
   for (const pc of change.propertyChanges ?? []) {

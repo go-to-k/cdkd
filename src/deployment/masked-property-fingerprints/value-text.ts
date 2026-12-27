@@ -38,6 +38,8 @@ export interface ValueText {
   held?: true;
   /** Digest of what the parent stack passed for it. */
   passed?: string;
+  /** What the parameters of the nested stacks on the way bind, each trimmed at its ends. */
+  bound?: readonly unknown[];
   /** Whether its secrets are at the versions the parent stack last sent; absent where unknown. */
   versions?: SentVersions;
 }
@@ -51,7 +53,7 @@ interface Scope {
   own(node: unknown): ValueText;
   chain: readonly string[];
   steps: { left: number };
-  seen: { undecided?: true; held?: true };
+  seen: { undecided?: true; held?: true; bound?: unknown[] };
 }
 
 const MAX_STEPS = 10_000;
@@ -142,9 +144,10 @@ function outputText(row: string, attribute: string, scope: Scope): ValueText | u
           : isPlainObject(spec) && Object.hasOwn(spec, 'Default')
             ? closedText(spec['Default'])
             : own(node);
-      return isPlainObject(spec) && declaresNoEcho(spec)
-        ? withoutBareText(given, own(node))
-        : given;
+      const bound =
+        isPlainObject(spec) && declaresNoEcho(spec) ? withoutBareText(given, own(node)) : given;
+      (scope.seen.bound ??= []).push(bound.text);
+      return bound;
     },
   });
   return { ...written, text: spelledTextOf(written.text) ?? written.text };
@@ -386,6 +389,7 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
       ...text,
       ...(seen.undecided && { undecided: true }),
       ...(seen.held && { held: true }),
+      ...(seen.bound && { bound: seen.bound }),
       ...(passed.size > 0 && { passed: passedDigest(passed) }),
       ...withVersions(versions),
     };
@@ -403,7 +407,9 @@ export function valueTextOf(value: unknown, sources: MaskedInputSources): ValueT
 export function referenceTextOfOutput(
   row: string,
   attribute: string,
-  sources: MaskedInputSources
+  sources: MaskedInputSources,
+  /** Collects the texts that a nested stack must bind as they are for this one to hold. */
+  bound: unknown[] = []
 ): unknown {
   const found = valueTextOf({ 'Fn::GetAtt': [row, attribute] }, sources);
   if (
@@ -413,7 +419,21 @@ export function referenceTextOfOutput(
   ) {
     return undefined;
   }
+  // Its record holds what an earlier cdkd bound, trimmed or not.
+  if (found.bound?.some(spellsPadding)) return undefined;
+  bound.push(...(found.bound ?? []));
   return holdsSpelledText(found.text) ? undefined : found.text;
+}
+
+function spellsPadding(text: unknown): boolean {
+  const joined = isPlainObject(text) ? text['Fn::Join'] : undefined;
+  const parts: unknown[] =
+    Array.isArray(joined) && Array.isArray(joined[1]) ? (joined[1] as unknown[]) : [text];
+  const [first, last] = [parts[0], parts.at(-1)];
+  return (
+    (typeof first === 'string' && /^[\t\n\r ]/.test(first)) ||
+    (typeof last === 'string' && /[\t\n\r ]$/.test(last))
+  );
 }
 
 function holdsSpelledText(text: unknown): boolean {

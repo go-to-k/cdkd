@@ -40,6 +40,18 @@ export function planStateReads(backend: S3StateBackend): S3StateBackend {
   return view;
 }
 
+const runViews = new WeakMap<object, S3StateBackend>();
+
+/** The view shared by all that one run, named by `scope`, compares: each producer is read once. */
+export function runStateReads(scope: object, backend: S3StateBackend): S3StateBackend {
+  let view = runViews.get(scope);
+  if (view === undefined) {
+    view = planStateReads(backend);
+    runViews.set(scope, view);
+  }
+  return view;
+}
+
 /** A read of another account's state, shared by the reads of one plan. */
 export function readOncePerPlan(
   backend: object | undefined,

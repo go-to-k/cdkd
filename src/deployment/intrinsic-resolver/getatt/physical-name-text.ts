@@ -55,12 +55,10 @@ export function withNameTextsShown(
   raw: ResourceState,
   secrets: RecordedSecretValues
 ): ResourceState {
-  const masked = new Map(
-    Object.entries(scrubbed.attributes ?? {}).filter(([, value]) => value === SECRET_MASK)
-  );
+  if (scrubbed.attributes === raw.attributes) return scrubbed;
   const shown = Object.entries(raw.attributes ?? {}).filter(
     ([name, value]) =>
-      masked.has(name) &&
+      scrubbed.attributes?.[name] === SECRET_MASK &&
       typeof value === 'string' &&
       /^(arn:|https?:)/.test(value) &&
       isPhysicalNameText(value, raw, secrets)

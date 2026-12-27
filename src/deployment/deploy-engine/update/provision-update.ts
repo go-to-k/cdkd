@@ -186,6 +186,7 @@ export async function provisionUpdate(
     rotationOf,
     repairedRepeats,
     newlyHidden,
+    childHoldsClearText,
     unsettledNames,
     movedAsWritten,
     applyAttributeOnlyUpdate,
@@ -229,6 +230,7 @@ export async function provisionUpdate(
     !readsMovedUnread(resolved, readMoveOf) &&
     change.nestedChildHeal !== true &&
     change.nestedStackTagsChanged !== true &&
+    !childHoldsClearText &&
     !(change.providerReplacement !== undefined && change.propertyChanges?.length === 0);
   // Sending a redacted read would be refused; skip instead, leaving the parent unmarked so the
   // next deploy rechecks.
@@ -399,7 +401,15 @@ export async function provisionUpdate(
   };
   const producerReplaced = (property: string): boolean =>
     readsProducerReplacedThisRun(engine, template, logicalId, stateResources, property);
-  if (!typeChanged && splitPieces.proven.size > 0 && change.propertyChanges !== undefined) {
+  // A replaced upstream marks the row provisional again; `--replace-resource` is not provisional.
+  const forced =
+    replaceResourceIdsFor(engine.options.replaceResources, stackName)?.has(logicalId) === true;
+  if (
+    !typeChanged &&
+    !forced &&
+    splitPieces.proven.size > 0 &&
+    change.propertyChanges !== undefined
+  ) {
     change.propertyChanges = await withoutUnmovedCreateOnly(
       createOnlyInputs,
       change.propertyChanges,
@@ -437,9 +447,6 @@ export async function provisionUpdate(
   const ceilingKeys = new Set(
     (change.propertyChanges ?? []).filter((pc) => pc.requiresReplacement).map((pc) => pc.path)
   );
-  // A replaced upstream marks the row provisional again; `--replace-resource` is not provisional.
-  const forced =
-    replaceResourceIdsFor(engine.options.replaceResources, stackName)?.has(logicalId) === true;
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) {
     const lowered: PropertyChange[] = [];
     const keepWithWarning = (pc: PropertyChange): void => {

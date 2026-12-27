@@ -61,9 +61,11 @@ export function rebuildMaskedOutput(
   leaves: readonly MaskedLeafSource[] | undefined,
   recorded: unknown,
   context: ResolverContext,
-  sourceKey: string | undefined
+  sourceKey: string | undefined,
+  readKey: string | undefined
 ): Promise<{ value: unknown } | undefined> {
   return rebuildMasked(resolver, leaves, recorded, context, sourceKey, {
+    readKey,
     holder: (shown) =>
       safeMsg`that ${logOperand(resolver, origin, shown, { render: 'plain' })} was made from`,
   });
@@ -79,6 +81,7 @@ async function rebuildMasked(
     holder: (shown: ResolverContext) => string;
     settle?: (value: unknown, own: ResolverContext) => Promise<unknown>;
     producer?: ResourceState;
+    readKey?: string | undefined;
   }
 ): Promise<{ value: unknown } | undefined> {
   const bag = context.recordedSecretValues;
@@ -112,6 +115,7 @@ async function rebuildMasked(
   carryStoredForm(resolver, value, recorded, undefined, own, bag, context, sourceKey, {
     composed: true,
     producer: about.producer,
+    ...(about.readKey !== undefined && { readKey: about.readKey }),
   });
   return { value };
 }

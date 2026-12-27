@@ -9,6 +9,7 @@ import {
 import type { ResourceState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { boundParameterText } from '../../../utils/parameter-types.js';
 import { isPhysicalNameText, namesResource } from './physical-name-text.js';
 import { pushRedactedAttributeRead } from './secrecy.js';
 import { rememberLogTwin } from '../masking.js';
@@ -21,6 +22,7 @@ import {
   carriesSecretMask,
   dynamicReferenceTokens,
   inheritNestedStackParameterAssociations,
+  noteReadPosition,
   recordCrossStackExpression,
   recordDerivedMaskOnlyValue,
   recordLogOnlyValue,
@@ -38,6 +40,7 @@ import { recordedProvenanceOf, referenceTokensIn } from '../../reference-provena
 import { dynamicReferenceSpans } from '../../secret-redaction/redact-path.js';
 import {
   derivedSecretTextOf,
+  isPublicPiece,
   noteSecretEcho,
   secretReferencesConsumedBy,
   withDetachedConsumption,
@@ -60,7 +63,11 @@ import {
 import { noEchoParametersOf } from '../cross-stack/derived-name.js';
 import { valueMentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
-import { canonicalJson } from '../../secret-redaction/noecho-leaves.js';
+import {
+  canonicalJson,
+  maskAtCoordinates,
+  noEchoCoordinatesOf,
+} from '../../secret-redaction/noecho-leaves.js';
 
 function scalarLeaves(value: unknown): string[] {
   if (typeof value === 'number' || typeof value === 'boolean') return [String(value)];
@@ -145,6 +152,21 @@ function plaintextIn(
 }
 
 /**
+ * A hidden text that no value scan finds, as a short one, is hidden by where it is read: every
+ * record of the reader masks that place.
+ */
+function positionRead(
+  context: ResolverContext,
+  bag: RecordedSecretValues,
+  hidden: readonly string[],
+  readKey: string | undefined
+): void {
+  const unfound = (leaf: string): boolean =>
+    leaf !== '' && (leaf.length < MIN_NEEDLE_LENGTH || bag.get(leaf) !== SECRET_MASK);
+  if (hidden.some(unfound)) noteReadPosition(context.subFloorNoEchoReads, readKey);
+}
+
+/**
  * Give the reader's pass what the producer's record will say about `value`, so both records agree
  * and an unchanged redeploy compares equal.
  */
@@ -161,11 +183,14 @@ export function carryStoredForm(
     composed = false,
     throughNestedStack = false,
     producer,
+    readKey = sourceKey,
   }: {
     composed?: boolean;
     throughNestedStack?: boolean;
     /** Whose attribute it is: its physical name is public. */
     producer?: ResourceState | undefined;
+    /** Where the reader reads it, if the template computes the name of the source. */
+    readKey?: string | undefined;
   } = {}
 ): void {
   carryGivenNow(from, to, throughNestedStack);
@@ -204,6 +229,7 @@ export function carryStoredForm(
   for (const leaf of derived) {
     if (from.get(leaf) === SECRET_MASK) recordDerivedMaskOnlyValue(to, leaf);
   }
+  if (masked) positionRead(context, to, derived, readKey);
   // As if the reader had consumed them itself: readers of a pass take one without a pair as one
   // that met no secret.
   if (masked) carryConsumedPairs(source, from, to);
@@ -249,7 +275,7 @@ export function noteFreshSecretEcho(
     holdsSent &&
     unwalkedSecret(template, logicalId, attributeName, context)
   ) {
-    maskWhole(resolver, value, bag, context);
+    maskWhole(resolver, value, bag, context, sourceKey);
     return true;
   }
   const repeats = source !== undefined && holdsSent;
@@ -331,11 +357,13 @@ export function maskWhole(
   resolver: IntrinsicFunctionResolver,
   value: unknown,
   bag: RecordedSecretValues,
-  context: ResolverContext
+  context: ResolverContext,
+  sourceKey: string | undefined
 ): void {
   const text = scalarLeaves(value).filter((leaf) => leaf !== '');
   hideFromLines(resolver, text, bag, context);
   for (const leaf of text) recordDerivedMaskOnlyValue(bag, leaf);
+  positionRead(context, bag, text, sourceKey);
   noteSecretEcho(bag, text);
 }
 
@@ -462,7 +490,7 @@ export async function settleLiveSecretEcho(
   const source = propertyNamedBy(properties, attributeName, context.conditions);
   if (source === undefined) {
     if (unwalkedSecret(properties, logicalId, attributeName, context)) {
-      maskWhole(resolver, value, bag, context);
+      maskWhole(resolver, value, bag, context, sourceKey);
     }
     return value;
   }
@@ -504,7 +532,7 @@ export async function settleLiveSecretEcho(
     carryConsumedPairs(source.value, evaluated.own, bag);
     noteEarlierText(value, evaluated.value);
   }
-  maskWhole(resolver, value, bag, context);
+  maskWhole(resolver, value, bag, context, sourceKey);
   return value;
 }
 
@@ -521,6 +549,11 @@ function holdsPublicText(
   );
 }
 
+/** A parameter binds its text trimmed, which no template text can say of a secret. */
+function bindsAsWritten(value: unknown): boolean {
+  return value !== undefined && (typeof value !== 'string' || boundParameterText(value) === value);
+}
+
 /** The value and stored form of a producer property's own expression, in a bag of its own. */
 async function evaluateSource(
   resolver: IntrinsicFunctionResolver,
@@ -528,7 +561,7 @@ async function evaluateSource(
   attributeName: string,
   source: unknown,
   context: ResolverContext,
-  options: { warn: boolean; pins?: ReadonlyMap<string, string> }
+  options: { warn: boolean; pins?: ReadonlyMap<string, string>; asWritten?: true }
 ): Promise<{ value: unknown; stored: unknown; own: RecordedSecretValues } | undefined> {
   const reads: NonNullable<ResolverContext['redactedAttributeReads']> = [];
   const own: RecordedSecretValues = new Map();
@@ -536,16 +569,22 @@ async function evaluateSource(
     inheritNestedStackParameterAssociations(own, context.inheritedSecrets);
   }
   const { provenanceSink: _reader, ...rest } = context;
+  const positioned = context.subFloorNoEchoReads ?? new Set<string>();
   const ownContext = {
     ...rest,
     recordedSecretValues: own,
     redactedAttributeReads: reads,
     unresolvedReads: undefined,
+    subFloorNoEchoReads: positioned,
     ...(options.pins !== undefined && { referencePins: options.pins }),
   };
   let value: unknown;
   try {
     value = await withDetachedConsumption(() => resolver.resolveValue(source, ownContext));
+    if (options.asWritten !== true && context.valueAsSent !== undefined && value !== undefined) {
+      const path = attributeName.split('.');
+      value = await context.valueAsSent({ logicalId, path, source }, value, own);
+    }
   } catch (error) {
     // A deploy goes on to refuse the mask, and this is the cause it cannot name.
     const line = safeMsg`Could not evaluate the property ${displayMasked(resolver, logicalId, context)}.${displayMasked(resolver, attributeName, context)} repeats: ${logOperand(resolver, describeAwsFailure(error).detail, ownContext, { render: 'plain' })}`;
@@ -554,7 +593,13 @@ async function evaluateSource(
     return undefined;
   }
   if (reads.length > 0 || value === undefined) return undefined;
-  return { value, stored: storedForm(value, source, own), own };
+  const hidden = noEchoCoordinatesOf(source, value, {
+    parameters: noEchoParametersOf(context),
+    subFloorReads: positioned,
+    isPublicPiece: (node) => isPublicPiece(own, node),
+    ...(context.conditions !== undefined && { conditions: context.conditions }),
+  });
+  return { value, stored: maskAtCoordinates(storedForm(value, source, own), hidden), own };
 }
 
 /**
@@ -578,11 +623,17 @@ export async function evaluateRecordedSecretEcho(
     if (hidden && !carriesSecretMask(recorded)) noteSecretEcho(bag, undefined);
   };
   if (hidden && context.skipDynamicReferences !== true) {
-    const text = context.nestedOutputText?.(logicalId, attributeName);
-    const evaluated =
-      text === undefined
-        ? undefined
-        : await evaluateSource(resolver, logicalId, attributeName, text, context, { warn: true });
+    const bound: unknown[] = [];
+    const text = context.nestedOutputText?.(logicalId, attributeName, bound);
+    const evaluate = (written: unknown) =>
+      evaluateSource(resolver, logicalId, attributeName, written, context, {
+        warn: true,
+        asWritten: true,
+      });
+    let evaluated = text === undefined ? undefined : await evaluate(text);
+    for (const passed of evaluated === undefined ? [] : bound) {
+      if (!bindsAsWritten((await evaluate(passed))?.value)) evaluated = undefined;
+    }
     if (evaluated !== undefined) {
       const { value, stored, own } = evaluated;
       carryStoredForm(resolver, value, stored, text, own, bag, context, sourceKey, {
@@ -602,7 +653,7 @@ export async function evaluateRecordedSecretEcho(
   const source = propertyNamedBy(properties, attributeName, context.conditions);
   if (source === undefined) {
     if (!hidden && unwalkedSecret(properties, logicalId, attributeName, context)) {
-      maskWhole(resolver, recorded, bag, context);
+      maskWhole(resolver, recorded, bag, context, sourceKey);
       return { value: recorded };
     }
     // The deploy resolves the reference before it cuts, whatever the attribute's name.

@@ -7,7 +7,6 @@ import { secretResendOf, withoutSecretResends } from '../../secret-resends.js';
 import {
   secretMoveReadBy,
   secretRotationOf,
-  unsentProducers,
   worstMove,
   type SecretMove,
 } from '../sent-verdicts.js';
@@ -169,12 +168,12 @@ export async function heldReaderKeys(
   const byText: string[] = [];
   const byRead: string[] = [];
   if (!proofs.mayHold && leftByFailedRun(engine, logicalId)) return { byText, byRead };
-  const mayRead =
-    proofs.mayHold && unsentProducers(engine, (move) => move === 'unknown').length > 0;
-  const unsent = new Set([
-    ...engine.secretsRun.unchangedChildRuns,
-    ...unsentProducers(engine, () => true),
-  ]);
+  const { unchangedChildRuns, unsentProven, unsentUnproven } = engine.secretsRun;
+  const mayRead = proofs.mayHold && unsentUnproven.size > 0;
+  const unsent = {
+    has: (id: string): boolean =>
+      unchangedChildRuns.has(id) || unsentProven.has(id) || unsentUnproven.has(id),
+  };
   for (const key of Object.keys(resolved.resolvedProps)) {
     const leaves = proofs.leavesAt(key);
     if (leaves.length === 0) continue;

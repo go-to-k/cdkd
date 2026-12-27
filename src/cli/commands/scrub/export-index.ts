@@ -103,7 +103,7 @@ export async function repairExportIndexForStack(
     // Value only, never index membership; `requireOwner` rechecks ownership on every retry,
     // against concurrent deploys.
     opts.onWriteAttempt?.();
-    const { credential: _carried, ...owner } = entry;
+    const { credential: _carried, ownText: _judged, ...owner } = entry;
     const converged: ExportIndexEntry = {
       ...owner,
       value: finding.stateValue,

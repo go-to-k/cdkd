@@ -184,8 +184,17 @@ export interface ResolverContext {
   /** The template properties a producer of this run was resolved from, by node identity. */
   producerTemplateProperties?: (logicalId: string) => Record<string, unknown> | undefined;
   producerPreRunPhysicalId?: (logicalId: string) => string | undefined;
-  /** What an output of a nested stack this run leaves alone resolves from, if that is known. */
-  nestedOutputText?: (logicalId: string, attribute: string) => unknown;
+  /**
+   * What an output of a nested stack this run leaves alone resolves from, if that is known. Adds to
+   * `bound` the texts its parameters bind: one with whitespace at an end is trimmed there.
+   */
+  nestedOutputText?: (logicalId: string, attribute: string, bound?: unknown[]) => unknown;
+  /** The value a producer is sent for a property that resolves to `value`: a scalar is converted. */
+  valueAsSent?: (
+    property: { logicalId: string; path: readonly string[]; source: unknown },
+    value: unknown,
+    secrets: RecordedSecretValues
+  ) => Promise<unknown>;
   /** Whether this run proved that AWS holds what the template gives `property`, NoEcho or not. */
   producerProvenHeld?: (logicalId: string, property: string) => boolean;
   /** Whether the producer's record proves AWS holds what the template writes for this property. */

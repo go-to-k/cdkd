@@ -46,13 +46,12 @@ export function noteSentVerdict(
   rewritten: ReadonlyMap<string, SecretMove> = new Map(),
   kept?: ReadonlySet<string>
 ): void {
-  engine.secretsRun.sentVerdicts.set(logicalId, {
-    keys,
-    rewritten,
-    rest: sent && keys.size === 0 ? undefined : worstMove(keys.values()),
-    sent,
-    kept,
-  });
+  const rest = sent && keys.size === 0 ? undefined : worstMove(keys.values());
+  engine.secretsRun.sentVerdicts.set(logicalId, { keys, rewritten, rest, sent, kept });
+  const { unsentProven, unsentUnproven } = engine.secretsRun;
+  unsentProven.delete(logicalId);
+  unsentUnproven.delete(logicalId);
+  if (!sent) (rest === 'unknown' ? unsentUnproven : unsentProven).add(logicalId);
 }
 
 /** What the records of `producer` from before and after its update prove. */
@@ -138,16 +137,6 @@ export function readsSentMove(
     moved ||= mayMove(secretMoveOf(engine, id, attribute));
   });
   return moved || [...sent].some((id) => !seen.has(id) && mayMove(sentVerdicts.get(id)!.rest));
-}
-
-/** The resources this run left unsent, with what it knows of them. */
-export function unsentProducers(
-  engine: Pick<DeployEngine, 'secretsRun'>,
-  move: (worst: SecretMove | undefined) => boolean
-): string[] {
-  return [...engine.secretsRun.sentVerdicts].flatMap(([id, verdict]) =>
-    !verdict.sent && move(verdict.rest) ? [id] : []
-  );
 }
 
 /** How each of `keys` of an update moves, from what its record and AWS prove. */

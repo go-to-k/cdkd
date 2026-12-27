@@ -28,8 +28,15 @@ export function crossStackSources(
 ): Pick<ReadProvenanceSources, 'crossStackOutputs' | 'maskedOutputs'> & {
   /** Whether a producer hides an output that an earlier cdkd showed, and cannot say its source. */
   hidesUnsourced: (value: unknown) => Promise<boolean>;
+  /** Whether every output `value` reads is known to hold public text only. */
+  readsPublicOutputs: (value: unknown) => boolean;
 } {
   return {
+    readsPublicOutputs: (value) =>
+      [...crossStackNodes(value)].every((node) => {
+        const read = reads.get(crossStackSourceKey(node) ?? '');
+        return read !== undefined && !read.masked && !read.carriesToken;
+      }),
     crossStackOutputs: crossStackOutputProvenanceSource(reads, scope, stateBackend),
     maskedOutputs: async (value) => {
       const out: MaskedSource[] = [];

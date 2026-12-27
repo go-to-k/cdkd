@@ -190,6 +190,13 @@ export function noteSubFloorNoEchoRead(
   return true;
 }
 
+/** The same for a read by its key, where a `Fn::GetAtt` may compute the attribute's name. */
+export function noteReadPosition(reads: Set<string> | undefined, key: string | undefined): void {
+  if (!noteSubFloorNoEchoRead(reads, key)) return;
+  const [kind, logicalId] = key!.split(CROSS_STACK_KEY_SEPARATOR);
+  if (kind === 'Fn::GetAtt') noteSubFloorNoEchoRead(reads, subFloorAttributeOwnerKey(logicalId!));
+}
+
 /** Leaves of a NoEcho value no needle can find: text below the floor, and every number. */
 export function subFloorLeavesOf(value: unknown, publicTokens: ReadonlySet<string>): string[] {
   const leaves = new Set<string>();

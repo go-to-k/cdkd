@@ -1,5 +1,7 @@
 import { isMaskLeaf, mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
 import { type DeployEngine } from '../../deploy-engine.js';
+import { plaintextSent } from '../../secret-redaction/masked-sources/records.js';
+import { tokensIn } from './legacy-spelling.js';
 import { extractAllDependencies } from '../record-shape.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { type ResourceState } from '../../../types/state.js';
@@ -111,4 +113,60 @@ export function readsProducerReplacedThisRun(
     const now = Object.hasOwn(stateResources, id) ? stateResources[id] : undefined;
     return now !== undefined && now.physicalId !== loaded.physicalId;
   });
+}
+
+/**
+ * `masked`, with the recorded spelling of each hidden leaf that an older record holds in the clear,
+ * or as references that stood for the same text when `record` was sent: it is unmoved.
+ */
+export function withRecordedTexts<T>(
+  masked: T,
+  value: unknown,
+  recorded: unknown,
+  record: ResourceState
+): T {
+  if (isMaskLeaf(masked)) {
+    const unmoved = typeof recorded === 'string' && textSent(record, recorded) === value;
+    return (unmoved ? recorded : masked) as T;
+  }
+  if ([masked, value, recorded].some((node) => typeof node !== 'object' || node === null)) {
+    return masked;
+  }
+  const at = (bag: unknown, key: string): unknown =>
+    Object.hasOwn(bag as object, key) ? (bag as Record<string, unknown>)[key] : undefined;
+  const entries = Object.entries(masked as object).map(([key, leaf]) => [
+    key,
+    withRecordedTexts(leaf, at(value, key), at(recorded, key), record),
+  ]);
+  return (Array.isArray(masked)
+    ? entries.map(([, leaf]) => leaf)
+    : Object.fromEntries(entries)) as unknown as T;
+}
+
+/** What `recorded` stood for when `record` was sent, where this run knows it. */
+function textSent(record: ResourceState, recorded: string): string | undefined {
+  let text = recorded;
+  for (const token of new Set(tokensIn(recorded))) {
+    const plaintext = plaintextSent(record, token);
+    if (plaintext === undefined) return undefined;
+    text = text.replaceAll(token, () => plaintext);
+  }
+  return text;
+}
+
+/** Whether `recorded` shows a text of `value` that `masked` hides. */
+export function holdsHiddenText(masked: unknown, value: unknown, recorded: unknown): boolean {
+  if (typeof recorded === 'string') {
+    return recorded === value && typeof masked === 'string' && masked !== value;
+  }
+  if ([masked, value, recorded].some((node) => typeof node !== 'object' || node === null)) {
+    return false;
+  }
+  const [stored, given] = [masked, value] as [Record<string, unknown>, Record<string, unknown>];
+  return Object.entries(recorded as object).some(
+    ([key, text]) =>
+      Object.hasOwn(stored, key) &&
+      Object.hasOwn(given, key) &&
+      holdsHiddenText(stored[key], given[key], text)
+  );
 }

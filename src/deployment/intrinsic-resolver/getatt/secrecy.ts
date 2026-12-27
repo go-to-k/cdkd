@@ -11,9 +11,8 @@ import {
   crossStackSourceKey,
   recordFreshNoEchoValuesIn,
   MIN_NEEDLE_LENGTH,
-  noteSubFloorNoEchoRead,
+  noteReadPosition,
   recordLogOnlyValue,
-  subFloorAttributeOwnerKey,
   subFloorLeavesOf,
   SECRET_MASK,
   wholeStringLeavesOf,
@@ -115,12 +114,7 @@ export function noteAttributeSecrecy(
     const subFloor = subFloorLeavesOf(value, new Set());
     for (const leaf of subFloor) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
     if (subFloor.length > 0) {
-      const reads = context.subFloorNoEchoReads;
-      noteSubFloorNoEchoRead(
-        reads,
-        crossStackSourceKey({ 'Fn::GetAtt': [logicalId, attributeName] })
-      );
-      noteSubFloorNoEchoRead(reads, subFloorAttributeOwnerKey(logicalId));
+      noteReadPosition(context.subFloorNoEchoReads, sourceKeyOf(logicalId, attributeName));
     }
     // Masked by the `NoEcho` rules: the note is for a reader that cuts a piece of it.
     const custom = isCustomResourceType(resourceTypeOf(logicalId, context));

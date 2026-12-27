@@ -114,6 +114,8 @@ export interface ReadInputs {
   versionOf?: (ref: string) => ReferenceProvenance;
   /** What each read of another stack gives, by the text of its node. */
   outputs?: ReadonlyMap<string, readonly MaskedSource[]>;
+  /** What a public node that only the resolver knows gives, by the text of the node. */
+  texts?: ReadonlyMap<string, string>;
   /** For a comparison: which references of an output have no version of their own to compare. */
   marksGiven?: true;
 }
@@ -222,6 +224,44 @@ export function templateMove(
 
 /** The same with each cut of a text that holds a secret kept as a cut, as a record names it. */
 export function writtenParts(node: unknown, inputs: ReadInputs): Parts | undefined {
+  const parts = recordedParts(node, inputs);
+  if (parts !== undefined || inputs.texts === undefined) return parts;
+  const text = inputs.texts.get(JSON.stringify(node));
+  return text === undefined ? undefined : partsOf(text);
+}
+
+/**
+ * The public texts that `node` holds and the records do not give, for `ReadInputs.texts`. One that
+ * `textOf` cannot tell is left out.
+ */
+export async function publicTextsIn(
+  node: unknown,
+  inputs: ReadInputs,
+  textOf: (node: unknown) => Promise<string | undefined>
+): Promise<ReadonlyMap<string, string>> {
+  const texts = new Map<string, string>();
+  const visit = async (at: unknown): Promise<void> => {
+    if (typeof at !== 'object' || at === null || recordedParts(at, inputs) !== undefined) return;
+    const name = dispatchedIntrinsicKeyOf(at);
+    if (name !== undefined && !readsSecret(at, inputs)) {
+      const text = await textOf(at);
+      if (text !== undefined) {
+        texts.set(JSON.stringify(at), text);
+        return;
+      }
+    }
+    const operand = name && (at as Record<string, unknown>)[name];
+    const spelled = name === 'Fn::Sub' ? (Array.isArray(operand) ? operand[0] : operand) : '';
+    for (const [, read] of String(spelled).matchAll(/\$\{([^!}][^}]*)\}/g)) {
+      await visit(read!.includes('.') ? { 'Fn::GetAtt': read } : { Ref: read });
+    }
+    for (const item of Object.values(at)) await visit(item);
+  };
+  await visit(node);
+  return texts;
+}
+
+function recordedParts(node: unknown, inputs: ReadInputs): Parts | undefined {
   if (typeof node === 'string') {
     if (!node.includes('{{resolve:')) return partsOf(node);
     if (inputs.versionOf === undefined) return undefined;

@@ -279,6 +279,7 @@ export function withOwedReadsMarked(
   logicalId: string,
   record: ResourceState
 ): ResourceState {
+  if (owedReaders.size === 0) return record;
   const marks = new Map<string, SecretResend & { producers: string[] }>();
   for (const [producer, readers] of owedReaders) {
     for (const [key, move] of readers.get(logicalId) ?? []) {

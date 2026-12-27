@@ -1,15 +1,16 @@
 import { holdsMaskLeaf, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import type { ResolverContext } from './context.js';
+import { noEchoParametersOf } from './cross-stack/derived-name.js';
 
 /**
- * A run that sends the value has the real one. A comparison redacts what a parent stack passed, so
- * a mask may stand inside longer text there.
+ * A run that sends the value has the real one, and only a `NoEcho` parameter or one that a parent
+ * stack passes is ever hidden in a comparison: asterisks elsewhere are the user's own.
  */
-const mayHideParameter = (value: unknown, context: ResolverContext): boolean =>
-  holdsMaskLeaf(value) ||
-  (context.skipDynamicReferences === true &&
-    (context.inheritedSecrets?.size ?? 0) > 0 &&
-    mentionsMask(value));
+const mayHideParameter = (name: string, value: unknown, context: ResolverContext): boolean =>
+  context.skipDynamicReferences === true &&
+  ((context.inheritedSecrets?.size ?? 0) > 0
+    ? mentionsMask(value)
+    : noEchoParametersOf(context).has(name) && holdsMaskLeaf(value));
 
 /**
  * Tells whether what a call resolves in `context` reads a value the records hide. The user's own
@@ -36,7 +37,7 @@ export function openHiddenReads(context: ResolverContext): {
         spelled.includes(`"Ref":${JSON.stringify(name)}`) || spelled.includes(`\${${name}}`);
       return (
         Object.entries(context.parameters ?? {}).some(
-          ([name, value]) => mayHideParameter(value, context) && isRead(name)
+          ([name, value]) => mayHideParameter(name, value, context) && isRead(name)
         ) ||
         Object.entries(context.resources).some(
           ([name, record]) =>

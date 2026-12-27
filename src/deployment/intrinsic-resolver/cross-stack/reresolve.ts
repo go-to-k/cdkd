@@ -69,6 +69,8 @@ export async function reresolveCrossStackValue(
      * output is hidden.
      */
     crossAccount?: boolean;
+    /** The exports index says that asterisks in the value are the user's own text. */
+    ownText?: true;
     state?: StackState;
   },
   producerRegionLogText?: string
@@ -78,7 +80,8 @@ export async function reresolveCrossStackValue(
   const hidden =
     producerOutput === undefined
       ? holdsMaskLeaf(value)
-      : await hidesOutputText(
+      : producerOutput.ownText !== true &&
+        (await hidesOutputText(
           producerOutput.outputKey,
           value,
           async () =>
@@ -91,7 +94,7 @@ export async function reresolveCrossStackValue(
                   producerOutput,
                   () => undefined
                 ))
-        );
+        ));
   if (
     context.crossStackReads !== undefined &&
     producerOutput !== undefined &&
@@ -159,7 +162,15 @@ export async function reresolveCrossStackValue(
             ),
             producerOutput.outputKey
           );
-    const rebuilt = await rebuildMaskedOutput(resolver, origin, leaves, value, context, sourceKey);
+    const rebuilt = await rebuildMaskedOutput(
+      resolver,
+      origin,
+      leaves,
+      value,
+      context,
+      sourceKey,
+      sourceKey ?? (producerOutput && subFloorComputedReadKey(producerOutput.kind))
+    );
     if (rebuilt !== undefined) {
       if (context.recordedSecretValues && typeof value === 'string') {
         noteOutputRecipe(context.recordedSecretValues, sourceKey, leaves?.[0]?.source);

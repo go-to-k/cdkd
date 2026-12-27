@@ -438,13 +438,12 @@ export function refuseMaskedReplayBaseline(
       `supplies the real value — an ordinary re-deploy leaves the resource unchanged, so the ` +
       `handler does not run and the mask stays. (2) The Fn::Base64 encoding of a secret value ` +
       `(a {{resolve:...}} dynamic reference under Fn::Base64, such as EC2 UserData), or another ` +
-      `value an intrinsic derives from one (an Fn::Split piece), which ` +
-      `cdkd never records: restore the property with a ${proseQuoted(cdkdRemedy('cdkd deploy'))} that changes this ` +
+      `value an intrinsic derives from one (an Fn::Split piece), where the record does not say ` +
+      `which version of the secret it was made from (an earlier cdkd wrote it, or a part of it ` +
+      `is a NoEcho value): restore the property with a ${proseQuoted(cdkdRemedy('cdkd deploy'))} that changes this ` +
       `resource, which sends it the encoded value again — a re-deploy that leaves this ` +
-      `resource unchanged sends it nothing. Every rollback to such a baseline refuses, so to ` +
-      `end this, stop encoding the secret into the property (have the resource read the ` +
-      `secret at run time instead — not by writing the secret's plaintext into the template, ` +
-      `which cdkd would then record in state in the clear). (3) The value was SPLICED from a masked ` +
+      `resource unchanged sends it nothing. That deploy records the version, where every part ` +
+      `comes from a {{resolve:...}} reference, and a later rollback restores the value. (3) The value was SPLICED from a masked ` +
       `record of ANOTHER resource — by 'cdkd orphan --force', or by 'cdkd import' resolving ` +
       `an Fn::GetAtt or a Ref over a value the Cloud Control fallback had masked. Repair the ` +
       `record that HOLDS the mask (${

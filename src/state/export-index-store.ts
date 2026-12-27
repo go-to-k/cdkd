@@ -18,7 +18,8 @@ import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.j
 import { expectedOwnerParam } from '../utils/expected-bucket-owner.js';
 import { rebuildClientForBucketRegion } from '../utils/bucket-region-client.js';
 import type { S3StateBackend } from './s3-state-backend.js';
-import { hasReadableExportSet, importableOutputs } from '../types/state.js';
+import { hasReadableExportSet, importableOutputs, type StackState } from '../types/state.js';
+import { isOwnText } from '../deployment/secret-redaction/user-asterisks.js';
 import { malformedExportSourceWarning } from './malformed-resources-bag.js';
 import { indexRemovalFailedWarning, type ExportsRemovalOptions } from './stack-record-removal.js';
 import { credentialValueJudgeOf } from '../provisioning/nested-output-credentials.js';
@@ -34,7 +35,8 @@ function mapsEqual(a: Map<string, ExportIndexEntry>, b: Map<string, ExportIndexE
     if (
       other.producerStack !== entry.producerStack ||
       other.producerRegion !== entry.producerRegion ||
-      other.credential !== entry.credential
+      other.credential !== entry.credential ||
+      other.ownText !== entry.ownText
     ) {
       return false;
     }
@@ -71,19 +73,24 @@ export interface ExportIndexEntry {
    * indexVersion need not be bumped.
    */
   credential?: true;
+  /** The asterisks in the value are the user's own text, not a mask: a reader need not ask. */
+  ownText?: true;
 }
 
-function exportEntry(
+export function exportEntry(
+  name: string,
   value: unknown,
   producerStack: string,
   producerRegion: string,
-  holdsCredential: (value: unknown) => boolean
+  holdsCredential: (value: unknown) => boolean,
+  state: unknown
 ): ExportIndexEntry {
   return {
     value,
     producerStack,
     producerRegion,
     ...(holdsCredential(value) && { credential: true as const }),
+    ...(isOwnText(state as StackState | undefined, name, value) && { ownText: true as const }),
   };
 }
 
@@ -233,7 +240,7 @@ export class ExportIndexStore {
     // dropped.
     const holdsCredential = credentialValueJudgeOf(producerState, importedCredentials);
     await this.enqueueWrite('update', () =>
-      this.applyStackUpdate(stackName, producerRegion, outputs, holdsCredential)
+      this.applyStackUpdate(stackName, producerRegion, outputs, holdsCredential, producerState)
     );
   }
 
@@ -525,7 +532,7 @@ export class ExportIndexStore {
           this.warnOnForeignOverwrite(existing, name, ref.stackName, region);
           if (stateModified < (survivorModifiedAt.get(name) ?? 0)) continue;
         }
-        entries.set(name, exportEntry(value, ref.stackName, region, holdsCredential));
+        entries.set(name, exportEntry(name, value, ref.stackName, region, holdsCredential, state));
         survivorModifiedAt.set(name, stateModified);
       }
     }
@@ -536,7 +543,8 @@ export class ExportIndexStore {
     stackName: string,
     producerRegion: string,
     outputs: Record<string, unknown>,
-    holdsCredential: (value: unknown) => boolean
+    holdsCredential: (value: unknown) => boolean,
+    producerState: unknown
   ): Promise<boolean> {
     await this.ensureLoaded();
     if (this.loadState.kind !== 'loaded') return false;
@@ -548,7 +556,10 @@ export class ExportIndexStore {
     }
     for (const [name, value] of Object.entries(outputs)) {
       this.warnOnForeignOverwrite(next.get(name), name, stackName, producerRegion);
-      next.set(name, exportEntry(value, stackName, producerRegion, holdsCredential));
+      next.set(
+        name,
+        exportEntry(name, value, stackName, producerRegion, holdsCredential, producerState)
+      );
     }
     if (mapsEqual(this.loadState.entries, next)) {
       return true;

@@ -1,3 +1,4 @@
+import { holdsHiddenText } from '../recorded-secrecy.js';
 import type {
   MaskedLeafSource,
   MaskedSource,
@@ -141,6 +142,10 @@ export function withMaskedSources<T extends Attributed>(
   secrets: RecordedSecretValues,
   earlier: Attributed = raw
 ): T {
+  // Most records: this runs for each one on each save.
+  if (written.maskedSources === undefined && !BAGS.some((bag) => holdsHiddenText(written[bag]))) {
+    return written;
+  }
   const stored = withOtherVersionsMasked(raw, written, secrets);
   const next: MaskedLeafSource[] = [];
   const masked = BAGS.flatMap((bag) => maskedPaths(stored[bag], [bag]));
@@ -330,19 +335,27 @@ export function maskedSourcesOf(record: { maskedSources?: unknown }): readonly M
   return comparableSourcesOf(record).filter(({ source }) => !isWithheld(source));
 }
 
+/** A list in a record is replaced, never changed. */
+const validSources = new WeakMap<object, readonly MaskedLeafSource[]>();
+
 /** With those that rebuild nothing: they only tell whether a value moved. */
 export function comparableSourcesOf(record: {
   maskedSources?: unknown;
 }): readonly MaskedLeafSource[] {
   const field = record.maskedSources;
   if (!Array.isArray(field)) return [];
-  return (field as unknown[]).filter(
-    (entry): entry is MaskedLeafSource =>
-      entry !== null &&
-      typeof entry === 'object' &&
-      Array.isArray((entry as MaskedLeafSource).path) &&
-      isMaskedSource((entry as MaskedLeafSource).source)
-  );
+  let valid = validSources.get(field);
+  if (valid === undefined) {
+    valid = (field as unknown[]).filter(
+      (entry): entry is MaskedLeafSource =>
+        entry !== null &&
+        typeof entry === 'object' &&
+        Array.isArray((entry as MaskedLeafSource).path) &&
+        isMaskedSource((entry as MaskedLeafSource).source)
+    );
+    validSources.set(field, valid);
+  }
+  return valid;
 }
 
 /**

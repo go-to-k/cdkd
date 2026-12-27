@@ -1,7 +1,7 @@
 import { sameRegion } from '../utils/aws-partition.js';
 import { hasReadableExportSet, importableOutputs } from '../types/state.js';
 import { credentialValueJudgeOf } from '../provisioning/nested-output-credentials.js';
-import type { ExportIndexEntry, ExportIndexStore } from './export-index-store.js';
+import { exportEntry, type ExportIndexEntry, type ExportIndexStore } from './export-index-store.js';
 import type { S3StateBackend } from './s3-state-backend.js';
 
 export interface RegionalLookupOptions {
@@ -78,12 +78,14 @@ async function regionExporters(
     if (!Object.hasOwn(exported, exportName)) continue;
     const value = exported[exportName];
     exporters.push({
-      entry: {
+      entry: exportEntry(
+        exportName,
         value,
-        producerStack: ref.stackName,
-        producerRegion: recordRegion,
-        ...(credentialValueJudgeOf(state)(value) && { credential: true as const }),
-      },
+        ref.stackName,
+        recordRegion,
+        credentialValueJudgeOf(state),
+        state
+      ),
       declared: state.exportNames !== undefined,
     });
   }

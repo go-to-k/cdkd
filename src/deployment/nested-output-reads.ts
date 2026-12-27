@@ -76,18 +76,24 @@ export function nestedOutputTexts(
   untrimmed: Readonly<Record<string, unknown>> | undefined,
   resources: Readonly<Record<string, ResourceState>>,
   masked?: LegacyMaskedReads
-): (row: string, attribute: string) => unknown {
+): (row: string, attribute: string, bound?: unknown[]) => unknown {
   if (sources === undefined) return () => undefined;
-  if (untrimmed === undefined) return (row, name) => referenceTextOfOutput(row, name, sources);
-  return (row, attribute) => {
+  if (untrimmed === undefined)
+    return (row, name, bound) => referenceTextOfOutput(row, name, sources, bound);
+  return (row, attribute, passed) => {
     let padded = false;
-    const text = referenceTextOfOutput(row, attribute, {
-      ...sources,
-      parameterInput: (name) => {
-        padded ||= untrimmed[name] !== bound[name];
-        return sources.parameterInput(name);
+    const text = referenceTextOfOutput(
+      row,
+      attribute,
+      {
+        ...sources,
+        parameterInput: (name) => {
+          padded ||= untrimmed[name] !== bound[name];
+          return sources.parameterInput(name);
+        },
       },
-    });
+      passed
+    );
     if (!padded || text === undefined) return text;
     const record = Object.hasOwn(resources, row) ? resources[row] : undefined;
     const before =
@@ -133,7 +139,7 @@ export function nestedInputsUnchanged(
 /** Whether `value` reads nested outputs, and nothing else this deploy changed. */
 export function readsOnlyUnchangedChildren(
   value: unknown,
-  unchangedChildRuns: ReadonlySet<string>,
+  unchangedChildRuns: Pick<ReadonlySet<string>, 'has'>,
   plan: ReadonlyMap<string, ResourceChange> | undefined
 ): boolean {
   let reads = false;

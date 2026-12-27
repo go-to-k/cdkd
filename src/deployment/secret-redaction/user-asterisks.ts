@@ -51,7 +51,11 @@ export async function hidesOutputText(
   if (holdsMaskLeaf(value)) return true;
   if (!mayHoldMask(value)) return false;
   const state = await producer();
-  if (state === undefined) return true;
+  return state === undefined || stateHidesText(state, name, value);
+}
+
+/** The same by the record of the stack that has the output, where the mask is not all of it. */
+function stateHidesText(state: StackState, name: string, value: unknown): boolean {
   const own = comparableSourcesOf({ maskedSources: state.outputMaskedSources }).filter(
     ({ path }) => path[0] === name
   );
@@ -64,6 +68,10 @@ export async function hidesOutputText(
   const records = state.resources ?? {};
   return holdsHiddenValue(records) && !Object.values(records).some((r) => spells(r, value));
 }
+
+/** Whether the text of an output only looks like the mask, by the record of the run that wrote it. */
+export const isOwnText = (state: StackState | undefined, name: string, value: unknown): boolean =>
+  state !== undefined && mayHoldMask(value) && !stateHidesText(state, name, value);
 
 /**
  * Whether a property holds the text and its record lists no mask there. For the output of an older

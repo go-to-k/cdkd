@@ -479,8 +479,10 @@ export async function doDeployWithPrefetch(
       currentState.resources,
       legacyMaskedReads
     );
-    engine.secretsRun.nestedOutputText = (row, attribute) =>
-      changes.get(row)?.changeType === 'NO_CHANGE' ? referenceText(row, attribute) : undefined;
+    engine.secretsRun.nestedOutputText = (row, attribute, bound) =>
+      changes.get(row)?.changeType === 'NO_CHANGE'
+        ? referenceText(row, attribute, bound)
+        : undefined;
     const { deferredExports, lateExports } = await refuseUnsafePlan(engine, {
       stackName,
       ssmNameHeals,

@@ -74,7 +74,8 @@ export function scrubResourceRecord<
       next.attributes = { ...next.attributes, [name]: attributes[name] };
     }
   }
-  Object.assign(next, withMaskedSources(record, { ...next }, secrets));
+  const sourced = withMaskedSources(record, next, secrets);
+  if (sourced !== next) Object.assign(next, sourced);
   const attemptedItems = (record as { unsettledItems?: unknown }).unsettledItems;
   if (
     typeof attemptedItems === 'object' &&

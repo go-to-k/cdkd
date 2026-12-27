@@ -178,7 +178,7 @@ export async function provisionCreateUpdateNode(
   markRotationsThisOpReads(run, logicalId);
   const signalWaitStart = Date.now();
   const physicalIdBefore = newResources[logicalId]?.physicalId;
-  const recordsBefore = { ...newResources };
+  const recordBefore = newResources[logicalId];
   try {
     try {
       refuseUnservedSignalWait(engine, logicalId, change, template);
@@ -590,9 +590,9 @@ export async function provisionCreateUpdateNode(
   );
   // The successor's record rides this save; until then the marker names the replaced one.
   if (change.changeType === 'UPDATE') engine.replacementRun.deleteMarking.settle(logicalId, true);
-  // An update found to send nothing leaves the records as they are: the save would only cost time.
+  // An update found to send nothing writes no record but its own.
   const sent = engine.secretsRun.sentVerdicts.get(logicalId)?.sent !== false;
-  if (sent || recordsChanged(recordsBefore, newResources)) saveStateAfterResource(logicalId);
+  if (sent || !deepEqual(newResources[logicalId], recordBefore)) saveStateAfterResource(logicalId);
   if (engine.replacementRun.recreatedUnderSameId.has(logicalId))
     enqueueLostChildren(createUpdateExecutor);
   // Must run before this node completes, so no reader of the replaced resource has started.
@@ -747,15 +747,4 @@ export function pendingReplacementOpFor(
       attemptedProperties: engine.attemptedResolvedProps.get(logicalId),
     }),
   };
-}
-
-function recordsChanged(
-  before: Readonly<Record<string, ResourceState>>,
-  now: Readonly<Record<string, ResourceState>>
-): boolean {
-  const ids = Object.keys(now);
-  return (
-    ids.length !== Object.keys(before).length ||
-    ids.some((id) => now[id] !== before[id] && !deepEqual(now[id], before[id]))
-  );
 }

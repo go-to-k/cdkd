@@ -46,6 +46,7 @@ import {
   holdsSecretPart,
   partsMove,
   partsOf,
+  publicTextsIn,
   writtenParts,
 } from './moved-source-reads.js';
 import { recordedAttribute } from './nested-output-reads.js';
@@ -320,7 +321,15 @@ async function valueMayChange(
     }
   }
   if (parts !== undefined) {
-    const { move, now } = templateExportMove(parts, read, resources ?? {});
+    const records = resources ?? {};
+    const texts = await publicTextsIn(read, { records }, async (node) => {
+      const text = await resolve(node).catch(() => undefined);
+      if (typeof text === 'number') return String(text);
+      const isPublic =
+        typeof text === 'string' && !mentionsMask(text) && !holdsDynamicReference(text);
+      return isPublic ? text : undefined;
+    });
+    const { move, now } = templateExportMove(parts, read, records, texts);
     // Only the secret itself tells whether a piece of it is all of it.
     const same = move === 'unknown' && now ? await givesSameText?.(now, parts) : move === 'same';
     if (same === false) return 'changed';

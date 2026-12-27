@@ -494,6 +494,8 @@ function hiddenOutputSourcesOfRun(
   redacted: Record<string, unknown>,
   resources: Readonly<Record<string, ResourceState>>
 ): StackState['outputMaskedSources'] {
+  // Most saves: do not collect the secrets of every resource for them.
+  if (!mentionsMask(redacted)) return undefined;
   const { outputsRun, provenanceBaseline: baseline } = engine;
   const { resolvedOutputsBag: resolved } = outputsRun;
   const earlier =
@@ -508,7 +510,7 @@ function hiddenOutputSourcesOfRun(
     allRecordedSecrets(engine.secretsRun, engine.maskingDeps()),
     earlier
   );
-  if (resolved === undefined || !mentionsMask(redacted)) return built;
+  if (resolved === undefined) return built;
   const texts = outputsRun.maskedOutputTexts;
   const sources = (built ?? []).filter(({ path: [name], source }) => {
     const text = texts.get(String(name));

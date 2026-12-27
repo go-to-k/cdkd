@@ -14,6 +14,8 @@ import {
   valueTextVerdict,
   type MaskedInputSources,
 } from '../masked-property-fingerprints.js';
+import { runStateReads } from '../plan-state-reads.js';
+import { propertyValueAsSent } from '../scalar-coerce.js';
 import { passedSecretMacSources } from '../noecho-value-macs.js';
 import { noteSecretNamedRecord } from './masking.js';
 
@@ -128,8 +130,19 @@ export function buildResolverContext(
     producerTemplateProperties: (logicalId: string) =>
       deps.secretsRun().perResourceTemplateProps.get(logicalId),
     secretRegionEvidence: () => deps.runProducerRegionEvidence()?.(),
-    nestedOutputText: (logicalId: string, attribute: string) =>
-      deps.secretsRun().nestedOutputText?.(logicalId, attribute),
+    nestedOutputText: (logicalId, attribute, bound) =>
+      deps.secretsRun().nestedOutputText?.(logicalId, attribute, bound),
+    valueAsSent: (property, value, secrets) =>
+      propertyValueAsSent(base.template, property, value, {
+        secretCorpora: [
+          secrets,
+          deps.secretsRun().fingerprintNoEchoValues,
+          deps.secretsRun().noEchoSplitPieces,
+          deps.options.inheritedSecrets,
+        ],
+        supplied: deps.options.parameters,
+        conditions: base.conditions,
+      }),
     producerProvenHeld: (logicalId: string, property: string) =>
       deps.secretsRun().provenHeldKeys.get(logicalId)?.has(property) === true,
     producerHoldsTemplateValue: async (logicalId: string, property: string) => {
@@ -238,6 +251,7 @@ export function maskedInputSources(
       );
       const context = {
         ...base,
+        stateBackend: runStateReads(deps.recordedImports(), deps.stateBackend),
         recordedImports: [],
         recordedOutputReads: [],
         bestEffort: true,

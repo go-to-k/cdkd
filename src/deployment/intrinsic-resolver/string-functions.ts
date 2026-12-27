@@ -107,7 +107,7 @@ export function readsPublicText(node: unknown, context: ResolverContext): boolea
   const name: unknown = node.Ref;
   if (typeof name !== 'string') return false;
   if (name.startsWith('AWS::')) return true;
-  const declared = context.template.Parameters;
+  const declared = context.template?.Parameters;
   return (
     declared != null &&
     Object.hasOwn(declared, name) &&

@@ -8,7 +8,7 @@ import {
   type ImportedResourceMark,
   type JournalOpIdentitySource,
 } from '../../types/rollback-journal.js';
-import { type CompletedOperation, type RollbackExecutorContext } from '../rollback-executor.js';
+import type { CompletedOperation, RollbackExecutorContext } from '../rollback-executor.js';
 import { createOpMasker } from '../rollback-executor/names.js';
 import { displaySafe } from '../../utils/display-safe.js';
 

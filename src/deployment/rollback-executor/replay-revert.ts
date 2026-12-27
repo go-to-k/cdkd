@@ -603,7 +603,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ...{ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? restored },
     ...{ ctx, hooks: s.movedIdCleanups, afterOp, secrets, stackName },
     inlinePolicyClaimed: revertClaimed,
-    finish: (record) => markLeftAsHeld(op, record, leftAsHeld, s.result.putBack, current),
+    finish: (record) => markLeftAsHeld(op, record, leftAsHeld, current),
   });
   const sendRevert = (desired: Record<string, unknown>) =>
     inOriginalPrefix(() =>
@@ -791,13 +791,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   } else {
     if (leftAsHeld.size > 0) (s.result.leftAsHeld ??= new Map()).set(op.logicalId, leftAsHeld);
     else (s.result.putBack ??= new Set()).add(op.logicalId);
-    const left = markLeftAsHeld(
-      op,
-      stateResources[op.logicalId]!,
-      leftAsHeld,
-      s.result.putBack,
-      current
-    );
+    const left = markLeftAsHeld(op, stateResources[op.logicalId]!, leftAsHeld, current);
     const behind = left !== stateResources[op.logicalId];
     stateResources[op.logicalId] = left;
     const note = keptValueNote(noEcho.substituted);

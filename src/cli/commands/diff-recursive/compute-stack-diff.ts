@@ -419,8 +419,11 @@ async function stackDiffOf(
         ...(attributeHealer && { attributeHealer }),
       };
       try {
-        return await classifyPassedSsmTokens(value, secretTokens, (node) =>
-          intrinsicResolver.resolve(node, context)
+        return await classifyPassedSsmTokens(
+          value,
+          secretTokens,
+          [context.parameters, effectiveTemplate.Mappings],
+          (node) => intrinsicResolver.resolve(node, context)
         );
       } catch (error) {
         const {

@@ -23,6 +23,7 @@ import {
   withNestedStackContext,
   type NestedStackProviderContext,
 } from '../../../src/provisioning/nested-stack-context.js';
+import { exportEntry } from '../../../src/state/export-index-store.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
@@ -60,6 +61,8 @@ export interface Harness {
   saves: number;
   /** Reads of a state record or a rollback journal. */
   reads: number;
+  /** Whether the exports index names the exports; without it every import scans the records. */
+  indexed: boolean;
   /** Stacks whose record a newer cdkd wrote: only a read that writes nothing back takes it. */
   newer: Set<string>;
   /** Logical ids whose create and update AWS refuses. */
@@ -315,7 +318,16 @@ export function secretSplitHarness(created = 0): Harness {
   const exportIndexStore = {
     updateForStack: vi.fn().mockResolvedValue(undefined),
     prefetch: vi.fn().mockResolvedValue(undefined),
-    lookup: vi.fn().mockResolvedValue(null),
+    lookup: async (name: string) => {
+      if (!h.indexed) return null;
+      for (const [producerStack, state] of h.states) {
+        const names = state.exportNames as string[] | undefined;
+        if (names?.includes(name)) {
+          return exportEntry(name, state.outputs[name], producerStack, REGION, () => false, state);
+        }
+      }
+      return null;
+    },
     patchEntry: vi.fn().mockResolvedValue(undefined),
   };
   const h: Harness = {
@@ -327,6 +339,7 @@ export function secretSplitHarness(created = 0): Harness {
     copies,
     saves: 0,
     reads: 0,
+    indexed: false,
     newer: new Set(),
     refused: new Set(),
     refusedOnceDeleted: new Set(),

@@ -27,6 +27,8 @@ describe('what an output of a nested stack did since the row above was saved', (
   const verdictOf = (was: string, is: string): SentVerdict => {
     const secretsRun = {
       sentVerdicts: new Map<string, SentVerdict>(),
+      unsentProven: new Set<string>(),
+      unsentUnproven: new Set<string>(),
       childOutputGenerations: new Map(),
       missedOutputMoves: new Map(),
       attributeMoves: new Map(),

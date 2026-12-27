@@ -102,6 +102,7 @@ export {
 export {
   splitGetAttStringForm,
   crossStackSourceKey,
+  noteReadPosition,
   noteSubFloorNoEchoRead,
   recordCrossStackExpression,
   subFloorAttributeOwnerKey,

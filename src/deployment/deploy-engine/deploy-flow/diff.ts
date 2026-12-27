@@ -29,7 +29,7 @@ import {
 import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize-properties.js';
 import { recreateTargetIdsFor } from '../../recreate-target-promotion.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
-import { planStateReads } from '../../plan-state-reads.js';
+import { runStateReads } from '../../plan-state-reads.js';
 import { prefixRenameIdsForPlan } from '../../../cli/commands/prefix-migration-check.js';
 import { crossStackSources } from '../../read-provenance-sources.js';
 import { heldNoEchoReadBy } from '../../held-noecho-references.js';
@@ -105,7 +105,7 @@ export async function calculateDeployDiff(
   diffResolverContext.skipDynamicReferences = true;
   const crossStackReads = new Map<string, CrossStackRead>();
   // The comparisons before the plan resolve the same values as the plan.
-  const stateBackend = planStateReads(engine.stateBackend);
+  const stateBackend = runStateReads(engine.recordedImports, engine.stateBackend);
   diffResolverContext.stateBackend = stateBackend;
   diffResolverContext.crossStackReads = crossStackReads;
   const diffResolveFn = (value: unknown) => engine.resolver.resolve(value, diffResolverContext);
@@ -177,6 +177,7 @@ export async function calculateDeployDiff(
         resolve: (value) => withLogMuted(() => diffResolveFn(value)),
         outputSources: crossStack.maskedOutputs,
         hidesUnsourced: crossStack.hidesUnsourced,
+        readsPublicOutputs: crossStack.readsPublicOutputs,
         read: async (node) => {
           const context = buildResolverContext(
             engine.resolverContextDeps(),

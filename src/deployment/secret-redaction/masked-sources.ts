@@ -293,11 +293,10 @@ function partsOf(root: string): Set<string> {
 /** Lists of parts whose public text the template spells: a secret with the same letters is chance. */
 const spelledParts = new WeakSet<object>();
 
-/** What must not stand in a record even where the template spells it: a secret on its own. */
+/** What must not stand in a record even where the template spells it: a secret of any length. */
 function* wholeSecrets(secrets: RecordedSecretValues): Iterable<string> {
-  for (const text of [...unsourced, ...whole]) if (text.length >= MIN_NEEDLE_LENGTH) yield text;
-  for (const text of secrets.keys()) {
-    if (text.length >= MIN_NEEDLE_LENGTH && !sources.has(text)) yield text;
+  for (const known of [unsourced, whole, secrets.keys()]) {
+    for (const text of known) if (text !== '') yield text;
   }
 }
 

@@ -52,6 +52,8 @@ export interface RespelledReadsInput {
   outputSources?: ((value: unknown) => Promise<readonly MaskedSource[]>) | undefined;
   /** Whether another stack hides a value it showed before, and cannot say what it is built from. */
   hidesUnsourced?: (value: unknown) => Promise<boolean>;
+  /** Whether the outputs of other stacks that a value reads hold public text only. */
+  readsPublicOutputs?: (value: unknown) => boolean;
   /** The value itself, and the secrets it was built from. Absent where no secret may be read. */
   read?: (value: unknown) => Promise<{ value: unknown; secrets: RecordedSecretValues }>;
   /** Completes the record of a property that is stored masked. */
@@ -181,6 +183,14 @@ async function compare(
 ): Promise<'moved' | 'same' | 'other'> {
   const given = await input.resolve(structuredClone(node)).catch(() => undefined);
   if (given === undefined || !(hides(given) || isUnread(given))) return 'other';
+  // Asterisks of the user, on both sides.
+  if (
+    isDeepStrictEqual(given, stored) &&
+    !readsHiddenAttribute(node, input.resources) &&
+    input.readsPublicOutputs?.(node) === true
+  ) {
+    return 'other';
+  }
   // A plan cannot cut a secret: it leaves the expression.
   const shown = isUnread(given) ? SECRET_MASK : given;
   if (hides(stored) && !(mentionsMask(shown) && referenceTokensIn(shown).size === 0)) {

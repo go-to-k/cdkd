@@ -83,6 +83,9 @@ export class SecretsRunState {
   writtenMoves = new Map<string, readonly string[]>();
   /** Per resource this run handled, whether the secrets it gives its readers moved. */
   sentVerdicts = new Map<string, SentVerdict>();
+  /** Those of `sentVerdicts` that were not sent, by whether it is proven what AWS holds. */
+  unsentProven = new Set<string>();
+  unsentUnproven = new Set<string>();
   /** Per resource this run updated, what its records prove of each attribute. */
   attributeMoves = new Map<string, (attribute: string) => SecretMove | undefined>();
   /** Of this nested stack: per output, a mark that changes when a resource it reads may have moved. */
@@ -92,7 +95,7 @@ export class SecretsRunState {
   /** The `outputGenerations` of each nested stack this run deployed. */
   childOutputGenerations = new Map<string, OutputGenerations>();
   /** What a nested stack's output resolves from while that stack does not run. */
-  nestedOutputText: ((row: string, attribute: string) => unknown) | undefined;
+  nestedOutputText: ((row: string, attribute: string, bound?: unknown[]) => unknown) | undefined;
   owedReaders: OwedReaders = new Map();
   /** Per nested stack, the outputs that moved in an earlier run of it that its row missed. */
   missedOutputMoves = new Map<string, ReadonlyMap<string, SecretMove>>();

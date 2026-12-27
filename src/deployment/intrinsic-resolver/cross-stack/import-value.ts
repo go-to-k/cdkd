@@ -5,7 +5,7 @@ import { displayLeaf, displayMasked, logOperand } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { IntrinsicResolutionRefusalError } from '../../../utils/error-handler.js';
 import { safeMsg } from '../../../utils/display-safe.js';
-import type { ExportIndexEntry } from '../../../state/export-index-store.js';
+import { exportEntry, type ExportIndexEntry } from '../../../state/export-index-store.js';
 import { lookupExportForRegion } from '../../../state/export-index-region.js';
 import {
   importableOutputKeys,
@@ -124,6 +124,7 @@ export async function resolveImportValue(
           stackName: entry.producerStack,
           region: entry.producerRegion,
           outputKey: exportName,
+          ...(entry.ownText === true && { ownText: true as const }),
         }
       );
     }
@@ -237,12 +238,14 @@ export async function resolveImportValue(
         `${carriesDynamicReference(value) ? 'redacted dynamic reference' : 'literal value'})`
     );
     if (context.exportIndex && scannedAt !== undefined) {
-      const scanned: ExportIndexEntry = {
+      const scanned = exportEntry(
+        exportName,
         value,
-        producerStack: refStack,
-        producerRegion: lookupRegion,
-        ...(credentialValueJudgeOf(state)(value) && { credential: true as const }),
-      };
+        refStack,
+        lookupRegion,
+        credentialValueJudgeOf(state),
+        state
+      );
       context.exportIndex.patchEntry(exportName, scanned, { scannedAt }).catch((err) => {
         resolver.logger.debug(
           `Failed to patch exports index for ` +

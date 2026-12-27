@@ -136,16 +136,12 @@ export function markLeftAsHeld(
   op: CompletedOperation,
   record: ResourceState,
   left: ReadonlySet<string>,
-  putBack: ReadonlySet<string> = new Set(),
   deployed?: ResourceState
 ): ResourceState {
-  const reads = (record.dependencies ?? []).some((id) => putBack.has(id));
   return withSecretResends(
     record,
-    movesOf(op, deployed).flatMap(([key, how]): Array<[string, SecretResend]> =>
-      left.has(key) && (how === 'written' || op.secretMoves === undefined || reads)
-        ? [[key, { move: 'unknown' }]]
-        : []
+    movesOf(op, deployed).flatMap(([key]): Array<[string, SecretResend]> =>
+      left.has(key) ? [[key, { move: 'unknown' }]] : []
     )
   );
 }

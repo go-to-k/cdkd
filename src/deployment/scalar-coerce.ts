@@ -139,6 +139,37 @@ export function numberParameterText(
   return text;
 }
 
+/** What a resource is sent for the property at `path`, which `source` resolves to `value` for. */
+export async function propertyValueAsSent(
+  template: CloudFormationTemplate,
+  { logicalId, path, source }: { logicalId: string; path: readonly string[]; source: unknown },
+  value: unknown,
+  scope: {
+    secretCorpora: ReadonlyArray<RecordedSecretValues | undefined>;
+    supplied: Readonly<Record<string, unknown>> | undefined;
+    conditions?: Readonly<Record<string, boolean>> | undefined;
+  }
+): Promise<unknown> {
+  const definition = Object.hasOwn(template.Resources, logicalId)
+    ? template.Resources[logicalId]
+    : undefined;
+  if (definition === undefined) return value;
+  const at = (leaf: unknown): Record<string, unknown> =>
+    path.reduceRight((below, name) => ({ [name]: below }), leaf) as Record<string, unknown>;
+  const { properties } = await convertScalars(definition.Type, at(value), {
+    secretCorpora: scope.secretCorpora,
+    numberParameters: {
+      template: at(source),
+      text: numberParameterText(template, scope.supplied),
+      ...(scope.conditions !== undefined && { conditions: scope.conditions }),
+    },
+  });
+  return path.reduce(
+    (node: unknown, name) => (isRecord(node) ? node[name] : undefined),
+    properties
+  );
+}
+
 export interface DiffScalarConversion {
   readonly secretCorpora?: ReadonlyArray<RecordedSecretValues | undefined>;
   readonly parameterText?: ReadonlyMap<string, string>;

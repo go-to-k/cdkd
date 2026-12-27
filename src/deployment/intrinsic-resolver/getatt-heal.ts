@@ -3,6 +3,7 @@ import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.j
 import { displayMasked, logOperand, logRender, maskValueLeaves } from './masking-display.js';
 import type { ResourceState } from '../../types/state.js';
 import { hideRepeatedSecretFromLines, maskWhole } from './getatt/secret-echo.js';
+import { sourceKeyOf } from './getatt/secrecy.js';
 import {
   AccountIdUnavailableError,
   IntrinsicResolutionRefusalError,
@@ -496,7 +497,13 @@ export function healMaskedOwnIdAttribute(
       if (!composed || healed === undefined || context.recordedSecretValues === undefined) {
         return undefined;
       }
-      maskWhole(resolver, healed, context.recordedSecretValues, context);
+      maskWhole(
+        resolver,
+        healed,
+        context.recordedSecretValues,
+        context,
+        sourceKeyOf(logicalId, attributeName)
+      );
     }
     return serveHealedAttribute(
       resolver,

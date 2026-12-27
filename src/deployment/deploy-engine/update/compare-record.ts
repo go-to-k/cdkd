@@ -76,6 +76,8 @@ import {
   recordHoldsEmbeddedReference,
   redactionRewrittenPaths,
   readsProducerReplacedThisRun,
+  withRecordedTexts,
+  holdsHiddenText,
 } from './helpers.js';
 import { readsOnlyUnchangedChildren } from '../../nested-output-reads.js';
 import { takenFnIfArms } from '../../recreate-target-readers.js';
@@ -86,7 +88,7 @@ import {
   repairRepeatedSecretReads,
 } from './repeated-secret-repair.js';
 import { readsPropertyOf } from '../producer-moves.js';
-import { readsSentMove, unsentProducers, type SecretMove } from '../sent-verdicts.js';
+import { readsSentMove, type SecretMove } from '../sent-verdicts.js';
 import { settleSplitPieces } from './settle-split-pieces.js';
 import { maskedReferenceTokens } from '../../secret-redaction/derived-secret-leaves.js';
 import { referenceProvenanceOf } from '../../reference-provenance-record.js';
@@ -373,12 +375,17 @@ export async function compareWithRecord(
     witnessNormalize(recordedConverted, undefined, desiredForSkipCheckAsWritten).differing.length >
       0;
   const todayAsWritten = witnessCanSpeak
-    ? redactForState(resolvedProps, {
-        provenance: 'template-derived',
-        secrets: withoutNoEchoParameterEntries(updateSecrets),
-        source: desiredProps,
-        generation: 'same-generation',
-      })
+    ? withRecordedTexts(
+        redactForState(resolvedProps, {
+          provenance: 'template-derived',
+          secrets: withoutNoEchoParameterEntries(updateSecrets),
+          source: desiredProps,
+          generation: 'same-generation',
+        }),
+        resolvedProps,
+        recordedConverted,
+        currentResource
+      )
     : undefined;
   const witness =
     todayAsWritten === undefined
@@ -569,8 +576,8 @@ export async function compareWithRecord(
   // The value is known in this run only because an unchanged child ran: it is what was sent before.
   let suppliesSent: boolean | undefined;
   // A resource that is not sent leaves only the mask to a reader that is.
-  const unsentProducersOf = (key: string): ReadonlySet<string> => {
-    const { unchangedChildRuns } = engine.secretsRun;
+  const unsentProducersOf = (key: string): Pick<ReadonlySet<string>, 'has'> => {
+    const { unchangedChildRuns, unsentProven, unsentUnproven } = engine.secretsRun;
     suppliesSent ??= suppliesSentReader(
       logicalId,
       engine.replacementRun.plan,
@@ -579,13 +586,13 @@ export async function compareWithRecord(
     );
     return suppliesSent
       ? unchangedChildRuns
-      : new Set([
-          ...unchangedChildRuns,
-          ...unsentProducers(engine, (move) => move !== 'unknown'),
-          ...unsentProducers(engine, (move) => move === 'unknown').filter(
-            (id) => !readsPropertyOf(desiredProps[key], id, stateResources[id]?.properties)
-          ),
-        ]);
+      : {
+          has: (id) =>
+            unchangedChildRuns.has(id) ||
+            unsentProven.has(id) ||
+            (unsentUnproven.has(id) &&
+              !readsPropertyOf(desiredProps[key], id, stateResources[id]?.properties)),
+        };
   };
   const readsOnlyUnsent = (key: string): boolean =>
     recordMatchesDesired &&
@@ -769,6 +776,14 @@ export async function compareWithRecord(
     versionMoveOf,
     rotationOf,
     repairedRepeats: repeatedRepairs.size > 0,
+    /** An older cdkd stored a hidden parameter in the clear, and so may the records of the child. */
+    childHoldsClearText:
+      resourceType === 'AWS::CloudFormation::Stack' &&
+      holdsHiddenText(
+        desiredForSkipCheck['Parameters'],
+        resolvedProps['Parameters'],
+        asRecorded?.['Parameters']
+      ),
     newlyHidden: Object.keys(asRecorded ?? {}).filter(
       (key) => holdsMaskLeaf(desiredForSkipCheck[key]) && !holdsMaskLeaf(asRecorded[key])
     ),

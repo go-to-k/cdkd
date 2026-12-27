@@ -13,6 +13,7 @@ import {
   holdsSecretPart,
   holdsWhatIsRead,
   type PartsMove,
+  type ReadInputs,
   partsMove,
   partsOf,
   propertyParts,
@@ -74,10 +75,11 @@ export const readsSecretsOf = (value: unknown, records: ExportPlan['records']): 
 export function templateExportMove(
   published: Parts,
   value: unknown,
-  records: ExportPlan['records']
+  records: ExportPlan['records'],
+  texts: ReadInputs['texts'] = new Map()
 ): { move: PartsMove; now?: Parts } {
   return (
-    templateMove(value, published, { records }) ?? {
+    templateMove(value, published, { records, texts }) ?? {
       move: holdsWhatIsRead(published, value, { records }) ? 'same' : 'moved',
     }
   );
