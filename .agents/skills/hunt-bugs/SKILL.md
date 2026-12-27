@@ -135,7 +135,7 @@ credentials, a container's environment), pass it the way users do: a
 `{{resolve:ssm-secure:...}}` reference to a secret this run creates under the
 `CdkdBughunt${RUN}` name with a made-up value (never an existing secret; delete
 it in §5). Use the value whole and, where a real app would, in another form,
-and search for every form. Search every output the run produces (deploy, diff, drift, events,
+also with a short value, and search for every form. Search every output the run produces (deploy, diff, drift, events,
 `state show`, `export`, `local`, `--verbose`, error and refusal messages) and
 every state-bucket object the run wrote, in all versions: state, rollback
 journal, exports index, orphans, `deployments/*.jsonl`. A hit is a
