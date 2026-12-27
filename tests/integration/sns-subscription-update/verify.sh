@@ -607,12 +607,19 @@ assert_refused_recreate_restored() { # usage: assert_refused_recreate_restored "
     printf '%s\n' "${text}" | grep -E 'StandaloneSubscription' >&2 || true
     exit 1
   fi
-  assert_exactly_one_subscription "${phase}"
-  arn=$(sub_arn)
-  if [ "${arn}" = "${SUB_ARN_1}" ]; then
-    echo "FAIL: ${phase} premise: ${arn} is the subscription the deploy unsubscribed" >&2
-    exit 1
-  fi
+  # The listing lags the Unsubscribe and the Subscribe: wait for one subscription, the new one.
+  local attempt=1 count
+  while :; do
+    count=$(sub_count) || { echo "FAIL: ${phase}: subscriptions unreadable" >&2; exit 1; }
+    arn=$(sub_arn) || { echo "FAIL: ${phase}: subscriptions unreadable" >&2; exit 1; }
+    [ "${count}" = "1" ] && [ "${arn}" != "${SUB_ARN_1}" ] && break
+    if [ "${attempt}" -ge "${SETTLE_ATTEMPTS}" ]; then
+      echo "FAIL: ${phase}: ${count} subscription(s), first ${arn}; expected one, not the unsubscribed ${SUB_ARN_1} (#9437)" >&2
+      exit 1
+    fi
+    attempt=$((attempt + 1))
+    sleep "${SETTLE_SLEEP}"
+  done
   filter=$(filter_policy_of "${arn}") || { echo "FAIL: ${phase}: FilterPolicy unreadable" >&2; exit 1; }
   if [ "${filter}" != "None" ] && [ -n "${filter}" ]; then
     echo "FAIL: ${phase}: the re-created subscription holds FilterPolicy '${filter}', expected 2b's none" >&2

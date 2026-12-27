@@ -23,10 +23,13 @@ export interface DeleteFirstCase {
   oldDelete: 'apart' | 'with-create';
   /**
    * A provider with its AWS writes faked: each pushes `create` or `delete` onto `order`. `fails`
-   * makes that write throw after pushing.
+   * makes that write fail after pushing.
    */
-  provider(order: string[], fails?: 'create' | 'delete'): Promise<ResourceProvider>;
+  provider(order: string[], fails?: DeleteFirstFault): Promise<ResourceProvider>;
 }
+
+/** The write that fails: the create, the delete (it throws), or the delete returns a skip. */
+export type DeleteFirstFault = 'create' | 'delete' | 'skip';
 
 export class FakeAwsRefusal extends Error {
   constructor(message: string) {
@@ -43,7 +46,7 @@ function spyWrites(
   create: string,
   del: string,
   made: Record<string, unknown> = { physicalId: 'copy-id', attributes: {} },
-  fails?: 'create' | 'delete'
+  fails?: DeleteFirstFault
 ): void {
   const methods = provider as Methods;
   vi.spyOn(methods, create).mockImplementation(async () => {
@@ -54,11 +57,12 @@ function spyWrites(
   vi.spyOn(methods, del).mockImplementation(async () => {
     order.push('delete');
     if (fails === 'delete') throw new FakeAwsRefusal('the delete was refused');
+    if (fails === 'skip') return { outcome: 'skipped', reason: 'no address' };
     return undefined;
   });
 }
 
-async function route53(order: string[], fails?: 'create' | 'delete'): Promise<ResourceProvider> {
+async function route53(order: string[], fails?: DeleteFirstFault): Promise<ResourceProvider> {
   const { Route53Provider } = await import('../../../src/provisioning/providers/route53-provider.js');
   const provider = new Route53Provider();
   const send = vi.fn(async (command: { constructor: { name: string }; input: unknown }) => {
@@ -87,7 +91,7 @@ async function route53(order: string[], fails?: 'create' | 'delete'): Promise<Re
 async function sns(
   order: string[],
   live: Record<string, string> | 'gone',
-  fails?: 'create' | 'delete'
+  fails?: DeleteFirstFault
 ): Promise<ResourceProvider> {
   const { SNSSubscriptionProvider } = await import(
     '../../../src/provisioning/providers/sns-subscription-provider.js'
@@ -117,7 +121,7 @@ async function ec2(
   create: string,
   del: string,
   made?: Record<string, unknown>,
-  fails?: 'create' | 'delete'
+  fails?: DeleteFirstFault
 ): Promise<ResourceProvider> {
   const { EC2Provider } = await import('../../../src/provisioning/providers/ec2-provider.js');
   const provider = new EC2Provider();

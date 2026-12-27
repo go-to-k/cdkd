@@ -4,7 +4,8 @@
  * fails (its create after the delete, or the delete itself, with the old resource gone or not),
  * and which rollback driver runs (the automatic one, `cdkd rollback --revert-failed` after it, or
  * that command alone after `--no-rollback`), the record ends on a live resource and nothing is
- * reported deleted outside cdkd; no revert sends `update()` to a resource AWS no longer has. Replay a failure with the `{ seed, path, endOnFailure: true }`
+ * reported deleted outside cdkd; no revert sends `update()` to a resource AWS no longer has, nor to
+ * one whose delete was sent and is unproven. Replay a failure with the `{ seed, path, endOnFailure: true }`
  * fast-check prints.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
@@ -161,8 +162,22 @@ describe('FailedRollbackRestores: a failed delete-first re-create ends on a live
             expect(h.live.has(state['Link']!.physicalId)).toBe(true);
           }
           const op = lastJournaledFailure(h);
-          if (op !== undefined && !h.live.has(state['Link']!.physicalId)) {
-            await replayFailedOperations([op], state, 'MyStack', commandContext(h));
+          // What the journal still holds after the automatic rollback, and every op after --no-rollback.
+          if (
+            op !== undefined &&
+            (driver === 'cdkd rollback' ||
+              !h.live.has(state['Link']!.physicalId) ||
+              op.replacementAttempt === 'old-delete-sent')
+          ) {
+            const unprovenOverLive =
+              op.replacementAttempt === 'old-delete-sent' && h.live.has(op.physicalId!);
+            const sentBefore = h.order.length;
+            const replay = await replayFailedOperations([op], state, 'MyStack', commandContext(h));
+            if (unprovenOverLive) {
+              // An unproven delete over a live resource is refused, never reverted over.
+              expect(h.order.slice(sentBefore)).toEqual([]);
+              expect(replay.failures).toBe(1);
+            }
           }
           expect(h.live.has(state['Link']!.physicalId)).toBe(true);
           expect(sentToGone).toEqual([]);

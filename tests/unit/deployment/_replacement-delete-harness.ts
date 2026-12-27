@@ -292,6 +292,7 @@ export function replacementHarness(): Harness {
           h.journals.push({ segments: [structuredClone(segment) as Harness['journals'][number]['segments'][number]] });
         }),
         deleteRollbackJournal: vi.fn(async () => undefined),
+        popRollbackJournalSegment: vi.fn(async () => undefined),
         purgeRollbackJournalVersions: vi.fn(async () => undefined),
         rollbackJournalReadAbsent: vi.fn(() => false),
         warmConnections: vi.fn(async () => undefined),
