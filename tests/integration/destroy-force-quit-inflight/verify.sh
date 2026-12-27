@@ -145,14 +145,11 @@ strip_ansi() {
   sed 's/\x1b\[[0-9;]*m//g' "$1"
 }
 
-# Returns once the deploy at DESTROY_PID logs <gate> and then its own gone-wait's first DELETING
-# poll for <what> (--verbose). The stop then lands right after a poll, a whole interval before the
-# wait's next interrupt check; an outside status read lands anywhere in that interval.
-# Sentinel: <name> (the fixture's) beside DELETING (AWS's) on a line without the marker means the
-# wording drifted.
+# Waits for <gate>, then the gone-wait's own DELETING poll: the stop lands a full poll interval
+# before its next interrupt check. Sentinel: <name> beside DELETING without the marker.
 wait_for_deleting_poll() { # usage: wait_for_deleting_poll <arm> <log> <gate> <what> <name> <max-seconds>
   local arm="$1" log="$2" gate="$3" marker="$4 status: DELETING, waiting for it to disappear" name="$5"
-  local deadline=$((SECONDS + $6)) out
+  local deadline=$((SECONDS + $6)) out gate_at
   while true; do
     if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
       echo "FAIL: ${arm}: the deploy exited before '${marker}' was logged" >&2
@@ -160,10 +157,11 @@ wait_for_deleting_poll() { # usage: wait_for_deleting_poll <arm> <log> <gate> <w
       exit 1
     fi
     out="$(strip_ansi "${log}")"
-    if grep -qF "${gate}" <<<"${out}" && grep -qF "${marker}" <<<"${out}"; then
+    gate_at="$(grep -nF -m1 "${gate}" <<<"${out}" | cut -d: -f1 || true)"
+    if [ -n "${gate_at}" ] && sed -n "${gate_at},\$p" <<<"${out}" | grep -F "${marker}" >/dev/null; then
       return 0
     fi
-    if grep -F "${name}" <<<"${out}" | grep -F 'DELETING' | grep -qvF "${marker}"; then
+    if grep -F "${name}" <<<"${out}" | grep -F 'DELETING' | grep -vF "${marker}" >/dev/null; then
       echo "FAIL: ${arm}: cdkd logged ${name} DELETING without '${marker}': the wording drifted" >&2
       cat "${log}" >&2
       exit 1
@@ -339,10 +337,11 @@ redeploy_and_assert() { # usage: redeploy_and_assert kill|force-quit
   assert_all_live "$1" || { echo "FAIL: $1: an AWS read failed while checking the resources" >&2; exit 1; }
 }
 
-# A deploy removing the stream, stopped once AWS reports the stream DELETING while the deploy's
-# cleanup still waits on that delete (#9207).
+# A deploy removing the stream, stopped on its own first DELETING poll while the deploy's cleanup
+# still waits on that delete (#9207).
 run_interrupted_removal() { # usage: run_interrupted_removal kill|force-quit
   local mode="$1" log="${LOG_DIR}/removal-$1.log" rc
+  : >"${log}"
   CDKD_TEST_DROP_STREAM=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --verbose --yes >"${log}" 2>&1 &
   DESTROY_PID=$!
@@ -424,10 +423,11 @@ redeploy_after_removal() { # usage: redeploy_after_removal kill|force-quit
 }
 
 # A deploy moving the table to partition key pk2 under --replace: its create-first attempt collides
-# with the table's name, so the old table is deleted first. Stopped once AWS reports it DELETING,
-# before the new table exists (#9227).
+# with the table's name, so the old table is deleted first. Stopped on the deploy's first DELETING
+# poll of it, before the new table exists (#9227).
 run_interrupted_replacement() { # usage: run_interrupted_replacement kill|force-quit
   local mode="$1" log="${LOG_DIR}/replace-$1.log" rc
+  : >"${log}"
   CDKD_TEST_TABLE_KEY=pk2 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --verbose --yes --replace --force-stateful-recreation >"${log}" 2>&1 &
   DESTROY_PID=$!
@@ -533,10 +533,11 @@ rb_stream_status() {
 }
 
 # A deploy adding RbStream, changing the queue in place and adding RbBad, which AWS refuses: the
-# automatic rollback reverts the queue first, then deletes RbStream. Killed once AWS reports
-# RbStream no longer ACTIVE, before the rollback's step save drops its record (#9242).
+# automatic rollback reverts the queue first, then deletes RbStream. Killed on the deploy's
+# first DELETING poll of RbStream, before the rollback's step save drops its record (#9242).
 run_interrupted_rollback() { # usage: run_interrupted_rollback kill
   local mode="$1" log="${LOG_DIR}/rollback-$1.log" rc
+  : >"${log}"
   CDKD_TEST_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
     --region "${REGION}" --verbose --yes >"${log}" 2>&1 &
   DESTROY_PID=$!
@@ -654,9 +655,10 @@ ra_v1_created_at() {
 
 # RaStream renamed (a create-first replacement; the old stream's delete waits for a success) and
 # RaBad refused: the automatic rollback re-adopts the old stream and deletes the new one. Killed
-# once AWS reports the new stream no longer ACTIVE, before the step's last save (#9331).
+# on the deploy's first DELETING poll of the new stream, before the step's last save (#9331).
 run_interrupted_readopt() { # usage: run_interrupted_readopt kill
   local mode="$1" log="${LOG_DIR}/readopt-$1.log" rc
+  : >"${log}"
   CDKD_TEST_READOPT=true CDKD_TEST_READOPT_RENAME=true node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --verbose --yes \
     >"${log}" 2>&1 &
