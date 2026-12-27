@@ -80,6 +80,9 @@ BUG_CONFIGS="$BUG_CONFIGS table-tags/T-prefix:FinishTagChanges"
 # late-default/CdkdLateDefault.tla (#9273).
 CI_CONFIGS="$CI_CONFIGS late-default/LD"
 BUG_CONFIGS="$BUG_CONFIGS late-default/LD-prefix:NoPhantomDrift"
+# late-supplier/CdkdLateSupplier.tla (#9507).
+CI_CONFIGS="$CI_CONFIGS late-supplier/LS"
+BUG_CONFIGS="$BUG_CONFIGS late-supplier/LS-prefix:NoReadBeforeSupply"
 # sibling-derived/CdkdSiblingDerived.tla (#9426).
 CI_CONFIGS="$CI_CONFIGS sibling-derived/SD"
 BUG_CONFIGS="$BUG_CONFIGS sibling-derived/SD-prefix:NoPhantomDrift"
@@ -335,6 +338,7 @@ module_for() {
     remnant-settle) echo CdkdRemnantSettle.tla ;;
     table-tags) echo CdkdTableTags.tla ;;
     late-default) echo CdkdLateDefault.tla ;;
+    late-supplier) echo CdkdLateSupplier.tla ;;
     sibling-derived) echo CdkdSiblingDerived.tla ;;
     late-fill) echo CdkdLateFill.tla ;;
     late-role-refusal) echo CdkdLateRoleRefusal.tla ;;

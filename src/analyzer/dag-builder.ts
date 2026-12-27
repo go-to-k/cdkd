@@ -2,6 +2,7 @@ import graphlib from 'graphlib';
 import type { CloudFormationTemplate, TemplateResource } from '../types/resource.js';
 import { TemplateParser } from './template-parser.js';
 import { literalUsersOfAccessKey } from './access-key-user-edge.js';
+import { movedAttrReaderEdges } from './moved-attr-reader-edges.js';
 import { extractLambdaVpcDeleteDeps } from './lambda-vpc-deps.js';
 import { defensiveDependsOnToSkip } from './cdk-defensive-deps.js';
 import { displayIdent, safeMsg } from '../utils/display-safe.js';
@@ -184,6 +185,9 @@ export class DagBuilder {
     edgeCount += this.addWaitConditionSignallerEdges(graph, template);
 
     edgeCount += this.addAccessKeyUserEdges(graph, template);
+
+    // Last: an implicit edge added later could close a cycle this one was checked against.
+    edgeCount += this.addMovedAttrReaderEdges(graph, template);
 
     if (!alg.isAcyclic(graph)) {
       const cycles = this.findCycles(graph);
@@ -384,6 +388,25 @@ export class DagBuilder {
         graph.setEdge(userId, keyId);
         added++;
       }
+    }
+    return added;
+  }
+
+  private addMovedAttrReaderEdges(graph: GraphType, template: CloudFormationTemplate): number {
+    let added = 0;
+    for (const { moverId, readerId } of movedAttrReaderEdges(template, this.parser)) {
+      if (graph.hasEdge(moverId, readerId)) continue;
+      if (this.getAllDependents(graph, readerId).has(moverId)) {
+        this.logger.debug(
+          safeMsg`Skipped implicit edge (moved attribute) from ${displayIdent(moverId)} to ${displayIdent(readerId)}: it would close a cycle`
+        );
+        continue;
+      }
+      graph.setEdge(moverId, readerId);
+      added++;
+      this.logger.debug(
+        safeMsg`Added implicit edge (moved attribute) from ${displayIdent(moverId)} to ${displayIdent(readerId)}`
+      );
     }
     return added;
   }
