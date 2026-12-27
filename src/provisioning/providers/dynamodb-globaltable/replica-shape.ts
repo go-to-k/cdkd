@@ -111,6 +111,10 @@ const REPLICA_DRIFT_DEFAULTS: ReadonlyArray<readonly [string, (value: unknown) =
   ['Tags', (v) => Array.isArray(v) && v.length === 0],
 ];
 
+export function isReplicaDriftDefault(member: string, value: unknown): boolean {
+  return REPLICA_DRIFT_DEFAULTS.some(([key, isDefault]) => key === member && isDefault(value));
+}
+
 function isExactly(value: unknown, expected: Record<string, unknown>): boolean {
   const record = asRecord(value);
   if (record === undefined) return false;

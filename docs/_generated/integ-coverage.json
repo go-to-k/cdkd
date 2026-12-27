@@ -2064,6 +2064,7 @@
         "globaltable-delete-protection-preflight",
         "globaltable-fix-forward-orphan",
         "globaltable-keyschema-replace",
+        "globaltable-replicas-sent-shown",
         "globaltable-stream-view-type",
         "globaltable-template-baseline-drift",
         "lambda",
@@ -2118,6 +2119,9 @@
           "l1"
         ],
         "globaltable-keyschema-replace": [
+          "l2"
+        ],
+        "globaltable-replicas-sent-shown": [
           "l2"
         ],
         "globaltable-stream-view-type": [
@@ -11185,6 +11189,7 @@
         "dynamodb-ondemand",
         "firehose-kinesis-source-replace",
         "getatt-cache-kinesis-lambda-ec2",
+        "globaltable-replicas-sent-shown",
         "globaltable-stream-view-type",
         "groundstation-telemetry-sink",
         "kinesis-esm-filter",
@@ -11235,6 +11240,9 @@
         "getatt-cache-kinesis-lambda-ec2": [
           "l1",
           "literal"
+        ],
+        "globaltable-replicas-sent-shown": [
+          "l2"
         ],
         "globaltable-stream-view-type": [
           "l2"

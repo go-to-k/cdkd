@@ -2332,6 +2332,11 @@
       "scenarios": []
     },
     {
+      "name": "globaltable-replicas-sent-shown",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "globaltable-stream-view-type",
       "annotated": false,
       "scenarios": []
@@ -5809,6 +5814,7 @@
     "globaltable-delete-protection-preflight",
     "globaltable-fix-forward-orphan",
     "globaltable-keyschema-replace",
+    "globaltable-replicas-sent-shown",
     "globaltable-stream-view-type",
     "globaltable-template-baseline-drift",
     "glue-securityconfig-replace",
