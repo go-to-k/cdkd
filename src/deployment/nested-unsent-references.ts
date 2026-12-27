@@ -17,7 +17,11 @@ import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { getCreateOnlyPropertyPaths } from '../provisioning/create-only-properties.js';
 import { healUnsentReferences } from './unsent-reference-heal.js';
-import { holdsSuppliedSsmKey, suppliedSsmKeyReaders } from './nested-supplied-ssm-keys.js';
+import {
+  holdsSuppliedSsmKey,
+  passesSsmKey,
+  suppliedSsmKeyReaders,
+} from './nested-supplied-ssm-keys.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
@@ -80,8 +84,7 @@ async function checkLevel(
         (resource) => resource?.Type === NESTED_STACK_TYPE
       );
       const holds = JSON.stringify([own, child.template.Mappings ?? {}]).includes('{{resolve:');
-      const keyReaders = suppliedSsmKeyReaders(child.template, given);
-      const holdsKey = keyReaders.size > 0;
+      const holdsKey = passesSsmKey(child.template, given);
       if (!holds && !holdsKey && !nested) return;
       if (!holds && !holdsKey && !belowHolds(child.template, child.childTemplate, new Set(chain))) {
         return;
@@ -96,7 +99,8 @@ async function checkLevel(
       if (!state || !isReadableBag(state.resources)) return;
       const level = { ...args, template: child.template, resources: state.resources, stackName };
       const below =
-        (holdsKey && holdsSuppliedSsmKey(state, keyReaders)) ||
+        (holdsKey &&
+          holdsSuppliedSsmKey(state, suppliedSsmKeyReaders(child.template, given, row))) ||
         (holds &&
           ((await holdsSentText(level, state, own)) ||
             (await holdsSentNoEchoText(level, state, own))));
@@ -129,7 +133,7 @@ function belowHolds(
     const { Parameters, Mappings } = child.template;
     return (
       JSON.stringify([Parameters ?? {}, Mappings ?? {}]).includes('{{resolve:') ||
-      suppliedSsmKeyReaders(child.template, resource.Properties?.['Parameters']).size > 0 ||
+      passesSsmKey(child.template, resource.Properties?.['Parameters']) ||
       belowHolds(child.template, child.childTemplate, seen)
     );
   });

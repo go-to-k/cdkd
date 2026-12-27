@@ -262,8 +262,8 @@ if [ "${CHILD_DISPLAY_NAME}" != "${PARAM_VALUE}" ]; then
   exit 1
 fi
 echo "    OK: the child topic's DisplayName is ${PARAM_VALUE}, read from the key the parent passed"
-CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
-echo "    OK: cdkd diff shows no change for the child"
+CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" diff "${STACK}" --recursive --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
+echo "    OK: cdkd diff --recursive shows no change for the child"
 
 echo "==> Phase 2e: a child an earlier cdkd deployed with the key text is corrected by an unchanged redeploy (#9468)"
 CHILD_STATE_KEY="$(aws s3 ls "s3://${STATE_BUCKET}/cdkd/${STACK}~" --recursive | awk '{print $4}' | grep "/${REGION}/state.json$" | head -1)"

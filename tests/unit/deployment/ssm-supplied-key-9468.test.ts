@@ -307,6 +307,48 @@ describe('a nested stack an earlier cdkd deployed with the key text', () => {
     }
   );
 
+  it('is corrected where the parent computes the key, from what its row recorded', async () => {
+    const w = new World();
+    const whole = {
+      Parameters: { K: { Type: 'String', Default: KEY } },
+      Resources: { C: w.nested(template(TYPES[0]![0]), { P: { Ref: 'K' } }) },
+    };
+    expect(await w.deploy(whole)).toBeUndefined();
+    (w.states.get('R~C')!.resources['T']!.properties as Bag)['DisplayName'] = KEY;
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(w.sent.find((call) => call.id === 'T')?.props).toEqual({
+      DisplayName: 'from-supplied,second',
+    });
+  });
+
+  it('is corrected a level further down', async () => {
+    const w = new World();
+    const middle = { Resources: { G: w.nested(template(TYPES[0]![0]), { P: KEY }) } };
+    const whole = { Resources: { C: w.nested(middle) } };
+    expect(await w.deploy(whole)).toBeUndefined();
+    (w.states.get('R~C~G')!.resources['T']!.properties as Bag)['DisplayName'] = KEY;
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(w.sent.find((call) => call.id === 'T')?.props).toEqual({
+      DisplayName: 'from-supplied,second',
+    });
+  });
+
+  it('is not run for key text the template itself spells, or a key inside a property name', async () => {
+    const w = new World();
+    const own = template(TYPES[0]![0]);
+    (own['Resources'] as Record<string, Bag>)['T']!['Properties'] = {
+      DisplayName: { Ref: 'P' },
+      Tags: [{ Key: 'source', Value: KEY }],
+    };
+    const whole = { Resources: { C: w.nested(own, { P: 'Name' }) } };
+    STORE['Name'] = { Value: 'named', Type: 'String' };
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(logged.all.join('\n')).not.toContain(NOTE);
+    expect(w.sent).toEqual([]);
+    delete STORE['Name'];
+  });
+
   it('is not run again once its record holds the value', async () => {
     const w = new World();
     const whole = { Resources: { C: w.nested(template(TYPES[0]![0]), { P: KEY }) } };
@@ -314,6 +356,21 @@ describe('a nested stack an earlier cdkd deployed with the key text', () => {
     expect(await w.deploy(whole)).toBeUndefined();
     expect(logged.all.join('\n')).not.toContain(NOTE);
     expect(w.sent).toEqual([]);
+  });
+});
+
+describe('a short key a parent passed from its own NoEcho parameter', () => {
+  it('is masked, and so is the value it names', async () => {
+    STORE['xyz'] = { Value: 'short-key-value', Type: 'String' };
+    const w = new World();
+    const whole = {
+      Parameters: { K: { Type: 'String', NoEcho: true, Default: 'xyz' } },
+      Resources: { C: w.nested(template(TYPES[0]![0]), { P: { Ref: 'K' } }) },
+    };
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(logged.all.join('\n')).not.toContain('short-key-value');
+    expect(logged.all.join('\n')).not.toContain('path xyz');
+    delete STORE['xyz'];
   });
 });
 
