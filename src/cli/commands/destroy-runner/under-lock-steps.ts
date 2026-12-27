@@ -11,6 +11,7 @@ import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-s
 import { bold, green, red, yellow } from '../../../utils/colors.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { DagBuilder } from '../../../analyzer/dag-builder.js';
+import { cycleClosingDependencies } from '../../../analyzer/recorded-dependency-cycles.js';
 import {
   type DeleteBefore,
   advisoryTypePairEdges,
@@ -244,14 +245,23 @@ export function buildDeleteGraph(
     >,
   };
 
+  const leftOut = cycleClosingDependencies(state.resources);
+  for (const { id, on } of leftOut) {
+    logger.warn(
+      safeMsg`The state records ${id} and ${on} as depending on each other, as a deploy that failed partway can leave them. Not deleting ${id} before ${on}.`
+    );
+  }
   for (const [logicalId, resource] of Object.entries(state.resources)) {
+    const dependsOn =
+      leftOut.length === 0
+        ? resource.dependencies
+        : resource.dependencies?.filter(
+            (on) => !leftOut.some((edge) => edge.id === logicalId && edge.on === on)
+          );
     template.Resources[logicalId] = {
       Type: resource.resourceType,
       Properties: resource.properties || {},
-      ...(resource.dependencies &&
-        resource.dependencies.length > 0 && {
-          DependsOn: resource.dependencies,
-        }),
+      ...(dependsOn && dependsOn.length > 0 && { DependsOn: dependsOn }),
     };
   }
 

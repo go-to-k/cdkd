@@ -174,7 +174,32 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-
 assert_gone "state file ${CHILD_STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
 echo "    OK: parameters and state gone"
 
+echo "==> Phase 5: the flip fails after B's update, so A and B record each other (#9519)"
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+if CDKD_TEST_UPDATE=true CDKD_TEST_FAIL_FLIP=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --no-rollback; then
+  echo "FAIL: the flip with the refused queue succeeded" >&2
+  exit 1
+fi
+STATE_5="$(read_state)"
+A_DEPS_5="$(deps_of "${STATE_5}" "${PARAM_A}")"
+B_DEPS_5="$(deps_of "${STATE_5}" "${PARAM_B}")"
+[ "${A_DEPS_5}" = "${PARAM_B}" ] || { echo "FAIL: premise: A lists '${A_DEPS_5}', expected '${PARAM_B}'" >&2; exit 1; }
+[ "${B_DEPS_5}" = "${PARAM_A}" ] || { echo "FAIL: premise: B lists '${B_DEPS_5}', expected '${PARAM_A}'" >&2; exit 1; }
+
+echo "==> Phase 6: destroy the stack whose records form a cycle"
+node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${LOG_DIR}/destroy6.log" 2>&1 \
+  || { cat "${LOG_DIR}/destroy6.log"; echo "FAIL: destroy refused the recorded cycle (#9519)" >&2; exit 1; }
+cat "${LOG_DIR}/destroy6.log"
+grep -q 'as depending on each other' "${LOG_DIR}/destroy6.log" \
+  || { echo "FAIL: destroy did not name the dependency it left out" >&2; exit 1; }
+for param in "${PARAM_A}" "${PARAM_B}" "${PARAM_NA}" "${PARAM_NB}" "${PARAM_NC}"; do
+  assert_gone "parameter ${param} still exists after the second destroy" aws ssm get-parameter --name "${param}" --region "${REGION}"
+done
+assert_gone "state file ${STATE_KEY} still exists after the second destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+assert_gone "state file ${CHILD_STATE_KEY} still exists after the second destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
+echo "    OK: the stack is gone"
+
 trap - EXIT INT TERM
 rm -f "${EDITED_STATE}"
 rm -rf "${LOG_DIR}"
-echo "[verify] PASS — depends-on-flip: a reversed explicit dependency redeploys and destroys cleanly, and nested dependency changes are recorded and reverted"
+echo "[verify] PASS — depends-on-flip: a reversed explicit dependency redeploys and destroys cleanly, also after a flip that failed partway, and nested dependency changes are recorded and reverted"

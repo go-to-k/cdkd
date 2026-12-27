@@ -1027,6 +1027,7 @@
         "created-before-failure-revert",
         "cross-backend-same-stack-migration",
         "custom-resource-physid-replace",
+        "depends-on-flip",
         "diagnose-failed-deploy",
         "diff-superseded-old-copy",
         "docdb-fix-forward-orphan",
