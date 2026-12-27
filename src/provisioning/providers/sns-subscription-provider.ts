@@ -32,7 +32,7 @@ import { readSubscriptionAbsence } from './sns-subscription/absence.js';
 import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
 import { SNS_SUBSCRIPTION_READBACK_KEYS } from './sns-subscription/readback-keys.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
-import { deleteOldFirst } from '../old-delete-first.js';
+import { answeredOnFirstAttempt, deleteOldFirst } from '../old-delete-first.js';
 import type {
   CreateContext,
   UpdateContext,
@@ -440,13 +440,15 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       let deleteResult: void | ResourceDeleteResult = undefined;
       let deleteThrew = false;
       try {
-        deleteResult = await deleteOldFirst(context, (reporting) =>
-          this.delete(logicalId, physicalId, resourceType, undefined, {
+        deleteResult = await deleteOldFirst(context, (reporting) => {
+          // The plan's read already found the subscription gone.
+          if (plan.old === 'absent') reporting.onNothingRemoved?.();
+          return this.delete(logicalId, physicalId, resourceType, undefined, {
             ...reporting,
             expectedRegion: context?.expectedRegion,
             ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
-          })
-        );
+          });
+        });
       } catch (error) {
         deleteThrew = true;
         this.logger.warn(
@@ -564,7 +566,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         this.logger.debug(
           mask(`Subscription ${mask(physicalId)} does not exist, skipping deletion`)
         );
-        context?.onNothingRemoved?.();
+        if (answeredOnFirstAttempt(error)) context?.onNothingRemoved?.();
         return;
       }
 

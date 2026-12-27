@@ -21,6 +21,8 @@ export interface DeleteFirstCase {
   desired: Record<string, unknown>;
   previous: Record<string, unknown>;
   oldDelete: 'apart' | 'with-create';
+  /** The provider's own read finds the old resource gone before its delete. */
+  oldAlreadyGone?: true;
   /**
    * A provider with its AWS writes faked: each pushes `create` or `delete` onto `order`. `fails`
    * makes that write fail after pushing.
@@ -207,6 +209,7 @@ export const DELETE_FIRST_ROWS: Record<string, readonly DeleteFirstCase[]> = {
     },
     {
       name: 'a moved endpoint, the old subscription gone',
+      oldAlreadyGone: true,
       underRetain: 'keeps',
       type: 'AWS::SNS::Subscription',
       physicalId: `${TOPIC}:old`,

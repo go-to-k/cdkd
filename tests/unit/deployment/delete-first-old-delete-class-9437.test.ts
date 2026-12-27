@@ -243,16 +243,21 @@ describe("a provider's delete-first old delete is journaled at every failure poi
       const run = runState(events);
       if (result !== undefined && driver !== 'force-quit journal') {
         // The update succeeded: the completed op takes the verdict its result names.
+        // As update-in-place.ts does: the settle, then the result's own verdict.
         run.settleProviderOldDelete('Res', result);
+        run.noteInPlaceUpdate('Res', result);
         expect(run.oldDeletedBeforeCreate.has('Res')).toBe(result.oldDeletedBeforeCreate === true);
         return;
       }
       const op = journaled(run, c, driver);
       const current: ResourceState = { ...op.previousState! };
       const action = classifyFailedOp(op, { Res: current });
-      const deleteSent = c.oldDelete === 'apart' && fails !== 'skip' && fails !== 'absent';
+      // Gone before this update: the fault says so, or the row's provider read it gone first.
+      const goneBefore =
+        fails === 'absent' || (c.oldAlreadyGone === true && fails !== 'delete' && fails !== 'skip');
+      const deleteSent = c.oldDelete === 'apart' && fails !== 'skip' && !goneBefore;
       // AWS reads the old resource gone after any delete the provider sent, a failed one included.
-      const awsGone = deleteSent || fails === 'absent';
+      const awsGone = deleteSent || goneBefore;
       const { gone } = await partitionDeletedOutsideCdkd(
         {
           providerRegistry: {
@@ -267,7 +272,7 @@ describe("a provider's delete-first old delete is journaled at every failure poi
         (o) => o.replacementAttempt === 'old-delete-sent'
       );
       // Only a resource gone before this update's delete reads as deleted outside cdkd.
-      expect(gone).toEqual(fails === 'absent' ? [op] : []);
+      expect(gone).toEqual(goneBefore ? [op] : []);
       if (deleteSent && fails !== 'delete') {
         expect(op.oldDeletedBeforeCreate).toBe(true);
         expect(op.updatedViaSdk).toBeUndefined();

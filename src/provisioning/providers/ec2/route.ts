@@ -34,7 +34,7 @@ import {
 import type { EC2Provider } from '../ec2-provider.js';
 import { sameCidrSpelling } from './cidr-spelling.js';
 import { isDriftRevert, revertReplacementRefusal } from '../../revert-no-replace.js';
-import { deleteOldFirst } from '../../old-delete-first.js';
+import { answeredOnFirstAttempt, deleteOldFirst } from '../../old-delete-first.js';
 import { CFN_UPDATES_IN_PLACE, RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { isEc2NotFoundCode } from './common.js';
 
@@ -486,7 +486,7 @@ export async function deleteRoute(
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`Route ${physicalId} does not exist, skipping deletion`);
-      context?.onNothingRemoved?.();
+      if (answeredOnFirstAttempt(error)) context?.onNothingRemoved?.();
       return;
     }
     const cause = error instanceof Error ? error : undefined;

@@ -47,6 +47,19 @@ async function ec2(send: Send): Promise<ResourceProvider> {
 }
 
 const named = (name: string, message: string): Error => Object.assign(new Error(message), { name });
+/** What an SDK client answers after resending a call whose first answer it lost. */
+const onResend = <T extends object>(answer: T): T =>
+  Object.assign(answer, { $metadata: { attempts: 2 } });
+const liveRule = {
+  SecurityGroupRuleId: 'sgr-0aaaaaaaaaaaaaaaa',
+  GroupId: 'sg-1',
+  IsEgress: false,
+  IpProtocol: 'tcp',
+  FromPort: 80,
+  ToPort: 80,
+  CidrIpv4: '10.0.0.0/8',
+  Description: 'ours',
+};
 
 interface Arm {
   name: string;
@@ -258,6 +271,69 @@ const ARMS: Arm[] = [
       dependencies: [],
     },
     removedNothing: true,
+  },
+  {
+    name: 'SG ingress: the rule matching its record vanished before the revoke',
+    provider: () =>
+      ec2(async (command) => {
+        if (command.constructor.name === 'DescribeSecurityGroupRulesCommand') {
+          return { SecurityGroupRules: [liveRule] };
+        }
+        throw named('InvalidSecurityGroupRuleId.NotFound', 'The security group rule ID does not exist');
+      }),
+    type: 'AWS::EC2::SecurityGroupIngress',
+    physicalId: 'sg-1|tcp|80|80',
+    properties: { ...ingress, Description: 'ours' },
+    recordedAttributes: { Id: 'sgr-0123456789abcdef0' },
+    removedNothing: true,
+  },
+  {
+    name: 'SNS: not found on a resend, after the first Unsubscribe may have removed it',
+    provider: () =>
+      sns(async () => {
+        throw onResend(new NotFoundException({ message: 'Subscription does not exist', $metadata: {} }));
+      }),
+    type: 'AWS::SNS::Subscription',
+    physicalId: SUB_ARN,
+    removedNothing: false,
+  },
+  {
+    name: 'Route: not found on a resend, after the first DeleteRoute may have removed it',
+    provider: () =>
+      ec2(async () => {
+        throw onResend(named('InvalidRoute.NotFound', 'The route does not exist'));
+      }),
+    type: 'AWS::EC2::Route',
+    physicalId: 'rtb-1|10.0.0.0/16',
+    removedNothing: false,
+  },
+  {
+    name: 'SG ingress: no match on a resend, after the first revoke may have removed it',
+    provider: () =>
+      ec2(async () =>
+        onResend({ UnknownIpPermissions: [{ IpProtocol: 'tcp', FromPort: 80, ToPort: 80 }] })
+      ),
+    type: 'AWS::EC2::SecurityGroupIngress',
+    physicalId: 'sg-1|tcp|80|80',
+    properties: ingress,
+    removedNothing: false,
+  },
+  {
+    name: 'SG ingress: the recorded rule id not found on a resend, then no live rule matches',
+    provider: () =>
+      ec2(async (command) => {
+        if (command.constructor.name === 'DescribeSecurityGroupRulesCommand') {
+          return { SecurityGroupRules: [] };
+        }
+        throw onResend(
+          named('InvalidSecurityGroupRuleId.NotFound', 'The security group rule ID does not exist')
+        );
+      }),
+    type: 'AWS::EC2::SecurityGroupIngress',
+    physicalId: 'sg-1|tcp|80|80',
+    properties: ingress,
+    recordedAttributes: { Id: 'sgr-0123456789abcdef0' },
+    removedNothing: false,
   },
 ];
 

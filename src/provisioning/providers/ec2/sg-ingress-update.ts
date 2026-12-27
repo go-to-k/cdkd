@@ -40,7 +40,7 @@ import {
 } from './sg-support.js';
 import { updateSgRuleDescription } from './sg-rule-description.js';
 import { revertReplacementRefusal } from '../../revert-no-replace.js';
-import { deleteOldFirst } from '../../old-delete-first.js';
+import { answeredOnFirstAttempt, deleteOldFirst } from '../../old-delete-first.js';
 import { CFN_UPDATES_IN_PLACE } from '../../../types/resource.js';
 
 /** The rule's create-only properties in the CloudFormation schema. */
@@ -524,13 +524,14 @@ export async function deleteSecurityGroupIngress(
       SecurityGroupRuleIds: [recordedRuleId],
     });
     if (byId === 'revoked') return;
+    // After a resend's miss the rule may be gone by the first send: the fallback proves nothing.
     return this.revokeMatchingLiveRule(
       logicalId,
       physicalId,
       resourceType,
       groupId!,
       properties,
-      context
+      byId === 'not-matched-on-resend' ? { ...context, onNothingRemoved: undefined } : context
     );
   }
 
@@ -580,26 +581,27 @@ export async function revokeIngressRule(
   resourceType: string,
   context: DeleteContext | undefined,
   input: RevokeSecurityGroupIngressCommandInput
-): Promise<'revoked' | 'not-matched'> {
+): Promise<'revoked' | 'not-matched' | 'not-matched-on-resend'> {
   const byId = input.SecurityGroupRuleIds !== undefined;
-  const notMatched = (): 'not-matched' => {
+  // A resend's miss may follow the first send's revoke: it does not prove nothing was revoked.
+  const notMatched = (answer: unknown): 'not-matched' | 'not-matched-on-resend' => {
     if (!byId) {
       this.logger.warn(
         safeMsg`SecurityGroupIngress ${logicalId}: no rule on the group matched ${physicalId}, so nothing was revoked; if the rule still exists, revoke it by hand`
       );
     }
-    return 'not-matched';
+    return answeredOnFirstAttempt(answer) ? 'not-matched' : 'not-matched-on-resend';
   };
   try {
     const response = await this.ec2Client.send(new RevokeSecurityGroupIngressCommand(input));
-    if ((response?.UnknownIpPermissions?.length ?? 0) > 0) return notMatched();
+    if ((response?.UnknownIpPermissions?.length ?? 0) > 0) return notMatched(response);
     this.logger.debug(`Successfully deleted SecurityGroupIngress ${logicalId}`);
     return 'revoked';
   } catch (error) {
     if (this.isNotFoundError(error)) {
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
-      return notMatched();
+      return notMatched(error);
     }
     const cause = error instanceof Error ? error : undefined;
     throw this.wrapDeleteError(

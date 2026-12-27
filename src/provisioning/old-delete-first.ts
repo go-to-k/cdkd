@@ -31,3 +31,16 @@ export async function deleteOldFirst<T extends void | ResourceDeleteResult>(
   );
   return result;
 }
+
+/**
+ * An AWS SDK client resends a call whose answer it lost, so a not-found answering a resend may
+ * follow the first send's delete: only a first attempt's answer proves the delete removed nothing.
+ */
+export function answeredOnFirstAttempt(answer: unknown): boolean {
+  try {
+    const attempts = (answer as { $metadata?: { attempts?: unknown } } | null)?.$metadata?.attempts;
+    return !(typeof attempts === 'number' && attempts > 1);
+  } catch {
+    return false;
+  }
+}
