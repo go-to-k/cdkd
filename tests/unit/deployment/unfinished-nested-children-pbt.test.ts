@@ -118,6 +118,7 @@ it('a successful deploy leaves its values in AWS, whatever failed before it', as
                   stackName: PARENT,
                   region: REGION,
                   loadJournal: (name, region) => world.backend.loadRollbackJournal(name, region),
+                  loadState: async (name, region) => (await world.backend.getState(name, region))?.state,
                 });
                 expect([...unfinished], 'the automatic rollback reverted it').toEqual([]);
                 seen.revertedItself++;

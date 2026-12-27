@@ -54,6 +54,7 @@ import {
 import { orphanableIds } from '../../../deployment/superseded-resources.js';
 import { rewriteResourceReferences } from '../../../analyzer/orphan-rewriter.js';
 import { releaseRegistryMarkerQuietly } from '../registry-release.js';
+import { markNestedRowsForNextDeploy } from '../nested-child-record-mark.js';
 import {
   describedStackRef,
   legacyRecordRefusal,
@@ -537,6 +538,24 @@ async function stateOrphanResources(
           );
           return;
         }
+      }
+
+      // Before any write: a held parent lock must leave everything as it was.
+      const { lockedBy } = await markNestedRowsForNextDeploy(stackName, region, {
+        stateBackend: setup.stateBackend,
+        lockManager: setup.lockManager,
+        owner,
+        operation: 'state-orphan',
+      });
+      if (lockedBy !== undefined) {
+        throw new Error(
+          await buildLockContentionMessage({
+            lockManager: setup.lockManager,
+            stackName: lockedBy,
+            region,
+            recovery,
+          })
+        );
       }
 
       await setup.stateBackend.keepLostKeysOfState(stackName, region, state);

@@ -3067,7 +3067,10 @@ record because removing it would classify the next deploy as a replacement,
 and names in `acceptedCreateOnlyDrops`. That name is what lets a later deploy
 without the flag refuse the replacement instead of reporting no change
 ([`CREATE_ONLY_DROP_NEEDS_REPLACEMENT`](cli-deploy-safety-recreate.md#create-only-drop-needs-replacement)).
-One key is never sent: a nested stack's `AWS::CloudFormation::Stack` row
+Two keys are never sent. A nested stack's `AWS::CloudFormation::Stack` row
+carries `cdkd:ChildRecordChanged` after `cdkd state orphan --resource`,
+`cdkd drift --revert` or a rollback changed the child's own record, so the next
+`cdkd deploy` runs that child, and the record of that run drops it. The row
 carries `cdkd:PendingChildDeletes` while its child stack (or one below it)
 still holds a DELETE cdkd skipped, so the next `cdkd deploy` re-runs that
 child and re-attempts the delete; it disappears once the delete lands. `observedProperties` records what AWS actually has — captured

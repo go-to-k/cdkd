@@ -21,6 +21,7 @@ import {
   safeMsg,
 } from '../../../utils/display-safe.js';
 import { recordWithPendingChildDeletes } from './shared.js';
+import { recordHoldsUnsentWork } from '../../../state/nested-child-record.js';
 import { withKeptChildGuard } from './kept-child-create.js';
 
 export function createPreflight(
@@ -235,5 +236,12 @@ export async function revertFromChildJournal(
       reason: `nested stack ${plainOrDescribed(childStackName, 'stack name')} skipped ${warnings} operation(s) of its revert`,
     };
   }
-  return { physicalId, wasReplaced: false };
+  const child = await ctx.stateBackend.getState(childStackName, ctx.parentRegion, {
+    readOnly: true,
+  });
+  return {
+    physicalId,
+    wasReplaced: false,
+    ...(recordHoldsUnsentWork(child?.state) && { childHoldsUnsentWork: true }),
+  };
 }

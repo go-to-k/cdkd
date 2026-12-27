@@ -6,6 +6,7 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../types/state/superseded-journal-segments.js';
+import { recordHoldsUnsentWork } from '../state/nested-child-record.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { pasteableCommand } from '../utils/pasteable-command.js';
 import { nestedChildStackName, NESTED_PENDING_PARENT_REASON } from './nested-child-journal.js';
@@ -20,6 +21,11 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 const MAX_DEPTH = 32;
 
 export type JournalReader = (stackName: string, region: string) => Promise<RollbackJournal | null>;
+
+export type StateReader = (
+  stackName: string,
+  region: string
+) => Promise<Pick<StackState, 'resources'> | undefined>;
 
 type Segments = readonly RollbackJournalSegment[];
 /** `any`: the run is unknown, so every segment of the child's journal counts. */
@@ -37,8 +43,9 @@ export async function unfinishedNestedChildren(args: {
   stackName: string;
   region: string;
   loadJournal: JournalReader;
+  loadState: StateReader;
 }): Promise<ReadonlySet<string>> {
-  const { state, template, stackName, region, loadJournal } = args;
+  const { state, template, stackName, region, loadJournal, loadState } = args;
   const unfinished = new Set<string>();
   if (args.segments === undefined || args.segments?.length === 0) return unfinished;
   const segments = walkable(args.segments);
@@ -50,7 +57,7 @@ export async function unfinishedNestedChildren(args: {
       const left =
         open === undefined
           ? await childLeftUnfinished(child, region, 'any', loadJournal, false)
-          : await rowLeftUnfinished(open, logicalId, record, child, region, loadJournal);
+          : await rowLeftUnfinished(open, logicalId, record, child, region, loadJournal, loadState);
       if (left) unfinished.add(logicalId);
     })
   );
@@ -64,6 +71,7 @@ export async function unfinishedNestedChildrenInBackend(args: {
   stackName: string;
   region: string;
   loadJournal: JournalReader;
+  loadState: StateReader;
 }): Promise<ReadonlySet<string>> {
   const { state, template, stackName, region, loadJournal } = args;
   if (declaredNestedRows(state, template).length === 0) return new Set();
@@ -93,17 +101,22 @@ async function rowLeftUnfinished(
   record: ResourceState,
   child: string,
   region: string,
-  loadJournal: JournalReader
+  loadJournal: JournalReader,
+  loadState: StateReader
 ): Promise<boolean> {
   let runs = new Set<string>();
   let any = false;
+  let failed = false;
   for (const segment of segments) {
     if (segment.operations.some((op) => isRow(op, logicalId) && landed(op, record))) {
       runs = new Set();
       any = false;
+      failed = false;
     }
     for (const op of splitImportedOps(segment.failedOperations ?? [], segment).replay) {
-      if (!isRow(op, logicalId) || op.changeType === 'CREATE' || appliedNothing(op)) continue;
+      if (!isRow(op, logicalId) || op.changeType === 'CREATE') continue;
+      failed = true;
+      if (appliedNothing(op)) continue;
       // A child's destroy writes no segment of its own.
       if (op.changeType === 'DELETE') return true;
       if (segment.runId === undefined) any = true;
@@ -112,10 +125,20 @@ async function rowLeftUnfinished(
     if (segment.supersededLogicalIds?.includes(logicalId) === true) {
       runs = new Set();
       any = false;
+      failed = false;
     }
   }
-  if (!any && runs.size === 0) return false;
-  return childLeftUnfinished(child, region, any ? 'any' : runs, loadJournal, true);
+  if (!failed) return false;
+  const open = any || runs.size > 0;
+  if (open && (await childLeftUnfinished(child, region, any ? 'any' : runs, loadJournal, true))) {
+    return true;
+  }
+  // The child's own clean rollback can leave a value that only its record marks to be sent again.
+  try {
+    return recordHoldsUnsentWork(await loadState(child, region));
+  } catch {
+    return open;
+  }
 }
 
 function isRow(op: { logicalId: string; resourceType: string }, logicalId: string): boolean {

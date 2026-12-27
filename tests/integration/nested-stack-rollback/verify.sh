@@ -459,6 +459,26 @@ assert_fed "after the deploy that follows cdkd rollback" two
 assert_no_journals "after the deploy that follows cdkd rollback"
 echo "[verify] step 3g2 ok: both rollbacks reverted a nested stack whose own row stayed the same"
 
+echo "[verify] step 3g3: a resource orphaned from the nested stack's own record is created again"
+aws ssm delete-parameter --name "${FED_PARAM}" --region "${REGION}"
+${CLI} state orphan "${CHILD_STACK}" --resource Fed --yes --stack-region "${REGION}" \
+  --state-bucket "${STATE_BUCKET}" > "${LOG_DIR}/orphan-fed.log" 2>&1 || {
+  sed 's/^/  /' "${LOG_DIR}/orphan-fed.log"
+  echo "[verify] FAIL: cdkd state orphan --resource Fed failed"
+  exit 1
+}
+deploy_grand after-orphan
+FED_AGAIN="$(read_state "${CHILD_STATE_KEY}" | jq -r '.resources.Fed.physicalId // empty')"
+if [ -z "${FED_AGAIN}" ]; then
+  sed 's/^/  /' "${LOG_DIR}/after-orphan.log"
+  echo "[verify] FAIL: the deploy did not run the nested stack whose record lost Fed"
+  exit 1
+fi
+FED_PARAM="${FED_AGAIN}"
+assert_fed "after the deploy that follows the orphan" two
+assert_nothing_to_deploy after-orphan-again
+echo "[verify] step 3g3 ok: the deploy created it again, once"
+
 echo "[verify] step 3h: a refused update under --no-rollback, --revert-failed, then the same once more"
 set +e
 CHILD_VT=60 WITH_GRAND=true GRAND_REFUSED=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
