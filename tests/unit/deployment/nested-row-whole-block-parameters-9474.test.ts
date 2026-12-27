@@ -328,6 +328,11 @@ describe('a whole-block Fn::If nested row Parameters reads as the deploy reads i
     expect(deployNoEcho(whole, { C: false })).toEqual([]);
     const beside = { 'Fn::If': ['C', { Q: { Ref: 'Pw' } }, { 'Fn::Select': [0, [{ Q: 'x' }]] }] };
     expect(deployNoEcho(beside, { C: true })).toEqual(['Q']);
+    expect(fedNoEcho(beside, { C: true })).toEqual(['Q']);
+    expect(extractChildImportParameters(
+      template(beside) as unknown as Record<string, unknown>,
+      'Child'
+    )).toEqual({ params: [], intrinsicSkipped: ['Fn::If'] });
     expect(await heldTexts(whole, { C: true })).toEqual([['Q', 'held-9474']]);
     expect(await heldTexts(whole, { C: false })).toEqual([]);
   });

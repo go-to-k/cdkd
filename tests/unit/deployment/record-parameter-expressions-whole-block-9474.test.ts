@@ -109,6 +109,7 @@ describe('recordNestedStackParameterExpressions over a whole-block Fn::If (#9474
     ] as const) {
       const got = await tables(whole, { C: verdict, D: false });
       expect(got.refused).toBe(plain.refused);
+      expect(got.expressions).toContain('{{resolve:ssm-secure:/app/b}}');
       for (const key of ['expressions', 'spellings'] as const) {
         const recorded: unknown[] = got[key] === 'none' ? [] : JSON.parse(got[key]);
         const allowed: unknown[] = plain[key] === 'none' ? [] : JSON.parse(plain[key]);

@@ -46,7 +46,10 @@ export function noEchoFedChildParameters(
   parentResources: Record<string, ResourceState>
 ): Set<string> {
   const fed = new Set<string>();
-  const rawParams = nestedRowParametersByName(parentStackRow.Properties?.['Parameters']);
+  const rawParams = nestedRowParametersByName(
+    parentStackRow.Properties?.['Parameters'],
+    parentConditions
+  );
   if (rawParams === undefined) return fed;
   for (const [name, value] of Object.entries(rawParams)) {
     if (

@@ -5,7 +5,10 @@ import { boundParameterText, ssmTypeRefusal } from '../../../utils/parameter-typ
 import { type Parameter } from '@aws-sdk/client-cloudformation';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
-import { nestedRowParametersByName } from '../../../deployment/nested-row-parameters.js';
+import {
+  nestedRowParametersByName,
+  unsplittableRowParameters,
+} from '../../../deployment/nested-row-parameters.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import {
   AWS_NO_VALUE,
@@ -143,10 +146,12 @@ export function extractChildImportParameters(
   if (!props || typeof props !== 'object' || Array.isArray(props)) {
     return { params: [], intrinsicSkipped: [] };
   }
-  const rawParams = nestedRowParametersByName(
-    (props as { Parameters?: unknown }).Parameters,
-    conditions
-  );
+  const block = (props as { Parameters?: unknown }).Parameters;
+  // No name can be read from it, so the warning names the block's own key.
+  if (unsplittableRowParameters(block)) {
+    return { params: [], intrinsicSkipped: Object.keys(block as object) };
+  }
+  const rawParams = nestedRowParametersByName(block, conditions);
   if (rawParams === undefined) return { params: [], intrinsicSkipped: [] };
   const out: Parameter[] = [];
   const intrinsicSkipped: string[] = [];
