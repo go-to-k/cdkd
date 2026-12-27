@@ -1,7 +1,7 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { describeAwsFailure, verbosePointerSentence } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
-import { displayMasked, logOperand } from './masking-display.js';
+import { displayMasked, logOperand, displayAttributeName } from './masking-display.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
 import { type ResolverContext, quotedRender } from './support.js';
@@ -41,9 +41,9 @@ export function refuseUnservedAttribute(
 ): never {
   const { logicalId, attributeName, resourceType, physicalId, context, observed, remedy } = site;
   throw new IntrinsicResolutionRefusalError(
-    `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
+    `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
       `${observed}. The physical id ${quotedRender(logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' }), '"')} is not a usable ` +
-      `${displayMasked(resolver, attributeName, context)}, so cdkd refuses to substitute it. ${remedy}`
+      `${displayAttributeName(resolver, attributeName, context)}, so cdkd refuses to substitute it. ${remedy}`
   );
 }
 
@@ -72,7 +72,7 @@ export function refuseUnconstructibleAttribute(
       : staleRecordRemedy(resolver, healOutcome, context);
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
-      `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
+      `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
         `the state record holds no value for it and ${why}, so cdkd refuses to substitute ` +
         `one. ${remedy}`
     )
@@ -92,7 +92,7 @@ export function refuseUndefinedAttribute(
   const { logicalId, attributeName, resourceType, context, defined } = site;
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
-      `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
+      `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
         `CloudFormation defines no such attribute for this type (its attributes: ${defined}), ` +
         `and rejects the template. Reference one of those attributes instead.`
     )
@@ -225,7 +225,7 @@ export function guardedPhysicalIdFallback(
     const expectedShape = expectsArnShape ? 'an ARN (arn:...)' : 'a URL (http(s)://...)';
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
-        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${loggedType}: ` +
+        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${loggedType}: ` +
           (recordMayBeStale
             ? `the state record holds no value for it, and the physical ID `
             : `attributes are not enriched for this resource type, and the physical ID `) +
@@ -241,7 +241,7 @@ export function guardedPhysicalIdFallback(
   if (resolver.strictGetAtt) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
-        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${loggedType}: ` +
+        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${loggedType}: ` +
           (recordMayBeStale
             ? `the state record holds no value for it, and --strict-getatt `
             : `attributes are not enriched for this resource type, and --strict-getatt `) +
@@ -257,8 +257,8 @@ export function guardedPhysicalIdFallback(
   if (isAttributeOutsideSchema(resourceType, attributeName)) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
-        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${loggedType}: ` +
-          `the type's schema declares no property ${displayMasked(resolver, attributeName, context)} (a CloudFormation deploy stops with ` +
+        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${loggedType}: ` +
+          `the type's schema declares no property ${displayAttributeName(resolver, attributeName, context)} (a CloudFormation deploy stops with ` +
           `"Requested attribute ... does not exist in schema"), and the physical ID is not its value. ` +
           `Read an attribute the type declares, or use Ref.`
       )
@@ -283,7 +283,7 @@ export function guardedPhysicalIdFallback(
   ) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
-        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${loggedType}: ` +
+        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${loggedType}: ` +
           (recordMayBeStale
             ? `the state record holds no value for it, and its physical ID `
             : healOutcome?.kind === 'read'
@@ -301,7 +301,7 @@ export function guardedPhysicalIdFallback(
   if (recordMayBeStale) {
     resolver.logger.warn(
       `The state record for ${displayMasked(resolver, logicalId, context)} (${loggedType}) holds no ` +
-        `${displayMasked(resolver, attributeName, context)}, returning physical ID. ` +
+        `${displayAttributeName(resolver, attributeName, context)}, returning physical ID. ` +
         staleRecordRemedy(resolver, healOutcome, context)
     );
     return physicalId;
@@ -311,7 +311,7 @@ export function guardedPhysicalIdFallback(
       ? `. ${withheldRemedy(resolver, context)}`
       : '';
   resolver.logger.warn(
-    `Unknown attribute ${displayMasked(resolver, attributeName, context)} for resource type ${loggedType}, returning physical ID${withheld}`
+    `Unknown attribute ${displayAttributeName(resolver, attributeName, context)} for resource type ${loggedType}, returning physical ID${withheld}`
   );
   return physicalId;
 }
@@ -348,7 +348,7 @@ export function refuseEndpointTheEngineLacks(
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
       `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ` +
-        `${displayMasked(resolver, attributeName, context)}]: the cache cluster's engine is ` +
+        `${displayAttributeName(resolver, attributeName, context)}]: the cache cluster's engine is ` +
         `${logOperand(resolver, engine, context, { render: 'plain' })}, which has no ${lacking}. CloudFormation answers an ` +
         `empty Address and Port for it; cdkd refuses instead of passing an empty endpoint on. ` +
         `Reference ${other} instead.`
@@ -372,7 +372,7 @@ export function refuseRejectedGetAtt(
   if (isRejectedGetAtt(resourceType, attributeName)) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
-        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
+        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
           `CloudFormation does not support this attribute in Fn::GetAtt. ` +
           (resourceType === 'AWS::CloudFormation::Stack'
             ? `Remove the reference; a nested stack supports only Outputs.<Key> attributes.`
@@ -397,8 +397,8 @@ export function refuseUnexposedRecordedIdentity(
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
       `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ` +
-        `${displayMasked(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
-        `CloudFormation does not expose ${displayMasked(resolver, attributeName, context)} as an attribute ` +
+        `${displayAttributeName(resolver, attributeName, context)}] for ${displayMasked(resolver, resourceType, context)}: ` +
+        `CloudFormation does not expose ${displayAttributeName(resolver, attributeName, context)} as an attribute ` +
         `of this type and rejects the template. cdkd records it for its own identity checks only. ` +
         `Read an attribute the type exposes, or use Ref.`
     )

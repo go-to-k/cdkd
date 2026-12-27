@@ -69,8 +69,7 @@ export function displayMasked(
   value: string,
   context?: ResolverContext
 ): string {
-  const shown = maskedLookupText(value) ?? value;
-  return displaySafe(maskThenStripThenMask(masker, shown, context));
+  return displaySafe(maskThenStripThenMask(masker, value, context));
 }
 
 /**
@@ -143,8 +142,22 @@ export function displayLeaf(
   value: string,
   context?: ResolverContext
 ): string {
-  // A tainted name's twin can still spell a secret: print what its read registered.
-  const shown = maskedLookupText(value);
-  if (shown !== undefined) return displayMasked(resolver, shown, context);
   return displayMasked(resolver, logTextOfLeaf(resolver, value, context), context);
+}
+
+/**
+ * An attribute name, as the read a secret chose it registered it. By position, never by value:
+ * a logical id spelling the same text must print the same for every secret.
+ */
+export function displayAttributeName(
+  resolver: ResolverMasker,
+  name: string,
+  context?: ResolverContext,
+  opts: { readonly leaf?: boolean } = {}
+): string {
+  const shown = maskedLookupText(name);
+  if (shown !== undefined) return displayMasked(resolver, shown, context);
+  return opts.leaf === true
+    ? displayLeaf(resolver, name, context)
+    : displayMasked(resolver, name, context);
 }

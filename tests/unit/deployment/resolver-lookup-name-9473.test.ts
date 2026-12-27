@@ -254,6 +254,12 @@ function resources(): Record<string, unknown> {
       attributes: { ...flat, Info: info },
       properties: {},
     },
+    AttrAB: {
+      resourceType: 'Custom::Thing',
+      physicalId: 'thing-2',
+      attributes: { AttrAB: 'same', AttrCD: 'same' },
+      properties: {},
+    },
     Subnet: {
       resourceType: 'AWS::EC2::Subnet',
       physicalId: 'subnet-0123456789abcdef0',
@@ -515,6 +521,18 @@ describe('a Fn::GetAtt attribute a secret names prints none of it (#9473)', () =
       expect(runs[0]!.error).not.toMatch(/\*\*\*[a-z]|[a-z]\*\*\*/);
     });
   }
+
+  it('a logical id spelling the name a secret chose prints the same for every secret', async () => {
+    const runs: Run[] = [];
+    for (const value of ['AB', 'CD']) {
+      const result = await run('property', { S: value, T: 'xx-yy', L: 'unusedValue' }, {
+        A: { 'Fn::GetAtt': ['AttrAB', { 'Fn::Join': ['', ['Attr', { Ref: 'S' }]] }] },
+        B: { 'Fn::GetAtt': ['Gone', { 'Fn::Join': ['', ['Attr', { Ref: 'S' }]] }] },
+      });
+      runs.push(result);
+    }
+    expectIndistinguishable(runs, 'AttrAB.***');
+  });
 
   it("a name mixing a short NoEcho value with a dynamic reference prints neither as the reference's twin", async () => {
     const runs: Run[] = [];

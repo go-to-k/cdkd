@@ -2,7 +2,12 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
-import { displayMasked, logOperand, maskValueLeaves } from './masking-display.js';
+import {
+  displayMasked,
+  logOperand,
+  maskValueLeaves,
+  displayAttributeName,
+} from './masking-display.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import {
   isSettledButNotRunningInstanceState,
@@ -258,7 +263,7 @@ export async function constructAttributeForComputeTypes(
         }
         let value: string | undefined;
         let stateName: string | undefined;
-        const readyReason = `Fn::GetAtt ${displayMasked(resolver, attributeName, context)} needs a value it reports only once running`;
+        const readyReason = `Fn::GetAtt ${displayAttributeName(resolver, attributeName, context)} needs a value it reports only once running`;
         const describe = async (firstRead = true): Promise<void> => {
           try {
             const clients = resolver.clients.clientsForRegion(resolver.explicitRegion);
@@ -347,7 +352,7 @@ export async function constructAttributeForComputeTypes(
           resourceType,
           physicalId,
           context,
-          observed: `DescribeInstances reports no ${displayMasked(resolver, attributeName, context)} yet (${observedState})`,
+          observed: `DescribeInstances reports no ${displayAttributeName(resolver, attributeName, context)} yet (${observedState})`,
           remedy: settled
             ? 'Check the instance in the console; a terminated or stopped instance has no such attribute to serve.'
             : 'Deploy without --no-wait so the instance is running before its attributes are read, or reference the attribute from a later deploy once it is.',
@@ -462,7 +467,7 @@ export async function constructAttributeForComputeTypes(
         resourceType,
         physicalId,
         context,
-        observed: `DescribeNatGateways reports no ${displayMasked(resolver, attributeName, context)}`,
+        observed: `DescribeNatGateways reports no ${displayAttributeName(resolver, attributeName, context)}`,
         remedy,
       });
     }
@@ -495,7 +500,7 @@ export async function constructAttributeForComputeTypes(
         }
       } catch (err) {
         resolver.logger.warn(
-          `DescribeLaunchTemplates(${logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' })}) failed for ${displayMasked(resolver, attributeName, context)}: ${logOperand(resolver, describeAwsFailure(err).detail, context, { render: 'plain' })}`
+          `DescribeLaunchTemplates(${logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' })}) failed for ${displayAttributeName(resolver, attributeName, context)}: ${logOperand(resolver, describeAwsFailure(err).detail, context, { render: 'plain' })}`
         );
       }
       return attributeName === 'LatestVersionNumber' ? '$Latest' : '$Default';
@@ -584,7 +589,7 @@ export async function constructAttributeForComputeTypes(
           : undefined;
       throw markNonRetryable(
         new IntrinsicResolutionRefusalError(
-          `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${resourceType}: ` +
+          `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${resourceType}: ` +
             `the state record holds no VpcId for it (the read-back that would have recorded it reported none), ` +
             `and the physical id ${quotedRender(logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' }), '"')} is a name, not a VPC id, so cdkd ` +
             `refuses to substitute it. ` +
@@ -630,7 +635,7 @@ async function readSubnetAttributeLive(
   if (!/^subnet-[0-9a-f]+$/.test(physicalId)) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
-        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for AWS::EC2::Subnet: the ` +
+        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for AWS::EC2::Subnet: the ` +
           `state record's physical id ${quotedRender(logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' }).slice(0, 64), '"')} ` +
           `is not a subnet id (subnet-<hex>), so cdkd will not look it up. Repair the ` +
           `record (cdkd import, or re-create the subnet) and deploy again.`
@@ -703,7 +708,7 @@ async function readSubnetAttributeLive(
         .map((a) => a.Ipv6CidrBlock as string);
       if (blocks.length > 0) {
         resolver.logger.debug(
-          safeMsg`Resolved Subnet ${displayMasked(resolver, attributeName, context)} for ${loggedId}: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, blocks, context)), context, { render: 'plain' })}`
+          safeMsg`Resolved Subnet ${displayAttributeName(resolver, attributeName, context)} for ${loggedId}: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, blocks, context)), context, { render: 'plain' })}`
         );
         return blocks;
       }

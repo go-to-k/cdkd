@@ -1,6 +1,6 @@
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import {
-  displayLeaf,
+  displayAttributeName,
   displayMasked,
   logOperand,
   logRender,
@@ -268,7 +268,7 @@ async function resolveNamedGetAtt(
           context
         );
         resolver.logger.debug(
-          `Normalized legacy Fn::GetAtt attribute: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} normalized to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, nameServers, context), resource.resourceType), context, { structured: isStructured(nameServers), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
+          `Normalized legacy Fn::GetAtt attribute: ${logRender(resolver, logicalId, context)}.${logRender(resolver, displayAttributeName(resolver, attributeName, context), context)} normalized to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, nameServers, context), resource.resourceType), context, { structured: isStructured(nameServers), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
         );
         return notedNameServers;
       }
@@ -304,13 +304,13 @@ async function resolveNamedGetAtt(
         ? flatValue
         : noteAttributeSecrecy(resolver, logicalId, attributeName, flatValue, context);
       resolver.logger.debug(
-        `Resolved Fn::GetAtt from attributes: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, flatValue, context), resource.resourceType), context, { structured: isStructured(flatValue), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
+        `Resolved Fn::GetAtt from attributes: ${logRender(resolver, logicalId, context)}.${logRender(resolver, displayAttributeName(resolver, attributeName, context), context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, flatValue, context), resource.resourceType), context, { structured: isStructured(flatValue), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
       );
       // `sourceKey` comes from the RAW GetAtt argument, as the persist path derives it. Resolve in
       // the child's region: secret names are regional.
       if (reresolvesNestedReference) {
         const childRegion = nestedStackChildRegionFromLocalArn(resource.physicalId);
-        const nestedOrigin = `nested stack ${logicalId} ${displayLeaf(resolver, attributeName, context)}`;
+        const nestedOrigin = `nested stack ${logicalId} ${displayAttributeName(resolver, attributeName, context, { leaf: true })}`;
         const nestedSourceKey = crossStackSourceKey({ 'Fn::GetAtt': getAtt });
         const routes =
           context.recordedSecretValues === undefined || carriesSecretMask(flatValue)
@@ -342,7 +342,7 @@ async function resolveNamedGetAtt(
         notedFlatValue,
         logicalId,
         context,
-        `${logicalId}.${displayLeaf(resolver, attributeName, context)}`,
+        `${logicalId}.${displayAttributeName(resolver, attributeName, context, { leaf: true })}`,
         crossStackSourceKey({ 'Fn::GetAtt': getAtt })
       );
     }
@@ -371,14 +371,14 @@ async function resolveNamedGetAtt(
           context
         );
         resolver.logger.debug(
-          `Resolved Fn::GetAtt from nested attributes: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, cursor, context), resource.resourceType), context, { structured: isStructured(cursor), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
+          `Resolved Fn::GetAtt from nested attributes: ${logRender(resolver, logicalId, context)}.${logRender(resolver, displayAttributeName(resolver, attributeName, context), context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, cursor, context), resource.resourceType), context, { structured: isStructured(cursor), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
         );
         return await reresolveRecordedReferences(
           resolver,
           notedCursor,
           logicalId,
           context,
-          `${logicalId}.${displayLeaf(resolver, attributeName, context)}`,
+          `${logicalId}.${displayAttributeName(resolver, attributeName, context, { leaf: true })}`,
           crossStackSourceKey({ 'Fn::GetAtt': getAtt })
         );
       }
@@ -401,7 +401,7 @@ async function resolveNamedGetAtt(
     const loggedLogicalId = displayMasked(resolver, logicalId, context);
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
-        `Cannot resolve Fn::GetAtt [${loggedLogicalId}, ${displayMasked(resolver, attributeName, context)}]: the nested stack ` +
+        `Cannot resolve Fn::GetAtt [${loggedLogicalId}, ${displayAttributeName(resolver, attributeName, context)}]: the nested stack ` +
           `${quotedRender(loggedLogicalId, "'")} declares no output named ` +
           `${quotedRender(logOperand(resolver, outputNameLogText(resolver, attributeName, context), context, { render: 'plain' }), "'")}. ` +
           `Its outputs are ${logOperand(resolver, declaredText, context, { render: 'plain' })}. ` +
@@ -424,7 +424,7 @@ async function resolveNamedGetAtt(
   recordSecretNamedRead(logicalId, value, context);
   recordCredentialAttributeRead(resource.resourceType, attributeName, value, context);
   resolver.logger.debug(
-    `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
+    `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, displayAttributeName(resolver, attributeName, context), context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
   );
   return value;
 }
@@ -446,7 +446,7 @@ export function rejectPlaceholderArnAttribute(
   if (!isStalePlaceholderArnAttribute(resource.resourceType, attributeName, value)) return;
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
-      `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ` +
+      `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ` +
         `${resource.resourceType}: the recorded value ${quotedRender(logOperand(resolver, stringifyValue(maskValueLeaves(resolver, value, context)), context, { render: String }), '"')} is a placeholder ` +
         `written by an older cdkd version — its region and account ` +
         `fields are literal wildcards, so it is not a usable ARN. ` +

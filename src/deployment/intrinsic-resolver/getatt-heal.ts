@@ -1,6 +1,12 @@
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
-import { displayMasked, logOperand, logRender, maskValueLeaves } from './masking-display.js';
+import {
+  displayMasked,
+  logOperand,
+  logRender,
+  maskValueLeaves,
+  displayAttributeName,
+} from './masking-display.js';
 import type { ResourceState } from '../../types/state.js';
 import {
   AccountIdUnavailableError,
@@ -98,7 +104,7 @@ export function unenrichedRemedy(
 ): string {
   const fileIssue =
     `Avoid this Fn::GetAtt, or file an issue at https://github.com/go-to-k/cdkd/issues ` +
-    `so cdkd can enrich ${displayMasked(resolver, resourceType, context)}.${displayMasked(resolver, attributeName, context)}.`;
+    `so cdkd can enrich ${displayMasked(resolver, resourceType, context)}.${displayAttributeName(resolver, attributeName, context)}.`;
   if (outcome === undefined) {
     // Keep the hint first: the message must end on the attribute name (a test anchors on it).
     return (
@@ -191,7 +197,7 @@ export function serveHealedAttribute(
   // Note secrecy BEFORE the log line.
   const noted = noteAttributeSecrecy(resolver, logicalId, attributeName, value, context);
   resolver.logger.debug(
-    `Resolved Fn::GetAtt from a re-read of AWS (the state record lacked it): ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resourceType, attributeName) })}`
+    `Resolved Fn::GetAtt from a re-read of AWS (the state record lacked it): ${logRender(resolver, logicalId, context)}.${logRender(resolver, displayAttributeName(resolver, attributeName, context), context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resourceType, attributeName) })}`
   );
   return noted;
 }
@@ -231,7 +237,7 @@ export async function constructWithStaleRecordHeal(
   }
   const ready = context.deferredReadiness?.awaitReady(
     logicalId,
-    `Fn::GetAtt ${displayMasked(resolver, attributeName, context)} needs a value it reports only once ready`
+    `Fn::GetAtt ${displayAttributeName(resolver, attributeName, context)} needs a value it reports only once ready`
   );
   if (ready !== undefined) {
     await ready;
@@ -333,7 +339,7 @@ export async function constructGuardedAttribute(
     // Don't pass `cause` (`formatError` would print it twice) or `markNonRetryable` (a failed
     // lookup is not cached).
     throw new IntrinsicResolutionRefusalError(
-      `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${displayMasked(resolver, resource.resourceType, context)}: ` +
+      `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayAttributeName(resolver, attributeName, context)}] for ${displayMasked(resolver, resource.resourceType, context)}: ` +
         `the value embeds this deploy's account id. ${error.message}`
     );
   }

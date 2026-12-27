@@ -1,5 +1,5 @@
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
-import { displayMasked } from '../masking-display.js';
+import { displayMasked, displayAttributeName } from '../masking-display.js';
 import { rememberLogTwin } from '../masking.js';
 import { type RedactedAttributeRead, type ResolverContext } from '../support.js';
 import {
@@ -121,7 +121,7 @@ export function noteAttributeSecrecy(
   if (context.redactedAttributeReads !== undefined && carriesSecretMask(value)) {
     // `logicalId` stays raw (it is the routing key and the `--resource` id); only `display` is
     // sanitized.
-    const maskedAttributeName = displayMasked(resolver, attributeName, context);
+    const maskedAttributeName = displayAttributeName(resolver, attributeName, context);
     const record = Object.hasOwn(context.resources, logicalId)
       ? context.resources[logicalId]
       : undefined;

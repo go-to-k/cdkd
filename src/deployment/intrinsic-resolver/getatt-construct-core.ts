@@ -1,7 +1,12 @@
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
-import { displayMasked, logOperand, maskValueLeaves } from './masking-display.js';
+import {
+  displayMasked,
+  logOperand,
+  maskValueLeaves,
+  displayAttributeName,
+} from './masking-display.js';
 import { startInterruptWatch } from '../../provisioning/interrupt-watch.js';
 import type { ResourceState } from '../../types/state.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
@@ -178,7 +183,7 @@ export async function constructAttributeForCoreTypes(
       if (pending(observed)) {
         const ready = context.deferredReadiness?.awaitReady(
           logicalId,
-          `Fn::GetAtt ${displayMasked(resolver, attributeName, context)} needs a value it reports only once available`
+          `Fn::GetAtt ${displayAttributeName(resolver, attributeName, context)} needs a value it reports only once available`
         );
         if (ready !== undefined) {
           await ready;
@@ -269,7 +274,7 @@ export async function constructAttributeForCoreTypes(
               .map((a) => a.Ipv6CidrBlock);
             if (blocks.length > 0) {
               resolver.logger.debug(
-                `Resolved VPC ${displayMasked(resolver, attributeName, context)} for ${loggedId}: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, blocks, context)), context, { render: 'plain' })}`
+                `Resolved VPC ${displayAttributeName(resolver, attributeName, context)} for ${loggedId}: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, blocks, context)), context, { render: 'plain' })}`
               );
               return blocks;
             }
@@ -293,7 +298,7 @@ export async function constructAttributeForCoreTypes(
           rethrowIfDeadlineStopped(error);
           // EC2's NotFound message echoes the requested id, so sanitize the error message too.
           resolver.logger.warn(
-            `Failed to fetch VPC ${displayMasked(resolver, attributeName, context)} for ${logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' })}: ${logOperand(resolver, describeAwsFailure(error).detail, context, { render: 'plain' })}`
+            `Failed to fetch VPC ${displayAttributeName(resolver, attributeName, context)} for ${logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' })}: ${logOperand(resolver, describeAwsFailure(error).detail, context, { render: 'plain' })}`
           );
           return [];
         }

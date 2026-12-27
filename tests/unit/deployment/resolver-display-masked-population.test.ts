@@ -148,7 +148,7 @@ describe('the resolver has ONE exit from the masking machinery (go-to-k/cdkd#342
   });
 
   it('routes a LARGE population through the builder, so the rule is not vacuous', () => {
-    const rendered = code.match(/\bdisplayMasked\(\s*[\w.]+,/g) ?? [];
+    const rendered = code.match(/\b(?:displayMasked|displayAttributeName)\(\s*[\w.]+,/g) ?? [];
     expect(rendered.length, 'display-builder call sites').toBeGreaterThanOrEqual(107);
   });
 
@@ -212,10 +212,10 @@ describe('the resolver has ONE exit from the masking machinery (go-to-k/cdkd#342
 
   it('keeps the builders DELEGATING, so listing them in MASKERS stays true', () => {
     expect(code).toMatch(
-      /displayMasked\([^)]*\): string \{\s*const shown = maskedLookupText\(value\) \?\? value;\s*return displaySafe\(maskThenStripThenMask\(masker, shown, context\)\);\s*\}/
+      /displayMasked\([^)]*\): string \{\s*return displaySafe\(maskThenStripThenMask\(masker, value, context\)\);\s*\}/
     );
     expect(code).toMatch(
-      /displayLeaf\([^)]*\): string \{[^}]*if \(shown !== undefined\) return displayMasked\(resolver, shown, context\);\s*return displayMasked\(resolver, logTextOfLeaf\(resolver, value, context\), context\);\s*\}/
+      /displayLeaf\([^)]*\): string \{\s*return displayMasked\(resolver, logTextOfLeaf\(resolver, value, context\), context\);\s*\}/
     );
     expect(code).toMatch(/return displaySafe\(mask\(stripControlChars\(mask\(text\)\)\)\);/);
   });
