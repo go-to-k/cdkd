@@ -157,7 +157,17 @@ function reaches(edges: ReadonlyMap<string, ReadonlySet<string>>, from: string, 
 
 function holds(value: unknown, physicalId: string | undefined): boolean {
   if (!physicalId) return false;
-  if (typeof value === 'string') return value.includes(physicalId);
+  if (typeof value === 'string') return spells(value, physicalId);
   if (typeof value !== 'object' || value === null) return false;
   return Object.values(value).some((member) => holds(member, physicalId));
+}
+
+/** As a whole name: `seed` is not in `seed-handler`. */
+function spells(text: string, id: string): boolean {
+  const joins = (char: string | undefined): boolean =>
+    char !== undefined && /[A-Za-z0-9_-]/.test(char);
+  for (let at = text.indexOf(id); at !== -1; at = text.indexOf(id, at + 1)) {
+    if (!joins(text[at - 1]) && !joins(text[at + id.length])) return true;
+  }
+  return false;
 }

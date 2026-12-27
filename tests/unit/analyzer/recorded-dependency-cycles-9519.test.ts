@@ -124,9 +124,11 @@ describe('a destroy over recorded dependencies that form a cycle', () => {
     expect(order.indexOf('Seed')).toBeLessThan(order.indexOf('Target'));
   });
 
-  it('a service token that only contains the id of another resource does not order the two', () => {
+  it.each([false, true])('a service token that only contains the id of another resource does not order the two (reversed: %s)', (reversed) => {
     const state = stateOf(
-      { Filler: ['Bucket'], Bucket: ['Filler'] },
+      reversed
+        ? { Bucket: ['Filler'], Filler: ['Bucket'] }
+        : { Filler: ['Bucket'], Bucket: ['Filler'] },
       {
         Bucket: { ServiceToken: 'arn:aws:lambda:us-east-1:111111111111:function:physical-Filler-handler' },
         Filler: { BucketName: 'physical-Bucket' },
