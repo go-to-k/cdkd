@@ -5,7 +5,6 @@ import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-targ
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
 import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
-import { valueMentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { DiffCalculator } from '../diff-calculator.js';
 import { secretEchoOracle, usedParts, visibleMove } from './secret-echo.js';
 import {
@@ -70,7 +69,7 @@ export function promoteInPlaceAttributeDependents(
   let added = false;
   const echoesSecret = secretEchoOracle(desiredTemplate, getAttRefsForPromotion, conditions);
 
-  const movesAttribute = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+  const moves = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
     readsMovingAttribute(
       inPlaceUpdateTypeByUpstream.get(upstreamId),
       attrs,
@@ -78,18 +77,6 @@ export function promoteInPlaceAttributeDependents(
       (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
       () => recordedAttributesOf?.(upstreamId)
     );
-  const resends = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
-    inPlaceUpdateTypeByUpstream.has(upstreamId) &&
-    resendsReference(changes.get(upstreamId)!, attrs, recordedAttributesOf?.(upstreamId), (key) =>
-      this.replacementRules.requiresReplacement(
-        inPlaceUpdateTypeByUpstream.get(upstreamId)!,
-        key,
-        '',
-        'moved'
-      )
-    );
-  const moves = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
-    movesAttribute(upstreamId, attrs) || resends(upstreamId, attrs);
 
   for (const [dependentId, perProp] of rawGetAttRefs) {
     const resource = desiredTemplate.Resources[dependentId];
@@ -108,9 +95,8 @@ export function promoteInPlaceAttributeDependents(
       let matchedNoEcho = false;
       for (const [upstreamId, attrs] of getAttRefs) {
         if (upstreamId === dependentId) continue;
-        const moved = movesAttribute(upstreamId, attrs);
-        if (moved || resends(upstreamId, attrs)) {
-          matched ||= moved;
+        if (moves(upstreamId, attrs)) {
+          matched = true;
           matchedUpstreams.push(upstreamId);
           continue;
         }
@@ -125,10 +111,8 @@ export function promoteInPlaceAttributeDependents(
           matchedNoEcho = true;
         }
       }
-      const onlyResent = !matched && matchedUpstreams.length > 0;
-      const recheck =
-        matchedUpstreams.length > 0 &&
-        matchedUpstreams.every((id) => onlyRechecks(changes.get(id)));
+      const noEchoPromoted = !matched && matchedNoEcho;
+      const recheck = matched && matchedUpstreams.every((id) => onlyRechecks(changes.get(id)));
       const ceiling = (): Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'> =>
         this.syntheticCeiling(
           change.resourceType,
@@ -149,9 +133,6 @@ export function promoteInPlaceAttributeDependents(
           },
           siblingsOf(change)
         );
-      // The value is most often the same one: no reason to replace the reader.
-      if (onlyResent) matched = !ceiling().requiresReplacement;
-      const noEchoPromoted = !matched && matchedNoEcho;
       if (ownChange && matched && !recheck) {
         const own = change.propertyChanges?.find((pc) => pc.path === propKey);
         const wasRecheck = own !== undefined && recheckRows.delete(own);
@@ -208,24 +189,6 @@ export function getAttRefsForPromotion(
     refs.set(ownerId, new Set([...(refs.get(ownerId) ?? []), nameOf?.(name) ?? COMPUTED_READ]));
   });
   return refs;
-}
-
-/** An update sends a reference's current value, while both records keep only its text. */
-function resendsReference(
-  upstream: ResourceChange,
-  attrs: ReadonlySet<string>,
-  attributes: Readonly<Record<string, unknown>> | undefined,
-  isCreateOnly: (key: string) => boolean
-): boolean {
-  const properties = upstream.currentProperties ?? {};
-  return [...attrs].some(
-    (attr) =>
-      attributes !== undefined &&
-      Object.hasOwn(attributes, attr) &&
-      Object.hasOwn(properties, attr) &&
-      valueMentionsDynamicReference(attributes[attr]) &&
-      !isCreateOnly(attr)
-  );
 }
 
 function readsMovingAttribute(

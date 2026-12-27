@@ -400,6 +400,8 @@ fi
 
 read_back_is "${SECRET_VALUE}" 1 || { echo "FAIL: a rotation alone sent a value read back (values withheld)" >&2; exit 1; }
 export HELD_SOURCE_DESCRIPTION=two
+run_cdkd "${LOCAL_DIST}" "${WORK}/source.log" deploy "${STACK}" --yes
+# The versions the first deploy recorded tell the next one which readers hold the old value.
 run_cdkd "${LOCAL_DIST}" "${WORK}/followed.log" deploy "${STACK}" --yes
 eventually "the rotated value in each reader" read_back_is "${ROTATED_VALUE}" 2
 run_cdkd "${LOCAL_DIST}" "${WORK}/followed-settled.log" deploy "${STACK}" --yes

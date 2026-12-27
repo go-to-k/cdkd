@@ -214,8 +214,6 @@ export async function raiseResolvedCreateOnlyReplacements(
     readonly templateProperties: Readonly<Record<string, unknown>>;
     readonly judged: (key: string) => boolean;
     readonly emptied?: ReadonlySet<string>;
-    /** Resolved values of keys whose recorded text is unchanged but whose value moved. */
-    readonly proven?: ReadonlyMap<string, unknown>;
     readonly approve: (
       rows: readonly PropertyChange[],
       alsoReplaced: () => Promise<readonly ResourceChange[]>
@@ -224,28 +222,23 @@ export async function raiseResolvedCreateOnlyReplacements(
   }
 ): Promise<void> {
   const { engine, logicalId, change, current, emptied = new Set<string>() } = inputs;
-  const proven = inputs.proven ?? new Map<string, unknown>();
   const desired = {
     ...inputs.desired,
     ...Object.fromEntries([...emptied].map((key) => [key, ''])),
   };
-  const bags = { ...inputs, desired: { ...desired, ...Object.fromEntries(proven) } };
+  const bags = { ...inputs, desired };
   if (change.propertyChanges?.some((pc) => pc.requiresReplacement) === true) return;
   const candidates = [...new Set([...Object.keys(current), ...Object.keys(desired)])].filter(
     (key) =>
       !inputs.judged(key) &&
       (emptied.has(key) || containsIntrinsic(inputs.templateProperties[key])) &&
-      (proven.has(key) || keyOrderFreeJson(current[key]) !== keyOrderFreeJson(desired[key]))
+      keyOrderFreeJson(current[key]) !== keyOrderFreeJson(desired[key])
   );
   const raised: Array<{ key: string; paths: readonly string[] }> = [];
   for (const key of candidates) {
     const move = await verdictOf(bags, key);
-    if (
-      move.verdict === 'replace' ||
-      (move.verdict === 'uncomparable' && proven.has(key) && move.paths.includes(key))
-    )
-      raised.push({ key, paths: move.paths });
-    else if (move.verdict === 'uncomparable') warnUncomparable(inputs, move.paths);
+    if (move.verdict === 'uncomparable') warnUncomparable(inputs, move.paths);
+    else if (move.verdict === 'replace') raised.push({ key, paths: move.paths });
   }
   if (raised.length === 0) return;
   const rows: PropertyChange[] = raised.map(({ key }) => {

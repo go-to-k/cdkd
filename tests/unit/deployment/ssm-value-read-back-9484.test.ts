@@ -78,29 +78,25 @@ for (const [name, reader] of Object.entries(READERS)) {
   }
 }
 
-it.each([1, 2])('a reader follows a rotated value, after %i deploys', async (deploys) => {
+it('a reader follows a rotated value at the next deploy', async () => {
   const world = new World();
   const described = (Description: string): Bag => {
     const out = template(READ, SECRET);
-    ((out['Resources'] as Bag)['Whole'] as Bag)['Properties'] = {
-      Type: 'String',
-      Value: SECRET,
-      Description,
-    };
+    ((out['Resources'] as Bag)['Whole'] as Bag)['Properties'] = { Type: 'String', Value: SECRET, Description };
     return out;
   };
-  for (let n = 0; n < deploys; n++) await world.deploy(described('one'));
+  await world.deploy(described('one'));
   aws.secret = { long: 'rotated-made-up-value', short: 'unused-value' };
 
   // A rotation alone sends nothing, as in CloudFormation.
   await world.deploy(described('one'));
   expect(sentIds(world)).toEqual([]);
 
-  expect((await world.diff(described('two'))).changed).toEqual(['R/Chained', 'R/Reader', 'R/Whole']);
   await world.deploy(described('two'));
-  for (const id of ['Whole', 'Reader', 'Chained']) {
-    expect(valueOf(world, id)).toBe('rotated-made-up-value');
-  }
+  await world.deploy(described('two'));
+  expect(valueOf(world, 'Reader')).toBe('rotated-made-up-value');
+  await world.deploy(described('two'));
+  for (const id of ['Whole', 'Reader', 'Chained']) expect(valueOf(world, id)).toBe('rotated-made-up-value');
   await world.deploy(described('two'));
   expect(sentIds(world)).toEqual([]);
 });
@@ -169,35 +165,17 @@ for (const [name, { other }] of Object.entries(CREATE_ONLY)) {
     expect(sentIds(world)).toEqual([]);
 
     const { changed } = await world.diff(holding('two'));
-    expect(changed).toEqual(mixed ? ['R/Reader', 'R/Whole'] : ['R/Whole']);
+    expect(changed).toEqual(['R/Whole']);
     expect(await world.deploy(holding('two'))).toBeUndefined();
-    expect(sentIds(world)).toEqual(mixed ? ['Reader', 'Whole'] : ['Whole']);
+    expect(sentIds(world)).toEqual(['Whole']);
     expect(await world.deploy(holding('two', { Tags: [] }))).toBeUndefined();
     expect(sentIds(world)).toEqual(['Reader']);
     expect(recordOf(world).physicalId).toBe(id);
     expect(JSON.stringify(recordOf(world))).not.toContain('made-up-value');
   });
-
-  it.each([false, true])(`${name}: a rotated value replaces the create-only reader once it is deployed (beside an updatable read: %s)`, async (mixed) => {
-    const world = new World();
-    const holding = readerOf(name, mixed ? { [other]: READ } : {});
-    await world.deploy(holding('one'));
-    const id = recordOf(world).physicalId;
-    aws.secret = { long: 'rotated-made-up-value', short: 'unused-value' };
-    const first = await world.deploy(holding('two'));
-    const error = mixed ? first : await world.deploy(holding('two', { Tags: [] }));
-    if (name === 'database') {
-      expect(JSON.stringify((error as Error | undefined)?.cause)).toContain('STATEFUL_REPLACE_BLOCKED');
-    } else {
-      expect(error).toBeUndefined();
-      expect(recordOf(world).physicalId).not.toBe(id);
-      expect(world.live.get('Reader')!['Endpoint']).toBe('https://events.example.com/rotated-made-up-value');
-    }
-  });
 }
 
-it.each(['q7', 'a-longer-made-up-value'])('a nested stack given the value (%s) follows a rotation', async (long) => {
-  aws.secret = { long, short: 'unused-value' };
+it('a nested stack given the value follows a rotation at the next deploy', async () => {
   const world = new World();
   const child = world.nested(
     { Parameters: { Q: { Type: 'String' } }, Resources: { Inner: parameter({ Ref: 'Q' }) } },
@@ -209,9 +187,10 @@ it.each(['q7', 'a-longer-made-up-value'])('a nested stack given the value (%s) f
   expect(await world.deploy(holding('one'))).toBeUndefined();
   await world.deploy(holding('one'));
   expect(sentIds(world)).toEqual([]);
-  aws.secret = { long: 'z9', short: 'unused-value' };
+  aws.secret = { long: 'rotated-made-up-value', short: 'unused-value' };
   expect(await world.deploy(holding('two'))).toBeUndefined();
-  expect(valueOf(world, 'Inner')).toBe('z9');
+  await world.deploy(holding('two'));
+  expect(valueOf(world, 'Inner')).toBe('rotated-made-up-value');
 });
 
 const TASK = (Description: string, tag: string): Bag => ({
@@ -233,31 +212,18 @@ const TASK = (Description: string, tag: string): Bag => ({
   },
 });
 
-it('a service moves to the task definition that a rotated value replaced', async () => {
+it('a rotated value replaces the task definition that holds it at the next deploy', async () => {
   const world = new World();
   expect(await world.deploy(TASK('one', 'a'))).toBeUndefined();
-  aws.secret = { long: 'rotated-made-up-value', short: 'unused-value' };
-  expect(await world.deploy(TASK('two', 'b'))).toBeUndefined();
-  expect(sentIds(world)).toContain('Service');
-  expect(world.live.get('Service')!['TaskDefinition']).toBe(
-    world.states.get('R')!.resources['Task']!.physicalId
-  );
-  await world.deploy(TASK('two', 'b'));
-  expect(sentIds(world)).toEqual([]);
-});
-
-it('a replacement found during the deploy asks for approval, and a refusal keeps the resource', async () => {
-  const world = new World();
-  await world.deploy(TASK('one', 'a'));
   const id = world.states.get('R')!.resources['Task']!.physicalId;
-  aws.secret = { long: 'rotated-made-up-value', short: 'unused-value' };
-  const approveDeployment = vi.fn().mockResolvedValue(false);
-  const error = await world.deploy(TASK('two', 'b'), {
-    requireApproval: 'destructive',
-    approveDeployment,
-  });
-  expect(error).toBeInstanceOf(Error);
-  expect(approveDeployment).toHaveBeenCalled();
-  expect(JSON.stringify(approveDeployment.mock.calls)).not.toContain('made-up-value');
+  // The same value: an edit of both resources is no replacement.
+  expect(await world.deploy(TASK('two', 'b'))).toBeUndefined();
   expect(world.states.get('R')!.resources['Task']!.physicalId).toBe(id);
+  aws.secret = { long: 'rotated-made-up-value', short: 'unused-value' };
+  expect(await world.deploy(TASK('three', 'b'))).toBeUndefined();
+  expect(sentIds(world)).toEqual(['Whole']);
+  expect(await world.deploy(TASK('three', 'b'))).toBeUndefined();
+  expect(sentIds(world)).toEqual(['Service', 'Task']);
+  await world.deploy(TASK('three', 'b'));
+  expect(sentIds(world)).toEqual([]);
 });

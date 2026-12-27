@@ -265,15 +265,34 @@ export async function compareWithRecord(
   }
   const allowedSdkUnwired = engine.providerRegistry.getAllowedUnsupportedProperties?.();
   const echoedText = asEchoedText(resolved, change, desiredForSkipCheck, currentProps);
+  const { moved: provenanceMoved, unchanged: provenanceUnchanged } = await confirmValueMoves(
+    readProvenanceMovedPaths({
+      record: currentResource,
+      templateProperties: desiredProps,
+      desiredRedacted: echoedText,
+      secrets: updateSecrets,
+    }),
+    (entry, recordedVersion, servedVersion) =>
+      sameValueAtVersions(engine.resolver, entry, recordedVersion, servedVersion, {
+        template: template!,
+        resources: stateResources,
+      })
+  );
+  const comparedText = Object.fromEntries(
+    Object.keys(desiredForSkipCheck).map((key) => [
+      key,
+      (provenanceMoved.paths.has(key) ? desiredForSkipCheck : echoedText)[key],
+    ])
+  );
   const desiredForSkipCheckAsWritten =
     currentResource.provisionedBy !== 'cc-api' && allowedSdkUnwired
       ? withoutAcceptedSdkUnwiredProperties(
           resourceType,
-          echoedText,
+          comparedText,
           allowedSdkUnwired,
           currentResource.properties
         )
-      : echoedText;
+      : comparedText;
   const allowedForRecord = allowedSdkUnwired ?? new Set<string>();
   const createOnlyEvidence = acceptedCreateOnlyDropsOf(currentResource);
   const currentPropsConverted = (
@@ -430,26 +449,7 @@ export async function compareWithRecord(
   const rewrittenPaths = readsProducerReplacedThisRun(engine, template, logicalId, stateResources)
     ? redactionRewrittenPaths(resolvedProps, desiredForSkipCheck, comparisonCoordinates)
     : new Set<string>();
-  const { moved: provenanceMoved, unchanged: provenanceUnchanged } = await confirmValueMoves(
-    readProvenanceMovedPaths({
-      record: currentResource,
-      templateProperties: desiredProps,
-      desiredRedacted: echoedText,
-      secrets: updateSecrets,
-    }),
-    (entry, recordedVersion, servedVersion) =>
-      sameValueAtVersions(engine.resolver, entry, recordedVersion, servedVersion, {
-        template: template!,
-        resources: stateResources,
-      })
-  );
   for (const path of provenanceMoved.paths) rewrittenPaths.add(path);
-  const planned = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
-  const provenUnplanned = new Map(
-    [...provenanceMoved.paths]
-      .filter((path) => !planned.has(path))
-      .map((path) => [path, resolvedProps[path]])
-  );
   if (provenanceMoved.paths.size > 0) {
     engine.logger.info(
       safeMsg`${logicalId} is sent: ${[...provenanceMoved.paths].sort().join(', ')} read a secret-derived value at a newer version than ${logicalId} was deployed with (its upstream changed since then)`
@@ -574,7 +574,6 @@ export async function compareWithRecord(
     recordMatchesDesired,
     unsettledNames,
     movedAsWritten,
-    provenUnplanned,
     applyAttributeOnlyUpdate,
     schemaCreateOnly,
     echoCandidates,
@@ -585,7 +584,7 @@ export async function compareWithRecord(
 
 export type ComparedUpdate = Awaited<ReturnType<typeof compareWithRecord>>;
 
-/** A key the plan did not promote is not sent for a rotation of the reference it still reads. */
+/** Text equal to the record's only once the references the read values came from are put back. */
 function asEchoedText(
   resolved: ResolvedUpdateInputs,
   change: ResourceChange,

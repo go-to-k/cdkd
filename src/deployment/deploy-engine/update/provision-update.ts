@@ -162,7 +162,6 @@ export async function provisionUpdate(
     recordMatchesDesired,
     unsettledNames,
     movedAsWritten,
-    provenUnplanned,
     applyAttributeOnlyUpdate,
     schemaCreateOnly,
     echoCandidates,
@@ -817,7 +816,6 @@ export async function provisionUpdate(
     await raiseResolvedCreateOnlyReplacements({
       ...createOnlyInputs,
       emptied,
-      proven: provenUnplanned,
       change,
       templateProperties: desiredProps,
       judged: (key) =>
