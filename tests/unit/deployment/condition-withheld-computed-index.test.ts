@@ -61,8 +61,12 @@ async function evaluate(
       L: { Type: 'List<Number>', Default: '1' },
       P: { Type: 'Number', Default: '1' },
       W: { Type: 'String', NoEcho: true, Default: 'w' },
+      Q: { Type: 'Number', NoEcho: true, Default: '0' },
     },
-    Mappings: { At: { [GIVEN]: { I: '1' }, [BOUND]: { I: '0' } } },
+    Mappings: {
+      At: { [GIVEN]: { I: '1' }, [BOUND]: { I: '0' } },
+      Hit: { [GIVEN]: { I: 'hit' }, [BOUND]: { I: 'miss' } },
+    },
     Conditions: conditions,
     Resources: {},
   } as unknown as CloudFormationTemplate;
@@ -222,6 +226,24 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (arm, definition, ext
     // Where any supplied parameter may hold a secret, P is withheld too: both sides keep main's numbers.
     const same = arm === 'NoEcho' || arm === 'plain, at the top level' ? expected : !expected;
     expect(verdicts).toEqual({ Left: same, Right: same });
+  });
+
+  it('a computed index in a default the lookup never takes keeps main\'s text', async () => {
+    const lookup = {
+      'Fn::FindInMap': ['Hit', { Ref: 'S' }, 'I', { DefaultValue: { 'Fn::Select': [{ Ref: 'Q' }, ['a', 'b']] } }],
+    };
+    const { verdicts } = await evaluate(
+      definition,
+      {
+        Hit: { 'Fn::Equals': [lookup, 'hit'] },
+        HitRight: { 'Fn::Equals': ['hit', lookup] },
+        Miss: { 'Fn::Equals': [lookup, 'miss'] },
+        MissRight: { 'Fn::Equals': ['miss', lookup] },
+      },
+      extra,
+      { S: GIVEN, T: BOUND, Q: '0' }
+    );
+    expect(verdicts).toEqual({ Hit: true, HitRight: true, Miss: false, MissRight: false });
   });
 
   it('a List<Number> member at a computed index keeps its spelling beside a bare Ref of S', async () => {

@@ -32,6 +32,9 @@ type Reads = Map<string, { definition: ParameterDefinition | undefined; value: u
 
 const SUB_VARIABLE = /\$\{([^}]*)\}/g;
 
+/** The evaluations that read an index main's evaluator leaves the set at. */
+const computedIndexReads = new WeakSet<Reads>();
+
 /** Whether `node` reads a withheld parameter through a `Ref` or an `Fn::Sub` variable. */
 export function readsWithheld(node: unknown, context: ResolverContext): boolean {
   return readsParameterWhere(node, (name) => withheldConditionText(context, name) !== undefined);
@@ -72,12 +75,6 @@ export async function withheldTextOperands(
   const evaluated = (operand: unknown): boolean =>
     !(operand !== null && typeof operand === 'object' && 'Ref' in operand) &&
     readsWithheld(operand, context);
-  if (
-    operands.some((operand) => evaluated(operand) && hasComputedIndex(operand)) &&
-    operands.some((operand) => readsHeldAtBoundIndex(operand, context))
-  ) {
-    return undefined;
-  }
   const reads: Reads = new Map();
   const out: Array<{ value: unknown } | undefined> = [];
   try {
@@ -94,22 +91,15 @@ export async function withheldTextOperands(
     throw error;
   }
   if (out.every((value) => value === undefined)) return undefined;
+  // Main leaves the set at a computed index; read beside a held bound index, it keeps main's numbers.
+  if (
+    computedIndexReads.has(reads) &&
+    operands.some((operand) => readsHeldAtBoundIndex(operand, context))
+  ) {
+    return undefined;
+  }
   recordReads(resolver, reads, context);
   return [out[0], out[1]];
-}
-
-/** Whether `node` holds an `Fn::Select` whose index is not a literal. */
-function hasComputedIndex(node: unknown): boolean {
-  if (Array.isArray(node)) return node.some(hasComputedIndex);
-  if (node === null || typeof node !== 'object') return false;
-  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
-    if (key === 'Fn::Select' && Array.isArray(value)) {
-      const index: unknown = value[0];
-      if (index !== null && typeof index === 'object') return true;
-    }
-    if (hasComputedIndex(value)) return true;
-  }
-  return false;
 }
 
 /**
@@ -211,7 +201,7 @@ async function evaluate(
             : undefined
           : typeof index === 'string'
             ? cfnIndexOfText(index)
-            : await computedIndex(resolver, index, from, context);
+            : await computedIndex(resolver, index, from, context, reads);
       const items = list(await evaluate(resolver, from, context, reads));
       if (at === undefined || at < 0 || at >= items.length) throw new Abort();
       return items.at(at)!;
@@ -237,11 +227,13 @@ async function computedIndex(
   resolver: IntrinsicFunctionResolver,
   index: unknown,
   from: unknown,
-  context: ResolverContext
+  context: ResolverContext,
+  reads: Reads
 ): Promise<number | undefined> {
   if (index === null || typeof index !== 'object' || readsWithheld(index, context)) {
     return undefined;
   }
+  computedIndexReads.add(reads);
   if (isPublicIndexText(index, context) && isPublicIndexText(from, context)) {
     const value = await resolver.resolveValue(index, context);
     const readable =
