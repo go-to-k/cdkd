@@ -257,6 +257,7 @@ export async function finishReverseReplacement(
   if (retained) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     s.moves?.noteKnown?.(current.physicalId);
+    s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record: current });
   }
   const deferral =
     s.deferral !== undefined &&

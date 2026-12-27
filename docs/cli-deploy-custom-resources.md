@@ -140,7 +140,12 @@ where CloudFormation sends the old one.
   `cdkd rollback --revert-failed`. That `Delete` follows the rules below: it
   is not sent under `UpdateReplacePolicy: Retain` or `Snapshot`, nor for an id
   another record names; until it is sent the id stays in state, and one that
-  fails warns and is retried by the next `cdkd deploy`.
+  fails warns and is retried by the next `cdkd deploy`. Nor is it sent while
+  another resource still reads the id or an attribute the revert changed (one
+  whose revert failed, or that `--orphan` or a `Retain` policy left in AWS):
+  the rollback warns and keeps the id in state, and the next `cdkd deploy`
+  sends the `Delete`. When the id cannot be kept in state, the warning says it
+  is no longer tracked, and what the handler made under it is yours to remove.
 - **The `Delete` does not complete** (the handler answers `FAILED`, or the
   invoke fails). cdkd warns, naming the old id, and the deploy still
   completes, with exit code `2` unless `--allow-unaddressed`. This is the skip
