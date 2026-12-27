@@ -4890,7 +4890,7 @@
     {
       "type": "AWS::Connect::AnalyticsDashboard",
       "verdict": "refuses",
-      "evidence": "CreateAnalyticsDashboard answers AlreadyExists for a second dashboard of the same name on the instance, the held one unchanged; an instance holds many in eu-central-1; us-east-1 has no create-handler capture (measured, #9489)",
+      "evidence": "CreateAnalyticsDashboard answers AlreadyExists for a second dashboard of the same name on the instance; an instance holds many in eu-central-1; us-east-1 has no create-handler capture (measured, #9489)",
       "writes": [
         "(no create-handler capture)"
       ]
