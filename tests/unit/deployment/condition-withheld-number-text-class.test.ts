@@ -176,9 +176,9 @@ describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition,
 
   it.each<[string, unknown, unknown, boolean]>([
     ['both in the closed set', joined, { 'Fn::Sub': 'x${S}' }, true],
-    ['one outside it: both take the ordinary resolution', joined, { 'Fn::Join': ['', ['x', { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'S' }]] }]] }, true],
+    ['one outside it: both take the ordinary resolution', joined, { 'Fn::Join': ['', ['x', { 'Fn::Join': [{ Ref: 'Other' }, [{ Ref: 'S' }]] }]] }, true],
     ['the text against a literal number spelling', joined, `x${BOUND}`, false],
-    ['a bare Ref beside an operand outside the set reading another parameter', { Ref: 'S' }, { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'T' }]] }, false],
+    ['a bare Ref beside an operand outside the set reading another parameter', { Ref: 'S' }, { 'Fn::Join': [{ Ref: 'Other' }, [{ Ref: 'T' }]] }, false],
   ])('%s', async (_label, left, right, expected) => {
     const conditions = {
       C: { 'Fn::Equals': [left, right] },
@@ -281,14 +281,14 @@ describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition,
     const bag = new Map<string, string>();
     // The text misses and reads Pw; the number hits.
     const fallback = { 'Fn::FindInMap': ['B', { Ref: 'S' }, 'K', { DefaultValue: { Ref: 'Pw' } }] };
-    const outside = { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'S' }]] };
+    const outside = { 'Fn::Join': [{ Ref: 'Other' }, [{ Ref: 'S' }]] };
     const { verdicts } = await evaluate(
       definition,
       { C: { 'Fn::Equals': [fallback, outside] } },
       extra,
       {
-        parameters: { Zero: { Type: 'String' }, Pw: { Type: 'String', NoEcho: true } },
-        supplied: { Zero: '0', Pw: 'pw-secret-1' },
+        parameters: { Pw: { Type: 'String', NoEcho: true } },
+        supplied: { Pw: 'pw-secret-1' },
         bag,
       }
     );
