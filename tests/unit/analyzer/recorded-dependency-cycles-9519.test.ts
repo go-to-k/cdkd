@@ -124,19 +124,25 @@ describe('a destroy over recorded dependencies that form a cycle', () => {
     expect(order.indexOf('Seed')).toBeLessThan(order.indexOf('Target'));
   });
 
-  it.each([false, true])('a service token that only contains the id of another resource does not order the two (reversed: %s)', (reversed) => {
-    const state = stateOf(
-      reversed
+  it.each([
+    ['physical-Filler', false],
+    ['physical-Filler', true],
+    ['physical-Filler-handler', false],
+    ['physical-Filler-handler', true],
+  ])(
+    'a function outside the stack named %s does not hold back the custom resource of that id (reversed: %s)',
+    (handler, reversed) => {
+      const deps: Deps = reversed
         ? { Bucket: ['Filler'], Filler: ['Bucket'] }
-        : { Filler: ['Bucket'], Bucket: ['Filler'] },
-      {
-        Bucket: { ServiceToken: 'arn:aws:lambda:us-east-1:111111111111:function:physical-Filler-handler' },
+        : { Filler: ['Bucket'], Bucket: ['Filler'] };
+      const state = stateOf(deps, {
+        Bucket: { ServiceToken: `arn:aws:lambda:us-east-1:111111111111:function:${handler}` },
         Filler: { BucketName: 'physical-Bucket' },
-      }
-    );
-    for (const id of ['Filler', 'Bucket']) state.resources[id]!.resourceType = 'Custom::Seed';
-    expect(deleteOrder(state)).toEqual(['Filler', 'Bucket']);
-  });
+      });
+      for (const id of ['Filler', 'Bucket']) state.resources[id]!.resourceType = 'Custom::Seed';
+      expect(deleteOrder(state)).toEqual(['Filler', 'Bucket']);
+    }
+  );
 
   it('a handler is deleted before its role, although the role names what waited for the handler', () => {
     const state = stateOf(
