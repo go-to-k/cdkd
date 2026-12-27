@@ -191,6 +191,18 @@ export function numberParameterTextOf(
   return numberParameterTextAt(selectedBranch(templateValue, conditions), text);
 }
 
+/** The parameter whose text `numberParameterTextOf` serves for this value. */
+export function numberParameterRefOf(
+  templateValue: unknown,
+  conditions?: Readonly<Record<string, boolean>>
+): string | undefined {
+  const source = selectedBranch(templateValue, conditions);
+  if (typeof source !== 'object' || source === null) return undefined;
+  const keys = Object.keys(source);
+  const name = (source as { Ref?: unknown }).Ref;
+  return keys.length === 1 && keys[0] === 'Ref' && typeof name === 'string' ? name : undefined;
+}
+
 function sourceAt(
   source: unknown,
   key: string | number,

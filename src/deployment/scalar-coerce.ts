@@ -2,12 +2,13 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import { boundParameterText } from '../utils/parameter-types.js';
 import { assertNoUnmeasuredProtection } from '../provisioning/unmeasured-protection.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
-import { hasMaskableValues, printingCorpusOf, recordLogOnlyValue } from './secret-redaction.js';
+import { hasMaskableValues, recordLogOnlyValue } from './secret-redaction.js';
 import { possiblyMaskedKeys } from './masked-property-fingerprints.js';
 import { derivedSecretTextOf } from './secret-redaction/consumed-references.js';
 import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 import {
   coerceSchemaScalars,
+  numberParameterRefOf,
   numberParameterTextOf,
   type ScalarCoercionResult,
 } from '../provisioning/schema-scalar-coerce.js';
@@ -37,23 +38,29 @@ export async function convertScalars(
     ...(scope.numberParameters !== undefined && { numberParameters: scope.numberParameters }),
   });
   return resourceType === NESTED_STACK_TYPE
-    ? withNestedStackParameterText(result, scope.numberParameters, corpora)
+    ? withNestedStackParameterText(result, scope.numberParameters)
     : result;
 }
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
+/** The bag a nested child inherits, and which of its parameters a NoEcho source feeds. */
+export interface NestedChildSecrets {
+  readonly bag: RecordedSecretValues;
+  readonly fed: (childParameter: string, parentParameter: string) => boolean;
+}
+
 /**
  * Every route handing a nested stack its parent's values passes a Number parameter `Ref`'d by the
- * row as the text it was given, as CloudFormation does. A bag masking the number's spelling, which
- * the child inherits, then masks that text too.
+ * row as the text it was given, as CloudFormation does. The masks hold `String(number)`, so a
+ * NoEcho-fed text is added to the child's bag; never by value, which a public Number can share.
  */
 export function nestedStackNumberTexts(
   resolved: Readonly<Record<string, unknown>>,
   rowParameters: unknown,
   text: ReadonlyMap<string, string> | undefined,
   conditions?: Readonly<Record<string, boolean>>,
-  secrets?: ReadonlyArray<RecordedSecretValues | undefined>
+  secrets?: NestedChildSecrets
 ): Readonly<Record<string, unknown>> {
   if (text === undefined || text.size === 0) return resolved;
   const sent = nestedRowParametersByName(rowParameters, conditions);
@@ -64,10 +71,9 @@ export function nestedStackNumberTexts(
     const given = numberParameterTextOf(sent[name], text, conditions);
     if (given === undefined) continue;
     setOwn((out ??= { ...resolved }), name, given);
-    for (const bag of secrets ?? []) {
-      if (bag !== undefined && printingCorpusOf(bag).has(String(value))) {
-        recordLogOnlyValue(bag, given);
-      }
+    const source = numberParameterRefOf(sent[name], conditions);
+    if (secrets !== undefined && source !== undefined && secrets.fed(name, source)) {
+      recordLogOnlyValue(secrets.bag, given);
     }
   }
   return out ?? resolved;
@@ -85,8 +91,7 @@ function setOwn(record: Record<string, unknown>, name: string, value: unknown): 
 
 function withNestedStackParameterText(
   result: ScalarCoercionResult,
-  numberParameters: ScalarConversionScope['numberParameters'],
-  secrets: ReadonlyArray<RecordedSecretValues | undefined>
+  numberParameters: ScalarConversionScope['numberParameters']
 ): ScalarCoercionResult {
   const resolved = result.properties['Parameters'];
   // Convert even if secret-served: maskers hold the String(value) spelling, so this only makes it
@@ -97,7 +102,7 @@ function withNestedStackParameterText(
     numberParameters?.template['Parameters'],
     numberParameters?.text,
     numberParameters?.conditions,
-    secrets
+    numberParameters?.childSecrets
   );
   let parameters = texts === resolved ? undefined : (texts as Record<string, unknown>);
   for (const [name, value] of Object.entries(texts)) {
@@ -120,6 +125,7 @@ export interface ScalarConversionScope {
     readonly template: Record<string, unknown>;
     readonly text: ReadonlyMap<string, string>;
     readonly conditions?: Readonly<Record<string, boolean>>;
+    readonly childSecrets?: NestedChildSecrets;
   };
 }
 

@@ -659,7 +659,8 @@ export async function buildDiffTree(args: {
         childMovedParameters,
         undefined,
         previewedSsm,
-        numberText
+        numberText,
+        childNoEchoParametersAnyVerdict
       )
     );
     const childMixedSecretParameters = mixedSecretRowKeys(

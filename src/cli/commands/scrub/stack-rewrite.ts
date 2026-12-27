@@ -39,7 +39,6 @@ import { saveScrubbedState } from './save-state.js';
 import { positionTwinReferences, withObservedTwinsPositioned } from './twin-references.js';
 import {
   NESTED_STACK_TYPE,
-  type NestedChildScrubInput,
   type NestedChildScrubTarget,
   nestedChildRefusal,
   nestedChildParameters,
@@ -182,13 +181,18 @@ export async function scrubStackRewritePass({
     const resolved = nestedRowParameters.get(logicalId);
     // Pass the row's OWN secrets bag, as `withCurrentResourceSecrets` binds it on deploy.
     const rowSecrets = perResourceSecrets.get(logicalId) ?? new Map<string, string>();
+    const filled = noEchoFilledRowParameters(
+      templateResources[logicalId]?.Properties,
+      noEchoPlans.sources,
+      noEchoPlans.needleSources
+    );
     const parameters =
       resolved?.complete === true
         ? nestedChildParameters(resolved.value, {
             rowParameters: templateResources[logicalId]?.Properties?.['Parameters'],
             text: numberText,
             conditions,
-            secrets: rowSecrets,
+            secrets: { bag: rowSecrets, fed: (child) => filled.names.includes(child) },
           })
         : undefined;
     if (parameters === undefined) {
@@ -208,19 +212,8 @@ export async function scrubStackRewritePass({
       input: {
         parameters,
         inheritedSecrets: rowSecrets,
-        ...((): Pick<NestedChildScrubInput, 'noEchoParameters' | 'noEchoConditionalParameters'> => {
-          const filled = noEchoFilledRowParameters(
-            templateResources[logicalId]?.Properties,
-            noEchoPlans.sources,
-            noEchoPlans.needleSources
-          );
-          return {
-            noEchoParameters: filled.names,
-            ...(filled.conditional.length > 0 && {
-              noEchoConditionalParameters: filled.conditional,
-            }),
-          };
-        })(),
+        noEchoParameters: filled.names,
+        ...(filled.conditional.length > 0 && { noEchoConditionalParameters: filled.conditional }),
       },
     });
   }

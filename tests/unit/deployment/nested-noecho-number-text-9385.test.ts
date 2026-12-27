@@ -167,6 +167,105 @@ describe('a NoEcho Number handed to a nested stack as its text stays masked ther
     expect(exposed(secret)).toEqual([]);
   });
 
+  it.each(SECRETS)("deploy: a plain Number's text is no needle in the row's bag: %s", async (text) => {
+    const t = parentTemplate(text);
+    delete (t.Parameters!['N'] as { NoEcho?: boolean }).NoEcho;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const rowSecrets: RecordedSecretValues = new Map();
+    const desiredProps = t.Resources['Child']!.Properties as Record<string, unknown>;
+    const resolvedProps = (await resolver.resolve(desiredProps, {
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, undefined),
+      recordedSecretValues: rowSecrets,
+    })) as Record<string, unknown>;
+    const converted = await coerceResolvedProperties(
+      {
+        options: {},
+        secretsRun: {},
+        noEchoRun: { noEchoConditions: {} },
+        logger: { debug: vi.fn() },
+      } as unknown as DeployEngine,
+      'Child',
+      'AWS::CloudFormation::Stack',
+      resolvedProps,
+      rowSecrets,
+      { template: t, desiredProps }
+    );
+    expect((converted['Parameters'] as Record<string, unknown>)['C']).toBe(text);
+    expect(printingCorpusOf(rowSecrets).has(text)).toBe(false);
+  });
+
+  it('deploy: a Number its own parent fed from a NoEcho source hands its text on masked', async () => {
+    const t = parentTemplate('1e3');
+    delete (t.Parameters!['N'] as { NoEcho?: boolean }).NoEcho;
+    const rowSecrets: RecordedSecretValues = new Map();
+    const desiredProps = t.Resources['Child']!.Properties as Record<string, unknown>;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const resolvedProps = (await resolver.resolve(desiredProps, {
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, undefined),
+    })) as Record<string, unknown>;
+    await coerceResolvedProperties(
+      {
+        options: { passedNoEchoParameters: new Set(['N']) },
+        secretsRun: {},
+        noEchoRun: { noEchoConditions: {} },
+        logger: { debug: vi.fn() },
+      } as unknown as DeployEngine,
+      'Child',
+      'AWS::CloudFormation::Stack',
+      resolvedProps,
+      rowSecrets,
+      { template: t, desiredProps }
+    );
+    expect(printingCorpusOf(rowSecrets).has('1e3')).toBe(true);
+  });
+
+  it("deploy: a public Number equal in value to a NoEcho one keeps its text out of the bag", async () => {
+    const t = {
+      Parameters: {
+        S: { Type: 'Number', NoEcho: true, Default: '123450' },
+        P: { Type: 'Number', Default: '1.2345e5' },
+      },
+      Resources: {
+        Child: {
+          Type: 'AWS::CloudFormation::Stack',
+          Properties: {
+            TemplateURL: 'https://example.com/child.json',
+            Parameters: { CS: { Ref: 'S' }, CP: { Ref: 'P' } },
+          },
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const rowSecrets: RecordedSecretValues = new Map();
+    const desiredProps = t.Resources['Child']!.Properties as Record<string, unknown>;
+    const resolvedProps = (await resolver.resolve(desiredProps, {
+      template: t,
+      resources: {},
+      parameters: await resolver.resolveParameters(t, undefined),
+      recordedSecretValues: rowSecrets,
+    })) as Record<string, unknown>;
+    const converted = await coerceResolvedProperties(
+      {
+        options: {},
+        secretsRun: {},
+        noEchoRun: { noEchoConditions: {} },
+        logger: { debug: vi.fn() },
+      } as unknown as DeployEngine,
+      'Child',
+      'AWS::CloudFormation::Stack',
+      resolvedProps,
+      rowSecrets,
+      { template: t, desiredProps }
+    );
+    expect(converted['Parameters']).toEqual({ CS: '123450', CP: '1.2345e5' });
+    expect(printingCorpusOf(rowSecrets).has('123450')).toBe(true);
+    expect(printingCorpusOf(rowSecrets).has('1.2345e5')).toBe(false);
+  });
+
   it.each(SECRETS)("deploy: the row's bag, which the child inherits, masks the text: %s", async (secret) => {
     const t = parentTemplate(secret);
     const resolver = new IntrinsicFunctionResolver('us-east-1');

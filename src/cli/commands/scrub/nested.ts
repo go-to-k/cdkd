@@ -18,7 +18,10 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { LockManager } from '../../../state/lock-manager.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-function-resolver.js';
 import type { RecordedSecretValues } from '../../../deployment/secret-redaction.js';
-import { nestedStackNumberTexts } from '../../../deployment/scalar-coerce.js';
+import {
+  type NestedChildSecrets,
+  nestedStackNumberTexts,
+} from '../../../deployment/scalar-coerce.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import type { StackState } from '../../../types/state.js';
 import { stackInstanceIdCarriedFrom } from '../../../types/state.js';
@@ -310,7 +313,7 @@ export function nestedChildParameters(
     readonly rowParameters: unknown;
     readonly text: ReadonlyMap<string, string>;
     readonly conditions?: Readonly<Record<string, boolean>>;
-    readonly secrets?: RecordedSecretValues;
+    readonly secrets?: NestedChildSecrets;
   }
 ): Record<string, string> | undefined {
   if (resolved === undefined || resolved === null || Array.isArray(resolved)) return {};
@@ -323,7 +326,7 @@ export function nestedChildParameters(
     numbers?.rowParameters,
     numbers?.text,
     numbers?.conditions,
-    [numbers?.secrets]
+    numbers?.secrets
   );
   for (const [name, value] of Object.entries(passed)) {
     if (scalar(value)) out[name] = String(value);
