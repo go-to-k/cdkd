@@ -122,7 +122,7 @@ describe('the recorded dependency', () => {
     const tpl = template(value, undefined, {
       Instance: { Type: 'AWS::EC2::Instance', Properties: { SubnetId: { Ref: 'Reader' } } },
     }, 'AWS::EC2::Subnet');
-    const ids = ['Vpc', 'Reader', 'Instance', 'Block'];
+    const ids = ['Vpc', 'Block', 'Reader', 'Instance'];
     const state = Object.fromEntries(
       ids.map((id) => [id, record(id, tpl.Resources[id]!.Type, extractAllDependencies(tpl, id) ?? [])])
     );

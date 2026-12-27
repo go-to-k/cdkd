@@ -86,8 +86,9 @@ const implicitEdgeGraphs = new WeakMap<
 
 /**
  * An access key's literal-name users and a moved attribute's suppliers, as far as the creation DAG
- * ordered the resource after them: an edge it skipped as a cycle must never be recorded, or the delete graph closes that cycle. The graph takes every
- * optional reference, so an edge recorded here is one every deploy DAG accepts.
+ * ordered the resource after them. An edge it skipped as a cycle must never be recorded, or the
+ * delete graph closes that cycle; the graph takes every optional reference, so an edge recorded
+ * here is one every deploy DAG accepts.
  */
 function acceptedImplicitDependencies(
   template: CloudFormationTemplate,
