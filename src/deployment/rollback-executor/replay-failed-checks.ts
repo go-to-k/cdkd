@@ -7,7 +7,7 @@ import type {
 } from '../../types/state.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
-import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import type { LeftLiveReaders, MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { RevisionMoves } from './revision-readers.js';
 import type { NewCopyVerdict } from './plan/new-copy.js';
 import {
@@ -169,6 +169,8 @@ export interface ReplayFailedOperationsOptions {
   revisionMoves?: RevisionMoves;
   /** The copies the run lists for a later delete (the automatic rollback's included). */
   listedCopies?: () => readonly SupersededResourceRecord[];
+  /** Records a newer segment's replay dropped while their resource stays live. */
+  leftLiveReaders?: LeftLiveReaders;
   unrestoredSecrets?: ReadonlySet<string> | undefined;
   /** Replacements the completed-op replay did not restore: a revert naming their old copy waits. */
   unrestoredReplacements?: UnrestoredReplacements | undefined;

@@ -38,8 +38,13 @@ interface MovedIdCleanup {
   readonly mask: MaskerFn;
 }
 
+/** Records the replay dropped from state while their resource stays live in AWS. */
+export type LeftLiveReaders = Array<{ readonly logicalId: string; readonly record: ResourceState }>;
+
 export interface MovedIdCleanupQueue {
   readonly pending: MovedIdCleanup[];
+  readonly leftLiveReaders: LeftLiveReaders;
+  readonly listedCopies: (() => readonly SupersededResourceRecord[]) | undefined;
   readonly onSuperseded: ((entry: SupersededResourceRecord) => void) | undefined;
   readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
   /** The entries the run's saves list for `state`'s resource, loaded ones included. */
@@ -50,14 +55,21 @@ export function newMovedIdCleanupQueue(hooks: {
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   onSupersededSettled?: ((entry: SupersededResourceRecord) => unknown) | undefined;
   supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
+  listedCopies?: (() => readonly SupersededResourceRecord[]) | undefined;
+  leftLiveReaders?: LeftLiveReaders | undefined;
 }): MovedIdCleanupQueue {
   return {
     pending: [],
+    leftLiveReaders: hooks.leftLiveReaders ?? [],
+    listedCopies: hooks.listedCopies,
     onSuperseded: hooks.onSuperseded,
     onSupersededSettled: hooks.onSupersededSettled,
     supersededNaming: hooks.supersededNaming,
   };
 }
+
+// Keyed by the run's superseded host: an older segment's cleanup must see what a newer one left.
+const leftLiveByHost = new WeakMap<object, LeftLiveReaders>();
 
 /**
  * One queue per segment: an id a --revert-failed update moved off is deleted only after completed
@@ -76,8 +88,11 @@ export function segmentCleanupOptions(
   onSupersededSettled: (entry: SupersededResourceRecord) => boolean;
   supersededNaming: (state: ResourceState) => SupersededResourceRecord[];
   listedCopies: () => SupersededResourceRecord[];
+  leftLiveReaders: LeftLiveReaders;
   movedIdCleanups?: MovedIdCleanupQueue;
 } {
+  let leftLiveReaders = leftLiveByHost.get(host);
+  if (leftLiveReaders === undefined) leftLiveByHost.set(host, (leftLiveReaders = []));
   const lists = base === undefined ? [host] : [host, base];
   const listedCopies = (): SupersededResourceRecord[] => [
     ...new Set(lists.flatMap((list) => supersededResourcesOf(list))),
@@ -101,8 +116,46 @@ export function segmentCleanupOptions(
     },
   };
   return shared
-    ? { ...hooks, listedCopies, movedIdCleanups: newMovedIdCleanupQueue(hooks) }
-    : { ...hooks, listedCopies };
+    ? {
+        ...hooks,
+        listedCopies,
+        leftLiveReaders,
+        movedIdCleanups: newMovedIdCleanupQueue({ ...hooks, listedCopies, leftLiveReaders }),
+      }
+    : { ...hooks, listedCopies, leftLiveReaders };
+}
+
+function stringLeaves(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.values(value).flatMap(stringLeaves);
+}
+
+function readsMovedId(record: unknown, logicalId: string, movedId: string): boolean {
+  if (typeof record !== 'object' || record === null) return false;
+  const { dependencies, properties } = record as Partial<ResourceState>;
+  if (!Array.isArray(dependencies) || !dependencies.includes(logicalId)) return false;
+  return stringLeaves(properties).some((leaf) => leaf.includes(movedId));
+}
+
+/**
+ * The logical ids whose live resource may still read the id `logicalId` moved off: a record in
+ * state, a listed copy, or a resource the replay left in AWS and dropped from state.
+ */
+export function movedIdReaders(
+  logicalId: string,
+  movedId: string,
+  stateResources: Record<string, ResourceState>,
+  listed: readonly SupersededResourceRecord[],
+  leftLive: LeftLiveReaders
+): string[] {
+  if (movedId === '') return [];
+  const readers = [
+    ...Object.entries(stateResources).map(([id, record]) => ({ id, record })),
+    ...listed.map((row) => ({ id: row.logicalId, record: row.state })),
+    ...leftLive.map((left) => ({ id: left.logicalId, record: left.record })),
+  ].filter(({ id, record }) => id !== logicalId && readsMovedId(record, logicalId, movedId));
+  return [...new Set(readers.map(({ id }) => id))].sort();
 }
 
 /**
@@ -258,6 +311,29 @@ export async function runMovedIdCleanups(
       );
       result.warnings++;
       await settle();
+      continue;
+    }
+    const readers = movedIdReaders(
+      logicalId,
+      sent.physicalId,
+      stateResources,
+      queue.listedCopies?.() ?? ctx.supersededResources ?? [],
+      queue.leftLiveReaders
+    );
+    if (readers.length > 0) {
+      const named = readers.map((id) => safe(id)).join(', ');
+      logger.warn(
+        mask(
+          `  ⚠ Rollback: the physical id ${safe(logicalId)} moved off (${shown}) is not sent a ` +
+            `Delete: ${named} still ${readers.length === 1 ? 'reads' : 'read'} it. ` +
+            (superseded !== undefined
+              ? `${supersededKeptRemedy('not-sent')}.`
+              : `It is no longer tracked by cdkd; delete what the handler made under it manually ` +
+                `once nothing reads it.`)
+        )
+      );
+      result.warnings++;
+      if (superseded === undefined) untracked(`was not sent its Delete while ${named} read it`);
       continue;
     }
     let deleted = false;
