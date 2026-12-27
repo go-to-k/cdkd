@@ -301,6 +301,7 @@ CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
 # in-run-consumer-order/CdkdInRunConsumerOrder.tla (#9250).
 CI_CONFIGS="$CI_CONFIGS in-run-consumer-order/O"
 BUG_CONFIGS="$BUG_CONFIGS in-run-consumer-order/O-prefix:NoStaleImport"
+BUG_CONFIGS="$BUG_CONFIGS in-run-consumer-order/O-hold-prefix:NoDanglingImport"
 # events-index/CdkdEventsIndex.tla (#9293).
 CI_CONFIGS="$CI_CONFIGS events-index/E"
 # export-index-region/CdkdExportIndexRegion.tla (#9249; R-none-prefix: before #5176).
