@@ -27,6 +27,7 @@ import {
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
 import { runScenario } from './_listed-copy-readers-driver.js';
+import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import { actionLabel } from '../../../src/cli/commands/rollback/render.js';
 import { planSubscriptionAttributes } from '../../../src/provisioning/providers/sns-subscription/attribute-plan.js';
 
@@ -779,6 +780,117 @@ describe('round 6 (#9435): kept copies are known, and failed ops honour the skip
     });
     expect(provider.delete).not.toHaveBeenCalled();
     recreatedFrom(revisionMoves, T_RE);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  it('the copy an in-place revert moved the record off is known', async () => {
+    provider.update.mockImplementation(async () => ({ physicalId: T0, wasReplaced: false, attributes: {} }));
+    const revisionMoves: RevisionMoves = new Map();
+    replayMovesOf(revisionMoves).noteOwned!('T', T0, T_NEW);
+    const state: Record<string, ResourceState> = { T: record(T_NEW, 'v3') };
+    await replayRollback([olderUpdate], state, 'S', ctx, { revisionMoves });
+    expect(state['T']!.physicalId).toBe(T0);
+    ownedMovesOf(revisionMoves).clear();
+    recreatedFrom(revisionMoves, T_NEW);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  it("the copy a failed UPDATE's revert moved the record off is known", async () => {
+    const T_ANS = 'arn:aws:sns:us-east-1:123456789012:t-answered';
+    provider.update.mockImplementation(async () => ({ physicalId: T_ANS, wasReplaced: true, attributes: {} }));
+    const failed = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_RE,
+      previousState: record(T_RE, 'v1'),
+      attemptedProperties: { DisplayName: 'v2' },
+    } as FailedOperation;
+    const state: Record<string, ResourceState> = { T: record(T_RE, 'v2') };
+    const revisionMoves: RevisionMoves = new Map();
+    await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves });
+    expect(state['T']!.physicalId).toBe(T_ANS);
+    recreatedFrom(revisionMoves, T_RE);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  // The failed path hands deleteMarkedRecreate only an access key, whose id no re-create returns.
+  it("a completed delete-first reversal's failed re-create keeps the id it made under Retain, known", async () => {
+    const T_MADE = 'arn:aws:sns:us-east-1:123456789012:t-made';
+    provider.create.mockImplementation(async () => {
+      throw markCreatedBeforeFailure(new Error('InvalidParameter: half made'), 'T', TOPIC, T_MADE);
+    });
+    const op: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v2' },
+      previousState: { ...record(T0, 'v1'), deletionPolicy: 'Retain' },
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    const revisionMoves: RevisionMoves = new Map();
+    await replayRollback([op], { T: record(T_NEW, 'v2') }, 'S', ctx, { revisionMoves }).catch(
+      () => undefined
+    );
+    expect(provider.create).toHaveBeenCalled();
+    expect(provider.delete.mock.calls.some((c) => c[1] === T_MADE)).toBe(false);
+    recreatedFrom(revisionMoves, T_MADE);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  it('a failed CREATE another stack holds, skipped and left in AWS, is known', async () => {
+    const T_HELD = 'arn:aws:sns:us-east-1:123456789012:t-held';
+    const failedCreate = {
+      logicalId: 'Kept',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_HELD,
+      physicalIdRecoveredFromError: true,
+      attemptedProperties: { DisplayName: 'v1' },
+    } as FailedOperation;
+    const revisionMoves: RevisionMoves = new Map();
+    const held = {
+      ...ctx,
+      foreignHolder: async () => ({ kind: 'held', by: 'stack Other' }),
+    } as unknown as RollbackExecutorContext;
+    await replayFailedOperations([failedCreate], {}, 'S', held, { revisionMoves });
+    expect(provider.delete).not.toHaveBeenCalled();
+    recreatedFrom(revisionMoves, T_HELD);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
+  it("a reversal keeping its new copy for a taint-kept reader notes it known", async () => {
+    const op: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v2' },
+      previousState: record(T0, 'v1'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: false,
+      oldResourceRetained: false,
+    };
+    const state: Record<string, ResourceState> = {
+      T: record(T_NEW, 'v2'),
+      R: { ...record('arn:aws:sns:us-east-1:123456789012:r-1', 'r'), dependencies: ['T'] },
+    };
+    const revisionMoves: RevisionMoves = new Map();
+    replayMovesOf(revisionMoves).taint!('R');
+    await replayRollback([op], state, 'S', ctx, { revisionMoves, onSuperseded: () => undefined }).catch(
+      () => undefined
+    );
+    expect(state['T']!.physicalId).toBe(T_RE);
+    expect(provider.delete.mock.calls.some((c) => c[1] === T_NEW)).toBe(false);
+    ownedMovesOf(revisionMoves).clear();
+    recreatedFrom(revisionMoves, T_NEW);
     expect(ownedMovesOf(revisionMoves).size).toBe(0);
   });
 
