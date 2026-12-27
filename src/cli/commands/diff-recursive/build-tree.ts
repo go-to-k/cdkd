@@ -455,6 +455,7 @@ export async function buildDiffTree(args: {
     secretNamedRecords: nodeStateNames,
     namingSecretsFor,
     resolvedParameters,
+    numberText,
     conditions,
     knownConditions,
     settledConditions,
@@ -610,13 +611,14 @@ export async function buildDiffTree(args: {
       knownConditions,
       stateAfterAdoption.resources
     );
+    const noEchoHeld = new Set([
+      ...noEchoParameterNamesOf(effectiveTemplate),
+      ...(inheritedNoEchoParameters ?? []),
+      ...(inheritedNoEchoParametersAnyVerdict ?? []),
+    ]);
     const childNoEchoParametersAnyVerdict = noEchoFedChildParameters(
       resource,
-      new Set([
-        ...noEchoParameterNamesOf(effectiveTemplate),
-        ...(inheritedNoEchoParameters ?? []),
-        ...(inheritedNoEchoParametersAnyVerdict ?? []),
-      ]),
+      noEchoHeld,
       undefined,
       stateAfterAdoption.resources
     );
@@ -657,7 +659,9 @@ export async function buildDiffTree(args: {
         crossStackPreview,
         childMovedParameters,
         undefined,
-        previewedSsm
+        previewedSsm,
+        numberText,
+        noEchoHeld
       )
     );
     const childMixedSecretParameters = mixedSecretRowKeys(
@@ -731,7 +735,10 @@ export async function buildDiffTree(args: {
             crossStackPreview,
             undefined,
             asEarlier,
-            previewedSsm
+            previewedSsm,
+            // An untrimmed deploy hands a nested stack no Number: the child keeps today's text.
+            asEarlier ? bound.numberText : numberText,
+            noEchoHeld
           )
         );
         return {

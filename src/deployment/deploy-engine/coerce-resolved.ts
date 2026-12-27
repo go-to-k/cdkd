@@ -10,6 +10,7 @@ import {
 } from '../../provisioning/schema-scalar-coerce.js';
 import { convertScalars, numberParameterText } from '../scalar-coerce.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
+import { declaresNoEcho } from '../noecho-declared.js';
 
 export function deploySecretCorpora(
   engine: DeployEngine,
@@ -39,6 +40,14 @@ export async function coerceResolvedProperties(
       text: numberParameterText(source.template, engine.options.parameters),
       ...(engine.noEchoRun.noEchoConditions !== undefined && {
         conditions: engine.noEchoRun.noEchoConditions,
+      }),
+      ...(recordedSecretValues && {
+        childSecrets: {
+          bag: recordedSecretValues,
+          fed: (_child: string, parameter: string) =>
+            declaresNoEcho(source.template?.Parameters?.[parameter]) ||
+            engine.options.passedNoEchoParameters?.has(parameter) === true,
+        },
       }),
     },
   });

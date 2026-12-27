@@ -18,6 +18,10 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { LockManager } from '../../../state/lock-manager.js';
 import { carriesDynamicReference } from '../../../deployment/intrinsic-function-resolver.js';
 import type { RecordedSecretValues } from '../../../deployment/secret-redaction.js';
+import {
+  type NestedChildSecrets,
+  nestedStackNumberTexts,
+} from '../../../deployment/scalar-coerce.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import type { StackState } from '../../../types/state.js';
 import { stackInstanceIdCarriedFrom } from '../../../types/state.js';
@@ -302,14 +306,29 @@ export function nestedChildRefusal(childStackName: string, cause: string, remedy
   );
 }
 
-/** Coercion must match `NestedStackProvider.extractParameters`. */
-export function nestedChildParameters(resolved: unknown): Record<string, string> | undefined {
+/** Coercion must match `NestedStackProvider.extractParameters`, after the deploy's scalar pass. */
+export function nestedChildParameters(
+  resolved: unknown,
+  numbers?: {
+    readonly rowParameters: unknown;
+    readonly text: ReadonlyMap<string, string>;
+    readonly conditions?: Readonly<Record<string, boolean>>;
+    readonly secrets?: NestedChildSecrets;
+  }
+): Record<string, string> | undefined {
   if (resolved === undefined || resolved === null || Array.isArray(resolved)) return {};
   if (typeof resolved !== 'object') return {};
   const scalar = (v: unknown): v is string | number | boolean =>
     typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean';
   const out = nullPrototypeRecord<string>();
-  for (const [name, value] of Object.entries(resolved as Record<string, unknown>)) {
+  const passed = nestedStackNumberTexts(
+    resolved as Record<string, unknown>,
+    numbers?.rowParameters,
+    numbers?.text,
+    numbers?.conditions,
+    numbers?.secrets
+  );
+  for (const [name, value] of Object.entries(passed)) {
     if (scalar(value)) out[name] = String(value);
     else if (Array.isArray(value) && value.every(scalar)) out[name] = value.map(String).join(',');
     else return undefined;

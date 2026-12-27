@@ -116,6 +116,8 @@ export interface StackDiffResult {
   namingSecretsFor: (resources: Readonly<Record<string, ResourceState>>) => StateNamingSecrets;
   /** UNMASKED, for resolution only; anything printed from it must be masked by printingSecrets. */
   resolvedParameters: Record<string, unknown> | undefined;
+  /** The text each Number parameter was given. UNMASKED. */
+  numberText: ReadonlyMap<string, string>;
   conditions: Record<string, boolean> | undefined;
   /** What an earlier cdkd bound; set where a parameter or a mapping holds a reference. UNMASKED. */
   earlier?: () => Promise<BoundForChildren>;
@@ -197,6 +199,7 @@ export interface ComputeStackDiffOptions {
 
 export interface BoundForChildren {
   mergedParameters: Record<string, unknown> | undefined;
+  numberText: ReadonlyMap<string, string>;
   conditions: Record<string, boolean> | undefined;
   effectiveTemplate: CloudFormationTemplate;
 }
