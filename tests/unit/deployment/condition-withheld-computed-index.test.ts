@@ -60,6 +60,7 @@ async function evaluate(
       Other: { Type: 'String' },
       L: { Type: 'List<Number>', Default: '1' },
       P: { Type: 'Number', Default: '1' },
+      W: { Type: 'String', NoEcho: true, Default: 'w' },
     },
     Mappings: { At: { [GIVEN]: { I: '1' }, [BOUND]: { I: '0' } } },
     Conditions: conditions,
@@ -177,6 +178,28 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (arm, definition, ext
       { S: GIVEN, T: BOUND, P: GIVEN }
     );
     expect(verdicts).toEqual({ Number: true, NumberRight: true, Text: false, TextRight: false });
+  });
+
+  it('an operand whose bound index reads a held Number takes both operands back to main', async () => {
+    const text = { 'Fn::Select': [{ Ref: 'I' }, [{ Ref: 'S' }, 'x']] };
+    const at = { 'Fn::FindInMap': ['At', { Ref: 'P' }, 'I'] };
+    // CloudFormation picks member 1 by P's text 0042: GIVEN in the first list, W's 42 in the second.
+    const first = { 'Fn::Select': [at, [{ Ref: 'W' }, GIVEN]] };
+    const second = { 'Fn::Select': [at, [GIVEN, { Ref: 'W' }]] };
+    const { verdicts } = await evaluate(
+      definition,
+      {
+        First: { 'Fn::Equals': [text, first] },
+        FirstRight: { 'Fn::Equals': [first, text] },
+        Second: { 'Fn::Equals': [text, second] },
+        SecondRight: { 'Fn::Equals': [second, text] },
+      },
+      extra,
+      { S: GIVEN, T: BOUND, P: GIVEN, W: BOUND }
+    );
+    // A plain S never reaches the evaluator: its operands keep main's reading, which this does not change.
+    if (arm === 'plain, at the top level') return;
+    expect(verdicts).toEqual({ First: true, FirstRight: true, Second: false, SecondRight: false });
   });
 
   it('a List<Number> member at a computed index keeps its spelling beside a bare Ref of S', async () => {

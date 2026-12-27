@@ -69,6 +69,7 @@ export async function withheldTextOperands(
   if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
     return undefined;
   }
+  if (operands.some((operand) => readsHeldAtBoundIndex(operand, context))) return undefined;
   const reads: Reads = new Map();
   const out: Array<{ value: unknown } | undefined> = [];
   try {
@@ -88,6 +89,25 @@ export async function withheldTextOperands(
   if (out.every((value) => value === undefined)) return undefined;
   recordReads(resolver, reads, context);
   return [out[0], out[1]];
+}
+
+/**
+ * Whether `node` holds an `Fn::Select` whose index `resolveSelect` reads on bound numbers and that
+ * reads a held parameter: it can pick another member than CloudFormation, so no text may meet it.
+ */
+function readsHeldAtBoundIndex(node: unknown, context: ResolverContext): boolean {
+  if (Array.isArray(node)) return node.some((item) => readsHeldAtBoundIndex(item, context));
+  if (node === null || typeof node !== 'object') return false;
+  const held = context.heldParameterTexts;
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (key === 'Fn::Select' && Array.isArray(value) && value.length === 2) {
+      const [index, list] = value as unknown[];
+      const bound = !(isPublicIndexText(index, context) && isPublicIndexText(list, context));
+      if (bound && readsParameterWhere(index, (name) => held?.has(name) === true)) return true;
+    }
+    if (readsHeldAtBoundIndex(value, context)) return true;
+  }
+  return false;
 }
 
 /** What each `Ref` records, so the pass's other lines mask these parameters as before. */
@@ -207,9 +227,6 @@ async function computedIndex(
       typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
     return readable ? cfnIndexOfText(String(value)) : undefined;
   }
-  // Beside a secret list the index reads bound numbers: a held text there could pick another member.
-  const held = context.heldParameterTexts;
-  if (readsParameterWhere(index, (name) => held?.has(name) === true)) return undefined;
   return selectIndexPosition(await resolver.resolveValue(index, boundValueScope(context)));
 }
 
