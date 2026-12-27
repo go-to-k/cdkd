@@ -333,6 +333,14 @@ describe('a whole-block Fn::If nested row Parameters reads as the deploy reads i
       template(beside) as unknown as Record<string, unknown>,
       'Child'
     )).toEqual({ params: [], intrinsicSkipped: ['Fn::If'] });
+    const readable = { 'Fn::If': ['C', { P: 'a' }, { 'Fn::Select': [0, [{ P: 'x' }]] }] };
+    expect(
+      extractChildImportParameters(
+        template(readable) as unknown as Record<string, unknown>,
+        'Child',
+        { C: true }
+      )
+    ).toEqual({ params: [{ ParameterKey: 'P', ParameterValue: 'a' }], intrinsicSkipped: [] });
     expect(await heldTexts(whole, { C: true })).toEqual([['Q', 'held-9474']]);
     expect(await heldTexts(whole, { C: false })).toEqual([]);
   });

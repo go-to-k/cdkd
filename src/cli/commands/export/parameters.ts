@@ -147,11 +147,11 @@ export function extractChildImportParameters(
     return { params: [], intrinsicSkipped: [] };
   }
   const block = (props as { Parameters?: unknown }).Parameters;
+  const rawParams = nestedRowParametersByName(block, conditions);
   // No name can be read from it, so the warning names the block's own key.
-  if (unsplittableRowParameters(block)) {
+  if (rawParams === undefined && unsplittableRowParameters(block)) {
     return { params: [], intrinsicSkipped: Object.keys(block as object) };
   }
-  const rawParams = nestedRowParametersByName(block, conditions);
   if (rawParams === undefined) return { params: [], intrinsicSkipped: [] };
   const out: Parameter[] = [];
   const intrinsicSkipped: string[] = [];
