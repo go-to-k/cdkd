@@ -16,6 +16,8 @@ import {
 } from '../../../src/deployment/own-name-holder.js';
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { markReplayMayCollide } from '../../../src/deployment/retryable-errors.js';
+import { REVERSE_REPLACEMENT_NAME_KEYS } from '../../../src/deployment/replacement-name-holder/name-keys.js';
+import { FALLBACK_NAME_RULES } from '../../../src/provisioning/resource-name/fallback-rules.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
 const QUEUE = 'AWS::SQS::Queue';
@@ -145,6 +147,42 @@ describe('ownNameHolderAdvice (#8751)', () => {
   it('gives no advice when no old copy matches', () => {
     expect(ownNameHolderAdvice({}, 'MyStack', 'NamedQ', QUEUE, { QueueName: 'app-qa' })).toBeUndefined();
     expect(ownNameHolderAdvice(undefined, 'MyStack', 'NamedQ', QUEUE, { QueueName: 'app-qa' })).toBeUndefined();
+  });
+
+  const advise = (type: string, recorded: Record<string, unknown>, desired: Record<string, unknown>, id = 'NamedQ') =>
+    ownNameHolderAdvice(copyOf(recorded, { resourceType: type }), 'MyStack', id, type, desired);
+
+  it('never leaves the holder to be deleted, for any type with a name rule or none', () => {
+    const types = [
+      ...new Set([...Object.keys(FALLBACK_NAME_RULES), ...Object.keys(REVERSE_REPLACEMENT_NAME_KEYS)]),
+      'AWS::Made::Up',
+    ];
+    expect(types.length).toBeGreaterThan(100);
+    for (const type of types) {
+      const property = FALLBACK_NAME_RULES[type]?.nameProperty ?? 'Name';
+      const advice = advise(type, { [property]: 'app-a', x: 1 }, { [property]: 'app-a' });
+      expect(advice, type).toContain('cdkd rollback MyStack');
+      expect(advice, type).toContain('do not delete it by hand');
+      expect(advice, type).not.toContain('if it is yours');
+    }
+  });
+
+  it('gives no advice where both names are readable and differ', () => {
+    expect(advise('AWS::SSM::Document', { Name: 'app-a' }, { Name: 'app-c' })).toBeUndefined();
+    expect(advise(QUEUE, { QueueName: 'app-a' }, { QueueName: 'app-c' })).toBeUndefined();
+  });
+
+  it('asks about a copy whose name it cannot read, or that differs in letter case only', () => {
+    expect(advise('AWS::SSM::Document', { Name: '***' }, { Name: 'app-c' })).toContain('If the holder is that copy');
+    expect(advise('AWS::SSM::Document', { Name: 'app-a' }, {})).toContain('If the holder is that copy');
+    expect(advise('AWS::SSM::Document', { Name: 'App-A' }, { Name: 'app-a' })).toContain('If the holder is that copy');
+  });
+
+  it("gives no advice for another resource's copy or another type", () => {
+    expect(advise('AWS::SSM::Document', { Name: 'app-a' }, { Name: 'app-a' }, 'Other')).toBeUndefined();
+    expect(
+      ownNameHolderAdvice(copyOf({ Name: 'app-a' }), 'MyStack', 'NamedQ', 'AWS::SSM::Document', { Name: 'app-a' })
+    ).toBeUndefined();
   });
 });
 

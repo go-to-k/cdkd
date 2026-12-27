@@ -29,6 +29,8 @@ REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 ROLE_A="cdkd-integ-7235-role-a"
 ROLE_B="cdkd-integ-7235-role-b"
+DOC_A="cdkd-integ-9511-doc-a"
+DOC_B="cdkd-integ-9511-doc-b"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 LOG="${TMPDIR:-/tmp}/cdkd-7235-old-copy.$$.log"
 
@@ -56,6 +58,9 @@ cleanup() {
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   for r in "${ROLE_A}" "${ROLE_B}"; do
     aws iam delete-role --role-name "${r}" >/dev/null 2>&1 || true
+  done
+  for d in "${DOC_A}" "${DOC_B}"; do
+    aws ssm delete-document --name "${d}" --region "${REGION}" >/dev/null 2>&1 || true
   done
   for b in "${BUCKET_A:-}" "${BUCKET_B:-}"; do
     [ -n "${b}" ] && aws s3api delete-bucket --bucket "${b}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -284,6 +289,36 @@ CDKD_TEST_UPDATE=desc run_cdkd deploy "${STACK}" --yes
 expect_rc 0 "deploy removing the bucket"
 assert_gone "bucket ${BUCKET_B} survived its removal from the template" \
   aws s3api head-bucket --bucket "${BUCKET_B}" --region "${REGION}"
+
+echo "==> Phase 4e: reverting a failed rename of a type outside the adoption name table (#9511)"
+CDKD_TEST_UPDATE=desc,doc run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy of the document"
+CDKD_TEST_UPDATE=desc,doc,docb,fail run_cdkd deploy "${STACK}" --no-rollback --yes
+if [ "${RC}" = "0" ]; then
+  echo "FAIL: the document rename with the refused queue succeeded" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+[ "$(superseded_ids)" = "${DOC_A}" ] || { echo "FAIL: state does not keep ${DOC_A} as superseded" >&2; cat "${LOG}" >&2; exit 1; }
+CDKD_TEST_UPDATE=desc,doc run_cdkd deploy "${STACK}" --yes
+if [ "${RC}" = "0" ]; then
+  echo "FAIL: the deploy putting ${DOC_A} back over the kept old copy succeeded" >&2
+  cat "${LOG}" >&2
+  exit 1
+fi
+expect_log "This stack's state keeps an old copy of Document"
+expect_log "cdkd rollback ${STACK}"
+expect_no_log "if it is yours"
+aws ssm describe-document --name "${DOC_A}" --region "${REGION}" >/dev/null
+run_cdkd rollback "${STACK}" --yes
+expect_rc 0 "cdkd rollback after the refused document revert"
+aws ssm describe-document --name "${DOC_A}" --region "${REGION}" >/dev/null
+assert_gone "new document ${DOC_B} survived the rollback" \
+  aws ssm describe-document --name "${DOC_B}" --region "${REGION}"
+CDKD_TEST_UPDATE=desc run_cdkd deploy "${STACK}" --yes
+expect_rc 0 "deploy removing the document"
+assert_gone "document ${DOC_A} survived its removal from the template" \
+  aws ssm describe-document --name "${DOC_A}" --region "${REGION}"
 
 echo "==> Phase 5: destroy, with the old copy's name held by somebody else (#8977)"
 fail_a_rename rename,desc "${ROLE_A}"

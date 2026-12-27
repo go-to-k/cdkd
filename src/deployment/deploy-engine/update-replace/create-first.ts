@@ -281,6 +281,13 @@ export async function replaceCreateFirst(
       mask: maskOldAndNew,
     });
     if (!holder.holds) {
+      const ownCopyAdvice = ownNameHolderAdvice(
+        engine.replacementRun.supersededHost,
+        stackName,
+        logicalId,
+        resourceType,
+        resolvedProps
+      );
       const flagClause =
         engine.options.replace === true
           ? ` --replace was NOT applied and nothing was deleted.`
@@ -300,15 +307,19 @@ export async function replaceCreateFirst(
                   `earlier attempt, or one made outside this stack), and deleting the ` +
                   `resource being replaced would destroy it and collide again.` +
                   flagClause +
-                  ` Remove or rename the resource holding that name if it is yours, ` +
-                  `then re-run the deploy.`
+                  (ownCopyAdvice !== undefined
+                    ? ` ${ownCopyAdvice}`
+                    : ` Remove or rename the resource holding that name if it is yours, ` +
+                      `then re-run the deploy.`)
                 : `so if another resource holds it (an orphan of an ` +
                   `earlier attempt, or one made outside this stack), deleting the ` +
                   `resource being replaced would destroy it and collide again.` +
                   flagClause +
-                  ` Remove or rename whatever holds that name if it is yours — if ` +
-                  `that is the resource being replaced itself, delete it by hand — ` +
-                  `then re-run the deploy.`) +
+                  (ownCopyAdvice !== undefined
+                    ? ` ${ownCopyAdvice}`
+                    : ` Remove or rename whatever holds that name if it is yours — if ` +
+                      `that is the resource being replaced itself, delete it by hand — ` +
+                      `then re-run the deploy.`)) +
               generatedReplacementHolderAdvice({
                 stackName,
                 logicalId,

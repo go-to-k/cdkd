@@ -142,6 +142,8 @@ async function replaceOnce(opts: {
   /** The state record's type, for a Type-change replacement. */
   oldType?: string;
   observed?: Record<string, unknown>;
+  /** Properties of an old copy an earlier failed deploy left in state. */
+  oldCopy?: Record<string, unknown>;
 }): Promise<Inner | null> {
   const change: ResourceChange = {
     logicalId: opts.logicalId,
@@ -181,6 +183,23 @@ async function replaceOnce(opts: {
     },
   };
   const engine = makeEngine(opts.provider, opts.provisionedBy, opts.replace ?? true);
+  if (opts.oldCopy !== undefined) {
+    engine.replacementRun.supersededHost = {
+      supersededResources: [
+        {
+          logicalId: opts.logicalId,
+          supersededAt: 1,
+          state: {
+            physicalId: 'kept-copy',
+            resourceType: opts.type,
+            properties: opts.oldCopy,
+            attributes: {},
+            dependencies: [],
+          },
+        },
+      ],
+    } as unknown as NonNullable<typeof engine.replacementRun.supersededHost>;
+  }
   return withStackScope({ stackName: STACK, stackInstanceId: undefined, nameGenerations: new Map() }, () =>
     provisionResource(
       engine,
@@ -682,6 +701,55 @@ describe('under UpdateReplacePolicy: Retain, an unproven holder is refused on it
     expect(err!.message).toContain(' Nothing was deleted. UpdateReplacePolicy: Retain keeps the resource');
     expect(err!.message).toContain('removing it and re-running with `cdkd deploy --replace` would refuse');
     expect(err!.message).not.toContain('still held by the existing resource');
+  });
+});
+
+describe('a holder that may be the old copy this stack keeps (#9511)', () => {
+  const KEPT = "This stack's state keeps an old copy of";
+
+  it('the undecided arm points to cdkd rollback, never to removing the holder', async () => {
+    stubKinesis();
+    const provider = new KinesisStreamProvider();
+    const del = vi.spyOn(provider, 'delete').mockResolvedValue(undefined);
+    const run = (oldCopy?: Record<string, unknown>) =>
+      replaceOnce({
+        provider,
+        logicalId: 'Stream',
+        type: KINESIS,
+        physicalId: 'app-stream',
+        oldProps: { Name: 'app-stream', ShardCount: 1, RetentionPeriodHours: 24 },
+        newProps: { ShardCount: 1, RetentionPeriodHours: 48 },
+        changedPath: 'RetentionPeriodHours',
+        ...(oldCopy !== undefined && { oldCopy }),
+      });
+    const err = await run({ ShardCount: 1, RetentionPeriodHours: 48 });
+    expect(del).not.toHaveBeenCalled();
+    expect(err!.code).toBe('NAMED_REPLACEMENT_COLLISION');
+    expect(err!.message).toContain(`${KEPT} Stream`);
+    expect(err!.message).toContain('cdkd rollback MyStack');
+    expect(err!.message).not.toContain('if it is yours');
+    vi.restoreAllMocks();
+    stubKinesis();
+    expect((await run())!.message).toContain('Remove or rename whatever holds that name if it is yours');
+  });
+
+  it('the known arm does too', async () => {
+    const run = (oldCopy?: Record<string, unknown>) =>
+      replaceOnce({
+        provider: recordingProvider(awsSdkError('Stage already exists', 'ConflictException'), 'prod').provider,
+        logicalId: 'Stage',
+        type: 'AWS::ApiGateway::Stage',
+        physicalId: 'prod',
+        oldProps: { StageName: 'prod', RestApiId: 'api1' },
+        newProps: { StageName: 'prod', RestApiId: 'api2' },
+        changedPath: 'RestApiId',
+        ...(oldCopy !== undefined && { oldCopy }),
+      });
+    const err = await run({ StageName: 'prod', RestApiId: 'api2' });
+    expect(err!.message).toContain('so another resource holds the colliding name');
+    expect(err!.message).toContain(`${KEPT} Stage`);
+    expect(err!.message).not.toContain('if it is yours');
+    expect((await run())!.message).toContain('Remove or rename the resource holding that name if it is yours');
   });
 });
 
