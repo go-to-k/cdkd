@@ -26,11 +26,9 @@ const inAsciiJson = (text: string): string =>
     /[\u007f-\uffff]/g,
     (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
   );
-/** Python prints a text holding both quotes between `'`, so it escapes that one. */
+/** Python prints a text holding `"` between `'`, so it leaves `"` as it is. */
 const inPythonQuotes = (text: string): string =>
-  text.includes("'") && text.includes('"')
-    ? inJson(text).replace(/\\"|'/g, (q) => (q === "'" ? "\\'" : '"'))
-    : text;
+  text.includes('"') ? inJson(text).replace(/\\"/g, '"').replace(/'/g, "\\'") : text;
 
 /** How an error text spells the value when it quotes a request, and quotes that text once more. */
 function quotedSpellings(value: string): string[] {

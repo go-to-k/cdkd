@@ -28,6 +28,8 @@ describe('a secret quoted as JSON in a failure text', () => {
     ['秘密の値です', String.raw`\u79d8\u5bc6\u306e\u5024\u3067\u3059`, String.raw`\\u79d8\\u5bc6\\u306e\\u5024\\u3067\\u3059`],
     [`a"b'cd`, String.raw`a"b\'cd`, String.raw`a\"b\\'cd`],
     [`a"b'c\\d`, String.raw`a"b\'c\\d`, String.raw`a\"b\\'c\\\\d`],
+    [`a"b\\cd`, String.raw`a"b\\cd`, String.raw`a\"b\\\\cd`],
+    ['{"k":"v\n1"}', String.raw`{"k":"v\n1"}`, String.raw`{\"k\":\"v\\n1\"}`],
   ])('%s, as Python spells it', (secret, once, twice) => {
     const bag = new Map([[secret, '***']]);
     expect(maskSecretsInText(`<${once}> <${twice}>`, bag)).toBe('<***> <***>');
