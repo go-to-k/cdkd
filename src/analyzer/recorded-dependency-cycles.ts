@@ -7,6 +7,8 @@ import {
   type ImplicitDeleteEdge,
 } from './implicit-delete-deps.js';
 
+const RUNTIME_TYPES: ReadonlySet<string> = new Set([...HANDLER_TYPES, 'AWS::IAM::Role']);
+
 export interface RecordedDependency {
   /** The resource whose record lists `on`. */
   id: string;
@@ -62,12 +64,15 @@ export function acyclicDeleteEdges(
   // it. Next come the resources another one still names, which AWS refuses to delete.
   const handlers = customResourceHandlers(resources, dependenciesOf);
   const runsOn = ({ id, on }: RecordedDependency): boolean =>
-    handlers.has(id) && (handlers.has(on) || own(on)?.resourceType === 'AWS::IAM::Role');
+    handlers.has(id) && RUNTIME_TYPES.has(own(on)?.resourceType ?? '');
   const isNamed = ({ id, on }: RecordedDependency): boolean =>
     holds(own(id)?.properties, own(on)?.physicalId);
   const runtime = candidates.filter(runsOn);
   const others = candidates.filter((edge) => !runsOn(edge));
-  const leftOut = place(runtime);
+  const leftOut = [
+    ...place(runtime.filter(isNamed)),
+    ...place(runtime.filter((edge) => !isNamed(edge))),
+  ];
   const implicit = computeImplicitDeleteEdges(
     Object.fromEntries(
       Object.entries(resources).map(([id, resource]) => [

@@ -91,6 +91,43 @@ describe('a destroy over recorded dependencies that form a cycle', () => {
     expect(order.indexOf('Handler')).toBeLessThan(order.indexOf('Role'));
   });
 
+  it('a custom resource is deleted before its handler, although another one depends on it', () => {
+    const state = stateOf({ H: ['Cr1'], H1: [], Cr1: ['H1', 'Cr2'], Cr2: ['H'] });
+    for (const id of ['H', 'H1']) state.resources[id]!.resourceType = 'AWS::Lambda::Function';
+    for (const id of ['Cr1', 'Cr2']) state.resources[id]!.resourceType = 'Custom::Seed';
+    const order = deleteOrder(state);
+    expect([...order].sort()).toEqual(['Cr1', 'Cr2', 'H', 'H1']);
+    expect(order.indexOf('Cr2')).toBeLessThan(order.indexOf('H'));
+    expect(order.indexOf('Cr1')).toBeLessThan(order.indexOf('H1'));
+  });
+
+  it('a custom resource is deleted before its handler, although that one waited for a function reading it', () => {
+    const state = stateOf(
+      { Seed: ['Handler'], Handler: ['App'], App: ['Seed'] },
+      {
+        Seed: { ServiceToken: 'arn:aws:lambda:us-east-1:111111111111:function:physical-Handler' },
+        App: { Environment: { Variables: { SEED: 'physical-Seed' } } },
+      }
+    );
+    for (const id of ['Handler', 'App']) state.resources[id]!.resourceType = 'AWS::Lambda::Function';
+    state.resources['Seed']!.resourceType = 'Custom::Seed';
+    const order = deleteOrder(state);
+    expect(order.indexOf('Seed')).toBeLessThan(order.indexOf('Handler'));
+  });
+
+  it('a handler is deleted before its role, although the role names what waited for the handler', () => {
+    const state = stateOf(
+      { Role: ['Marker'], Marker: ['Handler'], Handler: ['Role'], Cr: ['Handler'] },
+      { Role: { Description: 'physical-Marker' }, Marker: { Value: 'physical-Handler' } }
+    );
+    state.resources['Role']!.resourceType = 'AWS::IAM::Role';
+    state.resources['Handler']!.resourceType = 'AWS::Lambda::Function';
+    state.resources['Cr']!.resourceType = 'Custom::Seed';
+    const order = deleteOrder(state);
+    expect(order.indexOf('Cr')).toBeLessThan(order.indexOf('Handler'));
+    expect(order.indexOf('Handler')).toBeLessThan(order.indexOf('Role'));
+  });
+
   it('keeps the order of resources outside the cycle', () => {
     const order = deleteOrder(stateOf({ Base: [], A: ['B', 'Base'], B: ['A'], Top: ['A', 'B'] }));
     expect(order[0]).toBe('Top');

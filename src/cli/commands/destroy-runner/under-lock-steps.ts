@@ -248,8 +248,11 @@ export function buildDeleteGraph(
   const leftOutOf = new Map<string, Set<string>>();
   for (const { id, on } of leftOut) {
     leftOutOf.set(id, (leftOutOf.get(id) ?? new Set()).add(on));
+  }
+  if (leftOut.length > 0) {
+    const pairs = leftOut.map(({ id, on }) => safeMsg`${id} on ${on}`).join(', ');
     logger.warn(
-      safeMsg`The dependencies recorded in state form a cycle, as a deploy that failed partway can leave them. Deleting without the one of ${id} on ${on}.`
+      `The dependencies recorded in state form a cycle, as a deploy that failed partway can leave them. Deleting without these: ${pairs}.`
     );
   }
   for (const [logicalId, resource] of Object.entries(state.resources)) {
