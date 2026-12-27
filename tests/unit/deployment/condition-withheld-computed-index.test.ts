@@ -159,7 +159,7 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (arm, definition, ext
       (error: Error) => error.name
     );
     // Beside a list a secret reaches, `01` is no position, as on main; CloudFormation reads it as 1.
-    expect(secret).toBe(arm === "plain, at the top level");
+    expect(secret).toBe(arm === 'plain, at the top level');
   });
 
   it('an index reading a held public Number beside a withheld list compares as main does', async () => {
