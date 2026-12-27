@@ -49,6 +49,8 @@ echo "[verify] region=${REGION} stack=${STACK} state-bucket=${STATE_BUCKET} logs
 
 CHILD_QUEUE_URL=""
 GRAND_PARAM=""
+FED_PARAM=""
+FEED_NAME="/cdkd-integ/nested-stack-rollback/feed"
 
 read_state() { # usage: read_state <key>  -> body on stdout, or nothing when absent
   aws s3 cp "s3://${STATE_BUCKET}/$1" - 2>"${LOG_DIR}/s3-read.err" || true
@@ -141,6 +143,32 @@ deploy_grand() { # usage: deploy_grand <log name>: the previous template
   fi
 }
 
+put_feed() { # usage: put_feed <value>
+  aws ssm put-parameter --name "${FEED_NAME}" --type String --value "$1" --overwrite --region "${REGION}" >/dev/null
+}
+
+assert_fed() { # usage: assert_fed <where> <expected value>
+  local value
+  value="$(aws ssm get-parameter --name "${FED_PARAM}" --region "${REGION}" --query Parameter.Value --output text)" || return 1
+  if [ "${value}" != "$2" ]; then
+    echo "[verify] FAIL: $1: the nested stack's Fed value is '${value}' (expected '$2')"
+    exit 1
+  fi
+}
+
+fail_after_fed_moves() { # usage: fail_after_fed_moves <log name> [flags]: only the SSM value moved
+  local log="${LOG_DIR}/$1.log" rc=0
+  shift
+  put_feed two
+  CHILD_VT=45 WITH_GRAND=true INJECT_FAIL=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    "$@" > "${log}" 2>&1 || rc=$?
+  if [ "${rc}" -eq 0 ] || ! grep -q "Updating nested stack ${CHILD_STACK}" "${log}"; then
+    sed 's/^/  /' "${log}"
+    echo "[verify] FAIL: premise: the deploy exited ${rc}, or did not run the nested stack"
+    exit 1
+  fi
+}
+
 assert_no_journals() {
   for key in "${PARENT_JOURNAL_KEY}" "${CHILD_JOURNAL_KEY}" "${GRAND_JOURNAL_KEY}"; do
     assert_gone "$1: ${key} survived" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"
@@ -162,6 +190,10 @@ cleanup() {
       aws ssm delete-parameter --name "${GRAND_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
     fi
   fi
+  if [ -n "${FED_PARAM}" ]; then
+    aws ssm delete-parameter --name "${FED_PARAM}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
+  aws ssm delete-parameter --name "${FEED_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   echo "[verify] cleanup: remove sidecars"
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${CHILD_STACK}/" --recursive >/dev/null 2>&1 || true
@@ -398,6 +430,27 @@ assert_gone "after the plain rollback: ${PARENT_JOURNAL_KEY} survived" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${PARENT_JOURNAL_KEY}"
 assert_nothing_to_deploy refused-after-rollback
 assert_no_journals "after the deploy that follows the plain rollback"
+
+echo "[verify] step 3h: only an SSM value the nested stack reads moves, then both rollbacks"
+export FEED_KEY="${FEED_NAME}"
+put_feed one
+deploy_grand feed-baseline
+FED_PARAM="$(read_state "${CHILD_STATE_KEY}" | jq -r '.resources.Fed.physicalId // empty')"
+if [ -z "${FED_PARAM}" ]; then
+  echo "[verify] FAIL: no Fed physicalId in ${CHILD_STATE_KEY}"
+  exit 1
+fi
+assert_fed "premise: the baseline" one
+fail_after_fed_moves feed-auto
+assert_fed "after the automatic rollback" one
+fail_after_fed_moves feed-kept --no-rollback
+assert_fed "premise: after --no-rollback" two
+rollback_ok feed-rollback "${STACK}"
+assert_fed "after cdkd rollback" one
+deploy_grand feed-again
+assert_fed "after the deploy that follows cdkd rollback" two
+assert_no_journals "after the deploy that follows cdkd rollback"
+echo "[verify] step 3h ok: both rollbacks reverted a nested stack whose own row stayed the same"
 refuse_in_grandchild
 rollback_ok refused-revert-failed "${STACK}" --revert-failed
 assert_nested "after --revert-failed over a finished automatic rollback" 45

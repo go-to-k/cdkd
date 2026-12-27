@@ -428,7 +428,7 @@ export function classifyRollbackOp(
 function childMovedUnderSameRow(op: CompletedOperation, previous: ResourceState): boolean {
   return (
     op.resourceType === NESTED_STACK_RESOURCE_TYPE &&
-    // Set only where the deploy ran the child, which then always journals a segment.
+    // Set only where the deploy ran the child.
     op.wasReplaced === false &&
     op.properties !== undefined &&
     deepEqual(op.properties, previous.properties)

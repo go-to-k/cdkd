@@ -86,6 +86,8 @@ Where such a value is used together with one a state record holds masked, such
 as `${NoEchoParameter}/{{resolve:ssm:/path}}` in one string, cdkd cannot tell
 whether it changed. `cdkd diff` prints a note and does not count the row as a
 change; each deploy runs the nested stack, which updates only what changed.
+A nested stack whose own recorded `Parameters` hold a masked value cdkd cannot
+explain is not run for such a change: `cdkd deploy` and `cdkd diff` name it.
 
 ### A change the preview cannot list
 
