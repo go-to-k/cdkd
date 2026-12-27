@@ -11,6 +11,7 @@ import {
   resolvedPlaintextOf,
   type RecordedSecretValues,
 } from './pairs.js';
+import { recordLogOnlyValue } from './log-only.js';
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import {
   isMarkedCoordinate,
@@ -121,7 +122,6 @@ export function recordDerivedSecretText(
   const readsNoEcho = (n: object): boolean =>
     noEchoNames.size > 0 && readsNoEchoSource(n, { parameters: noEchoNames });
   if (secretReferencesConsumedBy(secrets, node).size === 0 && !readsNoEcho(node)) return;
-  if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   const plaintexts: Array<string | undefined> = [];
   const walkStamps = (n: unknown): void => {
     if (n === null || typeof n !== 'object') return;
@@ -133,6 +133,8 @@ export function recordDerivedSecretText(
   walkStamps(node);
   if (readsNoEcho(node)) plaintexts.push(...[...noEcho.values()].flat());
   const encodes = containsIntrinsic(node, 'Fn::Base64');
+  recordTextsAroundShortSecrets(result, secrets, plaintexts, encodes);
+  if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   const carriesSecretText = (leaf: string): boolean =>
     encodes ||
     plaintexts.some(
@@ -157,6 +159,27 @@ export function recordDerivedSecretText(
       ) {
         addDerivedSecretText(secrets, value);
       }
+    } else if (Array.isArray(value)) value.forEach(walk);
+    else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  walk(result);
+}
+
+/** A printed line can only be searched for a short secret by the longer text it stands in. */
+function recordTextsAroundShortSecrets(
+  result: unknown,
+  secrets: RecordedSecretValues,
+  plaintexts: ReadonlyArray<string | undefined>,
+  encodes: boolean
+): void {
+  const short = plaintexts.filter(
+    (text): text is string => !!text?.trim() && text.length < MIN_NEEDLE_LENGTH
+  );
+  if (short.length === 0) return;
+  const walk = (value: unknown): void => {
+    if (typeof value === 'string') {
+      if (value.length < MIN_NEEDLE_LENGTH) return;
+      if (encodes || short.some((text) => value.includes(text))) recordLogOnlyValue(secrets, value);
     } else if (Array.isArray(value)) value.forEach(walk);
     else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
   };

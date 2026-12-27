@@ -1,3 +1,4 @@
+import { maskHandlerText } from '../../../deployment/resource-secrets-scope.js';
 import type { CustomResourceProvider } from '../custom-resource-provider.js';
 import { resolvedResourceTimeoutMs, sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import type { InvocationResponse } from '@aws-sdk/client-lambda';
@@ -67,17 +68,14 @@ export async function getCustomResourceResponse(
     if (logTail !== undefined && hasHandlerLogOutput(logTail)) {
       this.logger.warn(
         `Backing function log tail for ${logicalId} (${operation}):\n` +
-          this.truncateReason(
-            mask === undefined ? logTail : mask(logTail),
-            CR_LOG_TAIL_WARN_MAX_CHARS
-          )
+          this.truncateReason(maskHandlerText(logTail, mask), CR_LOG_TAIL_WARN_MAX_CHARS)
       );
     }
     // Append only the constant hint, never matched output: the thrown message is persisted.
     const uploadRefused =
       carriesResponseUploadRefusal(errorPayload) || tailCarriesResponseUploadRefusal(logTail);
     throw new Error(
-      `Lambda function error (${lambdaResponse.FunctionError}): ${mask === undefined ? errorPayload : mask(errorPayload)}` +
+      `Lambda function error (${lambdaResponse.FunctionError}): ${maskHandlerText(errorPayload, mask)}` +
         (uploadRefused ? `\n${RESPONSE_UPLOAD_REFUSAL_HINT}` : '')
     );
   }

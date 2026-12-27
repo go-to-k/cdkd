@@ -1,7 +1,7 @@
 import type { FailureToDiagnose } from '../../diagnosis/target.js';
 import { outsideEnclosingDeadlines } from '../../resource-deadline.js';
 import type { DeployEngine } from '../../deploy-engine.js';
-import { stackSecretNameMasker } from '../masking.js';
+import { stackLogTextMasker } from '../masking.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 
@@ -27,7 +27,7 @@ export async function diagnoseBeforeRollback(
     const { diagnosed, end, omitted } = await outsideEnclosingDeadlines(() =>
       investigateFailures(failures, {
         region: engine.stackRegion,
-        mask: stackSecretNameMasker(engine.secretsRun, [inherited]),
+        mask: stackLogTextMasker(engine.secretsRun, [inherited]),
         budgetMs: DEPLOY_DIAGNOSIS_BUDGET_MS,
       })
     );

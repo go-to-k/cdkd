@@ -1,6 +1,6 @@
 import { type RecordedSecretValues, SECRET_MASK } from './pairs.js';
 import { sideSetOf, wholeStringLeavesOf, type WalkedContainers } from './mask-only.js';
-import { MIN_NEEDLE_LENGTH, maskMatchSpans, printingNeedles } from './rules.js';
+import { MIN_NEEDLE_LENGTH, maskMatchSpans, maskShortValues, printingNeedles } from './rules.js';
 import { type SecretMasker } from './mask-errors.js';
 import { boundParameterText } from '../../utils/parameter-types.js';
 
@@ -291,7 +291,8 @@ export function unionOfSecretBags(
  * cache is keyed on size.
  */
 export function createUnionSecretMasker(
-  bags: ReadonlyArray<RecordedSecretValues | undefined>
+  bags: ReadonlyArray<RecordedSecretValues | undefined>,
+  shortValues: 'where quoted' | 'whole text only' = 'where quoted'
 ): SecretMasker {
   const present = bags.filter((bag): bag is RecordedSecretValues => bag !== undefined);
   let stamp: string | undefined;
@@ -309,8 +310,22 @@ export function createUnionSecretMasker(
       stamp = now;
     }
     if (text !== '' && needles.has(text)) return SECRET_MASK;
-    return maskMatchSpans(text, scanned, SECRET_MASK);
+    const masked = maskMatchSpans(text, scanned, SECRET_MASK);
+    return shortValues === 'whole text only'
+      ? masked
+      : maskShortValues(masked, needles, 'quoted', SECRET_MASK);
   };
+}
+
+/** For text a custom resource handler wrote: it may name a short secret in a sentence. */
+export function maskFreestandingShortSecrets(
+  text: string,
+  bags: ReadonlyArray<RecordedSecretValues | undefined>
+): string {
+  const values = bags.flatMap((bag) =>
+    bag === undefined ? [] : [...bag.keys(), ...(logOnlyValuesOf.get(bag) ?? [])]
+  );
+  return maskShortValues(text, values, 'alone', SECRET_MASK);
 }
 
 /**

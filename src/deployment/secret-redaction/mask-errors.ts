@@ -1,12 +1,18 @@
 import { type RecordedSecretValues, SECRET_MASK } from './pairs.js';
 import { logOnlyValuesOf, hasMaskableValues } from './log-only.js';
-import { MIN_NEEDLE_LENGTH, maskMatchSpans, printingNeedles } from './rules.js';
+import { MIN_NEEDLE_LENGTH, maskMatchSpans, maskShortValues, printingNeedles } from './rules.js';
 
 /**
  * Unlike the persist path, substring-masks mask-only values too: a partial mask in a log or error
  * is harmless.
  */
 export function maskSecretsInText(text: string, secrets: RecordedSecretValues): string {
+  const values = [...secrets.keys(), ...(logOnlyValuesOf.get(secrets) ?? [])];
+  return maskShortValues(maskByValue(text, secrets), values, 'quoted', SECRET_MASK);
+}
+
+/** The part of `maskSecretsInText` that does not look at what surrounds a value. */
+function maskByValue(text: string, secrets: RecordedSecretValues): string {
   const logOnly = logOnlyValuesOf.get(secrets);
   const noLogOnly = logOnly === undefined || logOnly.size === 0;
   if (secrets.size === 0 && noLogOnly) return text;
@@ -297,11 +303,12 @@ export function maskSecretsInError<T>(
 
 /**
  * Per call: never cache on `this` (providers are singletons). Mask values before `JSON.stringify`,
- * as escaping defeats matching.
+ * as escaping defeats matching. A provider masks parts of a text and joins them, so this one leaves
+ * a short value inside a text to the masker that prints or stores the whole.
  */
 export type SecretMasker = (text: string) => string;
 
 /** No empty-bag short-circuit here: values added after binding must still be masked. */
 export function createSecretMasker(secrets: RecordedSecretValues): SecretMasker {
-  return (text: string) => maskSecretsInText(text, secrets);
+  return (text: string) => maskByValue(text, secrets);
 }

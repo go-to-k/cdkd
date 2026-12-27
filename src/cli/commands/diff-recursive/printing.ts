@@ -88,7 +88,9 @@ export function createDiffPrintingMasker(
     corpus = diffPrintingSecrets(present);
     maskCorpus = diffPrintingSecrets([...present, ...maskOnly]);
     const plain = createUnionSecretMasker([maskCorpus]);
-    masker = hasMaskableValues(maskCorpus) ? (text) => maskEncoded(plain(text), plain) : plain;
+    // A name read as base64 decodes to noise, where a short value stands by chance.
+    const decoded = createUnionSecretMasker([maskCorpus], 'whole text only');
+    masker = hasMaskableValues(maskCorpus) ? (text) => maskEncoded(plain(text), decoded) : plain;
     stamp = now;
   };
   return {
