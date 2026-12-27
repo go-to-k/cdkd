@@ -1,7 +1,11 @@
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { displayIdent } from '../../../utils/display-safe.js';
-import { boundParameterText, ssmTypeRefusal } from '../../../utils/parameter-types.js';
+import {
+  boundParameterText,
+  isSsmParameterType,
+  ssmTypeRefusal,
+} from '../../../utils/parameter-types.js';
 import { type Parameter } from '@aws-sdk/client-cloudformation';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -114,9 +118,7 @@ export function parameterValuesOf(parameters: readonly Parameter[]): Record<stri
   return out;
 }
 
-export function isSsmParameterType(type: unknown): boolean {
-  return typeof type === 'string' && type.startsWith('AWS::SSM::Parameter::Value<');
-}
+export { isSsmParameterType };
 
 function isSsmListParameterType(type: unknown): boolean {
   if (!isSsmParameterType(type)) return false;

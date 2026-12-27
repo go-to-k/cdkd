@@ -1397,6 +1397,7 @@
         "scrub-nested-child",
         "secret-derived-immutable-names",
         "ssm-generated-name-grant",
+        "ssm-typed-parameter-not-found",
         "template-rules"
       ],
       "signals": {
@@ -1494,6 +1495,9 @@
           "literal"
         ],
         "ssm-generated-name-grant": [
+          "literal"
+        ],
+        "ssm-typed-parameter-not-found": [
           "literal"
         ],
         "template-rules": [

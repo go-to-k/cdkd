@@ -38,6 +38,8 @@ STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 PARAM_PATH="/cdkd-integ-6380/topic-display-name"
 PARAM_VALUE="cdkd-6380-display-name"
 DYNAMIC_PATH="/cdkd-integ-8904/missing"
+# Must match MISSING_DEFAULT_PATH in lib/ssm-typed-parameter-not-found-stack.ts.
+MISSING_DEFAULT_PATH="/cdkd-integ-9468/missing-default"
 DEPLOY_LOG=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
@@ -240,12 +242,33 @@ for MODE in ssm secretsmanager; do
   echo "    OK: ${MODE}: the failure names ${DYNAMIC_PATH} and ${REGION}"
 done
 
+echo "==> Phase 2d: a parent passes ${PARAM_PATH} to a nested stack's SSM-typed parameter (#9468)"
+assert_gone "premise: ${MISSING_DEFAULT_PATH} exists" aws ssm get-parameter --name "${MISSING_DEFAULT_PATH}" --region "${REGION}"
+CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CHILD_TOPIC_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.outputs.ChildTopicArn // empty')"
+if [ -z "${CHILD_TOPIC_ARN}" ]; then
+  echo "FAIL: Phase 2d: no ChildTopicArn output recorded after the deploy" >&2
+  exit 1
+fi
+CHILD_DISPLAY_NAME="$(aws sns get-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --region "${REGION}" \
+  --query 'Attributes.DisplayName' --output text)"
+if [ "${CHILD_DISPLAY_NAME}" != "${PARAM_VALUE}" ]; then
+  echo "FAIL: Phase 2d: the child topic's DisplayName is '${CHILD_DISPLAY_NAME}', not the value '${PARAM_VALUE}' stored at the key the parent passed (#9468)" >&2
+  exit 1
+fi
+echo "    OK: the child topic's DisplayName is ${PARAM_VALUE}, read from the key the parent passed"
+CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
+echo "    OK: cdkd diff shows no change for the child"
+
 echo "==> Phase 3: destroy"
-node "${LOCAL_DIST}" destroy "${STACK}" \
+CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "topic ${TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 echo "    OK: topic is gone"
+assert_gone "child topic ${CHILD_TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --region "${REGION}"
+echo "    OK: child topic is gone"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: cdkd state removed"
 
@@ -258,4 +281,4 @@ s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "ssm-typed-paramete
 s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" "ssm-typed-parameter-not-found writer state teardown"
 
-echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903), under a computed name too (#8912); a missing dynamic reference names itself (#8904), all phases passed"
+echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903), under a computed name too (#8912); a missing dynamic reference names itself (#8904); a key a parent passes to a nested stack is read (#9468), all phases passed"

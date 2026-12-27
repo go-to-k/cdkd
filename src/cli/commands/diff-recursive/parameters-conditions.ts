@@ -263,18 +263,19 @@ export async function bindParametersAndConditions({
   const runWrittenParameters = new Set(
     Object.entries(declaredParameters)
       .filter(([name, definition]) => {
-        const { Type: type, Default: path } = (definition ?? {}) as unknown as Record<
+        const { Type: type, Default: declared } = (definition ?? {}) as unknown as Record<
           string,
           unknown
         >;
+        const supplied = Object.hasOwn(userParameters, name);
+        const path = supplied ? userParameters[name] : declared;
         return (
           typeof type === 'string' &&
           type.startsWith(SSM_VALUE_PARAMETER_PREFIX) &&
           typeof path === 'string' &&
-          !Object.hasOwn(userParameters, name) &&
           parentUnresolvedParameters?.has(name) !== true &&
           // CDK declares an unread BootstrapVersion in every stack; spare those the scan.
-          (referencedNames ??= collectReferencedParameterNames(template)).has(name) &&
+          (supplied || (referencedNames ??= collectReferencedParameterNames(template)).has(name)) &&
           mayWriteSsm?.(boundParameterText(path)) === true
         );
       })

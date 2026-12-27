@@ -2,7 +2,7 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { ResourceChange, ResourceState } from '../types/state.js';
 import { canonicalizeRegion } from '../utils/aws-partition.js';
-import { boundParameterText } from '../utils/parameter-types.js';
+import { boundParameterText, isSsmParameterType } from '../utils/parameter-types.js';
 import {
   mentionsDynamicReference,
   mentionsMask,
@@ -329,7 +329,7 @@ export function precedingLogicalIds(
   return found;
 }
 
-/** The template parameters whose SSM value this run writes, unless the caller supplies them. */
+/** The template parameters whose SSM value, at the supplied key or else the Default, this run writes. */
 export function ssmFedParameters(
   template: CloudFormationTemplate,
   supplied: Readonly<Record<string, unknown>> | undefined,
@@ -339,9 +339,13 @@ export function ssmFedParameters(
   const unknown = new Set<string>();
   if (lookup === undefined) return { previewed, unknown };
   for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
-    const { Type: type, Default: path } = (definition ?? {}) as unknown as Record<string, unknown>;
-    if (typeof type !== 'string' || !type.startsWith('AWS::SSM::Parameter::Value<')) continue;
-    if (typeof path !== 'string' || (supplied && Object.hasOwn(supplied, name))) continue;
+    const { Type: type, Default: declared } = (definition ?? {}) as unknown as Record<
+      string,
+      unknown
+    >;
+    if (!isSsmParameterType(type)) continue;
+    const path = supplied && Object.hasOwn(supplied, name) ? supplied[name] : declared;
+    if (typeof path !== 'string') continue;
     const write = lookup(boundParameterText(path), true);
     if (write === undefined) continue;
     previewed.add(name);

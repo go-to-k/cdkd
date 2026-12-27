@@ -493,11 +493,14 @@ describe('DeployEngine - a NoEcho SSM-typed parameter (go-to-k/cdkd#4043)', () =
 });
 
 describe('DeployEngine - an operator-supplied NoEcho SSM-typed value (go-to-k/cdkd#4043)', () => {
-  it('publishes a name spelling the SSM name, which the deploy binds without a lookup', async () => {
+  it('looks the supplied name up: a name spelling it publishes, one spelling the value is refused', async () => {
     const h = harness({ Secret: 'DbPassword', ResourceOnly: RESOURCE_ONLY });
     const template = templateOf(
       true,
-      { ByName: { Value: 'n', Export: { Name: 'exp-DbPasswordArn' } } },
+      {
+        ByName: { Value: 'n', Export: { Name: 'exp-DbPasswordArn' } },
+        ByValue: { Value: 'v', Export: { Name: 'exp-resolvedSsmSecret77' } },
+      },
       h.props
     );
     template.Parameters!['Secret'] = { Type: 'AWS::SSM::Parameter::Value<String>', NoEcho: true };
@@ -631,14 +634,15 @@ describe('noEchoParameterValueSeed - the export-name verdict seed (go-to-k/cdkd#
     expect(seeded('exp-lookedUpSecret1', seed)).toEqual(['lookedUpSecret1']);
   });
 
-  it('does not seed an operator-supplied SSM-typed value bound unresolved (it is still the SSM name)', () => {
+  it('seeds what an operator-supplied SSM-typed name looked up, never the name', () => {
     const seed = noEchoParameterValueSeed(
       { Pw: { NoEcho: true, Type: 'AWS::SSM::Parameter::Value<String>' } },
-      { Pw: 'DbPassword' },
+      { Pw: 'lookedUpSecret1' },
       undefined,
       { Pw: 'DbPassword' }
     );
     expect(seeded('exp-DbPasswordArn', seed)).toBeUndefined();
+    expect(seeded('exp-lookedUpSecret1', seed)).toEqual(['lookedUpSecret1']);
     // A non-SSM NoEcho value equal to its spelling is still seeded.
     const plain = noEchoParameterValueSeed(
       { Pw: { NoEcho: true, Type: 'String' } },

@@ -45,6 +45,9 @@ import {
   quotedRender,
 } from './support.js';
 
+// Not `isSsmParameterType`: a malformed `AWS::SSM::Parameter::Value` spelling is still read.
+const SSM_TYPE_PREFIX = 'AWS::SSM::Parameter::Value';
+
 export async function resolveParameters(
   resolver: IntrinsicFunctionResolver,
   template: CloudFormationTemplate,
@@ -96,6 +99,73 @@ export async function resolveParameters(
     if (padded !== undefined) padding.set(name, padded);
   };
 
+  const bindSsmParameter = async (
+    name: string,
+    paramDef: ParameterDefinition,
+    logDef: ParameterDefinition,
+    key: string,
+    source: 'supplied' | 'default'
+  ): Promise<void> => {
+    const ssmPath = boundParameterText(key);
+    resolver.logger.debug(
+      `Parameter ${maskInherited(name)}: resolving SSM parameter path ${maskInherited(ssmPath)}`
+    );
+    let resolved: string;
+    try {
+      const read = await resolver.resolveSSMParameter(ssmPath);
+      const refused = ssmTypeRefusal(read.type);
+      if (refused !== undefined && options?.asDeployed !== true) {
+        throw markNonRetryable(
+          new Error(
+            `SSM parameter ${maskInherited(ssmPath)} (the value of template parameter ` +
+              `${maskInherited(name)}) cannot be used. ${refused}. ` +
+              (read.type === 'SecureString'
+                ? `Read it with a {{resolve:ssm-secure:...}} reference in the property that ` +
+                  `needs it, or pass the value to a NoEcho parameter.`
+                : `Name a String or StringList parameter instead.`)
+          )
+        );
+      }
+      resolved = read.value;
+    } catch (error) {
+      // SSM reports a missing path as a message-less ParameterNotFound, so the path must be
+      // added here.
+      const failure = (error as { name?: unknown } | null)?.name;
+      if (failure !== 'ParameterNotFound' && failure !== 'ParameterVersionNotFound') {
+        throw error;
+      }
+      const region =
+        resolver.explicitRegion !== undefined
+          ? ` in region ${displaySafe(resolver.explicitRegion, { asciiOnly: true })}`
+          : '';
+      throw markNonRetryable(
+        new Error(
+          `SSM parameter ${maskInherited(ssmPath)} (the value of template parameter ` +
+            `${maskInherited(name)}) was not found${region}. Create it there, or fix ` +
+            (source === 'supplied'
+              ? `the key the parent stack passes in its Parameters.`
+              : `the path the stack reads (for example the name passed to ` +
+                `ssm.StringParameter.valueForStringParameter).`),
+          { cause: error }
+        )
+      );
+    }
+    const resolvedType = ssmResolvedValueType(paramDef.Type);
+    parameters[name] =
+      resolvedType === undefined
+        ? boundParameterText(resolved)
+        : resolver.coerceParameterValue(resolved, resolvedType);
+    noteTrim(name, resolved);
+    resolver.logger.debug(
+      `Parameter ${maskInherited(name)}: resolved SSM value ${logOperand(
+        resolver,
+        stringifyParameterForLog(logDef, resolved),
+        inheritedLogContext,
+        { render: maskInherited, parameter: { name, value: parameters[name] } }
+      )}`
+    );
+  };
+
   for (const [name, definition] of Object.entries(templateParameters)) {
     const paramDef = definition as ParameterDefinition;
 
@@ -111,25 +181,32 @@ export async function resolveParameters(
       const userValue = userParameters[name];
       if (userValue !== undefined) {
         refuseCoercedInheritedSecret(resolver, name, paramDef, userValue, inheritedSecrets);
-        parameters[name] = resolver.coerceParameterValue(userValue, paramDef.Type);
-        noteTrim(name, userValue);
+        const logDef =
+          options?.hidden?.has(name) === true ? { ...paramDef, NoEcho: true } : paramDef;
+        const ssmKey = paramDef.Type.startsWith(SSM_TYPE_PREFIX);
+        if (!ssmKey) {
+          parameters[name] = resolver.coerceParameterValue(userValue, paramDef.Type);
+          noteTrim(name, userValue);
+        }
         resolver.logger.debug(
           `Parameter ${maskInherited(name)}: using user-provided value ${logOperand(
             resolver,
             stringifyParameterForLog(
-              options?.hidden?.has(name) === true ? { ...paramDef, NoEcho: true } : paramDef,
+              logDef,
               maskValueLeaves(resolver, userValue, inheritedLogContext)
             ),
             inheritedLogContext,
             { render: maskInherited, parameter: { name, value: userValue } }
           )}`
         );
+        // CloudFormation reads the SSM parameter a supplied key names, referenced or not.
+        if (ssmKey) await bindSsmParameter(name, paramDef, logDef, userValue, 'supplied');
         continue;
       }
     }
 
     if ('Default' in paramDef) {
-      if (paramDef.Type.startsWith('AWS::SSM::Parameter::Value')) {
+      if (paramDef.Type.startsWith(SSM_TYPE_PREFIX)) {
         // Skip unreferenced SSM params: CDK's BootstrapVersion (used only in Rules) would
         // otherwise require `cdk bootstrap` in the target region.
         referencedNames ??= collectReferencedParameterNames(template);
@@ -139,62 +216,7 @@ export async function resolveParameters(
           );
           continue;
         }
-        const ssmPath = boundParameterText(String(paramDef.Default));
-        resolver.logger.debug(
-          `Parameter ${maskInherited(name)}: resolving SSM parameter path ${maskInherited(ssmPath)}`
-        );
-        let resolved: string;
-        try {
-          const read = await resolver.resolveSSMParameter(ssmPath);
-          const refused = ssmTypeRefusal(read.type);
-          if (refused !== undefined && options?.asDeployed !== true) {
-            throw markNonRetryable(
-              new Error(
-                `SSM parameter ${maskInherited(ssmPath)} (the value of template parameter ` +
-                  `${maskInherited(name)}) cannot be used. ${refused}. ` +
-                  (read.type === 'SecureString'
-                    ? `Read it with a {{resolve:ssm-secure:...}} reference in the property that ` +
-                      `needs it, or pass the value to a NoEcho parameter.`
-                    : `Name a String or StringList parameter instead.`)
-              )
-            );
-          }
-          resolved = read.value;
-        } catch (error) {
-          // SSM reports a missing path as a message-less ParameterNotFound, so the path must be
-          // added here.
-          const failure = (error as { name?: unknown } | null)?.name;
-          if (failure !== 'ParameterNotFound' && failure !== 'ParameterVersionNotFound') {
-            throw error;
-          }
-          const region =
-            resolver.explicitRegion !== undefined
-              ? ` in region ${displaySafe(resolver.explicitRegion, { asciiOnly: true })}`
-              : '';
-          throw markNonRetryable(
-            new Error(
-              `SSM parameter ${maskInherited(ssmPath)} (the value of template parameter ` +
-                `${maskInherited(name)}) was not found${region}. Create it there, or fix ` +
-                `the path the stack reads (for example the name passed to ` +
-                `ssm.StringParameter.valueForStringParameter).`,
-              { cause: error }
-            )
-          );
-        }
-        const resolvedType = ssmResolvedValueType(paramDef.Type);
-        parameters[name] =
-          resolvedType === undefined
-            ? boundParameterText(resolved)
-            : resolver.coerceParameterValue(resolved, resolvedType);
-        noteTrim(name, resolved);
-        resolver.logger.debug(
-          `Parameter ${maskInherited(name)}: resolved SSM value ${logOperand(
-            resolver,
-            stringifyParameterForLog(paramDef, resolved),
-            inheritedLogContext,
-            { render: maskInherited, parameter: { name, value: parameters[name] } }
-          )}`
-        );
+        await bindSsmParameter(name, paramDef, paramDef, String(paramDef.Default), 'default');
         continue;
       }
 
