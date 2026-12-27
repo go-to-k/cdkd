@@ -130,14 +130,14 @@ verify, clean up.
 
    - `cd tests/integration/<test-name>/`; `npm install` if no `node_modules`.
    - **If `verify.sh` exists**:
-     `AWS_REGION=us-east-1 STATE_BUCKET=<bucket> bash verify.sh` — steps 6/7 STILL
+     `AWS_REGION=<region> STATE_BUCKET=<bucket> bash verify.sh` — steps 6/7 STILL
      run after. Propagate its exit code; never swallow a failure.
    - **Otherwise** (standard flow):
-     - `node ../../../dist/cli.js synth --region us-east-1`
+     - `node ../../../dist/cli.js synth --region <region>`
      - **Multi-stack apps**: if synth lists more than one stack, pass `--all` to
        deploy and destroy (otherwise they fail with `Multiple stacks found`).
-     - `node ../../../dist/cli.js deploy [--all] [<extra-deploy-args>] --region us-east-1 --state-bucket <bucket> --verbose`
-     - `node ../../../dist/cli.js destroy [--all] --region us-east-1 --state-bucket <bucket> --force`
+     - `node ../../../dist/cli.js deploy [--all] [<extra-deploy-args>] --region <region> --state-bucket <bucket> --verbose`
+     - `node ../../../dist/cli.js destroy [--all] --region <region> --state-bucket <bucket> --force`
 
    **Never run it unwatched, and do not reach for `timeout`** — it is not in
    stock macOS (its absence is exit 127 in 0s, which reads as instant
