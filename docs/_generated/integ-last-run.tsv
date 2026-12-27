@@ -52,7 +52,7 @@ batch	2026-12-17T05:34:19Z	PASS	295	verify.sh	rc ok, orph clean; #8485 2d BestFi
 batch-jobdefinition-ref	2026-12-04T13:00:09Z	PASS	181	verify.sh	rc ok, orph clean
 bedrock-agentcore	2026-12-15T05:39:40Z	PASS	1052	verify.sh	us-west-2; Cloud Control gateway arm, runtime CREATE/UPDATE, clean destroy; 3 log groups, S3/ECR assets and dedicated state versions removed
 bench-ccapi	2026-11-29T12:53:47Z	PASS	87	standard	rc ok, orph clean; #7208 full sweep
-bench-cdk-sample	2026-12-27T13:54:36Z	PASS	1486	standard	PR 9494 at 3a5c32676: deploy+destroy ok, 0 errors, own bucket; 3 retained log groups deleted by hand
+bench-cdk-sample	2026-12-27T18:00:18Z	PASS	1484	standard	PR 9521 at 03cae1684: deploy+destroy ok, 0 errors; 3 log groups, 2 of them retained, deleted by hand
 bench-sdk	2026-11-29T13:02:27Z	PASS	38	standard	rc ok, orph clean; #7208 full sweep
 bootstrap-free-region	2026-12-21T17:28:37Z	PASS	95	verify.sh	367184c94 ca-central-1; rc ok, orph clean
 bucket-deployment	2026-12-18T10:49:43Z	PASS	80	verify.sh	#8599 sha 4d917fd6f; rc ok, orph clean
@@ -194,13 +194,13 @@ deletion-ordering-complex	2026-11-29T11:18:33Z	PASS	182	verify.sh	rc ok, orph cl
 deletion-policy-retain	2026-12-23T15:55:39Z	PASS	35	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 deletion-policy-snapshot-heavy	2026-12-23T11:34:58Z	PASS	1077	verify.sh	PR 9009 at 809cd23f1e; rc ok, orph clean; own bucket; new another-cluster arm
-depends-on-flip	2026-11-29T12:47:23Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
+depends-on-flip	2026-12-27T17:33:40Z	PASS	151	verify.sh	PR 9521 at 03cae1684: rc ok, orph clean; phases 5 and 6 new
 deploy-first-force-quit	2026-12-23T03:37:51Z	PASS	165	verify.sh	rc ok, orph clean, #8971
 deploy-force-quit-rollback	2026-12-25T08:35:29Z	PASS	285	verify.sh	rc ok, orph clean; #9279 lock step + SIGKILL arm lists the killed run UNKNOWN (#9293); own state bucket
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-destroy-failed-delete-keeps-dependencies	2026-12-01T18:59:05Z	PASS	80	verify.sh	rc ok, orph clean; #7540 DAG no-dispatch-after-failure
+destroy-failed-delete-keeps-dependencies	2026-12-27T17:34:52Z	PASS	88	verify.sh	PR 9521 at 03cae1684: rc ok, orph clean
 destroy-force-quit-inflight	2026-12-27T03:52:02Z	PASS	742	verify.sh	PR 9459 at db0b336638: 3/3 (last run PASS)
 destroy-interrupt	2026-12-25T05:11:00Z	PASS	1519	verify.sh	PR 9272: rc ok, orph clean; AWS held the Lambda ENIs ~19 min
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -517,13 +517,13 @@ logs-loggroup-fix-forward-orphan	2026-12-10T06:11:16Z	PASS	150	verify.sh	rc ok, 
 logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 sha ab2096ecc; 7/9 policy and 6/9 log group reads reordered, all clean; rc ok, orph clean (verify.sh asserts)
 lost-child-after-failed-deploy	2026-12-01T16:27:26Z	PASS	90	verify.sh	rc ok, orph clean (#7523, own bucket)
 macro-expansion	2026-11-29T12:54:32Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
-microservices	2026-12-27T13:30:59Z	PASS	68	standard	PR 9494 at 3a5c32676: deploy+destroy ok, 0 errors, own bucket
+microservices	2026-12-27T17:40:34Z	PASS	87	standard	PR 9521 at 03cae1684: deploy+destroy ok, 0 errors
 migrate-from-cfn	2026-12-20T15:59:31Z	PASS	371	verify.sh	isolated state bucket after concurrent export marker, 28 deleted, orph clean
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-12-24T02:03:55Z	PASS	80	verify.sh	#9072 us-east-1; rc 0, orph clean
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
-multi-resource	2026-12-27T13:31:21Z	PASS	90	standard	PR 9494 at 3a5c32676: deploy+destroy ok, 0 errors, own bucket
-multi-stack-deps	2026-12-27T13:30:59Z	PASS	69	standard	PR 9494 at 3a5c32676: deploy+destroy ok, 0 errors, own bucket
+multi-resource	2026-12-27T17:37:10Z	PASS	95	standard	PR 9521 at 03cae1684: deploy+destroy ok, 0 errors; 3 log groups its functions wrote deleted by hand
+multi-stack-deps	2026-12-27T17:39:05Z	PASS	112	standard	PR 9521 at 03cae1684: deploy+destroy ok, 0 errors
 neptune-cluster-port	2026-12-03T13:10:28Z	PASS	301	verify.sh	rc ok, orph clean (#7640 b3)
 neptune-fix-forward-orphan	2026-11-29T08:10:17Z	PASS	2287	verify.sh	rc ok, orph clean; #7208 full sweep
 neptune-restore	2026-11-29T09:01:26Z	PASS	1991	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -720,7 +720,7 @@ servicediscovery-http-namespace-update	2026-11-29T12:27:08Z	PASS	148	verify.sh	r
 servicediscovery-namespaces	2026-12-23T01:10:12Z	PASS	125	verify.sh	PR 8955 at 496e3071a: rc ok, orph clean
 ses-identity	2026-11-29T11:29:05Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep
 ses-receipt-rule-head	2026-12-23T14:13:57Z	PASS	341	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
-sg-circular-dependency	2026-12-23T14:34:04Z	PASS	526	verify.sh	PR 9015 at 1bd8125091: rc ok, orph clean
+sg-circular-dependency	2026-12-27T17:29:23Z	PASS	534	verify.sh	PR 9521 at 31da87d3b: rc ok, orph clean
 sg-ingress-secret-source	2026-11-29T20:15:47Z	PASS	121	verify.sh	#7330 2e217ae71 rc ok, orph clean
 sg-ingress-source-replacement	2026-12-27T04:44:55Z	PASS	129	verify.sh	PR 9453 at 3d977038a
 sg-rule-description-update	2026-12-27T04:44:55Z	PASS	191	verify.sh	PR 9453 at 3d977038a
