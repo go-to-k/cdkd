@@ -80,11 +80,13 @@ export function nestedRowParameterReadings(
   block: unknown,
   taken: Readonly<Record<string, boolean>> | undefined
 ): RowParameterReading[] | undefined {
-  if (block === undefined || isNoValue(block)) return [{}];
   // A branch only the resolver can read may be one the verdicts leave untaken.
-  const names =
-    nestedRowParametersByName(block) ??
-    (taken === undefined ? undefined : nestedRowParametersByName(block, taken));
+  for (let depth = 0, args = ifArgs(block); args && taken && Object.hasOwn(taken, args[0]);) {
+    block = taken[args[0]] ? args[1] : args[2];
+    args = ++depth > 64 ? undefined : ifArgs(block);
+  }
+  if (block === undefined || isNoValue(block)) return [{}];
+  const names = nestedRowParametersByName(block);
   if (names === undefined) return undefined;
   const open = new Set<string>();
   for (const node of Object.values(names)) conditionsIn(node, taken, open, 0);

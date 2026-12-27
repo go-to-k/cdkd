@@ -70,7 +70,7 @@ function passesSsmKey(
   );
 }
 
-/** Marks the rows run only for an SSM-typed key, so what is shown and warned names that cause. */
+/** Marks the rows an SSM-typed key runs and no other check forces, so what is shown names that cause. */
 export function markSsmKeyChildRuns(
   changes: ReadonlyMap<string, ResourceChange>,
   ssmKeyRows: ReadonlySet<string> | undefined,
@@ -79,9 +79,7 @@ export function markSsmKeyChildRuns(
   for (const logicalId of ssmKeyRows ?? []) {
     const change = changes.get(logicalId);
     if (otherwiseForced.has(logicalId) || change?.nestedChildHeal !== true) continue;
-    // A row whose properties change runs anyway, and is shown as any other update.
-    if ((change.propertyChanges?.length ?? 0) > 0) delete change.nestedChildHeal;
-    else change.nestedChildSsmKey = true;
+    change.nestedChildSsmKey = true;
   }
 }
 

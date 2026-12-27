@@ -100,5 +100,7 @@ describe('nestedRowParameterReadings', () => {
       JSON.stringify({ P: KEY }),
     ]);
     expect(nestedRowParameterReadings(block, {})).toBeUndefined();
+    const none = ifOf('A', NO, { 'Fn::Select': [0, [{ P: KEY }]] });
+    expect(nestedRowParameterReadings(none, { A: true })).toEqual([{}]);
   });
 });

@@ -183,7 +183,7 @@ describe('a row passing an SSM-typed key, shown with another cause', () => {
   const rootChanges = (json: string): Array<Record<string, unknown>> =>
     (JSON.parse(json) as { changes: Array<Record<string, unknown>> }).changes;
 
-  it('whose own properties change: shown as any other update', async () => {
+  it('whose own properties change: still run, and labelled by its key', async () => {
     const w = new World();
     store.set('/app/other', 'stored-other');
     expect(await w.deploy(ROUTES['a literal key']!(w))).toBeUndefined();
@@ -191,10 +191,9 @@ describe('a row passing an SSM-typed key, shown with another cause', () => {
     const { json, text } = await w.diff(changed);
     const row = rootChanges(json).find((c) => c['logicalId'] === 'C');
     expect(row?.['changeType']).toBe('UPDATE');
-    expect(row).not.toHaveProperty('nestedChildHeal');
-    expect(row).not.toHaveProperty('nestedChildSsmKey');
+    expect(row?.['nestedChildSsmKey']).toBe(true);
     expect(text).not.toContain('correct a resource below it');
-    expect(text).not.toContain('it passes a key to an SSM-typed parameter');
+    expect(text).toContain('it passes a key to an SSM-typed parameter');
     expect(await w.deploy(changed)).toBeUndefined();
     expect(display(w)).toBe('stored-other');
   });
