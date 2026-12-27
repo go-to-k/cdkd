@@ -37,6 +37,23 @@ vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => {
   };
 });
 
+/** What each diff pass (today's, the earlier cdkd's, the untrimmed one) hands the child. */
+const handed = vi.hoisted(() => [] as Array<Record<string, unknown>>);
+vi.mock('../../../src/cli/commands/diff-recursive/child-parameters.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/cli/commands/diff-recursive/child-parameters.js')>();
+  return {
+    ...actual,
+    resolveChildStackParameters: async (
+      ...args: Parameters<typeof actual.resolveChildStackParameters>
+    ) => {
+      const passed = await actual.resolveChildStackParameters(...args);
+      handed.push(passed);
+      return passed;
+    },
+  };
+});
+
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { coerceResolvedProperties } from '../../../src/deployment/deploy-engine/coerce-resolved.js';
 import { extractParameters } from '../../../src/provisioning/providers/nested-stack/template.js';
@@ -163,7 +180,12 @@ beforeAll(() => {
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 /** `cdkd diff --recursive` of a fresh tree: the child creates `Given` only if C is the text. */
-async function diffRoute(t: CloudFormationTemplate, spelling: string): Promise<boolean> {
+async function diffRoute(
+  t: CloudFormationTemplate,
+  spelling: string,
+  inputs: { parameters?: Record<string, unknown>; earlier?: { parameters: Record<string, unknown> } } = {}
+): Promise<boolean> {
+  handed.length = 0;
   writeFileSync(
     join(dir, 'child.json'),
     JSON.stringify({
@@ -188,6 +210,7 @@ async function diffRoute(t: CloudFormationTemplate, spelling: string): Promise<b
     stateBackend: { getState: async () => null } as unknown as S3StateBackend,
     diffCalculator: new DiffCalculator(),
     isNestedChild: false,
+    ...inputs,
   });
   const child = root.children.find((c: DiffTreeNode) => c.stackName === 'Parent~Child');
   expect(child).toBeDefined();
@@ -250,6 +273,19 @@ describe('every route hands a nested stack a Number parameter as the text it was
 
   it.each(cases)('diff --recursive: $spelling via $shape', async ({ spelling, row }) => {
     expect(await diffRoute(parentTemplate(spelling, row), spelling)).toBe(true);
+  });
+
+  it.each(SPELLINGS)("diff's earlier-cdkd pass hands the text the earlier run was given: %s", async (spelling) => {
+    const t = parentTemplate('2', ROW_SHAPES['ref']);
+    await diffRoute(t, '2', { parameters: { N: '2' }, earlier: { parameters: { N: spelling } } });
+    expect(handed.map((passed) => passed['C'])).toEqual(['2', spelling]);
+  });
+
+  it("diff's untrimmed pass hands today's text, as an untrimmed deploy passes no Number", async () => {
+    const t = parentTemplate('2', ROW_SHAPES['ref']);
+    expect(await diffRoute(t, '1.50', { parameters: { N: ' 1.50 ' } })).toBe(true);
+    expect(handed.length).toBeGreaterThan(1);
+    expect(handed.map((passed) => passed['C'])).toEqual(handed.map(() => '1.50'));
   });
 
   it.each(cases)('scrub of the parent: $spelling via $shape', async ({ spelling, row }) => {

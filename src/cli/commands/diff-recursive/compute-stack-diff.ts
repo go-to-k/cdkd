@@ -65,7 +65,7 @@ import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
 import { asLoadedOf, comparedAroundPadding, macPaddingOf, reuseOf } from './untrimmed-binding.js';
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
-import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
+import type { BoundForChildren, StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
 import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
@@ -115,7 +115,7 @@ import { templatesMayWriteSsm } from './run-written-ssm.js';
 import { ssmReadersOf, ssmWritesOf } from './ssm-readers.js';
 import { noteNoEchoMoves, noteUnchangedNoEchoReaders } from './noecho-notes.js';
 
-type BoundInputs = Awaited<ReturnType<typeof bindParametersAndConditions>>;
+type BoundInputs = Awaited<ReturnType<typeof bindParametersAndConditions>> & BoundForChildren;
 
 export async function computeStackDiff(
   loadedState: StackState,
@@ -254,7 +254,7 @@ async function stackDiffOf(
       mayWriteSsm,
       ...(asGiven && { asGiven }),
       ...(reuse && { reuse }),
-    });
+    }).then((bound) => ({ ...bound, numberText: numberParameterText(template, values, asGiven) }));
   const {
     refusals: bindingRefusals,
     mergedParameters,
@@ -268,6 +268,7 @@ async function stackDiffOf(
     unsettledConditions,
     padded,
     padding,
+    numberText,
   } = asEarlier ?? (await bindWith(options.parameters));
 
   const ssmFed = ssmFedParameters(template, parameters, previewedSsm);
@@ -312,7 +313,6 @@ async function stackDiffOf(
     template,
     { parameters, conditions, unknown: stillUnknown, asGiven: asEarlier !== undefined }
   );
-  const numberText = scalarConversion.parameterText ?? new Map<string, string>();
   recordNoEchoParameterNeedles(template, mergedParameters, diffSecrets, splitPieces);
   // Judge with this pre-walk copy: the resolver later adds `Fn::Split` fragments to `diffSecrets`,
   // which would over-mask.
@@ -469,13 +469,7 @@ async function stackDiffOf(
   );
   const untrimmedBinding =
     asEarlier === undefined && (padded || options.untrimmed !== undefined)
-      ? once(() =>
-          withLogMuted(() => bindWith(untrimmedParameters, false, true, reuse)).then((bound) => ({
-            ...bound,
-            // An untrimmed run hands a nested stack no Number, so the child keeps today's text.
-            numberText,
-          }))
-        )
+      ? once(() => withLogMuted(() => bindWith(untrimmedParameters, false, true, reuse)))
       : undefined;
   // What an earlier cdkd sent was built from the untrimmed texts.
   const asBound = untrimmedBinding && (await untrimmedBinding()).mergedParameters;
@@ -509,13 +503,9 @@ async function stackDiffOf(
     asEarlier === undefined &&
     (options.earlier !== undefined ||
       valueMentionsDynamicReference([mergedParameters, effectiveTemplate.Mappings]))
-      ? once(() => {
-          const given = options.earlier?.parameters ?? parameters;
-          return withLogMuted(() => bindWith(given, false, true)).then((bound) => ({
-            ...bound,
-            numberText: numberParameterText(template, given, true),
-          }));
-        })
+      ? once(() =>
+          withLogMuted(() => bindWith(options.earlier?.parameters ?? parameters, false, true))
+        )
       : undefined;
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;

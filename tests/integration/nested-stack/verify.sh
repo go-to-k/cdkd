@@ -53,6 +53,8 @@ CHILD_KEY="cdkd/${CHILD_STACK}/${REGION}/state.json"
 COND_STACK="${STACK}~CondChild"
 COND_KEY="cdkd/${COND_STACK}/${REGION}/state.json"
 COND_SECRET="pw-secret-9474-x7"
+NUM_STACK="${STACK}~NumChild"
+NUM_KEY="cdkd/${NUM_STACK}/${REGION}/state.json"
 PROBE_KEY="cdkd-1777-probe.txt"
 
 CHILD_BUCKET=""
@@ -81,6 +83,8 @@ cleanup() {
     node "${LOCAL_DIST}" state destroy "${CHILD_STACK}" \
       --state-bucket "${BUCKET:-}" --region "${REGION}" --yes
     node "${LOCAL_DIST}" state destroy "${COND_STACK}" \
+      --state-bucket "${BUCKET:-}" --region "${REGION}" --yes
+    node "${LOCAL_DIST}" state destroy "${NUM_STACK}" \
       --state-bucket "${BUCKET:-}" --region "${REGION}" --yes
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${BUCKET:-}" --region "${REGION}" --yes
@@ -114,6 +118,33 @@ if [ -z "${CHILD_BUCKET}" ]; then
   exit 1
 fi
 echo "PASS: child bucket resolved from child state: ${CHILD_BUCKET}"
+
+echo "=== Phase A0: a Number parameter given 1.50 reaches the child as 1.50 (go-to-k/cdkd#9385) ==="
+num_state="$(aws s3 cp "s3://${BUCKET}/${NUM_KEY}" - --region "${REGION}")"
+GIVEN_NAME="$(printf '%s' "${num_state}" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["resources"].get("Given9385", {}).get("physicalId", ""))
+')"
+if [ -z "${GIVEN_NAME}" ]; then
+  echo "FAIL: the deploy did not create ${NUM_STACK}'s Given9385, so its N was not 1.50" >&2
+  exit 1
+fi
+echo "PASS: the deploy handed ${NUM_STACK} the text 1.50"
+set +e
+num_diff="$(node "${LOCAL_DIST}" diff "${STACK}" --recursive \
+  --region "${REGION}" --state-bucket "${BUCKET}" 2>&1 | strip_ansi)"
+num_diff_rc=$?
+set -e
+printf '%s\n' "${num_diff}"
+if [ "${num_diff_rc}" -ne 0 ]; then
+  echo "FAIL: cdkd diff --recursive exited ${num_diff_rc} on the unchanged tree" >&2
+  exit 1
+fi
+if grep -qF "Given9385" <<<"${num_diff}"; then
+  echo "FAIL: the diff shows a change to ${NUM_STACK}'s Given9385: it handed the child 1.5, not 1.50" >&2
+  exit 1
+fi
+echo "PASS: cdkd diff --recursive hands ${NUM_STACK} 1.50 too: Given9385 unchanged"
 
 echo "=== Phase A1: a whole-block Fn::If Parameters (go-to-k/cdkd#9474) ==="
 cond_state="$(aws s3 cp "s3://${BUCKET}/${COND_KEY}" - --region "${REGION}")"
@@ -377,6 +408,10 @@ assert_gone "${COND_STACK}'s SSM parameter ${FROM_P_NAME} survived the destroy" 
   aws ssm get-parameter --name "${FROM_P_NAME}" --region "${REGION}"
 assert_gone "${COND_STACK}'s SSM parameter ${FROM_Q_NAME} survived the destroy" \
   aws ssm get-parameter --name "${FROM_Q_NAME}" --region "${REGION}"
+assert_gone "${NUM_STACK} state.json survived a CLEAN destroy" \
+  aws s3api head-object --bucket "${BUCKET}" --key "${NUM_KEY}" --region "${REGION}"
+assert_gone "${NUM_STACK}'s SSM parameter ${GIVEN_NAME} survived the destroy" \
+  aws ssm get-parameter --name "${GIVEN_NAME}" --region "${REGION}"
 assert_gone "child bucket ${CHILD_BUCKET} still exists after destroy" \
   aws s3api head-bucket --bucket "${CHILD_BUCKET}" --region "${REGION}"
 echo "PASS: both state files and the child bucket are gone after the clean destroy"

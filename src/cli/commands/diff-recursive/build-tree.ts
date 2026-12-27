@@ -734,7 +734,8 @@ export async function buildDiffTree(args: {
             undefined,
             asEarlier,
             previewedSsm,
-            bound.numberText
+            // An untrimmed deploy hands a nested stack no Number: the child keeps today's text.
+            asEarlier ? bound.numberText : numberText
           )
         );
         return {

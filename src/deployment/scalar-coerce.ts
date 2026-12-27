@@ -67,7 +67,12 @@ export function nestedStackNumberTexts(
 
 /** A parameter may be named `__proto__`. */
 function setOwn(record: Record<string, unknown>, name: string, value: unknown): void {
-  Object.defineProperty(record, name, { value, enumerable: true, writable: true, configurable: true });
+  Object.defineProperty(record, name, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
 }
 
 function withNestedStackParameterText(
