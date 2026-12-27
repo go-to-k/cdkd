@@ -217,6 +217,7 @@ describe('the warnings of the deploy checks', () => {
       'preview-record-heals.ts': 1,
       // A suspect still in AWS: the deploy keeps its record and checks it again, refusing nothing.
       'unsettled-suspects.ts': 1,
+      'untrimmed-binding.ts': 1,
     });
   });
 });

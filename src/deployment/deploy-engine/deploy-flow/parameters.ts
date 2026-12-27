@@ -33,6 +33,7 @@ import {
   passedSecretParametersOf,
 } from '../../noecho-value-macs.js';
 import { textForm } from '../../encoded-reference-text.js';
+import { type Padding, paddedBindingsOf } from '../../untrimmed-bindings.js';
 
 export async function resolveDeployParameters(
   engine: DeployEngine,
@@ -208,6 +209,7 @@ export function setUpRunValueMacs(
     inheritedNoEcho: engine.noEchoRun.inheritedNoEchoParameters,
     nestedChild: engine.options.parentStackInfo !== undefined,
   });
+  const padding = untrimmedTextsOf(engine, parameterValues);
   engine.noEchoRun.noEchoMacs = createNoEchoValueMacs({
     template,
     parameterValues,
@@ -219,6 +221,7 @@ export function setUpRunValueMacs(
       )
     ),
     passedSecret: engine.noEchoRun.passedSecretParameters,
+    untrimmed: padding,
     stackName,
     region: engine.stackRegion,
     stackInstanceId: () => currentState.stackInstanceId,
@@ -227,6 +230,13 @@ export function setUpRunValueMacs(
   engine.noEchoRun.passedTextMacs = async (names) => {
     const passed = engine.options.passedParameterTexts ?? new Map<string, unknown>();
     const texts = await passedReferenceTexts(passed, names, template);
+    // An earlier cdkd handed the text down untrimmed.
+    for (const [name, text] of texts) {
+      const around = padding.get(name);
+      if (around !== undefined && typeof text === 'string') {
+        texts.set(name, `${around.lead}${text}${around.trail}`);
+      }
+    }
     return texts.size === 0
       ? undefined
       : noEchoMacsOfTexts(texts, {
@@ -236,6 +246,25 @@ export function setUpRunValueMacs(
           logger: engine.logger,
         });
   };
+}
+
+/** The whitespace an untrimmed binding kept around each value it gives otherwise. */
+function untrimmedTextsOf(
+  engine: DeployEngine,
+  parameterValues: Record<string, unknown>
+): Map<string, Padding> {
+  const padding = new Map(paddedBindingsOf(parameterValues) ?? []);
+  const passed = engine.options.untrimmed?.parameters ?? {};
+  for (const [name, given] of Object.entries(passed)) {
+    const bound = Object.hasOwn(parameterValues, name) ? parameterValues[name] : undefined;
+    if (typeof bound !== 'string' || bound === '' || given === bound) continue;
+    const at = given.indexOf(bound);
+    const lead = at === -1 ? undefined : given.slice(0, at);
+    const trail = at === -1 ? undefined : given.slice(at + bound.length);
+    if (lead === undefined || trail === undefined || /[^\t\n\r ]/.test(lead + trail)) continue;
+    padding.set(name, { lead, trail });
+  }
+  return padding;
 }
 
 /** What an earlier parent handed down for `names`: the text of a reference, not its value. */

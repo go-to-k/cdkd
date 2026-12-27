@@ -280,6 +280,7 @@ export function noEchoValueMacsOf(record: unknown): Map<string, Map<string, stri
 }
 
 const SENT_TEXT = 'cdkd:text:';
+const UNTRIMMED = 'cdkd:untrimmed:';
 
 /**
  * `current` with the MAC of the text in place of the value's, for each parameter whose text the
@@ -337,9 +338,15 @@ export function noEchoMacVerdict(
     const before = parseNoEchoMac(recorded.get(parameter));
     const now = current.get(parameter);
     if (before === undefined || now === undefined || before.keyArn !== now.keyArn) return 'none';
-    if (before.mac.length !== now.mac.length || !timingSafeEqual(before.mac, now.mac)) {
-      differs = true;
-    }
+    // A record an earlier cdkd wrote holds the MAC of the value it bound untrimmed.
+    const same = [now, current.get(`${UNTRIMMED}${parameter}`)].some(
+      (mac) =>
+        mac !== undefined &&
+        mac.keyArn === before.keyArn &&
+        before.mac.length === mac.mac.length &&
+        timingSafeEqual(before.mac, mac.mac)
+    );
+    if (!same) differs = true;
   }
   return differs ? 'changed' : 'confirmed';
 }
@@ -378,6 +385,8 @@ export interface NoEchoValueMacsOptions {
   heldTexts?: ReadonlyMap<string, unknown>;
   /** The same for parameters a parent passes, whose earlier MACs are made only where asked for. */
   passedTexts?: ReadonlyMap<string, unknown>;
+  /** The whitespace every cdkd before #9422 kept around a value: a record may hold that MAC. */
+  untrimmed?: ReadonlyMap<string, { lead: string; trail: string }>;
   logger: { debug(message: string): void; info(message: string): void };
   client?: () => NoEchoMacClient;
   ensureKey?: () => Promise<{ status: NoEchoMacKeyStatus; keyArn?: string }>;
@@ -453,6 +462,17 @@ export class NoEchoValueMacs {
       if (message !== undefined) messages.push([name, message]);
       const text = held ? noEchoMacMessage(binding, name, value) : undefined;
       if (text !== undefined) messages.push([`${SENT_TEXT}${name}`, text]);
+      const padding = this.options.untrimmed?.get(name);
+      const untrimmed =
+        padding === undefined || typeof value !== 'string'
+          ? undefined
+          : noEchoMacMessage(
+              binding,
+              name,
+              `${padding.lead}${value}${padding.trail}`,
+              held || passed
+            );
+      if (untrimmed !== undefined) messages.push([`${UNTRIMMED}${name}`, untrimmed]);
     }
     if (messages.length === 0) return undefined;
     let failure = await this.attempt(NOECHO_MAC_KEY_ALIAS, messages);
@@ -591,6 +611,7 @@ export function createNoEchoValueMacs(args: {
   heldTexts?: ReadonlyMap<string, unknown>;
   passedTexts?: ReadonlyMap<string, unknown>;
   passedSecret?: ReadonlySet<string>;
+  untrimmed?: ReadonlyMap<string, { lead: string; trail: string }>;
   stackName: string;
   region: string;
   stackInstanceId: () => string | undefined;
@@ -613,6 +634,7 @@ export function createNoEchoValueMacs(args: {
     parameters,
     ...(args.heldTexts !== undefined && { heldTexts: args.heldTexts }),
     ...(args.passedTexts !== undefined && { passedTexts: args.passedTexts }),
+    ...(args.untrimmed !== undefined && args.untrimmed.size > 0 && { untrimmed: args.untrimmed }),
     logger: args.logger,
     ...(args.client !== undefined && { client: args.client }),
     ...(args.purpose !== undefined && { purpose: args.purpose }),

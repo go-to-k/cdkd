@@ -1,3 +1,7 @@
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { sameAroundPadding } from '../../padded-comparison.js';
+import { isDeepStrictEqual } from 'node:util';
+import { withLogMuted } from '../../../utils/log-mute.js';
 import { collectSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { maskCreateOnlyCredentialOutputs } from '../../secret-redaction/create-only-credential-copies.js';
@@ -178,8 +182,15 @@ export async function resolveOutputs(
         if (resolved === undefined && deps.options.strictGetAtt) {
           throw markNonRetryable(new Error('the value resolved to nothing'));
         }
-        outputs[outputKey] = resolved;
-        noteComposedSources(resolved, outputsPassSecrets);
+        outputs[outputKey] = await keptAsBound(
+          deps,
+          output.Value,
+          resolved,
+          storedOutputs?.[outputKey],
+          resources,
+          stackName
+        );
+        noteComposedSources(outputs[outputKey], outputsPassSecrets);
       } catch (error) {
         handleOutputResolutionFailure(
           deps,
@@ -406,4 +417,35 @@ function seedOnlyAliasRefusal(
       verdict.noEchoOnly
     );
   };
+}
+
+/**
+ * The recorded output where it is what an untrimmed binding of the parameters gives: the template
+ * did not change, so neither does the output (go-to-k/cdkd#9422).
+ */
+async function keptAsBound(
+  deps: OutputsDeps,
+  node: unknown,
+  resolved: unknown,
+  stored: unknown,
+  resources: Record<string, ResourceState>,
+  stackName: string
+): Promise<unknown> {
+  // A mask carries no padding: the recorded form holds nothing to keep.
+  if (deps.untrimmed === undefined || stored === undefined || holdsMaskLeaf(stored))
+    return resolved;
+  if (isDeepStrictEqual(stored, resolved)) return resolved;
+  const untrimmed = (asRecorded?: true): Promise<unknown> =>
+    withLogMuted(() =>
+      deps.untrimmed!(structuredClone(node), resources, stackName, asRecorded)
+    ).catch(() => undefined);
+  // A value the untrimmed binding happens to give can also be a real change: it must differ from
+  // today's only by whitespace.
+  const raw = await untrimmed();
+  if (raw === undefined || !sameAroundPadding(raw, resolved)) return resolved;
+  // State records a secret as its reference's text: that spelling is compared too.
+  if (isDeepStrictEqual(raw, stored) || isDeepStrictEqual(await untrimmed(true), stored)) {
+    return stored;
+  }
+  return resolved;
 }

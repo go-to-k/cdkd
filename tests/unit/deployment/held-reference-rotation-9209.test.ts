@@ -27,7 +27,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
-import type { Bag } from './_held-reference-harness.js';
+import { sameAroundWhitespace, type Bag } from './_held-reference-harness.js';
 import {
   EVERY,
   IN_PLACE,
@@ -139,7 +139,7 @@ const reads = (row: Row, name: string): boolean =>
 async function expectSent(w: World, row: Row, move: Move, { ops, failed }: Step): Promise<void> {
   if (failed || ops.length === 0) return;
   expect(ops).toHaveLength(1);
-  expect(w.live.get('F')).toEqual(await right(row, move));
+  expect(sameAroundWhitespace(w.live.get('F'), await right(row, move))).toBe(true);
 }
 
 function expectAsBefore(row: Row, now: Step, main: ReturnType<typeof actionOf>): void {

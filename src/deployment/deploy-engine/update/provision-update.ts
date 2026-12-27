@@ -10,11 +10,7 @@ import { recreateDirectionFor } from '../routing.js';
 import { replaceResourceIdsFor } from '../../replace-resource-targets.js';
 import { refuseUpdateRedactedReads } from './redacted-read-refusal.js';
 import { createOnlySameSecret, createOnlyUnconfirmed } from './create-only-messages.js';
-import {
-  ceilingVerdict,
-  referenceTextReader,
-  settleParameterKeys,
-} from './settle-parameter-keys.js';
+import { ceilingVerdict, settleParameterKeys } from './settle-parameter-keys.js';
 import { refuseUnaddressableUpdate } from './unaddressable-refusal.js';
 import { takeCurrentVersions } from '../../same-content-versions.js';
 import {
@@ -38,6 +34,7 @@ import {
   keyOrderFreeJson,
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
+import { liveHoldsSentTextOf } from '../earlier-run.js';
 import {
   maskedPropertyFingerprint,
   maskedPropertyFingerprintsOf,
@@ -392,11 +389,20 @@ export async function provisionUpdate(
   // Never sent, so keep the previous NoEcho MAC: each MAC must describe what was last sent.
   const keepMac = keptNoEchoMacSink(engine, logicalId, parameterCreateOnlyPaths);
   for (const key of parameterCreateOnlyPaths) keepMac(key);
-  const liveHoldsReferenceText = referenceTextReader(engine, {
-    stateResources,
+  /** Whether AWS holds what an earlier cdkd sent for today's template: a reference as text. */
+  const liveHoldsReferenceText = liveHoldsSentTextOf(engine.earlier, {
+    resources: stateResources,
     stackName,
     desiredProps,
     resolved,
+    untrimmed: engine.untrimmed,
+  });
+  const liveHoldsUntrimmedValue = liveHoldsSentTextOf(undefined, {
+    resources: stateResources,
+    stackName,
+    desiredProps,
+    resolved,
+    untrimmed: engine.untrimmed,
   });
   const createOnlyInputs = {
     engine,
@@ -675,6 +681,7 @@ export async function provisionUpdate(
     warnWitnessReplacement,
     heldKeys,
     liveHoldsReferenceText,
+    liveHoldsUntrimmedValue,
     provenChangedAt,
     createOnlyInputs,
     staleCoordinates,

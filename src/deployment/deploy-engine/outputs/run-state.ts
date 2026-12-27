@@ -1,3 +1,4 @@
+import type { ResourceState } from '../../../types/state.js';
 import type { Logger } from '../../../types/config.js';
 import type { DeployEngineOptions } from '../options.js';
 import type { BuildResolverContextFn } from '../resolver-context.js';
@@ -12,6 +13,13 @@ export interface OutputsDeps {
   resolver: Pick<IntrinsicFunctionResolver, 'resolve'>;
   buildResolverContext: BuildResolverContextFn;
   noEchoPositionSources: NoEchoPositionSourcesFn;
+  /** What a binding that kept each parameter's text untrimmed gives for `node`, where one did. */
+  untrimmed?: (
+    node: unknown,
+    resources: Record<string, ResourceState>,
+    stackName: string,
+    asRecorded?: true
+  ) => Promise<unknown>;
 }
 
 /** Replaced per deploy(), never module-global (--stack-concurrency runs several engines). */

@@ -32,6 +32,7 @@ import {
   withCutParameters,
 } from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 import { earlierOptionsOf } from '../../../deployment/deploy-engine/earlier-run.js';
+import { untrimmedOptionsOf } from '../../../deployment/deploy-engine/untrimmed-run.js';
 import { passedHeldTextsOf } from '../../../deployment/held-noecho-references.js';
 import {
   markStackBoundary,
@@ -90,6 +91,7 @@ export async function runChildDeploy(
       passedNoEchoParameters: passedNoEchoParametersOf(inheritedSecrets),
       passedHeldTexts: passedHeldTextsOf(inheritedSecrets),
       earlier: earlierOptionsOf(inheritedSecrets),
+      untrimmed: untrimmedOptionsOf(inheritedSecrets),
       inheritedProducerRegions: getCurrentProducerRegions(),
       stackTags,
       onApprovalSettled: getNestedApprovalRelease(),

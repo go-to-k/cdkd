@@ -3,6 +3,7 @@ import { comparedBefore } from '../../earlier-comparison.js';
 import { readsMovedNestedOutput } from '../producer-moves.js';
 import { noteReadMoved } from '../owed-readers.js';
 import { passEarlierValues } from '../earlier-run.js';
+import { passUntrimmedValues } from '../untrimmed-run.js';
 import { passHeldTexts } from '../held-noecho.js';
 import {
   holdsMaskLeaf,
@@ -511,6 +512,7 @@ export async function resolveUpdateInputs(
     );
     await passHeldTexts(engine, updateSecrets, desiredProps['Parameters'], context);
     await passEarlierValues(engine, updateSecrets, desiredProps, stateResources, stackName);
+    await passUntrimmedValues(engine, updateSecrets, desiredProps, stateResources, stackName);
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
     const classes = await classifyPassedParameters(desiredProps['Parameters'], fingerprintSources);

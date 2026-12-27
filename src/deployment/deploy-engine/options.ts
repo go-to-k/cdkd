@@ -93,6 +93,9 @@ export interface DeployEngineOptions {
   /** What an earlier cdkd would have handed this nested stack. Always overwritten for a child. */
   earlier?: import('./earlier-run.js').EarlierOptions | undefined;
 
+  /** What an untrimmed parent would have handed this nested stack. Always overwritten for a child. */
+  untrimmed?: import('./untrimmed-run.js').UntrimmedOptions | undefined;
+
   inheritedProducerRegions?: (() => ProducerRegionEvidence) | undefined;
 
   onCurrentStateLoaded?: (stackName: string, state: StackState | undefined) => Promise<void>;

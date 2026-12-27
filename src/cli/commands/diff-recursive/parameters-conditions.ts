@@ -2,6 +2,7 @@ import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { invalidGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { boundParameterText } from '../../../utils/parameter-types.js';
+import { type Padding, paddedBindingsOf } from '../../../deployment/untrimmed-bindings.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -168,10 +169,12 @@ function gatedOn(template: CloudFormationTemplate, conditions: ReadonlySet<strin
  * Must match state's shape (list types hold an array of `{{resolve:}}` strings); ask the real
  * coercion, not the type name.
  */
-function tokenValueForComparison(token: unknown, declaredType: string | undefined): unknown {
+/** @internal */
+export function tokenValueForComparison(token: unknown, declaredType: string | undefined): unknown {
   if (typeof token !== 'string' || declaredType === undefined) return token;
   const coerced = coerceParameterTypedValue(token, declaredType);
   if (coerced === token) return token;
+  if (typeof coerced === 'string') return coerced;
   if (!Array.isArray(coerced)) return token;
   if (!coerced.every((element) => typeof element === 'string')) return token;
   return coerced;
@@ -192,6 +195,8 @@ export async function bindParametersAndConditions({
   attributeHealer,
   deployBinds,
   mayWriteSsm,
+  asGiven,
+  reuse,
 }: {
   template: CloudFormationTemplate;
   parameters: Record<string, unknown> | undefined;
@@ -208,8 +213,20 @@ export async function bindParametersAndConditions({
   /** False where the deploy runs no engine for this stack, so its refusals never surface. */
   deployBinds: boolean;
   mayWriteSsm: MayWriteSsm | undefined;
+  /** Binds each text untrimmed, as every cdkd before #9422 did. */
+  asGiven?: true;
+  /** What a trimmed binding of this stack gave, but for `except`: read no Parameter Store again. */
+  reuse?: {
+    values: Record<string, unknown>;
+    padding: ReadonlyMap<string, Padding>;
+    except: ReadonlySet<string>;
+    unbound: ReadonlySet<string>;
+  };
 }) {
   const refusals: string[] = [];
+  /** Whether the binding trimmed a text, and where. */
+  let padded = false;
+  const padding = new Map<string, Padding>();
   let mergedParameters: Record<string, unknown> | undefined = parameters;
   const unboundParameterNames = new Set<string>();
   // A `{{resolve:...}}` token is not the deployed value: it must not be type-coerced or used to
@@ -264,6 +281,19 @@ export async function bindParametersAndConditions({
       .map(([name]) => name)
   );
   for (const [name, definition] of Object.entries(declaredParameters)) {
+    if (reuse && reuse.unbound.has(name) && !reuse.except.has(name)) {
+      unboundParameterNames.add(name);
+      continue;
+    }
+    if (reuse && Object.hasOwn(reuse.values, name) && !reuse.except.has(name)) {
+      const value = reuse.values[name];
+      const around = reuse.padding.get(name);
+      templateParameters[name] =
+        around !== undefined && typeof value === 'string'
+          ? `${around.lead}${value}${around.trail}`
+          : value;
+      continue;
+    }
     try {
       // Narrow only `Parameters`: the SSM unreferenced-skip reads the rest of the template.
       const bound = await intrinsicResolver.resolveParameters(
@@ -274,8 +304,14 @@ export async function bindParametersAndConditions({
           ...(hiddenParameters && { hidden: hiddenParameters }),
           // Its deploy does not run, so nothing refuses the value its resources were given.
           ...(!deployBinds && { asDeployed: true as const }),
+          ...(asGiven && { asGiven }),
         }
       );
+      const around = paddedBindingsOf(bound)?.get(name);
+      if (around !== undefined) {
+        padded = true;
+        padding.set(name, around);
+      }
       if (Object.hasOwn(bound, name)) templateParameters[name] = bound[name];
     } catch (error) {
       unboundParameterNames.add(name);
@@ -309,10 +345,14 @@ export async function bindParametersAndConditions({
   mergedParameters = { ...parameters, ...templateParameters };
   for (const name of tokenParameterNames) {
     const declaredType = (template.Parameters?.[name] as { Type?: unknown } | undefined)?.Type;
-    mergedParameters[name] = tokenValueForComparison(
-      (parameters ?? {})[name],
+    const given = (parameters ?? {})[name];
+    const value = tokenValueForComparison(
+      given,
       typeof declaredType === 'string' ? declaredType : undefined
     );
+    const trimmed = typeof value === 'string' && value !== given;
+    if (trimmed && asGiven !== true) padded = true;
+    mergedParameters[name] = trimmed && asGiven === true ? given : value;
   }
 
   let effectiveTemplate = template;
@@ -522,6 +562,8 @@ export async function bindParametersAndConditions({
     trustedConditions,
     stillUnknown,
     unsettledConditions,
+    padded,
+    padding,
   };
 }
 

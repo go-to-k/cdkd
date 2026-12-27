@@ -126,3 +126,37 @@ export async function deployOnce(input: {
     after: structuredClone(saved.at(-1) ?? state),
   };
 }
+
+/**
+ * Whether AWS holds what a fresh deploy gives, around the newline these suites' texts end with: a cdkd
+ * before go-to-k/cdkd#9422 bound the text untrimmed, and an unchanged template keeps that value.
+ */
+export function sameAroundWhitespace(live: unknown, right: unknown): boolean {
+  // A base64 run may sit inside a joined text, after a few characters of another part.
+  const decoded = (run: string): string => {
+    for (let at = 0; at < 4 && at < run.length; at++) {
+      const part = run.slice(at);
+      if (part.length % 4 !== 0) continue;
+      const plain = Buffer.from(part, 'base64').toString('utf8');
+      if (Buffer.from(plain, 'utf8').toString('base64') === part) return run.slice(0, at) + plain;
+    }
+    return run;
+  };
+  // An encoded text can be encoded again.
+  const plainOf = (leaf: string): string => {
+    let out = leaf;
+    for (let depth = 0; depth < 4; depth++) {
+      const next = out.replace(/[A-Za-z0-9+/]{8,}={0,2}/g, decoded);
+      if (next === out) break;
+      out = next;
+    }
+    return out;
+  };
+  const text = (value: unknown): string =>
+    JSON.stringify(value, (_key, leaf: unknown) =>
+      typeof leaf === 'string'
+        ? plainOf(leaf).replace(/\n+/g, '')
+        : leaf
+    ) ?? '';
+  return text(live) === text(right);
+}

@@ -1,4 +1,5 @@
 import type { CloudFormationTemplate } from '../types/resource.js';
+import { boundParameterText } from '../utils/parameter-types.js';
 import { assertNoUnmeasuredProtection } from '../provisioning/unmeasured-protection.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { hasMaskableValues } from './secret-redaction.js';
@@ -115,8 +116,11 @@ export async function convertDeleteBag(
 
 export function numberParameterText(
   template: CloudFormationTemplate | undefined,
-  supplied: Readonly<Record<string, unknown>> | undefined
+  supplied: Readonly<Record<string, unknown>> | undefined,
+  /** The text untrimmed, as every cdkd before #9422 bound it. */
+  asGiven?: boolean
 ): ReadonlyMap<string, string> {
+  const bind = (value: string): string => (asGiven === true ? value : boundParameterText(value));
   const text = new Map<string, string>();
   const declared = (template?.Parameters ?? {}) as Record<string, unknown>;
   for (const [name, definition] of Object.entries(declared)) {
@@ -125,9 +129,11 @@ export function numberParameterText(
     if (def.Type !== 'Number') continue;
     if (supplied !== undefined && Object.hasOwn(supplied, name)) {
       const value = supplied[name];
-      if (typeof value === 'string' || typeof value === 'number') text.set(name, String(value));
+      if (typeof value === 'string' || typeof value === 'number') {
+        text.set(name, bind(String(value)));
+      }
     } else if (typeof def.Default === 'string' || typeof def.Default === 'number') {
-      text.set(name, String(def.Default));
+      text.set(name, bind(String(def.Default)));
     }
   }
   return text;
@@ -146,6 +152,7 @@ export function diffScalarConversion(
     parameters: Readonly<Record<string, unknown>> | undefined;
     conditions: Readonly<Record<string, boolean>> | undefined;
     unknown: readonly string[];
+    asGiven?: boolean;
   }
 ): DiffScalarConversion {
   const known =
@@ -155,7 +162,7 @@ export function diffScalarConversion(
     );
   return {
     secretCorpora,
-    parameterText: numberParameterText(template, bound.parameters),
+    parameterText: numberParameterText(template, bound.parameters, bound.asGiven),
     ...(known && { conditions: known }),
   };
 }

@@ -119,11 +119,9 @@ export interface StackDiffResult {
   resolvedParameters: Record<string, unknown> | undefined;
   conditions: Record<string, boolean> | undefined;
   /** What an earlier cdkd bound; set where a parameter or a mapping holds a reference. UNMASKED. */
-  earlier?: () => Promise<{
-    mergedParameters: Record<string, unknown> | undefined;
-    conditions: Record<string, boolean> | undefined;
-    effectiveTemplate: CloudFormationTemplate;
-  }>;
+  earlier?: () => Promise<BoundForChildren>;
+  /** What a binding that kept each text untrimmed gave; set where one was padded. UNMASKED. */
+  untrimmed?: () => Promise<BoundForChildren>;
   knownConditions: Record<string, boolean> | undefined;
   /** `knownConditions` without those reading a value only the deploy settles. */
   settledConditions: Record<string, boolean> | undefined;
@@ -195,6 +193,14 @@ export interface ComputeStackDiffOptions {
   handedDownTokens?: ReadonlySet<string>;
   /** What an earlier cdkd's diff handed the nested stack. */
   earlier?: EarlierInputs;
+  /** What a diff that bound each text untrimmed handed the nested stack. UNMASKED. */
+  untrimmed?: { parameters: Record<string, unknown> };
+}
+
+export interface BoundForChildren {
+  mergedParameters: Record<string, unknown> | undefined;
+  conditions: Record<string, boolean> | undefined;
+  effectiveTemplate: CloudFormationTemplate;
 }
 
 export interface EarlierInputs {

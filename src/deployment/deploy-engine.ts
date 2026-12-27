@@ -58,6 +58,7 @@ import { AttributeHealer } from './deploy-engine/attribute-healer.js';
 import type { DeferredReadinessRun } from './deferred-readiness-run.js';
 import type { DeleteDeps } from './deploy-engine/delete.js';
 import type { EarlierRun } from './deploy-engine/earlier-run.js';
+import type { UntrimmedRun } from './deploy-engine/untrimmed-run.js';
 import { type ResolverContextDeps } from './deploy-engine/resolver-context.js';
 import { NoEchoRunState, type NoEchoDeps } from './deploy-engine/noecho.js';
 import type { ProducerRegionEvidence } from './producer-regions-scope.js';
@@ -208,6 +209,13 @@ export class DeployEngine {
    * @internal
    */
   asEarlier: { printing: () => RecordedSecretValues } | undefined = undefined;
+  /** @internal */
+  untrimmed: UntrimmedRun | undefined = undefined;
+  /**
+   * Only compares: heals nothing, reads nothing live.
+   * @internal
+   */
+  comparesOnly: true | undefined = undefined;
 
   /** @internal */
   attemptedResolvedProps = new Map<string, Record<string, unknown>>();

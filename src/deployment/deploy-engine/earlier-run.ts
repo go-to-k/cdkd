@@ -1,7 +1,10 @@
+import { sameAroundPadding } from '../padded-comparison.js';
 /**
  * The run an earlier cdkd would have made: it left the references a parameter or a mapping holds
  * as text, compared that with the record, and handed it to nested stacks.
  */
+import { isDeepStrictEqual } from 'node:util';
+import { liveHoldsFreshLeaves } from '../deploy-value-equality.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../types/state.js';
 import type { DeployEngine } from '../deploy-engine.js';
@@ -19,6 +22,7 @@ import {
   recordNestedStackParameterExpressions,
   recordPassedNoEchoParameters,
   unionOfSecretBags,
+  valueAtCoordinate,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../secret-redaction/nested-stack/parameter-tables.js';
@@ -32,6 +36,14 @@ import { redactParametersForDiff, SecretsRunState } from './masking.js';
 import { NoEchoRunState, noEchoPositionSources, seedPersistedNoEchoAttributes } from './noecho.js';
 import type { DeployEngineOptions } from './options.js';
 import { buildResolverContext, maskedInputSources } from './resolver-context.js';
+import { paddedBindingsOf, untrimmedValues } from '../untrimmed-bindings.js';
+import { boundParameterText } from '../../utils/parameter-types.js';
+import { defineOwnKey } from '../../utils/own-keys.js';
+import {
+  recordUntrimmedSecretSpellings,
+  type UntrimmedRun,
+  untrimmedValueOf,
+} from './untrimmed-run.js';
 
 /** What an earlier parent handed down. It holds secret values: never log or write it. */
 export type EarlierOptions = Pick<
@@ -58,6 +70,8 @@ export interface EarlierRun {
     key: string,
     value: unknown
   ) => Promise<void>;
+  /** The same binding trimmed: what an earlier comparison of a record this version wrote gives. */
+  trimmed?: { engine: DeployEngine; parameterValues: Record<string, unknown> };
   /** Reports masked create-only properties, once: their records show no text. */
   warnOfHiddenText?: (resources: Record<string, ResourceState>, logicalId: string) => Promise<void>;
 }
@@ -93,7 +107,9 @@ async function bindEarlierRun(
   const passed = engine.options.earlier;
   const texts = parametersForConditions(engine, parameterValues);
   if (passed === undefined && !holdsText([texts, template.Mappings])) return undefined;
-  const values = { ...texts };
+  // An earlier cdkd bound each text untrimmed.
+  const padding = paddedBindingsOf(parameterValues);
+  const values = untrimmedValues(texts, padding);
   const options: DeployEngineOptions = {
     ...engine.options,
     ...(passed && {
@@ -102,6 +118,7 @@ async function bindEarlierRun(
       ...passed,
     }),
     earlier: undefined,
+    untrimmed: undefined,
     passedHeldTexts: undefined,
     passedParameterTexts: undefined,
   } as DeployEngineOptions;
@@ -118,32 +135,46 @@ async function bindEarlierRun(
         Parameters: Object.fromEntries(other.map((name) => [name, template.Parameters![name]!])),
       },
       Object.fromEntries(other.map((name) => [name, passed!.parameters![name]!])),
-      { ...(options.inheritedSecrets && { inheritedSecrets: options.inheritedSecrets }) }
+      {
+        ...(options.inheritedSecrets && { inheritedSecrets: options.inheritedSecrets }),
+        asGiven: true,
+      }
     );
     for (const name of other) values[name] = bound[name];
   }
-  const run = Object.create(engine) as DeployEngine;
-  Object.assign(run, {
-    options,
-    logger: silent,
-    diffCalculator: collecting(engine.diffCalculator, []),
-    // It hides the texts it was given, and this run's lines can also hold what they stand for.
-    asEarlier: {
-      printing: () =>
-        unionOfSecretBags([
-          engine.options.inheritedSecrets,
-          engine.secretsRun.fingerprintNoEchoValues,
-          engine.secretsRun.conditionsPassSecrets,
-        ]),
-    },
-    earlier: undefined,
-    secretsRun: new SecretsRunState(),
-    noEchoRun: new NoEchoRunState(),
-    recordedImports: [...engine.recordedImports],
-    recordedOutputReads: [...engine.recordedOutputReads],
-  });
-  settleParameters(run, template, values);
-  setUpRunValueMacs(run, { template, parameterValues: values, stackName, currentState });
+  recordUntrimmedSecretSpellings(engine, template, values);
+  const runOf = (bound: Record<string, unknown>): DeployEngine => {
+    const run = Object.create(engine) as DeployEngine;
+    Object.assign(run, {
+      options,
+      logger: silent,
+      // Its own counters: a fallback it meets is not one the deploy reports.
+      resolver: Object.create(engine.resolver) as DeployEngine['resolver'],
+      diffCalculator: collecting(engine.diffCalculator, []),
+      // It hides the texts it was given, and this run's lines can also hold what they stand for.
+      asEarlier: {
+        printing: () =>
+          unionOfSecretBags([
+            engine.options.inheritedSecrets,
+            engine.secretsRun.fingerprintNoEchoValues,
+            engine.secretsRun.conditionsPassSecrets,
+          ]),
+      },
+      earlier: undefined,
+      untrimmed: undefined,
+      secretsRun: new SecretsRunState(),
+      noEchoRun: new NoEchoRunState(),
+      recordedImports: [...engine.recordedImports],
+      recordedOutputReads: [...engine.recordedOutputReads],
+    });
+    settleParameters(run, template, bound);
+    setUpRunValueMacs(run, { template, parameterValues: bound, stackName, currentState });
+    return run;
+  };
+  const run = runOf(values);
+  // The same binding trimmed: a record this version wrote holds what it gives.
+  const trimmedValues = trimmedLike(values, texts, padding, other);
+  const trimmed = trimmedValues === undefined ? undefined : runOf(trimmedValues);
   const verdicts =
     other.length === 0
       ? conditions
@@ -156,10 +187,129 @@ async function bindEarlierRun(
           suppliedParameterTexts: { ...engine.options.parameters, ...passed?.parameters },
         });
   const effective = engine.templateParser.filterResourcesByCondition(template, verdicts);
-  run.noEchoRun.constructPathTemplate = effective;
-  run.noEchoRun.noEchoConditions = verdicts;
-  seedPersistedNoEchoAttributes(run.noEchoRun, currentState.resources);
-  return { engine: run, parameterValues: values, conditions: verdicts, template: effective };
+  for (const each of [run, trimmed]) {
+    if (each === undefined) continue;
+    each.noEchoRun.constructPathTemplate = effective;
+    each.noEchoRun.noEchoConditions = verdicts;
+    seedPersistedNoEchoAttributes(each.noEchoRun, currentState.resources);
+  }
+  return {
+    engine: run,
+    parameterValues: values,
+    conditions: verdicts,
+    template: effective,
+    ...(trimmed &&
+      trimmedValues && { trimmed: { engine: trimmed, parameterValues: trimmedValues } }),
+  };
+}
+
+/** `values` with each text an untrimmed binding padded trimmed again, or undefined where none is. */
+function trimmedLike(
+  values: Record<string, unknown>,
+  texts: Record<string, unknown>,
+  padding: ReadonlyMap<string, unknown> | undefined,
+  other: readonly string[]
+): Record<string, unknown> | undefined {
+  let out: Record<string, unknown> | undefined;
+  const put = (name: string, value: unknown): void => {
+    if (Object.is(values[name], value)) return;
+    out ??= Object.assign(Object.create(null) as Record<string, unknown>, values);
+    defineOwnKey(out, name, value);
+  };
+  for (const name of padding?.keys() ?? []) if (Object.hasOwn(texts, name)) put(name, texts[name]);
+  for (const name of other) {
+    const value = values[name];
+    if (typeof value === 'string') put(name, boundParameterText(value));
+  }
+  return out;
+}
+
+/**
+ * What an earlier cdkd sent for `node`, under the untrimmed binding and then the trimmed one where
+ * they differ: a record this version wrote holds what the trimmed one gives. They can hold a
+ * secret's value.
+ */
+export async function earlierSentAroundPadding(
+  earlier: EarlierRun,
+  resources: Record<string, ResourceState>,
+  stackName: string,
+  node: unknown
+): Promise<unknown[]> {
+  const sent = [await earlierSentOf(earlier, resources, stackName, node)];
+  const { trimmed } = earlier;
+  if (trimmed !== undefined) {
+    sent.push(
+      await earlierSentOf(
+        { ...earlier, engine: trimmed.engine, parameterValues: trimmed.parameterValues },
+        resources,
+        stackName,
+        node
+      )
+    );
+  }
+  return sent;
+}
+
+/**
+ * Whether AWS holds, at a key's leaves, what an earlier cdkd sent for the key: the text of a
+ * reference (`earlier`, under either binding) or a value it bound untrimmed (`untrimmed`).
+ */
+export function liveHoldsSentTextOf(
+  earlier: EarlierRun | undefined,
+  {
+    resources,
+    stackName,
+    desiredProps,
+    resolved,
+    untrimmed,
+  }: {
+    resources: Record<string, ResourceState>;
+    stackName: string;
+    desiredProps: Record<string, unknown>;
+    resolved: Parameters<typeof liveHoldsFreshLeaves>[1];
+    untrimmed?: UntrimmedRun | undefined;
+  }
+): (
+  live: Record<string, unknown>,
+  key: string,
+  leaves: Parameters<typeof liveHoldsFreshLeaves>[3]
+) => Promise<boolean> {
+  const sentFor = new Map<string, Promise<unknown[] | undefined>>();
+  return async (live, key, leaves) => {
+    if (earlier === undefined && untrimmed === undefined) return false;
+    if (!sentFor.has(key)) {
+      const node = desiredProps[key];
+      sentFor.set(
+        key,
+        Promise.all([
+          earlier === undefined
+            ? []
+            : earlierSentAroundPadding(earlier, resources, stackName, node),
+          untrimmed === undefined ? [] : [untrimmedValueOf(untrimmed, resources, stackName, node)],
+        ])
+          .then(async ([sent, bound]) => [
+            ...sent,
+            // Only where it differs from today's value by whitespace: else a real change.
+            ...(await Promise.all(bound)).filter((value) =>
+              sameAroundPadding(value, resolved.resolvedProps[key])
+            ),
+          ])
+          .catch(() => undefined)
+      );
+    }
+    const sent = await sentFor.get(key);
+    return (
+      sent !== undefined &&
+      sent.some((each) =>
+        liveHoldsFreshLeaves(
+          live,
+          resolved,
+          key,
+          leaves.map((leaf) => ({ ...leaf, plaintext: valueAtCoordinate(each, leaf.path) }))
+        )
+      )
+    );
+  };
 }
 
 /** What an earlier cdkd sent for `node`. It can hold a secret's value. */
@@ -245,7 +395,12 @@ export async function savedValueOf(
       : redacted
     )[key],
     now,
-    sent: await earlierSentOf(engine.earlier!, resources, stackName, node),
+    sent:
+      engine.earlier === undefined
+        ? now
+        : await earlierSentAroundPadding(engine.earlier, resources, stackName, node).then(
+            (sent) => sent.find((each) => isDeepStrictEqual(each, now)) ?? sent[0]
+          ),
   };
 }
 
@@ -301,7 +456,7 @@ async function resolveEarlierValues(
     conditions,
     stackName
   );
-  const text = numberParameterText(template, run.options.parameters);
+  const text = numberParameterText(template, run.options.parameters, true);
   const sent = (
     parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters)
       ? parameters

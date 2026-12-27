@@ -6,6 +6,7 @@ import { ProvenanceCapture } from './provenance-capture.js';
 import { isPinnedToCcApi } from './routing.js';
 import type { ReplacementDeps } from './replacement.js';
 import type { OutputsDeps } from './outputs.js';
+import { untrimmedValueOf } from './untrimmed-run.js';
 import type { RollbackDeps } from './rollback.js';
 import { ObservedCapture } from './observed-capture.js';
 import { OtherStackMembers } from '../other-stack-members.js';
@@ -120,6 +121,10 @@ export function outputsDeps(this: DeployEngine): OutputsDeps {
     resolver: this.resolver,
     buildResolverContext: (...args) => buildResolverContext(this.resolverContextDeps(), ...args),
     noEchoPositionSources: (...args) => noEchoPositionSources(this.noEchoRun, ...args),
+    ...(this.untrimmed && {
+      untrimmed: (node, resources, stackName, asRecorded) =>
+        untrimmedValueOf(this.untrimmed!, resources, stackName, node, asRecorded),
+    }),
   };
 }
 
