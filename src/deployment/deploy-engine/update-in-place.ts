@@ -447,11 +447,7 @@ export async function updateInPlace(
                 }
                 engine.replacementRun.noteOldDeleteSent(logicalId);
               },
-              onOldDelete: (event) => {
-                if (replacedOrder === 'delete-first') {
-                  engine.replacementRun.noteProviderOldDelete(logicalId, event);
-                }
-              },
+              onOldDelete: (event) => engine.replacementRun.noteProviderOldDelete(logicalId, event),
               ...(retainOld && { retainOldOnReplace: true }),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,

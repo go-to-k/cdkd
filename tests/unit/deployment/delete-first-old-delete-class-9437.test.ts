@@ -8,6 +8,8 @@
  * classified as both rollback drivers classify it.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { OldDeleteEvent, UpdateContext } from '../../../src/types/resource.js';
 import { ReplacementRunState } from '../../../src/deployment/deploy-engine/replacement/run-state.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
@@ -22,6 +24,12 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   setAwsClients: vi.fn(),
   AwsClients: vi.fn(),
 }));
+
+const root = join(import.meta.dirname, '../../../src/provisioning/providers');
+const reporting = readdirSync(root, { recursive: true, encoding: 'utf8' })
+  .filter((file) => file.endsWith('.ts'))
+  .filter((file) => /\bdeleteOldFirst\(/.test(readFileSync(join(root, file), 'utf8')))
+  .sort();
 
 const FAILS = [undefined, 'create', 'delete'] as const;
 const DRIVERS = ['automatic rollback', 'cdkd rollback'] as const;
@@ -114,6 +122,15 @@ describe("a provider's delete-first old delete is journaled at every failure poi
     );
     expect([...shapes].sort()).toEqual(['apart', 'with-create']);
     expect(space.length).toBeGreaterThanOrEqual(files.length * FAILS.length * DRIVERS.length);
+  });
+
+  it('only delete-first sources report an old delete, and each reporting row says so', () => {
+    const apart = Object.entries(DELETE_FIRST_ROWS)
+      .filter(([, cases]) => cases.some((c) => c.oldDelete === 'apart'))
+      .map(([file]) => file)
+      .sort();
+    expect(reporting.length).toBeGreaterThanOrEqual(3);
+    expect(reporting).toEqual(apart);
   });
 
   it.each(space)(
