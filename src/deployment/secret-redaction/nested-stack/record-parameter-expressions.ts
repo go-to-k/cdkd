@@ -42,6 +42,7 @@ import {
 import { inheritedRenderedSpan } from './inherited-parameters.js';
 import { recordNestedStackRowTagSpellings } from './row-tag-spellings.js';
 import { cutParametersFedBy, markRowCutParameters } from '../cut-parameter-scope.js';
+import { takenIfBranchOf } from '../resolver-outcomes.js';
 
 /**
  * Expressions come from positioning the parent's source: the plaintext-keyed map collapses
@@ -64,13 +65,14 @@ export function recordNestedStackParameterExpressions(
   if (!Object.hasOwn(resolvedProperties, 'Parameters')) return;
   if (!Object.hasOwn(sourceProperties, 'Parameters')) return;
   const resolvedParameters = resolvedProperties['Parameters'];
-  const sourceParameters = sourceProperties['Parameters'];
-  if (!isPlainObject(resolvedParameters) || !isPlainObject(sourceParameters)) return;
+  const sourceBlock = sourceProperties['Parameters'];
+  if (!isPlainObject(resolvedParameters) || !isPlainObject(sourceBlock)) return;
   // Before the gate: a short secret records only log-only values, and a list is still handed on.
   markRowCutParameters(
     secrets,
-    cutParametersFedBy(sourceParameters, Object.keys(resolvedParameters), secrets)
+    cutParametersFedBy(sourceBlock, Object.keys(resolvedParameters), secrets)
   );
+  const sourceParameters = takenParameterMap(sourceBlock, secrets, 0);
   if (secrets.size === 0 && !carriesSubFloorEvidence(secrets)) return;
 
   const positioned = withoutLiteralRendering(() =>
@@ -340,4 +342,20 @@ function holdsSubFloorSecret(value: string, secrets: RecordedSecretValues): bool
     if (!isMaskLeaf(expression) && value.includes(plaintext)) return true;
   }
   return false;
+}
+
+/**
+ * A whole-block `Fn::If`'s taken branch, the ORIGINAL map the resolver stamped (consumed
+ * references, leaf resolutions); the block itself names no parameter.
+ */
+function takenParameterMap(
+  block: Record<string, unknown>,
+  secrets: RecordedSecretValues,
+  depth: number
+): Record<string, unknown> {
+  const args = Object.keys(block).length === 1 ? block['Fn::If'] : undefined;
+  if (depth > 64 || !Array.isArray(args) || args.length !== 3) return block;
+  const taken = takenIfBranchOf(secrets, block);
+  const branch: unknown = taken === undefined ? undefined : taken ? args[1] : args[2];
+  return isPlainObject(branch) ? takenParameterMap(branch, secrets, depth + 1) : block;
 }

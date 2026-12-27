@@ -62,11 +62,6 @@ const ROUTES: Readonly<Record<string, { route: Route; calls: number; why: string
     calls: 1,
     why: "reads a nested child's recorded state; the child's own run refuses",
   },
-  'src/cli/commands/export/parameters.ts': {
-    route: 'evaluates',
-    calls: 1,
-    why: 'export hands CloudFormation the nested parameters an earlier deploy passed',
-  },
 };
 
 const CALL = /\b(?:evaluateConditions|evaluateDeployConditions)\(/g;

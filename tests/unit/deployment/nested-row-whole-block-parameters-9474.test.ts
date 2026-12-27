@@ -56,6 +56,7 @@ import {
 } from '../../../src/deployment/secret-redaction/noecho-leaves.js';
 import { passHeldTexts } from '../../../src/deployment/deploy-engine/held-noecho.js';
 import { passedHeldTextsOf } from '../../../src/deployment/held-noecho-references.js';
+import { passedParameterTexts } from '../../../src/deployment/deploy-engine/earlier-run.js';
 import type { CloudFormationTemplate, TemplateResource } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -325,12 +326,14 @@ describe('a whole-block Fn::If nested row Parameters reads as the deploy reads i
     const whole = { 'Fn::If': ['C', { Q: { Ref: 'Pw' } }, { Ref: 'AWS::NoValue' }] };
     expect(deployNoEcho(whole, { C: true })).toEqual(['Q']);
     expect(deployNoEcho(whole, { C: false })).toEqual([]);
+    const beside = { 'Fn::If': ['C', { Q: { Ref: 'Pw' } }, { 'Fn::Select': [0, [{ Q: 'x' }]] }] };
+    expect(deployNoEcho(beside, { C: true })).toEqual(['Q']);
     expect(await heldTexts(whole, { C: true })).toEqual([['Q', 'held-9474']]);
     expect(await heldTexts(whole, { C: false })).toEqual([]);
   });
 
-  it('export evaluates the parent conditions when its context holds none', async () => {
-    const whole = { 'Fn::If': ['C', { P: 'when-true' }, { P: 'when-false' }] };
+  it('export names, and skips, every key of a whole block on a condition it has no verdict for', async () => {
+    const whole = { 'Fn::If': ['C', { P: 'when-true' }, { P: 'when-false', Q: 'q' }] };
     const t = template(whole);
     const result = await resolveChildImportParameters(
       t as unknown as Record<string, unknown>,
@@ -338,9 +341,18 @@ describe('a whole-block Fn::If nested row Parameters reads as the deploy reads i
       'Child',
       new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false })
     );
-    expect(result).toEqual({
-      params: [{ ParameterKey: 'P', ParameterValue: 'when-true' }],
-      intrinsicSkipped: [],
+    expect(result).toEqual({ params: [], intrinsicSkipped: ['P', 'Q'] });
+  });
+
+  it('passHeldTexts passes nothing for a key whose unknown condition resolves to AWS::NoValue', async () => {
+    const whole = { 'Fn::If': ['C', { Q: { Ref: 'Pw' } }, NO_VALUE] };
+    expect(await heldTexts(whole, {})).toEqual([]);
+  });
+
+  it('the earlier run passes a Number parameter as the text the taken branch gave it', () => {
+    const whole = { 'Fn::If': ['C', { P: { Ref: 'N' } }, NO_VALUE] };
+    expect(passedParameterTexts({ P: 7 }, whole, new Map([['N', '007']]), { C: true })).toEqual({
+      P: '007',
     });
   });
 
@@ -358,6 +370,7 @@ describe('a whole-block Fn::If nested row Parameters reads as the deploy reads i
     };
     expect(nestedRowParametersByName(whole)).toBeUndefined();
     expect(rowTainted(whole)).toBe(true);
+    expect(taintedOutputs({ 'Fn::If': ['C', { 'Fn::Select': [0, [{ P: { Ref: 'Pw' } }]] }, { Q: 'b' }] })).toEqual(['OP', 'OQ']);
   });
 
   it('a nested Fn::If takes the branch of each condition', async () => {

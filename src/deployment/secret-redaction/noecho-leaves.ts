@@ -925,7 +925,9 @@ export function recordPassedNoEchoParameters(
 ): void {
   const names = new Set<string>();
   if (sources !== undefined) {
-    for (const [name, value] of Object.entries(nestedRowParametersByName(parameters) ?? {})) {
+    for (const [name, value] of Object.entries(
+      nestedRowParametersByName(parameters, sources.conditions) ?? {}
+    )) {
       if (readsNoEchoSource(value, sources)) names.add(name);
     }
   }
