@@ -39,6 +39,17 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
       secretsManager: {
         send: async () => ({ SecretString: JSON.stringify({ k: secretValue.current }) }),
       },
+      ec2: {
+        send: async () => ({
+          Vpcs: [
+            {
+              Ipv6CidrBlockAssociationSet: [
+                { Ipv6CidrBlock: '2600:1f18::/56', Ipv6CidrBlockState: { State: 'associated' } },
+              ],
+            },
+          ],
+        }),
+      },
     };
     clients['withRegion'] = () => make();
     return clients;
@@ -235,6 +246,18 @@ function resources(): Record<string, unknown> {
       attributes: { ...flat, Info: info },
       properties: {},
     },
+    Group: {
+      resourceType: 'AWS::EC2::SecurityGroup',
+      physicalId: 'not-a-group-id',
+      attributes: {},
+      properties: {},
+    },
+    Vpc: {
+      resourceType: 'AWS::EC2::VPC',
+      physicalId: 'vpc-0123456789abcdef0',
+      attributes: {},
+      properties: {},
+    },
     Role: {
       resourceType: 'AWS::IAM::Role',
       physicalId: 'role-1',
@@ -423,6 +446,26 @@ describe('a Fn::GetAtt attribute a secret names prints none of it (#9473)', () =
       expectIndistinguishable(runs, 'Resolved Fn::GetAtt from attributes:');
     }
   });
+
+  for (const [name, logicalId, prefix, piece, literal] of [
+    ['a refusal', 'Group', 'Vpc', 'Id-zz', 'VpcId'],
+    ['a debug line', 'Vpc', 'Ipv6CidrBloc', 'ks-zz', 'Ipv6CidrBlocks'],
+  ] as const) {
+    it(`${name} that spells the attribute its branch serves prints it nowhere when a secret names it`, async () => {
+      const node = {
+        'Fn::GetAtt': [logicalId, { 'Fn::Join': ['', [prefix, OPERANDS[1]!.node(0)]] }],
+      };
+      const result = await run('property', { S: 'xx', T: piece, L: 'unusedValue' }, node);
+      expect(
+        [...result.lines, result.error ?? ''].filter((line) => line.includes(literal))
+      ).toEqual([]);
+      const control = await run('property', {}, { 'Fn::GetAtt': [logicalId, literal] });
+      expect(
+        [...control.lines, control.error ?? ''].some((line) => line.includes(literal)),
+        'control: the literal name prints'
+      ).toBe(true);
+    });
+  }
 
   it("a name mixing a short NoEcho value with a dynamic reference prints neither as the reference's twin", async () => {
     const runs: Run[] = [];

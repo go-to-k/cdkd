@@ -9,6 +9,7 @@ import {
 import { logTextOfLeaf, outputNameLogText } from './masking.js';
 import type { ResourceState } from '../../types/state.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
+import { escapeRegExp } from '../../utils/regexp.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
 import {
   isLogRedactedAttribute,
@@ -135,9 +136,12 @@ export async function resolveGetAtt(
     if (masked) {
       const name = attributeName;
       const twin = twinSafe ? logTextOfLeaf(resolver, name, context) : name;
-      return await withMaskedLookupName(name, twin === name ? SECRET_MASK : twin, () =>
+      const shown = twin === name ? SECRET_MASK : twin;
+      return await withMaskedLookupName(name, shown, () =>
         resolveNamedGetAtt(resolver, getAtt, logicalId, name, context)
-      );
+      ).catch((error: unknown) => {
+        throw maskNameInError(error, name, shown);
+      });
     }
   } else {
     const split = splitGetAttStringForm(getAtt);
@@ -426,6 +430,15 @@ async function resolveNamedGetAtt(
     `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
   );
   return value;
+}
+
+/** A branch keyed on one attribute spells it as a literal in its refusal's prose. */
+function maskNameInError(error: unknown, name: string, shown: string): unknown {
+  if (!(error instanceof Error)) return error;
+  const spelled = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`, 'g');
+  error.message = error.message.replace(spelled, () => shown);
+  if (error.stack !== undefined) error.stack = error.stack.replace(spelled, () => shown);
+  return error;
 }
 
 /**

@@ -269,7 +269,7 @@ export async function constructAttributeForCoreTypes(
               .map((a) => a.Ipv6CidrBlock);
             if (blocks.length > 0) {
               resolver.logger.debug(
-                `Resolved VPC Ipv6CidrBlocks for ${loggedId}: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, blocks, context)), context, { render: 'plain' })}`
+                `Resolved VPC ${displayMasked(resolver, attributeName, context)} for ${loggedId}: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, blocks, context)), context, { render: 'plain' })}`
               );
               return blocks;
             }
@@ -293,7 +293,7 @@ export async function constructAttributeForCoreTypes(
           rethrowIfDeadlineStopped(error);
           // EC2's NotFound message echoes the requested id, so sanitize the error message too.
           resolver.logger.warn(
-            `Failed to fetch VPC Ipv6CidrBlocks for ${logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' })}: ${logOperand(resolver, describeAwsFailure(error).detail, context, { render: 'plain' })}`
+            `Failed to fetch VPC ${displayMasked(resolver, attributeName, context)} for ${logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' })}: ${logOperand(resolver, describeAwsFailure(error).detail, context, { render: 'plain' })}`
           );
           return [];
         }

@@ -703,7 +703,7 @@ async function readSubnetAttributeLive(
         .map((a) => a.Ipv6CidrBlock as string);
       if (blocks.length > 0) {
         resolver.logger.debug(
-          safeMsg`Resolved Subnet Ipv6CidrBlocks for ${loggedId}: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, blocks, context)), context, { render: 'plain' })}`
+          safeMsg`Resolved Subnet ${displayMasked(resolver, attributeName, context)} for ${loggedId}: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, blocks, context)), context, { render: 'plain' })}`
         );
         return blocks;
       }
