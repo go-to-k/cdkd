@@ -204,6 +204,13 @@ describe('ownNameHolderAdvice (#8751)', () => {
     expect(advise('AWS::IAM::Role', { RoleName: 'app_' }, { RoleName: 'app' })).toContain('If the holder is that copy');
   });
 
+  it('allows for a name sent with the stack name in front on one side only', () => {
+    for (const [held, asked] of [['app', 'MyStack-app'], ['MyStack-app', 'app']] as const) {
+      expect(advise('AWS::IAM::Role', { RoleName: held }, { RoleName: asked })).toContain('If the holder is that copy');
+      expect(advise('AWS::SSM::Document', { Name: held }, { Name: asked })).toBeUndefined();
+    }
+  });
+
   it('compares the parent of a copy recorded under the same name', () => {
     const rule = (bus: string) =>
       advise(

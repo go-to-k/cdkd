@@ -267,7 +267,12 @@ export function ownNameHolderAdvice(
         return false;
       }
       const held = readableName(heldType, properties);
-      return held === undefined || asked === undefined || held === asked;
+      if (held === undefined || asked === undefined || held === asked) return true;
+      // A legacy flag prefixes these names with the stack's, so either record can lack the prefix.
+      return (
+        Object.hasOwn(SENT_NAME_REWRITTEN, resourceType) &&
+        (held.endsWith(`-${asked}`) || asked.endsWith(`-${held}`))
+      );
     });
   if (!mayHold) return undefined;
   return (
