@@ -61,6 +61,19 @@ set_protection() { # usage: set_protection <--deletion-protection-enabled|--no-d
   return 1
 }
 
+# The Kinesis arm proves something only once the destination is ACTIVE.
+wait_stream_destination() {
+  local i status=""
+  for i in $(seq 1 60); do
+    status="$(aws dynamodb describe-kinesis-streaming-destination --table-name "${TABLE}" --region "${REGION}" \
+      --query 'KinesisDataStreamDestinations[0].DestinationStatus' --output text)" || return 1
+    if [ "${status}" = "ACTIVE" ]; then return 0; fi
+    sleep 10
+  done
+  echo "FAIL: the Kinesis destination of ${TABLE} is '${status}', expected ACTIVE (the Kinesis arm's premise)" >&2
+  exit 1
+}
+
 protection() {
   aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}" \
     --query 'Table.DeletionProtectionEnabled' --output text
@@ -168,6 +181,7 @@ WORK_DIR="$(mktemp -d)"
 echo "==> Phase 1: deploy (tag purpose=one)"
 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 wait_settled
+wait_stream_destination
 assert_notes "false|false" "Phase 1"
 
 echo "==> Phase 2: update the replica's tag; the read after it must show what was sent"
@@ -191,7 +205,7 @@ node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --regio
 assert_gone "table ${TABLE} still exists in ${REGION} after destroy" aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
 assert_gone "stream ${STREAM} still exists in ${REGION} after destroy" aws kinesis describe-stream-summary --stream-name "${STREAM}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-echo "    table and state gone"
+echo "    table, stream and state gone"
 
 trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
