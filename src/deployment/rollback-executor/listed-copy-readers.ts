@@ -4,7 +4,7 @@ import type { ReplayStep } from './plan/replay-order.js';
 import type { ReplayMoves } from './plan/classify.js';
 import { classifyRollbackOp, isReplacementOp } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
-import { rollbackRetainsNewResource } from './messages.js';
+import { reversedNewCopyRecord, rollbackRetainsNewResource } from './messages.js';
 
 /** Each replacement's new copy that state names as the replay starts, by logical id. */
 export function replacementNewCopies(
@@ -19,7 +19,7 @@ export function replacementNewCopies(
       ? stateResources[op.logicalId]
       : undefined;
     if (current === undefined || current.physicalId !== op.physicalId) continue;
-    if (rollbackRetainsNewResource(current)) continue;
+    if (rollbackRetainsNewResource(reversedNewCopyRecord(op, current))) continue;
     out.set(op.logicalId, { ...current });
   }
   return out;

@@ -76,4 +76,14 @@ describe('listedReadersOfDeletedCopies (#9399)', () => {
     expect([...copies.keys()]).toEqual(['L']);
     expect(listedReadersOfDeletedCopies(ops, copies, [row('L', rec('l-new', ['T']))], after)).toEqual([]);
   });
+
+  it('names a reader of a new copy under Retain that CloudFormation updated in place (#9433)', () => {
+    const ops = [{ ...replaced('T', 't'), cfnUpdatesInPlace: true as const }, replaced('L', 'l')];
+    const { copies, after } = scene(ops, rec('t-new', [], { updateReplacePolicy: 'Retain' }));
+    expect([...copies.keys()].sort()).toEqual(['L', 'T']);
+    expect(copies.get('T')?.updateReplacePolicy).toBe('Retain');
+    expect(listedReadersOfDeletedCopies(ops, copies, [row('L', rec('l-new', ['T']))], after)).toEqual([
+      ['L', 'T'],
+    ]);
+  });
 });
