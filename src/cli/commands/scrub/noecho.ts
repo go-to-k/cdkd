@@ -26,6 +26,7 @@ import {
 } from '../../../deployment/deploy-engine/noecho.js';
 import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import { nestedRowParametersByName } from '../../../deployment/secret-redaction/nested-row-parameters.js';
 
 export interface ScrubNoEchoPlan {
   readonly leaves: NoEchoCoordinate[];
@@ -326,17 +327,17 @@ export function noEchoFilledRowParameters(
   const names: string[] = [];
   const conditional: string[] = [];
   if (rowProperties === null || typeof rowProperties !== 'object') return { names, conditional };
-  const passed = (rowProperties as Record<string, unknown>)['Parameters'];
-  if (passed === null || typeof passed !== 'object' || Array.isArray(passed)) {
-    return { names, conditional };
-  }
+  const passed = nestedRowParametersByName(
+    (rowProperties as Record<string, unknown>)['Parameters']
+  );
+  if (passed === undefined) return { names, conditional };
   const unconditioned: NoEchoPositionSources = {
     parameters: sources.parameters,
     ...(sources.attributeIsNoEcho !== undefined && {
       attributeIsNoEcho: sources.attributeIsNoEcho,
     }),
   };
-  for (const [name, value] of Object.entries(passed as Record<string, unknown>)) {
+  for (const [name, value] of Object.entries(passed)) {
     if (!readsNoEchoSource(value, unconditioned)) continue;
     names.push(name);
     if (!readsNoEchoSource(withoutFnIf(value), needleSources)) conditional.push(name);

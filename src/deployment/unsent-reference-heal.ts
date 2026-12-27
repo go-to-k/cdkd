@@ -25,6 +25,7 @@ import { SPELLED_SECRET_REFERENCE_PREFIXES } from './secret-redaction/anchors.js
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { markNonRetryable } from './retryable-errors.js';
 import { recordedProvenanceOf, referenceTokensIn } from './reference-provenance-record.js';
+import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 
 type Resolve = (value: unknown) => Promise<unknown>;
 
@@ -223,9 +224,10 @@ export function withTokensThroughParameter(
   }
 ): ReadonlyMap<string, ReferenceProvenance> | undefined {
   if (!isReadableBag(parameters)) return provenance;
+  const byName = nestedRowParametersByName(parameters);
   const out = new Map(provenance);
   for (const [name, tokens] of passed) {
-    const node = (parameters as Record<string, unknown> | undefined)?.[name];
+    const node = byName !== undefined && Object.hasOwn(byName, name) ? byName[name] : undefined;
     const reads = referenceReads(node, undefined, parent.template, parent.conditions);
     if (!reads.some((read) => read.kind === 'direct')) continue;
     for (const token of tokens) {

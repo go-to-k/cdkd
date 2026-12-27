@@ -44,6 +44,7 @@ import {
   type UntrimmedRun,
   untrimmedValueOf,
 } from './untrimmed-run.js';
+import { nestedRowParametersByName } from '../secret-redaction/nested-row-parameters.js';
 
 /** What an earlier parent handed down. It holds secret values: never log or write it. */
 export type EarlierOptions = Pick<
@@ -406,6 +407,24 @@ export async function savedValueOf(
 
 const passedOn = new WeakMap<object, EarlierOptions>();
 
+/** As the nested stack provider passes them: a Number parameter as the text it was given. */
+export function passedParameterTexts(
+  resolved: Readonly<Record<string, unknown>>,
+  rowParameters: unknown,
+  text: ReadonlyMap<string, string>,
+  conditions: Readonly<Record<string, boolean>>
+): Record<string, string> {
+  const sent = nestedRowParametersByName(rowParameters, conditions) ?? {};
+  return Object.fromEntries(
+    Object.entries(resolved).map(([name, value]) => [
+      name,
+      (typeof value === 'number' && Object.hasOwn(sent, name)
+        ? numberParameterTextOf(sent[name], text, conditions)
+        : undefined) ?? String(value),
+    ])
+  );
+}
+
 export const earlierOptionsOf = (bag: object | undefined): EarlierOptions | undefined =>
   bag === undefined ? undefined : passedOn.get(bag);
 
@@ -457,21 +476,8 @@ async function resolveEarlierValues(
     stackName
   );
   const text = numberParameterText(template, run.options.parameters, true);
-  const sent = (
-    parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters)
-      ? parameters
-      : {}
-  ) as Record<string, unknown>;
   passedOn.set(bag, {
-    // As the nested stack provider passes them, a Number parameter as the text it was given.
-    parameters: Object.fromEntries(
-      Object.entries(resolved.Parameters ?? {}).map(([name, value]) => [
-        name,
-        (typeof value === 'number' && Object.hasOwn(sent, name)
-          ? numberParameterTextOf(sent[name], text, conditions)
-          : undefined) ?? String(value),
-      ])
-    ),
+    parameters: passedParameterTexts(resolved.Parameters ?? {}, parameters, text, conditions),
     ...(carriesInheritedRedaction(secrets) && { inheritedSecrets: secrets }),
     inheritedReferenceProvenance: snapshotPassProvenance(secrets),
     ...(sources && { passedParameterClasses: await classifyPassedParameters(parameters, sources) }),

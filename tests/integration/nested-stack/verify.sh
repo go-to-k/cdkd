@@ -50,6 +50,9 @@ STACK="NestedStackExample"
 CHILD_STACK="${STACK}~Child"
 PARENT_KEY="cdkd/${STACK}/${REGION}/state.json"
 CHILD_KEY="cdkd/${CHILD_STACK}/${REGION}/state.json"
+COND_STACK="${STACK}~CondChild"
+COND_KEY="cdkd/${COND_STACK}/${REGION}/state.json"
+COND_SECRET="pw-secret-9474-x7"
 PROBE_KEY="cdkd-1777-probe.txt"
 
 CHILD_BUCKET=""
@@ -76,6 +79,8 @@ cleanup() {
     node "${LOCAL_DIST}" destroy "${STACK}" \
       --region "${REGION}" --state-bucket "${BUCKET:-}" --force
     node "${LOCAL_DIST}" state destroy "${CHILD_STACK}" \
+      --state-bucket "${BUCKET:-}" --region "${REGION}" --yes
+    node "${LOCAL_DIST}" state destroy "${COND_STACK}" \
       --state-bucket "${BUCKET:-}" --region "${REGION}" --yes
     node "${LOCAL_DIST}" state destroy "${STACK}" \
       --state-bucket "${BUCKET:-}" --region "${REGION}" --yes
@@ -109,6 +114,76 @@ if [ -z "${CHILD_BUCKET}" ]; then
   exit 1
 fi
 echo "PASS: child bucket resolved from child state: ${CHILD_BUCKET}"
+
+echo "=== Phase A1: a whole-block Fn::If Parameters (go-to-k/cdkd#9474) ==="
+cond_state="$(aws s3 cp "s3://${BUCKET}/${COND_KEY}" - --region "${REGION}")"
+FROM_P_NAME="$(printf '%s' "${cond_state}" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+for k, v in s["resources"].items():
+    if k.startswith("FromP") and v["resourceType"] == "AWS::SSM::Parameter":
+        print(v["physicalId"])
+        break
+')"
+FROM_Q_NAME="$(printf '%s' "${cond_state}" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+for k, v in s["resources"].items():
+    if k.startswith("FromQ") and v["resourceType"] == "AWS::SSM::Parameter":
+        print(v["physicalId"])
+        break
+')"
+if [ -z "${FROM_P_NAME}" ] || [ -z "${FROM_Q_NAME}" ]; then
+  echo "FAIL: ${COND_STACK} state lacks its FromP or FromQ SSM parameter" >&2
+  exit 1
+fi
+from_p="$(aws ssm get-parameter --name "${FROM_P_NAME}" --region "${REGION}" --query Parameter.Value --output text)"
+if [ "${from_p}" != "a-9474" ]; then
+  echo "FAIL: the deploy passed P='${from_p}' to ${COND_STACK}, expected the taken branch's a-9474" >&2
+  exit 1
+fi
+echo "PASS: the deploy passed the taken branch's P to ${COND_STACK}"
+
+set +e
+cond_diff="$(node "${LOCAL_DIST}" diff "${STACK}" --recursive --fail \
+  --region "${REGION}" --state-bucket "${BUCKET}" 2>&1 | strip_ansi)"
+cond_diff_rc=$?
+set -e
+printf '%s\n' "${cond_diff}"
+if [ "${cond_diff_rc}" -ne 0 ]; then
+  echo "FAIL: cdkd diff --recursive --fail exited ${cond_diff_rc} on the unchanged tree" >&2
+  echo "      (pre-#9474 the child read one parameter named Fn::If and diffed P as its Default)" >&2
+  exit 1
+fi
+if grep -qF "dflt-9474" <<<"${cond_diff}"; then
+  echo "FAIL: the diff shows ${COND_STACK}'s P as its Default, not the taken branch's value" >&2
+  exit 1
+fi
+if grep -qF "${COND_SECRET}" <<<"${cond_diff}"; then
+  echo "FAIL: the diff printed the NoEcho value passed in the taken branch" >&2
+  exit 1
+fi
+echo "PASS: cdkd diff --recursive reads the taken branch: no change, NoEcho value not printed"
+
+set +e
+novalue_diff="$(node "${LOCAL_DIST}" diff "${STACK}" --recursive -c stage9474=dev \
+  --region "${REGION}" --state-bucket "${BUCKET}" 2>&1 | strip_ansi)"
+novalue_diff_rc=$?
+set -e
+printf '%s\n' "${novalue_diff}"
+if [ "${novalue_diff_rc}" -ne 0 ]; then
+  echo "FAIL: cdkd diff --recursive -c stage9474=dev exited ${novalue_diff_rc}, expected 0" >&2
+  exit 1
+fi
+if ! grep -qF "dflt-9474" <<<"${novalue_diff}" || ! grep -qF "q-default-9474" <<<"${novalue_diff}"; then
+  echo "FAIL: the AWS::NoValue branch did not diff ${COND_STACK} against its Defaults" >&2
+  exit 1
+fi
+if grep -qF "${COND_SECRET}" <<<"${novalue_diff}"; then
+  echo "FAIL: the NoValue-branch diff printed the NoEcho value recorded for Q" >&2
+  exit 1
+fi
+echo "PASS: the AWS::NoValue branch passes nothing, so ${COND_STACK} diffs against its Defaults"
 
 echo "=== Phase A2: drift over the parent checks the child, counts only what it read ==="
 set +e
@@ -296,6 +371,12 @@ assert_gone "parent state.json survived a CLEAN destroy" \
   aws s3api head-object --bucket "${BUCKET}" --key "${PARENT_KEY}" --region "${REGION}"
 assert_gone "child state.json survived a CLEAN destroy" \
   aws s3api head-object --bucket "${BUCKET}" --key "${CHILD_KEY}" --region "${REGION}"
+assert_gone "${COND_STACK} state.json survived a CLEAN destroy" \
+  aws s3api head-object --bucket "${BUCKET}" --key "${COND_KEY}" --region "${REGION}"
+assert_gone "${COND_STACK}'s SSM parameter ${FROM_P_NAME} survived the destroy" \
+  aws ssm get-parameter --name "${FROM_P_NAME}" --region "${REGION}"
+assert_gone "${COND_STACK}'s SSM parameter ${FROM_Q_NAME} survived the destroy" \
+  aws ssm get-parameter --name "${FROM_Q_NAME}" --region "${REGION}"
 assert_gone "child bucket ${CHILD_BUCKET} still exists after destroy" \
   aws s3api head-bucket --bucket "${CHILD_BUCKET}" --region "${REGION}"
 echo "PASS: both state files and the child bucket are gone after the clean destroy"

@@ -19,6 +19,8 @@ import {
 import type { NoEchoPositionSources } from '../secret-redaction.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { noEchoMacVerdicts } from './update/noecho-macs.js';
+import { nestedRowParametersByName } from '../secret-redaction/nested-row-parameters.js';
+import { AWS_NO_VALUE } from '../intrinsic-resolver/ref-values.js';
 
 type Engine = Pick<DeployEngine, 'noEchoRun' | 'resolver' | 'options'>;
 
@@ -34,8 +36,9 @@ export async function passHeldTexts(
     texts: new Map<string, unknown>(),
     secure: new Set<string>(),
   };
-  if (texts.size > 0 && parameters !== null && typeof parameters === 'object') {
-    for (const [name, node] of Object.entries(parameters)) {
+  if (texts.size > 0) {
+    const byName = nestedRowParametersByName(parameters, context.conditions) ?? {};
+    for (const [name, node] of Object.entries(byName)) {
       const read = heldNoEchoReadBy(node, texts, context.conditions);
       if (read.length === 0) continue;
       const text = await engine.resolver
@@ -47,7 +50,7 @@ export async function passHeldTexts(
           heldNoEcho: { own: texts, texts, failed: new Map(), secure },
         })
         .catch(() => undefined);
-      if (text === undefined) continue;
+      if (text === undefined || text === AWS_NO_VALUE) continue;
       passed.texts.set(name, text);
       if (read.some((parameter) => secure.has(parameter))) passed.secure.add(name);
     }
