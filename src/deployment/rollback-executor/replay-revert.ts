@@ -26,6 +26,7 @@ import { updatePartialMessage, updatePartialReason } from '../update-outcome.js'
 import { redactRollbackRecord } from './replay-secrets.js';
 import { deepEqual, movedIdLeftForCleanup } from './plan.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
+import type { ResourceState } from '../../types/state.js';
 import {
   requireRestorableBaseline,
   replayPrefixScope,
@@ -251,6 +252,8 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     );
   }
   if (keepAsSuperseded) {
+    // A new copy the re-adopt keeps live is no re-create's (#9435).
+    s.moves?.noteKnown?.(current.physicalId);
     const { verifiable, recorded } = await keptCopyIdentity(
       ctx,
       current.resourceType ?? op.resourceType,
@@ -270,6 +273,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     }
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
+    s.moves?.noteKnown?.(current.physicalId);
     await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);
@@ -657,11 +661,13 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
   // `NoEcho` returned attributes must become needles BEFORE the redaction below, or they persist
   // in the clear.
   if (revertResult) recordNoEchoAttributeValues(revertResult, secrets, desiredProps);
-  // The forward moved to a new id and left the old one live: the update went to the new id, so
-  // keep that one.
+  // The update went to the record's id: the forward left the old id live, or a reversal of this
+  // replay re-created the copy the record names, whose identity is that copy's (#9435).
   const restoreBase = movedIdLeftForCleanup(op)
     ? { ...restored, physicalId: current.physicalId }
-    : restored;
+    : typeof op.physicalId === 'string' && current.physicalId !== op.physicalId
+      ? onRecordedCopy(restored, current, answeredMove(revertResult, revertAddressedId))
+      : restored;
   const revertedRecord = withRegeneratedVersions(
     recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
       held: heldRecordOf(op) ?? previousState,
@@ -742,6 +748,16 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     (message) => logger.warn(mask(message))
   );
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
+  // This run's revert left the previous copy on a moved or answered id: an older op on the
+  // previous id owns it (#9435).
+  const revertedId = stateResources[op.logicalId]?.physicalId;
+  if (typeof revertedId === 'string' && revertedId !== previousState.physicalId) {
+    s.moves?.noteOwned?.(op.logicalId, previousState.physicalId, revertedId);
+  }
+  // The copy the revert moved the record off is kept or cleaned up, never a re-create's.
+  if (typeof revertedId === 'string' && revertedId !== current.physicalId) {
+    s.moves?.noteKnown?.(current.physicalId);
+  }
   await queueMovedIdCleanup(s.movedIdCleanups, s, op, current, revertResult, {
     provider,
     provisionedBy: revertVia,
@@ -779,4 +795,38 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     }),
   });
   return;
+}
+
+/** An in-place update that answered another id than the one it was sent moved the resource. */
+function answeredMove(
+  result: { physicalId?: unknown } | undefined,
+  addressed: string
+): string | undefined {
+  return typeof result?.physicalId === 'string' &&
+    result.physicalId !== '' &&
+    result.physicalId !== addressed
+    ? result.physicalId
+    : undefined;
+}
+
+function onRecordedCopy(
+  restored: ResourceState,
+  current: ResourceState,
+  answered: string | undefined
+): ResourceState {
+  const {
+    attributes: _journaled,
+    nameGeneration: _generation,
+    nameGenerationHigh: _high,
+    ...rest
+  } = restored;
+  return {
+    ...rest,
+    physicalId: answered ?? current.physicalId,
+    ...(current.attributes !== undefined && { attributes: current.attributes }),
+    ...(current.nameGeneration !== undefined && { nameGeneration: current.nameGeneration }),
+    ...(current.nameGenerationHigh !== undefined && {
+      nameGenerationHigh: current.nameGenerationHigh,
+    }),
+  };
 }

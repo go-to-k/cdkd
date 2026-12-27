@@ -1,7 +1,7 @@
 import type { ResourceState } from '../../../types/state.js';
 import type { Logger } from '../../../types/config.js';
 import { type CompletedOperation } from '../types.js';
-import { classifyRollbackOp } from './classify.js';
+import { classifyRollbackOp, type ReplayMoves } from './classify.js';
 import { isStandaloneInlinePolicyType } from '../../inline-policy-claims.js';
 import { nearestMemberDependencies } from '../../deploy-engine/dependencies.js';
 import { computeImplicitDeleteEdges } from '../../../analyzer/implicit-delete-deps.js';
@@ -41,7 +41,8 @@ export function orderReplaySteps(
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
   renamed: RenamedReversalTest,
-  logger?: Pick<Logger, 'warn'>
+  logger?: Pick<Logger, 'warn'>,
+  moves?: ReplayMoves
 ): ReplayStep[] {
   const nodes: Node[] = [];
   const nodeOf = (
@@ -69,12 +70,12 @@ export function orderReplaySteps(
       continue;
     }
     if (op.changeType === 'CREATE') {
-      const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
+      const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
       const leaves = action !== 'skip-already-done' && action !== 'skip-mismatch';
       nodeOf(op, 'all', { leaveNew: leaves, deletesNew: leaves });
       continue;
     }
-    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
+    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     if (action === 'revert' || action === 'skip-already-done' || action === 'restore-policies') {
       nodeOf(op, 'all', { write: true, oldReady: true, leaveNew: true, walled: true });
     } else if (action === 'reverse-replacement-readopt') {

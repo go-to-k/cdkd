@@ -167,6 +167,8 @@ export interface ReplayFailedOperationsOptions {
    */
   ownUpdateAsSent?: ReadonlyMap<string, OwnUnsettled>;
   revisionMoves?: RevisionMoves;
+  /** The copies the run lists for a later delete (the automatic rollback's included). */
+  listedCopies?: () => readonly SupersededResourceRecord[];
   unrestoredSecrets?: ReadonlySet<string> | undefined;
   /** Replacements the completed-op replay did not restore: a revert naming their old copy waits. */
   unrestoredReplacements?: UnrestoredReplacements | undefined;
