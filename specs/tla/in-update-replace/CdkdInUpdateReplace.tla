@@ -27,6 +27,14 @@
    of a change CloudFormation updates in place is not a Retain replacement: it
    is this model's `Retain = FALSE`.
 
+   go-to-k/cdkd#9425. Such an in-place re-create under a record carrying
+   Retain (`RecordRetain`, with `Retain = FALSE`) was journaled as a plain
+   replacement, so a rollback of a later failure re-created the old
+   configuration while the record's Retain pinned the new copy: SNS refuses
+   the second subscription of an endpoint, or two rules stay. The journal now
+   carries the verdict (`JournalsInPlace`), and the rollback deletes the new
+   copy first, as CloudFormation reverts the update in place.
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/deploy-engine/update-in-place.ts
      src/deployment/deploy-engine/update-in-place/repoint-on-copy.ts
@@ -37,6 +45,8 @@
      src/deployment/rollback-executor/replay-revert.ts
      src/deployment/rollback-executor/replay-failed.ts
      src/deployment/deploy-engine/deploy-flow/destroy-unsettled.ts
+     src/deployment/deploy-engine/execute/provision-node.ts
+     src/deployment/rollback-executor/replay-reverse-replacement.ts
 
    Code map:
      PreDelete  a delete-first provider's delete of the old resource, after
@@ -69,6 +79,12 @@
                 listed copy (a gone one drops out); a resource left with no
                 record is created under the name the template declares, which
                 the copy holds.
+     Rollback   a later resource's failure, the automatic rollback or
+                `cdkd rollback` reversing the completed op from its journal entry
+                (execute/provision-node.ts journals `cfnUpdatesInPlace`;
+                replay-reverse-replacement.ts#replayReverseReplacement reads the
+                new copy's record through #reversedNewCopyRecord); "re" is the
+                old configuration re-created.
 
    ASSUMPTIONS: a kill between the copy's create and the hook's save is the
    window every create has (no record yet names what it made) and is not
@@ -84,7 +100,8 @@
    its create and the step's save is the create's own window too. *)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Repoint, Retain, KeepOnRetain, DeleteFirst, CreateFirstOnRetain
+CONSTANTS Repoint, Retain, KeepOnRetain, DeleteFirst, CreateFirstOnRetain,
+          RecordRetain, JournalsInPlace
 
 \* What the next deploy leaves to the user: the Retain survivor, never recorded.
 Kept == IF Retain THEN {"old"} ELSE {}
@@ -155,7 +172,18 @@ Deploy ==
              ELSE /\ aws' = left /\ rec' = kept /\ UNCHANGED collided
   /\ listed' = {} /\ marked' = FALSE /\ pc' = "deployed"
 
-Next == PreDelete \/ Refuse \/ Create \/ Hook \/ Delete \/ Save \/ Kill \/ Deploy
+\* The rollback of a later failure, the template's previous configuration desired.
+Rollback ==
+  /\ pc = "done" /\ ~Retain
+  /\ IF RecordRetain /\ ~JournalsInPlace
+       THEN IF DeleteFirst
+              \* The copy holds what the old configuration's create asks for.
+              THEN /\ collided' = TRUE /\ UNCHANGED <<aws, rec>>
+              ELSE /\ aws' = aws \cup {"re"} /\ rec' = "re" /\ UNCHANGED collided
+       ELSE /\ aws' = (aws \ {"copy"}) \cup {"re"} /\ rec' = "re" /\ UNCHANGED collided
+  /\ listed' = {} /\ marked' = FALSE /\ pc' = "rolledback"
+
+Next == PreDelete \/ Refuse \/ Create \/ Hook \/ Delete \/ Save \/ Kill \/ Deploy \/ Rollback
 
 Spec == Init /\ [][Next]_vars
 
@@ -163,7 +191,7 @@ TypeOK ==
   /\ aws \subseteq Copies /\ rec \in Copies \cup {"none"} /\ listed \subseteq Copies
   /\ marked \in BOOLEAN /\ collided \in BOOLEAN
   /\ pc \in {"predelete", "refused", "create", "hook", "delete", "save", "returned", "done",
-             "killed", "deployed"}
+             "killed", "deployed", "rolledback"}
 
 \* After the next deploy, the record names every live copy but a Retain survivor, and nothing
 \* collided.
@@ -171,5 +199,8 @@ NoUntrackedCopy == pc = "deployed" => (~collided /\ aws \ Kept = {rec})
 
 \* UpdateReplacePolicy: Retain keeps the old resource, as CloudFormation does (#9397, #9407).
 RetainKeepsOld == Retain => "old" \in aws
+
+\* A rollback of an in-place re-create leaves the old configuration alone, recorded (#9425).
+RollbackReverts == pc = "rolledback" => (~collided /\ aws = {rec} /\ rec = "re")
 
 =============================================================================

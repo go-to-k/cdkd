@@ -460,12 +460,26 @@ export function rollbackFinalSnapshotId(
 
 /**
  * CloudFormation keeps a replacement's new copy on rollback per UpdateReplacePolicy, not
- * DeletionPolicy, and orphans it from the stack.
+ * DeletionPolicy, and orphans it from the stack. Pass a reversal's copy through
+ * `reversedNewCopyRecord` first: an in-place re-create keeps nothing.
  */
 export function rollbackRetainsNewResource(
   record: Pick<ResourceState, 'updateReplacePolicy'> | undefined
 ): boolean {
   return record?.updateReplacePolicy === 'Retain';
+}
+
+/**
+ * The new copy's record as a reversal reads it: CloudFormation reverts a re-create it applies as
+ * an in-place update in place, so no `UpdateReplacePolicy` keeps that copy.
+ */
+export function reversedNewCopyRecord(
+  op: { cfnUpdatesInPlace?: true | undefined },
+  current: ResourceState
+): ResourceState {
+  if (op.cfnUpdatesInPlace !== true || current.updateReplacePolicy === undefined) return current;
+  const { updateReplacePolicy: _inPlace, ...record } = current;
+  return record;
 }
 
 export function retainedSurvivorMessages(

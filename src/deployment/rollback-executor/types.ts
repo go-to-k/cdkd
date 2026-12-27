@@ -57,6 +57,11 @@ export interface CompletedOperation {
    * first (name/port collisions). Absent: create-first reversal.
    */
   oldDeletedBeforeCreate?: boolean | undefined;
+  /**
+   * The provider's re-create is an update to CloudFormation, so `UpdateReplacePolicy` keeps neither
+   * copy. ADDITIVE, no `journalVersion` bump: absent is an older journal, reversed as before.
+   */
+  cfnUpdatesInPlace?: true | undefined;
   nameGeneration?: number | undefined;
   /**
    * On a credential rotation: whether anything may read the new copy's credential. ADDITIVE, no
