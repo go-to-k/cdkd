@@ -63,7 +63,7 @@ if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/n
   echo "FAIL: state already exists at ${STATE_KEY} - clean up first." >&2
   exit 1
 fi
-for name in ReplicasIsZero RatioAsGiven RatioCanonical PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped UseBig ReadsBucket; do
+for name in ReplicasIsZero RatioAsGiven RatioCanonical PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped SecretSelected UseBig ReadsBucket; do
   assert_gone "marker /cdkd-integ/${STACK}/${name} left by an earlier run - clean up first" \
     aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
 done
@@ -107,10 +107,10 @@ assert_gone "RatioCanonicalMarker exists: CloudFormation compares the Default '1
   aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/RatioCanonical"
 echo "    OK: Number parameters compared by their text"
 
-echo "==> Step 3c (LOAD-BEARING, #9388, #9402, #9396): text built from a Number parameter, NoEcho too, is its given text"
-for name in PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped; do
+echo "==> Step 3c (LOAD-BEARING, #9388, #9402, #9396, #9460): text built from a Number parameter, NoEcho too, is its given text"
+for name in PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped SecretSelected; do
   if ! aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}" >/dev/null 2>&1; then
-    echo "FAIL: ${name}Marker missing: CloudFormation builds the Number parameter's text '007', not '7' (PaddedIndexed: its Fn::Select index looks up '007')" >&2
+    echo "FAIL: ${name}Marker missing: CloudFormation builds the Number parameter's text '007', not '7' (PaddedIndexed: its Fn::Select index looks up '007'; SecretSelected: a bare Ref equals an Fn::Select at a computed index reading the same NoEcho Number)" >&2
     exit 1
   fi
 done
@@ -155,7 +155,7 @@ if [ "${DEPLOY_RC}" -ne 0 ]; then
   tail -60 "${DEPLOY_LOG}" >&2
   exit 1
 fi
-for name in ReplicasIsZero RatioAsGiven PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped; do
+for name in ReplicasIsZero RatioAsGiven PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped SecretSelected; do
   if ! aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}" >/dev/null 2>&1; then
     echo "FAIL: ${name}Marker missing after the redeploy" >&2
     exit 1
@@ -181,7 +181,7 @@ assert_gone "state file still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "basic bucket ${BASIC_BUCKET} still exists after destroy" \
   aws s3api head-bucket --bucket "${BASIC_BUCKET}"
-for name in ReplicasIsZero RatioAsGiven PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped UseBig ReadsBucket; do
+for name in ReplicasIsZero RatioAsGiven PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped SecretSelected UseBig ReadsBucket; do
   assert_gone "${name}Marker still exists after destroy" \
     aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
 done

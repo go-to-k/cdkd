@@ -6,7 +6,14 @@
 
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import type { ResolverContext } from './context.js';
-import { cfnIndexOfText, heldConditionText, withheldConditionText } from '../scalar-spelling.js';
+import {
+  boundValueScope,
+  cfnIndexOfText,
+  heldConditionText,
+  isPublicIndexText,
+  withheldConditionText,
+} from '../scalar-spelling.js';
+import { selectIndexPosition } from './context/refusals.js';
 import type { ParameterDefinition } from './support.js';
 import {
   recordInheritedParameterSecrets,
@@ -165,7 +172,7 @@ async function evaluate(
             : undefined
           : typeof index === 'string'
             ? cfnIndexOfText(index)
-            : undefined;
+            : await computedIndex(resolver, index, from, context);
       const items = list(await evaluate(resolver, from, context, reads));
       if (at === undefined || at < 0 || at >= items.length) throw new Abort();
       return items.at(at)!;
@@ -184,6 +191,25 @@ async function evaluate(
     default:
       throw new Abort();
   }
+}
+
+/** An index no withheld text reaches, read as `resolveSelect` reads it; a refusal is its to word. */
+async function computedIndex(
+  resolver: IntrinsicFunctionResolver,
+  index: unknown,
+  from: unknown,
+  context: ResolverContext
+): Promise<number | undefined> {
+  if (index === null || typeof index !== 'object' || readsWithheld(index, context))
+    return undefined;
+  if (isPublicIndexText(index, context) && isPublicIndexText(from, context)) {
+    const value = await resolver.resolveValue(index, context);
+    if (typeof value === 'number' ? !Number.isFinite(value) : typeof value !== 'string') {
+      return undefined;
+    }
+    return cfnIndexOfText(String(value));
+  }
+  return selectIndexPosition(await resolver.resolveValue(index, boundValueScope(context)));
 }
 
 async function ref(
