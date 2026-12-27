@@ -413,6 +413,28 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(handed[1]).toBe(handed[0]);
   });
 
+  it("tells each segment replay the ids every newer child segment's deploy wrote (go-to-k/cdkd#9400)", async () => {
+    const h = harness({
+      segments: [
+        seg('run-1', ['Old1']),
+        seg('run-0', ['Other']),
+        seg('run-1', ['New1'], { supersededLogicalIds: ['Popped'] }),
+        seg('run-2', ['Newest'], { supersededLogicalIds: ['Beyond'] }),
+      ],
+    });
+    vi.mocked(replayRollback).mockClear();
+
+    await h.run('run-1');
+
+    const handed = vi
+      .mocked(replayRollback)
+      .mock.calls.map((c) => [...((c[4] as { newerIds?: Set<string> }).newerIds ?? [])].sort());
+    expect(handed).toEqual([
+      ['Beyond', 'Newest', 'Popped'],
+      ['Beyond', 'New1', 'Newest', 'Other', 'Popped'],
+    ]);
+  });
+
   it("replays under the CHILD's own create-token ledger (go-to-k/cdkd#4438)", async () => {
     const h = harness({ segments: [seg('run-1', ['Q'])] });
     let reserved: Promise<unknown> | undefined;

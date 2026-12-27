@@ -244,8 +244,10 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
               safeMsg`re-run with --orphan for ${shownLogicalId(op.logicalId)} too to keep its new resource.`
             : onlyRefused
               ? `State and the rollback journal keep the new resource.`
-              : `State and the rollback journal keep the new resource; re-running ` +
-                `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
+              : holders.some((id) => readers?.settledKept?.includes(id) === true)
+                ? safeMsg`State and the rollback journal keep the new resource; a re-run keeps ${one ? 'it' : 'them'} too, so run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to re-converge it.`
+                : `State and the rollback journal keep the new resource; re-running ` +
+                  `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
           refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows, unrestorable),
         'ROLLBACK_NEW_COPY_IN_USE'
       )

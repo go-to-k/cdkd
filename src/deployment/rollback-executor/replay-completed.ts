@@ -72,6 +72,7 @@ import {
   readersToRepoint,
   readersLeftOnOldRevision,
   replayMovesOf,
+  withProspectiveReversals,
   revertMayMoveRevision,
   noteHeldRecord,
   withRevisionReaderProperties,
@@ -127,6 +128,8 @@ export async function replayRollbackUnbound(
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
+    /** Logical ids a newer journal segment's deploy wrote: a record of one may hold its copy. */
+    newerIds?: ReadonlySet<string>;
     lateFailedOps?: {
       ops: readonly FailedOperation[];
       /** `unrestored`: a late op naming one's old copy is refused, not sent. */
@@ -329,6 +332,7 @@ export async function replayRollbackUnbound(
         ...heldKeysOf(target),
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
+        ...supersededReadersOf(target),
       ]),
     ].sort();
   }
@@ -354,6 +358,48 @@ export async function replayRollbackUnbound(
       )
       .sort();
   }
+  /**
+   * Records a newer segment's deploy wrote: its rollback may have left them on that deploy's copy,
+   * so one reading the target keeps it, unless this segment's op on it owns the record now.
+   */
+  function supersededReadersOf(target: CompletedOperation): string[] {
+    return [...(options.newerIds ?? [])]
+      .filter(
+        (id) =>
+          id !== target.logicalId &&
+          Object.hasOwn(stateResources, id) &&
+          stateResources[id]?.dependencies?.includes(target.logicalId) === true &&
+          !ownsRecordNow(id)
+      )
+      .sort();
+  }
+  /**
+   * Read live at each check: an op owns the record when its verdict reverts it or reads it as
+   * done, counting the moves the reversals still pending in this replay will note.
+   */
+  function ownsRecordNow(id: string): boolean {
+    const verdictOf = (op: CompletedOperation, view: ReplayMoves): string =>
+      classifyRollbackOp(
+        withRevisionReaderProperties(op, revisionMoves),
+        stateResources,
+        orphanLogicalIds,
+        view
+      );
+    const pending = operations.filter(
+      (op) => op.logicalId !== id && REVERSAL_ACTIONS.has(verdictOf(op, movedView))
+    );
+    const counted = replayMovesOf(withProspectiveReversals(revisionMoves, pending, stateResources));
+    // Read-only, and the run's own evidence only: a pending reversal's pairs are never `ownedTo`.
+    const prospective: ReplayMoves = {
+      withMoves: counted.withMoves,
+      movedTo: counted.movedTo,
+      isMoveTarget: counted.isMoveTarget,
+      ...(movedView.ownedTo !== undefined && { ownedTo: movedView.ownedTo }),
+    };
+    return operations.some(
+      (op) => op.logicalId === id && OWNING_ACTIONS.has(verdictOf(op, prospective))
+    );
+  }
   function orphanedReadersOf(target: CompletedOperation): string[] {
     return [...orphanedReaders]
       .filter(([id, refs]) => id !== target.logicalId && refs.has(target.logicalId))
@@ -377,7 +423,7 @@ export async function replayRollbackUnbound(
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
       settledListedQueued: listedReadersOf(target, true),
-      settledKept: keptCreatesOf(target),
+      settledKept: [...new Set([...keptCreatesOf(target), ...supersededReadersOf(target)])].sort(),
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
@@ -902,6 +948,17 @@ export async function replayRollbackUnbound(
   if (unrestoredCopies.size > 0) result.unrestoredReplacements = new Map(unrestoredCopies);
   return result;
 }
+
+/** An op with one of these will revert its record, or reads it as already reverted. */
+const OWNING_ACTIONS: ReadonlySet<string> = new Set([
+  'delete',
+  'delete-with-final-snapshot',
+  'revert',
+  'restore-policies',
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+  'skip-already-done',
+]);
 
 const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([
   'reverse-replacement',

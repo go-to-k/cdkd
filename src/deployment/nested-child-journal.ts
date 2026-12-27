@@ -437,6 +437,21 @@ async function readOwnRecord(
   return undefined;
 }
 
+/** Every id a deploy newer than `segment` wrote, whether or not its segment is still journaled. */
+function newerJournalIds(
+  all: readonly RollbackJournalSegment[],
+  segment: RollbackJournalSegment
+): Set<string> {
+  const at = all.indexOf(segment);
+  return new Set([
+    ...(segment.supersededLogicalIds ?? []),
+    ...(at < 0 ? [] : all.slice(at + 1)).flatMap((newer) => [
+      ...newer.operations.map((op) => op.logicalId),
+      ...(newer.supersededLogicalIds ?? []),
+    ]),
+  ]);
+}
+
 /**
  * Drop only pending segments, and only once the rollback is settled (state saved, segment popped
  * or re-recorded).
@@ -794,6 +809,7 @@ async function revertNestedChildScoped(args: {
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       addRestoredMoves(revisionMoves, segment.restoredMoves);
+      const newerIds = newerJournalIds(journal?.segments ?? [], segment);
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
@@ -853,6 +869,7 @@ async function revertNestedChildScoped(args: {
                       replayRollback(split.replay, stateResources, childStackName, execCtx, {
                         ...options,
                         failedOperations: segment.failedOperations,
+                        newerIds,
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);
