@@ -111,7 +111,7 @@ export async function previewOutputChanges({
   );
   // An output an untrimmed binding gives as recorded is kept, as the deploy keeps it.
   if (untrimmedResolve !== undefined) {
-    const kept: string[] = [];
+    const kept = new Map<string, unknown>();
     for (const [name, definition] of Object.entries(effectiveTemplate.Outputs ?? {})) {
       const stored = currentState.outputs?.[name];
       const now = resolved.outputs[name];
@@ -121,18 +121,24 @@ export async function previewOutputChanges({
       ).catch(() => undefined);
       if (isDeepStrictEqual(bound, stored) && sameAroundPadding(bound, now)) {
         resolved.outputs[name] = stored;
-        kept.push(name);
+        kept.set(name, now);
       }
     }
     // An export alias carries its output's value: the alias of a kept output is kept with it.
-    for (const name of kept) {
+    for (const [name, now] of kept) {
       const exported = (effectiveTemplate.Outputs?.[name] as { Export?: { Name?: unknown } })
         ?.Export?.Name;
       if (exported === undefined) continue;
       const alias = await resolveFn(structuredClone(exported)).catch(() => undefined);
       if (typeof alias !== 'string' || !resolved.exportNames.has(alias)) continue;
       const stored = currentState.outputs?.[alias];
-      if (isDeepStrictEqual(stored, currentState.outputs?.[name])) resolved.outputs[alias] = stored;
+      // Only while the alias holds this output's value: another output may publish it last.
+      if (
+        isDeepStrictEqual(resolved.outputs[alias], now) &&
+        isDeepStrictEqual(stored, currentState.outputs?.[name])
+      ) {
+        resolved.outputs[alias] = stored;
+      }
     }
   }
   const templateHasSecretReference =

@@ -14,6 +14,7 @@ import {
   withoutPaddedRows,
 } from '../../../src/deployment/padded-comparison.js';
 import type { ResourceChange } from '../../../src/types/state.js';
+import { numberParameterText } from '../../../src/deployment/scalar-coerce.js';
 
 const PADS = [' ', '\t', '\n', '\r\n', ' \t\n '];
 
@@ -136,6 +137,12 @@ describe('changes compared around the padding (#9422)', () => {
     [Buffer.from('#!/bin/sh\nx\n').toString('base64'), Buffer.from('#!/bin/sh\nx').toString('base64'), true],
     [`z${Buffer.from('abcdefgh\n').toString('base64')}`, `z${Buffer.from('abcdefgh').toString('base64')}`, true],
     [Buffer.from(' x ').toString('base64'), Buffer.from('x').toString('base64'), true],
+    [
+      Buffer.from('#!/bin/sh\necho \u001b[32m app \n').toString('base64'),
+      Buffer.from('#!/bin/sh\necho \u001b[32m app').toString('base64'),
+      true,
+    ],
+    ['DEMO X', 'DEMOX', true],
     ['x', 'y', false],
     ['{{resolve:ssm:/p}}', 'value', false],
   ] as const)('%j and %j differ only by padding: %s', (a, b, same) => {
@@ -166,5 +173,19 @@ describe('only the whitespace the binding trimmed is ignored (#9422)', () => {
     real.propertyChanges![0]!.oldValue = 'a b';
     real.propertyChanges![0]!.newValue = 'ab';
     expect(paddedRows(new Map([['F', real]]), new Map([['F', change('NO_CHANGE', [])]]), '\t').size).toBe(0);
+  });
+});
+
+describe("a Number parameter's text (#9422)", () => {
+  it('is the trimmed text, and the untrimmed one only for a comparison of what an earlier cdkd bound', () => {
+    const template = { Parameters: { N: { Type: 'Number', Default: ' 05 ' }, S: { Type: 'Number' } }, Resources: {} };
+    expect([...numberParameterText(template as never, { S: '\t07\n' })]).toEqual([
+      ['N', '05'],
+      ['S', '07'],
+    ]);
+    expect([...numberParameterText(template as never, { S: '\t07\n' }, true)]).toEqual([
+      ['N', ' 05 '],
+      ['S', '\t07\n'],
+    ]);
   });
 });

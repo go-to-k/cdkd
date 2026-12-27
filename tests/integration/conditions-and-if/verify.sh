@@ -188,6 +188,11 @@ if [ -z "${PADDED_POLICY_ARN}" ]; then
   echo "FAIL: could not resolve PaddedPolicyArn from cdkd state output" >&2
   exit 1
 fi
+PHASE1_DESCRIPTION=$(aws iam get-policy --policy-arn "${PADDED_POLICY_ARN}" --output json | jq -r '.Policy.Description')
+if [ "${PHASE1_DESCRIPTION}" != "$(printf '  cdkd padded policy\t\n')" ]; then
+  echo "FAIL: IAM does not keep the padded Description (got '${PHASE1_DESCRIPTION}'), so phase 2c proves nothing" >&2
+  exit 1
+fi
 echo "    OK: PaddedPolicy created with a literal padded Description (${PADDED_POLICY_ARN})"
 
 echo ""

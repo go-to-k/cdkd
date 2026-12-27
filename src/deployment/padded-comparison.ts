@@ -123,8 +123,9 @@ export function sameAroundPadding(
       const part = run.slice(at);
       if (part.length % 4 !== 0) continue;
       const plain = Buffer.from(part, 'base64').toString('utf8');
-      // Text only: a word that happens to be valid base64 decodes to control bytes.
-      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\ufffd]/.test(plain)) continue;
+      // Text only (an ANSI escape included): a word that happens to be valid base64 decodes to
+      // control bytes.
+      if (/[\u0000-\u0008\u000b\u000c\u000e-\u001a\u001c-\u001f\u007f\ufffd]/.test(plain)) continue;
       if (Buffer.from(plain, 'utf8').toString('base64') === part) return run.slice(0, at) + plain;
     }
     return run;
