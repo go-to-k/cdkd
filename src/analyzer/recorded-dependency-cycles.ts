@@ -63,8 +63,12 @@ export function acyclicDeleteEdges(
   // A custom resource's Delete runs its handler, so the handler, its role and its policies go after
   // it. Next come the resources another one still names, which AWS refuses to delete.
   const handlers = customResourceHandlers(resources, dependenciesOf);
-  const runsOn = ({ id, on }: RecordedDependency): boolean =>
-    handlers.has(id) && RUNTIME_TYPES.has(own(on)?.resourceType ?? '');
+  // A service token can also name an SNS topic.
+  const isToken = ({ id, on }: RecordedDependency): boolean =>
+    isCustomResourceType(own(id)?.resourceType ?? '') &&
+    holds(own(id)?.properties?.['ServiceToken'], own(on)?.physicalId);
+  const runsOn = (edge: RecordedDependency): boolean =>
+    isToken(edge) || (handlers.has(edge.id) && RUNTIME_TYPES.has(own(edge.on)?.resourceType ?? ''));
   const isNamed = ({ id, on }: RecordedDependency): boolean =>
     holds(own(id)?.properties, own(on)?.physicalId);
   const runtime = candidates.filter(runsOn);

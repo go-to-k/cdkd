@@ -101,18 +101,27 @@ describe('a destroy over recorded dependencies that form a cycle', () => {
     expect(order.indexOf('Cr1')).toBeLessThan(order.indexOf('H1'));
   });
 
-  it('a custom resource is deleted before its handler, although that one waited for a function reading it', () => {
-    const state = stateOf(
-      { Seed: ['Handler'], Handler: ['App'], App: ['Seed'] },
-      {
-        Seed: { ServiceToken: 'arn:aws:lambda:us-east-1:111111111111:function:physical-Handler' },
-        App: { Environment: { Variables: { SEED: 'physical-Seed' } } },
-      }
-    );
-    for (const id of ['Handler', 'App']) state.resources[id]!.resourceType = 'AWS::Lambda::Function';
+  it.each([
+    ['AWS::Lambda::Function', false],
+    ['AWS::Lambda::Function', true],
+    ['AWS::SNS::Topic', false],
+    ['AWS::SNS::Topic', true],
+  ])('a custom resource is deleted before the %s its service token names (reversed: %s)', (type, reversed) => {
+    const entries: Array<[string, string[]]> = [
+      ['Seed', ['Target']],
+      ['Target', ['App']],
+      ['App', ['Seed']],
+    ];
+    const state = stateOf(Object.fromEntries(reversed ? entries.reverse() : entries), {
+      Seed: { ServiceToken: 'arn:aws:x:us-east-1:111111111111:physical-Target' },
+      Target: { Description: 'physical-App' },
+      App: { Environment: { Variables: { SEED: 'physical-Seed' } } },
+    });
+    state.resources['Target']!.resourceType = type;
+    state.resources['App']!.resourceType = 'AWS::Lambda::Function';
     state.resources['Seed']!.resourceType = 'Custom::Seed';
     const order = deleteOrder(state);
-    expect(order.indexOf('Seed')).toBeLessThan(order.indexOf('Handler'));
+    expect(order.indexOf('Seed')).toBeLessThan(order.indexOf('Target'));
   });
 
   it('a handler is deleted before its role, although the role names what waited for the handler', () => {
@@ -126,6 +135,19 @@ describe('a destroy over recorded dependencies that form a cycle', () => {
     const order = deleteOrder(state);
     expect(order.indexOf('Cr')).toBeLessThan(order.indexOf('Handler'));
     expect(order.indexOf('Handler')).toBeLessThan(order.indexOf('Role'));
+  });
+
+  it.each([
+    ['Outer', 'Inner'],
+    ['Inner', 'Outer'],
+  ])('of two handlers, %s, which names %s, is deleted first', (user, used) => {
+    const state = stateOf(
+      { Cr: ['Outer', 'Inner'], Outer: ['Inner'], Inner: ['Outer'] },
+      { [user]: { Environment: { Variables: { NEXT: `physical-${used}` } } } }
+    );
+    for (const id of ['Outer', 'Inner']) state.resources[id]!.resourceType = 'AWS::Lambda::Function';
+    state.resources['Cr']!.resourceType = 'Custom::Seed';
+    expect(deleteOrder(state)).toEqual(['Cr', user, used]);
   });
 
   it('keeps the order of resources outside the cycle', () => {
