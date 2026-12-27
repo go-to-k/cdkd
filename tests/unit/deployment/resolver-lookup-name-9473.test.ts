@@ -343,6 +343,12 @@ function parametersFor(operand: Operand, value: string): Record<string, string> 
   return parameters;
 }
 
+/** Sets the dynamic reference's secret for this run; binds no parameter. */
+function dynamic(value: string): Record<string, string> {
+  secretValue.current = value;
+  return {};
+}
+
 function expectIndistinguishable(runs: readonly Run[], prefix: string): void {
   for (const result of runs) {
     expect(
@@ -624,9 +630,15 @@ describe('a Fn::GetStackOutput region a secret names prints nothing it reads (#9
       expectIndistinguishable(runs, prefix);
     });
   }
-  for (const [shape, values, region] of [
-    ['built from', ['2', '3'], { 'Fn::Join': ['-', ['us', 'east', { Ref: 'S' }]] }],
-    ['chosen from literals by', ['0', '1'], { 'Fn::Select': [{ Ref: 'S' }, ['us-east-2', 'us-west-2']] }],
+  for (const [shape, values, region, secret] of [
+    ['built from', ['2', '3'], { 'Fn::Join': ['-', ['us', 'east', { Ref: 'S' }]] }, undefined],
+    ['chosen from literals by', ['0', '1'], { 'Fn::Select': [{ Ref: 'S' }, ['us-east-2', 'us-west-2']] }, undefined],
+    [
+      'spelled with a dynamic reference and',
+      ['ea', 'we'],
+      { 'Fn::Join': ['', ['us-', { Ref: 'S' }, SECRET_REF]] },
+      'st-2',
+    ],
   ] as const) {
   it(`a re-resolution of the output names a region ${shape} a short NoEcho value as the mask`, async () => {
     const referencing = {
@@ -646,7 +658,7 @@ describe('a Fn::GetStackOutput region a secret names prints nothing it reads (#9
     for (const value of values) {
       const result = await run(
         'property',
-        parametersFor(OPERANDS[0]!, value),
+        { ...parametersFor(OPERANDS[0]!, value), ...(secret !== undefined && dynamic(secret)) },
         {
           'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Out', Region: region },
         },
