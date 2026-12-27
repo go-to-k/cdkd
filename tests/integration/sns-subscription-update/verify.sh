@@ -612,10 +612,7 @@ assert_refused_recreate_restored() { # usage: assert_refused_recreate_restored "
   while :; do
     # One listing for both, so the count and the ARN describe the same response.
     listing=$(aws sns list-subscriptions-by-topic --region "${REGION}" --topic-arn "${TOPIC_ARN}" \
-      --query '[length(Subscriptions), Subscriptions[0].SubscriptionArn]' --output text) || {
-      echo "FAIL: ${phase}: subscriptions unreadable" >&2
-      exit 1
-    }
+      --query '[length(Subscriptions), Subscriptions[0].SubscriptionArn]' --output text) || return 1
     read -r count arn <<<"${listing}"
     [ "${count}" = "1" ] && [ -n "${arn}" ] && [ "${arn}" != "None" ] && [ "${arn}" != "${SUB_ARN_1}" ] && break
     if [ "${attempt}" -ge "${SETTLE_ATTEMPTS}" ]; then

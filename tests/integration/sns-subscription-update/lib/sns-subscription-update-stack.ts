@@ -9,6 +9,9 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * covers: AWS::SNS::Topic
  * covers: AWS::SQS::Queue
  */
+/** SNS refuses this policy at Subscribe: a numeric operator with no number. */
+const REFUSED_FILTER_POLICY = { kind: [{ numeric: ['<'] }] };
+
 export class SnsSubscriptionUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -32,10 +35,9 @@ export class SnsSubscriptionUpdateStack extends cdk.Stack {
     const dropFilter = modes.includes('drop-filter');
     const filterC = modes.includes('filter-c');
     const filterD = modes.includes('filter-d');
-    // SNS refuses this policy at Subscribe: a numeric operator with no number.
     const filterRefused = modes.includes('filter-refused');
     const filterPolicy = filterRefused
-      ? { kind: [{ numeric: ['<'] }] }
+      ? REFUSED_FILTER_POLICY
       : dropFilter
         ? undefined
         : { kind: [filterD ? 'd' : filterC ? 'c' : modes.includes('filter-b') ? 'b' : 'a'] };
