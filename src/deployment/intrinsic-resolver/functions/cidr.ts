@@ -2,8 +2,8 @@ import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolve
 import { logOperand, maskValueLeaves } from '../masking-display.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { type ResolverContext } from '../support.js';
-import { logTextOfLeaf } from '../masking.js';
 import { SECRET_MASK } from '../../secret-redaction.js';
+import { type ComputedOperand, maskedOperands, taintComputedResult } from '../computed-taint.js';
 
 export async function resolveCidr(
   resolver: IntrinsicFunctionResolver,
@@ -12,8 +12,16 @@ export async function resolveCidr(
 ): Promise<string[]> {
   const [rawIpBlock, rawCount, rawCidrBits] = args;
   const ipBlock = (await resolver.resolveValue(rawIpBlock, context)) as string;
-  const count = Number(await resolver.resolveValue(rawCount, context));
-  const cidrBits = Number(await resolver.resolveValue(rawCidrBits, context));
+  const resolvedCount = await resolver.resolveValue(rawCount, context);
+  const resolvedCidrBits = await resolver.resolveValue(rawCidrBits, context);
+  const operands: ComputedOperand[] = [
+    { node: rawIpBlock, value: ipBlock },
+    { node: rawCount, value: resolvedCount },
+    { node: rawCidrBits, value: resolvedCidrBits },
+  ];
+  const masked = maskedOperands(resolver, operands, context);
+  const count = Number(resolvedCount);
+  const cidrBits = Number(resolvedCidrBits);
 
   if (!ipBlock || typeof ipBlock !== 'string') {
     throw markNonRetryable(
@@ -26,8 +34,10 @@ export async function resolveCidr(
   // Log `count` / `cidrBits` through the builder: they come from `resolveValue`, and a numeric
   // secret can survive `Number()`.
   resolver.logger.debug(
-    `Resolving Fn::Cidr: ipBlock=${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, ipBlock, context)), context, { render: 'plain' })}, count=${logOperand(resolver, String(count), context, { render: 'plain' })}, cidrBits=${logOperand(resolver, String(cidrBits), context, { render: 'plain' })}`
+    `Resolving Fn::Cidr: ipBlock=${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, ipBlock, context)), context, { render: 'plain' })}, count=${logOperand(resolver, masked[1] ? SECRET_MASK : String(count), context, { render: 'plain' })}, cidrBits=${logOperand(resolver, masked[2] ? SECRET_MASK : String(cidrBits), context, { render: 'plain' })}`
   );
+  // The results, their count and their prefix length are all computed from the operands.
+  taintComputedResult(masked);
 
   const isIpv6 = ipBlock.includes(':');
   const results: string[] = [];
@@ -73,15 +83,9 @@ export async function resolveCidr(
     }
   }
 
-  // Keep both masks: redundant only while `results` holds computed values; the leaf walk still
-  // works if that changes.
-  // Computed from the block, so a masked span of it masks every result.
-  const shown =
-    logTextOfLeaf(resolver, ipBlock, context) !== ipBlock
-      ? SECRET_MASK
-      : JSON.stringify(maskValueLeaves(resolver, results, context));
+  // Keep the leaf walk: redundant only while `results` holds computed values.
   resolver.logger.debug(
-    `Fn::Cidr result: ${logOperand(resolver, shown, context, { render: 'plain' })}`
+    `Fn::Cidr result: ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, results, context)), context, { render: 'plain' })}`
   );
   return results;
 }
