@@ -1,4 +1,5 @@
 import { refuseSecretsHeldForCustomResources } from '../../unsent-reference-heal.js';
+import { refuseNumberRespelling } from '../number-respelling.js';
 import {
   mentionsDynamicReference,
   mentionsMask,
@@ -246,6 +247,16 @@ export async function refuseUnsafePlan(
       new CdkdError(policyReplacementRefusals.join('\n'), 'UPDATE_POLICY_REPLACEMENT_REFUSED')
     );
   }
+  await refuseNumberRespelling(engine, {
+    stackName,
+    currentState,
+    effectiveTemplate,
+    parameterValues,
+    conditions,
+    changes,
+    diffResolverContext,
+    replaceTargets: replaceResourceIds,
+  });
 
   // Must precede any provider call and the `--dry-run` return: a replacement deletes the old
   // resource at once.

@@ -61,6 +61,7 @@ import {
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earlier-comparison.js';
 import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
+import { numberRespellingOutputs } from '../../../deployment/number-respelling-refusal.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
 import { asLoadedOf, comparedAroundPadding, macPaddingOf, reuseOf } from './untrimmed-binding.js';
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
@@ -463,7 +464,7 @@ async function stackDiffOf(
     unboundParameterNames
   );
   const untrimmedBinding =
-    asEarlier === undefined && (padded || options.untrimmed !== undefined || numberTexts)
+    asEarlier === undefined && (padded || options.untrimmed !== undefined)
       ? once(() => withLogMuted(() => bindWith(untrimmedParameters, false, true, reuse)))
       : undefined;
   // What an earlier cdkd sent was built from the untrimmed texts.
@@ -684,8 +685,7 @@ async function stackDiffOf(
     comparedAroundPadding(
       untrimmedBinding && untrimmedDiff,
       () => compareWith(forced, calculator),
-      paddingBetween(asBound, mergedParameters),
-      numberTexts?.spellings
+      paddingBetween(asBound, mergedParameters)
     );
   const diffWith = (forcedReplacements: ReadonlySet<string> | undefined, quiet?: boolean) => {
     const calculator = quiet === true ? withoutWarnings(diffCalculator) : diffCalculator;
@@ -778,6 +778,7 @@ async function stackDiffOf(
     maskForLog,
     scope: { ...conditionScope, stillUnknown: [...undecidedConditions] },
     options: { ...options, ssmNameHeal },
+    numberSpellings: numberTexts?.spellings,
   });
   const binding = underNodeCondition(bindingRefusals, options.preflight);
   blocking = [...binding.blocking, ...blocking, ...refused.blocking];
@@ -855,6 +856,7 @@ async function stackDiffOf(
       diffCalculator,
       stackName,
     });
+  blocking.push(...numberRespellingOutputs(stackName, currentState, resolved, numberTexts));
 
   const plannedMoves: MovedValueInput = {
     changes,

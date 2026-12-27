@@ -51,6 +51,8 @@ export class World {
   readonly journals = new Map<string, RollbackJournal>();
   /** The properties the last deploy told a provider of `id` that changed. */
   readonly toldChanged = new Map<string, string[]>();
+  /** Called with each create or update a provider receives, inside its call. */
+  observe: ((id: string, props: Bag) => void) | undefined;
   constructor(
     readonly unreported: readonly string[] = [],
     /** Resource types that Cloud Control writes. */
@@ -129,6 +131,7 @@ export class World {
     clearRecordedSecretExpressions();
     const note = (op: string, id: string, props: Bag): void => {
       if (this.failing.delete(id)) throw Object.assign(new Error('refused'), { name: 'ValidationException' });
+      this.observe?.(id, props);
       this.sent.push({ op, id, props: structuredClone(props) });
       this.live.set(id, structuredClone(props));
       if (op === 'update' && this.acceptedThenFailing.delete(id)) {

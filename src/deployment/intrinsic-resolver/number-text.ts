@@ -7,7 +7,10 @@ import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.j
 import { declaresNoEcho } from '../noecho-declared.js';
 import { rawParameterValues } from '../parameter-constraints.js';
 import type { ResolverContext } from './context.js';
-import { recordNoEchoParameterValue } from './parameter-secrets.js';
+import {
+  recordInheritedParameterSecrets,
+  recordNoEchoParameterValue,
+} from './parameter-secrets.js';
 import type { ParameterDefinition } from './support.js';
 
 export type NumberParameterTexts = ReadonlyMap<string, string | readonly string[]>;
@@ -51,14 +54,14 @@ function textsIn(
 }
 
 /**
- * Each text a text function writes otherwise than an earlier cdkd, with what that one wrote:
- * `String(number)`. It can hold a NoEcho value: never log it.
+ * Per parameter, each text a text function writes otherwise than an earlier cdkd, with what that
+ * one wrote: `String(number)`. It can hold a NoEcho value: never log it.
  */
 export function numberSpellings(
   texts: NumberParameterTexts | undefined,
   parameters: Readonly<Record<string, unknown>> | undefined
-): Map<string, string> {
-  const spellings = new Map<string, string>();
+): Map<string, Map<string, string>> {
+  const spellings = new Map<string, Map<string, string>>();
   for (const name of texts?.keys() ?? []) {
     const text = textFor(texts, parameters, name);
     if (text === undefined) continue;
@@ -67,8 +70,11 @@ export function numberSpellings(
       typeof text === 'string'
         ? [[text, bound]]
         : text.map((item, i) => [item, (bound as unknown[])[i]]);
-    for (const [given, value] of pairs)
-      if (given !== String(value)) spellings.set(given, String(value));
+    for (const [given, value] of pairs) {
+      if (given === String(value)) continue;
+      if (!spellings.has(name)) spellings.set(name, new Map());
+      spellings.get(name)!.set(given, String(value));
+    }
   }
   return spellings;
 }
@@ -78,20 +84,15 @@ export function numberTextsOf(
   template: CloudFormationTemplate,
   supplied: Readonly<Record<string, string>> | undefined,
   parameters: Readonly<Record<string, unknown>> | undefined
-): { numberTexts: { texts: NumberParameterTexts; spellings: Map<string, string> } } | undefined {
+):
+  | { numberTexts: { texts: NumberParameterTexts; spellings: Map<string, Map<string, string>> } }
+  | undefined {
   const texts = numberParameterTexts(template, supplied);
   const spellings = numberSpellings(texts, parameters);
   return spellings.size === 0 ? undefined : { numberTexts: { texts: texts!, spellings } };
 }
 
-export function spellsNumbersOtherwise(
-  texts: NumberParameterTexts | undefined,
-  parameters: Readonly<Record<string, unknown>> | undefined
-): boolean {
-  return numberSpellings(texts, parameters).size > 0;
-}
-
-/** The text, only while the bound value is still the number it gives. */
+/** The text, only while the bound value is the number it gives (texts and values share their source). */
 function textFor(
   texts: NumberParameterTexts | undefined,
   parameters: Readonly<Record<string, unknown>> | undefined,
@@ -129,6 +130,13 @@ export function servedNumberText(
   const definition = (
     declared != null && Object.hasOwn(declared, name) ? declared[name] : undefined
   ) as ParameterDefinition | undefined;
+  // A parent's hidden value is masked by the needles it handed down, which now hold the text.
+  recordInheritedParameterSecrets(
+    resolver,
+    name,
+    typeof text === 'string' ? text : [...text],
+    context
+  );
   if (declaresNoEcho(definition)) {
     recordNoEchoParameterValue(
       resolver,

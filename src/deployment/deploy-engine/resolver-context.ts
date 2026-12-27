@@ -32,7 +32,6 @@ export interface ResolverContextDeps {
   runResolvedStackName: () => DeployEngine['runResolvedStackName'];
   signalReceiverStackId: () => DeployEngine['signalReceiverStackId'];
   asEarlier?: DeployEngine['asEarlier'];
-  comparesOnly?: DeployEngine['comparesOnly'];
 }
 
 export type BuildResolverContextFn = (
@@ -65,10 +64,9 @@ export function buildResolverContext(
     inheritNestedStackParameterAssociations(recordedSecretValues, deps.options.inheritedSecrets);
   }
   const numberTexts =
-    // An earlier cdkd's run (an untrimmed one too) wrote such a parameter's number.
-    deps.asEarlier === undefined && deps.comparesOnly !== true && base.parameters !== undefined
-      ? numberParameterTexts(base.template, deps.options.parameters)
-      : undefined;
+    base.parameters === undefined
+      ? undefined
+      : numberParameterTexts(base.template, deps.options.parameters);
   return {
     template: base.template,
     resources: base.resources,

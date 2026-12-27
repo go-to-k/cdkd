@@ -4,7 +4,6 @@ import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-ch
 import { markSsmKeyChildRuns } from '../../nested-ssm-key-rows.js';
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
 import { numberParameterText } from '../../scalar-coerce.js';
-import { numberParameterTexts, numberSpellings } from '../../intrinsic-resolver/number-text.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
 import { healLegacyLiteralSpellings } from '../legacy-literal-heal.js';
 import { healZonelessDbInstanceRecords } from '../../zoneless-db-instance-heal.js';
@@ -334,10 +333,6 @@ export async function calculateDeployDiff(
             settle: (logicalId, key) =>
               settle(settling(currentState.resources), logicalId, key, undefined, true),
             padding: paddingBetween(untrimmed.parameterValues, parameterValues),
-            numbers: numberSpellings(
-              numberParameterTexts(effectiveTemplate, engine.options.parameters),
-              parameterValues
-            ),
             unavailable: () => engine.logger.warn(UNTRIMMED_COMPARISON_FAILED),
           });
   const changes: Map<string, ResourceChange> =

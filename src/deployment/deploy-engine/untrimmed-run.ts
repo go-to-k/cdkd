@@ -1,7 +1,6 @@
 /**
- * The comparison every cdkd before #9422 made: it bound a parameter's text untrimmed, and before
- * #9493 wrote a Number parameter's number into Fn::Join / Fn::Sub. It only compares (records it
- * reads are copies, its lines are muted), and nothing it binds is sent or saved.
+ * The comparison every cdkd before #9422 made: it bound a parameter's text untrimmed. It only
+ * compares (records it reads are copies, its lines are muted), and nothing it binds is sent or saved.
  */
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../types/state.js';
@@ -26,7 +25,6 @@ import { NoEchoRunState, noEchoPositionSources, seedPersistedNoEchoAttributes } 
 import type { DeployEngineOptions } from './options.js';
 import { ReplacementRunState } from './replacement.js';
 import { buildResolverContext } from './resolver-context.js';
-import { numberParameterTexts, spellsNumbersOtherwise } from '../intrinsic-resolver/number-text.js';
 
 /** What an untrimmed parent handed down. It holds secret values: never log or write it. */
 export interface UntrimmedOptions {
@@ -60,17 +58,7 @@ export async function untrimmedParameterValues(
       passed![name] !== engine.options.parameters?.[name]
   );
   const padding = paddedBindingsOf(parameterValues);
-  if (
-    other.length === 0 &&
-    padding === undefined &&
-    // Every cdkd before #9493 wrote such a parameter's number into Fn::Join / Fn::Sub.
-    !spellsNumbersOtherwise(
-      numberParameterTexts(template, engine.options.parameters),
-      parameterValues
-    )
-  ) {
-    return undefined;
-  }
+  if (other.length === 0 && padding === undefined) return undefined;
   const values = untrimmedValues(parameterValues, padding);
   const inherited = engine.options.untrimmed?.inheritedSecrets ?? engine.options.inheritedSecrets;
   if (other.length > 0) {

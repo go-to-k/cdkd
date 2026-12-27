@@ -325,10 +325,6 @@ export class TemplateNoEchoReresolver {
           template: this.options.template,
           resources: {},
           parameters: bound,
-          numberParameterTexts: numberParameterTexts(
-            this.options.template,
-            this.options.parameters
-          ),
           stackName: this.options.stackName,
           resolvedStackName: () => this.options.resolvedStackName?.(),
           recordedSecretValues: secrets,
@@ -455,6 +451,10 @@ export class TemplateNoEchoReresolver {
           template: this.options.template,
           resources: {},
           parameters: { ...parameters, ...values },
+          numberParameterTexts: numberParameterTexts(
+            this.options.template,
+            this.options.parameters
+          ),
           stackName: this.options.stackName,
           resolvedStackName: () => this.options.resolvedStackName?.(),
           recordedSecretValues: bag,

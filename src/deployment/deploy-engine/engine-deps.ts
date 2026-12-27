@@ -258,7 +258,6 @@ export function resolverContextDeps(this: DeployEngine): ResolverContextDeps {
     runResolvedStackName: () => this.runResolvedStackName,
     signalReceiverStackId: () => this.signalReceiverStackId,
     asEarlier: this.asEarlier,
-    comparesOnly: this.comparesOnly,
   };
 }
 

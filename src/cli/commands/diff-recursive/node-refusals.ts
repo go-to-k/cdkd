@@ -11,7 +11,12 @@ import {
   previewLiveHeldRemovals,
   previewTypeAndServiceTokenRefusals,
   previewUpdatePolicyRefusals,
+  partitionByCondition,
 } from './refusals.js';
+import {
+  type ParameterSpellings,
+  numberRespellingReplacements,
+} from '../../../deployment/number-respelling-refusal.js';
 import { CloudControlProvider } from '../../../provisioning/cloud-control-provider.js';
 import type { CcModelReader } from '../../../provisioning/cc-live-held-removals.js';
 import type { ComputeStackDiffOptions, NodePreflight } from './types.js';
@@ -86,8 +91,9 @@ export async function previewNodeRefusals(args: {
   scope: ConditionScope;
   options: Pick<
     ComputeStackDiffOptions,
-    'createRouteOf' | 'preflight' | 'ssmNameHeal' | 'updatePolicy'
+    'createRouteOf' | 'preflight' | 'ssmNameHeal' | 'updatePolicy' | 'replaceResources'
   >;
+  numberSpellings?: ParameterSpellings | undefined;
 }): Promise<{ blocking: string[]; warnings: string[]; notes: string[] }> {
   const { changes, stateResources, maskForLog, scope, options } = args;
   const { createRouteOf, preflight: node } = options;
@@ -115,8 +121,12 @@ export async function previewNodeRefusals(args: {
     options.createRouteOf,
     scope
   );
-  const blocking = [...plan.blocking, ...updatePolicy.blocking];
-  const warnings = [...plan.warnings, ...updatePolicy.warnings];
+  const respelling = partitionByCondition(
+    numberRespellingReplacements(changes, args.numberSpellings, options.replaceResources),
+    scope
+  );
+  const blocking = [...plan.blocking, ...updatePolicy.blocking, ...respelling.blocking];
+  const warnings = [...plan.warnings, ...updatePolicy.warnings, ...respelling.warnings];
   const notes = plan.notes ?? [];
   if (options.preflight === undefined || !deployRunsPreflight(options)) {
     return { blocking, warnings, notes };

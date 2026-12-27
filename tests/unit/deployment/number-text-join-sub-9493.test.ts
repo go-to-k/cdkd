@@ -3,8 +3,9 @@
  * CloudFormation does (#9493; measured in us-east-1: a Default `1.50` gives `v-1.50` through
  * `Fn::Sub`, `Fn::Join` and a variable map, a List<Number> `1.50, 007` joins as `1.50|007`).
  * Generated over spellings × functions × property kinds × stack levels, through `cdkd deploy`
- * and `cdkd diff`. A record an earlier cdkd wrote holds `String(number)`: as for #9422, an upgrade
- * never updates or replaces a resource whose template did not change, and a real change converges.
+ * and `cdkd diff`. A record an earlier cdkd wrote holds `String(number)`: a mutable property is
+ * updated to the text in place, and a replacement or a nested stack's output change only that
+ * causes is refused before anything changes.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -29,6 +30,8 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { logged, resetDoubles } from './_held-reference-doubles.js';
+import { getCurrentResourceSecrets } from '../../../src/deployment/resource-secrets-scope.js';
+import { createSecretMasker } from '../../../src/deployment/secret-redaction/mask-errors.js';
 import type { Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
 
@@ -63,14 +66,19 @@ function templateOf(
   level: (typeof LEVELS)[number],
   kind: string,
   property: unknown,
-  given: string
+  given: string,
+  /** An unrelated resource, so a nested stack's row changes and its deploy runs. */
+  other = false
 ): Bag {
   const own = {
     Parameters: {
       N: { Type: 'Number', Default: given },
       L: { Type: 'List<Number>', Default: `${given}, 2` },
     },
-    Resources: { F: { Type: KINDS[kind]!.type, Properties: KINDS[kind]!.put(property) } },
+    Resources: {
+      F: { Type: KINDS[kind]!.type, Properties: KINDS[kind]!.put(property) },
+      ...(other && { Z: { Type: KINDS['mutable']!.type, Properties: KINDS['mutable']!.put('z') } }),
+    },
   };
   return level === 'the stack' ? own : { Resources: { C: w.nested(own) } };
 }
@@ -126,20 +134,29 @@ describe.each(rows.map((row) => [`${row.level}, ${row.kind}, ${row.source}, ${ro
       expect(w.sent.filter((s) => s.id === 'F')).toEqual([]);
     });
 
-    it('over a record of the number sends, updates and replaces nothing', async () => {
+    it('over a record of the number: updates a mutable property in place, refuses a replacement', async () => {
       const w = new World();
       const template = templateOf(w, level, kind, node, spelling);
       expect(await w.deploy(template)).toBeUndefined();
       // What a cdkd before #9493 recorded and sent.
       asAnEarlierCdkd(w, { [as(spelling)]: as(old(spelling)) });
-      expect((await w.diff(template)).changed).toEqual([]);
-      for (let run = 0; run < 2; run++) {
-        w.sent = [];
-        expect(await w.deploy(template)).toBeUndefined();
-        expect(w.sent.filter((s) => s.id === 'F')).toEqual([]);
-        expect(get(w.live.get('F')!)).toBe(as(old(spelling)));
-        expect((await w.diff(template)).changed).toEqual([]);
+      // A nested stack runs only when its row changes.
+      const upgraded = templateOf(w, level, kind, node, spelling, level !== 'the stack');
+      const diff = await w.diff(upgraded);
+      w.sent = [];
+      const error = await w.deploy(upgraded);
+      if (kind === 'mutable') {
+        expect(diff.changed.filter((id) => id.endsWith('/F'))).toHaveLength(1);
+        expect(error).toBeUndefined();
+        expect(w.sent.filter((s) => s.id === 'F').map((s) => s.op)).toEqual(['update']);
+        expect(get(w.live.get('F')!)).toBe(as(spelling));
+        expect((await w.diff(upgraded)).changed).toEqual([]);
+        return;
       }
+      expect(diff.json).toContain('would be replaced only because UserData now reads Number parameter');
+      expect(chain(error)).toContain('would be replaced only because UserData now reads Number parameter');
+      expect(w.sent.filter((s) => s.id === 'F')).toEqual([]);
+      expect(get(w.live.get('F')!)).toBe(as(old(spelling)));
     });
 
     it('converges on a real change of the value', async () => {
@@ -162,18 +179,20 @@ describe('a NoEcho Number parameter written as its text (#9493)', () => {
     const { node, as } = SOURCES[source]!;
     const template = {
       Parameters: {
-        N: { Type: 'Number', NoEcho: true, Default: '4821.50' },
-        L: { Type: 'List<Number>', NoEcho: true, Default: '4821.50, 2' },
+        N: { Type: 'Number', NoEcho: true, Default: '48215e-1' },
+        L: { Type: 'List<Number>', NoEcho: true, Default: '48215e-1, 2' },
       },
       Resources: { F: { Type: KINDS['mutable']!.type, Properties: KINDS['mutable']!.put(node) } },
     };
     expect(await w.deploy(template)).toBeUndefined();
-    expect(KINDS['mutable']!.get(w.live.get('F')!)).toBe(as('4821.50'));
-    w.expectHidden('4821.50', '4821.5');
+    expect(KINDS['mutable']!.get(w.live.get('F')!)).toBe(as('48215e-1'));
+    w.expectHidden('48215e-1', '4821.5');
     const diff = await w.diff(template);
     expect(diff.changed).toEqual([]);
-    expect(diff.text).not.toContain('4821.5');
-    expect(logged.all.join('\n')).not.toContain('4821.5');
+    for (const shown of [diff.text, logged.all.join('\n')]) {
+      expect(shown).not.toContain('48215e');
+      expect(shown).not.toContain('4821.5');
+    }
   });
 });
 
@@ -201,5 +220,132 @@ describe('a List<Number> joined into a nested stack parameter, as a CDK NestedSt
     w.sent = [];
     expect(await w.deploy(template)).toBeUndefined();
     expect(w.sent.filter((s) => s.id === 'F')).toEqual([]);
+  });
+});
+
+describe('the replacement the respelling causes, accepted (#9493)', () => {
+  it('replaces with --replace-resource', async () => {
+    const w = new World();
+    const template = templateOf(w, 'the stack', 'create-only', SOURCES['Sub']!.node, '1.50');
+    expect(await w.deploy(template)).toBeUndefined();
+    asAnEarlierCdkd(w, { 'v-1.50': 'v-1.5' });
+    w.sent = [];
+    expect(
+      await w.deploy(template, { replaceResources: { stackName: 'R', logicalIds: new Set(['F']) } })
+    ).toBeUndefined();
+    expect(w.sent.filter((s) => s.id === 'F').map((s) => s.op)).toEqual(['create']);
+    expect(w.live.get('F')!['UserData']).toBe('v-1.50');
+  });
+});
+
+/** The messages of an error and its causes. */
+function chain(error: unknown): string {
+  const out: string[] = [];
+  for (let e = error as { message?: unknown; cause?: unknown } | undefined; e; e = e.cause as typeof e) {
+    out.push(String(e.message));
+  }
+  return out.join('\n');
+}
+
+
+describe("a nested stack's output only the respelling changes (#9493)", () => {
+  it('refuses it when the child runs, naming the output, so a parent create-only reader is not replaced', async () => {
+    const w = new World();
+    const child = (extra: boolean): Bag => ({
+      Parameters: { N: { Type: 'Number', Default: '1.50' } },
+      Resources: {
+        Q: { Type: KINDS['mutable']!.type, Properties: KINDS['mutable']!.put(extra ? 'b' : 'a') },
+      },
+      Outputs: { V: { Value: { 'Fn::Sub': 'v-${N}' } } },
+    });
+    const template = (extra: boolean): Bag => ({
+      Resources: {
+        C: w.nested(child(extra)),
+        F: {
+          Type: KINDS['create-only']!.type,
+          Properties: KINDS['create-only']!.put({ 'Fn::GetAtt': ['C', 'Outputs.V'] }),
+        },
+      },
+    });
+    expect(await w.deploy(template(false))).toBeUndefined();
+    asAnEarlierCdkd(w, { 'v-1.50': 'v-1.5' });
+    for (const [name, state] of w.states) {
+      if (name === 'R~C') w.states.set(name, { ...state, outputs: { V: 'v-1.5' } });
+    }
+    expect((await w.diff(template(true))).json).toContain('Output V of this nested stack would change only');
+    w.sent = [];
+    const error = await w.deploy(template(true));
+    expect(chain(error)).toContain('Output V of this nested stack would change only');
+    expect(w.sent.filter((s) => s.id === 'F' || s.id === 'Q')).toEqual([]);
+  });
+});
+
+describe('a Number a parent passes to a nested stack (#9493)', () => {
+  it.each(SPELLINGS)('%s: the child writes the text the parent was given', async (spelling) => {
+    const w = new World();
+    const template = {
+      Parameters: { N: { Type: 'Number', Default: spelling } },
+      Resources: {
+        C: w.nested(
+          {
+            Parameters: { P: { Type: 'Number' } },
+            Resources: {
+              F: {
+                Type: KINDS['mutable']!.type,
+                Properties: KINDS['mutable']!.put({ 'Fn::Sub': 'v-${P}' }),
+              },
+            },
+          },
+          { P: { Ref: 'N' } }
+        ),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(KINDS['mutable']!.get(w.live.get('F')!)).toBe(`v-${spelling}`);
+  });
+
+  it('masks a hidden one wherever a provider masks the secrets it was handed', async () => {
+    const w = new World();
+    const masked: string[] = [];
+    w.observe = (_id, props) => {
+      masked.push(createSecretMasker(getCurrentResourceSecrets() ?? new Map())(JSON.stringify(props)));
+    };
+    const template = {
+      Parameters: { H: { Type: 'Number', NoEcho: true, Default: '48215e-1' } },
+      Resources: {
+        C: w.nested(
+          {
+            Parameters: { P: { Type: 'Number' } },
+            Resources: {
+              F: {
+                Type: KINDS['mutable']!.type,
+                Properties: KINDS['mutable']!.put({ 'Fn::Sub': 'v-${P}' }),
+              },
+            },
+          },
+          { P: { Ref: 'H' } }
+        ),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(KINDS['mutable']!.get(w.live.get('F')!)).toBe('v-48215e-1');
+    expect(masked.length).toBeGreaterThan(0);
+    for (const line of masked) {
+      expect(line).not.toContain('48215e');
+      expect(line).not.toContain('4821.5');
+    }
+  });
+});
+
+describe('an output built from a Number parameter (#9493)', () => {
+  it('records the text', async () => {
+    const w = new World();
+    const template = {
+      Parameters: { N: { Type: 'Number', Default: '1.50' } },
+      Resources: { F: { Type: KINDS['mutable']!.type, Properties: KINDS['mutable']!.put('x') } },
+      Outputs: { V: { Value: { 'Fn::Sub': 'v-${N}' } }, J: { Value: { 'Fn::Join': ['', ['v-', { Ref: 'N' }]] } } },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.states.get('R')!.outputs).toMatchObject({ V: 'v-1.50', J: 'v-1.50' });
   });
 });

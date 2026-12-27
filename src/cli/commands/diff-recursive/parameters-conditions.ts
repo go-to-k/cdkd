@@ -505,7 +505,7 @@ export async function bindParametersAndConditions({
     padded,
     padding,
     // Where Fn::Join / Fn::Sub write a Number otherwise than an earlier cdkd, which wrote numbers.
-    ...(asGiven !== true && numberTextsOf(template, userParameters, mergedParameters)),
+    ...numberTextsOf(template, userParameters, mergedParameters),
   };
 }
 

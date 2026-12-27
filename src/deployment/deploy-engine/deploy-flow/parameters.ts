@@ -10,7 +10,8 @@ import { parameterInputsFor } from '../../masked-property-fingerprints.js';
 import { childTemplateLoader } from '../../nested-output-templates.js';
 import { noEchoParameterValueSeed } from '../../outputs-export-alias.js';
 import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
-import { carriesInheritedRedaction } from '../../secret-redaction.js';
+import { carriesInheritedRedaction, recordLogOnlyValue } from '../../secret-redaction.js';
+import { numberParameterTexts, numberSpellings } from '../../intrinsic-resolver/number-text.js';
 import type { DeployEngine } from '../../deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { StackState } from '../../../types/state.js';
@@ -69,6 +70,7 @@ export function settleParameters(
     ...(freshNoEchoParameters(engine.maskingDeps(), parameterValues) ?? []),
     ...(engine.options.passedNoEchoParameters ?? []),
   ]);
+  recordHiddenNumberTexts(engine, template, parameterValues);
   // Run after parameters (no hash of NoEcho values gets persisted) and before the diff and orphan
   // adoption, which read it.
   const backfillNoEchoValues = noEchoParameterValueSeed(
@@ -160,6 +162,28 @@ async function resolveHeldNoEcho(
 }
 
 /** What conditions and rules compare: the text of this stack's own parameters. */
+/**
+ * A parent-hidden Number reaches Fn::Join / Fn::Sub as the text it was given, where the parent's
+ * needles hold its number: the text is masked too (#9493).
+ */
+function recordHiddenNumberTexts(
+  engine: DeployEngine,
+  template: CloudFormationTemplate,
+  parameterValues: Record<string, unknown>
+): void {
+  const inherited = engine.options.inheritedSecrets;
+  const hidden = engine.noEchoRun.inheritedNoEchoParameters;
+  if (inherited === undefined || hidden === undefined || hidden.size === 0) return;
+  const spellings = numberSpellings(
+    numberParameterTexts(template, engine.options.parameters),
+    parameterValues
+  );
+  for (const [name, texts] of spellings) {
+    if (!hidden.has(name)) continue;
+    for (const text of texts.keys()) recordLogOnlyValue(inherited, text);
+  }
+}
+
 export function parametersForConditions(
   engine: DeployEngine,
   parameterValues: Record<string, unknown>

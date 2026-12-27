@@ -1,8 +1,7 @@
 /**
- * Every cdkd before #9422 bound a parameter's text untrimmed, and every one before #9493 wrote a
- * Number parameter's number into Fn::Join / Fn::Sub, so its records hold what that gave. A property
- * whose record differs from today's value only because of that is no change: an upgrade never
- * replaces or updates a resource whose template did not change.
+ * Every cdkd before #9422 bound a parameter's text untrimmed, so its records hold what that text
+ * gave. A property whose record differs from today's value only because of that padding is no
+ * change: an upgrade never replaces or updates a resource whose template did not change.
  */
 import type { ResourceChange } from '../types/state.js';
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
@@ -25,8 +24,7 @@ function renumbered(text: string, numbers: NumberSpellings | undefined): string 
 export function paddedRows(
   changes: Changes,
   untrimmed: Changes,
-  padding?: string,
-  numbers?: NumberSpellings
+  padding?: string
 ): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>();
   for (const [logicalId, change] of changes) {
@@ -43,7 +41,7 @@ export function paddedRows(
         .filter(
           (row) =>
             !listed.has(row.path) &&
-            (sameAroundPadding(row.oldValue, row.newValue, padding, numbers) ||
+            (sameAroundPadding(row.oldValue, row.newValue, padding) ||
               mentionsMask(JSON.stringify(row.oldValue) ?? ''))
         )
         .map((row) => row.path)
@@ -86,7 +84,6 @@ export async function changesAroundPadding({
   untrimmed,
   settle,
   padding,
-  numbers,
   unavailable,
 }: {
   now: () => Promise<Map<string, ResourceChange>>;
@@ -95,7 +92,6 @@ export async function changesAroundPadding({
   settle?: (logicalId: string, key: string) => Promise<void>;
   /** The whitespace the binding trimmed (`paddingBetween`). */
   padding?: string;
-  numbers?: NumberSpellings | undefined;
   /** Told when the untrimmed comparison failed where today's plans a replacement. */
   unavailable?: () => void;
 }): Promise<Map<string, ResourceChange>> {
@@ -109,7 +105,7 @@ export async function changesAroundPadding({
     if (replaces) unavailable?.();
     return changes;
   }
-  const rows = paddedRows(changes, before, padding, numbers);
+  const rows = paddedRows(changes, before, padding);
   if (rows.size === 0) return changes;
   if (settle !== undefined) {
     for (const [logicalId, paths] of rows) {

@@ -80,7 +80,7 @@ export interface ResolverContext {
   suppliedParameterTexts?: Readonly<Record<string, string>>;
   /** Compared by `Fn::Equals`; served by `Ref` in Conditions only where no secret can be its text. */
   heldParameterTexts?: ReadonlyMap<string, string | readonly string[]>;
-  /** What `Fn::Join` / `Fn::Sub` write for a Number parameter; absent for an earlier cdkd's run. */
+  /** What `Fn::Join` / `Fn::Sub` write for a Number parameter. */
   numberParameterTexts?: ReadonlyMap<string, string | readonly string[]> | undefined;
   /** Set inside an `Fn::Select` index a secret can reach: `Ref` serves the bound number, not its text. */
   servesBoundNumbers?: true;
