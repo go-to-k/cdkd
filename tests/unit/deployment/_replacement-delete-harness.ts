@@ -78,6 +78,8 @@ export interface Harness {
   deleteFirstThrottledOnce: boolean;
   /** A delete-first provider's change is one CloudFormation updates in place. */
   deleteFirstCfnInPlace: boolean;
+  /** The resource a delete-first provider replaces is gone before its update, deleted outside cdkd. */
+  deleteFirstOldGone: boolean;
   /** A delete-first provider's result leaves out `oldDeletedBeforeCreate`, as Route's does. */
   deleteFirstResultOmitsFlag: boolean;
   provider: ResourceProvider;
@@ -113,6 +115,7 @@ export function replacementHarness(): Harness {
     deleteFirstThrottledOnce: false,
     deleteFirstCfnInPlace: false,
     deleteFirstResultOmitsFlag: false,
+    deleteFirstOldGone: false,
     createLeavesCopyOnce: false,
     handOver: new Set<string>(),
     skip: new Set<string>(),
@@ -203,8 +206,12 @@ export function replacementHarness(): Harness {
           } else {
             await context?.beforeReplace?.('delete-first');
           }
-          // As the providers do: a skipped delete aborts before the create.
-          const deleted = await deleteOldFirst(context, () => del(logicalId, physicalId));
+          if (h.deleteFirstOldGone) h.live.delete(physicalId);
+          // As the providers do: a delete finding nothing reports it, and a skip aborts the create.
+          const deleted = await deleteOldFirst(context, async (reporting) => {
+            if (!h.live.has(physicalId)) reporting.onNothingRemoved?.();
+            return del(logicalId, physicalId);
+          });
           if (deleted?.outcome === 'skipped') throw new Error('the old copy was not deleted');
           const made = await create(logicalId, _type, props);
           return {

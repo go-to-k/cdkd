@@ -147,7 +147,9 @@ export class ReplacementRunState {
     const unchanged =
       event.step === 'threw'
         ? deleteChangedNothing(event.error)
-        : deleteSkipReason(event.result) !== undefined || deleteHandedOver(event.result);
+        : event.removedNothing === true ||
+          deleteSkipReason(event.result) !== undefined ||
+          deleteHandedOver(event.result);
     // A delete that may have changed the resource stays counted: no later refusal undoes it.
     if (!unchanged) {
       if (event.step === 'returned') this.oldDeletedBeforeCreate.add(logicalId);

@@ -177,6 +177,7 @@ describe('FailedRollbackRestores: a failed delete-first re-create ends on a live
               // An unproven delete over a live resource is refused, never reverted over.
               expect(h.order.slice(sentBefore)).toEqual([]);
               expect(replay.failures).toBe(1);
+              expect(replay.remainingFailedOps).toContain(op);
             }
           }
           expect(h.live.has(state['Link']!.physicalId)).toBe(true);

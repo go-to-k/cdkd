@@ -46,10 +46,13 @@ const reporting = readdirSync(root, { recursive: true, encoding: 'utf8' })
   .filter((file) => /\bdeleteOldFirst\(/.test(readFileSync(join(root, file), 'utf8')))
   .sort();
 
+/** `deleteRoute` returns `void`: it never answers a skip. */
+const NEVER_SKIPS = ['AWS::EC2::Route'];
+
 /** Delete and create in one atomic AWS call; a new entry needs that proven, not assumed. */
 const WITH_CREATE = [join('route53', 'record-set.ts')];
 
-const FAILS = [undefined, 'create', 'delete', 'skip'] as const satisfies readonly (
+const FAILS = [undefined, 'create', 'delete', 'skip', 'absent'] as const satisfies readonly (
   | DeleteFirstFault
   | undefined
 )[];
@@ -58,7 +61,9 @@ const DRIVERS = ['automatic rollback', 'cdkd rollback', 'force-quit journal'] as
 const space = Object.entries(DELETE_FIRST_ROWS).flatMap(([file, cases]) =>
   cases.flatMap((c) =>
     [false, ...(c.underRetain === 'cfn-update' ? [true] : [])].flatMap((retain) =>
-      FAILS.filter((fails) => !(fails === 'skip' && c.oldDelete === 'with-create')).flatMap(
+      FAILS.filter(
+        (fails) => !((fails === 'skip' || fails === 'absent') && c.oldDelete === 'with-create')
+      ).flatMap(
         (fails) =>
           DRIVERS.map((driver) => ({ name: `${file}: ${c.name}`, c, retain, fails, driver }))
       )
@@ -81,11 +86,13 @@ async function drive(
   c: DeleteFirstCase,
   retain: boolean,
   fails: (typeof FAILS)[number],
-  heldBy?: string
+  heldBy?: string,
+  realDelete = false
 ) {
   const order: string[] = [];
   const events: OldDeleteEvent[] = [];
   const provider = await c.provider(order, fails);
+  if (realDelete) vi.mocked(provider.delete).mockRestore();
   const context: UpdateContext = {
     ...(retain && { retainOldOnReplace: true }),
     beforeReplace: async (o) => {
@@ -209,7 +216,13 @@ describe("a provider's delete-first old delete is journaled at every failure poi
     '$name, Retain $retain, $fails fails, $driver',
     async ({ c, retain, fails, driver }) => {
       const { order, events, threw, result } = await drive(c, retain, fails);
-      if (fails !== 'skip') expect(threw).toBe(fails !== undefined);
+      if (fails === 'skip' && !NEVER_SKIPS.includes(c.type)) {
+        // A delete-first update aborts on a skipped delete: the old resource may still be live.
+        expect(threw).toBe(true);
+        expect(order).not.toContain('create');
+      } else if (fails !== 'skip') {
+        expect(threw).toBe(fails !== undefined);
+      }
       expect(order[0]).toBe('beforeReplace delete-first');
       const deleteAt = order.indexOf('delete');
       if (c.oldDelete === 'with-create') {
@@ -237,15 +250,15 @@ describe("a provider's delete-first old delete is journaled at every failure poi
       const op = journaled(run, c, driver);
       const current: ResourceState = { ...op.previousState! };
       const action = classifyFailedOp(op, { Res: current });
-      const deleteSent = c.oldDelete === 'apart' && fails !== 'skip';
+      const deleteSent = c.oldDelete === 'apart' && fails !== 'skip' && fails !== 'absent';
       // AWS reads the old resource gone after any delete the provider sent, a failed one included.
+      const awsGone = deleteSent || fails === 'absent';
       const { gone } = await partitionDeletedOutsideCdkd(
         {
           providerRegistry: {
             getProviderFor: () => ({
               provider: {
-                readCurrentState: async () =>
-                  deleteSent ? RESOURCE_NOT_FOUND : { ...c.previous },
+                readCurrentState: async () => (awsGone ? RESOURCE_NOT_FOUND : { ...c.previous }),
               },
             }),
           } as never,
@@ -253,7 +266,8 @@ describe("a provider's delete-first old delete is journaled at every failure poi
         [op],
         (o) => o.replacementAttempt === 'old-delete-sent'
       );
-      expect(gone).toEqual([]);
+      // Only a resource gone before this update's delete reads as deleted outside cdkd.
+      expect(gone).toEqual(fails === 'absent' ? [op] : []);
       if (deleteSent && fails !== 'delete') {
         expect(op.oldDeletedBeforeCreate).toBe(true);
         expect(op.updatedViaSdk).toBeUndefined();
@@ -276,10 +290,14 @@ describe("a provider's delete-first old delete is journaled at every failure poi
 
   const snsCases = DELETE_FIRST_ROWS['sns-subscription-provider.ts'] ?? [];
   it.each(snsCases.map((c) => [c.name, c] as const))(
-    'SNS, %s: a subscription another record holds is left in place and no delete is reported',
+    'SNS, %s: a subscription another record holds is left in place, and its delete removed nothing',
     async (_name, c) => {
-      const { events } = await drive(c, false, 'create', 'Twin');
-      expect(events).toEqual([]);
+      const { order, events } = await drive(c, false, 'create', 'Twin', true);
+      expect(order).not.toContain('delete');
+      expect(events).toEqual([
+        { step: 'sending' },
+        { step: 'returned', result: undefined, removedNothing: true },
+      ]);
       const op = journaled(runState(events), c, 'cdkd rollback');
       expect(op.updatedViaSdk).toBe(true);
       expect(op.oldDeletedBeforeCreate).toBeUndefined();

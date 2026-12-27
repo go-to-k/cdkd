@@ -28,8 +28,11 @@ export interface DeleteFirstCase {
   provider(order: string[], fails?: DeleteFirstFault): Promise<ResourceProvider>;
 }
 
-/** The write that fails: the create, the delete (it throws), or the delete returns a skip. */
-export type DeleteFirstFault = 'create' | 'delete' | 'skip';
+/**
+ * The write that fails: the create, the delete (it throws), the delete returns a skip, or the old
+ * resource is already gone (the delete removes nothing) and the create fails.
+ */
+export type DeleteFirstFault = 'create' | 'delete' | 'skip' | 'absent';
 
 export class FakeAwsRefusal extends Error {
   constructor(message: string) {
@@ -51,11 +54,20 @@ function spyWrites(
   const methods = provider as Methods;
   vi.spyOn(methods, create).mockImplementation(async () => {
     order.push('create');
-    if (fails === 'create') throw new FakeAwsRefusal('the create was refused');
+    if (fails === 'create' || fails === 'absent') {
+      throw new FakeAwsRefusal('the create was refused');
+    }
     return made;
   });
-  vi.spyOn(methods, del).mockImplementation(async () => {
+  vi.spyOn(methods, del).mockImplementation(async (...args: unknown[]) => {
     order.push('delete');
+    if (fails === 'absent') {
+      const context = args.find(
+        (arg): arg is { onNothingRemoved?: () => void } =>
+          typeof arg === 'object' && arg !== null && 'onNothingRemoved' in arg
+      );
+      context?.onNothingRemoved?.();
+    }
     if (fails === 'delete') throw new FakeAwsRefusal('the delete was refused');
     if (fails === 'skip') return { outcome: 'skipped', reason: 'no address' };
     return undefined;

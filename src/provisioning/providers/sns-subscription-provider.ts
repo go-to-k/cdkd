@@ -46,7 +46,6 @@ import type {
   ReadCurrentStateContext,
 } from '../../types/resource.js';
 import { CFN_UPDATES_IN_PLACE, RESOURCE_NOT_FOUND } from '../../types/resource.js';
-import type { ResourceState } from '../../types/state.js';
 import { sendAttributePlan } from './sns-subscription/filter-policy-swap.js';
 
 /**
@@ -441,15 +440,13 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       let deleteResult: void | ResourceDeleteResult = undefined;
       let deleteThrew = false;
       try {
-        const send = () =>
+        deleteResult = await deleteOldFirst(context, (reporting) =>
           this.delete(logicalId, physicalId, resourceType, undefined, {
+            ...reporting,
             expectedRegion: context?.expectedRegion,
             ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
-          });
-        // delete() leaves a subscription another record holds in place: no delete to report.
-        deleteResult = await (heldByAnotherRecord(resourceType, logicalId, physicalId)
-          ? send()
-          : deleteOldFirst(context, send));
+          })
+        );
       } catch (error) {
         deleteThrew = true;
         this.logger.warn(
@@ -515,16 +512,22 @@ export class SNSSubscriptionProvider implements ResourceProvider {
 
     if (physicalId === 'PendingConfirmation' || physicalId === 'pending confirmation') {
       this.logPendingConfirmationSkip(logicalId, physicalId);
+      context?.onNothingRemoved?.();
       return;
     }
 
-    const holder = heldByAnotherRecord(resourceType, logicalId, physicalId);
+    // Subscribe returns an existing subscription, so two records (a renamed construct) can share
+    // one ARN.
+    const holder = otherSurvivingRecordsOfType(resourceType, logicalId).find(
+      ([, record]) => record.physicalId === physicalId
+    );
     if (holder !== undefined) {
       this.logger.info(
         mask(
           safeMsg`SNS subscription ${logicalId}: ${mask(physicalId)} is also held by ${holder[0]} of this stack, so it was left in place`
         )
       );
+      context?.onNothingRemoved?.();
       return;
     }
     const handedOver = await childLeftToInlineParent(
@@ -561,6 +564,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         this.logger.debug(
           mask(`Subscription ${mask(physicalId)} does not exist, skipping deletion`)
         );
+        context?.onNothingRemoved?.();
         return;
       }
 
@@ -568,6 +572,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       // proves the region, so no region check.
       if (isPendingConfirmationError(error)) {
         this.logPendingConfirmationSkip(logicalId, mask(physicalId));
+        context?.onNothingRemoved?.();
         return;
       }
 
@@ -693,16 +698,5 @@ function isPendingConfirmationError(error: unknown): boolean {
   return (
     error instanceof InvalidParameterException &&
     error.message.toLowerCase().includes('pending confirmation')
-  );
-}
-
-/** Subscribe returns an existing subscription, so two records (a renamed construct) can share one ARN. */
-function heldByAnotherRecord(
-  resourceType: string,
-  logicalId: string,
-  physicalId: string
-): readonly [string, ResourceState] | undefined {
-  return otherSurvivingRecordsOfType(resourceType, logicalId).find(
-    ([, record]) => record.physicalId === physicalId
   );
 }

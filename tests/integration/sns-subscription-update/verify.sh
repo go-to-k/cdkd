@@ -608,11 +608,16 @@ assert_refused_recreate_restored() { # usage: assert_refused_recreate_restored "
     exit 1
   fi
   # The listing lags the Unsubscribe and the Subscribe: wait for one subscription, the new one.
-  local attempt=1 count
+  local attempt=1 count listing
   while :; do
-    count=$(sub_count) || { echo "FAIL: ${phase}: subscriptions unreadable" >&2; exit 1; }
-    arn=$(sub_arn) || { echo "FAIL: ${phase}: subscriptions unreadable" >&2; exit 1; }
-    [ "${count}" = "1" ] && [ "${arn}" != "${SUB_ARN_1}" ] && break
+    # One listing for both, so the count and the ARN describe the same response.
+    listing=$(aws sns list-subscriptions-by-topic --region "${REGION}" --topic-arn "${TOPIC_ARN}" \
+      --query '[length(Subscriptions), Subscriptions[0].SubscriptionArn]' --output text) || {
+      echo "FAIL: ${phase}: subscriptions unreadable" >&2
+      exit 1
+    }
+    read -r count arn <<<"${listing}"
+    [ "${count}" = "1" ] && [ -n "${arn}" ] && [ "${arn}" != "None" ] && [ "${arn}" != "${SUB_ARN_1}" ] && break
     if [ "${attempt}" -ge "${SETTLE_ATTEMPTS}" ]; then
       echo "FAIL: ${phase}: ${count} subscription(s), first ${arn}; expected one, not the unsubscribed ${SUB_ARN_1} (#9437)" >&2
       exit 1

@@ -32,7 +32,12 @@ export const CFN_UPDATES_IN_PLACE: ReplaceChange = Object.freeze({ cfnUpdatesInP
 /** A delete-first re-create's delete of its old resource: before it is sent, then how it ended. */
 export type OldDeleteEvent =
   | { readonly step: 'sending' }
-  | { readonly step: 'returned'; readonly result: void | ResourceDeleteResult }
+  | {
+      readonly step: 'returned';
+      readonly result: void | ResourceDeleteResult;
+      /** The delete found the resource already gone, or held by another record. */
+      readonly removedNothing?: true;
+    }
   | { readonly step: 'threw'; readonly error: unknown };
 
 /** What a replacing `update()` created, as its result will name it. */

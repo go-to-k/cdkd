@@ -115,6 +115,7 @@ export async function revokeMatchingLiveRule(
     this.logger.debug(
       safeMsg`SecurityGroupIngress ${physicalId} does not exist, skipping deletion`
     );
+    context?.onNothingRemoved?.();
     return;
   }
   if (isRedactedRecordedValue(properties['Description'])) {
@@ -136,6 +137,7 @@ export async function revokeMatchingLiveRule(
       safeMsg`SecurityGroupIngress ${logicalId}: its recorded rule is gone, and no live rule with its protocol, ports and source also carries its description, so nothing was revoked.` +
         commandsFor(sameIds)
     );
+    context?.onNothingRemoved?.();
     return;
   }
   const liveId = ours[0]!.SecurityGroupRuleId!;
@@ -144,6 +146,7 @@ export async function revokeMatchingLiveRule(
     this.logger.info(
       safeMsg`SecurityGroupIngress ${logicalId}: its recorded rule id is stale, and the live rule ${liveId} matching its record is held by ${keeper} of this stack, so it was left in place`
     );
+    context?.onNothingRemoved?.();
     return;
   }
   const outcome = await this.revokeIngressRule(logicalId, physicalId, resourceType, context, {
@@ -154,6 +157,7 @@ export async function revokeMatchingLiveRule(
     this.logger.debug(
       safeMsg`SecurityGroupIngress ${logicalId}: the rule matching its record vanished before the revoke`
     );
+    context?.onNothingRemoved?.();
   }
 }
 
@@ -368,18 +372,17 @@ export async function updateSecurityGroupIngress(
     const revoked =
       keptFor !== undefined || keepOld
         ? undefined
-        : await deleteOldFirst({ onOldDelete }, () =>
+        : await deleteOldFirst({ onOldDelete }, (reporting) =>
             this.deleteSecurityGroupIngress(
               logicalId,
               physicalId,
               resourceType,
               previousProperties,
-              recordedAttributes || maskSecrets
-                ? {
-                    ...(recordedAttributes && { recordedAttributes }),
-                    ...(maskSecrets && { maskSecrets }),
-                  }
-                : undefined
+              {
+                ...reporting,
+                ...(recordedAttributes && { recordedAttributes }),
+                ...(maskSecrets && { maskSecrets }),
+              }
             )
           );
     const revokeSkip = deleteSkipReason(revoked);
@@ -508,6 +511,7 @@ export async function deleteSecurityGroupIngress(
       this.logger.info(
         safeMsg`SecurityGroupIngress ${logicalId}: its rule on ${groupId} is also held by ${holder} of this stack, so it was left in place`
       );
+      context?.onNothingRemoved?.();
       return;
     }
   }
@@ -558,10 +562,11 @@ export async function deleteSecurityGroupIngress(
         ToPort: toPortStr !== '-1' ? Number(toPortStr) : undefined,
       };
 
-  await this.revokeIngressRule(logicalId, physicalId, resourceType, context, {
+  const outcome = await this.revokeIngressRule(logicalId, physicalId, resourceType, context, {
     GroupId: groupId,
     IpPermissions: [ipPermission],
   });
+  if (outcome === 'not-matched') context?.onNothingRemoved?.();
 }
 
 /**

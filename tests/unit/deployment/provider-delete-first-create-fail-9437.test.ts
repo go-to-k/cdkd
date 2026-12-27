@@ -218,6 +218,28 @@ describe("a provider's delete-first re-create whose create fails after the delet
     expect(h.order.includes('create Link-b')).toBe(h.handOver.has('Link-a'));
   });
 
+  it.each([true, false])(
+    'an old resource deleted outside cdkd before the update keeps its verdict (automatic rollback: %s)',
+    async (automatic) => {
+      h.deleteFirstOldGone = true;
+      h.createFailsOnce = true;
+      await expect(
+        h.deploy({ entry: 'provider-delete-first', noRollback: !automatic })
+      ).rejects.toThrow();
+      const op = failedLink(h);
+      expect(op.updatedViaSdk).toBe(true);
+      expect(op.oldDeletedBeforeCreate).toBeUndefined();
+      expect(op.replacementAttempt).toBeUndefined();
+      // The journal keeps the verdict of an update that removed nothing, as before #9437.
+      expect(journalRoundTrip(op).updatedViaSdk).toBe(true);
+      if (automatic) {
+        expect(h.order.slice(h.order.indexOf('create Link-b') + 1)).not.toContain('create Link-a');
+        expect(h.live.has('Link-a')).toBe(false);
+        expect(printed.warn.join('\n')).toContain('deleted outside cdkd');
+      }
+    }
+  );
+
   it('a successful re-create keeps the verdict its result names', async () => {
     h.deleteFirstResultOmitsFlag = true;
     const omitted = await h.deploy({ entry: 'provider-delete-first' });

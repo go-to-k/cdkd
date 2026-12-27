@@ -404,13 +404,11 @@ export async function updateRoute(
   else await context?.beforeReplace?.('create-first');
   try {
     if (!keepOld) {
-      await deleteOldFirst(context, () =>
-        this.deleteRoute(
-          logicalId,
-          physicalId,
-          resourceType,
-          maskSecrets ? { maskSecrets } : undefined
-        )
+      await deleteOldFirst(context, (reporting) =>
+        this.deleteRoute(logicalId, physicalId, resourceType, {
+          ...reporting,
+          ...(maskSecrets && { maskSecrets }),
+        })
       );
     }
     const oldGone = keepOld && (await routeReadsGone(this, physicalId));
@@ -488,6 +486,7 @@ export async function deleteRoute(
       const clientRegion = await this.ec2Client.config.region();
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`Route ${physicalId} does not exist, skipping deletion`);
+      context?.onNothingRemoved?.();
       return;
     }
     const cause = error instanceof Error ? error : undefined;
