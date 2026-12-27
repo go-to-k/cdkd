@@ -244,6 +244,8 @@ describe("a provider's delete-first re-create whose create fails after the delet
 
   const suspects = (state: Pick<StackState, 'destroyUnsettled'>): string[] => {
     const marked = destroySuspectsOf(state);
+    // A marker naming every record would hide whether this one is named.
+    expect(marked).not.toBe('all');
     return marked === undefined || marked === 'all' ? [] : [...marked];
   };
 
