@@ -17,6 +17,16 @@ export function refused9153(
 ): CcRemovalMeasurement {
   return { ...BATCH_9153, verdict: 'refuse-cfn-fails', cause, nextStep, ...when };
 }
+const BATCH_9489 = { measuredOn: '2026-12-27', evidence: '#9489' } as const;
+const RESET_9489: CcRemovalMeasurement = { ...BATCH_9489, verdict: 'reset' };
+function required9489(property: string): CcRemovalMeasurement {
+  return {
+    ...BATCH_9489,
+    verdict: 'refuse-cfn-fails',
+    cause: `${property} is a required property, so CloudFormation and Cloud Control both reject the update`,
+    nextStep: `keep ${property} in the template`,
+  };
+}
 export const TAGS_RESET_9081: CcRemovalMeasurement = {
   measuredOn: '2026-12-24',
   verdict: 'reset',
@@ -128,6 +138,31 @@ export const CC_TOP_LEVEL_REMOVALS_BATCH_16: ReadonlyArray<
       NotificationRules: RESET_16,
       NotificationsEnabled: RESET_16,
       Tags: RESET_16,
+    },
+  ],
+  [
+    'AWS::Connect::AnalyticsDashboard',
+    {
+      DataSegments: required9489('DataSegments'),
+      Description: RESET_9489,
+      FilterOptions: RESET_9489,
+      Filters: RESET_9489,
+      Name: required9489('Name'),
+      OwnerId: RESET_9489,
+      Status: required9489('Status'),
+      Tags: RESET_9489,
+      Widgets: required9489('Widgets'),
+    },
+  ],
+  [
+    'AWS::Connect::AnalyticsWidget',
+    {
+      Description: RESET_9489,
+      MetricConfiguration: required9489('MetricConfiguration'),
+      Name: required9489('Name'),
+      Presentation: required9489('Presentation'),
+      Status: required9489('Status'),
+      Tags: RESET_9489,
     },
   ],
   [

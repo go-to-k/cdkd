@@ -438,6 +438,8 @@ cc-api AWS::Config::OrganizationConformancePack ConformancePackInputParameters D
 cc-api AWS::Config::RemediationConfiguration ConfigRuleName MaximumAutomaticAttempts Parameters RetryAttemptSeconds TargetId TargetType
 cc-api AWS::Config::StoredQuery QueryDescription QueryExpression QueryName
 cc-api AWS::Connect::AgentStatus Description DisplayOrder InstanceArn Name ResetOrderNumber State Type
+cc-api AWS::Connect::AnalyticsDashboard DataSegments InstanceArn Name Status TemplateType TemplateVersion Widgets
+cc-api AWS::Connect::AnalyticsWidget InstanceArn MetricConfiguration Name Presentation Status TemplateType TemplateVersion
 cc-api AWS::Connect::ApprovedOrigin InstanceId Origin
 cc-api AWS::Connect::ContactFlow Content Description InstanceArn Name State Type
 cc-api AWS::Connect::ContactFlowModule Content Description ExternalInvocationConfiguration InstanceArn Name Settings State

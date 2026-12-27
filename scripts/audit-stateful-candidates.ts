@@ -1350,6 +1350,14 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(b) Links WebACLId to ResourceArn. Both outlive the association.',
   ],
   [
+    'AWS::Connect::AnalyticsDashboard',
+    '(a) A view: Widgets, Filters and DataSegments declare it, and the metrics it shows stay with the Connect instance.',
+  ],
+  [
+    'AWS::Connect::AnalyticsWidget',
+    '(a) A view: MetricConfiguration and Presentation declare it, and the metrics it shows stay with the Connect instance.',
+  ],
+  [
     'AWS::Connect::ContactFlowAlias',
     '(b) ContactFlowId and ContactFlowVersion select a separate flow version.',
   ],
