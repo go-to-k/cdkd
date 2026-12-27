@@ -189,3 +189,15 @@ describe("a Number parameter's text (#9422)", () => {
     ]);
   });
 });
+
+describe("a padded secret's trimmed alias (#9422)", () => {
+  it('is no position: the expression still stands for the padded plaintext', async () => {
+    const { recordSecretResolution } = await import('../../../src/deployment/secret-redaction/recording.js');
+    const { plaintextIndexOf } = await import('../../../src/deployment/secret-redaction/certified-positions.js');
+    const expression = '{{resolve:secretsmanager:app:SecretString:long::}}';
+    const secrets = new Map<string, string>();
+    recordSecretResolution(secrets, expression, ' padded-secret-value\n', { pairEvidence: true });
+    expect(secrets.get('padded-secret-value')).toBe(expression);
+    expect(plaintextIndexOf(secrets).get(expression)).toBe(' padded-secret-value\n');
+  });
+});

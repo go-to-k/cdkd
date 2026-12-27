@@ -223,3 +223,46 @@ describe('an export alias two outputs publish (#9422)', () => {
     ]);
   });
 });
+
+describe('a padded NoEcho value an earlier cdkd recorded the MAC of (#9422)', () => {
+  it.each(
+    Object.keys(KINDS).flatMap((kind) => [
+      [kind, true],
+      [kind, false],
+    ])
+  )('%s, reported %s: reads as unchanged, sends nothing and replaces nothing', async (kind, reported) => {
+    const { createHmac } = await import('node:crypto');
+    const { formatNoEchoMac, noEchoMacBinding, noEchoMacMessage, parseNoEchoMac } = await import(
+      '../../../src/deployment/noecho-value-macs.js'
+    );
+    // Unreported, only the MAC tells the value unchanged.
+    const w = new World(reported ? [] : [kind === 'mutable' ? 'Environment' : 'UserData']);
+    const template = {
+      Parameters: { P: { Type: 'String', NoEcho: true, Default: ' pw-text-9422\n' } },
+      Resources: { F: { Type: KINDS[kind]!.type, Properties: KINDS[kind]!.put({ Ref: 'P' }) } },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    // What a cdkd before #9422 sent and recorded: the value untrimmed, and its MAC.
+    const state = w.states.get('R')!;
+    const binding = noEchoMacBinding(state.stackInstanceId, 'R', 'us-east-1');
+    const padded = (mac: unknown): unknown => {
+      const parsed = parseNoEchoMac(mac);
+      if (parsed === undefined) return mac;
+      const message = noEchoMacMessage(binding, 'P', ' pw-text-9422\n')!;
+      return formatNoEchoMac({ keyArn: parsed.keyArn, mac: createHmac('sha256', 'key').update(message).digest() });
+    };
+    const record = state.resources['F']!;
+    const macs = Object.fromEntries(
+      Object.entries((record.noEchoValueMacs ?? {}) as Record<string, Record<string, unknown>>).map(
+        ([key, byName]) => [key, { ...byName, ...(Object.hasOwn(byName, 'P') && { P: padded(byName['P']) }) }]
+      )
+    );
+    expect(JSON.stringify(macs)).not.toEqual(JSON.stringify(record.noEchoValueMacs));
+    w.states.set('R', { ...state, resources: { ...state.resources, F: { ...record, noEchoValueMacs: macs } } });
+    asAnEarlierCdkd(w, { 'pw-text-9422': ' pw-text-9422\n' });
+    w.sent = [];
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.sent.filter((s) => s.id === 'F')).toEqual([]);
+    expect(KINDS[kind]!.get(w.live.get('F')!)).toBe(' pw-text-9422\n');
+  });
+});

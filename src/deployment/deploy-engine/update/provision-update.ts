@@ -359,6 +359,13 @@ export async function provisionUpdate(
     resolved,
     untrimmed: engine.untrimmed,
   });
+  const liveHoldsUntrimmedValue = liveHoldsSentTextOf(undefined, {
+    resources: stateResources,
+    stackName,
+    desiredProps,
+    resolved,
+    untrimmed: engine.untrimmed,
+  });
   const createOnlyInputs = {
     engine,
     logicalId,
@@ -628,8 +635,18 @@ export async function provisionUpdate(
       for (const key of pendingParameterLeaves.keys()) {
         if (parameterCreateOnlyPaths.has(key)) continue;
         if (otherFreshAt(key).length > 0) continue;
-        const verdict = verdictAt(key);
         const held = heldKeys.get(key);
+        let verdict = verdictAt(key);
+        // AWS holds the value an earlier cdkd bound untrimmed: no change. A reference's text it
+        // sent is corrected, as before.
+        if (
+          verdict === 'differs' &&
+          held === undefined &&
+          !('failure' in read) &&
+          (await liveHoldsUntrimmedValue(read.live, key, pendingParameterLeaves.get(key) ?? []))
+        ) {
+          verdict = 'held';
+        }
         if (verdict === 'held') {
           parameterSettledPaths.add(key);
           parameterHeldKeys.add(key);
