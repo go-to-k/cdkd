@@ -85,7 +85,7 @@ const plainChildTemplate = {
 
 function stateOf(stackName: string): StackState {
   const resources =
-    !stackName.includes('~')
+    !stackName.endsWith('~Child')
       ? {
           Child: {
             physicalId: 'arn:aws:cloudformation:us-east-1:123456789012:stack/child/1',
@@ -146,6 +146,10 @@ const childPrints = (text: string): boolean =>
       line.includes(`Parameter C: using user-provided value ${text}`)
   );
 
+/** The child's lines only: the parent's own lines about N are its parent's to mask. */
+const childExposed = (secret: string): string[] =>
+  exposed(secret).filter((line) => /parameter:? C\b/i.test(line));
+
 /** A child line that reads C, so a vacuous pass (the child never ran) fails. */
 const readsC = (): boolean => logs.some((line) => /parameter:? C\b/i.test(line));
 
@@ -171,8 +175,12 @@ describe('a NoEcho Number handed to a nested stack as its text stays masked ther
     expect(childPrints(secret)).toBe(!noEcho);
   });
 
-  it.each(CASES)('scrub --verbose, parent then child: $secret via $row, NoEcho $noEcho', async ({ secret, row, noEcho }) => {
-    captureLogs();
+  async function scrubParentThenChild(
+    parentName: string,
+    template: CloudFormationTemplate,
+    childOf: CloudFormationTemplate,
+    asNested?: unknown
+  ): Promise<Record<string, string> | undefined> {
     const backend = {
       getState: async (name: string) => ({ state: stateOf(name), etag: 'e' }),
       saveState: async () => 'etag',
@@ -197,13 +205,62 @@ describe('a NoEcho Number handed to a nested stack as its text stays masked ther
             ...(nestedChild !== undefined && { nestedChild }),
           } as never)
       );
-    const parent = await run('Parent', parentTemplate(secret, ROWS[row], noEcho));
+    const parent = await run(parentName, template, asNested);
     const child = parent.nestedChildren.find((c) => c.logicalId === 'Child');
-    expect(child?.input?.parameters['C']).toBe(secret);
-    await run('Parent~Child', noEcho ? childTemplate : plainChildTemplate, child);
+    await run(`${parentName}~Child`, childOf, child);
+    return child?.input?.parameters;
+  }
+
+  it.each(CASES)('scrub --verbose, parent then child: $secret via $row, NoEcho $noEcho', async ({ secret, row, noEcho }) => {
+    captureLogs();
+    const passed = await scrubParentThenChild(
+      'Parent',
+      parentTemplate(secret, ROWS[row], noEcho),
+      noEcho ? childTemplate : plainChildTemplate
+    );
+    // A block only the resolver can read keeps the number, which the masks hold.
+    const handed = row === 'ref' ? secret : String(Number(secret));
+    expect(passed?.['C']).toBe(handed);
     expect(readsC()).toBe(true);
     expect(exposed(secret).length === 0).toBe(noEcho);
-    expect(childPrints(secret)).toBe(!noEcho);
+    expect(childPrints(handed)).toBe(!noEcho);
+  });
+
+  it.each(SECRETS)('scrub of a nested parent its own parent fed N from NoEcho: %s', async (secret) => {
+    captureLogs();
+    const passed = await scrubParentThenChild(
+      'Top~Parent',
+      parentTemplate(secret, ROWS['ref'], false),
+      childTemplate,
+      {
+        logicalId: 'Parent',
+        stackName: 'Top~Parent',
+        input: { parameters: { N: secret }, inheritedSecrets: new Map(), noEchoParameters: ['N'] },
+      }
+    );
+    expect(passed?.['C']).toBe(secret);
+    expect(readsC()).toBe(true);
+    expect(childExposed(secret)).toEqual([]);
+  });
+
+  it.each(SECRETS)('diff of a nested parent its own parent fed N from NoEcho: %s', async (secret) => {
+    captureLogs();
+    await buildDiffTree({
+      stackName: 'Top~Parent',
+      displayName: 'Top~Parent',
+      region: 'us-east-1',
+      template: parentTemplate(secret, ROWS['ref'], false),
+      nestedTemplates: { Child: join(dir, 'child.json') },
+      recursive: true,
+      stateBackend: { getState: async (name: string) => ({ state: stateOf(name), etag: 'e' }) } as never,
+      diffCalculator: new DiffCalculator(),
+      isNestedChild: true,
+      parameters: { N: secret },
+      inheritedNoEchoParameters: new Set(['N']),
+      cfnFallback: false,
+    } as never);
+    expect(readsC()).toBe(true);
+    expect(childExposed(secret)).toEqual([]);
   });
 
   it.each(SECRETS)("deploy: a plain Number's text is no needle in the row's bag: %s", async (text) => {

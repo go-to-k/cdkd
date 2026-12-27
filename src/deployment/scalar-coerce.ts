@@ -63,7 +63,9 @@ export function nestedStackNumberTexts(
   secrets?: NestedChildSecrets
 ): Readonly<Record<string, unknown>> {
   if (text === undefined || text.size === 0) return resolved;
-  const sent = nestedRowParametersByName(rowParameters, conditions);
+  // Without verdicts, as the readers marking NoEcho-fed keys split it: a block only the resolver
+  // can read keeps the number, which the masks hold.
+  const sent = nestedRowParametersByName(rowParameters);
   if (sent === undefined) return resolved;
   let out: Record<string, unknown> | undefined;
   for (const [name, value] of Object.entries(resolved)) {
