@@ -78,12 +78,18 @@ async function commands(source: Source, first: string, second: string, schemaDen
       variables.at(-1)!['Value'] = 'by hand';
     }
     await step('drift of a hand edit', 'drift', ['--all']);
+    world.refused.add('web-child');
+    await step('drift --revert that is refused', 'drift', ['--all', '--revert', '--yes']);
+    world.refused.clear();
     await step('drift --revert', 'drift', ['--all', '--revert', '--yes']);
 
     world.refused.add('web-last');
     await step('a refused update', 'deploy', [...DEPLOY, '--no-rollback']);
     world.refused.clear();
     await step('diff after the failure', 'diff', ['--all', '--recursive']);
+    world.refused.add('web-root');
+    await step('rollback that is refused', 'rollback', ['Twin', '--yes']);
+    world.refused.clear();
     await step('rollback', 'rollback', ['Twin', '--yes']);
 
     if (source !== 'secret reference') {
@@ -91,6 +97,8 @@ async function commands(source: Source, first: string, second: string, schemaDen
       world.answer = (given) =>
         'Password' in given ? `bad login ${JSON.stringify(given)}` : answer();
       await step('a handler that fails', 'deploy', DEPLOY);
+      world.answer = (given) => ('Password' in given ? String(given['Password']) : answer());
+      await step('a handler that answers the secret alone', 'deploy', DEPLOY);
       world.answer = answer;
       world.crash = (given) =>
         'Password' in given ? `Traceback ${JSON.stringify(given)} ${String(given['Password'])}` : undefined;
