@@ -567,6 +567,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
           mask(`Subscription ${mask(physicalId)} does not exist, skipping deletion`)
         );
         if (answeredOnFirstAttempt(error)) context?.onNothingRemoved?.();
+        else context?.onMayHaveRemoved?.();
         return;
       }
 

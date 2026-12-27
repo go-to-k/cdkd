@@ -71,6 +71,8 @@ interface Arm {
   /** Another record of the stack holding the same resource. */
   holder?: ResourceState;
   removedNothing: boolean;
+  /** An answer that proves nothing about what an earlier send removed. */
+  mayHaveRemoved?: true;
 }
 
 const ARMS: Arm[] = [
@@ -296,6 +298,7 @@ const ARMS: Arm[] = [
     type: 'AWS::SNS::Subscription',
     physicalId: SUB_ARN,
     removedNothing: false,
+    mayHaveRemoved: true,
   },
   {
     name: 'Route: not found on a resend, after the first DeleteRoute may have removed it',
@@ -306,6 +309,7 @@ const ARMS: Arm[] = [
     type: 'AWS::EC2::Route',
     physicalId: 'rtb-1|10.0.0.0/16',
     removedNothing: false,
+    mayHaveRemoved: true,
   },
   {
     name: 'SG ingress: no match on a resend, after the first revoke may have removed it',
@@ -316,7 +320,8 @@ const ARMS: Arm[] = [
     type: 'AWS::EC2::SecurityGroupIngress',
     physicalId: 'sg-1|tcp|80|80',
     properties: ingress,
-    removedNothing: false,
+    removedNothing: true,
+    mayHaveRemoved: true,
   },
   {
     name: 'SG ingress: the recorded rule id not found on a resend, then no live rule matches',
@@ -333,7 +338,26 @@ const ARMS: Arm[] = [
     physicalId: 'sg-1|tcp|80|80',
     properties: ingress,
     recordedAttributes: { Id: 'sgr-0123456789abcdef0' },
+    removedNothing: true,
+    mayHaveRemoved: true,
+  },
+  {
+    name: 'SG ingress: the recorded rule id not found on a resend, then the fallback cannot list',
+    provider: () =>
+      ec2(async (command) => {
+        if (command.constructor.name === 'DescribeSecurityGroupRulesCommand') {
+          throw named('RequestLimitExceeded', 'Request limit exceeded.');
+        }
+        throw onResend(
+          named('InvalidSecurityGroupRuleId.NotFound', 'The security group rule ID does not exist')
+        );
+      }),
+    type: 'AWS::EC2::SecurityGroupIngress',
+    physicalId: 'sg-1|tcp|80|80',
+    properties: ingress,
+    recordedAttributes: { Id: 'sgr-0123456789abcdef0' },
     removedNothing: false,
+    mayHaveRemoved: true,
   },
 ];
 
@@ -366,5 +390,6 @@ describe("a delete-first provider's delete says when it removed nothing (#9437)"
     expect(events.map((e) => e.step)).toEqual(['sending', 'returned']);
     const returned = events[1] as Extract<OldDeleteEvent, { step: 'returned' }>;
     expect(returned.removedNothing === true).toBe(arm.removedNothing);
+    expect(returned.mayHaveRemoved === true).toBe(arm.mayHaveRemoved === true);
   });
 });

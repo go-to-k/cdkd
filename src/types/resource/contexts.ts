@@ -29,16 +29,20 @@ export interface ReplaceChange {
 /** A re-create CloudFormation would apply as an in-place update: Retain keeps nothing. */
 export const CFN_UPDATES_IN_PLACE: ReplaceChange = Object.freeze({ cfnUpdatesInPlace: true });
 
-/** A delete-first re-create's delete of its old resource: before it is sent, then how it ended. */
+/**
+ * A delete-first re-create's delete of its old resource: before it is sent, then how it ended.
+ * `removedNothing`: it found the resource already gone, or held by another record.
+ * `mayHaveRemoved`: an answer proved nothing (a miss answering a resend); it outranks the rest.
+ */
 export type OldDeleteEvent =
   | { readonly step: 'sending' }
-  | {
-      readonly step: 'returned';
-      readonly result: void | ResourceDeleteResult;
-      /** The delete found the resource already gone, or held by another record. */
-      readonly removedNothing?: true;
-    }
-  | { readonly step: 'threw'; readonly error: unknown };
+  | ({ readonly step: 'returned'; readonly result: void | ResourceDeleteResult } & OldDeleteProof)
+  | ({ readonly step: 'threw'; readonly error: unknown } & OldDeleteProof);
+
+export interface OldDeleteProof {
+  readonly removedNothing?: true;
+  readonly mayHaveRemoved?: true;
+}
 
 /** What a replacing `update()` created, as its result will name it. */
 export interface ReplacementCopy extends NoEchoAttributesResult {

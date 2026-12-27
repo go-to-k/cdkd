@@ -254,7 +254,7 @@ describe("a provider's delete-first old delete is journaled at every failure poi
       const action = classifyFailedOp(op, { Res: current });
       // Gone before this update: the fault says so, or the row's provider read it gone first.
       const goneBefore =
-        fails === 'absent' || (c.oldAlreadyGone === true && fails !== 'delete' && fails !== 'skip');
+        fails === 'absent' || (c.oldAlreadyGone === true && fails !== 'skip');
       const deleteSent = c.oldDelete === 'apart' && fails !== 'skip' && !goneBefore;
       // AWS reads the old resource gone after any delete the provider sent, a failed one included.
       const awsGone = deleteSent || goneBefore;
@@ -351,6 +351,27 @@ describe('the run state across the update attempts withRetry sends (#9437)', () 
         { step: 'returned', result: undefined },
       ],
       { gone: true },
+    ],
+    [
+      'a resend missed, then the fallback skipped',
+      [
+        { step: 'sending' },
+        { step: 'returned', result: { outcome: 'skipped', reason: 'x' }, mayHaveRemoved: true },
+      ],
+      { gone: false, replacementAttempt: 'old-delete-sent' },
+    ],
+    [
+      'a resend missed, then the fallback found nothing',
+      [
+        { step: 'sending' },
+        { step: 'returned', result: undefined, removedNothing: true, mayHaveRemoved: true },
+      ],
+      { gone: true },
+    ],
+    [
+      'read gone before the delete, which then threw',
+      [{ step: 'sending' }, { step: 'threw', error: unproven(), removedNothing: true }],
+      { gone: false, updatedViaSdk: true },
     ],
     [
       'refused twice before changing anything',

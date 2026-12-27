@@ -524,14 +524,13 @@ export async function deleteSecurityGroupIngress(
       SecurityGroupRuleIds: [recordedRuleId],
     });
     if (byId === 'revoked') return;
-    // After a resend's miss the rule may be gone by the first send: the fallback proves nothing.
     return this.revokeMatchingLiveRule(
       logicalId,
       physicalId,
       resourceType,
       groupId!,
       properties,
-      byId === 'not-matched-on-resend' ? { ...context, onNothingRemoved: undefined } : context
+      context
     );
   }
 
@@ -581,16 +580,17 @@ export async function revokeIngressRule(
   resourceType: string,
   context: DeleteContext | undefined,
   input: RevokeSecurityGroupIngressCommandInput
-): Promise<'revoked' | 'not-matched' | 'not-matched-on-resend'> {
+): Promise<'revoked' | 'not-matched'> {
   const byId = input.SecurityGroupRuleIds !== undefined;
-  // A resend's miss may follow the first send's revoke: it does not prove nothing was revoked.
-  const notMatched = (answer: unknown): 'not-matched' | 'not-matched-on-resend' => {
+  const notMatched = (answer: unknown): 'not-matched' => {
     if (!byId) {
       this.logger.warn(
         safeMsg`SecurityGroupIngress ${logicalId}: no rule on the group matched ${physicalId}, so nothing was revoked; if the rule still exists, revoke it by hand`
       );
     }
-    return answeredOnFirstAttempt(answer) ? 'not-matched' : 'not-matched-on-resend';
+    // A resend's miss may follow the first send's revoke.
+    if (!answeredOnFirstAttempt(answer)) context?.onMayHaveRemoved?.();
+    return 'not-matched';
   };
   try {
     const response = await this.ec2Client.send(new RevokeSecurityGroupIngressCommand(input));

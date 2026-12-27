@@ -1,17 +1,22 @@
-import type { ResourceDeleteResult, UpdateContext } from '../types/resource.js';
+import type { OldDeleteProof, ResourceDeleteResult, UpdateContext } from '../types/resource.js';
 import type { DeleteContext } from './region-check.js';
 
 /**
  * The delete of the old resource inside a delete-first `update()`, reported to the engine; `send`
- * passes `onNothingRemoved` into its delete's context. A delete sent in the same AWS call as the
- * create (one atomic batch) must not go through this.
+ * passes `onNothingRemoved` / `onMayHaveRemoved` into its delete's context. A delete sent in the
+ * same AWS call as the create (one atomic batch) must not go through this.
  */
 export async function deleteOldFirst<T extends void | ResourceDeleteResult>(
   context: Pick<UpdateContext, 'onOldDelete'> | undefined,
-  send: (deleteContext: Pick<DeleteContext, 'onNothingRemoved'>) => Promise<T>
+  send: (deleteContext: Pick<DeleteContext, 'onNothingRemoved' | 'onMayHaveRemoved'>) => Promise<T>
 ): Promise<T> {
   const report = context?.onOldDelete;
   let removedNothing = false;
+  let mayHaveRemoved = false;
+  const proof = (): OldDeleteProof => ({
+    ...(removedNothing && { removedNothing: true as const }),
+    ...(mayHaveRemoved && { mayHaveRemoved: true as const }),
+  });
   report?.({ step: 'sending' });
   let result: T;
   try {
@@ -19,16 +24,15 @@ export async function deleteOldFirst<T extends void | ResourceDeleteResult>(
       onNothingRemoved: () => {
         removedNothing = true;
       },
+      onMayHaveRemoved: () => {
+        mayHaveRemoved = true;
+      },
     });
   } catch (error) {
-    report?.({ step: 'threw', error });
+    report?.({ step: 'threw', error, ...proof() });
     throw error;
   }
-  report?.(
-    removedNothing
-      ? { step: 'returned', result, removedNothing: true }
-      : { step: 'returned', result }
-  );
+  report?.({ step: 'returned', result, ...proof() });
   return result;
 }
 

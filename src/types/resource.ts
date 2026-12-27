@@ -20,6 +20,7 @@ export type {
   SecretMaskingContext,
   UpdateContext,
   OldDeleteEvent,
+  OldDeleteProof,
   ReplacementCopy,
   DeclaredMembers,
   DeclaredNode,

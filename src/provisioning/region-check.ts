@@ -15,6 +15,9 @@ export interface DeleteContext extends SecretMaskingContext {
    */
   onNothingRemoved?: (() => void) | undefined;
 
+  /** Told when an answer proves nothing about what an earlier send removed (a resend's miss). */
+  onMayHaveRemoved?: (() => void) | undefined;
+
   /**
    * If true, flip deletion protection off before deleting (idempotent, so always issue it);
    * otherwise never touch it.

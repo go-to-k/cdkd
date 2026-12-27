@@ -144,15 +144,17 @@ export class ReplacementRunState {
     }
     const entry = this.providerOldDeletes.get(logicalId);
     if (entry === undefined) return;
+    const kept =
+      event.step === 'returned' &&
+      (deleteSkipReason(event.result) !== undefined || deleteHandedOver(event.result));
     const unchanged =
-      event.step === 'threw'
-        ? deleteChangedNothing(event.error)
-        : event.removedNothing === true ||
-          deleteSkipReason(event.result) !== undefined ||
-          deleteHandedOver(event.result);
+      event.mayHaveRemoved !== true &&
+      (event.removedNothing === true ||
+        kept ||
+        (event.step === 'threw' && deleteChangedNothing(event.error)));
     // A delete that may have changed the resource stays counted: no later refusal undoes it.
     if (!unchanged) {
-      if (event.step === 'returned') this.oldDeletedBeforeCreate.add(logicalId);
+      if (event.step === 'returned' && !kept) this.oldDeletedBeforeCreate.add(logicalId);
       return;
     }
     entry.unproven--;

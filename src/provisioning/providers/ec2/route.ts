@@ -487,6 +487,7 @@ export async function deleteRoute(
       assertRegionMatch(clientRegion, context?.expectedRegion, resourceType, logicalId, physicalId);
       this.logger.debug(`Route ${physicalId} does not exist, skipping deletion`);
       if (answeredOnFirstAttempt(error)) context?.onNothingRemoved?.();
+      else context?.onMayHaveRemoved?.();
       return;
     }
     const cause = error instanceof Error ? error : undefined;
