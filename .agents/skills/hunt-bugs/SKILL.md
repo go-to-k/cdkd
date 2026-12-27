@@ -143,7 +143,8 @@ journal, exports index, orphans, `deployments/*.jsonl`. A hit is a finding
 unless `SECURITY.md` or the secrets docs (`docs/state-management-secrets.md`,
 `docs/cli-diff-secrets.md`, `docs/cli-drift-secrets.md`) name that exact place
 as storing or showing it in the clear; logs and error messages are never
-covered. Past leaks came through `--verbose` logs, nested stacks, rollback,
+covered. A secret the pattern puts into a name or other identifier is public
+wherever it appears (`SECURITY.md`): never a finding. Past leaks came through `--verbose` logs, nested stacks, rollback,
 refusal messages and diff / drift output;
 `gh issue list --state closed --search "secret in:title"` shows their shapes.
 An issue or PR for a hit names where it appeared (file or key, JSON path, log
