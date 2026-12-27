@@ -256,8 +256,10 @@ describe('an older segment that replays T again (#9400)', () => {
           olderTargetMismatch: mismatch,
           ...(variant === 'skipped' && { targetSkip: 'absent-baseline' as const }),
         });
-        expect(run.result.failures).toBe(0);
+        // #9440: a stale in-place update refuses, keeping the journal; the others are skips.
+        expect(run.result.failures > 0).toBe(mismatch === 'stale');
         expect(run.live.has('a-new')).toBe(true);
+        expect(run.state['T']?.physicalId).toBe('t-new');
       });
       }
     }

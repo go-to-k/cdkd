@@ -80,7 +80,14 @@ describe('a kept created resource in a newer segment (#9400)', () => {
       it(`keeps A's copy when the older segment's ${mismatch} op on T meets the newer record (${how})`, async () => {
         const run = await runScenario(issue({ targetReadsReplaced: how, olderTargetMismatch: mismatch }));
         expect(run.live.has('a-new')).toBe(true);
-        expect(run.result.failures).toBe(0);
+        expect(run.state['T']?.physicalId).toBe(T_NEW);
+        if (mismatch === 'stale') {
+          // #9440: the older in-place update refuses on the newer record, keeping the journal.
+          expect(run.result.failures).toBeGreaterThan(0);
+          expect(run.warnings.join('\n')).toContain('Cannot revert the in-place update of T');
+        } else {
+          expect(run.result.failures).toBe(0);
+        }
         const pre = await runScenario(
           issue({ targetReadsReplaced: how, olderTargetMismatch: mismatch, unsharedSegments: true })
         );

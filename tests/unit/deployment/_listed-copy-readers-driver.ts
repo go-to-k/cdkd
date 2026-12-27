@@ -168,7 +168,7 @@ export interface Scenario {
    * With `segments`: the oldest segment wrote another copy of T than the record holds, which a
    * later attempt replaced: `create` (a CREATE of `t-1`), `replace` (a replacement `t-0` -> `t-1`,
    * skipped as a mismatch after A's step), or `stale` (an in-place update of `t-0`, which the
-   * older replay reverts onto `t-0`).
+   * older replay refuses on the newer record).
    */
   olderTargetMismatch?: 'create' | 'replace' | 'stale';
   /** With `segments`: the oldest segment's replay runs with `--orphan T`. */
