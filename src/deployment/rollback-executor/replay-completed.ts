@@ -86,6 +86,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
+import { lastingReaderChecks } from './lasting-readers.js';
 import {
   copyDeletingSteps,
   listedCopyReaders,
@@ -332,6 +333,7 @@ export async function replayRollbackUnbound(
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
         ...supersededReadersOf(target),
+        ...heldReadersOf(target),
       ]),
     ].sort();
   }
@@ -357,36 +359,20 @@ export async function replayRollbackUnbound(
       )
       .sort();
   }
-  /**
-   * Records a newer segment's deploy wrote: its rollback may have left them on that deploy's copy,
-   * so one reading the target keeps it, unless this segment's op on it owns the record now.
-   */
-  function supersededReadersOf(target: CompletedOperation): string[] {
-    return [...(options.newerIds ?? [])]
-      .filter(
-        (id) =>
-          id !== target.logicalId &&
-          Object.hasOwn(stateResources, id) &&
-          stateResources[id]?.dependencies?.includes(target.logicalId) === true &&
-          !ownsRecordNow(id)
-      )
-      .sort();
-  }
-  /** Read live at each check: an op owns the record when its verdict reverts it or reads it as done. */
-  function ownsRecordNow(id: string): boolean {
-    return operations.some(
-      (op) =>
-        op.logicalId === id &&
-        OWNING_ACTIONS.has(
-          classifyRollbackOp(
-            withRevisionReaderProperties(op, revisionMoves),
-            stateResources,
-            orphanLogicalIds,
-            movedView
-          )
-        )
-    );
-  }
+  const { supersededReadersOf, heldReadersOf } = lastingReaderChecks({
+    operations,
+    stateResources,
+    newerIds: options.newerIds,
+    verdictNow: (op) =>
+      classifyRollbackOp(
+        withRevisionReaderProperties(op, revisionMoves),
+        stateResources,
+        orphanLogicalIds,
+        movedView
+      ),
+    keptCreatesOf: (target) => keptCreatesOf(target),
+    listedReadersOf: (target) => listedReadersOf(target),
+  });
   function orphanedReadersOf(target: CompletedOperation): string[] {
     return [...orphanedReaders]
       .filter(([id, refs]) => id !== target.logicalId && refs.has(target.logicalId))
@@ -410,7 +396,13 @@ export async function replayRollbackUnbound(
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
       settledListedQueued: listedReadersOf(target, true),
-      settledKept: [...new Set([...keptCreatesOf(target), ...supersededReadersOf(target)])].sort(),
+      settledKept: [
+        ...new Set([
+          ...keptCreatesOf(target),
+          ...supersededReadersOf(target),
+          ...heldReadersOf(target),
+        ]),
+      ].sort(),
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
@@ -935,17 +927,6 @@ export async function replayRollbackUnbound(
   if (unrestoredCopies.size > 0) result.unrestoredReplacements = new Map(unrestoredCopies);
   return result;
 }
-
-/** An op with one of these will revert its record, or reads it as already reverted. */
-const OWNING_ACTIONS: ReadonlySet<string> = new Set([
-  'delete',
-  'delete-with-final-snapshot',
-  'revert',
-  'restore-policies',
-  'reverse-replacement',
-  'reverse-replacement-readopt',
-  'skip-already-done',
-]);
 
 const REVERSAL_ACTIONS: ReadonlySet<string> = new Set([
   'reverse-replacement',

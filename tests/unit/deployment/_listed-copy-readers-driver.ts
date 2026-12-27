@@ -175,6 +175,23 @@ export interface Scenario {
   orphanOlderTarget?: boolean;
   /** T's record depends on nothing, so it reads no copy of A. */
   targetReadsNothing?: boolean;
+  /**
+   * T reads R, not A; R, a delete-first replacement of the oldest segment, reads A. `updated`:
+   * the newest segment also updated R in place.
+   */
+  chainReader?: 'plain' | 'updated';
+  /** With `chainReader`: R's replacement kept its old copy, so its reversal re-adopts it. */
+  chainReaderRetained?: boolean;
+  /**
+   * With `segments`: the oldest segment also updated T in place from the record T holds now
+   * (`already-done`), or from it under another DeletionPolicy (`policies`).
+   */
+  olderTargetSame?: 'already-done' | 'policies';
+  /**
+   * With `segments`: the oldest segment replaced T from a record naming `x-old`, which this run's
+   * moves map onto T's current `x-moved`.
+   */
+  olderTargetMoved?: boolean;
   /** With the `loaded` source: L's listed copy depends on A too. */
   listedReadsA?: boolean;
 }
@@ -428,6 +445,30 @@ export async function runScenario(sc: Scenario) {
   }
 
   if (sc.targetReadsNothing === true) state['T'] = { ...state['T']!, dependencies: [] };
+  const newestExtra: CompletedOperation[] = [];
+  if (sc.chainReader !== undefined) {
+    state['T'] = { ...state['T']!, dependencies: ['R'] };
+    state['R'] = rec('r-new', ['A']);
+    live.add('r-new');
+    ops.unshift({
+      ...replacementOp('R', 'r', false),
+      previousState: rec('r-old', ['A']),
+      ...(sc.chainReaderRetained === true
+        ? { oldResourceRetained: true, oldResourceMaySurvive: 'kept' as const }
+        : { oldDeletedBeforeCreate: true }),
+    });
+    if (sc.chainReaderRetained === true) live.add('r-old');
+    if (sc.chainReader === 'updated') {
+      newestExtra.push({
+        logicalId: 'R',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'r-new',
+        previousState: { ...rec('r-new', ['A']), properties: { DisplayName: 'r-before' } },
+      });
+    }
+  }
   if (sc.targetSkip !== undefined) {
     const at = ops.findIndex((op) => op.logicalId === 'T');
     ops[at] = skippedTarget(sc.targetSkip);
@@ -548,6 +589,7 @@ export async function runScenario(sc: Scenario) {
     const named = new Set(sc.segments.flat());
     const bySegment = sc.segments.map((ids) => ops.filter((op) => ids.includes(op.logicalId)));
     bySegment[bySegment.length - 1]!.push(...ops.filter((op) => !named.has(op.logicalId)));
+    bySegment[bySegment.length - 1]!.push(...newestExtra);
     if (sc.olderTargetUpdate === true) {
       bySegment[0]!.push({
         logicalId: 'T',
@@ -556,6 +598,39 @@ export async function runScenario(sc: Scenario) {
         provisionedBy: 'sdk',
         physicalId: T_NEW,
         previousState: { ...rec(T_NEW, ['A']), properties: { DisplayName: 't-older' } },
+      });
+    }
+    if (sc.olderTargetSame !== undefined) {
+      bySegment[0]!.push({
+        logicalId: 'T',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: T_NEW,
+        previousState: {
+          ...structuredClone(state['T']!),
+          ...(sc.olderTargetSame === 'policies' && { deletionPolicy: 'Retain' as const }),
+        },
+      });
+    }
+    if (sc.olderTargetMoved === true) {
+      state['X'] = rec('x-moved');
+      state['T'] = {
+        ...state['T']!,
+        properties: { DisplayName: T_NEW, Ref: 'x-moved' },
+        dependencies: ['A', 'X'],
+      };
+      bySegment[0]!.push({
+        logicalId: 'T',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 't-1',
+        previousState: {
+          ...rec('t-0', ['A', 'X']),
+          properties: { DisplayName: T_NEW, Ref: 'x-old' },
+        },
+        oldResourceRetained: false,
       });
     }
     if (sc.olderTargetMismatch === 'create') {

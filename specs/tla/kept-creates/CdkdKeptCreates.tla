@@ -9,6 +9,7 @@
    Cited files (each short citation below resolves to one of these; the
    tla-sync gate in .markgate.yml covers every one):
      src/deployment/rollback-executor/replay-completed.ts
+     src/deployment/rollback-executor/lasting-readers.ts
      src/deployment/rollback-executor/replay-scope.ts
      src/cli/commands/rollback/replay.ts
      src/cli/commands/rollback/superseded-segments.ts
@@ -46,18 +47,26 @@
    drop of a parent-less record carries like the on-disk one
    (superseded-segments.ts `withoutPendingParentSegments`).
 
-   Witness: Carry = FALSE (`K-prefix`), main before #9400: S1's replay was told
-   nothing, and deleted the copy T reads. *)
+   Chain: T reads R instead of A, and R, another delete-first replacement of
+   S1, reads A; S1 replays A before R.  R's reversal is held while the kept T
+   reads R, so R's new copy keeps reading A's.  Transitive (main): A's check
+   counts R as a reader, since R's own reversal a lasting reader will hold
+   (lasting-readers.ts `heldReadersOf`).
+
+   Witnesses: Carry = FALSE (`K-prefix`), main before #9400: S1's replay was
+   told nothing, and deleted the copy T reads; Transitive = FALSE
+   (`K-chain-prefix`): A's check excused R as reversed, and R was then held on
+   A's deleted copy. *)
 EXTENDS Naturals
 
-CONSTANTS Carry, MaxInterrupts
+CONSTANTS Carry, MaxInterrupts, Chain, Transitive
 
-VARIABLES tInState, tLeft, aNewLive, segs, s1Carried, failed, interrupts, phase
+VARIABLES tInState, tLeft, aNewLive, rHeld, segs, s1Carried, failed, interrupts, phase
 
-vars == <<tInState, tLeft, aNewLive, segs, s1Carried, failed, interrupts, phase>>
+vars == <<tInState, tLeft, aNewLive, rHeld, segs, s1Carried, failed, interrupts, phase>>
 
 Init ==
-  /\ tInState = TRUE /\ tLeft = TRUE /\ aNewLive = TRUE
+  /\ tInState = TRUE /\ tLeft = TRUE /\ aNewLive = TRUE /\ rHeld = FALSE
   /\ segs = 2 /\ s1Carried = {}
   /\ failed = FALSE /\ interrupts = 0 /\ phase = "T"
 
@@ -67,32 +76,36 @@ StepT ==
      \/ tLeft /\ tLeft' = FALSE /\ UNCHANGED tInState
      \/ tLeft /\ tLeft' = FALSE /\ tInState' = FALSE
   /\ phase' = "pop"
-  /\ UNCHANGED <<aNewLive, segs, s1Carried, failed, interrupts>>
+  /\ UNCHANGED <<aNewLive, rHeld, segs, s1Carried, failed, interrupts>>
 
 PopS2 ==
   /\ ~failed /\ segs = 2 /\ phase = "pop"
   /\ segs' = 1
   /\ s1Carried' = IF Carry THEN {"T"} ELSE {}
   /\ phase' = "A"
-  /\ UNCHANGED <<tInState, tLeft, aNewLive, failed, interrupts>>
+  /\ UNCHANGED <<tInState, tLeft, aNewLive, rHeld, failed, interrupts>>
 
+\* With Chain, one step for A then R: A's check, then R's reversal, held while
+\* the carried T reads R.
 StepA ==
   /\ ~failed /\ segs = 1 /\ phase = "A"
-  /\ LET reader == tInState /\ "T" \in s1Carried
-     IN aNewLive' = (aNewLive /\ reader)
+  /\ LET tKept == tInState /\ "T" \in s1Carried
+         reader == IF Chain THEN Transitive /\ tKept ELSE tKept
+     IN /\ aNewLive' = (aNewLive /\ reader)
+        /\ rHeld' = (Chain /\ tKept)
   /\ segs' = 0
   /\ UNCHANGED <<tInState, tLeft, s1Carried, failed, interrupts, phase>>
 
 Interrupt ==
   /\ ~failed /\ segs > 0 /\ interrupts < MaxInterrupts
   /\ failed' = TRUE /\ interrupts' = interrupts + 1
-  /\ UNCHANGED <<tInState, tLeft, aNewLive, segs, s1Carried, phase>>
+  /\ UNCHANGED <<tInState, tLeft, aNewLive, rHeld, segs, s1Carried, phase>>
 
 Rerun ==
   /\ failed /\ segs > 0
   /\ failed' = FALSE
   /\ phase' = IF segs = 2 THEN "T" ELSE "A"
-  /\ UNCHANGED <<tInState, tLeft, aNewLive, segs, s1Carried, interrupts>>
+  /\ UNCHANGED <<tInState, tLeft, aNewLive, rHeld, segs, s1Carried, interrupts>>
 
 Done == segs = 0 /\ UNCHANGED vars
 
@@ -100,12 +113,13 @@ Next == StepT \/ PopS2 \/ StepA \/ Interrupt \/ Rerun \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepT) /\ WF_vars(PopS2) /\ WF_vars(StepA) /\ WF_vars(Rerun)
 
 TypeOK ==
-  /\ tInState \in BOOLEAN /\ tLeft \in BOOLEAN /\ aNewLive \in BOOLEAN /\ segs \in 0..2
+  /\ tInState \in BOOLEAN /\ tLeft \in BOOLEAN /\ aNewLive \in BOOLEAN /\ rHeld \in BOOLEAN
+  /\ segs \in 0..2
   /\ s1Carried \subseteq {"T"} /\ failed \in BOOLEAN
 
 \* KeptReadsLive (#9400): a record the rollback left on the newer deploy's copy
 \* never reads a new copy the rollback deleted.
-KeptReadsLive == tInState /\ tLeft => aNewLive
+KeptReadsLive == (~Chain /\ tInState /\ tLeft) \/ rHeld => aNewLive
 \* The carried ids cover every record the newer replay did not restore.
 CarriedCoversLeft == segs < 2 /\ phase # "pop" /\ tInState /\ tLeft => "T" \in s1Carried
 Converges == <>(segs = 0)

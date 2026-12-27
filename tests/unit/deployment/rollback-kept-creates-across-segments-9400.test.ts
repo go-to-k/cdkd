@@ -107,13 +107,22 @@ describe('a kept created resource in a newer segment (#9400)', () => {
     expect(run.result.failures).toBe(0);
   });
 
+  it("names re-deploying the top-level stack inside a nested stack's revert", async () => {
+    const run = await runScenario(
+      issue({ targetReadsReplaced: 'readopt', unlistableRead: true, nested: true })
+    );
+    const refusal = run.warnings.find((w) => w.includes('Not re-adopting the surviving old A yet'));
+    expect(refusal).toContain('so re-deploy the top-level stack to re-converge it.');
+    expect(refusal).not.toContain('cdkd deploy S');
+  });
+
   it('names cdkd deploy when a kept record and a listed copy both hold the re-adopt', async () => {
     const run = await runScenario(
       issue({ targetReadsReplaced: 'readopt', unlistableRead: true, listedReadsA: true })
     );
     const refusal = run.warnings.find((w) => w.includes('Not re-adopting the surviving old A yet'));
     expect(refusal).toMatch(/L, T did not revert/);
-    expect(refusal).toContain('so run');
+    expect(refusal).toContain('T stays as the deploy left it on every re-run, so run');
     expect(refusal).toContain('cdkd deploy S');
     expect(refusal).not.toContain('reverts them first');
   });
@@ -129,7 +138,7 @@ describe('a kept created resource in a newer segment (#9400)', () => {
     expect(run.result.failures).toBe(1);
     expect(run.live.has('a-new')).toBe(true);
     const refusal = run.warnings.find((w) => w.includes('Not re-adopting the surviving old A yet'));
-    expect(refusal).toContain('a re-run keeps it too, so run');
+    expect(refusal).toContain('T stays as the deploy left it on every re-run, so run');
     expect(refusal).toContain('cdkd deploy S');
     expect(refusal).not.toContain('reverts it first');
   });
@@ -140,3 +149,81 @@ describe('a kept created resource in a newer segment (#9400)', () => {
     expect(run.state['A']?.physicalId).toBe('a-old-2');
   });
 });
+
+describe('an older op that owns T lets A go, by each verdict that owns it (#9400)', () => {
+  const owned = (extra: Partial<Scenario>) =>
+    runScenario(issue({ shape: 'settled', targetSkip: 'absent-baseline', ...extra }));
+
+  it('skip-already-done: T already holds the older record', async () => {
+    const run = await owned({ olderTargetSame: 'already-done' });
+    expect(run.deleted).toContain('a-new');
+    expect(run.result.failures).toBe(0);
+  });
+
+  it('restore-policies: T holds the older properties under another DeletionPolicy', async () => {
+    const run = await owned({ olderTargetSame: 'policies' });
+    expect(run.deleted).toContain('a-new');
+    expect(run.result.failures).toBe(0);
+  });
+
+  it('revert: the older op reverts T in place', async () => {
+    const run = await owned({ olderTargetUpdate: true });
+    expect(run.deleted).toContain('a-new');
+  });
+
+  for (const retained of [false, true]) {
+    it(`${retained ? 'reverse-replacement-readopt' : 'reverse-replacement'}: R, which the newer deploy updated, is reversed by the older op with nothing holding it`, async () => {
+      const run = await runScenario(
+        issue({
+          shape: 'settled',
+          segments: [['A', 'R'], ['T']],
+          chainReader: 'updated',
+          ...(retained && { chainReaderRetained: true }),
+        })
+      );
+      expect(run.state['T']).toBeUndefined();
+      expect(run.deleted).toContain('a-new');
+      expect(run.deleted).toContain('r-new');
+    });
+  }
+
+  it("reads T's record through this run's moves before asking", async () => {
+    const run = await owned({
+      olderTargetMoved: true,
+      revisionMoves: new Map([['X', new Map([['x-old', 'x-moved']])]]),
+    });
+    expect(run.deleted).toContain('a-new');
+    expect(run.result.failures).toBe(0);
+  });
+});
+
+describe('a reader whose own reversal a kept record holds keeps A (#9400)', () => {
+  for (const chain of ['plain', 'updated'] as const) {
+    for (const stale of [false, true]) {
+      it(`T keeps R, which reads A (${chain}${stale ? ', T refused by #9440' : ''})`, async () => {
+        const run = await runScenario(
+          issue({
+            segments: [['A', 'R'], ['T']],
+            chainReader: chain,
+            ...(stale && { olderTargetMismatch: 'stale' as const }),
+          })
+        );
+        expect(run.live.has('a-new')).toBe(true);
+        expect(run.state['A']?.physicalId).toBe('a-new');
+        expect(run.live.has('r-new')).toBe(true);
+        expect(run.state['R']?.physicalId).toBe('r-new');
+        expect(run.result.failures > 0).toBe(stale);
+        const pre = await runScenario(
+          issue({
+            segments: [['A', 'R'], ['T']],
+            chainReader: chain,
+            ...(stale && { olderTargetMismatch: 'stale' as const }),
+            unsharedSegments: true,
+          })
+        );
+        expect(pre.live.has('a-new')).toBe(false);
+      });
+    }
+  }
+});
+
