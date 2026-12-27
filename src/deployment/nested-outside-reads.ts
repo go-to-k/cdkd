@@ -18,6 +18,7 @@ import { childTemplateLoader } from './nested-output-templates.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
 import { numberParameterText } from './scalar-coerce.js';
 import {
+  countDynamicReferenceOpenings,
   mentionsDynamicReference,
   mentionsMask,
   opensDynamicReferenceTo,
@@ -207,21 +208,21 @@ function passedParameters(record: ResourceState): Record<string, string> {
 /** Whether a node reads a value from outside the stack, itself or through what it names. */
 type ReadsOutside = (node: unknown) => boolean;
 
-/** cdkd never plans an update for a rotated secret, and a pinned version does not move. */
-function isFixedReference(token: string): boolean {
-  return (
-    opensDynamicReferenceTo(token, 'secretsmanager') ||
-    opensDynamicReferenceTo(token, 'ssm-secure') ||
-    (opensDynamicReferenceTo(token, 'ssm') && /:\d+\}\}$/.test(token))
-  );
-}
-
+/**
+ * cdkd never plans an update for a rotated secret, and a pinned version does not move. Counts
+ * openings: a reference a template joins from pieces is no whole token yet.
+ */
 function holdsMovableReference(text: string): boolean {
   if (!mentionsDynamicReference(text)) return false;
-  const rest = dynamicReferenceTokens(text)
-    .filter(isFixedReference)
-    .reduce((left, token) => left.replaceAll(token, ''), text);
-  return mentionsDynamicReference(rest);
+  const pinned = dynamicReferenceTokens(text).filter(
+    (token) => opensDynamicReferenceTo(token, 'ssm') && /:\d+\}\}$/.test(token)
+  );
+  return (
+    countDynamicReferenceOpenings(text) >
+    countDynamicReferenceOpenings(text, 'secretsmanager') +
+      countDynamicReferenceOpenings(text, 'ssm-secure') +
+      pinned.length
+  );
 }
 
 /** `undefined` where nothing in the template reads one. `passed`: absent where unknown. */
@@ -290,20 +291,22 @@ function substituted(text: string): string[] {
   return [...text.matchAll(/\$\{([^!}][^}]*)\}/g)].map((m) => m[1]!.trim());
 }
 
-/** Conditions that read a parameter the record holds masked, so their verdict is not known here. */
-function conditionsOnMaskedParameters(
+/** Conditions over a parameter whose value the record hides, so their verdict is not known here. */
+function conditionsOnHiddenParameters(
   template: CloudFormationTemplate,
   passed: Readonly<Record<string, string>>
 ): ReadonlySet<string> {
+  const hides = (name: string): boolean =>
+    mentionsMask(passed[name] ?? '') || mentionsDynamicReference(passed[name] ?? '');
   const found = new Set<string>();
   const reads = (node: unknown): boolean => {
     if (typeof node === 'string') {
-      return substituted(node).some((name) => mentionsMask(passed[name] ?? ''));
+      return substituted(node).some(hides);
     }
     if (typeof node !== 'object' || node === null) return false;
     return Object.entries(node).some(([key, value]: [string, unknown]) => {
       if (typeof value !== 'string') return reads(value);
-      if (key === 'Ref') return mentionsMask(passed[value] ?? '');
+      if (key === 'Ref') return hides(value);
       return key === 'Condition' ? found.has(value) : reads(value);
     });
   };
@@ -416,7 +419,7 @@ async function ownReadsVerdict(
     evaluateRefusedConditionSection: true,
   });
   context.conditions = conditions;
-  const unknown = conditionsOnMaskedParameters(template, passed);
+  const unknown = conditionsOnHiddenParameters(template, passed);
   const holds: ConditionVerdict = (name) =>
     typeof name !== 'string' ? true : unknown.has(name) ? undefined : conditions[name] !== false;
   let unproven = false;

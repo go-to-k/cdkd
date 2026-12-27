@@ -53,6 +53,9 @@ export class ReplacementRunState {
 
   recreatedUnderSameId = new Set<string>();
 
+  /** Nested stack rows whose child reads a moved outside value but may not be run for it. */
+  deferredOutsideReadRows: ReadonlySet<string> = new Set();
+
   replacedFromInPlaceRow = new Set<string>();
 
   unaskedReplacements: UnaskedReplacements = new Map();

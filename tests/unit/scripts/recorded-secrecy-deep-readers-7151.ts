@@ -797,7 +797,15 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "the text of a nested stack's template, not of a record: whether it reads a value from outside",
   },
-  'src/deployment/nested-outside-reads.ts#holdsMovableReference#mentionsDynamicReference(rest)': {
+  "src/deployment/nested-outside-reads.ts#holdsMovableReference#countDynamicReferenceOpenings(text)": {
+    count: 1,
+    why: "the text of a nested stack's template, not of a record: whether it reads a value from outside",
+  },
+  "src/deployment/nested-outside-reads.ts#holdsMovableReference#countDynamicReferenceOpenings(text, 'secretsmanager')": {
+    count: 1,
+    why: "the text of a nested stack's template, not of a record: whether it reads a value from outside",
+  },
+  "src/deployment/nested-outside-reads.ts#holdsMovableReference#countDynamicReferenceOpenings(text, 'ssm-secure')": {
     count: 1,
     why: "the text of a nested stack's template, not of a record: whether it reads a value from outside",
   },

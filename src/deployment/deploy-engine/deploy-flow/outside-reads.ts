@@ -51,9 +51,15 @@ export function noteNestedRowsLeftBehind(
   deferredRows: ReadonlySet<string>,
   changes: ReadonlyMap<string, ResourceChange>
 ): void {
+  engine.replacementRun.deferredOutsideReadRows = deferredRows;
   for (const row of deferredRows) {
-    if (changes.get(row)?.changeType !== 'NO_CHANGE') continue;
-    engine.logger.info(nestedOutsideReadDeferredNote(row));
-    engine.options.onNestedStackLeftBehind?.();
+    if (changes.get(row)?.changeType === 'NO_CHANGE') noteNestedRowLeftBehind(engine, row);
   }
+}
+
+/** For a row this deploy does not run; one that does run sends the value. */
+export function noteNestedRowLeftBehind(engine: DeployEngine, logicalId: string): void {
+  if (!engine.replacementRun.deferredOutsideReadRows.has(logicalId)) return;
+  engine.logger.info(nestedOutsideReadDeferredNote(logicalId));
+  engine.options.onNestedStackLeftBehind?.();
 }

@@ -488,6 +488,29 @@ describe('a row the check cannot force', () => {
     expect(text).toContain(told);
   });
 
+  it('a deferred row planned for a sibling output that comes out the same is left behind too', async () => {
+    const w = new World();
+    const child = {
+      Parameters: { S: { Type: 'String' }, O: { Type: 'String' } },
+      Resources: { T: topic(REF) },
+    };
+    const sibling = w.nested({ Resources: { K: topic(REF) }, Outputs: { V: { Value: 'fixed' } } });
+    const O = { 'Fn::GetAtt': ['Sib', 'Outputs.V'] };
+    const withS = (S: unknown): Bag => ({
+      Resources: { Sib: sibling, C: w.nested(child, { S, O }), A: topic('a') },
+    });
+    expect(await w.deploy(withS('x'))).toBeUndefined();
+    const { resources } = w.states.get('R')!;
+    (resources['C']!.properties['Parameters'] as Bag)['S'] = '***';
+    resources['A']!.attributes = { Secret: '***' };
+    store.set('/feed', 'two');
+    const left = vi.fn();
+    const template = withS({ 'Fn::GetAtt': ['A', 'Secret'] });
+    expect(await ranBelow(() => w.deploy(template, { onNestedStackLeftBehind: left }))).toEqual(['R~Sib']);
+    expect(display(w)).toBe('one');
+    expect(left).toHaveBeenCalledTimes(1);
+  });
+
   it('a child record that cannot be read counts as moved, a missing one does not', async () => {
     const template = (w: World): Bag => ({ Resources: { C: w.nested(reader) } });
     const w = new World();
@@ -587,6 +610,14 @@ describe('outsideReadsOf', () => {
     ['a pinned one beside an unpinned one', `{{resolve:ssm:/a:3}}${REF}`, true],
     ['a Secrets Manager reference', '{{resolve:secretsmanager:s:SecretString:k}}', false],
     ['a SecureString reference', '{{resolve:ssm-secure:/s:1}}', false],
+    [
+      'a Secrets Manager reference joined from pieces',
+      { 'Fn::Join': ['', ['{{resolve:secretsmanager:', { Ref: 'S' }, ':SecretString:password::}}']] },
+      false,
+    ],
+    ['one in Fn::Sub', { 'Fn::Sub': '{{resolve:secretsmanager:${S}:SecretString:k::}}' }, false],
+    ['a joined SecureString one', { 'Fn::Join': ['', ['{{resolve:ssm-secure:', { Ref: 'S' }, ':1}}']] }, false],
+    ['a joined ssm one', { 'Fn::Join': ['', ['{{resolve:ssm:', { Ref: 'S' }, '}}']] }, true],
     ['an import', { 'Fn::ImportValue': 'X' }, true],
     ['an output of another stack', { 'Fn::GetStackOutput': { StackName: 'S' } }, true],
     ['an IAM policy Condition block', { Statement: [{ Condition: { Bool: { a: 'b' } } }] }, false],

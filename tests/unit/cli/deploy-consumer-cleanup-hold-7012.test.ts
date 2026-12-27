@@ -363,7 +363,7 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
       l.includes('Keeping the replaced resources of stack Producer')
     );
     expect(kept).toHaveLength(1);
-    expect(kept[0]).toContain('Consumer (importing its outputs) did not deploy');
+    expect(kept[0]).toContain('Consumer (which may import its outputs) did not deploy');
   });
 
   it("a failed consumer's abandoned pass counts the producer's kept removals in its summary (go-to-k/cdkd#7209)", async () => {
@@ -659,6 +659,6 @@ describe('ConsumerCleanupHold (#7012)', () => {
     expect(run).not.toHaveBeenCalled();
     expect(abandon).toHaveBeenCalledWith('consumer-failed');
     expect(logger.info).toHaveBeenCalledTimes(1);
-    expect(String(logger.info.mock.calls[0]![0])).toContain('A (importing its outputs) did not deploy');
+    expect(String(logger.info.mock.calls[0]![0])).toContain('A (which may import its outputs) did not deploy');
   });
 });

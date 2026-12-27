@@ -1,3 +1,4 @@
+import { noteNestedRowLeftBehind } from '../deploy-flow/outside-reads.js';
 import { createOnlyReadFailed, createOnlyUnconfirmed } from './create-only-messages.js';
 import {
   heldKeyVerdicts,
@@ -228,6 +229,7 @@ export async function provisionUpdate(
   };
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
     if (!healRowReadsRedacted) {
+      noteNestedRowLeftBehind(engine, logicalId);
       await noteUnsent();
     }
     if (provenanceUnchanged.length > 0) {
