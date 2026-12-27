@@ -178,6 +178,15 @@ const run = async (stack = STACK): Promise<string | undefined> => {
 const deleted = (): string[] => provider.delete.mock.calls.map((c) => String(c[1]));
 const warned = (): string[] =>
   (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+const errored = (): string[] =>
+  (logger['error'] as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
+const REFUSED =
+  'Not rolling back this journal segment: T, which a newer deploy wrote and its rollback left in state, depends on A,';
+/** Nothing of A was sent: no delete, create or update of it. */
+const touchedA = (): boolean =>
+  [...provider.create.mock.calls, ...provider.delete.mock.calls, ...provider.update.mock.calls].some(
+    (c) => c[0] === 'A'
+  );
 
 describe('cdkd rollback: a kept created resource across segments (#9400)', () => {
   beforeEach(() => {
@@ -196,24 +205,26 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     );
   });
 
-  it('keeps the new copy the kept resource reads, in one run', async () => {
+  it('refuses the older segment before it runs, after popping the newer one', async () => {
     const backend = install([older(), newer]);
     expect(await run()).toBe('PartialFailureError');
     expect(deleted()).not.toContain('a-new');
     expect(deleted()).not.toContain('t-new');
-    expect(warned()).toContainEqual(
-      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
-    );
-    expect(backend.popRollbackJournalSegment).toHaveBeenCalledTimes(2);
+    expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
+    expect(touchedA()).toBe(false);
+    // The newer segment popped; the refused older one stays journaled.
+    expect(backend.popRollbackJournalSegment).toHaveBeenCalledTimes(1);
+    expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();
   });
 
   it('a re-run reads the op ids the popped newer segment carried onto the older one', async () => {
-    install([older({ supersededLogicalIds: ['T'] })]);
+    const backend = install([older({ supersededLogicalIds: ['T'] })]);
     expect(await run()).toBe('PartialFailureError');
+    expect(backend.popRollbackJournalSegment).not.toHaveBeenCalled();
+    expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();
     expect(deleted()).not.toContain('a-new');
-    expect(warned()).toContainEqual(
-      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
-    );
+    expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
+    expect(touchedA()).toBe(false);
   });
 
   it('reverses the older segment when the journal carries nothing', async () => {
@@ -234,15 +245,16 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     install([older(), pending], 'P~C');
     expect(await run('P~C')).toBe('PartialFailureError');
     expect(deleted()).not.toContain('a-new');
-    expect(warned()).toContainEqual(
-      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
-    );
+    expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
+    expect(touchedA()).toBe(false);
   });
 
   it("a nested child's direct rollback after its parent's last pop reads the ids the drop carried (#9400)", async () => {
-    install([older({ supersededLogicalIds: ['T'] })], 'P~C');
+    const backend = install([older({ supersededLogicalIds: ['T'] })], 'P~C');
     expect(await run('P~C')).toBe('PartialFailureError');
     expect(deleted()).not.toContain('a-new');
+    expect(touchedA()).toBe(false);
+    expect(backend.popRollbackJournalSegment).not.toHaveBeenCalled();
   });
 
   it('carries what a popped middle segment held onto the oldest one, within one run (#9400)', async () => {
@@ -256,10 +268,9 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     };
     const backend = install([older(), middle]);
     expect(await run()).toBe('PartialFailureError');
-    expect(backend.popRollbackJournalSegment).toHaveBeenCalledTimes(2);
+    expect(backend.popRollbackJournalSegment).toHaveBeenCalledTimes(1);
     expect(deleted()).not.toContain('a-new');
-    expect(warned()).toContainEqual(
-      expect.stringContaining('not reversing the replacement of A: T, which this rollback keeps in state')
-    );
+    expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
+    expect(touchedA()).toBe(false);
   });
 });

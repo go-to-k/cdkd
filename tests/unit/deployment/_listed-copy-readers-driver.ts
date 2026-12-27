@@ -15,6 +15,10 @@ import {
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import {
+  newerReaderHit,
+  newerReaderRefusal,
+} from '../../../src/deployment/rollback-executor/newer-readers-preflight.js';
+import {
   supersededAfterRollback,
   supersededResourcesOf,
 } from '../../../src/deployment/superseded-resources.js';
@@ -155,7 +159,7 @@ export interface Scenario {
    * the newest. Replayed newest first, as `cdkd rollback` does.
    */
   segments?: readonly (readonly string[])[];
-  /** With `segments`: no replay is told which ids newer segments' deploys wrote. */
+  /** With `segments`: no pre-flight runs before a segment (main before #9400). */
   unsharedSegments?: boolean;
   /** With the `create` arm: T's op is one the replay skips, leaving T's record where it is. */
   targetSkip?: TargetSkip;
@@ -179,7 +183,7 @@ export interface Scenario {
    * T reads R, not A; R, a delete-first replacement of the oldest segment, reads A. `updated`:
    * the newest segment also updated R in place.
    */
-  chainReader?: 'plain' | 'updated';
+  chainReader?: 'plain' | 'updated' | 'record';
   /** With `chainReader`: R's replacement kept its old copy, so its reversal re-adopts it. */
   chainReaderRetained?: boolean;
   /**
@@ -192,6 +196,8 @@ export interface Scenario {
    * moves map onto T's current `x-moved`.
    */
   olderTargetMoved?: boolean;
+  /** A nested child engine's own rollback: its remedies name the top-level stack. */
+  nestedChildStack?: string;
   /** With the `loaded` source: L's listed copy depends on A too. */
   listedReadsA?: boolean;
 }
@@ -450,6 +456,8 @@ export async function runScenario(sc: Scenario) {
     state['T'] = { ...state['T']!, dependencies: ['R'] };
     state['R'] = rec('r-new', ['A']);
     live.add('r-new');
+  }
+  if (sc.chainReader !== undefined && sc.chainReader !== 'record') {
     ops.unshift({
       ...replacementOp('R', 'r', false),
       previousState: rec('r-old', ['A']),
@@ -561,6 +569,7 @@ export async function runScenario(sc: Scenario) {
     } as unknown as RollbackExecutorContext['providerRegistry'],
     deleteMarks: marks,
     ...(sc.nested === true && { nestedChildRevert: true }),
+    ...(sc.nestedChildStack !== undefined && { nestedChildStack: sc.nestedChildStack }),
     ...(!sc.automatic && { supersededResources: supersededResourcesOf(base) }),
   };
   const cleanup = segmentCleanupOptions(sc.automatic, pending, base);
@@ -568,20 +577,16 @@ export async function runScenario(sc: Scenario) {
     (step) => `${step.op.logicalId}:${step.part}`
   );
   const parts = steps.filter((s) => s.startsWith('T:')).map((s) => s.slice(2));
-  const replayOps = (
-    segmentOps: CompletedOperation[],
-    newerIds?: ReadonlySet<string>,
-    orphanLogicalIds?: Set<string>
-  ) =>
+  const replayOps = (segmentOps: CompletedOperation[], orphanLogicalIds?: Set<string>) =>
     replayRollback(segmentOps, state, 'S', ctx, {
       ...(sc.revisionMoves !== undefined && { revisionMoves: sc.revisionMoves }),
       afterOp: settlingAfterOp(marks, save),
       ...cleanup,
       ...(orphanLogicalIds && { orphanLogicalIds }),
-      ...(newerIds !== undefined && sc.unsharedSegments !== true && { newerIds }),
     });
-  /** Per replayed segment, newest first: the ids its replay was told newer deploys wrote. */
+  /** Per segment reached, newest first: the ids newer segments' deploys wrote. */
   const newerSeen: string[][] = [];
+  let refusal: Error | undefined;
   let result: Awaited<ReturnType<typeof replayRollback>>;
   if (sc.segments === undefined) {
     result = await replayOps(ops);
@@ -662,11 +667,25 @@ export async function runScenario(sc: Scenario) {
     for (let i = bySegment.length - 1; i >= 0; i--) {
       const newerIds = new Set(superseded[i]);
       newerSeen.push([...newerIds].sort());
-      last = await replayOps(
-        bySegment[i]!,
-        newerIds,
-        i === 0 && sc.orphanOlderTarget === true ? new Set(['T']) : undefined
-      );
+      const orphans = i === 0 && sc.orphanOlderTarget === true ? new Set(['T']) : undefined;
+      // As `cdkd rollback` does before each segment: a refusal stops the run, nothing replayed.
+      const hit =
+        sc.unsharedSegments === true
+          ? undefined
+          : newerReaderHit({
+              operations: bySegment[i]!,
+              failedOperations: [],
+              stateResources: state,
+              newerIds,
+              orphanLogicalIds: orphans ?? new Set(),
+              moves: sc.revisionMoves ?? new Map(),
+            });
+      if (hit !== undefined) {
+        refusal = newerReaderRefusal(hit, 'S', sc.nested === true);
+        total.failures++;
+        break;
+      }
+      last = await replayOps(bySegment[i]!, orphans);
       total.failures += last.failures;
       total.warnings += last.warnings;
       total.skipped += last.skipped;
@@ -675,11 +694,31 @@ export async function runScenario(sc: Scenario) {
         for (const op of bySegment[i]!) superseded[i - 1]!.add(op.logicalId);
       }
     }
-    result = { ...last!, ...total };
+    result = {
+      ...(last ?? { interrupted: false, orphaned: [], rolledBackCreates: [] }),
+      ...total,
+    } as Awaited<ReturnType<typeof replayRollback>>;
   }
   save();
   const warnings = logger.warn.mock.calls.map((c) => String(c[0]));
-  return { result, deleted, live, state, saved: saved.body, warnings, parts, steps, newerSeen };
+  return {
+    result,
+    deleted,
+    live,
+    state,
+    saved: saved.body,
+    warnings,
+    parts,
+    steps,
+    newerSeen,
+    refusal,
+    /** The logical ids every create, delete and update call named. */
+    touched: [
+      ...provider.create.mock.calls,
+      ...provider.delete.mock.calls,
+      ...provider.update.mock.calls,
+    ].map((c) => String(c[0])),
+  };
 }
 
 /** Whether `T`'s copy the failed deploy made is still live and named by the saved state. */

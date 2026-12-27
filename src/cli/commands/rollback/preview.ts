@@ -43,6 +43,10 @@ import {
 } from './render.js';
 import type { RollbackOptions } from './options.js';
 import {
+  newerReaderHit,
+  newerReaderRefusal,
+} from '../../../deployment/rollback-executor/newer-readers-preflight.js';
+import {
   addRestoredMoves,
   replayMovesOf,
   withRevisionReaderProperties,
@@ -77,6 +81,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   } = ctx;
   const moves: RevisionMoves = new Map();
   const childViews = new Map<string, Record<string, ResourceState>>();
+  // The op ids each pop carries onto the next older segment.
+  const poppedIds = new Set<string>();
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
     logger.info(
@@ -84,6 +90,21 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     );
     const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
     const completedOps = splitImportedOps(segment.operations, segment, orphanLogicalIds);
+    addRestoredMoves(moves, segment.restoredMoves);
+    const newerHit = newerReaderHit({
+      operations: completedOps.replay,
+      failedOperations: [],
+      stateResources: planStateView,
+      newerIds: new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]),
+      orphanLogicalIds,
+      moves,
+    });
+    if (newerHit !== undefined) {
+      logger.info(`    REFUSED: ${newerReaderRefusal(newerHit, stackName, false).message}`);
+      break;
+    }
+    for (const op of segment.operations) poppedIds.add(op.logicalId);
+    for (const id of segment.supersededLogicalIds ?? []) poppedIds.add(id);
     for (const op of [...failedOps.imported, ...completedOps.imported]) {
       logger.info(importedOpLabel(op));
     }

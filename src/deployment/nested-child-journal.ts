@@ -1,4 +1,5 @@
 import { addRestoredMoves, type RevisionMoves } from './rollback-executor/revision-readers.js';
+import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
@@ -814,6 +815,19 @@ async function revertNestedChildScoped(args: {
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
       reverts = new RevertWriteMarks(split.replay, stateResources);
+      const newerHit = newerReaderHit({
+        operations: split.replay,
+        failedOperations: failedOps.replay.get(segment) ?? [],
+        stateResources,
+        newerIds,
+        orphanLogicalIds: new Set(),
+        moves: revisionMoves,
+      });
+      if (newerHit !== undefined) {
+        logger.error(newerReaderRefusal(newerHit, childStackName, true).message);
+        failures++;
+        break;
+      }
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
@@ -869,7 +883,6 @@ async function revertNestedChildScoped(args: {
                       replayRollback(split.replay, stateResources, childStackName, execCtx, {
                         ...options,
                         failedOperations: segment.failedOperations,
-                        newerIds,
                       })
                   );
                   for (const [id, below] of inner.settled) settledBelow.set(id, below);

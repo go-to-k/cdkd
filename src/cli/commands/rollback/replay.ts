@@ -144,6 +144,10 @@ import {
 import { printRollbackPlanSegments } from './preview.js';
 import { setAsideSuperseded, withoutPendingParentSegments } from './superseded-segments.js';
 import {
+  newerReaderHit,
+  newerReaderRefusal,
+} from '../../../deployment/rollback-executor/newer-readers-preflight.js';
+import {
   retryStateSaveOverOwnWrite,
   StateOverwriteRefusedError,
 } from '../../../state/state-save-conflict.js';
@@ -716,6 +720,18 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     stateResources,
                     completedOps
                   );
+                  const newerHit = newerReaderHit({
+                    operations: completedOps,
+                    failedOperations: [...failedToReplay, ...deferredReaders, ...lateRecreates],
+                    stateResources,
+                    newerIds,
+                    orphanLogicalIds,
+                    moves: revisionMoves,
+                  });
+                  if (newerHit !== undefined) {
+                    logger.error(newerReaderRefusal(newerHit, stackName, false).message);
+                    return { failures: 1, warnings: 0, interrupted: false };
+                  }
                   const journal: FailedOpsJournal = {
                     segment,
                     writable: () => !declinedRewrite,
@@ -815,7 +831,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                         ...failedOpOptions,
                         orphanLogicalIds,
                         orphanedReaders: orphaned,
-                        newerIds,
                         failedOperations: failedForGuard,
                         reversalUpstreams: movedByFailedOps,
                         heldReaders: heldFromSweep(

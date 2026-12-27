@@ -413,26 +413,51 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     expect(handed[1]).toBe(handed[0]);
   });
 
-  it("tells each segment replay the ids every newer child segment's deploy wrote (go-to-k/cdkd#9400)", async () => {
+  it("refuses a segment whose delete a newer child segment's record reads, before replaying it (go-to-k/cdkd#9400)", async () => {
+    const queue = 'AWS::SQS::Queue';
     const h = harness({
+      state: childState({
+        A: { physicalId: 'a-1', resourceType: queue, properties: {}, dependencies: [] },
+        T: { physicalId: 't-1', resourceType: queue, properties: {}, dependencies: ['A'] },
+      }),
       segments: [
-        seg('run-1', ['Old1']),
-        seg('run-0', ['Other']),
-        seg('run-1', ['New1'], { supersededLogicalIds: ['Popped'] }),
-        seg('run-2', ['Newest'], { supersededLogicalIds: ['Beyond'] }),
+        seg('run-1', [], {
+          operations: [{ logicalId: 'A', changeType: 'CREATE', resourceType: queue, physicalId: 'a-1' }],
+        } as Partial<RollbackJournalSegment>),
+        seg('run-0', ['T']),
+      ],
+    });
+    vi.mocked(replayRollback).mockClear();
+
+    await expect(h.run('run-1')).rejects.toThrow(/failed to revert/);
+
+    expect(replayRollback).not.toHaveBeenCalled();
+    const errors = h.logger.error.mock.calls.map((c) => String(c[0]));
+    expect(errors).toContainEqual(
+      expect.stringContaining('Not rolling back this journal segment: T, which a newer deploy wrote')
+    );
+    expect(errors.join('\n')).toContain('Re-deploy the top-level stack');
+  });
+
+  it('replays a segment whose newer child record reads nothing it deletes (go-to-k/cdkd#9400)', async () => {
+    const queue = 'AWS::SQS::Queue';
+    const h = harness({
+      state: childState({
+        A: { physicalId: 'a-1', resourceType: queue, properties: {}, dependencies: [] },
+        T: { physicalId: 't-1', resourceType: queue, properties: {}, dependencies: [] },
+      }),
+      segments: [
+        seg('run-1', [], {
+          operations: [{ logicalId: 'A', changeType: 'CREATE', resourceType: queue, physicalId: 'a-1' }],
+        } as Partial<RollbackJournalSegment>),
+        seg('run-0', ['T']),
       ],
     });
     vi.mocked(replayRollback).mockClear();
 
     await h.run('run-1');
 
-    const handed = vi
-      .mocked(replayRollback)
-      .mock.calls.map((c) => [...((c[4] as { newerIds?: Set<string> }).newerIds ?? [])].sort());
-    expect(handed).toEqual([
-      ['Beyond', 'Newest', 'Popped'],
-      ['Beyond', 'New1', 'Newest', 'Other', 'Popped'],
-    ]);
+    expect(replayRollback).toHaveBeenCalledTimes(1);
   });
 
   it("replays under the CHILD's own create-token ledger (go-to-k/cdkd#4438)", async () => {

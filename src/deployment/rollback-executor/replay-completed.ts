@@ -86,7 +86,6 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import { supersededReaderCheck } from './lasting-readers.js';
 import {
   copyDeletingSteps,
   listedCopyReaders,
@@ -128,8 +127,6 @@ export async function replayRollbackUnbound(
     /** Every entry the run's saves list, loaded ones included, read live. */
     listedCopies?: () => readonly SupersededResourceRecord[];
     orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
-    /** Logical ids a newer journal segment's deploy wrote: a record of one may hold its copy. */
-    newerIds?: ReadonlySet<string>;
     lateFailedOps?: {
       ops: readonly FailedOperation[];
       /** `unrestored`: a late op naming one's old copy is refused, not sent. */
@@ -332,7 +329,6 @@ export async function replayRollbackUnbound(
         ...heldKeysOf(target),
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
-        ...supersededReadersOf(target),
       ]),
     ].sort();
   }
@@ -358,18 +354,6 @@ export async function replayRollbackUnbound(
       )
       .sort();
   }
-  const supersededReadersOf = supersededReaderCheck({
-    operations,
-    stateResources,
-    newerIds: options.newerIds,
-    verdictNow: (op) =>
-      classifyRollbackOp(
-        withRevisionReaderProperties(op, revisionMoves),
-        stateResources,
-        orphanLogicalIds,
-        movedView
-      ),
-  });
   function orphanedReadersOf(target: CompletedOperation): string[] {
     return [...orphanedReaders]
       .filter(([id, refs]) => id !== target.logicalId && refs.has(target.logicalId))
@@ -393,7 +377,7 @@ export async function replayRollbackUnbound(
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
       settledListedQueued: listedReadersOf(target, true),
-      settledKept: [...new Set([...keptCreatesOf(target), ...supersededReadersOf(target)])].sort(),
+      settledKept: keptCreatesOf(target),
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
