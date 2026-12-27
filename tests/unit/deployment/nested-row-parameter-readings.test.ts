@@ -102,5 +102,9 @@ describe('nestedRowParameterReadings', () => {
     expect(nestedRowParameterReadings(block, {})).toBeUndefined();
     const none = ifOf('A', NO, { 'Fn::Select': [0, [{ P: KEY }]] });
     expect(nestedRowParameterReadings(none, { A: true })).toEqual([{}]);
+    const inner = ifOf('B', ifOf('A', { P: KEY }, { 'Fn::Select': [0, [{ S: 'x' }]] }), NO);
+    expect(nestedRowParameterReadings(inner, { A: true })?.map(shown).sort()).toEqual(
+      [JSON.stringify({}), JSON.stringify({ P: KEY })].sort()
+    );
   });
 });

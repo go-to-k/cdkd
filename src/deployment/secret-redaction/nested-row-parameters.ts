@@ -86,7 +86,9 @@ export function nestedRowParameterReadings(
     args = ++depth > 64 ? undefined : ifArgs(block);
   }
   if (block === undefined || isNoValue(block)) return [{}];
-  const names = nestedRowParametersByName(block);
+  const names =
+    nestedRowParametersByName(block) ??
+    (taken === undefined ? undefined : nestedRowParametersByName(block, taken));
   if (names === undefined) return undefined;
   const open = new Set<string>();
   for (const node of Object.values(names)) conditionsIn(node, taken, open, 0);
