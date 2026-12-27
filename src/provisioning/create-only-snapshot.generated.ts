@@ -1062,6 +1062,8 @@ export const CREATE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Config::RemediationConfiguration', [['ConfigRuleName']]],
   ['AWS::Config::StoredQuery', [['QueryName']]],
   ['AWS::Connect::AgentStatus', []],
+  ['AWS::Connect::AnalyticsDashboard', [['InstanceArn'], ['TemplateType'], ['TemplateVersion']]],
+  ['AWS::Connect::AnalyticsWidget', [['InstanceArn'], ['TemplateType'], ['TemplateVersion']]],
   ['AWS::Connect::ApprovedOrigin', [['InstanceId'], ['Origin']]],
   ['AWS::Connect::ContactFlow', [['Type']]],
   ['AWS::Connect::ContactFlowAlias', [['ContactFlowId']]],

@@ -4888,6 +4888,22 @@
       ]
     },
     {
+      "type": "AWS::Connect::AnalyticsDashboard",
+      "verdict": "refuses",
+      "evidence": "CreateAnalyticsDashboard answers AlreadyExists for a second dashboard of the same name on the instance; an instance holds many in eu-central-1; us-east-1 has no create-handler capture (measured, #9489)",
+      "writes": [
+        "(no create-handler capture)"
+      ]
+    },
+    {
+      "type": "AWS::Connect::AnalyticsWidget",
+      "verdict": "refuses",
+      "evidence": "CreateAnalyticsWidget answers AlreadyExists for a second widget of the same name on the instance, the held one unchanged; an instance holds many in eu-central-1; us-east-1 has no create-handler capture (measured, #9489)",
+      "writes": [
+        "(no create-handler capture)"
+      ]
+    },
+    {
       "type": "AWS::Connect::ContactFlowAlias",
       "verdict": "refuses",
       "evidence": "CreateContactFlowAlias answers AlreadyExists for a second alias of the same name on the flow, the held one unchanged; a flow holds many aliases in eu-central-1; us-east-1 has no create-handler capture (measured, #9153)",

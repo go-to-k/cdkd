@@ -609,6 +609,8 @@ export const PRIMARY_IDENTIFIER_SNAPSHOT: ReadonlyMap<string, readonly string[]>
   ['AWS::Config::RemediationConfiguration', ['/properties/ConfigRuleName']],
   ['AWS::Config::StoredQuery', ['/properties/QueryName']],
   ['AWS::Connect::AgentStatus', ['/properties/AgentStatusArn']],
+  ['AWS::Connect::AnalyticsDashboard', ['/properties/DashboardArn']],
+  ['AWS::Connect::AnalyticsWidget', ['/properties/WidgetArn']],
   ['AWS::Connect::ApprovedOrigin', ['/properties/InstanceId', '/properties/Origin']],
   ['AWS::Connect::ContactFlow', ['/properties/ContactFlowArn']],
   ['AWS::Connect::ContactFlowAlias', ['/properties/ContactFlowAliasArn']],

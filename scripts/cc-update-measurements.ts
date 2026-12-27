@@ -975,6 +975,22 @@ export const CC_UPDATE_MEASUREMENTS: readonly CcUpdateMeasurement[] = [
     measured: '2026-11-29',
   },
   {
+    type: 'AWS::Connect::AnalyticsDashboard',
+    probe: 'Description (UpdateAnalyticsDashboardMetadata)',
+    result: 'clean',
+    issue: 9489,
+    measured: '2026-12-27',
+    note: 'eu-central-1, the only Region of the six checked that served the type',
+  },
+  {
+    type: 'AWS::Connect::AnalyticsWidget',
+    probe: 'Description (UpdateAnalyticsWidgetMetadata)',
+    result: 'clean',
+    issue: 9489,
+    measured: '2026-12-27',
+    note: 'eu-central-1, the only Region of the six checked that served the type',
+  },
+  {
     type: 'AWS::Connect::ContactFlowAlias',
     probe: 'Description (UpdateContactFlowAlias)',
     result: 'clean',

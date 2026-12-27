@@ -380,6 +380,8 @@
     "AWS::Config::RemediationConfiguration": {"path":"ExecutionControls","expected":"object","refused":true},
     "AWS::Config::StoredQuery": {"path":"Tags","expected":"array","refused":true},
     "AWS::Connect::AgentStatus": {"path":"Tags","expected":"array","refused":true},
+    "AWS::Connect::AnalyticsDashboard": {"unrecognized":true},
+    "AWS::Connect::AnalyticsWidget": {"unrecognized":true},
     "AWS::Connect::ContactFlow": {"path":"Tags","expected":"array","refused":true},
     "AWS::Connect::ContactFlowModule": {"path":"ExternalInvocationConfiguration","expected":"object","refused":true},
     "AWS::Connect::DataTable": {"path":"LockVersion","expected":"object","refused":true},

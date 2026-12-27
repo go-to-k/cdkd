@@ -48,6 +48,8 @@ import { CC_TOP_LEVEL_REMOVALS_BATCH_13 } from '../../../src/provisioning/cc-top
 import { CC_TOP_LEVEL_REMOVALS_BATCH_14 } from '../../../src/provisioning/cc-top-level-removals-batch-14.js';
 import { withoutInPlaceTags } from '../../../src/provisioning/in-place-tag-types.js';
 import { CC_TOP_LEVEL_REMOVALS_BATCH_14B } from '../../../src/provisioning/cc-top-level-removals-batch-14b.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_15 } from '../../../src/provisioning/cc-top-level-removals-batch-15.js';
+import { CC_TOP_LEVEL_REMOVALS_BATCH_16 } from '../../../src/provisioning/cc-top-level-removals-batch-16.js';
 import { removalMeasuredToReplace } from '../../../src/analyzer/replacement-rules/removal-arm.js';
 import { ReplacementRulesRegistry } from '../../../src/analyzer/replacement-rules.js';
 import { CFN_VERDICTS } from '../../../scripts/cfn-verdicts.js';
@@ -512,6 +514,8 @@ describe('Cloud Control top-level removal population (#8037)', () => {
     { number: 13, entries: CC_TOP_LEVEL_REMOVALS_BATCH_13, minTypes: 120, minRefused: 35 },
     { number: '14', entries: CC_TOP_LEVEL_REMOVALS_BATCH_14, minTypes: 115, minRefused: 15 },
     { number: '14b', entries: CC_TOP_LEVEL_REMOVALS_BATCH_14B, minTypes: 100, minRefused: 5 },
+    { number: 15, entries: CC_TOP_LEVEL_REMOVALS_BATCH_15, minTypes: 1, minRefused: 1 },
+    { number: 16, entries: CC_TOP_LEVEL_REMOVALS_BATCH_16, minTypes: 30, minRefused: 20 },
   ];
   const laterBatches = batches.flatMap(({ entries }) => entries);
 

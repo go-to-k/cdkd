@@ -354,6 +354,8 @@ cc-api AWS::Config::OrganizationConformancePack 4 94f02a3d6fa6cfd6
 cc-api AWS::Config::RemediationConfiguration 3 cb0b8dd4fb50d7b0
 cc-api AWS::Config::StoredQuery 2 071d413b8856d3e8
 cc-api AWS::Connect::AgentStatus 2 071d413b8856d3e8
+cc-api AWS::Connect::AnalyticsDashboard 145 c76905ae84859df8
+cc-api AWS::Connect::AnalyticsWidget 74 6dabccd65786522b
 cc-api AWS::Connect::ContactFlow 2 071d413b8856d3e8
 cc-api AWS::Connect::ContactFlowModule 3 ef0ca9f9591c2320
 cc-api AWS::Connect::DataTable 2 071d413b8856d3e8

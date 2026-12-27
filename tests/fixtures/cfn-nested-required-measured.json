@@ -343,6 +343,8 @@
     "AWS::Config::OrganizationConformancePack": {"paths":{"ConformancePackInputParameters":{"required":["ParameterName","ParameterValue"],"refused":[]},"Tags":{"required":["Key","Value"],"refused":[]}}},
     "AWS::Config::StoredQuery": {"paths":{"Tags":{"required":["Key","Value"],"refused":["Key","Value"]}}},
     "AWS::Connect::AgentStatus": {"paths":{"Tags":{"required":["Key","Value"],"refused":["Key","Value"]}}},
+    "AWS::Connect::AnalyticsDashboard": {"unrecognized":true},
+    "AWS::Connect::AnalyticsWidget": {"unrecognized":true},
     "AWS::Connect::ContactFlow": {"paths":{"Tags":{"required":["Key","Value"],"refused":["Key","Value"]}}},
     "AWS::Connect::ContactFlowModule": {"paths":{"Tags":{"required":["Key","Value"],"refused":["Key","Value"]}}},
     "AWS::Connect::DataTable": {"paths":{"Tags":{"required":["Key","Value"],"refused":["Key","Value"]}}},
