@@ -540,11 +540,20 @@ export async function calculateDiff(
       for (const key of noEchoCompared?.rechecked ?? []) {
         if (reported.has(key) || moved.includes(key)) continue;
         if (!Object.hasOwn(currentCompared, key) || !Object.hasOwn(desiredCompared, key)) continue;
+        const oldValue = currentCompared[key];
+        const newValue = desiredCompared[key];
         propertyChanges.push({
           path: key,
-          oldValue: currentCompared[key],
-          newValue: desiredCompared[key],
-          requiresReplacement: false,
+          oldValue,
+          newValue,
+          // A create-only key takes the deploy's readback ceiling, never an in-place update.
+          requiresReplacement: await this.maskedEditRequiresReplacement(
+            desiredResource.Type,
+            key,
+            oldValue,
+            newValue,
+            { oldProperties: currentCompared, newProperties: desiredCompared, ...identity }
+          ),
           noEchoPromoted: true,
         });
       }

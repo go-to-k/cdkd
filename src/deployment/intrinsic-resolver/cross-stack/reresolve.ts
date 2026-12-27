@@ -97,9 +97,17 @@ export async function reresolveCrossStackValue(
       publicTokens.add(producerOutput.region);
     }
     const subFloor = recovered === undefined ? [] : subFloorLeavesOf(recovered, publicTokens);
-    // A value no needle can find is served only where its read can be positioned.
+    // Every recovered read is positioned: a split piece or a short value escapes the value scan.
+    // One no needle can find is served only where its read is recorded.
+    const recorded =
+      recovered !== undefined && noteSubFloorNoEchoRead(context.subFloorNoEchoReads, sourceKey);
     const positioned =
-      subFloor.length === 0 || noteSubFloorNoEchoRead(context.subFloorNoEchoReads, sourceKey);
+      recovered === undefined || recorded || subFloorLeavesOf(recovered, new Set()).length === 0;
+    if (!positioned) {
+      resolver.logger.warn(
+        safeMsg`${displayMasked(resolver, origin, context)} serves a NoEcho value too short to mask by value, and cdkd cannot record where it is read: name the export or output with a literal string.`
+      );
+    }
     if (recovered !== undefined && positioned) {
       if (context.recordedSecretValues) {
         recordFreshNoEchoValuesIn(recovered, context.recordedSecretValues, undefined, publicTokens);

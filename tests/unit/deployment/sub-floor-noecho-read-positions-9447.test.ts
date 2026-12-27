@@ -9,6 +9,7 @@ import {
   noEchoComparison,
   noEchoCoordinatesOf,
   type NoEchoPositionSources,
+  subFloorAttributeOwnerKey,
 } from '../../../src/deployment/secret-redaction.js';
 
 const READS: readonly (readonly [string, Record<string, unknown>, string?])[] = [
@@ -16,6 +17,7 @@ const READS: readonly (readonly [string, Record<string, unknown>, string?])[] = 
   ['Fn::GetStackOutput', { 'Fn::GetStackOutput': { StackName: 'P', OutputName: 'O' } }],
   ['Fn::GetAtt (list)', { 'Fn::GetAtt': ['Cr', 'Token'] }, 'Cr.Token'],
   ['Fn::GetAtt (string)', { 'Fn::GetAtt': 'Cr.Token' }, 'Cr.Token'],
+  ['Fn::GetAtt (attribute named by a Ref)', { 'Fn::GetAtt': ['Cr', { Ref: 'AttrName' }] }],
 ];
 
 type Shape = (read: Record<string, unknown>, dotted?: string) => unknown;
@@ -36,7 +38,7 @@ const sources = (reads: ReadonlySet<string>): NoEchoPositionSources => ({
 
 describe('a sub-floor NoEcho read positions every leaf embedding it (go-to-k/cdkd#9447)', () => {
   for (const [readLabel, read, dotted] of READS) {
-    const key = crossStackSourceKey(read)!;
+    const key = crossStackSourceKey(read) ?? subFloorAttributeOwnerKey('Cr');
     const shapes: (readonly [string, Shape])[] = [...SHAPES];
     if (dotted !== undefined) {
       shapes.push(['Fn::Sub placeholder', () => ({ 'Fn::Sub': `s-\${${dotted}}` })]);

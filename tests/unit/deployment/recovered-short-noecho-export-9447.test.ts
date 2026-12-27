@@ -100,6 +100,11 @@ function producerState(): StackState {
   };
 }
 
+const WITH_NUMBER: readonly (readonly [string, string | number])[] = [
+  ...VALUES,
+  ['a number', 97531],
+];
+
 type Route = 'Fn::ImportValue' | 'Fn::GetStackOutput';
 
 function read(route: Route): Record<string, unknown> {
@@ -240,6 +245,7 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
         expect(saves.length, 'the consumer was never saved').toBeGreaterThan(0);
         const saved = saves.at(-1)![2] as StackState;
         expect(saved.resources['Joined']!.properties['Value']).toBe('***');
+        expect(saved.resources['Joined']!.noEchoLeaves).toEqual([['Value']]);
         expect(saved.resources['Whole']!.properties['Value']).toBe('***');
         expect(saved.resources['Subbed']!.properties['Value']).toBe('***');
         expect(saved.outputs['Again']).toBe('***');
@@ -292,15 +298,153 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
     expect(logLines.filter((line) => line.includes('97531'))).toEqual([]);
   });
 
+  it('refuses a short recovered value read through a computed name, which nothing can position', async () => {
+    recordRecoverableMaskedOutput(
+      credentialFingerprint(ambientCredentialConfig()),
+      PRODUCER,
+      REGION,
+      EXPORT,
+      'QZ'
+    );
+    const template = {
+      Resources: {
+        Computed: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: {
+            Name: '/c/computed',
+            Type: 'String',
+            Value: { 'Fn::ImportValue': { 'Fn::Sub': EXPORT } },
+          },
+        },
+      },
+    } as CloudFormationTemplate;
+
+    const outcome = await makeEngine()
+      .deploy(CONSUMER, template)
+      .then(
+        () => 'ok',
+        (error: unknown) => String(error)
+      );
+
+    expect(outcome).not.toBe('ok');
+    expect(sentValue('Computed'), 'a value was sent').toBeUndefined();
+    expect(
+      logLines.some((line) => line.includes('name the export or output with a literal string'))
+    ).toBe(true);
+    expect(JSON.stringify(stateBackend.saveState.mock.calls)).not.toContain('"QZ"');
+  });
+
+  it('each Fn::Split piece of a recovered value is masked by position, at any length', async () => {
+    recordRecoverableMaskedOutput(
+      credentialFingerprint(ambientCredentialConfig()),
+      PRODUCER,
+      REGION,
+      EXPORT,
+      'QZXWV||K'
+    );
+    const piece = (index: number): unknown => ({
+      'Fn::Select': [index, { 'Fn::Split': ['||', { 'Fn::ImportValue': EXPORT }] }],
+    });
+    const template = {
+      Resources: {
+        First: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: {
+            Name: '/c/first',
+            Type: 'String',
+            Value: { 'Fn::Join': ['', ['u:', piece(0), '@h']] },
+          },
+        },
+        Second: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: { Name: '/c/second', Type: 'String', Value: piece(1) },
+        },
+      },
+    } as CloudFormationTemplate;
+
+    await makeEngine().deploy(CONSUMER, template);
+
+    expect(sentValue('First')).toBe('u:QZXWV@h');
+    expect(sentValue('Second')).toBe('K');
+    const saves = stateBackend.saveState.mock.calls.filter((call) => call[0] === CONSUMER);
+    const saved = saves.at(-1)![2] as StackState;
+    expect(saved.resources['First']!.properties['Value']).toBe('***');
+    expect(saved.resources['Second']!.properties['Value']).toBe('***');
+    expect(JSON.stringify(saves)).not.toContain('QZXWV');
+  });
+
+  it('a reader naming the attribute through a Ref, and a resource ECHOING the value, are positioned too', async () => {
+    recordRecoverableMaskedOutput(
+      credentialFingerprint(ambientCredentialConfig()),
+      PRODUCER,
+      REGION,
+      EXPORT,
+      'QZ'
+    );
+    provider.create.mockImplementation((logicalId: string, _type: string, props: unknown) =>
+      Promise.resolve(
+        logicalId === 'Cr'
+          ? { physicalId: 'Cr-phys', attributes: { Token: 'QX' }, noEchoAttributes: true }
+          : logicalId === 'Holder'
+            ? {
+                physicalId: 'Holder-phys',
+                attributes: { Value: (props as Record<string, unknown>)['Value'] },
+              }
+            : { physicalId: `${logicalId}-phys`, attributes: {} }
+      )
+    );
+    const template = {
+      Parameters: { AttrName: { Type: 'String', Default: 'Token' } },
+      Resources: {
+        Cr: { Type: 'Custom::Token9447', Properties: { ServiceToken: 'arn:aws:lambda:x' } },
+        ByRef: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: {
+            Name: '/c/byref',
+            Type: 'String',
+            Value: { 'Fn::Join': ['', ['r:', { 'Fn::GetAtt': ['Cr', { Ref: 'AttrName' }] }, '@h']] },
+          },
+        },
+        Holder: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: { Name: '/c/holder', Type: 'String', Value: { 'Fn::ImportValue': EXPORT } },
+        },
+        EchoReader: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: {
+            Name: '/c/echo',
+            Type: 'String',
+            Value: { 'Fn::Join': ['', ['e:', { 'Fn::GetAtt': ['Holder', 'Value'] }, '@h']] },
+          },
+        },
+      },
+    } as CloudFormationTemplate;
+
+    await makeEngine().deploy(CONSUMER, template);
+
+    expect(sentValue('ByRef')).toBe('r:QX@h');
+    expect(sentValue('EchoReader')).toBe('e:QZ@h');
+    const saves = stateBackend.saveState.mock.calls.filter((call) => call[0] === CONSUMER);
+    const saved = saves.at(-1)![2] as StackState;
+    expect(saved.resources['ByRef']!.properties['Value']).toBe('***');
+    expect(saved.resources['EchoReader']!.properties['Value']).toBe('***');
+    expect(JSON.stringify(saves)).not.toContain('r:QX@h');
+    expect(JSON.stringify(saves)).not.toContain('e:QZ@h');
+  });
+
   describe('the next run compares by position, never skipping a changed value', () => {
-    async function deployTwice(first: string, second: string): Promise<void> {
+    async function deployTwiceWith(
+      template: CloudFormationTemplate,
+      readback: (physicalId: string, first: string) => Record<string, unknown>,
+      first: string,
+      second: string
+    ): Promise<unknown> {
       const identity = credentialFingerprint(ambientCredentialConfig());
       recordRecoverableMaskedOutput(identity, PRODUCER, REGION, EXPORT, first);
-      await makeEngine().deploy(CONSUMER, consumerTemplate('Fn::ImportValue'));
+      await makeEngine().deploy(CONSUMER, template);
       const saved = stateBackend.saveState.mock.calls
         .filter((call) => call[0] === CONSUMER)
         .at(-1)![2] as StackState;
-      expect(saved.resources['Joined']!.properties['Value']).toBe('***');
       stateBackend.getState.mockImplementation((stackName: string) =>
         Promise.resolve(
           stackName === PRODUCER
@@ -309,22 +453,78 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
         )
       );
       provider.readCurrentState = vi.fn((physicalId: string) =>
-        Promise.resolve(
-          physicalId === 'Joined-phys'
-            ? { Name: '/c/joined', Type: 'String', Value: `u:${first}@h` }
-            : physicalId === 'Whole-phys'
-              ? { Name: '/c/whole', Type: 'String', Value: first }
-              : { Name: '/c/sub', Type: 'String', Value: `s-${first}` }
-        )
+        Promise.resolve(readback(physicalId, first))
       );
       provider.create.mockClear();
       provider.update.mockClear();
+      provider.delete.mockClear();
       stateBackend.saveState.mockClear();
       logLines.length = 0;
       clearRecoverableMaskedOutputs();
       recordRecoverableMaskedOutput(identity, PRODUCER, REGION, EXPORT, second);
-      await makeEngine().deploy(CONSUMER, consumerTemplate('Fn::ImportValue'));
+      return makeEngine()
+        .deploy(CONSUMER, template)
+        .then(
+          () => 'ok',
+          (error: unknown) => error
+        );
     }
+
+    async function deployTwice(first: string, second: string): Promise<void> {
+      const outcome = await deployTwiceWith(
+        consumerTemplate('Fn::ImportValue'),
+        (physicalId, value) =>
+          physicalId === 'Joined-phys'
+            ? { Name: '/c/joined', Type: 'String', Value: `u:${value}@h` }
+            : physicalId === 'Whole-phys'
+              ? { Name: '/c/whole', Type: 'String', Value: value }
+              : { Name: '/c/sub', Type: 'String', Value: `s-${value}` },
+        first,
+        second
+      );
+      expect(outcome).toBe('ok');
+    }
+
+    const createOnlyTemplate = {
+      Resources: {
+        Named: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: {
+            Name: { 'Fn::Join': ['', ['/c/', { 'Fn::ImportValue': EXPORT }]] },
+            Type: 'String',
+            Value: 'v',
+          },
+        },
+      },
+    } as CloudFormationTemplate;
+    const namedReadback = (_physicalId: string, value: string): Record<string, unknown> => ({
+      Name: `/c/${value}`,
+      Type: 'String',
+      Value: 'v',
+    });
+
+    it('never sends a changed value of a CREATE-ONLY key as an in-place update', async () => {
+      await deployTwiceWith(createOnlyTemplate, namedReadback, 'QZ', 'QY');
+
+      const sentNames = provider.update.mock.calls
+        .filter((call) => call[0] === 'Named')
+        .map((call) => (call[3] as Record<string, unknown>)['Name']);
+      expect(sentNames, 'an immutable Name was sent in place').toEqual([]);
+      expect(
+        logLines.some((line) => line.includes('Named.Name carries a NoEcho value')),
+        'the readback ceiling never judged the key'
+      ).toBe(true);
+    });
+
+    it('holds an unchanged value of a CREATE-ONLY key in place, replacing nothing', async () => {
+      const outcome = await deployTwiceWith(createOnlyTemplate, namedReadback, 'QZ', 'QZ');
+
+      expect(outcome).toBe('ok');
+      expect(provider.create).not.toHaveBeenCalled();
+      expect(provider.delete).not.toHaveBeenCalled();
+      expect(provider.update).not.toHaveBeenCalled();
+      expect(JSON.stringify(stateBackend.saveState.mock.calls)).not.toContain('/c/QZ');
+    });
 
     const updatedValue = (logicalId: string): unknown =>
       (
@@ -358,7 +558,7 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
     });
   });
 
-  for (const [label, plaintext] of VALUES) {
+  for (const [label, plaintext] of WITH_NUMBER) {
     it(`a NoEcho custom resource's attribute, ${label}: an embedding reader's record holds no plaintext`, async () => {
       provider.create.mockImplementation((logicalId: string) =>
         Promise.resolve(
@@ -396,10 +596,17 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
       expect(saved.resources['Subbed']!.properties['Value']).toBe('***');
       expect(JSON.stringify(saves)).not.toContain(`u:${plaintext}@h`);
       expect(JSON.stringify(saves)).not.toContain(`s-${plaintext}`);
+      const leaked = logLines.filter(
+        (line) => line.includes(`u:${plaintext}@h`) || line.includes(`s-${plaintext}`)
+      );
+      expect(leaked).toEqual([]);
+      expect(logLines.some((line) => /Resolved Fn::Join: (u:)?\*\*\*(@h)?$/.test(line))).toBe(
+        true
+      );
     });
   }
 
-  for (const [label, plaintext] of VALUES) {
+  for (const [label, plaintext] of WITH_NUMBER) {
     it(`a nested child's recovered output, ${label}: the parent's record and log lines hold no plaintext`, async () => {
       // What `readChildOutputsAsAttributes` returns for a child output this run masked and recovered.
       provider.create.mockImplementation((logicalId: string) =>

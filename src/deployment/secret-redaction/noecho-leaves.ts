@@ -26,8 +26,8 @@ export interface NoEchoPositionSources {
   /** Parameters that hold a reference: their positions hide its text too. */
   readonly hidesReferences?: ReadonlySet<string>;
   /**
-   * `crossStackSourceKey`s of reads that served a NoEcho value below the needle floor: no value
-   * scan can find it, so every leaf embedding the read is positioned (#9447).
+   * `crossStackSourceKey`s of reads whose NoEcho value the value scan may miss (below the needle
+   * floor, a number, a split piece): every leaf embedding the read is positioned (#9447).
    */
   readonly subFloorReads?: ReadonlySet<string>;
 }

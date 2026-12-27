@@ -165,7 +165,7 @@ export function storeAssociation(
 }
 
 /**
- * Reads that served a NoEcho value no needle can find (go-to-k/cdkd#9447), keyed by
+ * Reads whose NoEcho value the value scan may miss (go-to-k/cdkd#9447), keyed by
  * `crossStackSourceKey`: every leaf embedding one is positioned, whatever its length.
  */
 // `false`: nothing can position the read, so its value must not be served.
@@ -183,14 +183,10 @@ export function subFloorLeavesOf(value: unknown, publicTokens: ReadonlySet<strin
   const leaves = new Set<string>();
   const ancestors = new Set<object>();
   const walk = (node: unknown): void => {
-    if (typeof node === 'number' || typeof node === 'boolean') {
-      leaves.add(String(node));
-      return;
-    }
-    if (typeof node === 'string') {
-      if (node !== '' && node.length < MIN_NEEDLE_LENGTH && !publicTokens.has(node)) {
-        leaves.add(node);
-      }
+    const text = typeof node === 'number' ? String(node) : node;
+    if (typeof text === 'string') {
+      const unfound = typeof node === 'number' || text.length < MIN_NEEDLE_LENGTH;
+      if (text !== '' && unfound && !publicTokens.has(text)) leaves.add(text);
       return;
     }
     if (node === null || typeof node !== 'object' || ancestors.has(node)) return;
@@ -202,11 +198,22 @@ export function subFloorLeavesOf(value: unknown, publicTokens: ReadonlySet<strin
   return [...leaves];
 }
 
+/** Stands for every attribute of `logicalId`, for a read naming its attribute by an intrinsic. */
+export function subFloorAttributeOwnerKey(logicalId: string): string {
+  return ['Fn::GetAtt', logicalId, ''].join(CROSS_STACK_KEY_SEPARATOR);
+}
+
 export function readsSubFloorNoEchoRead(
   source: Record<string, unknown>,
   reads: ReadonlySet<string> | undefined
 ): boolean {
   if (reads === undefined || reads.size === 0) return false;
   const key = crossStackSourceKey(source);
-  return key !== undefined && reads.has(key);
+  if (key !== undefined) return reads.has(key);
+  const getAtt = source['Fn::GetAtt'];
+  return (
+    Array.isArray(getAtt) &&
+    typeof getAtt[0] === 'string' &&
+    reads.has(subFloorAttributeOwnerKey(getAtt[0]))
+  );
 }

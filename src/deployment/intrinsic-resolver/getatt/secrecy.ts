@@ -9,6 +9,7 @@ import {
   MIN_NEEDLE_LENGTH,
   noteSubFloorNoEchoRead,
   recordLogOnlyValue,
+  subFloorAttributeOwnerKey,
   subFloorLeavesOf,
   SECRET_MASK,
   wholeStringLeavesOf,
@@ -108,10 +109,12 @@ export function noteAttributeSecrecy(
     const subFloor = subFloorLeavesOf(value, publicTokens);
     for (const leaf of subFloor) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
     if (subFloor.length > 0) {
+      const reads = context.subFloorNoEchoReads;
       noteSubFloorNoEchoRead(
-        context.subFloorNoEchoReads,
+        reads,
         crossStackSourceKey({ 'Fn::GetAtt': [logicalId, attributeName] })
       );
+      noteSubFloorNoEchoRead(reads, subFloorAttributeOwnerKey(logicalId));
     }
   }
   if (context.redactedAttributeReads !== undefined && carriesSecretMask(value)) {

@@ -103,6 +103,7 @@ export {
   crossStackSourceKey,
   noteSubFloorNoEchoRead,
   recordCrossStackExpression,
+  subFloorAttributeOwnerKey,
   subFloorLeavesOf,
 } from './secret-redaction/cross-stack.js';
 export {

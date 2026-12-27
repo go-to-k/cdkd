@@ -565,6 +565,8 @@ assert_paramvalue_arm() { # assert_paramvalue_arm <label>
     "$(printf '%s' "${child}" | jq -r '.outputs.ChildEcho // "<absent>"')" "${SECRET_MASK}"
   assert_eq "consumer ImportedParamValue properties.Value" \
     "$(param_state_value "${consumer}" "${CONSUMER_PARAMVALUE_PARAM}")" "${SECRET_MASK}"
+  assert_eq "paramvalue state.outputs.ShortNoEchoExport (a 3-character NoEcho value)" \
+    "$(printf '%s' "${stack}" | jq -r '.outputs.ShortNoEchoExport // "<absent>"')" "${SECRET_MASK}"
   # go-to-k/cdkd#9447: a value no needle can find is masked at the position of its read.
   assert_eq "consumer ImportedShortJoin properties.Value (a 3-character recovery, by position)" \
     "$(param_state_value "${consumer}" "${CONSUMER_SHORT_JOIN_PARAM}")" "${SECRET_MASK}"
