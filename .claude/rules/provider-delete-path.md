@@ -36,7 +36,7 @@ A thrown failure that is not the resource's own not-found but may spell a needle
 
 `NestedStackProvider.delete` returns `skipped` on `interrupted` or a child skip a record holds, and THROWS on `errorCount > 0` (a failed child fails the parent's row). On a `stackDestroy`, journaled-orphan-only skips: `deleted` + `leftInPlace`, count via `childUnaddressed` (#4738). The child name is template-controlled, so the throw avoids the already-deleted needles (`deleteSkippedMessage` lists them) AND is `markNonRetryable` (#1889). Its remedy must name the CHILD's state file.
 
-A DELEGATING delete must `return await`. A REPLACE inside `update()` splits on ORDERING: create-then-delete cannot abort: it warns in orphan wording and reports `partial`, or under `retainOldOnReplace` returns once the copy exists (#9397); delete-then-create ABORTS before creating on both arms, or under the flag creates first or refuses unsent (#9407), reporting its delete via `deleteOldFirst` (#9437).
+A DELEGATING delete must `return await`. A REPLACE inside `update()` splits on ORDERING: create-then-delete cannot abort: it warns in orphan wording and reports `partial`, or under `retainOldOnReplace` returns once the copy exists (#9397); delete-then-create ABORTS before creating on both arms, or under the flag creates first or refuses unsent (#9407), reporting its delete via `deleteOldFirst` (#9437). The flag binds only a CloudFormation replacement (a changed create-only key); else pass `CFN_UPDATES_IN_PLACE` (#9424).
 
 Never interpolate a provider-supplied `reason` into a thrown message: `retryable-errors.ts` classifies by SUBSTRING (`does not exist`, `Rate exceeded`). Interpolate the TEMPLATE logical id only, and `markNonRetryable` it.
 
