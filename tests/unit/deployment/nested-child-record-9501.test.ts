@@ -271,6 +271,8 @@ describe('the two marks', () => {
   it('a property of that name on another type is its own', () => {
     const own = row(true, 'Custom::Example');
     expect(withoutChildRecordMark(own.resourceType, own.properties)).toBe(own.properties);
+    const before = row(undefined, 'Custom::Example');
+    expect(keepingCommandMark(own, before)).toBe(before);
     expect(withoutChildRecordMark(row().resourceType, row(true).properties)).toEqual({ p: 1 });
   });
 });

@@ -48,8 +48,10 @@ export function keepingCommandMark(live: ResourceState, restored: ResourceState)
 }
 
 /** Whether a command's mark is there: an `unsettled` one is dropped with what it stands for. */
-export function hasCommandMark(row: Pick<ResourceState, 'properties'>): boolean {
-  return row.properties?.[CHILD_RECORD_CHANGED_KEY] === true;
+export function hasCommandMark(row: Pick<ResourceState, 'properties' | 'resourceType'>): boolean {
+  return (
+    row.resourceType === NESTED_STACK_TYPE && row.properties?.[CHILD_RECORD_CHANGED_KEY] === true
+  );
 }
 
 export function isMarkedChildRow(row: Pick<ResourceState, 'properties'>): boolean {
