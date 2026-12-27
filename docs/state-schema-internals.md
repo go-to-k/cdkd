@@ -705,6 +705,10 @@ it; a newer binary reads an entry without it as unmarked. The index write
 compares the field (`mapsEqual`), so the first deploy after an upgrade that
 writes the index rewrites an otherwise unchanged entry once.
 
+`ownText` is another: `true` on an export whose text holds the user's own
+asterisks, so an import does not read them as a mask. Without it (an older
+binary wrote the entry), the import reads the producer's state to tell.
+
 ### Legacy layout (`version: 1`) — read path only
 
 State files written by early cdkd versions used a flat per-stack layout:

@@ -443,7 +443,11 @@ export function refuseMaskedReplayBaseline(
       `is a NoEcho value): restore the property with a ${proseQuoted(cdkdRemedy('cdkd deploy'))} that changes this ` +
       `resource, which sends it the encoded value again — a re-deploy that leaves this ` +
       `resource unchanged sends it nothing. That deploy records the version, where every part ` +
-      `comes from a {{resolve:...}} reference, and a later rollback restores the value. (3) The value was SPLICED from a masked ` +
+      `comes from a {{resolve:...}} reference, and a later rollback restores the value. With a ` +
+      `NoEcho part every rollback refuses: to end this, stop encoding the secret into the ` +
+      `property (have the resource read the secret at run time instead — not by writing the ` +
+      `secret's plaintext into the template, which cdkd would then record in state in the ` +
+      `clear). (3) The value was SPLICED from a masked ` +
       `record of ANOTHER resource — by 'cdkd orphan --force', or by 'cdkd import' resolving ` +
       `an Fn::GetAtt or a Ref over a value the Cloud Control fallback had masked. Repair the ` +
       `record that HOLDS the mask (${

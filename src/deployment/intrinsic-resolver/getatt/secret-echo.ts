@@ -1,4 +1,4 @@
-import { noteEarlierText } from '../../secret-redaction/masked-sources.js';
+import { isKnownText, noteEarlierText } from '../../secret-redaction/masked-sources.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-only-credential-attributes.js';
 import {
@@ -61,7 +61,10 @@ import {
   valueCarriesSecretText,
 } from '../../secret-redaction/derived-secret-leaves.js';
 import { noEchoParametersOf } from '../cross-stack/derived-name.js';
-import { valueMentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  mentionsDynamicReference,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
 import {
   canonicalJson,
@@ -152,8 +155,9 @@ function plaintextIn(
 }
 
 /**
- * A hidden text that no value scan finds, as a short one, is hidden by where it is read: every
- * record of the reader masks that place.
+ * Text recorded as the mask that a value scan would not record so: a short one, or a piece with the
+ * letters of a whole secret. It is hidden by where it is read: every record of the reader masks
+ * that place. What a reference gave has its recipe instead.
  */
 function positionRead(
   context: ResolverContext,
@@ -162,7 +166,9 @@ function positionRead(
   readKey: string | undefined
 ): void {
   const unfound = (leaf: string): boolean =>
-    leaf !== '' && (leaf.length < MIN_NEEDLE_LENGTH || bag.get(leaf) !== SECRET_MASK);
+    leaf !== '' &&
+    (mentionsDynamicReference(bag.get(leaf) ?? '') ||
+      (leaf.length < MIN_NEEDLE_LENGTH && !isKnownText(leaf)));
   if (hidden.some(unfound)) noteReadPosition(context.subFloorNoEchoReads, readKey);
 }
 
@@ -196,7 +202,7 @@ export function carryStoredForm(
   carryGivenNow(from, to, throughNestedStack);
   const isName = isPhysicalNameText(value, producer, from);
   const hiddenText = isName ? undefined : derivedTextIn(value, stored);
-  const derived = hiddenText ?? [];
+  const derived = [...(hiddenText ?? [])];
   let masked = hiddenText !== undefined;
   const whole: string[] = [];
   for (const leaf of wholeStringLeavesOf(stored)) {
@@ -229,10 +235,10 @@ export function carryStoredForm(
   for (const leaf of derived) {
     if (from.get(leaf) === SECRET_MASK) recordDerivedMaskOnlyValue(to, leaf);
   }
-  if (masked) positionRead(context, to, derived, readKey);
   // As if the reader had consumed them itself: readers of a pass take one without a pair as one
   // that met no secret.
   if (masked) carryConsumedPairs(source, from, to);
+  positionRead(context, to, hiddenText ?? [], readKey);
   if (isName || (!masked && whole.length === 0)) return;
   const text = derived.filter((leaf) => leaf !== '');
   hideFromLines(resolver, text, to, context);

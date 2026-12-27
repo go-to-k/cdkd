@@ -87,9 +87,9 @@ describe.each(Object.keys(FORMS) as Array<keyof typeof FORMS>)('%s', (form) => {
       return;
     }
     const seed = structuredClone((MAIN as unknown as Record<string, never>)[form]) as {
-      states: never[];
-      live: never[];
-      copies: never[];
+      states: Array<[string, never]>;
+      live: Array<[string, never]>;
+      copies: Array<[string, never]>;
     };
     for (const [id, state] of seed.states) h.states.set(id, state);
     for (const [id, held] of seed.live) h.live.set(id, held);
