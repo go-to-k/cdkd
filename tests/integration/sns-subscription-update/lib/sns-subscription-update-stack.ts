@@ -32,11 +32,17 @@ export class SnsSubscriptionUpdateStack extends cdk.Stack {
     const dropFilter = modes.includes('drop-filter');
     const filterC = modes.includes('filter-c');
     const filterD = modes.includes('filter-d');
-    const filterPolicy = dropFilter
-      ? undefined
-      : { kind: [filterD ? 'd' : filterC ? 'c' : modes.includes('filter-b') ? 'b' : 'a'] };
+    // SNS refuses this policy at Subscribe: a numeric operator with no number.
+    const filterRefused = modes.includes('filter-refused');
+    const filterPolicy = filterRefused
+      ? { kind: [{ numeric: ['<'] }] }
+      : dropFilter
+        ? undefined
+        : { kind: [filterD ? 'd' : filterC ? 'c' : modes.includes('filter-b') ? 'b' : 'a'] };
     const filterPolicyScope =
-      !dropFilter && !filterD && (filterC || modes.includes('body-scope')) ? 'MessageBody' : undefined;
+      filterRefused || (!dropFilter && !filterD && (filterC || modes.includes('body-scope')))
+        ? 'MessageBody'
+        : undefined;
 
     // Pass rawMessageDelivery explicitly even when false: if left to the AWS default, a dropped
     // `false` could not be told from a forwarded one.

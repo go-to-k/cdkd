@@ -576,6 +576,106 @@ fi
 assert_in_place_reversed "phase 2rq" "${ROLLBACK_TEXT_2RQ}"
 SUB_ARN_1=$(sub_arn)
 
+# A re-create SNS refuses after the Unsubscribe (#9437): the rollback re-subscribes the 2b
+# configuration, and nothing calls the old subscription deleted outside cdkd.
+fail_refused_recreate() { # usage: fail_refused_recreate "<phase>" [deploy flags...]; prints the output
+  local phase="$1" log rc=0 text
+  shift
+  log="$(mktemp)"
+  CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,filter-refused node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --yes ${1+"$@"} </dev/null >"${log}" 2>&1 || rc=$?
+  text=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${log}")
+  rm -f "${log}"
+  if [ "${rc}" -eq 0 ] || ! grep -qF 'Failed to create SNS subscription StandaloneSubscription' <<<"${text}"; then
+    echo "FAIL: ${phase} premise: SNS did not refuse the re-created subscription (rc ${rc})" >&2
+    printf '%s\n' "${text}" >&2
+    exit 1
+  fi
+  printf '%s\n' "${text}"
+}
+assert_refused_recreate_restored() { # usage: assert_refused_recreate_restored "<phase>" "<cdkd output>"
+  local phase="$1" text="$2" arn filter
+  if grep -qF 'deleted outside cdkd' <<<"${text}"; then
+    echo "FAIL: ${phase}: the rollback called the unsubscribed subscription deleted outside cdkd (#9437)" >&2
+    printf '%s\n' "${text}" | grep -E 'StandaloneSubscription' >&2 || true
+    exit 1
+  fi
+  if ! grep -qF "re-creating StandaloneSubscription (AWS::SNS::Subscription): its replacement deleted the old resource before the new one's create failed" <<<"${text}"; then
+    echo "FAIL: ${phase}: the rollback did not re-create the unsubscribed subscription (#9437)" >&2
+    printf '%s\n' "${text}" | grep -E 'StandaloneSubscription' >&2 || true
+    exit 1
+  fi
+  assert_exactly_one_subscription "${phase}"
+  arn=$(sub_arn)
+  if [ "${arn}" = "${SUB_ARN_1}" ]; then
+    echo "FAIL: ${phase} premise: ${arn} is the subscription the deploy unsubscribed" >&2
+    exit 1
+  fi
+  filter=$(filter_policy_of "${arn}") || { echo "FAIL: ${phase}: FilterPolicy unreadable" >&2; exit 1; }
+  if [ "${filter}" != "None" ] && [ -n "${filter}" ]; then
+    echo "FAIL: ${phase}: the re-created subscription holds FilterPolicy '${filter}', expected 2b's none" >&2
+    exit 1
+  fi
+  if [ "$(raw_delivery_of "${arn}")" != "true" ]; then
+    echo "FAIL: ${phase}: RawMessageDelivery is not 2b's 'true' on ${arn}" >&2
+    exit 1
+  fi
+  if [ "$(state_sub_physical_id)" != "${arn}" ]; then
+    echo "FAIL: ${phase}: state physicalId '$(state_sub_physical_id)' does not name the live ${arn} (#9437)" >&2
+    exit 1
+  fi
+  local drift_rc=0
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >/dev/null 2>&1 || drift_rc=$?
+  if [ "${drift_rc}" -ne 0 ]; then
+    echo "FAIL: ${phase}: cdkd drift exited ${drift_rc} after the rollback (expected 0)" >&2
+    exit 1
+  fi
+  echo "    OK: ${phase}: the unsubscribed subscription was re-created as ${arn}, recorded; drift clean"
+}
+
+echo "==> Phase 2x: a policy SNS refuses with its scope, re-created after the Unsubscribe; the automatic rollback re-subscribes (#9437)"
+TEXT_2X=$(fail_refused_recreate "phase 2x") || exit 1
+assert_refused_recreate_restored "phase 2x" "${TEXT_2X}"
+SUB_ARN_1=$(sub_arn)
+
+echo "==> Phase 2xq: the same under --no-rollback, then cdkd rollback --revert-failed (#9437)"
+TEXT_2XQ=$(fail_refused_recreate "phase 2xq" --no-rollback) || exit 1
+# An Unsubscribe lags its reads, as ListSubscriptionsByTopic does.
+GONE_ATTEMPT_2XQ=1
+until gone_probe aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "${SUB_ARN_1}"; do
+  if [ "${GONE_ATTEMPT_2XQ}" -ge "${SETTLE_ATTEMPTS}" ]; then
+    echo "FAIL: phase 2xq premise: ${SUB_ARN_1} is still subscribed after the refused re-create" >&2
+    printf '%s\n' "${TEXT_2XQ}" | grep -E 'StandaloneSubscription' >&2 || true
+    exit 1
+  fi
+  GONE_ATTEMPT_2XQ=$((GONE_ATTEMPT_2XQ + 1))
+  sleep "${SETTLE_SLEEP}"
+done
+JOURNAL_OP_2XQ=$(aws s3 cp "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" - \
+  | jq -c '[.segments[].failedOperations[]? | select(.logicalId == "StandaloneSubscription") | {gone: (.oldDeletedBeforeCreate // false), sdk: (.updatedViaSdk // false)}] | last // null') || {
+  echo "FAIL: phase 2xq premise: rollback-journal.json unreadable" >&2
+  exit 1
+}
+if [ "${JOURNAL_OP_2XQ}" != '{"gone":true,"sdk":false}' ]; then
+  echo "FAIL: phase 2xq: the failed update is journaled ${JOURNAL_OP_2XQ}, expected the old subscription gone (#9437)" >&2
+  exit 1
+fi
+ROLLBACK_RC_2XQ=0
+ROLLBACK_LOG_2XQ="$(mktemp)"
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --revert-failed --force </dev/null >"${ROLLBACK_LOG_2XQ}" 2>&1 || ROLLBACK_RC_2XQ=$?
+ROLLBACK_TEXT_2XQ=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${ROLLBACK_LOG_2XQ}")
+rm -f "${ROLLBACK_LOG_2XQ}"
+if [ "${ROLLBACK_RC_2XQ}" -ne 0 ]; then
+  echo "FAIL: phase 2xq: cdkd rollback --revert-failed exited ${ROLLBACK_RC_2XQ}" >&2
+  printf '%s\n' "${ROLLBACK_TEXT_2XQ}" | tail -40 >&2
+  exit 1
+fi
+assert_refused_recreate_restored "phase 2xq" "${ROLLBACK_TEXT_2XQ}"
+SUB_ARN_1=$(sub_arn)
+
 echo "==> Phase 2c: FilterPolicy c on the message body added after 2b (diff reports the replacement)"
 SCOPE_PRE_2C=$(aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "${SUB_ARN_1}" \
   --query 'Attributes.FilterPolicyScope' --output text)
