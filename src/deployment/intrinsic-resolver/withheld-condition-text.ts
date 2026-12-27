@@ -34,26 +34,24 @@ const SUB_VARIABLE = /\$\{([^}]*)\}/g;
 
 /** Whether `node` reads a withheld parameter through a `Ref` or an `Fn::Sub` variable. */
 export function readsWithheld(node: unknown, context: ResolverContext): boolean {
-  if (Array.isArray(node)) return node.some((item) => readsWithheld(item, context));
+  return readsParameterWhere(node, (name) => withheldConditionText(context, name) !== undefined);
+}
+
+function readsParameterWhere(node: unknown, matches: (name: string) => boolean): boolean {
+  if (Array.isArray(node)) return node.some((item) => readsParameterWhere(item, matches));
   if (node === null || typeof node !== 'object') return false;
   const record = node as Record<string, unknown>;
   for (const [key, value] of Object.entries(record)) {
-    if (
-      key === 'Ref' &&
-      typeof value === 'string' &&
-      withheldConditionText(context, value) !== undefined
-    ) {
-      return true;
-    }
+    if (key === 'Ref' && typeof value === 'string' && matches(value)) return true;
     if (key === 'Fn::Sub') {
       const text = Array.isArray(value) ? (value as unknown[])[0] : value;
       if (typeof text === 'string') {
         for (const [, name] of text.matchAll(SUB_VARIABLE)) {
-          if (name !== undefined && withheldConditionText(context, name) !== undefined) return true;
+          if (name !== undefined && matches(name)) return true;
         }
       }
     }
-    if (readsWithheld(value, context)) return true;
+    if (readsParameterWhere(value, matches)) return true;
   }
   return false;
 }
@@ -209,6 +207,9 @@ async function computedIndex(
       typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
     return readable ? cfnIndexOfText(String(value)) : undefined;
   }
+  // Beside a secret list the index reads bound numbers: a held text there could pick another member.
+  const held = context.heldParameterTexts;
+  if (readsParameterWhere(index, (name) => held?.has(name) === true)) return undefined;
   return selectIndexPosition(await resolver.resolveValue(index, boundValueScope(context)));
 }
 

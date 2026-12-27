@@ -59,7 +59,9 @@ async function evaluate(
       I: { Type: 'String' },
       Other: { Type: 'String' },
       L: { Type: 'List<Number>', Default: '1' },
+      P: { Type: 'Number', Default: '1' },
     },
+    Mappings: { At: { [GIVEN]: { I: '1' }, [BOUND]: { I: '0' } } },
     Conditions: conditions,
     Resources: {},
   } as unknown as CloudFormationTemplate;
@@ -158,6 +160,23 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (arm, definition, ext
     );
     // Beside a list a secret reaches, `01` is no position, as on main; CloudFormation reads it as 1.
     expect(secret).toBe(arm === "plain, at the top level");
+  });
+
+  it('an index reading a held public Number beside a withheld list compares as main does', async () => {
+    // CloudFormation reads P's text 0042 and picks 42; the bound reading picks S, whose number is 42.
+    const picked = { 'Fn::Select': [{ 'Fn::FindInMap': ['At', { Ref: 'P' }, 'I'] }, [{ Ref: 'S' }, BOUND]] };
+    const { verdicts } = await evaluate(
+      definition,
+      {
+        Number: { 'Fn::Equals': [picked, BOUND] },
+        NumberRight: { 'Fn::Equals': [BOUND, picked] },
+        Text: { 'Fn::Equals': [picked, GIVEN] },
+        TextRight: { 'Fn::Equals': [GIVEN, picked] },
+      },
+      extra,
+      { S: GIVEN, T: BOUND, P: GIVEN }
+    );
+    expect(verdicts).toEqual({ Number: true, NumberRight: true, Text: false, TextRight: false });
   });
 
   it('a List<Number> member at a computed index keeps its spelling beside a bare Ref of S', async () => {
