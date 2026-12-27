@@ -1,15 +1,13 @@
-/**
- * The whole CLI over an in-memory AWS: the commands, synthesis of a written cloud assembly, engine,
- * providers, state backend and logger are the real ones; only `send` of the AWS SDK clients is fake.
- * Each command runs in a fresh module graph, as each is its own process.
- */
+/** The real CLI over an in-memory AWS: only `send` of the AWS SDK clients is fake. */
 import { createHmac } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { format } from 'node:util';
 import { S3Client } from '@aws-sdk/client-s3';
 import { vi } from 'vite-plus/test';
 import { JournalS3, type Proc } from '../state/_journal-s3.js';
+import type { CommandName } from './_secret-twin-commands.js';
 
 export type Json = Record<string, unknown>;
 export const ACCOUNT = '123456789012';
@@ -26,7 +24,7 @@ interface Command {
 export type Answer = (properties: Json) => { Data?: Json; NoEcho?: boolean; Reason?: string } | string;
 
 /** How much faster than real time a command's clock runs: some paths wait for a minute. */
-const SPEED = 200;
+const SPEED = 50;
 
 export interface Result {
   readonly lines: string[];
@@ -77,7 +75,7 @@ function patch(model: Json, operations: Array<{ op: string; path: string; value?
 function stable(line: string): string {
   return line
     .replace(/\x1b\[[0-9;]*m/g, '')
-    .replace(/(Stack trace: .*?)\\n    at .*/, '$1')
+    .replace(/\\n    at (?:(?!\\n).)*/g, '')
     .replace(/ETag: "\d+"/g, '<etag>')
     .replace(/(:key\/[0-9a-f-]+):[A-Za-z0-9+/]{43}=/g, '$1:<mac>')
     .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>')
@@ -86,7 +84,17 @@ function stable(line: string): string {
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<uuid>')
     .replace(/cdkd-secret-twin-\w+/g, '<dir>')
     .replace(/\b\d+(\.\d+)?m?s\b/g, '<took>')
-    .replace(/(durationMs"?:)\d+/g, '$1<took>');
+    .replace(/(durationMs"?: ?)\d+/g, '$1<took>');
+}
+
+/** One line per leaf, behind its path: where a stored value differs tells which record leaks it. */
+function leavesOf(value: unknown, path: string): string[] {
+  if (value === null || typeof value !== 'object') return [`${path}: ${JSON.stringify(value)}`];
+  return Object.entries(value).flatMap(([key, child]) => [
+    // A key can spell a secret too, over an empty container as well.
+    `${path}.${key}`,
+    ...leavesOf(child, `${path}.${key}`),
+  ]);
 }
 
 export class TwinWorld {
@@ -107,7 +115,13 @@ export class TwinWorld {
   printed: string[] = [];
   readonly unexpected = new Set<string>();
   private readonly proc: Proc = { id: 'p', dead: false, deletesFailed: 0 };
-  readonly s3 = new JournalS3(() => undefined);
+  /** Every body written since `stored` was last asked: a versioned bucket keeps each of them. */
+  private readonly written: Array<readonly [string, string]> = [];
+  readonly s3 = new JournalS3((_proc, key) => {
+    const body = this.s3.body(key);
+    // A custom resource's response object starts empty.
+    if (body) this.written.push([key, body]);
+  });
   private readonly s3Client = this.s3.clientFor(this.proc);
   private readonly dir = mkdtempSync(join(tmpdir(), 'cdkd-secret-twin-'));
   private requests = 0;
@@ -139,10 +153,10 @@ export class TwinWorld {
     });
   }
 
-  async run(command: 'deploy' | 'diff' | 'drift' | 'rollback' | 'destroy', args: string[]): Promise<Result> {
+  async run(command: CommandName, args: string[]): Promise<Result> {
     vi.resetModules();
     const lines: string[] = [];
-    const say = (...parts: unknown[]): void => void lines.push(...parts.map(String).join(' ').split('\n'));
+    const say = (...parts: unknown[]): void => void lines.push(...format(...parts).split('\n'));
     const realNow = Date.now;
     const realTimeout = globalThis.setTimeout;
     const started = realNow();
@@ -177,7 +191,7 @@ export class TwinWorld {
       await buildCommand(command).parseAsync(
         [
           ...args,
-          ...(command === 'drift' || command === 'rollback' ? [] : ['--app', this.dir]),
+          ...(['deploy', 'diff', 'destroy'].includes(command) ? ['--app', this.dir] : []),
           '--state-bucket',
           BUCKET,
           '--region',
@@ -194,12 +208,16 @@ export class TwinWorld {
     return { lines: lines.map(stable), exitCode };
   }
 
-  /** Every stored object, by key: state, rollback journal, exports index, events. */
+  /** The distinct leaves of every body written since the last call; how often one is saved varies. */
   stored(): string[] {
-    return [...this.s3.objects].flatMap(([key, { body }]) => {
-      if (key.startsWith('custom-resource-responses/')) return [];
-      return body.split('\n').map((line) => stable(`${key}: ${line}`));
-    });
+    const leaves = new Set<string>();
+    for (const [key, body] of this.written.splice(0)) {
+      const documents = key.endsWith('.jsonl') ? body.split('\n').filter((line) => line !== '') : [body];
+      for (const document of documents) {
+        for (const leaf of leavesOf(JSON.parse(document), key)) leaves.add(stable(leaf));
+      }
+    }
+    return [...leaves];
   }
 
   private async send(client: string, command: Command): Promise<unknown> {

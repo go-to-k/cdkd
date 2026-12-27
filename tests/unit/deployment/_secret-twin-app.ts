@@ -9,6 +9,17 @@ export interface Shape {
 }
 const joined = (v: string): string => CONNECTION.join(v);
 
+/** The `Fn::Sub` text that names the secret itself; undefined where only a variable can. */
+function placeholder(secret: unknown): string | undefined {
+  if (typeof secret === 'string') return secret;
+  const { Ref, 'Fn::GetAtt': attribute } = secret as { Ref?: string; 'Fn::GetAtt'?: string[] };
+  const name = Ref ?? attribute?.join('.');
+  return name === undefined ? undefined : `\${${name}}`;
+}
+const subVariable = (secret: unknown): Json => ({
+  'Fn::Sub': [`${CONNECTION[0]}\${V}${CONNECTION[1]}`, { V: secret }],
+});
+
 /** Per dispatched intrinsic: the shapes that apply it to an opaque secret, or why there is none. */
 export const INTRINSICS: Readonly<Record<string, Readonly<Record<string, Shape>> | string>> = {
   Ref: { whole: { node: (s) => s, value: (v) => v } },
@@ -17,10 +28,17 @@ export const INTRINSICS: Readonly<Record<string, Readonly<Record<string, Shape>>
   'Fn::GetStackOutput': 'a hop: the reader stack',
   'Fn::Join': { join: { node: (s) => ({ 'Fn::Join': ['', [CONNECTION[0], s, CONNECTION[1]]] }), value: joined } },
   'Fn::Sub': {
-    sub: {
-      node: (s) => ({ 'Fn::Sub': [`${CONNECTION[0]}\${V}${CONNECTION[1]}`, { V: s }] }),
+    sub: { node: subVariable, value: joined },
+    subDirect: {
+      node: (s) => {
+        const text = placeholder(s);
+        return text === undefined ? subVariable(s) : { 'Fn::Sub': CONNECTION.join(text) };
+      },
       value: joined,
     },
+  },
+  'Fn::Select': {
+    selected: { node: (s) => ({ 'Fn::Select': ['1', ['none', s]] }), value: (v) => v },
   },
   'Fn::Base64': {
     base64: { node: (s) => ({ 'Fn::Base64': s }), value: (v) => Buffer.from(v).toString('base64') },
@@ -42,7 +60,6 @@ export const INTRINSICS: Readonly<Record<string, Readonly<Record<string, Shape>>
   'Fn::Or': 'in Conditions: whether the parameter is empty',
   Condition: 'in Conditions: whether the parameter is empty',
   'Fn::Split': 'cuts the secret at a delimiter, so the template knows its format',
-  'Fn::Select': 'picks from a list the template spells, or a cut secret',
   'Fn::FindInMap': 'a key names a mapping entry, which is public',
   'Fn::GetAZs': 'takes a region, which is public',
   'Fn::Cidr': 'takes an address block, which is public',
@@ -64,7 +81,7 @@ const service = (name: string, secret: unknown, revision: string, extra: Json = 
     ServiceName: name,
     SourceConfiguration: {
       ImageRepository: {
-        ImageIdentifier: 'public.ecr.aws/x/y:1',
+        ImageIdentifier: 'public.ecr.aws/app/server:1',
         ImageRepositoryType: 'ECR_PUBLIC',
         ImageConfiguration: {
           RuntimeEnvironmentVariables: [
@@ -90,11 +107,6 @@ const given = (name: string): Json => ({
 });
 
 export type Source = 'NoEcho parameter' | 'secret reference' | 'custom resource answer';
-export const SOURCES: readonly Source[] = [
-  'NoEcho parameter',
-  'secret reference',
-  'custom resource answer',
-];
 export const SECRET_ID = 'app/db';
 export const SERVICES = [
   'web-root',

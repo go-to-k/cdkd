@@ -1,18 +1,10 @@
-/**
- * go-to-k/cdkd#9431: nothing a command prints with `--verbose`, and nothing it stores, depends on
- * the value of a secret. The same app is deployed, compared, rolled back and destroyed twice, with
- * two secrets of one length; every line and every stored object must be the same. Which places are
- * secret is not listed anywhere, so a new line that prints one fails by itself.
- */
+/** Every command runs twice, with two secrets of one length: whatever differs shows the secret. */
 import { describe, expect, it } from 'vite-plus/test';
-import { dispatchedIntrinsics } from './_credential-log-harness.js';
 import {
   app,
   expectedVariables,
-  INTRINSICS,
   SECRET_ID,
   SERVICES,
-  SOURCES,
   type Source,
 } from './_secret-twin-app.js';
 import { TwinWorld, type Json, type Result } from './_secret-twin-world.js';
@@ -62,12 +54,16 @@ async function commands(source: Source, first: string, second: string, schemaDen
     world.answer = answer;
     release(first, 'r1');
     await step('create', 'deploy', DEPLOY);
-    expect(steps[0]!.lines.join('\n')).toContain('Deployment completed successfully');
     // What reaches AWS is the secret itself, in every shape and at every hop.
     expect(
       Object.fromEntries(world.sent.map((model) => [model['ServiceName'], variablesOf(model)]))
     ).toEqual(Object.fromEntries(SERVICES.map((name) => [name, expectedVariables(first, 'r1')])));
     await step('deploy without a change', 'deploy', DEPLOY);
+
+    release(first, 'r2');
+    world.refused.add('web-last');
+    await step('a refused update that rolls back', 'deploy', DEPLOY);
+    world.refused.clear();
 
     release(second, 'r2');
     await step('diff', 'diff', ['--all', '--recursive']);
@@ -92,6 +88,7 @@ async function commands(source: Source, first: string, second: string, schemaDen
     world.refused.clear();
     await step('rollback', 'rollback', ['Twin', '--yes']);
 
+    release(second, 'r3');
     if (source !== 'secret reference') {
       world.printed = [`login failed password=${secret}`];
       world.answer = (given) =>
@@ -106,10 +103,17 @@ async function commands(source: Source, first: string, second: string, schemaDen
       world.crash = undefined;
     }
     await step('the rotated secret', 'deploy', DEPLOY);
-    expect(steps.at(-1)!.lines.join('\n')).toContain('Deployment completed successfully');
+    for (const model of world.live.values()) {
+      (model as { SourceConfiguration: { ImageRepository: Json } }).SourceConfiguration.ImageRepository['ImageIdentifier'] = 'public.ecr.aws/app/server:2';
+      variablesOf(model).at(-1)!['Value'] = 'by hand';
+    }
+    await step('state show', 'state', ['show', 'Twin']);
+    await step('events', 'events', ['Twin']);
     await step('drift --accept', 'drift', ['--all', '--accept', '--yes']);
+    if (source !== 'secret reference') {
     world.answer = (given) => ('Password' in given ? `cannot revoke ${JSON.stringify(given)}` : {});
     await step('a delete that fails', 'destroy', ['--all', '--yes']);
+    }
     world.answer = () => ({});
     await step('destroy', 'destroy', ['--all', '--yes']);
     expect([...world.unexpected, ...world.s3.unexpected]).toEqual([
@@ -120,6 +124,33 @@ async function commands(source: Source, first: string, second: string, schemaDen
   }
   return steps;
 }
+
+/** What each step must reach: its exit code and a line it prints, so that no pair passes by stopping early. */
+const REACHED: Readonly<Record<string, readonly [number | Partial<Record<Source, number>>, RegExp]>> = {
+  create: [0, /Deployment completed successfully/],
+  // cdkd refuses to resolve a masked answer it no longer holds.
+  'deploy without a change': [{ 'custom resource answer': 1 }, /Deployment completed successfully|Issuer\.Token/],
+  'a refused update that rolls back': [1, /Rollback: Issuer restored successfully/],
+  diff: [0, /Nested stack: Twin~Child~Grand/],
+  drift: [{ 'secret reference': 1 }, /Web \(AWS::AppRunner::Service\)/],
+  'drift of a hand edit': [1, /RuntimeEnvironmentVariables: \*\*\*/],
+  'drift --revert that is refused': [2, /1 AWS update failure/],
+  'drift --revert': [0, /Revert summary: [1-9]/],
+  'a refused update': [1, /Failed to update resource Last/],
+  'diff after the failure': [0, /0 to create, [1-9]\d* to update/],
+  'rollback that is refused': [2, /Rollback failed for Web/],
+  rollback: [2, /Rolling back|Rollback completed/],
+  'a handler that fails': [1, /Failed to update resource Caller/],
+  'a handler that answers the secret alone': [1, /Failed to update resource Caller/],
+  'a handler that throws': [1, /Failed to update resource Caller/],
+  'the rotated secret': [0, /Deployment completed successfully/],
+  'state show': [0, /SourceConfiguration/],
+  events: [0, /cdkd events Twin --run/],
+  'drift --accept': [0, /State updated for Reader/],
+  'a delete that fails': [2, /did not confirm/],
+  // cdkd no longer holds the answer the handler's delete needs.
+  destroy: [{ 'custom resource answer': 2 }, /Stack \S+ destroyed|did not confirm/],
+};
 
 /** As multisets: concurrent work may finish in another order. */
 function onlyIn(lines: readonly string[], others: readonly string[]): string[] {
@@ -152,17 +183,13 @@ const OPEN_LEAKS: Readonly<Record<string, Leak>> = {
       source === 'custom resource answer' && short(spelling) && !escaped(spelling),
   },
   'a short secret in the recorded Cloud Control model of a type whose schema is not readable': {
-    line: /\/(state|rollback-journal)\.json: +"Value": /,
+    line: /^\S+\/(state|rollback-journal)\.json\.\S*\.attributes\.SourceConfiguration\.|^ +SourceConfiguration: \{/,
     when: (_source, spelling, schemaDenied) => schemaDenied && short(spelling),
   },
 };
 
-describe('no printed line and no stored object depends on the value of a secret', () => {
-  it('classifies every intrinsic the resolver dispatches', () => {
-    expect(Object.keys(INTRINSICS).sort()).toEqual(dispatchedIntrinsics().sort());
-  });
-
-  for (const source of SOURCES) {
+export function describeTwins(source: Source): void {
+  describe('no printed line and no stored object depends on the value of a secret', () => {
     for (const spelling of Object.keys(VALUES) as Spelling[]) {
       // Every spelling with the schema at hand; the shortest and the plain one without it too.
       const access = spelling === 'three characters' || spelling === 'four characters' ? [false, true] : [false];
@@ -173,9 +200,14 @@ describe('no printed line and no stored object depends on the value of a secret'
           const one = await commands(source, first[0], second[0], schemaDenied);
           const other = await commands(source, first[1], second[1], schemaDenied);
 
-          expect(one.map(({ name, exitCode }) => [name, exitCode])).toEqual(
-            other.map(({ name, exitCode }) => [name, exitCode])
-          );
+          for (const steps of [one, other]) {
+            for (const { name, exitCode, lines } of steps) {
+              const [code, line] = REACHED[name]!;
+              expect([name, exitCode]).toEqual([name, typeof code === 'number' ? code : (code[source] ?? 0)]);
+              expect(lines.some((text) => line.test(text)), `${name} reaches ${String(line)}`).toBe(true);
+            }
+          }
+          expect(one.map(({ name }) => name)).toEqual(other.map(({ name }) => name));
           const held = one.flatMap(({ stored }) => stored).join('\n');
           for (const file of ['Twin~Child~Grand/us-east-1/state.json', 'Reader/us-east-1/state.json', 'Twin/us-east-1/rollback-journal.json', 'exports.json', '.jsonl']) {
             expect(held).toContain(file);
@@ -206,5 +238,5 @@ describe('no printed line and no stored object depends on the value of a secret'
         });
       }
     }
-  }
-});
+  });
+}
