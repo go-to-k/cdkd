@@ -96,9 +96,14 @@ describe('an older segment a newer record reads is refused before it runs (#9400
             ...(stale && { olderTargetMismatch: 'stale' as const }),
           })
         );
+        if (chain === 'record') {
+          // R is the older deploy's record, untouched here: the walk stops at it.
+          expect(run.refusal).toBeUndefined();
+          return;
+        }
         // The first reader the walk meets, by id: R itself when the newer deploy wrote it too.
         if (chain === 'updated') expectRefused(run, 'R', 'A', false, ['A', 'RA']);
-        else expectRefused(run, 'T', chain === 'record' ? 'A' : 'R');
+        else expectRefused(run, 'T', 'R');
         expect(run.state['R']?.physicalId).toBe('r-new');
         expect(run.live.has('r-new')).toBe(true);
       });
@@ -114,11 +119,8 @@ describe('a segment whose newer records it owns, or which read nothing it delete
   const owned = (extra: Partial<Scenario>) =>
     runScenario(issue({ shape: 'settled', targetSkip: 'absent-baseline', ...extra }));
 
-  it('revert: the older op reverts T in place', async () => {
-    const run = await owned({ olderTargetUpdate: true });
-    expect(run.refusal).toBeUndefined();
-    expect(run.state['T']?.properties).toEqual({ DisplayName: 't-older' });
-    expect(run.deleted).toContain('a-new');
+  it('not a revert: a reader held behind it can keep T on the newer copy', async () => {
+    expectRefused(await owned({ olderTargetUpdate: true }), 'T', 'A');
   });
 
   it('skip-already-done: T already holds the older record', async () => {

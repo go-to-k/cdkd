@@ -433,6 +433,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       setup,
       stackName,
       orphanLogicalIds,
+      listedCopies: () => supersededResourcesOf(baseState),
     });
     logger.info('');
 
@@ -617,6 +618,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;
+    let newerRefusal: Error | undefined;
     let totalWarnings = 0;
     const failedOrphanIds: string[] = [];
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
@@ -727,9 +729,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     newerIds,
                     orphanLogicalIds,
                     moves: revisionMoves,
+                    listedCopies: cleanup.listedCopies,
                   });
                   if (newerHit !== undefined) {
-                    logger.error(newerReaderRefusal(newerHit, stackName, false).message);
+                    newerRefusal = newerReaderRefusal(newerHit, stackName, stackName.includes('~'));
+                    logger.error(newerRefusal.message);
                     return { failures: 1, warnings: 0, interrupted: false };
                   }
                   const journal: FailedOpsJournal = {
@@ -954,9 +958,12 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       throw interruptedError();
     }
     if (totalFailures > 0) {
+      // A re-run refuses the same segment again: name the way out, not a retry.
       throw new PartialFailureError(
         `Rollback completed with ${totalFailures} failed operation(s). Journal preserved` +
-          failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options)
+          (newerRefusal !== undefined
+            ? `: a newer segment's record reads what the next segment would delete (see above).`
+            : failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options))
       );
     }
     if (totalWarnings > 0) {

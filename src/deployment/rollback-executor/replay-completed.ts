@@ -63,7 +63,7 @@ import {
   replaySteps,
   revertReferences,
 } from './plan.js';
-import { isReplacementOp, withRecreatedId } from './plan/classify.js';
+import { isReplacementOp } from './plan/classify.js';
 import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
 import {
   forwardRevisionValues,
@@ -71,7 +71,6 @@ import {
   noteRevisionMove,
   readersToRepoint,
   readersLeftOnOldRevision,
-  replayMovesOf,
   revertMayMoveRevision,
   noteHeldRecord,
   withRevisionReaderProperties,
@@ -86,6 +85,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
+import { replayRunOperations, replayRunView } from './replay-view.js';
 import {
   copyDeletingSteps,
   listedCopyReaders,
@@ -141,12 +141,11 @@ export async function replayRollbackUnbound(
 ): Promise<RollbackReplayResult> {
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
   // Includes the automatic rollback's own listed copies, which it holds outside state.
-  const movedView: ReplayMoves = replayMovesOf(revisionMoves, () =>
-    (options.listedCopies?.() ?? [...(ctx.supersededResources ?? []), ...recordedSuperseded])
-      .map((entry) => entry?.state?.physicalId)
-      .filter((id): id is string => typeof id === 'string')
+  const movedView: ReplayMoves = replayRunView(
+    revisionMoves,
+    () => options.listedCopies?.() ?? [...(ctx.supersededResources ?? []), ...recordedSuperseded]
   );
-  const operations = journaled.map((op) => withRecreatedId(op, stateResources, movedView));
+  const operations = replayRunOperations(journaled, stateResources, movedView);
   const orphanLogicalIds = options.orphanLogicalIds ?? new Set<string>();
   const inlinePolicyWriters = options.inlinePolicyWriters ?? new RollbackInlinePolicyWriters();
   const result: RollbackReplayResult = {

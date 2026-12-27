@@ -12,8 +12,10 @@ import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import { plannedFinalSnapshotRefused } from '../../../provisioning/final-snapshot.js';
 import {
   nestedChildStackName,
+  newerJournalIds,
   revertedNestedRowIds,
 } from '../../../deployment/nested-child-journal.js';
+import { supersededResourcesOf } from '../../../deployment/superseded-resources.js';
 import {
   planRollback,
   planFailedOps,
@@ -42,6 +44,7 @@ import {
   failedActionLabel,
 } from './render.js';
 import type { RollbackOptions } from './options.js';
+import type { SupersededResourceRecord } from '../../../types/state.js';
 import {
   newerReaderHit,
   newerReaderRefusal,
@@ -64,6 +67,8 @@ export interface RollbackPlanPreviewContext {
   setup: StateSetup;
   stackName: string;
   orphanLogicalIds: Set<string>;
+  /** The copies `supersededResources` lists, as the replay's view reads them. */
+  listedCopies: () => readonly SupersededResourceRecord[];
 }
 
 export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext): Promise<void> {
@@ -91,13 +96,19 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
     const completedOps = splitImportedOps(segment.operations, segment, orphanLogicalIds);
     addRestoredMoves(moves, segment.restoredMoves);
+    const failedToReplay = failedOpsToReplay(
+      failedOps.replay,
+      options.revertFailed === true,
+      orphanLogicalIds
+    );
     const newerHit = newerReaderHit({
       operations: completedOps.replay,
-      failedOperations: [],
+      failedOperations: failedToReplay,
       stateResources: planStateView,
       newerIds: new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]),
       orphanLogicalIds,
       moves,
+      listedCopies: ctx.listedCopies,
     });
     if (newerHit !== undefined) {
       logger.info(
@@ -113,11 +124,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     for (const op of [...failedOps.displaced, ...completedOps.displaced]) {
       logger.info(displacedOpLabel(op, segment));
     }
-    const failedToReplay = failedOpsToReplay(
-      failedOps.replay,
-      options.revertFailed === true,
-      orphanLogicalIds
-    );
     if (failedOps.replay.length > 0) {
       if (failedToReplay.length > 0) {
         const failedPlan = await inSegmentScope(segment, () =>
@@ -156,7 +162,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         );
       }
     }
-    addRestoredMoves(moves, segment.restoredMoves);
     // Classified against the moved values the replay substitutes (replay-completed.ts).
     const plan = planRollback(
       completedOps.replay.map((op) => withRevisionReaderProperties(op, moves)),
@@ -229,6 +234,20 @@ export async function previewNestedChildRevert(
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
+      const newerHit = newerReaderHit({
+        operations: childOps.replay,
+        failedOperations: failed.replay.get(segments[s]!) ?? [],
+        stateResources: view,
+        newerIds: newerJournalIds(journal?.segments ?? [], segments[s]!),
+        orphanLogicalIds: new Set(),
+        moves: new Map(),
+        listedCopies: () => supersededResourcesOf(childState.state),
+      });
+      if (newerHit !== undefined) {
+        const refusal = newerReaderRefusal(newerHit, childStackName, true).message;
+        lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
+        break;
+      }
       const failedPlan = planFailedOps(failed.replay.get(segments[s]!) ?? [], view);
       for (const item of failedPlan) {
         lines.push(`    ${failedActionLabel(item, skipFinalSnapshot, failedPlan)}`);

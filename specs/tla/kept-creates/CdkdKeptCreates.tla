@@ -18,13 +18,16 @@
    One carried set, and a check before the older segment runs: every pop or
    drop of a segment writes its op ids onto the next older segment in the same
    journal write (shared.ts `carrySupersededIds`).  Before any op of a segment
-   runs, the ids in that set still in state that no op of the segment puts
-   back (a revert, restore-policies or already-done verdict) are walked
-   through their records' dependencies; if the walk reaches an id this
-   segment's rollback would delete or replace a copy of, the segment is
+   runs, the ids in that set still in state that no op of the segment leaves
+   as the older deploy left them (a restore-policies or already-done verdict;
+   not a revert, which a held reader can keep on the newer copy) are walked
+   through their records' dependencies, continuing only through other such
+   records; if an edge reaches an id this segment's rollback would delete or
+   replace a copy of (verdicts read as the run reads them), the segment is
    refused: nothing runs, the journal is kept, and the run stops
    (newer-readers-preflight.ts `newerReaderHit`, called by
-   rollback/replay.ts and nested-child-journal.ts).
+   rollback/replay.ts and nested-child-journal.ts).  The model's T has no op
+   in S1, so no verdict owns it.
 
    History (Init): S1 (older) holds A's delete-first replacement, S2 (newer)
    holds T's op.  T and A's new copy aNew are live and in state.
@@ -34,16 +37,16 @@
               depends on A, or deletes T.  A re-run of S2 finds T as the
               first pass left it.
      PopS2    the pop, carrying S2's op ids onto S1 when Carry (main).
-     StepA    S1: the check, then A's reversal.  Chain: T reads M, a record
-              S1 does not touch, and M reads A; the walk follows M's
-              dependencies when Closure (main).
+     StepA    S1: the check, then A's reversal.  Chain: T reads M, another
+              record a newer deploy wrote and S1 leaves, and M reads A; the
+              walk follows M's dependencies when Closure (main).
    A Ctrl-C may land between any two steps (MaxInterrupts); a re-run reads
    only the journal.
 
    Witnesses: Carry = FALSE (`K-prefix`), main before #9400: S1 was told
    nothing and deleted the copy T reads; Closure = FALSE (`K-chain-prefix`):
    only T's direct dependencies were checked, so A was deleted under the copy
-   T reaches through M. *)
+   T reaches through the newer M. *)
 EXTENDS Naturals
 
 CONSTANTS Carry, MaxInterrupts, Chain, Closure

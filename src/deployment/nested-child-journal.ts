@@ -439,7 +439,7 @@ async function readOwnRecord(
 }
 
 /** Every id a deploy newer than `segment` wrote, whether or not its segment is still journaled. */
-function newerJournalIds(
+export function newerJournalIds(
   all: readonly RollbackJournalSegment[],
   segment: RollbackJournalSegment
 ): Set<string> {
@@ -822,6 +822,7 @@ async function revertNestedChildScoped(args: {
         newerIds,
         orphanLogicalIds: new Set(),
         moves: revisionMoves,
+        listedCopies: segmentCleanupOptions(false, supersededHost, base).listedCopies,
       });
       if (newerHit !== undefined) {
         logger.error(newerReaderRefusal(newerHit, childStackName, true).message);

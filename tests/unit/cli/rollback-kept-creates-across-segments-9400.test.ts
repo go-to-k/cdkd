@@ -116,12 +116,16 @@ const newer: RollbackJournalSegment = {
 
 let live: Set<string>;
 
-function install(segments: RollbackJournalSegment[], stack = STACK) {
+function install(
+  segments: RollbackJournalSegment[],
+  stack = STACK,
+  extraResources: Record<string, ReturnType<typeof rec>> = {}
+) {
   const record = {
     version: 15,
     stackName: stack,
     region: REGION,
-    resources: { A: rec('a-new'), T: rec('t-new', ['A']), L: rec('l-old') },
+    resources: { A: rec('a-new'), T: rec('t-new', ['A']), L: rec('l-old'), ...extraResources },
     // An earlier run kept L's new copy listed; it reads T.
     supersededResources: [{ logicalId: 'L', supersededAt: 1, state: rec('l-new', ['T']) }],
     outputs: {},
@@ -174,6 +178,22 @@ const run = async (stack = STACK): Promise<string | undefined> => {
     return (error as Error).name;
   }
 };
+
+const runError = async (
+  stack = STACK,
+  extra: Record<string, unknown> = {}
+): Promise<Error | undefined> =>
+  rollbackCommand(stack, {
+    yes: true,
+    stateBucket: 'b',
+    region: REGION,
+    ...extra,
+  } as unknown as Parameters<typeof rollbackCommand>[1]).then(
+    () => undefined,
+    (error: unknown) => error as Error
+  );
+const infoLines = (): string[] =>
+  (logger['info'] as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]));
 
 const deleted = (): string[] => provider.delete.mock.calls.map((c) => String(c[1]));
 const warned = (): string[] =>
@@ -277,4 +297,76 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
     expect(touchedA()).toBe(false);
   });
+
+  it('closes naming the refusal, not a re-run that would refuse again', async () => {
+    install([older({ supersededLogicalIds: ['T'] })]);
+    const error = await runError();
+    expect(error?.message).toContain("a newer segment's record reads what the next segment would delete");
+    expect(error?.message).not.toMatch(/re-run the rollback/i);
+  });
+
+  it("a nested child's direct rollback names re-deploying the top-level stack", async () => {
+    install([older({ supersededLogicalIds: ['T'] })], 'P~C');
+    await runError('P~C');
+    const refusal = errored().find((line) => line.includes('Not rolling back this journal segment'));
+    expect(refusal).toContain('Re-deploy the top-level stack');
+    expect(refusal).not.toContain('cdkd deploy');
+  });
+
+  it('the plan counts ids a newer segment of the same run carries, and lists nothing older', async () => {
+    // The newer segment's op on T is a skip the plan keeps in its view, so T stays there.
+    const skipT: RollbackJournalSegment = {
+      ...newer,
+      operations: [
+        { logicalId: 'T', changeType: 'UPDATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 't-new' },
+      ],
+    };
+    install([older(), skipT]);
+    await runError();
+    const lines = infoLines();
+    const refused = lines.findIndex((line) => line.includes(`REFUSED: ${REFUSED}`));
+    expect(refused).toBeGreaterThan(-1);
+    const planEnd = lines.findIndex((line, i) => i > refused && line === '');
+    expect(lines.slice(refused + 1, planEnd === -1 ? undefined : planEnd).join('\n')).not.toMatch(/\bA\b/);
+  });
+
+  for (const failed of ['create', 'update'] as const) {
+    it(`--revert-failed: a newer record reading X refuses only when X's failed op deletes a copy (${failed})`, async () => {
+      const x =
+        failed === 'create'
+          ? { logicalId: 'X', changeType: 'CREATE', resourceType: TYPE, physicalId: 'x-1', physicalIdRecoveredFromError: true }
+          : {
+              logicalId: 'X',
+              changeType: 'UPDATE',
+              resourceType: TYPE,
+              physicalId: 'x-1',
+              previousState: { ...rec('x-1'), properties: { DisplayName: 'x-before' } },
+              attemptedProperties: { DisplayName: 'x-after' },
+            };
+      install([
+        {
+          timestamp: 1,
+          reason: 'no-rollback-failure',
+          initialDeploy: false,
+          operations: [],
+          failedOperations: [x] as RollbackJournalSegment['failedOperations'],
+          supersededLogicalIds: ['N'],
+        },
+      ], STACK, {
+        // A failed CREATE has no record of its own; a failed UPDATE keeps the one before it.
+        ...(failed === 'update' && { X: rec('x-1') }),
+        N: rec('n-1', ['X']),
+      });
+      await runError(STACK, { revertFailed: true });
+      const refusal = errored().find((line) => line.includes('Not rolling back this journal segment'));
+      const planned = infoLines().some((line) => line.includes('REFUSED: Not rolling back'));
+      if (failed === 'create') {
+        expect(refusal).toContain('N, which a newer deploy wrote');
+        expect(planned).toBe(true);
+      } else {
+        expect(refusal).toBeUndefined();
+        expect(planned).toBe(false);
+      }
+    });
+  }
 });

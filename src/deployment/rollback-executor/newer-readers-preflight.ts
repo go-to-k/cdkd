@@ -2,25 +2,23 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import type { ResourceState } from '../../types/state.js';
+import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
 import { classifyRollbackOp } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
 import { shownLogicalId } from './messages.js';
-import {
-  replayMovesOf,
-  withRevisionReaderProperties,
-  type RevisionMoves,
-} from './revision-readers.js';
+import { withRevisionReaderProperties, type RevisionMoves } from './revision-readers.js';
+import { replayRunOperations, replayRunView } from './replay-view.js';
+import { classifyFailedOp } from './plan/failed-ops.js';
+import { isCustomResource } from '../../provisioning/provider-registry.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
 export const ROLLBACK_SEGMENT_READ_BY_NEWER = 'ROLLBACK_SEGMENT_READ_BY_NEWER';
 
-/** Verdicts that write the record back in place, or read it as written back: none deletes a copy. */
-const OWNING_VERDICTS: ReadonlySet<string> = new Set([
-  'revert',
-  'restore-policies',
-  'skip-already-done',
-]);
+/**
+ * Verdicts that leave the record as the older deploy left it, whatever runs before them. Not a
+ * `revert`: a reader held behind it (#9401) can keep the record on the newer copy.
+ */
+const OWNING_VERDICTS: ReadonlySet<string> = new Set(['restore-policies', 'skip-already-done']);
 
 /** Verdicts whose step deletes or replaces the record's copy. */
 const COPY_DELETING_VERDICTS: ReadonlySet<string> = new Set([
@@ -30,6 +28,19 @@ const COPY_DELETING_VERDICTS: ReadonlySet<string> = new Set([
   'reverse-replacement-readopt',
 ]);
 
+/** Failed-op verdicts whose step deletes or replaces a copy. */
+const FAILED_COPY_DELETING_VERDICTS: ReadonlySet<string> = new Set([
+  'delete-failed-create',
+  'delete-failed-create-with-final-snapshot',
+  'recreate-failed-replaced-deleted',
+]);
+
+/** A custom resource's revert may answer a new id, and the id it moved off is then deleted. */
+const revertMayMoveId = (op: {
+  resourceType: string;
+  oldPhysicalIdLeftForCleanup?: boolean | undefined;
+}) => op.oldPhysicalIdLeftForCleanup === true || isCustomResource(op.resourceType);
+
 export interface NewerReaderHit {
   /** The record a newer segment's deploy wrote. */
   reader: string;
@@ -38,21 +49,26 @@ export interface NewerReaderHit {
 }
 
 /**
- * Before a segment runs: a record a newer segment's deploy wrote that this segment does not put
- * back may still be on that deploy's copy, so nothing it reaches through its dependencies may
- * lose a copy here. Whether a newer replay held it is not knowable from the journal alone.
+ * Before a segment runs: a record a newer segment's deploy wrote that this segment does not leave
+ * as the older deploy left it may still be on that deploy's copy, so no copy it depends on may be
+ * deleted here. Verdicts are the run's own (`replay-view.ts`); where one cannot be predicted the
+ * check takes the refusing side.
  */
 export function newerReaderHit(args: {
+  /** As journaled: the run's view maps them as the replay does. */
   operations: readonly CompletedOperation[];
+  /** The failed ops this segment's passes replay. */
   failedOperations: readonly FailedOperation[];
   stateResources: Record<string, ResourceState>;
   newerIds: ReadonlySet<string>;
   orphanLogicalIds: ReadonlySet<string>;
   moves: RevisionMoves;
+  listedCopies: () => readonly SupersededResourceRecord[];
 }): NewerReaderHit | undefined {
-  const { operations, stateResources } = args;
+  const { stateResources } = args;
   if (args.newerIds.size === 0) return undefined;
-  const view = replayMovesOf(args.moves);
+  const view = replayRunView(args.moves, args.listedCopies);
+  const operations = replayRunOperations(args.operations, stateResources, view);
   const orphans = new Set(args.orphanLogicalIds);
   const verdictOf = (op: CompletedOperation): string =>
     classifyRollbackOp(withRevisionReaderProperties(op, args.moves), stateResources, orphans, view);
@@ -62,30 +78,37 @@ export function newerReaderHit(args: {
     ...operations
       .filter((op) => {
         const verdict = verdictOf(op);
+        return COPY_DELETING_VERDICTS.has(verdict) || (verdict === 'revert' && revertMayMoveId(op));
+      })
+      .map((op) => op.logicalId),
+    ...args.failedOperations
+      .filter((op) => {
+        const verdict = classifyFailedOp(op, stateResources, args.failedOperations, args.moves);
         return (
-          COPY_DELETING_VERDICTS.has(verdict) ||
-          (verdict === 'revert' && op.oldPhysicalIdLeftForCleanup === true)
+          FAILED_COPY_DELETING_VERDICTS.has(verdict) ||
+          (verdict === 'revert-failed-update' && revertMayMoveId(op))
         );
       })
       .map((op) => op.logicalId),
-    ...args.failedOperations.map((op) => op.logicalId),
   ]);
   if (deleting.size === 0) return undefined;
-  // One BFS over the records' dependencies, each id visited once.
+  // Only through records a newer deploy wrote and this segment leaves: any other record is the
+  // older deploy's, whose own dependencies this segment's ordering already serves.
+  const unowned = new Set(
+    [...args.newerIds].filter((id) => Object.hasOwn(stateResources, id) && !owned(id))
+  );
   const reachedFrom = new Map<string, string>();
   const queue: string[] = [];
-  for (const id of [...args.newerIds].sort()) {
-    if (!Object.hasOwn(stateResources, id) || owned(id) || reachedFrom.has(id)) continue;
+  for (const id of [...unowned].sort()) {
     reachedFrom.set(id, id);
     queue.push(id);
   }
   while (queue.length > 0) {
     const id = queue.shift()!;
     const reader = reachedFrom.get(id)!;
-    const record = Object.hasOwn(stateResources, id) ? stateResources[id] : undefined;
-    for (const dep of stringDependencies(record?.dependencies)) {
+    for (const dep of stringDependencies(stateResources[id]?.dependencies)) {
       if (dep !== reader && deleting.has(dep)) return { reader, target: dep };
-      if (reachedFrom.has(dep)) continue;
+      if (!unowned.has(dep) || reachedFrom.has(dep)) continue;
       reachedFrom.set(dep, reader);
       queue.push(dep);
     }

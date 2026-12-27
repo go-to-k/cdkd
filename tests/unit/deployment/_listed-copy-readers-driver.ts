@@ -679,6 +679,7 @@ export async function runScenario(sc: Scenario) {
               newerIds,
               orphanLogicalIds: orphans ?? new Set(),
               moves: sc.revisionMoves ?? new Map(),
+              listedCopies: cleanup.listedCopies,
             });
       if (hit !== undefined) {
         refusal = newerReaderRefusal(hit, 'S', sc.nested === true);

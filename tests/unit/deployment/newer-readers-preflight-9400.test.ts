@@ -1,8 +1,9 @@
 /**
  * The pre-flight before an older journal segment runs: what a newer segment's records reach
- * through their dependencies, which of this segment's ops own them, and which delete a copy.
+ * through other newer records, which of this segment's ops own them, and which delete a copy.
  */
-import { describe, it, expect } from 'vite-plus/test';
+import { describe, it, expect, vi } from 'vite-plus/test';
+import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
 import {
   newerReaderHit,
   newerReaderRefusal,
@@ -12,9 +13,11 @@ import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../src/deployment/rollback-executor.js';
+import type { RevisionMoves } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::SNS::Topic';
+const CR = 'Custom::Thing';
 const rec = (physicalId: string, deps: string[] = [], extra: Partial<ResourceState> = {}) =>
   ({
     physicalId,
@@ -39,12 +42,20 @@ const reverseA = op('A', {
   oldResourceRetained: false,
   oldDeletedBeforeCreate: true,
 });
+/** An in-place update of `id`, reverted onto the properties it had before. */
+const inPlace = (id: string, physicalId: string, extra: Partial<CompletedOperation> = {}) =>
+  op(id, {
+    physicalId,
+    previousState: rec(physicalId, [], { properties: { DisplayName: `${id}-before` } }),
+    ...extra,
+  });
 
 const hit = (
   operations: CompletedOperation[],
   state: Record<string, ResourceState>,
   newer: string[],
-  failedOperations: FailedOperation[] = []
+  failedOperations: FailedOperation[] = [],
+  moves: RevisionMoves = new Map()
 ) =>
   newerReaderHit({
     operations,
@@ -52,20 +63,35 @@ const hit = (
     stateResources: state,
     newerIds: new Set(newer),
     orphanLogicalIds: new Set(),
-    moves: new Map(),
+    moves,
+    listedCopies: () => [],
   });
 
-describe('newerReaderHit (#9400)', () => {
+describe('newerReaderHit: the walk (#9400)', () => {
   it('a newer record reading a copy this segment replaces', () => {
     const state = { A: rec('a-new'), T: rec('t-new', ['A']) };
     expect(hit([reverseA], state, ['T'])).toEqual({ reader: 'T', target: 'A' });
   });
 
-  it('through a record that reads it (two hops), and through a cycle', () => {
+  it('through another newer record (two hops), and through a newer cycle', () => {
     const twoHop = { A: rec('a-new'), M: rec('m-1', ['A']), T: rec('t-new', ['M']) };
-    expect(hit([reverseA], twoHop, ['T'])).toEqual({ reader: 'T', target: 'A' });
+    expect(hit([reverseA], twoHop, ['T', 'M'])).toEqual({ reader: 'M', target: 'A' });
     const cycle = { A: rec('a-new'), M: rec('m-1', ['T', 'A']), T: rec('t-new', ['M']) };
-    expect(hit([reverseA], cycle, ['T'])).toEqual({ reader: 'T', target: 'A' });
+    expect(hit([reverseA], cycle, ['T', 'M'])).toEqual({ reader: 'M', target: 'A' });
+  });
+
+  it('stops at a record no newer deploy wrote: the older deploy left it, untouched or not', () => {
+    const untouched = { A: rec('a-new'), M: rec('m-1', ['A']), T: rec('t-new', ['M']) };
+    expect(hit([reverseA], untouched, ['T'])).toBeUndefined();
+    // N reads X, which this segment reverts in place; X reads C, which it created.
+    const nxc = { N: rec('n-1', ['X']), X: rec('x-1', ['C']), C: rec('c-1') };
+    const ops = [inPlace('X', 'x-1'), op('C', { changeType: 'CREATE', physicalId: 'c-1' })];
+    expect(hit(ops, nxc, ['N'])).toBeUndefined();
+  });
+
+  it('ends on a newer cycle that reaches nothing it deletes', () => {
+    const state = { A: rec('a-new'), M: rec('m-1', ['T']), T: rec('t-new', ['M']) };
+    expect(hit([reverseA], state, ['T', 'M'])).toBeUndefined();
   });
 
   it('not a newer record no longer in state, or one reading nothing this segment deletes', () => {
@@ -73,82 +99,101 @@ describe('newerReaderHit (#9400)', () => {
     expect(hit([reverseA], { A: rec('a-new'), T: rec('t-new') }, ['T'])).toBeUndefined();
     expect(hit([reverseA], { A: rec('a-new'), T: rec('t-new', ['A']) }, [])).toBeUndefined();
   });
+});
 
-  it('every verdict that deletes or replaces a copy', () => {
-    const t = { T: rec('t-new', ['A']) };
-    // delete: a CREATE of A.
+describe('newerReaderHit: copy-deleting verdicts (#9400)', () => {
+  const t = { T: rec('t-new', ['A']) };
+
+  it('a CREATE (delete, and under DeletionPolicy Snapshot), and a re-adopt', () => {
+    const createA = op('A', { changeType: 'CREATE', physicalId: 'a-1' });
+    expect(hit([createA], { A: rec('a-1'), ...t }, ['T'])).toEqual({ reader: 'T', target: 'A' });
     expect(
-      hit([op('A', { changeType: 'CREATE', physicalId: 'a-1' })], { A: rec('a-1'), ...t }, ['T'])
+      hit([createA], { A: rec('a-1', [], { deletionPolicy: 'Snapshot' }), ...t }, ['T'])
     ).toEqual({ reader: 'T', target: 'A' });
-    // delete-with-final-snapshot: the same CREATE under DeletionPolicy Snapshot.
-    expect(
-      hit(
-        [op('A', { changeType: 'CREATE', physicalId: 'a-1' })],
-        { A: rec('a-1', [], { deletionPolicy: 'Snapshot' }), ...t },
-        ['T']
-      )
-    ).toEqual({ reader: 'T', target: 'A' });
-    // reverse-replacement-readopt: the replacement kept its old copy.
-    expect(
-      hit(
-        [{ ...reverseA, oldDeletedBeforeCreate: false, oldResourceRetained: true }],
-        { A: rec('a-new'), ...t },
-        ['T']
-      )
-    ).toEqual({ reader: 'T', target: 'A' });
-    // A revert that leaves the id it moved off for deletion.
-    expect(
-      hit(
-        [
-          op('A', {
-            physicalId: 'a-new',
-            previousState: rec('a-new', [], { properties: { DisplayName: 'a-before' } }),
-            oldPhysicalIdLeftForCleanup: true,
-          }),
-        ],
-        { A: rec('a-new'), ...t },
-        ['T']
-      )
-    ).toEqual({ reader: 'T', target: 'A' });
-    // A failed op this segment replays.
-    expect(
-      hit([], { A: rec('a-new'), ...t }, ['T'], [{ logicalId: 'A', changeType: 'UPDATE', resourceType: TYPE } as FailedOperation])
-    ).toEqual({ reader: 'T', target: 'A' });
+    const readopt = { ...reverseA, oldDeletedBeforeCreate: false, oldResourceRetained: true };
+    expect(hit([readopt], { A: rec('a-new'), ...t }, ['T'])).toEqual({ reader: 'T', target: 'A' });
   });
 
-  it('a plain in-place revert deletes no copy', () => {
-    const revertA = op('A', {
+  it("classifies as the run does: a CREATE the newest replay re-created under a moved id", () => {
+    // S1 created A as a-1; S3's replay re-created it as a-3 and noted the move.
+    const createA = op('A', {
+      changeType: 'CREATE',
       physicalId: 'a-1',
-      previousState: rec('a-1', [], { properties: { DisplayName: 'a-before' } }),
+      properties: { DisplayName: 'a-3' },
     });
-    expect(hit([revertA], { A: rec('a-1'), T: rec('t-new', ['A']) }, ['T'])).toBeUndefined();
+    const moves: RevisionMoves = new Map([['A', new Map([['a-1', 'a-3']])]]);
+    expect(hit([createA], { A: rec('a-3'), ...t }, ['T', 'A'], [], moves)).toEqual({
+      reader: 'T',
+      target: 'A',
+    });
   });
 
-  it('a newer record this segment owns: revert, restore-policies, skip-already-done', () => {
-    const state = { A: rec('a-new'), T: rec('t-new', ['A']) };
-    const revertT = op('T', {
-      physicalId: 't-new',
-      previousState: rec('t-new', ['A'], { properties: { DisplayName: 't-before' } }),
+  it('a custom resource revert, which may answer a new id; not a plain in-place revert', () => {
+    const crA = inPlace('A', 'a-1', { resourceType: CR });
+    expect(hit([crA], { A: rec('a-1', [], { resourceType: CR }), ...t }, ['T'])).toEqual({
+      reader: 'T',
+      target: 'A',
     });
+    expect(hit([inPlace('A', 'a-1')], { A: rec('a-1'), ...t }, ['T'])).toBeUndefined();
+    const moving = inPlace('A', 'a-1', { oldPhysicalIdLeftForCleanup: true });
+    expect(hit([moving], { A: rec('a-1'), ...t }, ['T'])).toEqual({ reader: 'T', target: 'A' });
+  });
+
+  it('a failed op that deletes or moves a copy; not a plain failed update', () => {
+    const failedCreate = {
+      logicalId: 'A',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      physicalIdRecoveredFromError: true,
+      physicalId: 'a-1',
+    } as unknown as FailedOperation;
+    expect(hit([], { ...t }, ['T'], [failedCreate])).toEqual({ reader: 'T', target: 'A' });
+    const failedUpdate = (resourceType: string) =>
+      ({
+        logicalId: 'A',
+        changeType: 'UPDATE',
+        resourceType,
+        physicalId: 'a-1',
+        previousState: rec('a-1', [], { resourceType, properties: { DisplayName: 'a-before' } }),
+        attemptedProperties: { DisplayName: 'a-after' },
+      }) as unknown as FailedOperation;
+    const state = (resourceType: string) => ({ A: rec('a-1', [], { resourceType }), ...t });
+    expect(hit([], state(TYPE), ['T'], [failedUpdate(TYPE)])).toBeUndefined();
+    expect(hit([], state(CR), ['T'], [failedUpdate(CR)])).toEqual({ reader: 'T', target: 'A' });
+  });
+});
+
+describe('newerReaderHit: what owns a newer record (#9400)', () => {
+  const state = { A: rec('a-new'), T: rec('t-new', ['A']) };
+
+  it('restore-policies and skip-already-done leave it as the older deploy left it', () => {
     const sameT = op('T', { physicalId: 't-new', previousState: rec('t-new', ['A']) });
     const policiesT = op('T', {
       physicalId: 't-new',
       previousState: rec('t-new', ['A'], { deletionPolicy: 'Retain' }),
     });
-    for (const owner of [revertT, sameT, policiesT]) {
+    for (const owner of [sameT, policiesT]) {
       expect(hit([reverseA, owner], state, ['T'])).toBeUndefined();
     }
-    // A reversal of T is not one: its copy can be held by readers no check here predicts.
+  });
+
+  it('a revert or a reversal of it does not: a held reader or the copy can keep it', () => {
+    const revertT = op('T', {
+      physicalId: 't-new',
+      previousState: rec('t-new', ['A'], { properties: { DisplayName: 't-before' } }),
+    });
     const reverseT = op('T', {
       physicalId: 't-new',
       previousState: rec('t-old', ['A']),
       oldResourceRetained: false,
     });
-    expect(hit([reverseA, reverseT], state, ['T'])).toEqual({ reader: 'T', target: 'A' });
+    for (const other of [revertT, reverseT]) {
+      expect(hit([reverseA, other], state, ['T'])).toEqual({ reader: 'T', target: 'A' });
+    }
   });
 
   it('owns a record through the moves the run already noted', () => {
-    const state = {
+    const moved = {
       A: rec('a-new'),
       X: rec('x-moved'),
       T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' } }),
@@ -157,15 +202,8 @@ describe('newerReaderHit (#9400)', () => {
       physicalId: 't-new',
       previousState: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-old' } }),
     });
-    const noted = newerReaderHit({
-      operations: [reverseA, sameModuloMove],
-      failedOperations: [],
-      stateResources: state,
-      newerIds: new Set(['T']),
-      orphanLogicalIds: new Set(),
-      moves: new Map([['X', new Map([['x-old', 'x-moved']])]]),
-    });
-    expect(noted).toBeUndefined();
+    const moves: RevisionMoves = new Map([['X', new Map([['x-old', 'x-moved']])]]);
+    expect(hit([reverseA, sameModuloMove], moved, ['T'], [], moves)).toBeUndefined();
   });
 });
 
@@ -182,3 +220,39 @@ describe('newerReaderRefusal (#9400)', () => {
     expect(nested.message).not.toContain('--orphan');
   });
 });
+
+describe("a nested child's plan runs the pre-flight too (#9400)", () => {
+  it('marks a child segment a newer child record reads as refused', async () => {
+    const segment = (runId: string, operations: unknown[]) => ({
+      runId,
+      timestamp: 1,
+      reason: 'nested-pending-parent',
+      initialDeploy: false,
+      operations,
+    });
+    const backend = {
+      getState: vi.fn(async () => ({
+        state: {
+          version: 10,
+          stackName: 'P~C',
+          region: 'us-east-1',
+          resources: { A: rec('a-1'), T: rec('t-new', ['A']) },
+          outputs: {},
+          lastModified: 0,
+        },
+      })),
+      loadRollbackJournal: vi.fn().mockResolvedValue({
+        segments: [
+          segment('r1', [op('A', { changeType: 'CREATE', physicalId: 'a-1' })]),
+          segment('r0', [op('T', { changeType: 'CREATE', physicalId: 't-new' })]),
+        ],
+      }),
+    };
+    const lines = (await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r1', false)).join(
+      '\n'
+    );
+    expect(lines).toContain('REFUSED: Not rolling back this journal segment: T,');
+    expect(lines).toContain('Re-deploy the top-level stack');
+  });
+});
+
