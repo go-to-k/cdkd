@@ -55,6 +55,7 @@ vi.mock('../../../src/cli/commands/diff-recursive/child-parameters.js', async (i
 });
 
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
+import { nestedStackNumberTexts } from '../../../src/deployment/scalar-coerce.js';
 import { coerceResolvedProperties } from '../../../src/deployment/deploy-engine/coerce-resolved.js';
 import { extractParameters } from '../../../src/provisioning/providers/nested-stack/template.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
@@ -310,6 +311,18 @@ describe('every route hands a nested stack a Number parameter as the text it was
 
   it.each(cases)('export: $spelling via $shape', async ({ spelling, row }) => {
     expect(await exportRoute(parentTemplate(spelling, row), spelling)).toBe(spelling);
+  });
+
+  it('a whole-block Fn::If nested past the per-key depth still hands the text of the taken branch', () => {
+    let block: unknown = { C: { Ref: 'N' } };
+    const conditions: Record<string, boolean> = {};
+    for (let i = 0; i < 18; i++) {
+      block = { 'Fn::If': [`K${i}`, block, { Ref: 'AWS::NoValue' }] };
+      conditions[`K${i}`] = true;
+    }
+    expect(nestedStackNumberTexts({ C: 7 }, block, new Map([['N', '007']]), conditions)).toEqual({
+      C: '007',
+    });
   });
 
   it('a List<Number> joined into the row reaches the child as the deploy hands it, on every route', async () => {
