@@ -24,6 +24,7 @@ import {
   retractCreatedResource,
 } from '../../../src/provisioning/created-resource-sink.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor.js';
+import { replayMovesOf } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import {
   forgetRevertRefusals,
   keptForRefusedReaders,
@@ -1192,6 +1193,22 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     expect(journal.popRollbackJournalSegment).toHaveBeenCalledWith(stackName, 'us-east-1');
     expect(journal.deleteRollbackJournal).not.toHaveBeenCalled();
     expect(journal.appendRollbackJournalSegment).not.toHaveBeenCalled();
+  });
+
+  // go-to-k/cdkd#9435: the automatic rollback's skips ride its pop onto the older kept segment.
+  it("the clean auto-rollback's pop carries the run's skip taint", async () => {
+    const changes = new Map([['A', makeChange('A')]]);
+    const engine = buildEngine({ changes, deps: { A: [] }, currentEtag: 'e0' });
+    const moves = new Map();
+    replayMovesOf(moves).taint?.('T');
+    await settleJournalAfterCleanRollback(engine.rollbackDeps(), stackName, [], false, moves);
+    expect(journal.popRollbackJournalSegment).toHaveBeenCalledWith(
+      stackName,
+      'us-east-1',
+      {},
+      undefined,
+      ['T']
+    );
   });
 
   // go-to-k/cdkd#3338: a SKIPPED rollback op was never reverted, so the

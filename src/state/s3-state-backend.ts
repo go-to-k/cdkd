@@ -856,9 +856,10 @@ export class S3StateBackend {
   dropRollbackJournalSegments(
     stackName: string,
     region: string,
-    drop: (segment: RollbackJournalSegment) => boolean
+    drop: (segment: RollbackJournalSegment) => boolean,
+    taintedLogicalIds?: readonly string[]
   ): Promise<number> {
-    return dropRollbackJournalSegments.call(this, stackName, region, drop);
+    return dropRollbackJournalSegments.call(this, stackName, region, drop, taintedLogicalIds);
   }
 
   deleteRollbackJournal(

@@ -427,7 +427,9 @@ export async function dropRollbackJournalSegments(
   this: S3StateBackend,
   stackName: string,
   region: string,
-  drop: (segment: RollbackJournalSegment) => boolean
+  drop: (segment: RollbackJournalSegment) => boolean,
+  /** The dropping run's skips, carried onto the older kept segment as a pop carries them. */
+  taintedLogicalIds: readonly string[] = []
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal) return 0;
@@ -438,7 +440,9 @@ export async function dropRollbackJournalSegments(
     else {
       carrySupersededIds(segment, kept[kept.length - 1]);
       const older = kept[kept.length - 1];
-      if (older !== undefined) carryTainted(older, segment.taintedLogicalIds ?? []);
+      if (older !== undefined) {
+        carryTainted(older, [...(segment.taintedLogicalIds ?? []), ...taintedLogicalIds]);
+      }
     }
   }
   const removed = journal.segments.length - kept.length;

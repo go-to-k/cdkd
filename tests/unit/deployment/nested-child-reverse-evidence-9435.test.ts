@@ -37,6 +37,7 @@ import {
   type NestedRevertRun,
 } from '../../../src/deployment/nested-child-journal.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
+import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
 
 const REGION = 'us-east-1';
 const PARENT = 'Parent';
@@ -100,7 +101,11 @@ const update = vi.fn(async (_logicalId: string, physicalId: string) => ({
   attributes: {},
 }));
 
-function harness(segments: RollbackJournalSegment[]) {
+function harness(
+  segments: RollbackJournalSegment[],
+  runIds: string[] = ['r'],
+  childMoves = new Map()
+) {
   const child = topicRecord(LATER, 'v0');
   const states: Record<string, unknown> = {
     [PARENT]: stateOf(PARENT, {}),
@@ -134,16 +139,25 @@ function harness(segments: RollbackJournalSegment[]) {
     stateBucket: 'b',
   };
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  const run: NestedRevertRun = { runId: 'r', settled: new Map(), journaled: true, warnings: 0 };
-  return () =>
-    revertNestedChildFromJournal({
-      ctx: ctx as never,
-      logicalId: 'Child',
-      childStackName: CHILD,
-      region: REGION,
-      run,
-      logger: logger as never,
-    }).catch(() => undefined);
+  return async () => {
+    for (const runId of runIds) {
+      const run: NestedRevertRun = {
+        runId,
+        settled: new Map(),
+        journaled: true,
+        warnings: 0,
+        childMoves,
+      };
+      await revertNestedChildFromJournal({
+        ctx: ctx as never,
+        logicalId: 'Child',
+        childStackName: CHILD,
+        region: REGION,
+        run,
+        logger: logger as never,
+      }).catch(() => undefined);
+    }
+  };
 }
 
 beforeEach(() => {
@@ -168,5 +182,39 @@ describe("a nested child's segments share one run's skips (#9435)", () => {
   it('with no newer skip the older CREATE deletes its copy, as on main', async () => {
     await harness([segment('r', [created])])();
     expect(del).toHaveBeenCalledTimes(1);
+  });
+
+  // Parent segments of two runs replay the child once each: the newer run's skip still holds.
+  it("the skip outlives the child's newer parent run, so the older run's CREATE leaves the copy", async () => {
+    await harness([segment('r1', [created]), segment('r2', [inPlace])], ['r2', 'r1'])();
+    expect(update).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('the preview of the same two parent runs shows both steps skipped', async () => {
+    const segments = [segment('r1', [created]), segment('r2', [inPlace])];
+    const backend = {
+      getState: vi.fn(async () => ({ state: stateOf(CHILD, { NestedTopic: topicRecord(LATER, 'v0') }) })),
+      loadRollbackJournal: vi.fn().mockResolvedValue({ segments }),
+    };
+    const childMoves = new Map();
+    const lines = [
+      ...(await previewNestedChildRevert(backend as never, CHILD, REGION, 'r2', false, childMoves)),
+      ...(await previewNestedChildRevert(backend as never, CHILD, REGION, 'r1', false, childMoves)),
+    ];
+    const steps = lines.filter((l) => l.includes('NestedTopic'));
+    expect(steps).toHaveLength(2);
+    for (const step of steps) expect(step).toMatch(/skip/i);
+  });
+
+  // An interrupted child replay carried its move onto this segment: the CREATE follows it.
+  it("an older child segment's carried move loads, so its CREATE deletes the moved copy", async () => {
+    const carried = {
+      ...segment('r', [{ ...created, physicalId: BEFORE }]),
+      restoredMoves: { NestedTopic: { [BEFORE]: LATER } },
+    };
+    await harness([carried as RollbackJournalSegment])();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(del.mock.calls[0])).toContain(LATER);
   });
 });
