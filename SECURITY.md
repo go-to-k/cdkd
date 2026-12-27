@@ -91,5 +91,5 @@ Out of scope:
   reference, or `***` for a `NoEcho` value, and the secret reaching state, a
   log or an event from there remains in scope.
 - **A template CloudFormation cannot deploy, or a use no real app has a reason
-  for**, including how it cuts, joins or encodes a secret. See
+  for**, including one that depends on a secret's length or format. See
   [What cdkd does not address](docs/cloudformation-compatibility.md#what-cdkd-does-not-address).

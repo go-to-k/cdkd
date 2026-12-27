@@ -40,9 +40,11 @@ a change:
   as written, cdkd does not aim to support it, even when cdkd happens to deploy
   it.
 - **What a real app has no reason to do.** A combination of features that can
-  be written, but serves no practical purpose, is not a supported use. The same
-  goes for a secret cut, joined or encoded in a way no app needs. It is about
-  how a template uses the value; how short the secret is does not matter.
+  be written, but serves no practical purpose, is not a supported use. A
+  template should treat a secret as opaque, knowing neither its length nor its
+  format, so a use that depends on either, such as cutting it at a delimiter,
+  is not supported. For the same reason cdkd must protect a secret of any
+  length.
 - **What AWS already shows.** A resource name, or a value read back from a
   place the AWS console displays in the clear, is not a secret, so cdkd showing
   or storing it is not an exposure. A secret your template passes by reference

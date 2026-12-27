@@ -159,7 +159,8 @@ secret.secretValueFromJson('username').unsafeUnwrap();
 ```
 
 Splitting a `NoEcho` parameter, or a custom resource's `NoEcho` attribute,
-works in both.
+deploys with both, but it makes the template depend on the format of a value it
+should not know. Pass the parts as separate parameters or attributes instead.
 
 ## `NoEcho` parameters
 
