@@ -72,7 +72,6 @@ import {
   readersToRepoint,
   readersLeftOnOldRevision,
   replayMovesOf,
-  withProspectiveReversals,
   revertMayMoveRevision,
   noteHeldRecord,
   withRevisionReaderProperties,
@@ -373,31 +372,19 @@ export async function replayRollbackUnbound(
       )
       .sort();
   }
-  /**
-   * Read live at each check: an op owns the record when its verdict reverts it or reads it as
-   * done, counting the moves the reversals still pending in this replay will note.
-   */
+  /** Read live at each check: an op owns the record when its verdict reverts it or reads it as done. */
   function ownsRecordNow(id: string): boolean {
-    const verdictOf = (op: CompletedOperation, view: ReplayMoves): string =>
-      classifyRollbackOp(
-        withRevisionReaderProperties(op, revisionMoves),
-        stateResources,
-        orphanLogicalIds,
-        view
-      );
-    const pending = operations.filter(
-      (op) => op.logicalId !== id && REVERSAL_ACTIONS.has(verdictOf(op, movedView))
-    );
-    const counted = replayMovesOf(withProspectiveReversals(revisionMoves, pending, stateResources));
-    // Read-only, and the run's own evidence only: a pending reversal's pairs are never `ownedTo`.
-    const prospective: ReplayMoves = {
-      withMoves: counted.withMoves,
-      movedTo: counted.movedTo,
-      isMoveTarget: counted.isMoveTarget,
-      ...(movedView.ownedTo !== undefined && { ownedTo: movedView.ownedTo }),
-    };
     return operations.some(
-      (op) => op.logicalId === id && OWNING_ACTIONS.has(verdictOf(op, prospective))
+      (op) =>
+        op.logicalId === id &&
+        OWNING_ACTIONS.has(
+          classifyRollbackOp(
+            withRevisionReaderProperties(op, revisionMoves),
+            stateResources,
+            orphanLogicalIds,
+            movedView
+          )
+        )
     );
   }
   function orphanedReadersOf(target: CompletedOperation): string[] {

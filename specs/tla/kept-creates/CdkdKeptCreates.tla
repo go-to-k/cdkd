@@ -23,10 +23,9 @@
    (replay-completed.ts `supersededReadersOf`, read by replay-scope.ts
    `refuseRemovingOrphanReadersCopy`).  The one exemption is a verdict, asked
    when the target's step runs: the older segment's own op on the id reverts
-   the record or reads it as done, counting the moves its still-pending
-   reversals will note (`ownsRecordNow`, revision-readers.ts
-   `withProspectiveReversals`); a record a later attempt replaced is a
-   mismatch, so it stays a reader.  The ids carried are a superset of the
+   the record or reads it as done, by the run's own evidence
+   (`ownsRecordNow`); a record a later attempt replaced is a mismatch or a
+   refused stale update, so it stays a reader.  The ids carried are a superset of the
    records the newer replay did not restore: a record it restored cleanly is
    counted too, which only holds A (the safe direction).  The model's T has no
    op in S1, so the exemption never applies to it.

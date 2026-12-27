@@ -189,40 +189,6 @@ export function namesMovableToken(text: string, value: string): boolean {
   return movableToken(value) && occurrences(text, value).length > 0;
 }
 
-/**
- * `moves` plus what each pending reversal would note on success, each onto a placeholder: only to
- * ask whether a record those reversals will re-point is an op's own, never for a real verdict.
- */
-export function withProspectiveReversals(
-  moves: RevisionMoves,
-  pending: readonly CompletedOperation[],
-  stateResources: Record<string, ResourceState>
-): RevisionMoves {
-  const out: RevisionMoves = new Map(moves);
-  for (const [index, op] of pending.entries()) {
-    if (op.previousState === undefined) continue;
-    const current = Object.hasOwn(stateResources, op.logicalId)
-      ? stateResources[op.logicalId]
-      : undefined;
-    const to = `cdkd-pending-reversal-${index}`;
-    const pairs = new Map(out.get(op.logicalId) ?? []);
-    for (const from of [op.previousState.physicalId, current?.physicalId]) {
-      if (typeof from === 'string' && from !== '') pairs.set(from, to);
-    }
-    for (const source of [op.previousState, current]) {
-      const attrs =
-        source?.attributes !== null && typeof source?.attributes === 'object'
-          ? (source.attributes as Record<string, unknown>)
-          : {};
-      for (const [key, value] of Object.entries(attrs)) {
-        if (typeof value === 'string' && value.startsWith('arn:')) pairs.set(value, `${to}:${key}`);
-      }
-    }
-    out.set(op.logicalId, pairs);
-  }
-  return out;
-}
-
 export type ReversalMove = 'none' | 'moved' | 'unmatchable';
 
 export function noteReversalMove(
