@@ -599,7 +599,14 @@ export type NoEchoCompareFn = (input: {
   templateProperties: Record<string, unknown>;
   desired: Record<string, unknown>;
   current: Record<string, unknown>;
-}) => { desired: Record<string, unknown>; current: Record<string, unknown> } | undefined;
+}) =>
+  | {
+      desired: Record<string, unknown>;
+      current: Record<string, unknown>;
+      /** Keys whose equal masks prove nothing: each is re-checked against AWS. */
+      rechecked?: readonly string[];
+    }
+  | undefined;
 
 export function siblingsOf(change: {
   currentProperties?: Record<string, unknown> | undefined;

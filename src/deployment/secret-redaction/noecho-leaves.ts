@@ -12,6 +12,7 @@ import { DYNAMIC_REFERENCE_TOKEN_SCAN } from './redact-path.js';
 import { carriesSecretMask } from './mask-only.js';
 import { maskWhole } from './mask-whole-value.js';
 import { maskSecretMembers } from './unpaired-list-members.js';
+import { readsSubFloorNoEchoRead } from './sub-floor-reads.js';
 export { maskWholeValue } from './mask-whole-value.js';
 
 export type NoEchoCoordinate = readonly (string | number)[];
@@ -24,6 +25,11 @@ export interface NoEchoPositionSources {
   readonly conditions?: Readonly<Record<string, boolean>>;
   /** Parameters that hold a reference: their positions hide its text too. */
   readonly hidesReferences?: ReadonlySet<string>;
+  /**
+   * `crossStackSourceKey`s of reads that served a NoEcho value below the needle floor: no value
+   * scan can find it, so every leaf embedding the read is positioned (#9447).
+   */
+  readonly subFloorReads?: ReadonlySet<string>;
 }
 
 /** Coordinates at which `maskAtCoordinates` masks the text of a reference as well. */
@@ -71,6 +77,8 @@ function subStringReadsNoEcho(
     const dot = name.indexOf('.');
     if (dot > 0 && sources.attributeIsNoEcho?.(name.slice(0, dot), name.slice(dot + 1)) === true)
       return true;
+    if (dot > 0 && readsSubFloorNoEchoRead({ 'Fn::GetAtt': name }, sources.subFloorReads))
+      return true;
   }
   return false;
 }
@@ -86,6 +94,14 @@ export function readsNoEchoSource(node: unknown, sources: NoEchoPositionSources)
     const intrinsic = intrinsicKeyOf(record);
     if (intrinsic === 'Ref') {
       return typeof record['Ref'] === 'string' && sources.parameters.has(record['Ref']);
+    }
+    if (
+      (intrinsic === 'Fn::GetAtt' ||
+        intrinsic === 'Fn::ImportValue' ||
+        intrinsic === 'Fn::GetStackOutput') &&
+      readsSubFloorNoEchoRead(record, sources.subFloorReads)
+    ) {
+      return true;
     }
     if (intrinsic === 'Fn::GetAtt') return getAttReadsNoEcho(record['Fn::GetAtt'], sources);
     if (intrinsic === 'Fn::Sub') {
@@ -145,6 +161,7 @@ export function noEchoCoordinatesOf(
   const parametersOnly: NoEchoPositionSources = {
     parameters: sources.parameters,
     ...(sources.conditions !== undefined && { conditions: sources.conditions }),
+    ...(sources.subFloorReads !== undefined && { subFloorReads: sources.subFloorReads }),
   };
   const isBareDeclaredGetAtt = (node: unknown): boolean =>
     isPlainObject(node) &&
@@ -254,10 +271,16 @@ export function noEchoCoordinatesOf(
           }
         }
       }
-      // Position a `NoEcho` attribute only at a bare `Fn::GetAtt` or where the value arm already
-      // masked: an embedding leaf may just echo a public value like the region.
+      // Position a `NoEcho` attribute only at a bare `Fn::GetAtt`, where the value arm already
+      // masked, or where it read a sub-floor value: an embedding leaf may just echo a public value
+      // like the region.
       if (intrinsic === 'Fn::GetAtt') {
-        if (getAttReadsNoEcho(record['Fn::GetAtt'], sources)) push(path, source);
+        if (
+          getAttReadsNoEcho(record['Fn::GetAtt'], sources) ||
+          readsSubFloorNoEchoRead(record, sources.subFloorReads)
+        ) {
+          push(path, source);
+        }
         return;
       }
       pushIfReads(path, source, readsNoEchoSource(record, parametersOnly), masked);
@@ -696,17 +719,44 @@ export function noEchoComparison(options: {
   templateProperties: Record<string, unknown>;
   desired: Record<string, unknown>;
   current: Record<string, unknown>;
-}) => { desired: Record<string, unknown>; current: Record<string, unknown> } | undefined {
+}) =>
+  | {
+      desired: Record<string, unknown>;
+      current: Record<string, unknown>;
+      /** Top-level keys whose mask hides a sub-floor read: equal masks prove nothing (#9447). */
+      rechecked?: readonly string[];
+    }
+  | undefined {
   const { sources, values, minNeedleLength, publicTokens } = options;
   return ({ templateProperties, desired, current, resourceType }) => {
     const coordinatesOfParameters: NoEchoCoordinate[] = [];
-    const parametersOnly: NoEchoPositionSources = { ...sources, attributeIsNoEcho: () => false };
+    const rechecked = new Set<string>();
+    const subFloorOnly: NoEchoPositionSources | undefined =
+      sources.subFloorReads !== undefined && sources.subFloorReads.size > 0
+        ? {
+            parameters: new Set(),
+            subFloorReads: sources.subFloorReads,
+            ...(sources.conditions !== undefined && { conditions: sources.conditions }),
+          }
+        : undefined;
+    const { subFloorReads: _reads, ...withoutReads } = sources;
+    const parametersOnly: NoEchoPositionSources = {
+      ...withoutReads,
+      attributeIsNoEcho: () => false,
+    };
     const coordinates = noEchoCoordinatesOf(
       templateProperties,
       desired,
       resourceType ? { ...sources, resourceType, resolverOrder: true } : sources,
       (coordinate, node) => {
         if (readsNoEchoSource(node, parametersOnly)) coordinatesOfParameters.push(coordinate);
+        if (
+          subFloorOnly !== undefined &&
+          typeof coordinate[0] === 'string' &&
+          readsNoEchoSource(node, subFloorOnly)
+        ) {
+          rechecked.add(coordinate[0]);
+        }
       }
     );
     const needles: string[] = [];
@@ -771,7 +821,11 @@ export function noEchoComparison(options: {
       witnessed.differing,
       PREVIOUS_NOECHO_VALUE
     );
-    return { desired: masked, current: shown };
+    return {
+      desired: masked,
+      current: shown,
+      ...(rechecked.size > 0 && { rechecked: [...rechecked] }),
+    };
   };
 }
 

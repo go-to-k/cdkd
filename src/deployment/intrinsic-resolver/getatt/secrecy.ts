@@ -4,9 +4,12 @@ import { rememberLogTwin } from '../masking.js';
 import { type RedactedAttributeRead, type ResolverContext } from '../support.js';
 import {
   carriesSecretMask,
+  crossStackSourceKey,
   recordFreshNoEchoValuesIn,
   MIN_NEEDLE_LENGTH,
+  noteSubFloorNoEchoRead,
   recordLogOnlyValue,
+  subFloorLeavesOf,
   SECRET_MASK,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
@@ -101,11 +104,14 @@ export function noteAttributeSecrecy(
   if (attributeIsDeclared && context.recordedSecretValues) {
     const publicTokens = publicNoEchoTokens(resolver, context, logicalId);
     recordFreshNoEchoValuesIn(value, context.recordedSecretValues, undefined, publicTokens);
-    // Too short for a needle: only its log twin hides it.
-    for (const leaf of wholeStringLeavesOf(value)) {
-      if (leaf !== '' && leaf.length < MIN_NEEDLE_LENGTH && !publicTokens.has(leaf)) {
-        rememberLogTwin(resolver, context, leaf, SECRET_MASK);
-      }
+    // No needle finds it: its log twin and the read's position hide it.
+    const subFloor = subFloorLeavesOf(value, publicTokens);
+    for (const leaf of subFloor) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
+    if (subFloor.length > 0) {
+      noteSubFloorNoEchoRead(
+        context.subFloorNoEchoReads,
+        crossStackSourceKey({ 'Fn::GetAtt': [logicalId, attributeName] })
+      );
     }
   }
   if (context.redactedAttributeReads !== undefined && carriesSecretMask(value)) {

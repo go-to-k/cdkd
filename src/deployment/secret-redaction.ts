@@ -190,6 +190,7 @@ export {
   noEchoComparison,
   PREVIOUS_NOECHO_VALUE,
 } from './secret-redaction/noecho-leaves.js';
+export { noteSubFloorNoEchoRead, subFloorLeavesOf } from './secret-redaction/sub-floor-reads.js';
 export {
   withOffTemplateEchoesMasked,
   maskOffTemplateEchoes,

@@ -4,6 +4,7 @@ import {
 } from '../../secret-redaction/recorded-secrecy.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayMasked } from '../masking-display.js';
+import { rememberLogTwin } from '../masking.js';
 import { resolveDynamicReferencesWithLogTwin } from '../dynamic-refs.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { StackState } from '../../../types/state.js';
@@ -22,10 +23,14 @@ import {
 import {
   isSecretExpressionByVerdictOrSpelling,
   isSingleDynamicReferenceToken,
+  noteSubFloorNoEchoRead,
   recordCrossStackExpression,
+  recordLogOnlyValue,
+  SECRET_MASK,
   recordFreshNoEchoValuesIn,
   recordPhysicalNameCopy,
   recoverMaskedOutput,
+  subFloorLeavesOf,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
 import { physicalIdsOf, producerStateOnce } from './producer-state.js';
@@ -86,15 +91,21 @@ export async function reresolveCrossStackValue(
             producerOutput.region,
             producerOutput.outputKey
           );
-    if (recovered !== undefined) {
+    const publicTokens = new Set(publicNoEchoTokens(resolver, context));
+    if (producerOutput !== undefined) {
+      publicTokens.add(producerOutput.stackName);
+      publicTokens.add(producerOutput.region);
+    }
+    const subFloor = recovered === undefined ? [] : subFloorLeavesOf(recovered, publicTokens);
+    // A value no needle can find is served only where its read can be positioned.
+    const positioned =
+      subFloor.length === 0 || noteSubFloorNoEchoRead(context.subFloorNoEchoReads, sourceKey);
+    if (recovered !== undefined && positioned) {
       if (context.recordedSecretValues) {
-        const publicTokens = new Set(publicNoEchoTokens(resolver, context));
-        if (producerOutput !== undefined) {
-          publicTokens.add(producerOutput.stackName);
-          publicTokens.add(producerOutput.region);
-        }
         recordFreshNoEchoValuesIn(recovered, context.recordedSecretValues, undefined, publicTokens);
+        for (const leaf of subFloor) recordLogOnlyValue(context.recordedSecretValues, leaf);
       }
+      for (const leaf of subFloor) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
       return recovered;
     }
     if (context.redactedAttributeReads !== undefined) {
