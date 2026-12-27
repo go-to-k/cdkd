@@ -10,7 +10,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-const { secretValues, FakeSecretsManagerClient, FakeStsClient } = vi.hoisted(() => {
+const { secretValues, FakeSecretsManagerClient, FakeStsClient, FakeSsmClient } = vi.hoisted(() => {
   const secretValues = new Map<string, string>();
   class FakeSecretsManagerClient {
     readonly config = { region: (): Promise<string> => Promise.resolve('us-east-1') };
@@ -34,12 +34,23 @@ const { secretValues, FakeSecretsManagerClient, FakeStsClient } = vi.hoisted(() 
     }
     destroy(): void {}
   }
-  return { secretValues, FakeSecretsManagerClient, FakeStsClient };
+  class FakeSsmClient {
+    readonly config = { region: (): Promise<string> => Promise.resolve('us-east-1') };
+    send(): Promise<unknown> {
+      return Promise.resolve({ Parameter: { Type: 'String', Value: 'pubval-1' } });
+    }
+    destroy(): void {}
+  }
+  return { secretValues, FakeSecretsManagerClient, FakeStsClient, FakeSsmClient };
 });
 
 vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => ({
   ...((await importOriginal()) as object),
   SecretsManagerClient: FakeSecretsManagerClient,
+}));
+vi.mock('@aws-sdk/client-ssm', async (importOriginal) => ({
+  ...((await importOriginal()) as object),
+  SSMClient: FakeSsmClient,
 }));
 vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
   ...((await importOriginal()) as object),
@@ -127,8 +138,21 @@ const EMBEDS: Record<string, unknown> = {
   SubVar: { 'Fn::Sub': ['p${X}', { X: { Ref: 'S' } }] },
   Join: { 'Fn::Join': ['', ['p', { Ref: 'S' }, '-z']] },
   If: { 'Fn::If': ['Always', { 'Fn::Sub': 'p${S}' }, 'other'] },
-  // Beside another region's secret, which scrub pins into a copy before resolving.
-  CrossRegion: { 'Fn::Sub': `p\${S}-{{resolve:secretsmanager:${FOREIGN_SECRET}}}` },
+  // Beside another region's secret in an untaken branch: scrub resolves a pinned copy of the node.
+  CrossRegion: {
+    'Fn::Sub': [
+      'p${S}-${Tail}',
+      {
+        Tail: {
+          'Fn::If': ['Always', 'public', `{{resolve:secretsmanager:${FOREIGN_SECRET}}}`],
+        },
+      },
+    ],
+  },
+  // Beside another region's public SSM parameter, which scrub pins too and records as no secret.
+  CrossRegionSsm: {
+    'Fn::Sub': 'p${S}-{{resolve:ssm:arn:aws:ssm:eu-west-1:111122223333:parameter/pub}}',
+  },
 };
 /** A whole `Parameters` block chosen by `Fn::If`, which names no parameter of its own. */
 const IF_BLOCK = Symbol('if-block');
@@ -233,7 +257,7 @@ async function run(value: string, embed: unknown, handOn: unknown) {
   logLines.length = 0;
   resetAccountInfoCache();
   clearRecordedSecretExpressions();
-  secretValues.set(FOREIGN_SECRET, 'zz');
+  secretValues.set(FOREIGN_SECRET, 'cross-region-secret-text');
   seedApp(value, embed, handOn);
   let error: unknown;
   try {

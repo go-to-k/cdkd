@@ -22,6 +22,10 @@ import { isReadableBag } from '../../../state/malformed-resources-bag.js';
 import { NESTED_STACK_TYPE } from './nested.js';
 import { knownExportNamesOf } from './outputs.js';
 import { pinCrossRegionSecrets } from './cross-region.js';
+import {
+  cutParametersFedBy,
+  markRowCutParameters,
+} from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 import { recordResolvedUnit } from './twin-references.js';
 import { isOutputSuppressed, RESOLVER_DISPATCH_KEYS } from './cross-stack-refusals.js';
 import {
@@ -234,6 +238,19 @@ export async function scrubStackResolvePass({
           resolvedRowProps,
           templateResource.Properties
         );
+        // A pinned copy is what resolved, so only it carries the resolver's cut notes.
+        const pinned = (resolveInput as { Parameters?: unknown } | null)?.Parameters;
+        const resolvedParameters = resolvedRowProps['Parameters'];
+        if (
+          pinned !== templateResource.Properties['Parameters'] &&
+          resolvedParameters !== null &&
+          typeof resolvedParameters === 'object'
+        ) {
+          markRowCutParameters(
+            recordedSecretValues,
+            cutParametersFedBy(pinned, Object.keys(resolvedParameters), recordedSecretValues)
+          );
+        }
       }
     }
 

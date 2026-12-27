@@ -64,7 +64,7 @@ const EMBEDS: Record<string, unknown> = {
   Number: { 'Fn::Sub': 'p${N}' },
 };
 
-/** Digits of the value's shape, so a pair's two `Number` values differ in every position. */
+/** Digits of the value, the same length, so a pair's two `Number` values differ. */
 const digitsOf = (value: string): string => [...value].map((c) => c.charCodeAt(0) % 10).join('');
 const parentParameters = (value: string) => ({ S: value, L: [value, 'tail'], N: digitsOf(value) });
 const PARENT_PARAMETERS = {
@@ -193,11 +193,11 @@ describe('a deploy prints no sub-floor NoEcho value a parent embeds in a nested 
     const handed = (await resolver.resolve(source, {
       template: PARENT,
       resources: {},
-      parameters: parentParameters('Q7-Z9'),
+      parameters: parentParameters('Q7-Z'),
       recordedSecretValues: parentBag,
     } as never)) as { Parameters: { W: unknown } };
     recordNestedStackParameterExpressions(parentBag, STACK, handed, source);
-    expect(handed.Parameters.W).toBe('pQ7-Z9');
+    expect(handed.Parameters.W).toBe('pQ7-Z');
     expect(handedOnCutParameters(parentBag)).toBeUndefined();
   });
 

@@ -69,7 +69,7 @@ const EMBEDS: Record<string, unknown> = {
   Number: { 'Fn::Sub': 'p${N}' },
 };
 
-/** Digits of the value's shape, so a pair's two `Number` values differ in every position. */
+/** Digits of the value, the same length, so a pair's two `Number` values differ. */
 const digitsOf = (value: string): string => [...value].map((c) => c.charCodeAt(0) % 10).join('');
 const parentParameters = (value: string) => ({ S: value, L: [value, 'tail'], N: digitsOf(value) });
 const PARENT_PARAMETERS = {

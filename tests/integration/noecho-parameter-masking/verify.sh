@@ -853,7 +853,7 @@ assert_cut_char_masked() { # assert_cut_char_masked <label> <log text>
   fi
   local char
   for char in q z x 7; do
-    if grep -E 'Resolved (Ref to parameter|Fn::(Select|Equals)):' <<< "${text}" | grep -qF -- "\"${char}\""; then
+    if grep -E 'Resolved (Ref to parameter|Fn::(Select|Equals)):' <<< "${text}" | grep -F -- "\"${char}\"" >/dev/null; then
       echo "FAIL: ${label}: a resolver line prints the character \"${char}\" cut from the NoEcho value (go-to-k/cdkd#9418)" >&2
       exit 1
     fi
@@ -925,7 +925,7 @@ assert_embed_masked() { # assert_embed_masked <label> <log text>
       exit 1
     fi
   done
-  # One grep: under pipefail, `grep | grep -q` exits 141 on a long log and hides the match.
+  # Not `grep | grep -q`: under pipefail, -q's early exit fails the pipe with 141 and hides the match.
   if grep -qE "Resolved .*(^|[^A-Za-z0-9])${SHORT_TOKEN}([^A-Za-z0-9]|$)" <<< "${text}"; then
     echo "FAIL: ${label}: a resolver line prints the short NoEcho value embedded in a nested parameter (go-to-k/cdkd#9462)" >&2
     exit 1
@@ -968,7 +968,7 @@ if grep -qE 'lkv[0-9]|item17|count=7,|index 17|10\.0\.0\.0/28' <<< "${DEPLOY_OUT
   grep -E 'lkv[0-9]|item17|count=7,|index 17|10\.0\.0\.0/28' <<< "${DEPLOY_OUT_P1}" | sed 's/^/    /' >&2
   exit 1
 fi
-if grep -F 'Fn::Cidr result:' <<< "${LOOKUP_LINES}" | grep -qvF 'Fn::Cidr result: ***'; then
+if grep -F 'Fn::Cidr result:' <<< "${LOOKUP_LINES}" | grep -vF 'Fn::Cidr result: ***' >/dev/null; then
   echo "FAIL: the 'Fn::Cidr result:' line prints the subnets, whose count is the piece cut from NoEchoCountToken (go-to-k/cdkd#9419)" >&2
   exit 1
 fi
@@ -1275,7 +1275,7 @@ while IFS= read -r event_key || [ -n "${event_key}" ]; do
     exit 1
   fi
   assert_no_split_piece "deployment events object ${event_key}" "$(cat "${EVENT_FILE}")"
-  if grep -F 'Failed to create SSM parameter NoEchoReject' "${EVENT_FILE}" | grep -qiE "${REJECTION_RE}"; then
+  if grep -F 'Failed to create SSM parameter NoEchoReject' "${EVENT_FILE}" | grep -iE "${REJECTION_RE}" >/dev/null; then
     echo "FAIL: deployment events object ${event_key} persists SSM's rejection text for NoEchoReject; the thrown message must name the error class only (go-to-k/cdkd#2319)" >&2
     exit 1
   fi
@@ -1396,7 +1396,7 @@ assert_noecho_rollback_kept() {
       echo "FAIL: deployment events object ${event_key} carries a NoEcho value after the Phase ${phase} rollback (issue #4043 Phase C)" >&2
       exit 1
     fi
-    if grep -F '"ROLLBACK_RESOURCE_SUCCEEDED"' "${EVENT_FILE}" | grep -qF '"NoEchoConsumer"'; then
+    if grep -F '"ROLLBACK_RESOURCE_SUCCEEDED"' "${EVENT_FILE}" | grep -F '"NoEchoConsumer"' >/dev/null; then
       reverted=$((reverted + 1))
     fi
   done <<< "${event_keys}"
@@ -1684,7 +1684,7 @@ if ! grep -qF -- 'is a create-only property fed by a NoEcho parameter' ../../../
   echo "FAIL: sentinel: the built binary no longer carries the create-only NoEcho warning this phase greps for -- its wording drifted, so the negative check below is vacuous" >&2
   exit 1
 fi
-if grep -F 'NoEchoRenamed.TopicName' <<< "${DEPLOY_OUT_P3B}" | grep -qF -- '--recreate-via'; then
+if grep -F 'NoEchoRenamed.TopicName' <<< "${DEPLOY_OUT_P3B}" | grep -F -- '--recreate-via' >/dev/null; then
   echo "FAIL: the Phase 3b deploy warned that NoEchoRenamed.TopicName cannot be confirmed -- the readback of an unchanged name did not hold (issue #4043)" >&2
   diag_output "$(grep -F 'NoEchoRenamed' <<< "${DEPLOY_OUT_P3B}" || true)"
   exit 1
@@ -2349,7 +2349,7 @@ if [[ "${DESTROY_OUT_P5}" == *"${TOKEN}"* ]] || [[ "${DESTROY_OUT_P5}" == *"${ST
 fi
 assert_no_split_piece "the Phase 5 destroy output" "${DESTROY_OUT_P5}"
 if grep -qE "(^|[^A-Za-z0-9])${SHORT_TOKEN}([^A-Za-z0-9]|$)" <<< "${DESTROY_OUT_P5}"; then
-  echo "FAIL: the Phase 5 destroy prints the short NoEcho value, which the parent embeds in SplitChild's EmbedIn (go-to-k/cdkd#9462)" >&2
+  echo "FAIL: the Phase 5 destroy prints the short NoEcho value NoEchoShortToken (read by NoEchoShortAliasProbe, NoEchoWitnessTopic and SplitChild's EmbedIn; go-to-k/cdkd#9462)" >&2
   exit 1
 fi
 echo "    OK: the destroy withholds the value-named topic of a pre-v11 plaintext record"
