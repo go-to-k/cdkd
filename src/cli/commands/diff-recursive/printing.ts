@@ -15,7 +15,8 @@ import {
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
 import { isSecretBearingReferenceString } from '../../../deployment/no-change-outputs-merge.js';
-import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { isMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { mayHoldMask } from '../../../deployment/secret-redaction/user-asterisks.js';
 import type { MaskerFn } from '../../../provisioning/masked-retry-logger.js';
 import { credentialAttributeLeavesOfState } from '../../../provisioning/secret-physical-id.js';
 import type { SecretTokensByParameter } from './types.js';
@@ -186,7 +187,8 @@ export function holdsSecret(
 ): boolean {
   if (typeof value === 'string') {
     return (
-      mentionsMask(value) ||
+      isMaskLeaf(value) ||
+      mayHoldMask(value) ||
       isSecretBearingReferenceString(value) ||
       dynamicReferenceTokens(value).some((token) => secretTokens.has(token))
     );

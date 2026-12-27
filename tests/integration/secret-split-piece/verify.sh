@@ -74,6 +74,7 @@ cleanup() {
   done
   for name in "${PREFIX}/plain" "${PREFIX}/reader" "${PREFIX}/same-plain" \
     "${PREFIX}/moved/piece" "${PREFIX}/moved/whole" "${PREFIX}/moved/in-place" \
+    "${PREFIX}/moved/note" "${PREFIX}/moved/note-reader" \
     "${PREFIX}/moved/derived" "${PREFIX}/moved/by-${MOVED_1}" "${PREFIX}/moved/by-${MOVED_2}" \
     "${WHOLE}" "${FIRST}" "${UNCUT}"; do
     aws ssm delete-parameter --name "${name}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -297,6 +298,7 @@ assert_readers_unsent() { # assert_readers_unsent <phase>
   expect_parameter "$1" "InPlace" "${MOVED}/in-place" Value "${MOVED_1}"
   expect_parameter "$1" "Derived" "${MOVED}/derived" Value "${MOVED_1}"
   expect_parameter "$1" "CreateOnly" "${MOVED}/by-${MOVED_1}" LastModifiedDate "${BY_NAME_MODIFIED}"
+  expect_parameter "$1" "NoteReader" "${MOVED}/note-reader" Version 1
 }
 assert_moved_state() { # assert_moved_state <phase>: the physical id of CreateOnly is its name
   local state kept
@@ -318,6 +320,7 @@ run_cdkd "the producer deploy" deploy "${PRODUCER}" --exclusively --yes
 run_cdkd "the consumer deploy" deploy "${CONSUMER}" --exclusively --yes
 expect_parameter "Phase 5" "InPlace" "${MOVED}/in-place" Value "${MOVED_1}"
 expect_parameter "Phase 5" "Derived" "${MOVED}/derived" Value "${MOVED_1}"
+expect_parameter "Phase 5" "NoteReader" "${MOVED}/note-reader" Value "*** do not edit ***"
 assert_moved_state "Phase 5"
 MOVED_VERSIONS="$(moved_versions)"
 BY_NAME_MODIFIED="$(aws ssm get-parameter --name "${MOVED}/by-${MOVED_1}" --region "${REGION}" \
@@ -387,7 +390,7 @@ for stack in "${CONSUMER}" "${PRODUCER}" "${STACK}"; do
 done
 for name in "${PREFIX}/plain" "${PREFIX}/reader" "${PREFIX}/same-plain" "${FIRST}" "${UNCUT}" \
   "${MOVED}/piece" "${MOVED}/whole" "${MOVED}/in-place" "${MOVED}/derived" "${MOVED}/by-${MOVED_1}" \
-  "${MOVED}/by-${MOVED_2}"; do
+  "${MOVED}/by-${MOVED_2}" "${MOVED}/note" "${MOVED}/note-reader"; do
   assert_gone "a parameter still exists after destroy" aws ssm get-parameter --name "${name}" --region "${REGION}"
 done
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

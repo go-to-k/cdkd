@@ -1,3 +1,4 @@
+import { openHiddenReads } from '../../intrinsic-resolver/hidden-reads.js';
 import { refuseSecretsHeldForCustomResources } from '../../unsent-reference-heal.js';
 import {
   mentionsDynamicReference,
@@ -583,6 +584,11 @@ async function refuseInUseExportChanges(
         owners
       ),
     givesSameText: (now, held) => givesSameText(engine.resolver, now, held, diffResolverContext),
+    readsHidden: async (value) => {
+      const reads = openHiddenReads(diffResolverContext);
+      const text = await engine.resolver.resolve(value, reads.context).catch(() => undefined);
+      return text === undefined || reads.isHidden(value, JSON.stringify(text));
+    },
     unproven: (name, why) => {
       if (why === 'unread') {
         engine.logger.warn(

@@ -40,7 +40,8 @@ const isOwnText = (source: unknown): source is string =>
 
 /** Whether nothing in the child `template`, or in what its parent passes, may be hidden. */
 export const readsNothingHidden = (template: unknown, passed: unknown): boolean =>
-  !/\{\{resolve:|"NoEcho"|"Custom::|CustomResource"|"Fn::(ImportValue|GetStackOutput)"|"AWS::CloudFormation::Stack"/.test(
+  !valueMentionsDynamicReference(template) &&
+  !/"NoEcho"|"Custom::|CustomResource"|"Fn::(ImportValue|GetStackOutput)"|"AWS::CloudFormation::Stack"/.test(
     JSON.stringify(template)
   ) &&
   !mentionsMask(passed) &&

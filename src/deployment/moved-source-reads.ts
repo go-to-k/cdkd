@@ -683,9 +683,10 @@ function cutResult(parts: Parts): { parts: Parts; skipped: string } {
     const before = [...Array(index).keys()].map((at) => [...cutParts(of, delimiter, at)!]);
     const from = before.findIndex(holdsSecretPart);
     if (from >= 0) {
-      // A secret shifts no text that stands before it.
+      // A secret shifts no text that stands before it, but may complete a longer delimiter with it.
       const [first, ...after] = before.slice(from);
-      skipped.push([first!.slice(isText(first![0]) ? 1 : 0), ...after]);
+      const shown = delimiter.length === 1 && isText(first![0]) ? 1 : 0;
+      skipped.push([first!.slice(shown), ...after]);
     }
     return [...piece];
   };

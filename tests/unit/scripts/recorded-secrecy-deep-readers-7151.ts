@@ -20,7 +20,35 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
-  'src/deployment/deploy-engine/update/create-only-moves.ts#followsItsReads#mentionsMask(recorded)': {
+  'src/analyzer/diff-calculator/unread-pieces.ts#heldAt#isMaskLeaf(recorded)': {
+    count: 1,
+    why: 'a hit looks for the recorded source of the position; without one the change stays listed',
+  },
+  'src/deployment/rollback-executor/replay-props.ts#keepsHiddenText#mentionsMask(value)': {
+    count: 1,
+    why: 'a hit refuses to replay a recorded text whose hidden part was not built again',
+  },
+  'src/deployment/secret-redaction/user-asterisks.ts#mayHoldMask#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'a hit hides the text of an output from another stack unless its producer records it as its own',
+  },
+  'src/deployment/secret-redaction/user-asterisks.ts#mayHoldMask#mentionsMask(value)': {
+    count: 1,
+    why: 'a hit hides the text of an output from another stack unless its producer records it as its own',
+  },
+  'src/deployment/secret-redaction/user-asterisks.ts#readsNothingHidden#mentionsMask(passed)': {
+    count: 1,
+    why: 'a hit reads the state of the child instead of trusting its template',
+  },
+  'src/deployment/secret-redaction/user-asterisks.ts#readsNothingHidden#valueMentionsDynamicReference(passed)': {
+    count: 1,
+    why: 'a hit reads the state of the child instead of trusting its template',
+  },
+  'src/deployment/secret-redaction/user-asterisks.ts#hidesOutputText#holdsMaskLeaf(value)': {
+    count: 1,
+    why: 'a hit hides the text of an output from another stack unless its producer records it as its own',
+  },
+  'src/deployment/deploy-engine/update/create-only-moves.ts#followsItsReads#holdsMaskLeaf(recorded)': {
     count: 1,
     why: 'a hit follows what the property reads: the replacement needs a proven move, else the property is kept with a warning',
   },
@@ -56,17 +84,9 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a hit records what the masked value is built from beside it; it never unmasks',
   },
-  'src/deployment/rollback-executor/replay-props.ts#hidesTextInside#mentionsMask(text)': {
-    count: 1,
-    why: 'a hit refuses to send a mask that stands inside longer text',
-  },
   'src/deployment/rollback-executor/replay-props.ts#hidesTextInside#holdsMaskLeaf(text)': {
     count: 1,
     why: 'a whole mask is left to the refusal that names its causes',
-  },
-  'src/deployment/intrinsic-resolver/getatt/secrecy.ts#noteAttributeSecrecy#mentionsMask(value)': {
-    count: 1,
-    why: 'a hit lists the read of a nested output as redacted, and its reader is refused by name',
   },
   'src/deployment/rollback-executor/replay-props.ts#walk#mentionsMask(v)': {
     count: 1,
@@ -989,7 +1009,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a hit on the property masks the attribute read from AWS before it is recorded; it never unmasks',
   },
-  'src/deployment/secret-redaction/repeated-property.ts#withOtherSecretsMasked#mentionsMask(held)': {
+  'src/deployment/secret-redaction/repeated-property.ts#withOtherSecretsMasked#holdsMaskLeaf(held)': {
     count: 1,
     why: 'a hit keeps the attribute as it is held, which is already a mask or a reference; it never unmasks',
   },
@@ -997,7 +1017,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'a hit keeps the attribute as it is held, which is already a mask or a reference; it never unmasks',
   },
-  "src/deployment/secret-redaction/repeated-property.ts#builtFromSecretReference#mentionsMask(held)": {
+  "src/deployment/secret-redaction/repeated-property.ts#builtFromSecretReference#holdsMaskLeaf(held)": {
     count: 1,
     why: "go-to-k/cdkd#9160: a hit hides an attribute an older cdkd recorded in the clear from the diff phase's lines",
   },

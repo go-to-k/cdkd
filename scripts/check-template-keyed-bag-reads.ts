@@ -67,6 +67,7 @@ export const SCANNED_FILES: readonly string[] = [
   'src/deployment/intrinsic-resolver/stack-id-arn.ts',
   'src/deployment/intrinsic-resolver/pseudo-parameter-values.ts',
   'src/deployment/intrinsic-resolver/condition-section-refusals.ts',
+  'src/deployment/intrinsic-resolver/hidden-reads.ts',
   'src/analyzer/template-parser.ts',
 ];
 

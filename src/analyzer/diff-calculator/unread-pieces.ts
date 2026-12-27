@@ -221,9 +221,16 @@ export function withPublicPieces(
     ]);
     return Array.isArray(value) ? entries.map(([, item]) => item) : Object.fromEntries(entries);
   };
+  const isUnsourced = (recorded: unknown, path: readonly string[]): boolean => {
+    if (isMaskLeaf(recorded)) return heldAt(recorded, path) === undefined;
+    if (recorded === null || typeof recorded !== 'object') return false;
+    return Object.entries(recorded).some(([name, item]) => isUnsourced(item, [...path, name]));
+  };
   const out = { ...desired };
   for (const [key, value] of Object.entries(desired)) {
     if (!holdsSplit(value) || !Object.hasOwn(record.properties ?? {}, key)) continue;
+    // Where nothing says what a mask hides, the texts beside it keep the doubt.
+    if (isUnsourced(record.properties[key], ['properties', key])) continue;
     const taken = takenFnIfArms(value, conditions ?? {});
     const settled = settle(taken, record.properties[key], ['properties', key]);
     if (JSON.stringify(settled) !== JSON.stringify(taken)) out[key] = settled;

@@ -322,8 +322,12 @@ describe('an export of an older cdkd that no longer says what it holds', () => {
 describe('a piece after a secret that may hold the delimiter', () => {
   const secret = { ref: REF, version: '1' };
   const third = (first: string) => [{ cut: ['@', 2] as [string, number], of: [first, secret, '@host'] }];
-  it('is not known to stand where the text before the secret moved', () => {
+  it('stands where the text before the secret moved, unless the count of the cuts may move', () => {
     expect(partsMove(third('a@'), third('a@'))).toBe('same');
-    expect(partsMove(third('b@'), third('a@'))).toBe('unknown');
+    expect(partsMove(third('b@'), third('a@'))).toBe('same');
+    expect(partsMove(third('a@b@'), third('a@'))).not.toBe('same');
+    const second = (first: string) => [{ cut: ['ab', 1] as [string, number], of: [first, secret, 'abhost'] }];
+    expect(partsMove(second('x'), second('x'))).toBe('same');
+    expect(partsMove(second('xa'), second('x'))).toBe('unknown');
   });
 });

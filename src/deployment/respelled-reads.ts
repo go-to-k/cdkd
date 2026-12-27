@@ -244,10 +244,18 @@ async function compare(
     safeMsg`${logicalId}: ${key} reads a value that holds a secret. An older cdkd recorded the value itself, and ${unread} cannot be read any more, so it is treated as unchanged and not sent. To send the value of today, ${wayOut}.`
   );
   const record = input.resources[logicalId]!;
+  // A record hides a text as a whole; one that did not change is the user's own.
+  const masked = eachText(shown, (text, path) => {
+    const held = path.reduce<unknown>(
+      (at, name) => (at as Record<string, unknown>)?.[name],
+      stored
+    );
+    return mentionsMask(text) && text !== held ? SECRET_MASK : text;
+  });
   const spelled = {
     ...record,
     ...withoutCopiesOf(record, stored),
-    properties: { ...record.properties, [key]: shown },
+    properties: { ...record.properties, [key]: masked },
   } as ResourceState;
   const next = mentionsMask(shown)
     ? ((await input.recorded?.(spelled, logicalId, key)) ?? spelled)
@@ -255,7 +263,7 @@ async function compare(
   // With what the producer names, the next deploy compares versions. Without it a mark keeps the
   // doubt: the record no longer shows the value sent.
   input.resources[logicalId] =
-    built !== undefined && shown === SECRET_MASK
+    built !== undefined && masked === SECRET_MASK
       ? withPropertySource(next, key, [...built])
       : withSecretResends(next, new Map([[key, { move: 'unknown' }]]));
   return 'same';

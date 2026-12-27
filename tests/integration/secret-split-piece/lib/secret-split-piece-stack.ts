@@ -70,7 +70,8 @@ export class MovedSecretProducerStack extends cdk.Stack {
     ).unsafeUnwrap();
     // A new description sends each parameter again, with the version of the secret of that day.
     const description = process.env.CDKD_TEST_PRODUCER_TEXT ?? 'first';
-    const sources = { Piece: firstOf(secret), Whole: secret };
+    // The asterisks are the text itself, beside values that cdkd stores as the same asterisks.
+    const sources = { Piece: firstOf(secret), Whole: secret, Note: '*** do not edit ***' };
     for (const [name, value] of Object.entries(sources)) {
       const source = parameterIn(this, name, {
         name: `${movedPrefix()}/${name.toLowerCase()}`,
@@ -92,6 +93,10 @@ export class MovedSecretConsumerStack extends cdk.Stack {
     parameterIn(this, 'Derived', {
       name: `${movedPrefix()}/derived`,
       value: firstOf(read('WholeOut')),
+    });
+    parameterIn(this, 'NoteReader', {
+      name: `${movedPrefix()}/note-reader`,
+      value: read('NoteOut'),
     });
     // The name is create-only.
     if (process.env.CDKD_TEST_NAMED !== 'false') {

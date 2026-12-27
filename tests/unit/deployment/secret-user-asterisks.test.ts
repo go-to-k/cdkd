@@ -178,6 +178,33 @@ for (const [beside, more] of Object.entries(BESIDE)) {
   });
 }
 
+describe('an export of the user\'s own asterisks that a stack imports', () => {
+  const cuts: Record<string, (value: unknown) => unknown> = {
+    whole: (value) => value,
+    second: (value) => cut(1, '@', value),
+    joined: (value) => join('x', cut(1, '@', value)),
+  };
+  for (const [name, of] of Object.entries(cuts)) {
+    it(`${name}: another change deploys, and a moved text is refused`, async () => {
+      for (const more of Object.values(BESIDE)) {
+        for (const spelled of [false, true]) {
+          const h = harness();
+          const producer = (text: string, Description: string): Template => ({
+            Resources: { P: parameter(text, { Description }), ...more },
+            Outputs: { O: { Value: of(spelled ? text : read('P', 'Value')), Export: { Name: 'o' } } },
+          });
+          const consumer = { Resources: { R: parameter({ 'Fn::ImportValue': 'o' }) } };
+          expect(await deploy(h, 'q', producer('*** a@b ***', 'a'))).toBe('');
+          expect(await deploy(h, 'c', consumer)).toBe('');
+          expect(await deploy(h, 'q', producer('*** a@b ***', 'b'))).toBe('');
+          expect(await deploy(h, 'q', producer('*** a@c ***', 'b'))).toContain('exports');
+          expect(h.sent).toEqual([]);
+        }
+      }
+    });
+  }
+});
+
 describe('the text of an output that holds the mask', () => {
   const resources = (value: string) => ({
     P: { physicalId: 'p', resourceType: 'T', properties: {}, attributes: { Value: value } },

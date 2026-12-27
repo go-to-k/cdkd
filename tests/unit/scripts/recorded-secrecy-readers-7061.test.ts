@@ -1227,15 +1227,31 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a hit also counts the move for readers an earlier run missed, so more of them are sent; it never unmasks',
   },
-  'src/deployment/deploy-engine/state-persist.ts#newlyHidden#mentionsMask(record.properties?.[key])': {
+  'src/analyzer/diff-calculator/unread-pieces.ts#isUnsourced#isMaskLeaf(recorded)': {
+    count: 1,
+    why: 'a hit without a recorded source leaves the property to the comparison as a whole',
+  },
+  'src/deployment/intrinsic-resolver/hidden-reads.ts#openHiddenReads#holdsMaskLeaf(record.properties)': {
+    count: 1,
+    why: 'a hit treats the mask in a resolved text as hidden by cdkd',
+  },
+  'src/deployment/secret-redaction/user-asterisks.ts#holdsHiddenValue#holdsMaskLeaf(record?.attributes)': {
+    count: 1,
+    why: 'a hit hides the text of an output from another stack unless its producer records it as its own',
+  },
+  'src/deployment/secret-redaction/user-asterisks.ts#holdsHiddenValue#holdsMaskLeaf(record?.properties)': {
+    count: 1,
+    why: 'a hit hides the text of an output from another stack unless its producer records it as its own',
+  },
+  'src/deployment/deploy-engine/state-persist.ts#newlyHidden#holdsMaskLeaf(record.properties?.[key])': {
     count: 1,
     why: 'asks whether this save is the one that hides the value: a key already masked gets no new mark; it never unmasks',
   },
-  'src/deployment/deploy-engine/state-persist.ts#newlyHidden#mentionsMask(stored.properties?.[key])': {
+  'src/deployment/deploy-engine/state-persist.ts#newlyHidden#holdsMaskLeaf(stored.properties?.[key])': {
     count: 1,
     why: 'a hit marks a key that nothing can rebuild for the next deploy; it never unmasks',
   },
-  'src/deployment/deploy-engine/state-persist.ts#redactStateForPersist#mentionsMask(kept.properties?.[key])': {
+  'src/deployment/deploy-engine/state-persist.ts#redactStateForPersist#holdsMaskLeaf(kept.properties?.[key])': {
     count: 1,
     why: 'a hit keeps the mark of a create-only property left as AWS holds it; it never unmasks',
   },
@@ -1243,7 +1259,7 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a miss names a key that is masked now and was recorded in the clear, whose fingerprint is then stamped; no value is written',
   },
-  'src/deployment/deploy-engine/update/resolve-inputs.ts#clearCopyVerdict#mentionsMask(record.properties?.[key])': {
+  'src/deployment/deploy-engine/update/resolve-inputs.ts#clearCopyVerdict#holdsMaskLeaf(record.properties?.[key])': {
     count: 1,
     why: 'a hit compares the value with the clear copy an older cdkd left in an attribute; it decides what is sent and stores nothing',
   },
@@ -1251,7 +1267,7 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'a hit compares the recorded secret versions, so a key at another version is sent; it never unmasks',
   },
-  'src/deployment/respelled-reads.ts#healOnce#mentionsMask(stored)': {
+  'src/deployment/respelled-reads.ts#healOnce#holdsMaskLeaf(stored)': {
     count: 1,
     why: 'a hit takes the spelling of a producer that shows a reference, only where the versions are proven equal; no value is written',
   },
@@ -1287,7 +1303,7 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "go-to-k/cdkd#9160: a hit masks the reader of a value read from AWS, or in the diff phase serves the stored form; it never unmasks",
   },
-  "src/deployment/secret-redaction/repeated-property.ts#withoutRepeatedSecrets#mentionsMask(held)": {
+  "src/deployment/secret-redaction/repeated-property.ts#withoutRepeatedSecrets#holdsMaskLeaf(held)": {
     count: 1,
     why: "go-to-k/cdkd#9160: a hit keeps a value read from AWS out of the record, so the next deploy reads it again",
   },

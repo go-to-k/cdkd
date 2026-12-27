@@ -105,6 +105,7 @@ export async function findAffectedExports({
   unmoved,
   sentTexts,
   givesSameText,
+  readsHidden,
   unproven,
 }: {
   template: CloudFormationTemplate;
@@ -128,6 +129,8 @@ export async function findAffectedExports({
     now: readonly MaskedSource[],
     held: readonly MaskedSource[]
   ) => Promise<boolean | undefined>;
+  /** Whether a mask in what `value` gives is cdkd's, not text the user wrote. */
+  readsHidden?: (value: unknown) => Promise<boolean>;
   /** Told of each export that nothing proves unmoved: one in the clear, or a piece of a secret. */
   unproven?: (exportName: string, why: 'clear' | 'unread') => void;
 }): Promise<AffectedExport[]> {
@@ -183,7 +186,8 @@ export async function findAffectedExports({
           | undefined,
       isHiddenUnsourced(currentState, exportName),
       sentTexts,
-      givesSameText
+      givesSameText,
+      readsHidden
     );
     if (compared.unproven) unproven?.(exportName, compared.unproven);
     if (verdict !== 'changed') {
@@ -240,7 +244,8 @@ async function valueMayChange(
   /** Published as `***` with nothing that says what it is built from. */
   hidden: boolean,
   sentTexts: Parameters<typeof findAffectedExports>[0]['sentTexts'],
-  givesSameText: Parameters<typeof findAffectedExports>[0]['givesSameText']
+  givesSameText: Parameters<typeof findAffectedExports>[0]['givesSameText'],
+  readsHidden: Parameters<typeof findAffectedExports>[0]['readsHidden']
 ): Promise<'changed' | 'deferred' | 'unchanged'> {
   let touchesChangedResource = false;
   let readsUpdatedCustomResource = false;
@@ -346,7 +351,8 @@ async function valueMayChange(
   } catch {
     desired = undefined;
   }
-  if (hidesPublished(desired, publishedValue, read)) {
+  const masked = mentionsMask(desired) && (await readsHidden?.(output.Value)) !== false;
+  if (hidesPublished(desired, masked, publishedValue, read)) {
     // Public text beside a secret, judged like any text that the records show.
     const inputs = { records: resources ?? {} };
     const built = builtParts(read, inputs);
@@ -383,7 +389,7 @@ async function valueMayChange(
     }
   }
   // The cut of a mask says nothing about a value that an older cdkd published in the clear.
-  if (desired === undefined || (mentionsMask(desired) && cutsPastTheFirst(read)))
+  if (desired === undefined || (masked && cutsPastTheFirst(read)))
     return touchesChangedResource ? 'changed' : 'unchanged';
   if (onlyTheMaskMoved(desired, publishedValue, legacyPlaintexts)) return 'unchanged';
   for (const logicalId of anomalyDetectorReads) {
@@ -400,12 +406,17 @@ async function valueMayChange(
 }
 
 /** Whether `published` may be the text that `desired` hides: an older cdkd showed it. */
-function hidesPublished(desired: unknown, published: unknown, read: unknown): boolean {
+function hidesPublished(
+  desired: unknown,
+  masked: boolean,
+  published: unknown,
+  read: unknown
+): boolean {
   if (typeof published !== 'string' || mentionsMask(published)) return false;
   if (valueMentionsDynamicReference(published)) return false;
   if (desired === undefined) return true;
   if (typeof desired !== 'string') return valueMentionsDynamicReference(desired);
-  if (!mentionsMask(desired) && !valueMentionsDynamicReference(desired)) return false;
+  if (!masked && !valueMentionsDynamicReference(desired)) return false;
   if (cutsPastTheFirst(read)) return true;
   const hidden = [...referenceTokensIn(desired)].reduce(
     (text, token) => text.split(token).join(SECRET_MASK),
