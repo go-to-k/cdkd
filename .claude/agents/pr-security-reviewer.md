@@ -100,8 +100,8 @@ command, a template, or a query.
   smell IS the security defect, flag it.
 - Documentation prose.
 - **SECURITY.md's out-of-scope list**, all of it: a printed value that would run
-  if pasted into a shell, a value the AWS console already shows in the clear, a
-  template CloudFormation cannot deploy or no real app has a reason for. Raise
+  if pasted into a shell, a name built from a secret, a value read back from a
+  place the AWS console shows in the clear, a template CloudFormation cannot deploy or no real app has a reason for. Raise
   none, at any severity; the rest of your focus list stands.
 
 ## Report format

@@ -191,13 +191,14 @@ report it, never destroy or delete it.
 filed** (#9185; the policy is
 [What cdkd does not address](../../../docs/cloudformation-compatibility.md#what-cdkd-does-not-address)):
 1. Does CloudFormation deploy the same template? Deploy it there and put the
-   result in the issue. A shape it refuses or resolves another way is not a
-   bug of the values cdkd stores or compares for it. A run over fake clients
-   does not answer this.
+   result in the issue; a run over fake clients does not answer this. For a
+   failed deploy or a rollback, ask it of the template without the failure
+   you injected.
 2. Would a real app do this? Name the reason someone writes it. A combination
    invented to reach a code path is not one.
-3. For an exposure: is the value hidden in the AWS console? One the console
-   shows in the clear is not exposed by cdkd.
+3. For an exposure: is it still a secret where cdkd took it from? A name, or a
+   value read back from a place the console shows in the clear, is not. One
+   the template passes by reference or `NoEcho` is, wherever it is used.
 
 **Always file a GitHub issue for every confirmed bug**, even when fixing it in
 the same session, and close it from the PR (`Closes #<n>`). The body carries

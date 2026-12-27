@@ -82,7 +82,7 @@ gh issue view <hit> --json body -q .body > "$U" \
 CI scan reads a `Severity:` key as the UMBRELLA's.
 
 On a MISS, apply hunt-bugs §6's three questions (CloudFormation deploys it, a
-real app does it, the console hides it), to a reviewer's finding too. Then
+real app does it, it is still a secret), to a reviewer's finding too. Then
 resolve its PREMISE (`triage.md` §3: read the code it calls a
 hole, a reviewer's or diagnosis subagent's too, #6175, #9350; a Cloud Control gap needs `describe-type --query
 ProvisioningType` not `NON_PROVISIONABLE` (no record, #7394)), then file it:

@@ -87,8 +87,9 @@ Out of scope:
   remain welcome.
 - **A secret read back from a place where AWS shows it in the clear**, such as
   a `String` SSM parameter, whose value the SSM console displays. This does not
-  cover the `properties` of the resource the secret was written to, where the
-  reference stays as written.
+  cover the resource the secret was written to: its `properties` hold the
+  reference, or `***` for a `NoEcho` value, and the secret reaching state, a
+  log or an event from there remains in scope.
 - **A template CloudFormation cannot deploy, or a use no real app has a reason
   for.** See
   [What cdkd does not address](docs/cloudformation-compatibility.md#what-cdkd-does-not-address).
