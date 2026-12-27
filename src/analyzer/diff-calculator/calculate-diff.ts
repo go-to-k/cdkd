@@ -47,6 +47,7 @@ import { displayStackName, safeMsg } from '../../utils/display-safe.js';
 import type { LockRecoveryContext } from '../../state/lock-contention-message.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
+import { withoutChildRecordMark } from '../../state/nested-child-record.js';
 import type { ReadProvenanceSources } from '../read-provenance-promotion.js';
 import { DiffCalculator } from '../diff-calculator.js';
 import { wouldReturnToSdkProvider } from '../../provisioning/provider-registry.js';
@@ -215,9 +216,15 @@ export async function calculateDiff(
       const incomplete = new Set<string>();
       const unmovedKeys = unmovedMaskedTextKeys(currentResource, rawDesiredProps);
       const recordedForCompare = (
-        await convertScalars(desiredResource.Type, currentResource.properties, {
-          ...(scalarConversion?.secretCorpora && { secretCorpora: scalarConversion.secretCorpora }),
-        })
+        await convertScalars(
+          desiredResource.Type,
+          withoutChildRecordMark(currentResource.resourceType, currentResource.properties),
+          {
+            ...(scalarConversion?.secretCorpora && {
+              secretCorpora: scalarConversion.secretCorpora,
+            }),
+          }
+        )
       ).properties;
       const sdkRouted = currentResource.provisionedBy !== 'cc-api';
       const sidesOf = async (resolvedProps: Record<string, unknown>) => {

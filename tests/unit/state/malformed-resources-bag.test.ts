@@ -6055,7 +6055,7 @@ describe('a file hosting BOTH a read-only view and a writer refuses per FLOW', (
     const selectorAt = src.indexOf('if (options.accept) {');
     expect(selectorAt, 'the writers are no longer selected by options.accept').toBeGreaterThan(-1);
     const acceptAt = src.indexOf('await runAccept(');
-    const revertAt = src.indexOf('await runRevert(');
+    const revertAt = src.indexOf('await revertAndMarkParents(');
     const selectorClose = matchingCloseBrace(src, src.indexOf('{', selectorAt));
     expect(src.slice(selectorClose - 1).startsWith('} else {'), 'the writer selector lost its else').toBe(
       true
@@ -6063,8 +6063,8 @@ describe('a file hosting BOTH a read-only view and a writer refuses per FLOW', (
     const acceptArm = src.slice(selectorAt, selectorClose - 1);
     const revertArm = src.slice(selectorClose - 1, matchingCloseBrace(src, src.indexOf('{', selectorClose - 1)));
     expect(acceptArm, 'runAccept left the accept arm').toContain('await runAccept(');
-    expect(acceptArm, 'runRevert leaked into the accept arm').not.toContain('await runRevert(');
-    expect(revertArm, 'runRevert left the else arm').toContain('await runRevert(');
+    expect(acceptArm, 'runRevert leaked into the accept arm').not.toContain('await revertAndMarkParents(');
+    expect(revertArm, 'runRevert left the else arm').toContain('await revertAndMarkParents(');
     expect(revertArm, 'runAccept leaked into the else arm').not.toContain('await runAccept(');
     expect(src.match(/await runAccept\(/g) ?? []).toHaveLength(1);
     expect(src.match(/await runRevert\(/g) ?? []).toHaveLength(1);

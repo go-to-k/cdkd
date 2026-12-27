@@ -64,6 +64,7 @@ import {
   provesEchoChangeAt,
 } from '../noecho.js';
 import { unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
+import { withoutChildRecordMark } from '../../../state/nested-child-record.js';
 import {
   scalarLeavesOf,
   recordPreviousNoEchoLeaves,
@@ -89,7 +90,7 @@ export async function compareWithRecord(
     renderer,
     currentResource,
     desiredProps,
-    currentProps,
+    currentProps: storedProps,
     updateSecrets,
     resolvedProps,
     noEchoSources,
@@ -146,7 +147,7 @@ export async function compareWithRecord(
       ? []
       : embeddedPhysicalNameRewrites(updateSecrets, recordOwnSecrets)),
   ];
-  const repairable = [currentProps, currentResource.properties].filter(
+  const repairable = [storedProps, currentResource.properties].filter(
     (bag): bag is Record<string, unknown> => bag !== null && typeof bag === 'object'
   );
   const repairedKeys = new Set<string>();
@@ -275,6 +276,7 @@ export async function compareWithRecord(
       : desiredForSkipCheck;
   const allowedForRecord = allowedSdkUnwired ?? new Set<string>();
   const createOnlyEvidence = acceptedCreateOnlyDropsOf(currentResource);
+  const currentProps = withoutChildRecordMark(resourceType, storedProps);
   const currentPropsConverted = (
     await convertScalars(resourceType, currentProps, {
       secretCorpora: deploySecretCorpora(engine, updateSecrets),

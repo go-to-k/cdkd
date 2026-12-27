@@ -5,6 +5,7 @@ import { secretNamedAttributeNamesOf } from '../../../deployment/secret-name-nee
 import { recordReferenceProvenanceEntry } from '../../../deployment/secret-redaction/reference-provenance.js';
 import { outputReferenceProvenanceOf } from '../../../deployment/reference-provenance-record.js';
 import { refuseMalformedNestedChildOutputs } from '../../../state/malformed-resources-bag.js';
+import { recordHoldsUnsentWork } from '../../../state/nested-child-record.js';
 import type { NestedStackProviderContext } from '../../nested-stack-context.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
@@ -42,6 +43,7 @@ export async function readChildOutputsAsAttributes(
   attributes: Record<string, unknown>;
   noEchoAttributeNames: string[];
   secretNamedAttributeNames: string[];
+  holdsUnsentWork: boolean;
 }> {
   const childStateData = await ctx.stateBackend.getState(childStackName, childRegion, {
     readOnly: true,
@@ -103,7 +105,12 @@ export async function readChildOutputsAsAttributes(
     if (!secretNamedAttributeNames.includes(name)) secretNamedAttributeNames.push(name);
   }
   secretNamedAttributeNames.sort();
-  return { attributes, noEchoAttributeNames, secretNamedAttributeNames };
+  return {
+    attributes,
+    noEchoAttributeNames,
+    secretNamedAttributeNames,
+    holdsUnsentWork: recordHoldsUnsentWork(childStateData.state),
+  };
 }
 
 export function outputAttributeName(this: NestedStackProvider, outputKey: string): string {

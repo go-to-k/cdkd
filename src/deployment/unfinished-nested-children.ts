@@ -6,6 +6,7 @@ import {
   isSegmentSupersededBySuccess,
   supersededJournalSegmentsOf,
 } from '../types/state/superseded-journal-segments.js';
+import { isMarkedChildRow, withoutChildRecordMark } from '../state/nested-child-record.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { pasteableCommand } from '../utils/pasteable-command.js';
 import { nestedChildStackName, NESTED_PENDING_PARENT_REASON } from './nested-child-journal.js';
@@ -27,7 +28,8 @@ type Runs = ReadonlySet<string> | 'any';
 
 /**
  * The recorded nested stacks whose own update an earlier deploy left unfinished. A failed update
- * never reaches the parent's record, so the parent's diff cannot see it. Reads a child's journal
+ * never reaches the parent's record, so the parent's diff cannot see it; a row marked for a change
+ * of the child's own record is one too. Reads a child's journal
  * only when the parent's journal names that child, or cannot be read (`null`).
  */
 export async function unfinishedNestedChildren(args: {
@@ -39,13 +41,15 @@ export async function unfinishedNestedChildren(args: {
   loadJournal: JournalReader;
 }): Promise<ReadonlySet<string>> {
   const { state, template, stackName, region, loadJournal } = args;
-  const unfinished = new Set<string>();
+  const rows = declaredNestedRows(state, template);
+  const unfinished = new Set(rows.filter(([, row]) => isMarkedChildRow(row)).map(([id]) => id));
   if (args.segments === undefined || args.segments?.length === 0) return unfinished;
   const segments = walkable(args.segments);
   const stamp = supersededJournalSegmentsOf(state);
   const open = segments?.filter((s) => !isSegmentSupersededBySuccess(stamp, s));
   await Promise.all(
-    declaredNestedRows(state, template).map(async ([logicalId, record]) => {
+    rows.map(async ([logicalId, record]) => {
+      if (unfinished.has(logicalId)) return;
       const child = nestedChildStackName(stackName, logicalId);
       const left =
         open === undefined
@@ -103,7 +107,8 @@ async function rowLeftUnfinished(
       any = false;
     }
     for (const op of splitImportedOps(segment.failedOperations ?? [], segment).replay) {
-      if (!isRow(op, logicalId) || op.changeType === 'CREATE' || appliedNothing(op)) continue;
+      if (!isRow(op, logicalId) || op.changeType === 'CREATE') continue;
+      if (appliedNothing(op)) continue;
       // A child's destroy writes no segment of its own.
       if (op.changeType === 'DELETE') return true;
       if (segment.runId === undefined) any = true;
@@ -130,10 +135,11 @@ function landed(
   op: RollbackJournalSegment['operations'][number],
   record: Pick<ResourceState, 'properties'>
 ): boolean {
+  if (op.properties === undefined) return false;
+  const written = withoutChildRecordMark(NESTED_STACK_TYPE, op.properties);
   return (
-    op.properties !== undefined &&
-    deepEqual(op.properties, record.properties) &&
-    !deepEqual(op.previousState?.properties, op.properties)
+    deepEqual(written, record.properties) &&
+    !deepEqual(withoutChildRecordMark(NESTED_STACK_TYPE, op.previousState?.properties), written)
   );
 }
 
@@ -256,7 +262,7 @@ export function markUnfinishedChildRuns(
 
 export function unfinishedChildNote(logicalId: string): string {
   return (
-    safeMsg`Nested stack ${logicalId}: an earlier deploy left its update unfinished, so it is ` +
+    safeMsg`Nested stack ${logicalId}: an earlier deploy left its update unfinished, or its own record changed since, so it is ` +
     `deployed again even if its template and parameters did not change`
   );
 }
@@ -264,7 +270,7 @@ export function unfinishedChildNote(logicalId: string): string {
 /** For a nested stack that cannot run: cdkd holds no value to pass to it. */
 export function unfinishedChildSkippedWarning(stackName: string, logicalId: string): string {
   return (
-    safeMsg`${logicalId}: an earlier deploy left the update of this nested stack unfinished, and ` +
+    safeMsg`${logicalId}: an earlier deploy left the update of this nested stack unfinished, or its own record changed since, and ` +
     `this deploy does not run it again, because its Parameters read a value cdkd stores masked. ` +
     `Its resources may still hold the earlier deploy's values. Compare them with: ` +
     pasteableCommand(

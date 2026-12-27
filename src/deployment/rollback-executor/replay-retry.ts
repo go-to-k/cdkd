@@ -1,5 +1,6 @@
 import { UPDATABLE_IDENTIFIER_FIELDS } from '../../provisioning/cloud-control/moved-identifier.js';
 import type { ResourceState } from '../../types/state.js';
+import { keepingCommandMark, withChildRecordChanged } from '../../state/nested-child-record.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import type {
   ResourceCreateResult,
@@ -407,6 +408,7 @@ function recordAfterRollbackUpdateUnsettled(
   onDiffering: ((attribute: string) => void) | undefined
 ): ResourceState {
   if (result === undefined) return restored;
+  if (result.childHoldsUnsentWork === true) return withChildRecordChanged(restored, 'unsettled');
   const returned = result.attributes;
   const replacedId =
     result.wasReplaced && typeof result.physicalId === 'string' && result.physicalId !== ''
@@ -491,11 +493,9 @@ export async function preflightWithRollbackRetry(
  * exists.
  */
 export function restoredOnUpdatedId(prev: ResourceState, current: ResourceState): ResourceState {
-  return prev.physicalId === current.physicalId
-    ? prev
-    : {
-        ...prev,
-        physicalId: current.physicalId,
-        attributes: current.attributes ?? {},
-      };
+  const restored =
+    prev.physicalId === current.physicalId
+      ? prev
+      : { ...prev, physicalId: current.physicalId, attributes: current.attributes ?? {} };
+  return keepingCommandMark(current, restored);
 }

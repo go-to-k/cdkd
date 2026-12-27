@@ -47,6 +47,7 @@ import {
   NO_REPLACEMENT_ORPHAN_TYPES,
   replacementOrphanOpFor,
 } from './helpers.js';
+import { markRowOfUnsettledChild } from './unsettled-child.js';
 import type { DeployRun } from './run.js';
 import { enqueueReadersOfInPlaceReplacement } from './fallback-replaced-readers.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -335,6 +336,9 @@ export async function provisionCreateUpdateNode(
     const heldNow = newResources[logicalId];
     if (attemptedGeneration !== undefined && heldNow !== undefined) {
       newResources[logicalId] = withNameGenerationReached(heldNow, logicalId, attemptedGeneration);
+    }
+    if (change.changeType === 'UPDATE') {
+      await markRowOfUnsettledChild(engine, newResources, stackName, logicalId);
     }
     let replacementOrphanOp: FailedOperation | undefined;
     if (orphanedBy !== undefined) {

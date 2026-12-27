@@ -72,7 +72,9 @@ anything of the stack, even when no record is left.
 > [!WARNING]
 > Do not remove the whole record of a stack you still deploy. The next
 > `cdkd deploy` finds no record, so it creates every resource again or
-> collides with the ones that exist. Use `--resource` on such a stack.
+> collides with the ones that exist. For a nested stack (`Parent~Child`) that
+> happens at the next deploy that runs the child; until then the deploy skips it
+> and reports success. Use `--resource` on such a stack.
 
 ### Locked stacks
 

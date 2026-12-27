@@ -170,6 +170,8 @@ function resourcesOf(state: Record<string, unknown>): Record<string, unknown> {
   return state['resources'] as Record<string, unknown>;
 }
 
+type Bagged = { resources: Record<string, { properties: Record<string, unknown> }> };
+
 function savedState(): {
   resources: Record<string, { properties: Record<string, unknown>; dependencies: string[] }>;
   outputs: Record<string, unknown>;
@@ -387,6 +389,45 @@ describe('cdkd state orphan --resource', () => {
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(mockForceReleaseLock).not.toHaveBeenCalled();
     expect(mockReleaseLock).not.toHaveBeenCalled();
+  });
+
+  describe('on the record of a nested stack', () => {
+    const parent = () => ({
+      ...baseState(),
+      stackName: 'Top',
+      resources: {
+        Kid: {
+          physicalId: 'arn:kid',
+          resourceType: 'AWS::CloudFormation::Stack',
+          properties: { TemplateURL: 'u' },
+        },
+      },
+    });
+    beforeEach(() => {
+      mockListStacks.mockResolvedValue([{ stackName: 'Top~Kid', region: 'us-east-1' }]);
+      mockGetState.mockImplementation(async (name: string) =>
+        name === 'Top' ? { state: parent(), etag: 'p-1' } : { state: baseState(), etag: 'etag-1' }
+      );
+    });
+    it("marks the parent's row before it saves the nested stack's record", async () => {
+      await run(['orphan', 'Top~Kid', '--resource', 'Gone', '--yes']);
+      const saves = mockSaveState.mock.calls as unknown as Array<[string, string, Bagged, object]>;
+      expect(saves.map(([name]) => name)).toEqual(['Top', 'Top~Kid']);
+      expect(saves[0]![2].resources['Kid']!.properties).toEqual({
+        TemplateURL: 'u',
+        'cdkd:ChildRecordChanged': true,
+      });
+      expect(saves[0]![3]).toEqual({ expectedEtag: 'p-1' });
+      expect(mockReleaseLock).toHaveBeenCalledWith('Top', 'us-east-1');
+    });
+    it('changes nothing while another run holds the parent', async () => {
+      mockAcquireLock.mockImplementation((async (name: string) => name !== 'Top') as never);
+      await expect(run(['orphan', 'Top~Kid', '--resource', 'Gone', '--yes'])).rejects.toThrow();
+      expect(errors()).toMatch(/Top.*lock/is);
+      expect(mockSaveState).not.toHaveBeenCalled();
+      expect(mockRotateCreateTokenNonce).not.toHaveBeenCalled();
+      expect(mockReleaseLock).toHaveBeenCalledWith('Top~Kid', 'us-east-1');
+    });
   });
 
   describe('a reference that cannot be resolved', () => {

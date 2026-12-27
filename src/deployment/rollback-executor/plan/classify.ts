@@ -24,6 +24,7 @@ import {
 } from '../messages.js';
 import { hasAddressablePhysicalId } from '../../../state/malformed-resources-bag.js';
 import { unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
+import { withoutChildRecordMark } from '../../../state/nested-child-record.js';
 import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 
 function journaledOldTypes(op: OldTypeSources): {
@@ -410,7 +411,10 @@ export function classifyRollbackOp(
   if (staleInPlaceId(op, current, moves)) return 'refuse-stale-update';
   if (
     op.previousState &&
-    deepEqual(current.properties, op.previousState.properties) &&
+    deepEqual(
+      withoutChildRecordMark(op.resourceType, current.properties),
+      withoutChildRecordMark(op.resourceType, op.previousState.properties)
+    ) &&
     unsettledPropertiesOf(current).size === 0 &&
     !childMovedUnderSameRow(op, op.previousState)
   ) {
@@ -431,7 +435,10 @@ function childMovedUnderSameRow(op: CompletedOperation, previous: ResourceState)
     // Set only where the deploy ran the child.
     op.wasReplaced === false &&
     op.properties !== undefined &&
-    deepEqual(op.properties, previous.properties)
+    deepEqual(
+      withoutChildRecordMark(op.resourceType, op.properties),
+      withoutChildRecordMark(op.resourceType, previous.properties)
+    )
   );
 }
 

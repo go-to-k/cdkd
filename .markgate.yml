@@ -530,7 +530,10 @@ gates:
       - "src/deployment/deploy-engine/unrecorded-creates.ts"
       - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
       - "src/deployment/deploy-engine/name-collision.ts"
-      # unfinished-child/CdkdUnfinishedChild.tla (#9311).
+      # unfinished-child/CdkdUnfinishedChild.tla (#9311, #9501).
+      - "src/cli/commands/nested-child-record-mark.ts"
+      - "src/state/nested-child-record.ts"
+      - "src/deployment/deploy-engine/execute/unsettled-child.ts"
       - "src/deployment/unfinished-nested-children.ts"
       - "src/deployment/nested-child-failed-ops.ts"
       # unsent-update/CdkdUnsentUpdate.tla (#9195).

@@ -54,7 +54,7 @@ import {
 import { DELETED_RESOURCE_REMEDY } from '../../../deployment/deleted-resource-remedy.js';
 import { runDriftForStack } from './detect.js';
 import { runAccept } from './accept.js';
-import { runRevert } from './revert.js';
+import { revertAndMarkParents } from './revert.js';
 import { writeJsonReport } from './report-json.js';
 import {
   stackIdentityLine,
@@ -300,7 +300,7 @@ export async function driftCommand(
       );
     } else {
       try {
-        outcome = await runRevert(
+        outcome = await revertAndMarkParents(
           reports,
           stackRegionScope,
           stateBackend,

@@ -226,6 +226,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'rename',
     why: '`cdkd refactor` / `state orphan` rename references in existing values.',
   },
+  'src/state/nested-child-record.ts#withChildRecordChanged': {
+    sites: 1,
+    kind: 'copy',
+    why: "The row's own bag with a record-only mark added; no value is read or sent.",
+  },
 };
 
 /** The calls an import writer's caller must also make. */

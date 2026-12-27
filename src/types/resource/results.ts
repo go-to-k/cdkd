@@ -64,6 +64,8 @@ interface ResourceUpdateResultBase
    * sent again.
    */
   leftUnsettled?: readonly string[];
+  /** Nested stacks only: the revert left the child's record with values to send again. */
+  childHoldsUnsentWork?: true;
   /**
    * What the next update needs to finish a `leftUnsettled` key once the record no longer declares
    * it: names per path, as `UpdateContext.markAttempted` takes them. A path given here replaces the

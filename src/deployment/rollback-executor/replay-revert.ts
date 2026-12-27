@@ -92,6 +92,7 @@ import {
   owedDeleteContext,
   unsettledPropertiesOf,
 } from '../../state/unsettled-properties.js';
+import { keepingCommandMark } from '../../state/nested-child-record.js';
 import { withForwardRemovals } from './forward-removals.js';
 import { namesToConfirm } from '../confirmed-lists.js';
 import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
@@ -675,10 +676,12 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
       ? onRecordedCopy(restored, current, answeredMove(revertResult, revertAddressedId))
       : restored;
   const revertedRecord = withRegeneratedVersions(
-    recordAfterRollbackUpdate(restoreBase, revertResult, identityWarner(logger, mask, op), {
-      held: heldRecordOf(op) ?? previousState,
-      sent: desiredProps,
-    }),
+    recordAfterRollbackUpdate(
+      keepingCommandMark(current, restoreBase),
+      revertResult,
+      identityWarner(logger, mask, op),
+      { held: heldRecordOf(op) ?? previousState, sent: desiredProps }
+    ),
     resolver,
     secrets,
     ctx.region

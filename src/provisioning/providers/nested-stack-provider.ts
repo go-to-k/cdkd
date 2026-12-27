@@ -193,6 +193,7 @@ export class NestedStackProvider implements ResourceProvider {
     attributes: Record<string, unknown>;
     noEchoAttributeNames: string[];
     secretNamedAttributeNames: string[];
+    holdsUnsentWork: boolean;
   }> {
     return readChildOutputsAsAttributes.call(this, ctx, childStackName, childRegion);
   }

@@ -1,3 +1,4 @@
+import { CHILD_RECORD_CHANGED_KEY } from '../../../state/nested-child-record.js';
 import type { NestedStackProvider } from '../nested-stack-provider.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import {
@@ -24,14 +25,16 @@ export const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
  * Drop SDK-unwired keys before marking same-generation (a later narrowing loses the mark); never
  * pass a state record.
  */
-export function recordWithPendingChildDeletes(
+export function recordWithChildLeftovers(
   properties: Record<string, unknown>,
-  pendingChildDeletes: number
+  pendingChildDeletes: number,
+  holdsUnsentWork: boolean
 ): Record<string, unknown> | undefined {
-  if (pendingChildDeletes <= 0) return undefined;
+  if (pendingChildDeletes <= 0 && !holdsUnsentWork) return undefined;
   return markSameGenerationBag({
     ...withoutSdkUnwiredProperties(NESTED_STACK_TYPE, properties),
-    [PENDING_CHILD_DELETES_KEY]: pendingChildDeletes,
+    ...(pendingChildDeletes > 0 && { [PENDING_CHILD_DELETES_KEY]: pendingChildDeletes }),
+    ...(holdsUnsentWork && { [CHILD_RECORD_CHANGED_KEY]: 'unsettled' }),
   });
 }
 

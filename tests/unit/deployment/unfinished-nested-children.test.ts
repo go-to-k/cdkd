@@ -59,6 +59,8 @@ import {
   dropHandledChildFailedOps,
   nestedChildFailedOps,
 } from '../../../src/deployment/nested-child-failed-ops.js';
+import { markNestedRowsForNextDeploy } from '../../../src/cli/commands/nested-child-record-mark.js';
+import { isMarkedChildRow } from '../../../src/state/nested-child-record.js';
 import { unfinishedNestedChildren } from '../../../src/deployment/unfinished-nested-children.js';
 import {
   noteRegeneratedSecrets,
@@ -487,6 +489,67 @@ describe('an unfinished nested stack that reads a value cdkd stores masked', () 
   });
 });
 
+it.each(['update', 'update applied'] as const)("a rollback that reverts a failed nested %s keeps a command's mark", async (failure) => {
+  await failPartway({ failure, depth: 1, through: 'template' });
+  await markNestedRowsForNextDeploy(`${PARENT}~Child`, 'us-east-1', {
+    stateBackend: world.backend,
+    lockManager: { acquireLock: async () => true, releaseLock: async () => undefined },
+    owner: 'me',
+    operation: 'test',
+  });
+  await rollback({ revertFailed: true });
+  expect(live()).toEqual({ '/a': 'one', '/x': 'one' });
+  const row = (await world.backend.getState(PARENT, 'us-east-1'))!.state.resources['Child']!;
+  expect(row.properties!['cdkd:ChildRecordChanged']).toBe(true);
+});
+
+it("a rollback that reverts a completed nested update keeps a command's mark", async () => {
+  const shape: Shape = { depth: 1, through: 'template', value: 'one', x: 'one' };
+  const app = world.app.bind(world);
+  let z = 'one';
+  vi.spyOn(world, 'app').mockImplementation((at) => {
+    const made = app(at);
+    const Z = { Type: 'AWS::SSM::Parameter', DependsOn: 'Child', Properties: { Name: '/z', Type: 'String', Value: z } };
+    made.parent.Resources = { ...made.parent.Resources, Z } as never;
+    return made;
+  });
+  await world.deploy(shape);
+  world.fault = 'refused';
+  z = 'bad';
+  await expect(world.deploy({ ...shape, value: 'two' }, { noRollback: true })).rejects.toThrow('resource Z');
+  world.fault = undefined;
+  await markNestedRowsForNextDeploy(`${PARENT}~Child`, 'us-east-1', {
+    stateBackend: world.backend,
+    lockManager: { acquireLock: async () => true, releaseLock: async () => undefined },
+    owner: 'me',
+    operation: 'test',
+  });
+  await rollback({ revertFailed: true });
+  expect(live()).toEqual({ '/a': 'one', '/x': 'one', '/z': 'one' });
+  const row = (await world.backend.getState(PARENT, 'us-east-1'))!.state.resources['Child']!;
+  expect(row.properties!['cdkd:ChildRecordChanged']).toBe(true);
+});
+
+it("a row marked for a change of its child's record does not stop a deploy that reads a masked value", async () => {
+  const shape: Shape = { depth: 1, through: 'template', value: 'one', x: 'one', secret: 'first' };
+  await world.deploy(shape);
+  const marked = async (): Promise<boolean> =>
+    isMarkedChildRow((await world.backend.getState(PARENT, 'us-east-1'))!.state.resources['Child']!);
+  await markNestedRowsForNextDeploy(`${PARENT}~Child`, 'us-east-1', {
+    stateBackend: world.backend,
+    lockManager: { acquireLock: async () => true, releaseLock: async () => undefined },
+    owner: 'me',
+    operation: 'test',
+  });
+  printed.length = 0;
+  await world.deploy(shape);
+  expect(printed.join('\n')).toContain('or its own record changed since, and this deploy does not run it');
+  expect(await marked()).toBe(true);
+  await world.deploy({ ...shape, value: 'two', secret: 'second' });
+  expect(live()).toEqual({ '/a': 'two', '/x': 'one', '/s': 'second' });
+  expect(await marked()).toBe(false);
+});
+
 it('diff says nothing about an unfinished nested stack the deploy deletes for its Condition', async () => {
   const at = ROWS.find((r) => r.failure === 'update' && r.depth === 1 && r.through === 'template')!;
   await failPartway(at);
@@ -593,6 +656,22 @@ describe('unfinishedNestedChildren', () => {
         parent: [...failedParent, seg({ runId: 'r2', operations: [row({ properties: { TemplateURL: 'old' }, previousState: { properties: { TemplateURL: 'older' } } })] })],
         unfinished: false,
         reads: 0,
+      },
+    ],
+    [
+      'a later update of a row a rollback marked since',
+      {
+        parent: [...failedParent, seg({ runId: 'r2', operations: [row({ properties: { TemplateURL: 'old' }, previousState: { properties: { TemplateURL: 'older', 'cdkd:ChildRecordChanged': true } } })] })],
+        unfinished: false,
+        reads: 0,
+      },
+    ],
+    [
+      'a later update that dropped only the mark',
+      {
+        parent: [...failedParent, seg({ runId: 'r2', operations: [row({ properties: { TemplateURL: 'old' }, previousState: { properties: { TemplateURL: 'old', 'cdkd:ChildRecordChanged': true } } })] })],
+        child: [seg({ operations: [op()] })],
+        unfinished: true,
       },
     ],
     [

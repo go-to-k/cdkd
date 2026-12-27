@@ -78,7 +78,7 @@ export class World {
     );
   }
 
-  private readonly backend = {
+  readonly backend = {
     getState: async (name: string) => {
       const state = this.states.get(name);
       return state === undefined ? null : { state: structuredClone(state), etag: `e-${name}` };
