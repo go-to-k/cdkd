@@ -245,7 +245,9 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GRAND_NAME}" "${CHAR_GRAND_CUT_NAME}" "${CHAR_GATED_NAME}" "${LOOKUP_NAME}" "${EMBED_CHILD_NAME}" "${GRAND_EMBED_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GRAND_NAME}" "${CHAR_GRAND_CUT_NAME}" "${CHAR_GATED_NAME}" "${LOOKUP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  # DeleteParameters takes at most 10 names.
+  aws ssm delete-parameters --names "${EMBED_CHILD_NAME}" "${GRAND_EMBED_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   failing_queue_url=$(aws sqs get-queue-url --queue-name "cdkd-test-noecho-failing-${ACCOUNT_ID:-}" \
     --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
   if [ -n "${failing_queue_url}" ]; then
@@ -923,7 +925,8 @@ assert_embed_masked() { # assert_embed_masked <label> <log text>
       exit 1
     fi
   done
-  if grep -E 'Resolved ' <<< "${text}" | grep -qE "(^|[^A-Za-z0-9])${SHORT_TOKEN}([^A-Za-z0-9]|$)"; then
+  # One grep: under pipefail, `grep | grep -q` exits 141 on a long log and hides the match.
+  if grep -qE "Resolved .*(^|[^A-Za-z0-9])${SHORT_TOKEN}([^A-Za-z0-9]|$)" <<< "${text}"; then
     echo "FAIL: ${label}: a resolver line prints the short NoEcho value embedded in a nested parameter (go-to-k/cdkd#9462)" >&2
     exit 1
   fi
@@ -2345,6 +2348,10 @@ if [[ "${DESTROY_OUT_P5}" == *"${TOKEN}"* ]] || [[ "${DESTROY_OUT_P5}" == *"${ST
   exit 1
 fi
 assert_no_split_piece "the Phase 5 destroy output" "${DESTROY_OUT_P5}"
+if grep -qE "(^|[^A-Za-z0-9])${SHORT_TOKEN}([^A-Za-z0-9]|$)" <<< "${DESTROY_OUT_P5}"; then
+  echo "FAIL: the Phase 5 destroy prints the short NoEcho value, which the parent embeds in SplitChild's EmbedIn (go-to-k/cdkd#9462)" >&2
+  exit 1
+fi
 echo "    OK: the destroy withholds the value-named topic of a pre-v11 plaintext record"
 assert_gone "SSM parameter '${CONSUMER_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${CONSUMER_NAME}" --region "${REGION}"

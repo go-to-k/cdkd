@@ -304,8 +304,9 @@ is no change, and a different one is reported with the old side shown as
 
 Limits:
 - A value, `Fn::Split` piece or split-out list element of 1-3 characters is
-  masked only where it is a whole value, not where it is embedded in a longer
-  string. The whole-value match can also
+  matched by value only where it is a whole value, not where it is embedded in
+  a longer string; a nested stack parameter built from one is masked by its
+  provenance instead. The whole-value match can also
   over-mask: an unrelated value that happens to EQUAL a short `NoEcho` value
   (a `1`, a `true`) prints as `***` too.
 - A piece is a needle for the whole node, like the value it came from. A short

@@ -235,7 +235,7 @@ export function withDisplayScope<T>(
       parameters: names,
       attributeIsNoEcho: (logicalId) => names.has(logicalId),
     });
-  // A short secret embedded in longer text is as unplaceable as a cut piece of one.
+  // No value scan places what a tainted read yields: a nested parameter it feeds masks by name.
   if (tainted) noteSecretCut(node);
   return scope.run({ node, tainted, parent: scope.getStore() }, resolve);
 }

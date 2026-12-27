@@ -64,6 +64,18 @@ const EMBEDS: Record<string, unknown> = {
   SubVar: { 'Fn::Sub': ['p${X}', { X: { Ref: 'S' } }] },
   Join: { 'Fn::Join': ['', ['p', { Ref: 'S' }, '-z']] },
   If: { 'Fn::If': ['Always', { 'Fn::Sub': 'p${S}' }, 'other'] },
+  // An element of a `NoEcho` list, and the digits of a `NoEcho` `Number`.
+  List: { 'Fn::Join': ['', ['p', { 'Fn::Select': [0, { Ref: 'L' }] }]] },
+  Number: { 'Fn::Sub': 'p${N}' },
+};
+
+/** Digits of the value's shape, so a pair's two `Number` values differ in every position. */
+const digitsOf = (value: string): string => [...value].map((c) => c.charCodeAt(0) % 10).join('');
+const parentParameters = (value: string) => ({ S: value, L: [value, 'tail'], N: digitsOf(value) });
+const PARENT_PARAMETERS = {
+  S: { Type: 'String', NoEcho: true },
+  L: { Type: 'CommaDelimitedList', NoEcho: true },
+  N: { Type: 'Number', NoEcho: true },
 };
 
 /** How a stack reads the parameter it was handed. */
@@ -203,13 +215,14 @@ async function diffTree(
     displayName: 'Parent',
     region: 'us-east-1',
     template: {
-      Parameters: { S: { Type: 'String', NoEcho: true } },
+      Parameters: PARENT_PARAMETERS,
       Conditions: { Always: { 'Fn::Equals': ['a', 'a'] } },
       Resources: {
         Child: {
           Type: 'AWS::CloudFormation::Stack',
           Metadata: { 'aws:asset:path': `child-${tag}.json` },
-          Properties: { Parameters: { W: embed } },
+          // A node of its own per run: a note on a node outlives the run that made it.
+          Properties: { Parameters: { W: structuredClone(embed) } },
         },
       },
     } as unknown as CloudFormationTemplate,
@@ -217,7 +230,7 @@ async function diffTree(
     recursive: true,
     stateBackend: backend,
     diffCalculator: new DiffCalculator(),
-    parameters: { S: value },
+    parameters: parentParameters(value),
     isNestedChild: false,
   });
   const walk = async (n: DiffTreeNode): Promise<void> => {

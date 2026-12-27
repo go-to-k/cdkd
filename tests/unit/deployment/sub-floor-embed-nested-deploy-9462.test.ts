@@ -59,7 +59,22 @@ const EMBEDS: Record<string, unknown> = {
   SubVar: { 'Fn::Sub': ['p${X}', { X: { Ref: 'S' } }] },
   Join: { 'Fn::Join': ['', ['p', { Ref: 'S' }, '-z']] },
   If: { 'Fn::If': ['Yes', { 'Fn::Sub': 'p${S}' }, 'other'] },
+  // An element of a `NoEcho` list, and the digits of a `NoEcho` `Number`.
+  List: { 'Fn::Join': ['', ['p', { 'Fn::Select': [0, { Ref: 'L' }] }]] },
+  Number: { 'Fn::Sub': 'p${N}' },
 };
+
+/** Digits of the value's shape, so a pair's two `Number` values differ in every position. */
+const digitsOf = (value: string): string => [...value].map((c) => c.charCodeAt(0) % 10).join('');
+const parentParameters = (value: string) => ({ S: value, L: [value, 'tail'], N: digitsOf(value) });
+const PARENT_PARAMETERS = {
+  S: { Type: 'String', NoEcho: true },
+  L: { Type: 'CommaDelimitedList', NoEcho: true },
+  N: { Type: 'Number', NoEcho: true },
+};
+
+/** A whole `Parameters` block chosen by `Fn::If`, which names no parameter of its own. */
+const IF_BLOCK = Symbol('if-block');
 
 const READS = (name: string) => [
   { Ref: name },
@@ -79,7 +94,7 @@ const HAND_ONS = (name: string): Record<string, unknown> => ({
 
 const STACK = 'AWS::CloudFormation::Stack';
 const PARENT = {
-  Parameters: { S: { Type: 'String', NoEcho: true } },
+  Parameters: PARENT_PARAMETERS,
   Resources: {},
 } as unknown as CloudFormationTemplate;
 const CHILD = {
@@ -87,7 +102,11 @@ const CHILD = {
   Resources: {},
 } as unknown as CloudFormationTemplate;
 
-async function deployChain(value: string, embed: unknown, handOn: string): Promise<string[]> {
+async function deployChain(
+  value: string,
+  embed: unknown,
+  handOn: string
+): Promise<{ lines: string[]; handed: unknown }> {
   lines.length = 0;
   resetAccountInfoCache();
   const resolver = new IntrinsicFunctionResolver('us-east-1');
@@ -124,11 +143,17 @@ async function deployChain(value: string, embed: unknown, handOn: string): Promi
     });
   };
   const parentBag = new Map<string, string>();
-  const source = { Parameters: { W: embed } };
+  // A node of its own per run: a note on a node outlives the run that made it.
+  const source = {
+    Parameters:
+      embed === IF_BLOCK
+        ? { 'Fn::If': ['Yes', { W: { 'Fn::Sub': 'p${S}' } }, { W: 'x' }] }
+        : { W: structuredClone(embed) },
+  };
   const handed = (await resolver.resolve(source, {
     template: PARENT,
     resources: {},
-    parameters: { S: value },
+    parameters: parentParameters(value),
     conditions: { Yes: true },
     recordedSecretValues: parentBag,
   } as never)) as { Parameters: { W: unknown } };
@@ -138,17 +163,19 @@ async function deployChain(value: string, embed: unknown, handOn: string): Promi
     for (const read of READS('W')) await resolver.resolve(read, child as never);
     await hop(child, 'W', 'G', 1);
   });
-  return [...lines];
+  return { lines: [...lines], handed: handed.Parameters.W };
 }
 
 describe('a deploy prints no sub-floor NoEcho value a parent embeds in a nested parameter (#9462)', () => {
   for (const [pairName, values] of Object.entries(VALUE_PAIRS)) {
-    for (const [embedName, embed] of Object.entries(EMBEDS)) {
+    for (const [embedName, embed] of [...Object.entries(EMBEDS), ['IfBlock', IF_BLOCK] as const]) {
       for (const handOn of Object.keys(HAND_ONS('W'))) {
         it(`${pairName}: embedded by ${embedName}, handed on by ${handOn}`, async () => {
           const runs: string[][] = [];
           for (const value of values) {
-            const run = await deployChain(value, embed, handOn);
+            const { lines: run, handed } = await deployChain(value, embed, handOn);
+            // Display only: the child still receives the real text.
+            expect(String(handed)).toContain(embedName === 'Number' ? digitsOf(value) : value);
             expect(run.some((line) => line.includes('Resolved Ref to parameter: W'))).toBe(true);
             expect(run.some((line) => line.includes('Resolved Ref to parameter: H'))).toBe(true);
             runs.push(run);
@@ -158,6 +185,37 @@ describe('a deploy prints no sub-floor NoEcho value a parent embeds in a nested 
       }
     }
   }
+
+  it('control: a NoEcho value at the floor embedded the same way marks no nested parameter', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const parentBag = new Map<string, string>();
+    const source = { Parameters: { W: { 'Fn::Sub': 'p${S}' } } };
+    const handed = (await resolver.resolve(source, {
+      template: PARENT,
+      resources: {},
+      parameters: parentParameters('Q7-Z9'),
+      recordedSecretValues: parentBag,
+    } as never)) as { Parameters: { W: unknown } };
+    recordNestedStackParameterExpressions(parentBag, STACK, handed, source);
+    expect(handed.Parameters.W).toBe('pQ7-Z9');
+    expect(handedOnCutParameters(parentBag)).toBeUndefined();
+  });
+
+  it('control: a public parameter beside a short NoEcho one in the same row is not marked', async () => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const parentBag = new Map<string, string>();
+    const source = {
+      Parameters: { W: { 'Fn::Sub': 'p${S}' }, Q: { 'Fn::Sub': 'p${Pub}' } },
+    };
+    const handed = (await resolver.resolve(source, {
+      template: { ...PARENT, Parameters: { ...PARENT_PARAMETERS, Pub: { Type: 'String' } } },
+      resources: {},
+      parameters: { ...parentParameters('Q-7'), Pub: 'public-1' },
+      recordedSecretValues: parentBag,
+    } as never)) as { Parameters: { W: unknown; Q: unknown } };
+    recordNestedStackParameterExpressions(parentBag, STACK, handed, source);
+    expect(handedOnCutParameters(parentBag)).toEqual(new Set(['W']));
+  });
 
   it('control: a public parameter embedded the same way prints in the child', async () => {
     const runs: string[][] = [];

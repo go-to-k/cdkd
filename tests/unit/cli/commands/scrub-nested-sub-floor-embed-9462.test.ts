@@ -117,12 +117,18 @@ const CHILD = `${PARENT}~Child`;
 const GRAND = `${CHILD}~Grand`;
 const VALUES: Record<string, readonly [string, string]> = {
   three: ['Q-7', 'K-3'],
+  two: ['Q7', 'K3'],
   one: ['Q', 'K'],
 };
+const FOREIGN_SECRET = 'arn:aws:secretsmanager:eu-west-1:111122223333:secret:pub-AbCdEf';
 /** How the parent embeds its `NoEcho` `S` in the string it hands the child's `P`. */
 const EMBEDS: Record<string, unknown> = {
   Sub: { 'Fn::Sub': 'p${S}' },
+  SubVar: { 'Fn::Sub': ['p${X}', { X: { Ref: 'S' } }] },
   Join: { 'Fn::Join': ['', ['p', { Ref: 'S' }, '-z']] },
+  If: { 'Fn::If': ['Always', { 'Fn::Sub': 'p${S}' }, 'other'] },
+  // Beside another region's secret, which scrub pins into a copy before resolving.
+  CrossRegion: { 'Fn::Sub': `p\${S}-{{resolve:secretsmanager:${FOREIGN_SECRET}}}` },
 };
 /** A whole `Parameters` block chosen by `Fn::If`, which names no parameter of its own. */
 const IF_BLOCK = Symbol('if-block');
@@ -198,12 +204,14 @@ function seedApp(value: string, embed: unknown, handOn: unknown): void {
     region: REGION,
     template: {
       Parameters: { S: { Type: 'String', NoEcho: true, Default: value } },
+      Conditions: { Always: { 'Fn::Equals': ['a', 'a'] } },
       Resources: {
         Child: {
           Type: 'AWS::CloudFormation::Stack',
           Properties: {
             TemplateURL: 'https://example.invalid/t.json',
-            Parameters: { P: embed },
+            // A node of its own per run: a note on a node outlives the run that made it.
+            Parameters: { P: structuredClone(embed) },
           },
           Metadata: { 'aws:asset:path': path.basename(childPath) },
         },
@@ -225,6 +233,7 @@ async function run(value: string, embed: unknown, handOn: unknown) {
   logLines.length = 0;
   resetAccountInfoCache();
   clearRecordedSecretExpressions();
+  secretValues.set(FOREIGN_SECRET, 'zz');
   seedApp(value, embed, handOn);
   let error: unknown;
   try {
