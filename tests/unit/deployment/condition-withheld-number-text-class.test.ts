@@ -178,15 +178,15 @@ describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition,
     ['both in the closed set', joined, { 'Fn::Sub': 'x${S}' }, true],
     ['one outside it: both take the ordinary resolution', joined, { 'Fn::Join': ['', ['x', { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'S' }]] }]] }, true],
     ['the text against a literal number spelling', joined, `x${BOUND}`, false],
-    ['a bare Ref beside an operand outside the set', { Ref: 'S' }, { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'S' }]] }, true],
+    ['a bare Ref beside an operand outside the set reading another parameter', { Ref: 'S' }, { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'T' }]] }, false],
   ])('%s', async (_label, left, right, expected) => {
     const conditions = {
       C: { 'Fn::Equals': [left, right] },
       Not: { 'Fn::Not': [{ 'Fn::Equals': [right, left] }] },
     };
     const { verdicts } = await evaluate(definition, conditions, extra, {
-      parameters: { Zero: { Type: 'String' } },
-      supplied: { Zero: '0' },
+      parameters: { Zero: { Type: 'String' }, T: { Type: 'Number', NoEcho: true } },
+      supplied: { Zero: '0', T: BOUND },
     });
     expect(verdicts).toEqual({ C: expected, Not: !expected });
   });
@@ -234,6 +234,22 @@ describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition,
     expect(verdicts).toEqual({ C: false });
     expect(lines.some((line) => line.startsWith('Resolved Ref to parameter'))).toBe(true);
     expect(lines.filter((line) => line.includes(`Map${GIVEN}`))).toEqual([]);
+  });
+
+  it('a NoEcho String read before a resolution error stays masked on a later line', async () => {
+    lines.length = 0;
+    const { verdicts } = await evaluate(
+      definition,
+      {
+        A: { 'Fn::Equals': [{ 'Fn::Join': ['', [{ Ref: 'Pw' }, { Ref: 'S' }, { Ref: 'AWS::Bogus' }]] }, 'x'] },
+        B: { 'Fn::Equals': ['hunter22', 'y'] },
+      },
+      extra,
+      { parameters: { Pw: { Type: 'String', NoEcho: true } }, supplied: { Pw: 'hunter22' } }
+    );
+    expect(verdicts).toEqual({ A: false, B: false });
+    expect(lines.some((line) => line.startsWith('Resolved Fn::Equals'))).toBe(true);
+    expect(lines.filter((line) => line.includes('hunter22'))).toEqual([]);
   });
 
   it('a NoEcho String read by a lookup that misses stays masked on a later line', async () => {

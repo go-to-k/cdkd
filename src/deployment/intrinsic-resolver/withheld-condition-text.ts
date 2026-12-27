@@ -59,7 +59,7 @@ export function readsWithheld(node: unknown, context: ResolverContext): boolean 
 /**
  * The values CloudFormation compares for `Fn::Equals`'s operands: undefined for one reading no
  * withheld text. `aborted` when one leaves the closed set below (a miss and an out-of-range index
- * included): the caller then resolves both on bound numbers, so no text meets a number.
+ * included): the caller then resolves both as main does, so no built text meets a number.
  */
 export async function withheldTextOperands(
   resolver: IntrinsicFunctionResolver,
