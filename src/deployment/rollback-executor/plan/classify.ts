@@ -431,9 +431,6 @@ function staleInPlaceId(
 ): boolean {
   return (
     op.physicalId !== undefined &&
-    // A custom resource's moved-id op keeps main's skip of a copy holding what its own re-run
-    // produces (#6120); any other copy is stale as for every in-place op.
-    !(movedIdLeftForCleanup(op) && deepEqual(current.properties, op.properties)) &&
     // An unaddressable record names no copy; the revert refuses it on its own.
     hasAddressablePhysicalId(current) &&
     current.physicalId !== op.physicalId &&

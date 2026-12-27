@@ -973,9 +973,9 @@ describe("a custom resource's moved-id op on a record a later attempt left on a 
     );
   });
 
-  it("keeps main's moved-id skip when the copy holds what the op's own re-run produces", () => {
+  it('is refused even when the third copy holds what the op wrote', () => {
     expect(classifyRollbackOp(moved, { Res: crRec('c-3', 'name-2') }, new Set())).toBe(
-      'skip-mismatch'
+      'refuse-stale-update'
     );
   });
 });
