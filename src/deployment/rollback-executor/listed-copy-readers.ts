@@ -6,11 +6,20 @@ import { classifyRollbackOp, isReplacementOp } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
 import { reversedNewCopyRecord, rollbackRetainsNewResource } from './messages.js';
 
-/** Each replacement's new copy that state names as the replay starts, by logical id. */
+const COPY_DELETING_ACTIONS: ReadonlySet<string> = new Set([
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+]);
+
+/**
+ * Each replacement's new copy that state names as the replay starts and the replay's reversal
+ * deletes, by logical id.
+ */
 export function replacementNewCopies(
   operations: readonly CompletedOperation[],
   stateResources: Record<string, ResourceState>,
-  orphanLogicalIds: ReadonlySet<string>
+  orphanLogicalIds: Set<string>,
+  moves?: ReplayMoves
 ): Map<string, ResourceState> {
   const out = new Map<string, ResourceState>();
   for (const op of operations) {
@@ -18,7 +27,9 @@ export function replacementNewCopies(
     const current = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
       : undefined;
-    if (current === undefined || current.physicalId !== op.physicalId) continue;
+    if (current === undefined) continue;
+    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
+    if (!COPY_DELETING_ACTIONS.has(action)) continue;
     if (rollbackRetainsNewResource(reversedNewCopyRecord(op, current))) continue;
     out.set(op.logicalId, { ...current });
   }
@@ -62,11 +73,6 @@ export function listedReadersOfDeletedCopies(
   }
   return [...out.values()].sort((a, b) => a.join().localeCompare(b.join()));
 }
-
-const COPY_DELETING_ACTIONS: ReadonlySet<string> = new Set([
-  'reverse-replacement',
-  'reverse-replacement-readopt',
-]);
 
 /**
  * Each step that deletes a copy the failed deploy made (a created resource, a reversal's new copy),

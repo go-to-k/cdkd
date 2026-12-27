@@ -5,7 +5,7 @@
  * from the journal). The population is every provider source passing `CFN_UPDATES_IN_PLACE`; the
  * input space is its resource type x the record's policy x the verdict x the delete order x the
  * driver, and the `cdkd rollback` preview's plan and the listed-reader warning's new-copy set
- * (#9433) say what the replay does. SNS mints a new ARN, so
+ * say what the replay does. SNS mints a new ARN, so
  * its op is a replacement; Route and SG ingress reach this arm only under an id that names other
  * keys than the template's (otherwise they keep their id and take the in-place revert). Create-first
  * rows have no provider today: they pin that the verdict, not the delete order, decides.
@@ -168,7 +168,6 @@ describe('an in-place re-create is reversed as an update by both rollback driver
       const keepsNew = c.policy === 'Retain' && !c.inPlace;
       expect(planned.action).toBe('reverse-replacement');
       expect(planned.retainsNewResource).toBe(keepsNew);
-      // The end-of-replay warning about listed readers of a deleted new copy reads the same verdict.
       expect(listedFor.has('Res')).toBe(!keepsNew);
       expect(live.has('new-1')).toBe(keepsNew);
       expect(live.has('old-1')).toBe(true);

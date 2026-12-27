@@ -86,4 +86,27 @@ describe('listedReadersOfDeletedCopies (#9399)', () => {
       ['L', 'T'],
     ]);
   });
+
+  it('names a reader of a new copy a newer segment re-created under another id', () => {
+    const moves = {
+      withMoves: (record: ResourceState) => record.properties,
+      movedTo: (id: string) => (id === 't-new' ? 't-moved' : undefined),
+      isMoveTarget: (id: string) => id === 't-moved',
+    };
+    const ops = [{ ...replaced('T', 't'), properties: { Side: 'b' } }, replaced('L', 'l')];
+    const start = { T: rec('t-moved', [], { properties: { Side: 'b' } }), L: rec('l-new', ['T']) };
+    expect([...replacementNewCopies(ops, start, new Set()).keys()]).toEqual(['L']);
+    const copies = replacementNewCopies(ops, start, new Set(), moves);
+    expect(copies.get('T')?.physicalId).toBe('t-moved');
+    const after: Record<string, ResourceState> = { T: rec('t-old'), L: rec('l-old', ['T']) };
+    expect(listedReadersOfDeletedCopies(ops, copies, [row('L', rec('l-new', ['T']))], after)).toEqual([
+      ['L', 'T'],
+    ]);
+  });
+
+  it('not for a record that names neither copy, nor one already taken back', () => {
+    const ops = [replaced('T', 't'), replaced('L', 'l')];
+    const start = { T: rec('t-other'), L: rec('l-old', ['T']) };
+    expect([...replacementNewCopies(ops, start, new Set()).keys()]).toEqual([]);
+  });
 });
