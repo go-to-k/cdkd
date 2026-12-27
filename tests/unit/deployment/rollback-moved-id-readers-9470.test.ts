@@ -460,7 +460,7 @@ describe('movedIdReaders', () => {
       P: reader('xv2'),
       D: reader('123456'),
       E: reader('id-123456'),
-      J: reader('東京支店'),
+      J: reader('\u6771\u4eac\u652f\u5e97'),
       T: reader('target-old'),
       Q: reader('ep-2'),
     };
@@ -472,7 +472,7 @@ describe('movedIdReaders', () => {
         Flag: 'true',
         Ver: 'v2',
         Num: '123456',
-        Branch: '東京支店',
+        Branch: '\u6771\u4eac\u652f\u5e97',
         Target: 'target-old',
         'Endpoint/Id': 'ep-2',
         Endpoint: { Id: 'ep-2' },
@@ -499,7 +499,9 @@ describe('movedIdReaders', () => {
   });
 
   it('matches a physical id of any script', () => {
-    expect(movedIdReaders('Res', { physicalId: '東京' }, { M: reader('x東京y') }, [], [])).toEqual(['M']);
+    expect(
+      movedIdReaders('Res', { physicalId: '\u6771\u4eac' }, { M: reader('x\u6771\u4eacy') }, [], [])
+    ).toEqual(['M']);
   });
 
   it('reads nothing for an empty or blank id', () => {
