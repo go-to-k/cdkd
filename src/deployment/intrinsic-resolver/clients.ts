@@ -7,6 +7,8 @@ import { getAwsClients, type AwsClients } from '../../utils/aws-clients.js';
 import { canonicalizeRegion, sameRegion } from '../../utils/aws-partition.js';
 import { stripControlChars } from '../../utils/regexp.js';
 import { displaySafe } from '../../utils/display-safe.js';
+import { operandDisplayTainted } from './display-taint.js';
+import { SECRET_MASK } from '../secret-redaction.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import {
@@ -72,9 +74,10 @@ export class ResolverClients {
 
     const scoped = ambient.withRegion(target);
     this.regionScopedClients.set(cacheKey, scoped);
-    // not-in-class(displaySafe(loggedTarget)): a region's log text, masked by whoever built it
-    // from a template.
-    this.deps.logger().debug(`Using region-scoped AWS clients for ${displaySafe(loggedTarget)}`);
+    const shownTarget = operandDisplayTainted(undefined) ? SECRET_MASK : loggedTarget;
+    // not-in-class(displaySafe(shownTarget)): a region's log text, masked by whoever built it
+    // from a template, or by the display frame.
+    this.deps.logger().debug(`Using region-scoped AWS clients for ${displaySafe(shownTarget)}`);
     return scoped;
   }
 

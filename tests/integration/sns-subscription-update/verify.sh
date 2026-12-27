@@ -476,6 +476,106 @@ fi
 echo "    OK: the rollback deleted the new subscription first and restored ${SUB_ARN_2R} with no policy; drift clean"
 SUB_ARN_1=$(sub_arn)
 
+# UpdateReplacePolicy: Retain on the 2r change (#9425): CloudFormation updates a filter change in
+# place, so its rollback reverts the attributes; the record's Retain must not pin the new copy.
+assert_in_place_reversed() { # usage: assert_in_place_reversed "<phase>" "<cdkd output>"
+  local phase="$1" text="$2" arn filter
+  if grep -qF 'Rollback failed for StandaloneSubscription' <<<"${text}" \
+    || ! grep -qE 'Reversing replacement of StandaloneSubscription .*deleting the new resource and re-creating the old one' <<<"${text}"; then
+    echo "FAIL: ${phase}: the rollback did not delete the new subscription first under Retain (#9425)" >&2
+    printf '%s\n' "${text}" | grep -E 'StandaloneSubscription' >&2 || true
+    exit 1
+  fi
+  if grep -qF 'is RETAINED by this rollback' <<<"${text}"; then
+    echo "FAIL: ${phase}: the rollback kept the new subscription under Retain, untracked (#9425)" >&2
+    exit 1
+  fi
+  assert_exactly_one_subscription "${phase}"
+  arn=$(sub_arn)
+  filter=$(filter_policy_of "${arn}") || { echo "FAIL: ${phase}: FilterPolicy unreadable" >&2; exit 1; }
+  if [ "${filter}" != "None" ] && [ -n "${filter}" ]; then
+    echo "FAIL: ${phase}: the rollback left FilterPolicy '${filter}', expected 2b's none (#9425)" >&2
+    exit 1
+  fi
+  if [ "$(raw_delivery_of "${arn}")" != "true" ]; then
+    echo "FAIL: ${phase}: RawMessageDelivery changed, expected the untouched 'true'" >&2
+    exit 1
+  fi
+  if [ "$(state_sub_physical_id)" != "${arn}" ]; then
+    echo "FAIL: ${phase}: state physicalId does not name the live ${arn}" >&2
+    exit 1
+  fi
+  local drift_rc=0
+  node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >/dev/null 2>&1 || drift_rc=$?
+  if [ "${drift_rc}" -ne 0 ]; then
+    echo "FAIL: ${phase}: cdkd drift exited ${drift_rc} after the rollback (expected 0)" >&2
+    exit 1
+  fi
+  echo "    OK: ${phase}: the new subscription was deleted first and ${arn} restored with no policy; drift clean"
+}
+fail_retained_in_place() { # usage: fail_retained_in_place "<phase>" [deploy flags...]; prints the output
+  local phase="$1" log rc=0 text
+  shift
+  log="$(mktemp)"
+  CDKD_TEST_UPDATE=raw-delivery,filter-b,body-scope,filter-c,retain-replace,fail-after node "${LOCAL_DIST}" deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" \
+    --yes ${1+"$@"} </dev/null >"${log}" 2>&1 || rc=$?
+  text=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${log}")
+  rm -f "${log}"
+  if [ "${rc}" -eq 0 ] || ! grep -qF 'Failed to create SSM parameter Breaker' <<<"${text}"; then
+    echo "FAIL: ${phase} premise: the deploy did not fail on Breaker (rc ${rc})" >&2
+    printf '%s\n' "${text}" >&2
+    exit 1
+  fi
+  if ! grep -qF 'Resource StandaloneSubscription was replaced' <<<"${text}"; then
+    echo "FAIL: ${phase} premise: no replacement line for StandaloneSubscription (wording drift?)" >&2
+    printf '%s\n' "${text}" >&2
+    exit 1
+  fi
+  printf '%s\n' "${text}"
+}
+
+echo "==> Phase 2rr: the 2r change under UpdateReplacePolicy: Retain, failing after the re-create (#9425)"
+TEXT_2RR=$(fail_retained_in_place "phase 2rr") || exit 1
+assert_in_place_reversed "phase 2rr" "${TEXT_2RR}"
+
+echo "==> Phase 2rq: the same under --no-rollback, then cdkd rollback (#9425)"
+TEXT_2RQ=$(fail_retained_in_place "phase 2rq" --no-rollback) || exit 1
+assert_exactly_one_subscription "phase 2rq (before cdkd rollback)"
+if [ "$(filter_policy_of "$(sub_arn)")" != '{"kind":["c"]}' ]; then
+  echo "FAIL: phase 2rq premise: --no-rollback did not leave the re-created kind=c subscription alone" >&2
+  printf '%s\n' "${TEXT_2RQ}" | grep -E 'StandaloneSubscription' >&2 || true
+  exit 1
+fi
+JOURNAL_OP_2RQ=$(aws s3 cp "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/rollback-journal.json" - \
+  | jq -c '[.segments[].operations[] | select(.logicalId == "StandaloneSubscription") | .cfnUpdatesInPlace] | last // null') || {
+  echo "FAIL: phase 2rq premise: rollback-journal.json unreadable" >&2
+  exit 1
+}
+STATE_POLICY_2RQ=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
+  | jq -r '.resources.StandaloneSubscription.updateReplacePolicy // ""') || {
+  echo "FAIL: phase 2rq premise: state.json unreadable" >&2
+  exit 1
+}
+if [ "${JOURNAL_OP_2RQ}" != "true" ] || [ "${STATE_POLICY_2RQ}" != "Retain" ]; then
+  echo "FAIL: phase 2rq premise: journal cfnUpdatesInPlace '${JOURNAL_OP_2RQ}', state UpdateReplacePolicy '${STATE_POLICY_2RQ}' (expected true / Retain)" >&2
+  exit 1
+fi
+ROLLBACK_RC_2RQ=0
+ROLLBACK_LOG_2RQ="$(mktemp)"
+node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
+  --force </dev/null >"${ROLLBACK_LOG_2RQ}" 2>&1 || ROLLBACK_RC_2RQ=$?
+ROLLBACK_TEXT_2RQ=$(sed -E $'s/\x1b\\[[0-9;]*m//g' "${ROLLBACK_LOG_2RQ}")
+rm -f "${ROLLBACK_LOG_2RQ}"
+if [ "${ROLLBACK_RC_2RQ}" -ne 0 ]; then
+  echo "FAIL: phase 2rq: cdkd rollback exited ${ROLLBACK_RC_2RQ}" >&2
+  printf '%s\n' "${ROLLBACK_TEXT_2RQ}" | tail -40 >&2
+  exit 1
+fi
+assert_in_place_reversed "phase 2rq" "${ROLLBACK_TEXT_2RQ}"
+SUB_ARN_1=$(sub_arn)
+
 echo "==> Phase 2c: FilterPolicy c on the message body added after 2b (diff reports the replacement)"
 SCOPE_PRE_2C=$(aws sns get-subscription-attributes --region "${REGION}" --subscription-arn "${SUB_ARN_1}" \
   --query 'Attributes.FilterPolicyScope' --output text)

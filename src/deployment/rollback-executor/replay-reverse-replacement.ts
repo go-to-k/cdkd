@@ -34,6 +34,7 @@ import {
   safe,
   type RollbackDeleteGuardScope,
   rollbackRetainsNewResource,
+  reversedNewCopyRecord,
   rerunRollbackPhrase,
   orphanRemedy,
   refusalPhysicalId,
@@ -156,7 +157,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     opMasker,
     mask,
   } = s;
-  const current = stateResources[op.logicalId]!;
+  const current = reversedNewCopyRecord(op, stateResources[op.logicalId]!);
   const prev = op.previousState!;
   // A replacement has two types: re-creating the old resource routes on `oldType`, deleting the
   // new one on `op.resourceType`.

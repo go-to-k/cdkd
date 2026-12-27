@@ -518,6 +518,8 @@ export async function provisionCreateUpdateNode(
       oldDeletedBeforeCreate: engine.replacementRun.oldDeletedBeforeCreate.has(logicalId),
     }),
     ...(change.changeType === 'UPDATE' &&
+      engine.replacementRun.cfnUpdatesInPlace.has(logicalId) && { cfnUpdatesInPlace: true }),
+    ...(change.changeType === 'UPDATE' &&
       engine.replacementRun.replacedOldMaySurvive.has(logicalId) && {
         oldResourceMaySurvive: engine.replacementRun.replacedOldMaySurvive.get(logicalId),
       }),

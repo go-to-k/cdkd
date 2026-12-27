@@ -86,6 +86,9 @@ export class ReplacementRunState {
 
   oldDeletedBeforeCreate = new Set<string>();
 
+  /** Re-creates inside `update()` that CloudFormation applies as in-place updates. */
+  readonly cfnUpdatesInPlace = new Set<string>();
+
   attemptedNameGeneration = new Map<string, number>();
 
   /** Updates whose desired properties went to a replacement copy only, never to the recorded resource. */

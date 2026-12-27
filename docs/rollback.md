@@ -563,6 +563,12 @@ deletes nothing. The new copy is left running and removed from state. If the
 deploy had kept the old resource under that policy, cdkd takes the old
 resource back under management, with its data.
 
+A re-create cdkd makes for a change CloudFormation updates in place, such as
+an SNS subscription's filter policy, is not a replacement to CloudFormation:
+the rollback deletes the new copy and re-creates the old one, whatever its
+`UpdateReplacePolicy`. A rollback journal written by an older cdkd keeps the
+copy as before.
+
 ### A replacement whose old resource was not deleted
 
 If the deploy could not delete the old resource, the rollback first checks

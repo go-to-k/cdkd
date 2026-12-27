@@ -7,7 +7,11 @@ import {
   discardedNoEchoProducers,
   unrestorableCredentialProducers,
 } from './unrestorable-credential.js';
-import { effectiveProvisionedBy, rollbackRetainsNewResource } from './messages.js';
+import {
+  effectiveProvisionedBy,
+  reversedNewCopyRecord,
+  rollbackRetainsNewResource,
+} from './messages.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
 import {
   classifyRollbackOp,
@@ -111,7 +115,10 @@ export function planRollback(
         stateResources[op.logicalId],
         op.provisionedBy
       ),
-      retainsNewResource: reverses && rollbackRetainsNewResource(stateResources[op.logicalId]),
+      retainsNewResource:
+        reverses &&
+        stateResources[op.logicalId] !== undefined &&
+        rollbackRetainsNewResource(reversedNewCopyRecord(op, stateResources[op.logicalId]!)),
     };
   });
 }

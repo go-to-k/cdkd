@@ -1113,6 +1113,7 @@
         "secrets-dynamic-ref",
         "sns-sqs-event",
         "sns-subscription-filter",
+        "sns-subscription-update",
         "stack-copy-create-tokens",
         "stream-delete-redeploy",
         "tags-propagation",

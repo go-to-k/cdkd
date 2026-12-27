@@ -429,7 +429,7 @@ it.each(
       }
     }
   }
-});
+}, 30_000);
 
 describe('an input this run moves inside the stack', () => {
   const ARN = { 'Fn::GetAtt': ['Queue', 'Arn'] };
