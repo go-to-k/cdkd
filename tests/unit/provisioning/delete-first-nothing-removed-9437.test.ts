@@ -181,6 +181,84 @@ const ARMS: Arm[] = [
     recordedAttributes: { Id: 'sgr-0123456789abcdef0' },
     removedNothing: true,
   },
+  {
+    name: 'SG ingress: the recorded rule id is gone and the matching live rule carries another description',
+    provider: () =>
+      ec2(async (command) => {
+        if (command.constructor.name === 'DescribeSecurityGroupRulesCommand') {
+          return {
+            SecurityGroupRules: [
+              {
+                SecurityGroupRuleId: 'sgr-0fedcba9876543210',
+                GroupId: 'sg-1',
+                IsEgress: false,
+                IpProtocol: 'tcp',
+                FromPort: 80,
+                ToPort: 80,
+                CidrIpv4: '10.0.0.0/8',
+                Description: 'someone else',
+              },
+            ],
+          };
+        }
+        throw named('InvalidSecurityGroupRuleId.NotFound', 'The security group rule ID does not exist');
+      }),
+    type: 'AWS::EC2::SecurityGroupIngress',
+    physicalId: 'sg-1|tcp|80|80',
+    properties: { ...ingress, Description: 'ours' },
+    recordedAttributes: { Id: 'sgr-0123456789abcdef0' },
+    removedNothing: true,
+  },
+  {
+    name: 'SG ingress: the recorded rule id is stale and another record holds the live rule',
+    provider: () =>
+      ec2(async (command) => {
+        if (command.constructor.name === 'DescribeSecurityGroupRulesCommand') {
+          return {
+            SecurityGroupRules: [
+              {
+                SecurityGroupRuleId: 'sgr-0aaaaaaaaaaaaaaaa',
+                GroupId: 'sg-1',
+                IsEgress: false,
+                IpProtocol: 'tcp',
+                FromPort: 80,
+                ToPort: 80,
+                CidrIpv4: '10.0.0.0/8',
+                Description: 'ours',
+              },
+            ],
+          };
+        }
+        throw named('InvalidSecurityGroupRuleId.NotFound', 'The security group rule ID does not exist');
+      }),
+    type: 'AWS::EC2::SecurityGroupIngress',
+    physicalId: 'sg-1|tcp|80|80',
+    properties: { ...ingress, Description: 'ours' },
+    recordedAttributes: { Id: 'sgr-0123456789abcdef0' },
+    holder: {
+      physicalId: 'sg-1|tcp|443|443',
+      resourceType: 'AWS::EC2::SecurityGroupIngress',
+      properties: { ...ingress, FromPort: 443, ToPort: 443 },
+      attributes: { Id: 'sgr-0aaaaaaaaaaaaaaaa' },
+      dependencies: [],
+    },
+    removedNothing: true,
+  },
+  {
+    name: 'SG ingress: another record holds the rule',
+    provider: () => ec2(async () => ({})),
+    type: 'AWS::EC2::SecurityGroupIngress',
+    physicalId: 'sg-1|tcp|80|80',
+    properties: ingress,
+    holder: {
+      physicalId: 'sg-1|tcp|80|80',
+      resourceType: 'AWS::EC2::SecurityGroupIngress',
+      properties: ingress,
+      attributes: {},
+      dependencies: [],
+    },
+    removedNothing: true,
+  },
 ];
 
 describe("a delete-first provider's delete says when it removed nothing (#9437)", () => {
