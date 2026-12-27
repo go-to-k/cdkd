@@ -94,8 +94,12 @@ export function newerReaderHit(args: {
   if (deleting.size === 0) return undefined;
   // Only through records a newer deploy wrote and this segment leaves: any other record is the
   // older deploy's, whose own dependencies this segment's ordering already serves.
+  // An id under `--orphan` is left out: every segment's replay already counts what it reads
+  // (`orphanReaders`), and holds that instead of refusing.
   const unowned = new Set(
-    [...args.newerIds].filter((id) => Object.hasOwn(stateResources, id) && !owned(id))
+    [...args.newerIds].filter(
+      (id) => Object.hasOwn(stateResources, id) && !orphans.has(id) && !owned(id)
+    )
   );
   const reachedFrom = new Map<string, string>();
   const queue: string[] = [];

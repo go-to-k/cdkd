@@ -81,9 +81,11 @@ describe('an older segment a newer record reads is refused before it runs (#9400
     });
   }
 
-  it('refuses when the older segment runs with --orphan T', async () => {
+  it('leaves --orphan T to the hold every segment already gives an orphaned reader', async () => {
     const run = await runScenario(issue({ olderTargetUpdate: true, orphanOlderTarget: true }));
-    expectRefused(run, 'T', 'A');
+    expect(run.refusal).toBeUndefined();
+    expect(run.live.has('a-new')).toBe(true);
+    expect(run.state['A']?.physicalId).toBe('a-new');
   });
 
   for (const chain of ['plain', 'updated', 'record'] as const) {
