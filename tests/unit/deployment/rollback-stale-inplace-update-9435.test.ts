@@ -1,7 +1,7 @@
 /**
  * go-to-k/cdkd#9435: an older segment's in-place UPDATE whose record a newer
- * attempt left on a different copy is skipped as a later attempt's, so the
- * newer copy keeps its record. Only a re-create of the same rollback run,
+ * attempt left on a different copy is refused as a later attempt's, keeping
+ * the journal, so the newer copy keeps its record. Only a re-create of the same rollback run,
  * noted from its own result for the op's logical id (`ownedTo`), ties another
  * id to the op: a held reversal's re-point move, another logical id's
  * re-create and a copy that merely holds equal properties do not.
@@ -21,6 +21,7 @@ import {
   staleUpdateError,
   type ReplayMoves,
 } from '../../../src/deployment/rollback-executor/plan/classify.js';
+import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import {
   noteRecreatedCopy,
   noteReversalMove,
@@ -277,8 +278,17 @@ describe('replaying the older segment (#9435)', () => {
       region: 'us-east-1',
       nestedChildRevert: true,
     });
-    expect(nested.message).toContain('re-deploy the top-level stack');
+    expect(nested.message).toContain('Re-deploy the top-level stack to converge it');
     expect(nested.message).not.toContain('re-running with the command below');
+    expect(nested.message).not.toMatch(/re-run the rollback/);
+  });
+
+  it('the refusal names both ids through the mask, never raw', () => {
+    const mask = (s: string): string => s.replaceAll(/t-(0|new)/g, '****');
+    const message = staleUpdateError(olderUpdate, T_NEW, mask, { region: 'us-east-1' }).message;
+    expect(message).toContain('arn:aws:sns:us-east-1:123456789012:****');
+    expect(message).not.toContain(T_NEW);
+    expect(message).not.toContain(T0);
   });
 
   it('a re-point move from the replay is not enough: nothing is sent', async () => {
@@ -850,6 +860,24 @@ describe('round 6 (#9435): kept copies are known', () => {
     expect(ownedMovesOf(revisionMoves).size).toBe(0);
   });
 
+  it('a failed CREATE skipped as superseded, left in AWS, is known', async () => {
+    const T_LEFT = 'arn:aws:sns:us-east-1:123456789012:t-left';
+    const failedCreate = {
+      logicalId: 'Kept',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_LEFT,
+      physicalIdRecoveredFromError: false,
+      attemptedProperties: { DisplayName: 'v1' },
+    } as FailedOperation;
+    const revisionMoves: RevisionMoves = new Map();
+    await replayFailedOperations([failedCreate], {}, 'S', ctx, { revisionMoves });
+    expect(provider.delete).not.toHaveBeenCalled();
+    recreatedFrom(revisionMoves, T_LEFT);
+    expect(ownedMovesOf(revisionMoves).size).toBe(0);
+  });
+
   it('a failed CREATE another stack holds, skipped and left in AWS, is known', async () => {
     const T_HELD = 'arn:aws:sns:us-east-1:123456789012:t-held';
     const failedCreate = {
@@ -904,6 +932,133 @@ describe('round 6 (#9435): kept copies are known', () => {
     expect(ownedMovesOf(revisionMoves).size).toBe(0);
   });
 
+});
+
+describe("a custom resource's moved-id op on a record a later attempt left on a third copy (#9435)", () => {
+  const CR = 'Custom::Thing';
+  const TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:h';
+  const crRec = (physicalId: string, name: string, extra: Partial<ResourceState> = {}): ResourceState => ({
+    physicalId,
+    resourceType: CR,
+    provisionedBy: 'sdk',
+    properties: { ServiceToken: TOKEN, Name: name },
+    attributes: {},
+    dependencies: [],
+    ...extra,
+  });
+  // S1's forward update moved name-1 to name-2; a held replacement of S2 left the record on c-3.
+  const moved: CompletedOperation = {
+    logicalId: 'Res',
+    changeType: 'UPDATE',
+    resourceType: CR,
+    provisionedBy: 'sdk',
+    physicalId: 'name-2',
+    properties: { ServiceToken: TOKEN, Name: 'name-2' },
+    previousState: crRec('name-1', 'name-1', { deletionPolicy: 'Retain' }),
+    previousResourceType: CR,
+    oldResourceRetained: false,
+    oldDeletedBeforeCreate: false,
+    wasReplaced: true,
+    oldPhysicalIdLeftForCleanup: true,
+  };
+
+  it("is refused when the third copy holds the op's previous properties under other policies", () => {
+    const state = { Res: crRec('c-3', 'name-1', { deletionPolicy: 'Delete' }) };
+    expect(classifyRollbackOp(moved, state, new Set())).toBe('refuse-stale-update');
+  });
+
+  it('is refused when the third copy holds neither what the op wrote nor its previous state', () => {
+    expect(classifyRollbackOp(moved, { Res: crRec('c-3', 'other') }, new Set())).toBe(
+      'refuse-stale-update'
+    );
+  });
+
+  it("keeps main's moved-id skip when the copy holds what the op's own re-run produces", () => {
+    expect(classifyRollbackOp(moved, { Res: crRec('c-3', 'name-2') }, new Set())).toBe(
+      'skip-mismatch'
+    );
+  });
+});
+
+describe('the replay order classifies with the run view (#9435)', () => {
+  // A custom resource reads a subscription; a newer segment's in-place revert moved the reader to
+  // r-2 (evidence), and this segment re-creates the subscription it reads delete-first.
+  it('an in-place revert with evidence waits for the re-create of what it reads', async () => {
+    const CR = 'Custom::Reader';
+    const subNew = 'arn:aws:sns:us-east-1:123456789012:t:sub-new';
+    const subOld = 'arn:aws:sns:us-east-1:123456789012:t:sub-old';
+    const subscription: CompletedOperation = {
+      logicalId: 'Sub',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Subscription',
+      provisionedBy: 'sdk',
+      physicalId: subNew,
+      properties: { FilterPolicy: { a: ['b'] } },
+      previousState: { ...record(subOld, 'x'), resourceType: 'AWS::SNS::Subscription', properties: {} },
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    const reader: CompletedOperation = {
+      logicalId: 'Reader',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'r-1',
+      properties: { ServiceToken: 'tok', Sub: subNew },
+      previousState: {
+        ...record('r-1', 'x'),
+        resourceType: CR,
+        properties: { ServiceToken: 'tok', Sub: subOld },
+        dependencies: ['Sub'],
+      },
+    };
+    const state: Record<string, ResourceState> = {
+      Sub: { ...record(subNew, 'x'), resourceType: 'AWS::SNS::Subscription', properties: {} },
+      Reader: {
+        ...record('r-2', 'x'),
+        resourceType: CR,
+        properties: { ServiceToken: 'tok', Sub: subNew },
+        dependencies: ['Sub'],
+      },
+    };
+    const revisionMoves: RevisionMoves = new Map();
+    replayMovesOf(revisionMoves).noteOwned!('Reader', 'r-1', 'r-2');
+    const view = replayMovesOf(revisionMoves);
+    expect(classifyRollbackOp(reader, state, new Set(), view)).toBe('revert');
+    const order = replaySteps([subscription, reader], state, new Set(), undefined, view).map(
+      (s) => s.op.logicalId
+    );
+    expect(order.indexOf('Sub')).toBeLessThan(order.indexOf('Reader'));
+
+    // The replay orders the same way: the subscription's re-create is sent before the revert.
+    const calls: string[] = [];
+    const provider = {
+      create: vi.fn(async (logicalId: string) => {
+        calls.push(`create ${logicalId}`);
+        return { physicalId: 'arn:aws:sns:us-east-1:123456789012:t:sub-re', attributes: {} };
+      }),
+      update: vi.fn(async (logicalId: string, physicalId: string) => {
+        calls.push(`update ${logicalId}`);
+        return { physicalId, wasReplaced: false, attributes: {} };
+      }),
+      delete: vi.fn(async (logicalId: string) => {
+        calls.push(`delete ${logicalId}`);
+      }),
+    };
+    const replayCtx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+    } as unknown as RollbackExecutorContext;
+    const replayed: RevisionMoves = new Map();
+    replayMovesOf(replayed).noteOwned!('Reader', 'r-1', 'r-2');
+    await replayRollback([subscription, reader], structuredClone(state), 'S', replayCtx, {
+      revisionMoves: replayed,
+    });
+    expect(calls.indexOf('create Sub')).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf('create Sub')).toBeLessThan(calls.indexOf('update Reader'));
+  });
 });
 
 describe('the plan previews the refusal as the run does (#9435)', () => {

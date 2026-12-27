@@ -229,6 +229,7 @@ export async function replayFailedOperationsUnbound(
             op,
             'The failed CREATE created its resource before failing, but a later deploy or rollback may own a resource under that id now, so the rollback left it as it is; manual attention may be required.'
           );
+          noteKnownCopy(options.revisionMoves, op.physicalId);
           break;
         }
 
@@ -292,7 +293,6 @@ export async function replayFailedOperationsUnbound(
             op.physicalId
           );
           noteKnownCopy(options.revisionMoves, op.physicalId);
-          noteKnownCopy(options.revisionMoves, failedCreateRecord?.physicalId);
           const orphanRecord = failedCreateRecord ?? keptKey;
           if (orphanRecord) {
             const orphaned = {

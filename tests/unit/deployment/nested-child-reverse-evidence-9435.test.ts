@@ -222,4 +222,32 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     expect(del).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(del.mock.calls[0])).toContain(LATER);
   });
+
+  it("the preview of the same two parent runs shows the older run's update reverted, as the run does", async () => {
+    const reversal = {
+      logicalId: 'NestedTopic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: LATER,
+      provisionedBy: 'sdk',
+      properties: { DisplayName: 'v3' },
+      previousState: topicRecord(BEFORE, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    const segments = [segment('r1', [inPlace]), segment('r2', [reversal])];
+    const backend = {
+      getState: vi.fn(async () => ({
+        state: stateOf(CHILD, { NestedTopic: topicRecord(LATER, 'v3') }),
+      })),
+      loadRollbackJournal: vi.fn().mockResolvedValue({ segments }),
+    };
+    const shared = new Map();
+    const newer = await previewNestedChildRevert(backend as never, CHILD, REGION, 'r2', false, shared);
+    const older = await previewNestedChildRevert(backend as never, CHILD, REGION, 'r1', false, shared);
+    expect(newer.join('\n')).toContain('reverse-replace NestedTopic');
+    expect(older.join('\n')).not.toContain('REFUSED');
+    expect(older.join('\n')).toContain('NestedTopic');
+  });
 });

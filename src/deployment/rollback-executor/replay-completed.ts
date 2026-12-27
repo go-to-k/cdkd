@@ -206,7 +206,7 @@ export async function replayRollbackUnbound(
   const { createOps } = partitionOps(operations);
   const createdInSegment = new Set(createOps.map((o) => o.logicalId));
 
-  const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger);
+  const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger, movedView);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
   const startedReaders = new Map<CompletedOperation, string[]>();
@@ -734,7 +734,7 @@ export async function replayRollbackUnbound(
         undefined,
         movedIdCleanups,
         (peek) => newCopyReaders(op, peek),
-        // An older CREATE of a resource a newer skip left in place must not act (#9435).
+        // Its orphan-retain notes the id it lets go as known (#9435).
         movedView
       );
       if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);

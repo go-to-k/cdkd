@@ -10,10 +10,7 @@ import {
   type CompletedOperation,
   type FailedOperation,
 } from '../../../src/deployment/rollback-executor.js';
-import {
-  classifyRollbackOp,
-  staleUpdateError,
-} from '../../../src/deployment/rollback-executor/plan/classify.js';
+import { staleUpdateError } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { RevertWriteMarks } from '../../../src/deployment/rollback-executor/revert-write-marks.js';
 import { supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
@@ -185,7 +182,11 @@ describe('a killed revert whose update() replaces create-first leaves every copy
     const reverts = new RevertWriteMarks([revertOp()], { Topic: forwardRecord() });
     replacing(d, live);
     await d.run([revertOp()]);
-    let refusals = 0;
+    // At every kill point the record already names the copy, and a re-run has no in-run evidence
+    // the copy is the op's: the revert is refused and the journal kept, the fail-and-keep cost of
+    // #9435 (#9445). It still deletes nothing.
+    const points = d.kills.filter((p) => p.at !== 'start').map((p) => p.at);
+    expect(points).toEqual(['marker save', 'before deleting topic-old', 'after deleting topic-old', 'step save']);
     for (const point of d.kills.filter((p) => p.at !== 'start')) {
       const rerunLive = new Set(point.live);
       const saved =
@@ -194,23 +195,15 @@ describe('a killed revert whose update() replaces create-first leaves every copy
         base: structuredClone(supersededResourcesOf(point.saved)),
       });
       replacing(rerun, rerunLive);
-      // Once the record moved to the copy, a re-run has no in-run evidence the copy is the op's:
-      // the revert is refused and the journal kept, the fail-and-keep cost of #9435 (#9445).
-      const refused =
-        classifyRollbackOp(revertOp(), structuredClone(saved), new Set()) === 'refuse-stale-update';
-      if (refused) {
-        refusals++;
-        expect(
-          staleUpdateError(revertOp(), COPY, (s) => s, { region: 'us-east-1' }).message,
-          point.at
-        ).toContain('--orphan Topic');
-      }
       const result = await rerun.run([revertOp()]);
-      expect(result.failures, point.at).toBe(refused ? 1 : 0);
+      expect(result.failures, point.at).toBe(1);
+      expect(rerun.provider.delete, point.at).not.toHaveBeenCalled();
       expect(rerunLive.has(COPY), point.at).toBe(true);
       expect(rerun.store.saved.resources['Topic']?.physicalId, point.at).toBe(COPY);
     }
-    expect(refusals).toBeGreaterThan(0);
+    expect(staleUpdateError(revertOp(), COPY, (s) => s, { region: 'us-east-1' }).message).toContain(
+      '--orphan Topic'
+    );
   });
 
   it('a re-point save that does not land sends no delete and keeps the old record', async () => {

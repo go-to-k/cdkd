@@ -628,7 +628,7 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
 
   // WITHOUT an import mark, a physical id that differs from the record is NOT
   // evidence of an import. Nor, alone, of a copy this op owns: a newer
-  // deploy's copy looks the same (#9435), so it is skipped, not reverted.
+  // deploy's copy looks the same (#9435), so it is refused, not reverted.
   it('no mark: an in-place UPDATE whose record names another id, with no reversal evidence, is refused', async () => {
     install({ Topic: { ...topicRecord('deployed'), physicalId: 'p3' } }, [
       { operations: [inPlaceUpdate('p1')] },

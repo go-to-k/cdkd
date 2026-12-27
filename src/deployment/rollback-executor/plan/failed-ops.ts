@@ -365,12 +365,11 @@ export function isJournaledOrphan(op: FailedOperation): boolean {
 
 export function planFailedOps(
   failedOps: FailedOperation[],
-  stateResources: Record<string, ResourceState>,
-  moves?: RevisionMoves
+  stateResources: Record<string, ResourceState>
 ): FailedOpPlanItem[] {
   return failedOps.map((op) => ({
     op,
-    action: classifyFailedOp(op, stateResources, failedOps, moves),
+    action: classifyFailedOp(op, stateResources, failedOps),
     effectiveProvisionedBy: effectiveProvisionedBy(
       failedOpOwnRecord(op, stateResources),
       op.provisionedBy

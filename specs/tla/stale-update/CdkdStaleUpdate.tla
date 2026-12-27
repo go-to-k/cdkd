@@ -60,7 +60,7 @@
    AWS refuses a copy that is not live.  KeepAddressedId (TRUE on main): the
    reverted record keeps the id the revert addressed; FALSE: it takes 1.
    Each `-prefix` config turns one guard off and violates.  A copy a reversal
-   re-created whose evidence was not recorded is skipped: the safe direction,
+   re-created whose evidence was not recorded is refused: the safe direction,
    which RevertsOwnedCopy does not require. *)
 EXTENDS Naturals
 

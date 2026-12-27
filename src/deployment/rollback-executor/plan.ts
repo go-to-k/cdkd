@@ -80,7 +80,7 @@ export function planRollback(
       : journaled.map((op) => withRecreatedId(op, stateResources, moves));
   const listed = new Set<CompletedOperation>();
   const ordered: CompletedOperation[] = [];
-  for (const step of replaySteps(operations, stateResources, orphanLogicalIds)) {
+  for (const step of replaySteps(operations, stateResources, orphanLogicalIds, undefined, moves)) {
     if (listed.has(step.op)) continue;
     listed.add(step.op);
     ordered.push(step.op);
@@ -128,7 +128,9 @@ export function replaySteps(
   operations: readonly CompletedOperation[],
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string> = new Set(),
-  logger?: Pick<Logger, 'warn'>
+  logger?: Pick<Logger, 'warn'>,
+  /** The run's view, so an op with in-run evidence is ordered as the arm it takes (#9435). */
+  moves?: ReplayMoves
 ): ReplayStep[] {
   const { createOps, otherOps } = partitionOps([...operations]);
   const base = [
@@ -137,7 +139,7 @@ export function replaySteps(
   ];
   const releasing = new Set<string>();
   for (const op of otherOps) {
-    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
+    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     const current = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
       : undefined;
@@ -155,7 +157,8 @@ export function replaySteps(
     stateResources,
     orphanLogicalIds,
     (op) => renamedReverseReplacement(op, stateResources, orphanLogicalIds, new Set(), releasing),
-    logger
+    logger,
+    moves
   );
 }
 

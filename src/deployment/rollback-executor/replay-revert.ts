@@ -251,11 +251,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       )
     );
   }
-  // A new copy the re-adopt keeps live is no re-create's (#9435).
-  if (keepAsSuperseded || rollbackRetainsNewResource(current)) {
-    s.moves?.noteKnown?.(current.physicalId);
-  }
   if (keepAsSuperseded) {
+    // A new copy the re-adopt keeps live is no re-create's (#9435).
+    s.moves?.noteKnown?.(current.physicalId);
     const { verifiable, recorded } = await keptCopyIdentity(
       ctx,
       current.resourceType ?? op.resourceType,
@@ -275,6 +273,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     }
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
+    s.moves?.noteKnown?.(current.physicalId);
     await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);

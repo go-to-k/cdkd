@@ -105,22 +105,29 @@ export function staleUpdateError(
   remedyCtx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack' | 'region'>
 ): Error {
   const remedy = orphanRemedy(op.logicalId, remedyCtx);
-  const shown = (id: unknown): string =>
-    displaySafe(mask(String(displayPhysicalId(op.resourceType, id))));
   return ownRemedyError(
     markNonRetryable(
       new CdkdError(
         `Cannot revert the in-place update of ${refusalLogicalId(op.logicalId)} ` +
-          `(${refusalResourceType(op.resourceType)}): it updated ${shown(op.physicalId)}, but the ` +
-          `record now holds another copy, ${shown(recordedId)}, which a later attempt left, and ` +
+          `(${refusalResourceType(op.resourceType)}): it updated ` +
+          `${displaySafe(mask(String(displayPhysicalId(op.resourceType, op.physicalId))))}, but the ` +
+          `record now holds another copy, ` +
+          `${displaySafe(mask(String(displayPhysicalId(op.resourceType, recordedId))))}, which a ` +
+          `later attempt left, and ` +
           `nothing in this rollback run made that copy from it. Nothing was changed, and no older ` +
-          `segment was replayed. The journal is kept: ${cdkdRemedy('cdkd deploy')} re-converges ` +
-          `the stack, and its success sets the journal aside` +
-          (remedy.offered
-            ? `; or leave this resource as it is and let the rest of the rollback proceed by ` +
-              `re-running with the command below.`
-            : '.') +
-          `${remedy.clause}${remedy.line}`,
+          `segment was replayed. ` +
+          (remedyCtx.nestedChildRevert === true
+            ? // A re-run refuses again; --orphan cannot reach an op inside a nested stack's revert.
+              `Re-deploy the top-level stack to converge it; its success sets the journal aside. ` +
+              `This op is reverted inside the revert of a nested stack for the rollback of its ` +
+              `parent, where --orphan cannot reach it.`
+            : `The journal is kept: ${cdkdRemedy('cdkd deploy')} re-converges the stack, and its ` +
+              `success sets the journal aside` +
+              (remedy.offered
+                ? `; or leave this resource as it is and let the rest of the rollback proceed by ` +
+                  `re-running with the command below.`
+                : '.') +
+              `${remedy.clause}${remedy.line}`),
         'ROLLBACK_UPDATE_RECORD_ELSEWHERE'
       )
     )
@@ -424,8 +431,9 @@ function staleInPlaceId(
 ): boolean {
   return (
     op.physicalId !== undefined &&
-    // A custom resource's moved-id op keeps main's own reading of a moved record (#6120).
-    !movedIdLeftForCleanup(op) &&
+    // A custom resource's moved-id op keeps main's skip of a copy holding what its own re-run
+    // produces (#6120); any other copy is stale as for every in-place op.
+    !(movedIdLeftForCleanup(op) && deepEqual(current.properties, op.properties)) &&
     // An unaddressable record names no copy; the revert refuses it on its own.
     hasAddressablePhysicalId(current) &&
     current.physicalId !== op.physicalId &&

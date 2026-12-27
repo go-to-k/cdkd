@@ -283,7 +283,12 @@ function earlyDeleteNote(op: RollbackPlanItem['op']): string {
     : ` — the deploy ${earlyDeleteWhen(early)}: what AWS held for it beyond its recorded properties is not restored`;
 }
 
-export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean): string {
+export function actionLabel(
+  item: RollbackPlanItem,
+  skipFinalSnapshot: boolean,
+  /** Inside a nested stack's revert, where only re-deploying the top-level stack helps. */
+  nested = false
+): string {
   const { op, action, replacement } = item;
   const rep = replacement ? ' [replacement occurred, best-effort revert]' : '';
   if (
@@ -365,7 +370,9 @@ export function actionLabel(item: RollbackPlanItem, skipFinalSnapshot: boolean):
       return (
         `  - (REFUSED) ${safe(op.logicalId)} (${safe(op.resourceType)}) — its record holds another ` +
         `copy a later attempt left: the rollback stops here and keeps the journal; ` +
-        `run cdkd deploy, or --orphan it`
+        (nested
+          ? `re-deploy the top-level stack`
+          : `run ${cdkdRemedy('cdkd deploy')}, or pass --orphan for it`)
       );
     case 'refuse-replacement-routing': {
       const routing = resolveReplacementOldType(op);
