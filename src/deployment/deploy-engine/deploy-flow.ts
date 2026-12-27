@@ -73,7 +73,7 @@ import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { comparingQuietly } from '../earlier-comparison.js';
 import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
 import { nestedRowsPassingSsmKey, nestedSsmKeyDeferredNote } from '../nested-ssm-key-rows.js';
-import { nestedOutsideReadRowsOf } from './deploy-flow/outside-reads.js';
+import { nestedOutsideReadRowsOf, noteNestedRowsLeftBehind } from './deploy-flow/outside-reads.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
 import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
@@ -432,7 +432,7 @@ export async function doDeployWithPrefetch(
       conditions,
     });
     for (const row of ssmKeyRows.deferredRows) engine.logger.info(nestedSsmKeyDeferredNote(row));
-    const [unfinishedChildren, outsideReadChildRuns] = await Promise.all([
+    const [unfinishedChildren, outsideReads] = await Promise.all([
       unfinishedNestedChildren({
         segments: engine.replacementRun.ccCreateSegments,
         state: currentState,
@@ -469,9 +469,10 @@ export async function doDeployWithPrefetch(
         clock,
         forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
         ssmKeyChildRuns: ssmKeyRows.forcedRows,
-        outsideReadChildRuns,
+        outsideReadChildRuns: outsideReads.forcedRows,
         unfinishedChildren,
       });
+    noteNestedRowsLeftBehind(engine, outsideReads.deferredRows, changes);
     clock.lap('diff');
     createOnlyPrefetch.cancel();
     for (const [logicalId, fingerprints] of maskedInputs?.rebaselined ?? []) {

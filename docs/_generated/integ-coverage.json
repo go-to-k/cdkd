@@ -1366,6 +1366,7 @@
       "resourceType": "AWS::CloudFormation::Stack",
       "integs": [
         "created-before-failure-revert",
+        "cross-stack-early-delete-consumer",
         "custom-resource-noecho-nested",
         "custom-resource-resolved-secret",
         "depends-on-flip",
@@ -1402,6 +1403,9 @@
       ],
       "signals": {
         "created-before-failure-revert": [
+          "literal"
+        ],
+        "cross-stack-early-delete-consumer": [
           "literal"
         ],
         "custom-resource-noecho-nested": [

@@ -18,12 +18,23 @@ vi.mock('@aws-sdk/client-ssm', async (actual) =>
 );
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { outsideReadsOf } from '../../../src/deployment/nested-outside-reads.js';
-import { aws, resetDoubles } from './_held-reference-doubles.js';
+import { aws, logged, resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { warnings, World } from './_held-reference-world.js';
 
 const store = new Map<string, string>();
+/** The stacks whose engine ran in `run`, the root's left out. */
+async function ranBelow(run: () => Promise<unknown>): Promise<string[]> {
+  const spy = vi.spyOn(DeployEngine.prototype, 'deploy');
+  try {
+    expect(await run()).toBeUndefined();
+    return spy.mock.calls.map(([stackName]) => stackName).filter((name) => name !== 'R');
+  } finally {
+    spy.mockRestore();
+  }
+}
 let reads: string[] = [];
 const ssm = aws.ssm;
 beforeEach(() => {
@@ -118,11 +129,8 @@ describe.each(Object.keys(DEPTHS))('read in a %s', (depth) => {
     expect(await w.deploy(template)).toBeUndefined();
     expect(matches(display(w), shown('one'))).toBe(true);
 
-    const first = w.states.get(stack)!.lastModified;
     expect((await w.diff(template)).changed).toEqual([]);
-    expect(await w.deploy(template)).toBeUndefined();
-    expect(w.sent).toEqual([]);
-    expect(w.states.get(stack)!.lastModified).toBe(first);
+    expect(await ranBelow(() => w.deploy(template))).toEqual([]);
 
     store.set('/feed', 'two');
     const preview = await w.diff(template);
@@ -264,10 +272,259 @@ describe('a value that did not move, beside one the deploy rewrites', () => {
     const w = new World();
     const template = { Resources: { C: w.nested(child, passed) } };
     expect(await w.deploy(template, options)).toBeUndefined();
-    const { lastModified } = w.states.get('R~C')!;
-    expect(await w.deploy(template, options)).toBeUndefined();
+    expect((await w.diff(template, options)).changed).toEqual([]);
+    expect(await ranBelow(() => w.deploy(template, options))).toEqual([]);
+  });
+});
+
+describe('a NoEcho value beside the read, which the records hold masked', () => {
+  const Top = { Type: 'String', NoEcho: true, Default: 'hidden-top' };
+  const given = { S: { Type: 'String', NoEcho: true } };
+  const own = { S: { Type: 'String', NoEcho: true, Default: 'hidden-default' } };
+  const parent = (w: World, child: Bag, passed: boolean): Bag => ({
+    Parameters: { Top },
+    Resources: { C: w.nested(child, passed ? { S: { Ref: 'Top' } } : undefined) },
+  });
+  const tags = (...values: unknown[]): Bag => ({
+    T: topic('x', {
+      Properties: { DisplayName: 'x', Tags: values.map((Value, i) => ({ Key: `k${i}`, Value })) },
+    }),
+  });
+  const joined = { 'Fn::Sub': `\${S}/${REF}` };
+  const secretIs = { 'Fn::Equals': [{ Ref: 'S' }, 'hidden-top'] };
+
+  it.each<[string, Bag, boolean]>([
+    ['given by the parent', { Parameters: given, Resources: tags({ Ref: 'S' }, REF) }, true],
+    ["the child's own Default", { Parameters: own, Resources: tags({ Ref: 'S' }, REF) }, false],
+    [
+      "a condition on the child's own Default",
+      {
+        Parameters: own,
+        Conditions: { Is: { 'Fn::Equals': [{ Ref: 'S' }, 'hidden-default'] } },
+        Resources: { T: topic({ 'Fn::If': ['Is', REF, 'no'] }) },
+      },
+      false,
+    ],
+  ])('%s, in another member: listed and run once it moved, and only then', async (_l, child, passed) => {
+    const w = new World();
+    const template = parent(w, child, passed);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect((await w.diff(template)).changed).toEqual([]);
+    const ran = await ranBelow(() => w.deploy(template));
     expect(w.sent).toEqual([]);
-    expect(w.states.get('R~C')!.lastModified).toBe(lastModified);
+    // A row that passes a NoEcho value runs its child anyway.
+    if (!passed) expect(ran).toEqual([]);
+    store.set('/feed', 'two');
+    expect((await w.diff(template)).changed).toContain('R/C');
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(JSON.stringify(w.live.get('T'))).toContain('two');
+    expect((await w.diff(template)).changed).toEqual([]);
+  });
+
+  it.each<[string, Bag, boolean]>([
+    ['joined with a given one', { Parameters: given, Resources: tags(joined) }, true],
+    ["joined with the child's own Default", { Parameters: own, Resources: tags(joined) }, false],
+    [
+      'joined in an output',
+      { Parameters: own, Resources: { U: topic('u') }, Outputs: { V: { Value: joined } } },
+      false,
+    ],
+    [
+      'read under a condition on a given one',
+      {
+        Parameters: given,
+        Conditions: { Is: secretIs },
+        Resources: { T: topic(REF, { Condition: 'Is' }) },
+      },
+      true,
+    ],
+    [
+      'read in a branch a condition on a given one selects',
+      {
+        Parameters: given,
+        Conditions: { Is: secretIs },
+        Resources: { T: topic({ 'Fn::If': ['Is', REF, 'no'] }) },
+      },
+      true,
+    ],
+  ])('%s: never listed as a change for good, and sent once it moved', async (label, child, passed) => {
+    const w = new World();
+    const template = parent(w, child, passed);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.sent).toEqual([]);
+    const { changed, text } = await w.diff(template);
+    expect(changed).toEqual([]);
+    if (label !== 'read under a condition on a given one') {
+      expect(text).toContain('this diff cannot tell whether it changed');
+    }
+    store.set('/feed', 'two');
+    expect(await w.deploy(template)).toBeUndefined();
+    if (label !== 'joined in an output') {
+      expect(JSON.stringify(w.live.get('T'))).toContain('two');
+    }
+    expect(warnings()).toEqual([]);
+    w.expectHidden('hidden-top', 'hidden-default');
+  });
+});
+
+describe('a read the child does not make', () => {
+  const never = { 'Fn::Equals': ['a', 'b'] };
+  const absent = { 'Fn::ImportValue': 'absent' };
+  it.each<[string, Bag, Bag]>([
+    ['an import in the other branch', { Conditions: { Use: never }, Resources: { T: topic({ 'Fn::If': ['Use', absent, 'own'] }) } }, {}],
+    [
+      'an output of another stack in the other branch',
+      {
+        Conditions: { Use: never },
+        Resources: { T: topic({ 'Fn::If': ['Use', { 'Fn::GetStackOutput': { StackName: 'No', OutputName: 'V' } }, 'own'] }) },
+      },
+      {},
+    ],
+    [
+      "an import in an output's other branch",
+      {
+        Conditions: { Use: never },
+        Resources: { T: topic('own') },
+        Outputs: { V: { Value: { 'Fn::If': ['Use', absent, 'own'] } } },
+      },
+      {},
+    ],
+    [
+      'a branch the text of a Number selects',
+      {
+        Parameters: { N: { Type: 'Number' } },
+        Conditions: { Big: { 'Fn::Equals': [{ Ref: 'N' }, '1.0'] } },
+        Resources: { T: topic({ 'Fn::If': ['Big', REF, 'small'] }) },
+      },
+      { N: '1.0' },
+    ],
+    [
+      'metadata shaped like a condition',
+      { Resources: { T: topic(REF, { Metadata: { Condition: { toString: 'text' } } }) } },
+      {},
+    ],
+  ])('%s: the child does not run', async (_label, child, passed) => {
+    const w = new World();
+    const template = { Resources: { C: w.nested(child, passed) } };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect((await w.diff(template)).changed).toEqual([]);
+    expect(await ranBelow(() => w.deploy(template))).toEqual([]);
+  });
+
+  it('an export name is one it makes', async () => {
+    const w = new World();
+    const template = {
+      Resources: {
+        C: w.nested({
+          Parameters: { P: SSM_TYPED },
+          Resources: { U: topic('u') },
+          Outputs: { V: { Value: 'fixed', Export: { Name: { Ref: 'P' } } } },
+        }),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect((await w.diff(template)).changed).toEqual([]);
+    store.set('/feed', 'two');
+    expect((await w.diff(template)).changed).toContain('R/C');
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.states.get('R~C')!.outputs).toEqual({ V: 'fixed', two: 'fixed' });
+    expect((await w.diff(template)).changed).toEqual([]);
+  });
+});
+
+describe('a row the check cannot force', () => {
+  const reader = { Resources: { T: topic(REF) } };
+  const told = 'so this deploy does not run it to send that value';
+
+  it('a stored mask nothing explains: named, not run, and its producer keeps the old copies', async () => {
+    const w = new World();
+    const child = { ...reader, Parameters: { S: { Type: 'String', Default: 's' } } };
+    const template = { Resources: { C: w.nested(child, { S: { 'Fn::GetAtt': ['A', 'Secret'] } }), A: topic('a') } };
+    const plain = { Resources: { C: w.nested(child, { S: 'x' }), A: topic('a') } };
+    expect(await w.deploy(plain)).toBeUndefined();
+    const row = w.states.get('R')!.resources['C']!;
+    (row.properties['Parameters'] as Bag)['S'] = '***';
+    w.states.get('R')!.resources['A']!.attributes = { Secret: '***' };
+    store.set('/feed', 'two');
+    const left = vi.fn();
+    expect(await ranBelow(() => w.deploy(template, { onNestedStackLeftBehind: left }))).toEqual([]);
+    expect(left).toHaveBeenCalled();
+    expect(display(w)).toBe('one');
+    expect(logged.all.join('\n')).toContain(told);
+    const { changed, text } = await w.diff(template);
+    expect(changed).not.toContain('R/C');
+    expect(text).toContain(told);
+  });
+
+  it('a child record that cannot be read counts as moved, a missing one does not', async () => {
+    const template = (w: World): Bag => ({ Resources: { C: w.nested(reader) } });
+    const w = new World();
+    const own = template(w);
+    expect(await w.deploy(own)).toBeUndefined();
+    const { states } = w;
+    const get = states.get.bind(states);
+    const broken = vi.spyOn(states, 'get').mockImplementation((name) => {
+      if (name === 'R~C') throw new Error('unreadable');
+      return get(name);
+    });
+    await expect(w.deploy(own)).resolves.toBeInstanceOf(Error);
+    broken.mockRestore();
+    states.delete('R~C');
+    expect(await ranBelow(() => w.deploy(own))).toEqual([]);
+  });
+});
+
+describe('what the comparison resolves as the deploy does', () => {
+  it.each<[string, Bag, Bag]>([
+    [
+      'a list the parent passes',
+      {
+        Parameters: { L: { Type: 'CommaDelimitedList' } },
+        Resources: { T: topic({ 'Fn::Join': ['', [{ 'Fn::Select': [1, { Ref: 'L' }] }, REF]] }) },
+      },
+      { L: ['a', 'b'] },
+    ],
+    [
+      'a value outside what the parameter allows, which the record holds',
+      {
+        Parameters: { S: { Type: 'String', AllowedPattern: 'o.*' } },
+        Resources: { T: topic({ 'Fn::Sub': `\${S}-${REF}` }) },
+      },
+      { S: 'own' },
+    ],
+    [
+      'an SSM-typed parameter in Fn::Sub',
+      { Parameters: { P: SSM_TYPED }, Resources: { T: topic({ 'Fn::Sub': 'v-\${P}' }) } },
+      {},
+    ],
+    [
+      'a mapping a parameter names',
+      {
+        Parameters: { Name: { Type: 'String' } },
+        Mappings: { M: { a: { b: REF } } },
+        Resources: { T: topic({ 'Fn::FindInMap': [{ Ref: 'Name' }, 'a', 'b'] }) },
+      },
+      { Name: 'M' },
+    ],
+    [
+      'an object output',
+      {
+        Resources: { T: topic(REF) },
+        Outputs: { V: { Value: { 'Fn::Join': [',', { 'Fn::Split': ['-', REF] }] } } },
+      },
+      {},
+    ],
+  ])('%s: quiet until it moves', async (_label, child, passed) => {
+    const w = new World();
+    const template = { Resources: { C: w.nested(child, passed) } };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect((await w.diff(template)).changed).toEqual([]);
+    expect(await ranBelow(() => w.deploy(template))).toEqual([]);
+    store.set('/feed', 'two');
+    expect((await w.diff(template)).changed).toContain('R~C/T');
+    expect(await ranBelow(() => w.deploy(template))).toEqual(['R~C']);
+    expect(display(w)).toContain('two');
   });
 });
 

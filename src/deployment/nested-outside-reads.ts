@@ -5,7 +5,7 @@ import { applyStackTagsToTemplate } from '../provisioning/stack-tag-targets.js';
 import { childStackTags, literalRowTags } from '../provisioning/stack-tags.js';
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import { previewStackPseudoFields } from '../state/nested-stack-name.js';
-import type { CloudFormationTemplate } from '../types/resource.js';
+import type { CloudFormationTemplate, TemplateResource } from '../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../types/state.js';
 import { isReadableBag } from '../types/state.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -17,7 +17,12 @@ import type { ChildTemplateLoader, NestedTemplate } from './masked-property-fing
 import { childTemplateLoader } from './nested-output-templates.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
 import { numberParameterText } from './scalar-coerce.js';
-import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
+import {
+  mentionsDynamicReference,
+  mentionsMask,
+  opensDynamicReferenceTo,
+} from './secret-redaction/recorded-secrecy.js';
+import { dynamicReferenceTokens } from './secret-redaction/redact-path/reference-tokens.js';
 
 type ResolverOptions = NonNullable<ConstructorParameters<typeof IntrinsicFunctionResolver>[1]>;
 
@@ -25,9 +30,14 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
 export interface NestedOutsideReadRows {
   forcedRows: Set<string>;
+  /** Rows where only a value stored masked may differ: the child's own run can tell. */
+  unprovenRows: Set<string>;
   /** Rows with an unexplained stored mask, whose update the redacted-read refusal would fail. */
   deferredRows: Set<string>;
 }
+
+/** `unproven`: a value stored masked may have moved with what was read. */
+type Verdict = 'same' | 'unproven' | 'moved';
 
 interface OutsideReadCheck {
   region: string;
@@ -65,15 +75,22 @@ export async function nestedRowsWithMovedOutsideReads(
       alreadyForced?: ReadonlySet<string>;
     }
 ): Promise<NestedOutsideReadRows> {
-  const out: NestedOutsideReadRows = { forcedRows: new Set(), deferredRows: new Set() };
+  const out: NestedOutsideReadRows = {
+    forcedRows: new Set(),
+    unprovenRows: new Set(),
+    deferredRows: new Set(),
+  };
   const loader = childTemplateLoader(args.nestedTemplates);
   if (loader === undefined) return out;
   await Promise.all(
     recordedRows(args).map(async ([logicalId, record]) => {
       if (args.alreadyForced?.has(logicalId) === true) return;
-      if (!(await rowMoved(args, args, loader, logicalId, record, new Set()))) return;
-      const forceable = mayForceNestedRow(record, args.template.Resources[logicalId]);
-      (forceable ? out.forcedRows : out.deferredRows).add(logicalId);
+      if (passesNewLiteral(record, args.template.Resources[logicalId])) return;
+      const verdict = await rowVerdict(args, args, loader, logicalId, record, new Set());
+      if (verdict === 'same') return;
+      if (!mayForceNestedRow(record, args.template.Resources[logicalId])) {
+        out.deferredRows.add(logicalId);
+      } else (verdict === 'moved' ? out.forcedRows : out.unprovenRows).add(logicalId);
     })
   );
   return out;
@@ -106,26 +123,26 @@ function recordedRows({ template, resources }: Level): Array<[string, ResourceSt
   });
 }
 
-async function rowMoved(
+async function rowVerdict(
   check: OutsideReadCheck,
   parent: Level,
   loader: ChildTemplateLoader,
   logicalId: string,
   record: ResourceState,
   chain: ReadonlySet<string>
-): Promise<boolean> {
+): Promise<Verdict> {
   const child = loader(logicalId);
-  if (child === undefined || chain.has(child.identity)) return false;
+  if (child === undefined || chain.has(child.identity)) return 'same';
   const below = new Set(chain).add(child.identity);
-  if (!readsOutsideBelow(child, record, below)) return false;
+  if (!readsOutsideBelow(child, record, below)) return 'same';
   const stackName = `${parent.stackName}~${logicalId}`;
   let state: StackState | null | undefined;
   try {
     state = await check.readRecord(stackName, check.region);
   } catch {
-    return true;
+    return 'moved';
   }
-  if (!state || !isReadableBag(state.resources)) return false;
+  if (!state || !isReadableBag(state.resources)) return 'same';
   const level: Level = {
     template: child.template,
     stackName,
@@ -134,19 +151,21 @@ async function rowMoved(
   };
   const passed = passedParameters(record);
   const reads = outsideReadsOf(child.template, passed);
+  let own: Verdict = 'same';
   if (reads !== undefined) {
-    const own = state;
-    const moved = await withLogMuted(() => ownReadsMoved(check, level, own, passed, reads)).catch(
-      () => true
+    const recorded = state;
+    own = await withLogMuted(() => ownReadsVerdict(check, level, recorded, passed, reads)).catch(
+      () => (mentionsMask(passed) ? 'unproven' : 'moved')
     );
-    if (moved) return true;
+    if (own === 'moved') return own;
   }
   const rows = await Promise.all(
     recordedRows(level).map(([id, row]) =>
-      rowMoved(check, level, child.childTemplate, id, row, below)
+      rowVerdict(check, level, child.childTemplate, id, row, below)
     )
   );
-  return rows.includes(true);
+  if (rows.includes('moved')) return 'moved';
+  return rows.includes('unproven') ? 'unproven' : own;
 }
 
 function readsOutsideBelow(
@@ -161,6 +180,16 @@ function readsOutsideBelow(
     if (next === undefined || chain.has(next.identity)) return false;
     return readsOutsideBelow(next, undefined, new Set(chain).add(next.identity));
   });
+}
+
+/** Such a row changes by itself, so its child runs whatever it reads. */
+function passesNewLiteral(record: ResourceState, declared: TemplateResource | undefined): boolean {
+  const passes: unknown = declared?.Properties?.['Parameters'];
+  if (!isObject(passes)) return false;
+  const recorded = passedParameters(record);
+  return Object.entries(passes).some(
+    ([name, value]) => typeof value === 'string' && !Object.hasOwn(recorded, name)
+  );
 }
 
 /** As `extractParameters` hands them to the child. */
@@ -178,12 +207,21 @@ function passedParameters(record: ResourceState): Record<string, string> {
 /** Whether a node reads a value from outside the stack, itself or through what it names. */
 type ReadsOutside = (node: unknown) => boolean;
 
-const REFERENCE = '{{resolve:';
 /** cdkd never plans an update for a rotated secret, and a pinned version does not move. */
-const FIXED_REFERENCE = /\{\{resolve:(?:secretsmanager:|ssm-secure:|ssm:[^{}$]*:\d+\}\})/g;
+function isFixedReference(token: string): boolean {
+  return (
+    opensDynamicReferenceTo(token, 'secretsmanager') ||
+    opensDynamicReferenceTo(token, 'ssm-secure') ||
+    (opensDynamicReferenceTo(token, 'ssm') && /:\d+\}\}$/.test(token))
+  );
+}
 
 function holdsMovableReference(text: string): boolean {
-  return text.includes(REFERENCE) && text.replace(FIXED_REFERENCE, '').includes(REFERENCE);
+  if (!mentionsDynamicReference(text)) return false;
+  const rest = dynamicReferenceTokens(text)
+    .filter(isFixedReference)
+    .reduce((left, token) => left.replaceAll(token, ''), text);
+  return mentionsDynamicReference(rest);
 }
 
 /** `undefined` where nothing in the template reads one. `passed`: absent where unknown. */
@@ -216,11 +254,11 @@ export function outsideReadsOf(
         case 'Fn::GetStackOutput':
           return true;
         case 'Ref':
-          return parameters.has(String(value));
+          return typeof value === 'string' && parameters.has(value);
         case 'Condition':
-          return conditions.has(String(value)) || reads(value);
+          return typeof value === 'string' ? conditions.has(value) : reads(value);
         case 'Fn::If':
-          return conditions.has(String(named)) || reads(value);
+          return (typeof named === 'string' && conditions.has(named)) || reads(value);
         case 'Fn::FindInMap':
           return (
             (typeof named === 'string' ? mappings.has(named) : mappings.size > 0) || reads(value)
@@ -228,9 +266,8 @@ export function outsideReadsOf(
         case 'Fn::Sub':
           return (
             reads(value) ||
-            [...String(named).matchAll(/\$\{([^!}][^}]*)\}/g)].some((m) =>
-              parameters.has(m[1]!.trim())
-            )
+            (typeof named === 'string' &&
+              substituted(named).some((variable) => parameters.has(variable)))
           );
         default:
           return reads(value);
@@ -242,22 +279,127 @@ export function outsideReadsOf(
     before = conditions.size;
     for (const [name, node] of declared) if (reads(node)) conditions.add(name);
   }
-  const { Resources, Outputs } = template;
-  return reads(Resources) || reads(Outputs) ? reads : undefined;
+  const read =
+    Object.values(template.Resources ?? {}).some((r) =>
+      reads({ Condition: r?.Condition, Properties: r?.Properties })
+    ) || reads(template.Outputs);
+  return read ? reads : undefined;
 }
 
-async function ownReadsMoved(
+function substituted(text: string): string[] {
+  return [...text.matchAll(/\$\{([^!}][^}]*)\}/g)].map((m) => m[1]!.trim());
+}
+
+/** Conditions that read a parameter the record holds masked, so their verdict is not known here. */
+function conditionsOnMaskedParameters(
+  template: CloudFormationTemplate,
+  passed: Readonly<Record<string, string>>
+): ReadonlySet<string> {
+  const found = new Set<string>();
+  const reads = (node: unknown): boolean => {
+    if (typeof node === 'string') {
+      return substituted(node).some((name) => mentionsMask(passed[name] ?? ''));
+    }
+    if (typeof node !== 'object' || node === null) return false;
+    return Object.entries(node).some(([key, value]: [string, unknown]) => {
+      if (typeof value !== 'string') return reads(value);
+      if (key === 'Ref') return mentionsMask(passed[value] ?? '');
+      return key === 'Condition' ? found.has(value) : reads(value);
+    });
+  };
+  const declared = Object.entries(template.Conditions ?? {});
+  for (let before = -1; before !== found.size;) {
+    before = found.size;
+    for (const [name, node] of declared) if (reads(node)) found.add(name);
+  }
+  return found;
+}
+
+/** What a template's `Fn::If` selects here; `undefined` for a condition not known. */
+type ConditionVerdict = (name: unknown) => boolean | undefined;
+
+function branchOf(node: unknown, holds: ConditionVerdict): { branch: unknown } | undefined {
+  const args = isObject(node) ? node['Fn::If'] : undefined;
+  if (!Array.isArray(args)) return undefined;
+  const verdict = holds(args[0]);
+  return verdict === undefined ? undefined : { branch: args[verdict ? 1 : 2] as unknown };
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function selectsByUnknown(node: unknown, holds: ConditionVerdict): boolean {
+  if (typeof node !== 'object' || node === null) return false;
+  const chosen = branchOf(node, holds);
+  if (chosen !== undefined) return selectsByUnknown(chosen.branch, holds);
+  return 'Fn::If' in node || Object.values(node).some((value) => selectsByUnknown(value, holds));
+}
+
+/**
+ * `desired` with each value the record holds masked taken from the record, and whether one of those
+ * reads a value from outside, which the mask hides the movement of.
+ */
+function asRecordedMasks(
+  source: unknown,
+  recorded: unknown,
+  desired: unknown,
+  reads: ReadsOutside,
+  holds: ConditionVerdict
+): { value: unknown; unproven: boolean } {
+  if (!mentionsMask(recorded)) return { value: desired, unproven: false };
+  let raw = source;
+  for (let chosen = branchOf(raw, holds); chosen !== undefined; chosen = branchOf(raw, holds)) {
+    // Another branch may have been selected when the record was written.
+    if (reads({ Condition: (raw as Record<string, unknown[]>)['Fn::If']![0] })) break;
+    raw = chosen.branch;
+  }
+  const inner = (key: string | number): { value: unknown; unproven: boolean } =>
+    asRecordedMasks(
+      (raw as Record<string | number, unknown>)[key],
+      (recorded as Record<string | number, unknown>)[key],
+      (desired as Record<string | number, unknown>)[key],
+      reads,
+      holds
+    );
+  if (
+    Array.isArray(raw) &&
+    Array.isArray(recorded) &&
+    Array.isArray(desired) &&
+    raw.length === recorded.length &&
+    raw.length === desired.length
+  ) {
+    const items = raw.map((_, index) => inner(index));
+    return { value: items.map((i) => i.value), unproven: items.some((i) => i.unproven) };
+  }
+  const isIntrinsic =
+    isObject(raw) && Object.keys(raw).some((key) => key === 'Ref' || key.startsWith('Fn::'));
+  if (isObject(raw) && !isIntrinsic && isObject(recorded) && isObject(desired)) {
+    const members = Object.keys(desired).map((key) => [key, inner(key)] as const);
+    return {
+      value: Object.fromEntries(members.map(([key, { value }]) => [key, value])),
+      unproven: members.some(([, { unproven }]) => unproven),
+    };
+  }
+  return { value: recorded, unproven: reads(raw) };
+}
+
+async function ownReadsVerdict(
   check: OutsideReadCheck,
   level: Level,
   state: StackState,
   passed: Record<string, string>,
   reads: ReadsOutside
-): Promise<boolean> {
+): Promise<Verdict> {
   const { resolver, region } = check;
   const { stackName } = level;
   const template = structuredClone(level.template);
   if (check.assetRedirect) rewriteTemplateAssetReferences(template, check.assetRedirect);
-  const parameters = await resolver.resolveParameters(withoutConstraints(template, passed), passed);
+  const parameters = await resolver.resolveParameters(
+    withoutConstraints(template, passed),
+    passed,
+    { asDeployed: true }
+  );
   const context: ResolverContext = {
     template,
     resources: state.resources,
@@ -266,6 +408,7 @@ async function ownReadsMoved(
     stackName,
     ...previewStackPseudoFields(stackName, state, check.stateBackend, region),
     ...check.crossStack,
+    suppliedParameterTexts: passed,
     // State holds a secret reference as its expression.
     skipDynamicReferences: true,
     recordedSecretValues: new Map(),
@@ -275,7 +418,10 @@ async function ownReadsMoved(
     evaluateRefusedConditionSection: true,
   });
   context.conditions = conditions;
-  const holds = (name: unknown): boolean => typeof name !== 'string' || conditions[name] !== false;
+  const unknown = conditionsOnMaskedParameters(template, passed);
+  const holds: ConditionVerdict = (name) =>
+    typeof name !== 'string' ? true : unknown.has(name) ? undefined : conditions[name] !== false;
+  let unproven = false;
   const resolve = (node: unknown): Promise<unknown> =>
     resolver.resolve(structuredClone(node), context);
 
@@ -287,16 +433,31 @@ async function ownReadsMoved(
       ? state.resources[logicalId]
       : undefined;
     const present = holds(declared.Condition);
-    if (reads({ Condition: declared.Condition }) && present !== (record !== undefined)) return true;
-    if (!present || record === undefined || record.resourceType !== declared.Type) continue;
-    const keys = Object.keys(declared.Properties ?? {}).filter((key) =>
-      reads(declared.Properties![key])
-    );
+    if (reads({ Condition: declared.Condition })) {
+      if (present === undefined) unproven = true;
+      else if (present !== (record !== undefined)) return 'moved';
+    }
+    if (present === false || record === undefined || record.resourceType !== declared.Type) {
+      continue;
+    }
+    const properties: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(declared.Properties ?? {})) {
+      if (!reads(value)) continue;
+      if (selectsByUnknown(value, holds) || (await readsMaskedImport(value, holds, resolve))) {
+        unproven = true;
+        continue;
+      }
+      // The comparison below keeps a value it could not resolve instead of throwing.
+      const desired = await resolve(value);
+      const recorded = isReadableBag(record.properties) ? record.properties?.[key] : undefined;
+      properties[key] = value;
+      if (!mentionsMask(recorded)) continue;
+      const settled = asRecordedMasks(value, recorded, desired, reads, holds);
+      unproven ||= settled.unproven;
+      properties[key] = settled.value;
+    }
+    const keys = Object.keys(properties);
     if (keys.length === 0) continue;
-    const properties = picked(declared.Properties!, keys);
-    if (await readsMaskedImport(properties, resolve)) return true;
-    // The comparison below keeps a value it could not resolve instead of throwing.
-    await resolve(properties);
     resources[logicalId] = { Type: declared.Type, Properties: properties };
     records[logicalId] = {
       physicalId: record.physicalId,
@@ -305,8 +466,10 @@ async function ownReadsMoved(
       properties: picked(record.properties, keys),
     } as ResourceState;
   }
-  if (await outputsMoved(template, state, reads, holds, resolve)) return true;
-  if (Object.keys(resources).length === 0) return false;
+  const outputs = await outputsVerdict(template, state, reads, holds, resolve);
+  if (outputs === 'moved') return outputs;
+  const settled: Verdict = unproven ? 'unproven' : outputs;
+  if (Object.keys(resources).length === 0) return settled;
 
   const tagged = await applyStackTagsToTemplate(
     { ...template, Resources: resources },
@@ -335,7 +498,8 @@ async function ownReadsMoved(
     undefined,
     { parameterText: numberParameterText(template, passed), conditions }
   );
-  return [...changes.values()].some(({ changeType }) => changeType !== 'NO_CHANGE');
+  const moved = [...changes.values()].some(({ changeType }) => changeType !== 'NO_CHANGE');
+  return moved ? 'moved' : settled;
 }
 
 /** The child's own run checks what it is passed; a value its record hides would fail here. */
@@ -361,36 +525,63 @@ function picked(bag: Record<string, unknown>, keys: readonly string[]): Record<s
 /** A producer's record hides a NoEcho value as a mask, which reads the same after it moved. */
 async function readsMaskedImport(
   node: unknown,
+  holds: ConditionVerdict,
   resolve: (node: unknown) => Promise<unknown>
 ): Promise<boolean> {
   if (typeof node !== 'object' || node === null) return false;
+  const chosen = branchOf(node, holds);
+  if (chosen !== undefined) return readsMaskedImport(chosen.branch, holds, resolve);
   if ('Fn::ImportValue' in node || 'Fn::GetStackOutput' in node) {
     return mentionsMask(await resolve(node));
   }
   for (const value of Object.values(node)) {
-    if (await readsMaskedImport(value, resolve)) return true;
+    if (await readsMaskedImport(value, holds, resolve)) return true;
   }
   return false;
 }
 
-async function outputsMoved(
+async function outputsVerdict(
   template: CloudFormationTemplate,
   state: StackState,
   reads: ReadsOutside,
-  holds: (condition: unknown) => boolean,
+  holds: ConditionVerdict,
   resolve: (node: unknown) => Promise<unknown>
-): Promise<boolean> {
+): Promise<Verdict> {
   const recorded = isReadableBag(state.outputs) ? (state.outputs ?? {}) : {};
+  let verdict: Verdict = 'same';
   for (const [name, output] of Object.entries(template.Outputs ?? {})) {
-    const { Value, Condition } = (output ?? {}) as { Value?: unknown; Condition?: unknown };
-    if (!reads({ Condition, Value })) continue;
+    const { Value, Condition, Export } = (output ?? {}) as {
+      Value?: unknown;
+      Condition?: unknown;
+      Export?: { Name?: unknown };
+    };
+    const exported = Export?.Name;
+    if (!reads({ Condition, Value, exported })) continue;
     const present = holds(Condition);
-    if (present !== Object.hasOwn(recorded, name)) return true;
+    if (present === undefined) {
+      verdict = 'unproven';
+      continue;
+    }
+    if (present !== Object.hasOwn(recorded, name)) return 'moved';
     if (!present) continue;
-    if (await readsMaskedImport(Value, resolve)) return true;
-    if (outputText(await resolve(Value)) !== outputText(recorded[name])) return true;
+    if (reads(exported)) {
+      const now = await resolve(exported);
+      if (typeof now === 'string' && !mentionsMask(now) && !Object.hasOwn(recorded, now)) {
+        return 'moved';
+      }
+    }
+    if (!reads(Value)) continue;
+    if (
+      mentionsMask(recorded[name]) ||
+      selectsByUnknown(Value, holds) ||
+      (await readsMaskedImport(Value, holds, resolve))
+    ) {
+      verdict = 'unproven';
+    } else if (outputText(await resolve(Value)) !== outputText(recorded[name])) {
+      return 'moved';
+    }
   }
-  return false;
+  return verdict;
 }
 
 function outputText(value: unknown): string {
@@ -412,4 +603,8 @@ export function markOutsideReadChildRuns(
 
 export function nestedOutsideReadDeferredNote(logicalId: string): string {
   return safeMsg`Nested stack ${logicalId}: a value its template, or one below it, reads from outside the stack (Parameter Store, or another stack's export or output) may have changed, but its record holds a value cdkd stores masked, so this deploy does not run it to send that value; the next deploy that changes the nested stack does`;
+}
+
+export function nestedOutsideReadUnprovenNote(logicalId: string): string {
+  return safeMsg`Nested stack ${logicalId}: a value its template, or one below it, reads from outside the stack (Parameter Store, or another stack's export or output) is used together with a value cdkd stores masked, so this diff cannot tell whether it changed; the deploy runs the nested stack and updates only what did`;
 }

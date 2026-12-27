@@ -100,6 +100,9 @@ export interface DeployEngineOptions {
   /** Should not throw. */
   onFirstDeployLeftNoRecord?: (stackName: string) => Promise<void>;
 
+  /** A nested stack may still name what a producer of this run replaced: it was not updated. */
+  onNestedStackLeftBehind?: () => void;
+
   pinCcApi?: {
     /**
      * Options are spread into nested child engines and logical ids are unique only per template:

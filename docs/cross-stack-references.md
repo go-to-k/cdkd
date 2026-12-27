@@ -167,7 +167,8 @@ cdkd deploy --all
 ```
 
 The same holds when the import is in a nested stack of the consumer, which
-deploys with it. An `Fn::ImportValue` name in a nested stack's template orders
+deploys with it. If the deploy leaves that nested stack as it was, the old copy
+is kept as for a consumer that did not deploy. An `Fn::ImportValue` name in a nested stack's template orders
 nothing by itself: CDK's references add the dependency, and a hand-written
 import needs `addDependency`.
 

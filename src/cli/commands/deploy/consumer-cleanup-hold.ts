@@ -101,7 +101,7 @@ export async function runHeldProducerCleanup<K extends { stackName: string }>(
   const notDeployed = await hold.waitForConsumers(producer);
   if (notDeployed.length > 0) {
     logger.info(
-      safeMsg`Keeping the replaced resources of stack ${displayStackName(producer.stackName)}: ${notDeployed.map((c) => displayStackName(c.stackName)).join(', ')} (importing its outputs) did not deploy and may still use them. cdkd keeps them in state, and the next deploy deletes them`
+      safeMsg`Keeping the replaced resources of stack ${displayStackName(producer.stackName)}: ${notDeployed.map((c) => displayStackName(c.stackName)).join(', ')} (importing its outputs) did not deploy, or left a nested stack as it was, and may still use them. cdkd keeps them in state, and the next deploy deletes them`
     );
     const kept = queue.abandon('consumer-failed');
     return {

@@ -75,6 +75,7 @@ import {
 } from '../../../deployment/nested-unsent-references.js';
 import {
   nestedOutsideReadDeferredNote,
+  nestedOutsideReadUnprovenNote,
   nestedRowsWithMovedOutsideReads,
   outsideReadResolver,
 } from '../../../deployment/nested-outside-reads.js';
@@ -346,7 +347,6 @@ export async function buildDiffTree(args: {
     calculator: diffCalculator,
     canonicalizeProperties,
   });
-  for (const row of outsideReads.deferredRows) logger.info(nestedOutsideReadDeferredNote(row));
   const unfinishedChildren = await unfinishedRead;
   const ownSecretNames = taintedNamesOf(template, inheritedMixedSecretParameters);
   const passedSecretNames = crossStackPreview?.anyTainted()
@@ -461,6 +461,11 @@ export async function buildDiffTree(args: {
     trust,
   } = stackDiff;
   await planResent?.(changes, effectiveTemplate);
+  const left = (row: string): boolean => changes.get(row)?.changeType === 'NO_CHANGE';
+  for (const row of [...outsideReads.deferredRows].filter(left))
+    logger.info(nestedOutsideReadDeferredNote(row));
+  for (const row of [...outsideReads.unprovenRows].filter(left))
+    logger.info(nestedOutsideReadUnprovenNote(row));
   for (const row of unfinishedChildren ?? []) {
     if (changes.get(row)?.nestedChildUnfinished === true) logger.info(unfinishedChildNote(row));
   }

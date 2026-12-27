@@ -78,6 +78,28 @@ export function dependenciesInPool<T extends ClosureStack>(
   return found;
 }
 
+/**
+ * The stacks whose old copies wait for `stack` to deploy. Only a nested stack's own template names
+ * what it imports, so every stack its root runs after counts.
+ */
+export function importedFromInRun<T extends ClosureStack & { nestedTemplates?: unknown }>(
+  stack: T,
+  inferred: ReadonlyMap<T, ReadonlySet<T>>,
+  runsAfter: (stack: T) => Iterable<T>
+): Set<T> {
+  if (stack.nestedTemplates === undefined) return new Set(inferred.get(stack) ?? []);
+  const found = new Set<T>();
+  const pending = [stack];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    for (const dep of runsAfter(next)) {
+      if (dep === stack || found.has(dep)) continue;
+      found.add(dep);
+      pending.push(dep);
+    }
+  }
+  return found;
+}
+
 export function withDependencyStacks<T extends ClosureStack>(
   selected: readonly T[],
   allStacks: readonly T[]

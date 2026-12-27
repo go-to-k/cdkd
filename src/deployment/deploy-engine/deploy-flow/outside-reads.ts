@@ -1,15 +1,17 @@
 import type { DeployEngine } from '../../deploy-engine.js';
 import {
+  type NestedOutsideReadRows,
   nestedOutsideReadDeferredNote,
   nestedRowsWithMovedOutsideReads,
   outsideReadResolver,
 } from '../../nested-outside-reads.js';
+import { withReadOnceStateReads } from '../../../cli/commands/diff-recursive/read-once-backend.js';
 import { makeCanonicalizePropertiesFn } from '../../../provisioning/canonicalize-properties.js';
 import { getCurrentNestedStackContext } from '../../../provisioning/nested-stack-context.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import type { ResourceState } from '../../../types/state.js';
+import type { ResourceChange, ResourceState } from '../../../types/state.js';
 
-/** The nested stack rows this deploy runs because a value read below them moved. */
+/** The nested stack rows this deploy runs because a value read below them moved, or may have. */
 export async function nestedOutsideReadRowsOf(
   engine: DeployEngine,
   args: {
@@ -18,16 +20,16 @@ export async function nestedOutsideReadRowsOf(
     stackName: string;
     alreadyForced: ReadonlySet<string>;
   }
-): Promise<ReadonlySet<string>> {
+): Promise<Pick<NestedOutsideReadRows, 'forcedRows' | 'deferredRows'>> {
   const nested = getCurrentNestedStackContext();
   const { options, stateBackend, exportIndexStore, stackRegion: region } = engine;
-  const { forcedRows, deferredRows } = await nestedRowsWithMovedOutsideReads({
+  const { forcedRows, unprovenRows, deferredRows } = await nestedRowsWithMovedOutsideReads({
     ...args,
     region,
     nestedTemplates: nested?.nestedTemplates,
     assetRedirect: nested?.assetRedirect,
     stackTags: options.stackTags,
-    stateBackend,
+    stateBackend: withReadOnceStateReads(stateBackend),
     readRecord: async (name, childRegion) =>
       (await stateBackend.getState(name, childRegion))?.state,
     resolver: outsideReadResolver({
@@ -41,6 +43,17 @@ export async function nestedOutsideReadRowsOf(
     canonicalizeProperties: makeCanonicalizePropertiesFn(engine.providerRegistry),
     allowedUnsupportedProperties: engine.providerRegistry.getAllowedUnsupportedProperties?.(),
   });
-  for (const row of deferredRows) engine.logger.info(nestedOutsideReadDeferredNote(row));
-  return forcedRows;
+  return { forcedRows: new Set([...forcedRows, ...unprovenRows]), deferredRows };
+}
+
+export function noteNestedRowsLeftBehind(
+  engine: DeployEngine,
+  deferredRows: ReadonlySet<string>,
+  changes: ReadonlyMap<string, ResourceChange>
+): void {
+  for (const row of deferredRows) {
+    if (changes.get(row)?.changeType !== 'NO_CHANGE') continue;
+    engine.logger.info(nestedOutsideReadDeferredNote(row));
+    engine.options.onNestedStackLeftBehind?.();
+  }
 }

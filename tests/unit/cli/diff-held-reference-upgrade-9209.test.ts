@@ -193,7 +193,8 @@ describe('a nested stack whose own default holds the reference', () => {
   it.each([
     ['its own parameter', { Ref: 'Own' }, { 'R/C': 'UPDATE', 'R~C/F': 'UPDATE' }],
     ['a parameter the parent gives', { Ref: 'Given' }, {}],
-    ['a parameter read from AWS', { Ref: 'Read' }, {}],
+    // It no longer holds the value the record was deployed with, so the child runs for that.
+    ['a parameter read from AWS', { Ref: 'Read' }, { 'R/C': 'UPDATE' }],
     ['a reference', SECRET, {}],
   ])('a branch on a condition over %s', async (_label, read, expected) => {
     const child = {

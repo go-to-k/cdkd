@@ -204,7 +204,10 @@ export async function provisionUpdate(
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
-  if (healRowReadsRedacted) engine.logger.warn(healRowSkippedWarning(change, stackName));
+  if (healRowReadsRedacted) {
+    engine.logger.warn(healRowSkippedWarning(change, stackName));
+    engine.options.onNestedStackLeftBehind?.();
+  }
   const unrecordedReferences =
     engine.secretsRun.unrecordedReferences.get(logicalId) ?? new Map<string, boolean>();
   // Nothing is sent, so nothing else records them.

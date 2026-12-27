@@ -352,7 +352,7 @@ own_deploy() {
 own_displays_are() { # usage: own_displays_are <expected DisplayName>
   local arn got
   for arn in ${OWN_ARNS}; do
-    got="$(aws sns get-topic-attributes --topic-arn "${arn}" --region "${REGION}" --query 'Attributes.DisplayName' --output text)"
+    got="$(aws sns get-topic-attributes --topic-arn "${arn}" --region "${REGION}" --query 'Attributes.DisplayName' --output text)" || return 1
     if [ "${got}" != "$1" ]; then
       echo "FAIL: Phase 2g: ${arn##*:} has the DisplayName '${got}', not '$1' (#9495)" >&2
       exit 1

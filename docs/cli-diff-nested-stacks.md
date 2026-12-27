@@ -79,9 +79,13 @@ CloudFormation reads it again on every stack update. Such a read is a
 its own `Default` (CDK's `valueForStringParameter`), an `Fn::ImportValue` or an
 `Fn::GetStackOutput`. Its row is listed with `[nested stack deployed again: a
 value it reads from outside the stack may have changed]` only while the value
-differs from the one deployed. A value cdkd cannot compare, such as one a state
-record holds masked, counts as changed. As in a top-level stack, a rotated
-secret is not a change by itself.
+differs from the one deployed. As in a top-level stack, a rotated secret is not
+a change by itself.
+
+Where such a value is used together with one a state record holds masked, such
+as `${NoEchoParameter}/{{resolve:ssm:/path}}` in one string, cdkd cannot tell
+whether it changed. `cdkd diff` prints a note and does not count the row as a
+change; each deploy runs the nested stack, which updates only what changed.
 
 ### A change the preview cannot list
 

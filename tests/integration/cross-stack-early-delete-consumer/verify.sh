@@ -54,6 +54,7 @@ sweep() { # best-effort; called from cleanup and before the run
       aws s3 rm "s3://${STATE_BUCKET}/cdkd/${s}/${AWS_REGION}/${k}" >/dev/null 2>&1
     done
   done
+  aws s3 rm "s3://${STATE_BUCKET}/cdkd/CdkdXsEarlyDelCons~" --recursive --exclude '*' --include '*/state.json' --include '*/lock.json' >/dev/null 2>&1
   return 0
 }
 
@@ -102,6 +103,10 @@ expect_eq() { # usage: expect_eq <what> <actual> <expected>
 echo "==> Pre-run sweep"
 sweep
 set -eu
+
+for NESTED in false true; do
+export CDKD_TEST_NESTED="${NESTED}"
+echo "==> Consumer in a nested stack: ${NESTED}"
 
 echo "==> Step 1: deploy both (phase 1)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL ${CDKD} deploy --all --region "${AWS_REGION}" \
@@ -179,6 +184,7 @@ done
 for f in "${FNC}" "${FN1}" "${FN2}"; do
   aws logs delete-log-group --log-group-name "/aws/lambda/${f}" --region "${AWS_REGION}" >/dev/null 2>&1 || true
 done
+done
 
 trap - EXIT INT TERM
-echo "[verify] PASS — a producer keeps an old copy a same-run consumer names until the consumer is done, and the next deploys delete it"
+echo "[verify] PASS — a producer keeps an old copy a same-run consumer names until the consumer is done, and the next deploys delete it, also where only a nested stack names it"

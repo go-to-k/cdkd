@@ -152,6 +152,7 @@ export async function deployStackInScope(
   });
   let runResult: DeploymentRunResult = 'SUCCEEDED';
   const consumerCleanupQueue = ctx.consumerHold?.queueFor(stackInfo);
+  let nestedStackLeftBehind = false;
 
   try {
     const migrationGate = createPrefixMigrationGate({
@@ -341,6 +342,9 @@ export async function deployStackInScope(
       inRunStacks: ctx.inRunStacks,
       inRunConsumers: ctx.inRunConsumers(stackInfo),
       ...(consumerCleanupQueue !== undefined && { consumerCleanupQueue }),
+      onNestedStackLeftBehind: () => {
+        nestedStackLeftBehind = true;
+      },
     };
 
     const stackDeployEngine = new DeployEngine(
@@ -381,7 +385,7 @@ export async function deployStackInScope(
     );
     // Settle this stack first so producers holding cleanup for it may delete, then run its own
     // held cleanup before the summary that counts what it left.
-    ctx.consumerHold?.settle(stackInfo, true);
+    ctx.consumerHold?.settle(stackInfo, !nestedStackLeftBehind);
     let deployResult = deployed;
     if (ctx.consumerHold !== undefined && (consumerCleanupQueue?.size ?? 0) > 0) {
       const held = await runHeldProducerCleanup(
