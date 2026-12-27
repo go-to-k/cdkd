@@ -189,7 +189,8 @@ report it, never destroy or delete it.
 [What cdkd does not address](../../../docs/cloudformation-compatibility.md#what-cdkd-does-not-address)):
 1. CloudFormation deploys the same template, measured on AWS (for a failed
    deploy or a rollback, the template without the injected failure).
-2. A real app has a reason to be written that way, with a realistic value.
+2. A real app has a reason to be written that way. This is about how the
+   template uses a value, never about the value: a short secret is a secret.
 3. For an exposure, the value is still a secret where cdkd took it from, and
    the place it landed has readers who should not see it.
 

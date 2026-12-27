@@ -41,8 +41,8 @@ a change:
   it.
 - **What a real app has no reason to do.** A combination of features that can
   be written, but serves no practical purpose, is not a supported use. The same
-  goes for a secret with an unrealistic value, or one cut, joined or encoded in
-  a way no app needs.
+  goes for a secret cut, joined or encoded in a way no app needs. It is about
+  how a template uses the value; how short the secret is does not matter.
 - **What AWS already shows.** A resource name, or a value read back from a
   place the AWS console displays in the clear, is not a secret, so cdkd showing
   or storing it is not an exposure. A secret your template passes by reference
