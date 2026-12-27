@@ -114,10 +114,7 @@ unreached ones stood down with a four-field comment.
   when its holder merges, so read each holder's `gh pr view <N> --json state`
   at every stage boundary, then re-run §2's `files`
   query and `gh pr diff`.
-- An old packed body (`Session-fit: <d> — <reason> / Effort: <duration>` on one
-  line): its `Effort:` is an **`Estimate`**, its `severity:*` label DERIVED
-  (never `low` by default); upgrade it to four lines when you CLAIM it (§4).
-  Taking a `next`, the claim says why it no longer applies ("an integ run" is
+- Taking a `next`, the claim says why it no longer applies ("an integ run" is
   no reason).
 
 **A candidate whose root cause a CLOSED issue already fixed is a RECURRENCE**
@@ -126,9 +123,9 @@ issue number in the table, and brief the lane with `implement.md` §5-b's class
 closure; never brief it as a second instance (#7037).
 
 **Put hunt-bugs §6's three questions to the issue first**; one "no" closes
-it as not planned. The closing comment, and any question to the
-maintainer about closing, gives what `main` does (measured), who could hit it
-and the workaround, not only "unsupported".
+it as not planned. The closing comment, and any question to the maintainer
+about closing, gives the reason with its evidence, what `main` does, who could
+hit it and the workaround, if any.
 **Resolve every premise against the tree at CLAIM time**, the issue's OWN
 record included (its comments; a body's "conditional on #N": read N's `state`;
 an umbrella's row ticks lag its claim-release comments — `ship.md`'s "Release
