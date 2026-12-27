@@ -12,7 +12,7 @@ import { DYNAMIC_REFERENCE_TOKEN_SCAN } from './redact-path.js';
 import { carriesSecretMask } from './mask-only.js';
 import { maskWhole } from './mask-whole-value.js';
 import { maskSecretMembers } from './unpaired-list-members.js';
-import { readsSubFloorNoEchoRead } from './sub-floor-reads.js';
+import { readsSubFloorNoEchoRead } from './cross-stack.js';
 export { maskWholeValue } from './mask-whole-value.js';
 
 export type NoEchoCoordinate = readonly (string | number)[];
