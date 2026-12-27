@@ -200,14 +200,14 @@ async function computedIndex(
   from: unknown,
   context: ResolverContext
 ): Promise<number | undefined> {
-  if (index === null || typeof index !== 'object' || readsWithheld(index, context))
+  if (index === null || typeof index !== 'object' || readsWithheld(index, context)) {
     return undefined;
+  }
   if (isPublicIndexText(index, context) && isPublicIndexText(from, context)) {
     const value = await resolver.resolveValue(index, context);
-    if (typeof value === 'number' ? !Number.isFinite(value) : typeof value !== 'string') {
-      return undefined;
-    }
-    return cfnIndexOfText(String(value));
+    const readable =
+      typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
+    return readable ? cfnIndexOfText(String(value)) : undefined;
   }
   return selectIndexPosition(await resolver.resolveValue(index, boundValueScope(context)));
 }

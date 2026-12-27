@@ -135,6 +135,31 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (_arm, definition, ex
     expect(verdicts).toEqual({ Left: expected, Right: expected });
   });
 
+  it('the index reads as Fn::Select reads it: by its text beside a public list, by its number beside a withheld one', async () => {
+    const supplied = { S: GIVEN, T: BOUND, I: '01' };
+    const publicList = { 'Fn::Select': [{ Ref: 'I' }, ['', 'x']] };
+    const { verdicts } = await evaluate(
+      definition,
+      { C: { 'Fn::Equals': [{ 'Fn::Join': ['', [publicList, { Ref: 'S' }]] }, `x${GIVEN}`] } },
+      extra,
+      supplied
+    );
+    // Beside a parent's parameters any supplied `I` may hold a secret too, so it reads as its number, as on main.
+    expect(verdicts).toEqual({ C: _arm === 'NoEcho' || _arm === 'plain, at the top level' });
+
+    const secret = await evaluate(
+      definition,
+      { C: { 'Fn::Equals': [{ 'Fn::Select': [{ Ref: 'I' }, [{ Ref: 'S' }, 'x']] }, 'x'] } },
+      extra,
+      supplied
+    ).then(
+      (outcome) => outcome.verdicts['C'],
+      (error: Error) => error.name
+    );
+    // Beside a list a secret reaches, `01` is no position, as on main; CloudFormation reads it as 1.
+    expect(secret).toBe(_arm === 'plain, at the top level' ? true : false);
+  });
+
   it('a List<Number> member at a computed index keeps its spelling beside a bare Ref of S', async () => {
     const member = { 'Fn::Select': [{ Ref: 'I' }, { Ref: 'L' }] };
     const { verdicts } = await evaluate(

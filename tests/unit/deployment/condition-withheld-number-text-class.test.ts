@@ -287,8 +287,8 @@ describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition,
       { C: { 'Fn::Equals': [fallback, outside] } },
       extra,
       {
-        parameters: { Zero: { Type: 'String' }, Pw: { Type: 'String', NoEcho: true } },
-        supplied: { Zero: '0', Pw: 'pw-secret-1' },
+        parameters: { Pw: { Type: 'String', NoEcho: true } },
+        supplied: { Pw: 'pw-secret-1' },
         bag,
       }
     );
