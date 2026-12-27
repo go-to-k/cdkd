@@ -2615,7 +2615,7 @@
     }
   ],
   "population": {
-    "types": 1864,
+    "types": 1866,
     "measured": 344,
     "schemaNoMutable": [
       "AWS::ACMPCA::Certificate",

@@ -725,6 +725,8 @@ export const WRITE_ONLY_PATHS_SNAPSHOT: ReadonlyMap<
   ['AWS::Config::RemediationConfiguration', []],
   ['AWS::Config::StoredQuery', []],
   ['AWS::Connect::AgentStatus', []],
+  ['AWS::Connect::AnalyticsDashboard', []],
+  ['AWS::Connect::AnalyticsWidget', []],
   ['AWS::Connect::ApprovedOrigin', []],
   ['AWS::Connect::ContactFlow', []],
   ['AWS::Connect::ContactFlowAlias', []],
