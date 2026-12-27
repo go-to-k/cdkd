@@ -37,6 +37,7 @@ const PIN_RATIONALE =
 
 const DESTROY_SCOPE_PIN = [
   'src/analyzer/anomaly-band-delete-edges.ts',
+  'src/analyzer/moved-attr-reader-edges.ts',
   'src/analyzer/ecs-service-runtime-edges.ts',
   'src/analyzer/connect-campaign-delete-edges.ts',
   'src/analyzer/dag-builder.ts',
@@ -72,6 +73,7 @@ const DESTROY_SCOPE_PIN = [
  */
 const DESTROY_STRICT_PIN = [
   'src/analyzer/anomaly-band-delete-edges.ts',
+  'src/analyzer/moved-attr-reader-edges.ts',
   'src/analyzer/ecs-service-runtime-edges.ts',
   'src/analyzer/connect-campaign-delete-edges.ts',
   'src/analyzer/dag-builder.ts',

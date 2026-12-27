@@ -1,3 +1,4 @@
+import { injectiveKey } from '../state/record-keys.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { TemplateParser } from './template-parser.js';
 import {
@@ -26,7 +27,7 @@ export function movedAttrReaderEdges(
 
   const suppliers = new Map<string, string[]>();
   const suppliersOf = (ownerId: string, attribute: string, mover: SiblingMover): string[] => {
-    const key = `${ownerId}\n${attribute}\n${mover.moverType}`;
+    const key = injectiveKey(ownerId, attribute, mover.moverType);
     const known = suppliers.get(key);
     if (known) return known;
     const found = candidates
@@ -56,7 +57,8 @@ export function movedAttrReaderEdges(
         for (const mover of moversOfRead(ownerType, attribute) ?? []) {
           if (mover.ordersReaders !== true) continue;
           for (const moverId of suppliersOf(ownerId, attribute, mover)) {
-            if (moverId !== readerId) edges.set(`${moverId}\n${readerId}`, { moverId, readerId });
+            if (moverId !== readerId)
+              edges.set(injectiveKey(moverId, readerId), { moverId, readerId });
           }
         }
       }
