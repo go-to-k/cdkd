@@ -90,6 +90,16 @@ export class ConditionsStack extends cdk.Stack {
       ['PaddedMapped', cdk.Fn.findInMap('Pads', paddedParam.valueAsString, 'Hit'), 'text'],
       ['PaddedIndexed', cdk.Fn.select(paddedIndex, ['index-a', 'index-b']), 'index-b'],
     ];
+    // A NoEcho Number is compared by its text too (#9396).
+    const secretPadParam = new cdk.CfnParameter(this, 'SecretPad', {
+      type: 'Number',
+      default: '007',
+      noEcho: true,
+    });
+    paddedArms.push(
+      ['SecretJoined', cdk.Fn.join('', ['n', secretPadParam.valueAsString]), 'n007'],
+      ['SecretMapped', cdk.Fn.findInMap('Pads', secretPadParam.valueAsString, 'Hit'), 'text']
+    );
     for (const [name, operand, expected] of paddedArms) {
       const condition = new cdk.CfnCondition(this, name, {
         expression: cdk.Fn.conditionEquals(operand, expected),
@@ -101,6 +111,24 @@ export class ConditionsStack extends cdk.Stack {
       });
       marker.cfnOptions.condition = condition;
     }
+
+    // An Fn::Select at a computed index picks a NoEcho Number's text, which equals its bare Ref.
+    const padSlotParam = new cdk.CfnParameter(this, 'PadSlot', { type: 'String', default: '0' });
+    const secretSelected = new cdk.CfnCondition(this, 'SecretSelected', {
+      expression: cdk.Fn.conditionEquals(
+        cdk.Fn.select(cdk.Token.asNumber(padSlotParam.valueAsString), [
+          secretPadParam.valueAsString,
+          'x',
+        ]),
+        secretPadParam.valueAsString
+      ),
+    });
+    const secretSelectedMarker = new ssm.CfnParameter(this, 'SecretSelectedMarker', {
+      name: `/cdkd-integ/${this.stackName}/SecretSelected`,
+      type: 'String',
+      value: 'selected',
+    });
+    secretSelectedMarker.cfnOptions.condition = secretSelected;
 
     // Create a basic bucket (always created)
     const basicBucket = new s3.Bucket(this, 'BasicBucket', {

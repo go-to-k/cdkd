@@ -97,6 +97,8 @@ function replacementOp(logicalId: string, prefix: string, readopt: boolean): Com
 }
 
 export interface Scenario {
+  /** The replay's moves, for a test to read what the run noted (#9435). */
+  revisionMoves?: Map<string, ReadonlyMap<string, string>>;
   arm: TargetArm;
   source: ListedSource;
   shape: ListedShape;
@@ -416,6 +418,7 @@ export async function runScenario(sc: Scenario) {
   );
   const parts = steps.filter((s) => s.startsWith('T:')).map((s) => s.slice(2));
   const result = await replayRollback(ops, state, 'S', ctx, {
+    ...(sc.revisionMoves !== undefined && { revisionMoves: sc.revisionMoves }),
     afterOp: settlingAfterOp(marks, save),
     ...cleanup,
   });

@@ -52,6 +52,7 @@ import { awaitPendingLambdaFunctionsReferencedBy } from '../../provisioning/lamb
 import {
   noteReversalMove,
   withMovedDependencyValues,
+  noteRecreatedCopy,
   type RevisionMoves,
 } from './revision-readers.js';
 import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
@@ -68,7 +69,7 @@ export interface ReplacedDeletedScope {
   resolver: ReplayResolvers;
   options: Pick<
     ReplayFailedOperationsOptions,
-    'forDestroy' | 'isInterrupted' | 'afterOp' | 'revisionMoves'
+    'forDestroy' | 'isInterrupted' | 'afterOp' | 'revisionMoves' | 'listedCopies'
   >;
   /**
    * NewCopyVerdict: `none` = no orphan, or deleted/gone; `pending` = delete failed or kept for a
@@ -336,6 +337,21 @@ export async function recreateFailedReplacedDeleted(
   logger.info(
     safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} re-created as ${mask(String(displayPhysicalId(oldType, createResult.physicalId)))}`
   );
+  if (s.options.revisionMoves !== undefined) {
+    noteRecreatedCopy(
+      s.options.revisionMoves,
+      stateResources,
+      {
+        logicalId: op.logicalId,
+        fromId: op.previousState?.physicalId,
+        createdId: createResult.physicalId,
+        replacedId: op.physicalId,
+      },
+      [...(s.options.listedCopies?.() ?? []), ...(ctx.supersededResources ?? [])]
+        .map((entry) => entry?.state?.physicalId)
+        .filter((id): id is string => typeof id === 'string')
+    );
+  }
   // Must run before the save that follows, so readers move onto the re-created id.
   noteRecreatedOldMove(s);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);

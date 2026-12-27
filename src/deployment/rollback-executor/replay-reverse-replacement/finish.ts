@@ -205,6 +205,12 @@ export async function finishReverseReplacement(
       prevRecord.properties,
       prevRecord.attributes
     );
+  s.moves?.noteRecreated?.(stateResources, {
+    logicalId: op.logicalId,
+    fromId: prev.physicalId,
+    createdId: createResult.physicalId,
+    replacedId: current.physicalId,
+  });
   stateResources[op.logicalId] = withRegeneratedVersions(
     withoutVersionAttestation(stateResources[op.logicalId]!),
     s.resolver,
@@ -248,7 +254,10 @@ export async function finishReverseReplacement(
   // the next deploy to delete.
   const retained =
     !deletedNewFirst && !adoptedLiveNewResource && rollbackRetainsNewResource(current);
-  if (retained) getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
+  if (retained) {
+    getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
+    s.moves?.noteKnown?.(current.physicalId);
+  }
   const deferral =
     s.deferral !== undefined &&
     !deletedNewFirst &&
@@ -465,6 +474,7 @@ export async function finishReverseReplacement(
     : UNVERIFIED_COPY_REMEDY;
   let entryRecorded = recordSuperseded;
   const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
+    s.moves?.noteKnown?.(current.physicalId);
     if (held !== undefined) {
       superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
       // A changed hold is persisted before anything else runs.

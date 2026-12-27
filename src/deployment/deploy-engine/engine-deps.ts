@@ -43,6 +43,7 @@ export function freshObservedCapture(this: DeployEngine, stackName?: string): Ob
     provenanceCapture: () => this.provenanceCapture,
     usedSecret: () =>
       this.noEchoRun.noEchoAttributeResources.size > 0 ||
+      this.noEchoRun.subFloorNoEchoReads.size > 0 ||
       usedSecret(this.secretsRun, this.maskingDeps()),
     otherStacks:
       stackName === undefined

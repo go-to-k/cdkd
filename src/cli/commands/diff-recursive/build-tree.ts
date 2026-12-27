@@ -125,6 +125,11 @@ import {
   healerUnderRecordPrintingBag,
 } from './child-parameters.js';
 import { collectCcApiRoutes } from './routes.js';
+import {
+  cutParametersFedBy,
+  inOuterCutScope,
+  withCutParameters,
+} from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 import type { UnsettledSuspectReader } from './unsettled-suspects.js';
 import { childPreflight, childRowRunsEngine } from './node-refusals.js';
 import { nestedTemplatesUnder, templatesMayWriteSsm, type MayWriteSsm } from './run-written-ssm.js';
@@ -456,8 +461,9 @@ export async function buildDiffTree(args: {
     displayName,
     region,
     constructPath: stackDiff.constructPath,
-    checkChanges: stackDiff.checkChanges,
-    settledOutput: stackDiff.settledOutput,
+    // Called after the walk, outside this stack's scope: bound to it here.
+    checkChanges: stackDiff.checkChanges && inOuterCutScope(stackDiff.checkChanges),
+    settledOutput: stackDiff.settledOutput && inOuterCutScope(stackDiff.settledOutput),
     changes: maskPassedSecretChanges(
       changes,
       template,
@@ -465,7 +471,7 @@ export async function buildDiffTree(args: {
       inheritedMixedSecretTagKeys
     ),
     securityDiff: securityDiffWithPassedSecretWithheld(
-      securityDiff,
+      securityDiff && inOuterCutScope(securityDiff),
       changes,
       template,
       passedSecretNames
@@ -731,8 +737,9 @@ export async function buildDiffTree(args: {
     const childPreview = crossStackPreview?.seenAfter(precedingStacks);
     const movedByParent = childMovedParameters.size > 0 && {
       parentMovedParameters: childMovedParameters,
-      settledParentParameter: (name: string) =>
-        stackDiff.settledValue(passedParameter(resource, name)),
+      settledParentParameter: inOuterCutScope((name: string) =>
+        stackDiff.settledValue(passedParameter(resource, name))
+      ),
     };
     const buildChild = (): Promise<DiffTreeNode> =>
       buildDiffTree({
@@ -815,9 +822,13 @@ export async function buildDiffTree(args: {
           inheritedMixedSecretTagKeys: childMixedSecretTagKeys,
         }),
       });
-    const childNode = await (hasMaskableValues(childDerivedNames)
-      ? withPrintingSecrets(childDerivedNames, buildChild)
-      : buildChild());
+    const childNode = await withCutParameters(
+      cutParametersFedBy(resource.Properties?.['Parameters'], Object.keys(childParameters)),
+      () =>
+        hasMaskableValues(childDerivedNames)
+          ? withPrintingSecrets(childDerivedNames, buildChild)
+          : buildChild()
+    );
     childNodes.set(logicalId, childNode);
     if (childNode.settledOutput) stackDiff.noteNestedOutputs(logicalId, childNode.settledOutput);
   }

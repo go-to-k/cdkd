@@ -119,7 +119,7 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
     pipeline: 'completed',
     forward: 'completed in-place UPDATE',
     replay:
-      'updates the resource back to the previous properties; restores the previous record. A revert AWS refuses for good because its previous properties name a copy no record holds (lost before the deploy) is settled as a recorded skip (warned, names `cdkd deploy`): the record stays as the deploy left it (go-to-k/cdkd#7747)',
+      'updates the resource back to the previous properties; restores the previous record, keeping the identity of the copy the record names when a re-create of this run made it from the op\'s copy, or the id the update answered (go-to-k/cdkd#9435). A revert AWS refuses for good because its previous properties name a copy no record holds (lost before the deploy) is settled as a recorded skip (warned, names `cdkd deploy`): the record stays as the deploy left it (go-to-k/cdkd#7747)',
     callers: {
       auto: { decision: 'drop', recordMatchesAws: true },
       cli: { decision: 'drop', recordMatchesAws: true },
@@ -176,6 +176,18 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
       cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
     },
     dropOverMismatch: { cli: 'recorded-skip', cliRevertFailed: 'recorded-skip' },
+  },
+  'refuse-stale-update': {
+    pipeline: 'completed',
+    forward:
+      'in-place UPDATE whose record now names another copy a later attempt left, which no re-create or moved revert of this run made from the op\'s copy; equal properties or a re-point move are no evidence (go-to-k/cdkd#9435)',
+    replay:
+      'refuses (counted as a failure) before any policy restore or revert; leaves the record; no older segment is replayed (go-to-k/cdkd#9435)',
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: true },
+      cli: { decision: 'keep', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'keep', recordMatchesAws: true },
+    },
   },
   'skip-absent': {
     pipeline: 'completed',

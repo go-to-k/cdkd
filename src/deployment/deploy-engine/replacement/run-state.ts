@@ -12,8 +12,12 @@ import type { UnjudgedGrant } from '../../../analyzer/moved-grants.js';
 import type { LateExportWatch } from '../../export-change-guard.js';
 import type { ProvisionedBy } from '../../../provisioning/provider-registry.js';
 import type { ResourceChange, StackState, SupersededResourceRecord } from '../../../types/state.js';
-import type { ResourceDeleteResult, ResourceUpdateResult } from '../../../types/resource.js';
-import { deleteHandedOver } from '../../delete-outcome.js';
+import type {
+  OldDeleteEvent,
+  ResourceDeleteResult,
+  ResourceUpdateResult,
+} from '../../../types/resource.js';
+import { deleteHandedOver, deleteSkipReason } from '../../delete-outcome.js';
 import type { DeferredReplacedDelete } from './deferred-deletes.js';
 import { ReplacementDeleteMarking } from './delete-marker.js';
 
@@ -119,6 +123,58 @@ export class ReplacementRunState {
     if (this.replacementAttempts.has(logicalId)) {
       this.replacementAttempts.set(logicalId, 'old-untouched');
     }
+  }
+
+  private readonly providerOldDeletes = new Map<
+    string,
+    { viaSdk: boolean; attempt: ReplacementAttempt | undefined; unproven: number }
+  >();
+
+  /** A provider's own delete-first `update()` reporting its delete of the old resource. */
+  noteProviderOldDelete(logicalId: string, event: OldDeleteEvent): void {
+    if (event.step === 'sending') {
+      const entry = this.providerOldDeletes.get(logicalId) ?? {
+        viaSdk: this.sdkUpdates.has(logicalId),
+        attempt: this.replacementAttempts.get(logicalId),
+        unproven: 0,
+      };
+      entry.unproven++;
+      this.providerOldDeletes.set(logicalId, entry);
+      this.sdkUpdates.delete(logicalId);
+      this.replacementAttempts.set(logicalId, 'old-delete-sent');
+      return;
+    }
+    const entry = this.providerOldDeletes.get(logicalId);
+    if (entry === undefined) return;
+    const kept =
+      event.step === 'returned' &&
+      (deleteSkipReason(event.result) !== undefined || deleteHandedOver(event.result));
+    const unchanged =
+      event.mayHaveRemoved !== true &&
+      (event.removedNothing === true ||
+        kept ||
+        (event.step === 'threw' && deleteChangedNothing(event.error)));
+    // A delete that may have changed the resource stays counted: no later refusal undoes it.
+    if (!unchanged) {
+      if (event.step === 'returned' && !kept) this.oldDeletedBeforeCreate.add(logicalId);
+      return;
+    }
+    entry.unproven--;
+    if (entry.unproven > 0) return;
+    this.providerOldDeletes.delete(logicalId);
+    if (entry.viaSdk) this.sdkUpdates.add(logicalId);
+    if (entry.attempt === undefined) this.replacementAttempts.delete(logicalId);
+    else this.replacementAttempts.set(logicalId, entry.attempt);
+    this.deleteMarking.settle(logicalId);
+  }
+
+  /** A successful update's result says whether its old resource went first, as before. */
+  settleProviderOldDelete(
+    logicalId: string,
+    result: Pick<ResourceUpdateResult, 'oldDeletedBeforeCreate'>
+  ): void {
+    if (!this.providerOldDeletes.delete(logicalId)) return;
+    if (result.oldDeletedBeforeCreate !== true) this.oldDeletedBeforeCreate.delete(logicalId);
   }
 
   /** SDK-route updates that sent no delete: the provider never removes the resource it updates. */

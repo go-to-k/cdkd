@@ -164,6 +164,8 @@ export interface ResolverContext {
    * needles; never substitute the value.
    */
   noEchoAttributeResources?: ReadonlyMap<string, true | ReadonlySet<string>>;
+  /** The run's `subFloorNoEchoReads`: a read serving a sub-floor NoEcho value records its key. */
+  subFloorNoEchoReads?: Set<string>;
   /** Used only where the record holds the mask; never write these values into any record. */
   noEchoAttributeOverrides?: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
   /**

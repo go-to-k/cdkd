@@ -10,6 +10,15 @@ export interface DeleteContext extends SecretMaskingContext {
   expectedRegion?: string | undefined;
 
   /**
+   * Told when the delete returns having removed nothing: the resource was already gone, or another
+   * record holds it. Only `deleteOldFirst` passes it.
+   */
+  onNothingRemoved?: (() => void) | undefined;
+
+  /** Told when an answer proves nothing about what an earlier send removed (a resend's miss). */
+  onMayHaveRemoved?: (() => void) | undefined;
+
+  /**
    * If true, flip deletion protection off before deleting (idempotent, so always issue it);
    * otherwise never touch it.
    */

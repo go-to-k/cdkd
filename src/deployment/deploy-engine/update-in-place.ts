@@ -457,6 +457,7 @@ export async function updateInPlace(
                 }
                 engine.replacementRun.noteOldDeleteSent(logicalId);
               },
+              onOldDelete: (event) => engine.replacementRun.noteProviderOldDelete(logicalId, event),
               ...(retainOld && { retainOldOnReplace: true }),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
@@ -497,6 +498,7 @@ export async function updateInPlace(
       undefined,
       resourceType
     );
+    engine.replacementRun.settleProviderOldDelete(logicalId, result);
     if (resourceType === NESTED_STACK_TYPE && updateDecision.provisionedBy !== 'cc-api') {
       const ran = getCurrentNestedStackContext()?.childUnaddressed?.last;
       const settled = noteChildOutputs(

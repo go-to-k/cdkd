@@ -24,6 +24,9 @@ This stack includes the following resources:
   (`'1.5'`) does not (#9253)
 - `PaddedCount` (`Number`, Default `"007"`): `PaddedJoined` (`Fn::Join`) and `PaddedMapped`
   (`Fn::FindInMap` key) see the text `007`, not `7`, and each gates a marker (#9388)
+- `SecretPad` (`Number`, `NoEcho`, Default `"007"`): `SecretJoined` and `SecretMapped` compare
+  the text `007` too (#9396). `SecretSelected` holds: a bare `Ref` to it equals an `Fn::Select`
+  at the computed index `PadSlot` (`String`, Default `"0"`) over `[SecretPad, x]` (#9460)
 
 ### Conditions
 - `IsProduction`: Whether the environment is Production

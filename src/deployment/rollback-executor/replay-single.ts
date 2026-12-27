@@ -21,6 +21,7 @@ import {
   resolveReplacementOldType,
   withPreviousPolicies,
   unroutableReplacementError,
+  staleUpdateError,
 } from './plan.js';
 import { createOpMasker, addRecordNames } from './names.js';
 import { safe, maskedRollbackEventError, recordRollbackSkip } from './messages.js';
@@ -97,6 +98,7 @@ export async function replaySingle(
     deferral,
     movedIdCleanups,
     readersOnNewCopy,
+    moves: movedView,
   };
 
   const recordBefore = ownRecord(stateResources, op.logicalId);
@@ -172,6 +174,10 @@ export async function replaySingle(
         return;
       }
 
+      case 'refuse-stale-update':
+        // Throw, not skip: the segment and every older one stay journaled (#9435).
+        throw staleUpdateError(op, stateResources[op.logicalId]?.physicalId, mask, ctx);
+
       case 'refuse-replacement-routing': {
         // Throw, not warn-and-skip: a skip pops the segment and discards the only record of this
         // op.
@@ -186,8 +192,12 @@ export async function replaySingle(
       case 'orphan-flag':
         return await replayOrphanFlag(scope);
 
-      case 'orphan-retain':
-        return await replayOrphanRetain(scope);
+      case 'orphan-retain': {
+        const retainedId = stateResources[op.logicalId]?.physicalId;
+        await replayOrphanRetain(scope);
+        if (typeof retainedId === 'string') movedView?.noteKnown?.(retainedId);
+        return;
+      }
 
       case 'delete':
       case 'delete-with-final-snapshot':

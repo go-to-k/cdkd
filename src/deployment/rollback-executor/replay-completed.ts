@@ -143,7 +143,12 @@ export async function replayRollbackUnbound(
   } = {}
 ): Promise<RollbackReplayResult> {
   const revisionMoves: RevisionMoves = options.revisionMoves ?? new Map();
-  const movedView: ReplayMoves = replayMovesOf(revisionMoves);
+  // Includes the automatic rollback's own listed copies, which it holds outside state.
+  const movedView: ReplayMoves = replayMovesOf(revisionMoves, () =>
+    (options.listedCopies?.() ?? [...(ctx.supersededResources ?? []), ...recordedSuperseded])
+      .map((entry) => entry?.state?.physicalId)
+      .filter((id): id is string => typeof id === 'string')
+  );
   const operations = journaled.map((op) => withRecreatedId(op, stateResources, movedView));
   const orphanLogicalIds = options.orphanLogicalIds ?? new Set<string>();
   const inlinePolicyWriters = options.inlinePolicyWriters ?? new RollbackInlinePolicyWriters();
@@ -204,7 +209,7 @@ export async function replayRollbackUnbound(
   const { createOps } = partitionOps(operations);
   const createdInSegment = new Set(createOps.map((o) => o.logicalId));
 
-  const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger);
+  const steps = replaySteps(operations, stateResources, orphanLogicalIds, ctx.logger, movedView);
   // Read before any op rewrites a record.
   const discardedProducers = discardedNoEchoProducers(operations, stateResources);
   const startedReaders = new Map<CompletedOperation, string[]>();
@@ -292,7 +297,7 @@ export async function replayRollbackUnbound(
       ([step, deps]) => [step.op.logicalId, deps]
     )
   );
-  const newCopies = replacementNewCopies(operations, stateResources, orphanLogicalIds);
+  const newCopies = replacementNewCopies(operations, stateResources, orphanLogicalIds, movedView);
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /** The kept rotated keys an IAM user `target` creates or replaces owns, with the user noted. */
@@ -737,7 +742,9 @@ export async function replayRollbackUnbound(
         options.onRolledBackCreate,
         undefined,
         movedIdCleanups,
-        (peek) => newCopyReaders(op, peek)
+        (peek) => newCopyReaders(op, peek),
+        // Its orphan-retain notes the id it lets go as known (#9435).
+        movedView
       );
       if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
       else if (
@@ -750,7 +757,18 @@ export async function replayRollbackUnbound(
       continue;
     }
     if (part === 'recreate') {
-      if (!renamedReverseReplacement(op, stateResources, orphanLogicalIds, pendingNewIds)) continue;
+      if (
+        !renamedReverseReplacement(
+          op,
+          stateResources,
+          orphanLogicalIds,
+          pendingNewIds,
+          undefined,
+          movedView
+        )
+      ) {
+        continue;
+      }
       recreatedAhead.add(op);
       const newId = stateResources[op.logicalId]?.physicalId;
       let postponed = false;

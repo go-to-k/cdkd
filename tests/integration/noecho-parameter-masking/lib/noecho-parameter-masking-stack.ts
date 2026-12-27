@@ -29,6 +29,42 @@ class SplitChild extends cdk.NestedStack {
       type: 'String',
       value: charIn.valueAsString,
     });
+    // go-to-k/cdkd#9418: the child hands that character on to a nested stack of its own, and cuts
+    // the whole value it was handed for it too.
+    const wholeIn = new cdk.CfnParameter(this, 'WholeIn', { type: 'String' });
+    wholeIn.overrideLogicalId('WholeIn');
+    new CharGrandchild(this, 'CharGrandchild', {
+      parameters: {
+        GrandIn: charIn.valueAsString,
+        GrandCut: cdk.Fn.select(1, cdk.Fn.split('', wholeIn.valueAsString)),
+      },
+    });
+  }
+}
+
+class CharGrandchild extends cdk.NestedStack {
+  constructor(scope: Construct, id: string, props: cdk.NestedStackProps) {
+    super(scope, id, props);
+    // Pinned so the grandchild's cdkd state key is `<parent>~SplitChild~CharGrandchild`.
+    (this.nestedStackResource as cdk.CfnResource).overrideLogicalId('CharGrandchild');
+    const grandIn = new cdk.CfnParameter(this, 'GrandIn', { type: 'String' });
+    grandIn.overrideLogicalId('GrandIn');
+    const grandCut = new cdk.CfnParameter(this, 'GrandCut', { type: 'String' });
+    grandCut.overrideLogicalId('GrandCut');
+    new ssm.CfnParameter(this, 'CharGrandCutConsumer', {
+      name: `cdkd-test-noecho-chargrandcut-${cdk.Stack.of(this).account}`,
+      type: 'String',
+      value: grandCut.valueAsString,
+    });
+    const cut = new cdk.CfnCondition(this, 'GrandInCut', {
+      expression: cdk.Fn.conditionEquals(grandIn.valueAsString, 'none'),
+    });
+    cut.overrideLogicalId('GrandInCut');
+    new ssm.CfnParameter(this, 'CharGrandConsumer', {
+      name: `cdkd-test-noecho-chargrand-${cdk.Stack.of(this).account}`,
+      type: 'String',
+      value: grandIn.valueAsString,
+    });
   }
 }
 
@@ -172,8 +208,53 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
       value: 'gated',
     });
     gated.cfnOptions.condition = charCut;
+    // A lookup keyed by a NoEcho value, or a computation over a piece of one
+    // cut by `-`, yields text no needle or twin masks. Each spelling here is one CloudFormation
+    // accepts.
+    const lookupKey = new cdk.CfnParameter(this, 'NoEchoLookupKey', {
+      type: 'String',
+      noEcho: true,
+      default: process.env['CDKD_TEST_NOECHO_LOOKUP_KEY'] ?? 'lookupkey17',
+    });
+    const countToken = new cdk.CfnParameter(this, 'NoEchoCountToken', {
+      type: 'String',
+      noEcho: true,
+      default: process.env['CDKD_TEST_NOECHO_COUNT_TOKEN'] ?? '07-23',
+    });
+    const lookupKeys: Record<string, Record<string, string>> = {};
+    for (let n = 10; n < 30; n++) lookupKeys[`lookupkey${n}`] = { k: `lkv${n}`, i: String(n) };
+    const lookupMap = new cdk.CfnMapping(this, 'NoEchoLookupMap', { mapping: lookupKeys });
+    lookupMap.overrideLogicalId('NoEchoLookupMap');
+    const items = Array.from({ length: 30 }, (_, n) => `item${n}`);
+    new ssm.CfnParameter(this, 'NoEchoLookupConsumer', {
+      name: `cdkd-test-noecho-lookup-${account}`,
+      type: 'String',
+      value: cdk.Fn.join('+', [
+        lookupMap.findInMap(lookupKey.valueAsString, 'k'),
+        cdk.Token.asString({
+          'Fn::Select': [lookupMap.findInMap(lookupKey.valueAsString, 'i'), items],
+        }),
+        // CDK refuses a token `count` at synth, so spell the Cidr raw.
+        cdk.Token.asString({
+          'Fn::Select': [
+            0,
+            {
+              'Fn::Cidr': [
+                '10.0.0.0/8',
+                cdk.Fn.select(0, cdk.Fn.split('-', countToken.valueAsString)),
+                '4',
+              ],
+            },
+          ],
+        }),
+      ]),
+    });
     new SplitChild(this, 'SplitChild', {
-      parameters: { ListIn: splitToken.valueAsString, CharIn: firstChar },
+      parameters: {
+        ListIn: splitToken.valueAsString,
+        CharIn: firstChar,
+        WholeIn: charToken.valueAsString,
+      },
     });
 
     if (process.env['CDKD_TEST_NOECHO_SNAPSHOT'] === 'true') {

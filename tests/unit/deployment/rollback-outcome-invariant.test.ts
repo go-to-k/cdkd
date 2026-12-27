@@ -445,6 +445,22 @@ const SCENARIOS: Record<OutcomeKey, (v: Values) => Scenario> = {
       aws.seed('C-2', v.live(1));
     },
   }),
+  'refuse-stale-update': (v) => ({
+    completed: [
+      {
+        logicalId: 'U',
+        changeType: 'UPDATE',
+        resourceType: TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'U-1',
+        properties: v.forward(2),
+        previousState: held('U-1', v),
+      },
+    ],
+    // A later attempt replaced U-1 and its rollback kept U-2.
+    state: { U: wrote('U-2', v, 2) },
+    seed: (aws) => aws.seed('U-2', v.live(2)),
+  }),
   'skip-absent': (v) => ({
     completed: [
       {

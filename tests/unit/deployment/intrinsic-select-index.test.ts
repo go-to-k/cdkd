@@ -248,7 +248,8 @@ describe('an index resolved from a SECRET never reaches a log line or a refusal 
   it('in bounds: selects, and the debug line masks the index', async () => {
     const list = Array.from({ length: 50 }, (_, i) => `v${i}`);
     expect(await selectSecret('42', list)).toBe('v42');
-    expect(logs.debug).toContain('Resolved Fn::Select: index *** resolved to "v42"');
+    // The element an index from a secret picks spells the index.
+    expect(logs.debug).toContain('Resolved Fn::Select: index *** resolved to ***');
     expect(logs.debug.join('\n')).not.toContain('index 42');
   });
 

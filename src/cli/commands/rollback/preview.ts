@@ -45,6 +45,7 @@ import type { RollbackOptions } from './options.js';
 import {
   addRestoredMoves,
   replayMovesOf,
+  withRevisionReaderProperties,
   type RevisionMoves,
 } from '../../../deployment/rollback-executor/revision-readers.js';
 
@@ -75,6 +76,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     orphanLogicalIds,
   } = ctx;
   const moves: RevisionMoves = new Map();
+  const childViews = new Map<string, Record<string, ResourceState>>();
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
     logger.info(
@@ -110,7 +112,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
               nestedChildStackName(stackName, item.op.logicalId),
               region,
               segment.runId,
-              options.skipFinalSnapshot === true
+              options.skipFinalSnapshot === true,
+              childViews
             )) {
               logger.info(line);
             }
@@ -131,21 +134,24 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       }
     }
     addRestoredMoves(moves, segment.restoredMoves);
+    // Classified against the moved values the replay substitutes (replay-completed.ts).
     const plan = planRollback(
-      completedOps.replay,
+      completedOps.replay.map((op) => withRevisionReaderProperties(op, moves)),
       planStateView,
       orphanLogicalIds,
       replayMovesOf(moves)
     );
     for (const item of plan) {
       logger.info(actionLabel(item, options.skipFinalSnapshot === true));
-      if (revertedNestedRowIds([item.op]).length > 0) {
+      // Only a reverted row replays its child; any other leaves the child's journal as it is.
+      if (item.action === 'revert' && revertedNestedRowIds([item.op]).length > 0) {
         for (const line of await previewNestedChildRevert(
           setup.stateBackend,
           nestedChildStackName(stackName, item.op.logicalId),
           region,
           segment.runId,
-          options.skipFinalSnapshot === true
+          options.skipFinalSnapshot === true,
+          childViews
         )) {
           logger.info(line);
         }
@@ -160,7 +166,9 @@ export async function previewNestedChildRevert(
   childStackName: string,
   region: string,
   runId: string | undefined,
-  skipFinalSnapshot: boolean
+  skipFinalSnapshot: boolean,
+  /** Each child's previewed records, carried across parent segments as its replay carries them. */
+  childViews: Map<string, Record<string, ResourceState>> = new Map()
 ): Promise<string[]> {
   const plain = isPasteableIdent(childStackName);
   const shown = plain
@@ -187,7 +195,11 @@ export async function previewNestedChildRevert(
           `and the segment is kept)`,
       ]);
     }
-    const view: Record<string, ResourceState> = { ...childState.state.resources };
+    // The run shares the child's moves and evidence across parent segments (#9435).
+    const view: Record<string, ResourceState> = childViews.get(childStackName) ?? {
+      ...childState.state.resources,
+    };
+    childViews.set(childStackName, view);
     const lines = [`      ${shown} replays its own journal:`];
     const failed = nestedChildFailedOps(segments, childState.state.resources);
     for (let s = segments.length - 1; s >= 0; s--) {
@@ -202,16 +214,23 @@ export async function previewNestedChildRevert(
         }
         const below = nestedChildStackName(childStackName, item.op.logicalId);
         lines.push(
-          ...(await previewNestedChildRevert(backend, below, region, runId, skipFinalSnapshot)).map(
-            (line) => `    ${line}`
-          )
+          ...(
+            await previewNestedChildRevert(
+              backend,
+              below,
+              region,
+              runId,
+              skipFinalSnapshot,
+              childViews
+            )
+          ).map((line) => `    ${line}`)
         );
       }
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
       const childPlan = planRollback(childOps.replay, view, new Set<string>(), undefined, {
         outputsPublished: true,
       });
-      for (const item of childPlan) lines.push(`    ${actionLabel(item, skipFinalSnapshot)}`);
+      for (const item of childPlan) lines.push(`    ${actionLabel(item, skipFinalSnapshot, true)}`);
       applyPlanToPreview(childPlan, view, skipFinalSnapshot);
     }
     for (const op of failed.left)

@@ -131,7 +131,8 @@ export async function applyUpdate(
         context?.recordedAttributes,
         context?.desiredFromAwsReadback === true,
         context?.beforeReplace,
-        context?.retainOldOnReplace === true
+        context?.retainOldOnReplace === true,
+        context?.onOldDelete
       );
     case 'AWS::EC2::Instance':
       return this.updateInstance(

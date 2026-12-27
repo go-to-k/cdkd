@@ -14009,6 +14009,7 @@
         "recreate-sns-topic-subscriptions",
         "replace-resource-flag",
         "replaced-queue-topic-failed-rollback",
+        "rollback-deferred-old-gone",
         "rollback-stacked-renames",
         "secret-derived-immutable-names",
         "sns-event-source",
@@ -14057,6 +14058,10 @@
           "literal"
         ],
         "replaced-queue-topic-failed-rollback": [
+          "literal"
+        ],
+        "rollback-deferred-old-gone": [
+          "l1",
           "literal"
         ],
         "rollback-stacked-renames": [
@@ -14165,6 +14170,7 @@
         "resource-timeout-stops-retries",
         "retain-orphan-redeploy",
         "role-arn-default-region",
+        "rollback-deferred-old-gone",
         "rollback-inplace-revert-order",
         "rollback-leftover-settings",
         "rollback-stacked-renames",
@@ -14420,6 +14426,10 @@
         ],
         "role-arn-default-region": [
           "l2"
+        ],
+        "rollback-deferred-old-gone": [
+          "l1",
+          "literal"
         ],
         "rollback-inplace-revert-order": [
           "l2"
@@ -14725,6 +14735,7 @@
         "rollback-attribute-only-revert",
         "rollback-command",
         "rollback-cross-region-secret",
+        "rollback-deferred-old-gone",
         "rollback-deletion-policy-snapshot",
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
@@ -15247,6 +15258,10 @@
         ],
         "rollback-cross-region-secret": [
           "l1"
+        ],
+        "rollback-deferred-old-gone": [
+          "l1",
+          "literal"
         ],
         "rollback-deletion-policy-snapshot": [
           "l1"

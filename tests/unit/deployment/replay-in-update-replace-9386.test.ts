@@ -10,6 +10,7 @@ import {
   type CompletedOperation,
   type FailedOperation,
 } from '../../../src/deployment/rollback-executor.js';
+import { staleUpdateError } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
 import { RevertWriteMarks } from '../../../src/deployment/rollback-executor/revert-write-marks.js';
 import { secretResendOf } from '../../../src/deployment/secret-resends.js';
@@ -182,6 +183,11 @@ describe('a killed revert whose update() replaces create-first leaves every copy
     const reverts = new RevertWriteMarks([revertOp()], { Topic: forwardRecord() });
     replacing(d, live);
     await d.run([revertOp()]);
+    // At every kill point the record already names the copy, and a re-run has no in-run evidence
+    // the copy is the op's: the revert is refused and the journal kept, the fail-and-keep cost of
+    // #9435 (#9445). It still deletes nothing.
+    const points = d.kills.filter((p) => p.at !== 'start').map((p) => p.at);
+    expect(points).toEqual(['marker save', 'before deleting topic-old', 'after deleting topic-old', 'step save']);
     for (const point of d.kills.filter((p) => p.at !== 'start')) {
       const rerunLive = new Set(point.live);
       const saved =
@@ -191,10 +197,14 @@ describe('a killed revert whose update() replaces create-first leaves every copy
       });
       replacing(rerun, rerunLive);
       const result = await rerun.run([revertOp()]);
-      expect(result.failures, point.at).toBe(0);
+      expect(result.failures, point.at).toBe(1);
+      expect(rerun.provider.delete, point.at).not.toHaveBeenCalled();
       expect(rerunLive.has(COPY), point.at).toBe(true);
       expect(rerun.store.saved.resources['Topic']?.physicalId, point.at).toBe(COPY);
     }
+    expect(staleUpdateError(revertOp(), COPY, (s) => s, { region: 'us-east-1' }).message).toContain(
+      '--orphan Topic'
+    );
   });
 
   it('a re-point save that does not land sends no delete and keeps the old record', async () => {

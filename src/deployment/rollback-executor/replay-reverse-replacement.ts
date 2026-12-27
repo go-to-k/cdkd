@@ -460,6 +460,7 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     isInterrupted: s.isInterrupted,
     ctx,
     secrets,
+    noteKnown: (id) => s.moves?.noteKnown?.(id),
   };
   const scope: ReverseReplacementScope = {
     current,

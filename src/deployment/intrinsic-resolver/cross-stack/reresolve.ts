@@ -4,6 +4,7 @@ import {
 } from '../../secret-redaction/recorded-secrecy.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { displayMasked } from '../masking-display.js';
+import { rememberLogTwin } from '../masking.js';
 import { resolveDynamicReferencesWithLogTwin } from '../dynamic-refs.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { StackState } from '../../../types/state.js';
@@ -22,10 +23,15 @@ import {
 import {
   isSecretExpressionByVerdictOrSpelling,
   isSingleDynamicReferenceToken,
+  noteSubFloorNoEchoRead,
   recordCrossStackExpression,
+  recordLogOnlyValue,
+  SECRET_MASK,
   recordFreshNoEchoValuesIn,
   recordPhysicalNameCopy,
   recoverMaskedOutput,
+  subFloorComputedReadKey,
+  subFloorLeavesOf,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
 import { hidesOutputText } from '../../secret-redaction/user-asterisks.js';
@@ -52,6 +58,7 @@ export async function reresolveCrossStackValue(
   origin: string,
   sourceKey: string | undefined,
   producerOutput?: {
+    kind: 'Fn::ImportValue' | 'Fn::GetStackOutput';
     stackName: string;
     region: string;
     outputKey: string;
@@ -111,15 +118,32 @@ export async function reresolveCrossStackValue(
             producerOutput.region,
             producerOutput.outputKey
           );
-    if (recovered !== undefined) {
+    const publicTokens = new Set(publicNoEchoTokens(resolver, context));
+    if (producerOutput !== undefined) {
+      publicTokens.add(producerOutput.stackName);
+      publicTokens.add(producerOutput.region);
+    }
+    const subFloor = recovered === undefined ? [] : subFloorLeavesOf(recovered, publicTokens);
+    // The read is the secret's: one equal to a public token is still hidden in logs and positioned.
+    const unfound = recovered === undefined ? [] : subFloorLeavesOf(recovered, new Set());
+    // Every recovered read is positioned: a split piece or a short value escapes the value scan.
+    const reads = context.subFloorNoEchoReads;
+    const recorded =
+      recovered !== undefined &&
+      noteSubFloorNoEchoRead(reads, sourceKey ?? subFloorComputedReadKey(producerOutput!.kind));
+    // One no needle can find is served only where its read is recorded.
+    const positioned = recovered === undefined || recorded || unfound.length === 0;
+    if (!positioned) {
+      resolver.logger.warn(
+        safeMsg`${displayMasked(resolver, origin, context)} serves a NoEcho value too short to mask by value, and cdkd cannot record where it is read here.`
+      );
+    }
+    if (recovered !== undefined && positioned) {
       if (context.recordedSecretValues) {
-        const publicTokens = new Set(publicNoEchoTokens(resolver, context));
-        if (producerOutput !== undefined) {
-          publicTokens.add(producerOutput.stackName);
-          publicTokens.add(producerOutput.region);
-        }
         recordFreshNoEchoValuesIn(recovered, context.recordedSecretValues, undefined, publicTokens);
+        for (const leaf of subFloor) recordLogOnlyValue(context.recordedSecretValues, leaf);
       }
+      for (const leaf of unfound) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
       return recovered;
     }
     // Never with another account's record: a same-named secret here would answer instead.

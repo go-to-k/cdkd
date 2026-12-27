@@ -9,6 +9,9 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
  * covers: AWS::SNS::Topic
  * covers: AWS::SQS::Queue
  */
+/** SNS refuses this policy at Subscribe: a numeric operator with no number. */
+const REFUSED_FILTER_POLICY = { kind: [{ numeric: ['<'] }] };
+
 export class SnsSubscriptionUpdateStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -32,11 +35,16 @@ export class SnsSubscriptionUpdateStack extends cdk.Stack {
     const dropFilter = modes.includes('drop-filter');
     const filterC = modes.includes('filter-c');
     const filterD = modes.includes('filter-d');
-    const filterPolicy = dropFilter
-      ? undefined
-      : { kind: [filterD ? 'd' : filterC ? 'c' : modes.includes('filter-b') ? 'b' : 'a'] };
+    const filterRefused = modes.includes('filter-refused');
+    const filterPolicy = filterRefused
+      ? REFUSED_FILTER_POLICY
+      : dropFilter
+        ? undefined
+        : { kind: [filterD ? 'd' : filterC ? 'c' : modes.includes('filter-b') ? 'b' : 'a'] };
     const filterPolicyScope =
-      !dropFilter && !filterD && (filterC || modes.includes('body-scope')) ? 'MessageBody' : undefined;
+      filterRefused || (!dropFilter && !filterD && (filterC || modes.includes('body-scope')))
+        ? 'MessageBody'
+        : undefined;
 
     // Pass rawMessageDelivery explicitly even when false: if left to the AWS default, a dropped
     // `false` could not be told from a forwarded one.

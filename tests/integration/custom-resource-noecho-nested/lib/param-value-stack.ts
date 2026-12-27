@@ -3,6 +3,7 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 
 export const NOECHO_PARAM_EXPORT_NAME = 'CdkdCrNoEchoNestedParamValue';
+export const SHORT_NOECHO_EXPORT_NAME = 'CdkdCrNoEchoNestedShortValue';
 
 class ParamValueChild extends cdk.NestedStack {
   constructor(scope: Construct, id: string, props: cdk.NestedStackProps) {
@@ -47,5 +48,17 @@ export class ParamValueStack extends cdk.Stack {
       value: secret.valueAsString,
       exportName: NOECHO_PARAM_EXPORT_NAME,
     }).overrideLogicalId('NoEchoParamExport');
+    // Below the 4-character needle floor: only positions can mask it (go-to-k/cdkd#9447).
+    const short = new cdk.CfnParameter(this, 'ShortNoEchoValue', {
+      type: 'String',
+      noEcho: true,
+      // Must match SHORT_TOKEN in verify.sh.
+      default: 'q7z',
+    });
+    short.overrideLogicalId('ShortNoEchoValue');
+    new cdk.CfnOutput(this, 'ShortNoEchoExport', {
+      value: short.valueAsString,
+      exportName: SHORT_NOECHO_EXPORT_NAME,
+    }).overrideLogicalId('ShortNoEchoExport');
   }
 }

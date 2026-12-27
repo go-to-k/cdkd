@@ -80,6 +80,7 @@ NOECHO_PARAM_EXPORT_NAME="CdkdCrNoEchoNestedParamValue"
 PARAMVALUE_CHILD_PARAM="/cdkd-integ/cr-noecho-nested/paramvalue-child/value"
 PARAMVALUE_SAME_PARAM="/cdkd-integ/cr-noecho-nested/paramvalue/value"
 CONSUMER_PARAMVALUE_PARAM="/cdkd-integ/cr-noecho-nested/consumer/paramvalue"
+CONSUMER_SHORT_JOIN_PARAM="/cdkd-integ/cr-noecho-nested/consumer/short-join"
 
 CHILD_TOKEN_V1="noecho-child-token-integ"
 CHILD_TOKEN_V2="noecho-child-token-updated"
@@ -88,6 +89,10 @@ PRODUCER_TOKEN_V2="noecho-producer-token-updated"
 PARAM_TOKEN="noecho-param-token-integ"
 PARAM_TOKEN_V2="noecho-param-token-rotated"
 PARAMVALUE_TOKEN="noecho-paramvalue-token-integ"
+# Must match lib/param-value-stack.ts. Three characters, below every needle floor, so the scans
+# look for the joined spelling, which no other text holds.
+SHORT_TOKEN="q7z"
+SHORT_JOINED="u:${SHORT_TOKEN}@h"
 ID_V1="cr-noecho-nested-id-integ"
 ID_V2="cr-noecho-nested-id-rotated"
 CHILD_PLAIN="plain-child-value-integ"
@@ -148,7 +153,7 @@ cleanup() {
     for p in "${PARENT_NOECHO_PARAM}" "${PARENT_PLAIN_PARAM}" "${PARENT_STATIC_PARAM}" \
              "${CONSUMER_NOECHO_PARAM}" "${CONSUMER_PLAIN_PARAM}" "${PRODUCER_NOECHO_PARAM}" "${PRODUCER_PIECE_PARAM}" \
              "${PARAM_CHILD_TOKEN_PARAM}" "${ID_REF_PARAM}" "${PARAMVALUE_CHILD_PARAM}" \
-             "${PARAMVALUE_SAME_PARAM}" "${CONSUMER_PARAMVALUE_PARAM}"; do
+             "${PARAMVALUE_SAME_PARAM}" "${CONSUMER_PARAMVALUE_PARAM}" "${CONSUMER_SHORT_JOIN_PARAM}"; do
       aws ssm delete-parameter --region "${REGION}" --name "${p}" >/dev/null 2>&1
     done
     for l in "${PRODUCER_LAYER_NAME}" "${PARAM_CHILD_LAYER_NAME}"; do
@@ -211,7 +216,7 @@ echo "==> Pre-run cleanup"
 cleanup
 DEPLOY_LOG="$(mktemp)"
 
-TOKENS="${CHILD_TOKEN_V1} ${CHILD_TOKEN_V2} ${PRODUCER_TOKEN} ${PRODUCER_TOKEN_V2} ${PARAM_TOKEN} ${PARAM_TOKEN_V2} ${PARAMVALUE_TOKEN}"
+TOKENS="${CHILD_TOKEN_V1} ${CHILD_TOKEN_V2} ${PRODUCER_TOKEN} ${PRODUCER_TOKEN_V2} ${PARAM_TOKEN} ${PARAM_TOKEN_V2} ${PARAMVALUE_TOKEN} ${SHORT_JOINED}"
 # The piece ProducerPieceParam cuts, after the whole values so a redacted line loses those first.
 TOKENS="${TOKENS} ${PRODUCER_TOKEN#noecho-} ${PRODUCER_TOKEN_V2#noecho-}"
 
@@ -543,6 +548,8 @@ assert_paramvalue_arm() { # assert_paramvalue_arm <label>
   assert_eq "paramvalue child ChildValue on AWS" "$(ssm_value "${PARAMVALUE_CHILD_PARAM}")" "${PARAMVALUE_TOKEN}"
   assert_eq "consumer ImportedParamValue on AWS (the in-run recovery)" \
     "$(ssm_value "${CONSUMER_PARAMVALUE_PARAM}")" "${PARAMVALUE_TOKEN}"
+  assert_eq "consumer ImportedShortJoin on AWS (a 3-character recovery)" \
+    "$(ssm_value "${CONSUMER_SHORT_JOIN_PARAM}")" "${SHORT_JOINED}"
 
   echo "  -- ${label}: NoEcho-parameter arm, in cdkd state (non-disclosure)"
   local expected_version
@@ -569,6 +576,14 @@ assert_paramvalue_arm() { # assert_paramvalue_arm <label>
     "$(printf '%s' "${child}" | jq -r '.outputs.ChildEcho // "<absent>"')" "${SECRET_MASK}"
   assert_eq "consumer ImportedParamValue properties.Value" \
     "$(param_state_value "${consumer}" "${CONSUMER_PARAMVALUE_PARAM}")" "${SECRET_MASK}"
+  assert_eq "paramvalue state.outputs.ShortNoEchoExport (a 3-character NoEcho value)" \
+    "$(printf '%s' "${stack}" | jq -r '.outputs.ShortNoEchoExport // "<absent>"')" "${SECRET_MASK}"
+  # go-to-k/cdkd#9447: a value no needle can find is masked at the position of its read.
+  assert_eq "consumer ImportedShortJoin properties.Value (a 3-character recovery, by position)" \
+    "$(param_state_value "${consumer}" "${CONSUMER_SHORT_JOIN_PARAM}")" "${SECRET_MASK}"
+  assert_eq "consumer ImportedShortJoin noEchoLeaves" \
+    "$(printf '%s' "${consumer}" | jq -c --arg n "${CONSUMER_SHORT_JOIN_PARAM}" '[.resources[] | select(.properties.Name == $n) | .noEchoLeaves][0]')" \
+    '[["Value"]]'
 
   assert_no_tokens "${label}: the NoEcho-parameter stack state blob" "${stack}"
   assert_no_tokens "${label}: the NoEcho-parameter child state blob" "${child}"
@@ -582,6 +597,11 @@ assert_nested_arm "Phase 1" "${CHILD_TOKEN_V1}" "${CHILD_PLAIN}"
 assert_import_arm "Phase 1" "${PRODUCER_TOKEN}"
 assert_param_arm "Phase 1" "${PARAM_TOKEN}" "${ID_V1}"
 assert_paramvalue_arm "Phase 1"
+# The token scan above found no joined plaintext; this proves the line it would be on was printed.
+if ! grep -qF 'Resolved Fn::Join: u:***@h' "${DEPLOY_LOG}"; then
+  fail "Phase 1: no 'Resolved Fn::Join: u:***@h' line — the consumer's ImportedShortJoin was not resolved under --verbose, or its log twin lost the position mask (go-to-k/cdkd#9447)"
+fi
+pass "Phase 1: the 3-character recovery prints masked in its Fn::Join line"
 assert_layer "Phase 1" "${PRODUCER_KEY}" "${PRODUCER_LAYER_ID}" "${PRODUCER_TOKEN}"
 PRODUCER_LAYER_ARN_1="${LAYER_ARN}"
 assert_layer "Phase 1" "${PARAM_CHILD_KEY}" "${PARAM_CHILD_LAYER_ID}" "${PARAM_TOKEN}"

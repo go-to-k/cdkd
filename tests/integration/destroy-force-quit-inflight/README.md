@@ -39,7 +39,7 @@ deploy reported the deleted resources unchanged and the stream was missing.
 
 Then two removal-cleanup arms each deploy with `CDKD_TEST_DROP_STREAM=true`
 (the stream removed) in the background, wait for `Deleting 1 resource(s)` and
-for AWS to report the stream no longer `ACTIVE`, and stop the deploy
+then for the deploy's own first `DELETING` poll of the stream (`--verbose`), and stop the deploy
 (force-quit: exit `130`; `kill -KILL`: exit `137`). `state.json` must keep the
 stream's record named by a `destroyUnsettled` marker with `by: "deploy"` (the
 force-quit narrows `inFlight` to the stream alone). After the stream's delete
@@ -58,7 +58,7 @@ table's create-only partition key changed) under `--replace
 --force-stateful-recreation` in the background: the create-first attempt
 collides with the table's explicit name, so cdkd deletes the old table first.
 Each waits for `Create-first collided with the existing resource's name` and
-for AWS to report the table no longer `ACTIVE`, and stops the deploy (`kill
+then for the deploy's own first `DELETING` poll of the table, and stops the deploy (`kill
 -KILL`: exit `137`; force-quit: exit `130`). A table keyed `pk2` at that point
 fails the arm (the stop missed the window). `state.json` must keep the table's
 record named by a `destroyUnsettled` marker with `by: "deploy"`. After the
@@ -77,8 +77,8 @@ Then an automatic-rollback arm (issue
 queue's `VisibilityTimeout` to 60 (the queue now depends on `RbStream`) and
 adds a queue `RbBad` whose `MessageRetentionPeriod` AWS refuses. The automatic
 rollback reverts the queue, then deletes `RbStream`; the arm waits for
-`Rollback: Deleting created resource RbStream` and for AWS to report the
-stream no longer `ACTIVE`, then stops the deploy with `kill -KILL` (exit
+`Rollback: Deleting created resource RbStream` and then for the deploy's own
+first `DELETING` poll of it, then stops the deploy with `kill -KILL` (exit
 `137`). The log must show the queue `restored successfully` before the stop.
 `state.json` must keep `RbStream`'s record named by a `destroyUnsettled`
 marker with `by: "deploy"`, and the queue's record must already be reverted.
@@ -102,8 +102,8 @@ deploys with `CDKD_TEST_READOPT=true` (adds a Kinesis stream `RaStream` named
 renamed to `...-ra-stream-v2` (a create-first replacement whose old stream's
 delete waits for a success) and a queue `RaBad` AWS refuses is added. The
 automatic rollback re-adopts the old stream and deletes the new one; the arm
-waits for `Rollback: Reversing replacement of RaStream` and for AWS to report
-the new stream no longer `ACTIVE`, then stops the deploy with `kill -KILL`
+waits for `Rollback: Reversing replacement of RaStream` and then for the deploy's
+own first `DELETING` poll of the new stream, then stops the deploy with `kill -KILL`
 (exit `137`) before `Rollback: RaStream restored to the surviving old
 resource`. `state.json` must record `RaStream` as the old stream and list the
 new one in `supersededResources`. After the delete settles, a deploy of the

@@ -4,7 +4,8 @@
  * record carries: the automatic rollback (the in-memory op) and `cdkd rollback` (the op read back
  * from the journal). The population is every provider source passing `CFN_UPDATES_IN_PLACE`; the
  * input space is its resource type x the record's policy x the verdict x the delete order x the
- * driver, and the `cdkd rollback` preview's plan says what the replay does. SNS mints a new ARN, so
+ * driver, and the `cdkd rollback` preview's plan and the listed-reader warning's new-copy set
+ * say what the replay does. SNS mints a new ARN, so
  * its op is a replacement; Route and SG ingress reach this arm only under an id that names other
  * keys than the template's (otherwise they keep their id and take the in-place revert). Create-first
  * rows have no provider today: they pin that the verdict, not the delete order, decides.
@@ -13,6 +14,7 @@ import { describe, it, expect, vi } from 'vite-plus/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { planRollback } from '../../../src/deployment/rollback-executor/plan.js';
+import { replacementNewCopies } from '../../../src/deployment/rollback-executor/listed-copy-readers.js';
 import {
   replayRollback,
   type CompletedOperation,
@@ -125,8 +127,9 @@ async function reverse(c: {
     Res: { ...record('new-1', props), ...(c.policy !== undefined && { updateReplacePolicy: c.policy }) },
   };
   const planned = planRollback([op], structuredClone(state))[0]!;
+  const listedFor = replacementNewCopies([op], structuredClone(state), new Set());
   const result = await replayRollback([op], state, 'S', ctx);
-  return { calls, live, state, result, planned };
+  return { calls, live, state, result, planned, listedFor };
 }
 
 describe('an in-place re-create is reversed as an update by both rollback drivers (#9425 class)', () => {
@@ -159,12 +162,13 @@ describe('an in-place re-create is reversed as an update by both rollback driver
   it.each(space)(
     '$type, policy $policy, in place $inPlace, delete-first $deleteFirst, $driver',
     async (c) => {
-      const { calls, live, state, result, planned } = await reverse(c);
+      const { calls, live, state, result, planned, listedFor } = await reverse(c);
       expect(result.failures).toBe(0);
       expect(state['Res']!.physicalId).toBe('old-1');
       const keepsNew = c.policy === 'Retain' && !c.inPlace;
       expect(planned.action).toBe('reverse-replacement');
       expect(planned.retainsNewResource).toBe(keepsNew);
+      expect(listedFor.has('Res')).toBe(!keepsNew);
       expect(live.has('new-1')).toBe(keepsNew);
       expect(live.has('old-1')).toBe(true);
       if (keepsNew) {

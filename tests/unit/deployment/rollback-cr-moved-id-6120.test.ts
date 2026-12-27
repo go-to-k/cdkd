@@ -614,12 +614,13 @@ describe('classifying the moved-id op (#6120)', () => {
     expect(deleteFirstBlocker(deleteFirst)).toEqual({ logicalId: 'Res', physicalId: 'name-1' });
   });
 
-  it('skips an op already reverted, and one a later attempt moved elsewhere', () => {
+  it('skips an op already reverted, and refuses one a later attempt moved elsewhere', () => {
     expect(classifyRollbackOp(movedOp(), live('name-1', OLD_PROPS), new Set())).toBe(
       'skip-already-done'
     );
+    // No in-run evidence ties name-7 to this op: refused, so no older segment runs (#9435).
     expect(classifyRollbackOp(movedOp(), live('name-7', NEW_PROPS), new Set())).toBe(
-      'skip-mismatch'
+      'refuse-stale-update'
     );
   });
 });

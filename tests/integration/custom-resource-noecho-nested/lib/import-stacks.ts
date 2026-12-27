@@ -2,7 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import { Construct } from 'constructs';
 import { crHandler, noEchoLayer, noEchoNonce, valueResource } from './shared.ts';
-import { NOECHO_PARAM_EXPORT_NAME } from './param-value-stack.ts';
+import { NOECHO_PARAM_EXPORT_NAME, SHORT_NOECHO_EXPORT_NAME } from './param-value-stack.ts';
 
 export const NOECHO_EXPORT_NAME = 'CdkdCrNoEchoNestedToken';
 export const PLAIN_EXPORT_NAME = 'CdkdCrNoEchoNestedPlain';
@@ -80,6 +80,10 @@ export class ImportConsumerStack extends cdk.Stack {
       parameterName: '/cdkd-integ/cr-noecho-nested/consumer/paramvalue',
       stringValue: cdk.Fn.importValue(NOECHO_PARAM_EXPORT_NAME),
       description: modes.includes('consumer-edit') ? 'edited' : 'imported',
+    });
+    new ssm.StringParameter(this, 'ImportedShortJoin', {
+      parameterName: '/cdkd-integ/cr-noecho-nested/consumer/short-join',
+      stringValue: cdk.Fn.join('', ['u:', cdk.Fn.importValue(SHORT_NOECHO_EXPORT_NAME), '@h']),
     });
   }
 }

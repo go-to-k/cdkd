@@ -402,8 +402,10 @@ property.
 **Values that still reach the record in plain text:**
 
 - a value shorter than 4 characters, or a number, that lands somewhere the
-  template does not name directly, such as inside a longer string read through
-  an attribute, or inside a text that AWS fills under another property. The
+  template does not name directly, such as inside a text that AWS fills under
+  another property. A leaf that reads such a value through a `NoEcho`
+  attribute, an `Fn::ImportValue` or an `Fn::GetStackOutput`, alone or inside
+  an `Fn::Join` or `Fn::Sub`, is stored as `***`. The
   definition of a state machine or a Bedrock flow is not such a place: cdkd
   masks a value of any length there;
 - a part of a secret taken with `Fn::Split`, where AWS repeats it under a

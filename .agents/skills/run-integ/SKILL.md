@@ -100,14 +100,17 @@ verify, clean up.
    `cdkd drift` fails with `state in multiple regions`, and a cleanup's
    `state destroy` without `--stack-region` can delete the peer's stack. Role hits
    in the scans may then be the peer's: delete only what your run's state recorded.
-   A fixture that hard-codes a global name (role, bucket) has to wait.
+   A fixture that hard-codes a global name (role, bucket) has to wait, and a
+   peer between runs has no process: probe one such name (`aws iam get-role`,
+   `aws s3api head-bucket`); a hit your state does not hold is a peer's.
 
    **A fixture whose assertion runs through the journaled-orphan settle,
    `cdkd rollback` or `cdkd destroy` reads EVERY stack's record under its state
    prefix, and fails closed on one it cannot read**, such as a peer session's
    newer-schema record. `grep -l rollback-journal` over the set's `verify.sh`
-   names the settle readers (`fsx-lustre` ran on the shared bucket and failed,
-   #5104); a `cdkd rollback` caller is picked by its invocation. Give each its own
+   names the settle readers (#5104); a `cdkd rollback` caller is picked by its
+   invocation. A fixture that PLANTS such a record (a null row in `lambda`, a
+   newer schema, #6456) breaks a peer's reader. Give each, planters too, its own
    bucket (`cdkd-state-<tag>-<accountId>` when the fix concerns the default
    name's account id, #7309): `cdkd bootstrap --state-bucket <unique> --no-assets`, pass
    `STATE_BUCKET=<unique>`, then after step 6 delete it, every version and
@@ -166,7 +169,7 @@ verify, clean up.
    # must not overwrite WATCHDOG_FIRED. Before a re-run, `ps -g <old VPID>` is rc=1.
    # The env: a profile's `cli_auto_prompt`/pager otherwise hangs a bad `aws` call;
    # fill <region> / <bucket> (step 4): a launch without STATE_BUCKET false-starts.
-   S=$(date +%s)   # step 11's duration_s, never a log mtime (#7208 sweep rows)
+   S=$(date +%s)   # step 11's duration_s, never a log mtime (#7208)
    AWS_REGION=<region> STATE_BUCKET=<bucket> AWS_PAGER= AWS_CLI_AUTO_PROMPT=off \
    perl -e 'setpgrp(0,0); exec @ARGV or die' bash verify.sh >> "$LOG" 2>&1 &
    VPID=$!
@@ -235,7 +238,7 @@ verify, clean up.
      which also purges the versions `aws s3 rm` would leave readable
      (or `cdkd state orphan '<StackName>'`, which also handles the lock key).
      A record this binary cannot read (a newer schema) is a PEER's, never an
-     orphan: STOP and report, delete nothing (#5116 purged one, every version).
+     orphan: STOP and report, delete nothing (#5116).
    - Other types: delete children before parents. Always pass `--region`.
      Re-run step 6 after cleanup.
 
@@ -354,7 +357,7 @@ parent retrying a lane's refused call IS that retry);
     LEDGER="/path/to/repo/.claude/worktrees/<branch>/docs/_generated/integ-last-run.tsv"
     # File missing? Restore its header from git history first.
     TEST="<test-name>"; TS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    # DUR: standard flow = `date +%s` before its synth minus after its destroy; never estimated (#8038: 600 guessed, 85 real).
+    # DUR: standard flow = `date +%s` before its synth minus after its destroy; never estimated (#8038).
     RESULT="PASS"; DUR="<step 5's duration_s>"; FLOW="verify.sh"; NOTE="rc ok, orph clean"
     # One printf per row from NAMED variables: zsh never word-splits `set -- $row`.
     printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$TEST" "$TS" "$RESULT" "$DUR" "$FLOW" "$NOTE" >> "$LEDGER"

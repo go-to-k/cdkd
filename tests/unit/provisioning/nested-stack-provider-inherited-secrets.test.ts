@@ -31,6 +31,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 });
 
 const ctorCalls = vi.hoisted(() => [] as unknown[][]);
+const cutInScope = vi.hoisted(() => [] as string[][]);
 vi.mock('../../../src/deployment/deploy-engine.js', async (importOriginal) => {
   const actual = (await importOriginal()) as Record<string, unknown>;
   return {
@@ -38,7 +39,10 @@ vi.mock('../../../src/deployment/deploy-engine.js', async (importOriginal) => {
     DeployEngine: vi.fn((...ctor: unknown[]) => {
       ctorCalls.push(ctor);
       return {
-        deploy: vi.fn(async (stackName: string) => ({
+        deploy: vi.fn(async (stackName: string) => {
+          const scope = await import('../../../src/deployment/secret-redaction/cut-parameter-scope.js');
+          cutInScope.push([...scope.cutParametersInScope()]);
+          return {
           stackName,
           created: 1,
           updated: 0,
@@ -46,7 +50,8 @@ vi.mock('../../../src/deployment/deploy-engine.js', async (importOriginal) => {
           unchanged: 0,
           durationMs: 1,
           outputs: {},
-        })),
+          };
+        }),
       };
     }),
   };
@@ -61,6 +66,13 @@ import {
 } from '../../../src/provisioning/nested-stack-context.js';
 import { withCurrentResourceSecrets } from '../../../src/deployment/resource-secrets-scope.js';
 import {
+  carriesInheritedRedaction,
+} from '../../../src/deployment/secret-redaction/nested-stack/inherited-parameters.js';
+import {
+  markRowCutParameters,
+  withCutParameters,
+} from '../../../src/deployment/secret-redaction/cut-parameter-scope.js';
+import {
   recordLogOnlyValue,
   recordPassedNoEchoParameters,
   recordPhysicalNameCopy,
@@ -69,6 +81,7 @@ import { recordPassedParameterClasses } from '../../../src/deployment/masked-pro
 import {
   inheritedSubFloorPlaintexts,
   markAttributionRefusedParameter,
+  markCutSecretParameter,
 } from '../../../src/deployment/secret-redaction/nested-stack/parameter-tables.js';
 import type { DeployEngineOptions } from '../../../src/deployment/deploy-engine.js';
 import type { StackState } from '../../../src/types/state.js';
@@ -125,6 +138,7 @@ describe('NestedStackProvider — inherited secrets + child-region provenance', 
   beforeEach(() => {
     vi.clearAllMocks();
     ctorCalls.length = 0;
+    cutInScope.length = 0;
     dir = mkdtempSync(join(tmpdir(), 'cdkd-nsp-secrets-'));
   });
 
@@ -375,5 +389,45 @@ describe('NestedStackProvider — inherited secrets + child-region provenance', 
       'Outputs.DbPassword': SECRET_EXPR,
       'Outputs.Plain': 'public',
     });
+  });
+});
+
+describe('NestedStackProvider — cut parameter names (go-to-k/cdkd#9418)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ctorCalls.length = 0;
+    cutInScope.length = 0;
+    dir = mkdtempSync(join(tmpdir(), 'cdkd-nsp-cut-'));
+  });
+
+  it("runs the child engine under the row's cut names, though the row hands on no bag", async () => {
+    const provider = new NestedStackProvider();
+    const rowBag = new Map<string, string>();
+    markRowCutParameters(rowBag, new Set(['G']));
+    // A mark the row's bag only inherited names the outer stack's parameter: never handed on.
+    markCutSecretParameter(rowBag, 'P');
+    expect(carriesInheritedRedaction(rowBag)).toBe(false);
+    // The outer stack's own names never reach the child: each stack has its own.
+    await withCutParameters(new Set(['P']), () =>
+      withCurrentResourceSecrets(rowBag, () =>
+        withNestedStackContext(makeContext(), () =>
+          provider.create('Child', NESTED, { Parameters: { G: 'Q' } })
+        )
+      )
+    );
+    expect(cutInScope).toEqual([['G']]);
+    expect(childOptions().inheritedSecrets).toBeUndefined();
+  });
+
+  it('runs a child whose row marked nothing under no cut names', async () => {
+    const provider = new NestedStackProvider();
+    await withCutParameters(new Set(['P']), () =>
+      withCurrentResourceSecrets(new Map(), () =>
+        withNestedStackContext(makeContext(), () =>
+          provider.create('Child', NESTED, { Parameters: { G: 'Q' } })
+        )
+      )
+    );
+    expect(cutInScope).toEqual([[]]);
   });
 });

@@ -362,6 +362,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const rolledBackCreates: RolledBackCreate[] = [];
     let ledgerLetGo = 0;
     const revisionMoves: RevisionMoves = new Map();
+    // Each nested child's moves and re-create evidence span every parent segment of this run (#9435).
+    const nestedChildMoves = new Map<string, RevisionMoves>();
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
     const orphanLogicalIds = new Set(options.orphan ?? []);
     recordStackAccessKeys({ resources: stateResources });
@@ -691,7 +693,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
             },
           },
           () =>
-            withNestedRevertRun(segment.runId, (run) => {
+            withNestedRevertRun({ runId: segment.runId, childMoves: nestedChildMoves }, (run) => {
               nestedRun = run;
               return withReplaySegmentStart(segment.timestamp, () =>
                 inSegmentScope(segment, async () => {

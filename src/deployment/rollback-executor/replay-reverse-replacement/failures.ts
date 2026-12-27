@@ -29,6 +29,8 @@ export interface MarkedRecreateScope {
   isInterrupted: ReplayOpScope['isInterrupted'];
   ctx: ReplayOpScope['ctx'];
   secrets: ReplayOpScope['secrets'];
+  /** The run's moves: a made id left in AWS is no later re-create's (#9435). */
+  noteKnown?: (physicalId: string) => void;
 }
 
 /**
@@ -84,6 +86,7 @@ export async function deleteMarkedRecreate(
     return false;
   }
   if (s.deletionPolicy === 'Retain' || s.deletionPolicy === 'Snapshot') {
+    s.noteKnown?.(madeId);
     const key = s.oldType === 'AWS::IAM::AccessKey' && keptKeyWriterBound();
     try {
       await keepRetainedAccessKeys(s.oldType, s.op.logicalId, madeId);

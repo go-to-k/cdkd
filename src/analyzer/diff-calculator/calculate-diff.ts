@@ -64,7 +64,12 @@ import { convertScalars, type DiffScalarConversion } from '../../deployment/scal
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
 import { markProvisionalSwitchOffs } from './provisional-switch-off.js';
-import { comparesByParts, keepUnreadPieces, outputsReadInParts, withPublicPieces } from './unread-pieces.js';
+import {
+  comparesByParts,
+  keepUnreadPieces,
+  outputsReadInParts,
+  withPublicPieces,
+} from './unread-pieces.js';
 import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
@@ -602,6 +607,26 @@ export async function calculateDiff(
         this.logger.debug(
           safeMsg`${logicalId}: ${key} is recorded masked and its template expression or a resolved input changed`
         );
+      }
+      for (const key of noEchoCompared?.rechecked ?? []) {
+        if (reported.has(key) || moved.includes(key)) continue;
+        if (!Object.hasOwn(currentCompared, key) || !Object.hasOwn(desiredCompared, key)) continue;
+        const oldValue = currentCompared[key];
+        const newValue = desiredCompared[key];
+        propertyChanges.push({
+          path: key,
+          oldValue,
+          newValue,
+          // A create-only key takes the deploy's readback ceiling, never an in-place update.
+          requiresReplacement: await this.maskedEditRequiresReplacement(
+            desiredResource.Type,
+            key,
+            oldValue,
+            newValue,
+            { oldProperties: currentCompared, newProperties: desiredCompared, ...identity }
+          ),
+          noEchoPromoted: true,
+        });
       }
       for (const pc of propertyChanges) {
         if (secretResendOf(currentResource, pc.path) === undefined) continue;

@@ -237,6 +237,7 @@ async function performRollbackBody(
               emitEnvelope: false,
               inlinePolicyWriters,
               revisionMoves,
+              listedCopies: cleanup.listedCopies,
               ...resolvers,
               newCopyOf: failedFirst?.newCopyOf,
               unrestoredReplacements: unrestored,
@@ -298,6 +299,7 @@ async function performRollbackBody(
                   emitEnvelope: completedOperations.length === 0,
                   inlinePolicyWriters,
                   revisionMoves,
+                  listedCopies: cleanup.listedCopies,
                   ...resolvers,
                   ...step,
                 })

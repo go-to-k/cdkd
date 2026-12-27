@@ -121,7 +121,15 @@ export function subListRefusal(
     );
   }
   if (!Array.isArray(value)) return undefined;
-  const count = `${value.length} item${value.length === 1 ? '' : 's'}`;
+  // The length of a list computed from a secret spells it.
+  const count = logOperand(
+    resolver,
+    `${value.length} item${value.length === 1 ? '' : 's'}`,
+    context,
+    {
+      render: String,
+    }
+  );
   return markNonRetryable(
     new SubValueRefusalError(
       `Fn::Sub: ${logOperand(resolver, subject, context, { render: 'plain' })} resolves to a list (an array of ${count}), ` +
@@ -143,10 +151,11 @@ function withOwnReferences(
     const own: DynamicReferenceSubstitution[] = [];
     let at = 0;
     for (; next < found.length; next++) {
-      const start = part.text.indexOf(found[next]!.token, at);
+      const substitution = found.at(next)!;
+      const start = part.text.indexOf(substitution.token, at);
       if (start < 0) break;
-      own.push(found[next]!);
-      at = start + found[next]!.token.length;
+      own.push(substitution);
+      at = start + substitution.token.length;
     }
     return own.length > 0 ? { ...part, substitutions: own } : part;
   });

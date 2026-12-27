@@ -38,7 +38,10 @@ export function unsettledSuspectReader(deps: {
             childState: async (child) =>
               (await deps.stateBackend.getState(child, region, { readOnly: true }))?.state ?? null,
             // Its info line says the deploy re-creates the resource; the preview shows the create.
-            logger: { info: (message) => deps.logger.debug(message), warn: deps.logger.warn },
+            logger: {
+              info: (message) => deps.logger.debug(message),
+              warn: (message) => deps.logger.warn(message),
+            },
           },
           stackName,
           state,

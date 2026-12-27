@@ -3,6 +3,7 @@ import { owesSecret } from './secret-resends.js';
 import { outputGenerationsOf, unprovenGenerations } from './deploy-engine/output-generations.js';
 import { returnsOtherText } from './moved-source-reads.js';
 import { leavesHiddenMoves, leavesSecretInDoubt } from './rollback-executor/restored-producers.js';
+import { addRestoredMoves, type RevisionMoves } from './rollback-executor/revision-readers.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
@@ -278,23 +279,35 @@ export interface NestedRevertRun {
   /** Whether every stack above has a journal that can replay the row again. */
   readonly journaled: boolean;
   warnings: number;
+  /** Each child stack's moves and re-create evidence, shared across every parent segment (#9435). */
+  readonly childMoves?: Map<string, RevisionMoves>;
 }
 
 const revertRunStorage = new AsyncLocalStorage<NestedRevertRun>();
 
+/** A parent segment's run id, with the child moves the parent run's segments share. */
+export interface NestedRunOf {
+  readonly runId: string | undefined;
+  readonly childMoves: Map<string, RevisionMoves>;
+}
+
 export function withNestedRevertRun<T>(
-  runId: string | undefined,
+  of: string | undefined | NestedRunOf,
   fn: (run: NestedRevertRun) => T,
   journaled = true
 ): T {
+  const outer = revertRunStorage.getStore();
+  const { runId, childMoves } =
+    typeof of === 'object' ? of : { runId: of, childMoves: new Map<string, RevisionMoves>() };
   const run: NestedRevertRun = {
     runId,
     settled: new Map(),
     restored: new Set(),
     undone: new Set(),
     owing: new Set(),
-    journaled: journaled && (revertRunStorage.getStore()?.journaled ?? true),
+    journaled: journaled && (outer?.journaled ?? true),
     warnings: 0,
+    childMoves: outer?.childMoves ?? childMoves,
   };
   return revertRunStorage.run(run, () => fn(run));
 }
@@ -815,8 +828,13 @@ async function revertNestedChildScoped(args: {
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
     const failedOps = nestedChildFailedOps(segments, stateResources);
+    // One run's moves and re-create evidence, shared newest-first as the stack's own replay does
+    // (#9435).
+    const revisionMoves: RevisionMoves = run.childMoves?.get(childStackName) ?? new Map();
+    run.childMoves?.set(childStackName, revisionMoves);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
+      addRestoredMoves(revisionMoves, segment.restoredMoves);
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
@@ -834,6 +852,7 @@ async function revertNestedChildScoped(args: {
                     onRolledBackCreate: (create: RolledBackCreate) =>
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
+                    revisionMoves,
                     ...segmentCleanupOptions(
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,
@@ -909,6 +928,8 @@ async function revertNestedChildScoped(args: {
             'not reverted, check that resource by hand'
         );
       }
+      // An older segment must not act on a state a failed newer one left (#9435).
+      if (result.failures > 0) break;
     }
     if (left === 0 && !failedOps.left.some(leavesSecretInDoubt)) {
       run.undone.add(logicalId);

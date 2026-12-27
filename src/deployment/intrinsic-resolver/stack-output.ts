@@ -450,6 +450,7 @@ export async function resolveGetStackOutput(
     `Fn::GetStackOutput ${quotedRender(displayLeaf(resolver, outputName, context), "'")} (producer ${displayLeaf(resolver, stackName, context)} / ${displayLeaf(resolver, loggedRegionText, context)})`,
     sourceKey,
     {
+      kind: 'Fn::GetStackOutput',
       stackName,
       region,
       outputKey: outputName,

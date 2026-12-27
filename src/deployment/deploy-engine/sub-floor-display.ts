@@ -3,6 +3,7 @@ import {
   cutSecretParameters,
 } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
+import { cutParametersInScope } from '../secret-redaction/cut-parameter-scope.js';
 import {
   calculatorMaskingPassedSecretLines,
   taintedNamesOf,
@@ -25,14 +26,20 @@ export function subFloorDisplayTainted(
   diffParameters: Record<string, unknown>,
   inheritedSecrets: RecordedSecretValues | undefined
 ): Set<string> {
-  if (inheritedSecrets === undefined) return new Set();
-  const marks = attributionRefusedParameters.get(inheritedSecrets);
-  const cut = cutSecretParameters.get(inheritedSecrets);
-  if (marks === undefined && cut === undefined) return new Set();
+  const inScope = cutParametersInScope();
+  const marks =
+    inheritedSecrets === undefined ? undefined : attributionRefusedParameters.get(inheritedSecrets);
+  const cut =
+    inheritedSecrets === undefined ? undefined : cutSecretParameters.get(inheritedSecrets);
+  if (marks === undefined && cut === undefined && inScope.size === 0) return new Set();
   const passed = new Set<string>();
   for (const [name, value] of Object.entries(diffParameters)) {
-    if (cut?.has(name) === true) passed.add(name);
-    else if (marks?.get(name) === 'sub-floor' && holdsSubFloorText(value, inheritedSecrets))
+    if (cut?.has(name) === true || inScope.has(name)) passed.add(name);
+    else if (
+      inheritedSecrets !== undefined &&
+      marks?.get(name) === 'sub-floor' &&
+      holdsSubFloorText(value, inheritedSecrets)
+    )
       passed.add(name);
   }
   return passed.size === 0 ? passed : taintedNamesOf(template, passed);
