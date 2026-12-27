@@ -425,6 +425,9 @@ export async function updateInPlace(
                   throw attempts === 1 ? markRefusedBeforeApplying(refusal) : refusal;
                 }
                 replacedOrder = order;
+                if (change?.cfnUpdatesInPlace === true) {
+                  engine.replacementRun.cfnUpdatesInPlace.add(logicalId);
+                }
                 accepted.stop();
                 replacing = true;
                 await clearForReplacement(attempts === 1);

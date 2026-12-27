@@ -249,6 +249,9 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   ) {
     fail('oldDeletedBeforeCreate', o['oldDeletedBeforeCreate'], 'a boolean when present');
   }
+  if (o['cfnUpdatesInPlace'] !== undefined && o['cfnUpdatesInPlace'] !== true) {
+    fail('cfnUpdatesInPlace', o['cfnUpdatesInPlace'], 'true when present');
+  }
   const attempt = o['replacementAttempt'];
   if (attempt !== undefined && attempt !== 'old-untouched' && attempt !== 'old-delete-sent') {
     fail('replacementAttempt', attempt, "'old-untouched' or 'old-delete-sent' when present");
