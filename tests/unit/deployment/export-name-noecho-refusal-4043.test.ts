@@ -643,6 +643,14 @@ describe('noEchoParameterValueSeed - the export-name verdict seed (go-to-k/cdkd#
     );
     expect(seeded('exp-DbPasswordArn', seed)).toBeUndefined();
     expect(seeded('exp-lookedUpSecret1', seed)).toEqual(['lookedUpSecret1']);
+    // A value stored under a name equal to itself is still the looked-up value, and secret.
+    const same = noEchoParameterValueSeed(
+      { Pw: { NoEcho: true, Type: 'AWS::SSM::Parameter::Value<String>' } },
+      { Pw: 'sameKeyValue1' },
+      undefined,
+      { Pw: ' sameKeyValue1' }
+    );
+    expect(seeded('exp-sameKeyValue1', same)).toEqual(['sameKeyValue1']);
     // A non-SSM NoEcho value equal to its spelling is still seeded.
     const plain = noEchoParameterValueSeed(
       { Pw: { NoEcho: true, Type: 'String' } },
