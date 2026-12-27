@@ -197,9 +197,14 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (arm, definition, ext
       extra,
       { S: GIVEN, T: BOUND, P: GIVEN, W: BOUND }
     );
-    // A plain S never reaches the evaluator: its operands keep main's reading, which this does not change.
-    if (arm === 'plain, at the top level') return;
-    expect(verdicts).toEqual({ First: true, FirstRight: true, Second: false, SecondRight: false });
+    // A plain S never reaches the evaluator: main's bound index picks member 0, which this does not change.
+    const picksFirst = arm === 'plain, at the top level';
+    expect(verdicts).toEqual({
+      First: !picksFirst,
+      FirstRight: !picksFirst,
+      Second: picksFirst,
+      SecondRight: picksFirst,
+    });
   });
 
   it('a List<Number> member at a computed index keeps its spelling beside a bare Ref of S', async () => {
