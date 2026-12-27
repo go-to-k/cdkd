@@ -837,6 +837,37 @@ describe('round 6 (#9435): kept copies are known, and failed ops honour the skip
     expect(provider.update).toHaveBeenCalledTimes(1);
   });
 
+  // Only UpdateReplacePolicy went Retain -> Delete, so the newer policy restore was skipped and T
+  // tainted; T is kept on its copy, which reads D's new copy: the older reversal of D holds it.
+  it("a taint-kept resource holds the copy of its dependency an older reversal would delete", async () => {
+    const D0 = 'arn:aws:sns:us-east-1:123456789012:d-0';
+    const D1 = 'arn:aws:sns:us-east-1:123456789012:d-1';
+    const dReplacement: CompletedOperation = {
+      logicalId: 'D',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: D1,
+      properties: { DisplayName: 'd2' },
+      previousState: record(D0, 'd1'),
+      wasReplaced: true,
+      oldResourceRetained: true,
+      oldDeletedBeforeCreate: false,
+    };
+    const state = (): Record<string, ResourceState> => ({
+      T: { ...record(T_RE, 'v1'), dependencies: ['D'] },
+      D: record(D1, 'd2'),
+    });
+    const held = state();
+    await replayRollback([dReplacement], held, 'S', ctx, { revisionMoves: tainted() }).catch(
+      () => undefined
+    );
+    expect(provider.delete.mock.calls.some((c) => c[1] === D1)).toBe(false);
+    expect(held['D']!.physicalId).toBe(D1);
+    await replayRollback([dReplacement], state(), 'S', ctx, { revisionMoves: new Map() });
+    expect(provider.delete.mock.calls.some((c) => c[1] === D1)).toBe(true);
+  });
+
   it('the failed-op plan previews the taint as the run does', () => {
     const failedCreate = {
       logicalId: 'T',

@@ -73,6 +73,7 @@ import {
   readersLeftOnOldRevision,
   replayMovesOf,
   revertMayMoveRevision,
+  taintedLogicalIdsOf,
   noteHeldRecord,
   withRevisionReaderProperties,
   type RevisionMoves,
@@ -273,6 +274,7 @@ export async function replayRollbackUnbound(
     )
   );
   const keptCreates = new Set<string>();
+  const taintedBefore = taintedLogicalIdsOf(revisionMoves);
   // A revert naming one's old copy is held (#9401). `--orphan` leaves the new copy from the start.
   const unrestoredCopies: Map<string, UnrestoredKind> = orphanedReplacements(
     operations,
@@ -344,9 +346,13 @@ export async function replayRollbackUnbound(
       : listed;
     return listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords);
   }
-  /** Resources this replay kept in state on the failed deploy's copy: what they read stays too. */
+  /**
+   * Resources this replay kept in state on the failed deploy's copy: what they read stays too. A
+   * resource a newer segment's skip tainted is kept by every op of this one on it (#9435); this
+   * segment's own skips are settled readers already.
+   */
   function keptCreatesOf(target: CompletedOperation): string[] {
-    return [...keptCreates]
+    return [...new Set([...keptCreates, ...taintedBefore])]
       .filter(
         (id) =>
           id !== target.logicalId &&
