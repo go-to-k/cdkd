@@ -130,7 +130,7 @@ if gone_probe aws lambda get-alias --function-name "${FN1}" --name live --region
   echo "FAIL: the old alias was deleted although the consumer that names it failed and rolled back (go-to-k/cdkd#7204)" >&2
   exit 1
 fi
-if ! grep -q "Keeping the replaced resources of stack ${PROD}: ${CONS} (importing its outputs) did not deploy" <<<"${OUT}"; then
+if ! grep -q "Keeping the replaced resources of stack ${PROD}: ${CONS} (which may import its outputs) did not deploy" <<<"${OUT}"; then
   echo "FAIL: no line says the producer keeps its old copies for the failed consumer" >&2
   exit 1
 fi
