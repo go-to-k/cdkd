@@ -67,7 +67,7 @@ describe('refuseParameterConstraintViolations', () => {
   it('judges a value the parent supplied over the Default', () => {
     const definition = { Type: 'String', Default: 'dev', AllowedValues: ['dev'] };
     expect(verdict(definition, { P: 'prod' })).toBe("Parameter 'P' must be one of AllowedValues");
-    expect(verdict({ ...definition, Default: 'prod' }, { P: 'dev' })).toBe('OK');
+    expect(verdict({ ...definition, AllowedValues: ['dev', 'prod'] }, { P: 'prod' })).toBe('OK');
   });
 
   // A parent binds a `Number` parameter as a JS number, so `Ref` to a
