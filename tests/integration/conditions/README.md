@@ -25,7 +25,7 @@ This stack includes the following resources:
 - `PaddedCount` (`Number`, Default `"007"`): `PaddedJoined` (`Fn::Join`) and `PaddedMapped`
   (`Fn::FindInMap` key) see the text `007`, not `7`, and each gates a marker (#9388)
 - `SecretPad` (`Number`, `NoEcho`, Default `"007"`): `SecretJoined` and `SecretMapped` compare
-  the text `007` too, which cdkd neither logs nor records (#9396)
+  the text `007` too (#9396)
 
 ### Conditions
 - `IsProduction`: Whether the environment is Production

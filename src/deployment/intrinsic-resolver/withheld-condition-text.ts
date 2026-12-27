@@ -8,7 +8,10 @@ import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.j
 import type { ResolverContext } from './context.js';
 import { cfnIndexOfText, heldConditionText, withheldConditionText } from '../scalar-spelling.js';
 import { markNonRetryable } from '../retryable-errors.js';
-import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
+import {
+  IntrinsicResolutionRefusalError,
+  SelectOutOfBoundsRefusalError,
+} from '../../utils/error-handler.js';
 import type { ParameterDefinition } from './support.js';
 import {
   recordInheritedParameterSecrets,
@@ -19,6 +22,9 @@ import {
 class Abort extends Error {}
 
 type Value = string | number | boolean | readonly Value[];
+
+/** The parameters an evaluation read, recorded only once it completes. */
+type Reads = Map<string, { definition: ParameterDefinition | undefined; value: unknown }>;
 
 const SUB_VARIABLE = /\$\{([^}]*)\}/g;
 
@@ -49,31 +55,52 @@ export function readsWithheld(node: unknown, context: ResolverContext): boolean 
 }
 
 /**
- * The value CloudFormation compares for `operand`, or undefined when it reads no withheld text or
- * leaves the closed set below; the caller then resolves it as usual.
+ * The values CloudFormation compares for `Fn::Equals`'s operands: undefined for one reading no
+ * withheld text. Undefined for both when one leaves the closed set below: the caller then resolves
+ * both as usual, so neither side compares a text against the other's number.
  */
-export async function withheldTextOperand(
+export async function withheldTextOperands(
   resolver: IntrinsicFunctionResolver,
-  operand: unknown,
+  operands: readonly [unknown, unknown],
   context: ResolverContext
-): Promise<{ readonly value: unknown } | undefined> {
+): Promise<readonly [{ value: unknown } | undefined, { value: unknown } | undefined] | undefined> {
   if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
     return undefined;
   }
-  if (operand !== null && typeof operand === 'object' && 'Ref' in operand) return undefined;
-  if (!readsWithheld(operand, context)) return undefined;
+  const reads: Reads = new Map();
+  const out: Array<{ value: unknown } | undefined> = [];
   try {
-    return { value: await evaluate(resolver, operand, context) };
+    for (const operand of operands) {
+      const bare = operand !== null && typeof operand === 'object' && 'Ref' in operand;
+      out.push(
+        bare || !readsWithheld(operand, context)
+          ? undefined
+          : { value: await evaluate(resolver, operand, context, reads) }
+      );
+    }
   } catch (error) {
     if (error instanceof Abort) return undefined;
     throw error;
   }
+  if (out.every((value) => value === undefined)) return undefined;
+  // What each `Ref` records, so the pass's other lines mask these parameters as before.
+  for (const [name, { definition, value }] of reads) {
+    recordNoEchoParameterValue(resolver, definition, value, context);
+    recordInheritedParameterSecrets(resolver, name, value, context);
+  }
+  return [out[0], out[1]];
 }
 
 function text(value: Value): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   throw new Abort();
+}
+
+/** `Fn::Split` and `Fn::Base64` refuse a number: the ordinary resolution words that. */
+function source(value: Value): string {
+  if (typeof value !== 'string') throw new Abort();
+  return value;
 }
 
 function plain(value: string): string {
@@ -96,13 +123,14 @@ function literal(value: unknown): Value {
 async function evaluate(
   resolver: IntrinsicFunctionResolver,
   node: unknown,
-  context: ResolverContext
+  context: ResolverContext,
+  reads: Reads
 ): Promise<Value> {
   if (typeof node === 'string') return plain(node);
   if (typeof node === 'number' || typeof node === 'boolean') return node;
   if (Array.isArray(node)) {
     const out: Value[] = [];
-    for (const item of node) out.push(await evaluate(resolver, item, context));
+    for (const item of node) out.push(await evaluate(resolver, item, context, reads));
     return out;
   }
   if (node === null || typeof node !== 'object') throw new Abort();
@@ -113,14 +141,14 @@ async function evaluate(
   switch (fn) {
     case 'Ref':
       if (typeof args !== 'string') throw new Abort();
-      return await ref(resolver, args, context);
+      return await ref(resolver, args, context, reads);
     case 'Fn::Join': {
       if (parts?.length !== 2 || typeof parts[0] !== 'string') throw new Abort();
-      const items = list(await evaluate(resolver, parts[1], context));
+      const items = list(await evaluate(resolver, parts[1], context, reads));
       return plain(items.map(text).join(parts[0]));
     }
     case 'Fn::Sub':
-      return await sub(resolver, args, context);
+      return await sub(resolver, args, context, reads);
     case 'Fn::Select': {
       if (parts?.length !== 2) throw new Abort();
       const [index, from] = parts;
@@ -132,19 +160,28 @@ async function evaluate(
           : typeof index === 'string'
             ? cfnIndexOfText(index)
             : undefined;
-      const items = list(await evaluate(resolver, from, context));
-      if (at === undefined || at < 0 || at >= items.length) throw new Abort();
+      const items = list(await evaluate(resolver, from, context, reads));
+      if (at === undefined) throw new Abort();
+      if (at < 0 || at >= items.length) {
+        throw markNonRetryable(
+          new SelectOutOfBoundsRefusalError(
+            'Fn::Select: the index is out of bounds of a list read from a parameter that may hold a secret. CloudFormation refuses this template too ("Fn::Select cannot select nonexistent value"); select an index inside the list.'
+          )
+        );
+      }
       return items.at(at)!;
     }
     case 'Fn::Split': {
       if (parts?.length !== 2 || typeof parts[0] !== 'string' || parts[0] === '') throw new Abort();
-      return text(await evaluate(resolver, parts[1], context)).split(parts[0]);
+      return source(await evaluate(resolver, parts[1], context, reads)).split(parts[0]);
     }
     case 'Fn::FindInMap':
       if (parts === undefined || parts.length < 3 || parts.length > 4) throw new Abort();
-      return await findInMap(resolver, parts, context);
+      return await findInMap(resolver, parts, context, reads);
     case 'Fn::Base64':
-      return Buffer.from(text(await evaluate(resolver, args, context)), 'utf8').toString('base64');
+      return Buffer.from(source(await evaluate(resolver, args, context, reads)), 'utf8').toString(
+        'base64'
+      );
     default:
       throw new Abort();
   }
@@ -153,7 +190,8 @@ async function evaluate(
 async function ref(
   resolver: IntrinsicFunctionResolver,
   name: string,
-  context: ResolverContext
+  context: ResolverContext,
+  reads: Reads
 ): Promise<Value> {
   const declared = context.template.Parameters;
   if (declared != null && Object.hasOwn(declared, name)) {
@@ -162,10 +200,7 @@ async function ref(
       throw new Abort();
     }
     const value = context.parameters[name];
-    // What `Ref` records, so the pass's other lines mask this parameter as before.
-    const definition = declared[name] as ParameterDefinition | undefined;
-    recordNoEchoParameterValue(resolver, definition, value, context);
-    recordInheritedParameterSecrets(resolver, name, value, context);
+    reads.set(name, { definition: declared[name] as ParameterDefinition | undefined, value });
     return literal(
       withheldConditionText(context, name) ?? heldConditionText(context, name) ?? value
     );
@@ -178,7 +213,8 @@ async function ref(
 async function sub(
   resolver: IntrinsicFunctionResolver,
   args: unknown,
-  context: ResolverContext
+  context: ResolverContext,
+  reads: Reads
 ): Promise<string> {
   const [body, variables] = Array.isArray(args) ? (args as unknown[]) : [args, undefined];
   if (typeof body !== 'string' || (Array.isArray(args) && args.length !== 2)) throw new Abort();
@@ -189,7 +225,7 @@ async function sub(
       throw new Abort();
     }
     for (const [key, value] of Object.entries(variables)) {
-      values.set(key, text(await evaluate(resolver, value, context)));
+      values.set(key, text(await evaluate(resolver, value, context, reads)));
     }
   }
   let out = '';
@@ -208,7 +244,7 @@ async function sub(
       continue;
     }
     if (name.includes('.')) throw new Abort();
-    out += text(await ref(resolver, name, context));
+    out += text(await ref(resolver, name, context, reads));
   }
   return plain(out + body.slice(last));
 }
@@ -216,12 +252,13 @@ async function sub(
 async function findInMap(
   resolver: IntrinsicFunctionResolver,
   parts: readonly unknown[],
-  context: ResolverContext
+  context: ResolverContext,
+  reads: Reads
 ): Promise<Value> {
   const [mapNode, topNode, secondNode, options] = parts;
-  const mapName = text(await evaluate(resolver, mapNode, context));
-  const top = text(await evaluate(resolver, topNode, context));
-  const second = text(await evaluate(resolver, secondNode, context));
+  const mapName = text(await evaluate(resolver, mapNode, context, reads));
+  const top = text(await evaluate(resolver, topNode, context, reads));
+  const second = text(await evaluate(resolver, secondNode, context, reads));
   if (options !== undefined) {
     if (options === null || typeof options !== 'object' || Array.isArray(options)) {
       throw new Abort();
@@ -240,12 +277,19 @@ async function findInMap(
     return literal((keys as Record<string, unknown>)[second]);
   }
   if (options !== undefined) {
-    return await evaluate(resolver, (options as Record<string, unknown>)['DefaultValue'], context);
+    return await evaluate(
+      resolver,
+      (options as Record<string, unknown>)['DefaultValue'],
+      context,
+      reads
+    );
   }
-  if (map === null || typeof map !== 'object') throw new Abort();
+  // Names the template spells take main's message, which prints them.
+  const named = map === null || typeof map !== 'object' ? [mapNode] : [topNode, secondNode];
+  if (!readsWithheld(named, context)) throw new Abort();
   throw markNonRetryable(
     new IntrinsicResolutionRefusalError(
-      'Fn::FindInMap in Conditions: a mapping has no entry for keys read from a parameter that may hold a secret'
+      'Fn::FindInMap in Conditions: no mapping entry for a name or key read from a parameter that may hold a secret'
     )
   );
 }

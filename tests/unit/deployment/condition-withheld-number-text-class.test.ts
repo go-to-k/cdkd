@@ -48,27 +48,39 @@ const SHAPES: ReadonlyArray<readonly [string, (s: unknown) => unknown, (t: strin
   ['Fn::Split', (s) => ({ 'Fn::Split': ['4', s] }), (t) => t.split('4')],
 ];
 
-function template(definition: Record<string, unknown>, conditions: Record<string, unknown>): CloudFormationTemplate {
+function template(
+  definition: Record<string, unknown>,
+  conditions: Record<string, unknown>,
+  more: Record<string, unknown> = {}
+): CloudFormationTemplate {
   return {
-    Parameters: { S: definition, Other: { Type: 'String' } },
+    Parameters: { S: definition, Other: { Type: 'String' }, ...more },
     Mappings: {
       M: { [GIVEN]: { K: `v${GIVEN}` }, [BOUND]: { K: `v${BOUND}` } },
       N: { k: { [GIVEN]: `w${GIVEN}`, [BOUND]: `w${BOUND}` } },
+      B: { [BOUND]: { K: 'b' } },
     },
     Conditions: conditions,
     Resources: {},
   } as unknown as CloudFormationTemplate;
 }
 
+interface More {
+  readonly parameters?: Record<string, unknown>;
+  readonly supplied?: Record<string, string>;
+  readonly bag?: Map<string, string>;
+}
+
 async function evaluate(
   definition: Record<string, unknown>,
   conditions: Record<string, unknown>,
-  extra: Partial<ResolverContext>
+  extra: Partial<ResolverContext>,
+  more: More = {}
 ): Promise<{ verdicts: Record<string, boolean>; bag: Map<string, string> }> {
-  const t = template(definition, conditions);
+  const t = template(definition, conditions, more.parameters);
   const resolver = new IntrinsicFunctionResolver('us-east-1');
-  const supplied = { S: GIVEN, Other: 'o' };
-  const bag = new Map<string, string>();
+  const supplied = { S: GIVEN, Other: 'o', ...more.supplied };
+  const bag = more.bag ?? new Map<string, string>();
   const parameters = await resolver.resolveParameters(t, supplied);
   // Binding logs a plain value as given; only the condition pass is under test.
   lines.length = 0;
@@ -90,7 +102,7 @@ function derived(): string[] {
     for (const [, , yields] of SHAPES) {
       const value = yields(t);
       for (const item of Array.isArray(value) ? value : [value]) {
-        if (typeof item === 'string' && item.includes('42')) out.add(item);
+        if (typeof item === 'string' && item.length >= 4) out.add(item);
       }
     }
   }
@@ -114,7 +126,8 @@ describe.each(ARMS)('a Number parameter %s, given 0042', (_arm, definition, extr
     expect(wrong).toEqual([]);
 
     const needles = derived();
-    expect(needles.length).toBeGreaterThanOrEqual(10);
+    expect(needles.length).toBeGreaterThanOrEqual(16);
+    expect(needles).toEqual(expect.arrayContaining(['MDA0Mg==', 'cDAwNDI=', '00|2']));
     for (const plaintext of needles) {
       expect(bag.has(plaintext) || isMaskOnlyPlaintext(bag, plaintext), plaintext).toBe(false);
       expect(lines.filter((line) => line.includes(plaintext)), plaintext).toEqual([]);
@@ -144,9 +157,10 @@ describe.each(ARMS)('a Number parameter %s, given 0042', (_arm, definition, extr
     ['a join with a delimiter outside the closed set', { 'Fn::Join': [{ Ref: 'Other' }, [{ Ref: 'S' }]] }],
   ])('%s takes the ordinary resolution, which never sees the text', async (_label, operand) => {
     lines.length = 0;
-    const outcome = await evaluate(definition, { C: { 'Fn::Equals': [operand, 'x'] } }, extra).then(
-      ({ verdicts, bag }) => ({ verdicts, bag, message: '' }),
-      (error: Error) => ({ verdicts: { C: false }, bag: new Map<string, string>(), message: error.message })
+    const bag = new Map<string, string>();
+    const outcome = await evaluate(definition, { C: { 'Fn::Equals': [operand, 'x'] } }, extra, { bag }).then(
+      ({ verdicts }) => ({ verdicts, bag, message: '' }),
+      (error: Error) => ({ verdicts: { C: false }, bag, message: error.message })
     );
     expect(outcome.verdicts).toEqual({ C: false });
     expect(outcome.message).not.toContain(GIVEN);
@@ -154,6 +168,94 @@ describe.each(ARMS)('a Number parameter %s, given 0042', (_arm, definition, extr
     expect(lines.some((line) => line.startsWith('Resolved Ref to parameter'))).toBe(true);
     expect(lines.filter((line) => line.includes(GIVEN))).toEqual([]);
     expect([...outcome.bag.keys()].filter((plaintext) => plaintext.includes(GIVEN))).toEqual([]);
+  });
+});
+
+describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition, extra) => {
+  const joined = { 'Fn::Join': ['', ['x', { Ref: 'S' }]] };
+
+  it.each<[string, unknown, unknown, boolean]>([
+    ['both in the closed set', joined, { 'Fn::Sub': 'x${S}' }, true],
+    ['one outside it: both take the ordinary resolution', joined, { 'Fn::Join': ['', ['x', { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'S' }]] }]] }, true],
+    ['the text against a literal number spelling', joined, `x${BOUND}`, false],
+  ])('%s', async (_label, left, right, expected) => {
+    const conditions = {
+      C: { 'Fn::Equals': [left, right] },
+      Not: { 'Fn::Not': [{ 'Fn::Equals': [right, left] }] },
+    };
+    const { verdicts } = await evaluate(definition, conditions, extra, {
+      parameters: { Zero: { Type: 'String' } },
+      supplied: { Zero: '0' },
+    });
+    expect(verdicts).toEqual({ C: expected, Not: !expected });
+  });
+
+  it('an index outside the list read from the text is refused, naming no value', async () => {
+    lines.length = 0;
+    const select = { 'Fn::Select': [2, { 'Fn::Split': ['4', { 'Fn::Join': ['', [{ Ref: 'S' }]] }] }] };
+    await expect(
+      evaluate(definition, { C: { 'Fn::Equals': [select, 'x'] } }, extra)
+    ).rejects.toThrow(/out of bounds of a list read from a parameter that may hold a secret/);
+    expect(lines.filter((line) => line.includes(GIVEN))).toEqual([]);
+  });
+
+  it('a missing key the template spells takes the message naming it', async () => {
+    const lookup = { 'Fn::Join': ['', [{ Ref: 'S' }, { 'Fn::FindInMap': ['N', 'k', 'Typo'] }]] };
+    lines.length = 0;
+    const { verdicts } = await evaluate(definition, { C: { 'Fn::Equals': [lookup, 'x'] } }, extra);
+    expect(verdicts).toEqual({ C: false });
+    expect(lines.some((line) => line.includes('Typo'))).toBe(true);
+  });
+
+  it('a NoEcho parameter holding a dynamic reference is not withheld', async () => {
+    lines.length = 0;
+    const heldNoEcho = { own: new Map([['S', '{{resolve:ssm:/p}}']]), texts: new Map(), failed: new Map(), secure: new Set() };
+    const { verdicts } = await evaluate(
+      definition,
+      { C: { 'Fn::Equals': [{ 'Fn::Join': ['', ['h', { Ref: 'S' }]] }, 'hx'] } },
+      { ...extra, heldNoEcho } as Partial<ResolverContext>
+    );
+    expect(verdicts).toEqual({ C: false });
+    expect(lines.some((line) => line.startsWith('Resolved Ref to parameter'))).toBe(true);
+  });
+
+  it('a mapping named from the text and missing is refused, naming no mapping', async () => {
+    lines.length = 0;
+    const { verdicts } = await evaluate(
+      definition,
+      { C: { 'Fn::Equals': [{ 'Fn::FindInMap': [{ 'Fn::Sub': 'Map${S}' }, 'k', 'K'] }, 'x'] } },
+      extra
+    );
+    expect(verdicts).toEqual({ C: false });
+    expect(lines.filter((line) => line.includes('Map0042') || line.includes(`Map${BOUND}`))).toEqual([]);
+  });
+
+  it('an Fn::ImportValue is refused before any evaluation, naming no value', async () => {
+    lines.length = 0;
+    const operand = { 'Fn::ImportValue': { 'Fn::Sub': 'export-${S}' } };
+    await expect(evaluate(definition, { C: { 'Fn::Equals': [operand, 'x'] } }, extra)).rejects.toThrow(
+      /condition C uses Fn::ImportValue/
+    );
+    expect(lines.filter((line) => line.includes(GIVEN))).toEqual([]);
+  });
+
+  it('a NoEcho String read before the evaluation leaves the set is not recorded by it', async () => {
+    const bag = new Map<string, string>();
+    // The text misses and reads Pw; the number hits.
+    const fallback = { 'Fn::FindInMap': ['B', { Ref: 'S' }, 'K', { DefaultValue: { Ref: 'Pw' } }] };
+    const outside = { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'S' }]] };
+    const { verdicts } = await evaluate(
+      definition,
+      { C: { 'Fn::Equals': [fallback, outside] } },
+      extra,
+      {
+        parameters: { Zero: { Type: 'String' }, Pw: { Type: 'String', NoEcho: true } },
+        supplied: { Zero: '0', Pw: 'pw-secret-1' },
+        bag,
+      }
+    );
+    expect(verdicts).toEqual({ C: false });
+    expect(bag.has('pw-secret-1') || isMaskOnlyPlaintext(bag, 'pw-secret-1')).toBe(false);
   });
 });
 
@@ -184,6 +286,23 @@ describe('a parameter the evaluation reads is recorded as its Ref records it', (
     expect(lines.filter((line) => line.startsWith('Resolved Ref to parameter'))).toEqual([]);
     expect(lines.some((line) => line.startsWith('Resolved Fn::Equals'))).toBe(true);
     expect(lines.filter((line) => line.includes('hunter22'))).toEqual([]);
+  });
+});
+
+describe('a parameter a parent passed a secret is recorded as its Ref records it', () => {
+  it('the inherited secret it holds is carried into the bag', async () => {
+    const bag = new Map<string, string>();
+    const { verdicts } = await evaluate(
+      { Type: 'Number' },
+      { A: { 'Fn::Equals': [{ 'Fn::Join': ['', [{ Ref: 'Tok' }, { Ref: 'S' }]] }, 'x'] } },
+      {
+        stackName: 'Parent~Child',
+        inheritedSecrets: new Map([['tok-secret-9', '{{resolve:secretsmanager:p:SecretString}}']]),
+      },
+      { parameters: { Tok: { Type: 'String' } }, supplied: { Tok: 'tok-secret-9' }, bag }
+    );
+    expect(verdicts).toEqual({ A: false });
+    expect(bag.has('tok-secret-9')).toBe(true);
   });
 });
 

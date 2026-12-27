@@ -364,6 +364,7 @@ describe('a supplied plain Number parameter of a nested stack compares its text,
     const { verdicts } = await evaluate(C, extra);
     expect(verdicts).toEqual({ Joined: true });
     expect(lines.filter((line) => line.includes('x007'))).toEqual([]);
+    expect(lines.filter((line) => line.startsWith('Resolved') && line.includes('007'))).toEqual([]);
   });
 
   it('its Default is template text, served whatever the parent passed', async () => {

@@ -8,7 +8,7 @@ import { type ResolverContext } from '../support.js';
 import { recordTakenIfBranchIn } from '../parameter-secrets.js';
 import { recordIntrinsicLeafResolutionAs } from '../../secret-redaction.js';
 import { heldOperandText, sameConditionOperand } from '../../scalar-spelling.js';
-import { readsWithheld, withheldTextOperand } from '../withheld-condition-text.js';
+import { readsWithheld, withheldTextOperands } from '../withheld-condition-text.js';
 
 const WITHHELD_OPERAND = '(an operand compared with a parameter that may hold a secret)';
 
@@ -76,9 +76,9 @@ export async function resolveEquals(
 ): Promise<boolean> {
   const [value1, value2] = equalsArgs;
 
-  const withheld1 = await withheldTextOperand(resolver, value1, context);
+  const [withheld1, withheld2] =
+    (await withheldTextOperands(resolver, [value1, value2], context)) ?? [];
   const resolved1 = withheld1 ?? { value: await resolver.resolveValue(value1, context) };
-  const withheld2 = await withheldTextOperand(resolver, value2, context);
   const resolved2 = withheld2 ?? { value: await resolver.resolveValue(value2, context) };
 
   const held = context.heldParameterTexts;

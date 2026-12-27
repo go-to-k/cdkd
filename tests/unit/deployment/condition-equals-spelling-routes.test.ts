@@ -237,6 +237,43 @@ describe('every Conditions route reads a Number parameter as its given text (#92
     expect(earlierOptionsOf(bag)?.parameters).toEqual({ ChildN: '1.50' });
   });
 
+  const noEchoTemplate = {
+    Parameters: { S: { Type: 'Number', NoEcho: true } },
+    Conditions: { Given: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'S' }]] }, 'a007'] } },
+    Resources: {},
+  } as unknown as CloudFormationTemplate;
+
+  it('diff of a top-level stack compares the text of a NoEcho Number', async () => {
+    spyVerdicts();
+    const backend = { getState: async () => null } as unknown as S3StateBackend;
+    await computeStackDiff(state('S'), noEchoTemplate, 'us-east-1', 'S', backend, new DiffCalculator(), {
+      parameters: { S: '007' },
+    });
+    const all = await evaluated();
+    expect(all.length).toBeGreaterThan(0);
+    for (const verdicts of all) expect(verdicts['Given']).toBe(true);
+  });
+
+  it("deploy's earlier run compares the text a NoEcho Number was given then", async () => {
+    const engine = new DeployEngine(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { dryRun: false, parameters: { S: '8' }, earlier: { parameters: { S: '007' } } } as never,
+      'us-east-1'
+    );
+    const run = await earlierRunOf(engine, {
+      stackName: 'S',
+      template: noEchoTemplate,
+      currentState: state('S'),
+      parameterValues: await engine.resolver.resolveParameters(noEchoTemplate, { S: '8' }),
+      conditions: { Given: false },
+    });
+    expect(run!.conditions['Given']).toBe(true);
+  });
+
   it('diff', async () => {
     spyVerdicts();
     const backend = { getState: async () => null } as unknown as S3StateBackend;
