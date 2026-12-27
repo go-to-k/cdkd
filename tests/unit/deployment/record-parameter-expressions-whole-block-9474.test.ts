@@ -117,4 +117,25 @@ describe('recordNestedStackParameterExpressions over a whole-block Fn::If (#9474
       }
     }
   });
+
+  it('marks every name masked when one bag saw the block take both branches', async () => {
+    const bag: RecordedSecretValues = new Map();
+    const source = {
+      TemplateURL: 'https://s3.amazonaws.com/bucket/child.json',
+      Parameters: { 'Fn::If': ['C', structuredClone(BRANCH), { L: 'other' }] },
+    };
+    const contextFor = (verdict: boolean) => ({
+      template: { Parameters: { Sep: { Type: 'String' } }, Resources: {} } as CloudFormationTemplate,
+      resources: {},
+      parameters: { Sep: 'sep-9474' },
+      conditions: { C: verdict },
+      recordedSecretValues: bag,
+    });
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    await resolver.resolve(source, contextFor(false) as never);
+    const resolved = await resolver.resolve(source, contextFor(true) as never);
+    recordNestedStackParameterExpressions(bag, 'AWS::CloudFormation::Stack', resolved, source);
+    const marks = attributionRefusedParameters.get(bag);
+    for (const name of Object.keys(BRANCH)) expect(marks?.has(name), name).toBe(true);
+  });
 });

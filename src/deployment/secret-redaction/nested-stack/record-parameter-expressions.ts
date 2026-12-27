@@ -72,8 +72,15 @@ export function recordNestedStackParameterExpressions(
     secrets,
     cutParametersFedBy(sourceBlock, Object.keys(resolvedParameters), secrets)
   );
-  const sourceParameters = takenParameterMap(sourceBlock, secrets, 0);
+  const taken = takenParameterMap(sourceBlock, secrets, 0);
   if (secrets.size === 0 && !carriesSubFloorEvidence(secrets)) return;
+  // No single branch was taken (two verdicts in one bag): no name's source is known, so fail closed.
+  if (taken === undefined) {
+    for (const name of Object.keys(resolvedParameters)) {
+      markAttributionRefusedParameter(secrets, name, 'masked');
+    }
+  }
+  const sourceParameters = taken ?? sourceBlock;
 
   const positioned = withoutLiteralRendering(() =>
     redactAtProvenance({ ...resolvedParameters }, secrets, sourceParameters, provenance, true)
@@ -346,16 +353,17 @@ function holdsSubFloorSecret(value: string, secrets: RecordedSecretValues): bool
 
 /**
  * A whole-block `Fn::If`'s taken branch, the ORIGINAL map the resolver stamped (consumed
- * references, leaf resolutions); the block itself names no parameter.
+ * references, leaf resolutions); `undefined` when the resolver recorded no single verdict for it.
  */
 function takenParameterMap(
   block: Record<string, unknown>,
   secrets: RecordedSecretValues,
   depth: number
-): Record<string, unknown> {
+): Record<string, unknown> | undefined {
   const args = Object.keys(block).length === 1 ? block['Fn::If'] : undefined;
   if (depth > 64 || !Array.isArray(args) || args.length !== 3) return block;
   const taken = takenIfBranchOf(secrets, block);
-  const branch: unknown = taken === undefined ? undefined : taken ? args[1] : args[2];
+  if (taken === undefined) return undefined;
+  const branch: unknown = taken ? args[1] : args[2];
   return isPlainObject(branch) ? takenParameterMap(branch, secrets, depth + 1) : block;
 }
