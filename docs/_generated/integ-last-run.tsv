@@ -201,7 +201,7 @@ deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#748
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 destroy-failed-delete-keeps-dependencies	2026-12-01T18:59:05Z	PASS	80	verify.sh	rc ok, orph clean; #7540 DAG no-dispatch-after-failure
-destroy-force-quit-inflight	2026-12-26T20:52:14Z	PASS	761	verify.sh	PR 9436 at e1a8089ec: rc ok, orph clean
+destroy-force-quit-inflight	2026-12-27T02:09:13Z	FAIL	330	verify.sh	PR 9451 at d79007153: removal-force-quit arm: record left state before the stop; fails identically on origin/main d067df449, not this PR
 destroy-interrupt	2026-12-25T05:11:00Z	PASS	1519	verify.sh	PR 9272: rc ok, orph clean; AWS held the Lambda ENIs ~19 min
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
 destroy-nested-cross-region	2026-12-24T20:42:51Z	PASS	260	verify.sh	PR 9205 at ec66a94b84: rc ok, orph clean
@@ -637,9 +637,9 @@ retain-orphan-redeploy	2026-12-25T05:12:19Z	PASS	280	verify.sh	PR 9271 at ef5df7
 retain-orphan-secret	2026-12-26T19:38:30Z	PASS	105	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean, ap-northeast-1
 rollback-attribute-only-revert	2026-12-24T03:25:32Z	PASS	75	verify.sh	#9067: rc ok, orph clean
-rollback-command	2026-12-26T20:52:14Z	PASS	937	verify.sh	PR 9436 at e1a8089ec: rc ok, orph clean
+rollback-command	2026-12-27T02:09:13Z	PASS	1063	verify.sh	PR 9451 at d79007153: rc ok, orph clean
 rollback-cross-region-secret	2026-12-26T19:38:30Z	PASS	300	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-rollback-deferred-old-gone	2026-12-26T21:53:06Z	PASS	366	verify.sh	PR 9436 at 5fdc3cc76: rc ok, orph clean
+rollback-deferred-old-gone	2026-12-27T02:09:13Z	PASS	486	verify.sh	PR 9451 at d79007153: rc ok, orph clean; first run FAIL (premise: role-b not found, not reproduced on re-run)
 rollback-deletion-policy-snapshot	2026-12-23T19:03:44Z	PASS	456	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-explicit-name-rewrite	2026-12-23T19:08:47Z	PASS	250	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-failure-injection	2026-12-24T04:04:00Z	PASS	366	verify.sh	#9067: rc ok, orph clean
@@ -654,7 +654,7 @@ rollback-observed-baseline-refresh	2026-12-26T06:03:54Z	PASS	878	verify.sh	us-ea
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-regenerated-secret	2026-12-26T19:38:30Z	PASS	295	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-rollback-replacement-retain	2026-12-26T21:53:06Z	PASS	85	verify.sh	PR 9436 at 5fdc3cc76: rc ok, orph clean
+rollback-replacement-retain	2026-12-27T02:09:13Z	PASS	105	verify.sh	PR 9451 at d79007153: rc ok, orph clean
 rollback-replay-cc-generated-name	2026-12-23T20:15:04Z	PASS	171	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-replay-effective-props	2026-12-24T06:37:30Z	PASS	280	verify.sh	#9068: rc ok, orph clean
 rollback-same-id-recreate	2026-12-24T19:24:44Z	PASS	205	verify.sh	#9195: rc ok, orph clean
