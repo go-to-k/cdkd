@@ -124,6 +124,18 @@ describe('a destroy over recorded dependencies that form a cycle', () => {
     expect(order.indexOf('Seed')).toBeLessThan(order.indexOf('Target'));
   });
 
+  it('a service token that only contains the id of another resource does not order the two', () => {
+    const state = stateOf(
+      { Filler: ['Bucket'], Bucket: ['Filler'] },
+      {
+        Bucket: { ServiceToken: 'arn:aws:lambda:us-east-1:111111111111:function:physical-Filler-handler' },
+        Filler: { BucketName: 'physical-Bucket' },
+      }
+    );
+    for (const id of ['Filler', 'Bucket']) state.resources[id]!.resourceType = 'Custom::Seed';
+    expect(deleteOrder(state)).toEqual(['Filler', 'Bucket']);
+  });
+
   it('a handler is deleted before its role, although the role names what waited for the handler', () => {
     const state = stateOf(
       { Role: ['Marker'], Marker: ['Handler'], Handler: ['Role'], Cr: ['Handler'] },

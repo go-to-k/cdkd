@@ -64,9 +64,16 @@ export function acyclicDeleteEdges(
   // it. Next come the resources another one still names, which AWS refuses to delete.
   const handlers = customResourceHandlers(resources, dependenciesOf);
   // A service token can also name an SNS topic.
-  const isToken = ({ id, on }: RecordedDependency): boolean =>
-    isCustomResourceType(own(id)?.resourceType ?? '') &&
-    holds(own(id)?.properties?.['ServiceToken'], own(on)?.physicalId);
+  const isToken = ({ id, on }: RecordedDependency): boolean => {
+    const token = own(id)?.properties?.['ServiceToken'];
+    const target = own(on)?.physicalId;
+    return (
+      isCustomResourceType(own(id)?.resourceType ?? '') &&
+      typeof token === 'string' &&
+      !!target &&
+      (token === target || token.endsWith(`:${target}`))
+    );
+  };
   const runsOn = (edge: RecordedDependency): boolean =>
     isToken(edge) || (handlers.has(edge.id) && RUNTIME_TYPES.has(own(edge.on)?.resourceType ?? ''));
   const isNamed = ({ id, on }: RecordedDependency): boolean =>
