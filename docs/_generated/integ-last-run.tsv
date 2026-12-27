@@ -553,6 +553,7 @@ no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph 
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-named-producer	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 noecho-parameter-masking	2026-12-27T03:37:54Z	PASS	1482	verify.sh	PR 9457 at 963aa9fe3: rc ok, orph clean, us-west-2 own bucket (peer collided in us-east-1)
+noecho-parameter-masking	2026-12-27T04:15:23Z	PASS	1473	verify.sh	PR 9456 at 1ea6a75a3: rc ok, orph clean, us-west-2 own bucket; pre-fix RED at the nested diff CharIn line
 noecho-restapi-body-mac	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
 opaque-fresh-role	2026-12-23T13:58:46Z	PASS	105	verify.sh	#9025; rc 0, orph clean
