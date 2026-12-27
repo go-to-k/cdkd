@@ -148,12 +148,13 @@ export class ReplacementRunState {
       event.step === 'threw'
         ? deleteChangedNothing(event.error)
         : deleteSkipReason(event.result) !== undefined || deleteHandedOver(event.result);
+    // A delete that may have changed the resource stays counted: no later refusal undoes it.
     if (!unchanged) {
       if (event.step === 'returned') this.oldDeletedBeforeCreate.add(logicalId);
       return;
     }
     entry.unproven--;
-    if (entry.unproven > 0 || this.oldDeletedBeforeCreate.has(logicalId)) return;
+    if (entry.unproven > 0) return;
     this.providerOldDeletes.delete(logicalId);
     if (entry.viaSdk) this.sdkUpdates.add(logicalId);
     if (entry.attempt === undefined) this.replacementAttempts.delete(logicalId);
