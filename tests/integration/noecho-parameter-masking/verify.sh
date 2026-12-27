@@ -75,6 +75,9 @@ export CDKD_TEST_NOECHO_CHAR_TOKEN="${CHAR_TOKEN}"
 CHAR_CHILD_NAME="cdkd-test-noecho-charchild-${ACCOUNT_ID}"
 CHAR_GRAND_NAME="cdkd-test-noecho-chargrand-${ACCOUNT_ID}"
 CHAR_GRAND_CUT_NAME="cdkd-test-noecho-chargrandcut-${ACCOUNT_ID}"
+# go-to-k/cdkd#9462: the short NoEcho value embedded in a string handed to SplitChild, then on.
+EMBED_CHILD_NAME="cdkd-test-noecho-embedchild-${ACCOUNT_ID}"
+GRAND_EMBED_NAME="cdkd-test-noecho-grandembed-${ACCOUNT_ID}"
 CHAR_GATED_NAME="cdkd-test-noecho-chargated-${ACCOUNT_ID}"
 # A lookup keyed by a NoEcho value, and a Cidr count cut from one by `-`.
 LOOKUP_KEY="lookupkey17"
@@ -242,7 +245,7 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GRAND_NAME}" "${CHAR_GRAND_CUT_NAME}" "${CHAR_GATED_NAME}" "${LOOKUP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GRAND_NAME}" "${CHAR_GRAND_CUT_NAME}" "${CHAR_GATED_NAME}" "${LOOKUP_NAME}" "${EMBED_CHILD_NAME}" "${GRAND_EMBED_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   failing_queue_url=$(aws sqs get-queue-url --queue-name "cdkd-test-noecho-failing-${ACCOUNT_ID:-}" \
     --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
   if [ -n "${failing_queue_url}" ]; then
@@ -860,10 +863,10 @@ assert_cut_char_masked() { # assert_cut_char_masked <label> <log text>
 }
 GRAND_SHAPE=$(jq -r '
   (.Resources.CharGrandchild.Type == "AWS::CloudFormation::Stack")
-  and (.Resources.CharGrandchild.Properties.Parameters == {"GrandIn": {"Ref": "CharIn"}, "GrandCut": {"Fn::Select": [1, {"Fn::Split": ["", {"Ref": "WholeIn"}]}]}})
+  and (.Resources.CharGrandchild.Properties.Parameters == {"GrandIn": {"Ref": "CharIn"}, "GrandCut": {"Fn::Select": [1, {"Fn::Split": ["", {"Ref": "WholeIn"}]}]}, "GrandEmbed": {"Ref": "EmbedIn"}})
 ' "cdk.out/${SPLIT_CHILD_TEMPLATE:-<absent>}" 2>/dev/null || echo "unparsable")
 if [ "${GRAND_SHAPE}" != "true" ]; then
-  echo "FAIL: premise: SplitChild does not hand CharIn on to CharGrandchild's GrandIn as a plain Ref, and cut WholeIn into its GrandCut (got ${GRAND_SHAPE})" >&2
+  echo "FAIL: premise: SplitChild does not hand CharIn on to CharGrandchild's GrandIn and EmbedIn to its GrandEmbed as plain Refs, and cut WholeIn into its GrandCut (got ${GRAND_SHAPE})" >&2
   exit 1
 fi
 assert_cut_char_masked "the Phase 1 deploy --verbose log" "${DEPLOY_OUT_P1}"
@@ -899,6 +902,44 @@ fi
 assert_cut_char_masked "the 'cdkd diff --recursive --verbose' output" "${DIFF_OUT_P1G}"
 assert_cut_char_masked "the 'cdkd scrub --dry-run --verbose' output" "${SCRUB_OUT_P1G}"
 echo "    OK: no line prints a character cut from the NoEcho value, and AWS holds the real one"
+echo "==> Phase 1: a short NoEcho value embedded in a string handed to SplitChild, then on (go-to-k/cdkd#9462)"
+EMBED_SHAPE=$(jq -r '
+  .Resources.SplitChild.Properties.Parameters.EmbedIn == {"Fn::Join": ["-", ["emb", {"Ref": "NoEchoShortToken"}, "x"]]}
+' "${SYNTH_TEMPLATE}")
+if [ "${EMBED_SHAPE}" != "true" ]; then
+  echo "FAIL: premise: the parent does not embed NoEchoShortToken in SplitChild's EmbedIn by Fn::Join" >&2
+  exit 1
+fi
+assert_embed_masked() { # assert_embed_masked <label> <log text>
+  local label="$1" text="$2" param lines
+  for param in EmbedIn GrandEmbed; do
+    lines=$(grep -F "Resolved Ref to parameter: ${param} resolved to" <<< "${text}" || true)
+    if [ -z "${lines}" ]; then
+      echo "FAIL: premise: ${label} carries no 'Resolved Ref to parameter: ${param}' line -- that stack's embedded arm did not run" >&2
+      exit 1
+    fi
+    if grep -vqF "Resolved Ref to parameter: ${param} resolved to ***" <<< "${lines}"; then
+      echo "FAIL: ${label}: a 'Resolved Ref to parameter: ${param}' line does not print the mask for the string embedding a short NoEcho value (go-to-k/cdkd#9462)" >&2
+      exit 1
+    fi
+  done
+  if grep -E 'Resolved ' <<< "${text}" | grep -qE "(^|[^A-Za-z0-9])${SHORT_TOKEN}([^A-Za-z0-9]|$)"; then
+    echo "FAIL: ${label}: a resolver line prints the short NoEcho value embedded in a nested parameter (go-to-k/cdkd#9462)" >&2
+    exit 1
+  fi
+}
+assert_embed_masked "the Phase 1 deploy --verbose log" "${DEPLOY_OUT_P1}"
+assert_embed_masked "the 'cdkd diff --recursive --verbose' output" "${DIFF_OUT_P1G}"
+assert_embed_masked "the 'cdkd scrub --dry-run --verbose' output" "${SCRUB_OUT_P1G}"
+for name in "${EMBED_CHILD_NAME}" "${GRAND_EMBED_NAME}"; do
+  EMBED_VALUE=$(aws ssm get-parameter --name "${name}" --region "${REGION}" \
+    --query 'Parameter.Value' --output text)
+  if [ "${EMBED_VALUE}" != "emb-${SHORT_TOKEN}-x" ]; then
+    echo "FAIL: ${name} does not hold the string embedding the short value -- the value AWS received was altered (go-to-k/cdkd#9462)" >&2
+    exit 1
+  fi
+done
+echo "    OK: no line prints the embedded short NoEcho value, and AWS holds the real string"
 echo "==> Phase 1: results looked up or computed from a NoEcho value (go-to-k/cdkd#9419)"
 LOOKUP_SHAPE=$(jq -r --arg key "${LOOKUP_KEY}" --arg count "${COUNT_TOKEN}" '
   (.Parameters.NoEchoLookupKey.NoEcho == true and .Parameters.NoEchoLookupKey.Default == $key)
@@ -2325,6 +2366,10 @@ assert_gone "SSM parameter '${CHAR_GRAND_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${CHAR_GRAND_NAME}" --region "${REGION}"
 assert_gone "SSM parameter '${CHAR_GRAND_CUT_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${CHAR_GRAND_CUT_NAME}" --region "${REGION}"
+assert_gone "SSM parameter '${EMBED_CHILD_NAME}' still exists after destroy" \
+  aws ssm get-parameter --name "${EMBED_CHILD_NAME}" --region "${REGION}"
+assert_gone "SSM parameter '${GRAND_EMBED_NAME}' still exists after destroy" \
+  aws ssm get-parameter --name "${GRAND_EMBED_NAME}" --region "${REGION}"
 assert_gone "grandchild state file s3://${STATE_BUCKET}/${GRAND_STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${GRAND_STATE_KEY}"
 assert_gone "SNS topic NoEchoRenamed still exists after destroy" \

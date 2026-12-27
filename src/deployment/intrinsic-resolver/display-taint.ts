@@ -235,6 +235,8 @@ export function withDisplayScope<T>(
       parameters: names,
       attributeIsNoEcho: (logicalId) => names.has(logicalId),
     });
+  // A short secret embedded in longer text is as unplaceable as a cut piece of one.
+  if (tainted) noteSecretCut(node);
   return scope.run({ node, tainted, parent: scope.getStore() }, resolve);
 }
 

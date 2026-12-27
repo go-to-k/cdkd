@@ -24,12 +24,12 @@ export function holdsCutOrComputation(node: unknown, depth = 0): boolean {
 
 const cutNodes = new WeakSet<object>();
 
-/** Set by the resolver when a node's resolution cut a value holding a secret. */
+/** Set by the resolver when a node's resolution cut a secret, or read one below the floor. */
 export function noteSecretCut(node: object): void {
   cutNodes.add(node);
 }
 
-/** Is or holds a node whose resolution cut a secret. */
+/** Is or holds a node whose resolution cut a secret, or read one below the floor. */
 export function holdsSecretCut(node: unknown, depth = 0): boolean {
   if (node === null || typeof node !== 'object') return false;
   if (depth > 64) return true;

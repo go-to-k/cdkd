@@ -33,10 +33,19 @@ class SplitChild extends cdk.NestedStack {
     // the whole value it was handed for it too.
     const wholeIn = new cdk.CfnParameter(this, 'WholeIn', { type: 'String' });
     wholeIn.overrideLogicalId('WholeIn');
+    // go-to-k/cdkd#9462: a short NoEcho value the parent embeds in a longer string.
+    const embedIn = new cdk.CfnParameter(this, 'EmbedIn', { type: 'String' });
+    embedIn.overrideLogicalId('EmbedIn');
+    new ssm.CfnParameter(this, 'EmbedChildConsumer', {
+      name: `cdkd-test-noecho-embedchild-${cdk.Stack.of(this).account}`,
+      type: 'String',
+      value: embedIn.valueAsString,
+    });
     new CharGrandchild(this, 'CharGrandchild', {
       parameters: {
         GrandIn: charIn.valueAsString,
         GrandCut: cdk.Fn.select(1, cdk.Fn.split('', wholeIn.valueAsString)),
+        GrandEmbed: embedIn.valueAsString,
       },
     });
   }
@@ -51,6 +60,13 @@ class CharGrandchild extends cdk.NestedStack {
     grandIn.overrideLogicalId('GrandIn');
     const grandCut = new cdk.CfnParameter(this, 'GrandCut', { type: 'String' });
     grandCut.overrideLogicalId('GrandCut');
+    const grandEmbed = new cdk.CfnParameter(this, 'GrandEmbed', { type: 'String' });
+    grandEmbed.overrideLogicalId('GrandEmbed');
+    new ssm.CfnParameter(this, 'GrandEmbedConsumer', {
+      name: `cdkd-test-noecho-grandembed-${cdk.Stack.of(this).account}`,
+      type: 'String',
+      value: grandEmbed.valueAsString,
+    });
     new ssm.CfnParameter(this, 'CharGrandCutConsumer', {
       name: `cdkd-test-noecho-chargrandcut-${cdk.Stack.of(this).account}`,
       type: 'String',
@@ -254,6 +270,7 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
         ListIn: splitToken.valueAsString,
         CharIn: firstChar,
         WholeIn: charToken.valueAsString,
+        EmbedIn: cdk.Fn.join('-', ['emb', shortToken.valueAsString, 'x']),
       },
     });
 
