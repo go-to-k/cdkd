@@ -478,9 +478,19 @@ describe('movedIdReaders', () => {
         Endpoint: { Id: 'ep-2' },
       },
     };
-        expect(movedIdReaders('Res', moved, state, [], [])).toEqual(
-      ['A', 'D', 'E', 'F', 'J', 'P', 'Q', 'T', 'V', 'W']
-    );
+    expect(movedIdReaders('Res', moved, state, [], [])).toEqual([
+      'A', 'D', 'E', 'F', 'J', 'P', 'Q', 'T', 'V', 'W',
+    ]);
+  });
+
+  it('matches a one-character changed attribute, and keeps array and object paths apart', () => {
+    const state = {
+      Res: record('name-1', OLD_PROPS, { attributes: { Endpoints: { '0': 'endpoint-2' } } }),
+      C: reader('id-2'),
+      E: reader('endpoint-2'),
+    };
+    const moved = { physicalId: 'name-2', attributes: { Rev: '2', Endpoints: ['endpoint-2'] } };
+    expect(movedIdReaders('Res', moved, state, [], [])).toEqual(['C', 'E']);
   });
 
   it('matches a physical id of any script', () => {

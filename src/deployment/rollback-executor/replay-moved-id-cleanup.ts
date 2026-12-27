@@ -139,8 +139,13 @@ function readsMovedId(record: unknown, logicalId: string, needles: readonly stri
   return stringLeaves(properties).some((leaf) => needles.some((needle) => leaf.includes(needle)));
 }
 
-function leavesByPath(value: unknown, path: readonly string[] = []): Array<[string, string]> {
+// An array index is a number in the path, so `['x']` and `{ 0: 'x' }` stay apart.
+function leavesByPath(
+  value: unknown,
+  path: ReadonlyArray<string | number> = []
+): Array<[string, string]> {
   if (typeof value === 'string') return [[JSON.stringify(path), value]];
+  if (Array.isArray(value)) return value.flatMap((v, i) => leavesByPath(v, [...path, i]));
   if (typeof value !== 'object' || value === null) return [];
   return Object.entries(value).flatMap(([key, v]) => leavesByPath(v, [...path, key]));
 }
