@@ -36,6 +36,14 @@ import {
 } from '../../earlier-comparison.js';
 import type { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import { type EarlierRun, earlierValueOf, savedValueOf } from '../earlier-run.js';
+import { untrimmedDiffResolveOf } from '../untrimmed-run.js';
+import {
+  changesAroundPadding,
+  paddedRows,
+  paddingBetween,
+  UNTRIMMED_COMPARISON_FAILED,
+  withoutPaddedRows,
+} from '../../padded-comparison.js';
 import type { CrossStackRead } from '../../intrinsic-resolver/context.js';
 import { buildResolverContext, maskedInputSources } from '../resolver-context.js';
 import { publicReferencesOf } from '../../masked-property-fingerprints.js';
@@ -56,6 +64,7 @@ export async function calculateDeployDiff(
     clock,
     forcedNestedChildRuns,
     unfinishedChildren,
+    healed,
   }: {
     stackName: string;
     currentState: StackState;
@@ -65,9 +74,11 @@ export async function calculateDeployDiff(
     clock: Pick<PhaseClock, 'lap'>;
     forcedNestedChildRuns?: ReadonlySet<string> | undefined;
     unfinishedChildren?: ReadonlySet<string> | undefined;
+    /** For a run that only compares: what this deploy's heal of the records found. */
+    healed?: Awaited<ReturnType<typeof healUnsentReferences>> | undefined;
   }
 ) {
-  if (!engine.asEarlier) {
+  if (!engine.asEarlier && !engine.comparesOnly) {
     await healLegacyLiteralSpellings(engine, currentState, effectiveTemplate);
   }
   const diffParameters = redactParametersForDiff(engine.maskingDeps(), parameterValues);
@@ -90,7 +101,7 @@ export async function calculateDeployDiff(
   const crossStackReads = new Map<string, CrossStackRead>();
   diffResolverContext.crossStackReads = crossStackReads;
   const diffResolveFn = (value: unknown) => engine.resolver.resolve(value, diffResolverContext);
-  if (!engine.asEarlier) {
+  if (!engine.asEarlier && !engine.comparesOnly) {
     await healZonelessDbInstanceRecords({
       resources: currentState.resources,
       template: effectiveTemplate,
@@ -100,25 +111,33 @@ export async function calculateDeployDiff(
     });
   }
   const loaded = engine.earlier && structuredClone(currentState.resources);
-  const unsent = engine.asEarlier
-    ? undefined
-    : await healUnsentReferences({
-        resources: currentState.resources,
-        stateVersion: currentState.version,
-        template: effectiveTemplate,
-        parameters: diffParameters,
-        conditions,
-        resolve: diffResolveFn,
-        compareProperties: comparingQuietly(engine.diffCalculator),
-        isInheritedSecret: (token) =>
-          standsForInheritedSecret(engine.options.inheritedSecrets, token),
-        handedDownParameters: new Set(
-          engine.options.inheritedSecrets ? Object.keys(engine.options.parameters ?? {}) : []
-        ),
-        inheritedProvenance: engine.options.inheritedReferenceProvenance,
-        region: engine.stackRegion,
-        warn: (line) => engine.logger.warn(line),
-      });
+  const unsent = engine.comparesOnly
+    ? healed
+    : engine.asEarlier
+      ? undefined
+      : await healUnsentReferences({
+          resources: currentState.resources,
+          stateVersion: currentState.version,
+          template: effectiveTemplate,
+          parameters: diffParameters,
+          conditions,
+          resolve: diffResolveFn,
+          // What an earlier cdkd sent was built from the untrimmed texts.
+          ...(engine.untrimmed && {
+            untrimmed: {
+              resolve: untrimmedDiffResolveOf(engine.untrimmed, currentState.resources, stackName)!,
+            },
+          }),
+          compareProperties: comparingQuietly(engine.diffCalculator),
+          isInheritedSecret: (token) =>
+            standsForInheritedSecret(engine.options.inheritedSecrets, token),
+          handedDownParameters: new Set(
+            engine.options.inheritedSecrets ? Object.keys(engine.options.parameters ?? {}) : []
+          ),
+          inheritedProvenance: engine.options.inheritedReferenceProvenance,
+          region: engine.stackRegion,
+          warn: (line) => engine.logger.warn(line),
+        });
   for (const logicalId of healMovedCcIdentifiers(currentState.resources)) {
     engine.logger.debug(
       safeMsg`${logicalId}: its record now names the identifier its properties form`
@@ -131,7 +150,7 @@ export async function calculateDeployDiff(
     conditions,
     stackName
   );
-  if (!engine.asEarlier) {
+  if (!engine.asEarlier && !engine.comparesOnly) {
     await settleEarlierInputs({
       resources: currentState.resources,
       template: effectiveTemplate,
@@ -221,7 +240,11 @@ export async function calculateDeployDiff(
       prefixRenameIdsForPlan(stackName, currentState),
       {
         secretCorpora: deploySecretCorpora(engine, diffResolverContext.recordedSecretValues),
-        parameterText: numberParameterText(effectiveTemplate, engine.options.parameters),
+        parameterText: numberParameterText(
+          effectiveTemplate,
+          engine.options.parameters,
+          engine.comparesOnly === true || engine.asEarlier !== undefined
+        ),
         ...(engine.noEchoRun.noEchoConditions !== undefined && {
           conditions: engine.noEchoRun.noEchoConditions,
         }),
@@ -276,27 +299,75 @@ export async function calculateDeployDiff(
       }),
     } satisfies Partial<EarlierRun>);
   }
+  const { untrimmed } = engine;
+  const comparing =
+    untrimmed === undefined
+      ? compare
+      : (calculator: DiffCalculator) =>
+          changesAroundPadding({
+            now: () => compare(calculator),
+            untrimmed: () =>
+              withLogMuted(() =>
+                calculateDeployDiff(untrimmed.engine, {
+                  stackName,
+                  currentState: {
+                    ...currentState,
+                    resources: structuredClone(currentState.resources),
+                  },
+                  effectiveTemplate: untrimmed.template,
+                  parameterValues: untrimmed.parameterValues,
+                  conditions: untrimmed.conditions,
+                  clock: { lap: () => undefined },
+                  forcedNestedChildRuns,
+                  unfinishedChildren,
+                  healed: unsent,
+                })
+              ).then(
+                ({ changes: planned }) => planned,
+                () => undefined
+              ),
+            settle: (logicalId, key) =>
+              settle(settling(currentState.resources), logicalId, key, undefined, true),
+            padding: paddingBetween(untrimmed.parameterValues, parameterValues),
+            unavailable: () => engine.logger.warn(UNTRIMMED_COMPARISON_FAILED),
+          });
   const changes: Map<string, ResourceChange> =
     earlier === undefined
-      ? await compare(diffCalculator)
+      ? await comparing(diffCalculator)
       : await changesSinceEarlier({
           ...settling(currentState.resources),
           earlier: async () => {
-            const { changes: planned } = await withLogMuted(() =>
-              calculateDeployDiff(earlier.engine, {
-                stackName,
-                currentState: { ...currentState, resources: structuredClone(loaded!) },
-                effectiveTemplate: earlier.template,
-                parameterValues: earlier.parameterValues,
-                conditions: earlier.conditions,
-                clock: { lap: () => undefined },
-              })
-            );
+            const plan = (run: DeployEngine, values: Record<string, unknown>) =>
+              withLogMuted(() =>
+                calculateDeployDiff(run, {
+                  stackName,
+                  currentState: { ...currentState, resources: structuredClone(loaded!) },
+                  effectiveTemplate: earlier.template,
+                  parameterValues: values,
+                  conditions: earlier.conditions,
+                  clock: { lap: () => undefined },
+                })
+              ).then(({ changes: planned }) => planned);
+            let planned = await plan(earlier.engine, earlier.parameterValues);
+            // Around the padding: a row only one of the two bindings finds is none.
+            if (earlier.trimmed !== undefined) {
+              const other = await plan(
+                earlier.trimmed.engine,
+                earlier.trimmed.parameterValues
+              ).catch(() => undefined);
+              if (other !== undefined) {
+                const padding = paddingBetween(
+                  earlier.parameterValues,
+                  earlier.trimmed.parameterValues
+                );
+                planned = withoutPaddedRows(planned, paddedRows(planned, other, padding));
+              }
+            }
             earlier.changes = planned;
             return planned;
           },
           calculator: diffCalculator,
-          now: compare,
+          now: comparing,
         });
   for (const [logicalId, { changeType }] of changes) {
     if (changeType === 'NO_CHANGE')

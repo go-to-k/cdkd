@@ -9,19 +9,11 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
 import { IntrinsicFunctionResolver } from '../../../deployment/intrinsic-function-resolver.js';
-import {
-  computeOutputsDiff,
-  resolveTemplateOutputs,
-  templateHasSecretDynamicReference,
-  type OutputChange,
-} from '../../../analyzer/outputs-diff.js';
 import { noEchoParameterValueSeed } from '../../../deployment/outputs-export-alias.js';
-import { bindingSkippedOutputs } from '../../../analyzer/skipped-outputs.js';
 import {
   hasMaskableValues,
   carryLogOnlyValues,
   type RecordedSecretValues,
-  noEchoOutputsComparison,
 } from '../../../deployment/secret-redaction.js';
 import type {
   CrossStackRead,
@@ -68,6 +60,9 @@ import {
 } from './preview-record-heals.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earlier-comparison.js';
+import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
+import { paddingBetween } from '../../../deployment/padded-comparison.js';
+import { asLoadedOf, comparedAroundPadding, macPaddingOf, reuseOf } from './untrimmed-binding.js';
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
 import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
@@ -88,7 +83,7 @@ import {
   warnMovedConditions,
 } from './parameters-conditions.js';
 import { previewOrphanSplice } from './orphan-splice.js';
-import { outputChangesAfterResolutionFailure } from './outputs-failure.js';
+import { previewOutputChanges } from './output-changes.js';
 import { trustedResourceNames } from './trust.js';
 import { takenFnIfArms } from '../../../deployment/recreate-target-readers.js';
 import { createSecretReaders } from './secret-readers.js';
@@ -118,7 +113,6 @@ import {
 import { templatesMayWriteSsm } from './run-written-ssm.js';
 import { ssmReadersOf, ssmWritesOf } from './ssm-readers.js';
 import { noteNoEchoMoves, noteUnchangedNoEchoReaders } from './noecho-notes.js';
-import { heldVersionSources } from '../../../deployment/same-content-versions.js';
 
 type BoundInputs = Awaited<ReturnType<typeof bindParametersAndConditions>>;
 
@@ -134,6 +128,8 @@ export async function computeStackDiff(
   // Only those are compared twice: the second one reads no producer again.
   const comparesTwice =
     options.earlier !== undefined ||
+    options.untrimmed !== undefined ||
+    mayBindPadded(template, options.parameters) ||
     valueMentionsDynamicReference([options.parameters, template.Parameters, template.Mappings]);
   return (await stackDiffOf(
     loadedState,
@@ -161,7 +157,8 @@ async function stackDiffOf(
   stateBackend: S3StateBackend,
   diffCalculator: DiffCalculator,
   options: ComputeStackDiffOptions,
-  asEarlier?: BoundInputs
+  asEarlier?: BoundInputs,
+  referenceText: 'as-sent' | 'resolved' = 'as-sent'
 ): Promise<StackDiffResult | EarlierStackDiff> {
   const {
     parameters,
@@ -235,7 +232,9 @@ async function stackDiffOf(
 
   const bindWith = (
     values: Record<string, unknown> | undefined,
-    deployBinds = deployRunsPreflight({ ...options, ssmNameHeal })
+    deployBinds = deployRunsPreflight({ ...options, ssmNameHeal }),
+    asGiven?: true,
+    reuse?: Parameters<typeof bindParametersAndConditions>[0]['reuse']
   ): Promise<BoundInputs> =>
     bindParametersAndConditions({
       template,
@@ -252,6 +251,8 @@ async function stackDiffOf(
       attributeHealer,
       deployBinds,
       mayWriteSsm,
+      ...(asGiven && { asGiven }),
+      ...(reuse && { reuse }),
     });
   const {
     refusals: bindingRefusals,
@@ -264,6 +265,8 @@ async function stackDiffOf(
     trustedConditions,
     stillUnknown,
     unsettledConditions,
+    padded,
+    padding,
   } = asEarlier ?? (await bindWith(options.parameters));
 
   const ssmFed = ssmFedParameters(template, parameters, previewedSsm);
@@ -306,7 +309,7 @@ async function stackDiffOf(
   const scalarConversion = diffScalarConversion(
     [diffSecrets, inheritedSecrets, splitPieces, derivedNames],
     template,
-    { parameters, conditions, unknown: stillUnknown }
+    { parameters, conditions, unknown: stillUnknown, asGiven: asEarlier !== undefined }
   );
   recordNoEchoParameterNeedles(template, mergedParameters, diffSecrets, splitPieces);
   // Judge with this pre-walk copy: the resolver later adds `Fn::Split` fragments to `diffSecrets`,
@@ -406,7 +409,7 @@ async function stackDiffOf(
         // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
         // resolving would print plaintext.
         skipDynamicReferences: true,
-        ...(asEarlier && { keepHeldText: 'as-sent' as const }),
+        ...(asEarlier && referenceText === 'as-sent' && { keepHeldText: 'as-sent' as const }),
         ...(attributeHealer && { attributeHealer }),
       };
       try {
@@ -453,6 +456,21 @@ async function stackDiffOf(
     resolveFn,
     readLiveDbInstanceZone
   );
+  const untrimmedParameters = { ...parameters, ...options.untrimmed?.parameters };
+  const reuse = reuseOf(
+    mergedParameters,
+    template,
+    padding,
+    options.untrimmed,
+    parameters,
+    unboundParameterNames
+  );
+  const untrimmedBinding =
+    asEarlier === undefined && (padded || options.untrimmed !== undefined)
+      ? once(() => withLogMuted(() => bindWith(untrimmedParameters, false, true, reuse)))
+      : undefined;
+  // What an earlier cdkd sent was built from the untrimmed texts.
+  const asBound = untrimmedBinding && (await untrimmedBinding()).mergedParameters;
   const stateForDiff = asEarlier
     ? loadedForDiff
     : await previewUnsentReferenceHeal(loadedForDiff, {
@@ -461,6 +479,19 @@ async function stackDiffOf(
         parameters: mergedParameters,
         conditions,
         resolve: resolveFn,
+        ...(asBound && {
+          untrimmed: {
+            resolve: resolveRecordingInto(
+              diffSecrets,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              asBound
+            ),
+          },
+        }),
         compareProperties: comparingQuietly(diffCalculator),
         ...handedDownInputs(options, secretStandInTokens, inheritedForResolver),
         inheritedProvenance: options.inheritedReferenceProvenance,
@@ -470,7 +501,9 @@ async function stackDiffOf(
     asEarlier === undefined &&
     (options.earlier !== undefined ||
       valueMentionsDynamicReference([mergedParameters, effectiveTemplate.Mappings]))
-      ? once(() => withLogMuted(() => bindWith(options.earlier?.parameters ?? parameters, false)))
+      ? once(() =>
+          withLogMuted(() => bindWith(options.earlier?.parameters ?? parameters, false, true))
+        )
       : undefined;
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;
@@ -529,7 +562,7 @@ async function stackDiffOf(
         ...(Object.keys(classified.bound).length > 0 && { parameters: classified.bound }),
         ...(conditions && Object.keys(conditions).length > 0 && { conditions }),
         skipDynamicReferences: true,
-        ...(asEarlier && { keepHeldText: 'as-sent' as const }),
+        ...(asEarlier && referenceText === 'as-sent' && { keepHeldText: 'as-sent' as const }),
         ...(crossStackPreview && { crossStackPreview }),
         staleAttributeHeal: { phase: 'probe' },
       });
@@ -537,7 +570,8 @@ async function stackDiffOf(
     },
   };
   if (nestedChild) {
-    if (!asEarlier && options.inheritedInputs !== undefined)
+    // The untrimmed comparison judges masked inputs as this one does.
+    if ((!asEarlier || referenceText === 'resolved') && options.inheritedInputs !== undefined)
       maskedInputs.readsOtherInputs = (record, key, properties) =>
         readsOtherInputs(record, key, inputFingerprinter(properties, inputSources));
   } else {
@@ -624,16 +658,39 @@ async function stackDiffOf(
     );
     return run as EarlierStackDiff;
   });
+  const untrimmedDiff = once(async () => {
+    const run = await withLogMuted(async () =>
+      stackDiffOf(
+        // The records as this diff's heal left them, as the deploy compares them.
+        structuredClone(stateForDiff),
+        template,
+        region,
+        stackName,
+        stateBackend,
+        withoutWarnings(diffCalculator),
+        { ...asLoadedOf(options), parameters: untrimmedParameters },
+        await untrimmedBinding!(),
+        'resolved'
+      )
+    );
+    return (run as EarlierStackDiff).changes;
+  });
+  const compareAround = (forced: ReadonlySet<string> | undefined, calculator: DiffCalculator) =>
+    comparedAroundPadding(
+      untrimmedBinding && untrimmedDiff,
+      () => compareWith(forced, calculator),
+      paddingBetween(asBound, mergedParameters)
+    );
   const diffWith = (forcedReplacements: ReadonlySet<string> | undefined, quiet?: boolean) => {
     const calculator = quiet === true ? withoutWarnings(diffCalculator) : diffCalculator;
-    if (earlierBinding === undefined) return compareWith(forcedReplacements, calculator);
+    if (earlierBinding === undefined) return compareAround(forcedReplacements, calculator);
     return changesSinceEarlier({
       resources: stateForDiff.resources,
       template: effectiveTemplate,
       conditions,
       earlier: async () => (await earlierDiff()).changes,
       calculator,
-      now: (one) => compareWith(forcedReplacements, one),
+      now: (one) => compareAround(forcedReplacements, one),
       resolve: resolveFn,
       asSent: async (node) => (await earlierDiff()).resolve(node),
       sources: inputSources,
@@ -684,6 +741,7 @@ async function stackDiffOf(
       ...(knownConditions !== undefined && { conditions: knownConditions }),
     },
     nestedChild: inheritedSecrets !== undefined || inheritedNoEchoParameters !== undefined,
+    untrimmed: macPaddingOf(padding, options.untrimmed?.parameters, mergedParameters),
     stackName,
     region,
     stackInstanceId: stateForDiff.stackInstanceId,
@@ -756,110 +814,40 @@ async function stackDiffOf(
       warnOfRefusal(logger, stackName, printing.mask(warning));
   }
 
-  // Must be decided after `changes`: an output referencing a resource being changed must not bind
-  // to the skipped record.
-  const changedLogicalIds = new Set(
-    [...changes.values()].filter((c) => c.changeType !== 'NO_CHANGE').map((c) => c.logicalId)
-  );
-  const bindingSkipped = bindingSkippedOutputs(
-    outputsDigestSource,
-    currentState.skippedOutputs,
-    changedLogicalIds
-  );
-  const noEchoSeed = noEchoParameterValueSeed(
-    effectiveTemplate.Parameters,
-    mergedParameters,
-    inheritedForResolver,
-    parameters
-  );
-  const recordDeclaresNoEchoAttribute = (logicalId: string, attribute: string): boolean => {
-    const record = Object.hasOwn(stateForDiff.resources, logicalId)
-      ? stateForDiff.resources[logicalId]
-      : undefined;
-    const names = record?.noEchoAttributeNames as unknown;
-    return Array.isArray(names) && names.includes(attribute);
-  };
-  const resolved = await resolveTemplateOutputs(
-    effectiveTemplate,
-    resolveFn,
-    conditions,
-    currentState.outputs,
-    bindingSkipped,
-    {
-      resolveInto: (bag) => resolveRecordingInto(bag, diffSecrets),
-      secrets: outputsPassSecrets,
-      noEchoParameterValues: noEchoSeed,
-      noEchoNameSources: {
-        parameters: noEchoParametersOf(effectiveTemplate),
-        ...(knownConditions !== undefined && { conditions: knownConditions }),
-      },
-      ...(inheritedNoEchoParametersAnyVerdict !== undefined && {
-        noEchoNameParametersAnyVerdict: inheritedNoEchoParametersAnyVerdict,
-      }),
-      noEchoAttributeIsNoEcho: recordDeclaresNoEchoAttribute,
-    },
-    heldVersionSources(stateForDiff.resources)
-  );
-  const templateHasSecretReference =
-    resolved.templateHasSecretReference ||
-    inheritSecretBearingTemplate === true ||
-    (!everyConditionKnown && templateHasSecretDynamicReference(template));
-  // An output served by a `NoEcho` source persists as `***`, so compare it as `***` on both sides;
-  // an unchanged one is no change.
-  const outputTemplateValues: Record<string, unknown> = Object.create(null) as Record<
-    string,
-    unknown
-  >;
-  for (const [name, definition] of Object.entries(effectiveTemplate.Outputs ?? {})) {
-    outputTemplateValues[name] = (definition as { Value?: unknown } | undefined)?.Value;
-  }
-  const compareNoEchoOutputs = noEchoOutputsComparison(outputTemplateValues, {
-    parameters: noEchoParametersOf(effectiveTemplate),
-    attributeIsNoEcho: recordDeclaresNoEchoAttribute,
-    ...(knownConditions !== undefined && { conditions: knownConditions }),
-  });
-  const diffOutputsAgainst = (
-    rawDesired: Record<string, unknown>,
-    exportNames: ReadonlySet<string>,
-    forceLegacyRecord = false
-  ): OutputChange[] => {
-    const { current: storedOutputs, desired } = compareNoEchoOutputs(
-      currentState.outputs,
-      rawDesired
-    );
-    return computeOutputsDiff(storedOutputs, desired, exportNames, resolved.secretSourceKeys, {
-      declaredKeys: resolved.declaredKeys,
-      templateHasSecretReference,
-      forceLegacyRecord,
-      secretBearingExportNames: resolved.secretBearingExportNames,
-      refusedNoEchoExportNames: resolved.refusedNoEchoExportNames,
-      exportNameReadsNoEcho: resolved.exportNameReadsNoEcho,
-      storedExportNames: Array.isArray(currentState.exportNames)
-        ? currentState.exportNames.filter((name): name is string => typeof name === 'string')
-        : undefined,
-    });
-  };
-
-  // Merge partial outputs only when the deploy takes the no-change path and failures mirror it;
-  // else report no delta.
-  let outputChanges: OutputChange[] = [];
-  if (!resolved.resolutionFailed) {
-    outputChanges = diffOutputsAgainst(resolved.outputs, resolved.exportNames);
-  } else {
-    outputChanges = outputChangesAfterResolutionFailure({
-      diffCalculator,
-      changes,
-      resolved,
-      everyConditionKnown,
-      template,
+  const { resolved, outputChanges, outputTemplateValues, compareNoEchoOutputs } =
+    await previewOutputChanges({
+      outputsDigestSource,
       currentState,
+      stateForDiff,
+      changes,
+      template,
       effectiveTemplate,
+      mergedParameters,
+      inheritedForResolver,
+      parameters,
+      resolveFn,
+      resolveInto: (bag) => resolveRecordingInto(bag, diffSecrets),
+      ...(asBound && {
+        untrimmedResolve: resolveRecordingInto(
+          new Map(),
+          diffSecrets,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          asBound
+        ),
+      }),
+      conditions,
+      knownConditions,
       outputsPassSecrets,
-      noEchoSeed,
-      diffOutputsAgainst,
+      noEchoParameters: noEchoParametersOf(effectiveTemplate),
+      inheritedNoEchoParametersAnyVerdict,
+      inheritSecretBearingTemplate,
+      everyConditionKnown,
+      diffCalculator,
       stackName,
     });
-  }
 
   const plannedMoves: MovedValueInput = {
     changes,
@@ -979,6 +967,7 @@ async function stackDiffOf(
     namingSecretsFor: noEchoJudge,
     resolvedParameters: mergedParameters,
     ...(earlierBinding && { earlier: earlierBinding }),
+    ...(untrimmedBinding && { untrimmed: untrimmedBinding }),
     conditions,
     knownConditions,
     settledConditions,

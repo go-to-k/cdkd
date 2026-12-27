@@ -28,7 +28,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
-import { PUBLIC, SECRET, SHORT, type Bag } from './_held-reference-harness.js';
+import { PUBLIC, SECRET, SHORT, sameAroundWhitespace, type Bag } from './_held-reference-harness.js';
 import {
   KINDS,
   LEVELS,
@@ -104,6 +104,7 @@ describe.each(LEVELS)('%s', (level) => {
 
     const w = worldOf(row, record);
     const before = structuredClone(w.live.get('F'));
+    // Exactly: an update that brings a value AWS holds padded onto the trimmed one replaces nothing.
     const wasRight = JSON.stringify(before) === JSON.stringify(right);
     const run = async (): Promise<string> => {
       logged.warn.length = 0;
@@ -125,9 +126,10 @@ describe.each(LEVELS)('%s', (level) => {
     if (first.includes('create')) expect(older).toContain('create');
     if (older !== '') expect(first).not.toBe('');
     if (wasRight && older === '') expect(first).toBe('');
+    const isRight = sameAroundWhitespace(w.live.get('F'), right);
+    // What this cdkd sends is the trimmed value itself.
     if (first !== '') expect(w.live.get('F')).toEqual(right);
-    if (holdsText(before) && row.kind === 'mutable') expect(w.live.get('F')).toEqual(right);
-    const isRight = JSON.stringify(w.live.get('F')) === JSON.stringify(right);
+    if (holdsText(before) && row.kind === 'mutable') expect(isRight).toBe(true);
     if (!isRight) expect(logged.warn.join('\n')).toMatch(/\bF\b|\bParameters\b/);
 
     for (let again = 0; again < 2; again++) {
@@ -139,7 +141,8 @@ describe.each(LEVELS)('%s', (level) => {
       if (olderAgain === '') expect(sent).toBe('');
     }
     expect(logged.warn.filter((line) => UPGRADE.test(line))).toEqual([]);
-    if (row.reported && isRight) {
+    // Drift reports the whitespace AWS still holds around a value an earlier cdkd sent.
+    if (row.reported && JSON.stringify(w.live.get('F')) === JSON.stringify(right)) {
       expect((await w.drift()).filter(({ kind, cause }) => kind === 'drifted' && !cause)).toEqual([]);
     }
 

@@ -64,6 +64,8 @@ import { recordStackAccessKeys } from '../stack-access-keys.js';
 import { settleJournalAtStart } from './deploy-flow/journal-at-start.js';
 import { refuseInvalidAttributeNames } from './deploy-flow/attribute-names.js';
 import { earlierRunOf } from './earlier-run.js';
+import { untrimmedRunOf } from './untrimmed-run.js';
+import { UNTRIMMED_COMPARISON_FAILED } from '../padded-comparison.js';
 import { warnUnprovenHeldKeys } from './held-noecho.js';
 import { parametersForConditions, resolveDeployParameters } from './deploy-flow/parameters.js';
 import { evaluateDeployConditions } from './deploy-flow/conditions.js';
@@ -363,6 +365,17 @@ export async function doDeployWithPrefetch(
       parameterValues,
       conditions,
     }).catch(() => undefined);
+    engine.untrimmed = await untrimmedRunOf(engine, {
+      stackName,
+      template,
+      effectiveTemplate,
+      currentState,
+      parameterValues,
+      conditions,
+    }).catch(() => {
+      engine.logger.warn(UNTRIMMED_COMPARISON_FAILED);
+      return undefined;
+    });
 
     // Adopt after condition pruning (else a pruned resource is re-orphaned and its record lost)
     // and before the diff.

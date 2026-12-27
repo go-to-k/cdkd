@@ -37,6 +37,11 @@ export interface UnsentReferenceHealInput {
   conditions: Record<string, boolean> | undefined;
   /** The diff's own resolution: secret references stay text, public ones become values. */
   resolve: Resolve;
+  /**
+   * The same with the parameter texts bound untrimmed, as every cdkd before #9422 bound them: a
+   * record an earlier cdkd wrote holds what they give.
+   */
+  untrimmed?: { resolve: Resolve };
   compareProperties: DiffCalculator['compareProperties'];
   isInheritedSecret: (token: string) => boolean;
   /** The parameters the parent passes: a direct read of anything else takes a token of its own. */
@@ -393,15 +398,19 @@ async function healProperty(
     (
       await input.compareProperties(record.resourceType, properties, { ...properties, [key]: to })
     ).some((change) => change.requiresReplacement);
-  // Another leaf that changed replaces the resource, which sends every value.
-  const replacedAnyway = async (from: unknown): Promise<boolean> =>
+  // Another leaf that changed replaces the resource, which sends every value; around the padding
+  // of a parameter's text, only where both bindings replace it.
+  const replacedBy = async (resolve: Resolve, from: unknown): Promise<boolean> =>
     (
       await input.compareProperties(
         record.resourceType,
         { ...properties, [key]: from },
-        { ...properties, [key]: withMasksOf(from, await input.resolve(structuredClone(node))) }
+        { ...properties, [key]: withMasksOf(from, await resolve(structuredClone(node))) }
       )
     ).some((change) => change.requiresReplacement);
+  const replacedAnyway = async (from: unknown): Promise<boolean> =>
+    (await replacedBy(input.resolve, from)) &&
+    (input.untrimmed === undefined || (await replacedBy(input.untrimmed.resolve, from)));
   const report = (): Promise<void> => warnOfSentText({ ...input, logicalId, key, node, record });
 
   const readTokens = new Map<ReferenceRead, ReadonlySet<string>>();

@@ -65,12 +65,28 @@ export async function differsOnlyByRotation(
   const at = (value: unknown, { path }: FreshNoEchoLeaf): unknown => valueAtCoordinate(value, path);
   const held = args.live[key];
   if (leaves.some((leaf) => holdsReferenceText(at(held, leaf)))) return false;
-  const sent = await earlierSentOf(earlier, args.resources, args.stackName, expression).catch(
-    () => undefined
-  );
+  // Under the untrimmed binding and, where it differs, the trimmed one a record this version wrote.
+  const runs = [
+    earlier,
+    ...(earlier.trimmed
+      ? [
+          {
+            ...earlier,
+            engine: earlier.trimmed.engine,
+            parameterValues: earlier.trimmed.parameterValues,
+          },
+        ]
+      : []),
+  ];
+  const sent = await Promise.all(
+    runs.map((run) => earlierSentOf(run, args.resources, args.stackName, expression))
+  ).catch(() => undefined);
   return (
     sent !== undefined &&
-    leaves.every((leaf) => at(sent, leaf) !== at(held, leaf)) &&
-    leaves.some((leaf) => at(sent, leaf) !== leaf.plaintext)
+    sent.every(
+      (each) =>
+        leaves.every((leaf) => at(each, leaf) !== at(held, leaf)) &&
+        leaves.some((leaf) => at(each, leaf) !== leaf.plaintext)
+    )
   );
 }

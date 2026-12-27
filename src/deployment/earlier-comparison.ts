@@ -34,6 +34,7 @@ import {
 } from './secret-redaction.js';
 import { holdsMaskLeaf, mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { inputsRead, warnOfSentText } from './unsent-reference-heal.js';
+import { sameAroundPadding } from './padded-comparison.js';
 
 type Changes = ReadonlyMap<string, ResourceChange>;
 
@@ -160,12 +161,17 @@ function heldIn(
   return found;
 }
 
-/** Leaves a property as it is, and says so where AWS holds a text of a reference there. */
+/**
+ * Leaves a property as it is, and says so where AWS holds a text of a reference there. With
+ * `asBound`, only the padding of a parameter's text differs: AWS holds no reference text.
+ */
 export async function settle(
-  input: Omit<EarlierComparisonInput, 'earlier' | 'now' | 'calculator'>,
+  input: Omit<EarlierComparisonInput, 'earlier' | 'now' | 'calculator' | 'asSent'> &
+    Partial<Pick<EarlierComparisonInput, 'asSent'>>,
   logicalId: string,
   key: string,
-  written?: unknown
+  written?: unknown,
+  asBound?: true
 ): Promise<void> {
   const record = input.resources[logicalId];
   const node = input.template.Resources?.[logicalId]?.Properties?.[key];
@@ -195,8 +201,12 @@ export async function settle(
   let next: ResourceState = { ...record, properties: { ...properties, [key]: value } };
   const now = saved === undefined ? desired : saved.now;
   const sent =
-    saved === undefined ? await input.asSent(structuredClone(node)).catch(() => now) : saved.sent;
-  if (holdsSentText(sent, now, value, seen)) {
+    asBound === true || input.asSent === undefined
+      ? now
+      : saved === undefined
+        ? await input.asSent(structuredClone(node)).catch(() => now)
+        : saved.sent;
+  if (asBound !== true && holdsSentText(sent, now, value, seen)) {
     if (!input.said.has(injectiveKey(logicalId, key))) {
       input.said.add(injectiveKey(logicalId, key));
       await warnOfSentText({ ...input, logicalId, key, node, record });
@@ -260,7 +270,10 @@ export async function warnOfHiddenText(
     const saved = await input.saved?.(key, node).catch(() => undefined);
     if (saved === undefined) continue;
     const seen = (record.observedProperties as Record<string, unknown> | undefined)?.[key];
-    if (holdsSentText(saved.sent, saved.now, saved.value, seen)) {
+    if (
+      holdsSentText(saved.sent, saved.now, saved.value, seen) &&
+      !sameAroundPadding(saved.sent, saved.now)
+    ) {
       input.said.add(injectiveKey(logicalId, key));
       await warnOfSentText({ ...input, logicalId, key, node, record });
     }
@@ -289,6 +302,7 @@ async function holdsHeldText(
   { template, conditions, asSent }: Parameters<typeof settle>[0],
   node: unknown
 ): Promise<boolean> {
+  if (asSent === undefined) return false;
   for (const read of inputsRead(node, template, conditions)) {
     const sent = await asSent(structuredClone(read)).catch(() => undefined);
     const text = JSON.stringify(sent) ?? '';

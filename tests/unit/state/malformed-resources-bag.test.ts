@@ -138,6 +138,8 @@ const DIFF_RECURSIVE_ORDER = [
   'moved-outputs.ts',
   'moved-permissions.ts',
   'outputs-failure.ts',
+  'output-changes.ts',
+  'untrimmed-binding.ts',
   'noecho-macs.ts',
   'noecho-notes.ts',
   'preview-record-heals.ts',
@@ -5657,8 +5659,9 @@ describe('producerRecordKey is injective over (stack, region) — go-to-k/cdkd#3
     ],
     [
       'src/deployment/noecho-value-macs.ts',
-      1,
-      '`${SENT_TEXT}${name}`; the first half is one constant, whose `:` no parameter name holds',
+      2,
+      '`${SENT_TEXT}${name}` and `${UNTRIMMED}${parameter}`; the first half is one constant, ' +
+        'whose `:` no parameter name holds',
     ],
     [
       'src/provisioning/cloud-control/handler-settle.ts',

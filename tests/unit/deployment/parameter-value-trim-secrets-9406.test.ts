@@ -153,14 +153,16 @@ describe('a macro writing a padded NoEcho Default in (#9406)', () => {
 });
 
 describe('a padded secret repeated in a list parameter (#9406)', () => {
-  it('refuses when the member trim cuts one occurrence and keeps another', async () => {
+  it('records the trimmed pair when the member trim cuts one occurrence and keeps another', async () => {
     const secret = 's3cret-value ';
+    const inherited: RecordedSecretValues = new Map([[secret, EXPR]]);
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     await expect(
       resolver.resolveParameters(tpl('CommaDelimitedList'), { P: `${secret},${secret}x` }, {
-        inheritedSecrets: new Map([[secret, EXPR]]),
+        inheritedSecrets: inherited,
       })
-    ).rejects.toThrow(/declared 'Type: CommaDelimitedList'/);
+    ).resolves.toEqual({ P: ['s3cret-value', 's3cret-value x'] });
+    expect(inherited.get('s3cret-value')).toBe(EXPR);
   });
 
   it('binds a list whose members keep every occurrence whole', async () => {
@@ -197,14 +199,14 @@ describe('a trimmed text below the needle floor (#9406)', () => {
 
 
 describe('a padded secret passed to a nested stack String parameter (#9406)', () => {
-  it('binds it as given, so the parent pair still redacts it', async () => {
+  it('binds it trimmed and records the trimmed pair, so the child still redacts it (#9422)', async () => {
     const secret = ' s3cret-value\n';
     const inherited: RecordedSecretValues = new Map([[secret, EXPR]]);
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     await expect(
       resolver.resolveParameters(tpl('String'), { P: secret }, { inheritedSecrets: inherited })
-    ).resolves.toEqual({ P: secret });
-    expect([...inherited.keys()]).toEqual([secret]);
+    ).resolves.toEqual({ P: 's3cret-value' });
+    expect(inherited.get('s3cret-value')).toBe(EXPR);
   });
 });
 
