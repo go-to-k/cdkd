@@ -639,7 +639,7 @@ role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean
 rollback-attribute-only-revert	2026-12-24T03:25:32Z	PASS	75	verify.sh	#9067: rc ok, orph clean
 rollback-command	2026-12-26T20:52:14Z	PASS	937	verify.sh	PR 9436 at e1a8089ec: rc ok, orph clean
 rollback-cross-region-secret	2026-12-26T19:38:30Z	PASS	300	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-rollback-deferred-old-gone	2026-12-26T20:15:38Z	PASS	406	verify.sh	PR 9429 at 2b6a7ed74: rc ok, orph clean
+rollback-deferred-old-gone	2026-12-26T21:53:06Z	PASS	366	verify.sh	PR 9436 at 5fdc3cc76: rc ok, orph clean
 rollback-deletion-policy-snapshot	2026-12-23T19:03:44Z	PASS	456	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-explicit-name-rewrite	2026-12-23T19:08:47Z	PASS	250	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-failure-injection	2026-12-24T04:04:00Z	PASS	366	verify.sh	#9067: rc ok, orph clean
@@ -654,7 +654,7 @@ rollback-observed-baseline-refresh	2026-12-26T06:03:54Z	PASS	878	verify.sh	us-ea
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-regenerated-secret	2026-12-26T19:38:30Z	PASS	295	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-rollback-replacement-retain	2026-12-26T20:52:14Z	PASS	95	verify.sh	PR 9436 at e1a8089ec: rc ok, orph clean
+rollback-replacement-retain	2026-12-26T21:53:06Z	PASS	85	verify.sh	PR 9436 at 5fdc3cc76: rc ok, orph clean
 rollback-replay-cc-generated-name	2026-12-23T20:15:04Z	PASS	171	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-replay-effective-props	2026-12-24T06:37:30Z	PASS	280	verify.sh	#9068: rc ok, orph clean
 rollback-same-id-recreate	2026-12-24T19:24:44Z	PASS	205	verify.sh	#9195: rc ok, orph clean
@@ -733,7 +733,7 @@ sns-sqs-event	2026-12-25T21:18:58Z	PASS	361	verify.sh	us-east-1, PR 9347 pre-reb
 sns-sqs-policy-rename	2026-11-30T15:36:39Z	PASS	145	verify.sh	us-east-1; #7394 PR #7417
 sns-subscription-filter	2026-12-22T21:30:34Z	PASS	331	verify.sh	us-east-1, own bucket; 1d(a)/(b) premises updated for #7383; orph clean
 sns-subscription-replay-policy	2026-12-22T20:41:35Z	PASS	77	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
-sns-subscription-update	2026-12-26T20:03:03Z	PASS	315	verify.sh	PR 9436 at e1a8089ec
+sns-subscription-update	2026-12-26T21:53:06Z	PASS	301	verify.sh	PR 9436 at 5fdc3cc76: rc ok, orph clean
 sns-topic-attr-removal	2026-12-22T20:52:14Z	PASS	128	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sqs-cloudwatch	2026-11-29T12:58:27Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 sqs-esm-max-concurrency	2026-12-09T19:44:25Z	PASS	200	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
