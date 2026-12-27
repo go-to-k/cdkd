@@ -1423,6 +1423,58 @@ assert_noecho_failed_deploy() {
   fi
 }
 
+echo "==> Phase 2j: a rejected create whose error quotes the NoEcho value as JSON (go-to-k/cdkd#9431)"
+QUOTED_TOKEN="CdkdQuoted\"$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')\\Zq"
+QUOTED_ONCE=$(jq -Rr '@json | .[1:-1]' <<< "${QUOTED_TOKEN}")
+QUOTED_TWICE=$(jq -Rr '@json | .[1:-1]' <<< "${QUOTED_ONCE}")
+if [ "${#QUOTED_TOKEN}" -lt 20 ] || [ "${QUOTED_ONCE}" = "${QUOTED_TOKEN}" ] || [ "${QUOTED_TWICE}" = "${QUOTED_ONCE}" ]; then
+  echo "FAIL: premise: Phase 2j: JSON does not respell the generated NoEcho value" >&2
+  exit 1
+fi
+assert_no_quoted_token() { # usage: assert_no_quoted_token <what> <text>
+  local spelling
+  for spelling in "${QUOTED_TOKEN}" "${QUOTED_ONCE}" "${QUOTED_TWICE}"; do
+    if [[ "$2" == *"${spelling}"* ]]; then
+      echo "FAIL: Phase 2j: $1 carries the NoEcho value in plaintext or in its JSON spelling (go-to-k/cdkd#9431)" >&2
+      exit 1
+    fi
+  done
+}
+P2J_KEYS_BEFORE=$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" \
+  --prefix "${STATE_PREFIX}deployments/" --output json | jq -r '.Contents // [] | .[].Key')
+P2J_RC=0
+DEPLOY_OUT_P2J=$(CDKD_TEST_NOECHO_JSON=true CDKD_TEST_NOECHO_QUOTED_TOKEN="${QUOTED_TOKEN}" \
+  env -u CDKD_TEST_NOECHO_RENAME node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --verbose --yes 2>&1) || P2J_RC=$?
+assert_no_quoted_token "the deploy output" "${DEPLOY_OUT_P2J}"
+if [ "${P2J_RC}" -eq 0 ]; then
+  echo "FAIL: premise: the Phase 2j deploy exited 0 -- SQS accepted the policy" >&2
+  exit 1
+fi
+if ! grep -F 'deadLetterTargetArn' <<< "${DEPLOY_OUT_P2J}" | grep -F 'RedrivePolicy is invalid' | grep -F '***' >/dev/null; then
+  echo "FAIL: premise: no masked SQS rejection quoting the policy -- this arm needs another vehicle" >&2
+  diag_output "${DEPLOY_OUT_P2J}"
+  exit 1
+fi
+P2J_FAILED_EVENTS=0
+while IFS= read -r event_key || [ -n "${event_key}" ]; do
+  [ -n "${event_key}" ] || continue
+  grep -qxF -- "${event_key}" <<< "${P2J_KEYS_BEFORE}" && continue
+  EVENT_FILE=$(mktemp)
+  SCRATCH_FILES+=("${EVENT_FILE}")
+  aws s3 cp "s3://${STATE_BUCKET}/${event_key}" "${EVENT_FILE}" --quiet
+  assert_no_quoted_token "deployment events object ${event_key}" "$(cat "${EVENT_FILE}")"
+  if grep -F 'RESOURCE_FAILED' "${EVENT_FILE}" | grep -F 'NoEchoJsonReject' >/dev/null; then
+    P2J_FAILED_EVENTS=$((P2J_FAILED_EVENTS + 1))
+  fi
+done <<< "$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" \
+  --prefix "${STATE_PREFIX}deployments/" --output json | jq -r '.Contents // [] | .[].Key')"
+if [ "${P2J_FAILED_EVENTS}" -lt 1 ]; then
+  echo "FAIL: Phase 2j: no new deployment events object records the failure of NoEchoJsonReject -- the scan passes for free" >&2
+  exit 1
+fi
+echo "    OK: the policy SQS quoted as JSON is printed and stored without the NoEcho value"
+
 echo "==> Phase 2b: --no-rollback deploy changing the NoEcho value fails; cdkd rollback"
 TOKEN_RB="$(gen_rb_token rb)"
 set +e
