@@ -10,7 +10,7 @@ import { markNonRetryable } from '../../retryable-errors.js';
 import { markRefusedBeforeApplying } from '../../prior-attempt-scope.js';
 import { peekRoutingForLabel, recreateDirectionFor } from '../routing.js';
 import { isOwedOnly, unsentCredentialKeysOf } from '../../create-only-credential-reads.js';
-import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
+import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { secretResendOf } from '../../secret-resends.js';
 import { warnOfUnsentCredential } from './unsent-credential-reads.js';
 import { refuseRedactedAttributeReads } from '../masking.js';
@@ -61,7 +61,7 @@ export function refuseUpdateRedactedReads(
         !pendingParameterLeaves.has(key) &&
         otherFreshAt(key).length === 0 &&
         currentProps[key] !== undefined &&
-        mentionsMask(currentProps[key]),
+        holdsMaskLeaf(currentProps[key]),
     }
   );
   const left = [...(unsentCredentialKeys ?? [])].filter(owedOnly);

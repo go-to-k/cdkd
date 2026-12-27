@@ -51,7 +51,9 @@ export async function resolveOutputs(
   parameterValues?: Record<string, unknown>,
   conditions?: Record<string, boolean>,
   /** What the outputs held before; every caller passes it, so an output can keep its version. */
-  storedOutputs?: Record<string, unknown>
+  storedOutputs?: Record<string, unknown>,
+  /** Masked outputs that hold what they held: they keep their mask, and no secret is read. */
+  unmovedOutputs: ReadonlySet<string> = new Set()
 ): Promise<Record<string, unknown>> {
   // Reset before the early return. Do not reset skippedOutputs here: deploy() does, and a second
   // reset masks it.
@@ -135,6 +137,11 @@ export async function resolveOutputs(
         deps.logger.debug(
           safeMsg`Skipping output ${outputKey} — condition ${output.Condition} is false`
         );
+        continue;
+      }
+      if (unmovedOutputs.has(outputKey)) {
+        outputs[outputKey] = SECRET_MASK;
+        run.maskReadOutputs.add(outputKey);
         continue;
       }
       const ownReads: RedactedAttributeRead[] = [];

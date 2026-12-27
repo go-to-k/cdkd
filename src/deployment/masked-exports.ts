@@ -10,12 +10,13 @@ import {
   holdsSecretPart,
   holdsWhatIsRead,
   type PartsMove,
+  partsMove,
   partsOf,
   propertyParts,
   referenceParts,
-  resultParts,
   secretsRead,
   templateMove,
+  withPartsReplaced,
 } from './moved-source-reads.js';
 import { SECRET_MASK } from './secret-redaction/pairs.js';
 
@@ -28,7 +29,8 @@ type Parts = readonly MaskedSource[];
  * another answer of a resource that the one it reads is built from.
  */
 type Verdict = 'changed' | 'deferred' | 'upstream' | 'versions' | 'unchanged';
-type Move = 'moved' | 'unknown' | 'upstream' | 'same';
+/** `shifted`: the text edited stands beside a cut that a delimiter inside a secret could shift. */
+type Move = 'moved' | 'shifted' | 'unknown' | 'upstream' | 'same';
 
 export interface ExportPlan {
   changes: ReadonlyMap<string, ResourceChange>;
@@ -101,16 +103,15 @@ export function maskedExportVerdict(
           )
       );
     if (!follows) {
-      // The template itself shows another piece where the published value names the one sent.
-      const shown = resultParts(published);
+      // The template itself shows another text or piece.
       const keys = Object.keys(record.properties ?? {});
-      if (keys.some((key) => moveOf(shown, id, key, plan) === 'moved')) return 'changed';
+      if (keys.some((key) => moveOf(published, id, key, plan) === 'moved')) return 'changed';
       continue;
     }
     const move = free
       ? 'unknown'
       : worst(Object.keys(record.properties ?? {}).map((key) => moveOf(published, id, key, plan)));
-    if (move === 'moved') return 'changed';
+    if (move === 'moved' || move === 'shifted') return 'changed';
     if (move === 'unknown') verdict = 'deferred';
     else if (move === 'upstream' && verdict !== 'deferred') verdict = 'upstream';
     else if (verdict === 'unchanged') verdict = 'versions';
@@ -151,7 +152,12 @@ function moveOf(published: Parts, id: string, key: string, plan: ExportPlan): Mo
       ? templateMove(node, held[0]!, { records, versionOf })
       : undefined;
   const own = built?.move ?? 'unknown';
-  if (own === 'moved') return 'moved';
+  if (own === 'moved') {
+    // The published value may be a cut that leaves the edited text out.
+    const now = withPartsReplaced(published, held[0]!, built!.now);
+    const move = partsMove(now, published);
+    return move === 'unknown' ? 'shifted' : move;
+  }
   const moves: Move[] = [own];
   eachAttributeRead(node, (target, attribute) => {
     const parts = attribute === undefined ? undefined : attributeParts(records, target, attribute);
@@ -170,7 +176,8 @@ function moveOf(published: Parts, id: string, key: string, plan: ExportPlan): Mo
 }
 
 const worst = (moves: readonly Move[]): Move =>
-  (['moved', 'unknown', 'upstream'] as const).find((move) => moves.includes(move)) ?? 'same';
+  (['moved', 'shifted', 'unknown', 'upstream'] as const).find((move) => moves.includes(move)) ??
+  'same';
 
 const isCutOrText = (part: MaskedSource): boolean =>
   typeof part === 'string' || (!Array.isArray(part) && 'cut' in part);

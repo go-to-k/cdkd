@@ -18,7 +18,6 @@ import {
 import { noteFreshSecretEcho } from './secret-echo.js';
 import { isCustomResourceType } from '../../secret-redaction/secret-attribute-keys.js';
 import { noteSecretEcho } from '../../secret-redaction/consumed-references.js';
-import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { credentialAttributeLeavesOf } from '../../../provisioning/secret-physical-id.js';
 import {
   hasPassProvenance,
@@ -89,7 +88,9 @@ export function noteAttributeSecrecy(
   logicalId: string,
   attributeName: string,
   value: unknown,
-  context: ResolverContext
+  context: ResolverContext,
+  /** Whether cdkd hid a part of the text: an older one did in an output of a nested stack. */
+  hidesText = false
 ): unknown {
   const override = carriesSecretMask(value)
     ? context.noEchoAttributeOverrides?.get(logicalId)
@@ -130,9 +131,8 @@ export function noteAttributeSecrecy(
       sourceKeyOf(logicalId, attributeName)
     );
   }
-  // An output of a nested stack may hold the mask inside longer text.
-  const hidden =
-    carriesSecretMask(value) || (attributeName.startsWith('Outputs.') && mentionsMask(value));
+  const hidden = carriesSecretMask(value) || hidesText;
+  if (hidden) context.onHiddenRead?.();
   if (context.redactedAttributeReads !== undefined && hidden) {
     // `logicalId` stays raw (it is the routing key and the `--resource` id); only `display` is
     // sanitized.

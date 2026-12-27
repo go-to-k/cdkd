@@ -196,6 +196,8 @@ export interface ResolverContext {
    * The resolver records, never throws.
    */
   redactedAttributeReads?: RedactedAttributeRead[];
+  /** Called for each value read that the records hide, in part or as a whole. */
+  onHiddenRead?: () => void;
   /** Set by an enclosing `Fn::Sub` or `Fn::Join`, which may still resolve the references. */
   unresolvedReads?: RedactedAttributeRead[] | undefined;
 

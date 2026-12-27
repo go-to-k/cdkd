@@ -20,7 +20,7 @@ import {
   recordFreshNoEchoValuesIn,
   recordLogOnlyValue,
 } from '../../secret-redaction.js';
-import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
+import { openHiddenReads } from '../hidden-reads.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { noteBase64Source } from '../../secret-redaction/masked-sources.js';
 import { composedOfTemplateText } from '../../secret-redaction/public-provenance.js';
@@ -47,7 +47,8 @@ export async function resolveBase64(
   value: unknown,
   context: ResolverContext
 ): Promise<string> {
-  const resolvedValue = await resolver.resolveValue(value, context);
+  const hiddenReads = openHiddenReads(context);
+  const resolvedValue = await resolver.resolveValue(value, hiddenReads.context);
 
   if (typeof resolvedValue !== 'string') {
     throw markNonRetryable(
@@ -59,8 +60,7 @@ export async function resolveBase64(
   // which must diff UPDATE.
   if (
     context.skipDynamicReferences === true &&
-    (keepsSecretReferenceToken(resolvedValue) ||
-      (mentionsMask(resolvedValue) && !composedOfTemplateText(value))) &&
+    (keepsSecretReferenceToken(resolvedValue) || hiddenReads.isHidden(value, resolvedValue)) &&
     !(
       context.keepHeldText === 'as-sent' &&
       yieldsHeldText(value) &&

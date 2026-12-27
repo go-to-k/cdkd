@@ -15,7 +15,7 @@ import {
   maskedPropertyFingerprintsOf,
   maskedPropertyInputFingerprintsOf,
 } from './masked-property-fingerprints.js';
-import { holdsMaskLeaf, mentionsMask } from './secret-redaction/recorded-secrecy.js';
+import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { containsCreateOnlyCredential } from './secret-redaction/create-only-credential-copies.js';
 import type { RedactedAttributeRead } from './intrinsic-resolver/context/refusals.js';
 import { cdkdRemedy } from '../utils/pasteable-command.js';
@@ -169,7 +169,7 @@ export function isOwedOnly(
   return (
     isOwedRow(pc) &&
     !pc.requiresReplacement &&
-    mentionsMask(pc.oldValue) &&
+    holdsMaskLeaf(pc.oldValue) &&
     secretResendOf(record, pc.path) !== undefined &&
     maskedPropertyFingerprintsOf(record).get(pc.path) ===
       maskedPropertyFingerprint(properties?.[pc.path])

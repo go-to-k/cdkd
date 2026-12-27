@@ -8,7 +8,6 @@ import {
   holdsMaskLeaf,
   isMaskLeaf,
   mentionsDynamicReference,
-  mentionsMask,
   valueMentionsDynamicReference,
 } from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
@@ -98,9 +97,9 @@ function clearCopyVerdict(
   secrets: RecordedSecretValues
 ): 'same' | 'moved' | undefined {
   if (typeof value !== 'string') return undefined;
-  const masked = mentionsMask(record.properties?.[key]);
+  const masked = holdsMaskLeaf(record.properties?.[key]);
   if (!masked && sourceOf(value, secrets) === undefined) return undefined;
-  const hides = (text: string): boolean => mentionsMask(text) || mentionsDynamicReference(text);
+  const hides = (text: string): boolean => isMaskLeaf(text) || mentionsDynamicReference(text);
   const copy = [record.properties?.[key], record.attributes?.[key]].find(
     (text): text is string => typeof text === 'string' && !hides(text)
   );

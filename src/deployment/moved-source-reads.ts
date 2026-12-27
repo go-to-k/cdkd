@@ -8,9 +8,11 @@ import {
   maskedTextFits,
   type MaskedReference,
   maskedSourcesOf,
+  outputRecipeOf,
   sameText,
   sourceOf,
 } from './secret-redaction/masked-sources.js';
+import { crossStackSourceKey } from './secret-redaction/cross-stack.js';
 import { SECRET_MASK, type RecordedSecretValues } from './secret-redaction/pairs.js';
 import { isGivenNow } from './secret-redaction/reference-provenance.js';
 import { dynamicReferenceSpans } from './secret-redaction/redact-path/reference-tokens.js';
@@ -36,28 +38,49 @@ export function partsOf(source: MaskedSource): Parts {
   return out;
 }
 
+function standsAt(outer: Parts, start: number, inner: Parts): boolean {
+  if (start + inner.length > outer.length) return false;
+  return inner.every((part, index) => {
+    const other = outer[start + index]!;
+    if (!isText(part) || !isText(other)) return JSON.stringify(part) === JSON.stringify(other);
+    if (inner.length === 1) return other.includes(part);
+    if (index === 0) return other.endsWith(part);
+    return index === inner.length - 1 ? other.startsWith(part) : other === part;
+  });
+}
+
 /** Whether `inner` stands in `outer`, at any depth. Its first and last text may go on in `outer`. */
 export function holdsParts(outer: Parts, inner: Parts): boolean {
-  const same = (part: MaskedSource, at: number): boolean => {
-    const other = outer[at];
-    if (other === undefined) return false;
-    return JSON.stringify(part) === JSON.stringify(other);
-  };
-  for (let start = 0; start + inner.length <= outer.length; start++) {
-    const matches = inner.every((part, index) => {
-      const other = outer[start + index];
-      if (!isText(part) || !isText(other)) return same(part, start + index);
-      if (inner.length === 1) return other.includes(part);
-      if (index === 0) return other.endsWith(part);
-      return index === inner.length - 1 ? other.startsWith(part) : other === part;
-    });
-    if (matches) return true;
-  }
+  if (outer.some((_, start) => standsAt(outer, start, inner))) return true;
   return outer.some((part) => {
     if (isText(part) || Array.isArray(part)) return false;
     if ('base64' in part) return holdsParts(partsOf(part.base64), inner);
     return 'cut' in part && holdsParts(partsOf(part.of), inner);
   });
+}
+
+/** `outer` with `next` in place of each `inner`, a recipe with a secret, that stands in it. */
+export function withPartsReplaced(outer: Parts, inner: Parts, next: Parts): Parts {
+  const inside = (of: MaskedSource): MaskedSource => [
+    ...withPartsReplaced(partsOf(of), inner, next),
+  ];
+  const out: MaskedSource[] = [];
+  for (let at = 0; at < outer.length;) {
+    const part = outer[at]!;
+    if (standsAt(outer, at, inner)) {
+      const [first, last, end] = [inner[0], inner.at(-1), outer[at + inner.length - 1]];
+      if (isText(first) && isText(part)) out.push(part.slice(0, part.length - first.length));
+      out.push(...next);
+      if (isText(last) && isText(end)) out.push(end.slice(last.length));
+      at += inner.length;
+      continue;
+    }
+    at++;
+    if (hasKey(part, 'base64')) out.push({ base64: inside(part.base64) });
+    else if (hasKey(part, 'cut')) out.push({ cut: part.cut, of: inside(part.of) });
+    else out.push(part);
+  }
+  return partsOf(out);
 }
 
 /**
@@ -174,9 +197,6 @@ function cutParts(parts: Parts, delimiter: string, index: number): Parts | undef
   }
   return pieces[index] && partsOf(pieces[index]);
 }
-
-/** `parts` with each cut that the text around the secrets tells replaced by the piece it takes. */
-export const resultParts = (parts: Parts): Parts => cutResult(parts).parts;
 
 /** What the template value `node` gives, or `undefined` for one that only the resolver knows. */
 export function builtParts(node: unknown, inputs: ReadInputs): Parts | undefined {
@@ -517,10 +537,14 @@ export function withRecipesAsWritten(
         : { versions: [version], ...(typeof region === 'string' && { region }) };
     };
     const was = partsOf(entry.source);
-    const built = templateMove(valueAt(template, entry.path.slice(1)), was, {
-      records,
-      versionOf,
-    });
+    const node = valueAt(template, entry.path.slice(1));
+    const outputs = new Map(
+      crossStackNodes(node).flatMap((read): Array<[string, MaskedSource[]]> => {
+        const recipe = outputRecipeOf(secrets, crossStackSourceKey(read));
+        return recipe === undefined ? [] : [[JSON.stringify(read), [recipe]]];
+      })
+    );
+    const built = templateMove(node, was, { records, versionOf, outputs });
     if (built === undefined || JSON.stringify(built.now) === JSON.stringify(was)) return entry;
     const source: MaskedSource = built.now.length === 1 ? built.now[0]! : [...built.now];
     const text = valueAt(sent, entry.path.slice(1));
@@ -657,7 +681,12 @@ function cutResult(parts: Parts): { parts: Parts; skipped: string } {
     const piece = cutParts(of, delimiter, index);
     if (piece === undefined) return cut;
     const before = [...Array(index).keys()].map((at) => [...cutParts(of, delimiter, at)!]);
-    if (before.some(holdsSecretPart)) skipped.push(before);
+    const from = before.findIndex(holdsSecretPart);
+    if (from >= 0) {
+      // A secret shifts no text that stands before it.
+      const [first, ...after] = before.slice(from);
+      skipped.push([first!.slice(isText(first![0]) ? 1 : 0), ...after]);
+    }
     return [...piece];
   };
   return { parts: partsOf(parts.map(reduce)), skipped: JSON.stringify(skipped) };

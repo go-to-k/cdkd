@@ -5,6 +5,7 @@ import { publishedParts, type PublishedState } from '../../masked-exports.js';
 import {
   holdsWhatIsRead,
   attributeParts,
+  holdsSecretPart,
   secretsRead,
   splitsText,
   templateMove,
@@ -49,6 +50,31 @@ function* attributeReads(
   }
 }
 
+const declaredValues = (template: CloudFormationTemplate): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(template.Outputs ?? {}).map(([name, declared]) => [
+      name,
+      (declared as { Value?: unknown } | null)?.Value,
+    ])
+  );
+
+/** The masked outputs that the records prove unmoved, for which an unchanged deploy reads no secret. */
+export function outputsProvenUnmoved(
+  state: PublishedState & Pick<StackState, 'resources'>,
+  template: CloudFormationTemplate,
+  conditions: Conditions
+): ReadonlySet<string> {
+  const unmoved = Object.entries(declaredValues(template)).filter(([output, value]) => {
+    if (!isMaskLeaf(state.outputs?.[output])) return false;
+    const was = publishedParts(state, output);
+    if (was === undefined || !holdsSecretPart(was)) return false;
+    const node = takenFnIfArms(value, conditions);
+    const built = templateMove(node, was, { records: state.resources }, splitsText(value));
+    return built?.move === 'same';
+  });
+  return new Set(unmoved.map(([output]) => output));
+}
+
 /**
  * Whether an output names another version of a secret than the resource it reads was sent, as after
  * a run that ended between the two saves. The text of the reference is the same.
@@ -58,12 +84,7 @@ export function outputsBehindResources(
   template: CloudFormationTemplate,
   conditions: Conditions
 ): boolean {
-  const values = Object.fromEntries(
-    Object.entries(template.Outputs ?? {}).map(([name, declared]) => [
-      name,
-      (declared as { Value?: unknown } | null)?.Value,
-    ])
-  );
+  const values = declaredValues(template);
   for (const [output, value] of Object.entries(values)) {
     // Two masks look alike: what they are built from does not.
     if (!isMaskLeaf(state.outputs?.[output])) continue;

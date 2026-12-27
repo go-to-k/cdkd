@@ -35,7 +35,7 @@ import { MIN_NEEDLE_LENGTH } from './secret-redaction/rules.js';
 import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
 import { resolvedPlaintextOf } from './secret-redaction/pairs.js';
 import { tokenVersionKept } from './deploy-engine/update/legacy-spelling.js';
-import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
+import { holdsMaskLeaf, mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { passProvenanceFor } from './secret-redaction/reference-provenance.js';
 
 export interface RespelledReadsInput {
@@ -82,7 +82,7 @@ async function healOnce(
       const stored = (input.resources[logicalId]!.properties as Record<string, unknown>)[key];
       if (stored === undefined) continue;
       const node = takenFnIfArms(written, input.conditions ?? {});
-      if (mentionsMask(stored)) {
+      if (holdsMaskLeaf(stored)) {
         await takeReferenceSpelling(input, logicalId, key, node);
         continue;
       }

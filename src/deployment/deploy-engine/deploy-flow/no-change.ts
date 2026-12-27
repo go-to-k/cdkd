@@ -12,7 +12,7 @@ import {
 import { supersededResourcesOf } from '../../superseded-resources.js';
 import { carriedRecordsHoldNoEchoPlaintext } from '../carried-noecho.js';
 import { canonicalJson } from '../../secret-redaction/noecho-leaves.js';
-import { outputsBehindResources } from '../outputs/behind-records.js';
+import { outputsBehindResources, outputsProvenUnmoved } from '../outputs/behind-records.js';
 import { outputMaskedSourcesOfRun } from '../state-persist.js';
 import { redactOutputs, rememberRecoverableMaskedOutputs } from '../masking.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
@@ -108,7 +108,11 @@ export async function deployWithoutChanges(
         outputsDigestSource,
         parameterValues,
         conditions,
-        currentState.outputs
+        currentState.outputs,
+        // A parent stack takes the values of its child's outputs from this pass.
+        engine.options.parentStackInfo === undefined
+          ? outputsProvenUnmoved(currentState, effectiveTemplate, conditions)
+          : undefined
       )
     );
     const resolvedOutputs = redactOutputs(engine.maskingDeps(), outputsBeforeRedaction);

@@ -5,7 +5,6 @@ import {
   holdsMaskLeaf,
   isMaskLeaf,
   mentionsDynamicReferenceTo,
-  mentionsMask,
   valueMentionsDynamicReference,
 } from './recorded-secrecy.js';
 
@@ -135,7 +134,7 @@ export function builtFromSecretReference(
     seen.add(step);
     const { template, recorded } = propertiesOf(logicalId);
     const held = propertyNamedBy(recorded, attribute)?.value;
-    if (mentionsMask(held) || valueMentionsDynamicReference(held)) return true;
+    if (holdsMaskLeaf(held) || valueMentionsDynamicReference(held)) return true;
     const inner =
       propertyNamedBy(template, attribute, conditions) ??
       unwalkedPropertyOf(template, attribute, conditions);
@@ -208,7 +207,7 @@ function withOtherSecretsMasked(held: unknown, stored: unknown, ofReferences: bo
     return typeof held === 'string' &&
       held !== '' &&
       (isMaskLeaf(stored) || (ofReferences && namesSecretService(stored))) &&
-      !mentionsMask(held) &&
+      !holdsMaskLeaf(held) &&
       !valueMentionsDynamicReference(held)
       ? SECRET_MASK
       : held;
@@ -262,7 +261,7 @@ export function withoutRepeatedSecrets(
 ): Readonly<Record<string, unknown>> {
   const kept = Object.entries(attributes).filter(([name]) => {
     const held = propertyNamedBy(properties, name)?.value;
-    return !mentionsMask(held) && !valueMentionsDynamicReference(held);
+    return !holdsMaskLeaf(held) && !valueMentionsDynamicReference(held);
   });
   return kept.length === Object.keys(attributes).length ? attributes : Object.fromEntries(kept);
 }

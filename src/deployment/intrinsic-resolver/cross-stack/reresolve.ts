@@ -1,6 +1,5 @@
 import {
   holdsMaskLeaf,
-  mentionsMask,
   mentionsDynamicReference,
 } from '../../secret-redaction/recorded-secrecy.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
@@ -29,7 +28,9 @@ import {
   recoverMaskedOutput,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
-import { rebuildableOutput } from '../../secret-redaction/masked-sources.js';
+import { hidesOutputText } from '../../secret-redaction/user-asterisks.js';
+import { noteOutputRecipe, rebuildableOutput } from '../../secret-redaction/masked-sources.js';
+import { referenceParts } from '../../moved-source-reads.js';
 import { rebuildMaskedOutput } from '../getatt/rebuild-masked.js';
 import { physicalIdsOf, producerStateOnce } from './producer-state.js';
 import { noteCrossStackReadResolution } from './read-resolutions.js';
@@ -63,6 +64,20 @@ export async function reresolveCrossStackValue(
   },
   producerRegionLogText?: string
 ): Promise<unknown> {
+  // The mask may stand inside longer text, as may asterisks the producer's template spells.
+  const hidden = await hidesOutputText(producerOutput?.outputKey ?? '', value, async () =>
+    producerOutput === undefined
+      ? undefined
+      : (producerOutput.state ??
+        (producerOutput.crossAccount === true
+          ? undefined
+          : await producerStateOnce(
+              resolver.resolverRegion,
+              context,
+              producerOutput,
+              () => undefined
+            )))
+  );
   if (
     context.crossStackReads !== undefined &&
     producerOutput !== undefined &&
@@ -74,13 +89,13 @@ export async function reresolveCrossStackValue(
       region: producerOutput.region || resolver.resolverRegion || '',
       outputKey: producerOutput.outputKey,
       carriesToken: carriesDynamicReference(value),
-      masked: mentionsMask(value),
+      masked: hidden,
       ...(producerOutput.state !== undefined && { state: producerOutput.state }),
     });
   }
   // Must run before the `carriesDynamicReference` return: the mask is not a dynamic reference and
-  // would reach AWS as `***`. The mask may stand inside longer text.
-  if (mentionsMask(value)) {
+  // would reach AWS as `***`.
+  if (hidden) {
     const recovered =
       producerOutput === undefined || producerOutput.crossAccount === true
         ? undefined
@@ -114,7 +129,13 @@ export async function reresolveCrossStackValue(
             producerOutput.outputKey
           );
     const rebuilt = await rebuildMaskedOutput(resolver, origin, leaves, value, context, sourceKey);
-    if (rebuilt !== undefined) return rebuilt.value;
+    if (rebuilt !== undefined) {
+      if (context.recordedSecretValues && typeof value === 'string') {
+        noteOutputRecipe(context.recordedSecretValues, sourceKey, leaves?.[0]?.source);
+      }
+      return rebuilt.value;
+    }
+    context.onHiddenRead?.();
     // `cdkd diff` reads no secret; the deploy rebuilds the value from the same record.
     if (leaves !== undefined && context.skipDynamicReferences === true) return value;
     const noted = sourceKey === undefined ? undefined : context.crossStackReads?.get(sourceKey);
@@ -190,10 +211,10 @@ export async function reresolveCrossStackValue(
         safeMsg`Could not read the state of producer ${displayMasked(resolver, producerOutput.stackName, context)} for its recorded secret versions; its output is resolved at the current version`
       )
     );
-    const routes = provenanceTokenRoutes(
-      value,
-      outputReferenceProvenanceOf(state, producerOutput.outputKey)
-    );
+    const provenance = outputReferenceProvenanceOf(state, producerOutput.outputKey);
+    const parts = typeof value === 'string' ? referenceParts(value, provenance) : undefined;
+    noteOutputRecipe(context.recordedSecretValues, sourceKey, parts && [...parts]);
+    const routes = provenanceTokenRoutes(value, provenance);
     if (routes !== undefined) {
       return await reresolveByRecordedRoutes(
         resolver,

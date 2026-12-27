@@ -5,6 +5,8 @@ import {
   type RecordedSecretValues,
 } from '../secret-redaction.js';
 
+import { isPublicCut } from '../secret-redaction/masked-sources.js';
+
 const FINGERPRINT_LAYOUT = 1;
 export const INPUT_FINGERPRINT_LAYOUT = 2;
 export const SPELLED_FINGERPRINT_LAYOUT = 1;
@@ -74,7 +76,7 @@ export function templateCarriesNeedle(
 ): boolean {
   const text = canonicalJson(templateValue);
   for (const needle of printingCorpusOf(secrets).keys()) {
-    if (needle.length < MIN_NEEDLE_LENGTH) continue;
+    if (needle.length < MIN_NEEDLE_LENGTH || isPublicCut(needle)) continue;
     if (text.includes(needle) || text.includes(JSON.stringify(needle).slice(1, -1))) return true;
   }
   return false;

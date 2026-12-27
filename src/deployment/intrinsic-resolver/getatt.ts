@@ -28,6 +28,14 @@ import {
   quotedRender,
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
+import { childTemplateLoader } from '../nested-output-templates.js';
+import { getCurrentNestedStackContext } from '../../provisioning/nested-stack-context.js';
+import {
+  hidesOutputText,
+  mayHoldMask,
+  readsNothingHidden,
+} from '../secret-redaction/user-asterisks.js';
+import { producerStateOnce } from './cross-stack/producer-state.js';
 import {
   carriesSecretMask,
   crossStackSourceKey,
@@ -298,7 +306,21 @@ export async function resolveGetAtt(
       // Note secrecy BEFORE the log line: the note is what lets that line mask a `NoEcho` value.
       const notedFlatValue = reresolvesNestedReference
         ? flatValue
-        : noteAttributeSecrecy(resolver, logicalId, attributeName, flatValue, context);
+        : noteAttributeSecrecy(
+            resolver,
+            logicalId,
+            attributeName,
+            flatValue,
+            context,
+            await hidesNestedOutput(
+              resolver,
+              logicalId,
+              resource,
+              attributeName,
+              flatValue,
+              context
+            )
+          );
       resolver.logger.debug(
         `Resolved Fn::GetAtt from attributes: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, flatValue, context), resource.resourceType), context, { structured: isStructured(flatValue), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
       );
@@ -446,6 +468,36 @@ export async function resolveGetAtt(
     `Resolved Fn::GetAtt: ${logRender(resolver, logicalId, context)}.${logRender(resolver, attributeName, context)} resolved to ${logOperand(resolver, stringifyAttributeForLog(attributeName, maskValueLeaves(resolver, value, context), resource.resourceType), context, { structured: isStructured(value), redacted: isLogRedactedAttribute(resource.resourceType, attributeName) })}`
   );
   return value;
+}
+
+function hidesNestedOutput(
+  resolver: IntrinsicFunctionResolver,
+  logicalId: string,
+  resource: ResourceState,
+  attributeName: string,
+  value: unknown,
+  context: ResolverContext
+): Promise<boolean> {
+  if (
+    resource.resourceType !== NESTED_STACK_RESOURCE_TYPE ||
+    !attributeName.startsWith(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX)
+  ) {
+    return Promise.resolve(false);
+  }
+  const name = attributeName.slice(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX.length);
+  if (!mayHoldMask(value)) return Promise.resolve(false);
+  const child = childTemplateLoader(getCurrentNestedStackContext()?.nestedTemplates)?.(logicalId);
+  if (child !== undefined && readsNothingHidden(child.template, resource.properties)) {
+    return Promise.resolve(false);
+  }
+  return hidesOutputText(name, value, () => {
+    if (!context.stackName) return Promise.resolve(undefined);
+    const stack = {
+      stackName: `${context.stackName}~${logicalId}`,
+      region: nestedStackChildRegionFromLocalArn(resource.physicalId) ?? '',
+    };
+    return producerStateOnce(resolver.resolverRegion, context, stack, () => undefined);
+  });
 }
 
 /** AWS takes a `{{resolve:...}}` text as the value itself, so a resource must not be sent one. */

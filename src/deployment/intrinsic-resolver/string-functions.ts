@@ -44,6 +44,7 @@ import {
   secretReferencesConsumedBy,
 } from '../secret-redaction/consumed-references.js';
 import { AWS_NO_VALUE } from './ref-values.js';
+import { openHiddenReads } from './hidden-reads.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
 import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
 import {
@@ -289,7 +290,11 @@ export async function resolveSelect(
     kept = await resolveKeepingHeldText(resolver, list, listReads.context);
   } catch (error) {
     const before = isSplitCall(list) ? piecesBeforeReference.get(error as object) : undefined;
-    if (before === undefined || position >= before.length) throw error;
+    if (before === undefined || position >= before.length) {
+      // A split around this call would take the pieces of this one for its own.
+      piecesBeforeReference.delete(error as object);
+      throw error;
+    }
     // allow-template-keyed-bag-read: a bounds-checked array index
     return before[position];
   }
@@ -591,7 +596,7 @@ function piecesBeforeMask(
   const at = text.indexOf(SECRET_MASK);
   if (at < 0) return undefined;
   // Elsewhere nothing refuses to send the mask.
-  if (context.skipDynamicReferences !== true && !context.redactedAttributeReads?.length) {
+  if (context.skipDynamicReferences !== true && context.redactedAttributeReads === undefined) {
     return undefined;
   }
   return text.slice(0, at).split(delimiter).slice(0, -1);
@@ -605,7 +610,12 @@ export async function resolveSplit(
 ): Promise<unknown> {
   const [delimiter, value] = splitArgs;
 
-  const { value: resolvedValue, ...from } = await resolveKeepingHeldText(resolver, value, context);
+  const hiddenReads = openHiddenReads(context);
+  const { value: resolvedValue, ...from } = await resolveKeepingHeldText(
+    resolver,
+    value,
+    hiddenReads.context
+  );
 
   if (typeof resolvedValue !== 'string') {
     const source = describeSplitValueSource(resolver, value);
@@ -681,7 +691,9 @@ export async function resolveSplit(
                 context.secretStandInTokens?.has(token) === true
         )
       : resolvedValue.split(delimiter);
-  const beforeMask = piecesBeforeMask(resolvedValue, String(delimiter), context);
+  const beforeMask = hiddenReads.isHidden(value, resolvedValue)
+    ? piecesBeforeMask(resolvedValue, String(delimiter), context)
+    : undefined;
   if (beforeMask !== undefined) {
     const known = [...beforeMask, SECRET_MASK];
     piecesOfMasked.set(known, resolvedValue.split(String(delimiter)));

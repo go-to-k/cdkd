@@ -78,6 +78,7 @@ export async function resolveReplayProps(
     recordedSecretValues: secrets,
   };
   const pins = new ReplayPins(record, resolvers, execCtx, logicalId);
+  const hidden = rebuildMasked ? hiddenPaths(props, record) : [];
   const rebuild = async (at: readonly (string | number)[]): Promise<string | undefined> => {
     const source = !rebuildMasked ? undefined : maskedSourceAt(record, ['properties', ...at]);
     if (source === undefined) return undefined;
@@ -103,7 +104,12 @@ export async function resolveReplayProps(
     at: readonly (string | number)[] = []
   ): Promise<unknown> => {
     if (typeof v === 'string') {
-      if (mentionsMask(v)) return (await rebuild(at)) ?? v;
+      if (mentionsMask(v)) {
+        const rebuilt = await rebuild(at);
+        if (rebuilt !== undefined) return rebuilt;
+        // Resolving the references beside a hidden text would pass it for the user's own.
+        if (hidden.some((hiddenAt) => hiddenAt.every((name, i) => name === at[i]))) return v;
+      }
       if (!mentionsDynamicReference(v)) return v;
       // Decide the region of every reference in this leaf before fetching any of them.
       refuseUnprovenReplaySecret(v, path, logicalId, execCtx, recordedRegions);
@@ -344,19 +350,41 @@ class ReplayPins {
   }
 }
 
-/** Whether `props` holds the mask inside longer text where `record` hides one, not the user's own. */
+/** Where `record` hides a text of `props`. */
+function hiddenPaths(
+  props: Record<string, unknown>,
+  record: unknown
+): ReadonlyArray<ReadonlyArray<string | number>> {
+  const hidden = comparableSourcesOf((record ?? {}) as { maskedSources?: unknown }).flatMap(
+    ({ path: [bag, ...at] }) => (bag === 'properties' ? [at] : [])
+  );
+  const marked = Object.keys(props).filter(
+    (key) => secretResendOf(record as ResourceState | undefined, key) !== undefined
+  );
+  return [...hidden, ...marked.map((key) => [key])];
+}
+
+/** Whether `props` still holds the mask inside longer text where `record` hides one. */
 function hidesTextInside(
   props: Record<string, unknown>,
   record: ResourceState | undefined
 ): boolean {
-  const hidden = comparableSourcesOf(record ?? {}).flatMap(({ path: [bag, ...at] }) =>
-    bag === 'properties' ? [at] : []
-  );
-  const marked = Object.keys(props).filter((key) => secretResendOf(record, key) !== undefined);
-  return [...hidden, ...marked.map((key) => [key])].some((at) => {
+  return hiddenPaths(props, record).some((at) => {
     const text = valueAtCoordinate(props, at);
-    return mentionsMask(text) && !holdsMaskLeaf(text);
+    return !holdsMaskLeaf(text) && keepsHiddenText(text, valueAtCoordinate(record?.properties, at));
   });
+}
+
+/** What was rebuilt or resolved may hold a mask the user wrote. */
+function keepsHiddenText(value: unknown, recorded: unknown): boolean {
+  if (value === null || typeof value !== 'object') return value === recorded && mentionsMask(value);
+  return Object.entries(value).some(
+    ([name, item]) =>
+      recorded !== null &&
+      typeof recorded === 'object' &&
+      Object.hasOwn(recorded, name) &&
+      keepsHiddenText(item, (recorded as Record<string, unknown>)[name])
+  );
 }
 
 /**

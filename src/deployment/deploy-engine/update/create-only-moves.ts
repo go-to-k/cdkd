@@ -7,6 +7,7 @@ import { resolvedCreateOnlyMove } from '../../../analyzer/diff-calculator/resolv
 import { isPlainTemplateDiffRow } from '../../../analyzer/replacement-certainty.js';
 import { containsIntrinsic } from '../../../analyzer/diff-calculator/shared.js';
 import {
+  holdsMaskLeaf,
   mentionsMask,
   valueMentionsDynamicReference,
 } from '../../secret-redaction/recorded-secrecy.js';
@@ -52,7 +53,7 @@ export function emptiedKeys(
         resolved[key] === '' &&
         Object.hasOwn(inputs.desired, key) &&
         typeof recorded === 'string' &&
-        !mentionsMask(recorded) &&
+        !holdsMaskLeaf(recorded) &&
         !valueMentionsDynamicReference(recorded)
       );
     })
@@ -85,7 +86,7 @@ export function filledInByDeploy(
 
 /** A record that holds another plain value moves, whatever its producer did. */
 export const followsItsReads = (recorded: unknown, resolved: unknown): boolean =>
-  mentionsMask(recorded) ||
+  holdsMaskLeaf(recorded) ||
   valueMentionsDynamicReference(recorded) ||
   keyOrderFreeJson(recorded) === keyOrderFreeJson(resolved);
 

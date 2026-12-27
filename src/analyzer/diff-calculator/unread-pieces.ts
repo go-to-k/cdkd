@@ -1,4 +1,5 @@
 import type { ResourceState } from '../../types/state.js';
+import type { MaskedSource } from '../../types/state/resource-state.js';
 import {
   maskedPropertyFingerprint,
   splitInputFingerprint,
@@ -11,11 +12,24 @@ import {
 import { holdsSplit } from '../../deployment/masked-property-fingerprints/split-reads.js';
 import { dynamicReferenceTokens } from '../../deployment/secret-redaction.js';
 import { dispatchedIntrinsicKeyOf } from '../../deployment/secret-redaction/dispatched-intrinsic.js';
-import { valueMentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  isMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../deployment/secret-redaction/recorded-secrecy.js';
 import { splitValueResolvesReferences } from '../../deployment/intrinsic-resolver/string-functions.js';
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
-import { builtParts, propertyParts, holdsSecretPart } from '../../deployment/moved-source-reads.js';
-import { comparableSourcesOf } from '../../deployment/secret-redaction/masked-sources.js';
+import {
+  builtParts,
+  holdsSecretPart,
+  partsOf,
+  propertyParts,
+  referenceParts,
+  templateMove,
+} from '../../deployment/moved-source-reads.js';
+import {
+  comparableSourcesOf,
+  maskedSourcesOf,
+} from '../../deployment/secret-redaction/masked-sources.js';
 import { takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import { readsAcrossStacks } from '../read-provenance-promotion.js';
 import type { IntrinsicResolveFn } from './shared.js';
@@ -160,8 +174,9 @@ export async function keepUnreadPieces(args: {
 }
 
 /**
- * Public text cut from an attribute that repeats a secret, which a comparison does not cut. The
- * producer's record shows that text, so no secret is read to see that it did not move.
+ * Public text cut from an attribute that repeats a secret, which a comparison does not cut, and in
+ * a map or list also the texts beside it. The producer's record shows what each is built from, so
+ * no secret is read to see that none moved.
  */
 export function withPublicPieces(
   record: ResourceState,
@@ -169,17 +184,51 @@ export function withPublicPieces(
   conditions: Readonly<Record<string, boolean>> | undefined,
   records: Readonly<Record<string, ResourceState>>
 ): Record<string, unknown> {
-  let out: Record<string, unknown> | undefined;
+  const heldAt = (
+    recorded: string,
+    path: readonly string[]
+  ): readonly MaskedSource[] | undefined => {
+    if (!isMaskLeaf(recorded)) return referenceParts(recorded, record.referenceProvenance);
+    const at = JSON.stringify(path);
+    const row = maskedSourcesOf(record).find(
+      (entry) => JSON.stringify(entry.path.map(String)) === at
+    );
+    return row && partsOf(row.source);
+  };
+  const settle = (value: unknown, recorded: unknown, path: readonly string[]): unknown => {
+    if (value === null || typeof value !== 'object') return value;
+    if (dispatchedIntrinsicKeyOf(value) !== undefined) {
+      if (typeof recorded !== 'string') return value;
+      const held = heldAt(recorded, path);
+      // What is a secret as a whole is compared by its fingerprint.
+      if (held === undefined || (path.length === 2 && holdsSecretPart(held))) return value;
+      if (!holdsSecretPart(held)) {
+        const built = builtParts(value, { records });
+        const isShown = built !== undefined && !holdsSecretPart(built);
+        return isShown && built.join('') === recorded ? recorded : value;
+      }
+      const known = templateMove(value, held, { records }, holdsSplit(value));
+      return known?.move === 'same' ? recorded : value;
+    }
+    if (recorded === null || typeof recorded !== 'object') return value;
+    if (Array.isArray(value) !== Array.isArray(recorded)) return value;
+    if (Array.isArray(value) && value.length !== Object.keys(recorded).length) return value;
+    const entries = Object.entries(value).map(([name, item]): [string, unknown] => [
+      name,
+      Object.hasOwn(recorded, name)
+        ? settle(item, (recorded as Record<string, unknown>)[name], [...path, name])
+        : item,
+    ]);
+    return Array.isArray(value) ? entries.map(([, item]) => item) : Object.fromEntries(entries);
+  };
+  const out = { ...desired };
   for (const [key, value] of Object.entries(desired)) {
-    const recorded: unknown = Object.hasOwn(record.properties ?? {}, key)
-      ? record.properties[key]
-      : undefined;
-    if (typeof recorded !== 'string' || !holdsSplit(value)) continue;
-    const parts = builtParts(takenFnIfArms(value, conditions ?? {}), { records });
-    if (parts === undefined || holdsSecretPart(parts) || parts.join('') !== recorded) continue;
-    (out ??= { ...desired })[key] = recorded;
+    if (!holdsSplit(value) || !Object.hasOwn(record.properties ?? {}, key)) continue;
+    const taken = takenFnIfArms(value, conditions ?? {});
+    const settled = settle(taken, record.properties[key], ['properties', key]);
+    if (JSON.stringify(settled) !== JSON.stringify(taken)) out[key] = settled;
   }
-  return out ?? desired;
+  return out;
 }
 
 /**
@@ -201,7 +250,13 @@ export function comparesByParts(
     return false;
   }
   const taken = takenFnIfArms(template, conditions ?? {});
-  return readsAcrossStacks(taken) || builtParts(taken, { records }) !== undefined;
+  const isBuilt = (value: unknown): boolean => {
+    if (value === null || typeof value !== 'object') return true;
+    return dispatchedIntrinsicKeyOf(value) === undefined
+      ? Object.values(value).every(isBuilt)
+      : builtParts(value, { records }) !== undefined;
+  };
+  return readsAcrossStacks(taken) || isBuilt(taken);
 }
 
 async function isRecordedTemplate(

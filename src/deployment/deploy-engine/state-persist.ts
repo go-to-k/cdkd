@@ -53,7 +53,7 @@ import { applyNoEchoPersist, noEchoPositionSources, withNoEchoExactEchoes } from
 import { withOwedReadsMarked } from './owed-readers.js';
 import { secretResendOf, withSecretResends } from '../secret-resends.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
-import { isMaskLeaf, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
+import { isMaskLeaf, holdsMaskLeaf, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { eachAttributeRead } from '../nested-output-reads.js';
 import { readsAcrossStacks } from '../../analyzer/read-provenance-promotion.js';
 import {
@@ -63,6 +63,7 @@ import {
   withMaskedSources,
   withVersionsOfReplacedText,
 } from '../secret-redaction/masked-sources.js';
+import { ownTextOutputs } from '../secret-redaction/user-asterisks.js';
 import { withRecipesAsWritten } from '../moved-source-reads.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
 import {
@@ -186,7 +187,7 @@ function newlyHidden(
     comparableSourcesOf(stored).flatMap(({ path }) => (path[0] === 'properties' ? [path[1]] : []))
   );
   return Object.keys(stored.properties ?? {}).filter((key) => {
-    if (!mentionsMask(stored.properties?.[key]) || mentionsMask(record.properties?.[key])) {
+    if (!holdsMaskLeaf(stored.properties?.[key]) || holdsMaskLeaf(record.properties?.[key])) {
       return false;
     }
     let reads = readsAcrossStacks(nodes[key]);
@@ -317,7 +318,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     const doubted = [...(this.secretsRun.sentVerdicts.get(logicalId)?.kept ?? [])].flatMap(
       (key): Array<readonly [string, SecretResend]> => {
         const mark = loaded && secretResendOf(loaded, key);
-        return mark === undefined || !mentionsMask(kept.properties?.[key]) ? [] : [[key, mark]];
+        return mark === undefined || !holdsMaskLeaf(kept.properties?.[key]) ? [] : [[key, mark]];
       }
     );
     const hidden = isThisDeploysWrite(record)
@@ -459,6 +460,30 @@ export function outputMaskedSourcesOfRun(
   outputs: Record<string, unknown>,
   redacted: Record<string, unknown>,
   /** The records these outputs were read from, as saved. */
+  resources: Readonly<Record<string, ResourceState>>
+): StackState['outputMaskedSources'] {
+  const hidden = hiddenOutputSourcesOfRun(engine, outputs, redacted, resources);
+  const { resolvedOutputsBag: resolved, maskReadOutputs } = engine.outputsRun;
+  const baseline = engine.provenanceBaseline;
+  const own = ownTextOutputs(
+    redacted,
+    (name) =>
+      resolved !== undefined && resolved[name] === redacted[name]
+        ? !maskReadOutputs.has(name)
+        : (baseline?.outputMaskedSources ?? []).some(
+            ({ path, source }) => path[0] === name && source === redacted[name]
+          ),
+    resources
+  );
+  if (own.length === 0) return hidden;
+  const isMarked = (name: unknown): boolean => own.some(({ path }) => path[0] === name);
+  return [...(hidden ?? []).filter(({ path }) => !isMarked(path[0])), ...own];
+}
+
+function hiddenOutputSourcesOfRun(
+  engine: DeployEngine,
+  outputs: Record<string, unknown>,
+  redacted: Record<string, unknown>,
   resources: Readonly<Record<string, ResourceState>>
 ): StackState['outputMaskedSources'] {
   const { outputsRun, provenanceBaseline: baseline } = engine;

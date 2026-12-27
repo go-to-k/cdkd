@@ -49,8 +49,35 @@ export function clearMaskedSources(): void {
   served.clear();
 }
 
+/** A chain of cuts can double its source at each step; none of a real template comes near. */
+const MAX_SOURCE_SIZE = 256;
+
+/** A source shares its parts, so each is counted once and its size kept. */
+const sizes = new WeakMap<object, number>();
+
+function sizeOf(source: MaskedSource): number {
+  if (typeof source === 'string') return 1;
+  let size = sizes.get(source);
+  if (size === undefined) {
+    if (Array.isArray(source)) {
+      size = source.reduce((sum: number, part: MaskedSource) => sum + sizeOf(part), 0);
+    } else if ('base64' in source) size = 1 + sizeOf(source.base64);
+    else size = 1 + ('cut' in source ? sizeOf(source.of) : 0);
+    sizes.set(source, size);
+  }
+  return size;
+}
+
 export function noteSecretSource(text: string, source: MaskedSource): void {
-  if (text !== '' && !sources.has(text)) sources.set(text, source);
+  if (text === '' || sources.has(text) || sizeOf(source) > MAX_SOURCE_SIZE) return;
+  sources.set(text, source);
+}
+
+/** The newest one, which may name another version, but never one made with the piece itself. */
+function notePublicCut(piece: string, source: MaskedSource): void {
+  const held = publicCuts.get(piece);
+  const most = held === undefined ? MAX_SOURCE_SIZE : sizeOf(held);
+  if (piece !== '' && sizeOf(source) <= most) publicCuts.set(piece, source);
 }
 
 /** A `NoEcho` parameter may hold the reference, or a name part no needle finds. */
@@ -62,6 +89,24 @@ function isHiddenReference(ref: string): boolean {
     )
   );
 }
+
+/** What each output of another stack that a resource read is built from, by its source key. */
+const outputRecipes = new WeakMap<RecordedSecretValues, Map<string, MaskedSource>>();
+
+export function noteOutputRecipe(
+  secrets: RecordedSecretValues,
+  sourceKey: string | undefined,
+  source: MaskedSource | undefined
+): void {
+  if (sourceKey === undefined || source === undefined) return;
+  const noted = outputRecipes.get(secrets) ?? new Map<string, MaskedSource>();
+  outputRecipes.set(secrets, noted.set(sourceKey, source));
+}
+
+export const outputRecipeOf = (
+  secrets: RecordedSecretValues,
+  sourceKey: string | undefined
+): MaskedSource | undefined => outputRecipes.get(secrets)?.get(sourceKey ?? '');
 
 /** Call only for the value of a reference, with the version AWS answered. */
 export function noteReferenceSource(
@@ -87,6 +132,45 @@ export function noteUnsourcedSecret(value: unknown): void {
   }
 }
 
+interface Segment {
+  text: string;
+  secret: boolean;
+}
+
+function sliceOf(segments: readonly Segment[], from: number, to: number): Segment[] {
+  let start = 0;
+  return segments.flatMap(({ text, secret }) => {
+    const [begin, end] = [Math.max(from - start, 0), Math.min(to - start, text.length)];
+    start += text.length;
+    return begin < end ? [{ text: text.slice(begin, end), secret }] : [];
+  });
+}
+
+/** Where a secret stands in what `source` renders, or `undefined` for one this process never read. */
+function segmentsOf(source: MaskedSource): Segment[] | undefined {
+  if (typeof source === 'string') return [{ text: source, secret: false }];
+  if (Array.isArray(source)) {
+    const parts = source.map(segmentsOf);
+    return parts.includes(undefined) ? undefined : parts.flatMap((part) => part!);
+  }
+  if ('cut' in source) {
+    const of = segmentsOf(source.of);
+    if (of === undefined) return undefined;
+    const pieces = of
+      .map(({ text }) => text)
+      .join('')
+      .split(source.cut[0]);
+    const piece = pieces[source.cut[1]];
+    if (piece === undefined) return undefined;
+    const from = pieces
+      .slice(0, source.cut[1])
+      .reduce((sum, before) => sum + before.length + source.cut[0].length, 0);
+    return sliceOf(of, from, from + piece.length);
+  }
+  const text = knownText(source);
+  return text === undefined ? undefined : [{ text, secret: true }];
+}
+
 export function noteSplitSources(
   text: string,
   delimiter: string,
@@ -104,22 +188,28 @@ export function noteSplitSources(
   if (known === undefined) {
     // Every piece of public text is public.
     pieces.forEach((piece, index) => {
-      if (typeof piece === 'string' && piece !== '') {
-        publicCuts.set(piece, { cut: [delimiter, index], of: source });
-      }
+      if (typeof piece === 'string') notePublicCut(piece, { cut: [delimiter, index], of: source });
     });
     return;
   }
-  const literals = Array.isArray(source) ? source.filter((part) => typeof part === 'string') : [];
+  const segments = segmentsOf(source);
+  let at = 0;
   pieces.forEach((piece, index) => {
     if (typeof piece !== 'string') return;
+    const from = at;
+    at += piece.length + delimiter.length;
     const isPublic =
-      literals.some((literal) => literal.includes(piece)) && !doubtful(piece, whole, secrets);
+      segments !== undefined &&
+      sliceOf(segments, from, from + piece.length).every(({ secret }) => !secret);
     const cut: MaskedSource = { cut: [delimiter, index], of: source };
-    if (isPublic) publicCuts.set(piece, cut);
+    if (isPublic) notePublicCut(piece, cut);
     else noteSecretSource(piece, cut);
   });
 }
+
+/** Whether `text` was only ever met as public text beside a secret. */
+export const isPublicCut = (text: string): boolean =>
+  publicCuts.has(text) && !sources.has(text) && !unsourced.has(text) && !whole.has(text);
 
 export function noteBase64Source(
   text: string,
@@ -132,7 +222,7 @@ export function noteBase64Source(
     noteSecretSource(encoded, { base64: source });
   } else if (source === undefined) {
     const cut = publicSourceOf(text, secrets);
-    if (cut !== undefined && encoded !== '') publicCuts.set(encoded, { base64: cut });
+    if (cut !== undefined) notePublicCut(encoded, { base64: cut });
   }
 }
 
