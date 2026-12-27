@@ -8,7 +8,7 @@ import {
   ambientCredentialConfig,
   credentialFingerprint,
 } from '../../../utils/ambient-client-defaults.js';
-import { canonicalizeRegion } from '../../../utils/aws-partition.js';
+import { canonicalizeRegion, sameRegion } from '../../../utils/aws-partition.js';
 import {
   type ResolverContext,
   cachedAvailabilityZones,
@@ -64,7 +64,7 @@ export async function resolveGetAZs(
   const cached = cachedAvailabilityZones.get(azCacheKey);
   if (cached) {
     resolver.logger.debug(
-      `Resolved Fn::GetAZs from cache: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, cached, context)), context, { structured: true })}`
+      `Resolved Fn::GetAZs from cache: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, zonesLogText(resolver, cached, region, loggedRegionText, context), context, { structured: true })}`
     );
     return cached;
   }
@@ -143,7 +143,24 @@ export async function resolveGetAZs(
 
   cachedAvailabilityZones.set(azCacheKey, azNames);
   resolver.logger.debug(
-    `Resolved Fn::GetAZs: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, azNames, context)), context, { structured: true })}`
+    `Resolved Fn::GetAZs: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, zonesLogText(resolver, azNames, region, loggedRegionText, context), context, { structured: true })}`
   );
   return azNames;
+}
+
+/** A zone name starts with its region, so one spelling a masked region masks the list. */
+function zonesLogText(
+  resolver: IntrinsicFunctionResolver,
+  zones: readonly string[],
+  region: string,
+  loggedRegionText: string | undefined,
+  context: ResolverContext
+): string {
+  const spellsMaskedRegion =
+    loggedRegionText !== undefined &&
+    !sameRegion(loggedRegionText, region) &&
+    zones.some((zone) => sameRegion(zone.slice(0, region.length), region));
+  return spellsMaskedRegion
+    ? JSON.stringify(SECRET_MASK)
+    : JSON.stringify(maskValueLeaves(resolver, zones, context));
 }

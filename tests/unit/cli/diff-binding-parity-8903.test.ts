@@ -112,6 +112,18 @@ const REFUSED: Record<RefusalId, Record<string, unknown>[]> = {
       Parameters: { P: { Type: SSM, Default: 'bad', AllowedPattern: '/.*' } },
       Resources: { T: topic() },
     },
+    {
+      Parameters: { P: { Type: 'Number', Default: 'abc' } },
+      Resources: { T: topic({ DisplayName: { 'Fn::Sub': '${P}' } }) },
+    },
+    {
+      Parameters: { P: { Type: 'List<Number>', Default: '1,' } },
+      Resources: { T: topic() },
+    },
+    {
+      Parameters: { P: { Type: 'String', Default: 'a', MinValue: 1 } },
+      Resources: { T: topic() },
+    },
   ],
   'template-rules': [
     {
@@ -212,7 +224,10 @@ const emptyState = (): StackState => ({
   resources: {},
 });
 
-async function deployRefusal(template: CloudFormationTemplate): Promise<string | undefined> {
+async function deployRefusal(
+  template: CloudFormationTemplate,
+  parameters?: Record<string, string>
+): Promise<string | undefined> {
   const engine = new DeployEngine(
     backend as never,
     {
@@ -223,7 +238,7 @@ async function deployRefusal(template: CloudFormationTemplate): Promise<string |
     new DagBuilder({ relaxCdkVpcDefensiveDeps: true }),
     new DiffCalculator(),
     registry,
-    { dryRun: true },
+    { dryRun: true, ...(parameters && { parameters }) },
     'us-east-1'
   );
   return engine.deploy('S', structuredClone(template)).then(
@@ -295,6 +310,18 @@ describe('cdkd diff blocks on what cdkd deploy refuses before its pre-flight (#8
       })
     );
     expect(blocking).toHaveLength(2);
+  });
+
+  it.each<[string, Record<string, unknown>, string, string]>([
+    ['a non-number', { Type: 'Number' }, 'abc', "Parameter 'P' must be a number"],
+    ['an empty value', { Type: 'Number' }, '', "Parameter 'P' must be a number"],
+    ['a non-number member', { Type: 'List<Number>' }, '1,abc', "Parameter 'P' must be a list of numbers"],
+    ['a number over a non-number Default', { Type: 'Number', Default: 'abc' }, '1', "Parameter 'P' must be a number"],
+  ])('a parent supplying %s to a child: both refuse, in the same words (#9411)', async (_name, definition, value, message) => {
+    const template = as({ Parameters: { P: definition }, Resources: { T: topic({ DisplayName: { 'Fn::Sub': '${P}' } }) } });
+    const refusal = await deployRefusal(template, { P: value });
+    expect(refusal).toContain(message);
+    expect((await diff(template, { parameters: { P: value } })).blocking).toContain(refusal);
   });
 
   it('keeps every deploy check in the shared list', () => {
@@ -671,13 +698,29 @@ describe('an SSM parameter this run may write before the stack binds is no refus
     expect((await diff(template, { mayWriteSsm: () => true })).blocking).toHaveLength(1);
   });
 
-  it('judges no constraint by the default of one the parent supplies on deploy', async () => {
-    const template = as({
-      Parameters: { P: { Type: SSM, Default: '/gone', AllowedValues: ['/good'] } },
-      Resources: { T: topic({ DisplayName: { Ref: 'P' } }) },
-    });
+  it('judges the default, never the value, of one the parent supplies on deploy', async () => {
+    const template = (Default: string) =>
+      as({
+        Parameters: { P: { Type: SSM, Default, AllowedPattern: '/g.*' } },
+        Resources: { T: topic({ DisplayName: { Ref: 'P' } }) },
+      });
     const options = { mayWriteSsm: () => true, parentUnresolvedParameters: new Set(['P']) };
-    expect((await diff(template, options)).blocking).toEqual([]);
+    expect((await diff(template('/gone'), options)).blocking).toEqual([]);
+    // CloudFormation judges a declared Default even when a value is supplied.
+    expect((await diff(template('/bad'), options)).blocking).toEqual([
+      expect.stringContaining("Parameter 'P' must match pattern /g.*"),
+    ]);
+  });
+
+  it('refuses a constraint on a type it does not apply to while the parent value is unknown', async () => {
+    const template = as({
+      Parameters: { P: { Type: 'Number', AllowedPattern: '.*' } },
+      Resources: { T: topic({ DisplayName: { 'Fn::Sub': '${P}' } }) },
+    });
+    const options = { parameters: { P: '1' }, parentUnresolvedParameters: new Set(['P']) };
+    expect((await diff(template, options)).blocking).toEqual([
+      expect.stringContaining("Parameter 'P' AllowedPattern must be on a parameter of type"),
+    ]);
   });
 
   it('counts templates it cannot read as writers', () => {
