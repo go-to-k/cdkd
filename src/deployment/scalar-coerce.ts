@@ -5,6 +5,7 @@ import type { RecordedSecretValues } from './secret-redaction.js';
 import { hasMaskableValues } from './secret-redaction.js';
 import { possiblyMaskedKeys } from './masked-property-fingerprints.js';
 import { derivedSecretTextOf } from './secret-redaction/consumed-references.js';
+import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 import {
   coerceSchemaScalars,
   numberParameterTextOf,
@@ -42,6 +43,33 @@ export async function convertScalars(
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
+/**
+ * Every route handing a nested stack its parent's values passes a Number parameter `Ref`'d by the
+ * row as the text it was given, as CloudFormation does (#9385).
+ */
+export function nestedStackNumberTexts(
+  resolved: Readonly<Record<string, unknown>>,
+  rowParameters: unknown,
+  text: ReadonlyMap<string, string> | undefined,
+  conditions?: Readonly<Record<string, boolean>>
+): Readonly<Record<string, unknown>> {
+  if (text === undefined || text.size === 0) return resolved;
+  const sent = nestedRowParametersByName(rowParameters, conditions);
+  if (sent === undefined) return resolved;
+  let out: Record<string, unknown> | undefined;
+  for (const [name, value] of Object.entries(resolved)) {
+    if (typeof value !== 'number' || !Object.hasOwn(sent, name)) continue;
+    const given = numberParameterTextOf(sent[name], text, conditions);
+    if (given !== undefined) setOwn((out ??= { ...resolved }), name, given);
+  }
+  return out ?? resolved;
+}
+
+/** A parameter may be named `__proto__`. */
+function setOwn(record: Record<string, unknown>, name: string, value: unknown): void {
+  Object.defineProperty(record, name, { value, enumerable: true, writable: true, configurable: true });
+}
+
 function withNestedStackParameterText(
   result: ScalarCoercionResult,
   numberParameters: ScalarConversionScope['numberParameters']
@@ -50,18 +78,17 @@ function withNestedStackParameterText(
   // Convert even if secret-served: maskers hold the String(value) spelling, so this only makes it
   // findable.
   if (!isRecord(resolved)) return result;
-  const declared = numberParameters?.template['Parameters'];
-  let parameters: Record<string, unknown> | undefined;
-  for (const [name, value] of Object.entries(resolved)) {
-    if (typeof value !== 'number' && typeof value !== 'boolean') continue;
-    const text =
-      (typeof value === 'number' &&
-      numberParameters &&
-      isRecord(declared) &&
-      Object.hasOwn(declared, name)
-        ? numberParameterTextOf(declared[name], numberParameters.text, numberParameters.conditions)
-        : undefined) ?? String(value);
-    (parameters ??= { ...resolved })[name] = text;
+  const texts = nestedStackNumberTexts(
+    resolved,
+    numberParameters?.template['Parameters'],
+    numberParameters?.text,
+    numberParameters?.conditions
+  );
+  let parameters = texts === resolved ? undefined : { ...texts };
+  for (const [name, value] of Object.entries(texts)) {
+    if (typeof value === 'number' || typeof value === 'boolean') {
+      setOwn((parameters ??= { ...texts }), name, String(value));
+    }
   }
   return parameters === undefined
     ? result

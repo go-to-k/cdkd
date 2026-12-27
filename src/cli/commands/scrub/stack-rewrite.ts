@@ -21,6 +21,7 @@ import {
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
 import { keepHeldTokenProvenance } from '../../../deployment/reference-provenance-record.js';
+import { numberParameterText } from '../../../deployment/scalar-coerce.js';
 // Export names and index errors are template-controlled: print only through the control-byte
 // strip.
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
@@ -143,6 +144,7 @@ export async function scrubStackRewritePass({
   );
 
   const nestedChildren: NestedChildScrubTarget[] = [];
+  const numberText = numberParameterText(stack.template, nestedInput?.parameters);
   const nestedRowIds = new Set<string>();
   for (const [logicalId, resource] of Object.entries(templateResources)) {
     if (resource?.Type === NESTED_STACK_TYPE) nestedRowIds.add(logicalId);
@@ -179,7 +181,13 @@ export async function scrubStackRewritePass({
     }
     const resolved = nestedRowParameters.get(logicalId);
     const parameters =
-      resolved?.complete === true ? nestedChildParameters(resolved.value) : undefined;
+      resolved?.complete === true
+        ? nestedChildParameters(resolved.value, {
+            rowParameters: templateResources[logicalId]?.Properties?.['Parameters'],
+            text: numberText,
+            conditions,
+          })
+        : undefined;
     if (parameters === undefined) {
       refuse(
         `the Parameters ${shownStack} passes it could not be resolved to the values a deploy ` +

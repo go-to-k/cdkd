@@ -5,7 +5,7 @@ import {
 import { ssmKeyChildRunsFor } from '../../../deployment/nested-ssm-key-rows.js';
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
-import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
+import { diffScalarConversion, numberParameterText } from '../../../deployment/scalar-coerce.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
@@ -312,6 +312,7 @@ async function stackDiffOf(
     template,
     { parameters, conditions, unknown: stillUnknown, asGiven: asEarlier !== undefined }
   );
+  const numberText = scalarConversion.parameterText ?? new Map<string, string>();
   recordNoEchoParameterNeedles(template, mergedParameters, diffSecrets, splitPieces);
   // Judge with this pre-walk copy: the resolver later adds `Fn::Split` fragments to `diffSecrets`,
   // which would over-mask.
@@ -468,7 +469,13 @@ async function stackDiffOf(
   );
   const untrimmedBinding =
     asEarlier === undefined && (padded || options.untrimmed !== undefined)
-      ? once(() => withLogMuted(() => bindWith(untrimmedParameters, false, true, reuse)))
+      ? once(() =>
+          withLogMuted(() => bindWith(untrimmedParameters, false, true, reuse)).then((bound) => ({
+            ...bound,
+            // An untrimmed run hands a nested stack no Number, so the child keeps today's text.
+            numberText,
+          }))
+        )
       : undefined;
   // What an earlier cdkd sent was built from the untrimmed texts.
   const asBound = untrimmedBinding && (await untrimmedBinding()).mergedParameters;
@@ -502,9 +509,13 @@ async function stackDiffOf(
     asEarlier === undefined &&
     (options.earlier !== undefined ||
       valueMentionsDynamicReference([mergedParameters, effectiveTemplate.Mappings]))
-      ? once(() =>
-          withLogMuted(() => bindWith(options.earlier?.parameters ?? parameters, false, true))
-        )
+      ? once(() => {
+          const given = options.earlier?.parameters ?? parameters;
+          return withLogMuted(() => bindWith(given, false, true)).then((bound) => ({
+            ...bound,
+            numberText: numberParameterText(template, given, true),
+          }));
+        })
       : undefined;
   noteAdoptedSsmNameHeals(currentState, adoptedRecords, template, stackName);
   let { blocking } = orphanSplice;
@@ -977,6 +988,7 @@ async function stackDiffOf(
     ),
     namingSecretsFor: noEchoJudge,
     resolvedParameters: mergedParameters,
+    numberText,
     ...(earlierBinding && { earlier: earlierBinding }),
     ...(untrimmedBinding && { untrimmed: untrimmedBinding }),
     conditions,

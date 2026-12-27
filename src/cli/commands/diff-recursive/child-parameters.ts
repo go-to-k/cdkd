@@ -38,6 +38,7 @@ import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import { heldVersionSources, holdVersion } from '../../../deployment/same-content-versions.js';
 import { nestedRowParametersByName } from '../../../deployment/secret-redaction/nested-row-parameters.js';
+import { nestedStackNumberTexts } from '../../../deployment/scalar-coerce.js';
 
 export function noEchoFedChildParameters(
   parentStackRow: { Properties?: Record<string, unknown> },
@@ -132,7 +133,9 @@ export async function resolveChildStackParameters(
   crossStackPreview?: CrossStackPreview,
   movedKeys?: Set<string>,
   asEarlier?: true,
-  previewedSsm?: SsmWriteLookup
+  previewedSsm?: SsmWriteLookup,
+  /** The parent's Number parameter texts, which the child gets as the deploy hands them. */
+  numberText?: ReadonlyMap<string, string>
 ): Promise<Record<string, unknown>> {
   const rawParams = nestedRowParametersByName(parentStackRow.Properties?.['Parameters']);
   if (rawParams === undefined) return {};
@@ -225,7 +228,14 @@ export async function resolveChildStackParameters(
       movedKeys?.add(name);
     }
   }
-  return resolved;
+  return {
+    ...nestedStackNumberTexts(
+      resolved,
+      parentStackRow.Properties?.['Parameters'],
+      numberText,
+      parentConditions
+    ),
+  };
 }
 
 /**
