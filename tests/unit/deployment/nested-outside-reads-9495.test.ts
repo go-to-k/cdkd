@@ -47,7 +47,7 @@ beforeEach(() => {
     reads.push(name);
     const value = store.get(name);
     if (value === undefined) throw Object.assign(new Error(''), { name: 'ParameterNotFound' });
-    return { Parameter: { Value: value, Type: 'String', Version: 1 } };
+    return { Parameter: { Value: value, Type: name === '/secure' ? 'SecureString' : 'String', Version: 1 } };
   };
   return () => {
     aws.ssm = ssm;
@@ -535,6 +535,154 @@ describe('a read the child does not make', () => {
   });
 });
 
+describe('a value the records hide, which the check cannot judge', () => {
+  const Top = { Type: 'String', NoEcho: true, Default: 'hidden-top' };
+  const S = { Type: 'String', NoEcho: true };
+  const cannotTell = (row: string): RegExp =>
+    new RegExp(`Nested stack ${row}: .*this diff cannot tell whether it changed`);
+  const passing = (w: World, child: Bag): Bag => ({
+    Parameters: { Top },
+    Resources: { C: w.nested(child, { S: { Ref: 'Top' } }) },
+  });
+  const both = {
+    'Fn::And': [{ 'Fn::Equals': [{ Ref: 'S' }, 'hidden-top'] }, isOne],
+  };
+  const secretIs = { 'Fn::Equals': [{ Ref: 'S' }, 'hidden-top'] };
+  const under = { Parameters: { S, P: SSM_TYPED }, Conditions: { Is: both } };
+
+  it.each<[string, Bag]>([
+    ['a resource', { ...under, Resources: { U: topic('u'), T: topic('t', { Condition: 'Is' }) } }],
+    [
+      'an output',
+      {
+        ...under,
+        Resources: { U: topic('u') },
+        Outputs: { V: { Condition: 'Is', Value: 'fixed' } },
+      },
+    ],
+    [
+      'the branch of an output',
+      {
+        Parameters: { S },
+        Conditions: { Is: secretIs },
+        Resources: { U: topic('u') },
+        Outputs: { V: { Value: { 'Fn::If': ['Is', REF, 'no'] } } },
+      },
+    ],
+  ])('a condition on a masked value decides %s: named, not listed', async (_label, child) => {
+    const w = new World();
+    const template = passing(w, child);
+    expect(await w.deploy(template)).toBeUndefined();
+    const { changed, text } = await w.diff(template);
+    expect(changed).toEqual([]);
+    expect(text).toMatch(cannotTell('C'));
+  });
+
+  it('a grandchild that joins the read with a masked value: its parent row is named too', async () => {
+    const w = new World();
+    const leaf = {
+      Parameters: { S: { ...S, Default: 'hidden-default' } },
+      Resources: { T: topic({ 'Fn::Sub': `\${S}/${REF}` }) },
+    };
+    const template = { Resources: { C: w.nested({ Resources: { D: w.nested(leaf) } }) } };
+    expect(await w.deploy(template)).toBeUndefined();
+    const { changed, text } = await w.diff(template);
+    expect(changed).toEqual([]);
+    expect(text).toMatch(cannotTell('C'));
+    store.set('/feed', 'two');
+    expect(await ranBelow(() => w.deploy(template))).toEqual(['R~C', 'R~C~D']);
+    expect(display(w)).toBe('hidden-default/two');
+  });
+
+  const produce = (w: World, value: string): void => {
+    w.states.set('Prod', {
+      version: 8,
+      stackName: 'Prod',
+      region: 'us-east-1',
+      resources: { X: { physicalId: 'x', resourceType: 'AWS::SNS::Topic', properties: {} } },
+      outputs: { V: value, 'prod-v': value },
+      lastModified: 1,
+    } as never);
+  };
+  const imported = { 'Fn::ImportValue': 'prod-v' };
+  const output = { 'Fn::GetStackOutput': { StackName: 'Prod', OutputName: 'V' } };
+  it.each<[string, Bag]>([
+    ['an import in a property', { Resources: { T: topic(imported) } }],
+    ['an output of another stack in a property', { Resources: { T: topic(output) } }],
+    [
+      'an import in an output',
+      { Resources: { U: topic('u') }, Outputs: { V: { Value: imported } } },
+    ],
+  ])('%s whose producer records it masked: named, not listed', async (_label, child) => {
+    const w = new World();
+    produce(w, 'one');
+    const template = { Resources: { C: w.nested(child) } };
+    expect(await w.deploy(template)).toBeUndefined();
+    produce(w, '***');
+    const { changed, text } = await w.diff(template);
+    expect(changed).not.toContain('R/C');
+    expect(text).toMatch(cannotTell('C'));
+  });
+
+  it.each([true, false])('a comparison that fails, a masked value passed: %s', async (masked) => {
+    const w = new World();
+    produce(w, 'one');
+    const child = { Parameters: { S }, Resources: { T: topic(imported) } };
+    const template = masked
+      ? passing(w, child)
+      : { Resources: { C: w.nested({ Resources: child.Resources }) } };
+    expect(await w.deploy(template)).toBeUndefined();
+    w.states.delete('Prod');
+    const { changed, text } = await w.diff(template);
+    expect(changed.includes('R/C')).toBe(!masked);
+    expect(cannotTell('C').test(text)).toBe(masked);
+  });
+});
+
+describe('a condition over a secret reference, which the check does not evaluate', () => {
+  const secret = '{{resolve:secretsmanager:s:SecretString:short}}';
+  const inline = { 'Fn::Equals': [secret, 'q7'] };
+  const given = { Parameters: { S: { Type: 'String' } } };
+  const picks = (Conditions: Bag, node: unknown = { 'Fn::If': ['Use', REF, 'off'] }): Bag => ({
+    Conditions,
+    Resources: { T: topic(node) },
+  });
+  it.each<[string, Bag, Bag]>([
+    [
+      'given as a parameter',
+      { ...given, ...picks({ Use: { 'Fn::Equals': [{ Ref: 'S' }, 'q7'] } }) },
+      { S: secret },
+    ],
+    [
+      'given as a parameter and read by Fn::Sub',
+      { ...given, ...picks({ Use: { 'Fn::Equals': [{ 'Fn::Sub': '${S}' }, 'q7'] } }) },
+      { S: secret },
+    ],
+    [
+      'to a SecureString',
+      picks({ Use: { 'Fn::Equals': ['{{resolve:ssm-secure:/secure}}', 'q7'] } }),
+      {},
+    ],
+    [
+      'that another condition names',
+      picks(
+        { Differs: { 'Fn::Not': [{ Condition: 'Use' }] }, Use: inline },
+        { 'Fn::If': ['Differs', 'off', REF] }
+      ),
+      {},
+    ],
+  ])('%s: the child runs, and sends what moved', async (_label, child, passed) => {
+    const w = new World();
+    store.set('/secure', 'q7');
+    const template = { Resources: { C: w.nested(child, passed) } };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(display(w)).toBe('one');
+    store.set('/feed', 'two');
+    expect(await ranBelow(() => w.deploy(template))).toEqual(['R~C']);
+    expect(display(w)).toBe('two');
+  });
+});
+
 describe('a row the check cannot force', () => {
   const reader = { Resources: { T: topic(REF) } };
   const told = 'so this deploy does not run it to send that value';
@@ -598,6 +746,44 @@ describe('a row the check cannot force', () => {
     expect(await ranBelow(() => w.deploy(template, { onNestedStackLeftBehind: left }))).toEqual(['R~Sib']);
     expect(display(w)).toBe('one');
     expect(left).toHaveBeenCalledTimes(1);
+  });
+
+  it('an ordinary row planned for a sibling output that comes out the same is not left behind', async () => {
+    const w = new World();
+    const child = { Parameters: { O: { Type: 'String' } }, Resources: { U: topic('u') } };
+    const sibling = w.nested({ Resources: { K: topic(REF) }, Outputs: { V: { Value: 'fixed' } } });
+    const O = { 'Fn::GetAtt': ['Sib', 'Outputs.V'] };
+    const template = { Resources: { Sib: sibling, C: w.nested(child, { O }) } };
+    expect(await w.deploy(template)).toBeUndefined();
+    store.set('/feed', 'two');
+    const left = vi.fn();
+    expect(await ranBelow(() => w.deploy(template, { onNestedStackLeftBehind: left }))).toEqual(['R~Sib']);
+    expect(logged.all.join('\n')).toContain('Skipping C: no actual changes');
+    expect(logged.all.join('\n')).not.toContain(told);
+    expect(left).not.toHaveBeenCalled();
+  });
+
+  it('an unfinished row that reads a masked value is skipped with a warning and left behind', async () => {
+    const w = new World();
+    const child = { ...reader, Parameters: { S: { Type: 'String' } } };
+    const withS = (S: unknown): Bag => ({ Resources: { A: topic('a'), C: w.nested(child, { S }) } });
+    expect(await w.deploy(withS('x'))).toBeUndefined();
+    store.set('/feed', 'two');
+    w.failing.add('T');
+    const run = { runId: 'run-1', record: () => undefined, flush: async () => undefined };
+    const failed = await w.deploy(withS('y'), { noRollback: true, eventRecorder: run });
+    expect(failed).toBeInstanceOf(Error);
+    const { resources } = w.states.get('R')!;
+    (resources['C']!.properties['Parameters'] as Bag)['S'] = '***';
+    resources['A']!.attributes = { Secret: '***' };
+    const left = vi.fn();
+    const template = withS({ 'Fn::GetAtt': ['A', 'Secret'] });
+    expect(await ranBelow(() => w.deploy(template, { onNestedStackLeftBehind: left }))).toEqual([]);
+    expect(warnings().join('\n')).toContain(
+      'C: an earlier deploy left the update of this nested stack unfinished'
+    );
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(display(w)).toBe('one');
   });
 
   it('a child record that cannot be read counts as moved, a missing one does not', async () => {

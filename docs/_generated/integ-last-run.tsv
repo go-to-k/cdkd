@@ -170,8 +170,8 @@ cross-backend-same-stack-migration	2026-12-15T08:36:31Z	PASS	249	verify.sh	rc ok
 cross-region-concurrent-stacks	2026-11-29T11:22:37Z	PASS	174	verify.sh	rc ok, orph clean; #7208 full sweep
 cross-region-state-bucket	2026-12-26T01:13:46Z	PASS	31	verify.sh	PR 9338 at 221d8274: us-east-1; rc ok, orph clean
 cross-stack-cfn-fallback	2026-12-25T03:29:43Z	PASS	170	verify.sh	rc ok, orph clean; PR #9201
-cross-stack-early-delete-consumer	2026-12-27T13:49:24Z	PASS	336	verify.sh	us-east-2, PR 9498 7b11c18317; rc ok, orph clean
-cross-stack-export-in-use	2026-12-27T13:49:24Z	PASS	287	verify.sh	us-east-2, PR 9498 7b11c18317; rc ok, orph clean
+cross-stack-early-delete-consumer	2026-12-27T14:00:47Z	PASS	336	verify.sh	us-east-2, PR 9498 f1f396feb1; rc ok, orph clean
+cross-stack-export-in-use	2026-12-27T14:00:47Z	PASS	300	verify.sh	us-east-2, PR 9498 f1f396feb1; rc ok, orph clean
 cross-stack-references	2026-12-27T04:36:59Z	PASS	26	standard	PR 9463 at 62b4cf651: deploy+destroy ok, 0 errors, us-west-1 own bucket
 cross-stack-replace-consumer-rollback	2026-12-23T15:54:20Z	PASS	281	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 cross-stack-secret-import	2026-12-27T05:43:48Z	PASS	481	verify.sh	PR 9463 at 501da566c (rebased on #9456): rc ok, orph clean, us-west-2 own bucket
@@ -537,7 +537,7 @@ nested-stack	2026-12-27T09:28:15Z	PASS	80	verify.sh	PR 9475 at fc8471666: rc ok,
 nested-stack-3level	2026-12-26T04:10:34Z	PASS	521	verify.sh	PR 9361: rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
-nested-stack-rollback	2026-12-27T13:49:24Z	PASS	460	verify.sh	us-east-2, PR 9498 7b11c18317; rc ok, orph clean
+nested-stack-rollback	2026-12-27T14:00:47Z	PASS	461	verify.sh	us-east-2, PR 9498 f1f396feb1; rc ok, orph clean
 nested-stack-secret	2026-12-27T08:57:39Z	PASS	260	verify.sh	PR 9475 at 5a9f15e7e (before a move-only fix): rc ok, orph clean, us-west-2 own bucket
 nested-stack-transform	2026-12-23T18:19:29Z	PASS	160	verify.sh	#9050 shared diff walk, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
@@ -741,7 +741,7 @@ sqs-fifo-unnamed	2026-11-29T12:56:49Z	PASS	63	verify.sh	rc ok, orph clean; #7208
 ssm-document-replace	2026-12-23T07:26:49Z	PASS	186	verify.sh	#8987 e0562e542 us-east-1; rc ok, orph clean
 ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
 ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
-ssm-typed-parameter-not-found	2026-12-27T13:49:24Z	PASS	429	verify.sh	us-east-2, PR 9498 7b11c18317; rc ok, orph clean
+ssm-typed-parameter-not-found	2026-12-27T14:00:47Z	PASS	431	verify.sh	us-east-2, PR 9498 f1f396feb1; rc ok, orph clean
 stack-copy-create-tokens	2026-12-24T17:49:11Z	PASS	1863	verify.sh	us-east-1, own bucket, PR #9156, Phase 5c red with the fix reverted; rc ok, orph clean
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0, orph clean

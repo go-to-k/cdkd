@@ -14,6 +14,8 @@ vi.mock('@aws-sdk/client-ssm', async (actual) =>
 );
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
+import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan/classify.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor.js';
 import { aws, resetDoubles } from './_held-reference-doubles.js';
 import { World } from './_held-reference-world.js';
 
@@ -92,5 +94,37 @@ describe('a rollback reverts a nested stack whose own row reads the same before 
     expect(String(error)).toContain('Boom');
     expect(sent(w)).toEqual(['two', 'one']);
     expect(w.states.get('R')!.resources['C']!.deletionPolicy).toBeUndefined();
+  });
+});
+
+describe('an update whose record already reads as before it', () => {
+  const NESTED = 'AWS::CloudFormation::Stack';
+  const before = { TemplateURL: 'u', Parameters: { P: 'one' } };
+  const classify = (resourceType: string, was: unknown, sentProps: unknown): string => {
+    const record = { physicalId: 'c', resourceType, properties: was };
+    const op = {
+      logicalId: 'C',
+      changeType: 'UPDATE',
+      resourceType,
+      physicalId: 'c',
+      wasReplaced: false,
+      previousState: record,
+      properties: sentProps,
+    } as unknown as CompletedOperation;
+    return classifyRollbackOp(op, { C: record } as never, new Set());
+  };
+  it.each<[string, string, unknown, unknown, string]>([
+    ['a nested stack sent the same row', NESTED, before, before, 'revert'],
+    ['another type sent the same properties', 'AWS::SNS::Topic', before, before, 'skip-already-done'],
+    [
+      'a nested stack whose own changed row is reverted',
+      NESTED,
+      before,
+      { ...before, Parameters: { P: 'two' } },
+      'skip-already-done',
+    ],
+    ['a nested stack journaled without properties', NESTED, undefined, undefined, 'skip-already-done'],
+  ])('%s', (_label, type, was, sentProps, expected) => {
+    expect(classify(type, was, sentProps)).toBe(expected);
   });
 });
