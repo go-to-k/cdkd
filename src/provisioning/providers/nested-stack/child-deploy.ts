@@ -113,11 +113,14 @@ export async function runChildDeploy(
     childUnaddressed: undefined,
   };
 
+  // The bag names no NoEcho answer under the needle floor, so the child hides these by name.
+  const hiddenParameters = new Set([
+    ...(handedOnCutParameters(inheritedSecrets) ?? []),
+    ...(passedNoEchoParametersOf(inheritedSecrets) ?? []),
+  ]);
   const outcome = await withChildJournalProbe(childStackName, () =>
     withNestedStackContext(childCtx, () =>
-      withCutParameters(handedOnCutParameters(inheritedSecrets), () =>
-        childEngine.deploy(childStackName, childTemplate)
-      )
+      withCutParameters(hiddenParameters, () => childEngine.deploy(childStackName, childTemplate))
     )
   );
   if ('error' in outcome) throw markStackBoundary(outcome.error, outcome.leftNothing);

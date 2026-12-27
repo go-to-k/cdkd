@@ -14,6 +14,12 @@ class ParamChild extends cdk.NestedStack {
       parameterName: '/cdkd-integ/cr-noecho-nested/param-child/token',
       stringValue: token.valueAsString,
     });
+    // Below every needle floor: only the parameter's name can hide it in the child's log.
+    const code = new cdk.CfnParameter(this, 'ParentCode', { type: 'String' });
+    new ssm.StringParameter(this, 'ParentCodeParam', {
+      parameterName: '/cdkd-integ/cr-noecho-nested/param-child/code',
+      stringValue: cdk.Fn.join('', ['p:', code.valueAsString, '@h']),
+    });
     noEchoLayer(
       this,
       'ParamChildLayer',
@@ -45,9 +51,13 @@ export class ParamParentStack extends cdk.Stack {
       seed,
       noEcho: true,
       nonce: noEchoNonce(),
+      shortCode: true,
     });
     new ParamChild(this, 'ParamChild', {
-      parameters: { ParentToken: tokenCr.getAttString('Value') },
+      parameters: {
+        ParentToken: tokenCr.getAttString('Value'),
+        ParentCode: tokenCr.getAttString('Code'),
+      },
     });
 
     const idCr = valueResource(this, 'IdCr', handler, {

@@ -70,6 +70,7 @@ CHILD_FUNCTION="cdkd-integ-crnoecho-nested-child"
 PRODUCER_FUNCTION="cdkd-integ-crnoecho-nested-producer"
 PARAM_FUNCTION="cdkd-integ-crnoecho-nested-param"
 PARAM_CHILD_TOKEN_PARAM="/cdkd-integ/cr-noecho-nested/param-child/token"
+PARAM_CHILD_CODE_PARAM="/cdkd-integ/cr-noecho-nested/param-child/code"
 PRODUCER_LAYER_ID="ProducerNoEchoLayer"
 PARAM_CHILD_LAYER_ID="ParamChildLayer"
 PRODUCER_LAYER_NAME="cdkd-integ-crnoecho-nested-producer-layer"
@@ -92,6 +93,7 @@ PARAMVALUE_TOKEN="noecho-paramvalue-token-integ"
 # look for the joined spelling, which no other text holds.
 SHORT_TOKEN="q7z"
 SHORT_JOINED="u:${SHORT_TOKEN}@h"
+CHILD_CODE_JOINED="p:${SHORT_TOKEN}@h"
 ID_V1="cr-noecho-nested-id-integ"
 ID_V2="cr-noecho-nested-id-rotated"
 CHILD_PLAIN="plain-child-value-integ"
@@ -151,7 +153,7 @@ cleanup() {
     fi
     for p in "${PARENT_NOECHO_PARAM}" "${PARENT_PLAIN_PARAM}" "${PARENT_STATIC_PARAM}" \
              "${CONSUMER_NOECHO_PARAM}" "${CONSUMER_PLAIN_PARAM}" "${PRODUCER_NOECHO_PARAM}" \
-             "${PARAM_CHILD_TOKEN_PARAM}" "${ID_REF_PARAM}" "${PARAMVALUE_CHILD_PARAM}" \
+             "${PARAM_CHILD_TOKEN_PARAM}" "${PARAM_CHILD_CODE_PARAM}" "${ID_REF_PARAM}" "${PARAMVALUE_CHILD_PARAM}" \
              "${PARAMVALUE_SAME_PARAM}" "${CONSUMER_PARAMVALUE_PARAM}" "${CONSUMER_SHORT_JOIN_PARAM}"; do
       aws ssm delete-parameter --region "${REGION}" --name "${p}" >/dev/null 2>&1
     done
@@ -215,7 +217,7 @@ echo "==> Pre-run cleanup"
 cleanup
 DEPLOY_LOG="$(mktemp)"
 
-TOKENS="${CHILD_TOKEN_V1} ${CHILD_TOKEN_V2} ${PRODUCER_TOKEN} ${PRODUCER_TOKEN_V2} ${PARAM_TOKEN} ${PARAM_TOKEN_V2} ${PARAMVALUE_TOKEN} ${SHORT_JOINED}"
+TOKENS="${CHILD_TOKEN_V1} ${CHILD_TOKEN_V2} ${PRODUCER_TOKEN} ${PRODUCER_TOKEN_V2} ${PARAM_TOKEN} ${PARAM_TOKEN_V2} ${PARAMVALUE_TOKEN} ${SHORT_JOINED} ${CHILD_CODE_JOINED}"
 
 assert_no_tokens() { # assert_no_tokens <what> <text>
   local t n=0
@@ -435,6 +437,8 @@ assert_param_arm() { # assert_param_arm <label> <token> <IdCr physical id>
 
   echo "  -- ${label}: parameter arm, on AWS"
   assert_eq "param-child ParentTokenParam on AWS" "$(ssm_value "${PARAM_CHILD_TOKEN_PARAM}")" "${token}"
+  assert_eq "param-child ParentCodeParam on AWS (a 3-character answer)" \
+    "$(ssm_value "${PARAM_CHILD_CODE_PARAM}")" "${CHILD_CODE_JOINED}"
   assert_eq "param-parent IdRefParam on AWS" "$(ssm_value "${ID_REF_PARAM}")" "${id}"
 
   echo "  -- ${label}: parameter arm, in cdkd state (non-disclosure)"
@@ -444,6 +448,8 @@ assert_param_arm() { # assert_param_arm <label> <token> <IdCr physical id>
     "$(printf '%s' "${parent}" | jq -r '.resources.ParamChild.properties.Parameters.ParentToken // "<absent>"')" "${SECRET_MASK}"
   assert_eq "param-child ParentTokenParam properties.Value" \
     "$(param_state_value "${child}" "${PARAM_CHILD_TOKEN_PARAM}")" "${SECRET_MASK}"
+  assert_eq "param-child ParentCodeParam properties.Value" \
+    "$(param_state_value "${child}" "${PARAM_CHILD_CODE_PARAM}")" "${SECRET_MASK}"
   assert_eq "param-parent IdCr physicalId" \
     "$(printf '%s' "${parent}" | jq -r '.resources.IdCr.physicalId // "<absent>"')" "${id}"
   assert_eq "param-parent IdRefParam properties.Value" \
@@ -591,6 +597,13 @@ if ! grep -qF 'Resolved Fn::Join: u:***@h' "${DEPLOY_LOG}"; then
   fail "Phase 1: no 'Resolved Fn::Join: u:***@h' line — the consumer's ImportedShortJoin was not resolved under --verbose, or its log twin lost the position mask (go-to-k/cdkd#9447)"
 fi
 pass "Phase 1: the 3-character recovery prints masked in its Fn::Join line"
+if ! grep -qF 'Resolved Ref to parameter: ParentCode resolved to ***' "${DEPLOY_LOG}"; then
+  fail "Phase 1: no 'Resolved Ref to parameter: ParentCode resolved to ***' line — the child did not print the read of the short answer, or the wording drifted"
+fi
+if grep -E 'Resolved |Parameter ' "${DEPLOY_LOG}" | grep -qF "${SHORT_TOKEN}"; then
+  fail "Phase 1: a resolver line holds the 3-character NoEcho answer"
+fi
+pass "Phase 1: the child's reads of the 3-character answer print masked"
 assert_layer "Phase 1" "${PRODUCER_KEY}" "${PRODUCER_LAYER_ID}" "${PRODUCER_TOKEN}"
 PRODUCER_LAYER_ARN_1="${LAYER_ARN}"
 assert_layer "Phase 1" "${PARAM_CHILD_KEY}" "${PARAM_CHILD_LAYER_ID}" "${PARAM_TOKEN}"
@@ -778,12 +791,12 @@ done
 pass "all eight state files are gone"
 for p in "${PARENT_NOECHO_PARAM}" "${PARENT_PLAIN_PARAM}" "${PARENT_STATIC_PARAM}" \
          "${CONSUMER_NOECHO_PARAM}" "${CONSUMER_PLAIN_PARAM}" "${PRODUCER_NOECHO_PARAM}" \
-         "${PARAM_CHILD_TOKEN_PARAM}" "${ID_REF_PARAM}" "${PARAMVALUE_CHILD_PARAM}" \
+         "${PARAM_CHILD_TOKEN_PARAM}" "${PARAM_CHILD_CODE_PARAM}" "${ID_REF_PARAM}" "${PARAMVALUE_CHILD_PARAM}" \
          "${PARAMVALUE_SAME_PARAM}" "${CONSUMER_PARAMVALUE_PARAM}"; do
   assert_gone "SSM parameter ${p} still exists after destroy (orphan)" \
     aws ssm get-parameter --region "${REGION}" --name "${p}"
 done
-pass "all eleven SSM parameters are gone"
+pass "all twelve SSM parameters are gone"
 for f in "${CHILD_FUNCTION}" "${PRODUCER_FUNCTION}" "${PARAM_FUNCTION}"; do
   assert_gone "Lambda ${f} still exists after destroy (orphan)" \
     aws lambda get-function --region "${REGION}" --function-name "${f}"

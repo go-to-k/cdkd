@@ -201,11 +201,6 @@ const OPEN_LEAKS: Readonly<Record<string, Leak>> = {
     line: /Invalid request provided|returned FAILED|Lambda function error|Traceback|login failed password=/,
     when: (_source, spelling) => short(spelling) || escaped(spelling),
   },
-  'a short NoEcho answer of a custom resource, read inside a nested stack': {
-    line: /\[IntrinsicFunctionResolver\] Resolved /,
-    when: (source, spelling) =>
-      source === 'custom resource answer' && short(spelling) && !escaped(spelling),
-  },
   'a short secret in the recorded Cloud Control model of a type whose schema is not readable': {
     line: /^\S+\/(state|rollback-journal)\.json\.\S*\.attributes\.(SourceConfiguration\.|Password:)|^Attributes\| +(SourceConfiguration|Password): /,
     when: (_source, spelling, schemaDenied) => schemaDenied && short(spelling),
