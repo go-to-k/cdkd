@@ -316,6 +316,31 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(planned).not.toContain('cdkd deploy');
   });
 
+  it("an older in-place update on a record a later attempt moved surfaces #9440's refusal, not the pre-flight's", async () => {
+    const staleSub: RollbackJournalSegment = {
+      timestamp: 1,
+      reason: 'no-rollback-failure',
+      initialDeploy: false,
+      operations: [
+        {
+          logicalId: 'StaleSub',
+          changeType: 'UPDATE',
+          resourceType: TYPE,
+          provisionedBy: 'sdk',
+          physicalId: 'sub-a',
+          previousState: { ...rec('sub-a'), properties: { DisplayName: 'sub-before' } },
+        },
+      ],
+      supersededLogicalIds: ['StaleReader'],
+    };
+    install([staleSub], STACK, { StaleSub: rec('sub-b'), StaleReader: rec('reader-1', ['StaleSub']) });
+    const error = await runError();
+    expect(error?.name).toBe('PartialFailureError');
+    const lines = [...errored(), ...warned(), ...infoLines()].join('\n');
+    expect(lines).toContain('Cannot revert the in-place update of StaleSub');
+    expect(lines).not.toContain('Not rolling back this journal segment');
+  });
+
   it('--orphan of a reader whose op the run holds: neither the plan nor the run refuses', async () => {
     const tUpdate = {
       logicalId: 'T',

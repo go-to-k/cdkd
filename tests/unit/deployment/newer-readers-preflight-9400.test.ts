@@ -3,7 +3,10 @@
  * through other newer records, which of this segment's ops own them, and which delete a copy.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
-import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
+import {
+  previewNestedChildRevert,
+  printRollbackPlanSegments,
+} from '../../../src/cli/commands/rollback/preview.js';
 import {
   newerReaderHit,
   newerReaderRefusal,
@@ -247,6 +250,55 @@ describe('newerReaderHit: what owns a newer record (#9400)', () => {
     expect(hit([reverseA, revertT(['A', 'B'])], withB, ['T'])).toBeUndefined();
   });
 
+  it('not a skip or a policies restore of a record a later deploy changed since', () => {
+    // The record names T's old copy, but a newer deploy rewrote it to read A's new name.
+    const reversedT = op('T', {
+      physicalId: 't-1',
+      previousState: rec('t-0', ['A']),
+      oldResourceRetained: false,
+    });
+    const rewritten = { A: rec('a-new'), T: rec('t-0', ['A'], { properties: { Ref: 'a-new' } }) };
+    expect(hit([reverseA, reversedT], rewritten, ['T'])).toEqual({ reader: 'T', target: 'A' });
+    const asLeft = { A: rec('a-new'), T: rec('t-0', ['A']) };
+    expect(hit([reverseA, reversedT], asLeft, ['T'])).toBeUndefined();
+  });
+
+  it('an --orphan reader whose dependency this segment changes in place, not drops', () => {
+    const held = new Map([['T', new Set(['A'])]]);
+    const GROUP = 'AWS::IAM::Group';
+    const groupPath = op('A', {
+      resourceType: GROUP,
+      physicalId: 'g-1',
+      previousState: rec('g-1', [], { resourceType: GROUP, properties: { Path: '/old/' } }),
+    });
+    const groupState = {
+      A: rec('g-1', [], { resourceType: GROUP, properties: { Path: '/new/' } }),
+      T: rec('t-new', ['A']),
+    };
+    expect(hit([groupPath], groupState, ['T'], [], new Map(), ['T'], held)).toEqual({
+      reader: 'T',
+      target: 'A',
+    });
+    const DB = 'AWS::RDS::DBInstance';
+    const port = op('A', {
+      resourceType: DB,
+      physicalId: 'db-1',
+      previousState: rec('db-1', [], { resourceType: DB, properties: { Port: '5432' } }),
+    });
+    const dbState = {
+      A: rec('db-1', [], {
+        resourceType: DB,
+        properties: { Port: '5433' },
+        attributes: { 'Endpoint.Port': '5433' },
+      }),
+      T: rec('t-new', ['A']),
+    };
+    expect(hit([port], dbState, ['T'], [], new Map(), ['T'], held)).toEqual({
+      reader: 'T',
+      target: 'A',
+    });
+  });
+
   it('an --orphan id is no newer reader only while this run holds what it reads', () => {
     const state = { A: rec('a-new'), T: rec('t-new', ['A']) };
     const held = new Map([['T', new Set(['A'])]]);
@@ -293,12 +345,36 @@ describe('newerReaderHit: what owns a newer record (#9400)', () => {
   });
 });
 
+describe('newerReaderHit: verdicts that leave AWS as it is, or refuse on their own (#9400)', () => {
+  const t = { T: rec('t-new', ['A']) };
+
+  it("an --orphan op: the orphaned resource stays as it is", () => {
+    const state = { N: rec('n-1', ['T']), T: rec('t-1') };
+    expect(hit([inPlace('T', 't-1')], state, ['N'], [], new Map(), ['T'])).toBeUndefined();
+  });
+
+  it('a CREATE under DeletionPolicy Retain, and a recorded delete', () => {
+    const createA = op('A', { changeType: 'CREATE', physicalId: 'a-1' });
+    const retained = { A: rec('a-1', [], { deletionPolicy: 'Retain' }), ...t };
+    expect(hit([createA], retained, ['T'])).toBeUndefined();
+    const deletedA = op('A', { changeType: 'DELETE', physicalId: 'a-1', previousState: rec('a-1') });
+    expect(hit([deletedA], { A: rec('a-1'), ...t }, ['T'])).toBeUndefined();
+  });
+
+  it('a stale in-place update and an unroutable reversal, which refuse with their own errors', () => {
+    const stale = inPlace('A', 'a-1');
+    expect(hit([stale], { A: rec('a-9'), ...t }, ['T'])).toBeUndefined();
+    const unroutable = { ...reverseA, previousResourceType: 'AWS::SQS::Queue' } as CompletedOperation;
+    expect(hit([unroutable], { A: rec('a-new'), ...t }, ['T'])).toBeUndefined();
+  });
+});
+
 describe('newerReaderRefusal (#9400)', () => {
   it('names the reader, the target and the way out, top-level or nested', () => {
     const top = newerReaderRefusal({ reader: 'T', target: 'A' }, 'S', false);
     expect((top as { code?: string }).code).toBe(ROLLBACK_SEGMENT_READ_BY_NEWER);
     expect(top.message).toContain('Not rolling back this journal segment: T,');
-    expect(top.message).toContain('depends on A,');
+    expect(top.message).toContain("depends on A, which this segment's rollback would change");
     expect(top.message).toContain('Run `cdkd deploy S`');
     const nested = newerReaderRefusal({ reader: 'T', target: 'A' }, 'P~C', true);
     expect(nested.message).toContain('Re-deploy the top-level stack');
@@ -489,6 +565,99 @@ describe("a nested child's plan shares its moves across parent segments, as its 
     await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r2', false, new Map(), shared);
     expect((await plan(shared)).join('\n')).not.toContain('REFUSED');
     expect((await plan()).join('\n')).toContain('REFUSED');
+  });
+});
+
+describe("the parent's plan hands each child's moves from one parent segment to the next (#9400)", () => {
+  for (const newerRow of ['completed', 'failed'] as const)
+  it(`an older parent run's child plan reads a move a newer parent run's child segment carried (${newerRow} row)`, async () => {
+    const childSeg = (runId: string, operations: unknown[], extra: Record<string, unknown> = {}) => ({
+      runId,
+      timestamp: 1,
+      reason: 'nested-pending-parent',
+      initialDeploy: false,
+      operations,
+      ...extra,
+    });
+    const sameModuloMove = op('T', {
+      physicalId: 't-1',
+      previousState: rec('t-0', ['A', 'X'], { properties: { Ref: 'x-old' } }),
+      oldResourceRetained: false,
+    });
+    const STACK_TYPE = 'AWS::CloudFormation::Stack';
+    const stackRec = (url: string) =>
+      rec('child-arn', [], { resourceType: STACK_TYPE, properties: { TemplateURL: url } });
+    const row = (from: string, to: string) =>
+      op('Child', {
+        resourceType: STACK_TYPE,
+        physicalId: 'child-arn',
+        properties: { TemplateURL: to },
+        previousState: stackRec(from),
+      });
+    const parentSeg = (runId: string, operations: unknown[], extra: Record<string, unknown> = {}) => ({
+      runId,
+      timestamp: 1,
+      reason: 'no-rollback-failure',
+      initialDeploy: false,
+      operations,
+      ...extra,
+    });
+    const failedRow = {
+      logicalId: 'Child',
+      changeType: 'UPDATE',
+      resourceType: STACK_TYPE,
+      physicalId: 'child-arn',
+      previousState: stackRec('x'),
+      attemptedProperties: { TemplateURL: 'y' },
+    };
+    const newer =
+      newerRow === 'completed'
+        ? parentSeg('r2', [row('x', 'y')])
+        : parentSeg('r2', [], { failedOperations: [failedRow] });
+    const info: string[] = [];
+    await printRollbackPlanSegments({
+      journal: {
+        journalVersion: 1,
+        stackName: 'P',
+        region: 'us-east-1',
+        segments: [parentSeg('r1', [row('w', 'x')]), newer],
+      },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: { revertFailed: true },
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { Child: stackRec('y') },
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: {
+        stateBackend: {
+          getState: vi.fn(async () => ({
+            state: {
+              version: 10,
+              stackName: 'P~Child',
+              region: 'us-east-1',
+              resources: {
+                A: rec('a-new'),
+                X: rec('x-moved'),
+                T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' } }),
+              },
+              outputs: {},
+              lastModified: 0,
+            },
+          })),
+          loadRollbackJournal: vi.fn().mockResolvedValue({
+            segments: [
+              childSeg('r1', [reverseA, sameModuloMove]),
+              childSeg('r0', [op('T', { changeType: 'CREATE', physicalId: 't-new' })]),
+              childSeg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } } }),
+            ],
+          }),
+        },
+      },
+      stackName: 'P',
+      orphanLogicalIds: new Set(),
+    } as never);
+    expect(info.filter((line) => line.includes('replays its own journal'))).toHaveLength(2);
+    expect(info.join('\n')).not.toContain('REFUSED');
   });
 });
 

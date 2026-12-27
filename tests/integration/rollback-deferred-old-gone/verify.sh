@@ -552,7 +552,7 @@ printf '%s\n' "${SRB_OUT}"
 SRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${SRB_OUT}" | tr '\n' ' ' | tr -s ' ')
 grep -qF "keeping created Reader (${READER_NAME}): Listed, whose other copy state keeps for the next deploy to delete, still uses it" <<<"${SRB_FLAT}" ||
   { echo "FAIL: premise: the newer segment's replay did not keep Reader for the listed copy (rc=${SRB_RC})" >&2; exit 1; }
-grep -qF "Not rolling back this journal segment: Reader, which a newer deploy wrote and its rollback left in state, depends on ReadRole," <<<"${SRB_FLAT}" ||
+grep -qF "Not rolling back this journal segment: Reader, which a newer deploy wrote and its rollback left in state, depends on ReadRole, which this segment's rollback would change" <<<"${SRB_FLAT}" ||
   { echo "FAIL: the older segment was not refused although the kept Reader names ReadRole (issue #9400)" >&2; exit 1; }
 if grep -qF -- "deleting old ReadRole" <<<"${SRB_FLAT}" || grep -qF "Reversing replacement of ReadRole" <<<"${SRB_FLAT}"; then
   echo "FAIL: the refused segment still acted on ReadRole (issue #9400)" >&2

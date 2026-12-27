@@ -24,7 +24,8 @@
    the newer copy) are walked
    through their records' dependencies, continuing only through other such
    records; if an edge reaches an id this segment's rollback acts on at all
-   (any verdict but a skip: a revert changes what a reader reads as surely as a
+   (any verdict that changes AWS -- not a skip, an orphan or a refusal, which
+   raises its own error: a revert changes what a reader reads as surely as a
    delete; verdicts read as the run reads them), the segment is
    refused: nothing runs, the journal is kept, and the run stops
    (newer-readers-preflight.ts `newerReaderHit`, called by
@@ -32,7 +33,7 @@
    in S1, so no verdict owns it.
 
    History (Init): S1 (older) holds A's op, whose verdict is a delete-first
-   reversal, an in-place revert, or a skip; S2 (newer) holds T's op.  T and A
+   reversal, an in-place revert, or a non-act (a skip, orphan or refusal); S2 (newer) holds T's op.  T and A
    are live and in state, A as the newer deploy left it (aIntact).
 
      StepT    S2's replay of T: leaves T on its deploy's copy (kept for a

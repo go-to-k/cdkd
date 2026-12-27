@@ -3,13 +3,18 @@ import { markNonRetryable } from '../retryable-errors.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
-import { classifyRollbackOp } from './plan.js';
+import { classifyRollbackOp, deepEqual } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
 import { shownLogicalId } from './messages.js';
 import { withRevisionReaderProperties, type RevisionMoves } from './revision-readers.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import { classifyFailedOp } from './plan/failed-ops.js';
-import type { CompletedOperation, FailedOperation } from './types.js';
+import type {
+  CompletedOperation,
+  FailedOpActionKind,
+  FailedOperation,
+  RollbackActionKind,
+} from './types.js';
 
 export const ROLLBACK_SEGMENT_READ_BY_NEWER = 'ROLLBACK_SEGMENT_READ_BY_NEWER';
 
@@ -23,8 +28,40 @@ const OWNING_VERDICTS: ReadonlySet<string> = new Set([
   'skip-already-done',
 ]);
 
-/** Any act but a skip can change what a newer reader reads: its copy, id, attributes or revision. */
-const acts = (verdict: string): boolean => !verdict.startsWith('skip-');
+/**
+ * What each verdict does to the record's resource. `drop` moves off a copy (a delete or a
+ * reversal), which an `--orphan` hold keeps; `change` alters it in place, which no hold stops.
+ * An orphan, a skip or an unrecoverable delete leaves AWS as it is; a refusal raises its own error.
+ */
+type Act = 'drop' | 'change' | 'none';
+const ACT: Readonly<Record<RollbackActionKind | FailedOpActionKind, Act>> = {
+  delete: 'drop',
+  'delete-with-final-snapshot': 'drop',
+  'orphan-retain': 'none',
+  'orphan-flag': 'none',
+  revert: 'change',
+  'restore-policies': 'change',
+  'reverse-replacement': 'drop',
+  'reverse-replacement-readopt': 'drop',
+  'skip-already-done': 'none',
+  'skip-mismatch': 'none',
+  'skip-absent': 'none',
+  'refuse-replacement-routing': 'none',
+  'refuse-stale-update': 'none',
+  'unrecoverable-delete': 'none',
+  'revert-failed-update': 'change',
+  'delete-failed-create': 'drop',
+  'delete-failed-create-with-final-snapshot': 'drop',
+  'orphan-failed-create-retain': 'none',
+  'skip-failed-unknown': 'none',
+  'skip-failed-noop': 'none',
+  'skip-failed-replaced-deleted': 'none',
+  'recreate-failed-replaced-deleted': 'drop',
+  'skip-failed-superseded': 'none',
+  'skip-failed-mismatch': 'none',
+  'skip-failed-absent': 'none',
+  'skip-failed-type-change': 'none',
+};
 
 export interface NewerReaderHit {
   /** The record a newer segment's deploy wrote. */
@@ -57,33 +94,49 @@ export function newerReaderHit(args: {
   const view = replayRunView(args.moves, () => []);
   const operations = replayRunOperations(args.operations, stateResources, view);
   const orphans = new Set(args.orphanLogicalIds);
-  const verdictOf = (op: CompletedOperation): string =>
+  const verdictOf = (op: CompletedOperation): RollbackActionKind =>
     classifyRollbackOp(withRevisionReaderProperties(op, args.moves), stateResources, orphans, view);
   const owned = (id: string): boolean =>
     operations.some((op) => {
       if (op.logicalId !== id) return false;
       const verdict = verdictOf(op);
       if (!OWNING_VERDICTS.has(verdict)) return false;
+      if (verdict === 'revert') {
+        return !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep));
+      }
+      // Only a record still as this segment leaves it: a later deploy may have changed it since.
+      const current = stateResources[id];
       return (
-        verdict !== 'revert' ||
-        !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep))
+        current !== undefined &&
+        op.previousState !== undefined &&
+        deepEqual(
+          view.withMoves(current),
+          view.withMoves({ ...current, properties: op.previousState.properties })
+        )
       );
     });
-  const acting = new Set([
-    ...operations.filter((op) => acts(verdictOf(op))).map((op) => op.logicalId),
-    ...args.failedOperations
-      .filter((op) => acts(classifyFailedOp(op, stateResources, args.failedOperations, args.moves)))
-      .map((op) => op.logicalId),
-  ]);
+  const acting = new Map<string, Exclude<Act, 'none'>>();
+  const note = (id: string, act: Act) => {
+    if (act !== 'none') acting.set(id, acting.get(id) === 'change' ? 'change' : act);
+  };
+  for (const op of operations) note(op.logicalId, ACT[verdictOf(op)]);
+  for (const op of args.failedOperations) {
+    note(
+      op.logicalId,
+      ACT[classifyFailedOp(op, stateResources, args.failedOperations, args.moves)]
+    );
+  }
   if (acting.size === 0) return undefined;
-  // An `--orphan` reader is left out only while this run's replays hold everything it reads here.
+  // `orphanReaders` keeps a copy from being dropped, never from a change: an `--orphan` reader is
+  // left out only while every act on what it reads here is a drop the run holds.
   const heldForOrphan = (id: string): boolean => {
     const held = args.orphanedReaders?.get(id);
     return (
       held !== undefined &&
-      stringDependencies(stateResources[id]?.dependencies).every(
-        (dep) => !acting.has(dep) || held.has(dep)
-      )
+      stringDependencies(stateResources[id]?.dependencies).every((dep) => {
+        const act = acting.get(dep);
+        return act === undefined || (act === 'drop' && held.has(dep));
+      })
     );
   };
   // Only through records a newer deploy wrote and this segment leaves: any other record is the
