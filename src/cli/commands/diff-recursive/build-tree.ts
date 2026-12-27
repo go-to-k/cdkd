@@ -121,6 +121,10 @@ import {
   healerUnderRecordPrintingBag,
 } from './child-parameters.js';
 import { collectCcApiRoutes } from './routes.js';
+import {
+  cutParametersFedBy,
+  withCutParameters,
+} from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 import type { UnsettledSuspectReader } from './unsettled-suspects.js';
 import { childPreflight, childRowRunsEngine } from './node-refusals.js';
 import { nestedTemplatesUnder, templatesMayWriteSsm, type MayWriteSsm } from './run-written-ssm.js';
@@ -795,9 +799,13 @@ export async function buildDiffTree(args: {
           inheritedMixedSecretTagKeys: childMixedSecretTagKeys,
         }),
       });
-    const childNode = await (hasMaskableValues(childDerivedNames)
-      ? withPrintingSecrets(childDerivedNames, buildChild)
-      : buildChild());
+    const childNode = await withCutParameters(
+      cutParametersFedBy(resource.Properties?.['Parameters']),
+      () =>
+        hasMaskableValues(childDerivedNames)
+          ? withPrintingSecrets(childDerivedNames, buildChild)
+          : buildChild()
+    );
     childNodes.set(logicalId, childNode);
     if (childNode.settledOutput) stackDiff.noteNestedOutputs(logicalId, childNode.settledOutput);
   }

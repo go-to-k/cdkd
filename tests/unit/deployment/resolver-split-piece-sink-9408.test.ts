@@ -69,6 +69,9 @@ const { subFloorDisplayTainted } = await import(
 const { markCutSecretParameter } = await import(
   '../../../src/deployment/secret-redaction/nested-stack/parameter-tables.js'
 );
+const { handedOnCutParameters, withCutParameters } = await import(
+  '../../../src/deployment/secret-redaction/cut-parameter-scope.js'
+);
 
 /** Pairs of the same length and `-` position, no character shared within a pair. */
 const VALUE_PAIRS: Record<string, readonly [string, string]> = {
@@ -217,8 +220,8 @@ const bound = (handed: unknown): unknown => {
 
 /**
  * Parent -> child `P` -> grandchild `G`, each child engine handed `inheritedSecrets` only when
- * `carriesInheritedRedaction` holds, as `child-deploy.ts` does. A grandchild whose handing row reads
- * no secret of its own gets no bag: go-to-k/cdkd#9418.
+ * `carriesInheritedRedaction` holds, and run under its row's cut names, as `child-deploy.ts` does.
+ * The child's row reads no secret of its own, so the grandchild gets no bag (go-to-k/cdkd#9418).
  */
 async function runNested(
   resolver: InstanceType<typeof IntrinsicFunctionResolver>,
@@ -251,24 +254,23 @@ async function runNested(
       recordedSecretValues: bag,
     };
   };
-  const child = engine(parentBag, { P: bound(handed), G: 'x' });
-  for (const read of READS('P')) await resolver.resolve(read, child as never);
-  for (const handOn of HAND_ONS) {
-    const source = { Parameters: { G: handOn } };
-    const resource = engine(parentBag, child.parameters);
-    const resolved = (await resolver.resolve(source, resource as never)) as {
-      Parameters: { G: unknown };
-    };
-    // The child's row also reads a secret of its own, so its bag is handed on: a cut mark alone
-    // never is (go-to-k/cdkd#9408 keeps persisted state as it was).
-    resource.recordedSecretValues.set('own-child-secret', '{{resolve:ssm-secure:/own}}');
-    recordNestedStackParameterExpressions(resource.recordedSecretValues, STACK, resolved, source);
-    const grandchild = engine(resource.recordedSecretValues, {
-      P: 'x',
-      G: bound(resolved.Parameters.G),
-    });
-    for (const read of READS('G')) await resolver.resolve(read, grandchild as never);
-  }
+  await withCutParameters(handedOnCutParameters(parentBag), async () => {
+    const child = engine(parentBag, { P: bound(handed), G: 'x' });
+    for (const read of READS('P')) await resolver.resolve(read, child as never);
+    for (const handOn of HAND_ONS) {
+      const source = { Parameters: { G: handOn } };
+      const resource = engine(parentBag, child.parameters);
+      const resolved = (await resolver.resolve(source, resource as never)) as {
+        Parameters: { G: unknown };
+      };
+      recordNestedStackParameterExpressions(resource.recordedSecretValues, STACK, resolved, source);
+      const rowBag = resource.recordedSecretValues;
+      await withCutParameters(handedOnCutParameters(rowBag), async () => {
+        const grandchild = engine(rowBag, { P: 'x', G: bound(resolved.Parameters.G) });
+        for (const read of READS('G')) await resolver.resolve(read, grandchild as never);
+      });
+    }
+  });
   return handed;
 }
 
@@ -468,5 +470,14 @@ describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
     markCutSecretParameter(inherited, 'P');
     expect(subFloorDisplayTainted(CHILD, { P: 'Q', G: 'x' }, inherited)).toEqual(new Set(['P']));
     expect(subFloorDisplayTainted(CHILD, { P: 'Q', G: 'x' }, new Map())).toEqual(new Set());
+  });
+
+  it('the deploy change preview masks a parameter its stack runs under as cut, with no bag', () => {
+    expect(
+      withCutParameters(new Set(['G']), () =>
+        subFloorDisplayTainted(CHILD, { P: 'Q', G: 'x' }, undefined)
+      )
+    ).toEqual(new Set(['G']));
+    expect(subFloorDisplayTainted(CHILD, { P: 'Q', G: 'x' }, undefined)).toEqual(new Set());
   });
 });

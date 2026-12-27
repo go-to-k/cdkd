@@ -29,6 +29,27 @@ class SplitChild extends cdk.NestedStack {
       type: 'String',
       value: charIn.valueAsString,
     });
+    // go-to-k/cdkd#9418: the child hands that character on to a nested stack of its own.
+    new CharGrandchild(this, 'CharGrandchild', { parameters: { GrandIn: charIn.valueAsString } });
+  }
+}
+
+class CharGrandchild extends cdk.NestedStack {
+  constructor(scope: Construct, id: string, props: cdk.NestedStackProps) {
+    super(scope, id, props);
+    // Pinned so the grandchild's cdkd state key is `<parent>~SplitChild~CharGrandchild`.
+    (this.nestedStackResource as cdk.CfnResource).overrideLogicalId('CharGrandchild');
+    const grandIn = new cdk.CfnParameter(this, 'GrandIn', { type: 'String' });
+    grandIn.overrideLogicalId('GrandIn');
+    const cut = new cdk.CfnCondition(this, 'GrandInCut', {
+      expression: cdk.Fn.conditionEquals(grandIn.valueAsString, 'none'),
+    });
+    cut.overrideLogicalId('GrandInCut');
+    new ssm.CfnParameter(this, 'CharGrandConsumer', {
+      name: `cdkd-test-noecho-chargrand-${cdk.Stack.of(this).account}`,
+      type: 'String',
+      value: grandIn.valueAsString,
+    });
   }
 }
 

@@ -73,6 +73,7 @@ export CDKD_TEST_NOECHO_SPLIT_TOKEN="${SPLIT_A},${SPLIT_B}"
 CHAR_TOKEN="qzx7"
 export CDKD_TEST_NOECHO_CHAR_TOKEN="${CHAR_TOKEN}"
 CHAR_CHILD_NAME="cdkd-test-noecho-charchild-${ACCOUNT_ID}"
+CHAR_GRAND_NAME="cdkd-test-noecho-chargrand-${ACCOUNT_ID}"
 CHAR_GATED_NAME="cdkd-test-noecho-chargated-${ACCOUNT_ID}"
 # A lookup keyed by a NoEcho value, and a Cidr count cut from one by `-`.
 LOOKUP_KEY="lookupkey17"
@@ -94,6 +95,9 @@ SPLIT_CHILD_NAME="cdkd-test-noecho-splitchild-${ACCOUNT_ID}"
 CHILD_STACK="${STACK}~SplitChild"
 CHILD_STATE_KEY="cdkd/${CHILD_STACK}/${REGION}/state.json"
 CHILD_PREFIX="$(s3_stack_prefix "${CHILD_STACK}" "${REGION}")"
+GRAND_STACK="${CHILD_STACK}~CharGrandchild"
+GRAND_STATE_KEY="cdkd/${GRAND_STACK}/${REGION}/state.json"
+GRAND_PREFIX="$(s3_stack_prefix "${GRAND_STACK}" "${REGION}")"
 # The 28-character final-snapshot base must end inside the value's random part, or a whole-value
 # needle still matches it.
 SNAP_GROUP_ID="rg-${TOKEN}"
@@ -237,7 +241,7 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GATED_NAME}" "${LOOKUP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GRAND_NAME}" "${CHAR_GATED_NAME}" "${LOOKUP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   failing_queue_url=$(aws sqs get-queue-url --queue-name "cdkd-test-noecho-failing-${ACCOUNT_ID:-}" \
     --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
   if [ -n "${failing_queue_url}" ]; then
@@ -313,6 +317,11 @@ cleanup() {
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${CHILD_STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_PREFIX:-}" noncurrent || true
+    if [ "${destroy_rc}" -eq 0 ]; then
+      aws s3 rm "s3://${STATE_BUCKET}/${GRAND_STATE_KEY}" >/dev/null 2>&1 || true
+    fi
+    aws s3 rm "s3://${STATE_BUCKET}/cdkd/${GRAND_STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${GRAND_PREFIX:-}" noncurrent || true
     if [ "${va_destroy_rc:-1}" -eq 0 ]; then
       aws s3 rm "s3://${STATE_BUCKET}/${VA_STATE_KEY:-}" >/dev/null 2>&1 || true
     fi
@@ -818,6 +827,70 @@ if [ "${CHAR_CHILD_VALUE}" != "${CHAR_TOKEN:0:1}" ]; then
 fi
 assert_gone "NoEchoCharGated was created although NoEchoCharCut is false (go-to-k/cdkd#9408)" \
   aws ssm get-parameter --name "${CHAR_GATED_NAME}" --region "${REGION}"
+# go-to-k/cdkd#9418: SplitChild hands CharIn on to CharGrandchild, whose row reads no secret of its own.
+assert_cut_char_masked() { # assert_cut_char_masked <label> <log text>
+  local label="$1" text="$2" param line
+  for param in CharIn GrandIn; do
+    line=$(grep -m1 -F "Resolved Ref to parameter: ${param} resolved to" <<< "${text}" || true)
+    if [ -z "${line}" ]; then
+      echo "FAIL: premise: ${label} carries no 'Resolved Ref to parameter: ${param}' line -- that stack's character arm did not run" >&2
+      exit 1
+    fi
+    if [[ "${line}" != *"Resolved Ref to parameter: ${param} resolved to ***" ]]; then
+      echo "FAIL: ${label}: the 'Resolved Ref to parameter: ${param}' line does not print the mask for the character cut from a NoEcho value (go-to-k/cdkd#9418)" >&2
+      exit 1
+    fi
+  done
+  if ! grep -qF 'Resolved Fn::Equals:' <<< "${text}"; then
+    echo "FAIL: premise: ${label} carries no 'Resolved Fn::Equals:' line -- no condition over the character was evaluated" >&2
+    exit 1
+  fi
+  local char
+  for char in q z x 7; do
+    if grep -E 'Resolved (Ref to parameter|Fn::(Select|Equals)):' <<< "${text}" | grep -qF -- "\"${char}\""; then
+      echo "FAIL: ${label}: a resolver line prints the character \"${char}\" cut from the NoEcho value (go-to-k/cdkd#9418)" >&2
+      exit 1
+    fi
+    if grep -qE "Resolved Ref to parameter: (CharIn|GrandIn) resolved to ${char}\$" <<< "${text}"; then
+      echo "FAIL: ${label}: a 'Resolved Ref to parameter' line prints the character ${char} cut from the NoEcho value (go-to-k/cdkd#9418)" >&2
+      exit 1
+    fi
+  done
+}
+GRAND_SHAPE=$(jq -r '
+  (.Resources.CharGrandchild.Type == "AWS::CloudFormation::Stack")
+  and (.Resources.CharGrandchild.Properties.Parameters == {"GrandIn": {"Ref": "CharIn"}})
+' "cdk.out/${SPLIT_CHILD_TEMPLATE:-<absent>}" 2>/dev/null || echo "unparsable")
+if [ "${GRAND_SHAPE}" != "true" ]; then
+  echo "FAIL: premise: SplitChild does not hand CharIn on to CharGrandchild's GrandIn as a plain Ref (got ${GRAND_SHAPE})" >&2
+  exit 1
+fi
+assert_cut_char_masked "the Phase 1 deploy --verbose log" "${DEPLOY_OUT_P1}"
+CHAR_GRAND_VALUE=$(aws ssm get-parameter --name "${CHAR_GRAND_NAME}" --region "${REGION}" \
+  --query 'Parameter.Value' --output text)
+if [ "${CHAR_GRAND_VALUE}" != "${CHAR_TOKEN:0:1}" ]; then
+  echo "FAIL: ${CHAR_GRAND_NAME} does not hold the first character -- the value AWS received was altered (go-to-k/cdkd#9418)" >&2
+  exit 1
+fi
+echo "==> Phase 1: cdkd diff --recursive --verbose and cdkd scrub --dry-run --verbose over the grandchild (go-to-k/cdkd#9418)"
+set +e
+DIFF_OUT_P1G=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --recursive --verbose 2>&1)
+DIFF_RC_P1G=$?
+SCRUB_OUT_P1G=$(env -u CDKD_TEST_NOECHO_REJECT -u CDKD_TEST_NOECHO_RENAME node "${LOCAL_DIST}" scrub "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --dry-run --verbose 2>&1)
+SCRUB_RC_P1G=$?
+set -e
+if [ "${DIFF_RC_P1G}" -ne 0 ]; then
+  echo "FAIL: 'cdkd diff --recursive --verbose' exited ${DIFF_RC_P1G}, not 0" >&2
+  exit 1
+fi
+if [ "${SCRUB_RC_P1G}" -ne 0 ]; then
+  echo "FAIL: 'cdkd scrub --dry-run --verbose' exited ${SCRUB_RC_P1G}, not 0" >&2
+  exit 1
+fi
+assert_cut_char_masked "the 'cdkd diff --recursive --verbose' output" "${DIFF_OUT_P1G}"
+assert_cut_char_masked "the 'cdkd scrub --dry-run --verbose' output" "${SCRUB_OUT_P1G}"
 echo "    OK: no line prints a character cut from the NoEcho value, and AWS holds the real one"
 echo "==> Phase 1: results looked up or computed from a NoEcho value (go-to-k/cdkd#9419)"
 LOOKUP_SHAPE=$(jq -r --arg key "${LOOKUP_KEY}" --arg count "${COUNT_TOKEN}" '
@@ -2241,6 +2314,10 @@ assert_gone "SSM parameter '${LOOKUP_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${LOOKUP_NAME}" --region "${REGION}"
 assert_gone "child state file s3://${STATE_BUCKET}/${CHILD_STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
+assert_gone "SSM parameter '${CHAR_GRAND_NAME}' still exists after destroy" \
+  aws ssm get-parameter --name "${CHAR_GRAND_NAME}" --region "${REGION}"
+assert_gone "grandchild state file s3://${STATE_BUCKET}/${GRAND_STATE_KEY} still exists after destroy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${GRAND_STATE_KEY}"
 assert_gone "SNS topic NoEchoRenamed still exists after destroy" \
   aws sns get-topic-attributes --topic-arn "${RENAME_OLD_ARN}" --region "${REGION}"
 assert_gone "the value-named SNS topic exists after destroy" \
@@ -2260,6 +2337,8 @@ s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "noecho-parameter-masking state teardown"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${CHILD_PREFIX}" "noecho-parameter-masking SplitChild state teardown"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${GRAND_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${GRAND_PREFIX}" "noecho-parameter-masking CharGrandchild state teardown"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${VA_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${VA_PREFIX}" "noecho-parameter-masking value-arm state teardown"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${CV_PREFIX}" all || true

@@ -9,6 +9,7 @@ import {
 import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
 import { readsNoEchoSource } from '../secret-redaction/noecho-leaves.js';
 import { holdsCutOrComputation, noteSecretCut } from '../secret-redaction/holds-split.js';
+import { cutParametersInScope } from '../secret-redaction/cut-parameter-scope.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { boundPrintingBags } from '../resource-secrets-scope.js';
 import {
@@ -52,7 +53,10 @@ export function parameterDisplayTainted(
 ): boolean {
   const inherited = context?.inheritedSecrets;
   // By name, before the value: a coerced `Number` holds no text.
-  if (inherited !== undefined && cutSecretParameters.get(inherited)?.has(name) === true) {
+  if (
+    (inherited !== undefined && cutSecretParameters.get(inherited)?.has(name) === true) ||
+    cutParametersInScope().has(name)
+  ) {
     return true;
   }
   const leaves = stringLeaves(value);

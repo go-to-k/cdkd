@@ -35,7 +35,6 @@ import {
   NESTED_STACK_RESOURCE_TYPE,
   UNFRAMED_SPELLING,
   carriesSubFloorEvidence,
-  cutSecretParameters,
   markAttributionRefusedParameter,
   markCutSecretParameter,
   nestedStackParameterExpressions,
@@ -43,7 +42,7 @@ import {
 } from './parameter-tables.js';
 import { inheritedRenderedSpan } from './inherited-parameters.js';
 import { recordNestedStackRowTagSpellings } from './row-tag-spellings.js';
-import { holdsSecretCut } from '../holds-split.js';
+import { feedsCutSecret } from '../cut-parameter-scope.js';
 
 /**
  * Expressions come from positioning the parent's source: the plaintext-keyed map collapses
@@ -319,32 +318,6 @@ function substitutionSpelling(
   return spelled === undefined || isMaskLeaf(spelled) || spelled === resolvedValue
     ? undefined
     : spelled;
-}
-
-/** Cut from a secret by `Fn::Split`, or reading a parameter that was. */
-function feedsCutSecret(sourceLeaf: object, secrets: RecordedSecretValues): boolean {
-  if (holdsSecretCut(sourceLeaf)) return true;
-  const cut = cutSecretParameters.get(secrets);
-  if (cut === undefined || cut.size === 0) return false;
-  const reads = (node: unknown, depth: number): boolean => {
-    if (depth > 64) return true;
-    if (Array.isArray(node)) return node.some((item) => reads(item, depth + 1));
-    if (!isPlainObject(node)) return false;
-    return Object.entries(node).some(([key, inner]) => {
-      if (key === 'Ref' && typeof inner === 'string' && cut.has(inner)) return true;
-      if (key === 'Fn::Sub') {
-        const text =
-          typeof inner === 'string' ? inner : Array.isArray(inner) ? inner[0] : undefined;
-        if (typeof text === 'string') {
-          for (const match of text.matchAll(/\$\{([^}!][^}]*)\}/g)) {
-            if (cut.has(match[1]!.split('.')[0]!)) return true;
-          }
-        }
-      }
-      return reads(inner, depth + 1);
-    });
-  };
-  return reads(sourceLeaf, 0);
 }
 
 function holdsConsumedSubFloorSecret(
