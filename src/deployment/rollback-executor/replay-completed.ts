@@ -748,7 +748,18 @@ export async function replayRollbackUnbound(
       continue;
     }
     if (part === 'recreate') {
-      if (!renamedReverseReplacement(op, stateResources, orphanLogicalIds, pendingNewIds)) continue;
+      if (
+        !renamedReverseReplacement(
+          op,
+          stateResources,
+          orphanLogicalIds,
+          pendingNewIds,
+          undefined,
+          movedView
+        )
+      ) {
+        continue;
+      }
       recreatedAhead.add(op);
       const newId = stateResources[op.logicalId]?.physicalId;
       let postponed = false;

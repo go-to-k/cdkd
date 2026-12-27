@@ -156,7 +156,8 @@ export function replaySteps(
     base,
     stateResources,
     orphanLogicalIds,
-    (op) => renamedReverseReplacement(op, stateResources, orphanLogicalIds, new Set(), releasing),
+    (op) =>
+      renamedReverseReplacement(op, stateResources, orphanLogicalIds, new Set(), releasing, moves),
     logger,
     moves
   );
@@ -167,7 +168,9 @@ export function renamedReverseReplacement(
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
   pendingNewIds: ReadonlySet<string> = new Set(),
-  releasing: ReadonlySet<string> = new Set()
+  releasing: ReadonlySet<string> = new Set(),
+  /** The run's view, as the ordering classifies with it (#9435). */
+  moves?: ReplayMoves
 ): boolean {
   if (op.changeType !== 'UPDATE') return false;
   if (op.oldDeletedBeforeCreate === true) return false;
@@ -190,7 +193,7 @@ export function renamedReverseReplacement(
       return false;
     }
   }
-  return classifyRollbackOp(op, stateResources, orphanLogicalIds) === 'reverse-replacement';
+  return classifyRollbackOp(op, stateResources, orphanLogicalIds, moves) === 'reverse-replacement';
 }
 
 export function revertReferences(

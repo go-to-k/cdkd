@@ -148,7 +148,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           region,
           segment.runId,
           options.skipFinalSnapshot === true,
-          childViews
+          // Only a reverted row replays its child, so only its re-creates carry on (#9435).
+          item.action === 'revert' ? childViews : new Map()
         )) {
           logger.info(line);
         }

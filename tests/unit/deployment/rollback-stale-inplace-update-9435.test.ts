@@ -967,6 +967,22 @@ describe("a custom resource's moved-id op on a record a later attempt left on a 
     expect(classifyRollbackOp(moved, state, new Set())).toBe('refuse-stale-update');
   });
 
+  it('the replay refuses it as a failure and writes no policy onto the third copy', async () => {
+    const third = crRec('c-3', 'name-1', { deletionPolicy: 'Delete' });
+    const state: Record<string, ResourceState> = { Res: structuredClone(third) };
+    const provider = { create: vi.fn(), update: vi.fn(), delete: vi.fn() };
+    const replayCtx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+    } as unknown as RollbackExecutorContext;
+    const outcome = await replayRollback([moved], state, 'S', replayCtx);
+    expect(outcome.failures).toBe(1);
+    expect(state['Res']).toEqual(third);
+    expect(provider.update).not.toHaveBeenCalled();
+    expect(provider.delete).not.toHaveBeenCalled();
+  });
+
   it('is refused when the third copy holds neither what the op wrote nor its previous state', () => {
     expect(classifyRollbackOp(moved, { Res: crRec('c-3', 'other') }, new Set())).toBe(
       'refuse-stale-update'
@@ -1030,6 +1046,11 @@ describe('the replay order classifies with the run view (#9435)', () => {
       (s) => s.op.logicalId
     );
     expect(order.indexOf('Sub')).toBeLessThan(order.indexOf('Reader'));
+    // The preview orders it the same way.
+    const planned = planRollback([subscription, reader], state, new Set(), view).map(
+      (i) => i.op.logicalId
+    );
+    expect(planned.indexOf('Sub')).toBeLessThan(planned.indexOf('Reader'));
 
     // The replay orders the same way: the subscription's re-create is sent before the revert.
     const calls: string[] = [];
@@ -1058,6 +1079,115 @@ describe('the replay order classifies with the run view (#9435)', () => {
     });
     expect(calls.indexOf('create Sub')).toBeGreaterThanOrEqual(0);
     expect(calls.indexOf('create Sub')).toBeLessThan(calls.indexOf('update Reader'));
+  });
+});
+
+describe('every replay-order input reads the arm the run takes (#9435)', () => {
+  // A newer segment re-created the topic under another ARN (a move t-new -> t-re); its old copy
+  // t-0 is gone. This segment reverses the topic's create-first replacement and reverts a reader.
+  it("a reader's revert waits for the re-create of the topic it reads", async () => {
+    const topicReplacement: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v2' },
+      previousState: record(T0, 'v1'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: false,
+      oldResourceRetained: false,
+    };
+    const reader: CompletedOperation = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: 'arn:aws:sns:us-east-1:123456789012:r-1',
+      properties: { DisplayName: T_NEW },
+      previousState: { ...record('arn:aws:sns:us-east-1:123456789012:r-1', T0), dependencies: ['T'] },
+    };
+    const state: Record<string, ResourceState> = {
+      T: record(T_RE, 'v2'),
+      R: { ...record('arn:aws:sns:us-east-1:123456789012:r-1', T_NEW), dependencies: ['T'] },
+    };
+    const calls: string[] = [];
+    const provider = {
+      create: vi.fn(async (logicalId: string) => {
+        calls.push(`create ${logicalId}`);
+        return { physicalId: 'arn:aws:sns:us-east-1:123456789012:t-back', attributes: {} };
+      }),
+      update: vi.fn(async (logicalId: string, physicalId: string) => {
+        calls.push(`update ${logicalId}`);
+        return { physicalId, wasReplaced: false, attributes: {} };
+      }),
+      delete: vi.fn(async (logicalId: string) => {
+        calls.push(`delete ${logicalId}`);
+      }),
+    };
+    const replayCtx = {
+      region: 'us-east-1',
+      logger,
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+    } as unknown as RollbackExecutorContext;
+    const revisionMoves: RevisionMoves = new Map([['T', new Map([[T_NEW, T_RE]])]]);
+    // The renamed-reversal test reads the run view too: the re-create runs before the reader's
+    // revert, and the new copy's delete after it.
+    const view = replayMovesOf(revisionMoves);
+    expect(
+      replaySteps([topicReplacement, reader], state, new Set(), undefined, view).map(
+        (s) => `${s.op.logicalId}:${s.part}`
+      )
+    ).toEqual(['T:recreate', 'R:all', 'T:delete-new']);
+    await replayRollback([topicReplacement, reader], state, 'S', replayCtx, { revisionMoves });
+    expect(calls.indexOf('create T')).toBeGreaterThanOrEqual(0);
+    expect(calls.indexOf('create T')).toBeLessThan(calls.indexOf('update R'));
+  });
+});
+
+describe('the releasing set reads the run view (#9435)', () => {
+  // T's reversal releases t-re only with the run's move (t-new -> t-re); U's old copy reused that
+  // id, so U reads as a renamed reversal only while T releases it.
+  it("a replacement's reversal releases its id only under the arm the run takes", () => {
+    const U_NEW = 'arn:aws:sns:us-east-1:123456789012:u-new';
+    const tOp: CompletedOperation = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: T_NEW,
+      properties: { DisplayName: 'v2' },
+      previousState: record(T0, 'v1'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: false,
+      oldResourceRetained: false,
+    };
+    const uOp: CompletedOperation = {
+      ...tOp,
+      logicalId: 'U',
+      physicalId: U_NEW,
+      previousState: record(T_RE, 'u1'),
+    };
+    const R1 = 'arn:aws:sns:us-east-1:123456789012:r-1';
+    const reader: CompletedOperation = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: R1,
+      properties: { DisplayName: U_NEW },
+      previousState: { ...record(R1, T_RE), dependencies: ['U'] },
+    };
+    const state: Record<string, ResourceState> = {
+      T: record(T_RE, 'v2'),
+      U: record(U_NEW, 'v2'),
+      R: { ...record(R1, U_NEW), dependencies: ['U'] },
+    };
+    const view = replayMovesOf(new Map([['T', new Map([[T_NEW, T_RE]])]]));
+    const parts = replaySteps([tOp, uOp, reader], state, new Set(), undefined, view).map(
+      (s) => `${s.op.logicalId}:${s.part}`
+    );
+    expect(parts).toContain('U:recreate');
   });
 });
 

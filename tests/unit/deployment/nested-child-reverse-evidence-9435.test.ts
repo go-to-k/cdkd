@@ -37,7 +37,10 @@ import {
   type NestedRevertRun,
 } from '../../../src/deployment/nested-child-journal.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
-import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
+import {
+  previewNestedChildRevert,
+  printRollbackPlanSegments,
+} from '../../../src/cli/commands/rollback/preview.js';
 
 const REGION = 'us-east-1';
 const PARENT = 'Parent';
@@ -249,5 +252,80 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     expect(newer.join('\n')).toContain('reverse-replace NestedTopic');
     expect(older.join('\n')).not.toContain('REFUSED');
     expect(older.join('\n')).toContain('NestedTopic');
+  });
+
+  // The parent's newer row is already reverted, so the run never replays that child segment and
+  // its re-create is no evidence for the older one: the preview refuses, as the run does.
+  it("the preview carries a child's re-create only from a parent row the run reverts", async () => {
+    const reversal = {
+      logicalId: 'NestedTopic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: LATER,
+      provisionedBy: 'sdk',
+      properties: { DisplayName: 'v3' },
+      previousState: topicRecord(BEFORE, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
+    };
+    const childSegments = [segment('r1', [inPlace]), segment('r2', [reversal])];
+    const row = (from: string, to: string) => ({
+      logicalId: 'Child',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::CloudFormation::Stack',
+      provisionedBy: 'sdk',
+      physicalId: 'child-arn',
+      properties: { TemplateURL: to },
+      previousState: {
+        physicalId: 'child-arn',
+        resourceType: 'AWS::CloudFormation::Stack',
+        provisionedBy: 'sdk',
+        properties: { TemplateURL: from },
+        attributes: {},
+        dependencies: [],
+      },
+    });
+    const parentRecord = {
+      physicalId: 'child-arn',
+      resourceType: 'AWS::CloudFormation::Stack',
+      provisionedBy: 'sdk',
+      properties: { TemplateURL: 'x' },
+      attributes: {},
+      dependencies: [],
+    };
+    const info: string[] = [];
+    await printRollbackPlanSegments({
+      journal: {
+        journalVersion: 1,
+        stackName: PARENT,
+        region: REGION,
+        // r2's row already holds its previous template (skip-already-done); r1's is reverted.
+        segments: [
+          { ...segment('r1', [row('w', 'x')]), reason: 'no-rollback-failure' },
+          { ...segment('r2', [row('x', 'y')]), reason: 'no-rollback-failure' },
+        ],
+      },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: {},
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { Child: parentRecord },
+      providerRegistry: {},
+      region: REGION,
+      setup: {
+        stateBackend: {
+          getState: vi.fn(async () => ({
+            state: stateOf(CHILD, { NestedTopic: topicRecord(LATER, 'v3') }),
+          })),
+          loadRollbackJournal: vi.fn().mockResolvedValue({ segments: childSegments }),
+        },
+      },
+      stackName: PARENT,
+      orphanLogicalIds: new Set(),
+    } as never);
+    const refused = info.filter((l) => l.includes('(REFUSED) NestedTopic'));
+    expect(refused).toHaveLength(1);
+    expect(refused[0]).toContain('re-deploy the top-level stack');
+    expect(refused[0]).not.toContain('--orphan');
   });
 });
