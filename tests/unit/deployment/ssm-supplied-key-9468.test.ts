@@ -21,7 +21,7 @@ vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 import { ssmFedParameters } from '../../../src/analyzer/run-ssm-writes.js';
 import { parentSuppliedNumbers } from '../../../src/deployment/parameter-constraints.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
-import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
+import { isMarkedNonRetryable, markNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { aws, logged, resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
@@ -217,6 +217,7 @@ describe('a NoEcho SSM-typed parameter given a key', () => {
   it.each([
     ['ParameterNotFound', '/app/missing'],
     ['AccessDeniedException', '/app/denied'],
+    ['a refusal of the lookup itself', '/app/refused'],
     ['SecureString', '/app/secure'],
   ])('a hidden key %s: the refusal does not spell the key', async (_kind, key) => {
     const denied = aws.ssm;
@@ -225,6 +226,9 @@ describe('a NoEcho SSM-typed parameter given a key', () => {
         throw Object.assign(new Error(`not authorized on arn:aws:ssm:::parameter${key}`), {
           name: 'AccessDeniedException',
         });
+      }
+      if (command.input?.Name === '/app/refused') {
+        throw markNonRetryable(new Error(`SSM parameter ${key} is deleted by another stack`));
       }
       return denied(command);
     };
@@ -347,6 +351,46 @@ describe('a nested stack an earlier cdkd deployed with the key text', () => {
     expect(logged.all.join('\n')).not.toContain(NOTE);
     expect(w.sent).toEqual([]);
     delete STORE['Name'];
+  });
+
+  it.each([
+    ['a join with the key in its own text', { 'Fn::Join': ['', ['Name-', { Ref: 'P' }]] }],
+    ['a sub with the key in its own text', { 'Fn::Sub': 'Name-${P}' }],
+    ['the other branch of an If', { 'Fn::If': ['Yes', { Ref: 'P' }, 'Name'] }],
+  ])('is not run for %s', async (_label, displayName) => {
+    STORE['Name'] = { Value: 'named', Type: 'String' };
+    const w = new World();
+    const own = template(TYPES[0]![0]);
+    own['Conditions'] = { Yes: { 'Fn::Equals': ['a', 'a'] } };
+    (own['Resources'] as Record<string, Bag>)['T']!['Properties'] = { DisplayName: displayName };
+    const whole = { Resources: { C: w.nested(own, { P: 'Name' }) } };
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(logged.all.join('\n')).not.toContain(NOTE);
+    delete STORE['Name'];
+  });
+
+  it('is not run for a Ref leaf whose value only contains the key', async () => {
+    const w = new World();
+    const whole = { Resources: { C: w.nested(template(TYPES[0]![0]), { P: KEY }) } };
+    expect(await w.deploy(whole)).toBeUndefined();
+    (w.states.get('R~C')!.resources['T']!.properties as Bag)['DisplayName'] = `https://x${KEY}`;
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(logged.all.join('\n')).not.toContain(NOTE);
+  });
+
+  it('is corrected where an If builds an object around the key', async () => {
+    const w = new World();
+    const own = template(TYPES[0]![0]);
+    own['Conditions'] = { Yes: { 'Fn::Equals': ['a', 'a'] } };
+    (own['Resources'] as Record<string, Bag>)['T']!['Properties'] = {
+      Tags: { 'Fn::If': ['Yes', [{ Key: 'k', Value: { Ref: 'P' } }], []] },
+    };
+    const whole = { Resources: { C: w.nested(own, { P: KEY }) } };
+    expect(await w.deploy(whole)).toBeUndefined();
+    (w.states.get('R~C')!.resources['T']!.properties as Bag)['Tags'] = [{ Key: 'k', Value: KEY }];
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(logged.all.join('\n')).toContain(NOTE);
   });
 
   it('is not run again once its record holds the value', async () => {

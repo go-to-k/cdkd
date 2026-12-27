@@ -56,6 +56,19 @@ const isIntrinsic = (node: Record<string, unknown>): boolean => {
   return names.length === 1 && (names[0] === 'Ref' || names[0]!.startsWith('Fn::'));
 };
 
+function stringLeaves(value: unknown, depth = 0, out: string[] = []): string[] {
+  if (depth > 64) return out;
+  if (typeof value === 'string') out.push(value);
+  else if (Array.isArray(value)) for (const item of value) stringLeaves(item, depth + 1, out);
+  else if (typeof value === 'object' && value !== null) {
+    for (const item of Object.values(value)) stringLeaves(item, depth + 1, out);
+  }
+  return out;
+}
+
+const occurrences = (texts: readonly string[], key: string): number =>
+  texts.reduce((sum, text) => sum + text.split(key).length - 1, 0);
+
 /** Whether a recorded value, where the template builds it from a keyed parameter, holds the key. */
 function holdsKeyAt(
   node: unknown,
@@ -75,11 +88,19 @@ function holdsKeyAt(
   const bag = node as Record<string, unknown>;
   if (isIntrinsic(bag)) {
     // A whole `Ref` held the key alone; a built text held it inside.
-    if (typeof bag['Ref'] === 'string') return recorded === keys.get(bag['Ref']);
+    if (typeof bag['Ref'] === 'string') {
+      // A cdkd before the trim bound a padded key as given.
+      const key = keys.get(bag['Ref']);
+      return (
+        typeof recorded === 'string' && key !== undefined && boundParameterText(recorded) === key
+      );
+    }
+    // More copies than the template's own text spells (any branch) came from the parameter.
     const read = parser.extractReferences(bag);
-    const texts = [recorded].flat().filter((leaf): leaf is string => typeof leaf === 'string');
+    const built = stringLeaves(recorded);
+    const spelled = stringLeaves(bag);
     return [...keys].some(
-      ([name, key]) => read.has(name) && texts.some((text) => text.includes(key))
+      ([name, key]) => read.has(name) && occurrences(built, key) > occurrences(spelled, key)
     );
   }
   const record = asBag(recorded);
