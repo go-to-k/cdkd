@@ -186,7 +186,7 @@ healthy.
 `orphans` lists resources that a rollback left in AWS and removed from
 `resources`. A later deploy adopts them again only on a stack first deployed
 before generated names carried a suffix; elsewhere they only record what the
-rollback left, for `cdkd import` to adopt. This section applies
+rollback left in AWS, where `cdkd import` can adopt it. This section applies
 when the field holds a string, a number, an object or `null`. An absent field
 and an empty `[]` are both healthy.
 
