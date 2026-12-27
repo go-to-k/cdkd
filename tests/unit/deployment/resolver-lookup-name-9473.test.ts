@@ -624,7 +624,11 @@ describe('a Fn::GetStackOutput region a secret names prints nothing it reads (#9
       expectIndistinguishable(runs, prefix);
     });
   }
-  it("a re-resolution of the output names a region built from a short NoEcho value as the mask", async () => {
+  for (const [shape, values, region] of [
+    ['built from', ['2', '3'], { 'Fn::Join': ['-', ['us', 'east', { Ref: 'S' }]] }],
+    ['chosen from literals by', ['0', '1'], { 'Fn::Select': [{ Ref: 'S' }, ['us-east-2', 'us-west-2']] }],
+  ] as const) {
+  it(`a re-resolution of the output names a region ${shape} a short NoEcho value as the mask`, async () => {
     const referencing = {
       getState: async (stackName: string, region: string) => ({
         state: {
@@ -639,16 +643,12 @@ describe('a Fn::GetStackOutput region a secret names prints nothing it reads (#9
       }),
     };
     const runs: Run[] = [];
-    for (const value of ['2', '3']) {
+    for (const value of values) {
       const result = await run(
         'property',
         parametersFor(OPERANDS[0]!, value),
         {
-          'Fn::GetStackOutput': {
-            StackName: 'Producer',
-            OutputName: 'Out',
-            Region: { 'Fn::Join': ['-', ['us', 'east', { Ref: 'S' }]] },
-          },
+          'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Out', Region: region },
         },
         { stateBackend: referencing }
       );
@@ -657,4 +657,5 @@ describe('a Fn::GetStackOutput region a secret names prints nothing it reads (#9
     }
     expectIndistinguishable(runs, '(producer Producer / ***)');
   });
+  }
 });
