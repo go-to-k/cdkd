@@ -108,18 +108,6 @@ export class ReplacementDeleteMarking {
     }
   }
 
-  /** A clean rollback recorded a live resource under each id: no suspicion of those records stands. */
-  dropSuspects(logicalIds: Iterable<string>): void {
-    if (this.host === undefined) return;
-    for (const logicalId of logicalIds) {
-      this.pending.delete(logicalId);
-      this.repointed.delete(logicalId);
-      this.durable.delete(logicalId);
-      this.prior = withoutSuspect(this.prior, logicalId);
-    }
-    this.apply();
-  }
-
   /** A saved record names the successor of `logicalId` while its old delete runs unmarked. */
   noteRepointed(logicalId: string, repointed = true): void {
     if (repointed) this.repointed.add(logicalId);

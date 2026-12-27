@@ -338,8 +338,6 @@ export async function recreateFailedReplacedDeleted(
   );
   // Must run before the save that follows, so readers move onto the re-created id.
   noteRecreatedOldMove(s);
-  // The record names the re-created resource: a clean replay unmarks it (`settleRecorded`).
-  ctx.deleteMarks?.recorded?.(op.logicalId);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await s.options.afterOp?.(op.logicalId);
   ctx.recordEvent?.({

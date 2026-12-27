@@ -872,7 +872,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         if (result.failures > 0) {
           break;
         }
-        if (ctx.deleteMarks?.settleRecorded?.() === true) await saveState();
         await popCarryingMoves(
           setup.stateBackend,
           stackName,

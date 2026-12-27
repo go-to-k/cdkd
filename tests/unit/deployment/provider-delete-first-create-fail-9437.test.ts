@@ -12,7 +12,6 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import { parseRollbackJournal, ROLLBACK_JOURNAL_VERSION } from '../../../src/types/rollback-journal.js';
-import { replayDeleteMarks } from '../../../src/deployment/rollback-executor/replay-delete-marks.js';
 import { destroySuspectsOf } from '../../../src/state/destroy-unsettled.js';
 import type { StackState } from '../../../src/types/state.js';
 
@@ -259,28 +258,6 @@ describe("a provider's delete-first re-create whose create fails after the delet
     await expect(h.deploy({ entry: 'provider-delete-first', noRollback: false })).rejects.toThrow();
     expect(h.live.has('Link-a')).toBe(true);
     expect(suspects(h.store.state!)).not.toContain('Link');
-  });
-
-  it('cdkd rollback --revert-failed that re-creates it drops it from the marker once clean', async () => {
-    h.createFails = true;
-    await expect(h.deploy({ entry: 'provider-delete-first' })).rejects.toThrow();
-    h.createFails = false;
-    const host: Pick<StackState, 'destroyUnsettled'> = {
-      destroyUnsettled: structuredClone(h.store.state!.destroyUnsettled),
-    };
-    expect(suspects(host)).toContain('Link');
-    const state = structuredClone(h.store.state!.resources);
-    const ctx = {
-      ...rollbackCommandContext(h),
-      deleteMarks: replayDeleteMarks(host, async (onStart) => onStart(), 'MyStack'),
-    };
-    const result = await replayFailedOperations([journalRoundTrip(failedLink(h))], state, 'MyStack', ctx);
-    expect(result.failures).toBe(0);
-    expect(state['Link']!.physicalId).toBe('Link-a');
-    // As the automatic rollback, only once the replay is clean (#9227).
-    expect(suspects(host)).toContain('Link');
-    ctx.deleteMarks.settleRecorded?.();
-    expect(suspects(host)).not.toContain('Link');
   });
 
   it('a successful re-create keeps the verdict its result names', async () => {

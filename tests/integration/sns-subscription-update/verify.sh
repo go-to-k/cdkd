@@ -638,16 +638,6 @@ assert_refused_recreate_restored() { # usage: assert_refused_recreate_restored "
     echo "FAIL: ${phase}: state physicalId '$(state_sub_physical_id)' does not name the live ${arn} (#9437)" >&2
     exit 1
   fi
-  local marked
-  marked=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - \
-    | jq -r '[.destroyUnsettled.inFlight // [] | .[] | select(. == "StandaloneSubscription")] | length') || {
-    echo "FAIL: ${phase}: state.json unreadable" >&2
-    exit 1
-  }
-  if [ "${marked}" != "0" ]; then
-    echo "FAIL: ${phase}: destroyUnsettled still names the re-created StandaloneSubscription (#9437)" >&2
-    exit 1
-  fi
   local drift_rc=0
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" </dev/null >/dev/null 2>&1 || drift_rc=$?
   if [ "${drift_rc}" -ne 0 ]; then
