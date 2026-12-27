@@ -37,6 +37,7 @@ import type { SsmWriteLookup } from '../../../deployment/intrinsic-resolver/prev
 import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import { heldVersionSources, holdVersion } from '../../../deployment/same-content-versions.js';
+import { nestedRowParametersByName } from '../../../deployment/nested-row-parameters.js';
 
 export function noEchoFedChildParameters(
   parentStackRow: { Properties?: Record<string, unknown> },
@@ -45,9 +46,9 @@ export function noEchoFedChildParameters(
   parentResources: Record<string, ResourceState>
 ): Set<string> {
   const fed = new Set<string>();
-  const rawParams = parentStackRow.Properties?.['Parameters'];
-  if (rawParams === null || typeof rawParams !== 'object') return fed;
-  for (const [name, value] of Object.entries(rawParams as Record<string, unknown>)) {
+  const rawParams = nestedRowParametersByName(parentStackRow.Properties?.['Parameters']);
+  if (rawParams === undefined) return fed;
+  for (const [name, value] of Object.entries(rawParams)) {
     if (
       readsNoEchoSource(value, {
         parameters: parentNoEchoParameters,
@@ -70,17 +71,17 @@ export function childParametersReading(
   parentStackRow: TemplateResource,
   reads: (value: unknown) => boolean
 ): Set<string> {
-  const rawParams = parentStackRow.Properties?.['Parameters'];
-  if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) return new Set();
+  const rawParams = nestedRowParametersByName(parentStackRow.Properties?.['Parameters']);
+  if (rawParams === undefined) return new Set();
   return new Set(
-    Object.entries(rawParams as Record<string, unknown>)
+    Object.entries(rawParams)
       .filter(([, value]) => reads(value))
       .map(([name]) => name)
   );
 }
 
 export function passedParameter(parentStackRow: TemplateResource, name: string): unknown {
-  const passed = parentStackRow.Properties?.['Parameters'] as Record<string, unknown> | undefined;
+  const passed = nestedRowParametersByName(parentStackRow.Properties?.['Parameters']);
   return passed !== undefined && Object.hasOwn(passed, name) ? passed[name] : undefined;
 }
 
@@ -130,10 +131,8 @@ export async function resolveChildStackParameters(
   asEarlier?: true,
   previewedSsm?: SsmWriteLookup
 ): Promise<Record<string, unknown>> {
-  const rawParams = parentStackRow.Properties?.['Parameters'];
-  if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
-    return {};
-  }
+  const rawParams = nestedRowParametersByName(parentStackRow.Properties?.['Parameters']);
+  if (rawParams === undefined) return {};
   const inheritedStandIns = standInTokensOf(secretTokens?.inherited);
   const resolver = new IntrinsicFunctionResolver(region, {
     cfnFallback: cfnFallback ?? true,
@@ -157,7 +156,7 @@ export async function resolveChildStackParameters(
   );
   const noEchoPrinting = noEchoPrintingBag(parentTemplate, parentParameters, printingSecrets);
   const resolved: Record<string, unknown> = {};
-  for (const [name, value] of Object.entries(rawParams as Record<string, unknown>)) {
+  for (const [name, value] of Object.entries(rawParams)) {
     if (trust === undefined || !rowValueTrusted(value, parentState, parentConditions, trust)) {
       unresolvedKeys?.add(name);
     }
