@@ -391,4 +391,74 @@ describe('cdkd diff --recursive prints no piece cut from a NoEcho parameter (#94
     }
     expect(runs[1]).toEqual(runs[0]);
   });
+
+  for (const fresh of [false, true]) {
+    it(`a child that cuts a whole NoEcho value handed to it prints no piece${fresh ? ', every stack new' : ''}`, async () => {
+      const grandPath = join(dir, 'inherit-grand.json');
+      writeFileSync(
+        grandPath,
+        JSON.stringify({
+          Parameters: { G: { Type: 'String' } },
+          Resources: readingResources('G'),
+        })
+      );
+      const childPath = join(dir, 'inherit-child.json');
+      writeFileSync(
+        childPath,
+        JSON.stringify({
+          Parameters: { W: { Type: 'String' } },
+          Resources: {
+            Grand: {
+              Type: 'AWS::CloudFormation::Stack',
+              Metadata: { 'aws:asset:path': 'inherit-grand.json' },
+              Properties: {
+                Parameters: { G: { 'Fn::Select': [0, { 'Fn::Split': ['-', { Ref: 'W' }] }] } },
+              },
+            },
+          },
+        })
+      );
+      const runs: string[][] = [];
+      for (const value of VALUE_PAIRS['mixed']!) {
+        lines.length = 0;
+        await buildDiffTree({
+          stackName: 'Parent',
+          displayName: 'Parent',
+          region: 'us-east-1',
+          template: {
+            Parameters: { S: { Type: 'String', NoEcho: true } },
+            Resources: {
+              Child: {
+                Type: 'AWS::CloudFormation::Stack',
+                Metadata: { 'aws:asset:path': 'inherit-child.json' },
+                Properties: { Parameters: { W: { Ref: 'S' } } },
+              },
+            },
+          } as unknown as CloudFormationTemplate,
+          nestedTemplates: { Child: childPath },
+          recursive: true,
+          stateBackend: backendOf(
+            fresh
+              ? {}
+              : {
+                  Parent: st(
+                    { Child: res({ Parameters: { W: '***' } }, 'AWS::CloudFormation::Stack') },
+                    'Parent'
+                  ),
+                  'Parent~Child': st(
+                    { Grand: res({ Parameters: { G: 'old' } }, 'AWS::CloudFormation::Stack') },
+                    'Parent~Child'
+                  ),
+                }
+          ),
+          diffCalculator: new DiffCalculator(),
+          parameters: { S: value },
+          isNestedChild: false,
+        });
+        expect(lines.some((line) => line.includes('Parameter G: using'))).toBe(true);
+        runs.push([...lines]);
+      }
+      expect(runs[1]).toEqual(runs[0]);
+    });
+  }
 });

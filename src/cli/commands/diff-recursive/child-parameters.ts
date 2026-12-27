@@ -9,6 +9,7 @@ import type { ProducerLookup } from '../../../deployment/intrinsic-resolver/cdk-
 import {
   dynamicReferenceTokens,
   hasMaskableValues,
+  printingCorpusOf,
   recordLogOnlyValue,
   type RecordedSecretValues,
   readsNoEchoSource,
@@ -154,7 +155,7 @@ export async function resolveChildStackParameters(
     parentState,
     stateRecordReader(stateBackend, region)
   );
-  const noEchoPrinting = noEchoPrintingBag(parentTemplate, parentParameters);
+  const noEchoPrinting = noEchoPrintingBag(parentTemplate, parentParameters, printingSecrets);
   const resolved: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(rawParams as Record<string, unknown>)) {
     if (trust === undefined || !rowValueTrusted(value, parentState, parentConditions, trust)) {
@@ -225,12 +226,19 @@ export async function resolveChildStackParameters(
   return resolved;
 }
 
-/** Print-only: the values the row's `NoEcho` parameters hold, so a piece cut from one is masked. */
+/**
+ * Print-only: the values the row's `NoEcho` parameters hold, and the secrets this stack inherited,
+ * so a piece cut from one is masked.
+ */
 function noEchoPrintingBag(
   template: CloudFormationTemplate,
-  parameters: Record<string, unknown> | undefined
+  parameters: Record<string, unknown> | undefined,
+  inherited: RecordedSecretValues | undefined
 ): RecordedSecretValues | undefined {
   const bag: RecordedSecretValues = new Map();
+  for (const plaintext of inherited === undefined ? [] : printingCorpusOf(inherited).keys()) {
+    if (plaintext !== '') recordLogOnlyValue(bag, plaintext);
+  }
   for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
     if (
       !declaresNoEcho(definition) ||

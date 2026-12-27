@@ -29,8 +29,16 @@ class SplitChild extends cdk.NestedStack {
       type: 'String',
       value: charIn.valueAsString,
     });
-    // go-to-k/cdkd#9418: the child hands that character on to a nested stack of its own.
-    new CharGrandchild(this, 'CharGrandchild', { parameters: { GrandIn: charIn.valueAsString } });
+    // go-to-k/cdkd#9418: the child hands that character on to a nested stack of its own, and cuts
+    // the whole value it was handed for it too.
+    const wholeIn = new cdk.CfnParameter(this, 'WholeIn', { type: 'String' });
+    wholeIn.overrideLogicalId('WholeIn');
+    new CharGrandchild(this, 'CharGrandchild', {
+      parameters: {
+        GrandIn: charIn.valueAsString,
+        GrandCut: cdk.Fn.select(1, cdk.Fn.split('', wholeIn.valueAsString)),
+      },
+    });
   }
 }
 
@@ -41,6 +49,13 @@ class CharGrandchild extends cdk.NestedStack {
     (this.nestedStackResource as cdk.CfnResource).overrideLogicalId('CharGrandchild');
     const grandIn = new cdk.CfnParameter(this, 'GrandIn', { type: 'String' });
     grandIn.overrideLogicalId('GrandIn');
+    const grandCut = new cdk.CfnParameter(this, 'GrandCut', { type: 'String' });
+    grandCut.overrideLogicalId('GrandCut');
+    new ssm.CfnParameter(this, 'CharGrandCutConsumer', {
+      name: `cdkd-test-noecho-chargrandcut-${cdk.Stack.of(this).account}`,
+      type: 'String',
+      value: grandCut.valueAsString,
+    });
     const cut = new cdk.CfnCondition(this, 'GrandInCut', {
       expression: cdk.Fn.conditionEquals(grandIn.valueAsString, 'none'),
     });
@@ -235,7 +250,11 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
       ]),
     });
     new SplitChild(this, 'SplitChild', {
-      parameters: { ListIn: splitToken.valueAsString, CharIn: firstChar },
+      parameters: {
+        ListIn: splitToken.valueAsString,
+        CharIn: firstChar,
+        WholeIn: charToken.valueAsString,
+      },
     });
 
     if (process.env['CDKD_TEST_NOECHO_SNAPSHOT'] === 'true') {
