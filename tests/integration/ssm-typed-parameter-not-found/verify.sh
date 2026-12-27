@@ -165,14 +165,17 @@ echo "==> Phase 1b: cdkd diff blocks on what the deploy just refused"
 assert_diff_blocks "Phase 1b (never deployed)"
 
 for MODE in parameter custom; do
-  echo "==> Phase 1c (${MODE}): a stack the same run deploys first writes ${PARAM_PATH}: diff previews it, deploy succeeds"
+  echo "==> Phase 1c (${MODE}): a stack the same run deploys first writes ${PARAM_PATH}: diff previews or warns, deploy succeeds"
   RC=0
   CDKD_TEST_WRITER="${MODE}" node "${LOCAL_DIST}" diff "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DEPLOY_LOG}" 2>&1 || RC=$?
-  # The diff previews the run's own write (#9289), so it reads no missing parameter.
-  if [ "${RC}" -ne 0 ] || grep -qF "SSM parameter ${PARAM_PATH} (the value of template parameter " "${DEPLOY_LOG}"; then
+  # A literal write is previewed (#9289); a custom resource's computed name only may write it (#8912).
+  WARNED=0
+  grep -qF "writes it first: SSM parameter ${PARAM_PATH} " "${DEPLOY_LOG}" && WARNED=1
+  if [ "${RC}" -ne 0 ] || { [ "${MODE}" = custom ] && [ "${WARNED}" -ne 1 ]; } ||
+    { [ "${MODE}" = parameter ] && grep -qF "SSM parameter ${PARAM_PATH} (the value of template parameter " "${DEPLOY_LOG}"; }; then
     cat "${DEPLOY_LOG}" >&2
-    echo "FAIL: Phase 1c (${MODE}): cdkd diff exited ${RC} or reported ${PARAM_PATH} missing, though the run writes it first (#8903, #8912, #9289)" >&2
+    echo "FAIL: Phase 1c (${MODE}): cdkd diff exited ${RC}; expected 0 with $([ "${MODE}" = custom ] && echo "the warning naming" || echo "nothing missing for") ${PARAM_PATH} (#8903, #8912, #9289)" >&2
     exit 1
   fi
   CDKD_TEST_WRITER="${MODE}" node "${LOCAL_DIST}" deploy "${STACK}" \
@@ -185,7 +188,7 @@ for MODE in parameter custom; do
     echo "FAIL: Phase 1c (${MODE}): the reader's DisplayName is '${READER_NAME}', not the value the writer stack wrote" >&2
     exit 1
   fi
-  echo "    OK: cdkd diff exits 0 naming nothing missing, and the deploy reads the value the writer wrote"
+  echo "    OK: cdkd diff exits 0 ($([ "${MODE}" = custom ] && echo warning || echo previewed)), and the deploy reads the value the writer wrote"
   WRITER_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${WRITER_STATE_KEY}" -)"
   FUNCTION="$(jq -r '[.resources[] | select(.resourceType == "AWS::Lambda::Function") | .physicalId][0] // empty' <<<"${WRITER_STATE}")"
   ROLE="$(jq -r '[.resources[] | select(.resourceType == "AWS::IAM::Role") | .physicalId][0] // empty' <<<"${WRITER_STATE}")"

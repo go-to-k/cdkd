@@ -460,6 +460,47 @@ describe('a custom resource that writes the parameter', () => {
   });
 });
 
+describe('an SSM-typed parameter whose path only a stack of the run creates (go-to-k/cdkd#8903, #8912)', () => {
+  const MISSING = '/run/created';
+  const consumer = (): CloudFormationTemplate =>
+    ({
+      Parameters: { P: { Type: 'AWS::SSM::Parameter::Value<String>', Default: MISSING } },
+      Resources: { Topic: { Type: 'AWS::SNS::Topic', Properties: { DisplayName: { Ref: 'P' } } } },
+    }) as CloudFormationTemplate;
+  const run = (writer: Resource, parameters?: Record<string, unknown>) =>
+    diff({
+      Writer: { template: { ...(parameters && { Parameters: parameters }), Resources: { W: writer } } as CloudFormationTemplate },
+      Reader: { template: consumer(), dependencyNames: ['Writer'] },
+    });
+  const warned = (): boolean =>
+    warnings.some((line) => line.includes(`writes it first: SSM parameter ${MISSING} `));
+
+  it('previews a literal write: no warning, no read of the missing path, exit 0', async () => {
+    const { exit } = await run(parameter('written', MISSING));
+    expect(exit).toBe(0);
+    expect(warned()).toBe(false);
+    expect(live.reads).not.toContain(MISSING);
+  });
+
+  it('warns on a custom resource putting a computed name, and exits 0', async () => {
+    const split = MISSING.lastIndexOf('/') + 1;
+    const { exit } = await run(
+      {
+        Type: 'Custom::AWS',
+        Properties: {
+          ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:f',
+          Create: {
+            'Fn::Join': ['', [`{"service":"SSM","action":"putParameter","parameters":{"Name":"${MISSING.slice(0, split)}`, { Ref: 'Last' }, '","Type":"String","Value":"v"}}']],
+          },
+        },
+      },
+      { Last: { Type: 'String', Default: MISSING.slice(split) } }
+    );
+    expect(exit).toBe(0);
+    expect(warned()).toBe(true);
+  });
+});
+
 describe('nested stacks', () => {
   const read = CHANNELS['ssm reference']!;
   const nestedFile = (template: CloudFormationTemplate): string => {
