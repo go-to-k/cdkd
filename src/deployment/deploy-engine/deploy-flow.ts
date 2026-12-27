@@ -73,6 +73,7 @@ import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { comparingQuietly } from '../earlier-comparison.js';
 import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
 import { nestedRowsPassingSsmKey, nestedSsmKeyDeferredNote } from '../nested-ssm-key-rows.js';
+import { nestedOutsideReadRowsOf } from './deploy-flow/outside-reads.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
 import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
@@ -431,14 +432,26 @@ export async function doDeployWithPrefetch(
       conditions,
     });
     for (const row of ssmKeyRows.deferredRows) engine.logger.info(nestedSsmKeyDeferredNote(row));
-    const unfinishedChildren = await unfinishedNestedChildren({
-      segments: engine.replacementRun.ccCreateSegments,
-      state: currentState,
-      template: effectiveTemplate,
-      stackName,
-      region: engine.stackRegion,
-      loadJournal: (name, region) => engine.stateBackend.loadRollbackJournal(name, region),
-    });
+    const [unfinishedChildren, outsideReadChildRuns] = await Promise.all([
+      unfinishedNestedChildren({
+        segments: engine.replacementRun.ccCreateSegments,
+        state: currentState,
+        template: effectiveTemplate,
+        stackName,
+        region: engine.stackRegion,
+        loadJournal: (name, region) => engine.stateBackend.loadRollbackJournal(name, region),
+      }),
+      nestedOutsideReadRowsOf(engine, {
+        template: effectiveTemplate,
+        resources: currentState.resources,
+        stackName,
+        alreadyForced: new Set([
+          ...(nestedCheck?.forcedRows ?? []),
+          ...sentTextRows,
+          ...ssmKeyRows.forcedRows,
+        ]),
+      }),
+    ]);
     for (const row of unfinishedChildren) engine.logger.info(unfinishedChildNote(row));
     const marksNestedCheck =
       nestedCheck?.complete === true &&
@@ -456,6 +469,7 @@ export async function doDeployWithPrefetch(
         clock,
         forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
         ssmKeyChildRuns: ssmKeyRows.forcedRows,
+        outsideReadChildRuns,
         unfinishedChildren,
       });
     clock.lap('diff');

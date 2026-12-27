@@ -24,6 +24,9 @@ export interface ResourceChange {
   /** Set with `nestedChildHeal` when the row runs only because it passes an SSM-typed key. */
   nestedChildSsmKey?: true;
 
+  /** Set with `nestedChildHeal` when the row runs only for a moved value a template below it reads. */
+  nestedChildOutsideRead?: true;
+
   /** The engine must call the provider although no property changed (no no-change skip). */
   nestedStackTagsChanged?: true;
 

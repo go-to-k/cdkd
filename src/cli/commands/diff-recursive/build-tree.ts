@@ -73,6 +73,11 @@ import {
   nestedRowsHoldingSentText,
   nestedSentTextNote,
 } from '../../../deployment/nested-unsent-references.js';
+import {
+  nestedOutsideReadDeferredNote,
+  nestedRowsWithMovedOutsideReads,
+  outsideReadResolver,
+} from '../../../deployment/nested-outside-reads.js';
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { withTokensThroughParameter } from '../../../deployment/unsent-reference-heal.js';
 import type {
@@ -319,6 +324,29 @@ export async function buildDiffTree(args: {
     compareProperties: comparingQuietly(diffCalculator),
   });
   for (const row of sentTextRows) logger.info(nestedSentTextNote(row));
+  const outsideReads = await nestedRowsWithMovedOutsideReads({
+    template,
+    resources: state.resources ?? {},
+    stackName,
+    region,
+    nestedTemplates,
+    stackTags,
+    assetRedirect,
+    stateBackend,
+    readRecord: async (name, childRegion) =>
+      (await stateBackend.getState(name, childRegion, { readOnly: true }))?.state,
+    resolver: outsideReadResolver({
+      region,
+      cfnFallback,
+      producerLookup,
+      consumerAccount,
+      previewedSsm: ssmWriteLookup({ region, account: consumerAccount }, ssmWritesBefore),
+    }),
+    crossStack: crossStackPreview ? { crossStackPreview } : {},
+    calculator: diffCalculator,
+    canonicalizeProperties,
+  });
+  for (const row of outsideReads.deferredRows) logger.info(nestedOutsideReadDeferredNote(row));
   const unfinishedChildren = await unfinishedRead;
   const ownSecretNames = taintedNamesOf(template, inheritedMixedSecretParameters);
   const passedSecretNames = crossStackPreview?.anyTainted()
@@ -402,6 +430,7 @@ export async function buildDiffTree(args: {
           previewMaskedInputs: !isNestedChild,
           ...(ssmNameHeal && { ssmNameHeal }),
           forcedNestedChildRuns: new Set([...(nestedSsmCheck?.forcedRows ?? []), ...sentTextRows]),
+          outsideReadChildRuns: outsideReads.forcedRows,
           ...(unfinishedChildren && { unfinishedChildren }),
           ...(stackTags && { stackTags }),
           nestedTemplates,

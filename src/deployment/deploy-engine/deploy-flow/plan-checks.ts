@@ -81,7 +81,7 @@ import {
 import {
   findAffectedExports,
   findChangedDeferredExports,
-  inRunStackKey,
+  inRunConsumerKey,
   type AffectedExport,
   type LateExportWatch,
   type UnmovedExport,
@@ -666,7 +666,9 @@ export async function refuseInUseExports(
     engine.stackRegion,
     { stateBackend: engine.stateBackend, baseRegion: engine.stackRegion },
     (unreadableStack, region) => {
-      if (inRun?.exempts(inRunStackKey(unreadableStack, region), affectedNames) !== true) {
+      if (
+        inRun?.exempts(inRunConsumerKey(unreadableStack, region, stackName), affectedNames) !== true
+      ) {
         unreadable.push({ stackName: unreadableStack, region });
       }
     }
@@ -675,7 +677,7 @@ export async function refuseInUseExports(
   for (const consumer of consumers) {
     const reason = reasons.get(consumer.exportName);
     if (reason === undefined) continue;
-    const key = inRunStackKey(consumer.consumerStack, consumer.consumerRegion);
+    const key = inRunConsumerKey(consumer.consumerStack, consumer.consumerRegion, stackName);
     // Every changed name: a template adding another changed import would read its old value.
     if (inRun?.exempts(key, affectedNames) === true) continue;
     refused.push({ ...consumer, reason, ...(inRun?.has(key) === true && { unordered: true }) });

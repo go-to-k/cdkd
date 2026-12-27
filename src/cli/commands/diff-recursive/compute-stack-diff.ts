@@ -604,6 +604,7 @@ async function stackDiffOf(
     nestedTemplates: options.nestedTemplates,
     conditions: knownConditions,
     otherwiseForced: unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren),
+    outsideReadRows: options.outsideReadChildRuns,
     info: (line) => logger.info(line),
   });
   const compareWith = (

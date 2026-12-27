@@ -72,6 +72,17 @@ again on every stack update. Its row is listed as a change with
 which is read on every deploy]`, so `--fail-on=any-change` counts it;
 `--recursive` shows what the value now stored at the key changes below it.
 
+A nested stack whose own template, or one below it, reads a value from outside
+the stack is deployed when that value changed, although its row did not, as
+CloudFormation reads it again on every stack update. Such a read is a
+`{{resolve:ssm:...}}` reference without a version, an SSM-typed parameter with
+its own `Default` (CDK's `valueForStringParameter`), an `Fn::ImportValue` or an
+`Fn::GetStackOutput`. Its row is listed with `[nested stack deployed again: a
+value it reads from outside the stack may have changed]` only while the value
+differs from the one deployed. A value cdkd cannot compare, such as one a state
+record holds masked, counts as changed. As in a top-level stack, a rotated
+secret is not a change by itself.
+
 ### A change the preview cannot list
 
 A `Condition` of a nested stack can compare a parameter whose value the same
