@@ -76,8 +76,8 @@ export async function resolveEquals(
 ): Promise<boolean> {
   const [value1, value2] = equalsArgs;
 
-  const withheld = await withheldTextOperands(resolver, [value1, value2], context);
-  const [withheld1, withheld2] = withheld?.operands ?? [];
+  const [withheld1, withheld2] =
+    (await withheldTextOperands(resolver, [value1, value2], context)) ?? [];
   const resolved1 = withheld1 ?? { value: await resolver.resolveValue(value1, context) };
   const resolved2 = withheld2 ?? { value: await resolver.resolveValue(value2, context) };
 

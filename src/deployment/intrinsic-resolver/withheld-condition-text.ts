@@ -18,14 +18,9 @@ class Abort extends Error {}
 
 type Value = string | number | boolean | readonly Value[];
 
-/** The parameters an evaluation read, recorded only once it completes. */
-export type WithheldOperands =
-  | { readonly aborted: true; readonly operands?: undefined }
-  | {
-      readonly aborted: false;
-      readonly operands: readonly [{ value: unknown } | undefined, { value: unknown } | undefined];
-    };
+type WithheldOperands = readonly [{ value: unknown } | undefined, { value: unknown } | undefined];
 
+/** The parameters an evaluation read, recorded unless it leaves the closed set. */
 type Reads = Map<string, { definition: ParameterDefinition | undefined; value: unknown }>;
 
 const SUB_VARIABLE = /\$\{([^}]*)\}/g;
@@ -58,7 +53,7 @@ export function readsWithheld(node: unknown, context: ResolverContext): boolean 
 
 /**
  * The values CloudFormation compares for `Fn::Equals`'s operands: undefined for one reading no
- * withheld text. `aborted` when one leaves the closed set below (a miss and an out-of-range index
+ * withheld text. Undefined for both when one leaves the closed set below (a miss and an out-of-range index
  * included): the caller then resolves both as main does, so no built text meets a number.
  */
 export async function withheldTextOperands(
@@ -81,13 +76,13 @@ export async function withheldTextOperands(
       );
     }
   } catch (error) {
-    if (error instanceof Abort) return { aborted: true };
+    if (error instanceof Abort) return undefined;
     recordReads(resolver, reads, context);
     throw error;
   }
   if (out.every((value) => value === undefined)) return undefined;
   recordReads(resolver, reads, context);
-  return { aborted: false, operands: [out[0], out[1]] };
+  return [out[0], out[1]];
 }
 
 /** What each `Ref` records, so the pass's other lines mask these parameters as before. */
