@@ -339,4 +339,56 @@ describe('cdkd diff --recursive prints no piece cut from a NoEcho parameter (#94
   });
 
 
+
+  it("a new parent's row masks a piece of a NoEcho list and keeps a public value", async () => {
+    const childPath = join(dir, 'list-child.json');
+    writeFileSync(
+      childPath,
+      JSON.stringify({
+        Parameters: { P: { Type: 'String' }, Q: { Type: 'String' } },
+        Resources: { Plain: { Type: 'AWS::SNS::Topic', Properties: {} } },
+      })
+    );
+    const runs: string[][] = [];
+    for (const list of [
+      ['Q7-Z9', 'tail'],
+      ['K3-X5', 'tail'],
+    ]) {
+      lines.length = 0;
+      await buildDiffTree({
+        stackName: 'Parent',
+        displayName: 'Parent',
+        region: 'us-east-1',
+        template: {
+          Parameters: {
+            L: { Type: 'CommaDelimitedList', NoEcho: true },
+            Pub: { Type: 'String' },
+          },
+          Resources: {
+            Child: {
+              Type: 'AWS::CloudFormation::Stack',
+              Metadata: { 'aws:asset:path': 'list-child.json' },
+              Properties: {
+                Parameters: {
+                  P: {
+                    'Fn::Select': [0, { 'Fn::Split': ['-', { 'Fn::Select': [0, { Ref: 'L' }] }] }],
+                  },
+                  Q: { Ref: 'Pub' },
+                },
+              },
+            },
+          },
+        } as unknown as CloudFormationTemplate,
+        nestedTemplates: { Child: childPath },
+        recursive: true,
+        stateBackend: backendOf({}),
+        diffCalculator: new DiffCalculator(),
+        parameters: { L: list, Pub: 'public-value' },
+        isNestedChild: false,
+      });
+      expect(lines).toContain('Resolved Ref to parameter: Pub resolved to public-value');
+      runs.push([...lines]);
+    }
+    expect(runs[1]).toEqual(runs[0]);
+  });
 });
