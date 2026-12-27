@@ -61,7 +61,6 @@ import {
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earlier-comparison.js';
 import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
-import { numberRespellingOutputs } from '../../../deployment/number-respelling-refusal.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
 import { asLoadedOf, comparedAroundPadding, macPaddingOf, reuseOf } from './untrimmed-binding.js';
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
@@ -822,7 +821,7 @@ async function stackDiffOf(
       warnOfRefusal(logger, stackName, printing.mask(warning));
   }
 
-  const { resolved, outputChanges, outputTemplateValues, compareNoEchoOutputs } =
+  const { resolved, outputChanges, outputTemplateValues, compareNoEchoOutputs, respelled } =
     await previewOutputChanges({
       outputsDigestSource,
       currentState,
@@ -855,8 +854,10 @@ async function stackDiffOf(
       everyConditionKnown,
       diffCalculator,
       stackName,
+      numberTexts,
     });
-  blocking.push(...numberRespellingOutputs(stackName, currentState, resolved, numberTexts));
+  // Only where the deploy runs this nested stack.
+  if (ssmNameHeal !== 'pending') blocking.push(...respelled);
 
   const plannedMoves: MovedValueInput = {
     changes,

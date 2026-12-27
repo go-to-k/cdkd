@@ -20,6 +20,10 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/number-respelling-refusal.ts#onlyRespelled#mentionsMask(recorded)': {
+    count: 1,
+    why: 'a masked record cannot show whether it holds the number or the text, so the plan is refused (go-to-k/cdkd#9493); a wrong yes refuses more',
+  },
   'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(declared)': {
     count: 1,
     why: 'a document declared as one text with a mask in it has a secret that no value tells (go-to-k/cdkd#9355); a wrong yes withholds more',

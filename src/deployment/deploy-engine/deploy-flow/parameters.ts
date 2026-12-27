@@ -161,7 +161,6 @@ async function resolveHeldNoEcho(
   };
 }
 
-/** What conditions and rules compare: the text of this stack's own parameters. */
 /**
  * A parent-hidden Number reaches Fn::Join / Fn::Sub as the text it was given, where the parent's
  * needles hold its number: the text is masked too (#9493).
@@ -184,6 +183,7 @@ function recordHiddenNumberTexts(
   }
 }
 
+/** What conditions and rules compare: the text of this stack's own parameters. */
 export function parametersForConditions(
   engine: DeployEngine,
   parameterValues: Record<string, unknown>

@@ -30,9 +30,12 @@ export async function refuseNumberRespelling(
     args.parameterValues
   );
   if (spellings.size === 0) return;
-  const refusals = numberRespellingReplacements(args.changes, spellings, args.replaceTargets).map(
-    ([, reason]) => reason
-  );
+  const refusals = numberRespellingReplacements(
+    args.changes,
+    spellings,
+    args.replaceTargets,
+    args.effectiveTemplate
+  ).map(([, reason]) => reason);
   if (engine.options.parentStackInfo !== undefined || isNestedRecordName(args.stackName)) {
     const outputs: Record<string, unknown> = {};
     for (const [name, output] of Object.entries(args.effectiveTemplate.Outputs ?? {})) {
@@ -48,7 +51,13 @@ export async function refuseNumberRespelling(
       }
     }
     refusals.push(
-      ...numberRespellingOutputs(args.stackName, args.currentState, { outputs }, { spellings })
+      ...numberRespellingOutputs(
+        args.stackName,
+        args.currentState,
+        { outputs },
+        { spellings },
+        args.effectiveTemplate
+      )
     );
   }
   if (refusals.length > 0) {

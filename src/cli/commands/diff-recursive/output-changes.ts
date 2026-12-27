@@ -1,3 +1,7 @@
+import {
+  type ParameterSpellings,
+  numberRespellingOutputs,
+} from '../../../deployment/number-respelling-refusal.js';
 import { isDeepStrictEqual } from 'node:util';
 import { sameAroundPadding } from '../../../deployment/padded-comparison.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -41,6 +45,7 @@ export async function previewOutputChanges({
   diffCalculator,
   stackName,
   untrimmedResolve,
+  numberTexts,
 }: {
   outputsDigestSource: CloudFormationTemplate;
   currentState: StackState;
@@ -64,6 +69,7 @@ export async function previewOutputChanges({
   stackName: string;
   /** The resolution with the untrimmed bindings, where one was padded: as the deploy keeps an output. */
   untrimmedResolve?: (value: unknown) => Promise<unknown>;
+  numberTexts?: { spellings: ParameterSpellings } | undefined;
 }) {
   // Must be decided after `changes`: an output referencing a resource being changed must not bind
   // to the skipped record.
@@ -206,5 +212,6 @@ export async function previewOutputChanges({
     outputChanges,
     outputTemplateValues,
     compareNoEchoOutputs,
+    respelled: numberRespellingOutputs(stackName, currentState, resolved, numberTexts, template),
   };
 }

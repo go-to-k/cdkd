@@ -7,10 +7,8 @@ import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.j
 import { declaresNoEcho } from '../noecho-declared.js';
 import { rawParameterValues } from '../parameter-constraints.js';
 import type { ResolverContext } from './context.js';
-import {
-  recordInheritedParameterSecrets,
-  recordNoEchoParameterValue,
-} from './parameter-secrets.js';
+import { recordNoEchoParameterValue } from './parameter-secrets.js';
+import { carryLogOnlyValuesCarriedBy } from '../secret-redaction.js';
 import type { ParameterDefinition } from './support.js';
 
 export type NumberParameterTexts = ReadonlyMap<string, string | readonly string[]>;
@@ -131,12 +129,9 @@ export function servedNumberText(
     declared != null && Object.hasOwn(declared, name) ? declared[name] : undefined
   ) as ParameterDefinition | undefined;
   // A parent's hidden value is masked by the needles it handed down, which now hold the text.
-  recordInheritedParameterSecrets(
-    resolver,
-    name,
-    typeof text === 'string' ? text : [...text],
-    context
-  );
+  if (context.inheritedSecrets !== undefined && context.recordedSecretValues !== undefined) {
+    carryLogOnlyValuesCarriedBy(context.inheritedSecrets, context.recordedSecretValues, text);
+  }
   if (declaresNoEcho(definition)) {
     recordNoEchoParameterValue(
       resolver,

@@ -214,11 +214,11 @@ describe('a List<Number> joined into a nested stack parameter, as a CDK NestedSt
     expect(await w.deploy(template)).toBeUndefined();
     expect(KINDS['mutable']!.get(w.live.get('F')!)).toBe(`${spelling},2`);
     expect((await w.diff(template)).changed).toEqual([]);
-    // What a cdkd before #9493 handed the child and recorded: nothing is sent or replaced.
+    // What a cdkd before #9493 handed the child and recorded: refused, as the child could replace.
     asAnEarlierCdkd(w, { [`${spelling},2`]: `${old(spelling)},2` });
-    expect((await w.diff(template)).changed).toEqual([]);
+    expect((await w.diff(template)).json).toContain('would be handed new Parameters only because');
     w.sent = [];
-    expect(await w.deploy(template)).toBeUndefined();
+    expect(chain(await w.deploy(template))).toContain('would be handed new Parameters only because');
     expect(w.sent.filter((s) => s.id === 'F')).toEqual([]);
   });
 });
@@ -347,5 +347,84 @@ describe('an output built from a Number parameter (#9493)', () => {
     };
     expect(await w.deploy(template)).toBeUndefined();
     expect(w.states.get('R')!.outputs).toMatchObject({ V: 'v-1.50', J: 'v-1.50' });
+  });
+});
+
+describe('the respelling refusal stays out of a real change (#9493)', () => {
+  it('replaces a resource another property really changes', async () => {
+    const w = new World();
+    const put = (image: string): Bag => ({ UserData: { 'Fn::Sub': 'v-${N}' }, ImageId: image });
+    const template = (image: string): Bag => ({
+      Parameters: { N: { Type: 'Number', Default: '1.50' } },
+      Resources: { F: { Type: KINDS['create-only']!.type, Properties: put(image) } },
+    });
+    expect(await w.deploy(template('ami-1'))).toBeUndefined();
+    asAnEarlierCdkd(w, { 'v-1.50': 'v-1.5' });
+    w.sent = [];
+    expect(await w.deploy(template('ami-2'))).toBeUndefined();
+    expect(w.sent.filter((s) => s.id === 'F').map((s) => s.op)).toEqual(['create']);
+  });
+
+  it('replaces a resource whose literal changes beside an unread respelled parameter', async () => {
+    const w = new World();
+    const template = (literal: string): Bag => ({
+      Parameters: { N: { Type: 'Number', Default: '1.50' } },
+      Resources: { F: { Type: KINDS['create-only']!.type, Properties: KINDS['create-only']!.put(literal) } },
+    });
+    expect(await w.deploy(template('v-1.5'))).toBeUndefined();
+    w.sent = [];
+    expect(await w.deploy(template('v-1.50'))).toBeUndefined();
+    expect(w.sent.filter((s) => s.id === 'F').map((s) => s.op)).toEqual(['create']);
+  });
+
+  it("updates a stack's own output, on deploy and diff alike", async () => {
+    const w = new World();
+    const template = {
+      Parameters: { N: { Type: 'Number', Default: '1.50' } },
+      Resources: { F: { Type: KINDS['mutable']!.type, Properties: KINDS['mutable']!.put('x') } },
+      Outputs: { V: { Value: { 'Fn::Sub': 'v-${N}' } } },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    w.states.set('R', { ...w.states.get('R')!, outputs: { V: 'v-1.5' } });
+    expect((await w.diff(template)).json).not.toContain('would change only');
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.states.get('R')!.outputs).toMatchObject({ V: 'v-1.50' });
+  });
+
+  it("shows no output refusal for a nested stack the deploy does not run", async () => {
+    const w = new World();
+    const template = {
+      Resources: {
+        C: w.nested({
+          Parameters: { N: { Type: 'Number', Default: '1.50' } },
+          Resources: { Q: { Type: KINDS['mutable']!.type, Properties: KINDS['mutable']!.put('a') } },
+          Outputs: { V: { Value: { 'Fn::Sub': 'v-${N}' } } },
+        }),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    w.states.set('R~C', { ...w.states.get('R~C')!, outputs: { V: 'v-1.5' } });
+    expect((await w.diff(template)).json).not.toContain('would change only');
+    expect(await w.deploy(template)).toBeUndefined();
+  });
+});
+
+describe('a NoEcho Number in a create-only property, over an earlier record (#9493)', () => {
+  it('is refused, not replaced, where the masked record cannot show the text', async () => {
+    const w = new World();
+    const template = {
+      Parameters: { N: { Type: 'Number', NoEcho: true, Default: '48215e-1' } },
+      Resources: {
+        F: { Type: KINDS['create-only']!.type, Properties: KINDS['create-only']!.put({ 'Fn::Sub': 'v-${N}' }) },
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    // What a cdkd before #9493 recorded: the MAC of the number's text.
+    w.sentTheText('R', 'F', 'UserData', 'N', 'v-4821.5', { UserData: 'v-4821.5', ImageId: 'ami-1' });
+    w.sent = [];
+    const error = await w.deploy(template);
+    expect(w.sent.filter((s) => s.id === 'F')).toEqual([]);
+    expect(chain(error)).toContain('would be replaced only because UserData now reads Number parameter');
+    expect(chain(error)).not.toContain('48215e');
   });
 });

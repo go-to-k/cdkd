@@ -122,7 +122,12 @@ export async function previewNodeRefusals(args: {
     scope
   );
   const respelling = partitionByCondition(
-    numberRespellingReplacements(changes, args.numberSpellings, options.replaceResources),
+    numberRespellingReplacements(
+      changes,
+      args.numberSpellings,
+      options.replaceResources,
+      args.template
+    ),
     scope
   );
   const blocking = [...plan.blocking, ...updatePolicy.blocking, ...respelling.blocking];
