@@ -12,7 +12,7 @@ import {
   type RecordedSecretValues,
 } from './pairs.js';
 import { recordLogOnlyValue } from './log-only.js';
-import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
+import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken, maskShortValues } from './rules.js';
 import {
   isMarkedCoordinate,
   maskedLeafCoordinatesOf,
@@ -133,7 +133,7 @@ export function recordDerivedSecretText(
   walkStamps(node);
   if (readsNoEcho(node)) plaintexts.push(...[...noEcho.values()].flat());
   const encodes = containsIntrinsic(node, 'Fn::Base64');
-  recordTextsAroundShortSecrets(result, secrets, plaintexts, encodes);
+  recordTextsAroundShortSecrets(result, secrets, plaintexts);
   if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   const carriesSecretText = (leaf: string): boolean =>
     encodes ||
@@ -165,25 +165,39 @@ export function recordDerivedSecretText(
   walk(result);
 }
 
-/** A printed line can only be searched for a short secret by the longer text it stands in. */
+/**
+ * Record for the printing maskers a text a short secret cannot be found in: a sentence, or its
+ * base64. Never a single word, which may be a public name (`us-east-1` for the secret `1`).
+ */
 function recordTextsAroundShortSecrets(
   result: unknown,
   secrets: RecordedSecretValues,
-  plaintexts: ReadonlyArray<string | undefined>,
-  encodes: boolean
+  plaintexts: ReadonlyArray<string | undefined>
 ): void {
   const short = plaintexts.filter(
     (text): text is string => !!text?.trim() && text.length < MIN_NEEDLE_LENGTH
   );
   if (short.length === 0) return;
+  const holds = (text: string): boolean =>
+    maskShortValues(text, short, 'alone', SECRET_MASK) !== text;
   const walk = (value: unknown): void => {
     if (typeof value === 'string') {
       if (value.length < MIN_NEEDLE_LENGTH) return;
-      if (encodes || short.some((text) => value.includes(text))) recordLogOnlyValue(secrets, value);
+      if (/\s/.test(value) ? holds(value) : holds(decodedText(value))) {
+        recordLogOnlyValue(secrets, value);
+      }
     } else if (Array.isArray(value)) value.forEach(walk);
     else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(result);
+}
+
+/** Empty unless `value` is base64 of text: a plain word decodes to bytes that are not. */
+function decodedText(value: string): string {
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.toString('base64') !== value) return '';
+  const text = bytes.toString('utf8');
+  return text.includes('\uFFFD') ? '' : text;
 }
 
 function containsIntrinsic(node: unknown, key: string): boolean {

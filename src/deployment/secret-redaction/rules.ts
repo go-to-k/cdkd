@@ -67,13 +67,14 @@ export function maskShortValues(
   if (spellings.size === 0) return text;
   const any = [...spellings]
     .sort((a, b) => b.length - a.length)
-    .map(escapeRegExp)
+    // A number is also left alone in a version, a time or a decimal.
+    .map((s) => escapeRegExp(s) + (/^[0-9]+$/.test(s) ? '(?![.:][0-9])' : ''))
     .join('|');
-  const inRun = where === 'quoted' ? `(?=${any})(?<=["'=][^"'\\s\\\\]*)` : '';
-  return text.replace(
-    new RegExp(`(?<![A-Za-z0-9_])${inRun}(?:${any})(?![A-Za-z0-9_]|[.:][0-9])`, 'g'),
-    () => mask
-  );
+  // The bound keeps a long unbroken line from being rescanned at every match.
+  const inRun = where === 'quoted' ? `(?=${any})(?<=["'=](?:[^"'\\s\\\\]|\\\\/){0,512})` : '';
+  // A line break is written `\n` in quoted text: its letter does not touch the value.
+  const start = '(?:(?<![A-Za-z0-9_])|(?<=\\\\[nrt]))';
+  return text.replace(new RegExp(`${start}${inRun}(?:${any})(?![A-Za-z0-9_])`, 'g'), () => mask);
 }
 
 const FLATTENED_MEMO_CAP = 4096;

@@ -149,6 +149,10 @@ export function recordMaskOnlyValuesIn(
       recordMaskOnlyValue(secrets, node);
       return;
     }
+    if (typeof node === 'number') {
+      if (excluded?.has(String(node)) !== true) recordLogOnlyValue(secrets, String(node));
+      return;
+    }
     if (node === null || typeof node !== 'object') return;
     if (seen.has(node)) return;
     seen.add(node);
