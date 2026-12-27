@@ -25,7 +25,7 @@ const nodesArb: fc.Arbitrary<Node[]> = fc.integer({ min: 2, max: 8 }).chain((n) 
     ...Array.from({ length: n }, (_, i) =>
       fc.record({
         kind: fc.constantFrom<Node['kind']>('reader', 'block', 'ipv4', 'other'),
-        after: i === 0 ? fc.constant([]) : fc.uniqueArray(fc.nat({ max: i - 1 }), { maxLength: 2 }),
+        after: i === 0 ? fc.constant<number[]>([]) : fc.uniqueArray(fc.nat({ max: i - 1 }), { maxLength: 2 }),
       })
     )
   )
