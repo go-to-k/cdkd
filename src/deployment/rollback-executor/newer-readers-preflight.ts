@@ -6,7 +6,11 @@ import type { ResourceState } from '../../types/state.js';
 import { classifyRollbackOp, deepEqual } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
 import { shownLogicalId } from './messages.js';
-import { withRevisionReaderProperties, type RevisionMoves } from './revision-readers.js';
+import {
+  withMovedDependencyValues,
+  withRevisionReaderProperties,
+  type RevisionMoves,
+} from './revision-readers.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import { classifyFailedOp } from './plan/failed-ops.js';
 import type {
@@ -110,8 +114,8 @@ export function newerReaderHit(args: {
         current !== undefined &&
         op.previousState !== undefined &&
         deepEqual(
-          view.withMoves(current),
-          view.withMoves({ ...current, properties: op.previousState.properties })
+          withMovedDependencyValues(current, current.properties, args.moves),
+          withMovedDependencyValues(current, op.previousState.properties, args.moves)
         )
       );
     });

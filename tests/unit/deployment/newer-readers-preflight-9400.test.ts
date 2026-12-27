@@ -299,6 +299,17 @@ describe('newerReaderHit: what owns a newer record (#9400)', () => {
     });
   });
 
+  it('an --orphan reader of an id this segment both changes and then drops: the change counts', () => {
+    const held = new Map([['T', new Set(['A'])]]);
+    const state = { A: rec('a-1'), T: rec('t-new', ['A']) };
+    const createA = op('A', { changeType: 'CREATE', physicalId: 'a-1' });
+    expect(hit([createA], state, ['T'], [], new Map(), ['T'], held)).toBeUndefined();
+    expect(hit([inPlace('A', 'a-1'), createA], state, ['T'], [], new Map(), ['T'], held)).toEqual({
+      reader: 'T',
+      target: 'A',
+    });
+  });
+
   it('an --orphan id is no newer reader only while this run holds what it reads', () => {
     const state = { A: rec('a-new'), T: rec('t-new', ['A']) };
     const held = new Map([['T', new Set(['A'])]]);
