@@ -31,6 +31,15 @@ const variablesOf = (model: Json): Json[] =>
     .SourceConfiguration.ImageRepository.ImageConfiguration.RuntimeEnvironmentVariables;
 const DEPLOY = ['--all', '--yes', '--concurrency', '1', '--stack-concurrency', '1'];
 
+/** `state show` prints a property and an attribute of one name alike: tell them apart. */
+function underHeadings(lines: readonly string[]): string[] {
+  let heading = '';
+  return lines.map((line) => {
+    heading = /^ {2}(\w+):/.exec(line)?.[1] ?? heading;
+    return `${heading}|${line}`;
+  });
+}
+
 async function commands(source: Source, first: string, second: string, schemaDenied: boolean) {
   const world = new TwinWorld();
   world.schemaDenied = schemaDenied;
@@ -42,13 +51,18 @@ async function commands(source: Source, first: string, second: string, schemaDen
     const { stacks, files, order } = app(source, value, revision);
     world.writeApp(stacks, files, order);
   };
-  const answer = (): { Data: Json; NoEcho: boolean } => ({ Data: { Token: secret }, NoEcho: true });
+  // The secret has one source per case: another that recorded it would hide what this one does not.
+  const answer = (): { Data: Json; NoEcho: boolean } => ({
+    Data: { Token: source === 'custom resource answer' ? secret : 'issued' },
+    NoEcho: true,
+  });
   const step = async (
     name: string,
     command: Parameters<TwinWorld['run']>[0],
     args: string[]
   ): Promise<void> => {
-    steps.push({ name, ...(await world.run(command, args)), stored: world.stored() });
+    const { exitCode, lines } = await world.run(command, args);
+    steps.push({ name, exitCode, lines: command === 'state' ? underHeadings(lines) : lines, stored: world.stored() });
   };
   try {
     world.answer = answer;
@@ -102,16 +116,18 @@ async function commands(source: Source, first: string, second: string, schemaDen
       await step('a handler that throws', 'deploy', DEPLOY);
       world.crash = undefined;
     }
-    await step('the rotated secret', 'deploy', DEPLOY);
+    // Without a stored snapshot, `drift --accept` starts from what AWS answers.
+    await step('the rotated secret', 'deploy', [...DEPLOY, '--no-capture-observed-state']);
     for (const model of world.live.values()) {
       (model as { SourceConfiguration: { ImageRepository: Json } }).SourceConfiguration.ImageRepository['ImageIdentifier'] = 'public.ecr.aws/app/server:2';
       variablesOf(model).at(-1)!['Value'] = 'by hand';
     }
     await step('state show', 'state', ['show', 'Twin']);
     await step('events', 'events', ['Twin']);
+    await step('events of a failed run', 'events', ['Twin', '--run', world.runWith('RESOURCE_FAILED')]);
     await step('drift --accept', 'drift', ['--all', '--accept', '--yes']);
-    if (source !== 'secret reference') {
-    world.answer = (given) => ('Password' in given ? `cannot revoke ${JSON.stringify(given)}` : {});
+    if (source === 'NoEcho parameter') {
+      world.answer = (given) => ('Password' in given ? `cannot revoke ${JSON.stringify(given)}` : {});
     await step('a delete that fails', 'destroy', ['--all', '--yes']);
     }
     world.answer = () => ({});
@@ -126,7 +142,7 @@ async function commands(source: Source, first: string, second: string, schemaDen
 }
 
 /** What each step must reach: its exit code and a line it prints, so that no pair passes by stopping early. */
-const REACHED: Readonly<Record<string, readonly [number | Partial<Record<Source, number>>, RegExp]>> = {
+const REACHED: Readonly<Record<string, readonly [number | Partial<Record<Source, number>>, RegExp | Readonly<Record<Source, RegExp>>]>> = {
   create: [0, /Deployment completed successfully/],
   // cdkd refuses to resolve a masked answer it no longer holds.
   'deploy without a change': [{ 'custom resource answer': 1 }, /Deployment completed successfully|Issuer\.Token/],
@@ -138,16 +154,24 @@ const REACHED: Readonly<Record<string, readonly [number | Partial<Record<Source,
   'drift --revert': [0, /Revert summary: [1-9]/],
   'a refused update': [1, /Failed to update resource Last/],
   'diff after the failure': [0, /0 to create, [1-9]\d* to update/],
-  'rollback that is refused': [2, /Rollback failed for Web/],
-  rollback: [2, /Rolling back|Rollback completed/],
-  'a handler that fails': [1, /Failed to update resource Caller/],
-  'a handler that answers the secret alone': [1, /Failed to update resource Caller/],
-  'a handler that throws': [1, /Failed to update resource Caller/],
+  'rollback that is refused': [
+    2,
+    {
+      'NoEcho parameter': /Rollback failed for Web .*Invalid request provided/,
+      'secret reference': /Rollback failed for Web .*holds the redaction mask/,
+      'custom resource answer': /Rollback failed for Web .*Invalid request provided/,
+    },
+  ],
+  rollback: [2, /Rollback completed with 1 failed operation\(s\)/],
+  'a handler that fails': [1, /returned FAILED: bad login/],
+  'a handler that answers the secret alone': [1, /returned FAILED/],
+  'a handler that throws': [1, /Lambda function error/],
   'the rotated secret': [0, /Deployment completed successfully/],
   'state show': [0, /SourceConfiguration/],
   events: [0, /cdkd events Twin --run/],
+  'events of a failed run': [0, /RESOURCE_FAILED/],
   'drift --accept': [0, /State updated for Reader/],
-  'a delete that fails': [2, /did not confirm/],
+  'a delete that fails': [2, /returned FAILED/],
   // cdkd no longer holds the answer the handler's delete needs.
   destroy: [{ 'custom resource answer': 2 }, /Stack \S+ destroyed|did not confirm/],
 };
@@ -183,7 +207,7 @@ const OPEN_LEAKS: Readonly<Record<string, Leak>> = {
       source === 'custom resource answer' && short(spelling) && !escaped(spelling),
   },
   'a short secret in the recorded Cloud Control model of a type whose schema is not readable': {
-    line: /^\S+\/(state|rollback-journal)\.json\.\S*\.attributes\.SourceConfiguration\.|^ +SourceConfiguration: \{/,
+    line: /^\S+\/(state|rollback-journal)\.json\.\S*\.attributes\.(SourceConfiguration\.|Password:)|^Attributes\| +(SourceConfiguration|Password): /,
     when: (_source, spelling, schemaDenied) => schemaDenied && short(spelling),
   },
 };
@@ -202,7 +226,8 @@ export function describeTwins(source: Source): void {
 
           for (const steps of [one, other]) {
             for (const { name, exitCode, lines } of steps) {
-              const [code, line] = REACHED[name]!;
+              const [code, reached] = REACHED[name]!;
+              const line = reached instanceof RegExp ? reached : reached[source];
               expect([name, exitCode]).toEqual([name, typeof code === 'number' ? code : (code[source] ?? 0)]);
               expect(lines.some((text) => line.test(text)), `${name} reaches ${String(line)}`).toBe(true);
             }

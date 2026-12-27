@@ -39,6 +39,7 @@ const SCHEMA = JSON.stringify({
   typeName: SERVICE,
   properties: {
     ServiceName: { type: 'string' },
+    Password: { type: 'string' },
     SourceConfiguration: { type: 'object' },
     ...Object.fromEntries(READ_ONLY.map((name) => [name, { type: 'string' }])),
   },
@@ -75,7 +76,7 @@ function patch(model: Json, operations: Array<{ op: string; path: string; value?
 function stable(line: string): string {
   return line
     .replace(/\x1b\[[0-9;]*m/g, '')
-    .replace(/\\n    at (?:(?!\\n).)*/g, '')
+    .replace(/\\n    at [^"\\]*/g, '')
     .replace(/ETag: "\d+"/g, '<etag>')
     .replace(/(:key\/[0-9a-f-]+):[A-Za-z0-9+/]{43}=/g, '$1:<mac>')
     .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>')
@@ -218,6 +219,15 @@ export class TwinWorld {
       }
     }
     return [...leaves];
+  }
+
+  /** The run whose recorded events hold `text`. */
+  runWith(text: string): string {
+    for (const [key, { body }] of this.s3.objects) {
+      const run = /\/deployments\/(.+)\.jsonl$/.exec(key)?.[1];
+      if (run !== undefined && key.includes('/Twin/') && body.includes(text)) return run;
+    }
+    throw new Error(`no run of Twin recorded ${text}`);
   }
 
   private async send(client: string, command: Command): Promise<unknown> {

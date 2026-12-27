@@ -79,6 +79,8 @@ const service = (name: string, secret: unknown, revision: string, extra: Json = 
   Type: SERVICE,
   Properties: {
     ServiceName: name,
+    // Alone in its property: the list below holds derived text too, which cdkd treats as a whole.
+    Password: secret,
     SourceConfiguration: {
       ImageRepository: {
         ImageIdentifier: 'public.ecr.aws/app/server:1',
