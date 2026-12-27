@@ -8,7 +8,7 @@ import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import {
   nestedRowParametersByName,
   unsplittableRowParameters,
-} from '../../../deployment/nested-row-parameters.js';
+} from '../../../deployment/secret-redaction/nested-row-parameters.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import {
   AWS_NO_VALUE,

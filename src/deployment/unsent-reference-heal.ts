@@ -25,7 +25,7 @@ import { SPELLED_SECRET_REFERENCE_PREFIXES } from './secret-redaction/anchors.js
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 import { markNonRetryable } from './retryable-errors.js';
 import { recordedProvenanceOf, referenceTokensIn } from './reference-provenance-record.js';
-import { nestedRowParametersByName } from './nested-row-parameters.js';
+import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 
 type Resolve = (value: unknown) => Promise<unknown>;
 

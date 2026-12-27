@@ -15,7 +15,7 @@ import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import {
   nestedRowParametersByName,
   unsplittableRowParameters,
-} from '../../../deployment/nested-row-parameters.js';
+} from '../../../deployment/secret-redaction/nested-row-parameters.js';
 import {
   isMaskLeaf,
   mentionsDynamicReference,

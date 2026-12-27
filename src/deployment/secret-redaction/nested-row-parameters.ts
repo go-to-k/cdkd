@@ -1,5 +1,3 @@
-import { nullPrototypeRecord } from '../utils/own-keys.js';
-
 const distributed = new WeakMap<object, Readonly<Record<string, unknown>> | undefined>();
 
 const isMap = (value: unknown): value is Record<string, unknown> =>
@@ -52,7 +50,7 @@ function distribute(
   const t = branch(whenTrue);
   const f = branch(whenFalse);
   if (t === null || f === null) return undefined;
-  const out = nullPrototypeRecord<unknown>();
+  const out = Object.create(null) as Record<string, unknown>;
   for (const name of new Set([...Object.keys(t), ...Object.keys(f)])) {
     out[name] = {
       'Fn::If': [

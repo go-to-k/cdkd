@@ -20,7 +20,7 @@ import {
   mixesDynamicReference,
   templateMixesDynamicReference,
 } from '../cli/commands/diff-recursive/passed-secret-display.js';
-import { nestedRowParametersByName } from './nested-row-parameters.js';
+import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 
 const OUTPUT_PREFIX = 'Outputs.';
 

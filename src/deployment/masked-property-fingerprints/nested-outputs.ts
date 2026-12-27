@@ -41,7 +41,7 @@ import {
   type SpelledInput,
   spellsReference,
 } from './input-walk.js';
-import { nestedRowParametersByName } from '../nested-row-parameters.js';
+import { nestedRowParametersByName } from '../secret-redaction/nested-row-parameters.js';
 
 const isNoValueRef = (form: unknown): boolean =>
   isPlainObject(form) && Object.keys(form).length === 1 && form['Ref'] === 'AWS::NoValue';

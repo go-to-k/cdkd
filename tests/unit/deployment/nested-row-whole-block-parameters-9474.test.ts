@@ -25,7 +25,7 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => fns };
 });
 
-import { nestedRowParametersByName } from '../../../src/deployment/nested-row-parameters.js';
+import { nestedRowParametersByName } from '../../../src/deployment/secret-redaction/nested-row-parameters.js';
 import {
   childParametersReading,
   noEchoFedChildParameters,

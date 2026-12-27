@@ -44,7 +44,7 @@ import {
   type UntrimmedRun,
   untrimmedValueOf,
 } from './untrimmed-run.js';
-import { nestedRowParametersByName } from '../nested-row-parameters.js';
+import { nestedRowParametersByName } from '../secret-redaction/nested-row-parameters.js';
 
 /** What an earlier parent handed down. It holds secret values: never log or write it. */
 export type EarlierOptions = Pick<

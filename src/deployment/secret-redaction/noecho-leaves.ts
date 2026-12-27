@@ -13,7 +13,7 @@ import { carriesSecretMask } from './mask-only.js';
 import { maskWhole } from './mask-whole-value.js';
 import { maskSecretMembers } from './unpaired-list-members.js';
 import { readsSubFloorNoEchoRead } from './cross-stack.js';
-import { nestedRowParametersByName } from '../nested-row-parameters.js';
+import { nestedRowParametersByName } from './nested-row-parameters.js';
 export { maskWholeValue } from './mask-whole-value.js';
 
 export type NoEchoCoordinate = readonly (string | number)[];

@@ -12,7 +12,7 @@ import {
 import {
   nestedRowParametersByName,
   unsplittableRowParameters,
-} from '../../../deployment/nested-row-parameters.js';
+} from '../../../deployment/secret-redaction/nested-row-parameters.js';
 
 /** Mask for display only; a masked comparison value plans phantom changes. */
 

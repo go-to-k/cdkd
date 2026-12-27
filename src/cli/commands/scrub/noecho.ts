@@ -26,7 +26,7 @@ import {
 } from '../../../deployment/deploy-engine/noecho.js';
 import type { StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
-import { nestedRowParametersByName } from '../../../deployment/nested-row-parameters.js';
+import { nestedRowParametersByName } from '../../../deployment/secret-redaction/nested-row-parameters.js';
 
 export interface ScrubNoEchoPlan {
   readonly leaves: NoEchoCoordinate[];

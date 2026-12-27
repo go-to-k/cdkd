@@ -37,7 +37,7 @@ import type { SsmWriteLookup } from '../../../deployment/intrinsic-resolver/prev
 import type { CrossStackPreview } from '../../../analyzer/cross-stack-preview.js';
 import type { ResolverContext } from '../../../deployment/intrinsic-resolver/context.js';
 import { heldVersionSources, holdVersion } from '../../../deployment/same-content-versions.js';
-import { nestedRowParametersByName } from '../../../deployment/nested-row-parameters.js';
+import { nestedRowParametersByName } from '../../../deployment/secret-redaction/nested-row-parameters.js';
 
 export function noEchoFedChildParameters(
   parentStackRow: { Properties?: Record<string, unknown> },

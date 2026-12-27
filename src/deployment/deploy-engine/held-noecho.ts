@@ -19,7 +19,7 @@ import {
 import type { NoEchoPositionSources } from '../secret-redaction.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { noEchoMacVerdicts } from './update/noecho-macs.js';
-import { nestedRowParametersByName } from '../nested-row-parameters.js';
+import { nestedRowParametersByName } from '../secret-redaction/nested-row-parameters.js';
 import { AWS_NO_VALUE } from '../intrinsic-resolver/ref-values.js';
 
 type Engine = Pick<DeployEngine, 'noEchoRun' | 'resolver' | 'options'>;
