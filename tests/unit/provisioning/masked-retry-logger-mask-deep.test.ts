@@ -21,7 +21,7 @@ describe('maskDeep (issue #2176)', () => {
     expect(mask(`got ${encode(secret)}`), 'or the walk below proves nothing').toBe(
       `got ${encode(secret)}`
     );
-    expect(encode(maskDeep(secret, mask))).toBe(encode(SECRET_MASK));
+    expect(encode(String(maskDeep(secret, mask)))).toBe(encode(SECRET_MASK));
   });
 
   it('masks a sub-MIN_NEEDLE_LENGTH secret by reaching the whole-value arm', () => {
