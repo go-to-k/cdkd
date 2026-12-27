@@ -165,18 +165,27 @@ echo "==> Phase 1b: cdkd diff blocks on what the deploy just refused"
 assert_diff_blocks "Phase 1b (never deployed)"
 
 for MODE in parameter custom; do
-  echo "==> Phase 1c (${MODE}): a stack the same run deploys first writes ${PARAM_PATH}: diff warns, deploy succeeds"
+  echo "==> Phase 1c (${MODE}): a stack the same run deploys first writes ${PARAM_PATH}: diff previews it, deploy succeeds"
   RC=0
   CDKD_TEST_WRITER="${MODE}" node "${LOCAL_DIST}" diff "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DEPLOY_LOG}" 2>&1 || RC=$?
-  if [ "${RC}" -ne 0 ] || ! grep -qF "writes it first: SSM parameter ${PARAM_PATH} " "${DEPLOY_LOG}"; then
+  # The diff previews the run's own write (#9289), so it reads no missing parameter.
+  if [ "${RC}" -ne 0 ] || grep -qF "SSM parameter ${PARAM_PATH} (the value of template parameter " "${DEPLOY_LOG}"; then
     cat "${DEPLOY_LOG}" >&2
-    echo "FAIL: Phase 1c (${MODE}): cdkd diff exited ${RC}, not 0 with a warning naming ${PARAM_PATH} (#8903, #8912)" >&2
+    echo "FAIL: Phase 1c (${MODE}): cdkd diff exited ${RC} or reported ${PARAM_PATH} missing, though the run writes it first (#8903, #8912, #9289)" >&2
     exit 1
   fi
   CDKD_TEST_WRITER="${MODE}" node "${LOCAL_DIST}" deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
-  echo "    OK: cdkd diff exits 0 with a warning, and the deploy it previews succeeds"
+  READER_TOPIC="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.outputs.TopicArn // empty')"
+  [ -n "${READER_TOPIC}" ] || { echo "FAIL: Phase 1c (${MODE}): no TopicArn output recorded" >&2; exit 1; }
+  READER_NAME="$(aws sns get-topic-attributes --topic-arn "${READER_TOPIC}" --region "${REGION}" \
+    --query 'Attributes.DisplayName' --output text)"
+  if [ "${READER_NAME}" != "written-by-the-same-run" ]; then
+    echo "FAIL: Phase 1c (${MODE}): the reader's DisplayName is '${READER_NAME}', not the value the writer stack wrote" >&2
+    exit 1
+  fi
+  echo "    OK: cdkd diff exits 0 naming nothing missing, and the deploy reads the value the writer wrote"
   WRITER_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${WRITER_STATE_KEY}" -)"
   FUNCTION="$(jq -r '[.resources[] | select(.resourceType == "AWS::Lambda::Function") | .physicalId][0] // empty' <<<"${WRITER_STATE}")"
   ROLE="$(jq -r '[.resources[] | select(.resourceType == "AWS::IAM::Role") | .physicalId][0] // empty' <<<"${WRITER_STATE}")"
