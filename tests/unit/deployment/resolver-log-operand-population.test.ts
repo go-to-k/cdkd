@@ -145,6 +145,8 @@ const NOT_AN_OPERAND: Readonly<Record<string, string>> = {
   '(err as { $metadata?: { httpStatusCode?: unknown } } | null)?.$metadata ?.httpStatusCode': ERROR,
   'described.detail': "STS GetCallerIdentity's failure text (no operand reaches the call)",
   'error.name': "a caught error's class name (`account-drain.ts`' account lookup)",
+  "displaySafe(failure, { asciiOnly: true })":
+    "the failed SSM read's error class name (`params-conditions.ts`' hidden-key refusal); the message, which can spell the key, is dropped",
   'account-drain.ts: reason': "the account-id fallback's reason, built from STS failure text",
   'line(message)': "`retry.ts`'s own retry line over the masked request names",
   'staleRecordRemedy(resolver, healOutcome, context)': ERROR,

@@ -1,4 +1,4 @@
-import { boundParameterText } from '../../utils/parameter-types.js';
+import { isSsmParameterType } from '../../utils/parameter-types.js';
 import {
   SECRET_MASK,
   maskMatchSpans,
@@ -209,19 +209,12 @@ export function noEchoParameterValueSeed(
   for (const [name, value] of Object.entries(values)) {
     if (isWholeDynamicReferenceValue(value)) continue;
     if (parameters !== undefined && declaresNoEcho(parameters[name])) {
-      const type = parameters[name]?.Type;
-      const ssmTyped = typeof type === 'string' && type.startsWith('AWS::SSM::Parameter::Value<');
+      // An SSM-typed one binds the looked-up value; its spelling is the key, not the secret.
+      const ssmTyped = isSsmParameterType(parameters[name]?.Type);
       const spelled = Object.prototype.hasOwnProperty.call(userParameters ?? {}, name)
         ? userParameters?.[name]
         : parameters[name]?.Default;
-      // An operator-supplied SSM-typed value is bound without a lookup, so it is still the SSM
-      // parameter name, not the secret.
-      const boundIsSsmName =
-        ssmTyped &&
-        typeof value === 'string' &&
-        (typeof spelled === 'string' || typeof spelled === 'number') &&
-        value === boundParameterText(String(spelled));
-      if (!boundIsSsmName) recordLogOnlyParameterValue(seed, value);
+      recordLogOnlyParameterValue(seed, value);
       if (
         !ssmTyped &&
         (typeof spelled === 'string' || typeof spelled === 'number') &&

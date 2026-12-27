@@ -49,6 +49,10 @@ import {
   type SentVersions,
   type ValueText,
 } from './value-text.js';
+import { nestedRowParametersByName } from '../secret-redaction/nested-row-parameters.js';
+
+const isNoValueRef = (form: unknown): boolean =>
+  isPlainObject(form) && Object.keys(form).length === 1 && form['Ref'] === 'AWS::NoValue';
 
 /**
  * `unread` (not readable this time) is neither compared nor hashed, so a transient read never
@@ -576,9 +580,10 @@ export function notePassedVersions(
 }
 
 export async function classifyPassedParameters(
-  parameters: unknown,
+  rowParameters: unknown,
   sources: MaskedInputSources
 ): Promise<Map<string, PassedParameterClass>> {
+  const parameters = nestedRowParametersByName(rowParameters);
   const classes = await classifyPassed(parameters, sources, {
     stackChain: new Set(),
     shared: newShared(),
@@ -586,7 +591,7 @@ export async function classifyPassedParameters(
   textsOfClasses.set(classes, passedValueTexts(parameters, sources));
   for (const [name, passed] of classes) {
     if (passed !== 'secret') continue;
-    const held = await inputForm((parameters as Record<string, unknown>)[name], {
+    const held = await inputForm(parameters![name], {
       ...newWalk(sources),
       heldConcrete: true,
     }).catch(() => undefined);
@@ -605,9 +610,9 @@ async function classifyPassed(
   for (const [name, expression] of Object.entries(parameters)) {
     let passedClass: PassedParameterClass;
     try {
-      passedClass = (await inputForm(expression, newWalk(sources, nested))).concrete
-        ? 'clean'
-        : 'secret';
+      const walked = await inputForm(expression, newWalk(sources, nested));
+      if (isNoValueRef(walked.form)) continue;
+      passedClass = walked.concrete ? 'clean' : 'secret';
     } catch {
       passedClass = 'unknown';
     }
@@ -621,11 +626,12 @@ async function classifyPassed(
  * from a masked value that its parent now reads another secret.
  */
 export async function passedParameterTextsFor(
-  parameters: unknown,
+  rowParameters: unknown,
   sources: MaskedInputSources
 ): Promise<Map<string, unknown>> {
   const texts = new Map<string, unknown>();
-  if (!isPlainObject(parameters)) return texts;
+  const parameters = nestedRowParametersByName(rowParameters);
+  if (parameters === undefined) return texts;
   for (const [name, expression] of Object.entries(parameters)) {
     try {
       const { form } = await inputForm(expression, { ...newWalk(sources), spelledInForm: true });

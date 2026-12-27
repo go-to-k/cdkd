@@ -13,6 +13,10 @@ import {
 } from '../../../deployment/secret-redaction.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
 import {
+  nestedRowParametersByName,
+  unsplittableRowParameters,
+} from '../../../deployment/secret-redaction/nested-row-parameters.js';
+import {
   isMaskLeaf,
   mentionsDynamicReference,
 } from '../../../deployment/secret-redaction/recorded-secrecy.js';
@@ -93,7 +97,10 @@ export function templateMixesDynamicReference(value: unknown, depth = 0): boolea
 }
 
 function rowEntries(rowProperties: Record<string, unknown>): Array<[unknown, unknown]> {
-  const entries: Array<[unknown, unknown]> = Object.entries(recordOf(rowProperties['Parameters']));
+  const parameters = rowProperties['Parameters'];
+  const entries: Array<[unknown, unknown]> = unsplittableRowParameters(parameters)
+    ? [[undefined, parameters]]
+    : Object.entries(nestedRowParametersByName(parameters) ?? {});
   const tags = rowProperties['Tags'];
   if (Array.isArray(tags)) {
     for (const tag of tags as unknown[])
@@ -180,7 +187,9 @@ export function mixedSecretRowKeys(
   tainted: ReadonlySet<string>
 ): Set<string> {
   const keys = new Set<string>();
-  for (const [key, value] of Object.entries(recordOf(rowProperties?.['Parameters']))) {
+  for (const [key, value] of Object.entries(
+    nestedRowParametersByName(rowProperties?.['Parameters']) ?? {}
+  )) {
     if (readsTainted(value, tainted)) keys.add(key);
   }
   for (const [key, value] of Object.entries(resolvedChildParameters)) {

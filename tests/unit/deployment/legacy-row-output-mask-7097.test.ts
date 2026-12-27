@@ -242,7 +242,12 @@ describe('a secret composed one level down: the row record holds no secret param
   const SECRET_MIX = { 'Fn::Join': ['', [{ Ref: 'Sep' }, '/', A]] };
   const PUBLIC_MIX = { 'Fn::Join': ['', [{ Ref: 'Sep' }, '/', '{{resolve:ssm:/public/name}}']] };
   /** Root -> Row (child.json) -> Grand (grand.json); the CHILD composes the reference. */
-  function tree(name: string, grandParameter: unknown, writeGrand = true): string {
+  function tree(
+    name: string,
+    grandParameter: unknown,
+    writeGrand = true,
+    block: (parameters: Record<string, unknown>) => unknown = (parameters) => parameters
+  ): string {
     const sub = join(dir, name);
     mkdirSync(sub, { recursive: true });
     if (writeGrand) {
@@ -265,7 +270,7 @@ describe('a secret composed one level down: the row record holds no secret param
           Grand: {
             Type: 'AWS::CloudFormation::Stack',
             Metadata: { 'aws:asset:path': 'grand.json' },
-            Properties: { TemplateURL: 'https://s3.amazonaws.com/assets/grand.json', Parameters: { Y: grandParameter } },
+            Properties: { TemplateURL: 'https://s3.amazonaws.com/assets/grand.json', Parameters: block({ Y: grandParameter }) },
           },
         },
         Outputs: {
@@ -293,6 +298,21 @@ describe('a secret composed one level down: the row record holds no secret param
     );
     expect(state.resources['Row']!.attributes).toEqual({ 'Outputs.K': '***', 'Outputs.K2': 'grand-plain' });
     expect([...(masked.get('Row')?.keys() ?? [])]).toEqual(['Outputs.K']);
+  });
+
+  it('masks through a grandchild row whose whole Parameters block is an Fn::If (#9474)', () => {
+    const state = depth3State();
+    maskLegacyTaintedRowOutputs(
+      state,
+      parentTemplate(),
+      STACK,
+      childTemplateLoader({
+        Row: tree('d3-whole-block', SECRET_MIX, true, (parameters) => ({
+          'Fn::If': ['C9474', parameters, { Ref: 'AWS::NoValue' }],
+        })),
+      })
+    );
+    expect(state.resources['Row']!.attributes).toEqual({ 'Outputs.K': '***', 'Outputs.K2': 'grand-plain' });
   });
 
   it('keeps every output when the child composes a PUBLIC ssm reference', () => {

@@ -19,6 +19,11 @@ export function boundParameterText(value: string): string {
 
 export const SSM_PARAMETER_VALUE_PREFIX = 'AWS::SSM::Parameter::Value<';
 
+/** A parameter whose value, supplied or Default, is a key CloudFormation reads from Parameter Store. */
+export function isSsmParameterType(type: unknown): boolean {
+  return typeof type === 'string' && type.startsWith(SSM_PARAMETER_VALUE_PREFIX);
+}
+
 export function ssmResolvedValueType(type: string): string | undefined {
   if (!type.startsWith(SSM_PARAMETER_VALUE_PREFIX) || !type.endsWith('>')) return undefined;
   const inner = type.slice(SSM_PARAMETER_VALUE_PREFIX.length, -1);

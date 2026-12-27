@@ -16,6 +16,7 @@ import {
 } from './secret-redaction/masked-sources/records.js';
 import { crossStackSourceKey } from './secret-redaction/cross-stack.js';
 import { SECRET_MASK, type RecordedSecretValues } from './secret-redaction/pairs.js';
+import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 import { isGivenNow } from './secret-redaction/reference-provenance.js';
 import { dynamicReferenceSpans } from './secret-redaction/redact-path/reference-tokens.js';
 
@@ -557,13 +558,14 @@ export function noteRewrittenParameters(
   template: unknown
 ): void {
   const was = Object(recorded) as Record<string, unknown>;
+  const written = nestedRowParametersByName(template) ?? {};
   const names = Object.entries(Object(desired) as Record<string, unknown>)
     .filter(([name, value]) => Object.hasOwn(was, name) && was[name] !== value)
     .map(([name]) => name)
     .filter((name) => {
       // How a read of another resource is stored may change by itself.
       let read = false;
-      eachAttributeRead(Object(template)[name], () => (read = true));
+      eachAttributeRead(written[name], () => (read = true));
       return !read;
     });
   rewrittenParameters.set(bag, new Set(names));

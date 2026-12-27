@@ -50,6 +50,9 @@ export async function resolveDeployParameters(
         carriesInheritedRedaction(engine.options.inheritedSecrets) && {
           inheritedSecrets: engine.options.inheritedSecrets,
         }),
+      ...(engine.options.passedNoEchoParameters && {
+        hidden: engine.options.passedNoEchoParameters,
+      }),
     }
   );
   engine.logger.debug(

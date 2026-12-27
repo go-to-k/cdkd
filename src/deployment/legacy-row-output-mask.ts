@@ -23,6 +23,7 @@ import {
   mixesDynamicReference,
   templateMixesDynamicReference,
 } from '../cli/commands/diff-recursive/passed-secret-display.js';
+import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 
 const OUTPUT_PREFIX = 'Outputs.';
 
@@ -135,7 +136,9 @@ function derivedOutputsOf(
     const known = rowMemo.get(id);
     if (known !== undefined) return known;
     rowMemo.set(id, new Set());
-    const parameters = recordOf(recordOf(recordOf(resources[id])['Properties'])['Parameters']);
+    const parameters =
+      nestedRowParametersByName(recordOf(recordOf(resources[id])['Properties'])['Parameters']) ??
+      {};
     const passed = new Set<string>();
     for (const [key, value] of Object.entries(parameters)) {
       if (composesSecretReference(value) || readsNoEchoSource(value, sources)) passed.add(key);

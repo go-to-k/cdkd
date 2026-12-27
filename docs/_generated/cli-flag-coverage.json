@@ -1620,6 +1620,7 @@
         "nested-old-copy-retry",
         "nested-required-preflight",
         "nested-retained-child",
+        "nested-stack",
         "nested-stack-3level",
         "nested-stack-deep",
         "nested-stack-replace-guard",

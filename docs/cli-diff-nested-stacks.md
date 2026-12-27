@@ -53,7 +53,9 @@ A nested stack whose state record is damaged is reported with a warning; see
 The parent passes values to a nested stack through its `Parameters`. The diff
 resolves them the way `cdkd deploy` does before it compares. A `Ref` to one of
 the parent's parameters, or an `Fn::If`, is therefore compared as the value
-the deploy would send.
+the deploy would send. When the whole `Parameters` block is an `Fn::If`, the
+nested stack gets the parameters of the branch the condition takes, and an
+`AWS::NoValue` branch passes none.
 
 A parameter can read a value the same deploy changes, such as the `Value` of
 an SSM parameter the parent updates, the ARN of a topic it replaces, or an

@@ -1,12 +1,21 @@
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { GetParameterCommand } from '@aws-sdk/client-ssm';
 import { displayIdent } from '../../../utils/display-safe.js';
-import { boundParameterText, ssmTypeRefusal } from '../../../utils/parameter-types.js';
+import {
+  boundParameterText,
+  isSsmParameterType,
+  ssmTypeRefusal,
+} from '../../../utils/parameter-types.js';
 import { type Parameter } from '@aws-sdk/client-cloudformation';
 import { CdkdError } from '../../../utils/error-handler.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
+import {
+  nestedRowParametersByName,
+  unsplittableRowParameters,
+} from '../../../deployment/secret-redaction/nested-row-parameters.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import {
+  AWS_NO_VALUE,
   IntrinsicFunctionResolver,
   type ResolverContext,
 } from '../../../deployment/intrinsic-function-resolver.js';
@@ -114,9 +123,7 @@ export function parameterValuesOf(parameters: readonly Parameter[]): Record<stri
   return out;
 }
 
-export function isSsmParameterType(type: unknown): boolean {
-  return typeof type === 'string' && type.startsWith('AWS::SSM::Parameter::Value<');
-}
+export { isSsmParameterType };
 
 function isSsmListParameterType(type: unknown): boolean {
   if (!isSsmParameterType(type)) return false;
@@ -126,7 +133,8 @@ function isSsmListParameterType(type: unknown): boolean {
 
 export function extractChildImportParameters(
   parentTemplate: Record<string, unknown>,
-  childLogicalId: string
+  childLogicalId: string,
+  conditions?: Readonly<Record<string, boolean>>
 ): { params: Parameter[]; intrinsicSkipped: string[] } {
   const resources = parentTemplate['Resources'];
   if (!resources || typeof resources !== 'object' || Array.isArray(resources)) {
@@ -140,13 +148,16 @@ export function extractChildImportParameters(
   if (!props || typeof props !== 'object' || Array.isArray(props)) {
     return { params: [], intrinsicSkipped: [] };
   }
-  const rawParams = (props as { Parameters?: unknown }).Parameters;
-  if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
-    return { params: [], intrinsicSkipped: [] };
+  const block = (props as { Parameters?: unknown }).Parameters;
+  const rawParams = nestedRowParametersByName(block, conditions);
+  // No name can be read from it, so the warning names the block's own key.
+  if (rawParams === undefined && unsplittableRowParameters(block)) {
+    return { params: [], intrinsicSkipped: Object.keys(block as object) };
   }
+  if (rawParams === undefined) return { params: [], intrinsicSkipped: [] };
   const out: Parameter[] = [];
   const intrinsicSkipped: string[] = [];
-  for (const [k, v] of Object.entries(rawParams as Record<string, unknown>)) {
+  for (const [k, v] of Object.entries(rawParams)) {
     if (typeof v === 'string') {
       out.push({ ParameterKey: k, ParameterValue: boundParameterText(v) });
     } else if (typeof v === 'number' || typeof v === 'boolean') {
@@ -158,13 +169,38 @@ export function extractChildImportParameters(
   return { params: out, intrinsicSkipped };
 }
 
+/** The resolver would take an unknown condition's FALSE branch: a guess. */
+function readsUnknownCondition(
+  node: unknown,
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  depth: number
+): boolean {
+  if (node === null || typeof node !== 'object' || depth > 64) return false;
+  if (Array.isArray(node))
+    return node.some((item) => readsUnknownCondition(item, conditions, depth + 1));
+  return Object.entries(node).some(([key, inner]) => {
+    if (key === 'Fn::If' && Array.isArray(inner)) {
+      const name: unknown = inner[0];
+      if (
+        typeof name !== 'string' ||
+        conditions === undefined ||
+        !Object.hasOwn(conditions, name)
+      ) {
+        return true;
+      }
+    }
+    return readsUnknownCondition(inner, conditions, depth + 1);
+  });
+}
+
 export async function resolveChildImportParameters(
   parentTemplate: Record<string, unknown>,
   parentResolverContext: ResolverContext,
   childLogicalId: string,
   resolver: IntrinsicFunctionResolver
 ): Promise<{ params: Parameter[]; intrinsicSkipped: string[] }> {
-  const base = extractChildImportParameters(parentTemplate, childLogicalId);
+  const conditions = parentResolverContext.conditions;
+  const base = extractChildImportParameters(parentTemplate, childLogicalId, conditions);
   if (base.intrinsicSkipped.length === 0) {
     return base;
   }
@@ -180,15 +216,18 @@ export async function resolveChildImportParameters(
   if (!props || typeof props !== 'object' || Array.isArray(props)) {
     return base;
   }
-  const rawParams = (props as { Parameters?: unknown }).Parameters;
-  if (!rawParams || typeof rawParams !== 'object' || Array.isArray(rawParams)) {
-    return base;
+  const block = (props as { Parameters?: unknown }).Parameters;
+  const rawParams = nestedRowParametersByName(block, conditions);
+  if (rawParams === undefined) return base;
+  // A whole-block `Fn::If` on a condition export has no verdict for names no value it can pass.
+  if (rawParams !== block && readsUnknownCondition(block, conditions, 0)) {
+    return { params: [], intrinsicSkipped: Object.keys(rawParams) };
   }
 
   const resolvedParams: Parameter[] = [...base.params];
   const stillSkipped: string[] = [];
   for (const key of base.intrinsicSkipped) {
-    const intrinsicValue = (rawParams as Record<string, unknown>)[key];
+    const intrinsicValue = rawParams[key];
     let result: unknown;
     try {
       result = await resolver.resolve(intrinsicValue, parentResolverContext);
@@ -208,6 +247,7 @@ export async function resolveChildImportParameters(
         'EXPORT_MASKED_CHILD_PARAMETER'
       );
     }
+    if (result === AWS_NO_VALUE) continue;
     if (result === undefined || result === null) {
       stillSkipped.push(key);
       continue;

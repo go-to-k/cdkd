@@ -1,7 +1,7 @@
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { invalidGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { boundParameterText } from '../../../utils/parameter-types.js';
+import { boundParameterText, isSsmParameterType } from '../../../utils/parameter-types.js';
 import { type Padding, paddedBindingsOf } from '../../../deployment/untrimmed-bindings.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -263,18 +263,19 @@ export async function bindParametersAndConditions({
   const runWrittenParameters = new Set(
     Object.entries(declaredParameters)
       .filter(([name, definition]) => {
-        const { Type: type, Default: path } = (definition ?? {}) as unknown as Record<
+        const { Type: type, Default: declared } = (definition ?? {}) as unknown as Record<
           string,
           unknown
         >;
+        const supplied = Object.hasOwn(userParameters, name);
+        const path = supplied ? userParameters[name] : declared;
         return (
           typeof type === 'string' &&
           type.startsWith(SSM_VALUE_PARAMETER_PREFIX) &&
           typeof path === 'string' &&
-          !Object.hasOwn(userParameters, name) &&
           parentUnresolvedParameters?.has(name) !== true &&
           // CDK declares an unread BootstrapVersion in every stack; spare those the scan.
-          (referencedNames ??= collectReferencedParameterNames(template)).has(name) &&
+          (supplied || (referencedNames ??= collectReferencedParameterNames(template)).has(name)) &&
           mayWriteSsm?.(boundParameterText(path)) === true
         );
       })
@@ -318,9 +319,12 @@ export async function bindParametersAndConditions({
       logger.debug(
         `Diff parameter binding for stack ${displayStackName(stackName)} is partial: ${describeAwsFailure(error).detail}`
       );
+      // A key the parent passes is read here, as the child's deploy reads it.
       const parentDecides =
         parentUnresolvedParameters?.has(name) === true ||
-        (parameters !== undefined && Object.hasOwn(parameters, name));
+        (parameters !== undefined &&
+          Object.hasOwn(parameters, name) &&
+          !isSsmParameterType((definition as { Type?: unknown } | undefined)?.Type));
       if (!deployBinds || parentDecides) continue;
       if (error instanceof Error && isMarkedNonRetryable(error)) {
         if (runWrittenParameters.has(name)) {
