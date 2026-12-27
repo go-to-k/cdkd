@@ -1,5 +1,5 @@
 import type { ChildTemplateLoader } from '../masked-property-fingerprints/input-walk.js';
-import { derivedSecretTextOf } from '../secret-redaction/consumed-references.js';
+import { derivedSecretTextOf, isPublicPiece } from '../secret-redaction/consumed-references.js';
 import {
   isMaskLeaf,
   holdsMaskLeaf,
@@ -531,7 +531,9 @@ function withNoEchoMasked(
     logicalId,
     record,
     templateProps,
-    sources,
+    secrets === undefined
+      ? sources
+      : { ...sources, isPublicPiece: (node) => isPublicPiece(secrets, node) },
     scrubbed.properties
   );
   const names = noEchoAttributeNamesFor(

@@ -295,15 +295,9 @@ export function redactRollbackRecord(
         };
   const names = recordedNameAttributes(record, journaledAttributes, secrets);
   const named = withoutKeys(positioned, names);
-  const byValue = scrubResourceRecord(
-    named,
-    secrets,
-    undefined,
-    undefined,
-    {
-      observed: isSameGenerationBag(positioned.observedProperties) ? 'same-generation' : 'unproven',
-    }
-  );
+  const byValue = scrubResourceRecord(named, secrets, undefined, undefined, {
+    observed: isSameGenerationBag(positioned.observedProperties) ? 'same-generation' : 'unproven',
+  });
   const scrubbed = withRepeatsMasked(record, byValue, names, secrets);
   if (names.size > 0) {
     scrubbed.attributes = Object.fromEntries(

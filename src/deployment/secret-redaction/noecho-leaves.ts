@@ -30,6 +30,8 @@ export interface NoEchoPositionSources {
    * floor, a number, a split piece): every leaf embedding the read is positioned (#9447).
    */
   readonly subFloorReads?: ReadonlySet<string>;
+  /** Whether the call took only public text from beside such a read (#9176): recorded as it is. */
+  readonly isPublicPiece?: (node: object) => boolean;
 }
 
 /** Coordinates at which `maskAtCoordinates` masks the text of a reference as well. */
@@ -283,6 +285,9 @@ export function noEchoCoordinatesOf(
         }
         return;
       }
+      const { subFloorReads: _reads, ...parameters } = parametersOnly;
+      if (sources.isPublicPiece?.(record) === true && !readsNoEchoSource(record, parameters))
+        return;
       pushIfReads(path, source, readsNoEchoSource(record, parametersOnly), masked);
     } finally {
       ancestors.delete(source);

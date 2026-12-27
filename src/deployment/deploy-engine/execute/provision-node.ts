@@ -221,7 +221,8 @@ export async function provisionCreateUpdateNode(
         const secrets = engine.secretsRun.perResourceSecrets.get(logicalId) ?? new Map();
         const read =
           template !== undefined &&
-          resourcesReading(template, logicalId).length + outputsReading(template, logicalId).length >
+          resourcesReading(template, logicalId).length +
+            outputsReading(template, logicalId).length >
             0;
         if (read) {
           await readVersionsToCompare(

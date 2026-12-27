@@ -62,7 +62,9 @@ export async function hidesOutputText(
   );
   // The state in hand may be the one before this run, which holds the text before an edit.
   if (own.length > 0) {
-    return own.some(({ source }) => spelledSource(source) === undefined && !rendersAs(source, value));
+    return own.some(
+      ({ source }) => spelledSource(source) === undefined && !rendersAs(source, value)
+    );
   }
   const records = state.resources ?? {};
   return holdsHiddenValue(records) && !Object.values(records).some((r) => spells(r, value));

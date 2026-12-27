@@ -209,8 +209,7 @@ const OWING = Symbol.for('cdkd.nestedStackOwing');
 export function nestedStackOwes(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH && isBag(current); depth++) {
-    if ((current as Record<symbol, unknown>)[STACK_BOUNDARY] !== undefined)
-      return OWING in current;
+    if ((current as Record<symbol, unknown>)[STACK_BOUNDARY] !== undefined) return OWING in current;
     current = current['cause'];
   }
   return false;

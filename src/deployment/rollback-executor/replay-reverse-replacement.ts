@@ -312,7 +312,8 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
     assertNoUnmeasuredProtection(op.resourceType, current.properties, current.observedProperties);
   }
   const resolvedPrevProps =
-    (await resolveReplayProps(prev.properties, resolver, secrets, ctx, op.logicalId, prev, true)) ?? {};
+    (await resolveReplayProps(prev.properties, resolver, secrets, ctx, op.logicalId, prev, true)) ??
+    {};
   refuseMarkedNoEchoRecreate(resolvedPrevProps, noEchoLeavesOf(prev), op.logicalId);
   refuseMaskedReplayBaseline(resolvedPrevProps, op.logicalId, [], prev);
   opMasker.addNamed({
