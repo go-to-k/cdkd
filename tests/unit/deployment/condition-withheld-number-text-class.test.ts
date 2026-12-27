@@ -150,6 +150,8 @@ describe.each(ARMS)('a Number parameter %s, given 0042', (_arm, definition, extr
     );
     expect(outcome.verdicts).toEqual({ C: false });
     expect(outcome.message).not.toContain(GIVEN);
+    // The ordinary resolution read the parameter: the evaluator never logs a Ref.
+    expect(lines.some((line) => line.startsWith('Resolved Ref to parameter'))).toBe(true);
     expect(lines.filter((line) => line.includes(GIVEN))).toEqual([]);
     expect([...outcome.bag.keys()].filter((plaintext) => plaintext.includes(GIVEN))).toEqual([]);
   });
@@ -179,6 +181,7 @@ describe('a parameter the evaluation reads is recorded as its Ref records it', (
       stackName: 'Top',
     });
     expect(verdicts).toEqual({ A: false, B: false });
+    expect(lines.filter((line) => line.startsWith('Resolved Ref to parameter'))).toEqual([]);
     expect(lines.some((line) => line.startsWith('Resolved Fn::Equals'))).toBe(true);
     expect(lines.filter((line) => line.includes('hunter22'))).toEqual([]);
   });

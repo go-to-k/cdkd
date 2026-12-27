@@ -134,7 +134,7 @@ async function evaluate(
             : undefined;
       const items = list(await evaluate(resolver, from, context));
       if (at === undefined || at < 0 || at >= items.length) throw new Abort();
-      return items[at]!;
+      return items.at(at)!;
     }
     case 'Fn::Split': {
       if (parts?.length !== 2 || typeof parts[0] !== 'string' || parts[0] === '') throw new Abort();
