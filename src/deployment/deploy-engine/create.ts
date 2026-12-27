@@ -96,6 +96,7 @@ import {
   passedSecretMacEntriesFor,
 } from './noecho-macs.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
+import { recordEchoedProducerSecrets } from '../intrinsic-resolver/getatt/secrecy.js';
 import { ownStateRecordHolding, ownStateRecordRemedy } from '../own-name-holder.js';
 
 export async function provisionCreate(
@@ -148,6 +149,7 @@ export async function provisionCreate(
     context.recordedSecretValues,
     { template, desiredProps }
   );
+  recordEchoedProducerSecrets(context);
   noteSecretNamedRecord(engine.secretsRun, logicalId, { resourceType, properties: resolvedProps });
   refuseRedactedAttributeReads(logicalId, resourceType, context);
   engine.secretsRun.perResourceTemplateProps.set(logicalId, desiredProps);

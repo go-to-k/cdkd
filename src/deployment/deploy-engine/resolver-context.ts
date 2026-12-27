@@ -119,6 +119,7 @@ export function buildResolverContext(
         Object.hasOwn(base.resources, logicalId) ? base.resources[logicalId] : undefined
       ),
     producerSecrets: (logicalId: string) => deps.secretsRun().perResourceSecrets.get(logicalId),
+    echoedProducerSecrets: new Map<string, string>(),
     secretRegionEvidence: () => deps.runProducerRegionEvidence()?.(),
     producerPreRunPhysicalId: (logicalId: string) =>
       Object.hasOwn(deps.healBaseline(), logicalId)

@@ -176,6 +176,12 @@ export interface ResolverContext {
    */
   producerCredentialSink?: RecordedSecretValues;
   producerSecrets?: (logicalId: string) => RecordedSecretValues | undefined;
+  /**
+   * Filled by reads of an attribute that repeats a property its resource built from a reference.
+   * Merge into `recordedSecretValues` only once the resource is sent: before that, a new value would
+   * compare equal to the recorded reference.
+   */
+  echoedProducerSecrets?: RecordedSecretValues;
   producerPreRunPhysicalId?: (logicalId: string) => string | undefined;
   secretRegionEvidence?: () =>
     | { readonly regions: readonly string[]; readonly complete: boolean }

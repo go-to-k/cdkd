@@ -1,3 +1,4 @@
+import { recordEchoedProducerSecrets } from '../../intrinsic-resolver/getatt/secrecy.js';
 import { mentionsMask } from '../../secret-redaction/recorded-secrecy.js';
 import { warnUnwaitedCreationPolicy } from '../signal-receiver-run.js';
 import { survivesParent } from '../../child-of-recreated-parent.js';
@@ -44,6 +45,7 @@ export interface FinishUpdateInput
       | 'typeChanged'
       | 'currentProps'
       | 'updateSecrets'
+      | 'context'
       | 'resolvedProps'
       | 'lostChild'
       | 'lostWithParent'
@@ -193,6 +195,7 @@ export async function finishUpdate(
     if (nextGeneration !== undefined) {
       engine.replacementRun.attemptedNameGeneration.set(logicalId, nextGeneration);
     }
+    recordEchoedProducerSecrets(input.context);
     const replace = (): ReturnType<typeof updateByReplacement> =>
       updateByReplacement(engine, {
         exportClearance,
@@ -307,6 +310,7 @@ export async function finishUpdate(
     resolvedProps,
     changedProperties
   );
+  recordEchoedProducerSecrets(input.context);
   return markRestored(
     await updateInPlace(engine, {
       conditions,

@@ -967,6 +967,7 @@ export async function provisionUpdate(
     typeChanged,
     currentProps,
     updateSecrets,
+    context,
     resolvedProps,
     lostChild,
     lostWithParent,

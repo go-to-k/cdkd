@@ -48,6 +48,7 @@ ROWS="secret secure public mapped joined nested own hidden hiddenjoined hiddenne
 MOVED_VALUE="${SECRET_VALUE}"
 FUNCTION="cdkd-held-ref-out"
 ROLE_NAME="cdkd-held-ref-out-role"
+READ_BACK_ROWS="source readback readbackjoined"
 
 expected_value() {
   case "$1" in
@@ -94,6 +95,19 @@ parameter_is() { # usage: parameter_is <name> <value>
   [ "$(aws ssm get-parameter --name "$1" --with-decryption --region "${REGION}" \
     --query Parameter.Value --output text 2>/dev/null)" = "$2" ]
 }
+read_back() { # each parameter's value and version, one per line
+  local row out
+  for row in ${READ_BACK_ROWS}; do
+    out="$(aws ssm get-parameter --name "${FUNCTION}-${row}" --region "${REGION}" \
+      --query 'join(`@`, [Parameter.Value, to_string(Parameter.Version)])' --output text)" || return 1
+    printf '%s=%s\n' "${row}" "${out}"
+  done
+}
+read_back_is() { # usage: read_back_is <value> <version>
+  [ "$(read_back)" = "source=$1@$2
+readback=$1@$2
+readbackjoined=pre/$1@$2" ]
+}
 state_keys() {
   aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "cdkd/${STACK}" \
     --query "Contents[?ends_with(Key, '/${REGION}/state.json')].Key" --output text | tr '\t' '\n' | sed '/^None$/d'
@@ -117,6 +131,9 @@ cleanup() {
   done
   aws lambda delete-function --function-name "${FUNCTION}-typed" --region "${REGION}" >/dev/null 2>&1
   aws iam delete-role --role-name "${ROLE_NAME}" >/dev/null 2>&1
+  for row in ${READ_BACK_ROWS}; do
+    aws ssm delete-parameter --name "${FUNCTION}-${row}" --region "${REGION}" >/dev/null 2>&1
+  done
   aws secretsmanager delete-secret --secret-id "${SECRET_NAME}" --region "${REGION}" \
     --force-delete-without-recovery >/dev/null 2>&1
   aws ssm delete-parameter --name "${SECURE_NAME}" --region "${REGION}" >/dev/null 2>&1
@@ -243,6 +260,7 @@ echo "==> Phase 2: a second deploy sends nothing"
 run_cdkd "${LOCAL_DIST}" "${WORK}/again.log" deploy "${STACK}" --yes
 [ "$(sent_at)" = "${FIRST}" ] || { echo "FAIL: the second deploy sent an update: $(sent_at)" >&2; exit 1; }
 run_cdkd "${LOCAL_DIST}" "${WORK}/diff.log" diff "${STACK}" --recursive --fail
+read_back_is "${SECRET_VALUE}" 1 || { echo "FAIL: a value read back was sent again (values withheld)" >&2; exit 1; }
 
 echo "==> Phase 3: the records and the AWS values an earlier cdkd left behind"
 for row in secret secure public mapped nested own hidden hiddennested hiddenown; do
@@ -277,7 +295,8 @@ for key in $(state_keys); do
       if .key == "Hidden" then .value.noEchoValueMacs.Environment.HiddenText = $mac
       elif .key == "HiddenNested" or .key == "HiddenOwn" or .key == "Child"
         then del(.value.noEchoValueMacs) else . end
-      | if (.value.referenceProvenance | type) != "object" or .key == "Joined" or .key == "Encoded" or .key == "EncodedNested" then .
+      | if (.value.referenceProvenance | type) != "object" or .key == "Joined" or .key == "Encoded" or .key == "EncodedNested"
+        or .value.resourceType == "AWS::SSM::Parameter" then .
       elif $child then .value.referenceProvenance |= map_values({})
       else del(.value.referenceProvenance) end)
     | walk(if type == "object" then del(.throughParameter) elif . == $value then $token else . end)
@@ -379,6 +398,13 @@ if ! grep -qE 'Hidden.*rotated' "${WORK}/rotated.log"; then
   exit 1
 fi
 
+read_back_is "${SECRET_VALUE}" 1 || { echo "FAIL: a rotation alone sent a value read back (values withheld)" >&2; exit 1; }
+export HELD_SOURCE_DESCRIPTION=two
+run_cdkd "${LOCAL_DIST}" "${WORK}/followed.log" deploy "${STACK}" --yes
+eventually "the rotated value in each reader" read_back_is "${ROTATED_VALUE}" 2
+run_cdkd "${LOCAL_DIST}" "${WORK}/followed-settled.log" deploy "${STACK}" --yes
+read_back_is "${ROTATED_VALUE}" 2 || { echo "FAIL: the rotated value was sent a second time (values withheld)" >&2; exit 1; }
+
 echo "==> Phase 6: destroy"
 LEFT_KEYS="$(state_keys)"
 run_cdkd "${LOCAL_DIST}" "${WORK}/destroy.log" destroy "${STACK}" --force
@@ -386,6 +412,9 @@ for row in ${ROWS}; do
   assert_gone "function ${row} still exists after destroy" aws lambda get-function-configuration --function-name "${FUNCTION}-${row}" --region "${REGION}"
 done
 assert_gone "role ${ROLE_NAME} still exists after destroy" aws iam get-role --role-name "${ROLE_NAME}"
+for row in ${READ_BACK_ROWS}; do
+  assert_gone "parameter ${row} still exists after destroy" aws ssm get-parameter --name "${FUNCTION}-${row}" --region "${REGION}"
+done
 for key in ${LEFT_KEYS}; do
   assert_gone "state file ${key} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${key}"
 done

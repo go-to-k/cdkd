@@ -99,6 +99,7 @@ export function noteAttributeSecrecy(
     context
   );
   recordProducerSecretPairs(logicalId, value, context);
+  noteEchoedProducerSecrets(logicalId, attributeName, value, context);
   const declared = context.noEchoAttributeResources?.get(logicalId);
   const attributeIsDeclared =
     served || declared === true || (declared !== undefined && declared.has(attributeName));
@@ -177,6 +178,39 @@ function recordProducerSecretPairs(
     if (typeof expression !== 'string' || !expression.startsWith('{{resolve:')) continue;
     if (!physicalId.includes(plaintext.toLowerCase())) continue;
     if (leaves.some((leaf) => leaf.includes(plaintext))) bag.set(plaintext, expression);
+  }
+}
+
+function noteEchoedProducerSecrets(
+  logicalId: string,
+  attributeName: string,
+  value: unknown,
+  context: ResolverContext
+): void {
+  const echoed = context.echoedProducerSecrets;
+  const producer = context.producerSecrets?.(logicalId);
+  if (echoed === undefined || producer === undefined || typeof value !== 'string') return;
+  const properties = Object.hasOwn(context.resources, logicalId)
+    ? context.resources[logicalId]?.properties
+    : undefined;
+  if (!properties || !Object.hasOwn(properties, attributeName)) return;
+  if (properties[attributeName] !== value) return;
+  for (const [plaintext, expression] of producer) {
+    if (!expression.startsWith('{{resolve:')) continue;
+    const holds =
+      plaintext.length < MIN_NEEDLE_LENGTH ? value === plaintext : value.includes(plaintext);
+    if (holds) echoed.set(plaintext, expression);
+  }
+}
+
+/** Makes the record hold the reference the producer's own record holds, or the next diff differs. */
+export function recordEchoedProducerSecrets(
+  context: Pick<ResolverContext, 'echoedProducerSecrets' | 'recordedSecretValues'>
+): void {
+  const bag = context.recordedSecretValues;
+  if (bag === undefined) return;
+  for (const [plaintext, expression] of context.echoedProducerSecrets ?? []) {
+    if (!bag.has(plaintext)) bag.set(plaintext, expression);
   }
 }
 

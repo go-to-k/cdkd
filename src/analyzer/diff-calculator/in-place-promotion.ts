@@ -5,6 +5,7 @@ import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-targ
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
 import { splitGetAttStringForm } from '../../deployment/secret-redaction.js';
+import { valueMentionsDynamicReference } from '../../deployment/secret-redaction/recorded-secrecy.js';
 import type { DiffCalculator } from '../diff-calculator.js';
 import { secretEchoOracle, usedParts, visibleMove } from './secret-echo.js';
 import {
@@ -76,7 +77,16 @@ export function promoteInPlaceAttributeDependents(
       changedPropsByUpstream.get(upstreamId),
       (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
       () => recordedAttributesOf?.(upstreamId)
-    );
+    ) ||
+    (inPlaceUpdateTypeByUpstream.has(upstreamId) &&
+      resendsReference(changes.get(upstreamId)!, attrs, recordedAttributesOf?.(upstreamId), (key) =>
+        this.replacementRules.requiresReplacement(
+          inPlaceUpdateTypeByUpstream.get(upstreamId)!,
+          key,
+          '',
+          'moved'
+        )
+      ));
 
   for (const [dependentId, perProp] of rawGetAttRefs) {
     const resource = desiredTemplate.Resources[dependentId];
@@ -189,6 +199,24 @@ export function getAttRefsForPromotion(
     refs.set(ownerId, new Set([...(refs.get(ownerId) ?? []), nameOf?.(name) ?? COMPUTED_READ]));
   });
   return refs;
+}
+
+/** An update sends a reference's current value, while both records keep only its text. */
+function resendsReference(
+  upstream: ResourceChange,
+  attrs: ReadonlySet<string>,
+  attributes: Readonly<Record<string, unknown>> | undefined,
+  isCreateOnly: (key: string) => boolean
+): boolean {
+  const properties = upstream.currentProperties ?? {};
+  return [...attrs].some(
+    (attr) =>
+      attributes !== undefined &&
+      Object.hasOwn(attributes, attr) &&
+      Object.hasOwn(properties, attr) &&
+      valueMentionsDynamicReference(attributes[attr]) &&
+      !isCreateOnly(attr)
+  );
 }
 
 function readsMovingAttribute(

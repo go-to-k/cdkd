@@ -136,6 +136,9 @@ export class World {
         throw Object.assign(new Error('the wait timed out'), { name: 'TimeoutError' });
       }
     };
+    /** Parameter Store reports the value a parameter was given. */
+    const valueAttributes = (type: string, props: Bag): Bag =>
+      type === 'AWS::SSM::Parameter' ? { Type: props['Type'], Value: props['Value'] } : {};
     /** A custom resource whose handler answers its own input, with `NoEcho`. */
     const answered = (id: string, props: Bag): Bag =>
       id.startsWith('Source')
@@ -151,7 +154,7 @@ export class World {
               ? { Arn: `arn:aws:iam::123456789012:role/${id}` }
               : id === 'Topic'
                 ? { TopicArn: `arn:aws:sns:${REGION}:123456789012:${String(props['TopicName'])}` }
-                : {},
+                : valueAttributes(_t, props),
           ...answered(id, props),
         };
       },
@@ -165,7 +168,7 @@ export class World {
       ) => {
         this.toldChanged.set(id, [...(context?.changedProperties ?? [])].sort());
         note('update', id, props);
-        return { physicalId, wasReplaced: false, attributes: {}, ...answered(id, props) };
+        return { physicalId, wasReplaced: false, attributes: valueAttributes(_t, props), ...answered(id, props) };
       },
       delete: async () => undefined,
       getAttribute: async () => undefined,

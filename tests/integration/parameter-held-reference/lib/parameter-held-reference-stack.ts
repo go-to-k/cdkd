@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 const NAME_PREFIX = 'cdkd-held-ref-out';
@@ -49,6 +50,7 @@ class OwnTextStack extends cdk.NestedStack {
 /**
  * covers: AWS::Lambda::Function
  * covers: AWS::CloudFormation::Stack
+ * covers: AWS::SSM::Parameter
  */
 export class ParameterHeldReferenceStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -99,6 +101,24 @@ export class ParameterHeldReferenceStack extends cdk.Stack {
     row(this, 'Hidden', role.roleArn, hidden.valueAsString);
     // Refused by every earlier cdkd.
     row(this, 'HiddenJoined', role.roleArn, cdk.Fn.join('', ['joined-', hidden.valueAsString]));
+
+    // Read back through Fn::GetAtt: state must hold the same text on both sides.
+    const source = new ssm.CfnParameter(this, 'Source', {
+      name: `${NAME_PREFIX}-source`,
+      type: 'String',
+      value: secretToken,
+      description: process.env.HELD_SOURCE_DESCRIPTION ?? 'one',
+    });
+    new ssm.CfnParameter(this, 'ReadBack', {
+      name: `${NAME_PREFIX}-readback`,
+      type: 'String',
+      value: source.attrValue,
+    });
+    new ssm.CfnParameter(this, 'ReadBackJoined', {
+      name: `${NAME_PREFIX}-readbackjoined`,
+      type: 'String',
+      value: cdk.Fn.join('/', ['pre', source.attrValue]),
+    });
 
     new ChildStack(this, 'Child', {
       parameters: {
