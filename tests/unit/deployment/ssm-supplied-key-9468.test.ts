@@ -19,6 +19,7 @@ vi.mock('@aws-sdk/client-ssm', async (actual) =>
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { ssmFedParameters } from '../../../src/analyzer/run-ssm-writes.js';
+import { parentSuppliedNumbers } from '../../../src/deployment/parameter-constraints.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
 import { isMarkedNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { aws, logged, resetDoubles } from './_held-reference-doubles.js';
@@ -198,8 +199,9 @@ describe('a NoEcho SSM-typed parameter given a key', () => {
     const resolver = new IntrinsicFunctionResolver('us-east-1');
     logged.all.length = 0;
     await resolver.resolveParameters(template(TYPES[0]![0], { NoEcho: true }) as never, { P: KEY });
-    expect(logged.all.join('\n')).toContain('resolving SSM parameter path /app/supplied');
+    expect(logged.all.join('\n')).toContain('resolving SSM parameter path <redacted>');
     expect(logged.all.join('\n')).not.toContain('from-supplied');
+    expect(logged.all.join('\n')).not.toContain(KEY);
   });
 
   it('a parent passing a hidden key: the value read is not logged either', async () => {
@@ -209,6 +211,62 @@ describe('a NoEcho SSM-typed parameter given a key', () => {
       hidden: new Set(['P']),
     });
     expect(logged.all.join('\n')).not.toContain('from-supplied');
+    expect(logged.all.join('\n')).not.toContain(KEY);
+  });
+
+  it.each([
+    ['ParameterNotFound', '/app/missing'],
+    ['AccessDeniedException', '/app/denied'],
+    ['SecureString', '/app/secure'],
+  ])('a hidden key %s: the refusal does not spell the key', async (_kind, key) => {
+    const denied = aws.ssm;
+    aws.ssm = async (command: { input?: { Name?: string } }) => {
+      if (command.input?.Name === '/app/denied') {
+        throw Object.assign(new Error(`not authorized on arn:aws:ssm:::parameter${key}`), {
+          name: 'AccessDeniedException',
+        });
+      }
+      return denied(command);
+    };
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    logged.all.length = 0;
+    const error = await resolver
+      .resolveParameters(template(TYPES[0]![0], { NoEcho: true }) as never, { P: key })
+      .catch((e: unknown) => e);
+    expect(messageOf(error)).toContain('SSM parameter <redacted> (the value of template parameter P)');
+    expect(messageOf(error)).not.toContain(key);
+    expect(logged.all.join('\n')).not.toContain(key);
+  });
+
+  it('a key a parent passed from its own NoEcho parameter: the value read is masked like the key', async () => {
+    const w = new World();
+    const whole = {
+      Parameters: { K: { Type: 'String', NoEcho: true, Default: KEY } },
+      Resources: { C: w.nested(template(TYPES[0]![0]), { P: { Ref: 'K' } }) },
+    };
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(w.sent.find((call) => call.id === 'T')?.props).toEqual({
+      DisplayName: 'from-supplied,second',
+    });
+    w.expectHidden('from-supplied,second', KEY.slice(1));
+  });
+});
+
+describe('a nested stack diff given a key Parameter Store does not hold', () => {
+  it('reports what the deploy refuses, as for a missing Default key', async () => {
+    const reported = async (parameters: Bag, child: Bag) => {
+      const w = new World();
+      const whole = { Resources: { C: w.nested(child, parameters) } };
+      logged.warn.length = 0;
+      const { json } = await w.diff(whole, { refusals: true });
+      const blocking = JSON.stringify((JSON.parse(json) as { children: Array<{ blocking: string[] }> }).children[0]!.blocking);
+      return [blocking, logged.warn.join('\n')].join('\n').replaceAll('/app/missing', '<key>');
+    };
+    const message = 'SSM parameter <key> (the value of template parameter P) was not found';
+    const supplied = await reported({ P: '/app/missing' }, template(TYPES[0]![0]));
+    const defaulted = await reported({}, template(TYPES[0]![0], { Default: '/app/missing' }));
+    expect(supplied).toContain(message);
+    expect(supplied.split(message).length).toBe(defaulted.split(message).length);
   });
 });
 
@@ -221,5 +279,48 @@ describe('a supplied key this run writes', () => {
     });
     expect(seen).toEqual([KEY]);
     expect([...previewed]).toEqual(['P']);
+  });
+});
+
+describe('a nested stack an earlier cdkd deployed with the key text', () => {
+  const NOTE = 'or the key of an SSM-typed parameter, that an earlier cdkd sent';
+  const seeded = async (spelled: string) => {
+    const w = new World();
+    const whole = { Resources: { C: w.nested(template(TYPES[0]![0]), { P: spelled }) } };
+    expect(await w.deploy(whole)).toBeUndefined();
+    const child = w.states.get('R~C')!;
+    (child.resources['T']!.properties as Bag)['DisplayName'] = spelled.trim();
+    return { w, whole };
+  };
+
+  it.each(SPELLINGS.map((s) => [JSON.stringify(s), s] as const))(
+    'is updated to the stored value by the next deploy of an unchanged parent, key %s',
+    async (_label, spelled) => {
+      const { w, whole } = await seeded(spelled);
+      const { json } = await w.diff(whole);
+      expect(json).toContain('"newValue":"from-supplied,second"');
+      expect(await w.deploy(whole)).toBeUndefined();
+      expect(logged.all.join('\n')).toContain(NOTE);
+      expect(w.sent.find((call) => call.id === 'T')?.props).toEqual({
+        DisplayName: 'from-supplied,second',
+      });
+    }
+  );
+
+  it('is not run again once its record holds the value', async () => {
+    const w = new World();
+    const whole = { Resources: { C: w.nested(template(TYPES[0]![0]), { P: KEY }) } };
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(logged.all.join('\n')).not.toContain(NOTE);
+    expect(w.sent).toEqual([]);
+  });
+});
+
+describe('a supplied key spelled like a number', () => {
+  it('is no Number spelling the Rules read: they read the value it names', () => {
+    const own = template(TYPES[0]![0]) as never;
+    expect([...parentSuppliedNumbers(own, { P: '123' })]).toEqual([]);
+    expect([...parentSuppliedNumbers({ Parameters: { P: { Type: 'String' } } } as never, { P: '123' })]).toEqual(['P']);
   });
 });

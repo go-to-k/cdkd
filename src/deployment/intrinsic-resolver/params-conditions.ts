@@ -1,11 +1,12 @@
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
-import { markNonRetryable } from '../retryable-errors.js';
+import { isMarkedNonRetryable, markNonRetryable } from '../retryable-errors.js';
 import { stripControlChars } from '../../utils/regexp.js';
 import { displaySafe } from '../../utils/display-safe.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
 import { withSharedDrainBudget } from '../drain-budget.js';
 import { recordAssumedConditions } from '../assumed-conditions.js';
+import { declaresNoEcho } from '../noecho-declared.js';
 import { conditionParameterValues, heldParameterTexts } from '../scalar-spelling.js';
 import {
   type Padding,
@@ -43,6 +44,7 @@ import {
   coerceParameterDefault,
   stringifyParameterForLog,
   quotedRender,
+  inheritedSecretsCarriedBy,
 } from './support.js';
 
 // Not `isSsmParameterType`: a malformed `AWS::SSM::Parameter::Value` spelling is still read.
@@ -107,8 +109,16 @@ export async function resolveParameters(
     source: 'supplied' | 'default'
   ): Promise<void> => {
     const ssmPath = boundParameterText(key);
+    // A key a parent passed from a secret is one too, and so is what it names.
+    const secretKey =
+      source === 'supplied' &&
+      inheritedSecrets !== undefined &&
+      inheritedSecretsCarriedBy(key, inheritedSecrets).length > 0;
+    // A Default key is template text; a supplied one CloudFormation shows only as `****`.
+    const hidden = secretKey || (source === 'supplied' && declaresNoEcho(logDef));
+    const shownPath = hidden ? '<redacted>' : maskInherited(ssmPath);
     resolver.logger.debug(
-      `Parameter ${maskInherited(name)}: resolving SSM parameter path ${maskInherited(ssmPath)}`
+      `Parameter ${maskInherited(name)}: resolving SSM parameter path ${shownPath}`
     );
     let resolved: string;
     try {
@@ -117,7 +127,7 @@ export async function resolveParameters(
       if (refused !== undefined && options?.asDeployed !== true) {
         throw markNonRetryable(
           new Error(
-            `SSM parameter ${maskInherited(ssmPath)} (the value of template parameter ` +
+            `SSM parameter ${shownPath} (the value of template parameter ` +
               `${maskInherited(name)}) cannot be used. ${refused}. ` +
               (read.type === 'SecureString'
                 ? `Read it with a {{resolve:ssm-secure:...}} reference in the property that ` +
@@ -132,7 +142,12 @@ export async function resolveParameters(
       // added here.
       const failure = (error as { name?: unknown } | null)?.name;
       if (failure !== 'ParameterNotFound' && failure !== 'ParameterVersionNotFound') {
-        throw error;
+        // An AWS message can spell the key, in an ARN.
+        if (!hidden || isMarkedNonRetryable(error)) throw error;
+        throw new Error(
+          `SSM parameter <redacted> (the value of template parameter ${maskInherited(name)}) ` +
+            `could not be read: ${typeof failure === 'string' ? displaySafe(failure, { asciiOnly: true }) : 'an error'}`
+        );
       }
       const region =
         resolver.explicitRegion !== undefined
@@ -140,7 +155,7 @@ export async function resolveParameters(
           : '';
       throw markNonRetryable(
         new Error(
-          `SSM parameter ${maskInherited(ssmPath)} (the value of template parameter ` +
+          `SSM parameter ${shownPath} (the value of template parameter ` +
             `${maskInherited(name)}) was not found${region}. Create it there, or fix ` +
             (source === 'supplied'
               ? `the key the parent stack passes in its Parameters.`
@@ -156,10 +171,15 @@ export async function resolveParameters(
         ? boundParameterText(resolved)
         : resolver.coerceParameterValue(resolved, resolvedType);
     noteTrim(name, resolved);
+    if (secretKey) {
+      for (const leaf of [parameters[name]].flat()) {
+        if (typeof leaf === 'string') recordLogOnlyValue(inheritedSecrets!, leaf);
+      }
+    }
     resolver.logger.debug(
       `Parameter ${maskInherited(name)}: resolved SSM value ${logOperand(
         resolver,
-        stringifyParameterForLog(logDef, resolved),
+        stringifyParameterForLog(hidden ? { ...logDef, NoEcho: true } : logDef, resolved),
         inheritedLogContext,
         { render: maskInherited, parameter: { name, value: parameters[name] } }
       )}`

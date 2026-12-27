@@ -41,6 +41,7 @@ DYNAMIC_PATH="/cdkd-integ-8904/missing"
 # Must match MISSING_DEFAULT_PATH in lib/ssm-typed-parameter-not-found-stack.ts.
 MISSING_DEFAULT_PATH="/cdkd-integ-9468/missing-default"
 DEPLOY_LOG=""
+CHILD_STATE_PREFIX=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -78,6 +79,9 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
     s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX:-}" noncurrent || true
     s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX:-}" noncurrent || true
+    if [ -n "${CHILD_STATE_PREFIX:-}" ]; then
+      s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_STATE_PREFIX}" noncurrent || true
+    fi
   fi
   if [ -n "${DEPLOY_LOG:-}" ]; then
     rm -f "${DEPLOY_LOG}"
@@ -261,6 +265,36 @@ echo "    OK: the child topic's DisplayName is ${PARAM_VALUE}, read from the key
 CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
 echo "    OK: cdkd diff shows no change for the child"
 
+echo "==> Phase 2e: a child an earlier cdkd deployed with the key text is corrected by an unchanged redeploy (#9468)"
+CHILD_STATE_KEY="$(aws s3 ls "s3://${STATE_BUCKET}/cdkd/${STACK}~" --recursive | awk '{print $4}' | grep "/${REGION}/state.json$" | head -1)"
+[ -n "${CHILD_STATE_KEY}" ] || { echo "FAIL: Phase 2e: no child state under cdkd/${STACK}~" >&2; exit 1; }
+CHILD_STATE_PREFIX="${CHILD_STATE_KEY%state.json}"
+PLANT_DIR="$(mktemp -d)"
+# Through files, never a pipe into `aws s3 cp -`: a failed edit would upload an empty object.
+aws s3 cp "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" "${PLANT_DIR}/in.json" >/dev/null
+jq --arg key "${PARAM_PATH}" '(.resources[] | select(.resourceType == "AWS::SNS::Topic") | .properties.DisplayName) = $key' \
+  "${PLANT_DIR}/in.json" >"${PLANT_DIR}/out.json"
+[ "$(jq -r '[.resources[] | select(.resourceType == "AWS::SNS::Topic") | .properties.DisplayName][0]' "${PLANT_DIR}/out.json")" = "${PARAM_PATH}" ] ||
+  { echo "FAIL: Phase 2e: the planted child state does not hold the key text" >&2; exit 1; }
+aws s3 cp "${PLANT_DIR}/out.json" "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" >/dev/null
+rm -rf "${PLANT_DIR}"
+aws sns set-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --attribute-name DisplayName \
+  --attribute-value "${PARAM_PATH}" --region "${REGION}"
+CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_LOG}" 2>&1 || { cat "${DEPLOY_LOG}" >&2; exit 1; }
+cat "${DEPLOY_LOG}"
+if ! grep -qF "or the key of an SSM-typed parameter, that an earlier cdkd sent" "${DEPLOY_LOG}"; then
+  echo "FAIL: Phase 2e: the deploy did not say it runs the child to correct the key text (#9468)" >&2
+  exit 1
+fi
+CHILD_DISPLAY_NAME="$(aws sns get-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --region "${REGION}" \
+  --query 'Attributes.DisplayName' --output text)"
+if [ "${CHILD_DISPLAY_NAME}" != "${PARAM_VALUE}" ]; then
+  echo "FAIL: Phase 2e: the child topic's DisplayName is '${CHILD_DISPLAY_NAME}' after the unchanged redeploy, not '${PARAM_VALUE}' (#9468)" >&2
+  exit 1
+fi
+echo "    OK: the unchanged redeploy corrected the child topic to ${PARAM_VALUE}"
+
 echo "==> Phase 3: destroy"
 CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -270,6 +304,7 @@ echo "    OK: topic is gone"
 assert_gone "child topic ${CHILD_TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --region "${REGION}"
 echo "    OK: child topic is gone"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+assert_gone "child state file ${CHILD_STATE_PREFIX}state.json still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_PREFIX}state.json"
 echo "    OK: cdkd state removed"
 
 aws ssm delete-parameter --name "${PARAM_PATH}" --region "${REGION}" >/dev/null
@@ -280,5 +315,7 @@ s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "ssm-typed-parameter-not-found state teardown"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" "ssm-typed-parameter-not-found writer state teardown"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${CHILD_STATE_PREFIX}" "ssm-typed-parameter-not-found child state teardown"
 
-echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903), under a computed name too (#8912); a missing dynamic reference names itself (#8904); a key a parent passes to a nested stack is read (#9468), all phases passed"
+echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903), under a computed name too (#8912); a missing dynamic reference names itself (#8904); a key a parent passes to a nested stack is read, and an unchanged redeploy corrects a child bound to the key text (#9468), all phases passed"

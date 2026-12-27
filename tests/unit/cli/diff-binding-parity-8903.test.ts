@@ -736,6 +736,11 @@ describe('an SSM parameter this run may write before the stack binds is no refus
     expect(mayWriteSsm).not.toHaveBeenCalled();
     await diff(reader, { mayWriteSsm, parameters: { P: ' /supplied' } });
     expect(mayWriteSsm.mock.calls).toEqual([['/supplied']]);
+    // A supplied key is read even where nothing references the parameter.
+    mayWriteSsm.mockClear();
+    const unread = ACCEPTED['an unreferenced missing SSM parameter']!;
+    await diff(as(unread), { mayWriteSsm, parameters: { P: '/gone' } });
+    expect(mayWriteSsm.mock.calls).toEqual([['/gone']]);
   });
 
   it('counts the dependency stacks the deploy adds, and never the reader itself', () => {

@@ -1,7 +1,7 @@
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { invalidGetAttAttributeNames } from '../../../analyzer/getatt-attribute-names.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import { boundParameterText } from '../../../utils/parameter-types.js';
+import { boundParameterText, isSsmParameterType } from '../../../utils/parameter-types.js';
 import { type Padding, paddedBindingsOf } from '../../../deployment/untrimmed-bindings.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
@@ -319,9 +319,12 @@ export async function bindParametersAndConditions({
       logger.debug(
         `Diff parameter binding for stack ${displayStackName(stackName)} is partial: ${describeAwsFailure(error).detail}`
       );
+      // A key the parent passes is read here, as the child's deploy reads it.
       const parentDecides =
         parentUnresolvedParameters?.has(name) === true ||
-        (parameters !== undefined && Object.hasOwn(parameters, name));
+        (parameters !== undefined &&
+          Object.hasOwn(parameters, name) &&
+          !isSsmParameterType((definition as { Type?: unknown } | undefined)?.Type));
       if (!deployBinds || parentDecides) continue;
       if (error instanceof Error && isMarkedNonRetryable(error)) {
         if (runWrittenParameters.has(name)) {

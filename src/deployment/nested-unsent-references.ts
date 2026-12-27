@@ -17,6 +17,7 @@ import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { getCreateOnlyPropertyPaths } from '../provisioning/create-only-properties.js';
 import { healUnsentReferences } from './unsent-reference-heal.js';
+import { holdsSuppliedSsmKey, suppliedSsmKeyReaders } from './nested-supplied-ssm-keys.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
@@ -39,8 +40,9 @@ interface LevelCheck extends NestedReferenceCheck {
 }
 
 /**
- * Nested stacks whose own defaults or mappings hold a reference an earlier cdkd sent as text: the
- * row above them does not change, so nothing else would run them. Reads a child's record only
+ * Nested stacks whose own defaults or mappings hold a reference, or whose row passes an SSM-typed
+ * parameter a key, that an earlier cdkd sent as text: the row above them does not change, so
+ * nothing else would run them. Reads a child's record only
  * where its template holds such text.
  */
 export async function nestedRowsHoldingSentText(
@@ -54,7 +56,7 @@ export async function nestedRowsHoldingSentText(
 }
 
 export function nestedSentTextNote(logicalId: string): string {
-  return safeMsg`Nested stack ${logicalId}: a resource below it may hold the text of a {{resolve:...}} reference that an earlier cdkd sent instead of its value, so this deploy updates the nested stack to correct it`;
+  return safeMsg`Nested stack ${logicalId}: a resource below it may hold the text of a {{resolve:...}} reference, or the key of an SSM-typed parameter, that an earlier cdkd sent instead of its value, so this deploy updates the nested stack to correct it`;
 }
 
 async function checkLevel(
@@ -78,8 +80,12 @@ async function checkLevel(
         (resource) => resource?.Type === NESTED_STACK_TYPE
       );
       const holds = JSON.stringify([own, child.template.Mappings ?? {}]).includes('{{resolve:');
-      if (!holds && !nested) return;
-      if (!holds && !belowHolds(child.template, child.childTemplate, new Set(chain))) return;
+      const keyReaders = suppliedSsmKeyReaders(child.template, given);
+      const holdsKey = keyReaders.size > 0;
+      if (!holds && !holdsKey && !nested) return;
+      if (!holds && !holdsKey && !belowHolds(child.template, child.childTemplate, new Set(chain))) {
+        return;
+      }
       const stackName = `${args.stackName}~${logicalId}`;
       let state: StackState | null | undefined;
       try {
@@ -90,9 +96,10 @@ async function checkLevel(
       if (!state || !isReadableBag(state.resources)) return;
       const level = { ...args, template: child.template, resources: state.resources, stackName };
       const below =
-        holds &&
-        ((await holdsSentText(level, state, own)) ||
-          (await holdsSentNoEchoText(level, state, own)));
+        (holdsKey && holdsSuppliedSsmKey(state, keyReaders)) ||
+        (holds &&
+          ((await holdsSentText(level, state, own)) ||
+            (await holdsSentNoEchoText(level, state, own))));
       if (
         (below ||
           (await checkLevel(level, child.childTemplate, new Set(chain).add(child.identity))).size >
@@ -122,6 +129,7 @@ function belowHolds(
     const { Parameters, Mappings } = child.template;
     return (
       JSON.stringify([Parameters ?? {}, Mappings ?? {}]).includes('{{resolve:') ||
+      suppliedSsmKeyReaders(child.template, resource.Properties?.['Parameters']).size > 0 ||
       belowHolds(child.template, child.childTemplate, seen)
     );
   });
