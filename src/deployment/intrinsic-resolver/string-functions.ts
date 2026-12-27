@@ -35,6 +35,7 @@ import { markNonRetryable } from '../retryable-errors.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
 import { markSecretCut, operandDisplayTainted } from './display-taint.js';
+import { maskedOperands, taintComputedResult } from './computed-taint.js';
 import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
 import {
   splitOutsideDynamicReferences,
@@ -249,6 +250,7 @@ export async function resolveSelect(
   const position = publicText
     ? publicIndexPosition(resolver, resolvedIndex, context)
     : selectIndexPosition(resolvedIndex);
+  taintComputedResult(maskedOperands(resolver, [{ node: index, value: resolvedIndex }], context));
   if (position === undefined) {
     const source = describeSplitValueSource(resolver, index);
     const sourceClause = source

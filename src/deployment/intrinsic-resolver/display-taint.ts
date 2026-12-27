@@ -8,7 +8,7 @@ import {
 } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
 import { readsNoEchoSource } from '../secret-redaction/noecho-leaves.js';
-import { holdsSplit, noteSecretCut } from '../secret-redaction/holds-split.js';
+import { holdsCutOrComputation, noteSecretCut } from '../secret-redaction/holds-split.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { boundPrintingBags } from '../resource-secrets-scope.js';
 import {
@@ -211,11 +211,11 @@ export function withDisplayScope<T>(
 ): Promise<T> | undefined {
   const names = displayTaintedNames(context);
   // With no tainted names, still open the scope if the preview holds a tainted export or output,
-  // or the node can cut a secret, so either can taint the enclosing calls.
+  // or the node can cut a secret or compute from one, so either can taint the enclosing calls.
   if (
     names.size === 0 &&
     crossStackTaintOf(context)?.holdsAnyTaint() !== true &&
-    !holdsSplit(node)
+    !holdsCutOrComputation(node)
   ) {
     return undefined;
   }

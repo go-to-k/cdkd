@@ -172,6 +172,47 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
       value: 'gated',
     });
     gated.cfnOptions.condition = charCut;
+    // go-to-k/cdkd#9419: a lookup keyed by a NoEcho value, or a computation over a piece of one
+    // cut by `-`, yields text no needle or twin masks. Each spelling here is one CloudFormation
+    // accepts.
+    const lookupKey = new cdk.CfnParameter(this, 'NoEchoLookupKey', {
+      type: 'String',
+      noEcho: true,
+      default: process.env['CDKD_TEST_NOECHO_LOOKUP_KEY'] ?? 'lookupkey17',
+    });
+    const countToken = new cdk.CfnParameter(this, 'NoEchoCountToken', {
+      type: 'String',
+      noEcho: true,
+      default: process.env['CDKD_TEST_NOECHO_COUNT_TOKEN'] ?? '19-23',
+    });
+    const lookupKeys: Record<string, Record<string, string>> = {};
+    for (let n = 10; n < 30; n++) lookupKeys[`lookupkey${n}`] = { k: `lkv${n}`, i: String(n) };
+    const lookupMap = new cdk.CfnMapping(this, 'NoEchoLookupMap', { mapping: lookupKeys });
+    lookupMap.overrideLogicalId('NoEchoLookupMap');
+    const items = Array.from({ length: 30 }, (_, n) => `item${n}`);
+    new ssm.CfnParameter(this, 'NoEchoLookupConsumer', {
+      name: `cdkd-test-noecho-lookup-${account}`,
+      type: 'String',
+      value: cdk.Fn.join('+', [
+        lookupMap.findInMap(lookupKey.valueAsString, 'k'),
+        cdk.Token.asString({
+          'Fn::Select': [lookupMap.findInMap(lookupKey.valueAsString, 'i'), items],
+        }),
+        // CDK refuses a token `count` at synth, so spell the Cidr raw.
+        cdk.Token.asString({
+          'Fn::Select': [
+            0,
+            {
+              'Fn::Cidr': [
+                '10.0.0.0/8',
+                cdk.Fn.select(0, cdk.Fn.split('-', countToken.valueAsString)),
+                '4',
+              ],
+            },
+          ],
+        }),
+      ]),
+    });
     new SplitChild(this, 'SplitChild', {
       parameters: { ListIn: splitToken.valueAsString, CharIn: firstChar },
     });

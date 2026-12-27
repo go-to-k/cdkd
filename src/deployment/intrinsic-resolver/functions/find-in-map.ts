@@ -4,6 +4,12 @@ import { markNonRetryable } from '../../retryable-errors.js';
 import { type ResolverContext, quotedRender } from '../support.js';
 import { readsHeldText, resolveHeldReferences } from '../held-references.js';
 import { recordIntrinsicLeafResolutionAs } from '../../secret-redaction.js';
+import {
+  type ComputedOperand,
+  computedOperandText,
+  maskedOperands,
+  taintComputedResult,
+} from '../computed-taint.js';
 
 export async function resolveFindInMap(
   resolver: IntrinsicFunctionResolver,
@@ -13,9 +19,31 @@ export async function resolveFindInMap(
 ): Promise<unknown> {
   const [rawMapName, rawTopLevelKey, rawSecondLevelKey, rawOptions] = findInMapArgs;
 
-  const mapName = String(await resolver.resolveValue(rawMapName, context));
-  const topLevelKey = String(await resolver.resolveValue(rawTopLevelKey, context));
-  const secondLevelKey = String(await resolver.resolveValue(rawSecondLevelKey, context));
+  const operands: ComputedOperand[] = [
+    { node: rawMapName, value: await resolver.resolveValue(rawMapName, context) },
+    { node: rawTopLevelKey, value: await resolver.resolveValue(rawTopLevelKey, context) },
+    { node: rawSecondLevelKey, value: await resolver.resolveValue(rawSecondLevelKey, context) },
+  ];
+  const [mapName, topLevelKey, secondLevelKey] = operands.map(({ value }) => String(value)) as [
+    string,
+    string,
+    string,
+  ];
+  // Rendered before the taint, which then masks the result, the default and every line around.
+  const masked = maskedOperands(resolver, operands, context);
+  const [mapText, topText, secondText] = operands.map((operand, index) =>
+    computedOperandText(operand, masked[index]!)
+  ) as [string, string, string];
+  const loggedMap = logOperand(resolver, mapText, context);
+  const loggedTop = logOperand(resolver, topText, context);
+  const loggedSecond = logOperand(resolver, secondText, context);
+  const quotedMap = quotedRender(logOperand(resolver, mapText, context, { render: 'plain' }), "'");
+  const quotedTop = quotedRender(logOperand(resolver, topText, context, { render: 'plain' }), "'");
+  const quotedSecond = quotedRender(
+    logOperand(resolver, secondText, context, { render: 'plain' }),
+    "'"
+  );
+  taintComputedResult(masked);
 
   const hasDefaultValue =
     typeof rawOptions === 'object' &&
@@ -28,7 +56,15 @@ export async function resolveFindInMap(
     if (context.recordedSecretValues !== undefined && readsHeldText(node, context.template)) {
       recordIntrinsicLeafResolutionAs(context.recordedSecretValues, source, node);
     }
+    // The same line as a found entry: a masked key must not show whether it is in the mapping.
+    logResolved(value);
     return value;
+  };
+  const logResolved = (result: unknown): void => {
+    resolver.logger.debug(
+      `Resolved Fn::FindInMap: ${loggedMap}.${loggedTop}.${loggedSecond} resolved to ` +
+        `${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, result, context)), context, { structured: true })}`
+    );
   };
 
   const mappings = context.template.Mappings;
@@ -52,9 +88,7 @@ export async function resolveFindInMap(
     // Mask each raw resolved value, not the finished message: only that reaches the floorless
     // whole-value arm.
     throw markNonRetryable(
-      new Error(
-        `Fn::FindInMap: mapping ${quotedRender(logOperand(resolver, mapName, context, { render: 'plain' }), "'")} not found in Mappings section`
-      )
+      new Error(`Fn::FindInMap: mapping ${quotedMap} not found in Mappings section`)
     );
   }
 
@@ -64,10 +98,7 @@ export async function resolveFindInMap(
       return await resolveDefault();
     }
     throw markNonRetryable(
-      new Error(
-        `Fn::FindInMap: top-level key ${quotedRender(logOperand(resolver, topLevelKey, context, { render: 'plain' }), "'")} ` +
-          `not found in mapping ${quotedRender(logOperand(resolver, mapName, context, { render: 'plain' }), "'")}`
-      )
+      new Error(`Fn::FindInMap: top-level key ${quotedTop} ` + `not found in mapping ${quotedMap}`)
     );
   }
 
@@ -77,20 +108,15 @@ export async function resolveFindInMap(
     }
     throw markNonRetryable(
       new Error(
-        `Fn::FindInMap: second-level key ${quotedRender(logOperand(resolver, secondLevelKey, context, { render: 'plain' }), "'")} ` +
-          `not found in mapping ${quotedRender(logOperand(resolver, mapName, context, { render: 'plain' }), "'")} under ` +
+        `Fn::FindInMap: second-level key ${quotedSecond} ` +
+          `not found in mapping ${quotedMap} under ` +
           // `under`, not `->`: pasted into a shell, `>` redirects onto the quoted key.
-          `top-level key ${quotedRender(logOperand(resolver, topLevelKey, context, { render: 'plain' }), "'")}`
+          `top-level key ${quotedTop}`
       )
     );
   }
 
   const result = topLevel[secondLevelKey];
-  resolver.logger.debug(
-    `Resolved Fn::FindInMap: ${logOperand(resolver, mapName, context)}.` +
-      `${logOperand(resolver, topLevelKey, context)}.` +
-      `${logOperand(resolver, secondLevelKey, context)} resolved to ` +
-      `${logOperand(resolver, JSON.stringify(maskValueLeaves(resolver, result, context)), context, { structured: true })}`
-  );
+  logResolved(result);
   return await resolveHeldReferences(resolver, result, context, source, true);
 }
