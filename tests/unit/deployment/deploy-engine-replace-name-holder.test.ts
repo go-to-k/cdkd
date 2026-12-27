@@ -144,6 +144,7 @@ async function replaceOnce(opts: {
   observed?: Record<string, unknown>;
   /** Properties of an old copy an earlier failed deploy left in state. */
   oldCopy?: Record<string, unknown>;
+  instanceId?: string;
 }): Promise<Inner | null> {
   const change: ResourceChange = {
     logicalId: opts.logicalId,
@@ -200,7 +201,7 @@ async function replaceOnce(opts: {
       ],
     } as unknown as NonNullable<typeof engine.replacementRun.supersededHost>;
   }
-  return withStackScope({ stackName: STACK, stackInstanceId: undefined, nameGenerations: new Map() }, () =>
+  return withStackScope({ stackName: STACK, stackInstanceId: opts.instanceId, nameGenerations: new Map() }, () =>
     provisionResource(
       engine,
       opts.logicalId,
@@ -732,6 +733,33 @@ describe('a holder that may be the old copy this stack keeps (#9511)', () => {
     stubKinesis();
     expect((await run())!.message).toContain('Remove or rename whatever holds that name if it is yours');
   });
+
+  it.each([true, false])(
+    'a dropped name on a stack without an instance id asks for the name the old copy holds (--replace: %s)',
+    async (replace) => {
+      const run = (instanceId?: string) =>
+        replaceOnce({
+          provider: recordingProvider(awsSdkError('Database already exists.', 'AlreadyExistsException'), 'x')
+            .provider,
+          logicalId: 'Db',
+          type: 'AWS::Glue::Database',
+          physicalId: 'named-b',
+          oldProps: { CatalogId: '123456789012', DatabaseInput: { Name: 'named-b' } },
+          newProps: { CatalogId: '123456789012', DatabaseInput: { Description: 'd' } },
+          changedPath: 'DatabaseInput',
+          replace,
+          oldCopy: { CatalogId: '123456789012', DatabaseInput: { Description: 'd' } },
+          ...(instanceId !== undefined && { instanceId }),
+        });
+      const legacy = (await run())!.message;
+      expect(legacy).toContain(`${KEPT} Db`);
+      expect(legacy).toContain('do not delete it by hand');
+      expect(legacy).not.toMatch(/if it is yours|or delete it|interrupted earlier/);
+      const withId = (await run('a1b2c3d4'))!.message;
+      expect(withId).toContain('interrupted earlier');
+      expect(withId).not.toContain(KEPT);
+    }
+  );
 
   it('the known arm does too', async () => {
     const run = (oldCopy?: Record<string, unknown>) =>

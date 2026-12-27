@@ -200,6 +200,29 @@ describe('ownNameHolderAdvice (#8751)', () => {
     expect(advise('AWS::IAM::Role', { RoleName: 'app_a' }, { RoleName: 'app-b' })).toBeUndefined();
   });
 
+  it('ignores a trailing character a provider drops from the name', () => {
+    expect(advise('AWS::IAM::Role', { RoleName: 'app_' }, { RoleName: 'app' })).toContain('If the holder is that copy');
+  });
+
+  it('compares the parent of a copy recorded under the same name', () => {
+    const rule = (bus: string) =>
+      advise(
+        'AWS::Events::Rule',
+        { Name: 'r', EventBusName: 'bus-a', Description: 'x' },
+        { Name: 'r', EventBusName: bus }
+      );
+    expect(rule('bus-b')).toBeUndefined();
+    expect(rule('bus-a')).toContain('recorded under that name');
+    const table = (db: string) =>
+      advise(
+        'AWS::Glue::Table',
+        { DatabaseName: 'PROD', TableInput: { Name: 't', Description: 'x' } },
+        { DatabaseName: db, TableInput: { Name: 't' } }
+      );
+    expect(table('prod')).toContain('If the holder is that copy');
+    expect(table('dev')).toBeUndefined();
+  });
+
   it('does not read a second name path past a masked first one', () => {
     const DB = 'AWS::Glue::Database';
     expect(REVERSE_REPLACEMENT_NAME_KEYS[DB]?.name).toEqual([['DatabaseInput', 'Name'], ['DatabaseName']]);
@@ -218,6 +241,25 @@ describe('ownNameHolderAdvice (#8751)', () => {
       advise('AWS::ApiGateway::Stage', { StageName: 'prod', RestApiId: 'api1' }, { StageName: 'prod', RestApiId: api });
     expect(stage('api2')).toBeUndefined();
     expect(stage('api1')).toContain('If the holder is that copy');
+  });
+
+  it('cannot tell a parent written as an ARN from one written as a name', () => {
+    const endpoint = (fn: string) =>
+      advise(
+        'AWS::Lambda::WebFunctionEndpoint',
+        { EndpointName: 'e', FunctionName: 'my-fn' },
+        { EndpointName: 'e', FunctionName: fn }
+      );
+    expect(endpoint('arn:aws:lambda:us-east-1:123456789012:function:my-fn')).toContain('If the holder is that copy');
+    expect(endpoint('other-fn')).toBeUndefined();
+  });
+
+  it('names cdkd state orphan where the newer copy is no longer in state', () => {
+    const props = { QueueName: 'app-qa' };
+    const advice = (resources: Record<string, never>) =>
+      ownNameHolderAdvice(copyOf(props), 'MyStack', 'NamedQ', QUEUE, props, resources);
+    expect(advice({})).toContain('cdkd state orphan');
+    expect(advice({ NamedQ: {} as never })).toContain('cdkd rollback MyStack');
   });
 
   it('offers cdkd rollback only for a deploy that failed', () => {

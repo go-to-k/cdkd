@@ -16,7 +16,10 @@ import {
   prepareCreateFirstFinalSnapshot,
   replaceDeleteFirstAndRecreate,
 } from '../replacement.js';
-import { applyDefaultNameForFallback } from '../../../provisioning/resource-name.js';
+import {
+  applyDefaultNameForFallback,
+  getCurrentStackInstanceId,
+} from '../../../provisioning/resource-name.js';
 import { generatedReplacementHolderAdvice, replacementNameOrigin } from '../name-collision.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
@@ -281,9 +284,9 @@ export async function replaceCreateFirst(
       mask: maskOldAndNew,
     });
     if (!holder.holds) {
-      // A next-generation name is newer than any old copy.
+      // With an instance id the next generation's name is newer than any old copy.
       const ownCopyAdvice =
-        nameChange?.generated === true
+        nameChange?.generated === true && getCurrentStackInstanceId() !== undefined
           ? undefined
           : ownNameHolderAdvice(
               engine.replacementRun.supersededHost,
@@ -327,7 +330,7 @@ export async function replaceCreateFirst(
               generatedReplacementHolderAdvice({
                 stackName,
                 logicalId,
-                change: nameChange,
+                change: ownCopyAdvice === undefined ? nameChange : undefined,
                 oldPhysicalId: currentResource.physicalId,
                 oldResourceType: currentResource.resourceType,
                 mask: maskOldAndNew,

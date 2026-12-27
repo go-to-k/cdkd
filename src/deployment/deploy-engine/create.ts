@@ -650,7 +650,8 @@ async function refuseTakenCreateName(
       input.stackName,
       logicalId,
       resourceType,
-      input.createProps
+      input.createProps,
+      engine.deployStateResources
     );
     if (probeErrorMeansNameHeld(resourceType, probeError)) {
       return refuse(

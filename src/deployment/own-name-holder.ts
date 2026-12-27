@@ -213,7 +213,8 @@ function readableName(
     // Some providers send `_` as `-`, and some services fold case.
     return usableRecordedName(value)
       ?.toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-');
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
   }
   return undefined;
 }
@@ -224,9 +225,11 @@ function underAnotherParent(
   desired: Record<string, unknown> | undefined
 ): boolean {
   return (nameKeyFor(resourceType)?.scope ?? []).some((path) => {
-    const held = usableRecordedName(valueAt(recorded, path));
-    const asked = usableRecordedName(valueAt(desired, path));
-    return held !== undefined && asked !== undefined && held !== asked;
+    const held = usableRecordedName(valueAt(recorded, path))?.toLowerCase();
+    const asked = usableRecordedName(valueAt(desired, path))?.toLowerCase();
+    if (held === undefined || asked === undefined) return false;
+    // A parent can be written as its ARN or as its name.
+    return held !== asked && held.startsWith('arn:') === asked.startsWith('arn:');
   });
 }
 
@@ -236,19 +239,23 @@ export function ownNameHolderAdvice(
   stackName: string,
   logicalId: string,
   resourceType: string,
-  desiredProperties: Record<string, unknown> | undefined
+  desiredProperties: Record<string, unknown> | undefined,
+  resources?: Readonly<Record<string, ResourceState>>
 ): string | undefined {
   const match = supersededCopyNamed(host, logicalId, resourceType, desiredProperties);
   if (match?.exact === true) {
     return (
       `This stack's state keeps an old copy of this resource under that name, so the holder is ` +
       `most likely it. ` +
-      ownStateRecordRemedy(match.record, stackName)
+      ownStateRecordRemedy(match.record, stackName, resources)
     );
   }
   const asked = readableName(resourceType, desiredProperties);
+  const sameName =
+    match !== undefined &&
+    !underAnotherParent(resourceType, match.record.state.properties, desiredProperties);
   const mayHold =
-    match !== undefined ||
+    sameName ||
     OWN_RECORD_READERS.supersededResources(host ?? {}).some((row) => {
       // The old copy can have another type, whose name sits under another property.
       if (row.logicalId !== logicalId) return false;
@@ -265,7 +272,7 @@ export function ownNameHolderAdvice(
   if (!mayHold) return undefined;
   return (
     `This stack's state keeps an old copy of ${displaySafe(logicalId)}` +
-    `${match === undefined ? '' : ' recorded under that name'}, which an earlier deploy replaced ` +
+    `${sameName ? ' recorded under that name' : ''}, which an earlier deploy replaced ` +
     `and has not deleted yet. If the holder is that copy, do not delete it by hand: it is the ` +
     `resource as it was before that deploy. If that deploy failed, run ` +
     `${rollbackCommand(stackName)} to go back to it. Otherwise choose a name no other resource ` +
