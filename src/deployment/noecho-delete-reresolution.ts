@@ -38,6 +38,7 @@ import { carriesResolvedSecret } from '../provisioning/custom-resource-secure-re
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { isNoEchoDeclared } from './noecho-declared.js';
+import { numberParameterTexts } from './intrinsic-resolver/number-text.js';
 
 export interface NoEchoDeleteValues {
   /** Plaintext: in memory only, never persisted; mask all printed or thrown text with maskSecrets. */
@@ -324,6 +325,10 @@ export class TemplateNoEchoReresolver {
           template: this.options.template,
           resources: {},
           parameters: bound,
+          numberParameterTexts: numberParameterTexts(
+            this.options.template,
+            this.options.parameters
+          ),
           stackName: this.options.stackName,
           resolvedStackName: () => this.options.resolvedStackName?.(),
           recordedSecretValues: secrets,

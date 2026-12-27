@@ -12,6 +12,7 @@ import {
 import type { MaskedInputSources } from '../masked-property-fingerprints.js';
 import { passedSecretMacSources } from '../noecho-value-macs.js';
 import { noteSecretNamedRecord } from './masking.js';
+import { numberParameterTexts } from '../intrinsic-resolver/number-text.js';
 
 /** Members that deploy() replaces or sets mid-run must stay live getters. */
 export interface ResolverContextDeps {
@@ -31,6 +32,7 @@ export interface ResolverContextDeps {
   runResolvedStackName: () => DeployEngine['runResolvedStackName'];
   signalReceiverStackId: () => DeployEngine['signalReceiverStackId'];
   asEarlier?: DeployEngine['asEarlier'];
+  comparesOnly?: DeployEngine['comparesOnly'];
 }
 
 export type BuildResolverContextFn = (
@@ -62,11 +64,17 @@ export function buildResolverContext(
   if (deps.options.inheritedSecrets && carriesInheritedRedaction(deps.options.inheritedSecrets)) {
     inheritNestedStackParameterAssociations(recordedSecretValues, deps.options.inheritedSecrets);
   }
+  const numberTexts =
+    // An earlier cdkd's run (an untrimmed one too) wrote such a parameter's number.
+    deps.asEarlier === undefined && deps.comparesOnly !== true && base.parameters !== undefined
+      ? numberParameterTexts(base.template, deps.options.parameters)
+      : undefined;
   return {
     template: base.template,
     resources: base.resources,
     ...(base.parameters &&
       Object.keys(base.parameters).length > 0 && { parameters: base.parameters }),
+    ...(numberTexts && { numberParameterTexts: numberTexts }),
     ...(base.conditions &&
       Object.keys(base.conditions).length > 0 && { conditions: base.conditions }),
     stateBackend: deps.stateBackend,

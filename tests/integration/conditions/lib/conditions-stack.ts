@@ -130,6 +130,21 @@ export class ConditionsStack extends cdk.Stack {
     });
     secretSelectedMarker.cfnOptions.condition = secretSelected;
 
+    // Fn::Join and Fn::Sub write a Number parameter as its given text, as CloudFormation does (#9493).
+    const ratiosParam = new cdk.CfnParameter(this, 'Ratios', { type: 'List<Number>', default: '1.50, 007' });
+    const textArms: Array<[string, string]> = [
+      ['RatioJoinedText', cdk.Fn.join('-', ['v', ratioParam.valueAsString])],
+      ['RatioSubText', cdk.Fn.sub('v-${Ratio}')],
+      ['RatiosJoinedText', cdk.Fn.join('|', ratiosParam.valueAsList)],
+    ];
+    for (const [name, value] of textArms) {
+      new ssm.CfnParameter(this, `${name}Marker`, {
+        name: `/cdkd-integ/${this.stackName}/${name}`,
+        type: 'String',
+        value,
+      });
+    }
+
     // Create a basic bucket (always created)
     const basicBucket = new s3.Bucket(this, 'BasicBucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,

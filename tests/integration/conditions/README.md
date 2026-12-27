@@ -27,6 +27,9 @@ This stack includes the following resources:
 - `SecretPad` (`Number`, `NoEcho`, Default `"007"`): `SecretJoined` and `SecretMapped` compare
   the text `007` too (#9396). `SecretSelected` holds: a bare `Ref` to it equals an `Fn::Select`
   at the computed index `PadSlot` (`String`, Default `"0"`) over `[SecretPad, x]` (#9460)
+- `Ratios` (`List<Number>`, Default `"1.50, 007"`): the markers `RatioJoinedText` (`Fn::Join`
+  over `Ratio`), `RatioSubText` (`Fn::Sub`) and `RatiosJoinedText` (`Fn::Join` over `Ratios`)
+  hold `v-1.50`, `v-1.50` and `1.50|007`, the given text, as CloudFormation writes them (#9493)
 
 ### Conditions
 - `IsProduction`: Whether the environment is Production

@@ -67,6 +67,7 @@ import { scrubStackRewritePass } from './stack-rewrite.js';
 import { copiesOfParentRow } from './noecho.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { stackNameResolverFor, stateRecordReader } from '../../../state/nested-stack-name.js';
+import { numberParameterTexts } from '../../../deployment/intrinsic-resolver/number-text.js';
 
 export async function scrubStack(
   stack: StackInfo,
@@ -319,6 +320,7 @@ export async function scrubStack(
       secretNameSink,
       ...(Object.keys(parameters).length > 0 && { parameters }),
       ...(nestedInput && { suppliedParameterTexts: nestedInput.parameters }),
+      numberParameterTexts: numberParameterTexts(stack.template, nestedInput?.parameters),
       ...(Object.keys(conditions).length > 0 && { conditions }),
       stackName: stack.stackName,
       stackIdTail: () => stackIdTailOf(state, stack.stackName),

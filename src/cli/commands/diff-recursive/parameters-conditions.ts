@@ -3,6 +3,8 @@ import { invalidGetAttAttributeNames } from '../../../analyzer/getatt-attribute-
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { boundParameterText, isSsmParameterType } from '../../../utils/parameter-types.js';
 import { type Padding, paddedBindingsOf } from '../../../deployment/untrimmed-bindings.js';
+import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
+import { numberTextsOf } from '../../../deployment/intrinsic-resolver/number-text.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -74,9 +76,13 @@ export function warnMovedConditions(
 export function warnConditionsOverResolvedText(
   template: CloudFormationTemplate,
   undecided: readonly string[],
-  parameters: readonly string[],
-  stackName: string
+  supplied: Readonly<Record<string, unknown>> | undefined,
+  stackName: string,
+  hidden: (name: string, token: string) => boolean
 ): void {
+  const parameters = Object.entries(supplied ?? {})
+    .filter(([name, value]) => [...referenceTokensIn(value)].some((token) => hidden(name, token)))
+    .map(([name]) => name);
   if (parameters.length === 0) return;
   const reading = unknownConditionNames(template, new Set(parameters));
   const gated = gatedOn(template, new Set(undecided.filter((name) => reading.has(name))));
@@ -498,6 +504,8 @@ export async function bindParametersAndConditions({
     unsettledConditions,
     padded,
     padding,
+    // Where Fn::Join / Fn::Sub write a Number otherwise than an earlier cdkd, which wrote numbers.
+    ...(asGiven !== true && numberTextsOf(template, userParameters, mergedParameters)),
   };
 }
 

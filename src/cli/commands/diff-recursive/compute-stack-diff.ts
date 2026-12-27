@@ -48,7 +48,6 @@ import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js'
 import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import { producerStatesFrom } from './producer-states-from.js';
 import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
-import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
 import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
 import { logger } from './logger.js';
 import { warnLegacySpelling } from '../../../deployment/deploy-engine/deploy-flow/plan-checks.js';
@@ -268,6 +267,7 @@ async function stackDiffOf(
     unsettledConditions,
     padded,
     padding,
+    numberTexts,
   } = asEarlier ?? (await bindWith(options.parameters));
 
   const ssmFed = ssmFedParameters(template, parameters, previewedSsm);
@@ -286,16 +286,11 @@ async function stackDiffOf(
     warnConditionsOverResolvedText(
       template,
       stillUnknown,
-      Object.entries(parameters ?? {})
-        .filter(([name, value]) =>
-          [...referenceTokensIn(value)].some(
-            (token) =>
-              inheritedNoEchoParameters?.has(name) === true ||
-              options.inheritedReferenceProvenance?.get(token)?.throughParameter === true
-          )
-        )
-        .map(([name]) => name),
-      stackName
+      parameters,
+      stackName,
+      (name, token) =>
+        inheritedNoEchoParameters?.has(name) === true ||
+        options.inheritedReferenceProvenance?.get(token)?.throughParameter === true
     );
   }
 
@@ -406,6 +401,7 @@ async function stackDiffOf(
         // Pass parameters and defaults as the deploy does, or `Ref`s to them diff as spurious
         // UPDATEs.
         ...(mergedParameters && { parameters: { ...mergedParameters, ...inputs } }),
+        ...(numberTexts && { numberParameterTexts: numberTexts.texts }),
         ...(conditions && { conditions }),
         // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
         // resolving would print plaintext.
@@ -467,7 +463,7 @@ async function stackDiffOf(
     unboundParameterNames
   );
   const untrimmedBinding =
-    asEarlier === undefined && (padded || options.untrimmed !== undefined)
+    asEarlier === undefined && (padded || options.untrimmed !== undefined || numberTexts)
       ? once(() => withLogMuted(() => bindWith(untrimmedParameters, false, true, reuse)))
       : undefined;
   // What an earlier cdkd sent was built from the untrimmed texts.
@@ -688,7 +684,8 @@ async function stackDiffOf(
     comparedAroundPadding(
       untrimmedBinding && untrimmedDiff,
       () => compareWith(forced, calculator),
-      paddingBetween(asBound, mergedParameters)
+      paddingBetween(asBound, mergedParameters),
+      numberTexts?.spellings
     );
   const diffWith = (forcedReplacements: ReadonlySet<string> | undefined, quiet?: boolean) => {
     const calculator = quiet === true ? withoutWarnings(diffCalculator) : diffCalculator;

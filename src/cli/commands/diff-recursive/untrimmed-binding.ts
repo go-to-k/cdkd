@@ -4,6 +4,7 @@ import type { ComputeStackDiffOptions } from './types.js';
 import type { ResourceChange } from '../../../types/state.js';
 import {
   changesAroundPadding,
+  type NumberSpellings,
   UNTRIMMED_COMPARISON_FAILED,
 } from '../../../deployment/padded-comparison.js';
 import { logger } from './logger.js';
@@ -74,12 +75,14 @@ export const reuseOf = (
 export function comparedAroundPadding(
   untrimmed: (() => Promise<ReadonlyMap<string, ResourceChange>>) | undefined,
   now: () => Promise<Map<string, ResourceChange>>,
-  padding?: string
+  padding?: string,
+  numbers?: NumberSpellings
 ): Promise<Map<string, ResourceChange>> {
   if (untrimmed === undefined) return now();
   return changesAroundPadding({
     now,
     ...(padding !== undefined && { padding }),
+    numbers,
     untrimmed: () => untrimmed().catch(() => undefined),
     unavailable: () => logger.warn(UNTRIMMED_COMPARISON_FAILED),
   });

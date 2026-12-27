@@ -34,6 +34,7 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
+import { servedNumberText } from './number-text.js';
 import { markSecretCut, operandDisplayTainted } from './display-taint.js';
 import { maskedOperands, taintComputedResult } from './computed-taint.js';
 import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
@@ -100,9 +101,12 @@ export async function resolveJoin(
   let values: unknown = rawValues;
   if (!Array.isArray(values)) {
     const { value: items, noEcho } = await resolveKeepingHeldText(resolver, values, context);
+    const texts = servedNumberText(resolver, rawValues, context);
     values =
       noEcho === undefined
-        ? items
+        ? Array.isArray(texts)
+          ? [...texts]
+          : items
         : await resolvePickedText(resolver, items, { held: true, noEcho }, context, source);
   }
 
@@ -165,12 +169,13 @@ export async function resolveJoin(
               noValue: true,
             };
           }
-          const resolved = String(raw);
+          const text = typeof raw === 'number' ? servedNumberText(resolver, v, context) : undefined;
+          const resolved = typeof text === 'string' ? text : String(raw);
           return {
             result: resolved,
             twin: resolved,
             product: true,
-            raw: { value: raw },
+            raw: { value: typeof text === 'string' ? text : raw },
             parameterSpans: literalList ? partParameterSpans(context, v, resolved) : [],
             ...nestedPartResolution(resolver, context, v, resolved),
           };

@@ -31,6 +31,7 @@ import { nameIsNeverAResource, resolveRef } from './refs.js';
 import { resolvePseudoParameter } from './functions.js';
 import { resolveGetAtt } from './getatt.js';
 import { AWS_NO_VALUE } from './ref-values.js';
+import { servedNumberText } from './number-text.js';
 
 export function subPlaceholderWarning(
   _resolver: IntrinsicFunctionResolver,
@@ -254,11 +255,16 @@ export async function resolveSub(
     let parameterSpans: ParameterSpans = [];
 
     if (Object.hasOwn(variables, varNameStr)) {
-      replacement =
-        variables[varNameStr] === AWS_NO_VALUE ? match[0] : String(variables[varNameStr]);
+      const variable = variables[varNameStr];
+      const text =
+        typeof variable === 'number' && Object.hasOwn(variableSources, varNameStr)
+          ? servedNumberText(resolver, variableSources[varNameStr], context)
+          : undefined;
+      const value = typeof text === 'string' ? text : variable;
+      replacement = value === AWS_NO_VALUE ? match[0] : String(value);
       twinReplacement = Object.hasOwn(variableTwins, varNameStr)
         ? variableTwins[varNameStr]
-        : productLogTwin(resolver, variables[varNameStr], context);
+        : productLogTwin(resolver, value, context);
       if (Object.hasOwn(variableRecords, varNameStr)) record = variableRecords[varNameStr];
       else if (Object.hasOwn(variableSources, varNameStr)) {
         record = nestedPartResolution(resolver, context, variableSources[varNameStr], replacement);
@@ -281,7 +287,7 @@ export async function resolveSub(
         const fallback = varNameStr.includes('.') ? 'GetAtt' : undefined;
         try {
           let fromParameter = false;
-          const value = await resolveRef(
+          const bound = await resolveRef(
             resolver,
             varNameStr,
             context,
@@ -290,6 +296,11 @@ export async function resolveSub(
             },
             fallback
           );
+          const text =
+            fromParameter && typeof bound === 'number'
+              ? servedNumberText(resolver, { Ref: varNameStr }, context)
+              : undefined;
+          const value = typeof text === 'string' ? text : bound;
           const refusal = subListRefusal(
             resolver,
             `the variable \${${varNameStr}}`,

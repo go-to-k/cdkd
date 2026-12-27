@@ -1,18 +1,32 @@
 /**
- * Every cdkd before #9422 bound a parameter's text untrimmed, so its records hold what that text
- * gave. A property whose record differs from today's value only because of that padding is no
- * change: an upgrade never replaces or updates a resource whose template did not change.
+ * Every cdkd before #9422 bound a parameter's text untrimmed, and every one before #9493 wrote a
+ * Number parameter's number into Fn::Join / Fn::Sub, so its records hold what that gave. A property
+ * whose record differs from today's value only because of that is no change: an upgrade never
+ * replaces or updates a resource whose template did not change.
  */
 import type { ResourceChange } from '../types/state.js';
 import { mentionsMask } from './secret-redaction/recorded-secrecy.js';
 
 type Changes = ReadonlyMap<string, ResourceChange>;
 
+/** A Number parameter's given text, with the number's text: `1.50` → `1.5`. */
+export type NumberSpellings = ReadonlyMap<string, string>;
+
+function renumbered(text: string, numbers: NumberSpellings | undefined): string {
+  let out = text;
+  // Longest first: `1.50` before `1.5`.
+  for (const given of [...(numbers?.keys() ?? [])].sort((a, b) => b.length - a.length)) {
+    out = out.split(given).join(numbers!.get(given)!);
+  }
+  return out;
+}
+
 /** The rows today's comparison lists that the untrimmed comparison of the same records does not. */
 export function paddedRows(
   changes: Changes,
   untrimmed: Changes,
-  padding?: string
+  padding?: string,
+  numbers?: NumberSpellings
 ): Map<string, Set<string>> {
   const found = new Map<string, Set<string>>();
   for (const [logicalId, change] of changes) {
@@ -29,7 +43,7 @@ export function paddedRows(
         .filter(
           (row) =>
             !listed.has(row.path) &&
-            (sameAroundPadding(row.oldValue, row.newValue, padding) ||
+            (sameAroundPadding(row.oldValue, row.newValue, padding, numbers) ||
               mentionsMask(JSON.stringify(row.oldValue) ?? ''))
         )
         .map((row) => row.path)
@@ -72,6 +86,7 @@ export async function changesAroundPadding({
   untrimmed,
   settle,
   padding,
+  numbers,
   unavailable,
 }: {
   now: () => Promise<Map<string, ResourceChange>>;
@@ -80,6 +95,7 @@ export async function changesAroundPadding({
   settle?: (logicalId: string, key: string) => Promise<void>;
   /** The whitespace the binding trimmed (`paddingBetween`). */
   padding?: string;
+  numbers?: NumberSpellings | undefined;
   /** Told when the untrimmed comparison failed where today's plans a replacement. */
   unavailable?: () => void;
 }): Promise<Map<string, ResourceChange>> {
@@ -93,7 +109,7 @@ export async function changesAroundPadding({
     if (replaces) unavailable?.();
     return changes;
   }
-  const rows = paddedRows(changes, before, padding);
+  const rows = paddedRows(changes, before, padding, numbers);
   if (rows.size === 0) return changes;
   if (settle !== undefined) {
     for (const [logicalId, paths] of rows) {
@@ -112,7 +128,9 @@ export function sameAroundPadding(
   a: unknown,
   b: unknown,
   /** The whitespace a binding trimmed: only these characters are ignored. */
-  padding = '\t\n\r '
+  padding = '\t\n\r ',
+  /** Each text a Number parameter was given, with the number's text an earlier cdkd wrote for it. */
+  numbers?: NumberSpellings
 ): boolean {
   const ignored = new RegExp(
     `[${[...new Set(padding)].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')}]+`,
@@ -142,7 +160,7 @@ export function sameAroundPadding(
   };
   const text = (value: unknown): string =>
     JSON.stringify(value, (_key, leaf: unknown) =>
-      typeof leaf === 'string' ? plainOf(leaf).replace(ignored, '') : leaf
+      typeof leaf === 'string' ? renumbered(plainOf(leaf), numbers).replace(ignored, '') : leaf
     ) ?? '';
   return text(a) === text(b);
 }

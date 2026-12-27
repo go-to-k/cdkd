@@ -44,6 +44,7 @@ import { positionImportedNoEcho } from './noecho-position.js';
 import type { NoEchoImportInput } from './noecho-position.js';
 import { ObservedBaselineRefusals } from './types.js';
 import { convertScalars, numberParameterText } from '../../../deployment/scalar-coerce.js';
+import { numberParameterTexts } from '../../../deployment/intrinsic-resolver/number-text.js';
 
 /**
  * Test `'Default' in`, not `!== undefined`: resolveParameters and isUnboundTemplateParameter do,
@@ -176,6 +177,7 @@ export async function resolveImportedProperties(
     secretNameNeedles: stateSecretNameNeedles(stackState.resources),
     secretNameSink: new Map<string, string>(),
     ...(Object.keys(parameters).length > 0 && { parameters }),
+    numberParameterTexts: numberParameterTexts(template, undefined),
     ...(Object.keys(conditions).length > 0 && { conditions }),
     stateBackend,
     stackName: stackState.stackName,

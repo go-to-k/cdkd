@@ -63,7 +63,7 @@ if aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}" >/dev/n
   echo "FAIL: state already exists at ${STATE_KEY} - clean up first." >&2
   exit 1
 fi
-for name in ReplicasIsZero RatioAsGiven RatioCanonical PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped SecretSelected UseBig ReadsBucket; do
+for name in RatioJoinedText RatioSubText RatiosJoinedText ReplicasIsZero RatioAsGiven RatioCanonical PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped SecretSelected UseBig ReadsBucket; do
   assert_gone "marker /cdkd-integ/${STACK}/${name} left by an earlier run - clean up first" \
     aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
 done
@@ -106,6 +106,19 @@ done
 assert_gone "RatioCanonicalMarker exists: CloudFormation compares the Default '1.50', which is not '1.5'" \
   aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/RatioCanonical"
 echo "    OK: Number parameters compared by their text"
+
+echo "==> Step 3b2 (LOAD-BEARING, #9493): Fn::Join / Fn::Sub write a Number parameter's given text"
+for pair in "RatioJoinedText=v-1.50" "RatioSubText=v-1.50" "RatiosJoinedText=1.50|007"; do
+  name="${pair%%=*}"
+  want="${pair#*=}"
+  got=$(aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}" \
+    --query Parameter.Value --output text 2>/dev/null || true)
+  if [ "${got}" != "${want}" ]; then
+    echo "FAIL: ${name}Marker holds '${got}', expected '${want}': CloudFormation writes the text the Number parameter was given" >&2
+    exit 1
+  fi
+done
+echo "    OK: Number parameters written as their given text"
 
 echo "==> Step 3c (LOAD-BEARING, #9388, #9402, #9396, #9460): text built from a Number parameter, NoEcho too, is its given text"
 for name in PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped SecretSelected; do
@@ -181,7 +194,7 @@ assert_gone "state file still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "basic bucket ${BASIC_BUCKET} still exists after destroy" \
   aws s3api head-bucket --bucket "${BASIC_BUCKET}"
-for name in ReplicasIsZero RatioAsGiven PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped SecretSelected UseBig ReadsBucket; do
+for name in RatioJoinedText RatioSubText RatiosJoinedText ReplicasIsZero RatioAsGiven PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped SecretSelected UseBig ReadsBucket; do
   assert_gone "${name}Marker still exists after destroy" \
     aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}"
 done
