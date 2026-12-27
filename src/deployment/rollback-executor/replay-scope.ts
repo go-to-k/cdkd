@@ -129,7 +129,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
     return 'which this rollback keeps in state';
   }
   if (kinds.size === 1 && kinds.has('queued')) {
-    return 'whose copy it moved off is deleted at the end of this rollback at the earliest';
+    return 'whose copy it moved off is deleted at the end of this rollback unless another resource still reads it';
   }
   if (kinds.size === 1 && kinds.has('failed')) {
     return 'whose copy stays after its rollback step failed';
@@ -142,7 +142,9 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
     ...(kinds.has('lost') ? ['naming a copy lost before this deploy'] : []),
     ...(kinds.has('listed') ? ['with a copy the next deploy deletes'] : []),
     ...(kinds.has('kept') ? ['kept in state by this rollback'] : []),
-    ...(kinds.has('queued') ? ['with a moved-off copy this rollback deletes last'] : []),
+    ...(kinds.has('queued')
+      ? ['with a moved-off copy this rollback deletes last unless another resource reads it']
+      : []),
     ...(kinds.has('failed') ? ['with a copy its failed rollback step kept'] : []),
   ].join(' or ');
 }
@@ -284,7 +286,7 @@ export function refuseRemovingOrphanReadersCopy(
           : s.ctx.nestedChildRevert === true
             ? orphanRemedy(s.op.logicalId, s.ctx).clause.trimStart()
             : holders.every((id) => readers.settledListedQueued?.includes(id) === true)
-              ? safeMsg`once ${one ? 'that copy is' : 'those copies are'} deleted (at the end of this rollback, or by the next deploy while another resource still reads ${one ? 'it' : 'them'}), re-running ${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverses it.`
+              ? safeMsg`if this rollback deletes ${one ? 'that copy' : 'those copies'} at its end, re-running ${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverses it.`
               : safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`),
       'ROLLBACK_NEW_COPY_IN_USE'
     )

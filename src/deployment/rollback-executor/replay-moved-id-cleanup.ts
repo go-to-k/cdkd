@@ -131,26 +131,26 @@ function stringLeaves(value: unknown): string[] {
   return Object.values(value).flatMap(stringLeaves);
 }
 
-// A needle inside a longer id (`name-2` in `name-20`) names another resource.
-function namesNeedle(leaf: string, needle: string): boolean {
-  for (let at = leaf.indexOf(needle); at >= 0; at = leaf.indexOf(needle, at + 1)) {
-    const before = leaf[at - 1] ?? '';
-    const after = leaf[at + needle.length] ?? '';
-    if (!/[A-Za-z0-9]/.test(before) && !/[A-Za-z0-9]/.test(after)) return true;
-  }
-  return false;
-}
-
 function readsMovedId(record: unknown, logicalId: string, needles: readonly string[]): boolean {
   if (typeof record !== 'object' || record === null) return false;
   const { dependencies, properties } = record as Partial<ResourceState>;
   if (!Array.isArray(dependencies) || !dependencies.includes(logicalId)) return false;
-  return stringLeaves(properties).some((leaf) => needles.some((n) => namesNeedle(leaf, n)));
+  return stringLeaves(properties).some((leaf) => needles.some((needle) => leaf.includes(needle)));
 }
+
+function leavesByPath(value: unknown, path = ''): Array<[string, string]> {
+  if (typeof value === 'string') return [[path, value]];
+  if (typeof value !== 'object' || value === null) return [];
+  return Object.entries(value).flatMap(([key, v]) => leavesByPath(v, `${path}/${key}`));
+}
+
+// A short, numeric or boolean attribute names nothing: it would match any reader holding it.
+const namesSomething = (value: string): boolean =>
+  value.length >= 4 && /[A-Za-z]/.test(value) && !/^(true|false)$/i.test(value);
 
 /**
  * The logical ids whose live resource may still read the id `logicalId` moved off (`moved`), by
- * that id or an attribute the revert changed: a record in state, a listed copy, or a resource the
+ * that id or an attribute the revert changed, matched anywhere in a property (a join may prefix it): a record in state, a listed copy, or a resource the
  * replay left in AWS and dropped from state.
  */
 export function movedIdReaders(
@@ -160,17 +160,17 @@ export function movedIdReaders(
   listed: readonly SupersededResourceRecord[],
   leftLive: LeftLiveReaders
 ): string[] {
-  const kept = new Set(
-    stringLeaves(
+  const reverted = new Map(
+    leavesByPath(
       Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
     )
   );
-  const needles = [
-    ...new Set([
-      moved.physicalId,
-      ...stringLeaves(moved.attributes).filter((value) => !kept.has(value)),
-    ]),
-  ].filter((needle) => typeof needle === 'string' && /[A-Za-z0-9]/.test(needle));
+  const changed = leavesByPath(moved.attributes)
+    .filter(([path, value]) => reverted.get(path) !== value && namesSomething(value))
+    .map(([, value]) => value);
+  const needles = [...new Set([moved.physicalId, ...changed])].filter(
+    (needle) => typeof needle === 'string' && /[A-Za-z0-9]/.test(needle)
+  );
   if (needles.length === 0) return [];
   const readers = [
     ...Object.entries(stateResources).map(([id, record]) => ({ id, record })),
@@ -229,6 +229,7 @@ export async function queueMovedIdCleanup(
   const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
   const policy = sent.updateReplacePolicy;
   if (policy === 'Retain') {
+    queue.leftLiveReaders.push({ logicalId, record: sent });
     await keepRetainedAccessKeys(sent.resourceType, logicalId, sent.physicalId);
     scope.ctx.logger.info(
       mask(
@@ -239,6 +240,7 @@ export async function queueMovedIdCleanup(
     return;
   }
   if (policy === 'Snapshot' && scope.ctx.skipFinalSnapshot !== true) {
+    queue.leftLiveReaders.push({ logicalId, record: sent });
     scope.ctx.logger.warn(
       mask(
         `  ⚠ Rollback: ${safe(logicalId)} has UpdateReplacePolicy: Snapshot, which a custom ` +
@@ -274,7 +276,7 @@ export async function queueMovedIdCleanup(
   scope.ctx.logger.info(
     mask(
       `  Rollback: ${safe(logicalId)} moved off ${shown}, which is sent a Delete once the ` +
-        `rollback completes`
+        `rollback completes, unless another resource still reads it`
     )
   );
 }

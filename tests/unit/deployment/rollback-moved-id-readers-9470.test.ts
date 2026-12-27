@@ -365,6 +365,32 @@ describe('the moved-id cleanup keeps an id a live resource still reads (#9470)',
     expect(printed.warn.some((l) => l.includes('still read'))).toBe(false);
   });
 
+  for (const policy of ['Retain', 'Snapshot'] as const) {
+    it(`keeps the id a dependent custom resource's moved-off copy kept by ${policy} still names`, async () => {
+      const depProps = { ServiceToken: TOKEN, Name: 'dep-2', Up: 'name-2' };
+      const depMoved: CompletedOperation = {
+        ...movedOp,
+        logicalId: 'Dep',
+        physicalId: 'dep-2',
+        properties: depProps,
+        previousState: record(
+          'dep-1',
+          { ServiceToken: TOKEN, Name: 'dep-1', Up: 'name-1' },
+          { dependencies: ['Res'], updateReplacePolicy: policy }
+        ),
+      };
+      const state: Record<string, ResourceState> = {
+        Res: record('name-2', NEW_PROPS),
+        Dep: record('dep-2', depProps, { dependencies: ['Res'], updateReplacePolicy: policy }),
+      };
+      await replay([movedOp, depMoved], state);
+      expect(state['Dep']?.physicalId).toBe('dep-1');
+      expect(calls).not.toContain('delete Dep dep-2');
+      expect(deletedMovedId()).toBe(false);
+      expect(keptWarning('Dep')).toBe(true);
+    });
+  }
+
   it('names the id untracked when it cannot be listed', async () => {
     const state = { Res: record('name-2', NEW_PROPS), M: reader('name-2') };
     const { host } = await replay([movedOp, readerOp], state, { orphan: ['M'], record: false });
@@ -416,20 +442,26 @@ describe('movedIdReaders', () => {
     expect(movedIdReaders('Res', { physicalId: 'name-2' }, state, listed, left)).toEqual(['A', 'L', 'M']);
   });
 
-  it('never takes a longer id for the moved one', () => {
-    const state = { M: reader('name-20'), L: reader('x:name-2:y') };
-    expect(movedIdReaders('Res', { physicalId: 'name-2' }, state, [], [])).toEqual(['L']);
+  it('matches the id anywhere in a property, a join with no separator included', () => {
+    const state = { M: reader('prefixname-2'), L: reader('x:name-2:y'), O: reader('name-1') };
+    expect(movedIdReaders('Res', { physicalId: 'name-2' }, state, [], [])).toEqual(['L', 'M']);
   });
 
-  it('matches an attribute the revert changed, never one it kept or a mask', () => {
+  it('matches an attribute the revert changed at its path, never one it kept, a mask or a flag', () => {
     const state = {
-      Res: record('name-1', OLD_PROPS, { attributes: { Same: 'shared', Masked: '***' } }),
+      Res: record('name-1', OLD_PROPS, { attributes: { Same: 'shared', Old: 'target-old' } }),
       A: reader('arn:new'),
       S: reader('shared'),
       K: reader('***'),
+      F: reader('true'),
+      N: reader('us-east-2'),
+      T: reader('target-old'),
     };
-    const moved = { physicalId: 'name-2', attributes: { Arn: 'arn:new', Same: 'shared', Masked: '***' } };
-    expect(movedIdReaders('Res', moved, state, [], [])).toEqual(['A']);
+    const moved = {
+      physicalId: 'name-2',
+      attributes: { Arn: 'arn:new', Same: 'shared', Masked: '***', Flag: 'true', Count: '2', Target: 'target-old' },
+    };
+    expect(movedIdReaders('Res', moved, state, [], [])).toEqual(['A', 'T']);
   });
 
   it('reads nothing for an empty id', () => {
