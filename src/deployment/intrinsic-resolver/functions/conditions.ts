@@ -76,12 +76,13 @@ export async function resolveEquals(
 ): Promise<boolean> {
   const [value1, value2] = equalsArgs;
 
-  const [withheld1, withheld2] =
-    (await withheldTextOperands(resolver, [value1, value2], context)) ?? [];
+  const withheld = await withheldTextOperands(resolver, [value1, value2], context);
+  const [withheld1, withheld2] = withheld?.operands ?? [];
   const resolved1 = withheld1 ?? { value: await resolver.resolveValue(value1, context) };
   const resolved2 = withheld2 ?? { value: await resolver.resolveValue(value2, context) };
 
-  const held = context.heldParameterTexts;
+  // Both sides read bound numbers once an operand left the closed set.
+  const held = withheld?.aborted === true ? undefined : context.heldParameterTexts;
   const result = sameConditionOperand(
     withheld1?.value ?? heldOperandText(value1, held, context.selectedPositions) ?? resolved1.value,
     withheld2?.value ?? heldOperandText(value2, held, context.selectedPositions) ?? resolved2.value

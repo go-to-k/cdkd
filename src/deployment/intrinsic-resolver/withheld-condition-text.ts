@@ -7,11 +7,6 @@
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import type { ResolverContext } from './context.js';
 import { cfnIndexOfText, heldConditionText, withheldConditionText } from '../scalar-spelling.js';
-import { markNonRetryable } from '../retryable-errors.js';
-import {
-  IntrinsicResolutionRefusalError,
-  SelectOutOfBoundsRefusalError,
-} from '../../utils/error-handler.js';
 import type { ParameterDefinition } from './support.js';
 import {
   recordInheritedParameterSecrets,
@@ -24,6 +19,13 @@ class Abort extends Error {}
 type Value = string | number | boolean | readonly Value[];
 
 /** The parameters an evaluation read, recorded only once it completes. */
+export type WithheldOperands =
+  | { readonly aborted: true; readonly operands?: undefined }
+  | {
+      readonly aborted: false;
+      readonly operands: readonly [{ value: unknown } | undefined, { value: unknown } | undefined];
+    };
+
 type Reads = Map<string, { definition: ParameterDefinition | undefined; value: unknown }>;
 
 const SUB_VARIABLE = /\$\{([^}]*)\}/g;
@@ -56,14 +58,14 @@ export function readsWithheld(node: unknown, context: ResolverContext): boolean 
 
 /**
  * The values CloudFormation compares for `Fn::Equals`'s operands: undefined for one reading no
- * withheld text. Undefined for both when one leaves the closed set below: the caller then resolves
- * both as usual, so neither side compares a text against the other's number.
+ * withheld text. `aborted` when one leaves the closed set below (a miss and an out-of-range index
+ * included): the caller then resolves both on bound numbers, so no text meets a number.
  */
 export async function withheldTextOperands(
   resolver: IntrinsicFunctionResolver,
   operands: readonly [unknown, unknown],
   context: ResolverContext
-): Promise<readonly [{ value: unknown } | undefined, { value: unknown } | undefined] | undefined> {
+): Promise<WithheldOperands | undefined> {
   if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
     return undefined;
   }
@@ -79,16 +81,25 @@ export async function withheldTextOperands(
       );
     }
   } catch (error) {
-    if (error instanceof Abort) return undefined;
+    if (error instanceof Abort) return { aborted: true };
+    recordReads(resolver, reads, context);
     throw error;
   }
   if (out.every((value) => value === undefined)) return undefined;
-  // What each `Ref` records, so the pass's other lines mask these parameters as before.
+  recordReads(resolver, reads, context);
+  return { aborted: false, operands: [out[0], out[1]] };
+}
+
+/** What each `Ref` records, so the pass's other lines mask these parameters as before. */
+function recordReads(
+  resolver: IntrinsicFunctionResolver,
+  reads: Reads,
+  context: ResolverContext
+): void {
   for (const [name, { definition, value }] of reads) {
     recordNoEchoParameterValue(resolver, definition, value, context);
     recordInheritedParameterSecrets(resolver, name, value, context);
   }
-  return [out[0], out[1]];
 }
 
 function text(value: Value): string {
@@ -161,14 +172,7 @@ async function evaluate(
             ? cfnIndexOfText(index)
             : undefined;
       const items = list(await evaluate(resolver, from, context, reads));
-      if (at === undefined) throw new Abort();
-      if (at < 0 || at >= items.length) {
-        throw markNonRetryable(
-          new SelectOutOfBoundsRefusalError(
-            'Fn::Select: the index is out of bounds of a list read from a parameter that may hold a secret. CloudFormation refuses this template too ("Fn::Select cannot select nonexistent value"); select an index inside the list.'
-          )
-        );
-      }
+      if (at === undefined || at < 0 || at >= items.length) throw new Abort();
       return items.at(at)!;
     }
     case 'Fn::Split': {
@@ -284,12 +288,5 @@ async function findInMap(
       reads
     );
   }
-  // Names the template spells take main's message, which prints them.
-  const named = map === null || typeof map !== 'object' ? [mapNode] : [topNode, secondNode];
-  if (!readsWithheld(named, context)) throw new Abort();
-  throw markNonRetryable(
-    new IntrinsicResolutionRefusalError(
-      'Fn::FindInMap in Conditions: no mapping entry for a name or key read from a parameter that may hold a secret'
-    )
-  );
+  throw new Abort();
 }

@@ -178,6 +178,7 @@ describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition,
     ['both in the closed set', joined, { 'Fn::Sub': 'x${S}' }, true],
     ['one outside it: both take the ordinary resolution', joined, { 'Fn::Join': ['', ['x', { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'S' }]] }]] }, true],
     ['the text against a literal number spelling', joined, `x${BOUND}`, false],
+    ['a bare Ref beside an operand outside the set', { Ref: 'S' }, { 'Fn::Select': [{ Ref: 'Zero' }, [{ Ref: 'S' }]] }, true],
   ])('%s', async (_label, left, right, expected) => {
     const conditions = {
       C: { 'Fn::Equals': [left, right] },
@@ -190,12 +191,16 @@ describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition,
     expect(verdicts).toEqual({ C: expected, Not: !expected });
   });
 
-  it('an index outside the list read from the text is refused, naming no value', async () => {
+  it('an index outside the list read from the text takes the ordinary resolution', async () => {
     lines.length = 0;
     const select = { 'Fn::Select': [2, { 'Fn::Split': ['4', { 'Fn::Join': ['', [{ Ref: 'S' }]] }] }] };
-    await expect(
-      evaluate(definition, { C: { 'Fn::Equals': [select, 'x'] } }, extra)
-    ).rejects.toThrow(/out of bounds of a list read from a parameter that may hold a secret/);
+    const error = await evaluate(definition, { C: { 'Fn::Equals': [select, 'x'] } }, extra).then(
+      () => undefined,
+      (thrown: Error) => thrown
+    );
+    expect(error?.name).toBe('SelectOutOfBoundsRefusalError');
+    expect(error?.message).not.toContain(GIVEN);
+    expect(lines.some((line) => line.startsWith('Resolved Ref to parameter'))).toBe(true);
     expect(lines.filter((line) => line.includes(GIVEN))).toEqual([]);
   });
 
@@ -219,7 +224,7 @@ describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition,
     expect(lines.some((line) => line.startsWith('Resolved Ref to parameter'))).toBe(true);
   });
 
-  it('a mapping named from the text and missing is refused, naming no mapping', async () => {
+  it('a mapping named from the text and missing takes the ordinary resolution', async () => {
     lines.length = 0;
     const { verdicts } = await evaluate(
       definition,
@@ -227,7 +232,24 @@ describe.each(ARMS)('both operands of a Number parameter %s', (_arm, definition,
       extra
     );
     expect(verdicts).toEqual({ C: false });
-    expect(lines.filter((line) => line.includes('Map0042') || line.includes(`Map${BOUND}`))).toEqual([]);
+    expect(lines.some((line) => line.startsWith('Resolved Ref to parameter'))).toBe(true);
+    expect(lines.filter((line) => line.includes(`Map${GIVEN}`))).toEqual([]);
+  });
+
+  it('a NoEcho String read by a lookup that misses stays masked on a later line', async () => {
+    lines.length = 0;
+    const { verdicts } = await evaluate(
+      definition,
+      {
+        A: { 'Fn::Equals': [{ 'Fn::FindInMap': ['N', { 'Fn::Join': ['', ['k', { Ref: 'S' }]] }, { Ref: 'Pw' }] }, 'x'] },
+        B: { 'Fn::Equals': ['hunter22', 'y'] },
+      },
+      extra,
+      { parameters: { Pw: { Type: 'String', NoEcho: true } }, supplied: { Pw: 'hunter22' } }
+    );
+    expect(verdicts).toEqual({ A: false, B: false });
+    expect(lines.some((line) => line.startsWith('Resolved Fn::Equals'))).toBe(true);
+    expect(lines.filter((line) => line.includes('hunter22'))).toEqual([]);
   });
 
   it('an Fn::ImportValue is refused before any evaluation, naming no value', async () => {
