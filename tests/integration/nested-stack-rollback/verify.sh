@@ -431,7 +431,9 @@ assert_gone "after the plain rollback: ${PARENT_JOURNAL_KEY} survived" \
 assert_nothing_to_deploy refused-after-rollback
 assert_no_journals "after the deploy that follows the plain rollback"
 
-echo "[verify] step 3h: only an SSM value the nested stack reads moves, then both rollbacks"
+echo "[verify] step 3g ok: a reverted nested failure leaves nothing to do"
+
+echo "[verify] step 3g2: only an SSM value the nested stack reads moves, then both rollbacks"
 export FEED_KEY="${FEED_NAME}"
 put_feed one
 deploy_grand feed-baseline
@@ -450,13 +452,12 @@ assert_fed "after cdkd rollback" one
 deploy_grand feed-again
 assert_fed "after the deploy that follows cdkd rollback" two
 assert_no_journals "after the deploy that follows cdkd rollback"
-echo "[verify] step 3h ok: both rollbacks reverted a nested stack whose own row stayed the same"
+echo "[verify] step 3g2 ok: both rollbacks reverted a nested stack whose own row stayed the same"
 refuse_in_grandchild
 rollback_ok refused-revert-failed "${STACK}" --revert-failed
 assert_nested "after --revert-failed over a finished automatic rollback" 45
 assert_nothing_to_deploy refused-after-revert-failed
 assert_no_journals "after the deploy that follows that --revert-failed"
-echo "[verify] step 3g ok: a reverted nested failure leaves nothing to do"
 
 echo "[verify] step 3h: a refused update under --no-rollback, --revert-failed, then the same once more"
 set +e
