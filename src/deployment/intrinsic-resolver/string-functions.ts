@@ -253,7 +253,6 @@ export async function resolveSelect(
     : selectIndexPosition(resolvedIndex);
   const indexMasked = maskedOperands(resolver, [{ node: index, value: resolvedIndex }], context);
   if (position === undefined) {
-    taintComputedResult(indexMasked);
     const source = describeSplitValueSource(resolver, index);
     const sourceClause = source
       ? ` (from ${logOperand(resolver, source.label, context, { render: 'plain' })})`
