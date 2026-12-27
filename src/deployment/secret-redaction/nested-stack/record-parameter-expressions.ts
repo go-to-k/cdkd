@@ -36,13 +36,12 @@ import {
   UNFRAMED_SPELLING,
   carriesSubFloorEvidence,
   markAttributionRefusedParameter,
-  markCutSecretParameter,
   nestedStackParameterExpressions,
   renderedParameterSpellings,
 } from './parameter-tables.js';
 import { inheritedRenderedSpan } from './inherited-parameters.js';
 import { recordNestedStackRowTagSpellings } from './row-tag-spellings.js';
-import { feedsCutSecret } from '../cut-parameter-scope.js';
+import { cutParametersFedBy, markRowCutParameters } from '../cut-parameter-scope.js';
 
 /**
  * Expressions come from positioning the parent's source: the plaintext-keyed map collapses
@@ -68,15 +67,10 @@ export function recordNestedStackParameterExpressions(
   const sourceParameters = sourceProperties['Parameters'];
   if (!isPlainObject(resolvedParameters) || !isPlainObject(sourceParameters)) return;
   // Before the gate: a short secret records only log-only values, and a list is still handed on.
-  for (const [name, sourceLeaf] of Object.entries(sourceParameters)) {
-    if (
-      typeof sourceLeaf === 'object' &&
-      sourceLeaf !== null &&
-      feedsCutSecret(sourceLeaf, secrets)
-    ) {
-      markCutSecretParameter(secrets, name);
-    }
-  }
+  markRowCutParameters(
+    secrets,
+    cutParametersFedBy(sourceParameters, Object.keys(resolvedParameters), secrets)
+  );
   if (secrets.size === 0 && !carriesSubFloorEvidence(secrets)) return;
 
   const positioned = withoutLiteralRendering(() =>

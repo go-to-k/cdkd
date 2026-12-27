@@ -203,7 +203,7 @@ type Route = 'conditions' | 'property' | 'nested';
 
 const STACK = 'AWS::CloudFormation::Stack';
 const CHILD = {
-  Parameters: { P: { Type: 'String' }, G: { Type: 'String' } },
+  Parameters: { P: { Type: 'String' }, G: { Type: 'String' }, H: { Type: 'String' } },
   Resources: {},
 } as unknown as CloudFormationTemplate;
 const READS = (name: string) => [
@@ -270,6 +270,19 @@ async function runNested(
       await withCutParameters(handedOnCutParameters(rowBag), async () => {
         const grandchild = engine(rowBag, { P: 'x', G: bound(resolved.Parameters.G) });
         for (const read of READS('G')) await resolver.resolve(read, grandchild as never);
+        // One hop further: this row's bag inherits no mark, so only the scope names G as cut.
+        const onward = { Parameters: { H: { Ref: 'G' } } };
+        const row = engine(rowBag, grandchild.parameters);
+        const handedH = (await resolver.resolve(onward, row as never)) as {
+          Parameters: { H: unknown };
+        };
+        recordNestedStackParameterExpressions(row.recordedSecretValues, STACK, handedH, onward);
+        await withCutParameters(handedOnCutParameters(row.recordedSecretValues), async () => {
+          const greatGrandchild = engine(row.recordedSecretValues, {
+            H: bound(handedH.Parameters.H),
+          });
+          for (const read of READS('H')) await resolver.resolve(read, greatGrandchild as never);
+        });
       });
     }
   });

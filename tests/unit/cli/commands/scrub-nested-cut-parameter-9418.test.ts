@@ -119,7 +119,14 @@ const VALUES: Record<string, readonly [string, string]> = {
   mixed: ['Q7-Z9', 'K3-X5'],
   digits: ['17-39', '24-58'],
 };
+/** A whole `Parameters` block chosen by `Fn::If`, which names no parameter of its own. */
+const IF_BLOCK = Symbol('if-block');
+const blockOf = (handOn: unknown): unknown =>
+  handOn === IF_BLOCK
+    ? { 'Fn::If': ['Yes', { G: { Ref: 'P' } }, { G: 'x' }] }
+    : { G: handOn };
 const HAND_ONS: Record<string, unknown> = {
+  IfBlock: IF_BLOCK,
   Ref: { Ref: 'P' },
   Sub: { 'Fn::Sub': '${P}' },
   Join: { 'Fn::Join': ['', [{ Ref: 'P' }, 'g']] },
@@ -163,12 +170,15 @@ function seedApp(value: string, delimiter: string, index: number, handOn: unknow
     childPath,
     JSON.stringify({
       Parameters: { P: { Type: 'String' } },
-      Conditions: { PIs: { 'Fn::Equals': [{ Ref: 'P' }, 'zz'] } },
+      Conditions: {
+        PIs: { 'Fn::Equals': [{ Ref: 'P' }, 'zz'] },
+        Yes: { 'Fn::Equals': ['a', 'a'] },
+      },
       Resources: {
         PTopic: reading('P'),
         Grand: {
           Type: 'AWS::CloudFormation::Stack',
-          Properties: { TemplateURL: 'https://example.invalid/t.json', Parameters: { G: handOn } },
+          Properties: { TemplateURL: 'https://example.invalid/t.json', Parameters: blockOf(handOn) },
           Metadata: { 'aws:asset:path': path.basename(grandPath) },
         },
       },

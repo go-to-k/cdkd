@@ -454,8 +454,9 @@ export async function buildDiffTree(args: {
     displayName,
     region,
     constructPath: stackDiff.constructPath,
-    checkChanges: stackDiff.checkChanges,
-    settledOutput: stackDiff.settledOutput,
+    // Called after the walk, outside this stack's scope: bound to it here.
+    checkChanges: stackDiff.checkChanges && inOuterCutScope(stackDiff.checkChanges),
+    settledOutput: stackDiff.settledOutput && inOuterCutScope(stackDiff.settledOutput),
     changes: maskPassedSecretChanges(
       changes,
       template,
@@ -463,7 +464,7 @@ export async function buildDiffTree(args: {
       inheritedMixedSecretTagKeys
     ),
     securityDiff: securityDiffWithPassedSecretWithheld(
-      securityDiff,
+      securityDiff && inOuterCutScope(securityDiff),
       changes,
       template,
       passedSecretNames
@@ -802,7 +803,7 @@ export async function buildDiffTree(args: {
         }),
       });
     const childNode = await withCutParameters(
-      cutParametersFedBy(resource.Properties?.['Parameters']),
+      cutParametersFedBy(resource.Properties?.['Parameters'], Object.keys(childParameters)),
       () =>
         hasMaskableValues(childDerivedNames)
           ? withPrintingSecrets(childDerivedNames, buildChild)

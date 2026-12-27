@@ -828,21 +828,21 @@ fi
 assert_gone "NoEchoCharGated was created although NoEchoCharCut is false (go-to-k/cdkd#9408)" \
   aws ssm get-parameter --name "${CHAR_GATED_NAME}" --region "${REGION}"
 # go-to-k/cdkd#9418: SplitChild hands CharIn on to CharGrandchild, whose row reads no secret of its own.
-assert_cut_char_masked() { # assert_cut_char_masked <label> <log text>
-  local label="$1" text="$2" param line
+assert_cut_char_masked() { # assert_cut_char_masked <label> <log text> [conditions|no-conditions]
+  local label="$1" text="$2" conditions="${3:-conditions}" param lines
   for param in CharIn GrandIn; do
-    line=$(grep -m1 -F "Resolved Ref to parameter: ${param} resolved to" <<< "${text}" || true)
-    if [ -z "${line}" ]; then
+    lines=$(grep -F "Resolved Ref to parameter: ${param} resolved to" <<< "${text}" || true)
+    if [ -z "${lines}" ]; then
       echo "FAIL: premise: ${label} carries no 'Resolved Ref to parameter: ${param}' line -- that stack's character arm did not run" >&2
       exit 1
     fi
-    if [[ "${line}" != *"Resolved Ref to parameter: ${param} resolved to ***" ]]; then
-      echo "FAIL: ${label}: the 'Resolved Ref to parameter: ${param}' line does not print the mask for the character cut from a NoEcho value (go-to-k/cdkd#9418)" >&2
+    if grep -vqF "Resolved Ref to parameter: ${param} resolved to ***" <<< "${lines}"; then
+      echo "FAIL: ${label}: a 'Resolved Ref to parameter: ${param}' line does not print the mask for the character cut from a NoEcho value (go-to-k/cdkd#9418)" >&2
       exit 1
     fi
   done
-  if ! grep -qF 'Resolved Fn::Equals:' <<< "${text}"; then
-    echo "FAIL: premise: ${label} carries no 'Resolved Fn::Equals:' line -- no condition over the character was evaluated" >&2
+  if [ "${conditions}" = conditions ] && ! grep -qF 'Evaluated condition GrandInCut = false' <<< "${text}"; then
+    echo "FAIL: premise: ${label} carries no 'Evaluated condition GrandInCut = false' line -- CharGrandchild's condition over the character was not evaluated" >&2
     exit 1
   fi
   local char
@@ -890,7 +890,8 @@ if [ "${SCRUB_RC_P1G}" -ne 0 ]; then
   exit 1
 fi
 assert_cut_char_masked "the 'cdkd diff --recursive --verbose' output" "${DIFF_OUT_P1G}"
-assert_cut_char_masked "the 'cdkd scrub --dry-run --verbose' output" "${SCRUB_OUT_P1G}"
+# Scrub logs no condition verdicts.
+assert_cut_char_masked "the 'cdkd scrub --dry-run --verbose' output" "${SCRUB_OUT_P1G}" no-conditions
 echo "    OK: no line prints a character cut from the NoEcho value, and AWS holds the real one"
 echo "==> Phase 1: results looked up or computed from a NoEcho value (go-to-k/cdkd#9419)"
 LOOKUP_SHAPE=$(jq -r --arg key "${LOOKUP_KEY}" --arg count "${COUNT_TOKEN}" '

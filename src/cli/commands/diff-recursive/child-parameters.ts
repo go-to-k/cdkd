@@ -180,6 +180,7 @@ export async function resolveChildStackParameters(
         // Secret dynamic references stay unresolved, or the diff prints plaintext; child state
         // also stores the expressions.
         skipDynamicReferences: true,
+        recordedSecretValues: new Map(),
         ...(asEarlier && { keepHeldText: 'as-sent' as const }),
         skippedSecretReferences,
         ...(inheritedStandIns && { secretStandInTokens: inheritedStandIns }),

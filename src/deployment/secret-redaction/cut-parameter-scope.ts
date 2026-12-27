@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isPlainObject } from './rules.js';
 import { holdsSecretCut } from './holds-split.js';
-import { cutSecretParameters } from './nested-stack/parameter-tables.js';
+import { cutSecretParameters, markCutSecretParameter } from './nested-stack/parameter-tables.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
 
 /**
@@ -17,7 +17,7 @@ export function withCutParameters<T>(names: ReadonlySet<string> | undefined, run
   return scope.run(names ?? NONE, run);
 }
 
-/** For a callback a child calls back into its parent's stack with: it resolves the parent's nodes. */
+/** Binds a callback to the names in scope where it is made: run later, or from a child, it still resolves this stack's nodes. */
 export function inOuterCutScope<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
   const outer = cutParametersInScope();
   return (...args) => scope.run(outer, () => fn(...args));
@@ -27,11 +27,31 @@ export function cutParametersInScope(): ReadonlySet<string> {
   return scope.getStore() ?? NONE;
 }
 
-/** What a nested row's bag marked: the names its child stack runs under. */
+/** The row's own marks, apart from the inherited ones its bag also holds: another namespace. */
+const handedOn = new WeakMap<RecordedSecretValues, Set<string>>();
+
+/** Marks the child parameters a nested row feeds a cut piece. */
+export function markRowCutParameters(
+  rowSecrets: RecordedSecretValues,
+  names: ReadonlySet<string> | undefined
+): void {
+  if (names === undefined) return;
+  let own = handedOn.get(rowSecrets);
+  if (own === undefined) {
+    own = new Set();
+    handedOn.set(rowSecrets, own);
+  }
+  for (const name of names) {
+    markCutSecretParameter(rowSecrets, name);
+    own.add(name);
+  }
+}
+
+/** What a nested row marked: the names its child stack runs under. */
 export function handedOnCutParameters(
   rowSecrets: RecordedSecretValues | undefined
 ): ReadonlySet<string> | undefined {
-  const names = rowSecrets === undefined ? undefined : cutSecretParameters.get(rowSecrets);
+  const names = rowSecrets === undefined ? undefined : handedOn.get(rowSecrets);
   return names === undefined || names.size === 0 ? undefined : new Set(names);
 }
 
@@ -63,12 +83,24 @@ export function feedsCutSecret(sourceLeaf: unknown, secrets?: RecordedSecretValu
   return reads(sourceLeaf, 0);
 }
 
-/** The child parameters a nested row's `Parameters` feeds a cut piece. */
-export function cutParametersFedBy(sourceParameters: unknown): ReadonlySet<string> | undefined {
+/**
+ * The child parameters a nested row's `Parameters` feeds a cut piece. A whole-block intrinsic
+ * (`Fn::If`) names no parameter of its own, so a cut anywhere in it marks every one it resolved to.
+ */
+export function cutParametersFedBy(
+  sourceParameters: unknown,
+  resolvedNames: Iterable<string>,
+  secrets?: RecordedSecretValues
+): ReadonlySet<string> | undefined {
   if (!isPlainObject(sourceParameters)) return undefined;
   const names = new Set<string>();
-  for (const [name, leaf] of Object.entries(sourceParameters)) {
-    if (typeof leaf === 'object' && leaf !== null && feedsCutSecret(leaf)) names.add(name);
+  if (Object.keys(sourceParameters).some((key) => key === 'Ref' || key.startsWith('Fn::'))) {
+    if (feedsCutSecret(sourceParameters, secrets))
+      for (const name of resolvedNames) names.add(name);
+  } else {
+    for (const [name, leaf] of Object.entries(sourceParameters)) {
+      if (feedsCutSecret(leaf, secrets)) names.add(name);
+    }
   }
   return names.size === 0 ? undefined : names;
 }

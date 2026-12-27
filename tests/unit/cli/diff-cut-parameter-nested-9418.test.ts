@@ -46,6 +46,7 @@ import {
   type DiffTreeNode,
 } from '../../../src/cli/commands/diff-recursive.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { ChangeAllowance } from '../../../src/analyzer/allow-change.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -68,6 +69,8 @@ const HAND_ONS: Record<string, unknown> = {
   Ref: { Ref: 'P' },
   Sub: { 'Fn::Sub': '${P}' },
   Join: { 'Fn::Join': ['', [{ Ref: 'P' }, 'g']] },
+  // Beside a read of a resource this diff replaces: the grandchild settles it through the child.
+  Moved: { 'Fn::Join': ['', [{ Ref: 'P' }, { 'Fn::GetAtt': ['Mover', 'Value'] }]] },
 };
 
 function res(properties: Record<string, unknown>, type = 'AWS::SSM::Parameter'): ResourceState {
@@ -100,6 +103,15 @@ function readingResources(name: string): Record<string, unknown> {
   );
 }
 
+/** The security check re-resolves a grant it updates, after the walk. */
+const grant = (name: string) => ({
+  Type: 'AWS::EC2::SecurityGroup',
+  Properties: {
+    GroupDescription: 'd',
+    SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp: { Ref: name } }],
+  },
+});
+
 function printed(node: DiffTreeNode): string {
   const out: string[] = [];
   const walk = (n: DiffTreeNode): void => {
@@ -124,7 +136,8 @@ async function diffTree(
   delimiter: string,
   index: number,
   handOn: unknown,
-  tag: string
+  tag: string,
+  fresh: boolean
 ): Promise<{ lines: string[]; printed: string }> {
   const childPath = join(dir, `child-${tag}.json`);
   const grandchildPath = join(dir, `grandchild-${tag}.json`);
@@ -133,7 +146,11 @@ async function diffTree(
     JSON.stringify({
       Parameters: { G: { Type: 'String' } },
       Conditions: { GIs: { 'Fn::Equals': [{ Ref: 'G' }, 'zz'] } },
-      Resources: readingResources('G'),
+      Resources: {
+        ...readingResources('G'),
+        // A grant over G, which the checks re-resolve after the walk.
+        GSg: grant('G'),
+      },
     })
   );
   writeFileSync(
@@ -143,6 +160,11 @@ async function diffTree(
       Conditions: { PIs: { 'Fn::Equals': [{ Ref: 'P' }, 'zz'] } },
       Resources: {
         ...readingResources('P'),
+        PSg: grant('P'),
+        Mover: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: { Name: 'mover', Type: 'String', Value: 'm-new' },
+        },
         Grand: {
           Type: 'AWS::CloudFormation::Stack',
           Metadata: { 'aws:asset:path': `grandchild-${tag}.json` },
@@ -151,13 +173,28 @@ async function diffTree(
       },
     })
   );
-  const backend = backendOf({
+  const sg = (cidr: string) =>
+    res(
+      {
+        GroupDescription: 'd',
+        SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp: cidr }],
+      },
+      'AWS::EC2::SecurityGroup'
+    );
+  const backend = backendOf(fresh ? {} : {
     Parent: st({ Child: res({ Parameters: { P: 'old' } }, 'AWS::CloudFormation::Stack') }, 'Parent'),
     'Parent~Child': st(
-      { Grand: res({ Parameters: { G: 'old' } }, 'AWS::CloudFormation::Stack') },
+      {
+        Grand: res({ Parameters: { G: 'old' } }, 'AWS::CloudFormation::Stack'),
+        PSg: sg('10.0.0.0/8'),
+        Mover: {
+          ...res({ Name: 'mover', Type: 'String', Value: 'm-old' }),
+          attributes: { Value: 'm-old' },
+        },
+      },
       'Parent~Child'
     ),
-    'Parent~Child~Grand': st({}, 'Parent~Child~Grand'),
+    'Parent~Child~Grand': st({ GSg: sg('10.0.0.0/8') }, 'Parent~Child~Grand'),
   });
   lines.length = 0;
   const root = await buildDiffTree({
@@ -185,6 +222,15 @@ async function diffTree(
     parameters: { S: value },
     isNestedChild: false,
   });
+  // Run after the walk, as `--fail-on` does: outside every stack's scope.
+  const walk = async (n: DiffTreeNode): Promise<void> => {
+    await n.securityDiff?.();
+    await n.securityDiff?.(new ChangeAllowance(['AWS::EC2::SecurityGroup#SecurityGroupIngress']));
+    await n.checkChanges?.(new ChangeAllowance([]), 'broadening');
+    await n.checkChanges?.(new ChangeAllowance([]), 'destructive');
+    for (const child of n.children) await walk(child);
+  };
+  await walk(root);
   return { lines: [...lines], printed: printed(root) };
 }
 
@@ -194,15 +240,21 @@ describe('cdkd diff --recursive prints no piece cut from a NoEcho parameter (#94
       const positions = values[0].split(delimiter).length;
       for (const [handOnName, handOn] of Object.entries(HAND_ONS)) {
         for (let index = 0; index < positions; index++) {
-          it(`${pairName}: piece ${index} of a split by ${JSON.stringify(delimiter)}, handed on by ${handOnName}`, async () => {
+          // The same piece in both values proves nothing.
+          if (values[0].split(delimiter)[index] === values[1].split(delimiter)[index]) continue;
+          for (const fresh of [false, true]) {
+          it(`${pairName}: piece ${index} of a split by ${JSON.stringify(delimiter)}, handed on by ${handOnName}${fresh ? ', every stack new' : ''}`, async () => {
             const runs = [];
             for (const [n, value] of values.entries()) {
-              const tag = `${pairName}-${delimiter === '' ? 'e' : 'd'}-${handOnName}-${index}-${n}`;
-              const run = await diffTree(value, delimiter, index, handOn, tag);
-              expect(
-                run.lines.some((line) => line.includes('Resolved Ref to parameter: G')),
-                run.lines.join('\n')
-              ).toBe(true);
+              const tag = `${pairName}-${delimiter === '' ? 'e' : 'd'}-${handOnName}-${index}-${fresh ? 'f' : 'r'}-${n}`;
+              const run = await diffTree(value, delimiter, index, handOn, tag, fresh);
+              // A created child reads no Mover attribute, so the grandchild's G stays unresolved.
+              if (!(fresh && handOnName === 'Moved')) {
+                expect(
+                  run.lines.some((line) => line.includes('Resolved Ref to parameter: G')),
+                  run.lines.join('\n')
+                ).toBe(true);
+              }
               runs.push({ ...run, lines: run.lines.map((line) => line.replaceAll(tag, 'T')) });
             }
             expect(runs[1]!.lines).toEqual(runs[0]!.lines);
@@ -210,8 +262,82 @@ describe('cdkd diff --recursive prints no piece cut from a NoEcho parameter (#94
               runs[0]!.printed.replaceAll(/child-[^"]*?\.json/g, '')
             );
           });
+          }
         }
       }
     }
   }
+
+  it("a check run after the walk re-resolves a child's grant under the child's cut names", async () => {
+    const rule = (CidrIp: unknown, Description: unknown) => ({
+      GroupDescription: 'd',
+      SecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: 22, ToPort: 22, CidrIp, Description }],
+    });
+    const childPath = join(dir, 'grant-child.json');
+    writeFileSync(
+      childPath,
+      JSON.stringify({
+        Parameters: { P: { Type: 'String' } },
+        Resources: {
+          Net: { Type: 'AWS::SSM::Parameter', Properties: { Type: 'String', Value: '10.0.0.0/8' } },
+          SG: {
+            Type: 'AWS::EC2::SecurityGroup',
+            Properties: rule(
+              { 'Fn::GetAtt': ['Net', 'Value'] },
+              { 'Fn::Join': ['-', ['role', { Ref: 'P' }]] }
+            ),
+          },
+        },
+      })
+    );
+    const old = '10.0.0.0/16';
+    for (const check of ['security', 'broadening'] as const) {
+      const runs: string[][] = [];
+      for (const value of VALUE_PAIRS['mixed']!) {
+        const root = await buildDiffTree({
+          stackName: 'Parent',
+          displayName: 'Parent',
+          region: 'us-east-1',
+          template: {
+            Parameters: { S: { Type: 'String', NoEcho: true } },
+            Resources: {
+              Child: {
+                Type: 'AWS::CloudFormation::Stack',
+                Metadata: { 'aws:asset:path': 'grant-child.json' },
+                Properties: {
+                  Parameters: { P: { 'Fn::Select': [0, { 'Fn::Split': ['', { Ref: 'S' }] }] } },
+                },
+              },
+            },
+          } as unknown as CloudFormationTemplate,
+          nestedTemplates: { Child: childPath },
+          recursive: true,
+          stateBackend: backendOf({
+            Parent: st(
+              { Child: res({ Parameters: { P: 'old' } }, 'AWS::CloudFormation::Stack') },
+              'Parent'
+            ),
+            'Parent~Child': st(
+              {
+                Net: { ...res({ Type: 'String', Value: old }), attributes: { Value: old } },
+                SG: res(rule(old, 'role-old'), 'AWS::EC2::SecurityGroup'),
+              },
+              'Parent~Child'
+            ),
+          }),
+          diffCalculator: new DiffCalculator(),
+          parameters: { S: value },
+          isNestedChild: false,
+        });
+        const child = root.children[0]!;
+        lines.length = 0;
+        if (check === 'security') await child.securityDiff!();
+        else await child.checkChanges!(new ChangeAllowance([]), 'broadening');
+        expect(lines.some((line) => line.includes('Resolved Ref to parameter: P'))).toBe(true);
+        runs.push([...lines]);
+      }
+      expect(runs[1]).toEqual(runs[0]);
+    }
+  });
+
 });

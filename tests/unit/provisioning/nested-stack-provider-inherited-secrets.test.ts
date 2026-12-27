@@ -68,7 +68,10 @@ import { withCurrentResourceSecrets } from '../../../src/deployment/resource-sec
 import {
   carriesInheritedRedaction,
 } from '../../../src/deployment/secret-redaction/nested-stack/inherited-parameters.js';
-import { withCutParameters } from '../../../src/deployment/secret-redaction/cut-parameter-scope.js';
+import {
+  markRowCutParameters,
+  withCutParameters,
+} from '../../../src/deployment/secret-redaction/cut-parameter-scope.js';
 import {
   recordLogOnlyValue,
   recordPassedNoEchoParameters,
@@ -400,7 +403,9 @@ describe('NestedStackProvider — cut parameter names (go-to-k/cdkd#9418)', () =
   it("runs the child engine under the row's cut names, though the row hands on no bag", async () => {
     const provider = new NestedStackProvider();
     const rowBag = new Map<string, string>();
-    markCutSecretParameter(rowBag, 'G');
+    markRowCutParameters(rowBag, new Set(['G']));
+    // A mark the row's bag only inherited names the outer stack's parameter: never handed on.
+    markCutSecretParameter(rowBag, 'P');
     expect(carriesInheritedRedaction(rowBag)).toBe(false);
     // The outer stack's own names never reach the child: each stack has its own.
     await withCutParameters(new Set(['P']), () =>
