@@ -6,11 +6,11 @@
 
 - **After round two, name what the rounds share**, take the narrow fix,
   FILE the structural one, across PRs too (#3979); ask for it first.
-- **A cascade stops when the artifact CLAIMS LESS** — two rounds each with a
+- **A cascade stops when the artifact CLAIMS LESS** — two rounds running with a
   NEW blocker in one mechanism: stop patching, question its SHAPE, tally by
   PART, offer (`AskUserQuestion`) its DELETION or a FAIL-CLOSED refusal
-  (#9417). If that code serves a shape CFn refuses, refuse it pre-flight,
-  unasked (#5614).
+  (#9417). Two rounds running finding NEW failure modes in code serving a
+  shape CFn refuses: refuse it pre-flight, unasked (#5614).
 
 ### 8-b. Integ ordering vs review rounds and rebases
 
@@ -20,13 +20,13 @@ throwaway CFn change set itself: never brief it down to read-only probes,
 #5401. Its permissions refuse a create→update→delete STACK, so the PARENT plans
 that one and asks via `AskUserQuestion` before the lane starts, #5830), so only
 the parent finds an integ-time AWS rejection:
-run a NEW or edited arm EARLY, to GREEN, once the lane writes it, from a
+run a NEW or edited arm EARLY, to GREEN, from a
 `--detach` sibling at the pushed sha (§8-d's `worktree add`, no revert), so no
 fix round waits on it (#2762). It and §8-d's probe set no marker and commit no
-ledger row (`/run-integ` step 11, #5795),
+ledger row (#5795),
 and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
-(§8-d says when it follows instead) → rebase (#5475) → FULL suite (rx before the push, else
+(§8-d says when it follows instead) → rebase (#5475) → FULL suite (rx pre-push, else
 the PR's CI), whose file-reading fences `--changed` skips (#7481) → integ → marker.
 An integ whose ledger row this PR commits need not wait for that CI: the row's
 push re-runs it, so wait once, on that head.
