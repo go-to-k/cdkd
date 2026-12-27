@@ -87,7 +87,13 @@ function printed(node: DiffTreeNode): string {
   return lines.join('\n');
 }
 
-describe('cdkd diff --recursive: read-provenance promotion (#4852)', () => {
+// The child reader also reading the secret inline (#9438) must not turn its parameter read into
+// text an earlier cdkd sent: the parent resolved what it passes down.
+describe.each([
+  { reader: 'reads the parameter alone', inline: undefined },
+  { reader: 'also reads the secret inline (#9438)', inline: { NqName: REF } },
+])('cdkd diff --recursive: read-provenance promotion (#4852), child $reader', ({ inline }) => {
+  const tags = inline === undefined ? {} : { Tags: inline };
   let dir: string;
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'cdkd-diff-4852-'));
@@ -109,7 +115,7 @@ describe('cdkd diff --recursive: read-provenance promotion (#4852)', () => {
         Resources: {
           Reader: {
             Type: 'AWS::SSM::Parameter',
-            Properties: { Name: '/n', Type: 'String', Value: { Ref: 'QueueArn' } },
+            Properties: { Name: '/n', Type: 'String', Value: { Ref: 'QueueArn' }, ...tags },
           },
         },
       })
@@ -141,7 +147,7 @@ describe('cdkd diff --recursive: read-provenance promotion (#4852)', () => {
           Reader: {
             physicalId: '/n',
             resourceType: 'AWS::SSM::Parameter',
-            properties: { Name: '/n', Type: 'String', Value: ARN },
+            properties: { Name: '/n', Type: 'String', Value: ARN, ...tags },
             attributes: {},
             dependencies: [],
             referenceProvenance: { [REF]: at([V1], [V1]) },

@@ -39,6 +39,8 @@ export interface UnsentReferenceHealInput {
   resolve: Resolve;
   compareProperties: DiffCalculator['compareProperties'];
   isInheritedSecret: (token: string) => boolean;
+  /** The parameters the parent passes: a direct read of anything else takes a token of its own. */
+  handedDownParameters: ReadonlySet<string>;
   inheritedProvenance: ReadonlyMap<string, ReferenceProvenance> | undefined;
   region: string;
   warn: (line: string) => void;
@@ -326,12 +328,18 @@ function verdictFor(
   { input, held, heldTexts }: HealPass,
   record: ResourceState,
   token: string,
-  read: { direct: boolean; spelled: boolean; resolvedElsewhere: boolean; stored: unknown }
+  read: {
+    direct: boolean;
+    handedDown: boolean;
+    spelled: boolean;
+    resolvedElsewhere: boolean;
+    stored: unknown;
+  }
 ): Verdict {
   const recorded = recordedProvenanceOf(record, token);
   if (recorded?.throughParameter === true) return 'value';
   const wasRead = recorded?.region !== undefined || recorded?.versions !== undefined;
-  if (input.isInheritedSecret(token)) {
+  if ((!read.direct || read.handedDown) && input.isInheritedSecret(token)) {
     if (wasRead) return 'value';
     // An earlier parent handed such text down unresolved, so the child could record no Region.
     if (input.inheritedProvenance?.get(token)?.throughParameter !== true) return 'value';
@@ -423,6 +431,7 @@ async function healProperty(
       const spelled = referenceTokensIn(read.node).has(token);
       const verdict = verdictFor(pass, before, token, {
         direct: read.kind === 'direct',
+        handedDown: readsHandedDown(read.node, input.handedDownParameters),
         spelled,
         resolvedElsewhere: resolvedBefore.has(token),
         stored: read.stored,
@@ -587,6 +596,18 @@ export function inputsRead(
 const replaceAdvice = (logicalId: string, record: ResourceState): string =>
   `rename its construct in the CDK app and deploy, or, in a top-level stack, deploy with ` +
   `--recreate-via-${record.provisionedBy === 'cc-api' ? 'sdk-provider' : 'cc-api'} ${displayIdent(logicalId)}`;
+
+/**
+ * Whether a direct read can take its value from the parent: a `Ref` to a parameter it passes, or
+ * a mapping lookup with a `DefaultValue`, judged by the reference as before (#9442). A plain
+ * lookup reads the stack's own mapping.
+ */
+function readsHandedDown(node: unknown, passed: ReadonlySet<string>): boolean {
+  if (!isPlainBag(node)) return false;
+  if (typeof node['Ref'] === 'string') return passed.has(node['Ref']);
+  const lookup = node['Fn::FindInMap'];
+  return Array.isArray(lookup) && isPlainBag(lookup[3]) && Object.hasOwn(lookup[3], 'DefaultValue');
+}
 
 const resent = (record: ResourceState, key: string): PropertyOutcome => ({
   record: withUnsettledProperties(record, [key]),
