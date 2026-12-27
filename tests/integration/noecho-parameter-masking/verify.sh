@@ -828,8 +828,8 @@ fi
 assert_gone "NoEchoCharGated was created although NoEchoCharCut is false (go-to-k/cdkd#9408)" \
   aws ssm get-parameter --name "${CHAR_GATED_NAME}" --region "${REGION}"
 # go-to-k/cdkd#9418: SplitChild hands CharIn on to CharGrandchild, whose row reads no secret of its own.
-assert_cut_char_masked() { # assert_cut_char_masked <label> <log text> [conditions|no-conditions]
-  local label="$1" text="$2" conditions="${3:-conditions}" param lines
+assert_cut_char_masked() { # assert_cut_char_masked <label> <log text>
+  local label="$1" text="$2" param lines
   for param in CharIn GrandIn; do
     lines=$(grep -F "Resolved Ref to parameter: ${param} resolved to" <<< "${text}" || true)
     if [ -z "${lines}" ]; then
@@ -841,7 +841,7 @@ assert_cut_char_masked() { # assert_cut_char_masked <label> <log text> [conditio
       exit 1
     fi
   done
-  if [ "${conditions}" = conditions ] && ! grep -qF 'Evaluated condition GrandInCut = false' <<< "${text}"; then
+  if ! grep -qF 'Evaluated condition GrandInCut = false' <<< "${text}"; then
     echo "FAIL: premise: ${label} carries no 'Evaluated condition GrandInCut = false' line -- CharGrandchild's condition over the character was not evaluated" >&2
     exit 1
   fi
@@ -890,8 +890,7 @@ if [ "${SCRUB_RC_P1G}" -ne 0 ]; then
   exit 1
 fi
 assert_cut_char_masked "the 'cdkd diff --recursive --verbose' output" "${DIFF_OUT_P1G}"
-# Scrub logs no condition verdicts.
-assert_cut_char_masked "the 'cdkd scrub --dry-run --verbose' output" "${SCRUB_OUT_P1G}" no-conditions
+assert_cut_char_masked "the 'cdkd scrub --dry-run --verbose' output" "${SCRUB_OUT_P1G}"
 echo "    OK: no line prints a character cut from the NoEcho value, and AWS holds the real one"
 echo "==> Phase 1: results looked up or computed from a NoEcho value (go-to-k/cdkd#9419)"
 LOOKUP_SHAPE=$(jq -r --arg key "${LOOKUP_KEY}" --arg count "${COUNT_TOKEN}" '

@@ -273,6 +273,9 @@ describe('cdkd scrub prints no piece cut from a NoEcho parameter in a nested sta
               runs[0]!.lines.some((line) => line.includes('Resolved Ref to parameter: G')),
               runs[0]!.lines.join('\n')
             ).toBe(true);
+            expect(runs[0]!.lines.some((line) => line.includes('Evaluated condition GIs'))).toBe(
+              true
+            );
             expect(runs[1]!.lines).toEqual(runs[0]!.lines);
             expect(runs[1]!.error).toEqual(runs[0]!.error);
           });

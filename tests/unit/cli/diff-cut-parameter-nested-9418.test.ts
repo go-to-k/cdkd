@@ -242,19 +242,17 @@ describe('cdkd diff --recursive prints no piece cut from a NoEcho parameter (#94
         for (let index = 0; index < positions; index++) {
           // The same piece in both values proves nothing.
           if (values[0].split(delimiter)[index] === values[1].split(delimiter)[index]) continue;
-          for (const fresh of [false, true]) {
+          // A created child reads no Mover attribute, so the grandchild's G stays unresolved.
+          for (const fresh of handOnName === 'Moved' ? [false] : [false, true]) {
           it(`${pairName}: piece ${index} of a split by ${JSON.stringify(delimiter)}, handed on by ${handOnName}${fresh ? ', every stack new' : ''}`, async () => {
             const runs = [];
             for (const [n, value] of values.entries()) {
               const tag = `${pairName}-${delimiter === '' ? 'e' : 'd'}-${handOnName}-${index}-${fresh ? 'f' : 'r'}-${n}`;
               const run = await diffTree(value, delimiter, index, handOn, tag, fresh);
-              // A created child reads no Mover attribute, so the grandchild's G stays unresolved.
-              if (!(fresh && handOnName === 'Moved')) {
-                expect(
-                  run.lines.some((line) => line.includes('Resolved Ref to parameter: G')),
-                  run.lines.join('\n')
-                ).toBe(true);
-              }
+              expect(
+                run.lines.some((line) => line.includes('Resolved Ref to parameter: G')),
+                run.lines.join('\n')
+              ).toBe(true);
               runs.push({ ...run, lines: run.lines.map((line) => line.replaceAll(tag, 'T')) });
             }
             expect(runs[1]!.lines).toEqual(runs[0]!.lines);
@@ -339,5 +337,6 @@ describe('cdkd diff --recursive prints no piece cut from a NoEcho parameter (#94
       expect(runs[1]).toEqual(runs[0]);
     }
   });
+
 
 });
