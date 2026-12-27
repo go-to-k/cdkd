@@ -24,8 +24,12 @@ export function movedAttrReaderEdges(
   const candidates = resources.filter(([, r]) => ORDERING_MOVER_TYPES.has(r?.Type));
   if (candidates.length === 0) return [];
 
-  const suppliersOf = (ownerId: string, mover: SiblingMover): string[] =>
-    candidates
+  const suppliers = new Map<string, string[]>();
+  const suppliersOf = (ownerId: string, attribute: string, mover: SiblingMover): string[] => {
+    const key = `${ownerId}\n${attribute}\n${mover.moverType}`;
+    const known = suppliers.get(key);
+    if (known) return known;
+    const found = candidates
       .filter(([, r]) => {
         const properties = r.Properties ?? {};
         return (
@@ -37,6 +41,9 @@ export function movedAttrReaderEdges(
         );
       })
       .map(([id]) => id);
+    suppliers.set(key, found);
+    return found;
+  };
 
   const edges = new Map<string, { moverId: string; readerId: string }>();
   for (const [readerId, reader] of resources) {
@@ -48,7 +55,7 @@ export function movedAttrReaderEdges(
       for (const attribute of attributes) {
         for (const mover of moversOfRead(ownerType, attribute) ?? []) {
           if (mover.ordersReaders !== true) continue;
-          for (const moverId of suppliersOf(ownerId, mover)) {
+          for (const moverId of suppliersOf(ownerId, attribute, mover)) {
             if (moverId !== readerId) edges.set(`${moverId}\n${readerId}`, { moverId, readerId });
           }
         }

@@ -5,7 +5,14 @@
 import { describe, it, expect } from 'vite-plus/test';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { SIBLING_MOVED_ATTRS } from '../../../src/analyzer/diff-calculator/sibling-moved-attrs.js';
+import {
+  extractAllDependencies,
+  withTemplateDependencies,
+} from '../../../src/deployment/deploy-engine/record-shape.js';
+import { orderReplaySteps } from '../../../src/deployment/rollback-executor/plan/replay-order.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { ResourceState } from '../../../src/types/state.js';
 
 const BLOCK = 'AWS::EC2::VPCCidrBlock';
 const ATTR = { 'Fn::GetAtt': ['Vpc', 'Ipv6CidrBlocks'] };
@@ -89,6 +96,44 @@ describe('no edge where the block does not supply the value', () => {
       Mid: { Type: 'AWS::SQS::Queue', DependsOn: 'Reader', Properties: {} },
     });
     expect(depsOf(through)).toEqual(['Vpc']);
+  });
+});
+
+describe('the recorded dependency', () => {
+  const value = { 'Fn::Select': [0, ATTR] };
+  const record = (physicalId: string, type: string, dependencies: string[] = []): ResourceState =>
+    ({ physicalId, resourceType: type, properties: {}, attributes: {}, dependencies }) as ResourceState;
+
+  it('names the block, and an unchanged resource gains it on the next deploy', () => {
+    const tpl = template(value);
+    expect([...extractAllDependencies(tpl, 'Reader')!].sort()).toEqual(['Block', 'Vpc']);
+    const refreshed = withTemplateDependencies(
+      { Reader: record('r', 'AWS::SSM::Parameter', ['Vpc']) },
+      tpl
+    )!;
+    expect([...refreshed['Reader']!.dependencies!].sort()).toEqual(['Block', 'Vpc']);
+  });
+
+  it('never names a block whose edge the DAG skipped as a cycle', () => {
+    expect(extractAllDependencies(template(value, { Ipv6Pool: { Ref: 'Reader' } }), 'Reader')).toEqual(['Vpc']);
+  });
+
+  it('makes a rollback delete the reader, and what depends on it, before the block', () => {
+    const tpl = template(value, undefined, {
+      Instance: { Type: 'AWS::EC2::Instance', Properties: { SubnetId: { Ref: 'Reader' } } },
+    }, 'AWS::EC2::Subnet');
+    const ids = ['Vpc', 'Reader', 'Instance', 'Block'];
+    const state = Object.fromEntries(
+      ids.map((id) => [id, record(id, tpl.Resources[id]!.Type, extractAllDependencies(tpl, id) ?? [])])
+    );
+    const ops = ids.map((id): CompletedOperation => ({
+      logicalId: id,
+      changeType: 'CREATE',
+      resourceType: tpl.Resources[id]!.Type,
+      physicalId: id,
+    }));
+    const order = orderReplaySteps(ops, state, new Set(), () => false).map((s) => s.op.logicalId);
+    expect(order).toEqual(['Instance', 'Reader', 'Block', 'Vpc']);
   });
 });
 

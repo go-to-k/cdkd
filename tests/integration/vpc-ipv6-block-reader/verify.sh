@@ -86,7 +86,7 @@ id_of() { # usage: id_of <phase> <logical id>
   printf '%s' "${id}"
 }
 expect_readers() { # usage: expect_readers <phase> <vpc logical id> <reader prefix>
-  local vpc block param sub subnet got
+  local vpc block param sub subnet reader got
   vpc="$(id_of "$1" "$2")" || return 1
   block="$(aws ec2 describe-vpcs --vpc-ids "${vpc}" --region "${REGION}" \
     --query "Vpcs[0].Ipv6CidrBlockAssociationSet[?Ipv6CidrBlockState.State=='associated']|[0].Ipv6CidrBlock" --output text)" || return 1
@@ -101,7 +101,11 @@ expect_readers() { # usage: expect_readers <phase> <vpc logical id> <reader pref
   got="$(aws ec2 describe-subnets --subnet-ids "${subnet}" --region "${REGION}" \
     --query 'Subnets[0].Ipv6CidrBlockAssociationSet[0].Ipv6CidrBlock' --output text)" || return 1
   [ "${got}" = "${block%/56}/64" ] || { echo "FAIL: $1: $3Subnet holds '${got}', expected '${block%/56}/64'" >&2; return 1; }
-  echo "    OK: $3 readers hold ${block}"
+  for reader in Param SubParam Subnet; do
+    got="$(state_field ".resources[\"$3${reader}\"].dependencies | index(\"$3Block\") != null")" || return 1
+    [ "${got}" = "true" ] || { echo "FAIL: $1: $3${reader} does not record that it depends on $3Block" >&2; return 1; }
+  done
+  echo "    OK: $3 readers hold ${block} and record the block as a dependency"
 }
 expect_drift_clean() { # usage: expect_drift_clean <phase>
   node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" || {
