@@ -190,9 +190,9 @@ report it, never destroy or delete it.
 1. CloudFormation deploys the same template, measured on AWS (for a failed
    deploy or a rollback, the template without the injected failure).
 2. A real app has a reason to be written that way. A template treats a secret
-   as opaque: it knows neither its length nor its format. A use that depends
-   on either (cutting it at a delimiter) fails here; "the secret is short"
-   excuses nothing.
+   as opaque: it knows neither its length nor its format. A use that has to
+   know either (cutting it at a delimiter) fails here. A use that knows
+   neither, and breaks or leaks because the value happens to be short, passes.
 3. For an exposure, the value is still a secret where cdkd took it from, and
    the place it landed has readers who should not see it.
 
