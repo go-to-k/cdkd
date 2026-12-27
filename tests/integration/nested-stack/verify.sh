@@ -131,16 +131,37 @@ if [ -z "${GIVEN_NAME}" ]; then
 fi
 echo "PASS: the deploy handed ${NUM_STACK} the text 1.50"
 set +e
-num_diff="$(node "${LOCAL_DIST}" diff "${STACK}" --recursive \
-  --region "${REGION}" --state-bucket "${BUCKET}" 2>&1 | strip_ansi)"
+num_diff="$(node "${LOCAL_DIST}" diff "${STACK}" --recursive --json \
+  --region "${REGION}" --state-bucket "${BUCKET}" 2>/dev/null)"
 num_diff_rc=$?
 set -e
-printf '%s\n' "${num_diff}"
 if [ "${num_diff_rc}" -ne 0 ]; then
-  echo "FAIL: cdkd diff --recursive exited ${num_diff_rc} on the unchanged tree" >&2
+  printf '%s\n' "${num_diff}"
+  echo "FAIL: cdkd diff --recursive --json exited ${num_diff_rc} on the unchanged tree" >&2
   exit 1
 fi
-if grep -qF "Given9385" <<<"${num_diff}"; then
+# Find the child's node first: no node would make "no Given9385 change" vacuous.
+num_verdict="$(NUM_STACK="${NUM_STACK}" python3 -c '
+import json, os, sys
+def walk(nodes):
+    for n in nodes:
+        yield n
+        yield from walk(n.get("children", []))
+nodes = [n for n in walk(json.load(sys.stdin)) if n.get("stack") == os.environ["NUM_STACK"]]
+if not nodes:
+    print("no-node")
+elif any(c.get("logicalId") == "Given9385" for c in nodes[0].get("changes", [])):
+    print("changed")
+else:
+    print("unchanged")
+' <<<"${num_diff}")"
+if [ "${num_verdict}" = "no-node" ]; then
+  printf '%s\n' "${num_diff}"
+  echo "FAIL: cdkd diff --recursive --json has no node for ${NUM_STACK}" >&2
+  exit 1
+fi
+if [ "${num_verdict}" != "unchanged" ]; then
+  printf '%s\n' "${num_diff}"
   echo "FAIL: the diff shows a change to ${NUM_STACK}'s Given9385: it handed the child 1.5, not 1.50" >&2
   exit 1
 fi

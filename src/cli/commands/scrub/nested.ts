@@ -310,6 +310,7 @@ export function nestedChildParameters(
     readonly rowParameters: unknown;
     readonly text: ReadonlyMap<string, string>;
     readonly conditions?: Readonly<Record<string, boolean>>;
+    readonly secrets?: RecordedSecretValues;
   }
 ): Record<string, string> | undefined {
   if (resolved === undefined || resolved === null || Array.isArray(resolved)) return {};
@@ -321,7 +322,8 @@ export function nestedChildParameters(
     resolved as Record<string, unknown>,
     numbers?.rowParameters,
     numbers?.text,
-    numbers?.conditions
+    numbers?.conditions,
+    [numbers?.secrets]
   );
   for (const [name, value] of Object.entries(passed)) {
     if (scalar(value)) out[name] = String(value);

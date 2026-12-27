@@ -217,7 +217,11 @@ async function diffRoute(
   return child!.changes.has('Given');
 }
 
-async function scrubRoute(t: CloudFormationTemplate): Promise<unknown> {
+async function scrubRoute(
+  t: CloudFormationTemplate,
+  /** What this stack's own parent passed it: scrub then runs it as a nested child. */
+  passed?: Record<string, string>
+): Promise<unknown> {
   const parentState = state('Parent', { Child: childRow } as never);
   const res = await scrubStack(
     { stackName: 'Parent', template: t } as never,
@@ -236,6 +240,13 @@ async function scrubRoute(t: CloudFormationTemplate): Promise<unknown> {
     {
       dryRun: true,
       logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      ...(passed && {
+        nestedChild: {
+          logicalId: 'Mid',
+          stackName: 'Parent',
+          input: { parameters: passed, inheritedSecrets: new Map() },
+        },
+      }),
     } as never
   );
   const child = res.nestedChildren.find((c) => c.logicalId === 'Child');
@@ -290,6 +301,11 @@ describe('every route hands a nested stack a Number parameter as the text it was
 
   it.each(cases)('scrub of the parent: $spelling via $shape', async ({ spelling, row }) => {
     expect(await scrubRoute(parentTemplate(spelling, row))).toBe(spelling);
+  });
+
+  it.each(SPELLINGS)('scrub of a nested parent hands on the text its own parent passed: %s', async (spelling) => {
+    const t = parentTemplate('2', ROW_SHAPES['ref']);
+    expect(await scrubRoute(t, { N: spelling })).toBe(spelling);
   });
 
   it.each(cases)('export: $spelling via $shape', async ({ spelling, row }) => {

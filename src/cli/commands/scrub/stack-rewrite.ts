@@ -180,12 +180,15 @@ export async function scrubStackRewritePass({
       continue;
     }
     const resolved = nestedRowParameters.get(logicalId);
+    // Pass the row's OWN secrets bag, as `withCurrentResourceSecrets` binds it on deploy.
+    const rowSecrets = perResourceSecrets.get(logicalId) ?? new Map<string, string>();
     const parameters =
       resolved?.complete === true
         ? nestedChildParameters(resolved.value, {
             rowParameters: templateResources[logicalId]?.Properties?.['Parameters'],
             text: numberText,
             conditions,
+            secrets: rowSecrets,
           })
         : undefined;
     if (parameters === undefined) {
@@ -204,8 +207,7 @@ export async function scrubStackRewritePass({
       stackName: childStackName,
       input: {
         parameters,
-        // Pass the row's OWN secrets bag, as `withCurrentResourceSecrets` binds it on deploy.
-        inheritedSecrets: perResourceSecrets.get(logicalId) ?? new Map<string, string>(),
+        inheritedSecrets: rowSecrets,
         ...((): Pick<NestedChildScrubInput, 'noEchoParameters' | 'noEchoConditionalParameters'> => {
           const filled = noEchoFilledRowParameters(
             templateResources[logicalId]?.Properties,

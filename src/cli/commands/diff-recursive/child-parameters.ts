@@ -228,14 +228,13 @@ export async function resolveChildStackParameters(
       movedKeys?.add(name);
     }
   }
-  return {
-    ...nestedStackNumberTexts(
-      resolved,
-      parentStackRow.Properties?.['Parameters'],
-      numberText,
-      parentConditions
-    ),
-  };
+  return nestedStackNumberTexts(
+    resolved,
+    parentStackRow.Properties?.['Parameters'],
+    numberText,
+    parentConditions,
+    [printingSecrets]
+  ) as Record<string, unknown>;
 }
 
 /**
