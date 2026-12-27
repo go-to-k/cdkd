@@ -21,6 +21,9 @@ export interface ResourceChange {
   /** Set with `nestedChildHeal` when an earlier deploy left the nested stack's update unfinished. */
   nestedChildUnfinished?: true;
 
+  /** Set with `nestedChildHeal` when the row runs only because it passes an SSM-typed key. */
+  nestedChildSsmKey?: true;
+
   /** The engine must call the provider although no property changed (no no-change skip). */
   nestedStackTagsChanged?: true;
 

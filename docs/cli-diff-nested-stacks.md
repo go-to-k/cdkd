@@ -64,6 +64,14 @@ a parameter are then listed as changes, with a reference to the parameter,
 `{"Ref":"<parameter>"}`, in place of the value only the deploy knows.
 `--fail-on=broadening` and `--fail-on=destructive` count them.
 
+A nested stack whose `Parameters` pass a key to an
+`AWS::SSM::Parameter::Value<...>` parameter, its own or one of a nested stack
+below it, is deployed every time, as CloudFormation reads such a parameter
+again on every stack update. Its row is listed as a change with
+`[nested stack deployed again: it passes a key to an SSM-typed parameter,
+which is read on every deploy]`, so `--fail-on=any-change` counts it;
+`--recursive` shows what the value now stored at the key changes below it.
+
 ### A change the preview cannot list
 
 A `Condition` of a nested stack can compare a parameter whose value the same

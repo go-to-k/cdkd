@@ -72,6 +72,7 @@ import { evaluateDeployConditions } from './deploy-flow/conditions.js';
 import { validateAndBuildGraph } from './deploy-flow/validate.js';
 import { comparingQuietly } from '../earlier-comparison.js';
 import { nestedRowsHoldingSentText, nestedSentTextNote } from '../nested-unsent-references.js';
+import { nestedRowsPassingSsmKey, nestedSsmKeyDeferredNote } from '../nested-ssm-key-rows.js';
 import { calculateDeployDiff } from './deploy-flow/diff.js';
 import { snapshotLoadedRecord } from './deploy-flow/record-rewrites.js';
 import { stateWithoutRedactedSiblingMembers } from '../sibling-redacted-baselines.js';
@@ -411,17 +412,25 @@ export async function doDeployWithPrefetch(
     for (const row of nestedCheck?.forcedRows ?? []) engine.logger.info(nestedSsmNameRowNote(row));
     for (const row of nestedCheck?.deferredRows ?? [])
       engine.logger.info(nestedSsmNameDeferredNote(row));
+    const nestedTemplates = getCurrentNestedStackContext()?.nestedTemplates;
     const sentTextRows = await nestedRowsHoldingSentText({
       template: effectiveTemplate,
       resources: currentState.resources,
       stackName,
       region: engine.stackRegion,
-      nestedTemplates: getCurrentNestedStackContext()?.nestedTemplates,
+      nestedTemplates,
       readRecord: async (name, region) => (await engine.stateBackend.getState(name, region))?.state,
       withoutMacs: true,
       compareProperties: comparingQuietly(engine.diffCalculator),
     });
     for (const row of sentTextRows) engine.logger.info(nestedSentTextNote(row));
+    const ssmKeyRows = nestedRowsPassingSsmKey({
+      template: effectiveTemplate,
+      resources: currentState.resources,
+      nestedTemplates,
+      conditions,
+    });
+    for (const row of ssmKeyRows.deferredRows) engine.logger.info(nestedSsmKeyDeferredNote(row));
     const unfinishedChildren = await unfinishedNestedChildren({
       segments: engine.replacementRun.ccCreateSegments,
       state: currentState,
@@ -446,6 +455,7 @@ export async function doDeployWithPrefetch(
         conditions,
         clock,
         forcedNestedChildRuns: new Set([...(nestedCheck?.forcedRows ?? []), ...sentTextRows]),
+        ssmKeyChildRuns: ssmKeyRows.forcedRows,
         unfinishedChildren,
       });
     clock.lap('diff');
