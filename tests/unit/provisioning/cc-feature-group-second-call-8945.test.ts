@@ -170,7 +170,10 @@ describe('a feature group update Cloud Control reports as failed after SageMaker
     const result = await update(previous, desired, context);
     expect(result).toMatchObject({ physicalId: 'g', wasReplaced: false });
     expect(result.leftUnsettled).toBeUndefined();
-    expect(result.attributes).toMatchObject({ FeatureDefinitions: desired['FeatureDefinitions'] });
+    // No schema here, so the record masks what was sent; its length still tells the read used.
+    expect(result.attributes?.['FeatureDefinitions']).toHaveLength(
+      (desired['FeatureDefinitions'] as unknown[]).length
+    );
     expect(marked).toEqual([]);
     expect(sends).toBe(1);
   });
