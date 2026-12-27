@@ -172,7 +172,7 @@ describe('an older op that owns T lets A go, by each verdict that owns it (#9400
   });
 
   for (const retained of [false, true]) {
-    it(`${retained ? 'reverse-replacement-readopt' : 'reverse-replacement'}: R, which the newer deploy updated, is reversed by the older op with nothing holding it`, async () => {
+    it(`${retained ? 're-adopt (already done by A\'s step)' : 'reverse-replacement'}: R, which the newer deploy updated, is reversed by the older op with nothing holding it`, async () => {
       const run = await runScenario(
         issue({
           shape: 'settled',

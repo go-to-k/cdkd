@@ -3,13 +3,13 @@ import type { CompletedOperation } from './types.js';
 
 /**
  * An op with one of these will revert its record, or reads it as already reverted. A CREATE's
- * delete is not one: it runs before any delete of a copy its record reads, so no check meets it.
+ * delete and a re-adopt are left out: no replay order meets one pending at a reader check, and
+ * leaving one out only keeps a copy.
  */
 const OWNING_ACTIONS: ReadonlySet<string> = new Set([
   'revert',
   'restore-policies',
   'reverse-replacement',
-  'reverse-replacement-readopt',
   'skip-already-done',
 ]);
 
@@ -48,7 +48,7 @@ export function lastingReaderChecks(scope: {
         (id) =>
           !visited.has(id) &&
           readsTarget(id, target) &&
-          !operations.some((op) => op.logicalId === id && ownsRecordNow(op, visited))
+          !operations.some((op) => op.logicalId === id && ownsRecordNow(op))
       )
       .sort();
   }
@@ -78,12 +78,9 @@ export function lastingReaderChecks(scope: {
       ]),
     ];
   }
-  /** A reversal or delete owns the record only when no lasting reader will hold it. */
-  function ownsRecordNow(op: CompletedOperation, seen: Set<string>): boolean {
-    const verdict = scope.verdictNow(op);
-    if (!OWNING_ACTIONS.has(verdict)) return false;
-    if (!HOLDABLE_ACTIONS.has(verdict)) return true;
-    return !seen.has(op.logicalId) && lastingReadersOf(op, seen).length === 0;
+  /** A held reversal still owns its record here: `heldReadersOf` counts it as a reader instead. */
+  function ownsRecordNow(op: CompletedOperation): boolean {
+    return OWNING_ACTIONS.has(scope.verdictNow(op));
   }
   return {
     supersededReadersOf: (target) => supersededReadersOf(target),
