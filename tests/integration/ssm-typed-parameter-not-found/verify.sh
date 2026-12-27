@@ -42,6 +42,7 @@ DYNAMIC_PATH="/cdkd-integ-8904/missing"
 MISSING_DEFAULT_PATH="/cdkd-integ-9468/missing-default"
 DEPLOY_LOG=""
 CHILD_STATE_PREFIX=""
+SENT_STATE_PREFIX=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -81,6 +82,9 @@ cleanup() {
     s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX:-}" noncurrent || true
     if [ -n "${CHILD_STATE_PREFIX:-}" ]; then
       s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_STATE_PREFIX}" noncurrent || true
+    fi
+    if [ -n "${SENT_STATE_PREFIX:-}" ]; then
+      s3_purge_prefix_versions "${STATE_BUCKET}" "${SENT_STATE_PREFIX}" noncurrent || true
     fi
   fi
   if [ -n "${DEPLOY_LOG:-}" ]; then
@@ -277,17 +281,115 @@ if [ "${CHILD_DISPLAY_NAME}" != "${PARAM_VALUE}" ]; then
   exit 1
 fi
 echo "    OK: the child topic's DisplayName is ${PARAM_VALUE}, read from the key the parent passed"
-CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" diff "${STACK}" --recursive --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
-echo "    OK: cdkd diff --recursive shows no change for the child"
+child_display_of_state() {
+  aws s3 cp "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" - |
+    jq -r '[.resources[] | select(.resourceType == "AWS::SNS::Topic") | .properties.DisplayName][0] // empty'
+}
+diff_json() {
+  CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" diff "${STACK}" --json "$@" \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${DEPLOY_LOG}"
+}
+diff_json --recursive
+# The row passes a key to an SSM-typed parameter, so it is always listed (#9476); nothing below changes.
+SSM_KEY_ROWS="$(jq -r --arg s "${STACK}" '[.[] | select(.stack == $s) | .changes[] | select(.nestedChildSsmKey == true)] | length' "${DEPLOY_LOG}")"
+CHILD_CHANGES="$(jq -r --arg s "${STACK}" '[.[] | select(.stack == $s) | .children[] | .changes[]] | length' "${DEPLOY_LOG}")"
+if [ "${SSM_KEY_ROWS}" != "1" ] || [ "${CHILD_CHANGES}" != "0" ]; then
+  cat "${DEPLOY_LOG}" >&2
+  echo "FAIL: Phase 2d: cdkd diff --recursive lists ${SSM_KEY_ROWS} nestedChildSsmKey rows (want 1) and ${CHILD_CHANGES} child changes (want 0) (#9476)" >&2
+  exit 1
+fi
+echo "    OK: cdkd diff --recursive lists the nested row as run again for its SSM-typed key, and no change below it"
+
+echo "==> Phase 2e: a child record an earlier cdkd bound to the key text is corrected by one deploy (#9476)"
+SEEDED="$(aws s3 cp "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" - |
+  jq --arg k "${PARAM_PATH}" '.resources |= with_entries(if .value.resourceType == "AWS::SNS::Topic" then .value.properties.DisplayName = $k else . end)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" >/dev/null
+aws sns set-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --attribute-name DisplayName \
+  --attribute-value "${PARAM_PATH}" --region "${REGION}"
+PLANTED="$(child_display_of_state)"
+LIVE="$(aws sns get-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --region "${REGION}" --query 'Attributes.DisplayName' --output text)"
+if [ "${PLANTED}" != "${PARAM_PATH}" ] || [ "${LIVE}" != "${PARAM_PATH}" ]; then
+  echo "FAIL: Phase 2e premise: the planted record holds '${PLANTED}' and the topic '${LIVE}', not the key text ${PARAM_PATH}" >&2
+  exit 1
+fi
+diff_json --recursive
+CHILD_NEW="$(jq -r --arg s "${STACK}" '[.[] | select(.stack == $s) | .children[] | .changes[] | .propertyChanges[]? | select(.path == "DisplayName") | .newValue][0] // empty' "${DEPLOY_LOG}")"
+if [ "${CHILD_NEW}" != "${PARAM_VALUE}" ]; then
+  cat "${DEPLOY_LOG}" >&2
+  echo "FAIL: Phase 2e: cdkd diff --recursive does not show the child topic's DisplayName going to '${PARAM_VALUE}' (got '${CHILD_NEW}') (#9476)" >&2
+  exit 1
+fi
+CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CHILD_DISPLAY_NAME="$(aws sns get-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --region "${REGION}" \
+  --query 'Attributes.DisplayName' --output text)"
+RECORDED="$(child_display_of_state)"
+if [ "${CHILD_DISPLAY_NAME}" != "${PARAM_VALUE}" ] || [ "${RECORDED}" != "${PARAM_VALUE}" ]; then
+  echo "FAIL: Phase 2e: after one deploy the child topic's DisplayName is '${CHILD_DISPLAY_NAME}' and its record '${RECORDED}', not '${PARAM_VALUE}' (#9476)" >&2
+  exit 1
+fi
+echo "    OK: one deploy replaced the key text with ${PARAM_VALUE}, on the topic and in its record"
+
+echo "==> Phase 2f: a value changed in Parameter Store reaches the child on the next deploy (#9476)"
+aws ssm put-parameter --name "${PARAM_PATH}" --value "${PARAM_VALUE}-2" --type String --overwrite \
+  --region "${REGION}" >/dev/null
+CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+CHILD_DISPLAY_NAME="$(aws sns get-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --region "${REGION}" \
+  --query 'Attributes.DisplayName' --output text)"
+if [ "${CHILD_DISPLAY_NAME}" != "${PARAM_VALUE}-2" ]; then
+  echo "FAIL: Phase 2f: the child topic's DisplayName is '${CHILD_DISPLAY_NAME}', not the new stored value '${PARAM_VALUE}-2' (#9476)" >&2
+  exit 1
+fi
+echo "    OK: the child topic's DisplayName follows the stored value"
+
+echo "==> Phase 2g: a nested stack given Mode=on by a whole-block Fn::If Parameters has the reference text an earlier cdkd sent corrected (#9478)"
+CDKD_TEST_SUPPLIED=1 CDKD_TEST_SENT_TEXT=1 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+SENT_STATE_KEY="$(aws s3 ls "s3://${STATE_BUCKET}/cdkd/${STACK}~" --recursive | awk '{print $4}' |
+  grep "/${REGION}/state.json$" | grep -vxF "${CHILD_STATE_KEY}" | head -1)"
+[ -n "${SENT_STATE_KEY}" ] || { echo "FAIL: Phase 2g: no state for the second nested stack under cdkd/${STACK}~" >&2; exit 1; }
+SENT_STATE_PREFIX="${SENT_STATE_KEY%state.json}"
+SENT_TOPIC_ARN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.outputs.SentTextTopicArn // empty')"
+[ -n "${SENT_TOPIC_ARN}" ] || { echo "FAIL: Phase 2g: no SentTextTopicArn output recorded" >&2; exit 1; }
+sent_display() {
+  aws sns get-topic-attributes --topic-arn "${SENT_TOPIC_ARN}" --region "${REGION}" \
+    --query 'Attributes.DisplayName' --output text
+}
+if [ "$(sent_display)" != "${PARAM_VALUE}-2" ]; then
+  echo "FAIL: Phase 2g premise: the topic reads '$(sent_display)', not '${PARAM_VALUE}-2': the Fn::If branch did not pass Mode=on" >&2
+  exit 1
+fi
+SENT_TEXT="{{resolve:ssm:${PARAM_PATH}}}"
+SEEDED="$(aws s3 cp "s3://${STATE_BUCKET}/${SENT_STATE_KEY}" - |
+  jq --arg t "${SENT_TEXT}" '.resources |= with_entries(if .value.resourceType == "AWS::SNS::Topic" then .value.properties.DisplayName = $t else . end)')"
+printf '%s\n' "${SEEDED}" | aws s3 cp - "s3://${STATE_BUCKET}/${SENT_STATE_KEY}" >/dev/null
+aws sns set-topic-attributes --topic-arn "${SENT_TOPIC_ARN}" --attribute-name DisplayName \
+  --attribute-value "${SENT_TEXT}" --region "${REGION}"
+if [ "$(sent_display)" != "${SENT_TEXT}" ]; then
+  echo "FAIL: Phase 2g premise: the topic was not given the reference text" >&2
+  exit 1
+fi
+CDKD_TEST_SUPPLIED=1 CDKD_TEST_SENT_TEXT=1 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${DEPLOY_LOG}" 2>&1 ||
+  { cat "${DEPLOY_LOG}" >&2; echo "FAIL: Phase 2g: the deploy failed" >&2; exit 1; }
+if ! grep -qF "an earlier cdkd sent instead of its value" "${DEPLOY_LOG}" || [ "$(sent_display)" != "${PARAM_VALUE}-2" ]; then
+  cat "${DEPLOY_LOG}" >&2
+  echo "FAIL: Phase 2g: the topic reads '$(sent_display)' after the deploy, not '${PARAM_VALUE}-2', or the deploy did not say it corrects the text (#9478)" >&2
+  exit 1
+fi
+echo "    OK: one deploy replaced the reference text with the value it names"
 
 echo "==> Phase 3: destroy"
-CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" destroy "${STACK}" \
+CDKD_TEST_SUPPLIED=1 CDKD_TEST_SENT_TEXT=1 node "${LOCAL_DIST}" destroy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "topic ${TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 echo "    OK: topic is gone"
 assert_gone "child topic ${CHILD_TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --region "${REGION}"
 echo "    OK: child topic is gone"
+assert_gone "nested topic ${SENT_TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${SENT_TOPIC_ARN}" --region "${REGION}"
+assert_gone "nested state file ${SENT_STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${SENT_STATE_KEY}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 assert_gone "child state file ${CHILD_STATE_PREFIX}state.json still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_PREFIX}state.json"
 echo "    OK: cdkd state removed"
@@ -302,5 +404,7 @@ s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" "ssm-typed-parameter-not-found writer state teardown"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${CHILD_STATE_PREFIX}" "ssm-typed-parameter-not-found child state teardown"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${SENT_STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${SENT_STATE_PREFIX}" "ssm-typed-parameter-not-found second child state teardown"
 
-echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903), under a computed name too (#8912); a missing dynamic reference names itself (#8904); a key a parent passes to a nested stack is read (#9468), all phases passed"
+echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903), under a computed name too (#8912); a missing dynamic reference names itself (#8904); a key a parent passes to a nested stack is read (#9468), and its nested stack runs on every deploy (#9476); reference text sent to a nested stack under a whole-block Fn::If Parameters is corrected (#9478), all phases passed"
