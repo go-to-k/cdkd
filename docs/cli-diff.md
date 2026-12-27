@@ -266,16 +266,18 @@ diff lists it, until the delete succeeds.
 
 A replacement that asks for the name such an old resource still holds cannot
 be created while it exists: the usual case is reverting a rename after a
-`--no-rollback` deploy that renamed a resource failed. The deploy refuses that
-replacement before creating it and names the old resource. To go back to it,
+`--no-rollback` deploy that renamed a resource failed. The deploy stops at that
+replacement, before or at its create, and names the old resource. To go back to it,
 run `cdkd rollback`, which takes it back and deletes the new one; do not delete
 it by hand, since it is the resource as it was before that deploy.
 
 The diff prints a warning first when the template re-creates the old resource
-exactly, every property as recorded, and its type takes a name for itself
-alone, as written (an SQS queue or an SNS topic, for example; not a Lambda
-layer version, which publishes another version, nor an IAM role, whose name
-depends on `--prefix-user-supplied-names`). The warning does not change the
+exactly, every property as recorded, and the type is one of these:
+`AWS::CloudWatch::Alarm`, `AWS::ECS::Cluster`, `AWS::Events::Rule`,
+`AWS::Lightsail::Alarm`, `AWS::Logs::LogGroup`, `AWS::S3::Bucket`,
+`AWS::SNS::Topic`, `AWS::SQS::Queue`, `AWS::StepFunctions::StateMachine`. For
+any other type, a DynamoDB table for example, the diff prints no warning, and
+only the deploy reports the taken name. The warning does not change the
 exit code, since only the deploy reads whether the old resource still exists.
 
 ```text
