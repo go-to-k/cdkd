@@ -16,6 +16,7 @@ import {
 } from '../untrimmed-bindings.js';
 import {
   boundParameterText,
+  readsParameterStore,
   ssmResolvedValueType,
   ssmTypeRefusal,
 } from '../../utils/parameter-types.js';
@@ -46,9 +47,6 @@ import {
   quotedRender,
   inheritedSecretsCarriedBy,
 } from './support.js';
-
-// Not `isSsmParameterType`: a malformed `AWS::SSM::Parameter::Value` spelling is still read.
-const SSM_TYPE_PREFIX = 'AWS::SSM::Parameter::Value';
 
 export async function resolveParameters(
   resolver: IntrinsicFunctionResolver,
@@ -207,7 +205,7 @@ export async function resolveParameters(
         refuseCoercedInheritedSecret(resolver, name, paramDef, userValue, inheritedSecrets);
         const logDef =
           options?.hidden?.has(name) === true ? { ...paramDef, NoEcho: true } : paramDef;
-        const ssmKey = paramDef.Type.startsWith(SSM_TYPE_PREFIX);
+        const ssmKey = readsParameterStore(paramDef.Type);
         if (!ssmKey) {
           parameters[name] = resolver.coerceParameterValue(userValue, paramDef.Type);
           noteTrim(name, userValue);
@@ -230,7 +228,7 @@ export async function resolveParameters(
     }
 
     if ('Default' in paramDef) {
-      if (paramDef.Type.startsWith(SSM_TYPE_PREFIX)) {
+      if (readsParameterStore(paramDef.Type)) {
         // Skip unreferenced SSM params: CDK's BootstrapVersion (used only in Rules) would
         // otherwise require `cdk bootstrap` in the target region.
         referencedNames ??= collectReferencedParameterNames(template);

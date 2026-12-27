@@ -24,6 +24,11 @@ export function isSsmParameterType(type: unknown): boolean {
   return typeof type === 'string' && type.startsWith(SSM_PARAMETER_VALUE_PREFIX);
 }
 
+/** What the resolver reads from Parameter Store: a malformed `Value` spelling too. */
+export function readsParameterStore(type: unknown): boolean {
+  return typeof type === 'string' && type.startsWith('AWS::SSM::Parameter::Value');
+}
+
 export function ssmResolvedValueType(type: string): string | undefined {
   if (!type.startsWith(SSM_PARAMETER_VALUE_PREFIX) || !type.endsWith('>')) return undefined;
   const inner = type.slice(SSM_PARAMETER_VALUE_PREFIX.length, -1);

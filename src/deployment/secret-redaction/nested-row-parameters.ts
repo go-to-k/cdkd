@@ -63,6 +63,89 @@ function distribute(
   return out;
 }
 
+/** A passed value known only once the parent resolves it. */
+export const UNKNOWN_PASSED = Symbol('unknown passed value');
+
+export type RowParameterReading = Readonly<Record<string, unknown>>;
+
+/** Past this many conditions without a verdict, a value one of them selects reads as unknown. */
+const MAX_OPEN_CONDITIONS = 3;
+
+/**
+ * The `Parameters` a nested stack row may pass: one map per verdict of each `Fn::If` condition
+ * `taken` lacks. A value is the literal the child is given, or `UNKNOWN_PASSED`; a name absent
+ * from a map is not passed. `undefined`: no name can be read short of resolving the block.
+ */
+export function nestedRowParameterReadings(
+  block: unknown,
+  taken: Readonly<Record<string, boolean>> | undefined
+): RowParameterReading[] | undefined {
+  // A branch only the resolver can read may be one the verdicts leave untaken.
+  for (let depth = 0, args = ifArgs(block); args && taken && Object.hasOwn(taken, args[0]);) {
+    block = taken[args[0]] ? args[1] : args[2];
+    args = ++depth > 64 ? undefined : ifArgs(block);
+  }
+  if (block === undefined || isNoValue(block)) return [{}];
+  const names =
+    nestedRowParametersByName(block) ??
+    (taken === undefined ? undefined : nestedRowParametersByName(block, taken));
+  if (names === undefined) return undefined;
+  const open = new Set<string>();
+  for (const node of Object.values(names)) conditionsIn(node, taken, open, 0);
+  const assigned = [...open].slice(0, MAX_OPEN_CONDITIONS);
+  const readings: RowParameterReading[] = [];
+  for (let bits = 0; bits < 2 ** assigned.length; bits++) {
+    const verdicts: Record<string, boolean> = Object.assign(Object.create(null), taken);
+    assigned.forEach((name, i) => (verdicts[name] = (bits & (1 << i)) !== 0));
+    const reading = Object.create(null) as Record<string, unknown>;
+    for (const [name, node] of Object.entries(names)) {
+      const value = passedValue(node, verdicts, 0);
+      if (value !== NOT_PASSED) reading[name] = value;
+    }
+    readings.push(reading);
+  }
+  return readings;
+}
+
+const NOT_PASSED = Symbol('not passed');
+
+const isNoValue = (value: unknown): boolean =>
+  isMap(value) && Object.keys(value).length === 1 && value['Ref'] === 'AWS::NoValue';
+
+const ifArgs = (node: unknown): [string, unknown, unknown] | undefined => {
+  const args = isMap(node) && Object.keys(node).length === 1 ? node['Fn::If'] : undefined;
+  return Array.isArray(args) && args.length === 3 && typeof args[0] === 'string'
+    ? (args as [string, unknown, unknown])
+    : undefined;
+};
+
+function conditionsIn(
+  node: unknown,
+  taken: Readonly<Record<string, boolean>> | undefined,
+  out: Set<string>,
+  depth: number
+): void {
+  const args = depth > 64 ? undefined : ifArgs(node);
+  if (args === undefined) return;
+  if (taken === undefined || !Object.hasOwn(taken, args[0])) out.add(args[0]);
+  conditionsIn(args[1], taken, out, depth + 1);
+  conditionsIn(args[2], taken, out, depth + 1);
+}
+
+function passedValue(
+  node: unknown,
+  verdicts: Readonly<Record<string, boolean>>,
+  depth: number
+): unknown {
+  if (isNoValue(node)) return NOT_PASSED;
+  if (typeof node === 'number' || typeof node === 'boolean') return node;
+  // The parent's deploy resolves a reference it passes, so the child may be given either.
+  if (typeof node === 'string') return node.includes('{{resolve:') ? UNKNOWN_PASSED : node;
+  const args = depth > 64 ? undefined : ifArgs(node);
+  if (args === undefined || !Object.hasOwn(verdicts, args[0])) return UNKNOWN_PASSED;
+  return passedValue(verdicts[args[0]] ? args[1] : args[2], verdicts, depth + 1);
+}
+
 /** An intrinsic block no name can be read from, short of resolving it: a secret scan reads it whole. */
 export function unsplittableRowParameters(block: unknown): boolean {
   if (!isMap(block) || !isIntrinsic(block) || nestedRowParametersByName(block) !== undefined) {
