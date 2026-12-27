@@ -30,6 +30,8 @@ vi.mock('../../../src/utils/logger.js', () => {
   };
   return { getLogger: () => fns };
 });
+/** Whether EC2 reads fail in the current run. */
+const ec2Fails = vi.hoisted(() => ({ current: false }));
 /** What the dynamic reference operand's secret holds in the current run. */
 const secretValue = vi.hoisted(() => ({ current: '' }));
 vi.mock('../../../src/utils/aws-clients.js', () => {
@@ -39,16 +41,19 @@ vi.mock('../../../src/utils/aws-clients.js', () => {
       secretsManager: {
         send: async () => ({ SecretString: JSON.stringify({ k: secretValue.current }) }),
       },
+      ssm: {
+        send: async () => ({ Parameter: { Value: 'pb', Type: 'String' } }),
+      },
       ec2: {
-        send: async () => ({
-          Vpcs: [
-            {
-              Ipv6CidrBlockAssociationSet: [
-                { Ipv6CidrBlock: '2600:1f18::/56', Ipv6CidrBlockState: { State: 'associated' } },
-              ],
-            },
-          ],
-        }),
+        send: async (command: { constructor: { name: string } }) => {
+          if (ec2Fails.current) throw new Error('ec2 read refused');
+          const associations = [
+            { Ipv6CidrBlock: '2600:1f18::/56', Ipv6CidrBlockState: { State: 'associated' } },
+          ];
+          return command.constructor.name === 'DescribeSubnetsCommand'
+            ? { Subnets: [{ Ipv6CidrBlockAssociationSet: associations }] }
+            : { Vpcs: [{ Ipv6CidrBlockAssociationSet: associations }] };
+        },
       },
     };
     clients['withRegion'] = () => make();
@@ -226,7 +231,10 @@ function resources(): Record<string, unknown> {
   const outputs: Record<string, string> = {};
   const flat: Record<string, unknown> = {};
   const info: Record<string, string> = {};
-  for (const text of ['AB', 'CD']) flat[`Attr${text}zz`] = `m${tag(text)}`;
+  for (const text of ['AB', 'CD']) {
+    flat[`Attr${text}zz`] = `m${tag(text)}`;
+    outputs[`Outputs.Ref${text}zz`] = '{{resolve:ssm:host}}';
+  }
   for (const text of [...TEXTS, 'public']) {
     flat[text] = `w${tag(text)}`;
     outputs[`Outputs.Option${text}`] = `o${tag(text)}`;
@@ -249,6 +257,12 @@ function resources(): Record<string, unknown> {
     Group: {
       resourceType: 'AWS::EC2::SecurityGroup',
       physicalId: 'not-a-group-id',
+      attributes: {},
+      properties: {},
+    },
+    Subnet: {
+      resourceType: 'AWS::EC2::Subnet',
+      physicalId: 'subnet-0123456789abcdef0',
       attributes: {},
       properties: {},
     },
@@ -447,14 +461,17 @@ describe('a Fn::GetAtt attribute a secret names prints none of it (#9473)', () =
     }
   });
 
-  for (const [name, logicalId, prefix, piece, literal] of [
-    ['a refusal', 'Group', 'Vpc', 'Id-zz', 'VpcId'],
-    ['a debug line', 'Vpc', 'Ipv6CidrBloc', 'ks-zz', 'Ipv6CidrBlocks'],
+  for (const [name, logicalId, prefix, piece, literal, fails] of [
+    ['a refusal', 'Group', 'Vpc', 'Id-zz', 'VpcId', false],
+    ['a debug line', 'Vpc', 'Ipv6CidrBloc', 'ks-zz', 'Ipv6CidrBlocks', false],
+    ['a failed read', 'Vpc', 'Ipv6CidrBloc', 'ks-zz', 'Ipv6CidrBlocks', true],
+    ['a subnet debug line', 'Subnet', 'Ipv6CidrBloc', 'ks-zz', 'Ipv6CidrBlocks', false],
   ] as const) {
     it(`${name} that spells the attribute its branch serves prints it nowhere when a secret names it`, async () => {
       const node = {
         'Fn::GetAtt': [logicalId, { 'Fn::Join': ['', [prefix, OPERANDS[1]!.node(0)]] }],
       };
+      ec2Fails.current = fails;
       const result = await run('property', { S: 'xx', T: piece, L: 'unusedValue' }, node);
       expect(
         [...result.lines, result.error ?? ''].filter((line) => line.includes(literal))
@@ -464,8 +481,44 @@ describe('a Fn::GetAtt attribute a secret names prints none of it (#9473)', () =
         [...control.lines, control.error ?? ''].some((line) => line.includes(literal)),
         'control: the literal name prints'
       ).toBe(true);
+      ec2Fails.current = false;
     });
   }
+
+  it("a refusal's stack spells the attribute a secret names nowhere either", async () => {
+    lines.length = 0;
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    const error = await resolver
+      .resolve(
+        { 'Fn::GetAtt': ['Group', { 'Fn::Join': ['', ['Vpc', OPERANDS[1]!.node(0)]] }] },
+        {
+          template: template(),
+          resources: resources(),
+          parameters: { P: 'public', S: 'xx', T: 'Id-zz', L: 'unusedValue' },
+          recordedSecretValues: new Map(),
+        } as never
+      )
+      .then(
+        () => undefined,
+        (e: unknown) => e as Error
+      );
+    expect(error?.message).toContain('Cannot resolve Fn::GetAtt [Group, Vpc***]');
+    expect(error?.stack ?? '').not.toContain('VpcId');
+  });
+
+  it("a nested output's re-resolution names a mixed secret name as the mask", async () => {
+    const runs: Run[] = [];
+    for (const value of ['AB', 'CD']) {
+      secretValue.current = 'zz';
+      const result = await run('property', { S: value, T: 'xx-yy', L: 'unusedValue' }, {
+        'Fn::GetAtt': ['Grand', { 'Fn::Join': ['', ['Outputs.Ref', { Ref: 'S' }, SECRET_REF]] }],
+      });
+      expect(result.error, result.error).toBeUndefined();
+      expect(result.value).toBe('pb');
+      runs.push(result);
+    }
+    expectIndistinguishable(runs, 'nested stack Grand ***');
+  });
 
   it("a name mixing a short NoEcho value with a dynamic reference prints neither as the reference's twin", async () => {
     const runs: Run[] = [];
@@ -571,4 +624,37 @@ describe('a Fn::GetStackOutput region a secret names prints nothing it reads (#9
       expectIndistinguishable(runs, prefix);
     });
   }
+  it("a re-resolution of the output names a region built from a short NoEcho value as the mask", async () => {
+    const referencing = {
+      getState: async (stackName: string, region: string) => ({
+        state: {
+          version: 8,
+          stackName,
+          region,
+          resources: {},
+          outputs: { Out: '{{resolve:ssm:host}}' },
+          lastModified: 0,
+        },
+        etag: 'e',
+      }),
+    };
+    const runs: Run[] = [];
+    for (const value of ['2', '3']) {
+      const result = await run(
+        'property',
+        parametersFor(OPERANDS[0]!, value),
+        {
+          'Fn::GetStackOutput': {
+            StackName: 'Producer',
+            OutputName: 'Out',
+            Region: { 'Fn::Join': ['-', ['us', 'east', { Ref: 'S' }]] },
+          },
+        },
+        { stateBackend: referencing }
+      );
+      expect(result.error, result.error).toBeUndefined();
+      runs.push(result);
+    }
+    expectIndistinguishable(runs, '(producer Producer / ***)');
+  });
 });

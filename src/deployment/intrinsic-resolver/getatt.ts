@@ -434,8 +434,8 @@ async function resolveNamedGetAtt(
 
 /** A branch keyed on one attribute spells it as a literal in its refusal's prose. */
 function maskNameInError(error: unknown, name: string, shown: string): unknown {
-  if (!(error instanceof Error)) return error;
-  const spelled = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`, 'g');
+  if (!(error instanceof Error) || name === '') return error;
+  const spelled = new RegExp(escapeRegExp(name), 'g');
   error.message = error.message.replace(spelled, () => shown);
   if (error.stack !== undefined) error.stack = error.stack.replace(spelled, () => shown);
   return error;

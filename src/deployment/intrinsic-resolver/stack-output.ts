@@ -99,11 +99,11 @@ export async function resolveGetStackOutput(
   let loggedRegionText = logTextOfLeaf(resolver, region, context);
   let regionMasked = false;
   if ('Region' in args && args['Region'] !== undefined && args['Region'] !== null) {
-    const { value: resolvedRegion, masked } = await resolveLookupOperand(
-      resolver,
-      args['Region'],
-      context
-    );
+    const {
+      value: resolvedRegion,
+      masked,
+      twinSafe,
+    } = await resolveLookupOperand(resolver, args['Region'], context);
     regionMasked = masked;
     if (typeof resolvedRegion !== 'string' || resolvedRegion === '') {
       throw markNonRetryable(
@@ -127,7 +127,10 @@ export async function resolveGetStackOutput(
       );
     }
     region = requestedRegion;
-    loggedRegionText = regionLogText(resolver, resolvedRegion, context);
+    const regionText = regionLogText(resolver, resolvedRegion, context);
+    // A re-resolution's origin prints it outside this frame: a tainted region prints as the mask.
+    loggedRegionText =
+      masked && (!twinSafe || regionText === requestedRegion) ? SECRET_MASK : regionText;
   }
 
   let roleArn: string | undefined;

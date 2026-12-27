@@ -143,5 +143,8 @@ export function displayLeaf(
   value: string,
   context?: ResolverContext
 ): string {
+  // A tainted name's twin can still spell a secret: print what its read registered.
+  const shown = maskedLookupText(value);
+  if (shown !== undefined) return displayMasked(resolver, shown, context);
   return displayMasked(resolver, logTextOfLeaf(resolver, value, context), context);
 }
