@@ -147,6 +147,7 @@ import {
   newerReaderHit,
   newerReaderRefusal,
 } from '../../../deployment/rollback-executor/newer-readers-preflight.js';
+import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import {
   retryStateSaveOverOwnWrite,
   StateOverwriteRefusedError,
@@ -732,7 +733,11 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     listedCopies: cleanup.listedCopies,
                   });
                   if (newerHit !== undefined) {
-                    newerRefusal = newerReaderRefusal(newerHit, stackName, stackName.includes('~'));
+                    newerRefusal = newerReaderRefusal(
+                      newerHit,
+                      stackName,
+                      isNestedRecordName(stackName)
+                    );
                     logger.error(newerRefusal.message);
                     return { failures: 1, warnings: 0, interrupted: false };
                   }

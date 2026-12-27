@@ -140,6 +140,20 @@ describe('newerReaderHit: copy-deleting verdicts (#9400)', () => {
     expect(hit([moving], { A: rec('a-1'), ...t }, ['T'])).toEqual({ reader: 'T', target: 'A' });
   });
 
+  it('a revert that moves a value its old one stops naming (a group path move frees its ARN)', () => {
+    const GROUP = 'AWS::IAM::Group';
+    const groupA = inPlace('A', 'g-1', {
+      resourceType: GROUP,
+      previousState: rec('g-1', [], {
+        resourceType: GROUP,
+        properties: { Path: '/old/' },
+        attributes: { Arn: 'arn:aws:iam::111111111111:group/old/g-1' },
+      }),
+    });
+    const state = { A: rec('g-1', [], { resourceType: GROUP }), ...t };
+    expect(hit([groupA], state, ['T'])).toEqual({ reader: 'T', target: 'A' });
+  });
+
   it('a failed op that deletes or moves a copy; not a plain failed update', () => {
     const failedCreate = {
       logicalId: 'A',
@@ -263,6 +277,51 @@ describe("a nested child's plan runs the pre-flight too (#9400)", () => {
     );
     expect(lines).toContain('REFUSED: Not rolling back this journal segment: T,');
     expect(lines).toContain('Re-deploy the top-level stack');
+  });
+});
+
+describe("a nested child's plan reads the moves its revert would (#9400)", () => {
+  it("owns a newer record through a segment's carried moves, as the run does", async () => {
+    const segment = (runId: string, operations: unknown[], extra: Record<string, unknown> = {}) => ({
+      runId,
+      timestamp: 1,
+      reason: 'nested-pending-parent',
+      initialDeploy: false,
+      operations,
+      ...extra,
+    });
+    // A replacement whose record a newer replay put back as T's old copy, modulo X's move.
+    const sameModuloMove = op('T', {
+      physicalId: 't-1',
+      previousState: rec('t-0', ['A', 'X'], { properties: { Ref: 'x-old' } }),
+      oldResourceRetained: false,
+    });
+    const backendWith = (restoredMoves: Record<string, Record<string, string>> | undefined) => ({
+      getState: vi.fn(async () => ({
+        state: {
+          version: 10,
+          stackName: 'P~C',
+          region: 'us-east-1',
+          resources: {
+            A: rec('a-new'),
+            X: rec('x-moved'),
+            T: rec('t-new', ['A', 'X'], { properties: { Ref: 'x-moved' } }),
+          },
+          outputs: {},
+          lastModified: 0,
+        },
+      })),
+      loadRollbackJournal: vi.fn().mockResolvedValue({
+        segments: [
+          segment('r1', [reverseA, sameModuloMove], restoredMoves ? { restoredMoves } : {}),
+          segment('r0', [op('T', { changeType: 'CREATE', physicalId: 't-new' })]),
+        ],
+      }),
+    });
+    const plan = async (moves?: Record<string, Record<string, string>>) =>
+      (await previewNestedChildRevert(backendWith(moves) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
+    expect(await plan({ X: { 'x-old': 'x-moved' } })).not.toContain('REFUSED');
+    expect(await plan(undefined)).toContain('REFUSED');
   });
 });
 

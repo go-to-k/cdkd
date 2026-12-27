@@ -139,7 +139,7 @@ In order, the command does the following:
 > [!NOTE]
 > Before an older segment runs, cdkd checks the resources a newer segment's
 > deploy wrote that are still in state and that the older segment does not put
-> back. If one of them depends, directly or through other resources, on a
+> back. If one of them depends, directly or through other such resources, on a
 > resource whose copy the older segment would delete or replace, the segment is
 > refused (`ROLLBACK_SEGMENT_READ_BY_NEWER`): nothing in it runs, the journal is
 > kept and the run exits 2. `cdkd deploy` re-converges the stack and its success

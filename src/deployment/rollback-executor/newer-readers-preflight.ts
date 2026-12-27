@@ -6,7 +6,11 @@ import type { ResourceState, SupersededResourceRecord } from '../../types/state.
 import { classifyRollbackOp } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
 import { shownLogicalId } from './messages.js';
-import { withRevisionReaderProperties, type RevisionMoves } from './revision-readers.js';
+import {
+  revertMayMoveRevision,
+  withRevisionReaderProperties,
+  type RevisionMoves,
+} from './revision-readers.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import { classifyFailedOp } from './plan/failed-ops.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
@@ -92,7 +96,10 @@ export function newerReaderHit(args: {
     ...operations
       .filter((op) => {
         const verdict = verdictOf(op);
-        return COPY_DELETING_VERDICTS.has(verdict) || (verdict === 'revert' && revertMayMoveId(op));
+        return (
+          COPY_DELETING_VERDICTS.has(verdict) ||
+          (verdict === 'revert' && (revertMayMoveId(op) || revertMayMoveRevision(op)))
+        );
       })
       .map((op) => op.logicalId),
     ...args.failedOperations
@@ -100,7 +107,8 @@ export function newerReaderHit(args: {
         const verdict = classifyFailedOp(op, stateResources, args.failedOperations, args.moves);
         return (
           FAILED_COPY_DELETING_VERDICTS.has(verdict) ||
-          (verdict === 'revert-failed-update' && revertMayMoveId(op))
+          (verdict === 'revert-failed-update' &&
+            (revertMayMoveId(op) || revertMayMoveRevision(op as CompletedOperation)))
         );
       })
       .map((op) => op.logicalId),

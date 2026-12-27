@@ -230,7 +230,10 @@ export async function previewNestedChildRevert(
     childViews.set(childStackName, view);
     const lines = [`      ${shown} replays its own journal:`];
     const failed = nestedChildFailedOps(segments, childState.state.resources);
+    // As the child's revert accumulates them, segment by segment.
+    const childMoves: RevisionMoves = new Map();
     for (let s = segments.length - 1; s >= 0; s--) {
+      addRestoredMoves(childMoves, segments[s]!.restoredMoves);
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
@@ -240,7 +243,7 @@ export async function previewNestedChildRevert(
         stateResources: view,
         newerIds: newerJournalIds(journal?.segments ?? [], segments[s]!),
         orphanLogicalIds: new Set(),
-        moves: new Map(),
+        moves: childMoves,
         listedCopies: () => supersededResourcesOf(childState.state),
       });
       if (newerHit !== undefined) {
