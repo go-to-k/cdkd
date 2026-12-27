@@ -342,6 +342,8 @@ describe('DeployEngine - provider calls carry a working secret masker (issue #19
       // go-to-k/cdkd#6772: the stack-wide printing masker of a refusal.
       'maskStackSecretNames',
       'noEchoOnlyChangedProperties',
+      // go-to-k/cdkd#9437: the engine's sink for a delete-first provider's old delete.
+      'onOldDelete',
       'recordedAttributes',
       // go-to-k/cdkd#6104: the record's accepted drops, evidence like the attributes.
       'recordedCreateOnlyDrops',

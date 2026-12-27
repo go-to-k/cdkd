@@ -29,7 +29,7 @@ reached main.
   [#4853](https://github.com/go-to-k/cdkd/issues/4853) both apply **in place**:
   the topic ends with exactly one subscription whose `SubscriptionArn`,
   recorded `attributes.Arn` and Output are **unchanged**.
-- **Phases 2a, 2d, 2b, 2r, 2rr, 2rq, 2c — further in-place edits and their limits.** A
+- **Phases 2a, 2d, 2b, 2r, 2rr, 2rq, 2x, 2xq, 2c — further in-place edits and their limits.** A
   scope-only edit (2a); a `RedrivePolicy` to a dead-letter queue and a
   `DeliveryPolicy` (2d); the filter, its scope and both policies dropped from
   the template, cleared on the same subscription (2b — SNS clears a
@@ -43,7 +43,12 @@ reached main.
   subscription first and restoring the old attributes (issue
   [#9425](https://github.com/go-to-k/cdkd/issues/9425)); and a policy plus
   scope change the provider makes by re-creating, which `cdkd diff` must report
-  (2c, issue [#6509](https://github.com/go-to-k/cdkd/issues/6509)). The
+  (2c, issue [#6509](https://github.com/go-to-k/cdkd/issues/6509)); a
+  re-create SNS refuses after the Unsubscribe (a numeric filter with no number),
+  rolled back automatically (2x) and by `cdkd rollback --revert-failed` after
+  `--no-rollback` (2xq), each re-subscribing the old configuration and recording
+  it, never calling it deleted outside cdkd (issue
+  [#9437](https://github.com/go-to-k/cdkd/issues/9437)). The
   `verify.sh` header holds the detail.
 - **Phase 3 — the thrown-delete arm.** The recorded `physicalId` is rewritten to
   a malformed subscription ARN, so `Unsubscribe` throws. Asserts cdkd aborts
