@@ -8,7 +8,7 @@ import {
 } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
 import { readsNoEchoSource } from '../secret-redaction/noecho-leaves.js';
-import { holdsSplit, noteSecretCut } from '../secret-redaction/holds-split.js';
+import { holdsCutOrComputation, noteSecretCut } from '../secret-redaction/holds-split.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { boundPrintingBags } from '../resource-secrets-scope.js';
 import {
@@ -22,10 +22,13 @@ import type { ResolverContext } from './support.js';
  * provenance, not by the value scan.
  */
 
+/** A `Number` parameter binds coerced, but its text is what a parent may have handed it. */
 function stringLeaves(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.filter((leaf): leaf is string => typeof leaf === 'string');
-  return [];
+  const text = (leaf: unknown): string | undefined =>
+    typeof leaf === 'string' ? leaf : typeof leaf === 'number' ? String(leaf) : undefined;
+  return (Array.isArray(value) ? value : [value])
+    .map(text)
+    .filter((leaf): leaf is string => leaf !== undefined);
 }
 
 function visibleBags(context: ResolverContext | undefined): RecordedSecretValues[] {
@@ -211,11 +214,11 @@ export function withDisplayScope<T>(
 ): Promise<T> | undefined {
   const names = displayTaintedNames(context);
   // With no tainted names, still open the scope if the preview holds a tainted export or output,
-  // or the node can cut a secret, so either can taint the enclosing calls.
+  // or the node can cut a secret or compute from one, so either can taint the enclosing calls.
   if (
     names.size === 0 &&
     crossStackTaintOf(context)?.holdsAnyTaint() !== true &&
-    !holdsSplit(node)
+    !holdsCutOrComputation(node)
   ) {
     return undefined;
   }

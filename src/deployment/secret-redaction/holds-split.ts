@@ -1,15 +1,23 @@
 const splits = new WeakMap<object, boolean>();
 
-/** Is or holds an `Fn::Split`: what it cuts from a secret can be below the floor. Fails closed. */
-export function holdsSplit(node: unknown, depth = 0): boolean {
+/**
+ * What a cut yields can be below the floor, and what a lookup or computation yields from a masked
+ * operand is text no needle matches: either taints the frames around it.
+ */
+const CUTTING_OR_COMPUTING = ['Fn::Split', 'Fn::FindInMap', 'Fn::Select', 'Fn::Cidr', 'Fn::GetAZs'];
+
+/** Is or holds an intrinsic that can cut a secret or compute from one. Fails closed. */
+export function holdsCutOrComputation(node: unknown, depth = 0): boolean {
   if (node === null || typeof node !== 'object') return false;
   if (depth > 64) return true;
   const known = splits.get(node);
   if (known !== undefined) return known;
   const found = Array.isArray(node)
-    ? node.some((item) => holdsSplit(item, depth + 1))
-    : Object.hasOwn(node, 'Fn::Split') ||
-      Object.values(node as Record<string, unknown>).some((value) => holdsSplit(value, depth + 1));
+    ? node.some((item) => holdsCutOrComputation(item, depth + 1))
+    : CUTTING_OR_COMPUTING.some((key) => Object.hasOwn(node, key)) ||
+      Object.values(node as Record<string, unknown>).some((value) =>
+        holdsCutOrComputation(value, depth + 1)
+      );
   splits.set(node, found);
   return found;
 }

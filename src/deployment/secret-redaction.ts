@@ -101,7 +101,11 @@ export {
 export {
   splitGetAttStringForm,
   crossStackSourceKey,
+  noteSubFloorNoEchoRead,
   recordCrossStackExpression,
+  subFloorAttributeOwnerKey,
+  subFloorComputedReadKey,
+  subFloorLeavesOf,
 } from './secret-redaction/cross-stack.js';
 export {
   recordNestedStackParameterExpressions,

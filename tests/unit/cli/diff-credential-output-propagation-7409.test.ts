@@ -429,7 +429,7 @@ describe("the resolver's reads of another stack's credentials (go-to-k/cdkd#7409
       context as never,
       'origin',
       undefined,
-      { stackName: 'Prod', region: 'us-east-1', outputKey: 'KeyOut', crossAccount }
+      { kind: 'Fn::GetStackOutput', stackName: 'Prod', region: 'us-east-1', outputKey: 'KeyOut', crossAccount }
     );
     expect(out).toBe(KEY_SECRET);
     expect(getState).toHaveBeenCalledTimes(reads);

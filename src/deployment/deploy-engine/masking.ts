@@ -513,9 +513,10 @@ export function noEchoValueAndSplitPieceBag(
       .filter(([, definition]) => declaresNoEcho(definition))
       .map(([name]) => name)
   );
-  const splitDelimiters = literalSplitDelimitersOf(template, noEchoNames);
-  for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
-    if (declaresNoEcho(definition) && Object.hasOwn(parameterValues, name)) {
+  for (const name of noEchoNames) {
+    if (Object.hasOwn(parameterValues, name)) {
+      // Only the delimiters of a Split that reads THIS value: another's would over-mask its text.
+      const splitDelimiters = literalSplitDelimitersOf(template, new Set([name]));
       recordLogOnlyParameterValue(bag, parameterValues[name], splitDelimiters);
     }
   }

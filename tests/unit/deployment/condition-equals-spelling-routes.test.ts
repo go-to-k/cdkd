@@ -142,13 +142,13 @@ describe('every Conditions route reads a Number parameter as its given text (#92
     expect(pick(conditions)).toEqual(EXPECTED);
   });
 
-  it('deploy: a Number given 007 is joined as its text; a NoEcho one is no redaction needle', async () => {
+  it('deploy: a Number given 007 is joined as its text, a NoEcho one too, and is no redaction needle', async () => {
     const engine = fakeEngine({ P: '007', S: '007' });
     const t = {
       Parameters: { P: { Type: 'Number' }, S: { Type: 'Number', NoEcho: true } },
       Conditions: {
         Joined: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'P' }]] }, 'a007'] },
-        Secret: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'S' }]] }, 'a7'] },
+        Secret: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'S' }]] }, 'a007'] },
       },
       Resources: {},
     } as unknown as CloudFormationTemplate;
@@ -166,11 +166,11 @@ describe('every Conditions route reads a Number parameter as its given text (#92
 
   const nestedTemplate = {
     Parameters: { P: { Type: 'Number' } },
-    Conditions: { Bound: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'P' }]] }, 'a7'] } },
+    Conditions: { Given: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'P' }]] }, 'a007'] } },
     Resources: {},
   } as unknown as CloudFormationTemplate;
 
-  it('diff of a nested child keeps the number of a Number its parent passed', async () => {
+  it('diff of a nested child compares the text of a Number its parent passed', async () => {
     spyVerdicts();
     const backend = { getState: async () => null } as unknown as S3StateBackend;
     const name = 'MyStack~Child';
@@ -179,10 +179,10 @@ describe('every Conditions route reads a Number parameter as its given text (#92
     });
     const all = await evaluated();
     expect(all.length).toBeGreaterThan(0);
-    for (const verdicts of all) expect(verdicts['Bound']).toBe(true);
+    for (const verdicts of all) expect(verdicts['Given']).toBe(true);
   });
 
-  it("deploy of a nested child keeps the number of a Number its parent passed", async () => {
+  it('deploy of a nested child compares the text of a Number its parent passed', async () => {
     const engine = fakeEngine({ P: '007' });
     const { conditions } = await evaluateDeployConditions(engine, {
       stackName: 'MyStack~Child',
@@ -190,7 +190,7 @@ describe('every Conditions route reads a Number parameter as its given text (#92
       currentState: state('MyStack~Child'),
       parameterValues: await engine.resolver.resolveParameters(nestedTemplate, { P: '007' }),
     });
-    expect(conditions['Bound']).toBe(true);
+    expect(conditions['Given']).toBe(true);
   });
 
   it("deploy's earlier run, which binds what the earlier cdkd was given", async () => {
@@ -235,6 +235,43 @@ describe('every Conditions route reads a Number parameter as its given text (#92
     const bag = {};
     await passEarlierValues(engine, bag, { Parameters: { ChildN: { Ref: 'N' } } }, {}, 'S');
     expect(earlierOptionsOf(bag)?.parameters).toEqual({ ChildN: '1.50' });
+  });
+
+  const noEchoTemplate = {
+    Parameters: { S: { Type: 'Number', NoEcho: true } },
+    Conditions: { Given: { 'Fn::Equals': [{ 'Fn::Join': ['', ['a', { Ref: 'S' }]] }, 'a007'] } },
+    Resources: {},
+  } as unknown as CloudFormationTemplate;
+
+  it('diff of a top-level stack compares the text of a NoEcho Number', async () => {
+    spyVerdicts();
+    const backend = { getState: async () => null } as unknown as S3StateBackend;
+    await computeStackDiff(state('S'), noEchoTemplate, 'us-east-1', 'S', backend, new DiffCalculator(), {
+      parameters: { S: '007' },
+    });
+    const all = await evaluated();
+    expect(all.length).toBeGreaterThan(0);
+    for (const verdicts of all) expect(verdicts['Given']).toBe(true);
+  });
+
+  it("deploy's earlier run compares the text a NoEcho Number was given then", async () => {
+    const engine = new DeployEngine(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      { dryRun: false, parameters: { S: '8' }, earlier: { parameters: { S: '007' } } } as never,
+      'us-east-1'
+    );
+    const run = await earlierRunOf(engine, {
+      stackName: 'S',
+      template: noEchoTemplate,
+      currentState: state('S'),
+      parameterValues: await engine.resolver.resolveParameters(noEchoTemplate, { S: '8' }),
+      conditions: { Given: false },
+    });
+    expect(run!.conditions['Given']).toBe(true);
   });
 
   it('diff', async () => {

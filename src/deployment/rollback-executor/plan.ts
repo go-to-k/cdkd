@@ -30,6 +30,7 @@ export { orderReplaySteps, type ReplayStep } from './plan/replay-order.js';
 export {
   resolveReplacementOldType,
   unroutableReplacementError,
+  staleUpdateError,
   isTypeChangeOp,
   isReplacementOp,
   movedIdLeftForCleanup,
@@ -79,7 +80,7 @@ export function planRollback(
       : journaled.map((op) => withRecreatedId(op, stateResources, moves));
   const listed = new Set<CompletedOperation>();
   const ordered: CompletedOperation[] = [];
-  for (const step of replaySteps(operations, stateResources, orphanLogicalIds)) {
+  for (const step of replaySteps(operations, stateResources, orphanLogicalIds, undefined, moves)) {
     if (listed.has(step.op)) continue;
     listed.add(step.op);
     ordered.push(step.op);
@@ -127,7 +128,9 @@ export function replaySteps(
   operations: readonly CompletedOperation[],
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string> = new Set(),
-  logger?: Pick<Logger, 'warn'>
+  logger?: Pick<Logger, 'warn'>,
+  /** The run's view, so an op with in-run evidence is ordered as the arm it takes (#9435). */
+  moves?: ReplayMoves
 ): ReplayStep[] {
   const { createOps, otherOps } = partitionOps([...operations]);
   const base = [
@@ -136,7 +139,7 @@ export function replaySteps(
   ];
   const releasing = new Set<string>();
   for (const op of otherOps) {
-    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds);
+    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     const current = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
       : undefined;
@@ -153,8 +156,10 @@ export function replaySteps(
     base,
     stateResources,
     orphanLogicalIds,
-    (op) => renamedReverseReplacement(op, stateResources, orphanLogicalIds, new Set(), releasing),
-    logger
+    (op) =>
+      renamedReverseReplacement(op, stateResources, orphanLogicalIds, new Set(), releasing, moves),
+    logger,
+    moves
   );
 }
 
@@ -163,7 +168,9 @@ export function renamedReverseReplacement(
   stateResources: Record<string, ResourceState>,
   orphanLogicalIds: Set<string>,
   pendingNewIds: ReadonlySet<string> = new Set(),
-  releasing: ReadonlySet<string> = new Set()
+  releasing: ReadonlySet<string> = new Set(),
+  /** The run's view, as the ordering classifies with it (#9435). */
+  moves?: ReplayMoves
 ): boolean {
   if (op.changeType !== 'UPDATE') return false;
   if (op.oldDeletedBeforeCreate === true) return false;
@@ -186,7 +193,7 @@ export function renamedReverseReplacement(
       return false;
     }
   }
-  return classifyRollbackOp(op, stateResources, orphanLogicalIds) === 'reverse-replacement';
+  return classifyRollbackOp(op, stateResources, orphanLogicalIds, moves) === 'reverse-replacement';
 }
 
 export function revertReferences(

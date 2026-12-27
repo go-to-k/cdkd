@@ -60,6 +60,9 @@ BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/X-prefix:ObserveWithinExplicit cc-cre
 CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P delete-in-flight/N"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
 BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges"
+# stale-update/CdkdStaleUpdate.tla (#9435).
+CI_CONFIGS="$CI_CONFIGS stale-update/S-9435"
+BUG_CONFIGS="$BUG_CONFIGS stale-update/S-9435-prefix:NoUntrackedCopy stale-update/S-9435-moved-prefix:NoUntrackedCopy stale-update/S-9435-evidence-prefix:RevertsOwnCopy stale-update/S-9435-props-prefix:RevertsOwnCopy stale-update/S-9435-held-prefix:RevertsOwnCopy stale-update/S-9435-restore-prefix:RevertsOwnCopy stale-update/S-9435-promote-prefix:RevertsOwnCopy stale-update/S-9435-stop-prefix:NoOlderAfterRefusal stale-update/S-9435-movedrevert-prefix:RevertsMovedCopy"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
@@ -341,6 +344,7 @@ module_for() {
     replacement-holder) echo CdkdReplacementHolder.tla ;;
     retained-reference) echo CdkdRetainedReference.tla ;;
     segments) echo CdkdSegments.tla ;;
+    stale-update) echo CdkdStaleUpdate.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
     ecs-rollout-wait) echo CdkdEcsRolloutWait.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;

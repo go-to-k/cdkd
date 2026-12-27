@@ -6,6 +6,7 @@ import type {
   SupersededResourceRecord,
 } from '../../types/state.js';
 import type { RolledBackCreate } from '../../state/name-generation.js';
+import type { ReplayMoves } from './plan/classify.js';
 import type { Logger } from '../../types/config.js';
 import type { RollbackInlinePolicyWriters } from '../inline-policy-claims.js';
 import type { RecordedSecretValues } from '../secret-redaction.js';
@@ -54,6 +55,7 @@ export interface ReplayOpScope {
   readonly deferral: ReplayDeferral | undefined;
   readonly movedIdCleanups?: MovedIdCleanupQueue | undefined;
   readonly readersOnNewCopy?: ((peek?: boolean) => NewCopyReaders) | undefined;
+  readonly moves?: ReplayMoves | undefined;
 }
 
 export interface NewCopyReaders {

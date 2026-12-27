@@ -96,6 +96,7 @@ import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
 import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
+import { noteKnownCopy } from './revision-readers.js';
 import { deleteLeftInPlace } from '../delete-outcome.js';
 import {
   itemsNotReported,
@@ -228,6 +229,7 @@ export async function replayFailedOperationsUnbound(
             op,
             'The failed CREATE created its resource before failing, but a later deploy or rollback may own a resource under that id now, so the rollback left it as it is; manual attention may be required.'
           );
+          noteKnownCopy(options.revisionMoves, op.physicalId);
           break;
         }
 
@@ -290,6 +292,7 @@ export async function replayFailedOperationsUnbound(
             failedCreateRecord?.physicalId,
             op.physicalId
           );
+          noteKnownCopy(options.revisionMoves, op.physicalId);
           const orphanRecord = failedCreateRecord ?? keptKey;
           if (orphanRecord) {
             const orphaned = {
@@ -419,6 +422,7 @@ export async function replayFailedOperationsUnbound(
                 op,
                 `The failed CREATE created its resource before failing, but ${keep}, so it is left in AWS; ${finish}.`
               );
+              noteKnownCopy(options.revisionMoves, op.physicalId);
               break;
             }
           }
@@ -933,6 +937,9 @@ export async function replayFailedOperationsUnbound(
             logger.info(`  Rollback: ${safe(op.logicalId)} reverted successfully`);
           }
           if (regeneratesOnRevert(op)) noteRegeneratedNow(regeneratedSecretAddresses(op));
+          if (stateResources[op.logicalId]?.physicalId !== current.physicalId) {
+            noteKnownCopy(options.revisionMoves, current.physicalId);
+          }
           await queueMovedIdCleanup(
             options.movedIdCleanups,
             skipScope,

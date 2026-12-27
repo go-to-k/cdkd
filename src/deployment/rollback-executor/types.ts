@@ -205,6 +205,7 @@ export type RollbackActionKind =
   | 'skip-mismatch'
   | 'skip-absent'
   | 'refuse-replacement-routing'
+  | 'refuse-stale-update'
   | 'unrecoverable-delete';
 
 export type FailedOpActionKind =

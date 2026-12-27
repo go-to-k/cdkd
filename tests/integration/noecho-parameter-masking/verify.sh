@@ -74,6 +74,12 @@ CHAR_TOKEN="qzx7"
 export CDKD_TEST_NOECHO_CHAR_TOKEN="${CHAR_TOKEN}"
 CHAR_CHILD_NAME="cdkd-test-noecho-charchild-${ACCOUNT_ID}"
 CHAR_GATED_NAME="cdkd-test-noecho-chargated-${ACCOUNT_ID}"
+# A lookup keyed by a NoEcho value, and a Cidr count cut from one by `-`.
+LOOKUP_KEY="lookupkey17"
+export CDKD_TEST_NOECHO_LOOKUP_KEY="${LOOKUP_KEY}"
+COUNT_TOKEN="07-23"
+export CDKD_TEST_NOECHO_COUNT_TOKEN="${COUNT_TOKEN}"
+LOOKUP_NAME="cdkd-test-noecho-lookup-${ACCOUNT_ID}"
 # Three characters on purpose: under the 4-character containment floor, so only the positional
 # refusal catches it.
 SHORT_TOKEN="q$(od -An -N1 -tx1 /dev/urandom | tr -d ' \n')"
@@ -231,7 +237,7 @@ cleanup() {
       --region "${REGION}" --yes >/dev/null 2>&1
     destroy_rc=$?
   fi
-  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GATED_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GATED_NAME}" "${LOOKUP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   failing_queue_url=$(aws sqs get-queue-url --queue-name "cdkd-test-noecho-failing-${ACCOUNT_ID:-}" \
     --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
   if [ -n "${failing_queue_url}" ]; then
@@ -813,6 +819,42 @@ fi
 assert_gone "NoEchoCharGated was created although NoEchoCharCut is false (go-to-k/cdkd#9408)" \
   aws ssm get-parameter --name "${CHAR_GATED_NAME}" --region "${REGION}"
 echo "    OK: no line prints a character cut from the NoEcho value, and AWS holds the real one"
+echo "==> Phase 1: results looked up or computed from a NoEcho value (go-to-k/cdkd#9419)"
+LOOKUP_SHAPE=$(jq -r --arg key "${LOOKUP_KEY}" --arg count "${COUNT_TOKEN}" '
+  (.Parameters.NoEchoLookupKey.NoEcho == true and .Parameters.NoEchoLookupKey.Default == $key)
+  and (.Parameters.NoEchoCountToken.NoEcho == true and .Parameters.NoEchoCountToken.Default == $count)
+  and (.Mappings.NoEchoLookupMap[$key] == {"k": "lkv17", "i": "17"})
+  and (.Resources.NoEchoLookupConsumer.Properties.Value["Fn::Join"][1][0] == {"Fn::FindInMap": ["NoEchoLookupMap", {"Ref": "NoEchoLookupKey"}, "k"]})
+  and (.Resources.NoEchoLookupConsumer.Properties.Value["Fn::Join"][1][1]["Fn::Select"][0] == {"Fn::FindInMap": ["NoEchoLookupMap", {"Ref": "NoEchoLookupKey"}, "i"]})
+  and (.Resources.NoEchoLookupConsumer.Properties.Value["Fn::Join"][1][2]["Fn::Select"][1]["Fn::Cidr"][1] == {"Fn::Select": [0, {"Fn::Split": ["-", {"Ref": "NoEchoCountToken"}]}]})
+' "${SYNTH_TEMPLATE}")
+if [ "${LOOKUP_SHAPE}" != "true" ]; then
+  echo "FAIL: premise: the template does not key NoEchoLookupConsumer's FindInMap and Select index by NoEchoLookupKey, or take its Cidr count from a piece of NoEchoCountToken" >&2
+  exit 1
+fi
+LOOKUP_LINES=$(grep -E 'Resolved Fn::(FindInMap|Select|Join):|Fn::Cidr result:|Resolving Fn::Cidr:' <<< "${DEPLOY_OUT_P1}" || true)
+for prefix in 'Resolved Fn::FindInMap: NoEchoLookupMap.***.k resolved to' 'Fn::Cidr result:' 'Resolved Fn::Select: index *** resolved to' 'Resolved Fn::Join:'; do
+  if ! grep -qF -- "${prefix}" <<< "${LOOKUP_LINES}"; then
+    echo "FAIL: premise: the Phase 1 --verbose log carries no '${prefix}' line -- the lookup arm did not run, or the line's wording drifted" >&2
+    exit 1
+  fi
+done
+if grep -qE 'lkv[0-9]|item17|count=7,|index 17|10\.0\.0\.0/28' <<< "${DEPLOY_OUT_P1}"; then
+  echo "FAIL: a Phase 1 --verbose line prints a value looked up or computed from a NoEcho value (go-to-k/cdkd#9419):" >&2
+  grep -E 'lkv[0-9]|item17|count=7,|index 17|10\.0\.0\.0/28' <<< "${DEPLOY_OUT_P1}" | sed 's/^/    /' >&2
+  exit 1
+fi
+if grep -F 'Fn::Cidr result:' <<< "${LOOKUP_LINES}" | grep -qvF 'Fn::Cidr result: ***'; then
+  echo "FAIL: the 'Fn::Cidr result:' line prints the subnets, whose count is the piece cut from NoEchoCountToken (go-to-k/cdkd#9419)" >&2
+  exit 1
+fi
+LOOKUP_VALUE=$(aws ssm get-parameter --name "${LOOKUP_NAME}" --region "${REGION}" \
+  --query 'Parameter.Value' --output text)
+if [ "${LOOKUP_VALUE}" != "lkv17+item17+10.0.0.0/28" ]; then
+  echo "FAIL: ${LOOKUP_NAME} holds '${LOOKUP_VALUE}', not the looked-up and computed value -- the value AWS received was altered (go-to-k/cdkd#9419)" >&2
+  exit 1
+fi
+echo "    OK: no line prints a value looked up or computed from a NoEcho value, and AWS holds the real one"
 P1_CHILD_STATE=$(mktemp)
 SCRATCH_FILES+=("${P1_CHILD_STATE}")
 aws s3 cp "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" "${P1_CHILD_STATE}" --quiet
@@ -2195,6 +2237,8 @@ assert_gone "SSM parameter '${SPLIT_CHILD_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${SPLIT_CHILD_NAME}" --region "${REGION}"
 assert_gone "SSM parameter '${CHAR_CHILD_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${CHAR_CHILD_NAME}" --region "${REGION}"
+assert_gone "SSM parameter '${LOOKUP_NAME}' still exists after destroy" \
+  aws ssm get-parameter --name "${LOOKUP_NAME}" --region "${REGION}"
 assert_gone "child state file s3://${STATE_BUCKET}/${CHILD_STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
 assert_gone "SNS topic NoEchoRenamed still exists after destroy" \

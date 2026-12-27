@@ -162,6 +162,7 @@ import type { ResolverContext } from '../../../src/deployment/intrinsic-function
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import {
   clearRecoverableMaskedOutputs,
+  crossStackSourceKey,
   recordRecoverableMaskedOutput,
   type RecordedSecretValues,
 } from '../../../src/deployment/secret-redaction.js';
@@ -274,10 +275,14 @@ describe('round 8 SECURITY 3: a NoEcho output recovered cross-stack in the same 
       })),
     } as unknown as S3StateBackend;
   }
-  async function recover(plaintext: unknown): Promise<{ value: unknown; bag: RecordedSecretValues }> {
+  async function recover(
+    plaintext: unknown,
+    subFloorNoEchoReads?: Set<string>
+  ): Promise<{ value: unknown; bag: RecordedSecretValues; reads: unknown[] }> {
     clearRecoverableMaskedOutputs();
     recordRecoverableMaskedOutput(identity(), 'Producer', 'us-east-1', 'Token', plaintext);
     const bag: RecordedSecretValues = new Map();
+    const reads: unknown[] = [];
     const value = await new IntrinsicFunctionResolver('us-east-1').resolve(
       { 'Fn::ImportValue': 'Token' },
       {
@@ -286,12 +291,13 @@ describe('round 8 SECURITY 3: a NoEcho output recovered cross-stack in the same 
         stackName: 'Consumer',
         stateBackend: backend(),
         recordedImports: [],
-        redactedAttributeReads: [],
+        redactedAttributeReads: reads,
         recordedSecretValues: bag,
+        ...(subFloorNoEchoReads && { subFloorNoEchoReads }),
       } as unknown as ResolverContext
     );
     clearRecoverableMaskedOutputs();
-    return { value, bag };
+    return { value, bag, reads };
   }
 
   it('masks a recovered value of 4 or more characters in the consumer record', async () => {
@@ -300,10 +306,17 @@ describe('round 8 SECURITY 3: a NoEcho output recovered cross-stack in the same 
     expect(redactSecretsForState({ Value: value }, bag)).toEqual({ Value: '***' });
   });
 
-  it('PINS the bound: a 1-3 character or numeric recovered value is not masked by value (no position names an import)', async () => {
-    const short = await recover('abc');
-    expect(redactSecretsForState({ Value: short.value }, short.bag)).toEqual({ Value: 'abc' });
-    const numeric = await recover(4321);
-    expect(redactSecretsForState({ Value: numeric.value }, numeric.bag)).toEqual({ Value: 4321 });
+  // go-to-k/cdkd#9447: no needle finds these, so the read's position must be recorded.
+  it('serves a 1-3 character or numeric recovered value only where the read is positioned', async () => {
+    for (const plaintext of ['abc', 4321]) {
+      const reads = new Set<string>();
+      const served = await recover(plaintext, reads);
+      expect(served.value).toBe(plaintext);
+      expect([...reads]).toEqual([crossStackSourceKey({ 'Fn::ImportValue': 'Token' })]);
+
+      const unpositioned = await recover(plaintext);
+      expect(unpositioned.value, 'served with nothing to position it').toBe('***');
+      expect(unpositioned.reads).toHaveLength(1);
+    }
   });
 });

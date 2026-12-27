@@ -1,5 +1,5 @@
 import { type RecordedSecretValues } from './pairs.js';
-import { isPlainObject, isSingleDynamicReferenceToken } from './rules.js';
+import { MIN_NEEDLE_LENGTH, isPlainObject, isSingleDynamicReferenceToken } from './rules.js';
 
 export interface CrossStackAssociation {
   /**
@@ -162,4 +162,66 @@ export function storeAssociation(
   if (seen.expression !== expression || seen.plaintext !== plaintext) {
     associations.set(key, CONFLICTING_CROSS_STACK);
   }
+}
+
+/**
+ * Reads whose NoEcho value the value scan may miss (go-to-k/cdkd#9447), keyed by
+ * `crossStackSourceKey`: every leaf embedding one is positioned, whatever its length.
+ */
+// `false`: nothing can position the read, so its value must not be served.
+export function noteSubFloorNoEchoRead(
+  reads: Set<string> | undefined,
+  key: string | undefined
+): boolean {
+  if (reads === undefined || key === undefined) return false;
+  reads.add(key);
+  return true;
+}
+
+/** Leaves of a NoEcho value no needle can find: text below the floor, and every number. */
+export function subFloorLeavesOf(value: unknown, publicTokens: ReadonlySet<string>): string[] {
+  const leaves = new Set<string>();
+  const ancestors = new Set<object>();
+  const walk = (node: unknown): void => {
+    const text = typeof node === 'number' ? String(node) : node;
+    if (typeof text === 'string') {
+      const unfound = typeof node === 'number' || text.length < MIN_NEEDLE_LENGTH;
+      if (text !== '' && unfound && !publicTokens.has(text)) leaves.add(text);
+      return;
+    }
+    if (node === null || typeof node !== 'object' || ancestors.has(node)) return;
+    ancestors.add(node);
+    for (const child of Object.values(node)) walk(child);
+    ancestors.delete(node);
+  };
+  walk(value);
+  return [...leaves];
+}
+
+/** Stands for every attribute of `logicalId`, for a read naming its attribute by an intrinsic. */
+export function subFloorAttributeOwnerKey(logicalId: string): string {
+  return ['Fn::GetAtt', logicalId, ''].join(CROSS_STACK_KEY_SEPARATOR);
+}
+
+/** Stands for every read of `kind` whose name the template computes. */
+export function subFloorComputedReadKey(kind: 'Fn::ImportValue' | 'Fn::GetStackOutput'): string {
+  return [kind, '', ''].join(CROSS_STACK_KEY_SEPARATOR);
+}
+
+export function readsSubFloorNoEchoRead(
+  source: Record<string, unknown>,
+  reads: ReadonlySet<string> | undefined
+): boolean {
+  if (reads === undefined || reads.size === 0) return false;
+  const key = crossStackSourceKey(source);
+  if (key !== undefined) return reads.has(key);
+  for (const kind of ['Fn::ImportValue', 'Fn::GetStackOutput'] as const) {
+    if (Object.hasOwn(source, kind)) return reads.has(subFloorComputedReadKey(kind));
+  }
+  const getAtt = source['Fn::GetAtt'];
+  return (
+    Array.isArray(getAtt) &&
+    typeof getAtt[0] === 'string' &&
+    reads.has(subFloorAttributeOwnerKey(getAtt[0]))
+  );
 }
