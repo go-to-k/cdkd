@@ -86,7 +86,7 @@ import {
 
 export type { LateFailedOpsRun } from './replay-completed-settle.js';
 import { replaySingle } from './replay-single.js';
-import { lastingReaderChecks } from './lasting-readers.js';
+import { supersededReaderCheck } from './lasting-readers.js';
 import {
   copyDeletingSteps,
   listedCopyReaders,
@@ -333,7 +333,6 @@ export async function replayRollbackUnbound(
         ...listedReadersOf(target),
         ...keptCreatesOf(target),
         ...supersededReadersOf(target),
-        ...heldReadersOf(target),
       ]),
     ].sort();
   }
@@ -359,7 +358,7 @@ export async function replayRollbackUnbound(
       )
       .sort();
   }
-  const { supersededReadersOf, heldReadersOf } = lastingReaderChecks({
+  const supersededReadersOf = supersededReaderCheck({
     operations,
     stateResources,
     newerIds: options.newerIds,
@@ -370,8 +369,6 @@ export async function replayRollbackUnbound(
         orphanLogicalIds,
         movedView
       ),
-    keptCreatesOf: (target) => keptCreatesOf(target),
-    listedReadersOf: (target) => listedReadersOf(target),
   });
   function orphanedReadersOf(target: CompletedOperation): string[] {
     return [...orphanedReaders]
@@ -396,13 +393,7 @@ export async function replayRollbackUnbound(
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
       settledListedQueued: listedReadersOf(target, true),
-      settledKept: [
-        ...new Set([
-          ...keptCreatesOf(target),
-          ...supersededReadersOf(target),
-          ...heldReadersOf(target),
-        ]),
-      ].sort(),
+      settledKept: [...new Set([...keptCreatesOf(target), ...supersededReadersOf(target)])].sort(),
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>
