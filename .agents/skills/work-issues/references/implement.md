@@ -259,7 +259,7 @@ completion still waiting on a reply you already sent crossed it: resend it
 - **Quote `filing.md` §5-f's whole NOT-external paragraph into the prompt**:
   none of its cases is reason (a) (#7462).
 - A lane is killed at 600s of silence inside a tool call: background long runs
-  via `run_in_background` with a log redirect and wake on ITS exit, never a per-line watcher (`tail -F`).
+  via `run_in_background` with a log redirect and wake on ITS exit, never a per-line `tail -F` or `Monitor`.
   A turn ended with nothing in the background is final: a lane's last
   message is its push or a blocker, never "waiting", leaving nothing
   there, CI watchers included: the parent's integ takes that tree (#5114).

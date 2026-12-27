@@ -6,10 +6,11 @@
 
 - **After round two, name what the rounds share**, take the narrow fix,
   FILE the structural one, across PRs too (#3979); ask for it first.
-- **A cascade stops when the artifact CLAIMS LESS** — two rounds running with a
+- **A cascade stops when the artifact CLAIMS LESS** — two rounds each with a
   NEW blocker in one mechanism: stop patching, question its SHAPE, tally by
-  PART, and offer (`AskUserQuestion`) that part's DELETION or a FAIL-CLOSED
-  refusal (#9417), pre-flight for a shape CFn refuses (#5614).
+  PART, offer (`AskUserQuestion`) its DELETION or a FAIL-CLOSED refusal
+  (#9417). If that code serves a shape CFn refuses, refuse it pre-flight,
+  unasked (#5614).
 
 ### 8-b. Integ ordering vs review rounds and rebases
 
@@ -26,7 +27,7 @@ ledger row (`/run-integ` step 11, #5795),
 and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
 (§8-d says when it follows instead) → rebase (#5475) → FULL suite (rx before the push, else
-the PR's CI), whose file-reading fences (the 1000-line cap) `--changed` skips (#7481) → integ → marker.
+the PR's CI), whose file-reading fences `--changed` skips (#7481) → integ → marker.
 An integ whose ledger row this PR commits need not wait for that CI: the row's
 push re-runs it, so wait once, on that head.
 A UNIT-test-only fix round may overlap an integ in the integ's tree; a `src/**`
