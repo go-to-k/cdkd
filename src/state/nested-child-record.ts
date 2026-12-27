@@ -7,18 +7,41 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
 /**
  * Record-only key of a nested stack's row: the child's record holds work its row does not show, so
- * the next deploy runs the child, and the record of that run drops the key.
+ * the next deploy runs the child. Never a property change: compare rows without it.
  */
 export const CHILD_RECORD_CHANGED_KEY = 'cdkd:ChildRecordChanged';
 
-export function withChildRecordChanged(row: ResourceState): ResourceState {
+/** `true`: a command changed the record. `unsettled`: a deploy left values in it to send again. */
+export type ChildRecordMark = true | 'unsettled';
+
+export function withChildRecordChanged(
+  row: ResourceState,
+  mark: ChildRecordMark = true
+): ResourceState {
+  if (row.properties?.[CHILD_RECORD_CHANGED_KEY] === true) return row;
   return {
     ...row,
     properties: carryRedactionMarks(row.properties, {
       ...row.properties,
-      [CHILD_RECORD_CHANGED_KEY]: true,
+      [CHILD_RECORD_CHANGED_KEY]: mark,
     }),
   };
+}
+
+export function withoutChildRecordMark<T extends Record<string, unknown> | undefined>(bag: T): T {
+  if (bag === undefined || bag === null || !hasOwnKey(bag, CHILD_RECORD_CHANGED_KEY)) return bag;
+  const { [CHILD_RECORD_CHANGED_KEY]: _mark, ...rest } = bag;
+  return carryRedactionMarks(bag, rest) as T;
+}
+
+/**
+ * For a reverted row. A command's mark outlives the revert, which cannot undo that command; an
+ * `unsettled` one is judged again from the child's record.
+ */
+export function keepingCommandMark(live: ResourceState, restored: ResourceState): ResourceState {
+  return live.properties?.[CHILD_RECORD_CHANGED_KEY] === true
+    ? withChildRecordChanged(restored)
+    : restored;
 }
 
 export function isMarkedChildRow(row: Pick<ResourceState, 'properties'>): boolean {

@@ -20,7 +20,7 @@ import {
   displayStackName,
   safeMsg,
 } from '../../../utils/display-safe.js';
-import { recordWithPendingChildDeletes } from './shared.js';
+import { recordWithChildLeftovers } from './shared.js';
 import { recordHoldsUnsentWork } from '../../../state/nested-child-record.js';
 import { withKeptChildGuard } from './kept-child-create.js';
 
@@ -110,7 +110,11 @@ export async function create(
     const pendingRecord =
       context?.replayingState === true
         ? undefined
-        : recordWithPendingChildDeletes(properties, pendingChildDeletes);
+        : recordWithChildLeftovers(
+            properties,
+            pendingChildDeletes,
+            childOutputs.holdsUnsentWork
+          );
 
     return {
       physicalId,
@@ -179,9 +183,12 @@ export async function update(
     grandchildTemplates,
     properties['Tags']
   );
-  const pendingRecord = recordWithPendingChildDeletes(properties, pendingChildDeletes);
-
   const updatedOutputs = await this.readChildOutputsAsAttributes(ctx, childStackName, childRegion);
+  const pendingRecord = recordWithChildLeftovers(
+    properties,
+    pendingChildDeletes,
+    updatedOutputs.holdsUnsentWork
+  );
 
   return {
     physicalId,
@@ -236,12 +243,10 @@ export async function revertFromChildJournal(
       reason: `nested stack ${plainOrDescribed(childStackName, 'stack name')} skipped ${warnings} operation(s) of its revert`,
     };
   }
-  const child = await ctx.stateBackend.getState(childStackName, ctx.parentRegion, {
-    readOnly: true,
-  });
-  return {
-    physicalId,
-    wasReplaced: false,
-    ...(recordHoldsUnsentWork(child?.state) && { childHoldsUnsentWork: true }),
-  };
+  // The revert is done: a failed read must not report it failed, so it only runs the child again.
+  const unsent = await ctx.stateBackend
+    .getState(childStackName, ctx.parentRegion, { readOnly: true })
+    .then((child) => recordHoldsUnsentWork(child?.state))
+    .catch(() => true);
+  return { physicalId, wasReplaced: false, ...(unsent && { childHoldsUnsentWork: true }) };
 }

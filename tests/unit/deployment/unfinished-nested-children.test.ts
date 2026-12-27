@@ -626,7 +626,6 @@ describe('unfinishedNestedChildren', () => {
         if (segments instanceof Error) throw segments;
         return { segments } as never;
       },
-      loadState: async () => ({ resources: {} }),
     });
     expect([...found]).toEqual(c.unfinished ? ['Child'] : []);
     expect(reads).toHaveLength(c.reads ?? 1);

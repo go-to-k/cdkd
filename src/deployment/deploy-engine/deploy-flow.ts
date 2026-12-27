@@ -440,8 +440,6 @@ export async function doDeployWithPrefetch(
         stackName,
         region: engine.stackRegion,
         loadJournal: (name, region) => engine.stateBackend.loadRollbackJournal(name, region),
-        loadState: async (name, region) =>
-          (await engine.stateBackend.getState(name, region))?.state,
       }),
       nestedOutsideReadRowsOf(engine, {
         template: effectiveTemplate,

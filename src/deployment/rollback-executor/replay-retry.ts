@@ -408,7 +408,7 @@ function recordAfterRollbackUpdateUnsettled(
   onDiffering: ((attribute: string) => void) | undefined
 ): ResourceState {
   if (result === undefined) return restored;
-  if (result.childHoldsUnsentWork === true) return withChildRecordChanged(restored);
+  if (result.childHoldsUnsentWork === true) return withChildRecordChanged(restored, 'unsettled');
   const returned = result.attributes;
   const replacedId =
     result.wasReplaced && typeof result.physicalId === 'string' && result.physicalId !== ''

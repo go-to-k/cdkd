@@ -243,7 +243,7 @@ export function renderChangeLines(
         }
         if (change.nestedChildUnfinished === true) {
           logFn(
-            '      - [nested stack deployed again: an earlier deploy left its update unfinished]'
+            '      - [nested stack deployed again: an earlier deploy left its update unfinished, or its own record changed since]'
           );
         } else if (change.nestedChildSsmKey === true) {
           logFn(

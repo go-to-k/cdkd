@@ -298,8 +298,6 @@ export async function buildDiffTree(args: {
           region,
           loadJournal: async (name, childRegion) =>
             await stateBackend.loadRollbackJournal(name, childRegion),
-          loadState: async (name, childRegion) =>
-            (await stateBackend.getState(name, childRegion))?.state,
         });
   const nestedSsmCheck =
     ssmNameHeal === 'pending'

@@ -80,6 +80,7 @@ import {
 } from '../../../provisioning/write-only-properties.js';
 import { reportAwsEmulatorRegistryMiss } from '../../../provisioning/describe-type.js';
 import { finishRevertRun } from './revert-summary.js';
+import { recordHoldsUnsentWork } from '../../../state/nested-child-record.js';
 import { markNestedRowsForNextDeploy } from '../nested-child-record-mark.js';
 import { deletedReferenceRefusals, revertTemplatePaths } from './revert-deleted-refs.js';
 import {
@@ -90,20 +91,7 @@ import {
   revertCommandLine,
 } from './plan.js';
 
-type RevertArgs = Parameters<typeof revertReports> extends [unknown, ...infer Rest] ? Rest : never;
-
-export async function runRevert(...args: RevertArgs): Promise<false | void> {
-  const saved: StackDriftReport[] = [];
-  try {
-    return await revertReports(saved, ...args);
-  } finally {
-    // After every report: a parent of this run is saved with the ETag it was loaded with.
-    if (saved.length > 0) await markRevertedChildren(saved, ...args);
-  }
-}
-
-async function revertReports(
-  savedReports: StackDriftReport[],
+export async function runRevert(
   reports: StackDriftReport[],
   // Writes must use the stack's own region: an upsert in the wrong region creates an untracked
   // twin.
@@ -128,6 +116,7 @@ async function revertReports(
     statePrefix: stateConfig.prefix,
   };
 
+  const leftToDeploy: StackDriftReport[] = [];
   // Look up write-only names once, so the confirmed plan and the update read the same names.
   const unappliedRefusals = await refuseUnappliedMarkChanges(reports, regionScope);
   const writeOnlyResend = new Map<DriftedOutcome, readonly string[]>();
@@ -713,7 +702,7 @@ async function revertReports(
           // --all.
           try {
             await stateBackend.saveState(report.stackName, report.region, newState, saveOptions);
-            savedReports.push(report);
+            if (moves.size > 0 || recordHoldsUnsentWork(newState)) leftToDeploy.push(report);
             logger.info(
               `✓ State updated for ${report.stackName} (${report.region}): recorded ${recordedWhat}.`
             );
@@ -767,6 +756,9 @@ async function revertReports(
     });
   }
 
+  // After every report: a parent of this run is saved with the ETag it was loaded with.
+  await markRevertedChildren(leftToDeploy, stateBackend, stateConfig, awsClients);
+
   let totalNotApplied = 0;
   let totalWithheld = 0;
   let totalUnverified = 0;
@@ -802,8 +794,11 @@ const revertLockOwner = (): string =>
 
 async function markRevertedChildren(
   saved: readonly StackDriftReport[],
-  ...[, , stateBackend, stateConfig, awsClients]: RevertArgs
+  stateBackend: S3StateBackend,
+  stateConfig: { bucket: string; prefix: string },
+  awsClients: AwsClients
 ): Promise<void> {
+  if (saved.length === 0) return;
   const logger = getLogger();
   const lockManager = new LockManager(awsClients.s3, stateConfig);
   for (const { stackName, region } of saved) {
@@ -821,7 +816,7 @@ async function markRevertedChildren(
     }
     if (failure === undefined) continue;
     logger.warn(
-      safeMsg`${stackName} (${region}): could not note in the parent stack that this nested stack was reverted: ` +
+      safeMsg`${stackName} (${region}): could not note in the parent stack that this nested stack has a value to send again: ` +
         `${failure}. The next deploy may skip it; re-run ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} if it still shows drift.`
     );
   }

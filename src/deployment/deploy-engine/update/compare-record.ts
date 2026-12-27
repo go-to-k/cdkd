@@ -64,6 +64,7 @@ import {
   provesEchoChangeAt,
 } from '../noecho.js';
 import { unsettledPropertiesOf } from '../../../state/unsettled-properties.js';
+import { withoutChildRecordMark } from '../../../state/nested-child-record.js';
 import {
   scalarLeavesOf,
   recordPreviousNoEchoLeaves,
@@ -276,7 +277,7 @@ export async function compareWithRecord(
   const allowedForRecord = allowedSdkUnwired ?? new Set<string>();
   const createOnlyEvidence = acceptedCreateOnlyDropsOf(currentResource);
   const currentPropsConverted = (
-    await convertScalars(resourceType, currentProps, {
+    await convertScalars(resourceType, withoutChildRecordMark(currentProps), {
       secretCorpora: deploySecretCorpora(engine, updateSecrets),
     })
   ).properties;

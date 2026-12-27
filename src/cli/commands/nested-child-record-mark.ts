@@ -15,25 +15,34 @@ export interface ParentRowMarkDeps {
 /**
  * Marks the row of nested stack `stackName` in its parent, and each ancestor's row above it, so the
  * next deploy runs it although nothing else in the row changed. Answers the ancestor whose lock
- * another run holds, and stops there.
+ * another run holds, having written nothing.
  */
 export async function markNestedRowsForNextDeploy(
   stackName: string,
   region: string,
   deps: ParentRowMarkDeps
 ): Promise<{ lockedBy?: string }> {
+  const rows: Array<{ parent: string; logicalId: string }> = [];
   for (
     let parts = nestedRecordParts(stackName);
     parts !== undefined;
     parts = nestedRecordParts(parts.parentRecordName)
   ) {
-    const { parentRecordName: parent, logicalId } = parts;
-    if (!(await deps.lockManager.acquireLock(parent, region, deps.owner, deps.operation))) {
-      return { lockedBy: parent };
+    rows.push({ parent: parts.parentRecordName, logicalId: parts.logicalId });
+  }
+  const held: string[] = [];
+  try {
+    for (const { parent } of rows) {
+      if (!(await deps.lockManager.acquireLock(parent, region, deps.owner, deps.operation))) {
+        return { lockedBy: parent };
+      }
+      held.push(parent);
     }
-    try {
-      if (!(await markRow(parent, region, logicalId, deps.stateBackend))) return {};
-    } finally {
+    for (const { parent, logicalId } of rows) {
+      if (!(await markRow(parent, region, logicalId, deps.stateBackend))) break;
+    }
+  } finally {
+    for (const parent of held) {
       await deps.lockManager.releaseLock(parent, region).catch(() => undefined);
     }
   }
@@ -54,12 +63,13 @@ async function markRow(
   const row = resources[logicalId];
   if (row?.resourceType !== NESTED_STACK_TYPE || typeof row.properties !== 'object') return false;
   if (isMarkedChildRow(row)) return true;
+  const { skippedOutputs: _dropped, ...carried } = loaded.state;
   const marked = { ...resources };
   defineOwnKey(marked, logicalId, withChildRecordChanged(row));
   await stateBackend.saveState(
     parent,
     region,
-    { ...loaded.state, resources: marked, lastModified: Date.now() },
+    { ...carried, resources: marked, lastModified: Date.now() },
     { expectedEtag: loaded.etag, ...(loaded.migrationPending && { migrateLegacy: true }) }
   );
   return true;
