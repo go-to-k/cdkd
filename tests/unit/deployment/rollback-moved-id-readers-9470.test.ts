@@ -8,7 +8,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   replayRollback,
+  replayFailedOperations,
   type CompletedOperation,
+  type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import {
@@ -246,6 +248,29 @@ describe('the moved-id cleanup keeps an id a live resource still reads (#9470)',
     await replay([movedOp], state, { host });
     expect(deletedMovedId()).toBe(false);
     expect(keptWarning('N')).toBe(true);
+  });
+
+  it("a failed op's revert keeps the id a listed copy names, through its own queue", async () => {
+    const failed: FailedOperation = {
+      logicalId: 'Res',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'name-2',
+      previousState: record('name-2', OLD_PROPS),
+    };
+    const listed: SupersededResourceRecord = {
+      logicalId: 'M',
+      supersededAt: 1,
+      state: reader('name-2', { physicalId: '/app/m-old' }),
+    };
+    const host: Pick<StackState, 'supersededResources'> = { supersededResources: [listed] };
+    const state = { Res: record('name-2', NEW_PROPS) };
+    await replayFailedOperations([failed], state, 'S', ctx, segmentCleanupOptions(false, host));
+    expect(calls).toContain('update Res name-2');
+    expect(state.Res.physicalId).toBe('name-1');
+    expect(deletedMovedId()).toBe(false);
+    expect(keptWarning('M')).toBe(true);
   });
 
   it('names the id untracked when it cannot be listed', async () => {
