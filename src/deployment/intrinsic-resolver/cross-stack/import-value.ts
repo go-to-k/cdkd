@@ -120,6 +120,7 @@ export async function resolveImportValue(
         `Fn::ImportValue ${quotedRender(displayLeaf(resolver, exportName, context), "'")} (producer ${displayLeaf(resolver, entry.producerStack, context)} / ${displayLeaf(resolver, entry.producerRegion, context)})`,
         sourceKey,
         {
+          kind: 'Fn::ImportValue',
           stackName: entry.producerStack,
           region: entry.producerRegion,
           outputKey: exportName,
@@ -259,6 +260,7 @@ export async function resolveImportValue(
       `Fn::ImportValue ${quotedRender(displayLeaf(resolver, exportName, context), "'")} (producer ${displayLeaf(resolver, found.refStack, context)} / ${displayLeaf(resolver, found.lookupRegion, context)})`,
       sourceKey,
       {
+        kind: 'Fn::ImportValue',
         stackName: found.refStack,
         region: found.lookupRegion,
         outputKey: exportName,

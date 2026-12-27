@@ -54,6 +54,7 @@ export async function reresolveCrossStackValue(
   origin: string,
   sourceKey: string | undefined,
   producerOutput?: {
+    kind: 'Fn::ImportValue' | 'Fn::GetStackOutput';
     stackName: string;
     region: string;
     outputKey: string;
@@ -104,10 +105,7 @@ export async function reresolveCrossStackValue(
     const reads = context.subFloorNoEchoReads;
     const recorded =
       recovered !== undefined &&
-      (sourceKey !== undefined
-        ? noteSubFloorNoEchoRead(reads, sourceKey)
-        : noteSubFloorNoEchoRead(reads, subFloorComputedReadKey('Fn::ImportValue')) &&
-          noteSubFloorNoEchoRead(reads, subFloorComputedReadKey('Fn::GetStackOutput')));
+      noteSubFloorNoEchoRead(reads, sourceKey ?? subFloorComputedReadKey(producerOutput!.kind));
     // One no needle can find is served only where its read is recorded.
     const positioned = recovered === undefined || recorded || unfound.length === 0;
     if (!positioned) {

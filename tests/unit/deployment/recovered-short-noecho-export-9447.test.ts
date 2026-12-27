@@ -94,7 +94,7 @@ function producerState(): StackState {
     stackName: PRODUCER,
     region: REGION,
     resources: {},
-    outputs: { [OUTPUT]: '***', [EXPORT]: '***' },
+    outputs: { [OUTPUT]: '***', [EXPORT]: '***', PlainOut9447: 'public-value-9447' },
     exportNames: [EXPORT],
     lastModified: 0,
   };
@@ -317,6 +317,17 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
             Value: { 'Fn::Select': [1, { 'Fn::Split': ['||', computed] }] },
           },
         },
+        // A computed read of the OTHER kind, of a public output: never positioned by this one.
+        OtherKind: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: {
+            Name: '/c/other',
+            Type: 'String',
+            Value: {
+              'Fn::GetStackOutput': { StackName: { 'Fn::Sub': PRODUCER }, OutputName: 'PlainOut9447' },
+            },
+          },
+        },
       },
     } as CloudFormationTemplate;
 
@@ -324,16 +335,18 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
 
     expect(sentValue('Computed')).toBe('K');
     const saves = stateBackend.saveState.mock.calls.filter((call) => call[0] === CONSUMER);
-    expect((saves.at(-1)![2] as StackState).resources['Computed']!.properties['Value']).toBe('***');
+    const saved = saves.at(-1)![2] as StackState;
+    expect(saved.resources['Computed']!.properties['Value']).toBe('***');
+    expect(saved.resources['OtherKind']!.properties['Value']).toBe('public-value-9447');
   });
 
-  it('a declared attribute: a value equal to the stack name, and a split piece of a long one, are positioned', async () => {
+  it('a declared attribute equal to the stack name is positioned', async () => {
     provider.create.mockImplementation((logicalId: string) =>
       Promise.resolve(
         logicalId === 'Cr'
           ? {
               physicalId: 'Cr-phys',
-              attributes: { Short: 'QZ', Long: 'QZXWV||K' },
+              attributes: { Short: 'QZ' },
               noEchoAttributes: true,
             }
           : { physicalId: `${logicalId}-phys`, attributes: {} }
@@ -350,25 +363,15 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
             Value: { 'Fn::Join': ['', ['u:', { 'Fn::GetAtt': ['Cr', 'Short'] }, '@h']] },
           },
         },
-        Piece: {
-          Type: 'AWS::SSM::Parameter',
-          Properties: {
-            Name: '/c/piece',
-            Type: 'String',
-            Value: { 'Fn::Select': [1, { 'Fn::Split': ['||', { 'Fn::GetAtt': ['Cr', 'Long'] }] }] },
-          },
-        },
       },
     } as CloudFormationTemplate;
 
     await makeEngine().deploy('QZ', template);
 
     expect(sentValue('Named')).toBe('u:QZ@h');
-    expect(sentValue('Piece')).toBe('K');
     const saves = stateBackend.saveState.mock.calls.filter((call) => call[0] === 'QZ');
     const saved = saves.at(-1)![2] as StackState;
     expect(saved.resources['Named']!.properties['Value']).toBe('***');
-    expect(saved.resources['Piece']!.properties['Value']).toBe('***');
     expect(logLines.filter((line) => line.includes('u:QZ@h'))).toEqual([]);
   });
 

@@ -169,16 +169,6 @@ export function noEchoCoordinatesOf(
     getAttReadsNoEcho(node['Fn::GetAtt'], sources);
   const maskedAttribute = (node: unknown, masked: unknown): boolean =>
     carriesSecretMask(masked) && readsNoEchoSource(node, { ...sources, parameters: new Set() });
-  // A split piece of a NoEcho attribute is short often enough that no needle finds it.
-  const attributesOnly: NoEchoPositionSources = { ...sources, parameters: new Set() };
-  const splitsNoEchoAttribute = (node: unknown): boolean => {
-    if (Array.isArray(node)) return node.some(splitsNoEchoAttribute);
-    if (!isPlainObject(node)) return false;
-    if (intrinsicKeyOf(node) === 'Fn::Split') {
-      return readsNoEchoSource(node['Fn::Split'], attributesOnly);
-    }
-    return Object.values(node).some(splitsNoEchoAttribute);
-  };
   const embedsMasked = (node: unknown, masked: unknown): boolean =>
     masked !== undefined && isWhollyMask(masked) && readsNoEchoSource(node, sources);
   const pushIfReads = (
@@ -293,13 +283,7 @@ export function noEchoCoordinatesOf(
         }
         return;
       }
-      pushIfReads(
-        path,
-        source,
-        readsNoEchoSource(record, parametersOnly) ||
-          (sources.attributeIsNoEcho !== undefined && splitsNoEchoAttribute(record)),
-        masked
-      );
+      pushIfReads(path, source, readsNoEchoSource(record, parametersOnly), masked);
     } finally {
       ancestors.delete(source);
     }

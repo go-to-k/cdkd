@@ -1443,8 +1443,7 @@ count as a change for `--fail`.
   value of 4 or more characters is stored as `***` wherever it lands. A leaf
   reading such a value through a declared attribute or a nested stack's
   recovered output, and a leaf reading any in-run recovered `Fn::ImportValue`
-  or `Fn::GetStackOutput` (its `Fn::Split` pieces included), or an
-  `Fn::Split` piece of a declared attribute, is positioned
+  or `Fn::GetStackOutput` (its `Fn::Split` pieces included), is positioned
   wherever the read is embedded (`subFloorNoEchoReads`, #9447), and its key is
   re-checked on the next deploy rather than skipped as `***` equal to `***`.
 - A record the template no longer names (as the same logical id and type),
