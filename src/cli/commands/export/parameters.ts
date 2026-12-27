@@ -26,6 +26,11 @@ import { type CdkdStateStackTree, quotedOrNotShown, recordValueOrNotShown } from
 import { flattenCdkdStateTreeRootFirst } from './stack-tree.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { stackNameResolverFor } from '../../../state/nested-stack-name.js';
+import {
+  conditionDefinitionsReadByRow,
+  rowConditionVerdicts,
+  rowParametersBlock,
+} from './row-conditions.js';
 
 export function parseParameterOverrides(tokens: string[] | undefined): Record<string, string> {
   const map: Record<string, string> = {};
@@ -169,7 +174,7 @@ export function extractChildImportParameters(
   return { params: out, intrinsicSkipped };
 }
 
-/** The resolver would take an unknown condition's FALSE branch: a guess. */
+/** The resolver would take an unknown condition's FALSE branch: a guess. Follows taken branches. */
 function readsUnknownCondition(
   node: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined,
@@ -188,6 +193,7 @@ function readsUnknownCondition(
       ) {
         return true;
       }
+      return readsUnknownCondition(conditions[name] ? inner[1] : inner[2], conditions, depth + 1);
     }
     return readsUnknownCondition(inner, conditions, depth + 1);
   });
@@ -228,6 +234,10 @@ export async function resolveChildImportParameters(
   const stillSkipped: string[] = [];
   for (const key of base.intrinsicSkipped) {
     const intrinsicValue = rawParams[key];
+    if (readsUnknownCondition(intrinsicValue, conditions, 0)) {
+      stillSkipped.push(key);
+      continue;
+    }
     let result: unknown;
     try {
       result = await resolver.resolve(intrinsicValue, parentResolverContext);
@@ -291,14 +301,11 @@ function childRowMentionsParameter(
   childLogicalId: string,
   name: string
 ): boolean {
-  const resources = parentTemplate['Resources'];
-  if (!resources || typeof resources !== 'object' || Array.isArray(resources)) return false;
-  if (!Object.hasOwn(resources, childLogicalId)) return false;
-  const row = (resources as Record<string, unknown>)[childLogicalId];
-  const props =
-    row && typeof row === 'object' ? (row as { Properties?: unknown }).Properties : undefined;
-  const rawParams =
-    props && typeof props === 'object' ? (props as { Parameters?: unknown }).Parameters : undefined;
+  // The conditions the row reads too: the deploy evaluated them on the parameter's value.
+  const read = [
+    rowParametersBlock(parentTemplate, childLogicalId),
+    ...conditionDefinitionsReadByRow(parentTemplate, childLogicalId),
+  ];
   const subRef = '$' + '{' + name;
   const walk = (v: unknown): boolean => {
     if (typeof v === 'string')
@@ -307,7 +314,7 @@ function childRowMentionsParameter(
     if (v && typeof v === 'object') return Object.values(v as Record<string, unknown>).some(walk);
     return false;
   };
-  return walk(rawParams);
+  return walk(read);
 }
 
 export class SsmChildParameterRefusalError extends Error {
@@ -470,6 +477,13 @@ export async function buildResolvedParametersPerStack(args: {
       stackIdOverride: () => parentNode.state?.signalReceiverStackId,
       ...(args.stateBackend && { stateBackend: args.stateBackend }),
     };
+    const conditions = await rowConditionVerdicts({
+      template: parentNode.template,
+      logicalId: parentLogicalId,
+      context: parentResolverContext,
+      resolver: args.resolver,
+    });
+    if (conditions !== undefined) parentResolverContext.conditions = conditions;
     const { params, intrinsicSkipped } = await resolveChildImportParameters(
       parentNode.template,
       parentResolverContext,
