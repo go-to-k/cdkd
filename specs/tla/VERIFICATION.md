@@ -29,6 +29,7 @@ not a property-based test.)
 | `create-slot/` | `tests/unit/provisioning/create-slot-9005-pbt.test.ts` | (in the test) | — | — |
 | `export-index-removal/` | `tests/unit/state/export-index-removal-9202-pbt.test.ts` | (in the test) | — | — |
 | `events-index/` | `tests/unit/state/events-index-9293-pbt.test.ts` | (in the test) | — | — |
+| `late-supplier/` | `tests/unit/analyzer/moved-attr-reader-edges-9507-pbt.test.ts` | (in the test) | — | — |
 | `in-run-consumer-order/` | `tests/unit/cli/deploy-in-run-consumer-ordering-9250.test.ts` (exhaustive), `tests/unit/cli/deploy-consumer-cleanup-hold-7012.test.ts` (the hold) | (in the test) | — | — |
 
 Notes on the map:
