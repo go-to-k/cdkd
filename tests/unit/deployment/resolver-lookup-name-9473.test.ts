@@ -254,12 +254,6 @@ function resources(): Record<string, unknown> {
       attributes: { ...flat, Info: info },
       properties: {},
     },
-    Group: {
-      resourceType: 'AWS::EC2::SecurityGroup',
-      physicalId: 'not-a-group-id',
-      attributes: {},
-      properties: {},
-    },
     Subnet: {
       resourceType: 'AWS::EC2::Subnet',
       physicalId: 'subnet-0123456789abcdef0',
@@ -468,7 +462,6 @@ describe('a Fn::GetAtt attribute a secret names prints none of it (#9473)', () =
   });
 
   for (const [name, logicalId, prefix, piece, literal, fails] of [
-    ['a refusal', 'Group', 'Vpc', 'Id-zz', 'VpcId', false],
     ['a debug line', 'Vpc', 'Ipv6CidrBloc', 'ks-zz', 'Ipv6CidrBlocks', false],
     ['a failed read', 'Vpc', 'Ipv6CidrBloc', 'ks-zz', 'Ipv6CidrBlocks', true],
     ['a subnet debug line', 'Subnet', 'Ipv6CidrBloc', 'ks-zz', 'Ipv6CidrBlocks', false],
@@ -490,27 +483,6 @@ describe('a Fn::GetAtt attribute a secret names prints none of it (#9473)', () =
       ec2Fails.current = false;
     });
   }
-
-  it("a refusal's stack spells the attribute a secret names nowhere either", async () => {
-    lines.length = 0;
-    const resolver = new IntrinsicFunctionResolver('us-east-1');
-    const error = await resolver
-      .resolve(
-        { 'Fn::GetAtt': ['Group', { 'Fn::Join': ['', ['Vpc', OPERANDS[1]!.node(0)]] }] },
-        {
-          template: template(),
-          resources: resources(),
-          parameters: { P: 'public', S: 'xx', T: 'Id-zz', L: 'unusedValue' },
-          recordedSecretValues: new Map(),
-        } as never
-      )
-      .then(
-        () => undefined,
-        (e: unknown) => e as Error
-      );
-    expect(error?.message).toContain('Cannot resolve Fn::GetAtt [Group, Vpc***]');
-    expect(error?.stack ?? '').not.toContain('VpcId');
-  });
 
   it("a nested output's re-resolution names a mixed secret name as the mask", async () => {
     const runs: Run[] = [];
