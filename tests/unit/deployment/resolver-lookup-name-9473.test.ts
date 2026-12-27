@@ -526,6 +526,24 @@ describe('a Fn::GetAtt attribute a secret names prints none of it (#9473)', () =
     expectIndistinguishable(runs, 'nested stack Grand ***');
   });
 
+  for (const [shape, values] of [
+    ['a character of the refusal', ['e', 'o']],
+    ['a word of the refusal', ['not', 'for']],
+  ] as const) {
+    it(`a refusal whose prose holds ${shape} a short NoEcho name spells is told apart by nothing`, async () => {
+      const runs: Run[] = [];
+      for (const value of values) {
+        const result = await run('property', { S: value, T: 'xx-yy', L: 'unusedValue' }, {
+          'Fn::GetAtt': ['Gone', { Ref: 'S' }],
+        });
+        expect(result.error).toBeDefined();
+        runs.push(result);
+      }
+      expectIndistinguishable(runs, 'Fn::GetAtt');
+      expect(runs[0]!.error).not.toMatch(/\*\*\*[a-z]|[a-z]\*\*\*/);
+    });
+  }
+
   it("a name mixing a short NoEcho value with a dynamic reference prints neither as the reference's twin", async () => {
     const runs: Run[] = [];
     for (const value of ['AB', 'CD']) {

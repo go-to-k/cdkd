@@ -140,7 +140,7 @@ export async function resolveGetAtt(
       return await withMaskedLookupName(name, shown, () =>
         resolveNamedGetAtt(resolver, getAtt, logicalId, name, context)
       ).catch((error: unknown) => {
-        throw maskNameInError(error, name, shown);
+        throw maskNameInError(resolver, error, logicalId, name, shown, context);
       });
     }
   } else {
@@ -432,12 +432,25 @@ async function resolveNamedGetAtt(
   return value;
 }
 
-/** A branch keyed on one attribute spells it as a literal in its refusal's prose. */
-function maskNameInError(error: unknown, name: string, shown: string): unknown {
+/**
+ * A branch keyed on one attribute spells it as a literal in its refusal's prose. Withheld whole:
+ * masking the word in known prose would place a short secret by what is left around it.
+ */
+function maskNameInError(
+  resolver: IntrinsicFunctionResolver,
+  error: unknown,
+  logicalId: string,
+  name: string,
+  shown: string,
+  context: ResolverContext
+): unknown {
   if (!(error instanceof Error) || name === '') return error;
-  const spelled = new RegExp(escapeRegExp(name), 'g');
-  error.message = error.message.replace(spelled, () => shown);
-  if (error.stack !== undefined) error.stack = error.stack.replace(spelled, () => shown);
+  const spelled = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`);
+  if (!spelled.test(error.message) && !spelled.test(error.stack ?? '')) return error;
+  error.message =
+    `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${shown}]: ` +
+    `the refusal's text is withheld because it spells the attribute name a secret chose`;
+  error.stack = `${error.name}: ${error.message}`;
   return error;
 }
 

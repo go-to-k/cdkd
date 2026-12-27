@@ -792,9 +792,10 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
           },
         })
       );
-      expect(message).toMatch(/^Cannot resolve Fn::GetAtt \[Proxy, Vpc\*\*\*\] for AWS::RDS::DBProxy: /);
-      // The refusal's own prose says `VpcId`; the attribute it names must not.
-      expect(message).not.toContain('[Proxy, VpcId]');
+      // The refusal's own prose says `VpcId`, so its text is withheld (go-to-k/cdkd#9473).
+      expect(message).toBe(
+        "Cannot resolve Fn::GetAtt [Proxy, Vpc***]: the refusal's text is withheld because it spells the attribute name a secret chose"
+      );
     });
   });
 

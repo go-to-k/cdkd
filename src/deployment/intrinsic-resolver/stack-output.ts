@@ -128,9 +128,10 @@ export async function resolveGetStackOutput(
     }
     region = requestedRegion;
     const regionText = regionLogText(resolver, resolvedRegion, context);
+    // allow-raw-region-compare: did the log text alter this value, not a region equality.
+    const untwinned = regionText === requestedRegion;
     // A re-resolution's origin prints it outside this frame: a tainted region prints as the mask.
-    loggedRegionText =
-      masked && (!twinSafe || regionText === requestedRegion) ? SECRET_MASK : regionText;
+    loggedRegionText = masked && (!twinSafe || untwinned) ? SECRET_MASK : regionText;
   }
 
   let roleArn: string | undefined;
