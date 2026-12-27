@@ -327,7 +327,7 @@ eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e3
 export	2026-12-27T05:21:37Z	PASS	862	verify.sh	PR 9463 at 62b4cf651: rc ok, orph clean, us-east-1 own bucket (us-west-1 has no CDK bootstrap for the IMPORT)
 export-common-shapes	2026-12-25T05:14:39Z	PASS	323	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
-export-nested-stack	2026-12-26T02:47:54Z	PASS	301	verify.sh	rc ok, orph clean
+export-nested-stack	2026-12-27T09:24:09Z	PASS	311	verify.sh	PR 9475 at 5a9f15e7e (before a move-only fix): rc ok, orph clean, us-east-1 own bucket
 export-stale-import	2026-12-24T22:49:04Z	PASS	536	verify.sh	PR 9192: rc ok, orph clean
 failed-update-accepted-write	2026-12-25T20:53:51Z	PASS	657	verify.sh	PR 9330 at 6be9fb7e7b: rc ok, orph clean
 fallback-recreate-children	2026-12-22T07:47:24Z	PASS	150	verify.sh	rc ok, orph clean
@@ -533,12 +533,12 @@ nested-cleanup-at-root	2026-12-24T12:00:05Z	PASS	285	verify.sh	PR #9136; rc ok, 
 nested-old-copy-retry	2026-12-23T18:09:38Z	PASS	199	verify.sh	rc ok, orph clean, own bucket (#9055)
 nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
 nested-retained-child	2026-12-25T04:59:16Z	PASS	210	verify.sh	rc ok, orph clean
-nested-stack	2026-12-27T05:36:48Z	PASS	61	verify.sh	PR 9463 at 501da566c (rebased on #9456): rc ok, orph clean, us-west-2 own bucket
+nested-stack	2026-12-27T09:28:15Z	PASS	80	verify.sh	PR 9475 at fc8471666: rc ok, orph clean, us-west-2 own bucket; CondChild arm; pre-fix RED at diff --fail on the unchanged tree
 nested-stack-3level	2026-12-26T04:10:34Z	PASS	521	verify.sh	PR 9361: rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
 nested-stack-rollback	2026-12-24T08:31:15Z	PASS	96	verify.sh	#9099/#9124: rc ok, orph clean
-nested-stack-secret	2026-12-27T05:40:03Z	PASS	256	verify.sh	PR 9463 at 501da566c (rebased on #9456): rc ok, orph clean, us-west-2 own bucket
+nested-stack-secret	2026-12-27T08:57:39Z	PASS	260	verify.sh	PR 9475 at 5a9f15e7e (before a move-only fix): rc ok, orph clean, us-west-2 own bucket
 nested-stack-transform	2026-12-23T18:19:29Z	PASS	160	verify.sh	#9050 shared diff walk, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)
 networkmanager-nat-gateway-removal	2026-12-23T21:04:35Z	PASS	1970	verify.sh	#9041 PR #9044, us-west-2; rc ok, orph clean; RED at the merge base (refused at plan)
@@ -552,7 +552,7 @@ no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean;
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-named-producer	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-noecho-parameter-masking	2026-12-27T08:07:54Z	PASS	1475	verify.sh	PR 9471 at c6f341631: rc ok, orph clean, us-west-2 own bucket; EmbedIn arm; pre-fix RED at the EmbedIn Ref line
+noecho-parameter-masking	2026-12-27T09:18:49Z	PASS	1530	verify.sh	PR 9475 at 5a9f15e7e (before a move-only fix): rc ok, orph clean, us-west-2 own bucket
 noecho-restapi-body-mac	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
 opaque-fresh-role	2026-12-23T13:58:46Z	PASS	105	verify.sh	#9025; rc 0, orph clean
@@ -699,7 +699,7 @@ schema-v6-to-v7-migration	2026-11-29T12:49:16Z	PASS	57	verify.sh	rc ok, orph cle
 schema-v7-to-v8-migration	2026-11-29T11:38:43Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 schema-v8-to-v9-migration	2026-12-26T09:30:10Z	PASS	156	verify.sh	rc ok, orph clean; #9249 run at 9833b57fd, us-east-2 own bucket
 schema-v9-to-v10-migration	2026-11-29T11:27:07Z	PASS	138	verify.sh	rc ok, orph clean; #7208 full sweep
-scrub-nested-child	2026-12-26T07:25:53Z	PASS	236	verify.sh	PR for #9366 on the 729518518 build: rc ok, orph clean
+scrub-nested-child	2026-12-27T09:29:11Z	PASS	136	verify.sh	PR 9475 at fc8471666: rc ok, orph clean, us-west-2 own bucket
 sdk-ccapi-crossref	2026-11-29T12:31:56Z	PASS	128	verify.sh	rc ok, orph clean; #7208 full sweep
 sdk-to-cc-autoroute	2026-12-16T20:47:27Z	PASS	301	verify.sh	rc ok, orph clean (PR #8478)
 sdk-to-cc-identifier	2026-11-29T12:56:28Z	PASS	52	verify.sh	rc ok, orph clean; #7208 full sweep
