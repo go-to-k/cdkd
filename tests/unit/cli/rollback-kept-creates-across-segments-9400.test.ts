@@ -341,6 +341,46 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(lines).not.toContain('Not rolling back this journal segment');
   });
 
+  it('--orphan of a reader of a failed CREATE refuses under --revert-failed: the failed-op pass holds nothing', async () => {
+    const failedA = {
+      logicalId: 'A',
+      changeType: 'CREATE',
+      resourceType: TYPE,
+      physicalId: 'a-new',
+    };
+    // S2 then updated T to read A; T's op is in this run, so `orphanReaders` maps T.
+    const updateT: RollbackJournalSegment = {
+      ...newer,
+      operations: [
+        {
+          logicalId: 'T',
+          changeType: 'UPDATE',
+          resourceType: TYPE,
+          provisionedBy: 'sdk',
+          physicalId: 't-new',
+          previousState: { ...rec('t-new'), properties: { DisplayName: 't-before' } },
+        },
+      ],
+    };
+    install(
+      [
+        {
+          timestamp: 1,
+          reason: 'no-rollback-failure',
+          initialDeploy: false,
+          operations: [],
+          failedOperations: [failedA] as RollbackJournalSegment['failedOperations'],
+        },
+        updateT,
+      ],
+      STACK
+    );
+    await runError(STACK, { revertFailed: true, orphan: ['T'] });
+    expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
+    expect(deleted()).not.toContain('a-new');
+    expect(touchedA()).toBe(false);
+  });
+
   it('--orphan of a reader whose op the run holds: neither the plan nor the run refuses', async () => {
     const tUpdate = {
       logicalId: 'T',

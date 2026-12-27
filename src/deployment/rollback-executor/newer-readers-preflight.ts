@@ -120,11 +120,10 @@ export function newerReaderHit(args: {
     if (act !== 'none') acting.set(id, acting.get(id) === 'change' ? 'change' : act);
   };
   for (const op of operations) note(op.logicalId, ACT[verdictOf(op)]);
+  // The failed-op pass takes no `--orphan` hold: its drop counts as a change, which none stops.
   for (const op of args.failedOperations) {
-    note(
-      op.logicalId,
-      ACT[classifyFailedOp(op, stateResources, args.failedOperations, args.moves)]
-    );
+    const act = ACT[classifyFailedOp(op, stateResources, args.failedOperations, args.moves)];
+    note(op.logicalId, act === 'drop' ? 'change' : act);
   }
   if (acting.size === 0) return undefined;
   // `orphanReaders` keeps a copy from being dropped, never from a change: an `--orphan` reader is
