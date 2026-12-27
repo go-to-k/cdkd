@@ -113,7 +113,7 @@ export async function runChildDeploy(
     childUnaddressed: undefined,
   };
 
-  // The bag names no NoEcho answer under the needle floor, so the child hides these by name.
+  // Searching the child's lines for the value misses one under the needle floor: hide by name.
   const hiddenParameters = new Set([
     ...(handedOnCutParameters(inheritedSecrets) ?? []),
     ...(passedNoEchoParametersOf(inheritedSecrets) ?? []),

@@ -600,7 +600,8 @@ pass "Phase 1: the 3-character recovery prints masked in its Fn::Join line"
 if ! grep -qF 'Resolved Ref to parameter: ParentCode resolved to ***' "${DEPLOY_LOG}"; then
   fail "Phase 1: no 'Resolved Ref to parameter: ParentCode resolved to ***' line — the child did not print the read of the short answer, or the wording drifted"
 fi
-if grep -E 'Resolved |Parameter ' "${DEPLOY_LOG}" | grep -qF "${SHORT_TOKEN}"; then
+# Never `grep -q` here: it stops the first grep, and pipefail then reads a match as none.
+if grep -E 'Resolved |Parameter ' "${DEPLOY_LOG}" | grep -F "${SHORT_TOKEN}" >/dev/null; then
   fail "Phase 1: a resolver line holds the 3-character NoEcho answer"
 fi
 pass "Phase 1: the child's reads of the 3-character answer print masked"

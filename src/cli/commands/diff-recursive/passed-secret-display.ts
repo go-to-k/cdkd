@@ -536,7 +536,7 @@ export function securityDiffWithPassedSecretWithheld(
 
 export const SECURITY_TABLE_WITHHELD =
   'IAM / security-group changes found; their table is withheld because this stack ' +
-  'reads a parameter passed with a secret dynamic reference (go-to-k/cdkd#7068).';
+  'reads a parameter whose passed value holds a secret (go-to-k/cdkd#7068).';
 
 export function maskPassedSecretReasons(
   reasons: string[],
