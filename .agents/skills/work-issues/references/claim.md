@@ -133,9 +133,8 @@ issue, now and again when the lane merges: what they must do — nothing, rebase
 regenerate generated files rather than hand-merge them, and who resolves a
 conflict in their logic (#5632).
 
-**Fix the classification lines in the claim's turn**: rewrite a
-legacy packed body to the four-line shape (§3), fill a missing `Severity`, fix
-what the evidence contradicts (`Notes` never enters a body).
+**Fix the classification lines in the claim's turn**: fill a missing
+`Severity`, fix what the evidence contradicts (`Notes` never enters a body).
 
 **Carry `--add-label` on that same `gh issue edit`** (`severity:<v>`,
 `effort:<v>`, plus `--remove-label` for the one superseded — else §3's query

@@ -7,8 +7,7 @@
 - **Weigh the PR against its issue before each fix round.** When the diff is
   out of proportion to how often users hit the case, or round three still finds
   regressions the PR itself made, cut it to the smallest fix that loses or
-  exposes nothing, or close it. Verification depth is owed to a fix worth
-  having; it does not make one worth having.
+  exposes nothing, or close it (closing comment: `triage.md` §3).
 - **A reviewer's finding passes hunt-bugs §6's three questions before the lane
   gets it.**
 - **After round two, name what the rounds share**, take the narrow fix,
