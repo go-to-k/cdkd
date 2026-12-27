@@ -24,9 +24,12 @@ export function noEchoParameterTextsOf(
     if (typeof leaf !== 'string' && typeof leaf !== 'number' && typeof leaf !== 'boolean') return;
     // Nested splits cut a piece again, so every piece is split by every delimiter.
     const pending = [String(leaf)];
+    // Per value: another value's equal text may have been cut by fewer delimiters.
+    const cut = new Set<string>();
     while (pending.length > 0) {
       const text = pending.pop()!;
-      if (texts.has(text)) continue;
+      if (cut.has(text)) continue;
+      cut.add(text);
       texts.add(text);
       for (const delimiter of delimiters) {
         if (delimiter !== '' && text.includes(delimiter)) pending.push(...text.split(delimiter));
