@@ -204,9 +204,10 @@ describe('an older segment that replays T again (#9400)', () => {
         ...(variant === 'skipped' && { targetSkip: 'absent-baseline' as const }),
       };
       cases++;
-      it(`refuses when its op only reverts T in place: T ${variant} by the newer segment, ${how} A`, async () => {
+      it(`runs when its op reverts T in place: T ${variant} by the newer segment, ${how} A`, async () => {
         const run = await runScenario({ ...base, olderTargetUpdate: true });
-        expectRefused(run);
+        expect(run.refusal).toBeUndefined();
+        expect(run.state['T']?.properties).toEqual({ DisplayName: 't-older' });
       });
       for (const mismatch of ['create', 'replace', 'stale'] as const) {
         cases++;

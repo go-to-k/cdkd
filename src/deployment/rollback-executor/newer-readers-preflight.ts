@@ -14,10 +14,14 @@ import type { CompletedOperation, FailedOperation } from './types.js';
 export const ROLLBACK_SEGMENT_READ_BY_NEWER = 'ROLLBACK_SEGMENT_READ_BY_NEWER';
 
 /**
- * Verdicts that leave the record as the older deploy left it, whatever runs before them. Not a
- * `revert`: a reader held behind it (#9401) can keep the record on the newer copy.
+ * Verdicts that leave the record as the older deploy left it. A `revert` does only while nothing
+ * it reads is under `--orphan`: a reader held behind an orphaned copy (#9401) keeps it as it is.
  */
-const OWNING_VERDICTS: ReadonlySet<string> = new Set(['restore-policies', 'skip-already-done']);
+const OWNING_VERDICTS: ReadonlySet<string> = new Set([
+  'revert',
+  'restore-policies',
+  'skip-already-done',
+]);
 
 /** Verdicts whose step deletes or replaces the record's copy. */
 const COPY_DELETING_VERDICTS: ReadonlySet<string> = new Set([
@@ -75,7 +79,15 @@ export function newerReaderHit(args: {
   const verdictOf = (op: CompletedOperation): string =>
     classifyRollbackOp(withRevisionReaderProperties(op, args.moves), stateResources, orphans, view);
   const owned = (id: string): boolean =>
-    operations.some((op) => op.logicalId === id && OWNING_VERDICTS.has(verdictOf(op)));
+    operations.some((op) => {
+      if (op.logicalId !== id) return false;
+      const verdict = verdictOf(op);
+      if (!OWNING_VERDICTS.has(verdict)) return false;
+      return (
+        verdict !== 'revert' ||
+        !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep))
+      );
+    });
   const deleting = new Set([
     ...operations
       .filter((op) => {

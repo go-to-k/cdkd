@@ -55,14 +55,15 @@ const hit = (
   state: Record<string, ResourceState>,
   newer: string[],
   failedOperations: FailedOperation[] = [],
-  moves: RevisionMoves = new Map()
+  moves: RevisionMoves = new Map(),
+  orphans: string[] = []
 ) =>
   newerReaderHit({
     operations,
     failedOperations,
     stateResources: state,
     newerIds: new Set(newer),
-    orphanLogicalIds: new Set(),
+    orphanLogicalIds: new Set(orphans),
     moves,
     listedCopies: () => [],
   });
@@ -166,30 +167,39 @@ describe('newerReaderHit: copy-deleting verdicts (#9400)', () => {
 describe('newerReaderHit: what owns a newer record (#9400)', () => {
   const state = { A: rec('a-new'), T: rec('t-new', ['A']) };
 
-  it('restore-policies and skip-already-done leave it as the older deploy left it', () => {
+  const revertT = (deps: string[]) =>
+    op('T', {
+      physicalId: 't-new',
+      previousState: rec('t-new', deps, { properties: { DisplayName: 't-before' } }),
+    });
+
+  it('a revert, restore-policies and skip-already-done leave it as the older deploy left it', () => {
     const sameT = op('T', { physicalId: 't-new', previousState: rec('t-new', ['A']) });
     const policiesT = op('T', {
       physicalId: 't-new',
       previousState: rec('t-new', ['A'], { deletionPolicy: 'Retain' }),
     });
-    for (const owner of [sameT, policiesT]) {
+    for (const owner of [revertT(['A']), sameT, policiesT]) {
       expect(hit([reverseA, owner], state, ['T'])).toBeUndefined();
     }
   });
 
-  it('a revert or a reversal of it does not: a held reader or the copy can keep it', () => {
-    const revertT = op('T', {
-      physicalId: 't-new',
-      previousState: rec('t-new', ['A'], { properties: { DisplayName: 't-before' } }),
+  it('not a revert reading an --orphan id: a reader held behind it keeps the newer copy', () => {
+    const withB = { ...state, B: rec('b-1') };
+    expect(hit([reverseA, revertT(['A', 'B'])], withB, ['T'], [], new Map(), ['B'])).toEqual({
+      reader: 'T',
+      target: 'A',
     });
+    expect(hit([reverseA, revertT(['A', 'B'])], withB, ['T'])).toBeUndefined();
+  });
+
+  it('not a reversal of it: its copy can be held', () => {
     const reverseT = op('T', {
       physicalId: 't-new',
       previousState: rec('t-old', ['A']),
       oldResourceRetained: false,
     });
-    for (const other of [revertT, reverseT]) {
-      expect(hit([reverseA, other], state, ['T'])).toEqual({ reader: 'T', target: 'A' });
-    }
+    expect(hit([reverseA, reverseT], state, ['T'])).toEqual({ reader: 'T', target: 'A' });
   });
 
   it('owns a record through the moves the run already noted', () => {

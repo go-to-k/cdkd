@@ -19,8 +19,9 @@
    drop of a segment writes its op ids onto the next older segment in the same
    journal write (shared.ts `carrySupersededIds`).  Before any op of a segment
    runs, the ids in that set still in state that no op of the segment leaves
-   as the older deploy left them (a restore-policies or already-done verdict;
-   not a revert, which a held reader can keep on the newer copy) are walked
+   as the older deploy left them (a revert, restore-policies or already-done
+   verdict; not a revert reading an --orphan id, which a held reader keeps on
+   the newer copy) are walked
    through their records' dependencies, continuing only through other such
    records; if an edge reaches an id this segment's rollback would delete or
    replace a copy of (verdicts read as the run reads them), the segment is

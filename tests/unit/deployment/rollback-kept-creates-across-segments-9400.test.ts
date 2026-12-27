@@ -121,8 +121,11 @@ describe('a segment whose newer records it owns, or which read nothing it delete
   const owned = (extra: Partial<Scenario>) =>
     runScenario(issue({ shape: 'settled', targetSkip: 'absent-baseline', ...extra }));
 
-  it('not a revert: a reader held behind it can keep T on the newer copy', async () => {
-    expectRefused(await owned({ olderTargetUpdate: true }), 'T', 'A');
+  it('revert: the older op reverts T in place', async () => {
+    const run = await owned({ olderTargetUpdate: true });
+    expect(run.refusal).toBeUndefined();
+    expect(run.state['T']?.properties).toEqual({ DisplayName: 't-older' });
+    expect(run.deleted).toContain('a-new');
   });
 
   it('skip-already-done: T already holds the older record', async () => {
