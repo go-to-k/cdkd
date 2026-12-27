@@ -142,7 +142,12 @@ import {
   judgeNestedPendingRecords,
 } from './guards.js';
 import { printRollbackPlanSegments } from './preview.js';
-import { setAsideSuperseded } from './superseded-segments.js';
+import { setAsideSuperseded, withoutPendingParentSegments } from './superseded-segments.js';
+import {
+  newerReaderHit,
+  newerReaderRefusal,
+} from '../../../deployment/rollback-executor/newer-readers-preflight.js';
+import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import {
   retryStateSaveOverOwnWrite,
   StateOverwriteRefusedError,
@@ -268,10 +273,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       ? await judgeNestedPendingRecords(setup, stackName, region, journal.segments)
       : 0;
     if (journal && orphanedPending > 0) {
-      journal = {
-        ...journal,
-        segments: journal.segments.filter((s) => s.reason !== NESTED_PENDING_PARENT_REASON),
-      };
+      journal = { ...journal, segments: withoutPendingParentSegments(journal.segments) };
     }
     if (!journal || (journal.segments.length === 0 && orphanedPending === 0)) {
       throw new Error(
@@ -618,6 +620,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
     let totalFailures = 0;
+    let newerRefusal: Error | undefined;
     let totalWarnings = 0;
     const failedOrphanIds: string[] = [];
     const inlinePolicyWriters = new RollbackInlinePolicyWriters();
@@ -656,9 +659,12 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         ],
         sdkProviders(providerRegistry)
       );
+      // What the pops carry onto the next older segment on disk, mirrored for the in-memory one.
+      const poppedIds = new Set<string>();
       while (journal.segments.length > 0) {
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
+        const newerIds = new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]);
         addRestoredMoves(revisionMoves, segment.restoredMoves);
         noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
@@ -718,6 +724,24 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     stateResources,
                     completedOps
                   );
+                  const newerHit = newerReaderHit({
+                    operations: completedOps,
+                    failedOperations: [...failedToReplay, ...deferredReaders, ...lateRecreates],
+                    stateResources,
+                    newerIds,
+                    orphanLogicalIds,
+                    moves: revisionMoves,
+                    orphanedReaders: orphaned,
+                  });
+                  if (newerHit !== undefined) {
+                    newerRefusal = newerReaderRefusal(
+                      newerHit,
+                      stackName,
+                      isNestedRecordName(stackName)
+                    );
+                    logger.error(newerRefusal.message);
+                    return { failures: 1, warnings: 0, interrupted: false };
+                  }
                   const journal: FailedOpsJournal = {
                     segment,
                     writable: () => !declinedRewrite,
@@ -885,6 +909,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           regeneratedSecretsSoFar()
         );
         journal.segments.pop();
+        for (const id of newerIds) poppedIds.add(id);
+        for (const op of segment.operations) poppedIds.add(op.logicalId);
         // Drop after the pop, so after a failed pop the re-run still finds these segments.
         await dropSettledNestedJournals({
           stateBackend: setup.stateBackend,
@@ -939,9 +965,12 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       throw interruptedError();
     }
     if (totalFailures > 0) {
+      // A re-run refuses the same segment again: name the way out, not a retry.
       throw new PartialFailureError(
         `Rollback completed with ${totalFailures} failed operation(s). Journal preserved` +
-          failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options)
+          (newerRefusal !== undefined
+            ? `: a newer segment's record reads what the next segment would delete (see above).`
+            : failedRollbackTail(stackName, region, failedOrphanIds, totalFailures, options))
       );
     }
     if (totalWarnings > 0) {

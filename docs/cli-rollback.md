@@ -136,6 +136,17 @@ In order, the command does the following:
    each operation and removes a segment from the journal once the segment
    finishes cleanly.
 
+> [!NOTE]
+> Before an older segment runs, cdkd checks the resources a newer segment's
+> deploy wrote that are still in state and that the older segment does not put
+> back (an in-place revert puts its record back; a policies restore or an
+> already-reverted record only while the record still equals what the segment
+> restores). If one of them depends, directly or through other such resources, on a
+> resource the older segment would change (revert, delete or replace), the segment is
+> refused (`ROLLBACK_SEGMENT_READ_BY_NEWER`): nothing in it runs, the journal is
+> kept and the run exits 2. `cdkd deploy` re-converges the stack and its success
+> clears the journal; in a nested stack, re-deploy the top-level stack.
+
 You can run the command again after a partial rollback. It skips what is
 already reverted.
 
