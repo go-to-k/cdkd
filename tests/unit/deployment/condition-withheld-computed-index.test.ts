@@ -261,6 +261,24 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (arm, definition, ext
     expect(error?.name).toBe('SelectOutOfBoundsRefusalError');
   });
 
+  it('a public index reads a held Number by its text, as Fn::Select reads it', async () => {
+    // P's text 0042 keys row 1 (b); its number 42 would key row 0 (a).
+    const picked = { 'Fn::Select': [{ 'Fn::FindInMap': ['At', { Ref: 'P' }, 'I'] }, ['a', 'b']] };
+    const joined = { 'Fn::Join': ['', [picked, { Ref: 'S' }]] };
+    const { verdicts } = await evaluate(
+      definition,
+      {
+        Text: { 'Fn::Equals': [joined, `b${GIVEN}`] },
+        TextRight: { 'Fn::Equals': [`b${GIVEN}`, joined] },
+      },
+      extra,
+      { S: GIVEN, T: BOUND, P: GIVEN }
+    );
+    // Where any supplied parameter may hold a secret, P is withheld too: both sides keep main's numbers.
+    const text = arm === 'NoEcho' || arm === 'plain, at the top level';
+    expect(verdicts).toEqual({ Text: text, TextRight: text });
+  });
+
   it('a List<Number> member at a computed index keeps its spelling beside a bare Ref of S', async () => {
     const member = { 'Fn::Select': [{ Ref: 'I' }, { Ref: 'L' }] };
     const { verdicts } = await evaluate(
