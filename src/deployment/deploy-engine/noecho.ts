@@ -52,6 +52,8 @@ import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only
 export class NoEchoRunState {
   /** In-run only; true = whole attributes bag is sensitive, a Set = only the named members. */
   noEchoAttributeResources = new Map<string, true | ReadonlySet<string>>();
+  /** In-run only: reads that served a NoEcho value below the needle floor (#9447). */
+  subFloorNoEchoReads = new Set<string>();
   /**
    * Previous state's declared NoEcho attributes: read-only evidence, never a needle source (values
    * are the mask).
@@ -169,6 +171,7 @@ export function noEchoPositionSources(
   return {
     parameters: new Set([...noEchoParameterNamesOf(template), ...run.inheritedNoEchoParameters]),
     hidesReferences: new Set(run.heldReferences.texts.keys()),
+    subFloorReads: run.subFloorNoEchoReads,
     attributeIsNoEcho: (logicalId, attribute) => {
       const live = declared.get(logicalId);
       if (live === true || (live !== undefined && live.has(attribute))) return true;

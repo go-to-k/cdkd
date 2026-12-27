@@ -1437,21 +1437,21 @@ count as a change for `--fail`.
 #### What stays in plain text
 
 - A value shorter than 4 characters, or a number, that reaches state other
-  than at a position the template names: embedded in a longer string read
-  through a declared attribute, or reaching a nested stack's child other than
-  through a row parameter the parent fills from a `NoEcho` source (such a
+  than at a position the template names: reaching a nested stack's child other
+  than through a row parameter the parent fills from a `NoEcho` source (such a
   parameter is positioned like a `NoEcho` one, a list's elements included). A
-  value of 4 or more characters is stored as `***` wherever it lands.
+  value of 4 or more characters is stored as `***` wherever it lands. A leaf
+  reading such a value through a declared attribute or a nested stack's
+  recovered output, and a leaf reading any in-run recovered `Fn::ImportValue`
+  or `Fn::GetStackOutput` (its `Fn::Split` pieces included), is positioned
+  wherever the read is embedded (`subFloorNoEchoReads`, #9447), and its key is
+  re-checked on the next deploy rather than skipped as `***` equal to `***`.
 - A record the template no longer names (as the same logical id and type),
   such as a resource being deleted, an orphan record, or the previous copy of
   a resource whose type changed, which the rollback journal saves: the
   positions come from today's template.
 - Outputs saved after a failed outputs pass, and an output the template
   changed since an older cdkd wrote it.
-- An output of fewer than 4 characters, or a number, that a `NoEcho` parameter
-  serves in another stack and that a consumer imports (`Fn::ImportValue` /
-  `Fn::GetStackOutput`) in the same `cdkd deploy`: the consumer's record holds
-  it in the clear.
 
 #### Migration
 

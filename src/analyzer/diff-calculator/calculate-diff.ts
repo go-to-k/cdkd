@@ -537,6 +537,26 @@ export async function calculateDiff(
           safeMsg`${logicalId}: ${key} is recorded masked and its template expression or a resolved input changed`
         );
       }
+      for (const key of noEchoCompared?.rechecked ?? []) {
+        if (reported.has(key) || moved.includes(key)) continue;
+        if (!Object.hasOwn(currentCompared, key) || !Object.hasOwn(desiredCompared, key)) continue;
+        const oldValue = currentCompared[key];
+        const newValue = desiredCompared[key];
+        propertyChanges.push({
+          path: key,
+          oldValue,
+          newValue,
+          // A create-only key takes the deploy's readback ceiling, never an in-place update.
+          requiresReplacement: await this.maskedEditRequiresReplacement(
+            desiredResource.Type,
+            key,
+            oldValue,
+            newValue,
+            { oldProperties: currentCompared, newProperties: desiredCompared, ...identity }
+          ),
+          noEchoPromoted: true,
+        });
+      }
       // A key left unsettled by a failed update may hold either value in AWS, so re-send it even
       // if template and record agree.
       const listed = new Map(propertyChanges.map((pc) => [pc.path, pc]));

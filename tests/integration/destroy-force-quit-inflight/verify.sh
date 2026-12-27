@@ -145,6 +145,36 @@ strip_ansi() {
   sed 's/\x1b\[[0-9;]*m//g' "$1"
 }
 
+# Waits for <gate>, then the gone-wait's own DELETING poll: the stop lands a full poll interval
+# before its next interrupt check. Sentinel: <name> beside DELETING without the marker.
+wait_for_deleting_poll() { # usage: wait_for_deleting_poll <arm> <log> <gate> <what> <name> <max-seconds>
+  local arm="$1" log="$2" gate="$3" marker="$4 status: DELETING, waiting for it to disappear" name="$5"
+  local deadline=$((SECONDS + $6)) out gate_at
+  while true; do
+    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
+      echo "FAIL: ${arm}: the deploy exited before '${marker}' was logged" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    out="$(strip_ansi "${log}")"
+    gate_at="$(grep -nF -m1 "${gate}" <<<"${out}" | cut -d: -f1 || true)"
+    if [ -n "${gate_at}" ] && sed -n "${gate_at},\$p" <<<"${out}" | grep -F "${marker}" >/dev/null; then
+      return 0
+    fi
+    if grep -F "${name}" <<<"${out}" | grep -F 'DELETING' | grep -vF "${marker}" >/dev/null; then
+      echo "FAIL: ${arm}: cdkd logged ${name} DELETING without '${marker}': the wording drifted" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    if [ "${SECONDS}" -ge "${deadline}" ]; then
+      echo "FAIL: ${arm}: '${marker}' was not logged within $6 s" >&2
+      cat "${log}" >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
+}
+
 # A resource still DELETING reads as present: let the deletes the destroy sent finish first. SQS
 # refuses a deleted queue's name for 60 s.
 wait_deletes_settle() {
@@ -307,47 +337,28 @@ redeploy_and_assert() { # usage: redeploy_and_assert kill|force-quit
   assert_all_live "$1" || { echo "FAIL: $1: an AWS read failed while checking the resources" >&2; exit 1; }
 }
 
-# A deploy removing the stream, stopped once AWS reports the stream DELETING while the deploy's
-# cleanup still waits on that delete (#9207).
+# A deploy removing the stream, stopped on its own first DELETING poll while the deploy's cleanup
+# still waits on that delete (#9207).
 run_interrupted_removal() { # usage: run_interrupted_removal kill|force-quit
-  local mode="$1" log="${LOG_DIR}/removal-$1.log" rc waited=0 status
+  local mode="$1" log="${LOG_DIR}/removal-$1.log" rc
+  : >"${log}"
   CDKD_TEST_DROP_STREAM=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-    --region "${REGION}" --yes >"${log}" 2>&1 &
+    --region "${REGION}" --verbose --yes >"${log}" 2>&1 &
   DESTROY_PID=$!
-  while true; do
-    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
-      echo "FAIL: removal-${mode}: the deploy exited before the stream's delete could be interrupted" >&2
-      cat "${log}" >&2
-      exit 1
-    fi
-    if grep -qF 'Deleting 1 resource(s)' <<<"$(strip_ansi "${log}")"; then
-      status="gone"
-      if ! gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}"; then
-        status="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" \
-          --query StreamDescriptionSummary.StreamStatus --output text)" \
-          || { gone_probe aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM_NAME}" || return 1; status="gone"; }
-      fi
-      [ "${status}" = "ACTIVE" ] || break
-    fi
-    if [ "${waited}" -ge 600 ]; then
-      echo "FAIL: removal-${mode}: the stream's delete did not start within 300 s" >&2
-      cat "${log}" >&2
-      exit 1
-    fi
-    sleep 0.5
-    waited=$((waited + 1))
-  done
+  wait_for_deleting_poll "removal-${mode}" "${log}" 'Deleting 1 resource(s)' \
+    "Kinesis stream ${STREAM_NAME}" "${STREAM_NAME}" 300
   if [ "${mode}" = "kill" ]; then
     kill -KILL "${DESTROY_PID}"
   else
+    # Two signals, not one merged by the kernel: the second is the force-quit.
     kill -INT "${DESTROY_PID}"
-    sleep 0.2
+    sleep 0.1
     kill -INT "${DESTROY_PID}"
   fi
   rc=0
   wait "${DESTROY_PID}" || rc=$?
   DESTROY_PID=""
-  echo "    deploy output (rc ${rc}, stream ${status} at the stop):"
+  echo "    deploy output (rc ${rc}, stopped after cdkd's first DELETING poll of the stream):"
   sed 's/^/      | /' "${log}"
   if [ "${mode}" = "kill" ] && [ "${rc}" -ne 137 ]; then
     echo "FAIL: removal-kill: the deploy exited ${rc}, expected 137" >&2
@@ -412,47 +423,27 @@ redeploy_after_removal() { # usage: redeploy_after_removal kill|force-quit
 }
 
 # A deploy moving the table to partition key pk2 under --replace: its create-first attempt collides
-# with the table's name, so the old table is deleted first. Stopped once AWS reports it DELETING,
-# before the new table exists (#9227).
+# with the table's name, so the old table is deleted first. Stopped on the deploy's first DELETING
+# poll of it, before the new table exists (#9227).
 run_interrupted_replacement() { # usage: run_interrupted_replacement kill|force-quit
-  local mode="$1" log="${LOG_DIR}/replace-$1.log" rc waited=0 status=""
+  local mode="$1" log="${LOG_DIR}/replace-$1.log" rc
+  : >"${log}"
   CDKD_TEST_TABLE_KEY=pk2 node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-    --region "${REGION}" --yes --replace --force-stateful-recreation >"${log}" 2>&1 &
+    --region "${REGION}" --verbose --yes --replace --force-stateful-recreation >"${log}" 2>&1 &
   DESTROY_PID=$!
-  while true; do
-    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
-      echo "FAIL: replace-${mode}: the deploy exited before the old table's delete could be interrupted" >&2
-      cat "${log}" >&2
-      exit 1
-    fi
-    if grep -qF "Create-first collided with the existing resource's name" <<<"$(strip_ansi "${log}")"; then
-      status="gone"
-      if ! gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
-        status="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-          --query Table.TableStatus --output text)" \
-          || { gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" || return 1; status="gone"; }
-      fi
-      [ "${status}" = "ACTIVE" ] || break
-    fi
-    if [ "${waited}" -ge 600 ]; then
-      echo "FAIL: replace-${mode}: the old table's delete did not start within 600 polls" >&2
-      cat "${log}" >&2
-      exit 1
-    fi
-    sleep 0.5
-    waited=$((waited + 1))
-  done
+  wait_for_deleting_poll "replace-${mode}" "${log}" "Create-first collided with the existing resource's name" \
+    "DynamoDB table ${TABLE_NAME}" "${TABLE_NAME}" 300
   if [ "${mode}" = "kill" ]; then
     kill -KILL "${DESTROY_PID}"
   else
     kill -INT "${DESTROY_PID}"
-    sleep 0.2
+    sleep 0.1
     kill -INT "${DESTROY_PID}"
   fi
   rc=0
   wait "${DESTROY_PID}" || rc=$?
   DESTROY_PID=""
-  echo "    deploy output (rc ${rc}, table ${status} at the stop):"
+  echo "    deploy output (rc ${rc}, stopped after cdkd's first DELETING poll of the table):"
   sed 's/^/      | /' "${log}"
   if [ "${mode}" = "kill" ] && [ "${rc}" -ne 137 ]; then
     echo "FAIL: replace-kill: the deploy exited ${rc}, expected 137" >&2
@@ -470,8 +461,10 @@ assert_stopped_before_recreate() { # usage: assert_stopped_before_recreate kill|
   if gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
     return 0
   fi
+  # The interrupted delete can finish between the probe and this read: a second gone-probe settles it.
   key="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-    --query 'Table.KeySchema[?KeyType==`HASH`].AttributeName | [0]' --output text)" || return 1
+    --query 'Table.KeySchema[?KeyType==`HASH`].AttributeName | [0]' --output text)" \
+    || { gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" || return 1; return 0; }
   if [ "${key}" = "pk2" ]; then
     echo "FAIL: replace-$1: the stop landed after the new table was created, so nothing was interrupted" >&2
     exit 1
@@ -542,36 +535,21 @@ rb_stream_status() {
 }
 
 # A deploy adding RbStream, changing the queue in place and adding RbBad, which AWS refuses: the
-# automatic rollback reverts the queue first, then deletes RbStream. Killed once AWS reports
-# RbStream no longer ACTIVE, before the rollback's step save drops its record (#9242).
+# automatic rollback reverts the queue first, then deletes RbStream. Killed on the deploy's
+# first DELETING poll of RbStream, before the rollback's step save drops its record (#9242).
 run_interrupted_rollback() { # usage: run_interrupted_rollback kill
-  local mode="$1" log="${LOG_DIR}/rollback-$1.log" rc waited=0 status=""
+  local mode="$1" log="${LOG_DIR}/rollback-$1.log" rc
+  : >"${log}"
   CDKD_TEST_ROLLBACK=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
-    --region "${REGION}" --yes >"${log}" 2>&1 &
+    --region "${REGION}" --verbose --yes >"${log}" 2>&1 &
   DESTROY_PID=$!
-  while true; do
-    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
-      echo "FAIL: rollback-${mode}: the deploy exited before its rollback's delete could be interrupted" >&2
-      cat "${log}" >&2
-      exit 1
-    fi
-    if grep -qF 'Rollback: Deleting created resource RbStream' <<<"$(strip_ansi "${log}")"; then
-      status="$(rb_stream_status)" || return 1
-      [ "${status}" = "ACTIVE" ] || break
-    fi
-    if [ "${waited}" -ge 600 ]; then
-      echo "FAIL: rollback-${mode}: the rollback's delete of RbStream did not start within 600 polls" >&2
-      cat "${log}" >&2
-      exit 1
-    fi
-    sleep 0.5
-    waited=$((waited + 1))
-  done
+  wait_for_deleting_poll "rollback-${mode}" "${log}" 'Rollback: Deleting created resource RbStream' \
+    "Kinesis stream ${RB_STREAM_NAME}" "${RB_STREAM_NAME}" 300
   kill -KILL "${DESTROY_PID}"
   rc=0
   wait "${DESTROY_PID}" || rc=$?
   DESTROY_PID=""
-  echo "    deploy output (rc ${rc}, RbStream ${status} at the stop):"
+  echo "    deploy output (rc ${rc}, stopped after cdkd's first DELETING poll of RbStream):"
   sed 's/^/      | /' "${log}"
   if [ "${rc}" -ne 137 ]; then
     echo "FAIL: rollback-${mode}: the deploy exited ${rc}, expected 137" >&2
@@ -679,36 +657,21 @@ ra_v1_created_at() {
 
 # RaStream renamed (a create-first replacement; the old stream's delete waits for a success) and
 # RaBad refused: the automatic rollback re-adopts the old stream and deletes the new one. Killed
-# once AWS reports the new stream no longer ACTIVE, before the step's last save (#9331).
+# on the deploy's first DELETING poll of the new stream, before the step's last save (#9331).
 run_interrupted_readopt() { # usage: run_interrupted_readopt kill
-  local mode="$1" log="${LOG_DIR}/readopt-$1.log" rc waited=0 status=""
+  local mode="$1" log="${LOG_DIR}/readopt-$1.log" rc
+  : >"${log}"
   CDKD_TEST_READOPT=true CDKD_TEST_READOPT_RENAME=true node "${LOCAL_DIST}" deploy "${STACK}" \
-    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes \
+    --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --verbose --yes \
     >"${log}" 2>&1 &
   DESTROY_PID=$!
-  while true; do
-    if ! kill -0 "${DESTROY_PID}" 2>/dev/null; then
-      echo "FAIL: readopt-${mode}: the deploy exited before its rollback's delete could be interrupted" >&2
-      cat "${log}" >&2
-      exit 1
-    fi
-    if grep -qF 'Rollback: Reversing replacement of RaStream' <<<"$(strip_ansi "${log}")"; then
-      status="$(named_stream_status "${RA_V2_NAME}")" || return 1
-      [ "${status}" = "ACTIVE" ] || break
-    fi
-    if [ "${waited}" -ge 1200 ]; then
-      echo "FAIL: readopt-${mode}: the rollback's delete of ${RA_V2_NAME} did not start within 1200 polls" >&2
-      cat "${log}" >&2
-      exit 1
-    fi
-    sleep 0.5
-    waited=$((waited + 1))
-  done
+  wait_for_deleting_poll "readopt-${mode}" "${log}" 'Rollback: Reversing replacement of RaStream' \
+    "Kinesis stream ${RA_V2_NAME}" "${RA_V2_NAME}" 600
   kill -KILL "${DESTROY_PID}"
   rc=0
   wait "${DESTROY_PID}" || rc=$?
   DESTROY_PID=""
-  echo "    deploy output (rc ${rc}, ${RA_V2_NAME} ${status} at the stop):"
+  echo "    deploy output (rc ${rc}, stopped after cdkd's first DELETING poll of ${RA_V2_NAME}):"
   sed 's/^/      | /' "${log}"
   if [ "${rc}" -ne 137 ]; then
     echo "FAIL: readopt-${mode}: the deploy exited ${rc}, expected 137" >&2
