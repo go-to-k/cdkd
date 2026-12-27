@@ -1,7 +1,8 @@
 /**
  * Healthy apps that pass a connection string with a secret in it: an unchanged deploy lists, sends,
  * saves and reads nothing, and an edit or a rotation leaves what a fresh deploy gives. Every way to
- * cut the string is generated; a sample runs, and `CDKD_ALL_HEALTHY_STACKS=1` runs them all.
+ * cut the string is generated; a sample runs, and `CDKD_ALL_HEALTHY_STACKS=1` runs them all. Then run
+ * each part in a process of its own (`-t 'part 1 '`): one worker does not hold the memory of all.
  */
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
@@ -237,6 +238,8 @@ async function expectQuiet(h: Harness, row: Row, all: Stacks): Promise<void> {
   expect(warn).not.toHaveBeenCalled();
 }
 async function check(row: Row): Promise<void> {
+  // The log of thousands of rows does not fit in the memory of a worker.
+  vi.clearAllMocks();
   STORE.current = 1;
   const h = harness();
   await deployAll(h, stacks(row, 'host-1'));
