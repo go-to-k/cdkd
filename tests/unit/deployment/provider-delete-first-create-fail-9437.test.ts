@@ -195,6 +195,13 @@ describe("a provider's delete-first re-create whose create fails after the delet
   it.each([
     ['a skipped delete', (x: Harness) => x.skip.add('Link-a')],
     [
+      'a delete handed over to its parent, then a failed create',
+      (x: Harness) => {
+        x.handOver.add('Link-a');
+        x.createFails = true;
+      },
+    ],
+    [
       'a delete AWS refused before changing anything',
       (x: Harness) =>
         x.deleteFails.set('Link-a', () =>
@@ -208,7 +215,7 @@ describe("a provider's delete-first re-create whose create fails after the delet
     expect(op.updatedViaSdk).toBe(true);
     expect(op.replacementAttempt).toBeUndefined();
     expect(op.oldDeletedBeforeCreate).toBeUndefined();
-    expect(h.order).not.toContain('create Link-b');
+    expect(h.order.includes('create Link-b')).toBe(h.handOver.has('Link-a'));
   });
 
   it('a successful re-create keeps the verdict its result names', async () => {

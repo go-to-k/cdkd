@@ -103,6 +103,7 @@ BUG_CONFIGS="$BUG_CONFIGS in-update-replace/R-prefix:NoUntrackedCopy in-update-r
 BUG_CONFIGS="$BUG_CONFIGS in-update-replace/R-retain-delete-first-prefix:RetainKeepsOld"
 CI_CONFIGS="$CI_CONFIGS in-update-replace/R-in-place-rollback"
 BUG_CONFIGS="$BUG_CONFIGS in-update-replace/R-in-place-rollback-prefix:RollbackReverts"
+BUG_CONFIGS="$BUG_CONFIGS in-update-replace/R-delete-first-create-fail-prefix:FailedRollbackRestores"
 BUG_CONFIGS="$BUG_CONFIGS topic-recreate/T-prefix:NoUntrackedSubscription"
 # lost-child-readers/CdkdLostChildReaders.tla.
 CI_CONFIGS="$CI_CONFIGS lost-child-readers/L"
