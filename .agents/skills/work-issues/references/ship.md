@@ -37,10 +37,11 @@ step 4** — its isolation rules are not per-lane:
 - `local-*` fixtures run one per HOST: `/run-integ` step 10 and many `verify.sh`
   traps remove EVERY `cdkd-local-*` container, run-task pins a subnet (#6353);
 - every PR's set leaves the shared defaults from its FIRST run, not after a
-  collision: its own buckets (`cdkd-state-iso<PR>-<acct>`, one per reader or
-  planter, by `/run-integ` step 4's bootstrap and `cls3`), and a region other
-  than `us-east-1` wherever step 4's region pick and `verify.sh` allow one
-  (`grep -nE 'us-east-1|^REGION=' verify.sh`; a pinned fixture keeps it and
+  collision: its own buckets (`cdkd-state-iso<PR>-<acct>`, a reader or planter
+  `cdkd-state-iso<PR>-<n>-<acct>`, by `/run-integ` step 4's bootstrap and `cls3`),
+  and a region other than `us-east-1` wherever step 4's region pick and
+  `verify.sh` allow one (pins: `grep -nE '^REGION="us-east-1"|"us-east-1" *\]'
+  verify.sh`; a pinned fixture keeps it and
   step 4's live-peer wait). A peer session shows no lock between its runs nor
   from another host (#5104 is why readers fail closed); a hard-coded global
   name (an IAM role) collides in any region (step 4's probe);

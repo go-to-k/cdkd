@@ -167,7 +167,7 @@ inserting `cfn-verdict:` markers puts each at the END of a comment block (#8006)
 ### 5-e. Mutation probes
 
 A lane LISTS sites as a TSV (file, the break as an exact old→new text unique
-in that file (`grep -oF -- '<old>' <file> | wc -l` prints 1), never a line number
+in that file (one line: `grep -oF -- '<old>' <file> | wc -l` prints 1), never a line number
 or a prose edit, and the test that must fail); the prober applies it verbatim.
 
 - **COMMIT the round's real fixes BEFORE any probe**: a probe restore reverts
