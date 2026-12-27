@@ -445,22 +445,11 @@ export async function compareWithRecord(
   );
   for (const path of provenanceMoved.paths) rewrittenPaths.add(path);
   const planned = new Set((change.propertyChanges ?? []).map((pc) => pc.path));
-  const unplanned = [...provenanceMoved.paths].filter((path) => !planned.has(path));
-  const createOnly = unplanned.length === 0 ? [] : await getCreateOnlyPropertyPaths(resourceType);
-  const unplannedCreateOnly = unplanned.filter((path) =>
-    createOnly.some((full) => full.length === 1 && full[0] === path)
+  const provenUnplanned = new Map(
+    [...provenanceMoved.paths]
+      .filter((path) => !planned.has(path))
+      .map((path) => [path, resolvedProps[path]])
   );
-  if (unplannedCreateOnly.length > 0) {
-    change.propertyChanges = [
-      ...(change.propertyChanges ?? []),
-      ...unplannedCreateOnly.map((path) => ({
-        path,
-        oldValue: currentProps[path],
-        newValue: echoedText[path],
-        requiresReplacement: true,
-      })),
-    ];
-  }
   if (provenanceMoved.paths.size > 0) {
     engine.logger.info(
       safeMsg`${logicalId} is sent: ${[...provenanceMoved.paths].sort().join(', ')} read a secret-derived value at a newer version than ${logicalId} was deployed with (its upstream changed since then)`
@@ -585,6 +574,7 @@ export async function compareWithRecord(
     recordMatchesDesired,
     unsettledNames,
     movedAsWritten,
+    provenUnplanned,
     applyAttributeOnlyUpdate,
     schemaCreateOnly,
     echoCandidates,

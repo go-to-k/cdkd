@@ -213,3 +213,51 @@ it.each(['q7', 'a-longer-made-up-value'])('a nested stack given the value (%s) f
   expect(await world.deploy(holding('two'))).toBeUndefined();
   expect(valueOf(world, 'Inner')).toBe('z9');
 });
+
+const TASK = (Description: string, tag: string): Bag => ({
+  Resources: {
+    Whole: parameter(SECRET, { Description }),
+    Task: {
+      Type: 'AWS::ECS::TaskDefinition',
+      Properties: {
+        ContainerDefinitions: [
+          { Name: 'app', Image: 'nginx', Environment: [{ Name: 'TOKEN', Value: READ }] },
+        ],
+        Tags: [{ Key: 'team', Value: tag }],
+      },
+    },
+    Service: {
+      Type: 'AWS::ECS::Service',
+      Properties: { TaskDefinition: { Ref: 'Task' }, DesiredCount: 1 },
+    },
+  },
+});
+
+it('a service moves to the task definition that a rotated value replaced', async () => {
+  const world = new World();
+  expect(await world.deploy(TASK('one', 'a'))).toBeUndefined();
+  aws.secret = { long: 'rotated-made-up-value', short: 'unused-value' };
+  expect(await world.deploy(TASK('two', 'b'))).toBeUndefined();
+  expect(sentIds(world)).toContain('Service');
+  expect(world.live.get('Service')!['TaskDefinition']).toBe(
+    world.states.get('R')!.resources['Task']!.physicalId
+  );
+  await world.deploy(TASK('two', 'b'));
+  expect(sentIds(world)).toEqual([]);
+});
+
+it('a replacement found during the deploy asks for approval, and a refusal keeps the resource', async () => {
+  const world = new World();
+  await world.deploy(TASK('one', 'a'));
+  const id = world.states.get('R')!.resources['Task']!.physicalId;
+  aws.secret = { long: 'rotated-made-up-value', short: 'unused-value' };
+  const approveDeployment = vi.fn().mockResolvedValue(false);
+  const error = await world.deploy(TASK('two', 'b'), {
+    requireApproval: 'destructive',
+    approveDeployment,
+  });
+  expect(error).toBeInstanceOf(Error);
+  expect(approveDeployment).toHaveBeenCalled();
+  expect(JSON.stringify(approveDeployment.mock.calls)).not.toContain('made-up-value');
+  expect(world.states.get('R')!.resources['Task']!.physicalId).toBe(id);
+});
