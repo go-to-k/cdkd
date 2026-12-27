@@ -121,6 +121,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'rename',
     why: 'A create-only property an earlier cdkd found unchanged takes what a save of it writes today, with no send. `observedProperties` moves with it where AWS holds the text of a reference, so that drift reports it.',
   },
+  'src/deployment/nested-outside-reads.ts#ownReadsMoved': {
+    sites: 1,
+    kind: 'transient',
+    why: "A nested stack's recorded properties that read an outside value, for a comparison, never saved.",
+  },
   'src/deployment/pending-key-holds.ts#lostRotationRows': {
     sites: 1,
     kind: 'copy',

@@ -954,6 +954,10 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'which properties are compared by the fingerprint of their inputs: one without a mask is compared by its value',
   },
+  'src/deployment/nested-outside-reads.ts#readsMaskedImport#mentionsMask(await resolve(node))': {
+    count: 1,
+    why: "a masked producer output cannot show whether it moved; a hit only runs the nested stack's own deploy, which reads the value itself",
+  },
   'src/deployment/nested-unsent-references.ts#holdsSentNoEchoText#holdsMaskLeaf(properties[key])': {
     count: 1,
     why: 'which properties need a MAC check: a property without the mask holds no NoEcho value',
