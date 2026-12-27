@@ -20,11 +20,14 @@ import {
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { type IntrinsicLeafResolution } from '../secret-redaction.js';
+import { noteJoinedText, type TextPart } from '../secret-redaction/masked-sources.js';
+import type { DynamicReferenceSubstitution } from '../secret-redaction/pairs.js';
 import {
   type ParameterSpans,
   appendShiftedSpans,
   partParameterSpans,
   wholeReferenceSpans,
+  readsPublicText,
 } from './string-functions.js';
 import { resolveKeyUnit } from './params-conditions.js';
 import { nameIsNeverAResource, resolveRef } from './refs.js';
@@ -127,6 +130,26 @@ export function subListRefusal(
         `map instead, for example ["ids=\${Ids}", {"Ids": {"Fn::Join": [",", {"Ref": "SubnetIds"}]}}].`
     )
   );
+}
+
+/** Gives each part of the template's own text the references that stand in it, in their order. */
+function withOwnReferences(
+  parts: readonly TextPart[],
+  found: readonly DynamicReferenceSubstitution[]
+): TextPart[] {
+  let next = 0;
+  return parts.map((part) => {
+    if (!part.spelled || part.substitutions !== undefined) return part;
+    const own: DynamicReferenceSubstitution[] = [];
+    let at = 0;
+    for (; next < found.length; next++) {
+      const start = part.text.indexOf(found[next]!.token, at);
+      if (start < 0) break;
+      own.push(found[next]!);
+      at = start + found[next]!.token.length;
+    }
+    return own.length > 0 ? { ...part, substitutions: own } : part;
+  });
 }
 
 export async function resolveSub(
@@ -392,14 +415,41 @@ export async function resolveSub(
   const substitutions = replacements.flatMap((entry) => entry.record?.substitutions ?? []);
   let complete = replacements.every((entry) => entry.record?.complete ?? true);
 
+  const joined: TextPart[] = [];
+  let partCursor = 0;
+  let spelledHere: readonly DynamicReferenceSubstitution[] = [];
+  let from = 0;
+  for (const match of template.matchAll(/\$\{(!)?([^}]*)\}/g)) {
+    const entry = replacements[partCursor++]!;
+    const name = match[2]!;
+    const own = Object.hasOwn(variables, name);
+    const node = own ? variableSources[name] : { Ref: name };
+    joined.push({ text: template.slice(from, match.index), spelled: true });
+    joined.push(
+      own && node === undefined
+        ? {
+            text: variableRecords[name]!.input,
+            spelled: true,
+            substitutions: variableRecords[name]!.substitutions,
+          }
+        : { text: entry.replacement, spelled: match[1] === '!' || readsPublicText(node, context) }
+    );
+    from = match.index + match[0].length;
+  }
+  joined.push({ text: template.slice(from), spelled: true });
+
   if (result.includes('{{resolve:')) {
     const substituted = await resolveDynamicReferencesWithLogTwin(resolver, result, twin, context);
     if (substituted.result !== result) parameterSpans = undefined;
     ({ result, twin } = substituted);
     substitutions.push(...substituted.substitutions);
+    spelledHere = substituted.substitutions;
     complete &&= substituted.complete;
   }
   if (listRefusal) throw listRefusal;
+  if (context.recordedSecretValues !== undefined) {
+    noteJoinedText(result, withOwnReferences(joined, spelledHere), context.recordedSecretValues);
+  }
   for (const { reads, text } of partReads) reads.settle(text, result);
   recordLeafResolution(resolver, context, source, {
     input,

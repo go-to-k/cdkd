@@ -121,12 +121,8 @@ export function promoteInPlaceAttributeDependents(
     }
     const change = changes.get(upstreamId);
     const changed = changedPropsByUpstream.get(upstreamId);
-    // A name keeps its value until the resource is replaced.
-    const fixed = this.replacementRules.rules.get(
-      change?.resourceType ?? ''
-    )?.replacementProperties;
-    const hidden = Object.entries(change?.currentProperties ?? {}).filter(
-      ([key, value]) => hidesText(value) && fixed?.has(key) !== true
+    const hidden = Object.entries(change?.currentProperties ?? {}).filter(([, value]) =>
+      hidesText(value)
     );
     if (hidden.length === 0) return undefined;
     return !onlyRechecks(change) && hidden.every(([key]) => changed?.has(key))

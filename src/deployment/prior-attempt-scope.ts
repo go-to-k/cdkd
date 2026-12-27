@@ -149,7 +149,7 @@ export function isRefusedByAws(error: unknown, logicalId: string): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH && isBag(current); depth++) {
     if ((current as Record<symbol, unknown>)[STACK_BOUNDARY] !== undefined) {
-      return updatesUndone.has(current);
+      return UPDATES_UNDONE in current;
     }
     const linkId = current['logicalId'];
     if (typeof linkId === 'string' && linkId !== logicalId) return false;
@@ -200,17 +200,17 @@ export function noteChildProgress(
 }
 
 /** The failures of a nested stack that put every update back, and whose refused ones changed nothing. */
-const updatesUndone = new WeakSet<object>();
+const UPDATES_UNDONE = Symbol.for('cdkd.nestedStackUpdatesUndone');
 
 /** Those whose nested stack still owes one of its resources a secret. */
-const owing = new WeakSet<object>();
+const OWING = Symbol.for('cdkd.nestedStackOwing');
 
 /** Whether the nested stack `error` comes from has to run again for a secret it owes. */
 export function nestedStackOwes(error: unknown): boolean {
   let current: unknown = error;
   for (let depth = 0; depth < MAX_CAUSE_DEPTH && isBag(current); depth++) {
     if ((current as Record<symbol, unknown>)[STACK_BOUNDARY] !== undefined)
-      return owing.has(current);
+      return OWING in current;
     current = current['cause'];
   }
   return false;
@@ -224,8 +224,9 @@ export function markStackBoundary<E>(
   left: { undone?: boolean; owing?: boolean } = {}
 ): E {
   if (!(error instanceof Error) || !Object.isExtensible(error)) return error;
-  if (left.undone === true) updatesUndone.add(error);
-  if (left.owing === true) owing.add(error);
+  // Properties, since masking an error copies it.
+  if (left.undone === true) Object.defineProperty(error, UPDATES_UNDONE, { value: true });
+  if (left.owing === true) Object.defineProperty(error, OWING, { value: true });
   Object.defineProperty(error, STACK_BOUNDARY, {
     value: childLeftNothing ? 'refused' : 'applied',
     enumerable: false,

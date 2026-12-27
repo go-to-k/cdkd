@@ -57,27 +57,33 @@ export async function reresolveCrossStackValue(
     outputKey: string;
     /**
      * Cross-account (RoleArn): refuse recovery; the store is keyed by ambient credentials and
-     * could serve the consumer account's same-named secret.
+     * could serve the consumer account's same-named secret. `state` then only tells whether the
+     * output is hidden.
      */
     crossAccount?: boolean;
     state?: StackState;
   },
   producerRegionLogText?: string
 ): Promise<unknown> {
-  // The mask may stand inside longer text, as may asterisks the producer's template spells.
-  const hidden = await hidesOutputText(producerOutput?.outputKey ?? '', value, async () =>
+  // The mask may stand inside longer text, as may asterisks the producer's template spells. Text
+  // without a producer was read in this stack, where it was judged.
+  const hidden =
     producerOutput === undefined
-      ? undefined
-      : (producerOutput.state ??
-        (producerOutput.crossAccount === true
-          ? undefined
-          : await producerStateOnce(
-              resolver.resolverRegion,
-              context,
-              producerOutput,
-              () => undefined
-            )))
-  );
+      ? holdsMaskLeaf(value)
+      : await hidesOutputText(
+          producerOutput.outputKey,
+          value,
+          async () =>
+            producerOutput.state ??
+            (producerOutput.crossAccount === true
+              ? undefined
+              : await producerStateOnce(
+                  resolver.resolverRegion,
+                  context,
+                  producerOutput,
+                  () => undefined
+                ))
+        );
   if (
     context.crossStackReads !== undefined &&
     producerOutput !== undefined &&

@@ -13,6 +13,7 @@ import {
 import { takenFnIfArms } from '../recreate-target-readers.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
 import { noteMovedOutputs } from './output-generations.js';
+import { resourcesReading } from './template-readers.js';
 import {
   provenMoveOf,
   secretMoveOf,
@@ -170,8 +171,9 @@ function maskedReadersOf(
   plainMoveOf: MoveOf = () => 'same'
 ): Map<string, Map<string, SecretResend['move']>> {
   const found = new Map<string, Map<string, SecretResend['move']>>();
-  for (const [reader, record] of Object.entries(resources)) {
-    if (reader === logicalId || !Object.hasOwn(template.Resources, reader)) continue;
+  for (const reader of resourcesReading(template, logicalId)) {
+    const record = Object.hasOwn(resources, reader) ? resources[reader] : undefined;
+    if (record === undefined || reader === logicalId) continue;
     const desired = template.Resources[reader]?.Properties ?? {};
     for (const [key, value] of Object.entries(record.properties ?? {})) {
       if (!Object.hasOwn(desired, key)) continue;

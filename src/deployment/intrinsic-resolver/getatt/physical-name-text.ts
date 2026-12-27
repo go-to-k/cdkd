@@ -1,6 +1,10 @@
 import type { ResourceState } from '../../../types/state.js';
 import { SECRET_PHYSICAL_ID_TYPES } from '../../../provisioning/secret-physical-id.js';
-import { MIN_NEEDLE_LENGTH, type RecordedSecretValues } from '../../secret-redaction.js';
+import {
+  MIN_NEEDLE_LENGTH,
+  SECRET_MASK,
+  type RecordedSecretValues,
+} from '../../secret-redaction.js';
 import { maskedSourceAt } from '../../secret-redaction/masked-sources.js';
 import { derivedSecretTextOf } from '../../secret-redaction/consumed-references.js';
 
@@ -40,6 +44,27 @@ export function isPhysicalNameText(
     const held = secret.toLowerCase();
     return secret.length >= MIN_NEEDLE_LENGTH && text.includes(held) && !id.includes(held);
   });
+}
+
+/**
+ * The ARN of a queue does not hold its physical id, a URL, but shows the same public name. A value
+ * scan masks it, and a nested stack that runs again would then give its parent the mask.
+ */
+export function withNameTextsShown(
+  scrubbed: ResourceState,
+  raw: ResourceState,
+  secrets: RecordedSecretValues
+): ResourceState {
+  const shown = Object.entries(raw.attributes ?? {}).filter(
+    ([name, value]) =>
+      scrubbed.attributes?.[name] === SECRET_MASK &&
+      typeof value === 'string' &&
+      /^(arn:|https?:)/.test(value) &&
+      isPhysicalNameText(value, raw, secrets)
+  );
+  return shown.length === 0
+    ? scrubbed
+    : { ...scrubbed, attributes: { ...scrubbed.attributes, ...Object.fromEntries(shown) } };
 }
 
 /** The attributes that hold the last part of the physical id: the name the resource was given. */

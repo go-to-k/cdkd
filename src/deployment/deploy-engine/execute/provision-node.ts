@@ -1,7 +1,9 @@
+import { outputsReading, resourcesReading } from '../template-readers.js';
 import {
   builtAs,
   provenAttributeMove,
   unreadVersions,
+  withVersionsOfReplacedText,
 } from '../../secret-redaction/masked-sources.js';
 import { noteSentVerdict } from '../sent-verdicts.js';
 import { readVersionsToCompare } from '../../intrinsic-resolver/getatt/rebuild-masked.js';
@@ -120,7 +122,11 @@ export async function provisionCreateUpdateNode(
   const recordedProperties = { properties: { ...previousState?.properties } };
   /** The update masks an older record in place; only a listed mask is put back by a rollback. */
   const journaledPrevious = (): ResourceState | undefined =>
-    previousState && withAddedMasksListed(recordedProperties, previousState);
+    previousState &&
+    withVersionsOfReplacedText(
+      recordedProperties,
+      withAddedMasksListed(recordedProperties, previousState)
+    );
 
   if (change.changeType === 'UPDATE') startedUpdates.add(logicalId);
   let settle!: (ok: boolean) => void;
@@ -215,9 +221,8 @@ export async function provisionCreateUpdateNode(
         const secrets = engine.secretsRun.perResourceSecrets.get(logicalId) ?? new Map();
         const read =
           template !== undefined &&
-          Object.values({ ...template.Resources, ...template.Outputs }).some((item) =>
-            engine.templateParser.extractReferences(item).has(logicalId)
-          );
+          resourcesReading(template, logicalId).length + outputsReading(template, logicalId).length >
+            0;
         if (read) {
           await readVersionsToCompare(
             engine.resolver,
@@ -238,14 +243,11 @@ export async function provisionCreateUpdateNode(
       if (before === undefined && now !== undefined) {
         // Its readers were built from a resource that the state no longer names.
         // `cdkd orphan` drops the dependency from their records too.
-        const readBefore = Object.keys(engine.healBaseline).some((id) => {
-          const reader = Object.hasOwn(template?.Resources ?? {}, id)
-            ? template!.Resources[id]
-            : undefined;
-          return (
-            reader !== undefined && engine.templateParser.extractReferences(reader).has(logicalId)
+        const readBefore =
+          template !== undefined &&
+          resourcesReading(template, logicalId).some((id) =>
+            Object.hasOwn(engine.healBaseline, id)
           );
-        });
         if (readBefore) {
           noteSentVerdict(engine, logicalId, new Map(), true);
           engine.secretsRun.attributeMoves.set(logicalId, () => 'unknown');

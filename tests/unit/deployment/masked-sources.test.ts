@@ -14,6 +14,7 @@ import {
   sourceOf,
   withMaskedSources,
   withVersionsOfReplacedText,
+  WITHHELD,
 } from '../../../src/deployment/secret-redaction/masked-sources.js';
 import { withRecipesAsWritten } from '../../../src/deployment/moved-source-reads.js';
 
@@ -280,10 +281,13 @@ describe('a recipe written as the template writes it', () => {
     expect(written(read, url, byPieces)).toEqual(['https://', whole, '@h']);
     expect(written(read, '***', byPieces)).toEqual(['https://', whole, '@h']);
   });
+  it('keeps the text the template spells, also where a secret holds the same letters', () => {
+    const joined = { 'Fn::Join': ['', [read, '/Tr0ub4']] };
+    expect(written(joined, `${url}/Tr0ub4`, [byPieces, WITHHELD])).toEqual(['https://', whole, '@h/Tr0ub4']);
+  });
   it.each([
     ['the text sent is another one', read, `https://${SECRET}@other`, ['https://', whole, '@other']],
     ['the template says nothing', { Ref: 'X' }, url, byPieces],
-    ['its text holds a part of the secret', { 'Fn::Join': ['', [read, '/Tr0ub4']] }, `${url}/Tr0ub4`, [byPieces, '***']],
   ])('stays where %s', (_name, value, sent, source) => {
     expect(written(value, sent, source)).toEqual(source);
   });

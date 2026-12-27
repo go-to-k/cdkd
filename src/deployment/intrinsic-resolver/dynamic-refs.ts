@@ -1,3 +1,4 @@
+import { noteJoinedText } from '../secret-redaction/masked-sources.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import type { CachedDynamicReference, ResolverContext } from './support.js';
 import { resolveDynamicReferencesWithLogTwin } from './dynamic-refs/log-twin-pass.js';
@@ -33,5 +34,14 @@ export async function resolveTemplateLeafReferences(
   value: string,
   context?: ResolverContext
 ): Promise<string> {
-  return (await resolveDynamicReferencesWithLogTwin(resolver, value, value, context)).result;
+  const pass = await resolveDynamicReferencesWithLogTwin(resolver, value, value, context);
+  if (context?.recordedSecretValues !== undefined) {
+    const { result, substitutions } = pass;
+    noteJoinedText(
+      result,
+      [{ text: value, spelled: true, substitutions }],
+      context.recordedSecretValues
+    );
+  }
+  return pass.result;
 }

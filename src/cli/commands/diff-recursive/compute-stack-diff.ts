@@ -109,7 +109,7 @@ import {
 } from '../../../analyzer/cross-stack-preview.js';
 import { previewReplaceResourcePlan, withoutWarnings } from './replace-resource-preview.js';
 import { prefixRenameIdsForPlan } from '../prefix-migration-check.js';
-import { memoizeCrossStackStateReads } from '../scrub/cross-stack-refusals.js';
+import { planStateReads } from '../../../deployment/plan-state-reads.js';
 import { readsAcrossStacks } from '../../../analyzer/read-provenance-promotion.js';
 import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import {
@@ -144,7 +144,7 @@ export async function computeStackDiff(
     template,
     region,
     stackName,
-    comparesTwice ? memoizeCrossStackStateReads(stateBackend) : stateBackend,
+    comparesTwice ? planStateReads(stateBackend) : stateBackend,
     diffCalculator,
     options
   )) as StackDiffResult;

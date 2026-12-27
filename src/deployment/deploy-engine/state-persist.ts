@@ -53,7 +53,12 @@ import { applyNoEchoPersist, noEchoPositionSources, withNoEchoExactEchoes } from
 import { withOwedReadsMarked } from './owed-readers.js';
 import { secretResendOf, withSecretResends } from '../secret-resends.js';
 import type { SecretResend } from '../../types/state/resource-state.js';
-import { isMaskLeaf, holdsMaskLeaf, mentionsMask } from '../secret-redaction/recorded-secrecy.js';
+import {
+  holdsHiddenText,
+  isMaskLeaf,
+  holdsMaskLeaf,
+  mentionsMask,
+} from '../secret-redaction/recorded-secrecy.js';
 import { eachAttributeRead } from '../nested-output-reads.js';
 import { readsAcrossStacks } from '../../analyzer/read-provenance-promotion.js';
 import {
@@ -63,6 +68,7 @@ import {
   withMaskedSources,
   withVersionsOfReplacedText,
 } from '../secret-redaction/masked-sources.js';
+import { withNameTextsShown } from '../intrinsic-resolver/getatt/physical-name-text.js';
 import { ownTextOutputs } from '../secret-redaction/user-asterisks.js';
 import { withRecipesAsWritten } from '../moved-source-reads.js';
 import { withNoEchoValueMacs } from '../noecho-value-macs.js';
@@ -197,6 +203,9 @@ function newlyHidden(
   });
 }
 
+const hidesText = (record: ResourceState): boolean =>
+  holdsHiddenText(record.properties) || holdsHiddenText(record.attributes);
+
 export function redactStateForPersist(this: DeployEngine, state: StackState): StackState {
   const resources: Record<string, ResourceState> = {};
   // Read even when MACs failed this run, so a key the provider left unsent keeps its entry.
@@ -220,15 +229,14 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       this.secretsRun.previousGenerationIds.has(logicalId) && !isThisDeploysWrite(record);
     // Merge healed attributes BEFORE the scrub so they pass through it.
     const healed = this.attributeHealer.withHealedAttributes(logicalId, record);
-    const scrubbed = scrubResourceRecord(
-      healed,
-      secrets ?? new Map<string, string>(),
-      templateProps,
-      undefined,
-      {
+    const needles = secrets ?? new Map<string, string>();
+    const scrubbed = withNameTextsShown(
+      scrubResourceRecord(healed, needles, templateProps, undefined, {
         ...sameGenerationClaimsOf(healed),
         ...(previousGeneration && { propertiesPreviousGeneration: true }),
-      }
+      }),
+      healed,
+      needles
     );
     // NoEcho masking must run before the fingerprints, which read the `***` keys of the scrubbed
     // bag.
@@ -305,14 +313,14 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     const loaded = Object.hasOwn(this.healBaseline, logicalId)
       ? this.healBaseline[logicalId]
       : undefined;
+    const marked = unreverted === undefined ? owed : withSecretResends(owed, unreverted);
+    if (marked.maskedSources === undefined && !hidesText(marked)) {
+      resources[logicalId] = withChildOutputGenerations(this, logicalId, marked);
+      continue;
+    }
     const kept = withVersionsOfReplacedText(
       record,
-      withMaskedSources(
-        healed,
-        unreverted === undefined ? owed : withSecretResends(owed, unreverted),
-        secrets ?? new Map<string, string>(),
-        loaded
-      )
+      withMaskedSources(healed, marked, secrets ?? new Map<string, string>(), loaded)
     );
     // A create-only property that was left as AWS holds it is still in doubt.
     const doubted = [...(this.secretsRun.sentVerdicts.get(logicalId)?.kept ?? [])].flatMap(

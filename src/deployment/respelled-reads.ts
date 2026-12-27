@@ -16,6 +16,7 @@ import { redactForState, SECRET_MASK, type RecordedSecretValues } from './secret
 import { withSecretResends } from './secret-resends.js';
 import {
   comparableSourceOf,
+  hidesPartOf,
   isRecordable,
   maskedSourcesOf,
   rebuildableLeaves,
@@ -92,7 +93,7 @@ async function healOnce(
       if (built !== undefined && !holdsSecretPart(built)) continue;
       const before = input.resources[logicalId]!.attributes;
       const verdict = await compare(input, logicalId, key, node, stored);
-      hidAttributes ||= input.resources[logicalId]!.attributes !== before;
+      hidAttributes ||= !isDeepStrictEqual(input.resources[logicalId]!.attributes, before);
       if (verdict === 'moved') moved.set(logicalId, (moved.get(logicalId) ?? new Set()).add(key));
     }
   }
@@ -187,7 +188,8 @@ async function compare(
   const built = builtParts(node, inputs);
   if (built !== undefined && !holdsSecretPart(built)) {
     // Public text cut from a secret: the producer hides it, and so does the plan.
-    if (built.join('') !== stored || !readsAcrossStacks(node)) return 'other';
+    const text = built.map((part) => (typeof part === 'string' ? part : '')).join('');
+    if (text !== stored || !readsAcrossStacks(node)) return 'other';
     await respell(input, logicalId, key, node, { value: stored, secrets: new Map() }, shown);
     // Without what it is built from, the next move of the text is not seen.
     const record = input.resources[logicalId]!;
@@ -211,7 +213,7 @@ async function compare(
   }
   // Nothing says what the producer holds, as where an older cdkd masked it too.
   if (wanted.size === 0 && !(await input.hidesUnsourced?.(node))) return 'other';
-  if (now !== undefined && !mentionsMask(now.value)) {
+  if (now !== undefined && !hidesPart(now)) {
     if (wanted.size === 0) return 'other';
     const read = secretsIn(now);
     if ([...wanted].every((secret) => read.has(secret))) return 'moved';
@@ -490,6 +492,12 @@ function eachText(
   return Object.fromEntries(
     Object.entries(value).map(([name, item]) => [name, eachText(item, replace, [...path, name])])
   );
+}
+
+function hidesPart({ value, secrets }: { value: unknown; secrets: RecordedSecretValues }): boolean {
+  if (typeof value === 'string') return hidesPartOf(value, secrets);
+  if (value === null || typeof value !== 'object') return false;
+  return Object.values(value).some((item) => hidesPart({ value: item, secrets }));
 }
 
 /** What the record says was sent, or `undefined` where a reference in it had another version. */

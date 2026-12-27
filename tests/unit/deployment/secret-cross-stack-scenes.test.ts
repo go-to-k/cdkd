@@ -141,7 +141,12 @@ function asOlder(h: Harness, row: Row): void {
     }
     for (const name_ of Object.keys(copy.outputs ?? {})) copy.outputs![name_] = output;
     for (const [id, record] of Object.entries(copy.resources)) {
-      for (const field of ['maskedSources', 'nestedOutputGenerations', 'noEchoAttributeNames']) {
+      for (const field of [
+        'maskedSources',
+        'nestedOutputGenerations',
+        'nestedNameAttributes',
+        'noEchoAttributeNames',
+      ]) {
         delete record[field];
       }
       const live = h.live.get(id);

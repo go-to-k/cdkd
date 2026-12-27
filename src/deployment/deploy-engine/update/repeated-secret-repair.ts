@@ -1,4 +1,3 @@
-import { withVersionsOfReplacedText } from '../../secret-redaction/masked-sources.js';
 import type { ResourceState } from '../../../types/state.js';
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import {
@@ -11,7 +10,12 @@ import {
   repairPhysicalNameCopyLeaves,
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
-import { holdsMaskLeaf, isMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  isMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../../secret-redaction/recorded-secrecy.js';
+import { eachAttributeRead } from '../../nested-output-reads.js';
 import { derivedSecretCoordinatesOf } from '../../secret-redaction/derived-secret-leaves.js';
 import { maskedLeafCoordinatesOf } from '../../secret-redaction/noecho-leaves.js';
 import { plaintextOfReferencesIn } from '../../intrinsic-resolver/getatt/secret-echo.js';
@@ -113,6 +117,14 @@ function matchesTemplate(recorded: unknown, resolved: unknown, stored: unknown):
   );
 }
 
+/** Whether the producer's record still spells a name in what it returns as its reference. */
+function readsNameOfReference(source: unknown, desired: unknown): boolean {
+  if (!valueMentionsDynamicReference(desired) || holdsMaskLeaf(desired)) return false;
+  let read = false;
+  eachAttributeRead(source, () => (read = true));
+  return read;
+}
+
 /**
  * An older cdkd recorded a secret read through another resource's attribute, or a piece passed to a
  * nested stack, in the clear. A leaf
@@ -139,10 +151,10 @@ export function repairRepeatedSecretReads(args: {
     (key) =>
       Object.hasOwn(args.templateProps, key) &&
       (readsRepeatedSecret(args.templateProps[key], args.secrets) ||
+        readsNameOfReference(args.templateProps[key], desired[key]) ||
         noEchoParametersReadBy(args.templateProps[key], { parameters: args.passedSecrets }).length >
           0)
   );
-  const before = { properties: { ...record.properties } };
   for (const key of keys) {
     for (const bag of args.bags) {
       if (!Object.hasOwn(bag, key)) continue;
@@ -161,7 +173,6 @@ export function repairRepeatedSecretReads(args: {
       target[key] = storedFormOf(target[key], resolved, desired[key]);
     }
   }
-  if (repaired.size > 0) Object.assign(record, withVersionsOfReplacedText(before, record));
   // A leaf the record already masked may have changed since: its old fingerprint tells.
   const proven = new Set([...repaired].filter((key) => !unproven.has(key)));
   stampRepairedKeys(record, proven, args.templateProps, args.inputFingerprints ?? {});

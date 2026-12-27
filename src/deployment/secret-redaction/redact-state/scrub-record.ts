@@ -4,7 +4,12 @@ import { mentionsDynamicReference, mentionsMask } from '../recorded-secrecy.js';
 import { redactForState, redactAtProvenance } from '../context.js';
 import { flattenComposedSecretText } from '../derived-secret-leaves.js';
 import { withMaskedSources } from '../masked-sources.js';
-import { attributeIdCopiesOf, physicalNameCopiesOf } from '../physical-name-copies.js';
+import {
+  attributeIdCopiesOf,
+  physicalNameCopiesOf,
+  withNestedNameAttributes,
+} from '../physical-name-copies.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../nested-stack/parameter-tables.js';
 
 export interface ScrubGenerationClaims {
   readonly properties?: 'same-generation' | 'unproven';
@@ -35,7 +40,8 @@ export function scrubResourceRecord<
   if (secrets.size === 0 && sourceProperties === undefined && !record.observedProperties) {
     return record;
   }
-  const next = { ...record };
+  const isRow = (record as { resourceType?: unknown }).resourceType === NESTED_STACK_RESOURCE_TYPE;
+  const next = isRow ? withNestedNameAttributes({ ...record }, secrets) : { ...record };
   next.properties =
     claims.propertiesPositioned === true
       ? record.properties
@@ -64,6 +70,9 @@ export function scrubResourceRecord<
           )
         : redactForState(attributes, { provenance: 'value-scan', secrets });
     next.attributes = flattenComposedSecretText(next.attributes, secrets, ids);
+    for (const name of (next as { nestedNameAttributes?: string[] }).nestedNameAttributes ?? []) {
+      next.attributes = { ...next.attributes, [name]: attributes[name] };
+    }
   }
   Object.assign(next, withMaskedSources(record, { ...next }, secrets));
   const attemptedItems = (record as { unsettledItems?: unknown }).unsettledItems;

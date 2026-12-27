@@ -92,7 +92,12 @@ import { maskedReferenceTokens } from '../../secret-redaction/derived-secret-lea
 import { referenceProvenanceOf } from '../../reference-provenance-record.js';
 import { suppliesSentReader } from '../owed-readers.js';
 import { withUnreadComposedLeaves } from './unread-composed.js';
-import { maskedSourcesOf, sameText, sourceOf } from '../../secret-redaction/masked-sources.js';
+import {
+  maskedSourcesOf,
+  sameText,
+  sourceOf,
+  withVersionsOfReplacedText,
+} from '../../secret-redaction/masked-sources.js';
 import { tokensIn, tokenVersionMoved } from './legacy-spelling.js';
 
 export async function compareWithRecord(
@@ -189,6 +194,7 @@ export async function compareWithRecord(
   const repairable = [currentProps, currentResource.properties].filter(
     (bag): bag is Record<string, unknown> => bag !== null && typeof bag === 'object'
   );
+  const beforeRepairs = { properties: { ...currentResource.properties } };
   const repairedKeys = new Set<string>();
   const repairedTokens = new Set<string>();
   const repairKey = (bag: Record<string, unknown>, key: string, value: unknown): void => {
@@ -311,6 +317,9 @@ export async function compareWithRecord(
         if (repaired !== bag[key]) repairKey(bag, key, repaired);
       }
     }
+  }
+  if (repairedKeys.size > 0) {
+    Object.assign(currentResource, withVersionsOfReplacedText(beforeRepairs, currentResource));
   }
   const splitPieces = settleSplitPieces({
     record: currentResource,
@@ -447,10 +456,9 @@ export async function compareWithRecord(
     const at = JSON.stringify(['properties', key, ...path]);
     const held = maskedSourcesOf(currentResource).find((e) => JSON.stringify(e.path) === at);
     if (held === undefined) return false;
-    const now = sourceOf(plaintext, updateSecrets);
-    // A cut may give public text, which has no source.
-    if (now === undefined) return sameText(plaintext, held.source) === true;
-    return JSON.stringify(now) === JSON.stringify(held.source);
+    // Another recipe may give the same text, as a cut that an edit beside it does not reach.
+    if (sameText(plaintext, held.source) === true) return true;
+    return JSON.stringify(sourceOf(plaintext, updateSecrets)) === JSON.stringify(held.source);
   };
   const otherFreshAt = (key: string): FreshNoEchoLeaf[] => {
     const leaves = freshNoEchoLeafPositions(resolvedProps[key], updateSecrets, 'other');

@@ -23,7 +23,9 @@ import {
   maskAtCoordinates,
   noEchoCoordinatesOf,
 } from '../../secret-redaction.js';
+import { withNameTextsShown } from '../../intrinsic-resolver/getatt/physical-name-text.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
+import { withMaskedSources } from '../../secret-redaction/masked-sources.js';
 import { withDefinitionsMasked } from '../../secret-redaction/off-template-echo.js';
 import type { RollbackDeps } from './deps.js';
 
@@ -104,11 +106,15 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
         op.logicalId,
         previous,
         keepPersistedPlainRecordLeaves(
-          scrubResourceRecord(previous, ownSecrets, undefined, 'state-readback', {
-            observed: isSameGenerationBag(previous.observedProperties)
-              ? 'same-generation'
-              : 'unproven',
-          }),
+          withNameTextsShown(
+            scrubResourceRecord(previous, ownSecrets, undefined, 'state-readback', {
+              observed: isSameGenerationBag(previous.observedProperties)
+                ? 'same-generation'
+                : 'unproven',
+            }),
+            previous,
+            ownSecrets
+          ),
           previous,
           loaded ?? {}
         ),
@@ -118,7 +124,11 @@ export function redactOperationsForJournal<T extends CompletedOperation | Failed
         true
       );
       // As a save does: an earlier version may have left a secret in the snapshot.
-      next.previousState = withDefinitionsMasked({ own: redacted })['own']!;
+      next.previousState = withMaskedSources(
+        previous,
+        withDefinitionsMasked({ own: redacted })['own']!,
+        ownSecrets
+      );
       const before: unknown = next.previousState.properties;
       if (op.changeType !== 'UPDATE' || op.secretMoves === undefined || !holdsMaskLeaf(before)) {
         delete next.secretMoves;

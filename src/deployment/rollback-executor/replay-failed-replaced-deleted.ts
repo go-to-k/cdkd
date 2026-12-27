@@ -177,7 +177,7 @@ export async function recreateFailedReplacedDeleted(
           : `its replacement deleted the old resource before the new one's create failed`)
   );
   const resolvedPrevProps =
-    (await resolveReplayProps(prev.properties, s.resolver, secrets, ctx, op.logicalId, prev)) ?? {};
+    (await resolveReplayProps(prev.properties, s.resolver, secrets, ctx, op.logicalId, prev, true)) ?? {};
   const { provider, provisionedBy } = ctx.providerRegistry.getProviderFor({
     resourceType: oldType,
     provisionedBy: prev.provisionedBy,

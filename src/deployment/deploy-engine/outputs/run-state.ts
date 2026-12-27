@@ -38,6 +38,8 @@ export class OutputsRunState {
   maskReadOutputs = new Set<string>();
   /** The text around the mask of outputs that stay masked whole, by name. */
   maskedOutputTexts = new Map<string, string>();
+  /** The texts an older record holds in the clear on both sides, which stay as they are, by name. */
+  shownOutputs = new Map<string, string>();
   outputsResolvedThisRun = new WeakSet<object>();
   resolvedOutputsBag: Record<string, unknown> | undefined = undefined;
 

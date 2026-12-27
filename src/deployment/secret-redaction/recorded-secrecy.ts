@@ -19,6 +19,16 @@ export function mentionsMask(value: unknown): boolean {
   return (JSON.stringify(value) ?? '').includes(SECRET_MASK);
 }
 
+/** Whether a text in `value` holds a mask or a reference. Runs for each record on each save. */
+export function holdsHiddenText(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes(SECRET_MASK) || value.includes('{{resolve:');
+  if (value === null || typeof value !== 'object') return false;
+  for (const key in value) {
+    if (holdsHiddenText((value as Record<string, unknown>)[key])) return true;
+  }
+  return false;
+}
+
 export function mentionsMaskedIdSegment(value: unknown): boolean {
   return (JSON.stringify(value) ?? '').includes('****');
 }

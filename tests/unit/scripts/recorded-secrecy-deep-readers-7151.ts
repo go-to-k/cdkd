@@ -20,6 +20,14 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/deploy-engine/update/repeated-secret-repair.ts#readsNameOfReference#holdsMaskLeaf(desired)': {
+    count: 1,
+    why: 'the value is the desired side of a comparison; a hit EXCLUDES the property from the repair of a public name',
+  },
+  'src/deployment/deploy-engine/update/repeated-secret-repair.ts#readsNameOfReference#valueMentionsDynamicReference(desired)': {
+    count: 1,
+    why: 'the value is the desired side of a comparison; without a hit the property is not repaired',
+  },
   'src/analyzer/diff-calculator/unread-pieces.ts#heldAt#isMaskLeaf(recorded)': {
     count: 1,
     why: 'a hit looks for the recorded source of the position; without one the change stays listed',
@@ -29,10 +37,6 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     why: 'a hit refuses to replay a recorded text whose hidden part was not built again',
   },
   'src/deployment/secret-redaction/user-asterisks.ts#mayHoldMask#holdsMaskLeaf(value)': {
-    count: 1,
-    why: 'a hit hides the text of an output from another stack unless its producer records it as its own',
-  },
-  'src/deployment/secret-redaction/user-asterisks.ts#mayHoldMask#mentionsMask(value)': {
     count: 1,
     why: 'a hit hides the text of an output from another stack unless its producer records it as its own',
   },
@@ -68,10 +72,6 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 2,
     why: 'a hit lets the key count as moved when what it reads moved, so it is sent; it never unmasks',
   },
-  'src/deployment/respelled-reads.ts#compare#mentionsMask(now.value)': {
-    count: 1,
-    why: 'the value read for the comparison: a hit means that it could not be read, and the reader is named and not sent',
-  },
   'src/deployment/respelled-reads.ts#compare#mentionsMask(shown)': {
     count: 3,
     why: 'a hit lets a record in clear be compared with a producer that is masked now, and records what the mask is built from; the answer only masks the record or sends it',
@@ -83,6 +83,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   'src/deployment/respelled-reads.ts#respell#mentionsMask(spelled)': {
     count: 1,
     why: 'a hit records what the masked value is built from beside it; it never unmasks',
+  },
+  'src/deployment/rollback-executor/replay-props.ts#showsValue#mentionsDynamicReference(text)': {
+    count: 1,
+    why: 'a hit keeps the text hidden, so the replay rebuilds it from its recipe or refuses it',
   },
   'src/deployment/rollback-executor/replay-props.ts#hidesTextInside#holdsMaskLeaf(text)': {
     count: 1,

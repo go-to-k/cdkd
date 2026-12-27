@@ -20,7 +20,12 @@ import {
 } from '../../outputs-export-alias.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import { mirrorInheritedParameterReads } from '../../intrinsic-resolver/parameter-secrets.js';
-import { noteComposedSources } from '../../secret-redaction/masked-sources.js';
+import {
+  hidesShortPartsOnly,
+  noteComposedSources,
+  noteHiddenText,
+} from '../../secret-redaction/masked-sources.js';
+import { eachAttributeRead, recordedAttribute } from '../../nested-output-reads.js';
 import {
   carriesInheritedRedaction,
   inheritNestedStackParameterAssociations,
@@ -29,7 +34,11 @@ import {
   type RecordedSecretValues,
   SECRET_MASK,
 } from '../../secret-redaction.js';
-import { isMaskLeaf, mentionsDynamicReference } from '../../secret-redaction/recorded-secrecy.js';
+import {
+  isMaskLeaf,
+  mentionsDynamicReference,
+  mentionsMask,
+} from '../../secret-redaction/recorded-secrecy.js';
 import { referenceTokensIn } from '../../reference-provenance-record.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { heldVersionSources, holdVersion } from '../../same-content-versions.js';
@@ -160,7 +169,10 @@ export async function resolveOutputs(
           (value) => deps.resolver.resolve(value, context)
         );
         refuseMaskedOutputReads(outputKey, ownReads);
-        if (ownReads.length > 0) run.maskReadOutputs.add(outputKey);
+        if (ownReads.length > 0) {
+          run.maskReadOutputs.add(outputKey);
+          noteHiddenText(resolved);
+        }
         // Under --strict-getatt an undefined result fails like a throw; non-retryable so an output
         // key like AlreadyExists is not misread as transient.
         if (resolved === undefined && deps.options.strictGetAtt) {
@@ -320,6 +332,9 @@ export async function resolveOutputs(
   // reads the output as if it were the value.
   for (const [name, value] of Object.entries(outputs)) {
     const stored = storedOutputs?.[name];
+    if (standsInTheClear(stored, value, run.outputsTemplateSource[name], resources)) {
+      run.shownOutputs.set(name, value as string);
+    }
     if (typeof stored !== 'string' || typeof value !== 'string' || isMaskLeaf(value)) continue;
     const text = [...referenceTokensIn(value)].reduce(
       (masked, token) => masked.replaceAll(token, SECRET_MASK),
@@ -339,6 +354,27 @@ export async function resolveOutputs(
   run.outputsResolvedThisRun.add(outputs);
   run.resolvedOutputsBag = outputs;
   return markSameGenerationBag(outputs);
+}
+
+/**
+ * Masking only the output would list a change, and refuse one that a stack imports, while the record
+ * it reads still shows the text.
+ */
+function standsInTheClear(
+  stored: unknown,
+  value: unknown,
+  node: unknown,
+  resources: Readonly<Record<string, ResourceState>>
+): boolean {
+  if (typeof value !== 'string' || stored !== value || !hidesShortPartsOnly(value)) return false;
+  if (mentionsDynamicReference(JSON.stringify(node))) return false;
+  const shown: boolean[] = [];
+  eachAttributeRead(node, (target, attribute) => {
+    const record = Object.hasOwn(resources, target) ? resources[target] : undefined;
+    const recorded = attribute && record && recordedAttribute(record, attribute);
+    shown.push(typeof recorded === 'string' && !mentionsMask(recorded));
+  });
+  return shown.length > 0 && shown.every(Boolean);
 }
 
 export function buildDisplayOutputs(

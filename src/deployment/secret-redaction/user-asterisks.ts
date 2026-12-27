@@ -1,15 +1,19 @@
 import type { ResourceState, StackState } from '../../types/state.js';
-import { comparableSourcesOf } from './masked-sources.js';
+import type { RecordedSecretValues } from './pairs.js';
+import {
+  comparableSourcesOf,
+  isMaskedText,
+  noteRanOutputs,
+  rendersAs,
+  spelledSource,
+} from './masked-sources.js';
 import { holdsMaskLeaf, mentionsMask, valueMentionsDynamicReference } from './recorded-secrecy.js';
 
 type Records = Readonly<Record<string, ResourceState>>;
 
 /** Text that reads as if it holds the mask, where the mask is not all of it. */
 export const mayHoldMask = (value: unknown): boolean =>
-  !holdsMaskLeaf(value) &&
-  mentionsMask(value) &&
-  // Masks side by side are three asterisks each: another run holds one the user wrote.
-  (JSON.stringify(value).match(/\*{3,}/g) ?? []).some((run) => run.length % 3 === 0);
+  !holdsMaskLeaf(value) && isMaskedText(typeof value === 'string' ? value : JSON.stringify(value));
 
 /** Whether a record holds a value cdkd hid. An older cdkd put such a mask in the text of an output. */
 const holdsHiddenValue = (records: Records): boolean =>
@@ -34,10 +38,6 @@ export function ownTextOutputs(
   return found.length > 0 && holdsHiddenValue(records) ? found : [];
 }
 
-/** Whether `source` says that the output is the text itself. */
-const isOwnText = (source: unknown): source is string =>
-  typeof source === 'string' && mayHoldMask(source);
-
 /** Whether nothing in the child `template`, or in what its parent passes, may be hidden. */
 export const readsNothingHidden = (template: unknown, passed: unknown): boolean =>
   !valueMentionsDynamicReference(template) &&
@@ -61,6 +61,44 @@ export async function hidesOutputText(
     ({ path }) => path[0] === name
   );
   // The state in hand may be the one before this run, which holds the text before an edit.
-  if (own.length > 0) return !own.every(({ source }) => isOwnText(source));
-  return holdsHiddenValue(state.resources ?? {});
+  if (own.length > 0) {
+    return own.some(({ source }) => spelledSource(source) === undefined && !rendersAs(source, value));
+  }
+  const records = state.resources ?? {};
+  return holdsHiddenValue(records) && !Object.values(records).some((r) => spells(r, value));
+}
+
+/**
+ * Whether a property holds the text and its record lists no mask there. For the output of an older
+ * cdkd, which did not say whose asterisks they are.
+ */
+function spells(record: ResourceState, value: unknown): boolean {
+  const { noEchoLeaves, derivedSecretLeaves = [] }: Partial<ResourceState> = record;
+  if (!Array.isArray(noEchoLeaves) || !Array.isArray(derivedSecretLeaves)) return false;
+  const masked = [...noEchoLeaves, ...derivedSecretLeaves];
+  const visit = (node: unknown, path: readonly string[]): boolean => {
+    if (masked.some((at) => at.every((step, i) => String(step) === path[i]))) return false;
+    if (node === value) return true;
+    return (
+      typeof node === 'object' &&
+      node !== null &&
+      Object.entries(node).some(([key, child]) => visit(child, [...path, key]))
+    );
+  };
+  return visit(record.properties, []);
+}
+
+export async function noteOutputTexts(
+  secrets: RecordedSecretValues,
+  attributes: Readonly<Record<string, unknown>>,
+  prefix: string,
+  child: StackState
+): Promise<void> {
+  const hidden = new Map<string, boolean>();
+  for (const [name, value] of Object.entries(attributes)) {
+    if (!mayHoldMask(value)) continue;
+    const output = name.slice(prefix.length);
+    hidden.set(name, await hidesOutputText(output, value, () => Promise.resolve(child)));
+  }
+  noteRanOutputs(secrets, hidden);
 }

@@ -18,7 +18,7 @@ import {
 } from './noecho-leaves.js';
 import { carriesHeldReference } from './held-lists.js';
 import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
-import { holdsMaskLeaf } from './recorded-secrecy.js';
+import { holdsHiddenText, holdsMaskLeaf } from './recorded-secrecy.js';
 import { selectedIndex } from './repeated-property.js';
 
 /**
@@ -101,6 +101,7 @@ export function maskedReferenceTokens(
   secrets: RecordedSecretValues
 ): Set<string> {
   const out = new Set<string>();
+  if (!holdsHiddenText(stored)) return out;
   const walk = (node: unknown): void => {
     if (node === null || typeof node !== 'object') return;
     for (const token of secretReferencesConsumedBy(secrets, node)) out.add(token);
@@ -490,6 +491,7 @@ export function withAddedMasksListed<
     derivedSecretLeaves?: (string | number)[][] | undefined;
   },
 >(before: { properties?: unknown }, after: T): T {
+  if (!holdsHiddenText(after.properties)) return after;
   const added = unlistedMaskedLeavesOf(after).filter(
     (coordinate) => valueAtCoordinate(before.properties, coordinate) !== SECRET_MASK
   );

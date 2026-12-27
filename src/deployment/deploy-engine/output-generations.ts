@@ -11,6 +11,7 @@ import {
   holdsMaskLeaf,
   valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
+import { outputsReading } from './template-readers.js';
 import {
   noteSentVerdict,
   secretMoveOf,
@@ -143,11 +144,15 @@ export function noteMovedOutputs(
   mayBeSecret: (attribute: string | undefined) => boolean = () => true
 ): void {
   if (engine.options.parentStackInfo === undefined) return;
-  const parameters = new Set(Object.keys(template.Parameters ?? {}));
   const { outputGenerations, startedOutputGenerations: started } = engine.secretsRun;
   const next: Record<string, string> = { ...outputGenerations };
-  for (const [name, output] of Object.entries(template.Outputs ?? {})) {
-    const value = (output as { Value?: unknown } | null)?.Value;
+  // No other output can change: it neither reads the resource nor has a mark to drop.
+  const names = new Set([...outputsReading(template, logicalId), ...Object.keys(next)]);
+  if (names.size === 0) return;
+  const parameters = new Set(Object.keys(template.Parameters ?? {}));
+  for (const name of names) {
+    if (!Object.hasOwn(template.Outputs ?? {}, name)) continue;
+    const value = (template.Outputs![name] as { Value?: unknown } | null)?.Value;
     const moves: SecretMove[] = [];
     const rotations: SecretMove[] = [];
     let secret = next[name] !== undefined;

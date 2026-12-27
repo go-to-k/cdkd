@@ -14,6 +14,7 @@ import { runRollbackReplay, type RollbackReplayContext } from '../../../src/cli/
 import { ProviderRegistry } from '../../../src/provisioning/provider-registry.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { buildDiffTree } from '../../../src/cli/commands/diff-recursive/build-tree.js';
+import { withReadOnceStateReads } from '../../../src/cli/commands/diff-recursive/read-once-backend.js';
 import { diffTreeToJson } from '../../../src/cli/commands/diff-recursive/json.js';
 import type { DiffTreeNode } from '../../../src/cli/commands/diff-recursive/types.js';
 import * as journals from '../../../src/state/s3-state-backend/rollback-journal.js';
@@ -59,8 +60,12 @@ export interface Harness {
   saves: number;
   /** Reads of a state record or a rollback journal. */
   reads: number;
+  /** Stacks whose record a newer cdkd wrote: only a read that writes nothing back takes it. */
+  newer: Set<string>;
   /** Logical ids whose create and update AWS refuses. */
   refused: Set<string>;
+  /** Logical ids whose create AWS refuses once their old copy is deleted. */
+  refusedOnceDeleted: Set<string>;
   /** Logical ids whose create or update AWS applies and then reports as failed. */
   appliedThenFailed: Set<string>;
   /** The run is killed once AWS applied the update of this one: nothing is sent or saved after. */
@@ -114,8 +119,8 @@ class UnusedProvider {
   static isActive = (): boolean => false;
 }
 
-export function secretSplitHarness(): Harness {
-  let created = 0;
+/** `created` counts the resources that an earlier harness made, where its records are loaded. */
+export function secretSplitHarness(created = 0): Harness {
   const live = new Map<string, Record<string, unknown>>();
   const copies = new Map<string, Record<string, unknown>>();
   let killed = false;
@@ -174,6 +179,19 @@ export function secretSplitHarness(): Harness {
   const leaf = {
     create: async (id: string, type: string, properties: Record<string, unknown>) => {
       refuse(id);
+      const named = h.physicalIdOf?.(properties);
+      if (named !== undefined && copies.has(named)) {
+        throw Object.assign(new Error(`${named} already exists`), {
+          name: 'ResourceAlreadyExistsException',
+          $metadata: { httpStatusCode: 400 },
+        });
+      }
+      if (h.refusedOnceDeleted.has(id) && h.sent.includes(`delete ${id}`)) {
+        throw Object.assign(new Error('refused by AWS'), {
+          name: 'ValidationException',
+          $metadata: { httpStatusCode: 400 },
+        });
+      }
       h.sent.push(`create ${id}`);
       live.set(id, structuredClone(properties));
       applied(id);
@@ -245,8 +263,9 @@ export function secretSplitHarness(): Harness {
     }
   }
   const backend = {
-    getState: async (name: string) => {
+    getState: async (name: string, _region: string, options?: { readOnly?: boolean }) => {
       h.reads += 1;
+      if (h.newer.has(name) && options?.readOnly !== true) throw new Error('Unsupported state schema');
       const state = h.states.get(name);
       return state === undefined ? null : { state: structuredClone(state), etag: 'e' };
     },
@@ -308,7 +327,9 @@ export function secretSplitHarness(): Harness {
     copies,
     saves: 0,
     reads: 0,
+    newer: new Set(),
     refused: new Set(),
+    refusedOnceDeleted: new Set(),
     appliedThenFailed: new Set(),
     readsBack: false,
     repeats: false,
@@ -444,7 +465,7 @@ export function secretSplitHarness(): Harness {
           nestedTemplates: file ? { Child: file.path } : {},
           recursive: true,
           isNestedChild: false,
-          stateBackend: backend as never,
+          stateBackend: withReadOnceStateReads(backend as never),
           diffCalculator: new DiffCalculator(),
         });
         const shown = (at: DiffTreeNode): NonNullable<SplitDiff['child']> => ({

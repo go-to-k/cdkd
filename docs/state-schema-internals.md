@@ -2436,10 +2436,12 @@ How to build each text the record stores as `***` again, where a
 `attributes` or `properties` first) and a `source`: public text, a reference
 with the secret version it was read at (and its region), a piece cut from a
 source (`cut`), its Base64 (`base64`), or a list of these in a row. It never
-holds a secret or a digest of one: public text is stored only when no secret
-the run knows, nor a part of 4 characters or an encoding of one, is in it.
-Other text is stored as `***`: such an entry rebuilds nothing and only shows
-whether the value was built from other text or another version. An older record
+holds a secret or a digest of one: text that the template spells is stored
+unless it holds a whole secret, plain or encoded; any other text only when no
+secret the run knows, nor a part of 4 characters or an encoding of one, is in
+it. A text left out is `{ "withheld": true }`: such an entry rebuilds nothing and
+only shows whether the value was built from other text or another version. A
+`***` inside a stored text is always the user's own. An older record
 gets the entries with the save that masks it. A deploy reads them only for a
 reader it has to send, resolves the reference at that version and registers the
 result as a secret. A missing entry means that nothing rebuilds the value, and
@@ -2452,7 +2454,7 @@ same account, builds the value from it, and is sent the new value when the
 entry no longer equals the one its own record was made from. It is written and
 left out together with `outputs`. A rollback of a nested stack that was cut
 short leaves `[]`, and the next deploy of that stack writes the entries again.
-A `source` that is only `***` marks an output that an older cdkd stored in the
+A `source` that is only `{ "withheld": true }` marks an output that an older cdkd stored in the
 clear and that is hidden now without knowing what it is built from: a consumer
 you did not change is named in a warning and not sent, and a change to what the
 output reads counts as a change of the export.
@@ -3159,6 +3161,7 @@ interface ResourceState {
   maskedSources?: { path: (string | number)[]; source: MaskedSource }[] // optional, no bump: what rebuilds each text stored as `***`, references and public text only (issue #9160)
   secretResends?: Record<string, { move: 'moved' | 'unknown'; producers?: string[] }> // optional, no bump: masked properties whose secret AWS may not hold (issue #9176)
   nestedOutputGenerations?: Record<string, string> // optional, no bump: on a nested-stack row, the nested stack's `outputGenerations` when the row last took its outputs (issue #9160)
+  nestedNameAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes that hold a child resource's physical name in the clear, as the child's own state does; keys only (issue #9160)
   secretNamedAttributes?: string[] // optional, no bump: on a nested-stack row, the `Outputs.<Key>` attributes holding a child resource's name taken from a secret; keys only, read only to mask log lines (issue #3869)
   typedPayloadLeaves?: (string | number)[][]  // optional, no bump: custom resources only, the payload positions sent with their type kept (other numbers and booleans are sent as strings); `[]` = none, absent = the legacy rule (issue #6309)
   customResourceStackId?: string              // optional, no bump: custom resources only, the StackId sent on Create, carried verbatim (issue #7400)

@@ -922,6 +922,14 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/provisioning/providers/nested-stack/outputs.ts#readChildOutputsAsAttributes#mentionsMask(value)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit EXCLUDES the output from the names that stay readable, so it is judged as any other text',
+  },
+  'src/provisioning/providers/nested-stack/outputs.ts#readChildOutputsAsAttributes#mentionsDynamicReference(value)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9160: a hit EXCLUDES the output from the names that stay readable, so it is judged as any other text',
+  },
   'src/deployment/rollback-executor/plan/classify.ts#movesHiddenByMasks#holdsMaskLeaf(current.properties[key])': {
     count: 1,
     why: 'go-to-k/cdkd#9160: needs a moved key as well; a hit replays the operation where this process holds the earlier value, or names the property in a warning; it never unmasks',

@@ -16,8 +16,11 @@ import {
   outputReferenceProvenanceOf,
   referenceTokensIn,
 } from '../../reference-provenance-record.js';
-import { isHiddenUnsourced, rebuildableLeaves } from '../../secret-redaction/masked-sources.js';
-import { SECRET_MASK } from '../../secret-redaction/pairs.js';
+import {
+  isHiddenUnsourced,
+  rebuildableLeaves,
+  WITHHELD,
+} from '../../secret-redaction/masked-sources.js';
 import {
   holdsMaskLeaf,
   isMaskLeaf,
@@ -153,7 +156,7 @@ export function outputsHiddenUnsourced(
       if (typeof earlier !== 'string') return false;
       return !mentionsMask(earlier) || isHiddenUnsourced(before, name);
     })
-    .map((name) => ({ path: [name], source: SECRET_MASK }));
+    .map((name) => ({ path: [name], source: WITHHELD }));
 }
 
 /**

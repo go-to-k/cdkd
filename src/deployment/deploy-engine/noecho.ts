@@ -6,6 +6,7 @@ import {
   type RecordedSecrecySource,
   valueMentionsDynamicReference,
 } from '../secret-redaction/recorded-secrecy.js';
+import { isNestedNameAttribute } from '../secret-redaction/physical-name-copies.js';
 import { withRepeatedPropertiesMasked } from '../secret-redaction/repeated-property.js';
 import {
   derivedSecretCoordinatesOf,
@@ -337,7 +338,8 @@ function noEchoAttributeNamesFor(
   record: ResourceState,
   carried: boolean,
   leaves: readonly NoEchoCoordinate[] | undefined,
-  persisted: ResourceState
+  persisted: ResourceState,
+  secrets: RecordedSecretValues | undefined
 ): string[] | undefined {
   const attributes = record.attributes ?? {};
   // A public property echoed by a same-named attribute is not secret, but a mask already saved is
@@ -364,6 +366,7 @@ function noEchoAttributeNamesFor(
       // The physical id stays in the clear, as does an ARN that merely contains the value; an ARN
       // equal to the value is the value.
       if (typeof attribute === 'string' && attribute === record.physicalId) continue;
+      if (isNestedNameAttribute(name, attribute, secrets, record)) continue;
       const sameName =
         coordinate[0] === name && keyOrderFreeJson(attribute) === keyOrderFreeJson(value);
       const embeds =
@@ -534,7 +537,8 @@ function withNoEchoMasked(
     record,
     carried || isRestoredSecretRow(deps, logicalId, record),
     leaves,
-    scrubbed
+    scrubbed,
+    secrets
   );
   if (leaves === undefined && names === undefined) return scrubbed;
   const next: ResourceState = { ...scrubbed };

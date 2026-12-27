@@ -30,6 +30,7 @@ import {
   isClientSafeRegion,
   quotedRender,
 } from './support.js';
+import { readOncePerPlan } from '../plan-state-reads.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
@@ -288,9 +289,12 @@ export async function resolveGetStackOutput(
   // Reads need the raw names (state keys) and S3StateBackend quotes them unmasked, so mask its
   // errors here.
   let stateData: Awaited<ReturnType<S3StateBackend['getState']>>;
+  const role = readRoleArn ?? '';
   try {
     stateData = readRoleArn
-      ? await getCrossAccountStackState(readRoleArn, stackName, region, context)
+      ? await readOncePerPlan(context.stateBackend, [readRoleArn, stackName, region], () =>
+          getCrossAccountStackState(role, stackName, region, context)
+        )
       : await getSameAccountStackState(stackName, region, context);
   } catch (error) {
     maskStateReadError(
@@ -449,7 +453,8 @@ export async function resolveGetStackOutput(
       stackName,
       region,
       outputKey: outputName,
-      ...(roleArn ? { crossAccount: true } : { state: stateData.state }),
+      state: stateData.state,
+      ...(roleArn && { crossAccount: true }),
     },
     loggedRegionText
   );

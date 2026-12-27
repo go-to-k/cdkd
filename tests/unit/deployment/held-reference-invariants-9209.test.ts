@@ -246,13 +246,6 @@ const hiddenOutput = (form: Form, text: string, level: string): boolean => {
   if (level === 'given an output of a sibling') return true;
   return level === 'an output of a child' && text !== 'secret' && form !== FORMS['a selected part'];
 };
-/** No needle finds so short a secret, so the parent passes it as hidden: the deploy says so. */
-const unproven = (form: Form, text: string, level: string, move: string): boolean =>
-  move === 'another reference' &&
-  text === 'short and mixed' &&
-  level === 'given an output of a sibling' &&
-  form === FORMS['beside a NoEcho value'];
-
 /** The diff lists a value that it cannot compare, as it did before; the deploy then sends nothing. */
 const shownUnproven = (form: Form, text: string, level: string, move: string): boolean =>
   text !== 'public' &&
@@ -344,10 +337,7 @@ describe.each(MOVES)('%s', (move) => {
       } else {
         const right = new World([]);
         expect(await right.deploy(LEVELS[level]!(right, form, to))).toBeUndefined();
-        if (unproven(form, text, level, move)) {
-          expect(second.sent).toEqual([]);
-          expect(second.lines).toContain('cannot be proven unchanged');
-        } else expect(w.live.get('F')).toEqual(right.live.get('F'));
+        expect(w.live.get('F')).toEqual(right.live.get('F'));
       }
     }
 

@@ -1,3 +1,5 @@
+import { withMaskedSources } from '../secret-redaction/masked-sources.js';
+import { withRepeatedPropertiesMasked } from '../secret-redaction/repeated-property.js';
 import { isPhysicalNameText } from '../intrinsic-resolver/getatt/physical-name-text.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import { withAddedMasksListed } from '../secret-redaction/derived-secret-leaves.js';
@@ -267,9 +269,11 @@ export function redactRollbackRecord(
   const persistedAttributeNames =
     journaledAttributes === undefined ? undefined : new Set(Object.keys(journaledAttributes));
   if (secrets.size === 0) {
+    const names = recordedNameAttributes(record, journaledAttributes, secrets);
+    const kept = withRepeatsMasked(record, record, names, secrets);
     return withSecretAttributeKeysDropped(
-      record,
-      record,
+      kept,
+      kept,
       secrets,
       persistedAttributeNames,
       publicTokens
@@ -290,8 +294,9 @@ export function redactRollbackRecord(
           }),
         };
   const names = recordedNameAttributes(record, journaledAttributes, secrets);
-  const scrubbed = scrubResourceRecord(
-    withoutKeys(positioned, names),
+  const named = withoutKeys(positioned, names);
+  const byValue = scrubResourceRecord(
+    named,
     secrets,
     undefined,
     undefined,
@@ -299,6 +304,7 @@ export function redactRollbackRecord(
       observed: isSameGenerationBag(positioned.observedProperties) ? 'same-generation' : 'unproven',
     }
   );
+  const scrubbed = withRepeatsMasked(record, byValue, names, secrets);
   if (names.size > 0) {
     scrubbed.attributes = Object.fromEntries(
       Object.entries(record.attributes!).flatMap(([name, value]) =>
@@ -325,6 +331,20 @@ export function redactRollbackRecord(
   );
 }
 
+/** The value scan does not find a short cut, which this replay may have built and sent. */
+function withRepeatsMasked(
+  record: ResourceState,
+  scrubbed: ResourceState,
+  names: ReadonlySet<string>,
+  secrets: RecordedSecretValues
+): ResourceState {
+  const judged = withoutKeys(scrubbed, names);
+  const repeated = withRepeatedPropertiesMasked(withoutKeys(record, names), judged, () => false);
+  if (repeated === judged) return scrubbed;
+  const attributes = { ...scrubbed.attributes, ...repeated.attributes };
+  return withMaskedSources(record, { ...repeated, attributes }, secrets);
+}
+
 /** The attributes the record held in the clear before because they only hold the physical name. */
 function recordedNameAttributes(
   record: ResourceState,
@@ -345,7 +365,7 @@ function recordedNameAttributes(
 
 function withoutKeys(record: ResourceState, names: ReadonlySet<string>): ResourceState {
   if (names.size === 0) return record;
-  const attributes = Object.entries(record.attributes!).filter(([name]) => !names.has(name));
+  const attributes = Object.entries(record.attributes ?? {}).filter(([name]) => !names.has(name));
   return { ...record, attributes: Object.fromEntries(attributes) };
 }
 

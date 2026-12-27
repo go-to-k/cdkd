@@ -1,3 +1,4 @@
+import { noteEarlierText } from '../../secret-redaction/masked-sources.js';
 import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolver.js';
 import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-only-credential-attributes.js';
 import {
@@ -29,6 +30,10 @@ import {
   type RecordedSecretValues,
 } from '../../secret-redaction.js';
 import { resolvedPlaintextOf } from '../../secret-redaction/pairs.js';
+import {
+  isNestedNameAttribute,
+  recordPhysicalNameCopy,
+} from '../../secret-redaction/physical-name-copies.js';
 import { recordedProvenanceOf, referenceTokensIn } from '../../reference-provenance-record.js';
 import { dynamicReferenceSpans } from '../../secret-redaction/redact-path.js';
 import {
@@ -257,6 +262,10 @@ export function noteFreshSecretEcho(
       );
   const hides = derivedTextIn(value, stored) !== undefined;
   if (hides && isPhysicalNameText(value, record, producer)) return repeats;
+  if (isNestedNameAttribute(attributeName, value, producer, record)) {
+    recordPhysicalNameCopy(bag, value);
+    return true;
+  }
   if (
     holdsProducerName(value, stored, producer, [
       record?.physicalId,
@@ -491,7 +500,10 @@ export async function settleLiveSecretEcho(
     return value;
   }
   // A `NoEcho` value, or a secret from before a rotation: no reference renders it.
-  if (evaluated !== undefined) carryConsumedPairs(source.value, evaluated.own, bag);
+  if (evaluated !== undefined) {
+    carryConsumedPairs(source.value, evaluated.own, bag);
+    noteEarlierText(value, evaluated.value);
+  }
   maskWhole(resolver, value, bag, context);
   return value;
 }

@@ -87,6 +87,7 @@ interface ResourceState {
   maskedSources?: MaskedLeafSource[]; // no bump: rebuilds a `***` from references and public text; never a value or a digest (#9160)
   secretResends?: Record<string, { move: 'moved' | 'unknown'; producers?: string[] }>; // no bump: masked keys whose secret AWS may not hold; a send clears them (#9176)
   nestedOutputGenerations?: Record<string, string>; // no bump: nested row's copy of the child's `outputGenerations` (random marks, no value) (#9160)
+  nestedNameAttributes?: string[]; // no bump: nested row's `Outputs.<Key>` holding a child's physical name in the clear: a name is public (#9160)
   nameGeneration?: number; // v13+: absent = 0
   nameGenerationHigh?: number; // v13+: set by a rollback
   unsettledProperties?: string[]; // v14+: names a failed update had started changing (#5380)

@@ -1,6 +1,7 @@
 // Must stay first: `DeployEngine` reads this at class definition, possibly while the import below
 // is loading.
 export { maskedRecordRemedyFor } from './masking/remedy.js';
+import { isBuiltText } from '../secret-redaction/masked-sources.js';
 import { DeployEngine, EMPTY_SECRETS } from '../deploy-engine.js';
 import type { RevertWriteMarks } from '../rollback-executor/revert-write-marks.js';
 import type { OutputGenerations } from './output-generations.js';
@@ -225,8 +226,10 @@ export function rememberRecoverableMaskedOutputs(
   for (const [key, redactedValue] of Object.entries(redacted)) {
     if (!carriesSecretMask(redactedValue)) continue;
     const plaintext = resolved[key];
-    if (plaintext === undefined || carriesSecretMask(plaintext)) continue;
-    if (maskReadOutputs.has(key) || derivedFromMask(plaintext)) continue;
+    if (plaintext === undefined || maskReadOutputs.has(key)) continue;
+    // Its recipe tells the asterisks a template spells from a mask.
+    const built = typeof plaintext === 'string' && isBuiltText(plaintext);
+    if (!built && (carriesSecretMask(plaintext) || derivedFromMask(plaintext))) continue;
     recordRecoverableMaskedOutput(identity, stackName, deps.stackRegion, key, plaintext);
   }
 }
@@ -264,7 +267,11 @@ export function redactOutputs(
   deps: MaskingDeps,
   outputs: Record<string, unknown>
 ): Record<string, unknown> {
-  const redacted = redactOutputsBag(deps, outputs);
+  let redacted = redactOutputsBag(deps, outputs);
+  const shown = [...deps.outputsRun().shownOutputs].filter(
+    ([name, text]) => outputs[name] === text && redacted[name] !== text
+  );
+  if (shown.length > 0) redacted = { ...redacted, ...Object.fromEntries(shown) };
   if (deps.outputsRun().outputsResolvedThisRun.has(outputs)) {
     deps.outputsRun().outputsResolvedThisRun.add(redacted);
   }

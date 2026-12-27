@@ -23,6 +23,7 @@ import {
   sameText,
   unreadReferences,
 } from '../secret-redaction/masked-sources.js';
+import { NESTED_STACK_RESOURCE_TYPE } from '../secret-redaction/nested-stack/parameter-tables.js';
 import { withLogMuted } from '../../utils/log-mute.js';
 import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 
@@ -114,7 +115,12 @@ async function textsOf(
   for (const piece of pieces) {
     const shown = named.map(([id, record]) => [
       id,
-      shownRecord(record, (text) => spelled(text).split(SECRET_MASK).join(piece)),
+      shownRecord(record, (text) =>
+        // Only an output of a nested stack may hide a part of its text.
+        text === SECRET_MASK || record.resourceType === NESTED_STACK_RESOURCE_TYPE
+          ? spelled(text).split(SECRET_MASK).join(piece)
+          : spelled(text)
+      ),
     ]);
     const text = await input.engine.resolver
       .resolve(structuredClone(value), {

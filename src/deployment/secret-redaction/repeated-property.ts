@@ -2,6 +2,7 @@ import { dispatchedIntrinsicKeyOf } from './dispatched-intrinsic.js';
 import { canonicalJson } from './noecho-leaves.js';
 import { SECRET_MASK } from './pairs.js';
 import {
+  holdsHiddenText,
   holdsMaskLeaf,
   isMaskLeaf,
   mentionsDynamicReferenceTo,
@@ -161,6 +162,7 @@ export function withRepeatedPropertiesMasked<
   /** Whether AWS may hold another secret in a property than the one its reference names. */
   mayHoldOther: (key: string) => boolean = () => true
 ): T {
+  if (!holdsHiddenText(scrubbed.properties)) return scrubbed;
   let next = scrubbed;
   for (const field of ['attributes', 'observedProperties'] as const) {
     const bag = scrubbed[field];

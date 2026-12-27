@@ -36,6 +36,27 @@ const values = new Map<string, string>();
 /** The version whose value each reference was last replaced with. */
 const served = new Map<string, MaskedReference>();
 
+/** Texts this process built from a value a record hides and cannot rebuild. */
+const hiddenTexts = new Set<string>();
+
+/** Earlier values of a property whose hidden parts are all too short to search for. */
+const earlierShortTexts = new Set<string>();
+
+/** Of a nested stack that ran: per attribute, whether its text holds a mask of the child. */
+const ranOutputsOf = new WeakMap<RecordedSecretValues, ReadonlyMap<string, boolean>>();
+
+export const noteRanOutputs = (
+  secrets: RecordedSecretValues,
+  hidden: ReadonlyMap<string, boolean>
+): void => void ranOutputsOf.set(secrets, hidden);
+
+export const ranOutputHidesText = (
+  secrets: RecordedSecretValues | undefined,
+  attribute: string
+): boolean | undefined => secrets && ranOutputsOf.get(secrets)?.get(attribute);
+
+export const WITHHELD: MaskedSource = { withheld: true };
+
 const referenceKey = ({ ref, version, region }: MaskedReference): string =>
   JSON.stringify([ref, version, region]);
 
@@ -47,6 +68,15 @@ export function clearMaskedSources(): void {
   values.clear();
   partsByRoot.clear();
   served.clear();
+  hiddenTexts.clear();
+  earlierShortTexts.clear();
+}
+
+/** Call for what was made with a read that nothing rebuilds: a mask in it is not the user's text. */
+export function noteHiddenText(value: unknown): void {
+  if (typeof value === 'string') hiddenTexts.add(value);
+  else if (value !== null && typeof value === 'object')
+    Object.values(value).forEach(noteHiddenText);
 }
 
 /** A chain of cuts can double its source at each step; none of a real template comes near. */
@@ -126,7 +156,7 @@ export function noteReferenceSource(
 
 export function noteUnsourcedSecret(value: unknown): void {
   if (typeof value === 'number' || typeof value === 'boolean') unsourced.add(String(value));
-  if (typeof value === 'string' && value !== '') unsourced.add(value);
+  if (typeof value === 'string' && value !== '' && value !== SECRET_MASK) unsourced.add(value);
   if (value !== null && typeof value === 'object') {
     Object.values(value).forEach(noteUnsourcedSecret);
   }
@@ -144,6 +174,20 @@ function sliceOf(segments: readonly Segment[], from: number, to: number): Segmen
     start += text.length;
     return begin < end ? [{ text: text.slice(begin, end), secret }] : [];
   });
+}
+
+/** Whether every hidden part of `text` is too short for a search of the text to find it. */
+export function hidesShortPartsOnly(text: string): boolean {
+  if (earlierShortTexts.has(text)) return true;
+  const parts = segmentsOf(sources.get(text) ?? text);
+  const hidden = (parts ?? []).filter(({ secret }) => secret);
+  return hidden.length > 0 && hidden.every((part) => part.text.length < MIN_NEEDLE_LENGTH);
+}
+
+/** Call with what the property held before a rotation, and what it gives today. */
+export function noteEarlierText(earlier: unknown, today: unknown): void {
+  if (typeof earlier !== 'string' || typeof today !== 'string') return;
+  if (hidesShortPartsOnly(today)) earlierShortTexts.add(earlier);
 }
 
 /** Where a secret stands in what `source` renders, or `undefined` for one this process never read. */
@@ -246,6 +290,84 @@ function partsOf(root: string): Set<string> {
   return parts;
 }
 
+/** Lists of parts whose public text the template spells: a secret with the same letters is chance. */
+const spelledParts = new WeakSet<object>();
+
+/** What must not stand in a record even where the template spells it: a secret on its own. */
+function* wholeSecrets(secrets: RecordedSecretValues): Iterable<string> {
+  for (const text of [...unsourced, ...whole]) if (text.length >= MIN_NEEDLE_LENGTH) yield text;
+  for (const text of secrets.keys()) {
+    if (text.length >= MIN_NEEDLE_LENGTH && !sources.has(text)) yield text;
+  }
+}
+
+/** Whether text that the template spells holds a secret on its own, in the clear or encoded. */
+function spellsSecret(literal: string, secrets: RecordedSecretValues): boolean {
+  for (const text of wholeSecrets(secrets)) {
+    const encoded = Buffer.from(text).toString('base64').replace(/=+$/, '');
+    if ([text, encodeURIComponent(text), encoded].some((form) => literal.includes(form))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface TextPart {
+  /** What stands in the result, with its references as the template spells them. */
+  text: string;
+  /** Whether the template spells the text, or it is a public parameter's. */
+  spelled: boolean;
+  substitutions?: readonly DynamicReferenceSubstitution[];
+}
+
+/**
+ * Call with the parts of a text that an intrinsic joined: it knows which of them is public, where
+ * the finished text does not tell a short piece of a secret from the same letters beside it.
+ */
+export function noteJoinedText(
+  result: string,
+  parts: readonly TextPart[],
+  secrets: RecordedSecretValues
+): void {
+  if (sources.size === 0 || sources.has(result)) return;
+  const built: MaskedSource[] = [];
+  const add = (source: MaskedSource): void => {
+    const last = built.at(-1);
+    if (Array.isArray(source)) source.forEach(add);
+    else if (typeof source === 'string' && typeof last === 'string') {
+      built[built.length - 1] = last + source;
+    } else if (source !== '') built.push(source);
+  };
+  for (const { text, spelled, substitutions = [] } of parts) {
+    const own = spelled ? undefined : sources.get(text);
+    if (own !== undefined) {
+      if (Array.isArray(own) && !spelledParts.has(own) && !isRecordable(own, secrets)) return;
+      add(own);
+      continue;
+    }
+    let at = 0;
+    const addPublic = (literal: string): boolean => {
+      const hidden = spelled ? spellsSecret(literal, secrets) : doubtful(literal, whole, secrets);
+      if (!hidden) add(literal);
+      return !hidden;
+    };
+    for (const { token, value, secret } of substitutions) {
+      const start = text.indexOf(token, at);
+      if (start < 0) return;
+      if (!addPublic(text.slice(at, start))) return;
+      const reference = served.get(JSON.stringify([token, value]));
+      if (secret ? reference === undefined : doubtful(value, whole, secrets)) return;
+      add(secret ? reference! : value);
+      at = start + token.length;
+    }
+    if (!addPublic(text.slice(at))) return;
+  }
+  if (built.length < 2 || built.every((part) => typeof part === 'string')) return;
+  if (knownText(built) !== result) return;
+  spelledParts.add(built);
+  noteSecretSource(result, built);
+}
+
 /** Whether `literal` may hold a secret or a part of one, in the clear or encoded. */
 function doubtful(
   literal: string,
@@ -255,6 +377,7 @@ function doubtful(
 ): boolean {
   const holds = (text: string): boolean =>
     text !== '' &&
+    text !== SECRET_MASK &&
     (literal.includes(text) ||
       literal.includes(encodeURIComponent(text)) ||
       literal.includes(Buffer.from(text).toString('base64').replace(/=+$/, '')));
@@ -262,7 +385,7 @@ function doubtful(
   for (const text of whole) if (holds(text)) return true;
   for (const text of secrets.keys()) if (holds(text)) return true;
   for (const text of sources.keys()) {
-    if (hasWordCharacter(text) && holds(text)) return true;
+    if (text.length >= MIN_NEEDLE_LENGTH && hasWordCharacter(text) && holds(text)) return true;
   }
   for (const root of roots) {
     const parts = partsOf(root);
@@ -283,6 +406,9 @@ function doubtful(
     )
   );
 }
+
+const mentionsReference = (value: unknown): value is string =>
+  typeof value === 'string' && value.includes('{{resolve:');
 
 /** The source of a text the record held as references, which a later save masks whole. */
 function sourceOfReferences(
@@ -306,13 +432,20 @@ function sourceOfReferences(
   }
   if (parts.length === 0) return undefined;
   if (at < text.length) parts.push(text.slice(at));
-  // A literal beside a value this process did not read may hold a part of it.
-  if (
-    parts.some((part) => typeof part === 'string' && (!known || doubtful(part, whole, secrets)))
-  ) {
-    return undefined;
+  const out: MaskedSource[] = [];
+  for (const part of parts) {
+    if (typeof part !== 'string') out.push(part);
+    // A literal beside a value this process did not read may hold a part of it.
+    else if (!known) return undefined;
+    else if (!doubtful(part, whole, secrets)) out.push(part);
+    else {
+      // An older record shows an encoded secret or a piece of one beside the reference.
+      const shown = comparableSourceOf(part, secrets);
+      if (shown === undefined || isWithheld(shown)) return undefined;
+      out.push(...(Array.isArray(shown) ? shown : [shown]));
+    }
   }
-  return parts.length === 1 ? parts[0] : parts;
+  return out.length === 1 ? out[0] : out;
 }
 
 /** Notes what a text with its references replaced is built from, also where a value is too short. */
@@ -354,8 +487,8 @@ export function sourceOf(text: string, secrets: RecordedSecretValues): MaskedSou
 }
 
 /**
- * The same with `***` for public text that may hold a part of a secret. It rebuilds nothing; it
- * still tells one version of a secret from another.
+ * The same with `WITHHELD` for public text that may hold a part of a secret. It rebuilds nothing;
+ * it still tells one version of a secret from another.
  */
 export function comparableSourceOf(
   text: string,
@@ -380,7 +513,7 @@ function composedSourceOf(
 ): MaskedSource | undefined {
   const known = sources.get(text);
   if (known !== undefined) return known;
-  if (text.includes(SECRET_MASK)) return undefined;
+  if (text === SECRET_MASK || hiddenTexts.has(text)) return undefined;
   for (const hidden of unsourced) {
     if (!sources.has(hidden) && hidden.length >= MIN_NEEDLE_LENGTH && text.includes(hidden)) {
       return undefined;
@@ -414,17 +547,48 @@ function composedSourceOf(
   flush();
   if (parts.every((part) => typeof part === 'string')) return undefined;
   const shown = parts.map((part) =>
-    typeof part === 'string' && doubtful(part, whole, secrets) ? SECRET_MASK : part
+    typeof part === 'string' && doubtful(part, whole, secrets) ? WITHHELD : part
   );
   return shown.length === 1 ? shown[0] : shown;
 }
 
-const isWithheld = (source: MaskedSource): boolean => {
-  if (typeof source === 'string') return source.includes(SECRET_MASK);
+export const isWithheld = (source: MaskedSource): boolean => {
+  if (typeof source === 'string') return false;
   if (Array.isArray(source)) return source.some(isWithheld);
   if ('base64' in source) return isWithheld(source.base64);
-  return 'cut' in source && isWithheld(source.of);
+  return 'cut' in source ? isWithheld(source.of) : 'withheld' in source;
 };
+
+const masksIn = (text: string): number => text.split(SECRET_MASK).length - 1;
+
+/**
+ * Whether each mask that `text` reads as holding is public text of its `source`: then `text` shows
+ * the value of every hidden part. A hidden part that is still masked adds a mask of its own.
+ */
+export function showsHiddenParts(source: MaskedSource, text: unknown): boolean {
+  if (typeof text !== 'string' || text === SECRET_MASK || isWithheld(source)) return false;
+  const parts = Array.isArray(source) ? source : [source];
+  const literal = parts.map((part) => (typeof part === 'string' ? part : '\0')).join('');
+  return masksIn(literal) === masksIn(text);
+}
+
+/** Whether a mask in a text this run read stands for a part of it: users write asterisks too. */
+export function hidesPartOf(text: string, secrets: RecordedSecretValues): boolean {
+  if (!text.includes(SECRET_MASK)) return false;
+  if (text === SECRET_MASK || hiddenTexts.has(text)) return true;
+  const source = comparableSourceOf(text, secrets);
+  return source === undefined ? doubtful(text, whole, secrets) : !showsHiddenParts(source, text);
+}
+
+/** The text that shows all of `source`: its public text, and each reference as it is spelled. */
+export function spelledSource(source: MaskedSource): string | undefined {
+  if (typeof source === 'string') return source;
+  if (Array.isArray(source)) {
+    const parts = source.map(spelledSource);
+    return parts.includes(undefined) ? undefined : parts.join('');
+  }
+  return 'ref' in source ? source.ref : undefined;
+}
 
 /** Call for the outputs of a nested stack: the stack above records them, and knows no source. */
 export function noteComposedSources(value: unknown, secrets: RecordedSecretValues): void {
@@ -497,6 +661,8 @@ interface Attributed {
   properties?: Record<string, unknown> | undefined;
   maskedSources?: MaskedLeafSource[] | undefined;
   referenceProvenance?: ResourceState['referenceProvenance'];
+  /** The attributes are the outputs of a stack. */
+  outputs?: true;
 }
 
 /**
@@ -553,7 +719,7 @@ function withOtherVersionsMasked<T extends Attributed>(
   const walk = (leaf: unknown, sent: unknown): unknown => {
     if (typeof leaf === 'string') {
       if (typeof sent !== 'string' || leaf === sent || !leaf.includes('{{resolve:')) return leaf;
-      if (leaf.includes(SECRET_MASK) || sent.includes('{{resolve:')) return leaf;
+      if (sent.includes('{{resolve:')) return leaf;
       return isOther(leaf, sent) ? SECRET_MASK : leaf;
     }
     if (leaf === null || typeof leaf !== 'object') return leaf;
@@ -584,6 +750,19 @@ export function withMaskedSources<T extends Attributed>(
   const masked = BAGS.flatMap((bag) => maskedPaths(stored[bag], [bag]));
   for (const path of [...masked, ...mixedOutputPaths(stored.attributes)]) {
     const value = valueAt(raw, path);
+    // An older cdkd put its mask in the text of an output, and left nothing that says so.
+    if (
+      mayHideInText(path, stored) &&
+      isMaskedText(value) &&
+      !isBuiltText(value) &&
+      ranOutputHidesText(secrets, String(path[1])) !== false &&
+      valueAt(earlier, path) === value &&
+      ![raw, earlier].some((record) =>
+        comparableSourcesOf(record).some((entry) => samePath(entry.path, path))
+      )
+    ) {
+      continue;
+    }
     const carried =
       typeof value === 'string' && (value.includes(SECRET_MASK) || isMixedText(value))
         ? [raw, earlier]
@@ -591,10 +770,11 @@ export function withMaskedSources<T extends Attributed>(
             .flatMap((record) => comparableSourcesOf(record))
             .find((entry) => samePath(entry.path, path))?.source
         : undefined;
-    const referenced =
-      typeof value === 'string' && value.includes('{{resolve:')
-        ? sourceOfReferences(value, valueAt(stored, path) === value ? stored : raw, secrets)
-        : undefined;
+    // The mask of an earlier record is not the same text that this run cut from a value.
+    if (!carried && value === SECRET_MASK && valueAt(earlier, path) === SECRET_MASK) continue;
+    const referenced = mentionsReference(value)
+      ? sourceOfReferences(value, valueAt(stored, path) === value ? stored : raw, secrets)
+      : undefined;
     const known =
       carried ?? referenced ?? (typeof value === 'string' ? sourceOf(value, secrets) : undefined);
     const source =
@@ -603,6 +783,14 @@ export function withMaskedSources<T extends Attributed>(
         ? (publicSourceOf(value, secrets) ?? comparableSourceOf(value, secrets))
         : undefined);
     if (source === undefined) continue;
+    // Else a rebuilt text would hold the reference as it is spelled.
+    if (!carried && !referenced && mentionsReference(value) && !isWithheld(source)) continue;
+    if (!carried && isShortNoEchoText(stored, path, value)) {
+      // The same few letters in a `NoEcho` value and in a secret say nothing about their origin.
+      const cut = [source, publicCuts.get(value as string)].find(isCutOfBuiltText);
+      if (cut !== undefined) next.push({ path: [...path], source: cut });
+      continue;
+    }
     if (typeof value === 'string' && known !== undefined && !carried && !referenced) {
       noteSecretSource(value, source);
     }
@@ -611,6 +799,27 @@ export function withMaskedSources<T extends Attributed>(
   if (next.length === 0 && stored.maskedSources === undefined) return stored;
   const { maskedSources: _before, ...rest } = stored;
   return (next.length === 0 ? rest : { ...rest, maskedSources: next }) as T;
+}
+
+/** Cuts of a longer text that was built with a secret, alone or beside literal text. */
+const isCutOfBuiltText = (source: MaskedSource | undefined): boolean => {
+  if (source === undefined || typeof source === 'string') return false;
+  if (Array.isArray(source)) {
+    const cuts = source.filter((part) => typeof part !== 'string');
+    return cuts.length > 0 && cuts.every(isCutOfBuiltText);
+  }
+  return 'cut' in source && (Array.isArray(source.of) || isCutOfBuiltText(source.of));
+};
+
+function isShortNoEchoText(record: Attributed, path: Path, value: unknown): boolean {
+  if (typeof value !== 'string' || value.length >= MIN_NEEDLE_LENGTH) return false;
+  const { noEchoLeaves, noEchoAttributeNames } = record as Partial<ResourceState>;
+  const [bag, ...at] = path;
+  if (bag === 'attributes') return (noEchoAttributeNames ?? []).includes(String(at[0]));
+  return (
+    Array.isArray(noEchoLeaves) &&
+    noEchoLeaves.some((leaf) => leaf.every((step, i) => String(step) === String(at[i])))
+  );
 }
 
 /** `record`, whose masked `keys` hold what `sent` shows, with what this run builds them from. */
@@ -633,6 +842,20 @@ export function withPropertySourcesOf<T extends Attributed>(
   return { ...record, maskedSources: [...held.filter(({ path }) => !taken(path)), ...now] };
 }
 
+/**
+ * Text that reads as if it holds a mask. Masks side by side are three asterisks each: another run
+ * holds one the user wrote.
+ */
+export const isMaskedText = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value !== SECRET_MASK &&
+  (value.match(/\*{3,}/g) ?? []).some((run) => run.length % 3 === 0);
+
+/** Only an output was ever written with a mask inside its text; any other value is masked whole. */
+const mayHideInText = (path: Path, { outputs }: Attributed): boolean =>
+  path[0] === 'attributes' &&
+  (outputs === true || String(path[1]).startsWith(NESTED_OUTPUT_PREFIX));
+
 type OutputBag = {
   outputs?: Record<string, unknown> | undefined;
   outputMaskedSources?: MaskedLeafSource[] | undefined;
@@ -640,6 +863,7 @@ type OutputBag = {
 
 const asAttributes = ({ outputs, outputMaskedSources }: OutputBag): Attributed => ({
   attributes: outputs,
+  outputs: true,
   ...(outputMaskedSources !== undefined && {
     maskedSources: comparableSourcesOf({ maskedSources: outputMaskedSources }).map(
       ({ path, source }) => ({ path: ['attributes', ...path], source })
@@ -658,7 +882,7 @@ export function outputMaskedSourcesFor(
   const before = asAttributes(earlier ?? {});
   const { maskedSources } = withMaskedSources(
     { attributes: raw ?? before.attributes },
-    { attributes: stored } as Attributed,
+    { attributes: stored, outputs: true } as Attributed,
     secrets,
     before
   );
@@ -678,7 +902,8 @@ export function rebuildableOutput(
 /** Whether the output is hidden though nothing says what it is built from: an older cdkd showed it. */
 export const isHiddenUnsourced = (state: Partial<OutputBag> | null | undefined, name: string) =>
   comparableSourcesOf({ maskedSources: state?.outputMaskedSources }).some(
-    ({ path, source }) => path.length === 1 && path[0] === name && source === SECRET_MASK
+    ({ path, source }) =>
+      path.length === 1 && path[0] === name && isWithheld(source) && !Array.isArray(source)
   );
 
 function isMaskedSource(value: unknown): value is MaskedSource {
@@ -696,6 +921,7 @@ function isMaskedSource(value: unknown): value is MaskedSource {
       isMaskedSource(node['of'])
     );
   }
+  if ('withheld' in node) return node['withheld'] === true;
   return (
     typeof node['ref'] === 'string' &&
     typeof node['version'] === 'string' &&
@@ -733,7 +959,12 @@ export function rebuildableLeaves(
 ): readonly MaskedLeafSource[] | undefined {
   const known = maskedSourcesOf(record);
   const at = ['attributes', name];
-  const paths = maskedPaths(valueAt(record, at), at);
+  const paths = maskedPaths(valueAt(record, at), at).filter(
+    (path) =>
+      valueAt(record, path) === SECRET_MASK ||
+      mayHideInText(path, record) ||
+      known.some((entry) => samePath(entry.path, path))
+  );
   const found = paths.map((path) => known.find((entry) => samePath(entry.path, path)));
   return found.length > 0 && found.every((entry) => entry !== undefined) ? found : undefined;
 }
@@ -742,7 +973,8 @@ export function rebuildableLeaves(
 export function holdsUnsourcedProperty(record: Attributed): boolean {
   const known = maskedSourcesOf(record);
   return maskedPaths(record.properties, ['properties']).some(
-    (path) => !known.some((entry) => samePath(entry.path, path))
+    (path) =>
+      valueAt(record, path) === SECRET_MASK && !known.some((entry) => samePath(entry.path, path))
   );
 }
 
@@ -793,7 +1025,8 @@ function referencesOf(source: MaskedSource): MaskedReference[] {
   if (typeof source === 'string') return [];
   if (Array.isArray(source)) return source.flatMap(referencesOf);
   if ('base64' in source) return referencesOf(source.base64);
-  return 'cut' in source ? referencesOf(source.of) : [source];
+  if ('cut' in source) return referencesOf(source.of);
+  return 'ref' in source ? [source] : [];
 }
 
 /** The references in `sources` that this process did not read. */
@@ -808,14 +1041,24 @@ export function sameText(one: MaskedSource, other: MaskedSource): boolean | unde
 }
 
 /** Whether each public text in `source` may be stored: none may hold a part of a secret. */
-export function isRecordable(source: MaskedSource, secrets: RecordedSecretValues): boolean {
-  if (typeof source === 'string') return !doubtful(source, whole, secrets);
-  if (Array.isArray(source)) return source.every((part) => isRecordable(part, secrets));
-  if ('base64' in source) return isRecordable(source.base64, secrets);
-  if ('cut' in source) {
-    return !doubtful(source.cut[0], [], secrets) && isRecordable(source.of, secrets);
+export function isRecordable(
+  source: MaskedSource,
+  secrets: RecordedSecretValues,
+  /** Whether the template or a record gave the text in `source`. */
+  spelled = false
+): boolean {
+  if (typeof source === 'string') {
+    return spelled ? !spellsSecret(source, secrets) : !doubtful(source, whole, secrets);
   }
-  return !isHiddenReference(source.ref);
+  if (Array.isArray(source)) {
+    const known = spelled || spelledParts.has(source);
+    return source.every((part) => isRecordable(part, secrets, known));
+  }
+  if ('base64' in source) return isRecordable(source.base64, secrets, spelled);
+  if ('cut' in source) {
+    return !doubtful(source.cut[0], [], secrets) && isRecordable(source.of, secrets, spelled);
+  }
+  return 'ref' in source && !isHiddenReference(source.ref);
 }
 
 /** What `source` renders, where this process read every reference in it. */
@@ -830,8 +1073,21 @@ function knownText(source: MaskedSource): string | undefined {
     return text === undefined ? undefined : Buffer.from(text).toString('base64');
   }
   if ('cut' in source) return knownText(source.of)?.split(source.cut[0])[source.cut[1]];
-  return values.get(referenceKey(source));
+  return 'ref' in source ? values.get(referenceKey(source)) : undefined;
 }
+
+/** Whether `text` is all that `source` stands for, with nothing hidden in it. */
+export const rendersAs = (source: MaskedSource, text: unknown): boolean =>
+  knownText(source) === text;
+
+/** Whether this run built all of `text` from secrets it read and from public text. */
+/** Whether this process built or rebuilt `text` with every hidden part in it. */
+export const isKnownText = (text: string): boolean => sources.has(text);
+
+export const isBuiltText = (text: string): boolean => {
+  const source = sources.get(text);
+  return source !== undefined && rendersAs(source, text);
+};
 
 /** What the reference `ref` stood for when `record` was sent, where this process read that version. */
 export function plaintextSent(record: Attributed, ref: string): string | undefined {
@@ -904,6 +1160,7 @@ export async function rebuildText(
     if (piece === undefined) throw new Error('the recorded secret version has no such piece');
     return piece;
   }
+  if (!('ref' in source)) throw new Error('the record withholds a part of the text');
   return resolve(source);
 }
 
@@ -941,10 +1198,14 @@ function provenMove(
   secrets: RecordedSecretValues
 ): 'same' | 'moved' | undefined {
   const known = maskedSourcesOf(before);
+  const hides = (text: string, path: Path): boolean =>
+    text === SECRET_MASK || (isMaskedText(text) && mayHideInText(path, before));
   const compare = (was: unknown, is: unknown, path: Path): 'same' | 'moved' | undefined => {
     if (typeof was === 'string' && was.includes('{{resolve:')) {
       // The text of a reference does not say which version was sent.
-      const source = sourceOfReferences(was, before, secrets);
+      const recorded = known.find((entry) => samePath(entry.path, path))?.source;
+      const source =
+        recorded ?? (hides(was, path) ? undefined : sourceOfReferences(was, before, secrets));
       const text = source === undefined ? undefined : knownText(source);
       return text === undefined || typeof is !== 'string' || is.includes('{{resolve:')
         ? undefined
@@ -952,13 +1213,13 @@ function provenMove(
           ? 'same'
           : 'moved';
     }
-    if (was === is && !(typeof is === 'string' && is.includes(SECRET_MASK))) return 'same';
+    if (was === is && !(typeof is === 'string' && hides(is, path))) return 'same';
     if (typeof was === 'string' && typeof is === 'string') {
-      if (was.includes(SECRET_MASK)) {
+      if (hides(was, path)) {
         const source = known.find((entry) => samePath(entry.path, path))?.source;
         const text = source === undefined ? undefined : knownText(source);
-        if (text !== undefined && !is.includes(SECRET_MASK)) return text === is ? 'same' : 'moved';
-        const current = is.includes(SECRET_MASK)
+        if (text !== undefined && !hides(is, path)) return text === is ? 'same' : 'moved';
+        const current = hides(is, path)
           ? maskedSourcesOf(now).find((entry) => samePath(entry.path, path))?.source
           : sourceOf(is, secrets);
         if (source === undefined || current === undefined) return undefined;

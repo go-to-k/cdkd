@@ -270,7 +270,7 @@ describe('a mask inside longer text', () => {
   });
 
   it.each([
-    ['with a source that rebuilds nothing', { maskedSources: [{ path: ['properties', 'Value'], source: ['x/', '***'] }] }],
+    ['with a source that rebuilds nothing', { maskedSources: [{ path: ['properties', 'Value'], source: ['x/', { withheld: true }] }] }],
     ['marked for another send', { secretResends: { Value: { move: 'unknown' } } }],
   ])('is not sent by a rollback: %s', (_, fields) => {
     const properties = { Value: 'x/***' };

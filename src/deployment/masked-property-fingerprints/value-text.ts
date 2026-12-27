@@ -304,7 +304,9 @@ function splitOperand(list: unknown): [string, unknown] | undefined {
 function firstPiece(delimiter: string, text: unknown): unknown {
   const joined = isPlainObject(text) ? text['Fn::Join'] : undefined;
   const parts = (
-    Array.isArray(joined) && joined[0] === '' ? (joined[1] as unknown[]) : [text]
+    Array.isArray(joined) && joined[0] === '' && Array.isArray(joined[1])
+      ? (joined[1] as unknown[])
+      : [text]
   ).flatMap((part) => (typeof part === 'string' ? textAndReferences(part) : [part]));
   const out: unknown[] = [];
   for (const [i, part] of parts.entries()) {

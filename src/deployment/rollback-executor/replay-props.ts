@@ -1,3 +1,4 @@
+import type { MaskedSource } from '../../types/state/resource-state.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import { passProvenanceFor } from '../secret-redaction/reference-provenance.js';
 import type { ResourceState } from '../../types/state.js';
@@ -36,10 +37,14 @@ import {
 } from '../secret-redaction.js';
 import {
   comparableSourcesOf,
+  isKnownText,
   maskedSourceAt,
   noteSecretSource,
   rebuildText,
+  showsHiddenParts,
+  spelledSource,
 } from '../secret-redaction/masked-sources.js';
+import { publicTextOf } from '../moved-source-reads.js';
 import { valueAtCoordinate } from '../secret-redaction/noecho-leaves.js';
 import { secretResendOf } from '../secret-resends.js';
 import { defineOwnKey } from '../../utils/own-keys.js';
@@ -79,14 +84,17 @@ export async function resolveReplayProps(
   };
   const pins = new ReplayPins(record, resolvers, execCtx, logicalId);
   const hidden = rebuildMasked ? hiddenPaths(props, record) : [];
+  const sourceAt = (at: readonly (string | number)[]) =>
+    maskedSourceAt(record, ['properties', ...at]);
   const rebuild = async (at: readonly (string | number)[]): Promise<string | undefined> => {
-    const source = !rebuildMasked ? undefined : maskedSourceAt(record, ['properties', ...at]);
+    const source = rebuildMasked ? sourceAt(at) : undefined;
     if (source === undefined) return undefined;
     try {
       const text = await rebuildText(source, ({ ref, version, region }) =>
         pins.read(ref, version, region)
       );
-      if (text.length < MIN_NEEDLE_LENGTH) return undefined;
+      // The cut of a text that hides a secret may give public text.
+      if (publicTextOf(source) === text) return text;
       recordDerivedMaskOnlyValue(secrets, text);
       noteSecretSource(text, source);
       return text;
@@ -104,7 +112,9 @@ export async function resolveReplayProps(
     at: readonly (string | number)[] = []
   ): Promise<unknown> => {
     if (typeof v === 'string') {
-      if (mentionsMask(v)) {
+      // The text shows all that its recipe says: its references are resolved as in any other.
+      const source = rebuildMasked ? sourceAt(at) : undefined;
+      if (mentionsMask(v) && !(source !== undefined && showsAll(source, v))) {
         const rebuilt = await rebuild(at);
         if (rebuilt !== undefined) return rebuilt;
         // Resolving the references beside a hidden text would pass it for the user's own.
@@ -350,13 +360,25 @@ class ReplayPins {
   }
 }
 
+/** Whether `text` is what `source` spells, or the public text it cuts, with nothing hidden. */
+const showsAll = (source: MaskedSource, text: unknown): boolean => {
+  const spelled = spelledSource(source);
+  return spelled === text || publicTextOf(source) === text;
+};
+
+/** An older record may hold the value of a hidden part itself. */
+const showsValue = (source: MaskedSource, text: unknown): boolean =>
+  showsAll(source, text) ||
+  (typeof text === 'string' && !mentionsDynamicReference(text) && showsHiddenParts(source, text));
+
 /** Where `record` hides a text of `props`. */
 function hiddenPaths(
   props: Record<string, unknown>,
   record: unknown
 ): ReadonlyArray<ReadonlyArray<string | number>> {
   const hidden = comparableSourcesOf((record ?? {}) as { maskedSources?: unknown }).flatMap(
-    ({ path: [bag, ...at] }) => (bag === 'properties' ? [at] : [])
+    ({ path: [bag, ...at], source }) =>
+      bag === 'properties' && !showsValue(source, valueAtCoordinate(props, at)) ? [at] : []
   );
   const marked = Object.keys(props).filter(
     (key) => secretResendOf(record as ResourceState | undefined, key) !== undefined
@@ -377,7 +399,10 @@ function hidesTextInside(
 
 /** What was rebuilt or resolved may hold a mask the user wrote. */
 function keepsHiddenText(value: unknown, recorded: unknown): boolean {
-  if (value === null || typeof value !== 'object') return value === recorded && mentionsMask(value);
+  if (typeof value === 'string') {
+    return value === recorded && mentionsMask(value) && !isKnownText(value);
+  }
+  if (value === null || typeof value !== 'object') return false;
   return Object.entries(value).some(
     ([name, item]) =>
       recorded !== null &&

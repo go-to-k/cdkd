@@ -1,5 +1,13 @@
-import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import {
+  holdsMaskLeaf,
+  mentionsDynamicReference,
+  mentionsMask,
+} from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { noteOutputTexts } from '../../../deployment/secret-redaction/user-asterisks.js';
+import { SECRET_PHYSICAL_ID_TYPES } from '../../secret-physical-id.js';
+import type { StackState } from '../../../types/state.js';
 import type { NestedStackProvider } from '../nested-stack-provider.js';
+import { isPhysicalNameText } from '../../../deployment/intrinsic-resolver/getatt/physical-name-text.js';
 import { getCurrentResourceSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { secretNamedAttributeNamesOf } from '../../../deployment/secret-name-needles.js';
 import {
@@ -12,6 +20,7 @@ import type { NestedStackProviderContext } from '../../nested-stack-context.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import {
   recordAttributeIdCopy,
+  recordNestedNameAttributes,
   recoverMaskedOutput,
 } from '../../../deployment/secret-redaction.js';
 import {
@@ -66,6 +75,14 @@ export async function readChildOutputsAsAttributes(
   const attributes = this.buildOutputsAttributes(childStateData.state.outputs ?? {});
   const rowSecrets = getCurrentResourceSecrets();
   if (rowSecrets !== undefined) {
+    await noteOutputTexts(
+      rowSecrets,
+      attributes,
+      this.outputAttributeName(''),
+      childStateData.state
+    );
+  }
+  if (rowSecrets !== undefined) {
     for (const outputKey of Object.keys(childStateData.state.outputs ?? {})) {
       const entries = outputReferenceProvenanceOf(childStateData.state, outputKey);
       if (entries === undefined) continue;
@@ -83,10 +100,32 @@ export async function readChildOutputsAsAttributes(
             .map((record) => record?.physicalId)
             .filter((id): id is string => typeof id === 'string' && id !== '')
         : [];
-    for (const value of Object.values(attributes)) {
+    const names = new Map<string, string>();
+    // The physical id of these types is a credential.
+    const credentials = new Set(
+      Object.values((childResources ?? {}) as StackState['resources']).flatMap((record) =>
+        SECRET_PHYSICAL_ID_TYPES.has(record?.resourceType) ? [record.physicalId] : []
+      )
+    );
+    for (const [name, value] of Object.entries(attributes)) {
       if (typeof value !== 'string') continue;
-      for (const id of ids) if (value.includes(id)) recordAttributeIdCopy(rowSecrets, id);
+      const held = ids.filter((id) => value.includes(id));
+      for (const id of held) recordAttributeIdCopy(rowSecrets, id);
+      if (held.some((id) => credentials.has(id))) continue;
+      // The ARN of a queue does not hold its physical id, a URL, but ends in the same name. A bare
+      // name may be text that a custom resource returned.
+      const isName =
+        held.length > 0 ||
+        (/^(arn:|https?:)/.test(value) &&
+          Object.values((childResources ?? {}) as StackState['resources']).some((record) =>
+            isPhysicalNameText(value, record, rowSecrets)
+          ));
+      if (isName && !mentionsMask(value) && !mentionsDynamicReference(value)) {
+        names.set(name, value);
+        if (held.length === 0) recordAttributeIdCopy(rowSecrets, value);
+      }
     }
+    recordNestedNameAttributes(rowSecrets, names);
   }
   const noEchoAttributeNames: string[] = [];
   const identity = credentialFingerprint(ambientCredentialConfig());

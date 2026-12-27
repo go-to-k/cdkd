@@ -16,12 +16,15 @@ export interface SecretResend {
 /**
  * How a masked text is rebuilt: public text, a secret reference at the version it was read at, a
  * piece of either, its Base64, or these in a row. Never holds a secret or a digest of one.
+ * `withheld` stands for public text that may hold a part of a secret. Text that spells `***` is the
+ * user's own.
  */
 export type MaskedSource =
   | string
   | { ref: string; version: string; region?: string }
   | { cut: [delimiter: string, index: number]; of: MaskedSource }
   | { base64: MaskedSource }
+  | { withheld: true }
   | MaskedSource[];
 
 export interface MaskedLeafSource {
@@ -234,6 +237,12 @@ export interface ResourceState {
 
   /** A nested stack's `outputGenerations` when this row last took its outputs. Absent = unknown. */
   nestedOutputGenerations?: Record<string, string> | undefined;
+
+  /**
+   * Of a nested stack: the attributes that hold a physical name of the child in the clear, as the
+   * child's own state does. A name is public, also one built from a secret.
+   */
+  nestedNameAttributes?: string[] | undefined;
 
   /**
    * Masked keys whose secret AWS may not hold: a send that failed, or a producer that moved without

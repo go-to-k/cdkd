@@ -35,7 +35,8 @@ import {
 import { markNonRetryable } from '../retryable-errors.js';
 import { noteSplitReferences, openPartReads } from './getatt/unresolved-reads.js';
 import { resolvedPlaintextOf } from '../secret-redaction/pairs.js';
-import { noteSplitSources } from '../secret-redaction/masked-sources.js';
+import { declaresNoEcho } from '../noecho-declared.js';
+import { noteJoinedText, noteSplitSources } from '../secret-redaction/masked-sources.js';
 import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
 import {
   notePublicPiece,
@@ -99,6 +100,21 @@ export function appendShiftedSpans(
   }
 }
 
+/** Whether the node gives a pseudo parameter, or a parameter of this template that holds no secret. */
+export function readsPublicText(node: unknown, context: ResolverContext): boolean {
+  if (typeof node !== 'object' || node === null || !('Ref' in node)) return false;
+  const name: unknown = node.Ref;
+  if (typeof name !== 'string') return false;
+  if (name.startsWith('AWS::')) return true;
+  const declared = context.template.Parameters;
+  return (
+    declared != null &&
+    Object.hasOwn(declared, name) &&
+    (context.inheritedSecrets?.size ?? 0) === 0 &&
+    !declaresNoEcho(declared[name])
+  );
+}
+
 export async function resolveJoin(
   resolver: IntrinsicFunctionResolver,
   joinArgs: [string, unknown],
@@ -142,6 +158,7 @@ export async function resolveJoin(
         ): Promise<
           LogTwin & {
             readonly product: boolean;
+            readonly node?: unknown;
             readonly raw?: { value: unknown };
             readonly input: string;
             readonly substitutions: readonly DynamicReferenceSubstitution[];
@@ -187,6 +204,7 @@ export async function resolveJoin(
             result: resolved,
             twin: resolved,
             product: true,
+            node: v,
             raw: { value: raw },
             parameterSpans: literalList ? partParameterSpans(context, v, resolved) : [],
             ...nestedPartResolution(resolver, context, v, resolved),
@@ -218,6 +236,18 @@ export async function resolveJoin(
     if (index > 0) offset += delimiter.length;
     appendShiftedSpans(parameterSpans, part.parameterSpans, offset);
     offset += part.result.length;
+  }
+  if (context.recordedSecretValues !== undefined && !result.includes('{{resolve:')) {
+    noteJoinedText(
+      result,
+      keptParts.flatMap((part, index) => [
+        ...(index > 0 ? [{ text: delimiter, spelled: true }] : []),
+        part.product
+          ? { text: part.result, spelled: readsPublicText(part.node, context) }
+          : { text: part.input, spelled: true, substitutions: part.substitutions },
+      ]),
+      context.recordedSecretValues
+    );
   }
   let spansValid = true;
   if (result.includes('{{resolve:')) {

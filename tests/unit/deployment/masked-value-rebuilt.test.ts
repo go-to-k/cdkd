@@ -157,7 +157,7 @@ function asOlder(h: Harness, row: Row): void {
       const ownPiece = id === 'P' && !isNested(row) && row.given === 'piece';
       for (const field of Object.keys(bag)) {
         const known = ownPiece && !/Spelled/.test(field);
-        if (/^(maskedSources|nestedOutputGenerations)$/.test(field)) delete bag[field];
+        if (/^(maskedSources|nestedOutputGenerations|nestedNameAttributes)$/.test(field)) delete bag[field];
         else if (/^(derivedSecretLeaves|maskedProperty)/.test(field) && !known) delete bag[field];
       }
       if (id === 'P' && noEcho) continue;

@@ -64,7 +64,7 @@ import { convertScalars, type DiffScalarConversion } from '../../deployment/scal
 import { markLegacyHandleHeals } from './legacy-handle-heal.js';
 import { markPrefixRenames } from './prefix-rename.js';
 import { markProvisionalSwitchOffs } from './provisional-switch-off.js';
-import { comparesByParts, keepUnreadPieces, withPublicPieces } from './unread-pieces.js';
+import { comparesByParts, keepUnreadPieces, outputsReadInParts, withPublicPieces } from './unread-pieces.js';
 import { siblingMovedOwners } from './sibling-moved-attrs.js';
 import {
   holdsStaleNoEchoLeafAt,
@@ -310,18 +310,27 @@ export async function calculateDiff(
       };
       const maskedFingerprinter =
         maskedInputs?.sources && inputFingerprinter(rawDesiredProps, maskedInputs.sources);
-      const readProps = resolveFn
+      const bestEffort =
+        resolveFn &&
+        (await this.resolveBestEffort(rawDesiredProps, resolveFn, {
+          keys: unmovedKeys,
+          members: maskedInputs?.members,
+          incomplete,
+        }));
+      const readProps = bestEffort
         ? await holdVersions(
             rawDesiredProps,
             withPublicPieces(
               currentResource,
-              await this.resolveBestEffort(rawDesiredProps, resolveFn, {
-                keys: unmovedKeys,
-                members: maskedInputs?.members,
-                incomplete,
-              }),
+              bestEffort,
               scalarConversion?.conditions,
-              currentState.resources
+              currentState.resources,
+              await outputsReadInParts(
+                currentResource,
+                bestEffort,
+                scalarConversion?.conditions,
+                readProvenance?.maskedOutputs
+              )
             ),
             currentResource.properties,
             versionSources,

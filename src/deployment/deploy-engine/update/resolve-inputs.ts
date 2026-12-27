@@ -273,7 +273,10 @@ export async function resolveUpdateInputs(
     logicalId,
     Object.assign(
       currentResource.attributes === undefined ? {} : { attributes: currentResource.attributes },
-      { physicalId: currentResource.physicalId }
+      {
+        physicalId: currentResource.physicalId,
+        nestedNameAttributes: currentResource.nestedNameAttributes,
+      }
     ),
     updateSecrets,
     resolvedProps,

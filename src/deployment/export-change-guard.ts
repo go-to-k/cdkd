@@ -55,6 +55,7 @@ import {
   type ExportPlan,
   maskedExportVerdict,
   publishedParts,
+  readsSecretsOf,
   templateExportMove,
   type PublishedState,
 } from './masked-exports.js';
@@ -167,7 +168,14 @@ export async function findAffectedExports({
     }
     const respelledRefs: Array<readonly [string, string]> = [];
     const compared: Compared = { equal: false };
-    const parts = publishedParts(currentState, exportName);
+    const recorded = publishedParts(currentState, exportName);
+    // Where no record shows a secret in what the template gives now, a value that is not masked is
+    // compared as any other is.
+    const parts =
+      mentionsMask(currentState.outputs[exportName]) ||
+      readsSecretsOf(takenFnIfArms(output.Value, conditions), currentState.resources ?? {})
+        ? recorded
+        : undefined;
     const verdict = await valueMayChange(
       output,
       currentState.outputs[exportName],
@@ -303,6 +311,13 @@ async function valueMayChange(
     );
     if (verdict === 'changed') return 'changed';
     if (verdict === 'after-update') readsUpdatedCustomResource = true;
+  }
+  if (parts !== undefined && refs.size === 0 && !readsSecretsOf(read, resources ?? {})) {
+    // The published value holds a secret, and the text given now none.
+    const text = await resolve(output.Value).catch(() => undefined);
+    if (typeof text === 'string' && !mentionsMask(text) && !holdsDynamicReference(text)) {
+      return 'changed';
+    }
   }
   if (parts !== undefined) {
     const { move, now } = templateExportMove(parts, read, resources ?? {});

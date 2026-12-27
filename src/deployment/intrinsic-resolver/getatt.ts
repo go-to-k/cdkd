@@ -35,6 +35,7 @@ import {
   mayHoldMask,
   readsNothingHidden,
 } from '../secret-redaction/user-asterisks.js';
+import { ranOutputHidesText } from '../secret-redaction/masked-sources.js';
 import { producerStateOnce } from './cross-stack/producer-state.js';
 import {
   carriesSecretMask,
@@ -491,6 +492,9 @@ function hidesNestedOutput(
   }
   const name = attributeName.slice(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX.length);
   if (!mayHoldMask(value)) return Promise.resolve(false);
+  // The state read below may be the one before this run.
+  const ran = ranOutputHidesText(context.producerSecrets?.(logicalId), attributeName);
+  if (ran !== undefined) return Promise.resolve(ran);
   const child = childTemplateLoader(getCurrentNestedStackContext()?.nestedTemplates)?.(logicalId);
   if (child !== undefined && readsNothingHidden(child.template, resource.properties)) {
     return Promise.resolve(false);

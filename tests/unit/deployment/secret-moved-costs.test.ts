@@ -346,7 +346,7 @@ const select = (index: number, delimiter: string, value: unknown): object => ({
 });
 
 it.each(['one stack', 'a nested stack'])(
-  'a failed update that a rollback cannot take back is sent by the next deploy: %s',
+  'a rollback puts back a cut of three characters, and the next deploy sends nothing: %s',
   async (where) => {
     const h = started({ readsBack: true });
     const inChild = where === 'a nested stack';
@@ -370,8 +370,9 @@ it.each(['one stack', 'a nested stack'])(
     h.appliedThenFailed.clear();
     expect(valueOf(h, 'R')).not.toBe(before);
     await h.rollback({ revertFailed: true });
+    expect(valueOf(h, 'R')).toBe(before);
     expect(await run(h, flat(1, 'a'))).toBe('');
-    expect(h.sent.filter((s) => s.endsWith(' R'))).toEqual(['update R']);
+    expect(h.sent).toEqual([]);
     expect(valueOf(h, 'R')).toBe(before);
     expect(await run(h, flat(1, 'a'))).toBe('');
     expect(h.sent).toEqual([]);

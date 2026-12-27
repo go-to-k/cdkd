@@ -13,10 +13,13 @@ import {
   partsMove,
   partsOf,
   propertyParts,
+  readsSecret,
   referenceParts,
   secretsRead,
   templateMove,
   withPartsReplaced,
+  writtenParts,
+  versionChoices,
 } from './moved-source-reads.js';
 import { SECRET_MASK } from './secret-redaction/pairs.js';
 
@@ -56,6 +59,10 @@ export function publishedParts(state: PublishedState, name: string): Parts | und
       : partsOf(source);
   return parts !== undefined && holdsSecretPart(parts) ? parts : undefined;
 }
+
+/** Whether the records show a secret in what the template value gives, or all that it gives. */
+export const readsSecretsOf = (value: unknown, records: ExportPlan['records']): boolean =>
+  writtenParts(value, { records }) !== undefined || readsSecret(value, { records });
 
 /**
  * Whether the output's template value, with each `Fn::If` replaced by its taken arm, still gives
@@ -141,16 +148,19 @@ function moveOf(published: Parts, id: string, key: string, plan: ExportPlan): Mo
   if (!properties || !Object.hasOwn(properties, key)) return 'unknown';
   const node = properties[key];
   const reads = held.flatMap((parts) =>
-    [...secretsRead(parts)].map((read) => JSON.parse(read) as Array<string | null>)
+    [...secretsRead(parts)].map((read) => JSON.parse(read) as [string, string | null, string?])
   );
-  const versionOf = (token: string): ReferenceProvenance => {
-    const [, version, region] = reads.find(([ref]) => ref === token) ?? [token, 'not read'];
-    return { versions: [version!], ...(typeof region === 'string' && { region }) };
-  };
-  const built =
+  const tried =
     held.length === 1 && reads.every(([, version]) => typeof version === 'string')
-      ? templateMove(node, held[0]!, { records, versionOf })
-      : undefined;
+      ? versionChoices(reads).map((choice) => {
+          const versionOf = (token: string): ReferenceProvenance => {
+            const [, version, region] = choice(token) ?? [token, 'not read'];
+            return { versions: [version!], ...(typeof region === 'string' && { region }) };
+          };
+          return templateMove(node, held[0]!, { records, versionOf });
+        })
+      : [];
+  const built = tried.find((one) => one?.move === 'same') ?? tried[0];
   const own = built?.move ?? 'unknown';
   if (own === 'moved') {
     // The published value may be a cut that leaves the edited text out.

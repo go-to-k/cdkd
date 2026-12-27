@@ -86,6 +86,7 @@ export {
   attributeIdCopiesOf,
   physicalNameCopiesOf,
   recordAttributeIdCopy,
+  recordNestedNameAttributes,
   recordPhysicalNameCopy,
 } from './secret-redaction/physical-name-copies.js';
 export {

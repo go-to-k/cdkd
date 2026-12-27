@@ -1,3 +1,4 @@
+import { isNestedNameAttribute } from '../../secret-redaction/physical-name-copies.js';
 import { DeployEngine } from '../../deploy-engine.js';
 import { isCreateOnlyCredentialAttribute } from '../../../provisioning/create-only-credential-attributes.js';
 import { displayIdent, safeMsg } from '../../../utils/display-safe.js';
@@ -33,6 +34,7 @@ export function registerNoEchoAttributes(
     attributes?: Record<string, unknown>;
     noEchoAttributes?: boolean;
     noEchoAttributeNames?: readonly string[];
+    nestedNameAttributes?: string[] | undefined;
   },
   secrets: RecordedSecretValues,
   ownProperties?: Record<string, unknown>,
@@ -44,6 +46,7 @@ export function registerNoEchoAttributes(
     deps,
     logicalId,
     result.attributes,
+    result,
     secrets,
     ownProperties,
     (result as { physicalId?: unknown }).physicalId,
@@ -63,6 +66,7 @@ function echoedNoEchoAttributes(
   deps: MaskingDeps,
   logicalId: string,
   attributes: Record<string, unknown> | undefined,
+  row: Parameters<typeof isNestedNameAttribute>[3],
   secrets: RecordedSecretValues,
   ownProperties: Record<string, unknown> | undefined,
   physicalId?: unknown,
@@ -117,7 +121,7 @@ function echoedNoEchoAttributes(
     physicalId
   );
   for (const [name, value] of Object.entries(attributes)) {
-    if (holds(name, value)) echoed.add(name);
+    if (!isNestedNameAttribute(name, value, secrets, row) && holds(name, value)) echoed.add(name);
   }
   return echoed;
 }

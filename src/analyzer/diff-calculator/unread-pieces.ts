@@ -20,11 +20,13 @@ import { splitValueResolvesReferences } from '../../deployment/intrinsic-resolve
 import { AWS_NO_VALUE } from '../../deployment/intrinsic-function-resolver.js';
 import {
   builtParts,
+  crossStackNodes,
   holdsSecretPart,
   partsOf,
   propertyParts,
   referenceParts,
   templateMove,
+  type ReadInputs,
 } from '../../deployment/moved-source-reads.js';
 import {
   comparableSourcesOf,
@@ -36,6 +38,14 @@ import type { IntrinsicResolveFn } from './shared.js';
 
 async function resolved(resolveFn: IntrinsicResolveFn, value: unknown): Promise<unknown> {
   return resolveFn(structuredClone(value)).catch(() => undefined);
+}
+
+async function takenArm(
+  condition: unknown,
+  resolveFn: IntrinsicResolveFn
+): Promise<1 | 2 | undefined> {
+  const taken = await resolved(resolveFn, { 'Fn::If': [condition, 'yes', 'no'] });
+  return taken === 'yes' ? 1 : taken === 'no' ? 2 : undefined;
 }
 
 /**
@@ -54,8 +64,8 @@ async function readsPiece(
   const args = key === undefined ? undefined : (node as Record<string, unknown>)[key];
   let children: readonly unknown[] = Object.values(node);
   if (key === 'Fn::If' && Array.isArray(args) && args.length === 3) {
-    const taken = await resolved(resolveFn, { 'Fn::If': [args[0], 'yes', 'no'] });
-    if (taken === 'yes' || taken === 'no') children = [taken === 'yes' ? args[1] : args[2]];
+    const taken = await takenArm(args[0], resolveFn);
+    if (taken !== undefined) children = [args[taken]];
   }
   for (const child of children) {
     if (await readsPiece(child, resolveFn, cutsSecret)) return true;
@@ -96,7 +106,9 @@ async function withUnreadPieces(
     const key = dispatchedIntrinsicKeyOf(node);
     const args = key === undefined ? undefined : (node as Record<string, unknown>)[key];
     if (key === 'Fn::If' && Array.isArray(args) && args.length === 3) {
-      return { 'Fn::If': [args[0], await prepare(args[1]), await prepare(args[2])] };
+      // A read in the arm not taken would be recorded as an import of this stack.
+      const taken = await takenArm(args[0], resolveFn);
+      return taken === undefined ? node : prepare(args[taken]);
     }
     if (key !== undefined) {
       if (!(await isUnread(node))) return node;
@@ -182,7 +194,8 @@ export function withPublicPieces(
   record: ResourceState,
   desired: Record<string, unknown>,
   conditions: Readonly<Record<string, boolean>> | undefined,
-  records: Readonly<Record<string, ResourceState>>
+  records: Readonly<Record<string, ResourceState>>,
+  outputs: NonNullable<ReadInputs['outputs']> = new Map()
 ): Record<string, unknown> {
   const heldAt = (
     recorded: string,
@@ -203,11 +216,11 @@ export function withPublicPieces(
       // What is a secret as a whole is compared by its fingerprint.
       if (held === undefined || (path.length === 2 && holdsSecretPart(held))) return value;
       if (!holdsSecretPart(held)) {
-        const built = builtParts(value, { records });
+        const built = builtParts(value, { records, outputs });
         const isShown = built !== undefined && !holdsSecretPart(built);
         return isShown && built.join('') === recorded ? recorded : value;
       }
-      const known = templateMove(value, held, { records }, holdsSplit(value));
+      const known = templateMove(value, held, { records, outputs }, holdsSplit(value));
       return known?.move === 'same' ? recorded : value;
     }
     if (recorded === null || typeof recorded !== 'object') return value;
@@ -234,6 +247,31 @@ export function withPublicPieces(
     const taken = takenFnIfArms(value, conditions ?? {});
     const settled = settle(taken, record.properties[key], ['properties', key]);
     if (JSON.stringify(settled) !== JSON.stringify(taken)) out[key] = settled;
+  }
+  return out;
+}
+
+/** What the outputs of other stacks are built from, for a map or list that is stored in parts. */
+export async function outputsReadInParts(
+  record: ResourceState,
+  desired: Record<string, unknown>,
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  outputsOf: ((value: unknown) => Promise<readonly MaskedSource[]>) | undefined
+): Promise<NonNullable<ReadInputs['outputs']>> {
+  const out = new Map<string, readonly MaskedSource[]>();
+  if (outputsOf === undefined) return out;
+  const inParts = new Set(
+    maskedSourcesOf(record).flatMap(({ path }) =>
+      path[0] === 'properties' && path.length > 2 ? [String(path[1])] : []
+    )
+  );
+  for (const key of inParts) {
+    const value = desired[key];
+    if (!holdsSplit(value) || !readsAcrossStacks(value)) continue;
+    for (const node of crossStackNodes(takenFnIfArms(value, conditions ?? {}))) {
+      const text = JSON.stringify(node);
+      if (!out.has(text)) out.set(text, await outputsOf(node));
+    }
   }
   return out;
 }
