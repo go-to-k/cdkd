@@ -13,7 +13,7 @@ import {
   settlingAfterOp,
 } from '../../../src/deployment/rollback-executor/replay-delete-marks.js';
 import { segmentCleanupOptions } from '../../../src/deployment/rollback-executor/replay-moved-id-cleanup.js';
-import { replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
+import { orphanReaders, replaySteps } from '../../../src/deployment/rollback-executor/plan.js';
 import {
   newerReaderHit,
   newerReaderRefusal,
@@ -679,7 +679,11 @@ export async function runScenario(sc: Scenario) {
               newerIds,
               orphanLogicalIds: orphans ?? new Set(),
               moves: sc.revisionMoves ?? new Map(),
-              listedCopies: cleanup.listedCopies,
+              orphanedReaders: orphanReaders(
+                bySegment.map((operations) => ({ operations })),
+                state,
+                orphans ?? new Set()
+              ),
             });
       if (hit !== undefined) {
         refusal = newerReaderRefusal(hit, 'S', sc.nested === true);

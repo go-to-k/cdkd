@@ -15,7 +15,8 @@ import {
   newerJournalIds,
   revertedNestedRowIds,
 } from '../../../deployment/nested-child-journal.js';
-import { supersededResourcesOf } from '../../../deployment/superseded-resources.js';
+import { isNestedRecordName } from '../../../state/nested-stack-name.js';
+import { orphanReaders } from '../../../deployment/rollback-executor/plan.js';
 import {
   planRollback,
   planFailedOps,
@@ -44,7 +45,6 @@ import {
   failedActionLabel,
 } from './render.js';
 import type { RollbackOptions } from './options.js';
-import type { SupersededResourceRecord } from '../../../types/state.js';
 import {
   newerReaderHit,
   newerReaderRefusal,
@@ -68,7 +68,6 @@ export interface RollbackPlanPreviewContext {
   stackName: string;
   orphanLogicalIds: Set<string>;
   /** The copies `supersededResources` lists, as the replay's view reads them. */
-  listedCopies: () => readonly SupersededResourceRecord[];
 }
 
 export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext): Promise<void> {
@@ -88,6 +87,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   const childViews = new Map<string, Record<string, ResourceState>>();
   // The op ids each pop carries onto the next older segment.
   const poppedIds = new Set<string>();
+  const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
     logger.info(
@@ -108,11 +108,11 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       newerIds: new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]),
       orphanLogicalIds,
       moves,
-      listedCopies: ctx.listedCopies,
+      orphanedReaders,
     });
     if (newerHit !== undefined) {
       logger.info(
-        safeMsg`    REFUSED: ${asIsMessage(newerReaderRefusal(newerHit, stackName, false).message)}`
+        safeMsg`    REFUSED: ${asIsMessage(newerReaderRefusal(newerHit, stackName, isNestedRecordName(stackName)).message)}`
       );
       break;
     }
@@ -244,7 +244,6 @@ export async function previewNestedChildRevert(
         newerIds: newerJournalIds(journal?.segments ?? [], segments[s]!),
         orphanLogicalIds: new Set(),
         moves: childMoves,
-        listedCopies: () => supersededResourcesOf(childState.state),
       });
       if (newerHit !== undefined) {
         const refusal = newerReaderRefusal(newerHit, childStackName, true).message;

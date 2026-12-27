@@ -311,6 +311,19 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     const refusal = errored().find((line) => line.includes('Not rolling back this journal segment'));
     expect(refusal).toContain('Re-deploy the top-level stack');
     expect(refusal).not.toContain('cdkd deploy');
+    const planned = infoLines().find((line) => line.includes(`REFUSED: ${REFUSED}`));
+    expect(planned).toContain('Re-deploy the top-level stack');
+    expect(planned).not.toContain('cdkd deploy');
+  });
+
+  it("a re-run under --orphan of a reader whose segment popped still refuses: nothing holds what it reads", async () => {
+    const backend = install([older({ supersededLogicalIds: ['T'] })]);
+    const error = await runError(STACK, { orphan: ['T'] });
+    expect(error?.name).toBe('PartialFailureError');
+    expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
+    expect(deleted()).not.toContain('a-new');
+    expect(touchedA()).toBe(false);
+    expect(backend.popRollbackJournalSegment).not.toHaveBeenCalled();
   });
 
   it('the plan counts ids a newer segment of the same run carries, and lists nothing older', async () => {

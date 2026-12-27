@@ -434,7 +434,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       setup,
       stackName,
       orphanLogicalIds,
-      listedCopies: () => supersededResourcesOf(baseState),
     });
     logger.info('');
 
@@ -730,7 +729,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                     newerIds,
                     orphanLogicalIds,
                     moves: revisionMoves,
-                    listedCopies: cleanup.listedCopies,
+                    orphanedReaders: orphaned,
                   });
                   if (newerHit !== undefined) {
                     newerRefusal = newerReaderRefusal(

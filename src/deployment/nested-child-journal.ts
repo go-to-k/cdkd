@@ -822,7 +822,6 @@ async function revertNestedChildScoped(args: {
         newerIds,
         orphanLogicalIds: new Set(),
         moves: revisionMoves,
-        listedCopies: segmentCleanupOptions(false, supersededHost, base).listedCopies,
       });
       if (newerHit !== undefined) {
         logger.error(newerReaderRefusal(newerHit, childStackName, true).message);

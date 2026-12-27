@@ -2,7 +2,7 @@ import { CdkdError } from '../../utils/error-handler.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { cdkdRemedy, proseQuoted } from '../../utils/pasteable-command.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
+import type { ResourceState } from '../../types/state.js';
 import { classifyRollbackOp } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
 import { shownLogicalId } from './messages.js';
@@ -13,6 +13,7 @@ import {
 } from './revision-readers.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import { classifyFailedOp } from './plan/failed-ops.js';
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
 export const ROLLBACK_SEGMENT_READ_BY_NEWER = 'ROLLBACK_SEGMENT_READ_BY_NEWER';
@@ -46,10 +47,7 @@ const FAILED_COPY_DELETING_VERDICTS: ReadonlySet<string> = new Set([
 const revertMayMoveId = (op: {
   resourceType: string;
   oldPhysicalIdLeftForCleanup?: boolean | undefined;
-}) =>
-  op.oldPhysicalIdLeftForCleanup === true ||
-  op.resourceType.startsWith('Custom::') ||
-  op.resourceType === 'AWS::CloudFormation::CustomResource';
+}) => op.oldPhysicalIdLeftForCleanup === true || isCustomResourceType(op.resourceType);
 
 export interface NewerReaderHit {
   /** The record a newer segment's deploy wrote. */
@@ -73,11 +71,13 @@ export function newerReaderHit(args: {
   newerIds: ReadonlySet<string>;
   orphanLogicalIds: ReadonlySet<string>;
   moves: RevisionMoves;
-  listedCopies: () => readonly SupersededResourceRecord[];
+  /** This run's `--orphan` readers (`orphanReaders`): what each reads every segment holds. */
+  orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
 }): NewerReaderHit | undefined {
   const { stateResources } = args;
   if (args.newerIds.size === 0) return undefined;
-  const view = replayRunView(args.moves, args.listedCopies);
+  // Listed copies matter only when a step notes a re-created copy, which classifying never does.
+  const view = replayRunView(args.moves, () => []);
   const operations = replayRunOperations(args.operations, stateResources, view);
   const orphans = new Set(args.orphanLogicalIds);
   const verdictOf = (op: CompletedOperation): string =>
@@ -116,11 +116,12 @@ export function newerReaderHit(args: {
   if (deleting.size === 0) return undefined;
   // Only through records a newer deploy wrote and this segment leaves: any other record is the
   // older deploy's, whose own dependencies this segment's ordering already serves.
-  // An id under `--orphan` is left out: every segment's replay already counts what it reads
-  // (`orphanReaders`), and holds that instead of refusing.
+  // An `--orphan` reader whose op is in this run is left out: every segment's replay already
+  // holds what it reads (`orphanReaders`). One with no op here, after its segment popped, is not.
   const unowned = new Set(
     [...args.newerIds].filter(
-      (id) => Object.hasOwn(stateResources, id) && !orphans.has(id) && !owned(id)
+      (id) =>
+        Object.hasOwn(stateResources, id) && args.orphanedReaders?.has(id) !== true && !owned(id)
     )
   );
   const reachedFrom = new Map<string, string>();
