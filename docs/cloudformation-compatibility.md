@@ -40,7 +40,9 @@ a change:
   as written, cdkd does not aim to support it, even when cdkd happens to deploy
   it.
 - **What a real app has no reason to do.** A combination of features that can
-  be written, but serves no practical purpose, is not a supported use.
+  be written, but serves no practical purpose, is not a supported use. The same
+  goes for secrets: one of one to three characters, or one cut, joined or
+  encoded in a way no app needs, is not reported as an exposure.
 - **What AWS already shows.** A resource name, or a value read back from a
   place the AWS console displays in the clear, is not a secret, so cdkd showing
   or storing it is not an exposure. A secret your template passes by reference

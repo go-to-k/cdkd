@@ -198,7 +198,19 @@ filed** (#9185; the policy is
    invented to reach a code path is not one.
 3. For an exposure: is it still a secret where cdkd took it from? A name, or a
    value read back from a place the console shows in the clear, is not. One
-   the template passes by reference or `NoEcho` is, wherever it is used.
+   the template passes by reference or `NoEcho` is, wherever else it is used.
+
+**An exposure must pass all three, not only the third.** "The mask was missed"
+is not enough. Not an exposure:
+- by 1: a piece cut out of a `{{resolve:...}}` reference;
+- by 2: a secret no one has (one to three characters, or equal to a public word
+  of the template), and one cut, joined, encoded or passed through stacks only
+  to see whether the mask follows. Splitting assumes the app knows the secret's
+  format: say why it does;
+- by 3: a queue named after a secret, a copy of a `String` SSM parameter.
+
+The issue names the app, a realistic value, and who can read the secret now
+who could not before. If no one can, there is no exposure.
 
 **Always file a GitHub issue for every confirmed bug**, even when fixing it in
 the same session, and close it from the PR (`Closes #<n>`). The body carries
