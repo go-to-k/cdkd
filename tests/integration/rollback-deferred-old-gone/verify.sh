@@ -439,7 +439,7 @@ aws s3api delete-bucket --bucket "${STALE_A}" --region "${REGION}"
 assert_gone "premise: the old bucket ${STALE_A} is still there" aws s3api head-bucket --bucket "${STALE_A}" --region "${REGION}"
 printf 'keeps the bucket' | aws s3 cp - "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
 
-echo "==> Phase 22: THE ARM -- cdkd rollback holds StaleSub's new copy, and the older segment's in-place update leaves it recorded"
+echo "==> Phase 22: THE ARM -- cdkd rollback holds StaleSub's new copy, then refuses the older segment's in-place update and keeps its journal"
 set +e
 SRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
 SRB_RC=$?
@@ -448,21 +448,27 @@ printf '%s\n' "${SRB_OUT}"
 SRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${SRB_OUT}" | tr '\n' ' ' | tr -s ' ')
 grep -qF "not reversing the replacement of StaleSub: StaleReader," <<<"${SRB_FLAT}" ||
   { echo "FAIL: premise: the rollback did not hold StaleSub's new copy for the kept StaleReader (wording drift?)" >&2; exit 1; }
-grep -qF "Skipping StaleSub — its physical id changed since the failed deploy" <<<"${SRB_FLAT}" ||
-  { echo "FAIL: the older segment's in-place update of StaleSub was not skipped as a later attempt's (issue #9435)" >&2; exit 1; }
+# ROLLBACK_UPDATE_RECORD_ELSEWHERE is the error's code; the CLI prints its message, which this matches.
+grep -qF "Rollback failed for StaleSub (UPDATE): Cannot revert the in-place update of StaleSub" <<<"${SRB_FLAT}" &&
+  grep -qF "the record now holds another copy, ${SUB_B}, which a later attempt left" <<<"${SRB_FLAT}" ||
+  { echo "FAIL: the older segment's in-place update of StaleSub was not refused as a later attempt's (issue #9435)" >&2; exit 1; }
+grep -qF -- "--orphan StaleSub" <<<"${SRB_FLAT}" ||
+  { echo "FAIL: the refusal does not name the --orphan way out (issue #9435)" >&2; exit 1; }
 [ "$(state_json | jq -r '.resources.StaleSub.physicalId')" = "${SUB_B}" ] ||
   { echo "FAIL: state does not record StaleSub as the newer copy ${SUB_B}: $(state_json | jq -r '.resources.StaleSub.physicalId') (issue #9435)" >&2; exit 1; }
 SUB_B_ATTRS=$(aws sns get-subscription-attributes --subscription-arn "${SUB_B}" --region "${REGION}" --output json) ||
   { echo "FAIL: the newer copy ${SUB_B} is gone (issue #9435)" >&2; exit 1; }
 [ "$(jq -r '.Attributes.RawMessageDelivery' <<<"${SUB_B_ATTRS}")" = "true" ] && [ "$(jq -r '.Attributes.FilterPolicy // ""' <<<"${SUB_B_ATTRS}")" != "" ] ||
   { echo "FAIL: the newer copy ${SUB_B} was reverted: ${SUB_B_ATTRS} (issue #9435)" >&2; exit 1; }
-[ "${SRB_RC}" -eq 2 ] && grep -qF "skipped/unrecoverable operation(s)" <<<"${SRB_FLAT}" && ! grep -qF "failed operation(s)" <<<"${SRB_FLAT}" ||
-  { echo "FAIL: cdkd rollback did not end with skips only (rc=${SRB_RC})" >&2; exit 1; }
-assert_gone "the rollback journal ${JOURNAL_KEY} was kept; both segments should be settled" \
-  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
-echo "    OK: StaleSub stays recorded on its newer copy ${SUB_B}, which is live and untouched"
+# A failed rollback throws PartialFailureError, exit code 2, after the loop stops.
+[ "${SRB_RC}" -eq 2 ] && grep -qF "Rollback completed with 1 failed operation(s). Journal preserved" <<<"${SRB_FLAT}" ||
+  { echo "FAIL: cdkd rollback did not fail with the refusal alone (rc=${SRB_RC})" >&2; exit 1; }
+[ "$(journal_json | jq '.segments | length')" = "1" ] &&
+  [ "$(journal_json | jq -r --arg a "${SUB_A}" '[.segments[0].operations[]? | select(.logicalId == "StaleSub" and .physicalId == $a)] | length')" = "1" ] ||
+  { echo "FAIL: the journal does not keep the older segment with StaleSub's in-place update: $(journal_json | jq -c '[.segments[]? | [.operations[]?.logicalId]]')" >&2; exit 1; }
+echo "    OK: StaleSub stays recorded on its newer copy ${SUB_B}, live and untouched; the older segment is kept"
 
-echo "==> Phase 23: empty the new bucket; the next deploy converges"
+echo "==> Phase 23: empty the new bucket; the next deploy converges and clears the journal"
 aws s3 rm "s3://${STALE_B}/keep.txt" --region "${REGION}" >/dev/null
 env STALE_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force-stateful-recreation --yes
 SUB_C=$(state_json | jq -r '.resources.StaleSub.physicalId')
@@ -476,6 +482,8 @@ assert_gone "StaleReader survived the next deploy" aws ssm get-parameter --name 
   { echo "FAIL: state still lists a superseded copy after the next deploy" >&2; exit 1; }
 [ "$(state_json | jq -r '.resources.StaleReader // "<absent>"')" = "<absent>" ] ||
   { echo "FAIL: state still records StaleReader after the next deploy" >&2; exit 1; }
+assert_gone "the rollback journal ${JOURNAL_KEY} survived the successful deploy" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
 
 echo "==> Phase 24: Destroy + gone-probes"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -488,4 +496,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: destroyed clean"
 
-echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads, and what that reads; holds a reader of a replacement whose reversal is refused; an older in-place update leaves a held newer copy recorded)"
+echo "[verify] PASS — rollback-deferred-old-gone (cdkd rollback re-creates a deleted old role before its readers; keeps what a listed copy reads, and what that reads; holds a reader of a replacement whose reversal is refused; an older in-place update on a held newer copy is refused and its journal kept)"

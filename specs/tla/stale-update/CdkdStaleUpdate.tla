@@ -15,8 +15,9 @@
      src/deployment/rollback-executor/replay-completed.ts
      src/deployment/rollback-executor/revision-readers.ts
      src/deployment/rollback-executor/replay-reverse-replacement/finish.ts
-     src/deployment/rollback-executor/plan/failed-ops.ts
-     src/state/s3-state-backend/rollback-journal.ts
+     src/deployment/rollback-executor/replay-single.ts
+     src/cli/commands/rollback/replay.ts
+     src/deployment/nested-child-journal.ts
 
    Resource T.  History (Init): copy 1 is the older op's copy.  The older
    segment S1 journals an in-place UPDATE on id 1.  Deploy 2 (`--no-rollback`)
@@ -34,31 +35,27 @@
    1 -> 3 when the delete-first reversal ran, unless the ids are not movable
    tokens.  Re-create evidence (revision-readers.ts `noteRecreatedCopy`, from
    the create's own result, in memory for this run only: a re-run after a
-   kill has none, and skips, #9445) gains 1 -> the created copy; CreatedOnly
+   kill has none, and refuses, #9445) gains 1 -> the created copy; CreatedOnly
    (TRUE on main) refuses a returned id the run already knew (the copy it
    replaces).
 
    S1's op (StepOlder, classify.ts `classifyRollbackOp`, `staleInPlaceId`) acts
    on the record only with evidence that the record is its own copy: its own
-   id, or re-create evidence for T.  The guards on main and their pre-fix forms:
+   id, or re-create evidence for T.  Without it the op is refused
+   (`refuse-stale-update`, replay-single.ts): a failure, so the segment stays
+   journaled and the loop stops (replay.ts; nested-child-journal.ts for a
+   child), and S0, an even older CREATE of 1, never runs.  The guards on main
+   and their pre-fix forms:
      in-place revert: IdEvidence (#9435 `staleInPlaceId`), OwnRanOnly (the
        evidence is re-create evidence, not any move), PropsEvidence (FALSE on
        main: equal properties counted);
      a newer in-place revert that moved the id: MovedRevertOwns (TRUE on
-       main: it notes the move as owned; FALSE: the older op skips it);
-     a skip taints the resource: TaintGuard (TRUE on main: no older op acts
-       on it; FALSE: an older CREATE deletes a copy a skipped restore left);
+       main: it notes the move as owned; FALSE: the older op is refused);
      in-place restore-policies (the record holds the previous properties):
        RestoreGuard (TRUE on main; FALSE: acts before the id check);
-     the taint across runs: TaintPersists (TRUE on main: the pop that removes
-       S1 writes it onto S0, rollback-journal.ts `taintedLogicalIds`; FALSE: a
-       kill after that pop loses it, and the re-run's S0 acts);
-     failed ops: FailedHonoursTaint (TRUE on main: failed-ops.ts
-       `classifyFailedOp` skips a tainted id; FALSE: S0 as a failed CREATE on
-       the recorded id deletes it under --revert-failed);
-     what a taint-kept T reads: KeptReaderHolds (TRUE on main: replay-completed.ts
-       `keptCreatesOf` counts a tainted id, so the older reversal of T's
-       dependency D holds the copy T reads; FALSE: it deletes it);
+     a refusal stops the run: StopOnRefusal (TRUE on main; FALSE: the
+       refused segment is set aside and S0's CREATE acts on the copy the
+       record names, through a re-point move);
    The revert is sent to the record's id (replay-revert.ts `replayRevert`);
    AWS refuses a copy that is not live.  KeepAddressedId (TRUE on main): the
    reverted record keeps the id the revert addressed; FALSE: it takes 1.
@@ -68,16 +65,13 @@
 EXTENDS Naturals
 
 CONSTANTS IdEvidence, KeepAddressedId, PropsEvidence, OwnRanOnly,
-          RestoreGuard, CreatedOnly, MovedRevertOwns, TaintGuard,
-          TaintPersists, FailedHonoursTaint, KeptReaderHolds
+          RestoreGuard, CreatedOnly, MovedRevertOwns, StopOnRefusal
 
 VARIABLES rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
-          acted, phase, reverted, olderSkipped, oldestActed, taintSeen,
-          oldestKind, depLive
+          acted, phase, reverted, refused, oldestActed
 
 vars == <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
-          acted, phase, reverted, olderSkipped, oldestActed, taintSeen,
-          oldestKind, depLive>>
+          acted, phase, reverted, refused, oldestActed>>
 
 Ids == 1..3
 
@@ -99,14 +93,8 @@ Init ==
   /\ phase = "newer"
   /\ reverted = FALSE
   \* S0, an even older segment: a CREATE of copy 1 (`withRecreatedId` reads a re-point move).
-  /\ olderSkipped = FALSE
+  /\ refused = FALSE
   /\ oldestActed = FALSE
-  \* The taint the replaying run holds (olderSkipped is the history: a kill does not undo it).
-  /\ taintSeen = FALSE
-  \* S0's op: the CREATE, or a failed CREATE journaled on the id the record names.
-  /\ oldestKind \in {"create", "failed"}
-  \* D's copy that T's record reads.
-  /\ depLive = TRUE
 
 StepNewer ==
   /\ phase = "newer"
@@ -135,8 +123,7 @@ StepNewer ==
         /\ owned' = IF MovedRevertOwns THEN [owned EXCEPT ![1] = 2] ELSE owned
         /\ UNCHANGED <<rec, listed, moved>>
   /\ phase' = "older"
-  /\ UNCHANGED <<sameProps, prevProps, acted, reverted, olderSkipped, oldestActed, taintSeen,
-                 oldestKind, depLive>>
+  /\ UNCHANGED <<sameProps, prevProps, acted, reverted, refused, oldestActed>>
 
 \* What the classifier reads as holding the properties the older op wrote.
 EqualProps(i) == i = 1 \/ copyOf[i] = 1 \/ (i = 2 /\ sameProps)
@@ -155,49 +142,23 @@ StepOlder ==
             /\ reverted' = TRUE
             /\ rec' = IF KeepAddressedId \/ prevProps THEN rec ELSE 1
        ELSE UNCHANGED <<acted, rec, reverted>>
-  /\ olderSkipped' = ~(Acts /\ rec \in live)
-  /\ taintSeen' = ~(Acts /\ rec \in live)
-  /\ phase' = "oldest"
-  /\ UNCHANGED <<live, listed, moved, owned, copyOf, sameProps, prevProps, oldestActed,
-                 oldestKind, depLive>>
+  \* No evidence: refused, a failure (classify.ts `refuse-stale-update`).
+  /\ refused' = ~Acts
+  /\ phase' = IF ~Acts /\ StopOnRefusal THEN "done" ELSE "oldest"
+  /\ UNCHANGED <<live, listed, moved, owned, copyOf, sameProps, prevProps, oldestActed>>
 
-\* A kill right after S1's pop: the re-run starts at S0 with the persisted moves and taint only.
-Kill ==
-  /\ phase = "oldest"
-  /\ owned' = [i \in Ids |-> 0]
-  /\ taintSeen' = (TaintPersists /\ taintSeen)
-  /\ phase' = "rerun"
-  /\ UNCHANGED <<rec, live, listed, moved, copyOf, sameProps, prevProps, acted, reverted,
-                 olderSkipped, oldestActed, oldestKind, depLive>>
-
-\* S0's CREATE reads the copy through a re-point move, as main does; TaintGuard (TRUE on main):
-\* once the older op was skipped, no older op acts on the resource (replay-single.ts `taint`).
+\* S0's CREATE reads the copy through a re-point move, as main does.
 StepOldest ==
-  /\ phase \in {"oldest", "rerun"}
-  /\ oldestActed' =
-       IF oldestKind = "create"
-         THEN (rec = 1 \/ moved[1] = rec) /\ rec \in live /\ ~(TaintGuard /\ taintSeen)
-         ELSE rec \in live /\ ~(FailedHonoursTaint /\ taintSeen)
-  /\ phase' = "dep"
-  /\ UNCHANGED <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps, acted, reverted,
-                 olderSkipped, taintSeen, oldestKind, depLive>>
-
-\* An even older reversal of T's dependency D: it deletes the copy T reads unless a kept T holds it.
-StepDep ==
-  /\ phase = "dep"
-  /\ depLive' = (~oldestActed /\ (taintSeen => KeptReaderHolds))
+  /\ phase = "oldest"
+  /\ oldestActed' = ((rec = 1 \/ moved[1] = rec) /\ rec \in live)
   /\ phase' = "done"
   /\ UNCHANGED <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps, acted, reverted,
-                 olderSkipped, oldestActed, taintSeen, oldestKind>>
+                 refused>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
-Next == StepNewer \/ StepOlder \/ Kill \/ StepOldest \/ StepDep \/ Done
+Next == StepNewer \/ StepOlder \/ StepOldest \/ Done
 Spec == Init /\ [][Next]_vars /\ WF_vars(StepNewer) /\ WF_vars(StepOlder) /\ WF_vars(StepOldest)
-          /\ WF_vars(StepDep)
-
-\* The persist witness restricts S0 to the CREATE: its trace is a held delete-first S2, a kill after S1's pop.
-OldestIsCreate == oldestKind = "create"
 
 TypeOK == reverted \in BOOLEAN /\ rec \in Ids /\ live \subseteq Ids /\ listed \subseteq Ids /\ acted \in 0..3
 
@@ -212,10 +173,8 @@ RevertsOwnCopy == acted \in {0, 1} \cup {i \in Ids : copyOf[i] = 1}
 \* ...and it does act on a re-created copy whose re-create was recorded.
 RevertsOwnedCopy ==
   (phase = "done" /\ owned[1] # 0 /\ copyOf[owned[1]] = 1 /\ owned[1] = rec) => reverted
-\* An older op never acts on a resource a newer op was skipped on, in this run or a re-run.
-TaintKept == ~(olderSkipped /\ oldestActed)
-\* A T the rollback keeps keeps what it reads.
-ReadsKept == (phase = "done" /\ ~oldestActed) => depLive
+\* After a refusal no older op acts: the run stops with the journal kept.
+NoOlderAfterRefusal == ~(refused /\ oldestActed)
 \* The older op reverts a copy this run moved its id to.
 RevertsMovedCopy == (phase = "done" /\ rec \in live /\ copyOf[rec] = 1 /\ moved[1] # rec /\ rec = 2) => reverted
 =============================================================================

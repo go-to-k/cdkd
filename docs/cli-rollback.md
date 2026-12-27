@@ -91,14 +91,14 @@ Five of these rows have more to them:
   [DeletionPolicy on a rolled-back CREATE](#deletionpolicy-on-a-rolled-back-create).
 - **Updated.** When the record now names another copy of the resource, because
   a later failed deploy replaced it and that deploy's rollback kept the new
-  copy, the update is skipped with a warning and the run exits 2: the newer
-  copy stays recorded as it is. A copy this same run re-created from the old
-  record, or moved to a new id by reverting a newer update, is restored as
-  usual; a re-run after an interrupted or failed rollback skips it with the
-  same warning. Once a step on a resource is skipped because its record names
-  another copy, every older step on it is skipped too, failed steps included
-  and across re-runs, with a warning, since it assumed the newer change was
-  undone. A resource kept this way keeps what it reads.
+  copy, the rollback refuses the update (`ROLLBACK_UPDATE_RECORD_ELSEWHERE`)
+  and stops there: nothing is changed, no older segment runs, the journal is
+  kept and the run exits 2. `cdkd deploy` re-converges the stack and its
+  success clears the journal; or re-run with `--orphan <id>` to leave that
+  resource as it is (a nested stack's resource: re-deploy the top-level
+  stack). A copy this same run re-created from the old record, or moved to a
+  new id by reverting a newer update, is restored as usual; a re-run after an
+  interrupted rollback has no such evidence and refuses too.
 - **Replaced.** The old resource is usually still in AWS, because its delete
   waits for the deploy to succeed, so it comes back with its data. One deleted
   right away, or deleted first, comes back empty. See
