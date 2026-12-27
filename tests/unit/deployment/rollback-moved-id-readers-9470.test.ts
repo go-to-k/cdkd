@@ -3,6 +3,9 @@
  * while no live resource still reads it: a record in state (an `--orphan` reader, a failed revert),
  * a listed copy, or a created resource `--orphan` or `Retain` left in AWS, in this segment or a
  * newer one.
+ *
+ * NoReaderOnDeletedId (CdkdMovedIdCleanup.tla) -> every "keeps the id" case, one per reader source.
+ * NoNeedlessKeep (CdkdMovedIdCleanup.tla) -> "deletes the id once the reader is reverted off it".
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
