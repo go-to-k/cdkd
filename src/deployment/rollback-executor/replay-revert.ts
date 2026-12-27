@@ -229,6 +229,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       holders,
       op.logicalId
     );
+    const keptHolders = holders.filter((id) => readers?.settledKept?.includes(id) === true);
     throw markNonRetryable(
       new CdkdError(
         safeMsg`Not re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} yet: ` +
@@ -244,8 +245,13 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
               safeMsg`re-run with --orphan for ${shownLogicalId(op.logicalId)} too to keep its new resource.`
             : onlyRefused
               ? `State and the rollback journal keep the new resource.`
-              : `State and the rollback journal keep the new resource; re-running ` +
-                `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
+              : keptHolders.length > 0
+                ? safeMsg`State and the rollback journal keep the new resource; ${keptHolders.map(shownLogicalId).join(', ')} ${keptHolders.length === 1 ? 'stays' : 'stay'} as the deploy left ${keptHolders.length === 1 ? 'it' : 'them'} on every re-run, so ` +
+                  (ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
+                    ? `re-deploy the top-level stack to re-converge it.`
+                    : safeMsg`run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to re-converge it.`)
+                : `State and the rollback journal keep the new resource; re-running ` +
+                  `${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverts ${one ? 'it' : 'them'} first, then deletes it.`) +
           refusedReadersWayOut(ctx, refused, onlyRefused, nestedRows, unrestorable),
         'ROLLBACK_NEW_COPY_IN_USE'
       )

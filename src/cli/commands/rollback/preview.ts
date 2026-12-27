@@ -12,8 +12,11 @@ import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import { plannedFinalSnapshotRefused } from '../../../provisioning/final-snapshot.js';
 import {
   nestedChildStackName,
+  newerJournalIds,
   revertedNestedRowIds,
 } from '../../../deployment/nested-child-journal.js';
+import { isNestedRecordName } from '../../../state/nested-stack-name.js';
+import { orphanReaders } from '../../../deployment/rollback-executor/plan.js';
 import {
   planRollback,
   planFailedOps,
@@ -27,7 +30,7 @@ import { type ResourceState } from '../../../types/state.js';
 import { splitImportedOps } from '../../../types/rollback-journal.js';
 import { malformedJournalText, STATE_NOT_READ } from '../../../deployment/unsettled-key-holds.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
-import { isPasteableIdent } from '../../../utils/display-safe.js';
+import { asIsMessage, isPasteableIdent, safeMsg } from '../../../utils/display-safe.js';
 import type { StateSetup } from '../state.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type { RollbackJournal } from '../../../types/rollback-journal.js';
@@ -42,6 +45,10 @@ import {
   failedActionLabel,
 } from './render.js';
 import type { RollbackOptions } from './options.js';
+import {
+  newerReaderHit,
+  newerReaderRefusal,
+} from '../../../deployment/rollback-executor/newer-readers-preflight.js';
 import {
   addRestoredMoves,
   replayMovesOf,
@@ -77,6 +84,10 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   } = ctx;
   const moves: RevisionMoves = new Map();
   const childViews = new Map<string, Record<string, ResourceState>>();
+  const childMoves = new Map<string, RevisionMoves>();
+  // The op ids each pop carries onto the next older segment.
+  const poppedIds = new Set<string>();
+  const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
     logger.info(
@@ -84,17 +95,35 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
     );
     const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
     const completedOps = splitImportedOps(segment.operations, segment, orphanLogicalIds);
+    addRestoredMoves(moves, segment.restoredMoves);
+    const failedToReplay = failedOpsToReplay(
+      failedOps.replay,
+      options.revertFailed === true,
+      orphanLogicalIds
+    );
+    const newerHit = newerReaderHit({
+      operations: completedOps.replay,
+      failedOperations: failedToReplay,
+      stateResources: planStateView,
+      newerIds: new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]),
+      orphanLogicalIds,
+      moves,
+      orphanedReaders,
+    });
+    if (newerHit !== undefined) {
+      logger.info(
+        safeMsg`    REFUSED: ${asIsMessage(newerReaderRefusal(newerHit, stackName, isNestedRecordName(stackName)).message)}`
+      );
+      break;
+    }
+    for (const op of segment.operations) poppedIds.add(op.logicalId);
+    for (const id of segment.supersededLogicalIds ?? []) poppedIds.add(id);
     for (const op of [...failedOps.imported, ...completedOps.imported]) {
       logger.info(importedOpLabel(op));
     }
     for (const op of [...failedOps.displaced, ...completedOps.displaced]) {
       logger.info(displacedOpLabel(op, segment));
     }
-    const failedToReplay = failedOpsToReplay(
-      failedOps.replay,
-      options.revertFailed === true,
-      orphanLogicalIds
-    );
     if (failedOps.replay.length > 0) {
       if (failedToReplay.length > 0) {
         const failedPlan = await inSegmentScope(segment, () =>
@@ -113,7 +142,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
               region,
               segment.runId,
               options.skipFinalSnapshot === true,
-              childViews
+              childViews,
+              childMoves
             )) {
               logger.info(line);
             }
@@ -133,7 +163,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
         );
       }
     }
-    addRestoredMoves(moves, segment.restoredMoves);
     // Classified against the moved values the replay substitutes (replay-completed.ts).
     const plan = planRollback(
       completedOps.replay.map((op) => withRevisionReaderProperties(op, moves)),
@@ -151,7 +180,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           region,
           segment.runId,
           options.skipFinalSnapshot === true,
-          childViews
+          childViews,
+          childMoves
         )) {
           logger.info(line);
         }
@@ -167,8 +197,9 @@ export async function previewNestedChildRevert(
   region: string,
   runId: string | undefined,
   skipFinalSnapshot: boolean,
-  /** Each child's previewed records, carried across parent segments as its replay carries them. */
-  childViews: Map<string, Record<string, ResourceState>> = new Map()
+  /** Each child's previewed records and moves, carried across parent segments as its revert does. */
+  childViews: Map<string, Record<string, ResourceState>> = new Map(),
+  childMoves: Map<string, RevisionMoves> = new Map()
 ): Promise<string[]> {
   const plain = isPasteableIdent(childStackName);
   const shown = plain
@@ -202,10 +233,26 @@ export async function previewNestedChildRevert(
     childViews.set(childStackName, view);
     const lines = [`      ${shown} replays its own journal:`];
     const failed = nestedChildFailedOps(segments, childState.state.resources);
+    const revisionMoves: RevisionMoves = childMoves.get(childStackName) ?? new Map();
+    childMoves.set(childStackName, revisionMoves);
     for (let s = segments.length - 1; s >= 0; s--) {
+      addRestoredMoves(revisionMoves, segments[s]!.restoredMoves);
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
+      const newerHit = newerReaderHit({
+        operations: childOps.replay,
+        failedOperations: failed.replay.get(segments[s]!) ?? [],
+        stateResources: view,
+        newerIds: newerJournalIds(journal?.segments ?? [], segments[s]!),
+        orphanLogicalIds: new Set(),
+        moves: revisionMoves,
+      });
+      if (newerHit !== undefined) {
+        const refusal = newerReaderRefusal(newerHit, childStackName, true).message;
+        lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
+        break;
+      }
       const failedPlan = planFailedOps(failed.replay.get(segments[s]!) ?? [], view);
       for (const item of failedPlan) {
         lines.push(`    ${failedActionLabel(item, skipFinalSnapshot, failedPlan)}`);
@@ -221,7 +268,8 @@ export async function previewNestedChildRevert(
               region,
               runId,
               skipFinalSnapshot,
-              childViews
+              childViews,
+              childMoves
             )
           ).map((line) => `    ${line}`)
         );

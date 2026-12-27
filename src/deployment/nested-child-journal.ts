@@ -1,4 +1,5 @@
 import { addRestoredMoves, type RevisionMoves } from './rollback-executor/revision-readers.js';
+import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
@@ -437,6 +438,21 @@ async function readOwnRecord(
   return undefined;
 }
 
+/** Every id a deploy newer than `segment` wrote, whether or not its segment is still journaled. */
+export function newerJournalIds(
+  all: readonly RollbackJournalSegment[],
+  segment: RollbackJournalSegment
+): Set<string> {
+  const at = all.indexOf(segment);
+  return new Set([
+    ...(segment.supersededLogicalIds ?? []),
+    ...(at < 0 ? [] : all.slice(at + 1)).flatMap((newer) => [
+      ...newer.operations.map((op) => op.logicalId),
+      ...(newer.supersededLogicalIds ?? []),
+    ]),
+  ]);
+}
+
 /**
  * Drop only pending segments, and only once the rollback is settled (state saved, segment popped
  * or re-recorded).
@@ -794,10 +810,24 @@ async function revertNestedChildScoped(args: {
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       addRestoredMoves(revisionMoves, segment.restoredMoves);
+      const newerIds = newerJournalIds(journal?.segments ?? [], segment);
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
       reverts = new RevertWriteMarks(split.replay, stateResources);
+      const newerHit = newerReaderHit({
+        operations: split.replay,
+        failedOperations: failedOps.replay.get(segment) ?? [],
+        stateResources,
+        newerIds,
+        orphanLogicalIds: new Set(),
+        moves: revisionMoves,
+      });
+      if (newerHit !== undefined) {
+        logger.error(newerReaderRefusal(newerHit, childStackName, true).message);
+        failures++;
+        break;
+      }
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>

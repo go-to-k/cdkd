@@ -8,6 +8,8 @@ import { getLogger } from '../../../utils/logger.js';
 import type { StackState, SupersededJournalSegment } from '../../../types/state.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import type { StateSetup } from '../state.js';
+import { carrySupersededIds } from '../../../state/s3-state-backend/shared.js';
+import { NESTED_PENDING_PARENT_REASON } from '../../../deployment/nested-child-journal.js';
 
 /** Run after demoteSupersededOrphans and the record refusals, before the plan and prompt. */
 export async function setAsideSuperseded(
@@ -84,4 +86,23 @@ export function setAsideSupersededSegments(
     kept.push(reduced);
   }
   return { segments: kept, emptied, superseded, skippedOps };
+}
+
+/** The on-disk drop of these records in memory: each one's op ids move to the next older segment. */
+export function withoutPendingParentSegments(
+  segments: readonly RollbackJournalSegment[]
+): RollbackJournalSegment[] {
+  const kept: RollbackJournalSegment[] = [];
+  for (const segment of segments) {
+    if (segment.reason !== NESTED_PENDING_PARENT_REASON) {
+      kept.push(segment);
+      continue;
+    }
+    const older = kept.at(-1);
+    if (older === undefined) continue;
+    const copy = { ...older };
+    carrySupersededIds(segment, copy);
+    kept[kept.length - 1] = copy;
+  }
+  return kept;
 }

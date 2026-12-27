@@ -111,6 +111,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'inline-parent/CdkdInlineParent.tla',
       'interrupt-latch/CdkdInterruptLatch.tla',
       'journal/CdkdJournal.tla',
+      'kept-creates/CdkdKeptCreates.tla',
       'kms-pending-deletion/CdkdKmsPendingDeletion.tla',
       'late-apply/CdkdLateApply.tla',
       'late-approval/CdkdLateApproval.tla',
