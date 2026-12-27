@@ -1,8 +1,13 @@
 import { asRecord } from './capacity.js';
 import { isReplicaDriftDefault } from './replica-shape.js';
 
-/** Replica members the read fills in at AWS's default though CDK never renders them. */
-const READ_FILLED_DEFAULTS = ['TableClass', 'ContributorInsightsSpecification', 'Tags'] as const;
+/** Replica members the read fills in at AWS's default whether or not the template declares them. */
+const READ_FILLED_DEFAULTS = [
+  'TableClass',
+  'DeletionProtectionEnabled',
+  'ContributorInsightsSpecification',
+  'Tags',
+] as const;
 const DEFAULT_RECOVERY_PERIOD_DAYS = 35;
 
 /**

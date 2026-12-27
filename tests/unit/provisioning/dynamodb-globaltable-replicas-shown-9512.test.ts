@@ -76,6 +76,14 @@ type Replica = Record<string, unknown>;
 const replicaOf = (bag: Record<string, unknown>): Replica => (bag['Replicas'] as Replica[])[0]!;
 
 describe('GlobalTable Replicas shown after an update (#9512)', () => {
+  it('reads the record of a TableV2 without deletionProtection as shown (integ fixture, measured)', async () => {
+    const { properties, read } = record();
+    delete replicaOf(properties)['DeletionProtectionEnabled'];
+    expect(await unheld(properties, read)).toBe(false);
+    replicaOf(read)['DeletionProtectionEnabled'] = true;
+    expect(await unheld(properties, read)).toBe(true);
+  });
+
   it('reads the measured record as shown', async () => {
     const { properties, read } = record();
     expect(await unheld(properties, read)).toBe(false);

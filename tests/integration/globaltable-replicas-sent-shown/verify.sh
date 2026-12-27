@@ -31,6 +31,7 @@ STACK="CdkdGlobalTableReplicasSentShown"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 TABLE="${STACK}-table"
+STREAM="${STACK}-stream"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
@@ -133,6 +134,11 @@ cleanup() {
       echo "WARN: cleanup could not delete ${TABLE} in ${REGION}; delete it by hand" >&2
     fi
   fi
+  if ! out="$(aws kinesis delete-stream --stream-name "${STREAM}" --enforce-consumer-deletion --region "${REGION}" 2>&1)"; then
+    if ! grep -qiE 'not ?found|no ?such|does ?not ?exist|non ?existent|\(404' <<<"${out}"; then
+      echo "WARN: cleanup could not delete ${STREAM} in ${REGION}; delete it by hand" >&2
+    fi
+  fi
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
@@ -183,6 +189,7 @@ assert_no_diff "phase3"
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "table ${TABLE} still exists in ${REGION} after destroy" aws dynamodb describe-table --table-name "${TABLE}" --region "${REGION}"
+assert_gone "stream ${STREAM} still exists in ${REGION} after destroy" aws kinesis describe-stream-summary --stream-name "${STREAM}" --region "${REGION}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    table and state gone"
 

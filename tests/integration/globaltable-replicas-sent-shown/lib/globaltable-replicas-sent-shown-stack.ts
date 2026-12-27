@@ -1,16 +1,24 @@
 import * as cdk from 'aws-cdk-lib';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import type { Construct } from 'constructs';
 
 /**
- * An on-demand TableV2 with one GSI: CDK writes a bare `{ IndexName }` entry under the replica,
- * which the read never reports. `CDKD_TEST_UPDATE=tags` changes the replica's tag.
+ * An on-demand TableV2 with one GSI and a Kinesis destination, no deletionProtection: CDK writes a
+ * bare `{ IndexName }` entry under the replica, which the read never reports, and the read fills
+ * in members the template leaves out. `CDKD_TEST_UPDATE=tags` changes the replica's tag.
  */
 export class GlobalTableReplicasSentShownStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
     const modes = new Set((process.env.CDKD_TEST_UPDATE ?? '').split(',').filter(Boolean));
+    const stream = new kinesis.Stream(this, 'Stream', {
+      streamName: `${this.stackName}-stream`,
+      streamMode: kinesis.StreamMode.ON_DEMAND,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+    });
     const table = new dynamodb.TableV2(this, 'Table', {
+      kinesisStream: stream,
       tableName: `${this.stackName}-table`,
       partitionKey: { name: 'pk', type: dynamodb.AttributeType.STRING },
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },

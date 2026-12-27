@@ -61,6 +61,7 @@ async function settled(sent: Record<string, unknown>, read: Record<string, unkno
 /** What the read fills in for a replica whose template leaves these out (measured, #9512). */
 const AWS_FILLED: Record<string, unknown> = {
   TableClass: 'STANDARD',
+  DeletionProtectionEnabled: false,
   ContributorInsightsSpecification: { Enabled: false },
   Tags: [],
 };
