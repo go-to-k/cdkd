@@ -212,6 +212,10 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(deleted()).not.toContain('t-new');
     expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
     expect(touchedA()).toBe(false);
+    // The plan names the refusal before anything runs.
+    expect(
+      (logger['info'] as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
+    ).toContainEqual(expect.stringContaining(`REFUSED: ${REFUSED}`));
     // The newer segment popped; the refused older one stays journaled.
     expect(backend.popRollbackJournalSegment).toHaveBeenCalledTimes(1);
     expect(backend.deleteRollbackJournal).not.toHaveBeenCalled();

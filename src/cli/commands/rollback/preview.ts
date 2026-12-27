@@ -27,7 +27,7 @@ import { type ResourceState } from '../../../types/state.js';
 import { splitImportedOps } from '../../../types/rollback-journal.js';
 import { malformedJournalText, STATE_NOT_READ } from '../../../deployment/unsettled-key-holds.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
-import { isPasteableIdent } from '../../../utils/display-safe.js';
+import { asIsMessage, isPasteableIdent, safeMsg } from '../../../utils/display-safe.js';
 import type { StateSetup } from '../state.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import type { RollbackJournal } from '../../../types/rollback-journal.js';
@@ -100,7 +100,9 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       moves,
     });
     if (newerHit !== undefined) {
-      logger.info(`    REFUSED: ${newerReaderRefusal(newerHit, stackName, false).message}`);
+      logger.info(
+        safeMsg`    REFUSED: ${asIsMessage(newerReaderRefusal(newerHit, stackName, false).message)}`
+      );
       break;
     }
     for (const op of segment.operations) poppedIds.add(op.logicalId);
