@@ -115,34 +115,26 @@ export async function resolveGetAtt(
     // before any string operation.
     const [rawLogicalId, rawAttributeName] = getAtt;
     logicalId = rawLogicalId;
-    const { value: resolved, masked } = await resolveLookupOperand(
-      resolver,
-      rawAttributeName,
-      context
-    );
+    const {
+      value: resolved,
+      masked,
+      twinSafe,
+    } = await resolveLookupOperand(resolver, rawAttributeName, context);
     // A Number parameter is a string to CloudFormation wherever it is referenced.
     const resolvedAttributeName = typeof resolved === 'number' ? String(resolved) : resolved;
     // The attribute a secret names is a lookup from it: what it reads prints nowhere either.
     taintComputedResult([masked]);
     if (typeof resolvedAttributeName !== 'string') {
-      const shown = masked
-        ? SECRET_MASK
-        : logOperand(
-            resolver,
-            stringifyValue(maskValueLeaves(resolver, resolvedAttributeName, context)),
-            context,
-            { render: String }
-          );
       throw markNonRetryable(
         new Error(
-          `Fn::GetAtt attribute name for ${displayMasked(resolver, logicalId, context)} must resolve to a string, got ${typeof resolvedAttributeName}: ${shown}`
+          `Fn::GetAtt attribute name for ${displayMasked(resolver, logicalId, context)} must resolve to a string, got ${typeof resolvedAttributeName}: ${logOperand(resolver, stringifyValue(maskValueLeaves(resolver, resolvedAttributeName, context)), context, { render: String })}`
         )
       );
     }
     attributeName = resolvedAttributeName;
     if (masked) {
       const name = attributeName;
-      const twin = logTextOfLeaf(resolver, name, context);
+      const twin = twinSafe ? logTextOfLeaf(resolver, name, context) : name;
       return await withMaskedLookupName(name, twin === name ? SECRET_MASK : twin, () =>
         resolveNamedGetAtt(resolver, getAtt, logicalId, name, context)
       );

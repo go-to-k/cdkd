@@ -49,18 +49,19 @@ export function maskedOperands(
 
 /**
  * For an operand naming what to read (an attribute, a region): masked when its log text is, or
- * when anything it read was tainted, as a sub-floor `NoEcho` value is.
+ * when anything it read was tainted, as a sub-floor `NoEcho` value is. A tainted operand's log
+ * twin can still spell that value, so only an untainted one may print as its twin.
  */
 export async function resolveLookupOperand(
   resolver: IntrinsicFunctionResolver,
   node: unknown,
   context: ResolverContext
-): Promise<{ readonly value: unknown; readonly masked: boolean }> {
+): Promise<{ readonly value: unknown; readonly masked: boolean; readonly twinSafe: boolean }> {
   const { value, tainted } = await resolveInOwnFrame(node, context, () =>
     resolver.resolveValue(node, context)
   );
-  if (composedOfTemplateText(node, context.template)) return { value, masked: false };
-  return { value, masked: tainted || logMasked(resolver, { node, value }, context) };
+  const masked = tainted || logMasked(resolver, { node, value }, context);
+  return { value, masked, twinSafe: !tainted };
 }
 
 /** Call after the operands are rendered: the result then prints in no line of this frame chain. */

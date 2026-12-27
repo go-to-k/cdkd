@@ -215,6 +215,7 @@ function resources(): Record<string, unknown> {
   const outputs: Record<string, string> = {};
   const flat: Record<string, unknown> = {};
   const info: Record<string, string> = {};
+  for (const text of ['AB', 'CD']) flat[`Attr${text}zz`] = `m${tag(text)}`;
   for (const text of [...TEXTS, 'public']) {
     flat[text] = `w${tag(text)}`;
     outputs[`Outputs.Option${text}`] = `o${tag(text)}`;
@@ -402,6 +403,39 @@ describe('a Fn::GetAtt attribute a secret names prints none of it (#9473)', () =
     expect(result.value).toEqual({ A: `a${tag('AB')}`, B: `a${tag('AB')}+b` });
     expect(result.lines.join('\n')).toContain(`Resolved Fn::Join: a${tag('AB')}+b`);
   });
+
+  it('a name read from a dynamic reference masks what it reads with no NoEcho parameter in scope', async () => {
+    const bare = { ...template(), Parameters: {} } as CloudFormationTemplate;
+    for (const consumer of CONSUMERS) {
+      const runs: Run[] = [];
+      for (const value of ['AB', 'CD']) {
+        secretValue.current = value;
+        const result = await run(
+          'property',
+          {},
+          consumer.node({ 'Fn::GetAtt': ['Thing', SECRET_REF] }),
+          { template: bare }
+        );
+        expect(result.error, result.error).toBeUndefined();
+        expect(result.value).toEqual(consumer.value(`w${tag(value)}`));
+        runs.push(result);
+      }
+      expectIndistinguishable(runs, 'Resolved Fn::GetAtt from attributes:');
+    }
+  });
+
+  it("a name mixing a short NoEcho value with a dynamic reference prints neither as the reference's twin", async () => {
+    const runs: Run[] = [];
+    for (const value of ['AB', 'CD']) {
+      secretValue.current = 'zz';
+      const result = await run('property', { S: value, T: 'xx-yy', L: 'unusedValue' }, {
+        'Fn::GetAtt': ['Thing', { 'Fn::Join': ['', ['Attr', { Ref: 'S' }, SECRET_REF]] }],
+      });
+      expect(result.value).toBe(`m${tag(value)}`);
+      runs.push(result);
+    }
+    expectIndistinguishable(runs, 'Resolved Fn::GetAtt from attributes: Thing.*** resolved to ***');
+  });
 });
 
 describe('a Fn::GetStackOutput region a secret names prints nothing it reads (#9473)', () => {
@@ -471,5 +505,27 @@ describe('a Fn::GetStackOutput region a secret names prints nothing it reads (#9
         }
       }
     }
+  }
+  const missing = { getState: async () => null };
+  for (const [name, region, prefix] of [
+    ['a producer missing in the region', (p: unknown) => ({ 'Fn::Sub': ['us-east-${V}', { V: p }] }), 'not found in region'],
+    ['an invalid region', (p: unknown) => ({ 'Fn::Sub': ['us-east-${V}!', { V: p }] }), 'is not a valid AWS region name'],
+  ] as const) {
+    it(`a refusal over ${name} built from a piece prints none of it`, async () => {
+      const runs: Run[] = [];
+      for (const value of ['1-abcd', '2-abcd']) {
+        const result = await run(
+          'property',
+          parametersFor(OPERANDS[1]!, value),
+          {
+            'Fn::Join': ['+', [{ 'Fn::GetStackOutput': { StackName: 'Producer', OutputName: 'Out', Region: region(OPERANDS[1]!.node(0)) } }, 'z']],
+          },
+          { stateBackend: missing }
+        );
+        expect(result.error).toBeDefined();
+        runs.push(result);
+      }
+      expectIndistinguishable(runs, prefix);
+    });
   }
 });

@@ -120,15 +120,14 @@ export async function resolveGetStackOutput(
       throw markNonRetryable(
         new Error(
           // allow-raw-region-compare: a mask test (did the log text alter this value?), not a region equality.
-          `Fn::GetStackOutput: ${logOperand(resolver, masked || logTextOfLeaf(resolver, resolvedRegion, context) !== resolvedRegion ? SECRET_MASK : resolvedRegion, context, { render: (text) => displayMaskedIdent(resolver, text, context, 64) })} is not a ` +
+          `Fn::GetStackOutput: ${logOperand(resolver, logTextOfLeaf(resolver, resolvedRegion, context) !== resolvedRegion ? SECRET_MASK : resolvedRegion, context, { render: (text) => displayMaskedIdent(resolver, text, context, 64) })} is not a ` +
             `valid AWS region name. The region selects both the AWS endpoint and the state-file ` +
             `key, so cdkd will not use it.`
         )
       );
     }
     region = requestedRegion;
-    const regionText = regionLogText(resolver, resolvedRegion, context);
-    loggedRegionText = masked && regionText === requestedRegion ? SECRET_MASK : regionText;
+    loggedRegionText = regionLogText(resolver, resolvedRegion, context);
   }
 
   let roleArn: string | undefined;

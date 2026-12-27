@@ -1,5 +1,5 @@
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
-import { displayOnlyBagOf, maskedLookupText } from './display-taint.js';
+import { displayOnlyBagOf } from './display-taint.js';
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { displayMasked, logOperand } from './masking-display.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
@@ -229,7 +229,6 @@ export function outputNameLogText(
   attributeName: string,
   context?: ResolverContext
 ): string {
-  if (maskedLookupText(attributeName) === SECRET_MASK) return SECRET_MASK;
   const twin = logTextOfLeaf(resolver, attributeName, context);
   return twin.startsWith(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX)
     ? twin.slice(NESTED_STACK_OUTPUT_ATTRIBUTE_PREFIX.length)
