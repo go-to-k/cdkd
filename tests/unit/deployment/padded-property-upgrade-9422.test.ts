@@ -192,3 +192,34 @@ describe('a Number parameter with surrounding whitespace (#9422)', () => {
     expect(KINDS['mutable']!.get(w.live.get('F')!)).toBe('n-5');
   });
 });
+
+describe('an export alias two outputs publish (#9422)', () => {
+  it("stays a change when the output that publishes it last really changed, beside a kept one", async () => {
+    const w = new World();
+    const template = (b: string): Bag => ({
+      Parameters: { P: { Type: 'String', Default: ' x ' } },
+      Resources: {
+        F: { Type: 'AWS::Lambda::Function', Properties: KINDS['mutable']!.put({ Ref: 'P' }) },
+      },
+      Outputs: {
+        A: { Value: { Ref: 'P' }, Export: { Name: 'shared' } },
+        B: { Value: b, Export: { Name: 'shared' } },
+      },
+    });
+    expect(await w.deploy(template(' x '))).toBeUndefined();
+    // What a cdkd before #9422 recorded: A and its alias untrimmed.
+    for (const [name, state] of w.states) {
+      const outputs = { ...state.outputs, A: ' x ' };
+      w.states.set(name, { ...state, outputs });
+    }
+    asAnEarlierCdkd(w, { x: ' x ' });
+    const { outputChanges } = JSON.parse((await w.diff(template('other'))).json) as {
+      outputChanges: Array<{ name: string; newValue: unknown }>;
+    };
+    // A is kept as recorded; B and the alias it publishes last really changed.
+    expect(outputChanges.map(({ name, newValue }) => [name, newValue])).toEqual([
+      ['B', 'other'],
+      ['shared', 'other'],
+    ]);
+  });
+});
