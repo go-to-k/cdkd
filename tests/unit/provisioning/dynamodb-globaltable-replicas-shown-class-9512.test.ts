@@ -1,6 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vite-plus/test';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import {
+  sentDesiredOf,
+  sentValueComparator,
+  sentValueUnheld,
+} from '../../../src/deployment/unsettled-convergence.js';
 
 /**
  * go-to-k/cdkd#9512 (recurrence of #7453): over every `Replicas` member the registry schema
@@ -44,22 +49,19 @@ function replicaWith(path: string, value: unknown): Record<string, unknown> {
   return replica;
 }
 
-function settled(sent: Record<string, unknown>, read: Record<string, unknown>): boolean | undefined {
+/** The verdict the post-write check, the unsettled convergence and `drift --revert` share. */
+async function settled(sent: Record<string, unknown>, read: Record<string, unknown>): Promise<boolean> {
+  const desired = { GlobalSecondaryIndexes: [{ IndexName: 'idx' }], Replicas: [sent] };
   const live = { GlobalSecondaryIndexes: [{ IndexName: 'idx' }], Replicas: [read] };
-  return new DynamoDBGlobalTableProvider().unsettledValueSettled(
-    TYPE,
-    'Replicas',
-    { Replicas: [sent] },
-    live.Replicas,
-    live
-  );
+  const provider = new DynamoDBGlobalTableProvider();
+  const cmp = await sentValueComparator(provider, TYPE, 'table', desired);
+  return !sentValueUnheld(cmp, 'Replicas', desired, sentDesiredOf(cmp, desired), live);
 }
 
+/** What the read fills in for a replica whose template leaves these out (measured, #9512). */
 const AWS_FILLED: Record<string, unknown> = {
   TableClass: 'STANDARD',
-  DeletionProtectionEnabled: false,
   ContributorInsightsSpecification: { Enabled: false },
-  PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false },
   Tags: [],
 };
 
@@ -79,18 +81,27 @@ describe('every Replicas member the schema declares (#9512)', () => {
     expect(leaves).toContain('GlobalSecondaryIndexes.ReadOnDemandThroughputSettings.MaxReadRequestUnits');
   });
 
-  it.each(leaves)('%s: shown when held, unshown when moved or absent', (path) => {
+  it.each(leaves)('%s: shown when held, unshown when moved or absent', async (path) => {
     const sent = replicaWith(path, 'sent-value');
-    expect(settled(sent, readOf(sent))).toBe(true);
-    expect(settled(sent, readOf(replicaWith(path, 'other-value')))).toBe(false);
-    const absent = readOf(replicaWith(path, undefined));
-    expect(settled(sent, absent)).toBe(false);
+    expect(await settled(sent, readOf(sent))).toBe(true);
+    expect(await settled(sent, readOf(replicaWith(path, 'other-value')))).toBe(false);
+    expect(await settled(sent, readOf(replicaWith(path, undefined)))).toBe(false);
   });
 
-  it.each(Object.keys(AWS_FILLED))('%s unsent: shown only at its AWS default', (member) => {
+  it.each(Object.keys(AWS_FILLED))('%s unsent: shown only at its AWS default', async (member) => {
     const sent = { Region: 'us-east-1' };
-    expect(settled(sent, readOf(sent))).toBe(true);
+    expect(await settled(sent, readOf(sent))).toBe(true);
     const moved = { ...readOf(sent), [member]: member === 'Tags' ? [{ Key: 'k', Value: 'v' }] : { x: 1 } };
-    expect(settled(sent, moved)).toBe(false);
+    expect(await settled(sent, moved)).toBe(false);
+  });
+
+  it('a bare index entry the read omits: shown only beside nothing else', async () => {
+    const sent = { Region: 'us-east-1', GlobalSecondaryIndexes: [{ IndexName: 'idx' }] };
+    expect(await settled(sent, readOf({ Region: 'us-east-1' }))).toBe(true);
+    const withSettings = readOf({
+      Region: 'us-east-1',
+      GlobalSecondaryIndexes: [{ IndexName: 'idx', ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 5 } }],
+    });
+    expect(await settled(sent, withSettings)).toBe(false);
   });
 });

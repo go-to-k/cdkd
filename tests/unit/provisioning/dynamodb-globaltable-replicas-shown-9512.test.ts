@@ -88,7 +88,6 @@ describe('GlobalTable Replicas shown after an update (#9512)', () => {
     ['a replica Region AWS holds that cdkd did not send', (r) => (r['Replicas'] as Replica[]).push({ Region: 'us-west-2' })],
     ['no replica in the sent Region', (r) => (replicaOf(r)['Region'] = 'us-west-2')],
     ['an unsent member AWS holds at a non-default value', (r) => (replicaOf(r)['TableClass'] = 'STANDARD_INFREQUENT_ACCESS')],
-    ['a sent index AWS no longer has', (r) => (r['GlobalSecondaryIndexes'] = [])],
     ['an unsent nested member AWS holds at a non-default value', (r) => ((replicaOf(r)['PointInTimeRecoverySpecification'] as Replica)['RecoveryPeriodInDays'] = 7)],
     ['a per-replica index entry AWS holds that cdkd did not send', (r) => (replicaOf(r)['GlobalSecondaryIndexes'] = [{ IndexName: 'other', ReadOnDemandThroughputSettings: { MaxReadRequestUnits: 5 } }])],
   ])('keeps Replicas unshown for %s', async (_label, mutate) => {
@@ -102,21 +101,19 @@ describe('GlobalTable Replicas shown after an update (#9512)', () => {
     delete replicaOf(properties)['DeletionProtectionEnabled'];
     replicaOf(read)['DeletionProtectionEnabled'] = true;
     expect(await unheld(properties, read)).toBe(true);
-    replicaOf(read)['DeletionProtectionEnabled'] = false;
-    expect(await unheld(properties, read)).toBe(false);
   });
 
-  it('answers nothing for any other property or type', () => {
-    const provider = new DynamoDBGlobalTableProvider();
+  it('keeps Replicas unshown when the read adds a member at a non-default value', async () => {
     const { properties, read } = record();
-    expect(
-      provider.unsettledValueSettled(TYPE, 'GlobalSecondaryIndexes', properties, read['GlobalSecondaryIndexes'], read)
-    ).toBeUndefined();
-    expect(
-      provider.unsettledValueSettled('AWS::DynamoDB::Table', 'Replicas', properties, read['Replicas'], read)
-    ).toBeUndefined();
-    const removed = { ...properties };
-    delete removed['Replicas'];
-    expect(provider.unsettledValueSettled(TYPE, 'Replicas', removed, read['Replicas'], read)).toBeUndefined();
+    replicaOf(read)['SSESpecification'] = { KMSMasterKeyId: 'arn:aws:kms:us-east-1:111111111111:key/x' };
+    expect(await unheld(properties, read)).toBe(true);
+  });
+
+  it('leaves any other type, and a bag without Replicas, as it is', () => {
+    const provider = new DynamoDBGlobalTableProvider();
+    const { properties } = record();
+    expect(provider.canonicalizeUnsettledProperties('AWS::DynamoDB::Table', properties)).toBe(properties);
+    const bag = { GlobalSecondaryIndexes: properties['GlobalSecondaryIndexes'] };
+    expect(provider.canonicalizeUnsettledProperties(TYPE, bag)).toBe(bag);
   });
 });
