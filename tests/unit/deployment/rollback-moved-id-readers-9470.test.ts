@@ -483,14 +483,19 @@ describe('movedIdReaders', () => {
     ]);
   });
 
-  it('matches a one-character changed attribute, and keeps array and object paths apart', () => {
+  it('matches a one-character changed attribute', () => {
+    const state = { Res: record('name-1', OLD_PROPS), C: reader('id-2'), O: reader('id-x') };
+    const moved = { physicalId: 'name-2', attributes: { Rev: '2' } };
+    expect(movedIdReaders('Res', moved, state, [], [])).toEqual(['C']);
+  });
+
+  it('keeps array and object attribute paths apart', () => {
     const state = {
-      Res: record('name-1', OLD_PROPS, { attributes: { Endpoints: { '0': 'endpoint-2' } } }),
-      C: reader('id-2'),
-      E: reader('endpoint-2'),
+      Res: record('name-1', OLD_PROPS, { attributes: { Endpoints: { '0': 'endpoint-x' } } }),
+      E: reader('endpoint-x'),
     };
-    const moved = { physicalId: 'name-2', attributes: { Rev: '2', Endpoints: ['endpoint-2'] } };
-    expect(movedIdReaders('Res', moved, state, [], [])).toEqual(['C', 'E']);
+    const moved = { physicalId: 'name-2', attributes: { Endpoints: ['endpoint-x'] } };
+    expect(movedIdReaders('Res', moved, state, [], [])).toEqual(['E']);
   });
 
   it('matches a physical id of any script', () => {
