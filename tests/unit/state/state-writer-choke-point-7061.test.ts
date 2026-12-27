@@ -136,6 +136,11 @@ const SITES: Record<string, Site> = {
     ],
     count: 1,
   },
+  ['src/cli/commands/nested-child-record-mark.ts#markRow#{ ...carried, ...stackInstanceIdCarriedFrom(carried), resources: marked, lastModified: Date.now(), }']: {
+    kind: 'carry',
+    why: 'writes back the parent record read under its lock, adding only a record-only mark (`true`) to one nested row',
+    count: 1,
+  },
   ['src/cli/commands/drift/revert-attestation.ts#writeAheadRevertAttestations#state']: {
     kind: 'carry',
     why: 'strips the version attestation marker from loaded records',

@@ -1,5 +1,6 @@
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import type { LockManager } from '../../state/lock-manager.js';
+import { stackInstanceIdCarriedFrom } from '../../types/state.js';
 import { nestedRecordParts } from '../../state/nested-stack-name.js';
 import { hasCommandMark, withChildRecordChanged } from '../../state/nested-child-record.js';
 import { NESTED_STACK_TYPE } from '../../provisioning/providers/nested-stack/shared.js';
@@ -69,7 +70,12 @@ async function markRow(
   await stateBackend.saveState(
     parent,
     region,
-    { ...carried, resources: marked, lastModified: Date.now() },
+    {
+      ...carried,
+      ...stackInstanceIdCarriedFrom(carried),
+      resources: marked,
+      lastModified: Date.now(),
+    },
     { expectedEtag: loaded.etag, ...(loaded.migrationPending && { migrateLegacy: true }) }
   );
   return true;

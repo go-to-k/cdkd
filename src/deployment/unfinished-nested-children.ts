@@ -138,7 +138,7 @@ function landed(
   if (op.properties === undefined) return false;
   const written = withoutChildRecordMark(NESTED_STACK_TYPE, op.properties);
   return (
-    deepEqual(written, withoutChildRecordMark(NESTED_STACK_TYPE, record.properties)) &&
+    deepEqual(written, record.properties) &&
     !deepEqual(withoutChildRecordMark(NESTED_STACK_TYPE, op.previousState?.properties), written)
   );
 }

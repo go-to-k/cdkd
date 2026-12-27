@@ -91,20 +91,20 @@ import {
   revertCommandLine,
 } from './plan.js';
 
-type RevertArgs = Parameters<typeof revertReports> extends [unknown, ...infer Rest] ? Rest : never;
+type RevertArgs = Parameters<typeof runRevert> extends [unknown, ...infer Rest] ? Rest : never;
 
-export async function runRevert(...args: RevertArgs): Promise<false | void> {
+export async function revertAndMarkParents(...args: RevertArgs): Promise<false | void> {
   const [, , stateBackend, stateConfig, awsClients] = args;
   const leftToDeploy: StackDriftReport[] = [];
   try {
-    return await revertReports(leftToDeploy, ...args);
+    return await runRevert(leftToDeploy, ...args);
   } finally {
     // A later stack's lock ends the run with an error; the earlier ones are saved.
     await markRevertedChildren(leftToDeploy, stateBackend, stateConfig, awsClients);
   }
 }
 
-async function revertReports(
+async function runRevert(
   leftToDeploy: StackDriftReport[],
   reports: StackDriftReport[],
   // Writes must use the stack's own region: an upsert in the wrong region creates an untracked
@@ -829,8 +829,8 @@ async function markRevertedChildren(
     }
     if (failure === undefined) continue;
     logger.warn(
-      safeMsg`${stackName} (${region}): could not note in the parent stack that this nested stack has a value to send again: ` +
-        `${failure}. The next deploy may skip it; re-run ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} if it still shows drift.`
+      safeMsg`${stackName} (${region}): could not note in the parent stack that this nested stack has a value to send again: ${failure}.` +
+        safeMsg` The next deploy may skip it; re-run ${proseQuoted(cdkdRemedy('cdkd drift', '--revert'))} if it still shows drift.`
     );
   }
 }
