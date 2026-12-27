@@ -118,6 +118,10 @@ const NOT_A_VERDICT: Readonly<Record<string, { readonly hits: number; readonly r
     hits: 4,
     reason: 'Fn::Select and Fn::Split are template-language semantics.',
   },
+  'src/deployment/intrinsic-resolver/withheld-condition-text.ts': {
+    hits: 1,
+    reason: 'Fn::Select is template-language semantics.',
+  },
   'src/deployment/intrinsic-resolver/sub.ts': {
     hits: 2,
     reason: 'Fn::Sub variable typing is template-language semantics.',
