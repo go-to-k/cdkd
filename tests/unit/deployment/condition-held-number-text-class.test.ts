@@ -1,4 +1,4 @@
-/** In Conditions every intrinsic sees a plain Number parameter as the text it was given; a secret one stays its number. */
+/** In Conditions every intrinsic sees a Number parameter as the text it was given, a secret one without recording it. */
 import { describe, expect, it, vi } from 'vite-plus/test';
 
 const lines = vi.hoisted(() => [] as string[]);
@@ -145,7 +145,7 @@ async function evaluate(
   return { verdicts, bag };
 }
 
-describe('text-building intrinsics in Conditions see a plain Number parameter as given', () => {
+describe('text-building intrinsics in Conditions see a Number parameter as given', () => {
   const all = cases();
 
   it('every builder over every parameter kind', async () => {
@@ -158,10 +158,9 @@ describe('text-building intrinsics in Conditions see a plain Number parameter as
       }
     }
     const { verdicts, bag } = await evaluate(conditions);
-    // A plain parameter gives CloudFormation's answer; a NoEcho one keeps its number's answer.
     const wrong = all.flatMap((c, i) => {
-      const textAnswer = c.noEcho ? c.bound === c.text : true;
-      const boundAnswer = c.noEcho;
+      const textAnswer = true;
+      const boundAnswer = false;
       return [
         ...(verdicts[`Text${i}`] === textAnswer ? [] : [`${c.label}: equal to ${c.text} is not ${textAnswer}`]),
         ...(Object.hasOwn(conditions, `Bound${i}`) && verdicts[`Bound${i}`] !== boundAnswer
@@ -170,12 +169,14 @@ describe('text-building intrinsics in Conditions see a plain Number parameter as
       ];
     });
     expect(wrong).toEqual([]);
-    // Floors: each builder holds plain cases whose text and number differ.
+    // Floors: each builder holds plain and NoEcho cases whose text and number differ.
     for (const [builderName] of BUILDERS) {
-      const differing = all.filter(
-        (c) => c.label.startsWith(`${builderName} over`) && !c.noEcho && c.bound !== c.text
-      );
-      expect(differing.length, builderName).toBeGreaterThanOrEqual(3);
+      for (const noEcho of [false, true]) {
+        const differing = all.filter(
+          (c) => c.label.startsWith(`${builderName} over`) && c.noEcho === noEcho && c.text !== c.bound
+        );
+        expect(differing.length, `${builderName} noEcho=${noEcho}`).toBeGreaterThanOrEqual(3);
+      }
     }
 
     // No NoEcho text, nor its number or encoding, becomes a persisted-redaction needle.
@@ -189,7 +190,7 @@ describe('text-building intrinsics in Conditions see a plain Number parameter as
     }
     const unrelated = { A: '0', B: '007', C: 'x007y', D: encoded, E: ['06', '8.25', '4.50'] };
     expect(redactSecretsForState(unrelated, bag)).toEqual(unrelated);
-    for (const plaintext of ['4.50', '4.5', '06', '8.25']) {
+    for (const plaintext of ['4.50', '4.5', '06', '8.25', 'NC41MA==', 'PDQuNTA+']) {
       expect(lines.filter((line) => line.includes(plaintext)), plaintext).toEqual([]);
     }
   });
@@ -350,8 +351,8 @@ describe('an Fn::Select index in a condition', () => {
   });
 });
 
-describe('a supplied plain Number parameter of a nested stack keeps its number', () => {
-  const C = { Joined: { 'Fn::Equals': [{ 'Fn::Join': ['', ['x', { Ref: 'PadMore' }]] }, 'x7'] } };
+describe('a supplied plain Number parameter of a nested stack compares its text, never logged', () => {
+  const C = { Joined: { 'Fn::Equals': [{ 'Fn::Join': ['', ['x', { Ref: 'PadMore' }]] }, 'x007'] } };
   const inheritedSecrets = new Map([['007', '{{resolve:secretsmanager:parent:SecretString}}']]);
 
   it.each<[string, Partial<ResolverContext>]>([
@@ -362,7 +363,7 @@ describe('a supplied plain Number parameter of a nested stack keeps its number',
     lines.length = 0;
     const { verdicts } = await evaluate(C, extra);
     expect(verdicts).toEqual({ Joined: true });
-    expect(lines.filter((line) => line.startsWith('Resolved') && line.includes('007'))).toEqual([]);
+    expect(lines.filter((line) => line.includes('x007'))).toEqual([]);
   });
 
   it('its Default is template text, served whatever the parent passed', async () => {
@@ -383,10 +384,10 @@ describe('a supplied plain Number parameter of a nested stack keeps its number',
 
   it('of a top-level stack, it is its text', async () => {
     const { verdicts } = await evaluate(C, { stackName: 'TopLevel' });
-    expect(verdicts).toEqual({ Joined: false });
+    expect(verdicts).toEqual({ Joined: true });
   });
 
-  it('of a context naming no stack, it keeps its number', async () => {
+  it('of a context naming no stack, it is its text, never logged', async () => {
     const { verdicts } = await evaluate(C, { stackName: undefined } as Partial<ResolverContext>);
     expect(verdicts).toEqual({ Joined: true });
   });

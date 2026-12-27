@@ -139,6 +139,22 @@ export function heldConditionText(
   return typeof text === 'string' ? text : [...text];
 }
 
+/** The text `heldConditionText` withholds from `Ref`: only `Fn::Equals` may compare it. */
+export function withheldConditionText(
+  context: ResolverContext,
+  name: string
+): string | readonly string[] | undefined {
+  if (
+    context.conditionResolver === undefined ||
+    context.servesBoundNumbers === true ||
+    context.heldNoEcho?.own.has(name)
+  ) {
+    return undefined;
+  }
+  const text = context.heldParameterTexts?.get(name);
+  return text !== undefined && mayHoldSecret(context, name) ? text : undefined;
+}
+
 function mayHoldSecret(context: ResolverContext, name: string): boolean {
   const declared = context.template.Parameters;
   if (declared != null && Object.hasOwn(declared, name) && declaresNoEcho(declared[name])) {
