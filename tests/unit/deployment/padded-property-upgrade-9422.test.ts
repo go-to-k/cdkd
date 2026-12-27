@@ -258,7 +258,10 @@ describe('a padded NoEcho value an earlier cdkd recorded the MAC of (#9422)', ()
       )
     );
     expect(JSON.stringify(macs)).not.toEqual(JSON.stringify(record.noEchoValueMacs));
-    w.states.set('R', { ...state, resources: { ...state.resources, F: { ...record, noEchoValueMacs: macs } } });
+    w.states.set('R', {
+      ...state,
+      resources: { ...state.resources, F: { ...record, noEchoValueMacs: macs as never } },
+    });
     asAnEarlierCdkd(w, { 'pw-text-9422': ' pw-text-9422\n' });
     w.sent = [];
     expect(await w.deploy(template)).toBeUndefined();

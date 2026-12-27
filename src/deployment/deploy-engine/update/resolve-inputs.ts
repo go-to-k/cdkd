@@ -1,4 +1,3 @@
-import { withLogMuted } from '../../../utils/log-mute.js';
 import { passEarlierValues } from '../earlier-run.js';
 import { passUntrimmedValues } from '../untrimmed-run.js';
 import { passHeldTexts } from '../held-noecho.js';
@@ -305,45 +304,6 @@ export async function resolveUpdateInputs(
       if ((await spelledReferencesVerdict(currentResource, key, fingerprints)) === 'moved') {
         movedMasked.add(key);
       }
-    }
-  }
-  // A record an earlier cdkd wrote fingerprints the inputs it bound untrimmed.
-  const untrimmed = engine.untrimmed;
-  const untrimmedSources =
-    movedMasked.size > 0 &&
-    template &&
-    untrimmed &&
-    maskedInputSources(
-      untrimmed.engine.resolverContextDeps(),
-      template,
-      stateResources,
-      conditions,
-      stackName
-    );
-  if (untrimmedSources) {
-    const asBound = inputFingerprinter(desiredProps, untrimmedSources);
-    const stays = await withLogMuted(async () => {
-      const moved = new Set(await movedMaskedProperties(currentResource, desiredProps, asBound));
-      for (const key of movedMasked) {
-        if (moved.has(key)) continue;
-        if (
-          await publicReferencesMoved(
-            currentResource,
-            key,
-            desiredProps[key],
-            publicReferences,
-            asBound
-          )
-        ) {
-          moved.add(key);
-        } else if ((await spelledReferencesVerdict(currentResource, key, asBound)) === 'moved') {
-          moved.add(key);
-        }
-      }
-      return moved;
-    }).catch(() => undefined);
-    if (stays !== undefined) {
-      for (const key of [...movedMasked]) if (!stays.has(key)) movedMasked.delete(key);
     }
   }
   if (fingerprints !== undefined) {

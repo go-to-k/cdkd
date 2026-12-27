@@ -206,9 +206,7 @@ export async function settle(
       : saved === undefined
         ? await input.asSent(structuredClone(node)).catch(() => now)
         : saved.sent;
-  // A text an earlier cdkd sent that differs from today's only by a parameter's padding is no
-  // reference text.
-  if (asBound !== true && holdsSentText(sent, now, value, seen) && !sameAroundPadding(sent, now)) {
+  if (asBound !== true && holdsSentText(sent, now, value, seen)) {
     if (!input.said.has(injectiveKey(logicalId, key))) {
       input.said.add(injectiveKey(logicalId, key));
       await warnOfSentText({ ...input, logicalId, key, node, record });

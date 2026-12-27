@@ -126,10 +126,6 @@ export async function calculateDeployDiff(
           ...(engine.untrimmed && {
             untrimmed: {
               resolve: untrimmedDiffResolveOf(engine.untrimmed, currentState.resources, stackName)!,
-              parameters: redactParametersForDiff(
-                engine.maskingDeps(),
-                engine.untrimmed.parameterValues
-              ),
             },
           }),
           compareProperties: comparingQuietly(engine.diffCalculator),

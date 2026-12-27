@@ -490,7 +490,6 @@ async function stackDiffOf(
               undefined,
               asBound
             ),
-            parameters: asBound,
           },
         }),
         compareProperties: comparingQuietly(diffCalculator),

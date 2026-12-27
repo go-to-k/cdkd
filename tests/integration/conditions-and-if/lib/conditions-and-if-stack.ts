@@ -99,13 +99,14 @@ export class ConditionsAndIfStack extends cdk.Stack {
     // #9422: a record an earlier cdkd wrote holds a property built from a padded parameter untrimmed.
     // Premium deploys that value as a literal, basic builds it from the parameter: the value an
     // untrimmed binding gives did not change, so the create-only Description replaces nothing.
-    const paddedDescription = '  cdkd padded policy\t\n';
+    // IAM refuses a tab or a newline in a Description, and keeps spaces.
+    const paddedDescription = '  cdkd padded policy  ';
     // `-c description=<text>` really changes the value: it then reaches AWS trimmed.
     const descriptionFromContext = this.node.tryGetContext('description') as string | undefined;
     const descriptionParam = new cdk.CfnParameter(this, 'PaddedDescription', {
       type: 'String',
       default:
-        descriptionFromContext === undefined ? paddedDescription : `  ${descriptionFromContext}\t\n`,
+        descriptionFromContext === undefined ? paddedDescription : `  ${descriptionFromContext}  `,
     });
     const paddedPolicy = new iam.CfnManagedPolicy(this, 'PaddedPolicy', {
       description: tierFromContext === 'premium' ? paddedDescription : descriptionParam.valueAsString,

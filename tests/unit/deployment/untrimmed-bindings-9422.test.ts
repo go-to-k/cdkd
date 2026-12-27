@@ -201,3 +201,20 @@ describe("a padded secret's trimmed alias (#9422)", () => {
     expect(plaintextIndexOf(secrets).get(expression)).toBe(' padded-secret-value\n');
   });
 });
+
+describe('an SSM-typed parameter whose value has surrounding whitespace (#9422)', () => {
+  it.each([
+    ['AWS::SSM::Parameter::Value<String>', 'v-9422'],
+    ['AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>', 'v-9422'],
+  ])('%s binds the trimmed value and records its padding', async (type, bound) => {
+    const resolver = new IntrinsicFunctionResolver('us-east-1');
+    resolver.resolveSSMParameter = async () => ({ value: ' v-9422\n', type: 'String' });
+    const template = {
+      Parameters: { P: { Type: type, Default: '/app/p' } },
+      Resources: { F: { Type: 'AWS::SNS::Topic', Properties: { DisplayName: { Ref: 'P' } } } },
+    };
+    const values = await resolver.resolveParameters(template as never);
+    expect(values['P']).toBe(bound);
+    expect(paddedBindingsOf(values)?.get('P')).toEqual({ lead: ' ', trail: '\n' });
+  });
+});

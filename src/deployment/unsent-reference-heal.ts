@@ -38,10 +38,10 @@ export interface UnsentReferenceHealInput {
   /** The diff's own resolution: secret references stay text, public ones become values. */
   resolve: Resolve;
   /**
-   * The same over parameter texts bound untrimmed, as every cdkd before #9422 bound them, with
-   * those values: a record an earlier cdkd wrote holds what they give.
+   * The same with the parameter texts bound untrimmed, as every cdkd before #9422 bound them: a
+   * record an earlier cdkd wrote holds what they give.
    */
-  untrimmed?: { resolve: Resolve; parameters: Readonly<Record<string, unknown>> };
+  untrimmed?: { resolve: Resolve };
   compareProperties: DiffCalculator['compareProperties'];
   isInheritedSecret: (token: string) => boolean;
   /** The parameters the parent passes: a direct read of anything else takes a token of its own. */
@@ -317,11 +317,7 @@ export async function healUnsentReferences(
 }
 
 function healPassOf(input: UnsentReferenceHealInput): HealPass {
-  const sources = [
-    input.parameters ?? {},
-    input.untrimmed?.parameters ?? {},
-    input.template.Mappings ?? {},
-  ];
+  const sources = [input.parameters ?? {}, input.template.Mappings ?? {}];
   return { input, held: referenceTokensIn(sources), heldTexts: new Set(stringsIn(sources)) };
 }
 

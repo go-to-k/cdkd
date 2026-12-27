@@ -189,7 +189,7 @@ if [ -z "${PADDED_POLICY_ARN}" ]; then
   exit 1
 fi
 PHASE1_DESCRIPTION=$(aws iam get-policy --policy-arn "${PADDED_POLICY_ARN}" --output json | jq -r '.Policy.Description')
-if [ "${PHASE1_DESCRIPTION}" != "$(printf '  cdkd padded policy\t\n')" ]; then
+if [ "${PHASE1_DESCRIPTION}" != "  cdkd padded policy  " ]; then
   echo "FAIL: IAM does not keep the padded Description (got '${PHASE1_DESCRIPTION}'), so phase 2c proves nothing" >&2
   exit 1
 fi
@@ -307,7 +307,7 @@ if [ -z "${CHANGED_POLICY_ARN}" ]; then
 fi
 CHANGED_DESCRIPTION=$(aws iam get-policy --policy-arn "${CHANGED_POLICY_ARN}" --query 'Policy.Description' --output text)
 if [ "${CHANGED_DESCRIPTION}" != "other" ]; then
-  echo "FAIL: PaddedPolicy Description is '${CHANGED_DESCRIPTION}', expected 'other': a parameter Default '  other\\t\\n' binds trimmed, as CloudFormation does (go-to-k/cdkd#9422)" >&2
+  echo "FAIL: PaddedPolicy Description is '${CHANGED_DESCRIPTION}', expected 'other': a parameter Default '  other  ' binds trimmed, as CloudFormation does (go-to-k/cdkd#9422)" >&2
   exit 1
 fi
 echo "    OK: a changed padded Default reached AWS trimmed (${CHANGED_POLICY_ARN})"
