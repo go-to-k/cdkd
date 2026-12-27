@@ -274,7 +274,7 @@ CloudFormation change set prints `****`. This covers a property's `old:` /
 encoding the diff derives from the value (an `Fn::Base64`), each piece of an
 `Fn::Split` over it, and a nested child that receives the parent's value through
 a parameter it does not itself declare `NoEcho`, a list parameter split out of
-it included. Where a `NoEcho` parameter holds a `{{resolve:...}}` reference,
+it included, and the nested stacks that child hands it on to. Where a `NoEcho` parameter holds a `{{resolve:...}}` reference,
 the reference is hidden as well, on a new resource too, and the diff reads no
 secret: a property already sent the value compares equal. A property an earlier
 cdkd sent the text of the reference is named, in nested stacks too.

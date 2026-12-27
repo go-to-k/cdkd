@@ -182,7 +182,9 @@ describe('cdkd scrub carries the account flags on its malformed-record pointers 
     );
     expect(resolved).toBeGreaterThan(-1);
     expect(resolved).toBeLessThan(source.indexOf('const refusalRecovery: LockRecoveryContext'));
-    const call = source.slice(source.indexOf('scrubbed = await scrubStack('));
-    expect(call.slice(0, call.indexOf('});'))).toMatch(/^\s*refusalRecovery,$/m);
+    const start = source.indexOf('scrubStack(stack, stackRegion, stateBackend, lockManager, {');
+    expect(start).toBeGreaterThan(-1);
+    const call = source.slice(start);
+    expect(call.slice(0, call.indexOf('\n})'))).toMatch(/^\s*refusalRecovery,\n\s*\}\)/m);
   });
 });
