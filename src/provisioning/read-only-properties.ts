@@ -91,6 +91,13 @@ export async function getTopLevelDeployAttributeNames(
   return names;
 }
 
+/** The `Fn::GetAtt` attributes that are writable properties too, which needs no schema to answer. */
+export function writableAttributeNames(resourceType: string): ReadonlySet<string> {
+  const own = (table: Readonly<Record<string, readonly string[]>>): readonly string[] =>
+    Object.hasOwn(table, resourceType) ? (table[resourceType] ?? []) : [];
+  return new Set([...own(WRITABLE_GETATT_ATTRIBUTES), ...own(SHAPE_MISMATCHED_GETATT_ATTRIBUTES)]);
+}
+
 export function getTopLevelReadOnlyProperties(
   resourceType: string
 ): Promise<ReadonlySet<string> | undefined> {
