@@ -389,7 +389,7 @@ describe('every bag sent to a provider is converted through the one helper (go-t
     const text = (file: string) => files.find((f) => f.file === file)!.text;
     const deploy = text('deployment/deploy-engine/deploy-flow/diff.ts');
     expect(deploy).toMatch(/secretCorpora: deploySecretCorpora\(engine, diffResolverContext\.recordedSecretValues\)/);
-    expect(deploy).toMatch(/parameterText: numberParameterText\(effectiveTemplate, engine\.options\.parameters\)/);
+    expect(deploy).toMatch(/parameterText: numberParameterText\(\s*effectiveTemplate,\s*engine\.options\.parameters[,)]/);
     const diff = text('cli/commands/diff-recursive/compute-stack-diff.ts');
     // ...with every bag its printing masker reads (go-to-k/cdkd#7896 review):
     // a key one of them served is compared as resolved.

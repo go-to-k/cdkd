@@ -54,6 +54,7 @@ function macsFor(args: Parameters<typeof previewNoEchoMacChanges>[0]) {
       parameterValues: args.nestedChild ? Object.fromEntries(heldTexts) : args.parameterValues!,
       inherited: args.sources.parameters,
       heldTexts,
+      ...(args.untrimmed && { untrimmed: args.untrimmed }),
       stackName: args.stackName,
       region: args.region,
       stackInstanceId: () => args.stackInstanceId,
@@ -123,6 +124,8 @@ export async function previewNoEchoMacChanges(args: {
   inputSources?: MaskedInputSources;
   /** Collects the properties an earlier cdkd sent the text of a reference. */
   heldText?: string[];
+  /** The whitespace an untrimmed binding kept around a value: a record may hold that MAC. */
+  untrimmed?: ReadonlyMap<string, { lead: string; trail: string }>;
 }): Promise<string[]> {
   if (args.parameterValues === undefined) return [];
   // The diff does not have every value a nested stack is given, but it has the texts.

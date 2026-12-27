@@ -216,6 +216,8 @@ it('knows every caller, and which of them sends what it binds', () => {
     'deployment/deploy-engine/deploy-flow/parameters.ts': 'sends',
     // Binds only what a parent passed, which reads no Parameter Store.
     'deployment/deploy-engine/earlier-run.ts': 'sends',
+    // Binds only the untrimmed texts a parent passed, which reads no Parameter Store.
+    'deployment/deploy-engine/untrimmed-run.ts': 'sends',
     'deployment/noecho-delete-reresolution.ts': 'as deployed',
   });
 }, 60_000);

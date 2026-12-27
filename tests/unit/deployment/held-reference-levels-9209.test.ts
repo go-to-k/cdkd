@@ -29,7 +29,7 @@ vi.mock('@aws-sdk/client-kms', async (actual) =>
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { aws, kms, logged, resetDoubles } from './_held-reference-doubles.js';
-import type { Bag } from './_held-reference-harness.js';
+import { sameAroundWhitespace, type Bag } from './_held-reference-harness.js';
 import {
   FORMS,
   IN_PLACE,
@@ -148,13 +148,13 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
     const first = steps[0]!;
     if (!IN_PLACE.has(form)) {
       for (const { ops } of steps) expect(ops).toEqual([]);
-      const isRight = JSON.stringify(w.live.get('F')) === JSON.stringify(right);
+      const isRight = sameAroundWhitespace(w.live.get('F'), right);
       expect(first.said).toHaveLength(isRight ? 0 : 1);
       if (steps.some(({ failed }) => failed)) return;
       for (const { said } of steps.slice(1)) expect(said).toEqual([]);
     } else {
       expect(steps.flatMap(({ ops }) => ops)).not.toContain('create');
-      expect(w.live.get('F')).toEqual(right);
+      expect(sameAroundWhitespace(w.live.get('F'), right)).toBe(true);
     }
     if (!SPLITS.has(form) && !THROUGH_AN_OUTPUT.has(row.level) && steps.every(({ failed }) => !failed)) expect(recorded(w)).toEqual(record);
     // A nested stack records `***` for a short secret beside a public value, and the diff compares
@@ -177,7 +177,7 @@ describe.each(Object.keys(FORMS))('%s', (form) => {
       await step(w, row, main, 'same');
       const { ops, failed } = await step(w, row, main, move);
       if (failed) continue;
-      const right = JSON.stringify(w.live.get('F')) === JSON.stringify((await fresh(row, move)).live);
+      const right = sameAroundWhitespace(w.live.get('F'), (await fresh(row, move)).live);
       if (ops.length > 0) expect(right).toBe(true);
       if (main.edits[move].includes('create') && ops.length === 0 && !right) expect(said).not.toBe('');
       if (!ops.includes('create') && move === 'y') expect(main.edits.y).not.toContain('create');

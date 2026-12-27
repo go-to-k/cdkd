@@ -135,7 +135,9 @@ function ownParameters(
   for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
     const { Default: value, Type: type } = (definition ?? {}) as unknown as Record<string, unknown>;
     if (given.includes(name) || value === undefined || isSsmTyped(type)) continue;
-    out[name] = coerceParameterTypedValue(String(value), String(type));
+    // As an earlier cdkd bound it: a text untrimmed.
+    const coerced = coerceParameterTypedValue(String(value), String(type));
+    out[name] = typeof coerced === 'string' ? String(value) : coerced;
   }
   return out;
 }

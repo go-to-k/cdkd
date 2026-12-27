@@ -446,7 +446,7 @@ routed.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| CloudFormation Parameters | ✅ | Default values, type coercion; Conditions, Rules and constraints read a value with surrounding whitespace trimmed, as CloudFormation does; `AllowedValues`, `AllowedPattern`, length and value limits, and that a `Number` / `List<Number>` value is a number, are checked, on a declared Default too, before any resource is touched |
+| CloudFormation Parameters | ✅ | Default values, type coercion; a value with surrounding whitespace binds trimmed, as CloudFormation does, in Conditions, Rules, constraints and resource properties (a property or output an earlier cdkd deployed untrimmed is left as AWS holds it until the template changes it); `AllowedValues`, `AllowedPattern`, length and value limits, and that a `Number` / `List<Number>` value is a number, are checked, on a declared Default too, before any resource is touched |
 | Conditions | ✅ | With logical operators. What CloudFormation refuses inside `Conditions` (`Fn::If`, `Fn::GetAZs`, `Fn::ImportValue`, `Fn::GetStackOutput`, a resource reference, an undeclared condition) refuses the deploy |
 | Rules | ✅ | Every assertion is checked before any resource is touched; a rule cdkd cannot evaluate (`Fn::ValueOf`, `Fn::ValueOfAll`, `Fn::RefAll`) refuses the deploy. CDK's `CheckBootstrapVersion` is skipped |
 | Cross-stack references | ✅ | `Fn::ImportValue`, with a CloudFormation `ListExports` fallback |

@@ -43,7 +43,7 @@ import {
   keyOrderFreeJson,
   liveHoldsFreshLeaves,
 } from '../../deploy-value-equality.js';
-import { earlierSentOf } from '../earlier-run.js';
+import { liveHoldsSentTextOf } from '../earlier-run.js';
 import { noEchoLeavesOf, valueAtCoordinate } from '../../secret-redaction.js';
 import {
   unrecordedReferencesNote,
@@ -351,33 +351,21 @@ export async function provisionUpdate(
   // Never sent, so keep the previous NoEcho MAC: each MAC must describe what was last sent.
   const keepMac = keptNoEchoMacSink(engine, logicalId, parameterCreateOnlyPaths);
   for (const key of parameterCreateOnlyPaths) keepMac(key);
-  const earlierText = new Map<string, Promise<unknown>>();
   /** Whether AWS holds what an earlier cdkd sent for today's template: a reference as text. */
-  const liveHoldsReferenceText = async (
-    live: Record<string, unknown>,
-    key: string,
-    leaves: Parameters<typeof liveHoldsFreshLeaves>[3]
-  ): Promise<boolean> => {
-    if (engine.earlier === undefined) return false;
-    if (!earlierText.has(key)) {
-      earlierText.set(
-        key,
-        earlierSentOf(engine.earlier, stateResources, stackName, desiredProps[key]).catch(
-          () => undefined
-        )
-      );
-    }
-    const sent = await earlierText.get(key);
-    return (
-      sent !== undefined &&
-      liveHoldsFreshLeaves(
-        live,
-        resolved,
-        key,
-        leaves.map((leaf) => ({ ...leaf, plaintext: valueAtCoordinate(sent, leaf.path) }))
-      )
-    );
-  };
+  const liveHoldsReferenceText = liveHoldsSentTextOf(engine.earlier, {
+    resources: stateResources,
+    stackName,
+    desiredProps,
+    resolved,
+    untrimmed: engine.untrimmed,
+  });
+  const liveHoldsUntrimmedValue = liveHoldsSentTextOf(undefined, {
+    resources: stateResources,
+    stackName,
+    desiredProps,
+    resolved,
+    untrimmed: engine.untrimmed,
+  });
   const createOnlyInputs = {
     engine,
     logicalId,
@@ -647,8 +635,18 @@ export async function provisionUpdate(
       for (const key of pendingParameterLeaves.keys()) {
         if (parameterCreateOnlyPaths.has(key)) continue;
         if (otherFreshAt(key).length > 0) continue;
-        const verdict = verdictAt(key);
         const held = heldKeys.get(key);
+        let verdict = verdictAt(key);
+        // AWS holds the value an earlier cdkd bound untrimmed: no change. A reference's text it
+        // sent is corrected, as before.
+        if (
+          verdict === 'differs' &&
+          held === undefined &&
+          !('failure' in read) &&
+          (await liveHoldsUntrimmedValue(read.live, key, pendingParameterLeaves.get(key) ?? []))
+        ) {
+          verdict = 'held';
+        }
         if (verdict === 'held') {
           parameterSettledPaths.add(key);
           parameterHeldKeys.add(key);
