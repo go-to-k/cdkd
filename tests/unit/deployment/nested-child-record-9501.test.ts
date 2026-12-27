@@ -164,30 +164,35 @@ describe('a rollback that leaves a key to be sent again below the row', () => {
     expect(await w.deploy(template('u'), run('run-2'))).toBeUndefined();
     expect(sentIds(w)).toEqual(['update U']);
   });
-  it.each([true, false])("after the parent's rollback, the row is marked: %s", async (left) => {
+  it.each([
+    ['R~C', true],
+    ['R~C', false],
+    ['R~C~D', true],
+  ] as const)("after the parent's rollback, the rows above %s are marked: %s", async (stack, left) => {
     const w = new World();
-    const template = (u: string, z: string): Bag => ({
-      Resources: {
-        C: w.nested({ Resources: { U: topic(u) } }),
-        Z: topic(z, { DependsOn: 'C' }),
-      },
-    });
+    const template = (u: string, z: string): Bag => {
+      const holder = { Resources: { U: topic(u) } };
+      const child = stack === 'R~C' ? holder : { Resources: { D: w.nested(holder) } };
+      return { Resources: { C: w.nested(child), Z: topic(z, { DependsOn: 'C' }) } };
+    };
     expect(await w.deploy(template('u', 'z'))).toBeUndefined();
     const save = w.backend.saveState;
-    let reverting = false;
+    let updated = false;
     vi.spyOn(w.backend, 'saveState').mockImplementation(async (name, region, state) => {
       const etag = await save(name, region, state);
-      const shown = name === 'R~C' ? w.states.get(name)!.resources['U']!.properties : {};
-      reverting ||= shown['DisplayName'] === 'u2';
-      if (left && reverting && shown['DisplayName'] === 'u') {
-        recordOf(w, 'R~C', 'U')['unsettledProperties'] = ['DisplayName'];
+      const shown = name === stack ? recordOf(w, stack, 'U')['properties'] : undefined;
+      const value = (shown as Bag | undefined)?.['DisplayName'];
+      updated ||= value === 'u2';
+      if (left && updated && value === 'u') {
+        recordOf(w, stack, 'U')['unsettledProperties'] = ['DisplayName'];
       }
       return etag;
     });
     w.failing.add('Z');
     expect(await w.deploy(template('u2', 'z2'), run('run-1'))).toBeInstanceOf(Error);
-    expect(recordOf(w, 'R~C', 'U')['properties']).toEqual({ DisplayName: 'u' });
+    expect(recordOf(w, stack, 'U')['properties']).toEqual({ DisplayName: 'u' });
     expect(marked(w, 'R', 'C')).toBe(left);
+    if (stack === 'R~C~D') expect(marked(w, 'R~C', 'D')).toBe(true);
     expect(await w.deploy(template('u', 'z'), run('run-2'))).toBeUndefined();
     expect(sentIds(w)).toEqual(left ? ['update U'] : []);
   });
