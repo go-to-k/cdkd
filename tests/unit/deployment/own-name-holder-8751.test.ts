@@ -18,6 +18,7 @@ import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-s
 import { markReplayMayCollide } from '../../../src/deployment/retryable-errors.js';
 import { REVERSE_REPLACEMENT_NAME_KEYS } from '../../../src/deployment/replacement-name-holder/name-keys.js';
 import { FALLBACK_NAME_RULES } from '../../../src/provisioning/resource-name/fallback-rules.js';
+import { generateResourceName, withStackScope } from '../../../src/provisioning/resource-name.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
 const QUEUE = 'AWS::SQS::Queue';
@@ -209,6 +210,16 @@ describe('ownNameHolderAdvice (#8751)', () => {
       expect(advise('AWS::IAM::Role', { RoleName: held }, { RoleName: asked })).toContain('If the holder is that copy');
       expect(advise('AWS::SSM::Document', { Name: held }, { Name: asked })).toBeUndefined();
     }
+  });
+
+  it('allows for a name shortened with a hash', () => {
+    const LB = 'AWS::ElasticLoadBalancingV2::LoadBalancer';
+    const long = 'a'.repeat(25);
+    const sent = withStackScope({ stackName: 'MyStack', stackInstanceId: undefined, nameGenerations: new Map() }, () => generateResourceName(long, { maxLength: 32 }));
+    expect(sent).toMatch(/^MyStack-a+-[0-9a-f]{8}$/);
+    expect(advise(LB, { Name: long }, { Name: sent })).toContain('If the holder is that copy');
+    expect(advise(LB, { Name: sent }, { Name: long })).toContain('If the holder is that copy');
+    expect(advise(LB, { Name: long }, { Name: 'other' })).toBeUndefined();
   });
 
   it('compares the parent of a copy recorded under the same name', () => {
