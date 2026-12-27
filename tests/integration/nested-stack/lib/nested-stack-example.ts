@@ -50,6 +50,25 @@ class ConditionalParametersChild extends cdk.NestedStack {
   }
 }
 
+// Gets its parent's Number parameter, given `1.50`; CloudFormation hands that text (go-to-k/cdkd#9385).
+class NumberParameterChild extends cdk.NestedStack {
+  constructor(scope: Construct, id: string, props?: cdk.NestedStackProps) {
+    super(scope, id, props);
+    (this.nestedStackResource as cdk.CfnResource).overrideLogicalId('NumChild');
+    const n = new cdk.CfnParameter(this, 'N', { type: 'String' });
+    const given = new cdk.CfnCondition(this, 'Given9385', {
+      expression: cdk.Fn.conditionEquals(n.valueAsString, '1.50'),
+    });
+    const param = new ssm.StringParameter(this, 'Given9385Param', {
+      stringValue: 'given-9385',
+      description: 'cdkd nested-stack integ - created only if the child got 1.50 (issue #9385)',
+    });
+    const cfn = param.node.defaultChild as ssm.CfnParameter;
+    cfn.overrideLogicalId('Given9385');
+    cfn.cfnOptions.condition = given;
+  }
+}
+
 export class NestedStackExample extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -78,6 +97,9 @@ export class NestedStackExample extends cdk.Stack {
         cdk.Aws.NO_VALUE
       )
     );
+
+    const n9385 = new cdk.CfnParameter(this, 'N9385', { type: 'Number', default: '1.50' });
+    new NumberParameterChild(this, 'NumChild', { parameters: { N: n9385.valueAsString } });
 
     new ssm.StringParameter(this, 'ParentReferenceToChildBucket', {
       stringValue: child.bucket.bucketName,

@@ -185,8 +185,17 @@ AFTER_EFFECTIVE=$(wg_field 'Configuration.EngineVersion.EffectiveEngineVersion')
   exit 1
 }
 [ "$(wg_field 'CreationTime')" = "${CREATED}" ] || { echo "FAIL: Phase 2b: the workgroup was replaced (CreationTime changed)" >&2; exit 1; }
+SHORT_PIN="q7z"
+[ "$(wg_field 'Description')" = "${SHORT_PIN}" ] || { echo "FAIL: Phase 2b: premise: the NoEcho Pin did not reach Description on AWS" >&2; exit 1; }
+P2B_ATTRS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '.resources.WorkGroup.attributes')"
+[ "$(jq -r '.Description // "<absent>"' <<<"${P2B_ATTRS}")" = "***" ] || { echo "FAIL: Phase 2b: the recorded Description attribute is not masked" >&2; exit 1; }
+# Other masks also hide a NoEcho Description, so a plain sent property proves this one ran.
+P2B_CUTOFF="$(jq -r '.WorkGroupConfiguration.BytesScannedCutoffPerQuery // "<absent>" | tostring' <<<"${P2B_ATTRS}")"
+[ "${P2B_CUTOFF}" = "***" ] || { echo "FAIL: Phase 2b: the recorded attributes hold the sent cutoff as '${P2B_CUTOFF}', want it masked" >&2; exit 1; }
+P2B_ENGINE="$(jq -r '.WorkGroupConfiguration.EngineVersion.EffectiveEngineVersion // "<absent>"' <<<"${P2B_ATTRS}")"
+[ "${P2B_ENGINE}" = "${EFFECTIVE}" ] || { echo "FAIL: Phase 2b: the read-only EffectiveEngineVersion attribute is recorded as '${P2B_ENGINE}', want '${EFFECTIVE}'" >&2; exit 1; }
 rm -f "${P2B_LOG}"
-echo "    OK: updated in place from the snapshot, EngineVersion intact"
+echo "    OK: updated in place from the snapshot, EngineVersion intact, the short NoEcho value masked"
 
 echo "==> Phase 3: UPDATE (the template declares EngineVersion)"
 CDKD_TEST_UPDATE=true CDKD_TEST_ENGINE=declare \

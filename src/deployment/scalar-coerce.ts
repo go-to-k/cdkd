@@ -2,11 +2,13 @@ import type { CloudFormationTemplate } from '../types/resource.js';
 import { boundParameterText } from '../utils/parameter-types.js';
 import { assertNoUnmeasuredProtection } from '../provisioning/unmeasured-protection.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
-import { hasMaskableValues } from './secret-redaction.js';
+import { hasMaskableValues, recordLogOnlyValue } from './secret-redaction.js';
 import { possiblyMaskedKeys } from './masked-property-fingerprints.js';
 import { derivedSecretTextOf } from './secret-redaction/consumed-references.js';
+import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
 import {
   coerceSchemaScalars,
+  numberParameterRefOf,
   numberParameterTextOf,
   type ScalarCoercionResult,
 } from '../provisioning/schema-scalar-coerce.js';
@@ -42,6 +44,53 @@ export async function convertScalars(
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
+/** The bag a nested child inherits, and which of its parameters a NoEcho source feeds. */
+export interface NestedChildSecrets {
+  readonly bag: RecordedSecretValues;
+  readonly fed: (childParameter: string, parentParameter: string) => boolean;
+}
+
+/**
+ * Every route handing a nested stack its parent's values passes a Number parameter `Ref`'d by the
+ * row as the text it was given, as CloudFormation does. The masks hold `String(number)`, so a
+ * NoEcho-fed text is added to the child's bag; never by value, which a public Number can share.
+ */
+export function nestedStackNumberTexts(
+  resolved: Readonly<Record<string, unknown>>,
+  rowParameters: unknown,
+  text: ReadonlyMap<string, string> | undefined,
+  conditions?: Readonly<Record<string, boolean>>,
+  secrets?: NestedChildSecrets
+): Readonly<Record<string, unknown>> {
+  if (text === undefined || text.size === 0) return resolved;
+  // A block the NoEcho readers cannot split without verdicts keeps the number, which the masks hold.
+  if (nestedRowParametersByName(rowParameters) === undefined) return resolved;
+  const sent = nestedRowParametersByName(rowParameters, conditions);
+  if (sent === undefined) return resolved;
+  let out: Record<string, unknown> | undefined;
+  for (const [name, value] of Object.entries(resolved)) {
+    if (typeof value !== 'number' || !Object.hasOwn(sent, name)) continue;
+    const given = numberParameterTextOf(sent[name], text, conditions);
+    if (given === undefined) continue;
+    setOwn((out ??= { ...resolved }), name, given);
+    const source = numberParameterRefOf(sent[name], conditions);
+    if (secrets !== undefined && source !== undefined && secrets.fed(name, source)) {
+      recordLogOnlyValue(secrets.bag, given);
+    }
+  }
+  return out ?? resolved;
+}
+
+/** A parameter may be named `__proto__`. */
+function setOwn(record: Record<string, unknown>, name: string, value: unknown): void {
+  Object.defineProperty(record, name, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
+
 function withNestedStackParameterText(
   result: ScalarCoercionResult,
   numberParameters: ScalarConversionScope['numberParameters']
@@ -50,18 +99,18 @@ function withNestedStackParameterText(
   // Convert even if secret-served: maskers hold the String(value) spelling, so this only makes it
   // findable.
   if (!isRecord(resolved)) return result;
-  const declared = numberParameters?.template['Parameters'];
-  let parameters: Record<string, unknown> | undefined;
-  for (const [name, value] of Object.entries(resolved)) {
-    if (typeof value !== 'number' && typeof value !== 'boolean') continue;
-    const text =
-      (typeof value === 'number' &&
-      numberParameters &&
-      isRecord(declared) &&
-      Object.hasOwn(declared, name)
-        ? numberParameterTextOf(declared[name], numberParameters.text, numberParameters.conditions)
-        : undefined) ?? String(value);
-    (parameters ??= { ...resolved })[name] = text;
+  const texts = nestedStackNumberTexts(
+    resolved,
+    numberParameters?.template['Parameters'],
+    numberParameters?.text,
+    numberParameters?.conditions,
+    numberParameters?.childSecrets
+  );
+  let parameters = texts === resolved ? undefined : (texts as Record<string, unknown>);
+  for (const [name, value] of Object.entries(texts)) {
+    if (typeof value === 'number' || typeof value === 'boolean') {
+      setOwn((parameters ??= { ...texts }), name, String(value));
+    }
   }
   return parameters === undefined
     ? result
@@ -78,6 +127,7 @@ export interface ScalarConversionScope {
     readonly template: Record<string, unknown>;
     readonly text: ReadonlyMap<string, string>;
     readonly conditions?: Readonly<Record<string, boolean>>;
+    readonly childSecrets?: NestedChildSecrets;
   };
 }
 

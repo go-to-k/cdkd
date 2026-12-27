@@ -21,6 +21,7 @@ import {
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
 import { keepHeldTokenProvenance } from '../../../deployment/reference-provenance-record.js';
+import { numberParameterText } from '../../../deployment/scalar-coerce.js';
 // Export names and index errors are template-controlled: print only through the control-byte
 // strip.
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
@@ -38,7 +39,6 @@ import { saveScrubbedState } from './save-state.js';
 import { positionTwinReferences, withObservedTwinsPositioned } from './twin-references.js';
 import {
   NESTED_STACK_TYPE,
-  type NestedChildScrubInput,
   type NestedChildScrubTarget,
   nestedChildRefusal,
   nestedChildParameters,
@@ -143,6 +143,7 @@ export async function scrubStackRewritePass({
   );
 
   const nestedChildren: NestedChildScrubTarget[] = [];
+  const numberText = numberParameterText(stack.template, nestedInput?.parameters);
   const nestedRowIds = new Set<string>();
   for (const [logicalId, resource] of Object.entries(templateResources)) {
     if (resource?.Type === NESTED_STACK_TYPE) nestedRowIds.add(logicalId);
@@ -178,8 +179,25 @@ export async function scrubStackRewritePass({
       continue;
     }
     const resolved = nestedRowParameters.get(logicalId);
+    // Pass the row's OWN secrets bag, as `withCurrentResourceSecrets` binds it on deploy.
+    const rowSecrets = perResourceSecrets.get(logicalId) ?? new Map<string, string>();
+    const filled = noEchoFilledRowParameters(
+      templateResources[logicalId]?.Properties,
+      noEchoPlans.sources,
+      noEchoPlans.needleSources
+    );
     const parameters =
-      resolved?.complete === true ? nestedChildParameters(resolved.value) : undefined;
+      resolved?.complete === true
+        ? nestedChildParameters(resolved.value, {
+            rowParameters: templateResources[logicalId]?.Properties?.['Parameters'],
+            text: numberText,
+            conditions,
+            secrets: {
+              bag: rowSecrets,
+              fed: (_child, parameter) => noEchoPlans.parameters.has(parameter),
+            },
+          })
+        : undefined;
     if (parameters === undefined) {
       refuse(
         `the Parameters ${shownStack} passes it could not be resolved to the values a deploy ` +
@@ -196,21 +214,9 @@ export async function scrubStackRewritePass({
       stackName: childStackName,
       input: {
         parameters,
-        // Pass the row's OWN secrets bag, as `withCurrentResourceSecrets` binds it on deploy.
-        inheritedSecrets: perResourceSecrets.get(logicalId) ?? new Map<string, string>(),
-        ...((): Pick<NestedChildScrubInput, 'noEchoParameters' | 'noEchoConditionalParameters'> => {
-          const filled = noEchoFilledRowParameters(
-            templateResources[logicalId]?.Properties,
-            noEchoPlans.sources,
-            noEchoPlans.needleSources
-          );
-          return {
-            noEchoParameters: filled.names,
-            ...(filled.conditional.length > 0 && {
-              noEchoConditionalParameters: filled.conditional,
-            }),
-          };
-        })(),
+        inheritedSecrets: rowSecrets,
+        noEchoParameters: filled.names,
+        ...(filled.conditional.length > 0 && { noEchoConditionalParameters: filled.conditional }),
       },
     });
   }

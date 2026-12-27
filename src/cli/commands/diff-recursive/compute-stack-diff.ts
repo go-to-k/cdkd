@@ -5,7 +5,7 @@ import {
 import { ssmKeyChildRunsFor } from '../../../deployment/nested-ssm-key-rows.js';
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
-import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
+import { diffScalarConversion, numberParameterText } from '../../../deployment/scalar-coerce.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
 import { DiffCalculator } from '../../../analyzer/diff-calculator.js';
@@ -65,7 +65,7 @@ import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
 import { asLoadedOf, comparedAroundPadding, macPaddingOf, reuseOf } from './untrimmed-binding.js';
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
-import type { StackDiffResult, ComputeStackDiffOptions } from './types.js';
+import type { BoundForChildren, StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
 import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
@@ -115,7 +115,7 @@ import { templatesMayWriteSsm } from './run-written-ssm.js';
 import { ssmReadersOf, ssmWritesOf } from './ssm-readers.js';
 import { noteNoEchoMoves, noteUnchangedNoEchoReaders } from './noecho-notes.js';
 
-type BoundInputs = Awaited<ReturnType<typeof bindParametersAndConditions>>;
+type BoundInputs = Awaited<ReturnType<typeof bindParametersAndConditions>> & BoundForChildren;
 
 export async function computeStackDiff(
   loadedState: StackState,
@@ -254,7 +254,7 @@ async function stackDiffOf(
       mayWriteSsm,
       ...(asGiven && { asGiven }),
       ...(reuse && { reuse }),
-    });
+    }).then((bound) => ({ ...bound, numberText: numberParameterText(template, values, asGiven) }));
   const {
     refusals: bindingRefusals,
     mergedParameters,
@@ -268,6 +268,7 @@ async function stackDiffOf(
     unsettledConditions,
     padded,
     padding,
+    numberText,
   } = asEarlier ?? (await bindWith(options.parameters));
 
   const ssmFed = ssmFedParameters(template, parameters, previewedSsm);
@@ -977,6 +978,7 @@ async function stackDiffOf(
     ),
     namingSecretsFor: noEchoJudge,
     resolvedParameters: mergedParameters,
+    numberText,
     ...(earlierBinding && { earlier: earlierBinding }),
     ...(untrimmedBinding && { untrimmed: untrimmedBinding }),
     conditions,

@@ -11,8 +11,7 @@ import type { DeployEngine } from '../deploy-engine.js';
 import { withLogMuted } from '../../utils/log-mute.js';
 import { collecting, type SavedValue } from '../earlier-comparison.js';
 import { classifyPassedParameters } from '../masked-property-fingerprints.js';
-import { numberParameterText } from '../scalar-coerce.js';
-import { numberParameterTextOf } from '../../provisioning/schema-scalar-coerce.js';
+import { nestedStackNumberTexts, numberParameterText } from '../scalar-coerce.js';
 import {
   carriesInheritedRedaction,
   maskAtCoordinates,
@@ -44,7 +43,6 @@ import {
   type UntrimmedRun,
   untrimmedValueOf,
 } from './untrimmed-run.js';
-import { nestedRowParametersByName } from '../secret-redaction/nested-row-parameters.js';
 
 /** What an earlier parent handed down. It holds secret values: never log or write it. */
 export type EarlierOptions = Pick<
@@ -414,14 +412,10 @@ export function passedParameterTexts(
   text: ReadonlyMap<string, string>,
   conditions: Readonly<Record<string, boolean>>
 ): Record<string, string> {
-  const sent = nestedRowParametersByName(rowParameters, conditions) ?? {};
   return Object.fromEntries(
-    Object.entries(resolved).map(([name, value]) => [
-      name,
-      (typeof value === 'number' && Object.hasOwn(sent, name)
-        ? numberParameterTextOf(sent[name], text, conditions)
-        : undefined) ?? String(value),
-    ])
+    Object.entries(nestedStackNumberTexts(resolved, rowParameters, text, conditions)).map(
+      ([name, value]) => [name, String(value)]
+    )
   );
 }
 
