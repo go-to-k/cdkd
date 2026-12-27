@@ -207,6 +207,23 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (arm, definition, ext
     });
   });
 
+  it.each([
+    [GIVEN, true],
+    [BOUND, false],
+  ])('a literal index beside a bound index reading a held Number keeps main\'s text, W given %s', async (w, expected) => {
+    const text = { 'Fn::Select': [0, [{ Ref: 'S' }, 'x']] };
+    const other = { 'Fn::Select': [{ Ref: 'P' }, [{ Ref: 'W' }, 'x']] };
+    const { verdicts } = await evaluate(
+      definition,
+      { Left: { 'Fn::Equals': [text, other] }, Right: { 'Fn::Equals': [other, text] } },
+      extra,
+      { S: GIVEN, T: BOUND, P: '00', W: w }
+    );
+    // Where any supplied parameter may hold a secret, P is withheld too: both sides keep main's numbers.
+    const same = arm === 'NoEcho' || arm === 'plain, at the top level' ? expected : !expected;
+    expect(verdicts).toEqual({ Left: same, Right: same });
+  });
+
   it('a List<Number> member at a computed index keeps its spelling beside a bare Ref of S', async () => {
     const member = { 'Fn::Select': [{ Ref: 'I' }, { Ref: 'L' }] };
     const { verdicts } = await evaluate(

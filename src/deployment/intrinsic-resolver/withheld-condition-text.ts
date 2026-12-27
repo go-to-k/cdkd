@@ -69,16 +69,23 @@ export async function withheldTextOperands(
   if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
     return undefined;
   }
-  if (operands.some((operand) => readsHeldAtBoundIndex(operand, context))) return undefined;
+  const evaluated = (operand: unknown): boolean =>
+    !(operand !== null && typeof operand === 'object' && 'Ref' in operand) &&
+    readsWithheld(operand, context);
+  if (
+    operands.some((operand) => evaluated(operand) && hasComputedIndex(operand)) &&
+    operands.some((operand) => readsHeldAtBoundIndex(operand, context))
+  ) {
+    return undefined;
+  }
   const reads: Reads = new Map();
   const out: Array<{ value: unknown } | undefined> = [];
   try {
     for (const operand of operands) {
-      const bare = operand !== null && typeof operand === 'object' && 'Ref' in operand;
       out.push(
-        bare || !readsWithheld(operand, context)
-          ? undefined
-          : { value: await evaluate(resolver, operand, context, reads) }
+        evaluated(operand)
+          ? { value: await evaluate(resolver, operand, context, reads) }
+          : undefined
       );
     }
   } catch (error) {
@@ -89,6 +96,20 @@ export async function withheldTextOperands(
   if (out.every((value) => value === undefined)) return undefined;
   recordReads(resolver, reads, context);
   return [out[0], out[1]];
+}
+
+/** Whether `node` holds an `Fn::Select` whose index is not a literal. */
+function hasComputedIndex(node: unknown): boolean {
+  if (Array.isArray(node)) return node.some(hasComputedIndex);
+  if (node === null || typeof node !== 'object') return false;
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (key === 'Fn::Select' && Array.isArray(value)) {
+      const index: unknown = value[0];
+      if (index !== null && typeof index === 'object') return true;
+    }
+    if (hasComputedIndex(value)) return true;
+  }
+  return false;
 }
 
 /**
