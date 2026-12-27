@@ -126,7 +126,9 @@ issue number in the table, and brief the lane with `implement.md` §5-b's class
 closure; never brief it as a second instance (#7037).
 
 **Put hunt-bugs §6's three questions to the issue first**; one "no" closes
-it as not planned, with the measurement.
+it as not planned. The closing comment, and any question to the
+maintainer about closing, gives what `main` does (measured), who could hit it
+and the workaround, not only "unsupported".
 **Resolve every premise against the tree at CLAIM time**, the issue's OWN
 record included (its comments; a body's "conditional on #N": read N's `state`;
 an umbrella's row ticks lag its claim-release comments — `ship.md`'s "Release
