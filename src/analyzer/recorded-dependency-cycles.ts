@@ -1,20 +1,32 @@
+import {
+  HANDLER_TYPES,
+  computeImplicitDeleteEdges,
+  isCustomResourceType,
+  orderingDependencies,
+  type DeleteOrderingResource,
+  type ImplicitDeleteEdge,
+} from './implicit-delete-deps.js';
+
 export interface RecordedDependency {
   /** The resource whose record lists `on`. */
   id: string;
   on: string;
 }
 
-type RecordedResources = Record<
-  string,
-  { physicalId?: string; properties?: Record<string, unknown>; dependencies?: string[] }
->;
+export interface AcyclicDeleteEdges {
+  leftOut: RecordedDependency[];
+  implicit: ImplicitDeleteEdge[];
+}
 
 /**
- * The recorded dependencies to leave out so that the rest hold no cycle. A deploy that fails partway
- * leaves records of the old and the new template side by side, which can name each other.
+ * The recorded dependencies to leave out, and the implicit delete edges, that together hold no
+ * cycle. A deploy that fails partway leaves records of the old and the new template side by side,
+ * which can name each other.
  */
-export function cycleClosingDependencies(resources: RecordedResources): RecordedDependency[] {
-  const own = (id: string): RecordedResources[string] | undefined =>
+export function acyclicDeleteEdges(
+  resources: Record<string, DeleteOrderingResource>
+): AcyclicDeleteEdges {
+  const own = (id: string): DeleteOrderingResource | undefined =>
     Object.hasOwn(resources, id) ? resources[id] : undefined;
   const dependenciesOf = (id: string): string[] => {
     const deps: unknown = own(id)?.dependencies;
@@ -22,27 +34,68 @@ export function cycleClosingDependencies(resources: RecordedResources): Recorded
     return [...new Set(deps)].filter((d): d is string => typeof d === 'string' && !!own(d));
   };
   const looped = idsLeftInCycles(Object.keys(resources), dependenciesOf);
-  if (looped.size === 0) return [];
-
-  const candidates = [...looped].flatMap((id) =>
-    dependenciesOf(id)
-      .filter((on) => looped.has(on))
-      .map((on) => ({ id, on }))
-  );
-  // AWS refuses to delete a resource another one still names, so those edges are placed first.
-  const named = candidates.filter(({ id, on }) => holds(own(id)?.properties, own(on)?.physicalId));
-  const kept = new Map<string, Set<string>>();
-  const dropped: RecordedDependency[] = [];
-  for (const edge of new Set([...named, ...candidates])) {
-    if (reaches(kept, edge.on, edge.id)) {
-      dropped.push(edge);
-      continue;
-    }
-    const set = kept.get(edge.id);
-    if (set) set.add(edge.on);
-    else kept.set(edge.id, new Set([edge.on]));
+  if (looped.size === 0) {
+    return { leftOut: [], implicit: computeImplicitDeleteEdges(resources) };
   }
-  return dropped;
+
+  const kept = new Map<string, Set<string>>();
+  const keep = (id: string, on: string): void => {
+    const set = kept.get(id);
+    if (set) set.add(on);
+    else kept.set(id, new Set([on]));
+  };
+  const candidates: RecordedDependency[] = [];
+  for (const id of Object.keys(resources)) {
+    for (const on of dependenciesOf(id)) {
+      if (looped.has(id) && looped.has(on)) candidates.push({ id, on });
+      else keep(id, on);
+    }
+  }
+  const place = (edges: readonly RecordedDependency[]): RecordedDependency[] =>
+    edges.filter(({ id, on }) => {
+      if (reaches(kept, on, id)) return true;
+      keep(id, on);
+      return false;
+    });
+
+  // A custom resource's Delete runs its handler, so the handler, its role and its policies go after
+  // it. Next come the resources another one still names, which AWS refuses to delete.
+  const handlers = customResourceHandlers(resources, dependenciesOf);
+  const runsOn = ({ id, on }: RecordedDependency): boolean =>
+    handlers.has(id) && (handlers.has(on) || own(on)?.resourceType === 'AWS::IAM::Role');
+  const isNamed = ({ id, on }: RecordedDependency): boolean =>
+    holds(own(id)?.properties, own(on)?.physicalId);
+  const runtime = candidates.filter(runsOn);
+  const others = candidates.filter((edge) => !runsOn(edge));
+  const leftOut = place(runtime);
+  const implicit = computeImplicitDeleteEdges(
+    Object.fromEntries(
+      Object.entries(resources).map(([id, resource]) => [
+        id,
+        { ...resource, [orderingDependencies]: [...(kept.get(id) ?? [])] },
+      ])
+    )
+  );
+  for (const { before, after } of implicit) keep(before, after);
+  const named = new Set(others.filter(isNamed));
+  leftOut.push(...place([...named]), ...place(others.filter((edge) => !named.has(edge))));
+  return { leftOut, implicit };
+}
+
+/** The custom resources, and every handler their recorded dependencies lead to. */
+function customResourceHandlers(
+  resources: Record<string, DeleteOrderingResource>,
+  dependenciesOf: (id: string) => string[]
+): Set<string> {
+  const found = new Set(
+    Object.keys(resources).filter((id) => isCustomResourceType(resources[id]!.resourceType))
+  );
+  for (const id of found) {
+    for (const on of dependenciesOf(id)) {
+      if (HANDLER_TYPES.has(resources[on]!.resourceType)) found.add(on);
+    }
+  }
+  return found;
 }
 
 /** The ids on a cycle, and any that only lie between two cycles. */

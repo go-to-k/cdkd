@@ -190,7 +190,7 @@ echo "==> Phase 6: destroy the stack whose records form a cycle"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force >"${LOG_DIR}/destroy6.log" 2>&1 \
   || { cat "${LOG_DIR}/destroy6.log"; echo "FAIL: destroy refused the recorded cycle (#9519)" >&2; exit 1; }
 cat "${LOG_DIR}/destroy6.log"
-grep -q 'as depending on each other' "${LOG_DIR}/destroy6.log" \
+grep -q 'recorded in state form a cycle' "${LOG_DIR}/destroy6.log" \
   || { echo "FAIL: destroy did not name the dependency it left out" >&2; exit 1; }
 for param in "${PARAM_A}" "${PARAM_B}" "${PARAM_NA}" "${PARAM_NB}" "${PARAM_NC}"; do
   assert_gone "parameter ${param} still exists after the second destroy" aws ssm get-parameter --name "${param}" --region "${REGION}"

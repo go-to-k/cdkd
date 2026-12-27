@@ -11,11 +11,10 @@ import { displaySafe, displayStackName, safeMsg } from '../../../utils/display-s
 import { bold, green, red, yellow } from '../../../utils/colors.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { DagBuilder } from '../../../analyzer/dag-builder.js';
-import { cycleClosingDependencies } from '../../../analyzer/recorded-dependency-cycles.js';
+import { acyclicDeleteEdges } from '../../../analyzer/recorded-dependency-cycles.js';
 import {
   type DeleteBefore,
   advisoryTypePairEdges,
-  computeImplicitDeleteEdges,
 } from '../../../analyzer/implicit-delete-deps.js';
 import { withStackScope } from '../../../provisioning/resource-name.js';
 import { nameScopeOf } from '../../../state/name-generation.js';
@@ -245,19 +244,20 @@ export function buildDeleteGraph(
     >,
   };
 
-  const leftOut = cycleClosingDependencies(state.resources);
+  const { leftOut, implicit } = acyclicDeleteEdges(state.resources);
+  const leftOutOf = new Map<string, Set<string>>();
   for (const { id, on } of leftOut) {
+    leftOutOf.set(id, (leftOutOf.get(id) ?? new Set()).add(on));
     logger.warn(
-      safeMsg`The state records ${id} and ${on} as depending on each other, as a deploy that failed partway can leave them. Not deleting ${id} before ${on}.`
+      safeMsg`The dependencies recorded in state form a cycle, as a deploy that failed partway can leave them. Deleting without the one of ${id} on ${on}.`
     );
   }
   for (const [logicalId, resource] of Object.entries(state.resources)) {
+    const skipped = leftOutOf.get(logicalId);
     const dependsOn =
-      leftOut.length === 0
+      skipped === undefined
         ? resource.dependencies
-        : resource.dependencies?.filter(
-            (on) => !leftOut.some((edge) => edge.id === logicalId && edge.on === on)
-          );
+        : resource.dependencies?.filter((on) => !skipped.has(on));
     template.Resources[logicalId] = {
       Type: resource.resourceType,
       Properties: resource.properties || {},
@@ -266,7 +266,7 @@ export function buildDeleteGraph(
   }
 
   // `before` must be deleted first, so it DependsOn `after`: deletion reverses creation order.
-  for (const { before, after } of computeImplicitDeleteEdges(state.resources)) {
+  for (const { before, after } of implicit) {
     const existing = template.Resources[before]?.DependsOn ?? [];
     const depsArray = Array.isArray(existing) ? existing : [existing];
     if (!depsArray.includes(after)) {

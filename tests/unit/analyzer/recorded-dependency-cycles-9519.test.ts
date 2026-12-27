@@ -4,7 +4,7 @@
  */
 import * as fc from 'fast-check';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { cycleClosingDependencies } from '../../../src/analyzer/recorded-dependency-cycles.js';
+import { acyclicDeleteEdges } from '../../../src/analyzer/recorded-dependency-cycles.js';
 import { buildDeleteGraph } from '../../../src/cli/commands/destroy-runner/under-lock-steps.js';
 import type { StackState } from '../../../src/types/state.js';
 
@@ -35,7 +35,7 @@ describe('a destroy over recorded dependencies that form a cycle', () => {
   it('deletes both resources of a reversed dependency and names the one left out', () => {
     expect(deleteOrder(stateOf({ A: ['B'], B: ['A'] })).sort()).toEqual(['A', 'B']);
     expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn.mock.calls[0]![0]).toContain('as depending on each other');
+    expect(logger.warn.mock.calls[0]![0]).toMatch(/form a cycle.*(A on B|B on A)/);
   });
 
   it.each([
@@ -44,6 +44,51 @@ describe('a destroy over recorded dependencies that form a cycle', () => {
   ])('%s, whose properties hold the id of %s, is deleted first', (user, used) => {
     const state = stateOf({ A: ['B'], B: ['A'] }, { [user]: { Arns: [`x/physical-${used}`] } });
     expect(deleteOrder(state)).toEqual([user, used]);
+  });
+
+  it.each(['Param first', 'Policy first'])(
+    'a custom resource is deleted before the policy its Delete handler needs (%s)',
+    (first) => {
+      const deps: Deps = {
+        Role: [],
+        Handler: ['Role'],
+        ...(first === 'Param first' && { Param: ['Cr'] }),
+        // Neither changed in the failed deploy, so both keep the old dependency on Param.
+        Policy: ['Param', 'Role'],
+        Cr: ['Param', 'Policy', 'Handler'],
+        ...(first === 'Policy first' && { Param: ['Cr'] }),
+      };
+      const state = stateOf(deps);
+      const type = (id: string, resourceType: string): void => {
+        state.resources[id]!.resourceType = resourceType;
+      };
+      type('Role', 'AWS::IAM::Role');
+      type('Handler', 'AWS::Lambda::Function');
+      type('Policy', 'AWS::IAM::Policy');
+      type('Cr', 'Custom::AWS');
+      const order = deleteOrder(state);
+      expect([...order].sort()).toEqual(Object.keys(deps).sort());
+      expect(order.indexOf('Cr')).toBeLessThan(order.indexOf('Policy'));
+      expect(order.indexOf('Cr')).toBeLessThan(order.indexOf('Handler'));
+    }
+  );
+
+  it('a custom resource is deleted before its handler, whatever ids the other properties hold', () => {
+    const state = stateOf(
+      { Handler: ['Marker', 'Role'], Marker: ['Cr'], Cr: ['Handler'], Role: ['Marker'] },
+      {
+        Handler: { Environment: { Variables: { MARKER: 'physical-Marker' } } },
+        Marker: { Value: 'physical-Cr' },
+        Cr: { ServiceToken: 'arn:aws:lambda:us-east-1:111111111111:function:physical-Handler' },
+      }
+    );
+    state.resources['Handler']!.resourceType = 'AWS::Lambda::Function';
+    state.resources['Role']!.resourceType = 'AWS::IAM::Role';
+    state.resources['Cr']!.resourceType = 'Custom::Seed';
+    const order = deleteOrder(state);
+    expect([...order].sort()).toEqual(['Cr', 'Handler', 'Marker', 'Role']);
+    expect(order.indexOf('Cr')).toBeLessThan(order.indexOf('Handler'));
+    expect(order.indexOf('Handler')).toBeLessThan(order.indexOf('Role'));
   });
 
   it('keeps the order of resources outside the cycle', () => {
@@ -74,7 +119,7 @@ it('for any mix of two acyclic templates: every resource is ordered, by every ed
         ids.map((id) => [id, updated.includes(id) ? next[id]! : old[id]!])
       );
       const state = stateOf(deps);
-      const dropped = cycleClosingDependencies(state.resources);
+      const dropped = acyclicDeleteEdges(state.resources).leftOut;
       seen[dropped.length > 0 ? 'cyclic' : 'plain']++;
       const order = deleteOrder(state);
       expect([...order].sort()).toEqual(ids);
@@ -91,7 +136,7 @@ it('for any mix of two acyclic templates: every resource is ordered, by every ed
             deps[r]!.filter((d) => (r === id && d === on) || !dropped.some((e) => e.id === r && e.on === d)),
           ])
         );
-        expect(cycleClosingDependencies(stateOf(rest).resources)).not.toEqual([]);
+        expect(acyclicDeleteEdges(stateOf(rest).resources).leftOut).not.toEqual([]);
       }
     }),
     { numRuns: 500 }
