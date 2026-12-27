@@ -498,4 +498,62 @@ describe('a result computed or looked up from a masked operand prints none of it
     expect(b.value).toBe(tag('abc'));
     expect(b.lines).toEqual(a.lines);
   });
+
+  for (const [name, childNode, prefix] of [
+    [
+      'a Select index out of bounds',
+      { 'Fn::Select': [{ Ref: 'Q' }, ['a', 'b']] },
+      'Fn::Select: the index',
+    ],
+    [
+      'a missing mapping named from it',
+      { 'Fn::FindInMap': [{ 'Fn::Sub': 'Map${Q}' }, 'top', 'k'] },
+      'Fn::FindInMap: mapping',
+    ],
+  ] as const) {
+    it(`a child refusing ${name} over a parameter its parent fed a NoEcho value prints none of it`, async () => {
+      const messages: string[] = [];
+      for (const secret of ['42', '57']) {
+        lines.length = 0;
+        resetAccountInfoCache();
+        const resolver = new IntrinsicFunctionResolver('us-east-1');
+        const parentBag = new Map<string, string>();
+        const source = { Ref: 'S' };
+        const handed = await resolver.resolve(source, {
+          template: template(),
+          resources: {},
+          parameters: { S: secret, L: 'x', P: 'public' },
+          recordedSecretValues: parentBag,
+        } as never);
+        recordNestedStackParameterExpressions(
+          parentBag,
+          STACK,
+          { Parameters: { Q: handed } },
+          { Parameters: { Q: source } }
+        );
+        const childBag = new Map<string, string>();
+        const passed = carriesInheritedRedaction(parentBag);
+        if (passed) inheritNestedStackParameterAssociations(childBag, parentBag);
+        const error = await resolver
+          .resolve(childNode, {
+            template: {
+              Parameters: { Q: { Type: 'Number' } },
+              Mappings: { Other: { top: { k: 'v' } } },
+              Resources: {},
+            },
+            resources: {},
+            parameters: { Q: Number(handed) },
+            ...(passed && { inheritedSecrets: parentBag }),
+            recordedSecretValues: childBag,
+          } as never)
+          .then(
+            () => '',
+            (e: unknown) => (e instanceof Error ? e.message : String(e))
+          );
+        expect(error).toContain(prefix);
+        messages.push([...lines, error].join('\n'));
+      }
+      expect(messages[1]).toBe(messages[0]);
+    });
+  }
 });

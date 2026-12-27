@@ -20,8 +20,7 @@ export function noEchoParameterTextsOf(
   names: ReadonlySet<string>
 ): Set<string> {
   const texts = new Set<string>();
-  const delimiters = literalSplitDelimitersOf(template, names);
-  const add = (leaf: unknown): void => {
+  const add = (leaf: unknown, delimiters: ReadonlySet<string>): void => {
     if (typeof leaf !== 'string' && typeof leaf !== 'number' && typeof leaf !== 'boolean') return;
     // Nested splits cut a piece again, so every piece is split by every delimiter.
     const pending = [String(leaf)];
@@ -37,11 +36,13 @@ export function noEchoParameterTextsOf(
   for (const name of names) {
     if (!Object.hasOwn(values, name)) continue;
     const value = values[name];
+    // Only the delimiters of a Split that reads THIS value: another's would cut unrelated text.
+    const delimiters = literalSplitDelimitersOf(template, new Set([name]));
     if (Array.isArray(value)) {
-      for (const element of value) add(element);
+      for (const element of value) add(element, delimiters);
       // A list joins as one text first, so a split can cut across two elements.
-      add(value.map((element: unknown) => String(element)).join(','));
-    } else add(value);
+      add(value.map((element: unknown) => String(element)).join(','), delimiters);
+    } else add(value, delimiters);
   }
   return texts;
 }

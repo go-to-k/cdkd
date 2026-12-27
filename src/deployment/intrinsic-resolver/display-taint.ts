@@ -22,10 +22,13 @@ import type { ResolverContext } from './support.js';
  * provenance, not by the value scan.
  */
 
+/** A `Number` parameter binds coerced, but its text is what a parent may have handed it. */
 function stringLeaves(value: unknown): string[] {
-  if (typeof value === 'string') return [value];
-  if (Array.isArray(value)) return value.filter((leaf): leaf is string => typeof leaf === 'string');
-  return [];
+  const text = (leaf: unknown): string | undefined =>
+    typeof leaf === 'string' ? leaf : typeof leaf === 'number' ? String(leaf) : undefined;
+  return (Array.isArray(value) ? value : [value])
+    .map(text)
+    .filter((leaf): leaf is string => leaf !== undefined);
 }
 
 function visibleBags(context: ResolverContext | undefined): RecordedSecretValues[] {
