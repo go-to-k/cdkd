@@ -494,6 +494,28 @@ describe('a read the child does not make', () => {
     expect(w.states.get('R~C')!.outputs).toEqual({ A: 'red', B: 'blue', X: 'blue', Y: 'red' });
   });
 
+  it('an export name behind a condition over a secret reference is not judged', async () => {
+    const w = new World();
+    const secret = '{{resolve:secretsmanager:s:SecretString:short}}';
+    store.set('/x', 'X');
+    const template = {
+      Resources: {
+        C: w.nested({
+          Parameters: { P: { ...SSM_TYPED, Default: '/x' } },
+          Conditions: { Use: { 'Fn::Equals': [secret, 'q7'] } },
+          Resources: { U: topic('u') },
+          Outputs: {
+            A: { Value: 'red', Export: { Name: { 'Fn::If': ['Use', { Ref: 'P' }, 'X'] } } },
+          },
+        }),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    store.set('/x', 'Y');
+    expect(await ranBelow(() => w.deploy(template))).toEqual(['R~C']);
+    expect(w.states.get('R~C')!.outputs).toEqual({ A: 'red', Y: 'red' });
+  });
+
   it('a read behind a condition over a secret reference runs the child', async () => {
     const w = new World();
     const secret = '{{resolve:secretsmanager:s:SecretString:short}}';

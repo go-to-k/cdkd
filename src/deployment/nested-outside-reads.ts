@@ -567,7 +567,9 @@ async function outputsVerdict(
     }
     if (present !== Object.hasOwn(recorded, name)) return 'moved';
     if (!present) continue;
-    if (reads(exported)) {
+    if (reads(exported) && selectsByUnknown(exported, holds)) {
+      verdict = 'unproven';
+    } else if (reads(exported)) {
       const now = await resolve(exported);
       // Two exports may have swapped their names.
       if (
