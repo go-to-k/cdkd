@@ -93,13 +93,18 @@ let saved: StackState[];
 let atCall: Array<{ call: string; body: StackState | undefined }>;
 let refuseSave: (state: StackState) => boolean;
 
-function install(ops?: Record<string, unknown>[], resources?: StackState['resources']): void {
+function install(
+  ops?: Record<string, unknown>[],
+  resources?: StackState['resources'],
+  extra: { marker?: StackState['destroyUnsettled']; failedOperations?: Record<string, unknown>[] } = {}
+): void {
   const record: StackState = {
     version: 9,
     stackName: STACK,
     region: REGION,
     resources: resources ?? { C: rec('c-1', { Side: 'b' }), U: rec('u-1', { Tag: 'v2' }) },
     outputs: {},
+    ...(extra.marker !== undefined && { destroyUnsettled: extra.marker }),
     lastModified: 1,
   };
   const backend = {
@@ -135,6 +140,7 @@ function install(ops?: Record<string, unknown>[], resources?: StackState['resour
               previousState: rec('u-1', { Tag: 'v1' }),
             },
           ],
+          ...(extra.failedOperations !== undefined && { failedOperations: extra.failedOperations }),
         },
       ],
     }),
@@ -217,6 +223,33 @@ describe('cdkd rollback leaves a kill inside a step a record the next deploy che
     expect(del?.body?.destroyUnsettled?.inFlight).toEqual(['X']);
     expect(saved.at(-1)!.resources['X']?.physicalId).toBe('x-old');
     expect(saved.at(-1)).not.toHaveProperty('destroyUnsettled');
+  });
+
+  it('a clean rollback re-creating a resource the failed deploy deleted drops its mark (#9437)', async () => {
+    install(
+      [],
+      { L: rec('l-old', { V: 1 }), K: rec('k-1') },
+      {
+        marker: { since: Date.now(), inFlight: ['K', 'L'], by: 'deploy' },
+        failedOperations: [
+          {
+            logicalId: 'L',
+            changeType: 'UPDATE',
+            resourceType: TYPE,
+            provisionedBy: 'sdk',
+            physicalId: 'l-old',
+            previousState: rec('l-old', { V: 1 }),
+            oldDeletedBeforeCreate: true,
+          },
+        ],
+      }
+    );
+    provider.create.mockResolvedValue({ physicalId: 'l-new', attributes: {} });
+    await rollbackCommand(STACK, opts());
+    const last = saved.at(-1)!;
+    expect(last.resources['L']?.physicalId).toBe('l-new');
+    // The other suspect is no record this rollback re-created: it stays marked.
+    expect(last.destroyUnsettled).toMatchObject({ inFlight: ['K'] });
   });
 
   it('sends no revert whose keys could not be saved unsettled', async () => {

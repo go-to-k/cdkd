@@ -22,6 +22,13 @@ export interface ReplayDeleteMarks {
   settle(logicalId: string): void;
   /** Resolves once the state as it stands is saved; a throw means it was not. */
   saveNow?(): Promise<void>;
+  /** The step recorded a live resource under `logicalId`; `settleRecorded` unmarks it. */
+  recorded?(logicalId: string): void;
+  /**
+   * Once the replay is clean, as the automatic rollback's `settleRevertedReplacements` does;
+   * answers whether the marker changed, so a save is owed.
+   */
+  settleRecorded?(): boolean;
 }
 
 /** `host` is the object every save of the driver spreads `destroyUnsettled` from. */
@@ -32,10 +39,18 @@ export function replayDeleteMarks(
 ): ReplayDeleteMarks {
   const marking = new ReplacementDeleteMarking();
   marking.bind(host, save, stackName, 'rollback');
+  const recorded = new Set<string>();
   return {
     beforeDelete: (logicalId) => marking.beforeOldDelete(logicalId),
     settle: (logicalId) => marking.settle(logicalId),
     saveNow: () => save(() => undefined),
+    recorded: (logicalId) => recorded.add(logicalId),
+    settleRecorded: () => {
+      if (recorded.size === 0) return false;
+      marking.dropSuspects(recorded);
+      recorded.clear();
+      return true;
+    },
   };
 }
 
