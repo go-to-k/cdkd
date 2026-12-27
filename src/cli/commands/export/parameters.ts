@@ -27,7 +27,6 @@ import { flattenCdkdStateTreeRootFirst } from './stack-tree.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { stackNameResolverFor } from '../../../state/nested-stack-name.js';
 import { declaresNoEcho } from '../../../deployment/noecho-declared.js';
-import { coerceParameterTypedValue } from '../../../deployment/intrinsic-resolver/support.js';
 import { recordLogOnlyValue } from '../../../deployment/secret-redaction/log-only.js';
 import { type RecordedSecretValues } from '../../../deployment/secret-redaction/pairs.js';
 import {
@@ -457,37 +456,16 @@ export async function buildResolvedParametersPerStack(args: {
     // Null prototype: a `__proto__` parameter key must become an own key.
     const parentParamValues = Object.create(null) as Record<string, unknown>;
     const declaredParentParameters = parentNode.template['Parameters'];
-    const declaredOf = (key: string): { Type?: unknown; Default?: unknown } | undefined =>
+    const declaredOf = (key: string): { Type?: unknown } | undefined =>
       declaredParentParameters &&
       typeof declaredParentParameters === 'object' &&
       Object.hasOwn(declaredParentParameters, key)
         ? ((declaredParentParameters as Record<string, unknown>)[key] as
-            | { Type?: unknown; Default?: unknown }
+            | { Type?: unknown }
             | undefined)
         : undefined;
     const inheritedTexts = secretTextsByStack.get(parentStackName) ?? [];
-    const given = [...(paramsByCdkdName.get(parentStackName) ?? [])];
-    if (parentStackName !== args.rootStackName && declaredParentParameters) {
-      // A key the grandparent row does not pass takes its Default there, as the deploy bound it.
-      const skipped = new Set(intrinsicSkippedByCdkdName.get(parentStackName) ?? []);
-      const passed = new Set(given.map((p) => p.ParameterKey));
-      for (const key of Object.keys(declaredParentParameters)) {
-        const fallback = declaredOf(key)?.Default;
-        if (passed.has(key) || skipped.has(key) || fallback === undefined || fallback === null) {
-          continue;
-        }
-        const text =
-          typeof fallback === 'string' ||
-          typeof fallback === 'number' ||
-          typeof fallback === 'boolean'
-            ? String(fallback)
-            : Array.isArray(fallback)
-              ? fallback.map((item) => String(item)).join(',')
-              : undefined;
-        if (text !== undefined) given.push({ ParameterKey: key, ParameterValue: text });
-      }
-    }
-    for (const p of given) {
+    for (const p of paramsByCdkdName.get(parentStackName) ?? []) {
       if (p.ParameterKey === undefined) continue;
       const type = declaredOf(p.ParameterKey)?.Type;
       if (
@@ -495,16 +473,8 @@ export async function buildResolvedParametersPerStack(args: {
         typeof p.ParameterValue !== 'string' ||
         !childRowMentionsParameter(parentNode.template, parentLogicalId, p.ParameterKey)
       ) {
-        const listed =
-          typeof p.ParameterValue === 'string' &&
-          typeof type === 'string' &&
-          !isSsmParameterType(type) &&
-          type !== 'List<Number>'
-            ? coerceParameterTypedValue(p.ParameterValue, type)
-            : undefined;
-        parentParamValues[p.ParameterKey] = Array.isArray(listed)
-          ? listed
-          : typeof p.ParameterValue === 'string'
+        parentParamValues[p.ParameterKey] =
+          typeof p.ParameterValue === 'string'
             ? boundParameterText(p.ParameterValue)
             : p.ParameterValue;
         continue;
@@ -534,11 +504,11 @@ export async function buildResolvedParametersPerStack(args: {
       }
     }
     secretTextsByStack.set(node.cdkdName, secretTexts);
+    // Only the condition pass takes it: on the row's resolution a bag re-resolves dynamic references.
     const logMasks: RecordedSecretValues = new Map();
     for (const text of secretTexts) recordLogOnlyValue(logMasks, text);
     const parentResolverContext: ResolverContext = {
       template: parentNode.template as unknown as ResolverContext['template'],
-      recordedSecretValues: logMasks,
       resources: parentNode.state.resources,
       secretNameNeedles: stateSecretNameNeedles(parentNode.state.resources),
       secretNameSink: new Map<string, string>(),
@@ -558,6 +528,7 @@ export async function buildResolvedParametersPerStack(args: {
       logicalId: parentLogicalId,
       context: parentResolverContext,
       resolver: args.resolver,
+      logMasks,
     });
     if (conditions !== undefined) parentResolverContext.conditions = conditions;
     const { params, intrinsicSkipped } = await resolveChildImportParameters(

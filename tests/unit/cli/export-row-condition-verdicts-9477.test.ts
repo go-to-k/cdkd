@@ -349,7 +349,7 @@ describe('export decides a nested row condition as the deploy did (go-to-k/cdkd#
     });
   });
 
-  describe('round-1 review cases', () => {
+  describe('edges', () => {
     const SECRET = 'Hunter2SuperSecretValue';
 
     it('masks a NoEcho value an ancestor passes to a parameter its child declares plain', async () => {
@@ -363,21 +363,19 @@ describe('export decides a nested row condition as the deploy did (go-to-k/cdkd#
         rootParameters: [{ ParameterKey: 'Secret', ParameterValue: SECRET }],
         childTemplate: {
           Parameters: { S: { Type: 'String' } },
-          Mappings: { M: { other: { k: 'v' } } },
-          Conditions: { C: { 'Fn::Equals': [{ 'Fn::FindInMap': ['M', { Ref: 'S' }, 'k'] }, 'v'] } },
+          Conditions: { C: { 'Fn::Equals': [{ Ref: 'S' }, 'x'] } },
           Resources: {
             Grand: {
               Type: 'AWS::CloudFormation::Stack',
-              Properties: { Parameters: { X: { 'Fn::If': ['C', 'a', 'b'] }, Y: { Ref: 'S' } } },
+              Properties: { Parameters: { X: { 'Fn::If': ['C', 'a', 'b'] } } },
             },
           },
         },
         grandchild: true,
       });
-      expect(got.params).toEqual({ Y: SECRET });
-      expect(got.skipped).toEqual(['X']);
+      expect(got.params).toEqual({ X: 'b' });
       const logged = loggedText();
-      expect(logged).toContain('Failed to evaluate condition');
+      expect(logged).toContain('Resolved Ref to parameter');
       expect(logged).not.toContain(SECRET);
     });
 
@@ -435,7 +433,7 @@ describe('export decides a nested row condition as the deploy did (go-to-k/cdkd#
       expect(got.skipped).toEqual(['B']);
     });
 
-    it('a list parameter read by both the condition and the branch is the same list', async () => {
+    it('a list parameter the branch selects from is skipped, never guessed', async () => {
       const got = await exportChild({
         rootTemplate: rootWith(
           { Size: { 'Fn::If': ['IsProd', { 'Fn::Select': [1, { Ref: 'Stage' }] }, 'small'] } },
@@ -444,60 +442,8 @@ describe('export decides a nested row condition as the deploy did (go-to-k/cdkd#
         ),
         rootParameters: stage('dev, prod'),
       });
-      expect(got.params).toEqual({ Size: 'prod' });
-    });
-
-    it('a key the grandparent row does not pass is decided on its Default', async () => {
-      const got = await exportChild({
-        rootTemplate: rootWith({}),
-        rootParameters: [],
-        childTemplate: {
-          Parameters: { Stage: { Type: 'String', Default: 'prod' } },
-          Conditions: { IsProd: IS_PROD },
-          Resources: {
-            Grand: {
-              Type: 'AWS::CloudFormation::Stack',
-              Properties: { Parameters: { Size: { 'Fn::If': ['IsProd', 'large', 'small'] } } },
-            },
-          },
-        },
-        grandchild: true,
-      });
-      expect(got.params).toEqual({ Size: 'large' });
-    });
-
-    it('a key the grandparent row skipped stays undecided, whatever its Default', async () => {
-      const got = await exportChild({
-        rootTemplate: rootWith({ Stage: { 'Fn::If': ['Missing', 'prod', 'dev'] } }),
-        rootParameters: [],
-        childTemplate: {
-          Parameters: { Stage: { Type: 'String', Default: 'prod' } },
-          Conditions: { IsProd: IS_PROD },
-          Resources: {
-            Grand: {
-              Type: 'AWS::CloudFormation::Stack',
-              Properties: { Parameters: { Size: { 'Fn::If': ['IsProd', 'large', 'small'] } } },
-            },
-          },
-        },
-        grandchild: true,
-      });
+      expect(got.params).toEqual({});
       expect(got.skipped).toEqual(['Size']);
-    });
-
-    it('one refused condition leaves the others decided', async () => {
-      const got = await exportChild({
-        rootTemplate: rootWith(
-          { A: { 'Fn::If': ['IsProd', 'a', 'b'] }, B: { 'Fn::If': ['Oob', 'x', 'y'] } },
-          {
-            IsProd: IS_PROD,
-            Oob: { 'Fn::Equals': [{ 'Fn::Select': [5, ['only']] }, 'x'] },
-          }
-        ),
-        rootParameters: stage('prod'),
-      });
-      expect(got.params).toEqual({ A: 'a' });
-      expect(got.skipped).toEqual(['B']);
     });
 
     it('a Number parameter is compared as the text it was given', async () => {

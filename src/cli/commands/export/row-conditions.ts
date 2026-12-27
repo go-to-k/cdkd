@@ -6,6 +6,7 @@ import {
   type ResolverContext,
 } from '../../../deployment/intrinsic-function-resolver.js';
 import { mentionsMask } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { type RecordedSecretValues } from '../../../deployment/secret-redaction/pairs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { nullPrototypeRecord } from '../../../utils/own-keys.js';
 import { isSsmParameterType } from '../../../utils/parameter-types.js';
@@ -95,8 +96,9 @@ export async function rowConditionVerdicts(args: {
   logicalId: string;
   context: ResolverContext;
   resolver: IntrinsicFunctionResolver;
+  logMasks: RecordedSecretValues;
 }): Promise<Record<string, boolean> | undefined> {
-  const { template, logicalId, context, resolver } = args;
+  const { template, logicalId, context, resolver, logMasks } = args;
   const read = conditionsReadByRow(template, logicalId);
   if (read.size === 0) return undefined;
   const verdicts = nullPrototypeRecord<boolean>();
@@ -132,12 +134,13 @@ export async function rowConditionVerdicts(args: {
   const evaluable = [...read].filter(
     (name) => !unknown.has(name) && Object.hasOwn(definitions, name)
   );
-  const evaluate = async (names: Iterable<string>): Promise<Record<string, boolean>> => {
+  const evaluate = async (names: readonly string[]): Promise<Record<string, boolean>> => {
     const scoped = nullPrototypeRecord<unknown>();
     for (const name of names)
       if (Object.hasOwn(definitions, name)) scoped[name] = definitions[name];
     const evaluated = await resolver.evaluateConditions({
       ...context,
+      recordedSecretValues: logMasks,
       template: { ...context.template, Conditions: scoped } as ResolverContext['template'],
       parameters: bound,
       suppliedParameterTexts: supplied,
@@ -151,24 +154,14 @@ export async function rowConditionVerdicts(args: {
     return known;
   };
   if (evaluable.length === 0) return verdicts;
-  let known: Record<string, boolean> | undefined;
+  let known: Record<string, boolean>;
   try {
     known = await evaluate(evaluable);
   } catch {
-    known = undefined;
+    return verdicts;
   }
   for (const name of evaluable) {
-    if (known === undefined) {
-      // One refused condition must not hide the verdicts of the others.
-      try {
-        const alone = await evaluate(withConditionsTheyRead(definitions, [name]));
-        if (Object.hasOwn(alone, name)) verdicts[name] = alone[name]!;
-      } catch {
-        continue;
-      }
-    } else if (Object.hasOwn(known, name)) {
-      verdicts[name] = known[name]!;
-    }
+    if (Object.hasOwn(known, name)) verdicts[name] = known[name]!;
   }
   return verdicts;
 }
