@@ -38,10 +38,12 @@
                         whose delete is unproven fails and stays journaled
                         (ProveDelete, main).
 
+   A provider replacing delete-first inside its own update reports its delete
+   (run-state.ts#noteProviderOldDelete): one that failed is Replace(d) above.
    Not modelled: a delete-first replacement whose delete succeeded
-   (`oldDeletedBeforeCreate`, specs/tla/journal), and a provider that replaces
-   inside its own update delete-first, and a provider that refuses the revert
-   of a part-way write. *)
+   (`oldDeletedBeforeCreate`, specs/tla/journal; a provider's own,
+   specs/tla/in-update-replace), and a provider that refuses the revert of a
+   part-way write. *)
 
 CONSTANTS MarkUnsent, FirstOnly, ProveDelete
 

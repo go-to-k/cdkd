@@ -35,6 +35,14 @@
    carries the verdict (`JournalsInPlace`), and the rollback deletes the new
    copy first, as CloudFormation reverts the update in place.
 
+   go-to-k/cdkd#9437. A delete-first provider whose create fails after its old
+   delete journaled the failed update as an SDK update that removes nothing,
+   so its rollback read the old resource gone, called it deleted outside cdkd
+   and re-created nothing, the record naming a resource AWS no longer has. The
+   provider now reports its delete (`deleteOldFirst`), the failed op is
+   journaled with the old resource gone (`JournalsOldGone`), and both rollback
+   drivers re-create it (`FailedRollback`).
+
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/deployment/deploy-engine/update-in-place.ts
      src/deployment/deploy-engine/update-in-place/repoint-on-copy.ts
@@ -85,6 +93,13 @@
                 replay-reverse-replacement.ts#replayReverseReplacement reads the
                 new copy's record through #reversedNewCopyRecord); "re" is the
                 old configuration re-created.
+     CreateFails the provider's create of the copy fails; `update()` throws
+                (execute/provision-node.ts journals the failed op from what the
+                provider reported through update-in-place.ts's `onOldDelete`).
+     FailedRollback the rollback of that failure: a journaled gone old resource is
+                re-created (replay-failed-replaced-deleted.ts); otherwise the failed
+                op reads as an SDK update, and the gone resource as deleted outside
+                cdkd, so nothing is re-created.
 
    ASSUMPTIONS: a kill between the copy's create and the hook's save is the
    window every create has (no record yet names what it made) and is not
@@ -101,7 +116,7 @@
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Repoint, Retain, KeepOnRetain, DeleteFirst, CreateFirstOnRetain,
-          RecordRetain, JournalsInPlace
+          RecordRetain, JournalsInPlace, JournalsOldGone
 
 \* What the next deploy leaves to the user: the Retain survivor, never recorded.
 Kept == IF Retain THEN {"old"} ELSE {}
@@ -183,7 +198,23 @@ Rollback ==
        ELSE /\ aws' = (aws \ {"copy"}) \cup {"re"} /\ rec' = "re" /\ UNCHANGED collided
   /\ listed' = {} /\ marked' = FALSE /\ pc' = "rolledback"
 
+\* The copy's create fails: nothing is made, and `update()` throws.
+CreateFails ==
+  /\ pc = "create"
+  /\ pc' = "failed"
+  /\ UNCHANGED <<aws, rec, listed, marked, collided>>
+
+\* The rollback of the failed update, the record still on the old resource.
+FailedRollback ==
+  /\ pc = "failed"
+  /\ IF rec \notin aws /\ JournalsOldGone
+       THEN /\ aws' = aws \cup {"re"} /\ rec' = "re"
+       ELSE UNCHANGED <<aws, rec>>
+  /\ listed' = {} /\ marked' = FALSE /\ pc' = "failrolledback"
+  /\ UNCHANGED collided
+
 Next == PreDelete \/ Refuse \/ Create \/ Hook \/ Delete \/ Save \/ Kill \/ Deploy \/ Rollback
+        \/ CreateFails \/ FailedRollback
 
 Spec == Init /\ [][Next]_vars
 
@@ -191,7 +222,7 @@ TypeOK ==
   /\ aws \subseteq Copies /\ rec \in Copies \cup {"none"} /\ listed \subseteq Copies
   /\ marked \in BOOLEAN /\ collided \in BOOLEAN
   /\ pc \in {"predelete", "refused", "create", "hook", "delete", "save", "returned", "done",
-             "killed", "deployed", "rolledback"}
+             "killed", "deployed", "rolledback", "failed", "failrolledback"}
 
 \* After the next deploy, the record names every live copy but a Retain survivor, and nothing
 \* collided.
@@ -202,5 +233,8 @@ RetainKeepsOld == Retain => "old" \in aws
 
 \* A rollback of an in-place re-create leaves the old configuration alone, recorded (#9425).
 RollbackReverts == pc = "rolledback" => (~collided /\ aws = {rec} /\ rec = "re")
+
+\* A rollback of a failed re-create leaves the record on a live resource (#9437).
+FailedRollbackRestores == pc = "failrolledback" => rec \in aws
 
 =============================================================================

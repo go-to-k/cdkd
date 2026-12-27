@@ -32,6 +32,7 @@ import { readSubscriptionAbsence } from './sns-subscription/absence.js';
 import { childLeftToInlineParent } from '../inline-parent-child-delete.js';
 import { SNS_SUBSCRIPTION_READBACK_KEYS } from './sns-subscription/readback-keys.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
+import { answeredOnFirstAttempt, deleteOldFirst } from '../old-delete-first.js';
 import type {
   CreateContext,
   UpdateContext,
@@ -439,9 +440,16 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       let deleteResult: void | ResourceDeleteResult = undefined;
       let deleteThrew = false;
       try {
-        deleteResult = await this.delete(logicalId, physicalId, resourceType, undefined, {
-          expectedRegion: context?.expectedRegion,
-          ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
+        deleteResult = await deleteOldFirst(context, (reporting) => {
+          // The plan's read already found the subscription gone: no later answer can undo that.
+          const absent = plan.old === 'absent';
+          if (absent) reporting.onNothingRemoved?.();
+          return this.delete(logicalId, physicalId, resourceType, undefined, {
+            ...reporting,
+            ...(absent && { onMayHaveRemoved: undefined }),
+            expectedRegion: context?.expectedRegion,
+            ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
+          });
         });
       } catch (error) {
         deleteThrew = true;
@@ -508,6 +516,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
 
     if (physicalId === 'PendingConfirmation' || physicalId === 'pending confirmation') {
       this.logPendingConfirmationSkip(logicalId, physicalId);
+      context?.onNothingRemoved?.();
       return;
     }
 
@@ -522,6 +531,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
           safeMsg`SNS subscription ${logicalId}: ${mask(physicalId)} is also held by ${holder[0]} of this stack, so it was left in place`
         )
       );
+      context?.onNothingRemoved?.();
       return;
     }
     const handedOver = await childLeftToInlineParent(
@@ -558,6 +568,8 @@ export class SNSSubscriptionProvider implements ResourceProvider {
         this.logger.debug(
           mask(`Subscription ${mask(physicalId)} does not exist, skipping deletion`)
         );
+        if (answeredOnFirstAttempt(error)) context?.onNothingRemoved?.();
+        else context?.onMayHaveRemoved?.();
         return;
       }
 
@@ -565,6 +577,7 @@ export class SNSSubscriptionProvider implements ResourceProvider {
       // proves the region, so no region check.
       if (isPendingConfirmationError(error)) {
         this.logPendingConfirmationSkip(logicalId, mask(physicalId));
+        context?.onNothingRemoved?.();
         return;
       }
 

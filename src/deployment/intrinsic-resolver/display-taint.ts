@@ -9,6 +9,7 @@ import {
 import { literalTextHoldsSubFloorSecret } from '../secret-redaction/positions.js';
 import { readsNoEchoSource } from '../secret-redaction/noecho-leaves.js';
 import { holdsCutOrComputation, noteSecretCut } from '../secret-redaction/holds-split.js';
+import { cutParametersInScope } from '../secret-redaction/cut-parameter-scope.js';
 import { declaresNoEcho } from '../noecho-declared.js';
 import { boundPrintingBags } from '../resource-secrets-scope.js';
 import {
@@ -52,7 +53,10 @@ export function parameterDisplayTainted(
 ): boolean {
   const inherited = context?.inheritedSecrets;
   // By name, before the value: a coerced `Number` holds no text.
-  if (inherited !== undefined && cutSecretParameters.get(inherited)?.has(name) === true) {
+  if (
+    (inherited !== undefined && cutSecretParameters.get(inherited)?.has(name) === true) ||
+    cutParametersInScope().has(name)
+  ) {
     return true;
   }
   const leaves = stringLeaves(value);
@@ -90,21 +94,23 @@ const namesByTemplate = new WeakMap<CloudFormationTemplate, Map<string, Readonly
 export function displayTaintedNames(context: ResolverContext | undefined): ReadonlySet<string> {
   const template = context?.template;
   if (context === undefined || template === undefined) return EMPTY;
-  // Memo holds only while the parameter bag, bound bags and every visible bag's size are unchanged
-  // (bags grow during a pass).
+  // Memo holds only while the parameter bag, bound bags, the cut scope and every visible bag's size
+  // are unchanged (bags grow during a pass).
   const bound = boundPrintingBags();
+  const cut = cutParametersInScope();
   const signature = bagsSignature(context);
   const memo = namesByContext.get(context);
   if (
     memo !== undefined &&
     memo.parameters === context.parameters &&
     memo.bound === bound &&
+    memo.cut === cut &&
     memo.signature === signature
   ) {
     return memo.names;
   }
   const names = computeTaintedNames(context, template);
-  namesByContext.set(context, { parameters: context.parameters, bound, signature, names });
+  namesByContext.set(context, { parameters: context.parameters, bound, cut, signature, names });
   return names;
 }
 
@@ -113,6 +119,7 @@ const namesByContext = new WeakMap<
   {
     parameters: ResolverContext['parameters'];
     bound: readonly RecordedSecretValues[];
+    cut: ReadonlySet<string>;
     signature: string;
     names: ReadonlySet<string>;
   }

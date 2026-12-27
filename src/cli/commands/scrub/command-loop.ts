@@ -40,6 +40,10 @@ import {
 import { reportScrubOutcome } from './command-report.js';
 import { type ConsumerRecord, readConsumerRecords } from './outputs.js';
 import { scrubStack } from './stack.js';
+import {
+  handedOnCutParameters,
+  withCutParameters,
+} from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 
 interface ScrubTargetsInput {
   options: ScrubOptions;
@@ -176,17 +180,21 @@ export async function runScrubTargets({
     try {
       const { stack, nestedChild } = item.load();
       scrubbedStack = stack;
-      scrubbed = await scrubStack(stack, stackRegion, stateBackend, lockManager, {
-        dryRun: options.dryRun ?? false,
-        purgeHistory: options.purgeHistory ?? false,
-        maskUnpositioned: options.maskUnpositioned ?? false,
-        roleArn: options.roleArn,
-        logger,
-        appStacks: allStacks,
-        ...(nestedChild && { nestedChild }),
-        readConsumerRecords: loadConsumerRecords,
-        refusalRecovery,
-      });
+      scrubbed = await withCutParameters(
+        handedOnCutParameters(nestedChild?.input?.inheritedSecrets),
+        () =>
+          scrubStack(stack, stackRegion, stateBackend, lockManager, {
+            dryRun: options.dryRun ?? false,
+            purgeHistory: options.purgeHistory ?? false,
+            maskUnpositioned: options.maskUnpositioned ?? false,
+            roleArn: options.roleArn,
+            logger,
+            appStacks: allStacks,
+            ...(nestedChild && { nestedChild }),
+            readConsumerRecords: loadConsumerRecords,
+            refusalRecovery,
+          })
+      );
     } catch (err) {
       // Printing the cause chain is safe only because `scrubStack` masks every escaping error;
       // this loop cannot mask.

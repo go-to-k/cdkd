@@ -9,6 +9,8 @@ import type { ProducerLookup } from '../../../deployment/intrinsic-resolver/cdk-
 import {
   dynamicReferenceTokens,
   hasMaskableValues,
+  printingCorpusOf,
+  recordLogOnlyValue,
   type RecordedSecretValues,
   readsNoEchoSource,
 } from '../../../deployment/secret-redaction.js';
@@ -17,6 +19,7 @@ import {
   secretNamePrintingBags,
   stateSecretNameNeedles,
 } from '../../../deployment/secret-name-needles.js';
+import { declaresNoEcho } from '../../../deployment/noecho-declared.js';
 import { holdsMaskLeaf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -152,6 +155,7 @@ export async function resolveChildStackParameters(
     parentState,
     stateRecordReader(stateBackend, region)
   );
+  const noEchoPrinting = noEchoPrintingBag(parentTemplate, parentParameters, printingSecrets);
   const resolved: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(rawParams as Record<string, unknown>)) {
     if (trust === undefined || !rowValueTrusted(value, parentState, parentConditions, trust)) {
@@ -180,6 +184,7 @@ export async function resolveChildStackParameters(
         // Secret dynamic references stay unresolved, or the diff prints plaintext; child state
         // also stores the expressions.
         skipDynamicReferences: true,
+        ...(noEchoPrinting && { printingSecrets: noEchoPrinting }),
         ...(asEarlier && { keepHeldText: 'as-sent' as const }),
         skippedSecretReferences,
         ...(inheritedStandIns && { secretStandInTokens: inheritedStandIns }),
@@ -219,6 +224,35 @@ export async function resolveChildStackParameters(
     }
   }
   return resolved;
+}
+
+/**
+ * Print-only: the values the row's `NoEcho` parameters hold, and the secrets this stack inherited,
+ * so a piece cut from one is masked.
+ */
+function noEchoPrintingBag(
+  template: CloudFormationTemplate,
+  parameters: Record<string, unknown> | undefined,
+  inherited: RecordedSecretValues | undefined
+): RecordedSecretValues | undefined {
+  const bag: RecordedSecretValues = new Map();
+  for (const plaintext of inherited === undefined ? [] : printingCorpusOf(inherited).keys()) {
+    if (plaintext !== '') recordLogOnlyValue(bag, plaintext);
+  }
+  for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
+    if (
+      !declaresNoEcho(definition) ||
+      parameters === undefined ||
+      !Object.hasOwn(parameters, name)
+    ) {
+      continue;
+    }
+    const value = parameters[name];
+    for (const text of Array.isArray(value) ? value : [value]) {
+      if (typeof text === 'string' && text !== '') recordLogOnlyValue(bag, text);
+    }
+  }
+  return hasMaskableValues(bag) ? bag : undefined;
 }
 
 export function recordedTemplateResources(

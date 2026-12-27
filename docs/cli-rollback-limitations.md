@@ -205,8 +205,10 @@ is kept. Delete the new resource yourself, or remove
   first.** The automatic rollback and `cdkd rollback` (with or without
   `--revert-failed`) re-create the old one from its recorded properties, under
   the same name, whichever order or flag deleted it (`--replace` for a custom
-  name, `--recreate-via-cc-api`, `--recreate-via-sdk-provider`, or the fallback
-  for an update the type cannot apply), for any type. Its data does not come
+  name, `--recreate-via-cc-api`, `--recreate-via-sdk-provider`, the fallback
+  for an update the type cannot apply, or a provider re-creating the resource
+  inside its own update: an `AWS::SNS::Subscription`, `AWS::EC2::Route` or
+  `AWS::EC2::SecurityGroupIngress`), for any type. Its data does not come
   back; a final snapshot taken at the delete stays where it was, for you to
   restore. While the new copy it left is still there, the rollback does not
   re-create the old one: a copy whose delete failed is retried with it on the

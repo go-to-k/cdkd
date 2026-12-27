@@ -22,6 +22,10 @@ import {
   passedNoEchoParametersOf,
   physicalNameCopiesOf,
 } from '../../../deployment/secret-redaction.js';
+import {
+  handedOnCutParameters,
+  withCutParameters,
+} from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 import { earlierOptionsOf } from '../../../deployment/deploy-engine/earlier-run.js';
 import { passedHeldTextsOf } from '../../../deployment/held-noecho-references.js';
 import {
@@ -108,7 +112,11 @@ export async function runChildDeploy(
   };
 
   const outcome = await withChildJournalProbe(childStackName, () =>
-    withNestedStackContext(childCtx, () => childEngine.deploy(childStackName, childTemplate))
+    withNestedStackContext(childCtx, () =>
+      withCutParameters(handedOnCutParameters(inheritedSecrets), () =>
+        childEngine.deploy(childStackName, childTemplate)
+      )
+    )
   );
   if ('error' in outcome) throw markStackBoundary(outcome.error, outcome.leftNothing);
   const childResult = outcome.result;

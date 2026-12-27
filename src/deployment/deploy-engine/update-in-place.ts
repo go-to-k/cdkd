@@ -447,6 +447,7 @@ export async function updateInPlace(
                 }
                 engine.replacementRun.noteOldDeleteSent(logicalId);
               },
+              onOldDelete: (event) => engine.replacementRun.noteProviderOldDelete(logicalId, event),
               ...(retainOld && { retainOldOnReplace: true }),
               recordedAttributes: currentResource.attributes,
               recordedCreateOnlyDrops: currentResource.acceptedCreateOnlyDrops,
@@ -487,6 +488,7 @@ export async function updateInPlace(
       undefined,
       resourceType
     );
+    engine.replacementRun.settleProviderOldDelete(logicalId, result);
     if (result.sentNothing === true) engine.replacementRun.updatesThatSentNothing.add(logicalId);
     engine.unsettledMarks.delete(logicalId);
     engine.replacementRun.acceptedWrites.delete(logicalId);

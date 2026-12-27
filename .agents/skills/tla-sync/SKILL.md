@@ -51,7 +51,8 @@ against the code paths their harnesses drive; this review covers the rest.
    irrelevant to its model's abstraction (say why, one line each). Otherwise
    FAIL with the list; fix and re-run from step 1.
 5. **On PASS only**: `mise exec -- markgate set tla-sync` from this worktree,
-   and put the per-file verdicts in the PR body under "TLA+ sync".
+   and put a verdict line for EVERY file step 1 lists at that sha in the PR
+   body under "TLA+ sync" (#9453).
 
 Never set the marker to get past the hook. A file that is in scope but
 unrelated to every model is removed from both the model's "Cited files" block
