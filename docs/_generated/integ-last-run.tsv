@@ -741,7 +741,7 @@ sqs-fifo-unnamed	2026-11-29T12:56:49Z	PASS	63	verify.sh	rc ok, orph clean; #7208
 ssm-document-replace	2026-12-23T07:26:49Z	PASS	186	verify.sh	#8987 e0562e542 us-east-1; rc ok, orph clean
 ssm-generated-name-grant	2026-12-04T19:47:19Z	PASS	150	verify.sh	rc ok, orph clean (PR #7696)
 ssm-secure-dynamic-ref	2026-11-29T20:15:47Z	PASS	185	verify.sh	#7330 2e217ae71 rc ok, orph clean
-ssm-typed-parameter-not-found	2026-12-27T08:51:08Z	PASS	309	verify.sh	PR 9472 at 6691cea9b: rc ok, orph clean, us-west-2 own bucket; Phase 1c per-arm (#9289), Phase 2d supplied key; pre-fix RED at Phase 2d
+ssm-typed-parameter-not-found	2026-12-27T11:01:39Z	PASS	331	verify.sh	PR 9486 at 822c92dd0: rc ok, orph clean, us-west-2 own bucket; Phases 2d-2f; pre-fix RED at Phase 2d
 stack-copy-create-tokens	2026-12-24T17:49:11Z	PASS	1863	verify.sh	us-east-1, own bucket, PR #9156, Phase 5c red with the fix reverted; rc ok, orph clean
 stack-id-uuid	2026-11-29T12:51:56Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 stack-lock-renewal	2026-12-23T14:25:31Z	PASS	271	verify.sh	#9026 us-east-1; rc 0, orph clean
