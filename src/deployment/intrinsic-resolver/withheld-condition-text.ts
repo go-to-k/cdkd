@@ -234,13 +234,18 @@ async function computedIndex(
     return undefined;
   }
   computedIndexReads.add(reads);
-  if (isPublicIndexText(index, context) && isPublicIndexText(from, context)) {
-    const value = await resolver.resolveValue(index, context);
-    const readable =
-      typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
-    return readable ? cfnIndexOfText(String(value)) : undefined;
+  const publicText = isPublicIndexText(index, context) && isPublicIndexText(from, context);
+  let value: unknown;
+  try {
+    value = await resolver.resolveValue(index, publicText ? context : boundValueScope(context));
+  } catch {
+    // The ordinary resolution raises it, after what main resolves first.
+    throw new Abort();
   }
-  return selectIndexPosition(await resolver.resolveValue(index, boundValueScope(context)));
+  if (!publicText) return selectIndexPosition(value);
+  const readable =
+    typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
+  return readable ? cfnIndexOfText(String(value)) : undefined;
 }
 
 async function ref(

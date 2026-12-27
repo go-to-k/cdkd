@@ -246,6 +246,21 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (arm, definition, ext
     expect(verdicts).toEqual({ Hit: true, HitRight: true, Miss: false, MissRight: false });
   });
 
+  it('a refusal at a computed index waits for the one main raises first', async () => {
+    const outOfRange = { 'Fn::Select': [{ Ref: 'P' }, [GIVEN, GIVEN]] };
+    const missed = { 'Fn::Select': [{ 'Fn::FindInMap': ['At', { Ref: 'I' }, 'I'] }, ['0', { Ref: 'S' }]] };
+    const error = await evaluate(
+      definition,
+      { C: { 'Fn::Equals': [outOfRange, missed] } },
+      extra,
+      { S: '00', T: BOUND, P: GIVEN, I: '01' }
+    ).then(
+      () => undefined,
+      (thrown: Error) => thrown
+    );
+    expect(error?.name).toBe('SelectOutOfBoundsRefusalError');
+  });
+
   it('a List<Number> member at a computed index keeps its spelling beside a bare Ref of S', async () => {
     const member = { 'Fn::Select': [{ Ref: 'I' }, { Ref: 'L' }] };
     const { verdicts } = await evaluate(
