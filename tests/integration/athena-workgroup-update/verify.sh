@@ -185,8 +185,16 @@ AFTER_EFFECTIVE=$(wg_field 'Configuration.EngineVersion.EffectiveEngineVersion')
   exit 1
 }
 [ "$(wg_field 'CreationTime')" = "${CREATED}" ] || { echo "FAIL: Phase 2b: the workgroup was replaced (CreationTime changed)" >&2; exit 1; }
+SHORT_PIN="q7z"
+[ "$(wg_field 'Description')" = "${SHORT_PIN}" ] || { echo "FAIL: Phase 2b: premise: the NoEcho Pin did not reach Description on AWS" >&2; exit 1; }
+P2B_ATTRS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '.resources.WorkGroup.attributes')"
+[ "$(jq -r '.Description // "<absent>"' <<<"${P2B_ATTRS}")" = "***" ] || { echo "FAIL: Phase 2b: the recorded Description attribute is not masked" >&2; exit 1; }
+P2B_CREATED="$(jq -r '.CreationTime // "<absent>" | tostring' <<<"${P2B_ATTRS}")"
+case "${P2B_CREATED}" in
+  "***" | "<absent>") echo "FAIL: Phase 2b: the CreationTime attribute, which the template does not send, is '${P2B_CREATED}'" >&2; exit 1 ;;
+esac
 rm -f "${P2B_LOG}"
-echo "    OK: updated in place from the snapshot, EngineVersion intact"
+echo "    OK: updated in place from the snapshot, EngineVersion intact, the short NoEcho value masked"
 
 echo "==> Phase 3: UPDATE (the template declares EngineVersion)"
 CDKD_TEST_UPDATE=true CDKD_TEST_ENGINE=declare \

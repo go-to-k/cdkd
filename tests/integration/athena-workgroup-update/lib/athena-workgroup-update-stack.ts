@@ -23,14 +23,20 @@ export class AthenaWorkgroupUpdateStack extends cdk.Stack {
       autoDeleteObjects: true,
     });
 
+    // Too short for cdkd to find by its value. Must match SHORT_PIN in verify.sh.
+    const pin = cutoffBump
+      ? new cdk.CfnParameter(this, 'Pin', { type: 'String', noEcho: true, default: 'q7z' })
+      : undefined;
+
     const workGroup = new athena.CfnWorkGroup(this, 'WorkGroup', {
       name: `${this.stackName}-wg`,
       description:
-        process.env.CDKD_TEST_DESC_BUMP === 'true'
+        pin?.valueAsString ??
+        (process.env.CDKD_TEST_DESC_BUMP === 'true'
           ? 'cdkd athena workgroup update (description only)'
           : updated
             ? 'cdkd athena workgroup update (updated)'
-            : 'cdkd athena workgroup update (base)',
+            : 'cdkd athena workgroup update (base)'),
       recursiveDeleteOption: true,
       workGroupConfiguration: {
         enforceWorkGroupConfiguration: !updated,
