@@ -134,10 +134,8 @@ credentials, a container's environment), pass it the way users do: a
 `NoEcho` parameter, or a `{{resolve:secretsmanager:...}}` /
 `{{resolve:ssm-secure:...}}` reference to a secret this run creates under the
 `CdkdBughunt${RUN}` name with a made-up value (never an existing secret; delete
-it in §5). Use the value whole and, where the pattern does, in another form
-(`Fn::Join`, `Fn::Base64`; `Fn::Split` only over a `NoEcho` value, since
-CloudFormation cannot split a `{{resolve:...}}` one), and search for every
-form. Search every output the run produces (deploy, diff, drift, events,
+it in §5). Use the value whole and, where a real app would, in another form,
+and search for every form. Search every output the run produces (deploy, diff, drift, events,
 `state show`, `export`, `local`, `--verbose`, error and refusal messages) and
 every state-bucket object the run wrote, in all versions: state, rollback
 journal, exports index, orphans, `deployments/*.jsonl`. A hit is a
@@ -187,31 +185,15 @@ report it, never destroy or delete it.
 
 ### 6. On a confirmed bug: file an issue, then fix it — with a unit test
 
-**A bug is confirmed only after three questions; one "no" and it is not
-filed** (#9185; the policy is
+**A finding, an exposure included, is a bug only if all three hold** (policy:
 [What cdkd does not address](../../../docs/cloudformation-compatibility.md#what-cdkd-does-not-address)):
-1. Does CloudFormation deploy the same template? Deploy it there and put the
-   result in the issue; a run over fake clients does not answer this. For a
-   failed deploy or a rollback, ask it of the template without the failure
-   you injected.
-2. Would a real app do this? Name the reason someone writes it. A combination
-   invented to reach a code path is not one.
-3. For an exposure: is it still a secret where cdkd took it from? A name, or a
-   value read back from a place the console shows in the clear, is not. One
-   the template passes by reference or `NoEcho` is, wherever else it is used.
+1. CloudFormation deploys the same template, measured on AWS (for a failed
+   deploy or a rollback, the template without the injected failure).
+2. A real app has a reason to be written that way, with a realistic value.
+3. For an exposure, the value is still a secret where cdkd took it from, and
+   the place it landed has readers who should not see it.
 
-**An exposure must pass all three, not only the third.** "The mask was missed"
-is not enough. Not an exposure:
-- by 1: a piece cut out of a `{{resolve:...}}` reference;
-- by 2: a secret no one has (one to three characters, or equal to a public word
-  of the template), and one cut, joined, encoded or passed through stacks only
-  to see whether the mask follows. Splitting assumes the app knows the secret's
-  format: say why it does;
-- by 3: a queue named after a secret, a copy of a `String` SSM parameter.
-
-The issue names the app, a realistic value, and who can read the secret now
-who could not before: count everyone who can read the place it landed (the
-state bucket and its old versions, a CI log), not only the operator.
+The issue states the answer to each.
 
 **Always file a GitHub issue for every confirmed bug**, even when fixing it in
 the same session, and close it from the PR (`Closes #<n>`). The body carries
