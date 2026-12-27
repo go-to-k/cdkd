@@ -4,6 +4,7 @@ import { crossStackTaintOf, markCrossStackReadTainted } from './display-taint.js
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import { cfnStackNameOfStackId, describeAvailableOutputs } from './cfn-fallback.js';
 import { displayLeaf, displayMaskedIdent, logOperand } from './masking-display.js';
+import { resolveLookupOperand, taintComputedResult } from './computed-taint.js';
 import { logTextOfLeaf, regionLogText } from './masking.js';
 import { getCrossAccountStackState, getSameAccountStackState } from './stack-state.js';
 import { reresolveCrossStackValue } from './cross-stack.js';
@@ -96,8 +97,14 @@ export async function resolveGetStackOutput(
 
   let region = resolver.resolverRegion;
   let loggedRegionText = logTextOfLeaf(resolver, region, context);
+  let regionMasked = false;
   if ('Region' in args && args['Region'] !== undefined && args['Region'] !== null) {
-    const resolvedRegion = await resolver.resolveValue(args['Region'], context);
+    const { value: resolvedRegion, masked } = await resolveLookupOperand(
+      resolver,
+      args['Region'],
+      context
+    );
+    regionMasked = masked;
     if (typeof resolvedRegion !== 'string' || resolvedRegion === '') {
       throw markNonRetryable(
         new Error(
@@ -113,14 +120,15 @@ export async function resolveGetStackOutput(
       throw markNonRetryable(
         new Error(
           // allow-raw-region-compare: a mask test (did the log text alter this value?), not a region equality.
-          `Fn::GetStackOutput: ${logOperand(resolver, logTextOfLeaf(resolver, resolvedRegion, context) !== resolvedRegion ? SECRET_MASK : resolvedRegion, context, { render: (text) => displayMaskedIdent(resolver, text, context, 64) })} is not a ` +
+          `Fn::GetStackOutput: ${logOperand(resolver, masked || logTextOfLeaf(resolver, resolvedRegion, context) !== resolvedRegion ? SECRET_MASK : resolvedRegion, context, { render: (text) => displayMaskedIdent(resolver, text, context, 64) })} is not a ` +
             `valid AWS region name. The region selects both the AWS endpoint and the state-file ` +
             `key, so cdkd will not use it.`
         )
       );
     }
     region = requestedRegion;
-    loggedRegionText = regionLogText(resolver, resolvedRegion, context);
+    const regionText = regionLogText(resolver, resolvedRegion, context);
+    loggedRegionText = masked && regionText === requestedRegion ? SECRET_MASK : regionText;
   }
 
   let roleArn: string | undefined;
@@ -185,6 +193,9 @@ export async function resolveGetStackOutput(
     render: (text) => displayMaskedIdent(resolver, text, context),
   });
   const loggedRegion = logOperand(resolver, loggedRegionText, context, { render: 'plain' });
+  const plainStackName = logOperand(resolver, stackName, context, { render: 'plain' });
+  // Rendered before the taint: the region selects which producer record is read.
+  taintComputedResult([regionMasked]);
   const shownRoleArn = roleArn
     ? displayIdent(roleArn, { maxCodePoints: ROLE_ARN_MAX_CODE_POINTS })
     : '';
@@ -297,7 +308,7 @@ export async function resolveGetStackOutput(
       resolver,
       refuseCdkRead && isLookupRoleDenial(error) ? refuseCdkRead(error) : error,
       [
-        [stackName, logOperand(resolver, stackName, context, { render: 'plain' })],
+        [stackName, plainStackName],
         [region, loggedRegion],
       ],
       context

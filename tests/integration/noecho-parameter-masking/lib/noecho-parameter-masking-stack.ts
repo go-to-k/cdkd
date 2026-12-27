@@ -7,7 +7,7 @@ import { Construct } from 'constructs';
 
 /**
  * covers: AWS::SSM::Parameter, AWS::SNS::Topic, AWS::CloudFormation::Stack,
- * AWS::ElastiCache::ReplicationGroup
+ * AWS::ElastiCache::ReplicationGroup, AWS::SQS::Queue
  */
 class SplitChild extends cdk.NestedStack {
   constructor(scope: Construct, id: string, props: cdk.NestedStackProps) {
@@ -263,6 +263,25 @@ export class NoechoParameterMaskingStack extends cdk.Stack {
             },
           ],
         }),
+      ]),
+    });
+    // go-to-k/cdkd#9473: a Fn::GetAtt attribute named by a NoEcho value; CloudFormation accepts
+    // only a Ref there.
+    const attrPick = new cdk.CfnParameter(this, 'NoEchoAttrPick', {
+      type: 'String',
+      noEcho: true,
+      default: process.env['CDKD_TEST_NOECHO_ATTR_PICK'] ?? 'QueueName',
+    });
+    const attrQueue = new sqs.CfnQueue(this, 'NoEchoAttrQueue', {
+      queueName: `cdkd-test-noecho-attrpick-${account}`,
+    });
+    attrQueue.overrideLogicalId('NoEchoAttrQueue');
+    new ssm.CfnParameter(this, 'NoEchoAttrConsumer', {
+      name: `cdkd-test-noecho-attrconsumer-${account}`,
+      type: 'String',
+      value: cdk.Fn.join('+', [
+        cdk.Token.asString(cdk.Fn.getAtt('NoEchoAttrQueue', attrPick.valueAsString)),
+        'z',
       ]),
     });
     new SplitChild(this, 'SplitChild', {

@@ -352,7 +352,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "the output of `maskSecretsInText`, not a record: a hit skips a needle that is only the mask",
   },
-  "src/deployment/intrinsic-resolver/getatt.ts#resolveGetAtt#carriesSecretMask(flatValue)": {
+  "src/deployment/intrinsic-resolver/getatt.ts#resolveNamedGetAtt#carriesSecretMask(flatValue)": {
     count: 1,
     why: "a nested output already holding a reference: the mask only picks the route, so it needs the marker KIND, which `recordedSecrecyOf` merges (go-to-k/cdkd#4847)",
   },

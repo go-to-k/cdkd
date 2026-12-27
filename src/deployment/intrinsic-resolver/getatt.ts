@@ -6,7 +6,7 @@ import {
   logRender,
   maskValueLeaves,
 } from './masking-display.js';
-import { outputNameLogText } from './masking.js';
+import { logTextOfLeaf, outputNameLogText } from './masking.js';
 import type { ResourceState } from '../../types/state.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { IntrinsicResolutionRefusalError } from '../../utils/error-handler.js';
@@ -29,10 +29,13 @@ import {
 } from './support.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import {
+  SECRET_MASK,
   carriesSecretMask,
   crossStackSourceKey,
   splitGetAttStringForm,
 } from '../secret-redaction.js';
+import { resolveLookupOperand, taintComputedResult } from './computed-taint.js';
+import { withMaskedLookupName } from './display-taint.js';
 import { type StaleAttributeHealOutcome } from '../stale-attribute-heal.js';
 import { NOT_CONSTRUCTED, constructAttributeForCoreTypes } from './getatt-construct-core.js';
 import { HOSTED_ZONE_CHANGE_HISTORY_ATTRIBUTE } from '../../provisioning/providers/route53/change-history.js';
@@ -112,17 +115,38 @@ export async function resolveGetAtt(
     // before any string operation.
     const [rawLogicalId, rawAttributeName] = getAtt;
     logicalId = rawLogicalId;
-    const resolved = await resolver.resolveValue(rawAttributeName, context);
+    const { value: resolved, masked } = await resolveLookupOperand(
+      resolver,
+      rawAttributeName,
+      context
+    );
     // A Number parameter is a string to CloudFormation wherever it is referenced.
     const resolvedAttributeName = typeof resolved === 'number' ? String(resolved) : resolved;
+    // The attribute a secret names is a lookup from it: what it reads prints nowhere either.
+    taintComputedResult([masked]);
     if (typeof resolvedAttributeName !== 'string') {
+      const shown = masked
+        ? SECRET_MASK
+        : logOperand(
+            resolver,
+            stringifyValue(maskValueLeaves(resolver, resolvedAttributeName, context)),
+            context,
+            { render: String }
+          );
       throw markNonRetryable(
         new Error(
-          `Fn::GetAtt attribute name for ${displayMasked(resolver, logicalId, context)} must resolve to a string, got ${typeof resolvedAttributeName}: ${logOperand(resolver, stringifyValue(maskValueLeaves(resolver, resolvedAttributeName, context)), context, { render: String })}`
+          `Fn::GetAtt attribute name for ${displayMasked(resolver, logicalId, context)} must resolve to a string, got ${typeof resolvedAttributeName}: ${shown}`
         )
       );
     }
     attributeName = resolvedAttributeName;
+    if (masked) {
+      const name = attributeName;
+      const twin = logTextOfLeaf(resolver, name, context);
+      return await withMaskedLookupName(name, twin === name ? SECRET_MASK : twin, () =>
+        resolveNamedGetAtt(resolver, getAtt, logicalId, name, context)
+      );
+    }
   } else {
     const split = splitGetAttStringForm(getAtt);
     if (split === undefined) {
@@ -137,7 +161,16 @@ export async function resolveGetAtt(
     logicalId = split.logicalId;
     attributeName = split.attributeName;
   }
+  return await resolveNamedGetAtt(resolver, getAtt, logicalId, attributeName, context);
+}
 
+async function resolveNamedGetAtt(
+  resolver: IntrinsicFunctionResolver,
+  getAtt: [string, unknown] | string,
+  logicalId: string,
+  attributeName: string,
+  context: ResolverContext
+): Promise<unknown> {
   const resource = lookupResourceRecord(resolver, logicalId, 'Fn::GetAtt', context);
   if (!resource) {
     // `cdkd scrub` matches this message by regex (abandoned-scan.ts); keep the wording in sync.

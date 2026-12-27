@@ -85,6 +85,11 @@ export CDKD_TEST_NOECHO_LOOKUP_KEY="${LOOKUP_KEY}"
 COUNT_TOKEN="07-23"
 export CDKD_TEST_NOECHO_COUNT_TOKEN="${COUNT_TOKEN}"
 LOOKUP_NAME="cdkd-test-noecho-lookup-${ACCOUNT_ID}"
+# A Fn::GetAtt attribute named by a NoEcho value (go-to-k/cdkd#9473).
+ATTR_PICK="QueueName"
+export CDKD_TEST_NOECHO_ATTR_PICK="${ATTR_PICK}"
+ATTR_QUEUE_NAME="cdkd-test-noecho-attrpick-${ACCOUNT_ID}"
+ATTR_CONSUMER_NAME="cdkd-test-noecho-attrconsumer-${ACCOUNT_ID}"
 # Three characters on purpose: under the 4-character containment floor, so only the positional
 # refusal catches it.
 SHORT_TOKEN="q$(od -An -N1 -tx1 /dev/urandom | tr -d ' \n')"
@@ -247,7 +252,12 @@ cleanup() {
   fi
   aws ssm delete-parameters --names "${CONSUMER_NAME}" "${STRING_CONSUMER_NAME}" "${REJECT_NAME}" "${SPLIT_NAME}" "${SPLIT_CHILD_NAME}" "${CHAR_CHILD_NAME}" "${CHAR_GRAND_NAME}" "${CHAR_GRAND_CUT_NAME}" "${CHAR_GATED_NAME}" "${LOOKUP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   # DeleteParameters takes at most 10 names.
-  aws ssm delete-parameters --names "${EMBED_CHILD_NAME}" "${GRAND_EMBED_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  aws ssm delete-parameters --names "${EMBED_CHILD_NAME}" "${GRAND_EMBED_NAME}" "${ATTR_CONSUMER_NAME:-}" --region "${REGION}" >/dev/null 2>&1 || true
+  attr_queue_url=$(aws sqs get-queue-url --queue-name "${ATTR_QUEUE_NAME:-}" \
+    --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
+  if [ -n "${attr_queue_url}" ]; then
+    aws sqs delete-queue --queue-url "${attr_queue_url}" --region "${REGION}" >/dev/null 2>&1 || true
+  fi
   failing_queue_url=$(aws sqs get-queue-url --queue-name "cdkd-test-noecho-failing-${ACCOUNT_ID:-}" \
     --region "${REGION}" --query QueueUrl --output text 2>/dev/null)
   if [ -n "${failing_queue_url}" ]; then
@@ -979,6 +989,39 @@ if [ "${LOOKUP_VALUE}" != "lkv17+item17+10.0.0.0/28" ]; then
   exit 1
 fi
 echo "    OK: no line prints a value looked up or computed from a NoEcho value, and AWS holds the real one"
+echo "==> Phase 1: a Fn::GetAtt attribute named by a NoEcho value (go-to-k/cdkd#9473)"
+ATTR_SHAPE=$(jq -r --arg pick "${ATTR_PICK}" '
+  (.Parameters.NoEchoAttrPick.NoEcho == true and .Parameters.NoEchoAttrPick.Default == $pick)
+  and (.Resources.NoEchoAttrConsumer.Properties.Value["Fn::Join"][1][0] == {"Fn::GetAtt": ["NoEchoAttrQueue", {"Ref": "NoEchoAttrPick"}]})
+' "${SYNTH_TEMPLATE}")
+if [ "${ATTR_SHAPE}" != "true" ]; then
+  echo "FAIL: premise: the template does not name NoEchoAttrConsumer's Fn::GetAtt attribute by a Ref to the NoEcho NoEchoAttrPick" >&2
+  exit 1
+fi
+ATTR_LINES=$(grep -F 'Resolved Fn::GetAtt' <<< "${DEPLOY_OUT_P1}" | grep -F 'NoEchoAttrQueue.' || true)
+if [ -z "${ATTR_LINES}" ]; then
+  echo "FAIL: premise: the Phase 1 --verbose log carries no 'Resolved Fn::GetAtt' line for NoEchoAttrQueue -- the arm did not run, or the line's wording drifted" >&2
+  exit 1
+fi
+# The queue's own name may print where it is created: only the read and its consumer are scanned.
+if grep -F -e "${ATTR_QUEUE_NAME}" -e "NoEchoAttrQueue.${ATTR_PICK}" <<< "${ATTR_LINES}" >/dev/null \
+  || grep -F "${ATTR_QUEUE_NAME}+z" <<< "${DEPLOY_OUT_P1}" >/dev/null; then
+  echo "FAIL: a Phase 1 --verbose line prints the attribute a NoEcho value names, or the value it reads (go-to-k/cdkd#9473):" >&2
+  grep -F -e "NoEchoAttrQueue." -e "${ATTR_QUEUE_NAME}+z" <<< "${DEPLOY_OUT_P1}" | sed 's/^/    /' >&2
+  exit 1
+fi
+if grep -vF 'NoEchoAttrQueue.*** resolved to ***' <<< "${ATTR_LINES}" >/dev/null; then
+  echo "FAIL: a 'Resolved Fn::GetAtt' line for NoEchoAttrQueue does not mask both the attribute and the value it reads (go-to-k/cdkd#9473):" >&2
+  sed 's/^/    /' <<< "${ATTR_LINES}" >&2
+  exit 1
+fi
+ATTR_VALUE=$(aws ssm get-parameter --name "${ATTR_CONSUMER_NAME}" --region "${REGION}" \
+  --query 'Parameter.Value' --output text)
+if [ "${ATTR_VALUE}" != "${ATTR_QUEUE_NAME}+z" ]; then
+  echo "FAIL: ${ATTR_CONSUMER_NAME} holds '${ATTR_VALUE}', not the queue name the attribute reads -- the value AWS received was altered (go-to-k/cdkd#9473)" >&2
+  exit 1
+fi
+echo "    OK: no line prints the attribute a NoEcho value names or what it reads, and AWS holds the real value"
 P1_CHILD_STATE=$(mktemp)
 SCRATCH_FILES+=("${P1_CHILD_STATE}")
 aws s3 cp "s3://${STATE_BUCKET}/${CHILD_STATE_KEY}" "${P1_CHILD_STATE}" --quiet
@@ -2367,6 +2410,10 @@ assert_gone "SSM parameter '${CHAR_CHILD_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${CHAR_CHILD_NAME}" --region "${REGION}"
 assert_gone "SSM parameter '${LOOKUP_NAME}' still exists after destroy" \
   aws ssm get-parameter --name "${LOOKUP_NAME}" --region "${REGION}"
+assert_gone "SSM parameter '${ATTR_CONSUMER_NAME}' still exists after destroy" \
+  aws ssm get-parameter --name "${ATTR_CONSUMER_NAME}" --region "${REGION}"
+assert_gone "SQS queue '${ATTR_QUEUE_NAME}' still exists after destroy" \
+  aws sqs get-queue-url --queue-name "${ATTR_QUEUE_NAME}" --region "${REGION}"
 assert_gone "child state file s3://${STATE_BUCKET}/${CHILD_STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${CHILD_STATE_KEY}"
 assert_gone "SSM parameter '${CHAR_GRAND_NAME}' still exists after destroy" \

@@ -1,3 +1,5 @@
+import { composedOfTemplateText } from './public-provenance.js';
+
 const splits = new WeakMap<object, boolean>();
 
 /**
@@ -15,11 +17,23 @@ export function holdsCutOrComputation(node: unknown, depth = 0): boolean {
   const found = Array.isArray(node)
     ? node.some((item) => holdsCutOrComputation(item, depth + 1))
     : CUTTING_OR_COMPUTING.some((key) => Object.hasOwn(node, key)) ||
+      looksUpByComputedName(node as Record<string, unknown>) ||
       Object.values(node as Record<string, unknown>).some((value) =>
         holdsCutOrComputation(value, depth + 1)
       );
   splits.set(node, found);
   return found;
+}
+
+/** A name computed at deploy time selects what is read, as a `Fn::FindInMap` key does. */
+function looksUpByComputedName(node: Record<string, unknown>): boolean {
+  const getAtt = Object.hasOwn(node, 'Fn::GetAtt') ? node['Fn::GetAtt'] : undefined;
+  if (Array.isArray(getAtt)) return !composedOfTemplateText(getAtt[1]);
+  const output = Object.hasOwn(node, 'Fn::GetStackOutput') ? node['Fn::GetStackOutput'] : undefined;
+  if (output === null || typeof output !== 'object' || !Object.hasOwn(output, 'Region')) {
+    return false;
+  }
+  return !composedOfTemplateText((output as Record<string, unknown>)['Region']);
 }
 
 const cutNodes = new WeakSet<object>();

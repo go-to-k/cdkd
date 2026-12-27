@@ -229,6 +229,10 @@ export function withDisplayScope<T>(
   ) {
     return undefined;
   }
+  return scope.run(openFrame(node, names), resolve);
+}
+
+function openFrame(node: object, names: ReadonlySet<string>): DisplayFrame {
   const tainted =
     names.size > 0 &&
     readsNoEchoSource(node, {
@@ -237,7 +241,35 @@ export function withDisplayScope<T>(
     });
   // No value scan places what a tainted read yields: a nested parameter it feeds masks by name.
   if (tainted) noteSecretCut(node);
-  return scope.run({ node, tainted, parent: scope.getStore() }, resolve);
+  return { node, tainted, parent: scope.getStore() };
+}
+
+/** Resolves an operand in a frame of its own, to learn whether anything it read was tainted. */
+export async function resolveInOwnFrame<T>(
+  node: unknown,
+  context: ResolverContext,
+  resolve: () => Promise<T>
+): Promise<{ readonly value: T; readonly tainted: boolean }> {
+  if (node === null || typeof node !== 'object') return { value: await resolve(), tainted: false };
+  const frame = openFrame(node, displayTaintedNames(context));
+  const value = await scope.run(frame, resolve);
+  return { value, tainted: frame.tainted };
+}
+
+const maskedLookupNames = new AsyncLocalStorage<ReadonlyMap<string, string>>();
+
+/**
+ * A name a secret chose prints as `shown` (its log twin, or the mask) in every line of the read it
+ * selects.
+ */
+export function withMaskedLookupName<T>(name: string, shown: string, run: () => T): T {
+  const names = new Map(maskedLookupNames.getStore());
+  names.set(name, shown);
+  return maskedLookupNames.run(names, run);
+}
+
+export function maskedLookupText(text: string): string | undefined {
+  return maskedLookupNames.getStore()?.get(text);
 }
 
 export function markCrossStackReadTainted(): void {

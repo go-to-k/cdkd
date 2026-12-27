@@ -4,7 +4,11 @@ import { UNSHOWABLE_VALUE } from '../../utils/pasteable-command.js';
 import { stripControlChars } from '../../utils/regexp.js';
 import { type ResolverContext, boundAltered, isLogInert, isLogInertJson } from './support.js';
 import { logTextOfLeaf, maskSecretsRaw } from './masking.js';
-import { type OperandProvenance, operandDisplayTainted } from './display-taint.js';
+import {
+  type OperandProvenance,
+  maskedLookupText,
+  operandDisplayTainted,
+} from './display-taint.js';
 import { SECRET_MASK } from '../secret-redaction.js';
 
 export type ResolverMasker = IntrinsicFunctionResolver;
@@ -65,7 +69,8 @@ export function displayMasked(
   value: string,
   context?: ResolverContext
 ): string {
-  return displaySafe(maskThenStripThenMask(masker, value, context));
+  const shown = maskedLookupText(value) ?? value;
+  return displaySafe(maskThenStripThenMask(masker, shown, context));
 }
 
 /**
@@ -138,5 +143,7 @@ export function displayLeaf(
   value: string,
   context?: ResolverContext
 ): string {
+  const shown = maskedLookupText(value);
+  if (shown !== undefined) return displayMasked(resolver, shown, context);
   return displayMasked(resolver, logTextOfLeaf(resolver, value, context), context);
 }

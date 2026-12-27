@@ -623,7 +623,8 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
       { 'Fn::GetAtt': ['Res', sub('Attr${P}')] },
       makeContext({ resources: queue({ attributes: { [`Attr${PIN}`]: 'v' } }) }) as never
     );
-    expect(everyLine()).toContain('Resolved Fn::GetAtt from attributes: Res.Attr*** resolved to v');
+    // What an attribute a secret names reads prints nowhere either (go-to-k/cdkd#9473).
+    expect(everyLine()).toContain('Resolved Fn::GetAtt from attributes: Res.Attr*** resolved to ***');
   });
 
   it('CONTROL: an unrecorded attribute name prints verbatim', async () => {
@@ -641,7 +642,7 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
       { 'Fn::GetAtt': ['Res', sub('Endpoint.Port${P}')] },
       makeContext({ resources: queue({ attributes: { Endpoint: { [`Port${PIN}`]: 'v' } } }) }) as never
     );
-    expect(everyLine()).toContain('Resolved Fn::GetAtt from nested attributes: Res.Endpoint.Port*** resolved to v');
+    expect(everyLine()).toContain('Resolved Fn::GetAtt from nested attributes: Res.Endpoint.Port*** resolved to ***');
   });
 
   it("a masked read's pushed display (the refusal the deploy engine throws at default verbosity)", async () => {
@@ -771,7 +772,7 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
       expect(value).toBe('$Latest');
       expect(
         everyLine().some((l) =>
-          l.startsWith('DescribeLaunchTemplates(lt-0123456789abcdef0) failed for LatestVersion***ber: ')
+          l.startsWith('DescribeLaunchTemplates(***) failed for LatestVersion***ber: ')
         )
       ).toBe(true);
       expectNowhere('LatestVersionNumber');
@@ -814,7 +815,7 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
       );
       expect(message).toBe(
         "Cannot resolve Fn::GetAtt [Child, Outputs.env-***]: the nested stack 'Child' declares no " +
-          "output named 'env-***'. Its outputs are Real. Check the output name in the nested stack's " +
+          "output named '***'. Its outputs are ***. Check the output name in the nested stack's " +
           'template, and deploy the child stack again if you have just added it.'
       );
     });
@@ -826,7 +827,7 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
       );
       expect(message).toBe(
         "Cannot resolve Fn::GetAtt [Child, ***]: the nested stack 'Child' declares no " +
-          "output named '***'. Its outputs are Real. Check the output name in the nested stack's " +
+          "output named '***'. Its outputs are ***. Check the output name in the nested stack's " +
           'template, and deploy the child stack again if you have just added it.'
       );
     });
@@ -849,7 +850,7 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
       );
       expect(message).toBe(
         "Cannot resolve Fn::GetAtt [Child, ***]: the nested stack 'Child' declares no output " +
-          "named '***'. Its outputs are Real. Check the output name in the nested stack's " +
+          "named '***'. Its outputs are ***. Check the output name in the nested stack's " +
           'template, and deploy the child stack again if you have just added it.'
       );
     });
@@ -863,7 +864,7 @@ describe('issue #3150: Fn::GetAtt attribute names', () => {
       );
       expect(message).toBe(
         "Cannot resolve Fn::GetAtt [Child, ***puts.env]: the nested stack 'Child' declares no " +
-          "output named '***'. Its outputs are Real. Check the output name in the nested stack's " +
+          "output named '***'. Its outputs are ***. Check the output name in the nested stack's " +
           'template, and deploy the child stack again if you have just added it.'
       );
     });
@@ -976,7 +977,8 @@ describe('issue #3150: Fn::GetStackOutput names and region', () => {
     expect(everyLine()).toContain(
       'Resolving Fn::GetStackOutput: StackName=Producer, Region=us-west-***, OutputName=Out'
     );
-    expect(everyLine().some((l) => l.includes('fallback failed for stack Producer ("us-west-***")'))).toBe(true);
+    // A secret region taints the read it selects (go-to-k/cdkd#9473): the fallback's line masks whole.
+    expect(everyLine().some((l) => l.includes('fallback failed for stack *** (***): ***.'))).toBe(true);
     expectNowhere(`us-west-${PIN}`, message);
   });
 
@@ -1155,7 +1157,7 @@ describe('issue #3150: Fn::GetStackOutput names and region', () => {
       .catch(() => undefined);
     const lines = everyLine().filter((l) => l.startsWith('Using a producer-region resolver for '));
     expect(lines).toEqual(['Using a producer-region resolver for us-west-***']);
-    expect(everyLine()).toContain('Using region-scoped AWS clients for us-west-***');
+    expect(everyLine()).toContain('Using region-scoped AWS clients for ***');
     expectNowhere('us-west-1');
   });
 });

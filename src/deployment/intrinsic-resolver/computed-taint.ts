@@ -2,7 +2,7 @@ import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.j
 import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
 import { SECRET_MASK } from '../secret-redaction.js';
 import { logTextOfLeaf, maskRenderedNeedlesForLog, registeredLogTwin } from './masking.js';
-import { markSecretCut } from './display-taint.js';
+import { markSecretCut, resolveInOwnFrame } from './display-taint.js';
 import type { ResolverContext } from './support.js';
 
 export interface ComputedOperand {
@@ -45,6 +45,22 @@ export function maskedOperands(
   context: ResolverContext
 ): readonly boolean[] {
   return operands.map((operand) => logMasked(resolver, operand, context));
+}
+
+/**
+ * For an operand naming what to read (an attribute, a region): masked when its log text is, or
+ * when anything it read was tainted, as a sub-floor `NoEcho` value is.
+ */
+export async function resolveLookupOperand(
+  resolver: IntrinsicFunctionResolver,
+  node: unknown,
+  context: ResolverContext
+): Promise<{ readonly value: unknown; readonly masked: boolean }> {
+  const { value, tainted } = await resolveInOwnFrame(node, context, () =>
+    resolver.resolveValue(node, context)
+  );
+  if (composedOfTemplateText(node, context.template)) return { value, masked: false };
+  return { value, masked: tainted || logMasked(resolver, { node, value }, context) };
 }
 
 /** Call after the operands are rendered: the result then prints in no line of this frame chain. */

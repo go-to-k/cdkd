@@ -15173,7 +15173,8 @@
           "literal"
         ],
         "noecho-parameter-masking": [
-          "l1"
+          "l1",
+          "literal"
         ],
         "noecho-restapi-body-mac": [
           "l2"
