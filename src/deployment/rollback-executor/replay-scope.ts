@@ -129,7 +129,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
     return 'which this rollback keeps in state';
   }
   if (kinds.size === 1 && kinds.has('queued')) {
-    return 'whose copy it moved off is deleted only at the end of this rollback';
+    return 'whose copy it moved off is deleted at the end of this rollback at the earliest';
   }
   if (kinds.size === 1 && kinds.has('failed')) {
     return 'whose copy stays after its rollback step failed';
@@ -284,7 +284,7 @@ export function refuseRemovingOrphanReadersCopy(
           : s.ctx.nestedChildRevert === true
             ? orphanRemedy(s.op.logicalId, s.ctx).clause.trimStart()
             : holders.every((id) => readers.settledListedQueued?.includes(id) === true)
-              ? safeMsg`once this rollback has deleted ${one ? 'that copy' : 'those copies'}, re-running ${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverses it.`
+              ? safeMsg`once ${one ? 'that copy is' : 'those copies are'} deleted (at the end of this rollback, or by the next deploy while another resource still reads ${one ? 'it' : 'them'}), re-running ${rerunRollbackPhrase(s.ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} reverses it.`
               : safeMsg`re-run with --orphan for ${shownLogicalId(s.op.logicalId)} too to keep its new resource.`),
       'ROLLBACK_NEW_COPY_IN_USE'
     )

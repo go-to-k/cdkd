@@ -131,31 +131,74 @@ function stringLeaves(value: unknown): string[] {
   return Object.values(value).flatMap(stringLeaves);
 }
 
-function readsMovedId(record: unknown, logicalId: string, movedId: string): boolean {
+// A needle inside a longer id (`name-2` in `name-20`) names another resource.
+function namesNeedle(leaf: string, needle: string): boolean {
+  for (let at = leaf.indexOf(needle); at >= 0; at = leaf.indexOf(needle, at + 1)) {
+    const before = leaf[at - 1] ?? '';
+    const after = leaf[at + needle.length] ?? '';
+    if (!/[A-Za-z0-9]/.test(before) && !/[A-Za-z0-9]/.test(after)) return true;
+  }
+  return false;
+}
+
+function readsMovedId(record: unknown, logicalId: string, needles: readonly string[]): boolean {
   if (typeof record !== 'object' || record === null) return false;
   const { dependencies, properties } = record as Partial<ResourceState>;
   if (!Array.isArray(dependencies) || !dependencies.includes(logicalId)) return false;
-  return stringLeaves(properties).some((leaf) => leaf.includes(movedId));
+  return stringLeaves(properties).some((leaf) => needles.some((n) => namesNeedle(leaf, n)));
 }
 
 /**
- * The logical ids whose live resource may still read the id `logicalId` moved off: a record in
- * state, a listed copy, or a resource the replay left in AWS and dropped from state.
+ * The logical ids whose live resource may still read the id `logicalId` moved off (`moved`), by
+ * that id or an attribute the revert changed: a record in state, a listed copy, or a resource the
+ * replay left in AWS and dropped from state.
  */
 export function movedIdReaders(
   logicalId: string,
-  movedId: string,
+  moved: Pick<ResourceState, 'physicalId' | 'attributes'>,
   stateResources: Record<string, ResourceState>,
   listed: readonly SupersededResourceRecord[],
   leftLive: LeftLiveReaders
 ): string[] {
-  if (movedId === '') return [];
+  const kept = new Set(
+    stringLeaves(
+      Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
+    )
+  );
+  const needles = [
+    ...new Set([
+      moved.physicalId,
+      ...stringLeaves(moved.attributes).filter((value) => !kept.has(value)),
+    ]),
+  ].filter((needle) => typeof needle === 'string' && /[A-Za-z0-9]/.test(needle));
+  if (needles.length === 0) return [];
   const readers = [
     ...Object.entries(stateResources).map(([id, record]) => ({ id, record })),
     ...listed.map((row) => ({ id: row.logicalId, record: row.state })),
     ...leftLive.map((left) => ({ id: left.logicalId, record: left.record })),
-  ].filter(({ id, record }) => id !== logicalId && readsMovedId(record, logicalId, movedId));
+  ].filter(({ id, record }) => id !== logicalId && readsMovedId(record, logicalId, needles));
   return [...new Set(readers.map(({ id }) => id))].sort();
+}
+
+// A reader's own moved-off copy goes first, so the id it read is no longer kept for it.
+function dependentsFirst(entries: readonly MovedIdCleanup[]): MovedIdCleanup[] {
+  const out: MovedIdCleanup[] = [];
+  let left = [...entries];
+  while (left.length > 0) {
+    const ready = left.filter(
+      (entry) =>
+        !left.some(
+          (other) =>
+            other !== entry &&
+            Array.isArray(other.sent.dependencies) &&
+            other.sent.dependencies.includes(entry.logicalId)
+        )
+    );
+    const take = ready.length > 0 ? ready : [left[0]!];
+    out.push(...take);
+    left = left.filter((entry) => !take.includes(entry));
+  }
+  return out;
 }
 
 /**
@@ -249,7 +292,7 @@ export async function runMovedIdCleanups(
 ): Promise<void> {
   const { stateResources, stackName, ctx, result, afterOp } = scope;
   const { logger } = ctx;
-  const entries = queue.pending.splice(0);
+  const entries = dependentsFirst(queue.pending.splice(0));
   for (const entry of entries) {
     const { logicalId, sent, mask, superseded } = entry;
     const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
@@ -315,7 +358,7 @@ export async function runMovedIdCleanups(
     }
     const readers = movedIdReaders(
       logicalId,
-      sent.physicalId,
+      sent,
       stateResources,
       queue.listedCopies?.() ?? ctx.supersededResources ?? [],
       queue.leftLiveReaders

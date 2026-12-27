@@ -241,11 +241,11 @@ describe('a reversal held for a copy that stays (#9393)', () => {
     expect(run.result.failures).toBe(1);
     expect(run.warnings).toContainEqual(
       expect.stringContaining(
-        'Not reversing the replacement of T: L, whose copy it moved off is deleted only at the end of this rollback'
+        'Not reversing the replacement of T: L, whose copy it moved off is deleted at the end of this rollback at the earliest'
       )
     );
     expect(run.warnings.find((w) => w.includes('Not reversing the replacement of T'))).toContain(
-      'once this rollback has deleted that copy, re-running `cdkd rollback'
+      'once that copy is deleted (at the end of this rollback, or by the next deploy while another resource still reads it), re-running `cdkd rollback'
     );
   });
 
