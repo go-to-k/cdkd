@@ -543,7 +543,7 @@ aws s3api delete-bucket --bucket "${LISTED_A}" --region "${REGION}"
 assert_gone "premise: the old bucket ${LISTED_A} is still there" aws s3api head-bucket --bucket "${LISTED_A}" --region "${REGION}"
 printf 'keeps the bucket' | aws s3 cp - "s3://${LISTED_B}/keep.txt" --region "${REGION}" >/dev/null
 
-echo "==> Phase 29: THE ARM -- cdkd rollback replays the newer segment, keeps Reader, then holds the older segment's ReadRole reversal"
+echo "==> Phase 29: THE ARM -- cdkd rollback replays the newer segment, keeps Reader, then refuses the older segment before it runs"
 set +e
 SRB_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force 2>&1)
 SRB_RC=$?
@@ -552,8 +552,12 @@ printf '%s\n' "${SRB_OUT}"
 SRB_FLAT=$(sed 's/\x1b\[[0-9;]*m//g' <<<"${SRB_OUT}" | tr '\n' ' ' | tr -s ' ')
 grep -qF "keeping created Reader (${READER_NAME}): Listed, whose other copy state keeps for the next deploy to delete, still uses it" <<<"${SRB_FLAT}" ||
   { echo "FAIL: premise: the newer segment's replay did not keep Reader for the listed copy (rc=${SRB_RC})" >&2; exit 1; }
-grep -qF "not reversing the replacement of ReadRole: Reader, which this rollback keeps in state, still uses its new resource (${READ_ROLE}), which this reversal cannot keep, so it is left as the deploy made it" <<<"${SRB_FLAT}" ||
-  { echo "FAIL: the older segment reversed ReadRole although the newer one keeps Reader (issue #9400)" >&2; exit 1; }
+grep -qF "Not rolling back this journal segment: Reader, which a newer deploy wrote and its rollback left in state, depends on ReadRole, whose copy this segment's rollback would delete or replace" <<<"${SRB_FLAT}" ||
+  { echo "FAIL: the older segment was not refused although the kept Reader names ReadRole (issue #9400)" >&2; exit 1; }
+if grep -qF -- "deleting old ReadRole" <<<"${SRB_FLAT}" || grep -qF "Reversing replacement of ReadRole" <<<"${SRB_FLAT}"; then
+  echo "FAIL: the refused segment still acted on ReadRole (issue #9400)" >&2
+  exit 1
+fi
 [ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text 2>/dev/null)" = "/cdkd-9393/" ] ||
   { echo "FAIL: the rollback deleted the new ReadRole, which the kept Reader names (issue #9400)" >&2; exit 1; }
 [ "$(state_json | jq -r '.resources.ReadRole.properties.Path')" = "/cdkd-9393/" ] ||
@@ -562,13 +566,13 @@ grep -qF "not reversing the replacement of ReadRole: Reader, which this rollback
   { echo "FAIL: state does not record Reader after the rollback kept it (issue #9400)" >&2; exit 1; }
 AWS_CLI_AUTO_PROMPT=off AWS_PAGER= aws ssm get-parameter --name "${READER_NAME}" --region "${REGION}" >/dev/null 2>&1 ||
   { echo "FAIL: the rollback deleted Reader, which the listed ${LISTED_B} still names (issue #9400)" >&2; exit 1; }
-# Both refusals settle as skips: a partial rollback (exit 2) that pops both segments.
-[ "${SRB_RC}" -eq 2 ] || { echo "FAIL: cdkd rollback exited ${SRB_RC}, expected 2 (partial)" >&2; exit 1; }
-assert_gone "the rollback journal survived a rollback that settled both segments" \
-  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/rollback-journal.json"
-echo "    OK: ReadRole's new role kept across segments while the kept Reader names it (rollback rc=${SRB_RC})"
+# The refusal is a failure: exit 2, the newer segment popped, the refused older one kept.
+[ "${SRB_RC}" -eq 2 ] || { echo "FAIL: cdkd rollback exited ${SRB_RC}, expected 2 (a failed operation)" >&2; exit 1; }
+[ "$(journal_json | jq -c '[.segments[] | [.operations[].logicalId] | sort]')" = '[["ReadRole"]]' ] ||
+  { echo "FAIL: the journal does not keep only the refused older segment: $(journal_json | jq -c '[.segments[]?.operations[]?.logicalId]')" >&2; exit 1; }
+echo "    OK: the older segment refused before it ran; ReadRole and Reader kept, journal kept (rollback rc=${SRB_RC})"
 
-echo "==> Phase 30: empty the new bucket; the next deploy deletes it, then Reader, and puts ReadRole back"
+echo "==> Phase 30: empty the new bucket; the next deploy deletes it, then Reader, puts ReadRole back and clears the journal"
 aws s3 rm "s3://${LISTED_B}/keep.txt" --region "${REGION}" >/dev/null
 env LISTED_PHASE=base node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --replace --yes
 [ "$(aws iam get-role --role-name "${READ_ROLE}" --query Role.Path --output text)" = "/" ] ||
@@ -579,6 +583,8 @@ assert_gone "Reader survived the next deploy" aws ssm get-parameter --name "${RE
   { echo "FAIL: state still lists a superseded copy after the next deploy" >&2; exit 1; }
 [ "$(state_json | jq -r '.resources.Reader // "<absent>"')" = "<absent>" ] ||
   { echo "FAIL: state still records Reader after the next deploy" >&2; exit 1; }
+assert_gone "the rollback journal survived the deploy that converged the stack" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${STACK}/${REGION}/rollback-journal.json"
 
 echo "==> Phase 31: Destroy + gone-probes"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
