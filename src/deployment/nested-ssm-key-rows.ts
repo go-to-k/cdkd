@@ -4,6 +4,7 @@ import { safeMsg } from '../utils/display-safe.js';
 import { readsParameterStore } from '../utils/parameter-types.js';
 import type { ChildTemplateLoader } from './masked-property-fingerprints.js';
 import { childTemplateLoader } from './nested-output-templates.js';
+import { markOutsideReadChildRuns } from './nested-outside-reads.js';
 import { mayForceNestedRow } from './nested-ssm-name-check.js';
 import { nestedRowParameterReadings } from './secret-redaction/nested-row-parameters.js';
 
@@ -87,14 +88,18 @@ export function markSsmKeyChildRuns(
 export function ssmKeyChildRunsFor(
   args: Parameters<typeof nestedRowsPassingSsmKey>[0] & {
     otherwiseForced: ReadonlySet<string>;
+    outsideReadRows: ReadonlySet<string> | undefined;
     info: (line: string) => void;
   }
 ): { all: ReadonlySet<string>; mark: (changes: ReadonlyMap<string, ResourceChange>) => void } {
   const { forcedRows, deferredRows } = nestedRowsPassingSsmKey(args);
   for (const row of deferredRows) args.info(nestedSsmKeyDeferredNote(row));
   return {
-    all: new Set([...args.otherwiseForced, ...forcedRows]),
-    mark: (changes) => markSsmKeyChildRuns(changes, forcedRows, args.otherwiseForced),
+    all: new Set([...args.otherwiseForced, ...forcedRows, ...(args.outsideReadRows ?? [])]),
+    mark: (changes) => {
+      markSsmKeyChildRuns(changes, forcedRows, args.otherwiseForced);
+      markOutsideReadChildRuns(changes, args.outsideReadRows, args.otherwiseForced);
+    },
   };
 }
 

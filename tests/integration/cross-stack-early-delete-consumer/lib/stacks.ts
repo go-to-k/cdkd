@@ -25,15 +25,18 @@ export class ProducerStack extends cdk.Stack {
  * The queue's over-14-day MessageRetentionPeriod is deliberate: AWS refuses it, forcing a
  * rollback.
  * covers: AWS::Lambda::Function
+ * covers: AWS::CloudFormation::Stack
  */
 export class ConsumerStack extends cdk.Stack {
   constructor(
     scope: Construct,
     id: string,
-    props: cdk.StackProps & { alias: lambda.Alias; fail: boolean }
+    props: cdk.StackProps & { alias: lambda.Alias; fail: boolean; nested: boolean }
   ) {
     super(scope, id, props);
-    const fn = new lambda.Function(this, 'Fn', {
+    // Nested, only the child's template names the import.
+    const scoped = props.nested ? new cdk.NestedStack(this, 'Kid') : this;
+    const fn = new lambda.Function(scoped, 'Fn', {
       functionName: 'cdkd-integ-xs-early-del-cons',
       runtime: lambda.Runtime.NODEJS_22_X,
       handler: 'index.handler',
@@ -44,7 +47,7 @@ export class ConsumerStack extends cdk.Stack {
       new sqs.CfnQueue(this, 'Boom', {
         queueName: 'cdkd-integ-xs-early-del-boom',
         messageRetentionPeriod: 9999999,
-      }).node.addDependency(fn);
+      }).node.addDependency(props.nested ? scoped : fn);
     }
   }
 }

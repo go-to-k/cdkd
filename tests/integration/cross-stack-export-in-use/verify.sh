@@ -49,6 +49,7 @@ Q1="cdkd-integ-export-in-use-q1"
 Q2="cdkd-integ-export-in-use-q2"
 P_ARN="/cdkd-integ/export-in-use/queue-arn"
 P_URL="/cdkd-integ/export-in-use/queue-url"
+P_NESTED="/cdkd-integ/export-in-use/nested-arn"
 P_EMBRACE="/cdkd-integ/export-in-use/embrace-bucket"
 P_KEEP="/cdkd-integ/export-in-use/embrace-keep"
 R_NAMED1="cdkd-integ-eiu-${Q1}"
@@ -78,7 +79,7 @@ cleanup() {
     url=$(aws sqs get-queue-url --queue-name "${q}" --region "${AWS_REGION}" --query QueueUrl --output text 2>/dev/null)
     [ -n "${url}" ] && aws sqs delete-queue --queue-url "${url}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
-  for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}"; do
+  for p in "${P_ARN}" "${P_URL}" "${P_NESTED}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}"; do
     aws ssm delete-parameter --name "${p}" --region "${AWS_REGION}" >/dev/null 2>&1
   done
   for lg in ${CR_LOG_GROUPS}; do
@@ -137,6 +138,7 @@ ${CDKD} deploy "${SPROD}" "${UPROD}" --exclusively --region "${AWS_REGION}" --st
 ${CDKD} deploy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
 expect_eq "consumer's queue ARN" "$(param "${P_ARN}")" "$(queue_arn "${Q1}")"
 expect_eq "consumer's queue URL" "$(param "${P_URL}")" "$(queue_url "${Q1}")"
+expect_eq "nested consumer's queue ARN" "$(param "${P_NESTED}")" "$(queue_arn "${Q1}")"
 aws iam get-role --role-name "${R_BYVAL1}" --query Role.RoleName --output text >/dev/null
 BUCKET=$(param "${P_EMBRACE}")
 aws s3api head-bucket --bucket "${BUCKET}" --region "${AWS_REGION}"
@@ -234,6 +236,7 @@ expect_eq "consumer's late-named queue ARN after the refusal" "$(param "${P_LATE
 
 echo "==> Step 2: the producer alone, replacing the exported queue, is refused"
 expect_refusal "${PROD}" "${CONS}" "change"
+expect_refusal "${PROD}" "${CONS}~Kid[A-Za-z0-9]*" "change"
 queue_url "${Q1}" >/dev/null
 assert_gone "the refused deploy created ${Q2}" aws sqs get-queue-url --queue-name "${Q2}" --region "${AWS_REGION}"
 
@@ -257,6 +260,10 @@ if ! grep -qE "^  ${CONS}: AWS::IAM::Role .*NamedByQueue.* will be replaced" <<<
 fi
 if ! grep -qE "^  ${CONS}: AWS::IAM::Role .*NamedByValue.* will be replaced" <<<"${DIFF_OUT}"; then
   echo "FAIL: the diff does not list ${CONS}'s NamedByValue as replaced (go-to-k/cdkd#8789)" >&2
+  exit 1
+fi
+if ! grep -qF "a value it reads from outside the stack may have changed" <<<"${DIFF_OUT}"; then
+  echo "FAIL: the diff does not list ${CONS}'s nested stack as deployed again (go-to-k/cdkd#9495)" >&2
   exit 1
 fi
 if grep -q "No changes detected for stack ${CONS}" <<<"${DIFF_OUT}"; then
@@ -304,6 +311,8 @@ echo "==> Step 4: phase 2 deploy --all goes through"
 CDKD_TEST_UPDATE=true ${CDKD} deploy --all --region "${AWS_REGION}" --state-bucket "${STATE_BUCKET}"
 expect_eq "consumer's queue ARN" "$(param "${P_ARN}")" "$(queue_arn "${Q2}")"
 expect_eq "consumer's queue URL" "$(param "${P_URL}")" "$(queue_url "${Q2}")"
+# go-to-k/cdkd#9496: the import in a nested stack is neither refused nor left on the old queue.
+expect_eq "nested consumer's queue ARN" "$(param "${P_NESTED}")" "$(queue_arn "${Q2}")"
 assert_gone "${Q1} survived its replacement" aws sqs get-queue-url --queue-name "${Q1}" --region "${AWS_REGION}"
 aws iam get-role --role-name "${R_NAMED2}" --query Role.RoleName --output text >/dev/null
 assert_gone "role ${R_NAMED1} survived its replacement" aws iam get-role --role-name "${R_NAMED1}"
@@ -330,7 +339,7 @@ assert_gone "${Q2} survived destroy" aws sqs get-queue-url --queue-name "${Q2}" 
 assert_gone "${QL2} survived destroy" aws sqs get-queue-url --queue-name "${QL2}" --region "${AWS_REGION}"
 assert_gone "${QS2} survived destroy" aws sqs get-queue-url --queue-name "${QS2}" --region "${AWS_REGION}"
 assert_gone "${QU1} survived destroy" aws sqs get-queue-url --queue-name "${QU1}" --region "${AWS_REGION}"
-for p in "${P_ARN}" "${P_URL}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}"; do
+for p in "${P_ARN}" "${P_URL}" "${P_NESTED}" "${P_EMBRACE}" "${P_KEEP}" "${P_CR}" "${P_LATE}" "${P_LATE_NAME}" "${P_SUB}" "${P_UNORD}"; do
   assert_gone "parameter ${p} survived destroy" aws ssm get-parameter --name "${p}" --region "${AWS_REGION}"
 done
 assert_gone "role ${R_NAMED2} survived destroy" aws iam get-role --role-name "${R_NAMED2}"

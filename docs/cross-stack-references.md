@@ -166,6 +166,12 @@ cdkd deploy ProducerStack ConsumerStack
 cdkd deploy --all
 ```
 
+The same holds when the import is in a nested stack of the consumer, which
+deploys with it. If the deploy leaves that nested stack as it was, the old copy
+is kept as for a consumer that did not deploy. An `Fn::ImportValue` name in a nested stack's template orders
+nothing by itself: CDK's references add the dependency, and a hand-written
+import needs `addDependency`.
+
 cdkd orders a consumer after a producer when the consumer depends on it
 (`addDependency`), or when the `Fn::ImportValue` name matches the producer's
 `Export.Name`. Either name may be a literal, or an `Fn::Sub` / `Fn::Join` over

@@ -9,7 +9,8 @@
  * selected stack (`cdkd deploy` without `-e` runs it); its records naming the old copy
  * or not; it reading the producer by `Fn::ImportValue`, `Fn::GetStackOutput`
  * or not at all; the read succeeding, its `getState` failing or the listing
- * failing; and the producer's live record sharing the needle or not. A stack
+ * failing; and the producer's live record sharing the needle or not; the
+ * reader the consumer itself or a nested stack of it. A stack
  * inside the selection deploys before the held cleanup reads it, so the
  * deploy model reads its records as moved off the old copy.
  *
@@ -59,6 +60,8 @@ interface Case {
   reads: Reads;
   fault: Fault;
   shared: boolean;
+  /** The reader is a nested stack of `Cons`, which deploys with its root. */
+  nested?: boolean;
 }
 
 const queue = (physicalId: string): ResourceState =>
@@ -121,7 +124,9 @@ function backend(c: Case, atCleanup: boolean) {
     if (c.fault === 'list') throw new Error('AccessDenied: s3:ListBucket');
     return [
       { stackName: 'Prod', region: REGION },
-      ...(c.where === 'none' ? [] : [{ stackName: 'Cons', region: REGION }]),
+      ...(c.where === 'none'
+        ? []
+        : [{ stackName: c.nested === true ? 'Cons~Kid' : 'Cons', region: REGION }]),
     ];
   });
   const getState = vi.fn(async (name: string) => {
@@ -166,7 +171,8 @@ for (const held of [true, false])
       for (const reads of ['imports', 'outputReads', 'none'] as const)
         for (const fault of ['ok', 'getState', 'list'] as const)
           for (const shared of [true, false])
-            population.push({ held, where, names, reads, fault, shared });
+            for (const nested of [true, false])
+              population.push({ held, where, names, reads, fault, shared, nested });
 
 const ids = (list: { logicalId: string }[]): string[] => list.map((e) => e.logicalId).sort();
 
@@ -249,11 +255,11 @@ describe('old copies held for consumers: preview and gates match the deploy (#86
       if (c.fault === 'ok' && deploy.includes('Q')) deleted++;
       if (c.fault !== 'ok' && !deploy.includes('Q') && got.diff!.includes('Q')) superset++;
     }
-    expect(population.length).toBe(288);
+    expect(population.length).toBe(576);
     // Each verdict is reached: kept for an outside consumer, deleted otherwise,
     // and an unread record listed by the preview while the deploy keeps it.
     // Exact counts, so a branch of the population that drops out fails here.
-    expect({ kept, deleted, superset }).toEqual({ kept: 4, deleted: 92, superset: 84 });
+    expect({ kept, deleted, superset }).toEqual({ kept: 8, deleted: 184, superset: 168 });
   });
 
   it('keeps exactly the held entry an outside consumer names, and names it', async () => {

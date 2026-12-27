@@ -1,3 +1,4 @@
+import { topLevelStackName } from '../state/stack-registry.js';
 import {
   siblingMovedOwners,
   siblingMoversOf,
@@ -399,6 +400,15 @@ function holdsDynamicReference(value: unknown): boolean {
 
 export function inRunStackKey(stackName: string, region: string): string {
   return producerRecordKey(stackName, canonicalizeRegion(region));
+}
+
+/**
+ * The run's key for a consumer record: a nested stack deploys with its root. One under the
+ * producer's own root keeps its own name, which no run key matches: nothing orders the two.
+ */
+export function inRunConsumerKey(consumer: string, region: string, producer: string): string {
+  const root = topLevelStackName(consumer);
+  return inRunStackKey(root === topLevelStackName(producer) ? consumer : root, region);
 }
 
 export function exportNamesChanged(state: StackState, next: ReadonlySet<string>): boolean {

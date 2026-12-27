@@ -173,7 +173,8 @@ describe('a row that passes no SSM-typed key', () => {
     const calls = aws.calls;
     expect(await w.deploy(template)).toBeUndefined();
     expect(w.states.get('R~C')!.lastModified).toBe(runs);
-    expect(reads).toEqual([]);
+    // The child's own Default names a value the deploy compares with what it was deployed with.
+    expect(reads).toEqual(shape === 'a String parameter' ? [] : ['/app/default']);
     expect(aws.calls).toBe(calls);
     expect((await w.diff(template)).changed).toEqual([]);
   });

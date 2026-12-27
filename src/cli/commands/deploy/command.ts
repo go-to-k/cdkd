@@ -83,7 +83,7 @@ import { deployStackInScope, type DeployStackContext } from './stack-deploy.js';
 import { checkPinCcApiOptions } from './pin-cc-api-checks.js';
 import { checkReplaceResourceOptions } from './replace-resource-checks.js';
 import { selectDeployStacks } from './cfn-managed-dependencies.js';
-import { dependenciesInPool, deployRunConsumers } from './dependency-closure.js';
+import { dependenciesInPool, deployRunConsumers, importedFromInRun } from './dependency-closure.js';
 import { startReadAhead } from './read-ahead.js';
 import { warnDeprecatedReplacementFlags } from '../../deprecated-replacement-flags.js';
 import { confirmAutoAssetStorageCreate, createDeploySigintHandler } from './helpers.js';
@@ -445,7 +445,11 @@ export async function deployCommand(
 
     const consumerHold = options.dryRun
       ? undefined
-      : ConsumerCleanupHold.build(targetStacks, (s) => inferredCrossStackDeps.get(s) ?? []);
+      : ConsumerCleanupHold.build(targetStacks, (s) =>
+          importedFromInRun(s, inferredCrossStackDeps, (from) =>
+            dependenciesInPool(from, inferredCrossStackDeps, targetStacks, allStacks, leftOutStacks)
+          )
+        );
     const heldStacks: Promise<StackRunOutcome>[] = [];
     const flushStackRun = (outcome: StackRunOutcome): void => {
       if (outcome.lines.length > 0) {

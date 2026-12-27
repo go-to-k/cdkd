@@ -303,7 +303,15 @@ export class World {
   /** `refusals`: with what the deploy refuses before it changes anything, as `cdkd diff` shows it. */
   async diff(
     template: Bag,
-    { refusals = false, parameters }: { refusals?: boolean; parameters?: Record<string, string> } = {}
+    {
+      refusals = false,
+      parameters,
+      stackTags,
+    }: {
+      refusals?: boolean;
+      parameters?: Record<string, string>;
+      stackTags?: Record<string, string>;
+    } = {}
   ) {
     logged.all.length = 0;
     logged.printed.length = 0;
@@ -319,6 +327,7 @@ export class World {
       diffCalculator: new DiffCalculator(),
       isNestedChild: false,
       ...(parameters && { parameters }),
+      ...(stackTags && { stackTags }),
       ...(refusals && { preflight: { registry: new ProviderRegistry() } }),
     });
     const changed: string[] = [];

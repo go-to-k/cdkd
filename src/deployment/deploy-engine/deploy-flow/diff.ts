@@ -2,6 +2,7 @@ import { withLogMuted } from '../../../utils/log-mute.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
 import { markSsmKeyChildRuns } from '../../nested-ssm-key-rows.js';
+import { markOutsideReadChildRuns } from '../../nested-outside-reads.js';
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
 import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
@@ -65,6 +66,7 @@ export async function calculateDeployDiff(
     clock,
     forcedNestedChildRuns,
     ssmKeyChildRuns,
+    outsideReadChildRuns,
     unfinishedChildren,
     healed,
   }: {
@@ -76,6 +78,7 @@ export async function calculateDeployDiff(
     clock: Pick<PhaseClock, 'lap'>;
     forcedNestedChildRuns?: ReadonlySet<string> | undefined;
     ssmKeyChildRuns?: ReadonlySet<string> | undefined;
+    outsideReadChildRuns?: ReadonlySet<string> | undefined;
     unfinishedChildren?: ReadonlySet<string> | undefined;
     /** For a run that only compares: what this deploy's heal of the records found. */
     healed?: Awaited<ReturnType<typeof healUnsentReferences>> | undefined;
@@ -238,7 +241,10 @@ export async function calculateDeployDiff(
           engine.stateBackend
         ),
       },
-      unionOfRows(unionOfRows(forcedNestedChildRuns, ssmKeyChildRuns), unfinishedChildren),
+      unionOfRows(
+        unionOfRows(forcedNestedChildRuns, ssmKeyChildRuns),
+        unionOfRows(outsideReadChildRuns, unfinishedChildren)
+      ),
       engine.options.updatePolicy === true,
       prefixRenameIdsForPlan(stackName, currentState),
       {
@@ -323,6 +329,7 @@ export async function calculateDeployDiff(
                   clock: { lap: () => undefined },
                   forcedNestedChildRuns,
                   ssmKeyChildRuns,
+                  outsideReadChildRuns,
                   unfinishedChildren,
                   healed: unsent,
                 })
@@ -379,11 +386,9 @@ export async function calculateDeployDiff(
   }
   planResentUpdates(changes, effectiveTemplate, engine.replacementRun.resentUpdates);
   markUnfinishedChildRuns(changes, unfinishedChildren);
-  markSsmKeyChildRuns(
-    changes,
-    ssmKeyChildRuns,
-    unionOfRows(forcedNestedChildRuns, unfinishedChildren)
-  );
+  const otherwiseForced = unionOfRows(forcedNestedChildRuns, unfinishedChildren);
+  markSsmKeyChildRuns(changes, ssmKeyChildRuns, otherwiseForced);
+  markOutsideReadChildRuns(changes, outsideReadChildRuns, otherwiseForced);
   const expectedChildTags = await settleStackTagChildRuns({
     changes,
     template: effectiveTemplate,

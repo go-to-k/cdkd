@@ -44,6 +44,7 @@ export class ConsumerStack extends cdk.Stack {
       parameterName: '/cdkd-integ/export-in-use/queue-url',
       stringValue: props.queue.queueUrl,
     });
+    new NestedConsumer(this, 'Kid', props.queue);
     // Named after the imported queue name: the producer's replacement replaces
     // it, which `cdkd diff` over both stacks must show (go-to-k/cdkd#6796).
     new iam.CfnRole(this, 'NamedByQueue', {
@@ -67,6 +68,17 @@ export class ConsumerStack extends cdk.Stack {
           { Effect: 'Allow', Principal: { Service: 'lambda.amazonaws.com' }, Action: 'sts:AssumeRole' },
         ],
       },
+    });
+  }
+}
+
+/** go-to-k/cdkd#9496: the only import of its record is the one in this nested stack. */
+class NestedConsumer extends cdk.NestedStack {
+  constructor(scope: Construct, id: string, queue: sqs.Queue) {
+    super(scope, id);
+    new ssm.StringParameter(this, 'NestedArn', {
+      parameterName: '/cdkd-integ/export-in-use/nested-arn',
+      stringValue: queue.queueArn,
     });
   }
 }

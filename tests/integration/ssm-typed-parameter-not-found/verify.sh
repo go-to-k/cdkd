@@ -42,6 +42,7 @@ DYNAMIC_PATH="/cdkd-integ-8904/missing"
 MISSING_DEFAULT_PATH="/cdkd-integ-9468/missing-default"
 DEPLOY_LOG=""
 CHILD_STATE_PREFIX=""
+OWN_STATE_PREFIX=""
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -81,6 +82,9 @@ cleanup() {
     s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX:-}" noncurrent || true
     if [ -n "${CHILD_STATE_PREFIX:-}" ]; then
       s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_STATE_PREFIX}" noncurrent || true
+    fi
+    if [ -n "${OWN_STATE_PREFIX:-}" ]; then
+      s3_purge_prefix_versions "${STATE_BUCKET}" "${OWN_STATE_PREFIX}" noncurrent || true
     fi
   fi
   if [ -n "${DEPLOY_LOG:-}" ]; then
@@ -340,6 +344,54 @@ if [ "${CHILD_DISPLAY_NAME}" != "${PARAM_VALUE}-2" ]; then
 fi
 echo "    OK: the child topic's DisplayName follows the stored value"
 
+echo "==> Phase 2g: a nested stack whose own template reads ${PARAM_PATH} runs when the value moved, and only then (#9495)"
+export CDKD_TEST_SUPPLIED=1 CDKD_TEST_OWN_READ=1
+own_deploy() {
+  node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+}
+own_displays_are() { # usage: own_displays_are <expected DisplayName>
+  local arn got
+  for arn in ${OWN_ARNS}; do
+    got="$(aws sns get-topic-attributes --topic-arn "${arn}" --region "${REGION}" --query 'Attributes.DisplayName' --output text)" || return 1
+    if [ "${got}" != "$1" ]; then
+      echo "FAIL: Phase 2g: ${arn##*:} has the DisplayName '${got}', not '$1' (#9495)" >&2
+      exit 1
+    fi
+  done
+}
+own_rows() { # prints how many rows cdkd diff lists as run for a moved outside value
+  jq -r --arg s "${STACK}" '[.[] | select(.stack == $s) | .changes[] | select(.nestedChildOutsideRead == true)] | length' "${DEPLOY_LOG}"
+}
+own_state_etag() {
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${OWN_STATE_PREFIX}state.json" --query LastModified --output text
+}
+own_deploy
+OWN_ARNS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.outputs.OwnReadTopicArns // empty')"
+if [ "$(wc -w <<<"${OWN_ARNS}" | tr -d ' ')" != "2" ]; then
+  echo "FAIL: Phase 2g premise: OwnReadTopicArns is '${OWN_ARNS}', not two ARNs" >&2
+  exit 1
+fi
+OWN_STATE_KEY="$(aws s3 ls "s3://${STATE_BUCKET}/cdkd/${STACK}~OwnRead" --recursive | awk '{print $4}' | grep "/${REGION}/state.json$" | head -1)"
+[ -n "${OWN_STATE_KEY}" ] || { echo "FAIL: Phase 2g: no child state under cdkd/${STACK}~OwnRead" >&2; exit 1; }
+OWN_STATE_PREFIX="${OWN_STATE_KEY%state.json}"
+own_displays_are "${PARAM_VALUE}-2"
+OWN_SAVED="$(own_state_etag)"
+diff_json
+[ "$(own_rows)" = "0" ] || { cat "${DEPLOY_LOG}" >&2; echo "FAIL: Phase 2g: cdkd diff lists the nested stack although the value did not move (#9495)" >&2; exit 1; }
+own_deploy
+if [ "$(own_state_etag)" != "${OWN_SAVED}" ]; then
+  echo "FAIL: Phase 2g: the nested stack ran although the value did not move (#9495)" >&2
+  exit 1
+fi
+aws ssm put-parameter --name "${PARAM_PATH}" --value "${PARAM_VALUE}-3" --type String --overwrite \
+  --region "${REGION}" >/dev/null
+diff_json
+[ "$(own_rows)" = "1" ] || { cat "${DEPLOY_LOG}" >&2; echo "FAIL: Phase 2g: cdkd diff does not list the nested stack whose value moved (#9495)" >&2; exit 1; }
+own_deploy
+own_displays_are "${PARAM_VALUE}-3"
+diff_json
+[ "$(own_rows)" = "0" ] || { cat "${DEPLOY_LOG}" >&2; echo "FAIL: Phase 2g: cdkd diff still lists the nested stack after the deploy (#9495)" >&2; exit 1; }
+echo "    OK: both topics of the nested stack follow the stored value, and an unchanged value runs nothing"
 
 echo "==> Phase 3: destroy"
 CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" destroy "${STACK}" \
@@ -347,6 +399,10 @@ CDKD_TEST_SUPPLIED=1 node "${LOCAL_DIST}" destroy "${STACK}" \
 
 assert_gone "topic ${TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${TOPIC_ARN}" --region "${REGION}"
 echo "    OK: topic is gone"
+for t in ${OWN_ARNS}; do
+  assert_gone "topic ${t} still exists after destroy" aws sns get-topic-attributes --topic-arn "${t}" --region "${REGION}"
+done
+assert_gone "child state file ${OWN_STATE_PREFIX}state.json still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${OWN_STATE_PREFIX}state.json"
 assert_gone "child topic ${CHILD_TOPIC_ARN} still exists after destroy" aws sns get-topic-attributes --topic-arn "${CHILD_TOPIC_ARN}" --region "${REGION}"
 echo "    OK: child topic is gone"
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
@@ -363,5 +419,7 @@ s3_purge_prefix_versions "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${WRITER_STATE_PREFIX}" "ssm-typed-parameter-not-found writer state teardown"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${CHILD_STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${CHILD_STATE_PREFIX}" "ssm-typed-parameter-not-found child state teardown"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${OWN_STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${OWN_STATE_PREFIX}" "ssm-typed-parameter-not-found own-read child state teardown"
 
-echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903), under a computed name too (#8912); a missing dynamic reference names itself (#8904); a key a parent passes to a nested stack is read (#9468), and its nested stack runs on every deploy (#9476), all phases passed"
+echo "[verify] PASS — a missing SSM-typed template parameter fails the deploy naming its path, template parameter and region, and deploys once the path exists (#6380); cdkd diff exits 3 on it, unless the same run writes it first (#8903), under a computed name too (#8912); a missing dynamic reference names itself (#8904); a key a parent passes to a nested stack is read (#9468), its nested stack runs on every deploy (#9476), and one that reads the value itself runs when it moved (#9495), all phases passed"

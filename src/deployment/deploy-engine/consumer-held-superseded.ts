@@ -6,7 +6,7 @@ import { displayStackName, safeMsg } from '../../utils/display-safe.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import { orphanRecordsPrintingBag } from '../secret-name-needles.js';
 import { supersededResourcesOf } from '../superseded-resources.js';
-import { inRunStackKey } from '../export-change-guard.js';
+import { inRunConsumerKey } from '../export-change-guard.js';
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import { credentialHeldCopies } from './credential-held-superseded.js';
 
@@ -69,7 +69,7 @@ export async function oldCopiesKeptForConsumers(
     stackName,
     checked,
     state?.resources ?? {},
-    (ref, refRegion) => inRun?.has(inRunStackKey(ref, refRegion)) === true
+    (ref, refRegion) => inRun?.has(inRunConsumerKey(ref, refRegion, stackName)) === true
   );
   return new Map([...named].filter(([, names]) => names.length > 0));
 }

@@ -182,6 +182,8 @@ const updatedRows = vi.hoisted(() => new Map<string, number>());
 /** Stacks whose deploy throws after queueing its cleanup. */
 const failAfterQueueing = vi.hoisted(() => new Set<string>());
 /** Each engine's options, by stack name. */
+/** Stacks whose engine says it left a nested stack as it was. */
+const leavingNestedStack = vi.hoisted(() => new Set<string>());
 const engineOptions = vi.hoisted(() => new Map<string, Record<string, unknown>>());
 
 vi.mock('../../../src/deployment/deploy-engine.js', () => ({
@@ -200,6 +202,9 @@ vi.mock('../../../src/deployment/deploy-engine.js', () => ({
         }
         const hook = deployHooks.get(stackName);
         if (hook !== undefined) await hook();
+        if (leavingNestedStack.has(stackName)) {
+          (options['onNestedStackLeftBehind'] as () => void)();
+        }
         events.push(`deploy ${stackName}`);
         // As the engine does when it replaced something: its cleanup phase
         // goes to the queue the CLI handed it.
@@ -321,6 +326,7 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     failAfterQueueing.clear();
     failingStacks.clear();
     cancelledStacks.clear();
+    leavingNestedStack.clear();
     synthError.value = undefined;
     process.env['CDKD_NO_LIVE'] = '1';
   });
@@ -357,7 +363,7 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
       l.includes('Keeping the replaced resources of stack Producer')
     );
     expect(kept).toHaveLength(1);
-    expect(kept[0]).toContain('Consumer (importing its outputs) did not deploy');
+    expect(kept[0]).toContain('Consumer (which may import its outputs) did not deploy');
   });
 
   it("a failed consumer's abandoned pass counts the producer's kept removals in its summary (go-to-k/cdkd#7209)", async () => {
@@ -522,6 +528,44 @@ describe('deploy holds a producer cleanup for its in-run consumers (#7012)', () 
     expect(events.indexOf('cleanup Middle')).toBeGreaterThan(events.indexOf('deploy Top'));
   });
 
+  describe('a consumer whose import only its nested template names', () => {
+    const nestedConsumer = (dependencyNames: string[]) =>
+      makeStack('Consumer', {
+        dependencyNames,
+        nestedTemplates: { Kid: '/nowhere/kid.nested.template.json' },
+        template: { Resources: { Kid: { Type: 'AWS::CloudFormation::Stack', Properties: {} } } },
+      });
+
+    it.each([
+      ['directly', [producer(), nestedConsumer(['Producer'])]],
+      [
+        'through another stack',
+        [producer(), makeStack('Middle', { dependencyNames: ['Producer'] }), nestedConsumer(['Middle'])],
+      ],
+    ])('ordered after the producer %s: its failure keeps the old copies', async (_label, stacks) => {
+      synthStacks.value = stacks;
+      failingStacks.add('Consumer');
+      const { exitCode, error } = await runDeploy(['--all', '--yes']);
+      expect(exitCode ?? error).toBeDefined();
+      expect(events).toContain('abandon Producer consumer-failed');
+      expect(events).not.toContain('cleanup Producer');
+    });
+
+    it('the held pass runs once it deployed', async () => {
+      synthStacks.value = [producer(), nestedConsumer(['Producer'])];
+      await runDeploy(['--all', '--yes']);
+      expect(events).toEqual(['deploy Producer', 'deploy Consumer', 'cleanup Producer']);
+    });
+  });
+
+  it('a consumer that left a nested stack as it was keeps the old copies', async () => {
+    synthStacks.value = [producer(), consumer('Consumer')];
+    leavingNestedStack.add('Consumer');
+    await runDeploy(['--all', '--yes']);
+    expect(events).toContain('deploy Consumer');
+    expect(events).not.toContain('cleanup Producer');
+  });
+
   it('--dry-run builds no hold', async () => {
     synthStacks.value = [producer(), consumer('Consumer')];
     await runDeploy(['--all', '--yes', '--dry-run']);
@@ -615,6 +659,6 @@ describe('ConsumerCleanupHold (#7012)', () => {
     expect(run).not.toHaveBeenCalled();
     expect(abandon).toHaveBeenCalledWith('consumer-failed');
     expect(logger.info).toHaveBeenCalledTimes(1);
-    expect(String(logger.info.mock.calls[0]![0])).toContain('A (importing its outputs) did not deploy');
+    expect(String(logger.info.mock.calls[0]![0])).toContain('A (which may import its outputs) did not deploy');
   });
 });

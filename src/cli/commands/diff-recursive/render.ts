@@ -249,6 +249,10 @@ export function renderChangeLines(
           logFn(
             '      - [nested stack deployed again: it passes a key to an SSM-typed parameter, which is read on every deploy]'
           );
+        } else if (change.nestedChildOutsideRead === true) {
+          logFn(
+            '      - [nested stack deployed again: a value it reads from outside the stack may have changed]'
+          );
         } else if (change.nestedChildHeal === true) {
           logFn(
             '      - [nested stack deployed to correct a resource below it; see the note above]'

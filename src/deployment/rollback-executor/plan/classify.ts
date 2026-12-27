@@ -411,13 +411,28 @@ export function classifyRollbackOp(
   if (
     op.previousState &&
     deepEqual(current.properties, op.previousState.properties) &&
-    unsettledPropertiesOf(current).size === 0
+    unsettledPropertiesOf(current).size === 0 &&
+    !childMovedUnderSameRow(op, op.previousState)
   ) {
     if (templatePoliciesDiffer(current, op.previousState)) return 'restore-policies';
     return 'skip-already-done';
   }
   if (movedIdLeftForCleanup(op) && current.physicalId !== op.physicalId) return 'skip-mismatch';
   return 'revert';
+}
+
+/**
+ * A nested stack updated while its row stayed the same: only the child's own journal says what
+ * moved, and replaying that one again skips each op already reverted.
+ */
+function childMovedUnderSameRow(op: CompletedOperation, previous: ResourceState): boolean {
+  return (
+    op.resourceType === NESTED_STACK_RESOURCE_TYPE &&
+    // Set only where the deploy ran the child.
+    op.wasReplaced === false &&
+    op.properties !== undefined &&
+    deepEqual(op.properties, previous.properties)
+  );
 }
 
 /**

@@ -385,6 +385,40 @@ describe('refuseUnsafePlan refuses an in-use export change (go-to-k/cdkd#6088)',
     }
   });
 
+  it('lets a nested stack of a consumer the run deploys after the producer through (#9496)', async () => {
+    for (const unreadable of [false, true]) {
+      const { engine } = engineDouble({
+        consumers: [{ name: 'Consumer~Kid~Deep', imports: [EXPORT], unreadable }],
+        inRun: ['Producer', 'Consumer'],
+      });
+      await expect(
+        refuseUnsafePlan(engine, plan(new Map([['Q', replacingChange]])))
+      ).resolves.toMatchObject({ deferredExports: [] });
+    }
+  });
+
+  it.each([
+    ['nothing orders after the producer', ['Producer', 'Consumer'], ['Consumer'], 'Consumer~Kid', true],
+    ['is outside the run', ['Producer'], [], 'Consumer~Kid', undefined],
+    ['is the producer itself', ['Producer', 'Consumer'], [], 'Producer~Kid', undefined],
+  ])('refuses a nested stack whose root %s (#9496)', async (_l, inRun, unordered, name, flagged) => {
+    const { engine } = engineDouble({
+      // The run cannot read a nested template's import names.
+      consumers: [
+        { name, imports: [EXPORT] },
+        { name: 'Consumer', imports: [], computedImport: true },
+      ],
+      inRun,
+      unordered,
+    });
+    const error = await refuseUnsafePlan(engine, plan(new Map([['Q', replacingChange]]))).catch(
+      (e: unknown) => e
+    );
+    expect(error).toBeInstanceOf(ExportInUseError);
+    expect((error as ExportInUseError).changes).toMatchObject([{ consumerStack: name }]);
+    expect((error as ExportInUseError).changes[0]!.unordered).toBe(flagged);
+  });
+
   it('ignores a consumer importing an export the plan leaves alone', async () => {
     const { engine } = engineDouble({ consumers: [{ name: 'Consumer', imports: ['Other:Export'] }] });
     await expect(

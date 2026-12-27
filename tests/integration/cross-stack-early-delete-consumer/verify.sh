@@ -54,6 +54,7 @@ sweep() { # best-effort; called from cleanup and before the run
       aws s3 rm "s3://${STATE_BUCKET}/cdkd/${s}/${AWS_REGION}/${k}" >/dev/null 2>&1
     done
   done
+  aws s3 rm "s3://${STATE_BUCKET}/cdkd/CdkdXsEarlyDelCons~" --recursive --exclude '*' --include '*/state.json' --include '*/lock.json' >/dev/null 2>&1
   return 0
 }
 
@@ -103,6 +104,10 @@ echo "==> Pre-run sweep"
 sweep
 set -eu
 
+for NESTED in false true; do
+export CDKD_TEST_NESTED="${NESTED}"
+echo "==> Consumer in a nested stack: ${NESTED}"
+
 echo "==> Step 1: deploy both (phase 1)"
 env -u CDKD_TEST_UPDATE -u CDKD_TEST_FAIL ${CDKD} deploy --all --region "${AWS_REGION}" \
   --state-bucket "${STATE_BUCKET}"
@@ -125,7 +130,7 @@ if gone_probe aws lambda get-alias --function-name "${FN1}" --name live --region
   echo "FAIL: the old alias was deleted although the consumer that names it failed and rolled back (go-to-k/cdkd#7204)" >&2
   exit 1
 fi
-if ! grep -q "Keeping the replaced resources of stack ${PROD}: ${CONS} (importing its outputs) did not deploy" <<<"${OUT}"; then
+if ! grep -q "Keeping the replaced resources of stack ${PROD}: ${CONS} (which may import its outputs) did not deploy" <<<"${OUT}"; then
   echo "FAIL: no line says the producer keeps its old copies for the failed consumer" >&2
   exit 1
 fi
@@ -179,6 +184,7 @@ done
 for f in "${FNC}" "${FN1}" "${FN2}"; do
   aws logs delete-log-group --log-group-name "/aws/lambda/${f}" --region "${AWS_REGION}" >/dev/null 2>&1 || true
 done
+done
 
 trap - EXIT INT TERM
-echo "[verify] PASS — a producer keeps an old copy a same-run consumer names until the consumer is done, and the next deploys delete it"
+echo "[verify] PASS — a producer keeps an old copy a same-run consumer names until the consumer is done, and the next deploys delete it, also where only a nested stack names it"

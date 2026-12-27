@@ -46,6 +46,7 @@ const AUDITED_MEMBERS = [
   'crossPrefixHolder',
   'eventRecorder',
   'consumerCleanupQueue',
+  'onNestedStackLeftBehind',
   'inRunStacks',
   'inRunConsumers',
   'concurrency',

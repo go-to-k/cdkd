@@ -1,3 +1,4 @@
+import { noteNestedRowLeftBehind } from '../deploy-flow/outside-reads.js';
 import { createOnlyReadFailed, createOnlyUnconfirmed } from './create-only-messages.js';
 import {
   heldKeyVerdicts,
@@ -7,7 +8,7 @@ import {
   leavesCustomResource,
   unreadHeldNoEcho,
 } from '../held-noecho.js';
-import { unfinishedChildSkippedWarning } from '../../unfinished-nested-children.js';
+import { healRowSkippedWarning } from '../../nested-heal-skipped.js';
 import { type DeployEngine } from '../../deploy-engine.js';
 import type { ProvisionCounts, ResourceOutcomeSignal } from '../../deploy-engine.js';
 import { recreateDirectionFor } from '../routing.js';
@@ -204,16 +205,9 @@ export async function provisionUpdate(
     unchangedApartFromHeal &&
     !suppliesFreshMaskOnlyValue &&
     (context.redactedAttributeReads?.length ?? 0) > 0;
-  if (healRowReadsRedacted && change.nestedChildUnfinished === true) {
-    engine.logger.warn(unfinishedChildSkippedWarning(stackName, logicalId));
-  } else if (healRowReadsRedacted && change.nestedChildSsmKey === true) {
-    engine.logger.warn(
-      safeMsg`${logicalId}: the nested stack is not updated to read again the SSM parameter a key it passes names, as CloudFormation reads it on every update: its Parameters read a value cdkd stores masked. It is read by the next deploy that changes this nested stack; until then each deploy repeats this warning.`
-    );
-  } else if (healRowReadsRedacted) {
-    engine.logger.warn(
-      safeMsg`${logicalId}: the nested stack is not updated to re-spell its SSM parameter name (go-to-k/cdkd#6282): its Parameters read a value cdkd stores masked. It is re-spelled by the next deploy that changes this nested stack; until then each deploy checks it again and repeats this warning.`
-    );
+  if (healRowReadsRedacted) {
+    engine.logger.warn(healRowSkippedWarning(change, stackName));
+    engine.options.onNestedStackLeftBehind?.();
   }
   const unrecordedReferences =
     engine.secretsRun.unrecordedReferences.get(logicalId) ?? new Map<string, boolean>();
@@ -235,6 +229,7 @@ export async function provisionUpdate(
   };
   if ((mayTakeNoChangeSkip && !suppliesFreshMaskOnlyValue) || healRowReadsRedacted) {
     if (!healRowReadsRedacted) {
+      noteNestedRowLeftBehind(engine, logicalId);
       await noteUnsent();
     }
     if (provenanceUnchanged.length > 0) {

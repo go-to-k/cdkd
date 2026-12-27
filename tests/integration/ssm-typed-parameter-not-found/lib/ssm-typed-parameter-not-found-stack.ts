@@ -31,6 +31,25 @@ class SuppliedKeyChild extends cdk.NestedStack {
   }
 }
 
+/** Reads PARAMETER_PATH itself, both ways; its parent passes it nothing. */
+class OwnReadChild extends cdk.NestedStack {
+  readonly topicArns: string[];
+  constructor(scope: Construct, id: string) {
+    super(scope, id);
+    const values = {
+      Typed: ssm.StringParameter.valueForStringParameter(this, PARAMETER_PATH),
+      Inline: `{{resolve:ssm:${PARAMETER_PATH}}}`,
+    };
+    this.topicArns = Object.entries(values).map(
+      ([name, displayName]) =>
+        new sns.Topic(this, name, {
+          topicName: `${cdk.Stack.of(scope).stackName}-own-9495-${name}`,
+          displayName,
+        }).topicArn
+    );
+  }
+}
+
 /** covers: AWS::SNS::Topic, AWS::CloudFormation::Stack */
 export class SsmTypedParameterNotFoundStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -53,6 +72,10 @@ export class SsmTypedParameterNotFoundStack extends cdk.Stack {
         parameters: { Key: PARAMETER_PATH },
       });
       new cdk.CfnOutput(this, 'ChildTopicArn', { value: child.topicArn });
+    }
+    if (process.env.CDKD_TEST_OWN_READ === '1') {
+      const own = new OwnReadChild(this, 'OwnRead');
+      new cdk.CfnOutput(this, 'OwnReadTopicArns', { value: cdk.Fn.join(' ', own.topicArns) });
     }
   }
 }

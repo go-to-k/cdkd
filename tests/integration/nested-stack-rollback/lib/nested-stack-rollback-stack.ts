@@ -15,6 +15,13 @@ class ChildNestedStack extends cdk.NestedStack {
       visibilityTimeout: Number(process.env.CHILD_VT ?? '30'),
     });
 
+    if (process.env.FEED_KEY) {
+      const feed = new cdk.CfnParameter(this, 'Feed', {
+        type: 'AWS::SSM::Parameter::Value<String>',
+      });
+      new ssm.CfnParameter(this, 'Fed', { type: 'String', value: feed.valueAsString });
+    }
+
     if (process.env.WITH_GRAND === 'true') {
       const grand = new GrandNestedStack(this, 'Grand');
       grand.nestedStackResource!.node.addDependency(this.queue);
@@ -53,7 +60,11 @@ export class NestedStackRollbackStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    const child = new ChildNestedStack(this, 'Child');
+    const child = new ChildNestedStack(
+      this,
+      'Child',
+      process.env.FEED_KEY ? { parameters: { Feed: process.env.FEED_KEY } } : undefined
+    );
 
     if (process.env.INJECT_FAIL === 'true') {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', {
