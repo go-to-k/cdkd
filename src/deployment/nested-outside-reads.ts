@@ -395,11 +395,9 @@ async function ownReadsVerdict(
   const { stackName } = level;
   const template = structuredClone(level.template);
   if (check.assetRedirect) rewriteTemplateAssetReferences(template, check.assetRedirect);
-  const parameters = await resolver.resolveParameters(
-    withoutConstraints(template, passed),
-    passed,
-    { asDeployed: true }
-  );
+  const parameters = await resolver.resolveParameters(template, passed, {
+    asDeployed: true,
+  });
   const context: ResolverContext = {
     template,
     resources: state.resources,
@@ -500,20 +498,6 @@ async function ownReadsVerdict(
   );
   const moved = [...changes.values()].some(({ changeType }) => changeType !== 'NO_CHANGE');
   return moved ? 'moved' : settled;
-}
-
-/** The child's own run checks what it is passed; a value its record hides would fail here. */
-function withoutConstraints(
-  template: CloudFormationTemplate,
-  passed: Readonly<Record<string, string>>
-): CloudFormationTemplate {
-  const Parameters = Object.fromEntries(
-    Object.entries(template.Parameters ?? {}).map(([name, definition]) => [
-      name,
-      Object.hasOwn(passed, name) ? { Type: definition.Type } : definition,
-    ])
-  ) as CloudFormationTemplate['Parameters'];
-  return { ...template, ...(Parameters && { Parameters }) };
 }
 
 function picked(bag: Record<string, unknown>, keys: readonly string[]): Record<string, unknown> {

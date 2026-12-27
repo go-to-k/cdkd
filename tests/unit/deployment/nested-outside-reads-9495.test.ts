@@ -191,6 +191,27 @@ describe('what else a moved value reaches', () => {
     expect((await w.diff(template)).changed).toEqual([]);
   });
 
+  it('a condition that publishes an output', async () => {
+    const w = new World();
+    const template = {
+      Resources: {
+        C: w.nested({
+          Parameters: { P: SSM_TYPED },
+          Conditions: { IsOne: isOne },
+          Resources: { U: topic('u') },
+          Outputs: { V: { Condition: 'IsOne', Value: 'fixed' } },
+        }),
+      },
+    };
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.states.get('R~C')!.outputs).toEqual({ V: 'fixed' });
+    expect((await w.diff(template)).changed).toEqual([]);
+    store.set('/feed', 'two');
+    expect((await w.diff(template)).changed).toContain('R/C');
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(w.states.get('R~C')!.outputs).toEqual({});
+  });
+
   it('a value that can no longer be read stops the deploy, as at the top level', async () => {
     const w = new World();
     const template = { Resources: { C: w.nested(READS['an inline reference']!.child) } };
@@ -245,6 +266,16 @@ describe('a value that did not move, beside one the deploy rewrites', () => {
       {},
     ],
     [
+      'the text of a Number alone, in a branch the value selects',
+      {
+        Parameters: { N: { Type: 'Number' }, P: SSM_TYPED },
+        Conditions: { IsOne: isOne },
+        Resources: { T: topic({ 'Fn::If': ['IsOne', { Ref: 'N' }, 'x'] }) },
+      },
+      { N: '1.50' },
+      {},
+    ],
+    [
       'a tag, under stack tags',
       { Resources: { T: topic('x', { Properties: { Tags: [{ Key: 'feed', Value: REF }] } }) } },
       {},
@@ -279,7 +310,7 @@ describe('a value that did not move, beside one the deploy rewrites', () => {
 
 describe('a NoEcho value beside the read, which the records hold masked', () => {
   const Top = { Type: 'String', NoEcho: true, Default: 'hidden-top' };
-  const given = { S: { Type: 'String', NoEcho: true } };
+  const given = { S: { Type: 'String', NoEcho: true, AllowedPattern: 'hidden.*' } };
   const own = { S: { Type: 'String', NoEcho: true, Default: 'hidden-default' } };
   const parent = (w: World, child: Bag, passed: boolean): Bag => ({
     Parameters: { Top },
