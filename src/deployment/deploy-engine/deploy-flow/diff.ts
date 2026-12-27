@@ -1,6 +1,7 @@
 import { withLogMuted } from '../../../utils/log-mute.js';
 import { planResentUpdates } from '../../resent-updates.js';
 import { markUnfinishedChildRuns, unionOfRows } from '../../unfinished-nested-children.js';
+import { markSsmKeyChildRuns } from '../../nested-ssm-key-rows.js';
 import { settleStackTagChildRuns } from '../../nested-stack-tags.js';
 import { numberParameterText } from '../../scalar-coerce.js';
 import { deploySecretCorpora } from '../coerce-resolved.js';
@@ -63,6 +64,7 @@ export async function calculateDeployDiff(
     conditions,
     clock,
     forcedNestedChildRuns,
+    ssmKeyChildRuns,
     unfinishedChildren,
     healed,
   }: {
@@ -73,6 +75,7 @@ export async function calculateDeployDiff(
     conditions: Record<string, boolean>;
     clock: Pick<PhaseClock, 'lap'>;
     forcedNestedChildRuns?: ReadonlySet<string> | undefined;
+    ssmKeyChildRuns?: ReadonlySet<string> | undefined;
     unfinishedChildren?: ReadonlySet<string> | undefined;
     /** For a run that only compares: what this deploy's heal of the records found. */
     healed?: Awaited<ReturnType<typeof healUnsentReferences>> | undefined;
@@ -235,7 +238,7 @@ export async function calculateDeployDiff(
           engine.stateBackend
         ),
       },
-      unionOfRows(forcedNestedChildRuns, unfinishedChildren),
+      unionOfRows(unionOfRows(forcedNestedChildRuns, ssmKeyChildRuns), unfinishedChildren),
       engine.options.updatePolicy === true,
       prefixRenameIdsForPlan(stackName, currentState),
       {
@@ -319,6 +322,7 @@ export async function calculateDeployDiff(
                   conditions: untrimmed.conditions,
                   clock: { lap: () => undefined },
                   forcedNestedChildRuns,
+                  ssmKeyChildRuns,
                   unfinishedChildren,
                   healed: unsent,
                 })
@@ -375,6 +379,11 @@ export async function calculateDeployDiff(
   }
   planResentUpdates(changes, effectiveTemplate, engine.replacementRun.resentUpdates);
   markUnfinishedChildRuns(changes, unfinishedChildren);
+  markSsmKeyChildRuns(
+    changes,
+    ssmKeyChildRuns,
+    unionOfRows(forcedNestedChildRuns, unfinishedChildren)
+  );
   const expectedChildTags = await settleStackTagChildRuns({
     changes,
     template: effectiveTemplate,

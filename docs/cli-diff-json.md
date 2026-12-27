@@ -87,8 +87,9 @@ below appear only when they apply:
 | --- | --- |
 | `propertyChanges` | At least one property changes. |
 | `attributeChanges` | At least one attribute changes. |
-| `nestedChildHeal` | `true` on a nested stack the deploy updates only so that its own deploy fixes an SSM parameter name an older cdkd recorded with a leading `/`. |
+| `nestedChildHeal` | `true` on a nested stack the deploy updates only so that its own deploy fixes a record below it: an SSM parameter name an older cdkd recorded with a leading `/`, or the text of a `{{resolve:...}}` reference an earlier cdkd sent instead of its value. |
 | `nestedChildUnfinished` | `true` on a nested stack the deploy updates again because an earlier deploy failed or stopped partway through its update. |
+| `nestedChildSsmKey` | `true` on a nested stack the deploy updates only because its `Parameters` pass a key to an `AWS::SSM::Parameter::Value<...>` parameter of a nested stack, which the deploy reads from Parameter Store again, as CloudFormation does on every stack update. |
 | `nestedStackTagsChanged` | `true` on a nested stack the deploy updates because its [stack tags](cli-deploy.md#stack-tags) changed, so its resources get the new tags. |
 | `providerReplacement` | An `UPDATE` the deploy carries out by replacing the resource although no property row says so; the value says why. With `updateUnsupported: may`, the deploy may not replace it. |
 | `updateUnsupported` | `providerReplacement` is present because AWS cannot update the type in place: `will`, or `may` when only the deploy can tell whether anything changes. |

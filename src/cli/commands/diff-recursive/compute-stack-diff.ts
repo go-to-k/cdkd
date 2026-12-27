@@ -2,6 +2,7 @@ import {
   markUnfinishedChildRuns,
   unionOfRows,
 } from '../../../deployment/unfinished-nested-children.js';
+import { ssmKeyChildRunsFor } from '../../../deployment/nested-ssm-key-rows.js';
 import { warnOfRefusal } from '../../../utils/log-warning-sink.js';
 import { settleStackTagChildRuns } from '../../../deployment/nested-stack-tags.js';
 import { diffScalarConversion } from '../../../deployment/scalar-coerce.js';
@@ -597,6 +598,14 @@ async function stackDiffOf(
       });
     }
   }
+  const ssmKeyRuns = ssmKeyChildRunsFor({
+    template: effectiveTemplate,
+    resources: stateForDiff.resources,
+    nestedTemplates: options.nestedTemplates,
+    conditions: knownConditions,
+    otherwiseForced: unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren),
+    info: (line) => logger.info(line),
+  });
   const compareWith = (
     forcedReplacements: ReadonlySet<string> | undefined,
     calculator: DiffCalculator
@@ -630,7 +639,7 @@ async function stackDiffOf(
           stateBackend
         ),
       },
-      unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren),
+      ssmKeyRuns.all,
       options.updatePolicy === true,
       prefixRenameIdsForPlan(stackName, stateForDiff),
       scalarConversion,
@@ -727,6 +736,7 @@ async function stackDiffOf(
   });
   const { changes, settled: childStackTags } = planned;
   markUnfinishedChildRuns(changes, options.unfinishedChildren);
+  ssmKeyRuns.mark(changes);
   blocking = [...blocking, ...planned.blocking];
   warnLegacySpelling(changes, effectiveTemplate, stackName, logger);
   const heldText: string[] = [];

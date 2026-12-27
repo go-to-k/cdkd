@@ -166,8 +166,9 @@ inserting `cfn-verdict:` markers puts each at the END of a comment block (#8006)
 
 ### 5-e. Mutation probes
 
-A lane LISTS sites as a TSV (file:line, the break, the test that must fail);
-the probe lane or the parent breaks them.
+A lane LISTS sites as a TSV (file, the break as an exact old→new text unique
+in that file (one line: `grep -oF -- '<old>' <file> | wc -l` prints 1), never a line number
+or a prose edit, and the test that must fail); the prober applies it verbatim.
 
 - **COMMIT the round's real fixes BEFORE any probe**: a probe restore reverts
   anything committed nowhere. Afterwards `git diff` is the separator, and the
@@ -252,8 +253,9 @@ completion still waiting on a reply you already sent crossed it: resend it
   each reviewer's (#7683). `--changed` misses fences that READ files
   (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061}.test.ts`,
   `tests/unit/{deployment/deadline-loop-population,state/{malformed-resources-bag,resource-properties-writer-population}}.test.ts`
-  (#8568) and every test naming a `src/` path or function it changes or calls
-  more (`grep -rlF` over `tests/unit`: path-pinning fences; #9294). Before
+  (#8568) and every test naming a `src/` path, its own DIRECTORY, or a
+  function it changes or calls more (`grep -rlF` over `tests/unit`, then each
+  test importing a hit `_*.ts` helper: path-pinning fences; #9294). Before
   EVERY push run `vp run gen:all-matrices` and
   `vp run integ-ledger-normalize`, committing until `git status --porcelain`
   is empty, then `gates-and-pr.md` §6's `:check` one-liner — fix rounds and
