@@ -134,7 +134,7 @@ describe('the moved-id cleanup keeps an id a live resource still reads (#9470)',
           physicalId: 'name-1',
           wasReplaced: true,
           oldPhysicalIdLeftForCleanup: true,
-          attributes: { Arn: 'arn:aws:thing:::name-1/x' },
+          attributes: { Arn: 'arn:aws:thing:::handle-1' },
         };
       }),
       delete: vi.fn(async (logicalId: string, physicalId: string) => {
@@ -289,14 +289,14 @@ describe('the moved-id cleanup keeps an id a live resource still reads (#9470)',
 
   it('keeps the id an --orphan reader of an attribute the revert changed still names', async () => {
     const state = {
-      Res: record('name-2', NEW_PROPS, { attributes: { Arn: 'arn:aws:thing:::name-2/x' } }),
-      M: reader('arn:aws:thing:::name-2/x'),
+      Res: record('name-2', NEW_PROPS, { attributes: { Arn: 'arn:aws:thing:::handle-2' } }),
+      M: reader('arn:aws:thing:::handle-2'),
     };
     const op = { ...movedOp, properties: NEW_PROPS };
-    await replay([op, { ...readerOp, properties: { Value: 'arn:aws:thing:::name-2/x' } }], state, {
+    await replay([op, { ...readerOp, properties: { Value: 'arn:aws:thing:::handle-2' } }], state, {
       orphan: ['M'],
     });
-    expect(state.Res.attributes['Arn']).toBe('arn:aws:thing:::name-1/x');
+    expect(state.Res.attributes?.['Arn']).toBe('arn:aws:thing:::handle-1');
     expect(deletedMovedId()).toBe(false);
     expect(keptWarning('M')).toBe(true);
   });

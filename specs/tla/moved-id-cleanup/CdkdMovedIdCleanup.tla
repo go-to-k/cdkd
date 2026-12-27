@@ -16,8 +16,10 @@
    `movedIdReaders`): before the Delete, a record in state, a listed copy, or a
    created resource the replay dropped from state while leaving it live in AWS
    (replay-orphan-delete.ts `replayOrphanFlag`, `replayOrphanRetain`) whose
-   dependencies name A and whose properties name b keeps b, listed for the
-   next deploy (ReaderCheck).  The dropped resources are noted per run, not per
+   dependencies name A and whose properties name b (or an attribute the revert
+   changed) keeps b, listed for the next deploy (ReaderCheck).  N stands for
+   every resource dropped from state but left live, a replacement's new copy
+   kept by `UpdateReplacePolicy: Retain` included.  The dropped resources are noted per run, not per
    segment (`segmentCleanupOptions` keys them by the run's superseded host), so
    an older segment's cleanup sees what a newer one left (AcrossSegments);
    LeftLive switches the note off.
