@@ -131,7 +131,7 @@ function stringLeaves(value: unknown): string[] {
   return Object.values(value).flatMap(stringLeaves);
 }
 
-// Fail-safe: any containment keeps the id; a needless keep costs a warning, a wrong delete a resource.
+// Any containment keeps the id: a needless keep costs a warning, a wrong delete a resource.
 function readsMovedId(record: unknown, logicalId: string, needles: readonly string[]): boolean {
   if (typeof record !== 'object' || record === null) return false;
   const { dependencies, properties } = record as Partial<ResourceState>;
