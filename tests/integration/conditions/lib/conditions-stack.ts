@@ -112,6 +112,24 @@ export class ConditionsStack extends cdk.Stack {
       marker.cfnOptions.condition = condition;
     }
 
+    // An Fn::Select at a computed index picks a NoEcho Number's text, which equals its bare Ref.
+    const padSlotParam = new cdk.CfnParameter(this, 'PadSlot', { type: 'String', default: '0' });
+    const secretSelected = new cdk.CfnCondition(this, 'SecretSelected', {
+      expression: cdk.Fn.conditionEquals(
+        cdk.Fn.select(cdk.Token.asNumber(padSlotParam.valueAsString), [
+          secretPadParam.valueAsString,
+          'x',
+        ]),
+        secretPadParam.valueAsString
+      ),
+    });
+    const secretSelectedMarker = new ssm.CfnParameter(this, 'SecretSelectedMarker', {
+      name: `/cdkd-integ/${this.stackName}/SecretSelected`,
+      type: 'String',
+      value: 'selected',
+    });
+    secretSelectedMarker.cfnOptions.condition = secretSelected;
+
     // Create a basic bucket (always created)
     const basicBucket = new s3.Bucket(this, 'BasicBucket', {
       removalPolicy: cdk.RemovalPolicy.DESTROY,

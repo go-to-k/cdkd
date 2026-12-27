@@ -6,7 +6,14 @@
 
 import type { IntrinsicFunctionResolver } from '../intrinsic-function-resolver.js';
 import type { ResolverContext } from './context.js';
-import { cfnIndexOfText, heldConditionText, withheldConditionText } from '../scalar-spelling.js';
+import {
+  boundValueScope,
+  cfnIndexOfText,
+  heldConditionText,
+  isPublicIndexText,
+  withheldConditionText,
+} from '../scalar-spelling.js';
+import { selectIndexPosition } from './context/refusals.js';
 import type { ParameterDefinition } from './support.js';
 import {
   recordInheritedParameterSecrets,
@@ -25,28 +32,29 @@ type Reads = Map<string, { definition: ParameterDefinition | undefined; value: u
 
 const SUB_VARIABLE = /\$\{([^}]*)\}/g;
 
+/** The evaluations that read an index main's evaluator leaves the set at. */
+const computedIndexReads = new WeakSet<Reads>();
+
 /** Whether `node` reads a withheld parameter through a `Ref` or an `Fn::Sub` variable. */
 export function readsWithheld(node: unknown, context: ResolverContext): boolean {
-  if (Array.isArray(node)) return node.some((item) => readsWithheld(item, context));
+  return readsParameterWhere(node, (name) => withheldConditionText(context, name) !== undefined);
+}
+
+function readsParameterWhere(node: unknown, matches: (name: string) => boolean): boolean {
+  if (Array.isArray(node)) return node.some((item) => readsParameterWhere(item, matches));
   if (node === null || typeof node !== 'object') return false;
   const record = node as Record<string, unknown>;
   for (const [key, value] of Object.entries(record)) {
-    if (
-      key === 'Ref' &&
-      typeof value === 'string' &&
-      withheldConditionText(context, value) !== undefined
-    ) {
-      return true;
-    }
+    if (key === 'Ref' && typeof value === 'string' && matches(value)) return true;
     if (key === 'Fn::Sub') {
       const text = Array.isArray(value) ? (value as unknown[])[0] : value;
       if (typeof text === 'string') {
         for (const [, name] of text.matchAll(SUB_VARIABLE)) {
-          if (name !== undefined && withheldConditionText(context, name) !== undefined) return true;
+          if (name !== undefined && matches(name)) return true;
         }
       }
     }
-    if (readsWithheld(value, context)) return true;
+    if (readsParameterWhere(value, matches)) return true;
   }
   return false;
 }
@@ -64,15 +72,17 @@ export async function withheldTextOperands(
   if (context.heldParameterTexts === undefined || context.heldParameterTexts.size === 0) {
     return undefined;
   }
+  const evaluated = (operand: unknown): boolean =>
+    !(operand !== null && typeof operand === 'object' && 'Ref' in operand) &&
+    readsWithheld(operand, context);
   const reads: Reads = new Map();
   const out: Array<{ value: unknown } | undefined> = [];
   try {
     for (const operand of operands) {
-      const bare = operand !== null && typeof operand === 'object' && 'Ref' in operand;
       out.push(
-        bare || !readsWithheld(operand, context)
-          ? undefined
-          : { value: await evaluate(resolver, operand, context, reads) }
+        evaluated(operand)
+          ? { value: await evaluate(resolver, operand, context, reads) }
+          : undefined
       );
     }
   } catch (error) {
@@ -81,8 +91,34 @@ export async function withheldTextOperands(
     throw error;
   }
   if (out.every((value) => value === undefined)) return undefined;
+  // Main leaves the set at a computed index; read beside a held bound index, it keeps main's numbers.
+  if (
+    computedIndexReads.has(reads) &&
+    operands.some((operand) => readsHeldAtBoundIndex(operand, context))
+  ) {
+    return undefined;
+  }
   recordReads(resolver, reads, context);
   return [out[0], out[1]];
+}
+
+/**
+ * Whether `node` holds an `Fn::Select` whose index `resolveSelect` reads on bound numbers and that
+ * reads a held parameter: it can pick another member than CloudFormation, so no text may meet it.
+ */
+function readsHeldAtBoundIndex(node: unknown, context: ResolverContext): boolean {
+  if (Array.isArray(node)) return node.some((item) => readsHeldAtBoundIndex(item, context));
+  if (node === null || typeof node !== 'object') return false;
+  const held = context.heldParameterTexts;
+  for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    if (key === 'Fn::Select' && Array.isArray(value) && value.length === 2) {
+      const [index, list] = value as unknown[];
+      const bound = !(isPublicIndexText(index, context) && isPublicIndexText(list, context));
+      if (bound && readsParameterWhere(index, (name) => held?.has(name) === true)) return true;
+    }
+    if (readsHeldAtBoundIndex(value, context)) return true;
+  }
+  return false;
 }
 
 /** What each `Ref` records, so the pass's other lines mask these parameters as before. */
@@ -165,7 +201,7 @@ async function evaluate(
             : undefined
           : typeof index === 'string'
             ? cfnIndexOfText(index)
-            : undefined;
+            : await computedIndex(resolver, index, from, context, reads);
       const items = list(await evaluate(resolver, from, context, reads));
       if (at === undefined || at < 0 || at >= items.length) throw new Abort();
       return items.at(at)!;
@@ -184,6 +220,32 @@ async function evaluate(
     default:
       throw new Abort();
   }
+}
+
+/** An index no withheld text reaches, read as `resolveSelect` reads it; a refusal is its to word. */
+async function computedIndex(
+  resolver: IntrinsicFunctionResolver,
+  index: unknown,
+  from: unknown,
+  context: ResolverContext,
+  reads: Reads
+): Promise<number | undefined> {
+  if (index === null || typeof index !== 'object' || readsWithheld(index, context)) {
+    return undefined;
+  }
+  computedIndexReads.add(reads);
+  const publicText = isPublicIndexText(index, context) && isPublicIndexText(from, context);
+  let value: unknown;
+  try {
+    value = await resolver.resolveValue(index, publicText ? context : boundValueScope(context));
+  } catch {
+    // The ordinary resolution raises it, after what main resolves first.
+    throw new Abort();
+  }
+  if (!publicText) return selectIndexPosition(value);
+  const readable =
+    typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value));
+  return readable ? cfnIndexOfText(String(value)) : undefined;
 }
 
 async function ref(
