@@ -252,6 +252,8 @@ export interface FailedOpReplayResult extends RollbackReplayResult {
   skippedOps?: FailedOperation[];
   deletedOutsideOps?: FailedOperation[];
   movedUpstreams?: string[];
+  /** Re-created ops the `destroyUnsettled` marker still names: journaled until the segment's settle. */
+  settleAwaits?: FailedOperation[];
   /** Ops held unsent behind a replacement not restored: never re-created from their old record. */
   heldOps?: FailedOperation[];
   newCopyOf?: (op: FailedOperation) => 'none' | 'pending' | 'left';

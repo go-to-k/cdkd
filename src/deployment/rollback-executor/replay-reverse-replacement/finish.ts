@@ -43,7 +43,7 @@ import { deleteWithRollbackRetry, recordedPropertiesAfterReplayCreate } from '..
 import { withRegeneratedVersions } from '../replay-props.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
-import { markedReplayDelete } from '../replay-delete-marks.js';
+import { markedReplayDelete, noteRecreatedRecord } from '../replay-delete-marks.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import type { HeldCredentialReaders, SupersededResourceRecord } from '../../../types/state.js';
 import {
@@ -313,6 +313,7 @@ export async function finishReverseReplacement(
     );
   }
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
+  noteRecreatedRecord(ctx.deleteMarks, op.logicalId);
   await afterOp?.(op.logicalId);
 
   const finish = async (): Promise<boolean> => {

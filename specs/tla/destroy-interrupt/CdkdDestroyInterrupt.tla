@@ -28,6 +28,11 @@
      src/deployment/deploy-engine/rollback/perform.ts
      src/deployment/deploy-engine/execute/rollback-step-save.ts
      src/cli/commands/diff-recursive/unsettled-suspects.ts
+     src/cli/commands/rollback/replay.ts
+     src/cli/commands/rollback/deferred-readers.ts
+     src/deployment/rollback-executor/replay-failed-replaced-deleted.ts
+     src/deployment/nested-child-journal.ts
+     src/deployment/nested-child-failed-ops.ts
 
    Code map (destroy; the removal pass's twin after each "/"):
      MarkAll       write A: the save of `destroyUnsettled` (every record
@@ -94,6 +99,40 @@
                    whose values differ from the template, or that names a key
                    unsettled, is updated to it; any other is left as it is.
 
+   `cdkd rollback` map (Op = "cli", #9464; one journal segment whose failed ops
+   are delete-first replacements that deleted the old resource, which the
+   deploy's marker names; a nested child's revert is the same with its last
+   save as the settle):
+     CStart        a run starts; what it noted in memory is gone.
+     CRecreate(r)  the failed op's re-create
+                   (replay-failed-replaced-deleted.ts#recreateFailedReplacedDeleted);
+                   the record still names the old one.
+     CSave(r)      the step's save: the record names the live copy; the id is
+                   noted while the marker names it (replay-delete-marks.ts#noteRecreatedRecord).
+     CRecognise(r) a re-run finds the record on the restored copy (the
+                   `skip-failed-noop` arm) and notes it once AWS reads it present
+                   (destroy-unsettled.ts#readSuspect).
+     COutsideDelete(r) between runs, an interrupted destroy deletes a restored
+                   copy and stamps the record after the segment
+                   (destroy-runner/unsettled-marker.ts#destroyMarkerNow).
+     CDeployDelete(r) between runs, an interrupted deploy deletes a restored copy
+                   (AWS may still read it present) and stamps it after the segment
+                   (removal-marker.ts#RemovalMarking), a held suspect included; the
+                   rollback leaves it to the deploy's settle window.
+     CMarkOther    the rollback's own delete of another resource moves the
+                   marker's since past the segment, and no suspect's stamp.
+     CStrip        the handled failed ops leave the journal; a noted one stays
+                   (deferred-readers.ts#remainingAfterFailedReplay, nested-child-failed-ops.ts
+                   via keptAfterHandled's `settleAwaits`).
+     CFail         another op of the segment failed: the marker is kept and the
+                   segment stays (the automatic rollback's pin, #9227).
+     CSettle       the save dropping the noted ids (replay.ts#settleRecreated;
+                   the nested child's dropRecreated before its last save); a
+                   save that does not land pops nothing.
+     CPop          the segment's pop (popCarryingMoves; the parent's drop of
+                   the child's journal).
+     CKill, CRetry a kill at any point, then `cdkd rollback` again.
+
    Assumptions: the template declares every resource; an existence read is
    conclusive (an unreadable one refuses the deploy, which changes nothing);
    a resource a delete was sent for is gone at once, never "still deleting".
@@ -106,7 +145,18 @@
    delete. For Op = "rollback", "none" is main before #9242 (one save after the
    whole rollback); "stepOnly" saves after each step but marks nothing, which a
    kill between a send and its save defeats; "noOverlay" marks each delete but
-   names no revert's keys unsettled, which a kill inside a revert defeats. *)
+   names no revert's keys unsettled, which a kill inside a revert defeats.
+   For Op = "cli", "none" is main before #9464 (no settle); "popUnsaved" pops
+   after a settle save that did not land; "strip" drops the re-created op from
+   the journal before the settle, so a re-run has nothing left to settle;
+   "carried" writes back a marker the settle emptied (a nested child's carried
+   copy of the start state); "unread" notes a re-run's restored copy without
+   reading it in AWS; "sinceGate" gates on the marker-wide since (later than
+   the segment holds back every id), which a rollback's own later mark and a
+   removal pass re-deleting a held suspect (keeping the old since) both
+   defeat; "keepStamp" lets that re-delete keep the suspect's old stamp. A re-create under its old physical id is not modelled: a re-run
+   cannot tell it restored, so the op is not kept and its mark waits for the
+   next deploy (#9514). *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS N, Mode, Op
@@ -117,24 +167,38 @@ Res == 1..N
 \* Op = "rollback": done[r] the step ran, saved[r] its save landed; val[r] the
 \* values AWS holds, recVal[r] the saved record's; unsettled: records naming
 \* their keys unsettled.
+\* Op = "cli": done[r] re-created in AWS, saved[r] the record names it;
+\* journaled: failed ops left in the segment; noted: ids the run will settle.
 VARIABLES aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew,
-          done, saved, val, recVal, unsettled
+          done, saved, val, recVal, unsettled,
+          journaled, segment, noted, runs, failedRun, stamp, sinceAfter
 rbVars == <<done, saved, val, recVal, unsettled>>
-vars == <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew, rbVars>>
+cliVars == <<journaled, segment, noted, runs, failedRun, stamp, sinceAfter>>
+vars == <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew, rbVars, cliVars>>
+
+CliRuns == 3
 
 Del == {r \in Res : r % 2 = 1}
 Rev == Res \ Del
 
 Init ==
-  /\ aws = [r \in Res |-> "live"]
+  /\ aws = [r \in Res |-> IF Op = "cli" THEN "gone" ELSE "live"]
   /\ rec = [r \in Res |-> TRUE]
   /\ inFlight = {}
   /\ notGone = {}
-  /\ marked = FALSE
-  /\ suspect = {}
+  /\ marked = (Op = "cli")
+  /\ suspect = IF Op = "cli" THEN Res ELSE {}
   /\ phase = CASE Op = "destroy" -> "start"
               [] Op = "replace" -> "replacing"
+              [] Op = "cli" -> "cliStart"
               [] OTHER -> "rbStart"
+  /\ journaled = IF Op = "cli" THEN Res ELSE {}
+  /\ segment = (Op = "cli")
+  /\ noted = {}
+  /\ runs = 0
+  /\ failedRun = FALSE
+  /\ stamp = [r \in Res |-> "before"]
+  /\ sinceAfter = FALSE
   /\ copy = [r \in Res |-> FALSE]
   /\ recNew = [r \in Res |-> FALSE]
   /\ done = [r \in Res |-> FALSE]
@@ -151,6 +215,7 @@ MarkAll ==
        ELSE UNCHANGED <<marked, suspect>>
   /\ UNCHANGED <<aws, rec, inFlight, notGone, copy, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 Send(r) ==
   /\ phase = "destroying"
@@ -159,6 +224,7 @@ Send(r) ==
   /\ aws' = [aws EXCEPT ![r] = "gone"]
   /\ UNCHANGED <<rec, notGone, marked, suspect, phase, copy, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 Settle(r) ==
   /\ phase = "destroying"
@@ -167,6 +233,7 @@ Settle(r) ==
   /\ rec' = [rec EXCEPT ![r] = FALSE]
   /\ UNCHANGED <<aws, notGone, marked, suspect, phase, copy, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 Abandon(r) ==
   /\ phase = "destroying"
@@ -175,11 +242,13 @@ Abandon(r) ==
   /\ notGone' = notGone \cup {r}
   /\ UNCHANGED <<aws, rec, marked, suspect, phase, copy, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 Kill ==
   /\ phase \in {"start", "destroying", "replacing", "rbStart", "rollingBack"}
   /\ phase' = "stopped"
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, copy, recNew, rbVars>>
+  /\ UNCHANGED cliVars
 
 ForceQuit ==
   /\ phase = "destroying"
@@ -191,6 +260,7 @@ ForceQuit ==
        ELSE UNCHANGED <<marked, suspect>>
   /\ UNCHANGED <<aws, rec, inFlight, notGone, copy, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 Finish ==
   /\ phase = "destroying"
@@ -201,6 +271,7 @@ Finish ==
        ELSE /\ marked' = FALSE /\ suspect' = {}
   /\ UNCHANGED <<aws, rec, inFlight, notGone, copy, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 MarkR(r) ==
   /\ phase = "replacing" /\ Mode = "fixed"
@@ -209,6 +280,7 @@ MarkR(r) ==
   /\ suspect' = suspect \cup {r}
   /\ UNCHANGED <<aws, rec, inFlight, notGone, phase, copy, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 SendR(r) ==
   /\ phase = "replacing"
@@ -217,6 +289,7 @@ SendR(r) ==
   /\ aws' = [aws EXCEPT ![r] = "gone"]
   /\ UNCHANGED <<rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 CreateR(r) ==
   /\ phase = "replacing"
@@ -224,6 +297,7 @@ CreateR(r) ==
   /\ copy' = [copy EXCEPT ![r] = TRUE]
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, phase, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 SaveR(r) ==
   /\ phase = "replacing"
@@ -233,6 +307,7 @@ SaveR(r) ==
   /\ marked' = (suspect \ {r} # {})
   /\ UNCHANGED <<aws, rec, inFlight, notGone, phase, copy>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 FinishR ==
   /\ phase = "replacing"
@@ -240,6 +315,7 @@ FinishR ==
   /\ phase' = "stopped"
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, copy, recNew>>
   /\ UNCHANGED rbVars
+  /\ UNCHANGED cliVars
 
 BeginB ==
   /\ phase = "rbStart"
@@ -247,6 +323,7 @@ BeginB ==
   /\ unsettled' = IF Mode = "fixed" THEN Rev ELSE {}
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, copy, recNew>>
   /\ UNCHANGED <<done, saved, val, recVal>>
+  /\ UNCHANGED cliVars
 
 MarkB(r) ==
   /\ phase = "rollingBack" /\ Mode \in {"fixed", "noOverlay"}
@@ -254,6 +331,7 @@ MarkB(r) ==
   /\ marked' = TRUE
   /\ suspect' = suspect \cup {r}
   /\ UNCHANGED <<aws, rec, inFlight, notGone, phase, copy, recNew, rbVars>>
+  /\ UNCHANGED cliVars
 
 SendB(r) ==
   /\ phase = "rollingBack"
@@ -263,6 +341,7 @@ SendB(r) ==
   /\ done' = [done EXCEPT ![r] = TRUE]
   /\ UNCHANGED <<rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
   /\ UNCHANGED <<saved, val, recVal, unsettled>>
+  /\ UNCHANGED cliVars
 
 RevertB(r) ==
   /\ phase = "rollingBack"
@@ -271,6 +350,7 @@ RevertB(r) ==
   /\ done' = [done EXCEPT ![r] = TRUE]
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
   /\ UNCHANGED <<saved, recVal, unsettled>>
+  /\ UNCHANGED cliVars
 
 SaveB(r) ==
   /\ phase = "rollingBack" /\ Mode \in {"fixed", "stepOnly", "noOverlay"}
@@ -282,6 +362,7 @@ SaveB(r) ==
   /\ marked' = (suspect \ {r} # {})
   /\ unsettled' = unsettled \ {r}
   /\ UNCHANGED <<aws, inFlight, notGone, phase, copy, recNew, done, val>>
+  /\ UNCHANGED cliVars
 
 FinishB ==
   /\ phase = "rollingBack"
@@ -294,6 +375,7 @@ FinishB ==
   /\ suspect' = {}
   /\ unsettled' = {}
   /\ UNCHANGED <<aws, inFlight, notGone, copy, recNew, done, val>>
+  /\ UNCHANGED cliVars
 
 \* The template reverts any replacement; a record naming the successor is
 \* replaced back, so it ends live as any re-created record does. Every
@@ -317,13 +399,137 @@ Deploy ==
   /\ copy' = [r \in Res |-> FALSE]
   /\ recNew' = [r \in Res |-> FALSE]
   /\ UNCHANGED <<done, saved, recVal, unsettled>>
+  /\ UNCHANGED cliVars
 
 Done ==
   /\ phase = "deployed"
   /\ UNCHANGED vars
 
+cliRest == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled>>
+
+\* Whether a re-run notes a restored copy: the failed deploy's own mark (none written after its
+\* segment) and a copy AWS reads present; a copy still deleting reads present too, as readSuspect
+\* reads present.
+Recognisable(r) ==
+  CASE Mode = "unread" -> TRUE
+    [] Mode = "sinceGate" -> ~sinceAfter /\ aws[r] \in {"live", "deleting"}
+    [] OTHER -> stamp[r] = "before" /\ aws[r] \in {"live", "deleting"}
+
+CStart ==
+  /\ phase = "cliStart"
+  /\ phase' = "cliRun"
+  /\ runs' = runs + 1
+  /\ noted' = {}
+  /\ failedRun' = FALSE
+  /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, done, saved, journaled, segment, cliRest>>
+
+CRecreate(r) ==
+  /\ phase = "cliRun"
+  /\ r \in journaled /\ aws[r] = "gone" /\ ~saved[r]
+  /\ aws' = [aws EXCEPT ![r] = "live"]
+  /\ done' = [done EXCEPT ![r] = TRUE]
+  /\ UNCHANGED <<marked, suspect, phase, saved, cliVars, cliRest>>
+
+CSave(r) ==
+  /\ phase = "cliRun"
+  /\ r \in journaled /\ done[r] /\ ~saved[r]
+  /\ saved' = [saved EXCEPT ![r] = TRUE]
+  /\ noted' = IF Mode # "none" /\ r \in suspect THEN noted \cup {r} ELSE noted
+  /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, journaled, segment, runs, failedRun, cliRest>>
+
+CRecognise(r) ==
+  /\ phase = "cliRun" /\ Mode # "none"
+  /\ r \in journaled /\ saved[r] /\ r \in suspect /\ r \notin noted
+  /\ Recognisable(r)
+  /\ noted' = noted \cup {r}
+  /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, saved, journaled, segment, runs, failedRun, cliRest>>
+
+CFail ==
+  /\ phase = "cliRun" /\ ~failedRun
+  /\ failedRun' = TRUE
+  /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, saved, journaled, segment, runs, noted, cliRest>>
+
+CStrip ==
+  /\ phase = "cliRun"
+  /\ \A r \in journaled :
+       /\ saved[r]
+       /\ (Mode # "none" /\ r \in suspect /\ Recognisable(r)) => r \in noted
+  /\ phase' = "cliStripped"
+  /\ journaled' = IF Mode \in {"fixed", "popUnsaved", "carried", "sinceGate", "keepStamp", "unread"}
+                    THEN {r \in journaled : r \in noted}
+                    ELSE {}
+  /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, done, saved, segment, runs, noted, failedRun, cliRest>>
+
+\* `landed`: whether the settle's save landed; the pop follows it.
+CSettle ==
+  /\ phase = "cliStripped" /\ ~failedRun
+  /\ \E landed \in BOOLEAN :
+       LET dropped == suspect \ noted
+           settled == IF ~landed \/ Mode = "none" \/ (Mode = "carried" /\ dropped = {})
+                        THEN suspect ELSE dropped
+       IN /\ suspect' = settled
+          /\ marked' = (settled # {})
+          /\ phase' = IF landed \/ Mode \in {"none", "popUnsaved"} THEN "cliPopping" ELSE "cliStopped"
+  /\ UNCHANGED <<aws, done, saved, cliVars, cliRest>>
+
+CPop ==
+  /\ phase = "cliPopping"
+  /\ phase' = "cliStopped"
+  /\ segment' = FALSE
+  /\ journaled' = {}
+  /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, done, saved, runs, noted, failedRun, cliRest>>
+
+CEndFailed ==
+  /\ phase = "cliStripped" /\ failedRun
+  /\ phase' = "cliStopped"
+  /\ UNCHANGED <<aws, marked, suspect, done, saved, cliVars, cliRest>>
+
+CKill ==
+  /\ phase \in {"cliRun", "cliStripped", "cliPopping"}
+  /\ phase' = "cliStopped"
+  /\ UNCHANGED <<aws, marked, suspect, done, saved, cliVars, cliRest>>
+
+COutsideDelete(r) ==
+  /\ phase = "cliStopped" /\ segment
+  /\ saved[r] /\ aws[r] = "live"
+  /\ aws' = [aws EXCEPT ![r] = "gone"]
+  /\ suspect' = suspect \cup {r}
+  /\ marked' = TRUE
+  /\ stamp' = [stamp EXCEPT ![r] = "after"]
+  /\ sinceAfter' = TRUE
+  /\ UNCHANGED <<phase, done, saved, journaled, segment, noted, runs, failedRun, cliRest>>
+
+CDeployDelete(r) ==
+  /\ phase = "cliStopped" /\ segment
+  /\ saved[r] /\ aws[r] = "live"
+  /\ aws' = [aws EXCEPT ![r] = "deleting"]
+  /\ suspect' = suspect \cup {r}
+  /\ marked' = TRUE
+  \* A removal pass's flush over a held suspect writes back the marker's since.
+  /\ sinceAfter' = (sinceAfter \/ r \notin suspect)
+  /\ stamp' = IF Mode = "keepStamp" /\ r \in suspect THEN stamp ELSE [stamp EXCEPT ![r] = "after"]
+  /\ UNCHANGED <<phase, done, saved, journaled, segment, noted, runs, failedRun, cliRest>>
+
+\* The rollback deletes another resource it marks first: the marker's since moves past the
+\* segment, no stamp of these suspects does.
+CMarkOther ==
+  /\ phase = "cliRun" /\ ~sinceAfter
+  /\ sinceAfter' = TRUE
+  /\ UNCHANGED <<aws, marked, suspect, phase, done, saved, journaled, segment, noted, runs, failedRun, stamp, cliRest>>
+
+CRetry ==
+  /\ phase = "cliStopped" /\ segment /\ runs < CliRuns
+  /\ phase' = "cliStart"
+  /\ UNCHANGED <<aws, marked, suspect, done, saved, cliVars, cliRest>>
+
+CDone ==
+  /\ phase = "cliStopped"
+  /\ UNCHANGED vars
+
 Next ==
   \/ MarkAll \/ Kill \/ ForceQuit \/ Finish \/ FinishR \/ Deploy \/ Done
+  \/ CStart \/ CFail \/ CMarkOther \/ CStrip \/ CSettle \/ CPop \/ CEndFailed \/ CKill \/ CRetry \/ CDone
+  \/ \E r \in Res : CRecreate(r) \/ CSave(r) \/ CRecognise(r) \/ COutsideDelete(r) \/ CDeployDelete(r)
   \/ \E r \in Res : Send(r) \/ Settle(r) \/ Abandon(r)
   \/ \E r \in Res : MarkR(r) \/ SendR(r) \/ CreateR(r) \/ SaveR(r)
   \/ BeginB \/ FinishB
@@ -332,13 +538,14 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-  /\ aws \in [Res -> {"live", "gone"}]
+  /\ aws \in [Res -> {"live", "gone", "deleting"}]
   /\ rec \in [Res -> BOOLEAN]
   /\ inFlight \subseteq Res
   /\ notGone \subseteq Res
   /\ marked \in BOOLEAN
   /\ suspect \subseteq Res
-  /\ phase \in {"start", "destroying", "replacing", "rbStart", "rollingBack", "stopped", "deployed"}
+  /\ phase \in {"start", "destroying", "replacing", "rbStart", "rollingBack", "stopped", "deployed",
+                "cliStart", "cliRun", "cliStripped", "cliPopping", "cliStopped"}
   /\ copy \in [Res -> BOOLEAN]
   /\ recNew \in [Res -> BOOLEAN]
   /\ done \in [Res -> BOOLEAN]
@@ -346,6 +553,13 @@ TypeOK ==
   /\ val \in [Res -> {"new", "old"}]
   /\ recVal \in [Res -> {"new", "old"}]
   /\ unsettled \subseteq Res
+  /\ journaled \subseteq Res
+  /\ segment \in BOOLEAN
+  /\ noted \subseteq Res
+  /\ runs \in 0..CliRuns
+  /\ failedRun \in BOOLEAN
+  /\ stamp \in [Res -> {"before", "after"}]
+  /\ sinceAfter \in BOOLEAN
 
 \* A record naming a gone resource is always a suspect while the run is
 \* stopped: the deploy can find it.
@@ -357,4 +571,14 @@ GoneRecordSuspect ==
 \* the template's values.
 DeployConverges ==
   phase = "deployed" => \A r \in Res : rec[r] => (aws[r] = "live" /\ val[r] = "new")
+\* Op = "cli": once the segment is popped, the marker names no record that
+\* names a resource the rollback re-created.
+NoStaleSuspect ==
+  (phase = "cliStopped" /\ ~segment) =>
+    \A r \in Res : ~(saved[r] /\ aws[r] = "live" /\ r \in suspect /\ stamp[r] = "before")
+
+\* Op = "cli": a record naming a deleted resource is always a suspect, so a
+\* settle drops only what the rollback re-created.
+GoneRecordStaysSuspect ==
+  Op = "cli" => \A r \in Res : aws[r] # "live" => r \in suspect
 ===========================================================================

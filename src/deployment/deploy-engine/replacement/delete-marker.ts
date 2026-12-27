@@ -3,7 +3,11 @@
  * `destroyUnsettled` marker names it from before the old delete is sent, so a deploy killed in
  * between leaves the next deploy a record to read in AWS first.
  */
-import { markerWithRemovals } from '../../../state/destroy-unsettled.js';
+import {
+  markedNoLaterThan,
+  markerWithout,
+  markerWithRemovals,
+} from '../../../state/destroy-unsettled.js';
 import type { StackState } from '../../../types/state.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { asIsMessage, safeMsg } from '../../../utils/display-safe.js';
@@ -132,8 +136,27 @@ export class ReplacementDeleteMarking {
     const repointed = this.repointed.delete(logicalId);
     if (!this.pending.delete(logicalId) && !repointed) return;
     this.durable.delete(logicalId);
-    if (replaced) this.prior = withoutSuspect(this.prior, logicalId);
+    if (replaced) this.prior = markerWithout(this.prior, [logicalId]);
     this.apply();
+  }
+
+  /** Whether the marker this run started from names `logicalId`. */
+  holds(logicalId: string): boolean {
+    return markerWithout(this.prior, [logicalId]) !== this.prior;
+  }
+
+  /** The marker this run started from names `logicalId` with a delete last sent no later than `at`. */
+  heldMarkedBy(logicalId: string, at: number): boolean {
+    return markedNoLaterThan(this.prior, logicalId, at);
+  }
+
+  /** Drops `ids` from the marker this run started from; true when the marker changed. */
+  dropHeld(ids: Iterable<string>): boolean {
+    const prior = markerWithout(this.prior, ids);
+    if (prior === this.prior) return false;
+    this.prior = prior;
+    this.apply();
+    return true;
   }
 
   private startSave(): Promise<void> {
@@ -165,15 +188,4 @@ export class ReplacementDeleteMarking {
     if (marker === undefined) delete host.destroyUnsettled;
     else host.destroyUnsettled = marker;
   }
-}
-
-function withoutSuspect(
-  marker: StackState['destroyUnsettled'],
-  logicalId: string
-): StackState['destroyUnsettled'] {
-  const inFlight: unknown = (marker as { inFlight?: unknown } | undefined)?.inFlight;
-  if (!Array.isArray(inFlight) || !inFlight.includes(logicalId)) return marker;
-  const left = inFlight.filter((id) => id !== logicalId);
-  if (left.length === 0) return undefined;
-  return { ...marker!, inFlight: left };
 }

@@ -56,7 +56,7 @@ one by what AWS reports:
 | AWS reports | The deploy |
 | --- | --- |
 | The resource is gone | Re-creates it, printing `<id> (<type>) was deleted by an interrupted cdkd destroy; re-creating it.` |
-| The resource exists | Keeps its record. Until the longest time a cdkd delete may run has passed since the destroy, each later deploy checks it again. |
+| The resource exists | Keeps its record. Until the longest time a cdkd delete may run has passed since the later of the destroy and the last delete of it, each later deploy checks it again. |
 | Nothing it can read | For a resource the template declares, refuses before any change and names it: run the destroy again, or drop the record with `cdkd state orphan <stack> --resource <id>` once it is confirmed gone. Otherwise keeps checking it. |
 
 A resource that is still being deleted counts as existing, so wait for the

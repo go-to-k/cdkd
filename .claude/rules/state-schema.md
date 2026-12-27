@@ -39,7 +39,7 @@ interface StackState {
   nestedStackTags?: Record<string, Record<string, string>>; // no bump: row -> child's applied stack tags (#6871)
   signalReceiverStackId?: string; // no bump: CFn signal receiver's StackId = AWS::StackId; destroy deletes it (#6705)
   supersededJournalSegments?: { timestamp: number; runId?: string }[]; // no bump: journal segments a SUCCESS save superseded; only success saves write it; `cdkd rollback` keeps only their proven orphans (#7524)
-  destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?; by?: 'deploy' }; // no bump (#9194): unfinished destroy, deploy or rollback delete; all carry it; its end or a deploy settling each suspect clears it
+  destroyUnsettled?: { since: number; inFlight?: string[]; checkedAt?; by?: 'deploy'; markedAt? }; // no bump (#9194): any unfinished delete; all carry it; its end, a deploy's read or a rollback re-create settles one
   lastModified: number;
 }
 

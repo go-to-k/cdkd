@@ -328,7 +328,9 @@ describe('ReplacementDeleteMarking batches its writes', () => {
     const b = marking.beforeOldDelete('B');
     release();
     await Promise.all([a, b]);
-    expect(written).toEqual([{ since: 5, inFlight: ['A', 'B'], by: 'deploy' }]);
+    expect(written).toEqual([
+      { since: 5, inFlight: ['A', 'B'], by: 'deploy', markedAt: { A: 5, B: 5 } },
+    ]);
     // Already saved: no second write.
     await marking.beforeOldDelete('A');
     expect(written).toHaveLength(1);

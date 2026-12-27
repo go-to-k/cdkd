@@ -646,7 +646,12 @@ async function revertNestedChildScoped(args: {
     // old exports over unreverted resources.
     let restoring = false;
     let reverts: RevertWriteMarks | undefined;
-    const { skippedOutputs: _dropped, ...carried } = withoutSuperseded(base);
+    // The marker comes from `base` at each save: a copy taken here would write back a dropped one.
+    const {
+      skippedOutputs: _dropped,
+      destroyUnsettled: _marker,
+      ...carried
+    } = withoutSuperseded(base);
     const next = (): StackState => ({
       ...carried,
       ...stackInstanceIdCarriedFrom(withoutSuperseded(base)),
@@ -938,10 +943,14 @@ async function revertNestedChildScoped(args: {
     }
     keyHolds.end(failures === 0);
     await childLedger.saveOutcomes();
+    const recreatedSettled = restoring && execCtx.deleteMarks?.dropRecreated?.() === true;
     await save();
     saver.throwIfDeclined();
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
+    }
+    if (recreatedSettled && !saver.persisted()) {
+      refuse('its state, naming the resources it re-created as live, was not saved.');
     }
     if (saver.persisted()) {
       await letGoTakenBackCreates(childLedger, rolledBackCreates, 0, {
