@@ -33,6 +33,10 @@
      src/deployment/rollback-executor/replay-failed-replaced-deleted.ts
      src/deployment/nested-child-journal.ts
      src/deployment/nested-child-failed-ops.ts
+     src/state/destroy-unsettled.ts
+     src/deployment/rollback-executor/replay-failed-skips.ts
+     src/deployment/rollback-executor/plan/delete-first.ts
+     src/deployment/rollback-executor/plan/failed-ops.ts
 
    Code map (destroy; the removal pass's twin after each "/"):
      MarkAll       write A: the save of `destroyUnsettled` (every record
@@ -56,7 +60,7 @@
      Finish        every dispatched delete settled: the last save keeps only the
                    abandoned deletes as suspects (destroyMarkerNow /
                    removal-marker.ts#RemovalMarking).
-     Deploy        the next deploy (destroy-unsettled.ts#reconcileDestroyUnsettled):
+     Deploy        the next deploy (deploy-flow/destroy-unsettled.ts#reconcileDestroyUnsettled):
                    a suspect record whose resource AWS reports gone is dropped,
                    so the diff creates it; then every declared resource with no
                    record is created. A suspect AWS still reports stays suspect
@@ -110,20 +114,20 @@
      CSave(r)      the step's save: the record names the live copy; the id is
                    noted while the marker names it (replay-delete-marks.ts#noteRecreatedRecord).
      CRecognise(r) a re-run finds the record on the restored copy (the
-                   `skip-failed-noop` arm) and notes it once AWS reads it present
-                   (destroy-unsettled.ts#readSuspect).
+                   `skip-failed-noop` arm, plan/failed-ops.ts#recreatedOwnRemoval) and
+                   notes it once AWS reads it present (replay-failed-skips.ts#skipFailedNoop).
      COutsideDelete(r) between runs, an interrupted destroy deletes a restored
                    copy and stamps the record after the segment
                    (destroy-runner/unsettled-marker.ts#destroyMarkerNow).
      CDeployDelete(r) between runs, an interrupted deploy deletes a restored copy
                    (AWS may still read it present) and stamps it after the segment
-                   (removal-marker.ts#RemovalMarking), a held suspect included; the
+                   (state/destroy-unsettled.ts#markerAfterRemovals), a held suspect included; the
                    rollback leaves it to the deploy's settle window.
      CMarkOther    the rollback's own delete of another resource moves the
                    marker's since past the segment, and no suspect's stamp.
      CStrip        the handled failed ops leave the journal; a noted one stays
                    (deferred-readers.ts#remainingAfterFailedReplay, nested-child-failed-ops.ts
-                   via keptAfterHandled's `settleAwaits`).
+                   via plan/delete-first.ts#keptAfterHandled's `settleAwaits`).
      CFail         another op of the segment failed: the marker is kept and the
                    segment stays (the automatic rollback's pin, #9227).
      CSettle       the save dropping the noted ids (replay.ts#settleRecreated;
@@ -156,7 +160,8 @@
    removal pass re-deleting a held suspect (keeping the old since) both
    defeat; "keepStamp" lets that re-delete keep the suspect's old stamp. A re-create under its old physical id is not modelled: a re-run
    cannot tell it restored, so the op is not kept and its mark waits for the
-   next deploy (#9514). *)
+   next deploy (#9514). Nor is a completed reversal killed before its settle
+   (replay-reverse-replacement/finish.ts): its mark waits for the next deploy (#9452). *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS N, Mode, Op
