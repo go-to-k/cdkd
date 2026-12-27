@@ -209,6 +209,20 @@ export function isLiteralDeployOnlyKey(
   return typeof declared === 'string' && !isSecretDerivedValue(declared, mask);
 }
 
+/** A member the template did not send can be a read-only attribute, so it keeps its value. */
+export function maskSentLeaves(value: unknown, sent: unknown): unknown {
+  if (!isPlainObject(value) || !isPlainObject(sent)) return maskLeavesDeep(value);
+  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
+  for (const [key, nested] of Object.entries(value)) {
+    out[key] = Object.hasOwn(sent, key) ? maskSentLeaves(nested, sent[key]) : nested;
+  }
+  return out;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 /** Containers keep their shape so dotted Fn::GetAtt walks still reach a masked leaf. */
 export function maskLeavesDeep(value: unknown): unknown {
   if (Array.isArray(value)) {

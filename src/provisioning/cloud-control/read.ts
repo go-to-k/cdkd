@@ -21,7 +21,13 @@ import type { MaskerFn } from '../masked-retry-logger.js';
 import type { ResourceNotFound } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { maskCallerIdentity, describeJsonKeys } from './caller-identity.js';
-import { type IdLogSink, isLiteralDeployOnlyKey, maskLeavesDeep } from './id-log.js';
+import { writableAttributeNames } from '../read-only-properties.js';
+import {
+  type IdLogSink,
+  isLiteralDeployOnlyKey,
+  maskLeavesDeep,
+  maskSentLeaves,
+} from './id-log.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { withRetry } from '../../deployment/retry.js';
 import { isThrottlingError } from '../../deployment/retryable-errors.js';
@@ -385,8 +391,8 @@ export async function readResourceAbsence(
 }
 
 /**
- * Mask, never drop: a missing key makes GetAtt fall back to the physical id. An unresolvable
- * schema keeps the model on purpose.
+ * Mask, never drop: a missing key makes GetAtt fall back to the physical id. Without a schema only
+ * the keys cdkd sent are known not to be read-only.
  */
 export async function maskDeployedNonAttributeKeys(
   this: CloudControlProvider,
@@ -400,24 +406,32 @@ export async function maskDeployedNonAttributeKeys(
   log: IdLogSink = this.logger
 ): Promise<Record<string, unknown>> {
   const safeType = displaySafe(resourceType, { asciiOnly: true });
-  const attributeNames = await attributeNamesLookup;
-  if (attributeNames === undefined) {
+  const certified = await attributeNamesLookup;
+  if (certified === undefined) {
     log.debug(
-      `Could not resolve the CloudFormation schema for ${safeType}; recording its Cloud ` +
-        `Control model unnarrowed for ${displaySafe(physicalId, { asciiOnly: true })}.`
+      `Could not resolve the CloudFormation schema for ${safeType}; recording what its Cloud ` +
+        `Control model holds beside the sent properties as is for ` +
+        `${displaySafe(physicalId, { asciiOnly: true })}.`
     );
-    return attributes;
   }
+  const attributeNames = certified ?? writableAttributeNames(resourceType);
   const narrowed = new Set(
     modelKeys.filter(
-      (key) => !attributeNames.has(key) && !isLiteralDeployOnlyKey(resourceType, key, desired, mask)
+      (key) =>
+        !attributeNames.has(key) &&
+        (certified !== undefined || Object.hasOwn(desired, key)) &&
+        !isLiteralDeployOnlyKey(resourceType, key, desired, mask)
     )
   );
   if (narrowed.size === 0) return attributes;
   const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const [key, value] of Object.entries(attributes)) {
     Object.defineProperty(out, key, {
-      value: narrowed.has(key) ? maskLeavesDeep(value) : value,
+      value: !narrowed.has(key)
+        ? value
+        : certified !== undefined
+          ? maskLeavesDeep(value)
+          : maskSentLeaves(value, desired[key]),
       enumerable: true,
       writable: true,
       configurable: true,
