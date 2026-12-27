@@ -174,7 +174,7 @@ const DESCRIPTIVE_REMEDY_MENTIONS: ReadonlyArray<readonly [string, number, strin
     "'`cdkd deploy --replace` would ...' clauses, which #6245's fence exempts too",
   ],
   ['src/deployment/deploy-engine/update-in-place.ts', 1, 'names what refused'],
-  ['src/deployment/nested-child-journal.ts', 1, 'a recorded reason'],
+  ['src/deployment/nested-child-journal/displaced-ops.ts', 1, 'a recorded reason'],
   ['src/deployment/rollback-executor/journaled-orphans.ts', 1, 'describes rollback / destroy'],
   ['src/deployment/rollback-executor/messages.ts', 1, 'describes rollback --orphan'],
   ['src/deployment/rollback-executor/replay-props.ts', 1, 'names what wrote a record'],
