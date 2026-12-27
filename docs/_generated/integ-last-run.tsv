@@ -327,7 +327,7 @@ eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e3
 export	2026-12-27T05:21:37Z	PASS	862	verify.sh	PR 9463 at 62b4cf651: rc ok, orph clean, us-east-1 own bucket (us-west-1 has no CDK bootstrap for the IMPORT)
 export-common-shapes	2026-12-25T05:14:39Z	PASS	323	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
-export-nested-stack	2026-12-27T09:24:09Z	PASS	311	verify.sh	PR 9475 at 5a9f15e7e (before a move-only fix): rc ok, orph clean, us-east-1 own bucket
+export-nested-stack	2026-12-27T11:08:33Z	PASS	306	verify.sh	PR 9487 at 73cce0f21: rc ok, orph clean, us-east-1 own bucket; step 9d; pre-fix RED (IMPORT of the FALSE branch fails)
 export-stale-import	2026-12-24T22:49:04Z	PASS	536	verify.sh	PR 9192: rc ok, orph clean
 failed-update-accepted-write	2026-12-25T20:53:51Z	PASS	657	verify.sh	PR 9330 at 6be9fb7e7b: rc ok, orph clean
 fallback-recreate-children	2026-12-22T07:47:24Z	PASS	150	verify.sh	rc ok, orph clean
