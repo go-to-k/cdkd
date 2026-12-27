@@ -922,6 +922,10 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/nested-supplied-ssm-keys.ts#holdsSuppliedSsmKey#holdsMaskLeaf(record[key])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9468: a masked property cannot show the key text an earlier cdkd sent, so a hit only skips the forced child run',
+  },
   "src/analyzer/moved-grants.ts#comparedWith#mentionsMask(recorded)": {
     count: 1,
     why: "go-to-k/cdkd#9340: a masked record cannot show whether a secret moved; the verdict never holds the value",

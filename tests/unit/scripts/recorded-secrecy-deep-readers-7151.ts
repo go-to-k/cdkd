@@ -20,9 +20,9 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
-  'src/deployment/nested-supplied-ssm-keys.ts#suppliedSsmKeyReaders#holdsMaskLeaf(value)': {
+  'src/deployment/nested-supplied-ssm-keys.ts#sentTexts#holdsMaskLeaf(value)': {
     count: 1,
-    why: 'go-to-k/cdkd#9468: a masked key the parent row recorded is no key to look for, so a hit only skips the forced child run; it never unmasks, stores or prints a value',
+    why: 'go-to-k/cdkd#9468: a masked value the parent row recorded is no text to bind, so a hit only leaves the parameter out of the comparison; it never unmasks, stores or prints a value',
   },
   'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(declared)': {
     count: 1,

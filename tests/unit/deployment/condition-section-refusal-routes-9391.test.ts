@@ -62,6 +62,11 @@ const ROUTES: Readonly<Record<string, { route: Route; calls: number; why: string
     calls: 1,
     why: "reads a nested child's recorded state; the child's own run refuses",
   },
+  'src/deployment/nested-supplied-ssm-keys.ts': {
+    route: 'evaluates',
+    calls: 1,
+    why: "reads a nested child's recorded state; the child's own run refuses",
+  },
 };
 
 const CALL = /\b(?:evaluateConditions|evaluateDeployConditions)\(/g;

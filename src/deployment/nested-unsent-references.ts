@@ -17,11 +17,7 @@ import { holdsMaskLeaf } from './secret-redaction/recorded-secrecy.js';
 import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { getCreateOnlyPropertyPaths } from '../provisioning/create-only-properties.js';
 import { healUnsentReferences } from './unsent-reference-heal.js';
-import {
-  holdsSuppliedSsmKey,
-  passesSsmKey,
-  suppliedSsmKeyReaders,
-} from './nested-supplied-ssm-keys.js';
+import { holdsSuppliedSsmKey, passesSsmKey } from './nested-supplied-ssm-keys.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 
@@ -100,7 +96,15 @@ async function checkLevel(
       const level = { ...args, template: child.template, resources: state.resources, stackName };
       const below =
         (holdsKey &&
-          holdsSuppliedSsmKey(state, suppliedSsmKeyReaders(child.template, given, row))) ||
+          (await holdsSuppliedSsmKey({
+            template: child.template,
+            given,
+            row,
+            state,
+            ownDefaults: own,
+            resolver: args.resolver,
+            stackName,
+          }))) ||
         (holds &&
           ((await holdsSentText(level, state, own)) ||
             (await holdsSentNoEchoText(level, state, own))));

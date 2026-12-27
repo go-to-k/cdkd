@@ -379,6 +379,54 @@ describe('a nested stack an earlier cdkd deployed with the key text', () => {
     expect(logged.all.join('\n')).not.toContain(NOTE);
   });
 
+  it.each([
+    [
+      'after a list member AWS::NoValue removed',
+      { Tags: [{ 'Fn::If': ['No', { Key: 'a', Value: 'b' }, { Ref: 'AWS::NoValue' }] }, { Key: 'k', Value: { Ref: 'P' } }] },
+      { Tags: [{ Key: 'k', Value: KEY }] },
+    ],
+    [
+      'where the other branch of an If spells the key',
+      { DisplayName: { 'Fn::If': ['Yes', { Ref: 'P' }, KEY] } },
+      { DisplayName: KEY },
+    ],
+  ])('is corrected %s', async (_label, properties, planted) => {
+    const w = new World();
+    const own = template(TYPES[0]![0]);
+    own['Conditions'] = { Yes: { 'Fn::Equals': ['a', 'a'] }, No: { 'Fn::Equals': ['a', 'b'] } };
+    (own['Resources'] as Record<string, Bag>)['T']!['Properties'] = properties;
+    const whole = { Resources: { C: w.nested(own, { P: KEY }) } };
+    expect(await w.deploy(whole)).toBeUndefined();
+    Object.assign(w.states.get('R~C')!.resources['T']!.properties as Bag, planted);
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(logged.all.join('\n')).toContain(NOTE);
+  });
+
+  it.each([
+    ['a join whose delimiter is the key', { 'Fn::Join': ['Name', ['a', { Ref: 'P' }, 'b']] }],
+    ['a join that assembles the key from literals', { 'Fn::Join': ['', ['Na', 'me', { Ref: 'P' }]] }],
+  ])('is not run for %s', async (_label, displayName) => {
+    STORE['Name'] = { Value: 'named', Type: 'String' };
+    const w = new World();
+    const own = template(TYPES[0]![0]);
+    (own['Resources'] as Record<string, Bag>)['T']!['Properties'] = { DisplayName: displayName };
+    const whole = { Resources: { C: w.nested(own, { P: 'Name' }) } };
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(logged.all.join('\n')).not.toContain(NOTE);
+    delete STORE['Name'];
+  });
+
+  it('is corrected where an earlier cdkd bound a padded key untrimmed', async () => {
+    const w = new World();
+    const padded = `  ${KEY}\n`;
+    const whole = { Resources: { C: w.nested(template(TYPES[0]![0]), { P: padded }) } };
+    expect(await w.deploy(whole)).toBeUndefined();
+    (w.states.get('R~C')!.resources['T']!.properties as Bag)['DisplayName'] = padded;
+    expect(await w.deploy(whole)).toBeUndefined();
+    expect(logged.all.join('\n')).toContain(NOTE);
+  });
+
   it('is corrected where an If builds an object around the key', async () => {
     const w = new World();
     const own = template(TYPES[0]![0]);
