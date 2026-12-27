@@ -249,7 +249,7 @@ completion still waiting on a reply you already sent crossed it: resend it
   that EMPTY-or-UNSPLIT bullet VERBATIM into the prompt and
   each reviewer's (#7683). `--changed` misses fences that READ files
   (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061}.test.ts`,
-  `tests/unit/{deployment/deadline-loop-population,state/malformed-resources-bag}.test.ts`
+  `tests/unit/{deployment/deadline-loop-population,state/malformed-resources-bag,state/resource-properties-writer-population}.test.ts`
   (#8568) and every test naming a `src/` path or function it changes or calls
   more (`grep -rlF` over `tests/unit`: path-pinning fences; #9294, #9394). Before
   EVERY push the lane runs `vp run gen:all-matrices` plus
