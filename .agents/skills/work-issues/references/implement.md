@@ -236,8 +236,8 @@ completion still waiting on a reply you already sent crossed it: resend it
 **Guardrails every lane prompt must carry:**
 
 - **Name the §5-8 stage files and `/check` minus step 4's full suite, never your own
-  command list** — fix rounds too (#4561). **Forbid the FULL SUITE (a
-  bare `tests` / `tests/unit` directory included), to the lane AND, verbatim,
+  command list** — fix rounds too (#4561). **Forbid the FULL SUITE (`tests` /
+  `tests/unit` too), to the lane AND, verbatim,
   to every reviewer it dispatches; run it yourself, serially, and start ANY vitest of yours only while
   no lane's is running** — concurrent suites trip the 600s watchdog (#6871).
   rx takes only the full suite before a push,
@@ -250,8 +250,8 @@ completion still waiting on a reply you already sent crossed it: resend it
   each reviewer's (#7683). `--changed` misses fences that READ files
   (#7538): before the first rx, or that push, run `tests/unit/scripts/{src-file-size-cap,raw-log-interpolation,rule-file-module-citations,cfn-verdicts,recorded-secrecy-readers-7061}.test.ts`,
   `tests/unit/{deployment/deadline-loop-population,state/malformed-resources-bag}.test.ts`
-  (#8568) and every test naming a function it changes or calls more
-  (`grep -rl`, #9294). Before
+  (#8568) and every test naming a `src/` path or function it changes or calls
+  more (`grep -rlF` over `tests/unit`: path-pinning fences; #9294, #9394). Before
   EVERY push the lane runs `vp run gen:all-matrices` plus
   `vp run integ-ledger-normalize`, committing until `git status --porcelain`
   is empty, then `gates-and-pr.md` §6's `:check` one-liner — fix rounds and
