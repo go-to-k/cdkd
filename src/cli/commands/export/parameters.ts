@@ -26,6 +26,14 @@ import { type CdkdStateStackTree, quotedOrNotShown, recordValueOrNotShown } from
 import { flattenCdkdStateTreeRootFirst } from './stack-tree.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { stackNameResolverFor } from '../../../state/nested-stack-name.js';
+import { declaresNoEcho } from '../../../deployment/noecho-declared.js';
+import { recordLogOnlyValue } from '../../../deployment/secret-redaction/log-only.js';
+import { type RecordedSecretValues } from '../../../deployment/secret-redaction/pairs.js';
+import {
+  conditionDefinitionsReadByRow,
+  rowConditionVerdicts,
+  rowParametersBlock,
+} from './row-conditions.js';
 
 export function parseParameterOverrides(tokens: string[] | undefined): Record<string, string> {
   const map: Record<string, string> = {};
@@ -169,13 +177,15 @@ export function extractChildImportParameters(
   return { params: out, intrinsicSkipped };
 }
 
-/** The resolver would take an unknown condition's FALSE branch: a guess. */
+/** The resolver would take an unknown condition's FALSE branch: a guess. Follows taken branches. */
 function readsUnknownCondition(
   node: unknown,
   conditions: Readonly<Record<string, boolean>> | undefined,
   depth: number
 ): boolean {
-  if (node === null || typeof node !== 'object' || depth > 64) return false;
+  if (node === null || typeof node !== 'object') return false;
+  // Past the walk's depth an Fn::If may still hide: fail closed.
+  if (depth > 64) return true;
   if (Array.isArray(node))
     return node.some((item) => readsUnknownCondition(item, conditions, depth + 1));
   return Object.entries(node).some(([key, inner]) => {
@@ -188,9 +198,31 @@ function readsUnknownCondition(
       ) {
         return true;
       }
+      return readsUnknownCondition(conditions[name] ? inner[1] : inner[2], conditions, depth + 1);
     }
     return readsUnknownCondition(inner, conditions, depth + 1);
   });
+}
+
+/** Whether a whole-block `Fn::If` chain reaches a condition with no verdict before naming a map. */
+function blockSelectionUndecided(
+  block: unknown,
+  conditions: Readonly<Record<string, boolean>> | undefined
+): boolean {
+  let node = block;
+  for (let depth = 0; depth <= 64; depth++) {
+    const inner =
+      node !== null && typeof node === 'object' && !Array.isArray(node)
+        ? (node as Record<string, unknown>)['Fn::If']
+        : undefined;
+    if (!Array.isArray(inner)) return false;
+    const name: unknown = inner[0];
+    if (typeof name !== 'string' || conditions === undefined || !Object.hasOwn(conditions, name)) {
+      return true;
+    }
+    node = conditions[name] ? inner[1] : inner[2];
+  }
+  return true;
 }
 
 export async function resolveChildImportParameters(
@@ -219,8 +251,7 @@ export async function resolveChildImportParameters(
   const block = (props as { Parameters?: unknown }).Parameters;
   const rawParams = nestedRowParametersByName(block, conditions);
   if (rawParams === undefined) return base;
-  // A whole-block `Fn::If` on a condition export has no verdict for names no value it can pass.
-  if (rawParams !== block && readsUnknownCondition(block, conditions, 0)) {
+  if (rawParams !== block && blockSelectionUndecided(block, conditions)) {
     return { params: [], intrinsicSkipped: Object.keys(rawParams) };
   }
 
@@ -228,6 +259,10 @@ export async function resolveChildImportParameters(
   const stillSkipped: string[] = [];
   for (const key of base.intrinsicSkipped) {
     const intrinsicValue = rawParams[key];
+    if (readsUnknownCondition(intrinsicValue, conditions, 0)) {
+      stillSkipped.push(key);
+      continue;
+    }
     let result: unknown;
     try {
       result = await resolver.resolve(intrinsicValue, parentResolverContext);
@@ -291,14 +326,11 @@ function childRowMentionsParameter(
   childLogicalId: string,
   name: string
 ): boolean {
-  const resources = parentTemplate['Resources'];
-  if (!resources || typeof resources !== 'object' || Array.isArray(resources)) return false;
-  if (!Object.hasOwn(resources, childLogicalId)) return false;
-  const row = (resources as Record<string, unknown>)[childLogicalId];
-  const props =
-    row && typeof row === 'object' ? (row as { Properties?: unknown }).Properties : undefined;
-  const rawParams =
-    props && typeof props === 'object' ? (props as { Parameters?: unknown }).Parameters : undefined;
+  // The conditions the row reads too: the deploy evaluated them on the parameter's value.
+  const read = [
+    rowParametersBlock(parentTemplate, childLogicalId),
+    ...conditionDefinitionsReadByRow(parentTemplate, childLogicalId),
+  ];
   const subRef = '$' + '{' + name;
   const walk = (v: unknown): boolean => {
     if (typeof v === 'string')
@@ -307,7 +339,7 @@ function childRowMentionsParameter(
     if (v && typeof v === 'object') return Object.values(v as Record<string, unknown>).some(walk);
     return false;
   };
-  return walk(rawParams);
+  return walk(read);
 }
 
 export class SsmChildParameterRefusalError extends Error {
@@ -323,6 +355,8 @@ async function resolveSsmParameterForChild(args: {
   childStackName: string;
   parameterKey: string;
   ssmName: string;
+  /** The name of a NoEcho parameter's SSM key is itself withheld. */
+  hidden: boolean;
   read: SsmParameterReader | undefined;
   cache: Map<string, Promise<{ value: string; type?: string }>>;
 }): Promise<string> {
@@ -330,7 +364,7 @@ async function resolveSsmParameterForChild(args: {
   const context =
     `Stack ${quotedOrNotShown(parentStackName)} passes its SSM-typed Parameter ` +
     // recordValueOrNotShown, not showRecordValue: this refusal ends on a `--parameter` remedy.
-    `${quotedOrNotShown(parameterKey)} (SSM parameter ${recordValueOrNotShown(ssmName)}) to nested stack ` +
+    `${quotedOrNotShown(parameterKey)} (SSM parameter ${args.hidden ? '<redacted>' : recordValueOrNotShown(ssmName)}) to nested stack ` +
     `${quotedOrNotShown(childStackName)}. CloudFormation hands a nested stack the parameter's VALUE, ` +
     `and after the export that stack is a standalone CloudFormation stack, so cdkd export reads ` +
     `the value with ssm:GetParameter before migrating anything.`;
@@ -393,6 +427,8 @@ export async function buildResolvedParametersPerStack(args: {
   paramsByCdkdName.set(args.rootStackName, args.rootParameters);
 
   const nodeByName = new Map(args.perStackNodes.map((n) => [n.cdkdName, n]));
+  // Plaintexts an ancestor holds as NoEcho: a child may declare the parameter it is passed plain.
+  const secretTextsByStack = new Map<string, readonly string[]>();
   for (const ref of flattenCdkdStateTreeRootFirst(args.tree)) {
     if (ref.stackName === args.rootStackName) continue;
     const node = nodeByName.get(ref.stackName);
@@ -420,16 +456,18 @@ export async function buildResolvedParametersPerStack(args: {
     // Null prototype: a `__proto__` parameter key must become an own key.
     const parentParamValues = Object.create(null) as Record<string, unknown>;
     const declaredParentParameters = parentNode.template['Parameters'];
+    const declaredOf = (key: string): { Type?: unknown } | undefined =>
+      declaredParentParameters &&
+      typeof declaredParentParameters === 'object' &&
+      Object.hasOwn(declaredParentParameters, key)
+        ? ((declaredParentParameters as Record<string, unknown>)[key] as
+            | { Type?: unknown }
+            | undefined)
+        : undefined;
+    const inheritedTexts = secretTextsByStack.get(parentStackName) ?? [];
     for (const p of paramsByCdkdName.get(parentStackName) ?? []) {
       if (p.ParameterKey === undefined) continue;
-      const type =
-        declaredParentParameters &&
-        typeof declaredParentParameters === 'object' &&
-        Object.hasOwn(declaredParentParameters, p.ParameterKey)
-          ? (declaredParentParameters as Record<string, { Type?: unknown } | undefined>)[
-              p.ParameterKey
-            ]?.Type
-          : undefined;
+      const type = declaredOf(p.ParameterKey)?.Type;
       if (
         !isSsmParameterType(type) ||
         typeof p.ParameterValue !== 'string' ||
@@ -447,6 +485,9 @@ export async function buildResolvedParametersPerStack(args: {
         childStackName: node.cdkdName,
         parameterKey: p.ParameterKey,
         ssmName: boundParameterText(p.ParameterValue),
+        hidden:
+          declaresNoEcho(declaredOf(p.ParameterKey)) ||
+          inheritedTexts.some((text) => text !== '' && p.ParameterValue!.includes(text)),
         read: args.readSsmParameter,
         cache: ssmCache,
       });
@@ -454,6 +495,18 @@ export async function buildResolvedParametersPerStack(args: {
         ? stored.split(',').map((v) => v.trim())
         : boundParameterText(stored);
     }
+    const secretTexts = [...inheritedTexts];
+    for (const key of Object.keys(parentParamValues)) {
+      if (!declaresNoEcho(declaredOf(key))) continue;
+      const value = parentParamValues[key];
+      for (const text of Array.isArray(value) ? value : [value]) {
+        if (typeof text === 'string' && text !== '') secretTexts.push(text);
+      }
+    }
+    secretTextsByStack.set(node.cdkdName, secretTexts);
+    // Only the condition pass takes it: on the row's resolution a bag re-resolves dynamic references.
+    const logMasks: RecordedSecretValues = new Map();
+    for (const text of secretTexts) recordLogOnlyValue(logMasks, text);
     const parentResolverContext: ResolverContext = {
       template: parentNode.template as unknown as ResolverContext['template'],
       resources: parentNode.state.resources,
@@ -470,6 +523,14 @@ export async function buildResolvedParametersPerStack(args: {
       stackIdOverride: () => parentNode.state?.signalReceiverStackId,
       ...(args.stateBackend && { stateBackend: args.stateBackend }),
     };
+    const conditions = await rowConditionVerdicts({
+      template: parentNode.template,
+      logicalId: parentLogicalId,
+      context: parentResolverContext,
+      resolver: args.resolver,
+      logMasks,
+    });
+    if (conditions !== undefined) parentResolverContext.conditions = conditions;
     const { params, intrinsicSkipped } = await resolveChildImportParameters(
       parentNode.template,
       parentResolverContext,

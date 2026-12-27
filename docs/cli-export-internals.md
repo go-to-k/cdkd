@@ -294,6 +294,13 @@ Intrinsic-valued Parameters (`{Ref: <ParentParam>}`,
 parent's resolved Parameters and cdkd state, in a root-first pre-pass: a
 child's Parameters resolve against its parent's.
 
+An `Fn::If` in the row's Parameters takes the branch the deploy took: cdkd
+decides the parent's conditions the row reads over those same Parameter
+values. When it cannot decide one (a Parameter with no value, a masked or
+`{{resolve:...}}` value, a condition missing from the template or one that
+fails to evaluate), it does not guess. It leaves that key out and names it in
+the "could not resolve" warning, so the child's Default must cover it.
+
 When a parent passes one of its SSM-typed Parameters to a child,
 CloudFormation hands the nested stack the value stored under the SSM
 parameter, not its name. After the export the child is a standalone
@@ -301,7 +308,8 @@ CloudFormation stack, so cdkd reads that value and submits it to the child's
 changeset. The parent's own changeset still submits the SSM parameter's name,
 which CloudFormation resolves. A list type is a list to the child row's `Ref`,
 so `Fn::Join` and `Fn::Select` over it resolve, and a bare `Ref` hands it over
-comma-joined. Only a parameter the child's row mentions is read. A
+comma-joined. Only a parameter the child's row, or a condition the row
+reads, mentions is read. A
 `SecureString` is never read decrypted, and CloudFormation does not accept one
 for an SSM-typed Parameter.
 
