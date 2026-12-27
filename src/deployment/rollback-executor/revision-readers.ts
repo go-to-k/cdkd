@@ -199,12 +199,12 @@ export function withProspectiveReversals(
   stateResources: Record<string, ResourceState>
 ): RevisionMoves {
   const out: RevisionMoves = new Map(moves);
-  for (const op of pending) {
+  for (const [index, op] of pending.entries()) {
     if (op.previousState === undefined) continue;
     const current = Object.hasOwn(stateResources, op.logicalId)
       ? stateResources[op.logicalId]
       : undefined;
-    const to = `cdkd-pending-reversal:${op.logicalId}`;
+    const to = `cdkd-pending-reversal-${index}`;
     const pairs = new Map(out.get(op.logicalId) ?? []);
     for (const from of [op.previousState.physicalId, current?.physicalId]) {
       if (typeof from === 'string' && from !== '') pairs.set(from, to);
