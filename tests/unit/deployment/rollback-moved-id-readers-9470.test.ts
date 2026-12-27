@@ -447,10 +447,10 @@ describe('movedIdReaders', () => {
     expect(movedIdReaders('Res', { physicalId: 'name-2' }, state, [], [])).toEqual(['L', 'M']);
   });
 
-  it('matches an attribute the revert changed at its path, a short or letterless one only whole', () => {
+  it('matches an attribute the revert changed at its path, anywhere in a reader', () => {
     const state = {
       Res: record('name-1', OLD_PROPS, {
-        attributes: { Same: 'shared', Old: 'target-old', Endpoint: { Id: 'ep-1' } },
+        attributes: { Same: 'shared', Old: 'target-old', Endpoint: { Id: 'ep-1' }, 'Endpoint/Id': 'ep-2' },
       }),
       A: reader('arn:new'),
       S: reader('shared'),
@@ -474,13 +474,13 @@ describe('movedIdReaders', () => {
         Num: '123456',
         Branch: '東京支店',
         Target: 'target-old',
-        'Endpoint/Id': 'ep-1',
+        'Endpoint/Id': 'ep-2',
         Endpoint: { Id: 'ep-2' },
       },
     };
-    expect(movedIdReaders('Res', moved, state, [], [])).toEqual([
-      'A', 'D', 'F', 'J', 'Q', 'T', 'V',
-    ]);
+        expect(movedIdReaders('Res', moved, state, [], [])).toEqual(
+      ['A', 'D', 'E', 'F', 'J', 'P', 'Q', 'T', 'V', 'W']
+    );
   });
 
   it('matches a physical id of any script', () => {

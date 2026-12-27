@@ -131,19 +131,12 @@ function stringLeaves(value: unknown): string[] {
   return Object.values(value).flatMap(stringLeaves);
 }
 
-interface Needle {
-  readonly text: string;
-  /** Only an equal leaf names it: a short, letterless or boolean value sits in unrelated text. */
-  readonly whole: boolean;
-}
-
-function readsMovedId(record: unknown, logicalId: string, needles: readonly Needle[]): boolean {
+// Fail-safe: any containment keeps the id; a needless keep costs a warning, a wrong delete a resource.
+function readsMovedId(record: unknown, logicalId: string, needles: readonly string[]): boolean {
   if (typeof record !== 'object' || record === null) return false;
   const { dependencies, properties } = record as Partial<ResourceState>;
   if (!Array.isArray(dependencies) || !dependencies.includes(logicalId)) return false;
-  return stringLeaves(properties).some((leaf) =>
-    needles.some(({ text, whole }) => (whole ? leaf === text : leaf.includes(text)))
-  );
+  return stringLeaves(properties).some((leaf) => needles.some((needle) => leaf.includes(needle)));
 }
 
 function leavesByPath(value: unknown, path: readonly string[] = []): Array<[string, string]> {
@@ -169,17 +162,12 @@ export function movedIdReaders(
       Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
     )
   );
-  const needles: Needle[] = [
-    ...(typeof moved.physicalId === 'string' && moved.physicalId.trim() !== ''
-      ? [{ text: moved.physicalId, whole: false }]
-      : []),
+  const needles = [
+    moved.physicalId,
     ...leavesByPath(moved.attributes)
-      .filter(([path, value]) => value.trim() !== '' && reverted.get(path) !== value)
-      .map(([, value]) => ({
-        text: value,
-        whole: value.length < 4 || !/\p{L}/u.test(value) || /^(true|false)$/i.test(value),
-      })),
-  ];
+      .filter(([path, value]) => reverted.get(path) !== value)
+      .map(([, value]) => value),
+  ].filter((needle) => typeof needle === 'string' && needle.trim() !== '');
   if (needles.length === 0) return [];
   const readers = [
     ...Object.entries(stateResources).map(([id, record]) => ({ id, record })),
