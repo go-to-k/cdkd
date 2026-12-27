@@ -70,23 +70,26 @@ export function promoteInPlaceAttributeDependents(
   let added = false;
   const echoesSecret = secretEchoOracle(desiredTemplate, getAttRefsForPromotion, conditions);
 
-  const moves = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+  const movesAttribute = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
     readsMovingAttribute(
       inPlaceUpdateTypeByUpstream.get(upstreamId),
       attrs,
       changedPropsByUpstream.get(upstreamId),
       (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
       () => recordedAttributesOf?.(upstreamId)
-    ) ||
-    (inPlaceUpdateTypeByUpstream.has(upstreamId) &&
-      resendsReference(changes.get(upstreamId)!, attrs, recordedAttributesOf?.(upstreamId), (key) =>
-        this.replacementRules.requiresReplacement(
-          inPlaceUpdateTypeByUpstream.get(upstreamId)!,
-          key,
-          '',
-          'moved'
-        )
-      ));
+    );
+  const resends = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+    inPlaceUpdateTypeByUpstream.has(upstreamId) &&
+    resendsReference(changes.get(upstreamId)!, attrs, recordedAttributesOf?.(upstreamId), (key) =>
+      this.replacementRules.requiresReplacement(
+        inPlaceUpdateTypeByUpstream.get(upstreamId)!,
+        key,
+        '',
+        'moved'
+      )
+    );
+  const moves = (upstreamId: string, attrs: ReadonlySet<string>): boolean =>
+    movesAttribute(upstreamId, attrs) || resends(upstreamId, attrs);
 
   for (const [dependentId, perProp] of rawGetAttRefs) {
     const resource = desiredTemplate.Resources[dependentId];
@@ -105,8 +108,9 @@ export function promoteInPlaceAttributeDependents(
       let matchedNoEcho = false;
       for (const [upstreamId, attrs] of getAttRefs) {
         if (upstreamId === dependentId) continue;
-        if (moves(upstreamId, attrs)) {
-          matched = true;
+        const moved = movesAttribute(upstreamId, attrs);
+        if (moved || resends(upstreamId, attrs)) {
+          matched ||= moved;
           matchedUpstreams.push(upstreamId);
           continue;
         }
@@ -121,8 +125,10 @@ export function promoteInPlaceAttributeDependents(
           matchedNoEcho = true;
         }
       }
-      const noEchoPromoted = !matched && matchedNoEcho;
-      const recheck = matched && matchedUpstreams.every((id) => onlyRechecks(changes.get(id)));
+      const onlyResent = !matched && matchedUpstreams.length > 0;
+      const recheck =
+        matchedUpstreams.length > 0 &&
+        matchedUpstreams.every((id) => onlyRechecks(changes.get(id)));
       const ceiling = (): Pick<PropertyChange, 'requiresReplacement' | 'nestedCreateOnlyCeiling'> =>
         this.syntheticCeiling(
           change.resourceType,
@@ -143,6 +149,9 @@ export function promoteInPlaceAttributeDependents(
           },
           siblingsOf(change)
         );
+      // The value is most often the same one: no reason to replace the reader.
+      if (onlyResent) matched = !ceiling().requiresReplacement;
+      const noEchoPromoted = !matched && matchedNoEcho;
       if (ownChange && matched && !recheck) {
         const own = change.propertyChanges?.find((pc) => pc.path === propKey);
         const wasRecheck = own !== undefined && recheckRows.delete(own);

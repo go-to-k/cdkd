@@ -2,6 +2,7 @@ import type { IntrinsicFunctionResolver } from '../../intrinsic-function-resolve
 import { displayMasked } from '../masking-display.js';
 import { rememberLogTwin } from '../masking.js';
 import { type RedactedAttributeRead, type ResolverContext } from '../support.js';
+import type { RecordedSecretValues } from '../../secret-redaction/pairs.js';
 import {
   carriesSecretMask,
   crossStackSourceKey,
@@ -157,12 +158,7 @@ function recordProducerSecretPairs(
     for (const [plaintext, expression] of producer) {
       if (plaintext.length < MIN_NEEDLE_LENGTH || !expression.startsWith('{{resolve:')) continue;
       if (!served.some((leaf) => leaf.includes(plaintext))) continue;
-      const entry = passProvenanceFor(producer, expression);
-      if (entry === undefined) continue;
-      recordReferenceProvenanceEntry(bag, expression, entry, 'read');
-      if (context.provenanceSink !== undefined) {
-        recordReferenceProvenanceEntry(context.provenanceSink, expression, entry, 'read');
-      }
+      copyReadProvenance(producer, expression, context);
     }
   }
   const preRun = context.producerPreRunPhysicalId?.(logicalId);
@@ -178,6 +174,18 @@ function recordProducerSecretPairs(
     if (typeof expression !== 'string' || !expression.startsWith('{{resolve:')) continue;
     if (!physicalId.includes(plaintext.toLowerCase())) continue;
     if (leaves.some((leaf) => leaf.includes(plaintext))) bag.set(plaintext, expression);
+  }
+}
+
+function copyReadProvenance(
+  producer: RecordedSecretValues,
+  expression: string,
+  context: ResolverContext
+): void {
+  const entry = passProvenanceFor(producer, expression);
+  if (entry === undefined) return;
+  for (const bag of [context.recordedSecretValues, context.provenanceSink]) {
+    if (bag !== undefined) recordReferenceProvenanceEntry(bag, expression, entry, 'read');
   }
 }
 
@@ -199,7 +207,9 @@ function noteEchoedProducerSecrets(
     if (!expression.startsWith('{{resolve:')) continue;
     const holds =
       plaintext.length < MIN_NEEDLE_LENGTH ? value === plaintext : value.includes(plaintext);
-    if (holds) echoed.set(plaintext, expression);
+    if (!holds) continue;
+    echoed.set(plaintext, expression);
+    copyReadProvenance(producer, expression, context);
   }
 }
 

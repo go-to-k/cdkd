@@ -138,3 +138,78 @@ it('a record that holds the value itself is sent once more and is then quiet', a
   await world.deploy(holding);
   expect(sentIds(world)).toEqual([]);
 });
+
+const CREATE_ONLY: Record<string, { type: string; key: string; value: unknown; other: string }> = {
+  database: { type: 'AWS::RDS::DBInstance', key: 'MasterUsername', value: READ, other: 'MasterUserPassword' },
+  subscription: {
+    type: 'AWS::SNS::Subscription',
+    key: 'Endpoint',
+    value: { 'Fn::Join': ['', ['https://events.example.com/', READ]] },
+    other: 'FilterPolicy',
+  },
+};
+const readerOf = (name: string, rest: Bag = {}) => {
+  const { type, key, value } = CREATE_ONLY[name]!;
+  return (Description: string, own: Bag = {}): Bag => ({
+    Resources: {
+      Whole: parameter(SECRET, { Description }),
+      Reader: { Type: type, Properties: { [key]: value, ...rest, ...own } },
+    },
+  });
+};
+const recordOf = (world: World) => world.states.get('R')!.resources['Reader']!;
+
+for (const [name, { other }] of Object.entries(CREATE_ONLY)) {
+  it.each([false, true])(`${name}: editing the producer does not replace a create-only reader (beside an updatable read: %s)`, async (mixed) => {
+    const world = new World();
+    const holding = readerOf(name, mixed ? { [other]: READ } : {});
+    expect(await world.deploy(holding('one'))).toBeUndefined();
+    const id = recordOf(world).physicalId;
+    await world.deploy(holding('one'));
+    expect(sentIds(world)).toEqual([]);
+
+    const { changed } = await world.diff(holding('two'));
+    expect(changed).toEqual(mixed ? ['R/Reader', 'R/Whole'] : ['R/Whole']);
+    expect(await world.deploy(holding('two'))).toBeUndefined();
+    expect(sentIds(world)).toEqual(mixed ? ['Reader', 'Whole'] : ['Whole']);
+    expect(await world.deploy(holding('two', { Tags: [] }))).toBeUndefined();
+    expect(sentIds(world)).toEqual(['Reader']);
+    expect(recordOf(world).physicalId).toBe(id);
+    expect(JSON.stringify(recordOf(world))).not.toContain('made-up-value');
+  });
+
+  it.each([false, true])(`${name}: a rotated value replaces the create-only reader once it is deployed (beside an updatable read: %s)`, async (mixed) => {
+    const world = new World();
+    const holding = readerOf(name, mixed ? { [other]: READ } : {});
+    await world.deploy(holding('one'));
+    const id = recordOf(world).physicalId;
+    aws.secret = { long: 'rotated-made-up-value', short: 'unused-value' };
+    const first = await world.deploy(holding('two'));
+    const error = mixed ? first : await world.deploy(holding('two', { Tags: [] }));
+    if (name === 'database') {
+      expect(JSON.stringify((error as Error | undefined)?.cause)).toContain('STATEFUL_REPLACE_BLOCKED');
+    } else {
+      expect(error).toBeUndefined();
+      expect(recordOf(world).physicalId).not.toBe(id);
+      expect(world.live.get('Reader')!['Endpoint']).toBe('https://events.example.com/rotated-made-up-value');
+    }
+  });
+}
+
+it.each(['q7', 'a-longer-made-up-value'])('a nested stack given the value (%s) follows a rotation', async (long) => {
+  aws.secret = { long, short: 'unused-value' };
+  const world = new World();
+  const child = world.nested(
+    { Parameters: { Q: { Type: 'String' } }, Resources: { Inner: parameter({ Ref: 'Q' }) } },
+    { Q: READ }
+  );
+  const holding = (Description: string): Bag => ({
+    Resources: { Whole: parameter(SECRET, { Description }), Child: child },
+  });
+  expect(await world.deploy(holding('one'))).toBeUndefined();
+  await world.deploy(holding('one'));
+  expect(sentIds(world)).toEqual([]);
+  aws.secret = { long: 'z9', short: 'unused-value' };
+  expect(await world.deploy(holding('two'))).toBeUndefined();
+  expect(valueOf(world, 'Inner')).toBe('z9');
+});
