@@ -19,6 +19,7 @@ import {
 import { SECRET_MASK } from '../../secret-redaction.js';
 import { DescribeAvailabilityZonesCommand } from '@aws-sdk/client-ec2';
 import { namedRequestMasks } from '../stack-output.js';
+import { maskedOperands, taintComputedResult } from '../computed-taint.js';
 
 export async function resolveGetAZs(
   resolver: IntrinsicFunctionResolver,
@@ -26,6 +27,8 @@ export async function resolveGetAZs(
   context: ResolverContext
 ): Promise<string[]> {
   const resolvedValue = await resolver.resolveValue(value, context);
+  // The zones are computed from the region: taint before they print, after the region's lines.
+  const masked = maskedOperands(resolver, [{ node: value, value: resolvedValue }], context);
 
   let region: string;
   /**
@@ -63,8 +66,10 @@ export async function resolveGetAZs(
   const azCacheKey = injectiveKey(credentialFingerprint(ambientCredentialConfig()), region);
   const cached = cachedAvailabilityZones.get(azCacheKey);
   if (cached) {
+    const shownRegion = logOperand(resolver, loggedRegionText ?? region, context);
+    taintComputedResult(masked);
     resolver.logger.debug(
-      `Resolved Fn::GetAZs from cache: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, zonesLogText(resolver, cached, region, loggedRegionText, context), context, { structured: true })}`
+      `Resolved Fn::GetAZs from cache: ${shownRegion} resolved to ${logOperand(resolver, zonesLogText(resolver, cached, region, loggedRegionText, context), context, { structured: true })}`
     );
     return cached;
   }
@@ -142,8 +147,10 @@ export async function resolveGetAZs(
   }
 
   cachedAvailabilityZones.set(azCacheKey, azNames);
+  const shownRegion = logOperand(resolver, loggedRegionText ?? region, context);
+  taintComputedResult(masked);
   resolver.logger.debug(
-    `Resolved Fn::GetAZs: ${logOperand(resolver, loggedRegionText ?? region, context)} resolved to ${logOperand(resolver, zonesLogText(resolver, azNames, region, loggedRegionText, context), context, { structured: true })}`
+    `Resolved Fn::GetAZs: ${shownRegion} resolved to ${logOperand(resolver, zonesLogText(resolver, azNames, region, loggedRegionText, context), context, { structured: true })}`
   );
   return azNames;
 }

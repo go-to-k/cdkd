@@ -23,14 +23,6 @@ export function recordNoEchoParameterNeedles(
   secrets: RecordedSecretValues,
   splitPieces: RecordedSecretValues
 ): void {
-  const splitDelimiters = literalSplitDelimitersOf(
-    template,
-    new Set(
-      Object.entries(template.Parameters ?? {})
-        .filter(([, definition]) => declaresNoEcho(definition))
-        .map(([name]) => name)
-    )
-  );
   for (const [name, definition] of Object.entries(template.Parameters ?? {})) {
     if (
       declaresNoEcho(definition) &&
@@ -39,6 +31,8 @@ export function recordNoEchoParameterNeedles(
       !isWholeDynamicReferenceValue(parameters[name])
     ) {
       recordLogOnlyParameterValue(secrets, parameters[name]);
+      // Only the delimiters of a Split that reads THIS value: another's would over-mask its text.
+      const splitDelimiters = literalSplitDelimitersOf(template, new Set([name]));
       recordLogOnlyParameterValue(splitPieces, parameters[name], splitDelimiters);
     }
   }

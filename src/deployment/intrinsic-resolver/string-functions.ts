@@ -35,6 +35,8 @@ import { markNonRetryable } from '../retryable-errors.js';
 import { AWS_NO_VALUE } from './ref-values.js';
 import { recordDroppedArrayElementsIn } from './parameter-secrets.js';
 import { markSecretCut, operandDisplayTainted } from './display-taint.js';
+import { maskedOperands, taintComputedResult } from './computed-taint.js';
+import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
 import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
 import {
   splitOutsideDynamicReferences,
@@ -249,6 +251,7 @@ export async function resolveSelect(
   const position = publicText
     ? publicIndexPosition(resolver, resolvedIndex, context)
     : selectIndexPosition(resolvedIndex);
+  const indexMasked = maskedOperands(resolver, [{ node: index, value: resolvedIndex }], context);
   if (position === undefined) {
     const source = describeSplitValueSource(resolver, index);
     const sourceClause = source
@@ -265,6 +268,8 @@ export async function resolveSelect(
 
   context.selectedPositions?.set(selectSource, position);
   const { value: resolvedList, ...from } = await resolveKeepingHeldText(resolver, list, context);
+  // After the list's own lines: only what the index picks is computed from it.
+  taintComputedResult(indexMasked);
 
   if (!Array.isArray(resolvedList)) {
     // Deliberately a plain Error: `cdkd scrub` abandons only this key for it, but the whole
@@ -286,7 +291,7 @@ export async function resolveSelect(
     }
     if (tail === undefined && loggedPosition === String(position) && readsStackId(list)) {
       resolver.logger.warn(
-        `Fn::Select: index ${logOperand(resolver, String(position), context, { render: () => loggedPosition })} out of bounds (array length: ${resolvedList.length}) ` +
+        `Fn::Select: index ${logOperand(resolver, String(position), context, { render: () => loggedPosition })} out of bounds (array length: ${composedOfTemplateText(list, context.template) ? resolvedList.length : logOperand(resolver, String(resolvedList.length), context, { render: String })}) ` +
           "over this stack's AWS::StackId, which ends in `cdkd` because the stack was first " +
           'deployed before cdkd derived it from a UUID; the value is a placeholder'
       );
@@ -295,7 +300,7 @@ export async function resolveSelect(
     throw markNonRetryable(
       new SelectOutOfBoundsRefusalError(
         `Fn::Select: the index ${logOperand(resolver, String(position), context, { render: () => loggedPosition })} is out of bounds (array length: ` +
-          `${resolvedList.length}). CloudFormation refuses this template too ("Fn::Select ` +
+          `${composedOfTemplateText(list, context.template) ? resolvedList.length : logOperand(resolver, String(resolvedList.length), context, { render: String })}). CloudFormation refuses this template too ("Fn::Select ` +
           'cannot select nonexistent value"); select an index inside the list.'
       )
     );
@@ -372,7 +377,9 @@ export function describeOperandShape(
   context: ResolverContext
 ): string {
   if (value === null) return 'null';
-  if (Array.isArray(value)) return `an array of ${value.length}`;
+  if (Array.isArray(value)) {
+    return `an array of ${logOperand(resolver, String(value.length), context, { render: String })}`;
+  }
   if (typeof value === 'string')
     return `string ${quotedRender(logOperand(resolver, value, context, { render: 'plain' }), '"')}`;
   if (typeof value === 'number' || typeof value === 'boolean') {
@@ -460,7 +467,7 @@ export async function resolveSplit(
       throw markNonRetryable(
         new IntrinsicResolutionRefusalError(
           `Fn::Split: the value to split${sourceClause} is ALREADY a list ` +
-            `(an array of ${resolvedValue.length} item${resolvedValue.length === 1 ? '' : 's'}), ` +
+            `(an array of ${logOperand(resolver, `${resolvedValue.length} item${resolvedValue.length === 1 ? '' : 's'}`, context, { render: String })}), ` +
             `not a string. CloudFormation rejects Fn::Split over a list too, so this ` +
             `template is not valid CloudFormation either. Remove the Fn::Split and use ` +
             `the value directly. ${remedy}`
