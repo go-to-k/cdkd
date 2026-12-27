@@ -17,6 +17,12 @@ export function withCutParameters<T>(names: ReadonlySet<string> | undefined, run
   return scope.run(names ?? NONE, run);
 }
 
+/** For a callback a child calls back into its parent's stack with: it resolves the parent's nodes. */
+export function inOuterCutScope<A extends unknown[], R>(fn: (...args: A) => R): (...args: A) => R {
+  const outer = cutParametersInScope();
+  return (...args) => scope.run(outer, () => fn(...args));
+}
+
 export function cutParametersInScope(): ReadonlySet<string> {
   return scope.getStore() ?? NONE;
 }

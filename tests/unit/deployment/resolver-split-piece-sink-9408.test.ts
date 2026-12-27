@@ -69,8 +69,10 @@ const { subFloorDisplayTainted } = await import(
 const { markCutSecretParameter } = await import(
   '../../../src/deployment/secret-redaction/nested-stack/parameter-tables.js'
 );
-const { handedOnCutParameters, withCutParameters } = await import(
-  '../../../src/deployment/secret-redaction/cut-parameter-scope.js'
+const { cutParametersInScope, handedOnCutParameters, inOuterCutScope, withCutParameters } =
+  await import('../../../src/deployment/secret-redaction/cut-parameter-scope.js');
+const { displayTaintedNames } = await import(
+  '../../../src/deployment/intrinsic-resolver/display-taint.js'
 );
 
 /** Pairs of the same length and `-` position, no character shared within a pair. */
@@ -479,5 +481,22 @@ describe('a NoEcho value cut below the floor prints no piece (#9408)', () => {
       )
     ).toEqual(new Set(['G']));
     expect(subFloorDisplayTainted(CHILD, { P: 'Q', G: 'x' }, undefined)).toEqual(new Set());
+  });
+
+  it("a child's callback into its parent's stack resolves under the parent's cut names", () => {
+    const callback = withCutParameters(new Set(['P']), () =>
+      inOuterCutScope(() => [...cutParametersInScope()])
+    );
+    expect(withCutParameters(new Set(['G']), callback)).toEqual(['P']);
+  });
+
+  it("one context's tainted names follow the cut scope it is read under", () => {
+    const context = { template: CHILD, resources: {}, parameters: { P: 'Q', G: 'x' } } as never;
+    expect(withCutParameters(new Set(['G']), () => [...displayTaintedNames(context)])).not.toContain(
+      'P'
+    );
+    expect(withCutParameters(new Set(['P']), () => [...displayTaintedNames(context)])).toContain(
+      'P'
+    );
   });
 });

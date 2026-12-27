@@ -123,6 +123,7 @@ import {
 import { collectCcApiRoutes } from './routes.js';
 import {
   cutParametersFedBy,
+  inOuterCutScope,
   withCutParameters,
 } from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 import type { UnsettledSuspectReader } from './unsettled-suspects.js';
@@ -722,8 +723,9 @@ export async function buildDiffTree(args: {
     const childPreview = crossStackPreview?.seenAfter(precedingStacks);
     const movedByParent = childMovedParameters.size > 0 && {
       parentMovedParameters: childMovedParameters,
-      settledParentParameter: (name: string) =>
-        stackDiff.settledValue(passedParameter(resource, name)),
+      settledParentParameter: inOuterCutScope((name: string) =>
+        stackDiff.settledValue(passedParameter(resource, name))
+      ),
     };
     const buildChild = (): Promise<DiffTreeNode> =>
       buildDiffTree({
