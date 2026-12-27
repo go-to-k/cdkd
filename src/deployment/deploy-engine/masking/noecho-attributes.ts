@@ -79,6 +79,7 @@ function echoedNoEchoAttributes(
     for (const coordinate of noEchoCoordinatesOf(templateProps, ownProperties, {
       parameters: sources.parameters,
       ...(sources.conditions !== undefined && { conditions: sources.conditions }),
+      ...(sources.subFloorReads !== undefined && { subFloorReads: sources.subFloorReads }),
     })) {
       const name = coordinate[0];
       if (typeof name !== 'string') continue;

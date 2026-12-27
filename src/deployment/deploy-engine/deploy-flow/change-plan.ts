@@ -114,7 +114,7 @@ export async function prepareChangeExecution(
   if (nonNoEchoChanges.length === 0) {
     const readers = [...changes.values()].filter(isNoEchoPromotionOnly).length;
     engine.logger.info(
-      safeMsg`No changes detected in the template. Comparing ${String(readers)} resource(s) that read a NoEcho parameter with AWS.`
+      safeMsg`No changes detected in the template. Comparing ${String(readers)} resource(s) that read a NoEcho value with AWS.`
     );
   }
 

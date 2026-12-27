@@ -111,6 +111,7 @@ export function buildResolverContext(
     // Fresh per context, so each bag is redacted only with secrets from its own resolution.
     recordedSecretValues,
     noEchoAttributeResources: deps.noEchoRun().noEchoAttributeResources,
+    subFloorNoEchoReads: deps.noEchoRun().subFloorNoEchoReads,
     secretNameNeedles: (logicalId: string) =>
       noteSecretNamedRecord(
         deps.secretsRun(),
