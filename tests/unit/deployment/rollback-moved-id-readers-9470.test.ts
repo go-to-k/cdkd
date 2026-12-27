@@ -447,24 +447,48 @@ describe('movedIdReaders', () => {
     expect(movedIdReaders('Res', { physicalId: 'name-2' }, state, [], [])).toEqual(['L', 'M']);
   });
 
-  it('matches an attribute the revert changed at its path, never one it kept, a mask or a flag', () => {
+  it('matches an attribute the revert changed at its path, a short or letterless one only whole', () => {
     const state = {
-      Res: record('name-1', OLD_PROPS, { attributes: { Same: 'shared', Old: 'target-old' } }),
+      Res: record('name-1', OLD_PROPS, {
+        attributes: { Same: 'shared', Old: 'target-old', Endpoint: { Id: 'ep-1' } },
+      }),
       A: reader('arn:new'),
       S: reader('shared'),
-      K: reader('***'),
       F: reader('true'),
-      N: reader('us-east-2'),
+      W: reader('flag=true'),
+      V: reader('v2'),
+      P: reader('xv2'),
+      D: reader('123456'),
+      E: reader('id-123456'),
+      J: reader('東京支店'),
       T: reader('target-old'),
+      Q: reader('ep-2'),
     };
     const moved = {
       physicalId: 'name-2',
-      attributes: { Arn: 'arn:new', Same: 'shared', Masked: '***', Flag: 'true', Count: '2', Target: 'target-old' },
+      attributes: {
+        Arn: 'arn:new',
+        Same: 'shared',
+        Flag: 'true',
+        Ver: 'v2',
+        Num: '123456',
+        Branch: '東京支店',
+        Target: 'target-old',
+        'Endpoint/Id': 'ep-1',
+        Endpoint: { Id: 'ep-2' },
+      },
     };
-    expect(movedIdReaders('Res', moved, state, [], [])).toEqual(['A', 'T']);
+    expect(movedIdReaders('Res', moved, state, [], [])).toEqual([
+      'A', 'D', 'F', 'J', 'Q', 'T', 'V',
+    ]);
   });
 
-  it('reads nothing for an empty id', () => {
+  it('matches a physical id of any script', () => {
+    expect(movedIdReaders('Res', { physicalId: '東京' }, { M: reader('x東京y') }, [], [])).toEqual(['M']);
+  });
+
+  it('reads nothing for an empty or blank id', () => {
     expect(movedIdReaders('Res', { physicalId: '' }, { M: reader('') }, [], [])).toEqual([]);
+    expect(movedIdReaders('Res', { physicalId: ' ' }, { M: reader('a b') }, [], [])).toEqual([]);
   });
 });

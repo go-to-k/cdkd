@@ -131,27 +131,31 @@ function stringLeaves(value: unknown): string[] {
   return Object.values(value).flatMap(stringLeaves);
 }
 
-function readsMovedId(record: unknown, logicalId: string, needles: readonly string[]): boolean {
+interface Needle {
+  readonly text: string;
+  /** Only an equal leaf names it: a short, letterless or boolean value sits in unrelated text. */
+  readonly whole: boolean;
+}
+
+function readsMovedId(record: unknown, logicalId: string, needles: readonly Needle[]): boolean {
   if (typeof record !== 'object' || record === null) return false;
   const { dependencies, properties } = record as Partial<ResourceState>;
   if (!Array.isArray(dependencies) || !dependencies.includes(logicalId)) return false;
-  return stringLeaves(properties).some((leaf) => needles.some((needle) => leaf.includes(needle)));
+  return stringLeaves(properties).some((leaf) =>
+    needles.some(({ text, whole }) => (whole ? leaf === text : leaf.includes(text)))
+  );
 }
 
-function leavesByPath(value: unknown, path = ''): Array<[string, string]> {
-  if (typeof value === 'string') return [[path, value]];
+function leavesByPath(value: unknown, path: readonly string[] = []): Array<[string, string]> {
+  if (typeof value === 'string') return [[JSON.stringify(path), value]];
   if (typeof value !== 'object' || value === null) return [];
-  return Object.entries(value).flatMap(([key, v]) => leavesByPath(v, `${path}/${key}`));
+  return Object.entries(value).flatMap(([key, v]) => leavesByPath(v, [...path, key]));
 }
-
-// A short, numeric or boolean attribute names nothing: it would match any reader holding it.
-const namesSomething = (value: string): boolean =>
-  value.length >= 4 && /[A-Za-z]/.test(value) && !/^(true|false)$/i.test(value);
 
 /**
- * The logical ids whose live resource may still read the id `logicalId` moved off (`moved`), by
- * that id or an attribute the revert changed, matched anywhere in a property (a join may prefix it): a record in state, a listed copy, or a resource the
- * replay left in AWS and dropped from state.
+ * The logical ids whose live resource may still read the id `logicalId` moved off (`moved`): a
+ * record in state, a listed copy, or a resource the replay left in AWS and dropped from state,
+ * whose properties hold that id anywhere (a join may prefix it) or an attribute the revert changed.
  */
 export function movedIdReaders(
   logicalId: string,
@@ -165,12 +169,17 @@ export function movedIdReaders(
       Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
     )
   );
-  const changed = leavesByPath(moved.attributes)
-    .filter(([path, value]) => reverted.get(path) !== value && namesSomething(value))
-    .map(([, value]) => value);
-  const needles = [...new Set([moved.physicalId, ...changed])].filter(
-    (needle) => typeof needle === 'string' && /[A-Za-z0-9]/.test(needle)
-  );
+  const needles: Needle[] = [
+    ...(typeof moved.physicalId === 'string' && moved.physicalId.trim() !== ''
+      ? [{ text: moved.physicalId, whole: false }]
+      : []),
+    ...leavesByPath(moved.attributes)
+      .filter(([path, value]) => value.trim() !== '' && reverted.get(path) !== value)
+      .map(([, value]) => ({
+        text: value,
+        whole: value.length < 4 || !/\p{L}/u.test(value) || /^(true|false)$/i.test(value),
+      })),
+  ];
   if (needles.length === 0) return [];
   const readers = [
     ...Object.entries(stateResources).map(([id, record]) => ({ id, record })),
