@@ -51,7 +51,9 @@ is auto-deleted) and assert it first: `[ -n "$OLD" ] && git merge-base --is-ance
 
 ### 5-b. Sweep the class, not the instance
 
-**Ask whether the defect has SIBLING SITES; sweep them in THIS lane.**
+**Ask whether the defect has SIBLING SITES; sweep them in THIS lane.** The
+class ends where hunt-bugs §6's three questions fail, and issues with separate
+causes get separate PRs: six in one could not be merged in part (#9185).
 
 ```bash
 # PRECONDITION minus REMEDY: grepping the remedy finds only fixed sites.

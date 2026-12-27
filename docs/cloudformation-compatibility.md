@@ -31,6 +31,29 @@ and avoids unnecessary AWS calls on ordinary deploys. See
 [cdkd deploy: safety & compatibility flags](cli-deploy-safety.md) for
 safeguards against data loss.
 
+## What cdkd does not address
+
+A report or a finding that falls under one of these is normally closed without
+a change:
+
+- **What CloudFormation cannot do.** If CloudFormation cannot deploy a template
+  as written, cdkd does not aim to support it, even when cdkd happens to deploy
+  it.
+- **What a real app has no reason to do.** A combination of features that can
+  be written, but serves no practical purpose, is not a supported use.
+- **What AWS already shows.** A value the AWS console displays in the clear is
+  not a secret, so cdkd showing or storing it is not an exposure. (cdkd still
+  records a property you give a secret to as its reference or a mask.)
+- **What costs ordinary deploys more than it gives.** A rare case is not fixed
+  if the fix would make common deploys slower, riskier or harder to
+  understand. The aim there is an error that names the cause, not support for
+  the case.
+
+A result that silently differs from a template that CloudFormation deploys and
+real apps use, lost data and an exposed secret are always worth reporting.
+[Secrets in state](state-management-secrets.md#uses-of-a-secret-that-cdkd-does-not-support)
+has examples for secrets.
+
 ## When the same edit has different results
 
 ### A successful update can keep an old setting

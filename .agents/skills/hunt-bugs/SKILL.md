@@ -134,9 +134,10 @@ credentials, a container's environment), pass it the way users do: a
 `NoEcho` parameter, or a `{{resolve:secretsmanager:...}}` /
 `{{resolve:ssm-secure:...}}` reference to a secret this run creates under the
 `CdkdBughunt${RUN}` name with a made-up value (never an existing secret; delete
-it in §5). Use the value whole and, where the pattern does, in pieces
-(`Fn::Split` / `Fn::Select`, `Fn::Base64`, a short value), and search for
-every form. Search every output the run produces (deploy, diff, drift, events,
+it in §5). Use the value whole and, where the pattern does, in another form
+(`Fn::Join`, `Fn::Base64`; `Fn::Split` only over a `NoEcho` value, since
+CloudFormation cannot split a `{{resolve:...}}` one), and search for every
+form. Search every output the run produces (deploy, diff, drift, events,
 `state show`, `export`, `local`, `--verbose`, error and refusal messages) and
 every state-bucket object the run wrote, in all versions: state, rollback
 journal, exports index, orphans, `deployments/*.jsonl`. A hit is a finding
@@ -144,7 +145,9 @@ unless `SECURITY.md` or the secrets docs (`docs/state-management-secrets.md`,
 `docs/cli-diff-secrets.md`, `docs/cli-drift-secrets.md`) name that exact place
 as storing or showing it in the clear; logs and error messages are never
 covered. A secret the pattern puts into a name or other identifier is public
-wherever it appears (`SECURITY.md`): never a finding. Past leaks came through `--verbose` logs, nested stacks, rollback,
+wherever it appears, and so is one read back from a place the AWS console
+shows in the clear, such as a `String` SSM parameter (`SECURITY.md`): never a
+finding. Past leaks came through `--verbose` logs, nested stacks, rollback,
 refusal messages and diff / drift output;
 `gh issue list --state closed --search "secret in:title"` shows their shapes.
 An issue or PR for a hit names where it appeared (file or key, JSON path, log
@@ -183,6 +186,18 @@ stack or resource with another id belongs to a concurrent or earlier hunt —
 report it, never destroy or delete it.
 
 ### 6. On a confirmed bug: file an issue, then fix it — with a unit test
+
+**A bug is confirmed only after three questions; one "no" and it is not
+filed** (#9185; the policy is
+[What cdkd does not address](../../../docs/cloudformation-compatibility.md#what-cdkd-does-not-address)):
+1. Does CloudFormation deploy the same template? Deploy it there and put the
+   result in the issue. A shape it refuses or resolves another way is not a
+   bug of the values cdkd stores or compares for it. A run over fake clients
+   does not answer this.
+2. Would a real app do this? Name the reason someone writes it. A combination
+   invented to reach a code path is not one.
+3. For an exposure: is the value hidden in the AWS console? One the console
+   shows in the clear is not exposed by cdkd.
 
 **Always file a GitHub issue for every confirmed bug**, even when fixing it in
 the same session, and close it from the PR (`Closes #<n>`). The body carries

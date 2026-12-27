@@ -121,6 +121,46 @@ CloudFormation behaves the same way and
 putting sensitive data in an identifier property. The fix is in your CDK code:
 do not use a secret as a name.
 
+## Uses of a secret that cdkd does not support
+
+cdkd does not treat the following as an exposure, and does not work around
+them. They are examples of
+[What cdkd does not address](cloudformation-compatibility.md#what-cdkd-does-not-address).
+
+**A secret copied into a plain SSM parameter and read back.** A `String` or
+`StringList` parameter is not a secret store: the SSM console shows its value.
+A value another resource reads from the parameter is therefore public, and the
+state record can hold it in the clear:
+
+```ts
+const token = new ssm.CfnParameter(this, 'Token', {
+  type: 'String',
+  value: secret.secretValue.unsafeUnwrap(), // visible in the SSM console
+});
+new ssm.CfnParameter(this, 'Copy', { type: 'String', value: token.attrValue });
+```
+
+Pass the secret's reference to each resource that needs it instead.
+
+**A piece cut out of a secret reference.** `Fn::Split` over a
+`{{resolve:...}}` reference does not work in CloudFormation. CloudFormation
+splits the text of the reference before it looks the secret up. If the
+delimiter occurs in that text, the create can fail; if it does not, the
+resource receives the whole secret. cdkd looks the secret up first, so the same
+template can deploy with cdkd and fail with CloudFormation. Do not rely on
+that:
+
+```ts
+// Not supported: CloudFormation cannot split the secret's value.
+cdk.Fn.select(0, cdk.Fn.split(':', secret.secretValue.unsafeUnwrap()));
+
+// Supported: store the parts under their own JSON keys.
+secret.secretValueFromJson('username').unsafeUnwrap();
+```
+
+Splitting a `NoEcho` parameter, or a custom resource's `NoEcho` attribute,
+works in both.
+
 ## `NoEcho` parameters
 
 Where a template parameter declared `NoEcho: true` supplies a value, cdkd
