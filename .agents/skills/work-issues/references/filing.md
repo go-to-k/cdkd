@@ -81,7 +81,8 @@ gh issue view <hit> --json body -q .body > "$U" \
 `owner/repo#N`; and state a folded row's severity as PROSE, since the body-wide
 CI scan reads a `Severity:` key as the UMBRELLA's.
 
-On a MISS, resolve its PREMISE first (`triage.md` §3: read the code it calls a
+On a MISS, apply hunt-bugs §6's three questions, then
+resolve its PREMISE (`triage.md` §3: read the code it calls a
 hole, a reviewer's or diagnosis subagent's too, #6175, #9350; a Cloud Control gap needs `describe-type --query
 ProvisioningType` not `NON_PROVISIONABLE` (no record, #7394)), then file it:
 

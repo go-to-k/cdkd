@@ -134,8 +134,9 @@ review's sibling proves one (work-issues `implement.md` §5-b).
   documented command to a wrong result, a deploy or destroy that fails where
   the AWS CDK CLI succeeds, a lost or orphaned resource, state that disagrees
   with AWS, or an exposure [SECURITY.md](SECURITY.md) puts in scope. Wording, an
-  input no CDK app produces, and SECURITY.md's out-of-scope class are a line in
-  the PR body, never an issue — but work a PR DEFERS gets one.
+  input no real app has or CloudFormation refuses, and SECURITY.md's
+  out-of-scope class are a line in the PR body, never an issue, but work a PR
+  DEFERS gets one.
 - **Decide routine calls yourself.** Ask only about the destructive,
   irreversible or outward-facing, or a decision genuinely the user's, through
   your host's structured question tool (`AskUserQuestion` in Claude Code): a

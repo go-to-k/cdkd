@@ -121,7 +121,8 @@ repos in one session".** The framing IS the deferral decision.
 ### Severity — what a USER experiences while it is undone
 
 - **`high`** — wrong result, data loss, an exposure SECURITY.md puts in scope,
-  or hit in normal operation.
+  or hit in normal operation; in a template a real app would contain. A shape
+  few would write is one level lower.
 - **`medium`** — a capability missing with a workaround, or condition-specific.
 - **`low`** — internal tidiness; wrong text that does not execute (docs
   contradicting shipped code) lands here.
