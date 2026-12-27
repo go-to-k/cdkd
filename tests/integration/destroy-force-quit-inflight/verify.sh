@@ -461,8 +461,10 @@ assert_stopped_before_recreate() { # usage: assert_stopped_before_recreate kill|
   if gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}"; then
     return 0
   fi
+  # The interrupted delete can finish between the probe and this read: a second gone-probe settles it.
   key="$(aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" \
-    --query 'Table.KeySchema[?KeyType==`HASH`].AttributeName | [0]' --output text)" || return 1
+    --query 'Table.KeySchema[?KeyType==`HASH`].AttributeName | [0]' --output text)" \
+    || { gone_probe aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE_NAME}" || return 1; return 0; }
   if [ "${key}" = "pk2" ]; then
     echo "FAIL: replace-$1: the stop landed after the new table was created, so nothing was interrupted" >&2
     exit 1
