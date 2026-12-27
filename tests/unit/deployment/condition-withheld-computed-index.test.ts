@@ -79,7 +79,7 @@ async function evaluate(
   return { verdicts, bag };
 }
 
-describe.each(ARMS)('a Number parameter S %s, given 0042', (_arm, definition, extra) => {
+describe.each(ARMS)('a Number parameter S %s, given 0042', (arm, definition, extra) => {
   it('a bare Ref equals an operand reading the same parameter at a computed index, both orders', async () => {
     const conditions: Record<string, unknown> = {};
     for (const [i, [, build]] of OUTSIDE.entries()) {
@@ -145,7 +145,7 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (_arm, definition, ex
       supplied
     );
     // Beside a parent's parameters any supplied `I` may hold a secret too, so it reads as its number, as on main.
-    expect(verdicts).toEqual({ C: _arm === 'NoEcho' || _arm === 'plain, at the top level' });
+    expect(verdicts).toEqual({ C: arm === 'NoEcho' || arm === 'plain, at the top level' });
 
     const secret = await evaluate(
       definition,
@@ -157,7 +157,7 @@ describe.each(ARMS)('a Number parameter S %s, given 0042', (_arm, definition, ex
       (error: Error) => error.name
     );
     // Beside a list a secret reaches, `01` is no position, as on main; CloudFormation reads it as 1.
-    expect(secret).toBe(_arm === 'plain, at the top level' ? true : false);
+    expect(secret).toBe(arm === "plain, at the top level");
   });
 
   it('a List<Number> member at a computed index keeps its spelling beside a bare Ref of S', async () => {
