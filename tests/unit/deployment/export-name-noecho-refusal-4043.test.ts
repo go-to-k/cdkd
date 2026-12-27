@@ -452,8 +452,8 @@ describe('DeployEngine - a NoEcho value that is a whole {{resolve:...}} token (g
 
 describe('DeployEngine - a NoEcho Number spelled by the operator (go-to-k/cdkd#4043)', () => {
   it('refuses a literal name spelling the user value as written, though the parameter binds coerced', async () => {
-    const h = harness({ Secret: '0007978', ResourceOnly: RESOURCE_ONLY });
-    const template = templateOf(true, { Echo: { Value: 'v', Export: { Name: 'exp-0007978' } }, ...INNOCENT }, h.props);
+    const h = harness({ Secret: '7.978e3', ResourceOnly: RESOURCE_ONLY });
+    const template = templateOf(true, { Echo: { Value: 'v', Export: { Name: 'exp-7.978e3' } }, ...INNOCENT }, h.props);
     template.Parameters!['Secret'] = { Type: 'Number', NoEcho: true };
     await h.engine.deploy('s', template);
     const states = h.saveState.mock.calls.map((call) => call[2] as StackState);
@@ -604,9 +604,9 @@ describe('noEchoParameterValueSeed - the export-name verdict seed (go-to-k/cdkd#
       { Port: { NoEcho: true } },
       { Port: 7978 },
       undefined,
-      { Port: '0x1F2A' }
+      { Port: '7.978e3' }
     );
-    expect(seeded('exp-0x1F2A', fromUser)).toEqual(['0x1F2A']);
+    expect(seeded('exp-7.978e3', fromUser)).toEqual(['7.978e3']);
     const fromDefault = noEchoParameterValueSeed(
       { Big: { NoEcho: true, Default: '1e10' } },
       { Big: 10000000000 }
@@ -614,12 +614,12 @@ describe('noEchoParameterValueSeed - the export-name verdict seed (go-to-k/cdkd#
     expect(seeded('exp-1e10-x', fromDefault)).toEqual(['1e10']);
     // A user value wins over the Default.
     const both = noEchoParameterValueSeed(
-      { Port: { NoEcho: true, Default: '0x0BAD' } },
+      { Port: { NoEcho: true, Default: '79.78e2' } },
       { Port: 7978 },
       undefined,
-      { Port: '0x1F2A' }
+      { Port: '7.978e3' }
     );
-    expect(seeded('exp-0x0BAD', both)).toBeUndefined();
+    expect(seeded('exp-79.78e2', both)).toBeUndefined();
   });
 
   it('does not seed the SSM parameter NAME of an SSM-typed NoEcho parameter', () => {
