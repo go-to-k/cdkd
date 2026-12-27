@@ -180,7 +180,6 @@ custom-resource-inline-response-module	2026-12-24T18:07:28Z	PASS	245	verify.sh	P
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
 custom-resource-noecho-answer	2026-12-26T18:48:50Z	PASS	65	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-noecho-nested	2026-12-26T19:38:30Z	PASS	1543	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-custom-resource-noecho-nested	2026-12-26T18:27:06Z	PASS	1809	verify.sh	us-east-1, PR 9414 ddb9b59c0; rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-12-26T18:48:50Z	PASS	202	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-provider	2026-12-26T18:48:50Z	PASS	282	verify.sh	PR 9430; rc ok, orph clean
@@ -555,9 +554,6 @@ nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 
 noecho-named-producer	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 noecho-parameter-masking	2026-12-26T19:38:30Z	PASS	1673	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 noecho-restapi-body-mac	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-noecho-named-producer	2026-12-24T06:52:58Z	PASS	135	verify.sh	#9086 at 776b37bb0d: rc ok, orph clean
-noecho-parameter-masking	2026-12-26T17:50:33Z	PASS	1563	verify.sh	#9408 at cd47f58be: rc ok, orph clean
-noecho-restapi-body-mac	2026-12-11T01:01:50Z	PASS	124	verify.sh	rc ok, orph clean; #8019 07f4601d5
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
 opaque-fresh-role	2026-12-23T13:58:46Z	PASS	105	verify.sh	#9025; rc 0, orph clean
 opensearch-application-tags	2026-12-24T11:32:44Z	PASS	312	verify.sh	PR 9116 at 7e0a29ba38: rc ok, orph clean
