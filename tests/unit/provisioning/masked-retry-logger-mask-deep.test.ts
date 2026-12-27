@@ -13,18 +13,15 @@ function bagOf(...values: string[]): RecordedSecretValues {
 }
 
 describe('maskDeep (issue #2176)', () => {
-  it('masks a JSON-DOCUMENT secret that message-level masking cannot reach', () => {
+  it('masks a secret before an encoding that message-level masking cannot search', () => {
     const secret = '{"user":"admin","pw":"hunter2"}';
     const mask = createSecretMasker(bagOf(secret));
+    const encode = (text: string): string => Buffer.from(text).toString('base64');
 
-    const messageLevel = mask(`got ${JSON.stringify(secret)}`);
-    expect(messageLevel, 'the pre-fix shape must still leak, or this suite proves nothing').toContain(
-      'hunter2'
+    expect(mask(`got ${encode(secret)}`), 'or the walk below proves nothing').toBe(
+      `got ${encode(secret)}`
     );
-
-    const walked = `got ${JSON.stringify(maskDeep(secret, mask))}`;
-    expect(walked).not.toContain('hunter2');
-    expect(walked).toBe(`got ${JSON.stringify(SECRET_MASK)}`);
+    expect(encode(String(maskDeep(secret, mask)))).toBe(encode(SECRET_MASK));
   });
 
   it('masks a sub-MIN_NEEDLE_LENGTH secret by reaching the whole-value arm', () => {
