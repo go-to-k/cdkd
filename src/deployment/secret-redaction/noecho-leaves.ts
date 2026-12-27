@@ -13,6 +13,7 @@ import { carriesSecretMask } from './mask-only.js';
 import { maskWhole } from './mask-whole-value.js';
 import { maskSecretMembers } from './unpaired-list-members.js';
 import { readsSubFloorNoEchoRead } from './cross-stack.js';
+import { nestedRowParametersByName } from '../nested-row-parameters.js';
 export { maskWholeValue } from './mask-whole-value.js';
 
 export type NoEchoCoordinate = readonly (string | number)[];
@@ -923,8 +924,8 @@ export function recordPassedNoEchoParameters(
   sources: NoEchoPositionSources | undefined
 ): void {
   const names = new Set<string>();
-  if (sources !== undefined && parameters !== null && typeof parameters === 'object') {
-    for (const [name, value] of Object.entries(parameters as Record<string, unknown>)) {
+  if (sources !== undefined) {
+    for (const [name, value] of Object.entries(nestedRowParametersByName(parameters) ?? {})) {
       if (readsNoEchoSource(value, sources)) names.add(name);
     }
   }

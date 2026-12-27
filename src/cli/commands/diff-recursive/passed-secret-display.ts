@@ -12,7 +12,10 @@ import {
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
-import { nestedRowParametersByName } from '../../../deployment/nested-row-parameters.js';
+import {
+  nestedRowParametersByName,
+  unsplittableRowParameters,
+} from '../../../deployment/nested-row-parameters.js';
 import {
   isMaskLeaf,
   mentionsDynamicReference,
@@ -94,9 +97,10 @@ export function templateMixesDynamicReference(value: unknown, depth = 0): boolea
 }
 
 function rowEntries(rowProperties: Record<string, unknown>): Array<[unknown, unknown]> {
-  const entries: Array<[unknown, unknown]> = Object.entries(
-    nestedRowParametersByName(rowProperties['Parameters']) ?? {}
-  );
+  const parameters = rowProperties['Parameters'];
+  const entries: Array<[unknown, unknown]> = unsplittableRowParameters(parameters)
+    ? [[undefined, parameters]]
+    : Object.entries(nestedRowParametersByName(parameters) ?? {});
   const tags = rowProperties['Tags'];
   if (Array.isArray(tags)) {
     for (const tag of tags as unknown[])
@@ -339,7 +343,7 @@ function maskRowParameters(
   ) {
     return maskedSides(change);
   }
-  const raw = nestedRowParametersByName(templateValue) ?? {};
+  const raw = recordOf(templateValue);
   const flagged = new Set<string>();
   for (const [key, value] of Object.entries(raw)) {
     if (readsTainted(value, tainted)) flagged.add(key);

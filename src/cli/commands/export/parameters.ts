@@ -162,13 +162,49 @@ export function extractChildImportParameters(
   return { params: out, intrinsicSkipped };
 }
 
+/** The resolver would take an unknown condition's FALSE branch: a guess, never passed to the IMPORT. */
+function readsUnknownCondition(
+  node: unknown,
+  conditions: Readonly<Record<string, boolean>> | undefined,
+  depth: number
+): boolean {
+  if (node === null || typeof node !== 'object' || depth > 64) return false;
+  if (Array.isArray(node))
+    return node.some((item) => readsUnknownCondition(item, conditions, depth + 1));
+  return Object.entries(node).some(([key, inner]) => {
+    if (key === 'Fn::If' && Array.isArray(inner)) {
+      const name: unknown = inner[0];
+      if (
+        typeof name !== 'string' ||
+        conditions === undefined ||
+        !Object.hasOwn(conditions, name)
+      ) {
+        return true;
+      }
+    }
+    return readsUnknownCondition(inner, conditions, depth + 1);
+  });
+}
+
 export async function resolveChildImportParameters(
   parentTemplate: Record<string, unknown>,
   parentResolverContext: ResolverContext,
   childLogicalId: string,
   resolver: IntrinsicFunctionResolver
 ): Promise<{ params: Parameter[]; intrinsicSkipped: string[] }> {
-  const conditions = parentResolverContext.conditions;
+  const conditions =
+    parentResolverContext.conditions ??
+    (readsUnknownCondition(
+      extractChildImportParameters(parentTemplate, childLogicalId).intrinsicSkipped.length > 0
+        ? (parentTemplate['Resources'] as Record<string, unknown> | undefined)?.[childLogicalId]
+        : undefined,
+      undefined,
+      0
+    )
+      ? await resolver
+          .evaluateConditions({ ...parentResolverContext, evaluateRefusedConditionSection: true })
+          .catch(() => undefined)
+      : undefined);
   const base = extractChildImportParameters(parentTemplate, childLogicalId, conditions);
   if (base.intrinsicSkipped.length === 0) {
     return base;
@@ -195,6 +231,10 @@ export async function resolveChildImportParameters(
   const stillSkipped: string[] = [];
   for (const key of base.intrinsicSkipped) {
     const intrinsicValue = rawParams[key];
+    if (readsUnknownCondition(intrinsicValue, conditions, 0)) {
+      stillSkipped.push(key);
+      continue;
+    }
     let result: unknown;
     try {
       result = await resolver.resolve(intrinsicValue, parentResolverContext);

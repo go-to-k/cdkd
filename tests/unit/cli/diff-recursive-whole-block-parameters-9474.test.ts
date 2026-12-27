@@ -182,9 +182,26 @@ describe('cdkd diff --recursive reads a whole-block Fn::If nested row Parameters
       storedChildValue: 'old-value',
     });
     const child = root.children[0]!;
-    expect(child.changes.get('ChildRes')?.changeType).toBe('UPDATE');
-    expect(printed(child)).toContain('***');
+    expect(child.changes.get('ChildRes')?.propertyChanges).toEqual([
+      expect.objectContaining({
+        path: 'Value',
+        oldValue: '(previous NoEcho value)',
+        newValue: '***',
+      }),
+    ]);
     expect(printed(child)).not.toContain(SECRET);
     expect(printed(root)).not.toContain(SECRET);
+  });
+
+  it('control: a plain parameter in the taken branch is shown in plaintext', async () => {
+    const root = await treeOf({
+      stage: 'prod',
+      rowParameters: { 'Fn::If': ['UseA', { P: { Ref: 'Stage' } }, { P: 'b' }] },
+      storedRowParameters: { P: 'prod' },
+      storedChildValue: 'old-value',
+    });
+    expect(root.children[0]!.changes.get('ChildRes')?.propertyChanges).toEqual([
+      expect.objectContaining({ path: 'Value', oldValue: 'old-value', newValue: 'prod' }),
+    ]);
   });
 });

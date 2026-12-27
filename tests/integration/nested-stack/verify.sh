@@ -125,8 +125,16 @@ for k, v in s["resources"].items():
         print(v["physicalId"])
         break
 ')"
-if [ -z "${FROM_P_NAME}" ]; then
-  echo "FAIL: ${COND_STACK} state has no FromP SSM parameter" >&2
+FROM_Q_NAME="$(printf '%s' "${cond_state}" | python3 -c '
+import json, sys
+s = json.load(sys.stdin)
+for k, v in s["resources"].items():
+    if k.startswith("FromQ") and v["resourceType"] == "AWS::SSM::Parameter":
+        print(v["physicalId"])
+        break
+')"
+if [ -z "${FROM_P_NAME}" ] || [ -z "${FROM_Q_NAME}" ]; then
+  echo "FAIL: ${COND_STACK} state lacks its FromP or FromQ SSM parameter" >&2
   exit 1
 fi
 from_p="$(aws ssm get-parameter --name "${FROM_P_NAME}" --region "${REGION}" --query Parameter.Value --output text)"
@@ -367,6 +375,8 @@ assert_gone "${COND_STACK} state.json survived a CLEAN destroy" \
   aws s3api head-object --bucket "${BUCKET}" --key "${COND_KEY}" --region "${REGION}"
 assert_gone "${COND_STACK}'s SSM parameter ${FROM_P_NAME} survived the destroy" \
   aws ssm get-parameter --name "${FROM_P_NAME}" --region "${REGION}"
+assert_gone "${COND_STACK}'s SSM parameter ${FROM_Q_NAME} survived the destroy" \
+  aws ssm get-parameter --name "${FROM_Q_NAME}" --region "${REGION}"
 assert_gone "child bucket ${CHILD_BUCKET} still exists after destroy" \
   aws s3api head-bucket --bucket "${CHILD_BUCKET}" --region "${REGION}"
 echo "PASS: both state files and the child bucket are gone after the clean destroy"

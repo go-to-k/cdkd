@@ -44,6 +44,7 @@ import {
   type UntrimmedRun,
   untrimmedValueOf,
 } from './untrimmed-run.js';
+import { nestedRowParametersByName } from '../nested-row-parameters.js';
 
 /** What an earlier parent handed down. It holds secret values: never log or write it. */
 export type EarlierOptions = Pick<
@@ -457,11 +458,7 @@ async function resolveEarlierValues(
     stackName
   );
   const text = numberParameterText(template, run.options.parameters, true);
-  const sent = (
-    parameters !== null && typeof parameters === 'object' && !Array.isArray(parameters)
-      ? parameters
-      : {}
-  ) as Record<string, unknown>;
+  const sent = nestedRowParametersByName(parameters, conditions) ?? {};
   passedOn.set(bag, {
     // As the nested stack provider passes them, a Number parameter as the text it was given.
     parameters: Object.fromEntries(

@@ -9,7 +9,10 @@ import {
   taintedNamesOf,
   templateMixesDynamicReference,
 } from './passed-secret-display.js';
-import { nestedRowParametersByName } from '../../../deployment/nested-row-parameters.js';
+import {
+  nestedRowParametersByName,
+  unsplittableRowParameters,
+} from '../../../deployment/nested-row-parameters.js';
 
 /** Mask for display only; a masked comparison value plans phantom changes. */
 
@@ -93,11 +96,14 @@ export function subtreeTaintedNames(
     if (ancestors.has(childPath)) continue;
     const child = readChild(childPath, cache);
     if (child === null) continue;
-    const parameters = nestedRowParametersByName(
-      (raw.Properties as { Parameters?: unknown } | undefined)?.Parameters
-    );
+    const block = (raw.Properties as { Parameters?: unknown } | undefined)?.Parameters;
     const childPassed: string[] = [];
-    for (const [key, value] of Object.entries(parameters ?? {})) {
+    if (unsplittableRowParameters(block)) {
+      if (readsTainted(block, tainted) || templateMixesDynamicReference(block)) {
+        childPassed.push(...Object.keys(child.template.Parameters ?? {}));
+      }
+    }
+    for (const [key, value] of Object.entries(nestedRowParametersByName(block) ?? {})) {
       if (readsTainted(value, tainted) || templateMixesDynamicReference(value)) {
         childPassed.push(key);
       }

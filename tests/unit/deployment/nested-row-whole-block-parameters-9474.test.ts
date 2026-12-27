@@ -50,6 +50,12 @@ import {
   resolveChildImportParameters,
 } from '../../../src/cli/commands/export/parameters.js';
 import { IntrinsicFunctionResolver } from '../../../src/deployment/intrinsic-function-resolver.js';
+import {
+  passedNoEchoParametersOf,
+  recordPassedNoEchoParameters,
+} from '../../../src/deployment/secret-redaction/noecho-leaves.js';
+import { passHeldTexts } from '../../../src/deployment/deploy-engine/held-noecho.js';
+import { passedHeldTextsOf } from '../../../src/deployment/held-noecho-references.js';
 import type { CloudFormationTemplate, TemplateResource } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
 import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
@@ -155,6 +161,29 @@ async function exported(parameters: unknown, conditions: Record<string, boolean>
   };
 }
 
+function deployNoEcho(parameters: unknown, conditions: Record<string, boolean>): string[] {
+  const bag = {};
+  recordPassedNoEchoParameters(bag, parameters, { parameters: new Set(['Pw']), conditions });
+  return sorted(passedNoEchoParametersOf(bag) ?? []);
+}
+
+const ENGINE = {
+  noEchoRun: { heldReferences: { texts: new Map([['Pw', 'held-9474']]), secure: new Set() } },
+  resolver: new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false }),
+  options: {},
+} as unknown as Parameters<typeof passHeldTexts>[0];
+
+async function heldTexts(parameters: unknown, conditions: Record<string, boolean>) {
+  const bag = {};
+  await passHeldTexts(ENGINE, bag, parameters, {
+    template: template(parameters),
+    resources: {},
+    parameters: PARAMETERS,
+    conditions,
+  });
+  return [...(passedHeldTextsOf(bag)?.texts ?? new Map())].sort();
+}
+
 function tokensThrough(parameters: unknown, conditions: Record<string, boolean>) {
   const passed = new Map(NAMES.map((name) => [name, new Set([TOKEN])]));
   const out = withTokensThroughParameter(undefined, parameters, passed, {
@@ -236,6 +265,10 @@ describe('a whole-block Fn::If nested row Parameters reads as the deploy reads i
         expect(fedNoEcho(whole, conditions), label).toEqual(fedNoEcho(taken, conditions));
         expect(tokensThrough(whole, conditions), label).toEqual(tokensThrough(taken, conditions));
         expect(await exported(whole, conditions), label).toEqual(await exported(taken, conditions));
+        expect(deployNoEcho(whole, conditions), label).toEqual(deployNoEcho(taken, conditions));
+        expect(await heldTexts(whole, conditions), label).toEqual(
+          await heldTexts(taken, conditions)
+        );
         const wt = template(whole);
         const tt = template(taken);
         expect(
@@ -276,7 +309,55 @@ describe('a whole-block Fn::If nested row Parameters reads as the deploy reads i
         sorted(new Set([...Object.keys(asMap(whenTrue)), ...Object.keys(asMap(whenFalse))]))
       );
       expect(passedParameter(rowOf(template(whole)), 'Fn::If')).toBeUndefined();
+      for (const name of names) {
+        expect(passedParameter(rowOf(template(whole)), name)).toEqual({
+          'Fn::If': [
+            'C',
+            Object.hasOwn(asMap(whenTrue), name) ? asMap(whenTrue)[name] : NO_VALUE,
+            Object.hasOwn(asMap(whenFalse), name) ? asMap(whenFalse)[name] : NO_VALUE,
+          ],
+        });
+      }
     }
+  });
+
+  it('the deploy-side readers see a secret in the taken branch (no vacuous pass)', async () => {
+    const whole = { 'Fn::If': ['C', { Q: { Ref: 'Pw' } }, { Ref: 'AWS::NoValue' }] };
+    expect(deployNoEcho(whole, { C: true })).toEqual(['Q']);
+    expect(deployNoEcho(whole, { C: false })).toEqual([]);
+    expect(await heldTexts(whole, { C: true })).toEqual([['Q', 'held-9474']]);
+    expect(await heldTexts(whole, { C: false })).toEqual([]);
+  });
+
+  it('export evaluates the parent conditions when its context holds none', async () => {
+    const whole = { 'Fn::If': ['C', { P: 'when-true' }, { P: 'when-false' }] };
+    const t = template(whole);
+    const result = await resolveChildImportParameters(
+      t as unknown as Record<string, unknown>,
+      { template: t, resources: {}, parameters: PARAMETERS },
+      'Child',
+      new IntrinsicFunctionResolver('us-east-1', { cfnFallback: false })
+    );
+    expect(result).toEqual({
+      params: [{ ParameterKey: 'P', ParameterValue: 'when-true' }],
+      intrinsicSkipped: [],
+    });
+  });
+
+  it('export leaves out a key whose per-key Fn::If takes AWS::NoValue', async () => {
+    const plain = { P: { 'Fn::If': ['C', 'x', NO_VALUE] }, Q: 'q' };
+    expect(await exported(plain, { C: false })).toEqual({
+      params: [{ ParameterKey: 'Q', ParameterValue: 'q' }],
+      skipped: [],
+    });
+  });
+
+  it('a branch only the resolver can read names nothing, and a secret scan still reads it whole', () => {
+    const whole = {
+      'Fn::If': ['C', { 'Fn::Select': [0, [{ P: `pre-${TOKEN}` }]] }, { P: 'b' }],
+    };
+    expect(nestedRowParametersByName(whole)).toBeUndefined();
+    expect(rowTainted(whole)).toBe(true);
   });
 
   it('a nested Fn::If takes the branch of each condition', async () => {
