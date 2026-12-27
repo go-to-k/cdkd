@@ -9,7 +9,6 @@ import { shownLogicalId } from './messages.js';
 import { withRevisionReaderProperties, type RevisionMoves } from './revision-readers.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import { classifyFailedOp } from './plan/failed-ops.js';
-import { isCustomResource } from '../../provisioning/provider-registry.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
 export const ROLLBACK_SEGMENT_READ_BY_NEWER = 'ROLLBACK_SEGMENT_READ_BY_NEWER';
@@ -39,7 +38,10 @@ const FAILED_COPY_DELETING_VERDICTS: ReadonlySet<string> = new Set([
 const revertMayMoveId = (op: {
   resourceType: string;
   oldPhysicalIdLeftForCleanup?: boolean | undefined;
-}) => op.oldPhysicalIdLeftForCleanup === true || isCustomResource(op.resourceType);
+}) =>
+  op.oldPhysicalIdLeftForCleanup === true ||
+  op.resourceType.startsWith('Custom::') ||
+  op.resourceType === 'AWS::CloudFormation::CustomResource';
 
 export interface NewerReaderHit {
   /** The record a newer segment's deploy wrote. */
