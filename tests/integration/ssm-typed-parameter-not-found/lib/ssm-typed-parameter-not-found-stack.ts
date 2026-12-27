@@ -31,26 +31,6 @@ class SuppliedKeyChild extends cdk.NestedStack {
   }
 }
 
-/** Reads Token, whose Default is a reference, only when the parent passes Mode=on. */
-class SentTextChild extends cdk.NestedStack {
-  readonly topicArn: string;
-  constructor(scope: Construct, id: string, props: cdk.NestedStackProps) {
-    super(scope, id, props);
-    const mode = new cdk.CfnParameter(this, 'Mode', { default: 'off' });
-    const token = new cdk.CfnParameter(this, 'Token', {
-      default: `{{resolve:ssm:${PARAMETER_PATH}}}`,
-    });
-    const on = new cdk.CfnCondition(this, 'On', {
-      expression: cdk.Fn.conditionEquals(mode.valueAsString, 'on'),
-    });
-    const topic = new sns.Topic(this, 'SentTextTopic', {
-      topicName: `${cdk.Stack.of(scope).stackName}-child-9478`,
-      displayName: cdk.Fn.conditionIf(on.logicalId, token.valueAsString, 'plain').toString(),
-    });
-    this.topicArn = topic.topicArn;
-  }
-}
-
 /** covers: AWS::SNS::Topic, AWS::CloudFormation::Stack */
 export class SsmTypedParameterNotFoundStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -73,18 +53,6 @@ export class SsmTypedParameterNotFoundStack extends cdk.Stack {
         parameters: { Key: PARAMETER_PATH },
       });
       new cdk.CfnOutput(this, 'ChildTopicArn', { value: child.topicArn });
-    }
-    if (process.env.CDKD_TEST_SENT_TEXT === '1') {
-      const flag = new cdk.CfnParameter(this, 'Flag', { default: 'yes' });
-      const useA = new cdk.CfnCondition(this, 'UseA', {
-        expression: cdk.Fn.conditionEquals(flag.valueAsString, 'yes'),
-      });
-      const sent = new SentTextChild(this, 'SentText', {});
-      // A whole-block Fn::If: the branch the parent's condition takes passes Mode=on.
-      (sent.nestedStackResource as cdk.CfnStack).addPropertyOverride('Parameters', {
-        'Fn::If': [useA.logicalId, { Mode: 'on' }, { Ref: 'AWS::NoValue' }],
-      });
-      new cdk.CfnOutput(this, 'SentTextTopicArn', { value: sent.topicArn });
     }
   }
 }

@@ -79,8 +79,9 @@ export function markSsmKeyChildRuns(
   for (const logicalId of ssmKeyRows ?? []) {
     const change = changes.get(logicalId);
     if (otherwiseForced.has(logicalId) || change?.nestedChildHeal !== true) continue;
-    if ((change.propertyChanges?.length ?? 0) > 0) continue;
-    change.nestedChildSsmKey = true;
+    // A row whose properties change runs anyway, and is shown as any other update.
+    if ((change.propertyChanges?.length ?? 0) > 0) delete change.nestedChildHeal;
+    else change.nestedChildSsmKey = true;
   }
 }
 

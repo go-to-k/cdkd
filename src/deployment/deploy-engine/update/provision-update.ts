@@ -208,7 +208,7 @@ export async function provisionUpdate(
     engine.logger.warn(unfinishedChildSkippedWarning(stackName, logicalId));
   } else if (healRowReadsRedacted && change.nestedChildSsmKey === true) {
     engine.logger.warn(
-      safeMsg`${logicalId}: the nested stack is not updated to read again the SSM parameter a key it passes names, as CloudFormation reads it on every update: its Parameters read a value cdkd stores masked. It is read by the next deploy that changes this nested stack.`
+      safeMsg`${logicalId}: the nested stack is not updated to read again the SSM parameter a key it passes names, as CloudFormation reads it on every update: its Parameters read a value cdkd stores masked. It is read by the next deploy that changes this nested stack; until then each deploy repeats this warning.`
     );
   } else if (healRowReadsRedacted) {
     engine.logger.warn(

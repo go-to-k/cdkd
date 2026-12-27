@@ -93,4 +93,12 @@ describe('nestedRowParameterReadings', () => {
   it('reads no name from a block only the resolver can split', () => {
     expect(nestedRowParameterReadings({ 'Fn::Select': [0, [{ P: KEY }]] }, {})).toBeUndefined();
   });
+
+  it('reads the taken branch when only an untaken one needs the resolver', () => {
+    const block = ifOf('A', { P: KEY }, { 'Fn::Select': [0, [{ S: 'x' }]] });
+    expect(nestedRowParameterReadings(block, { A: true })?.map(shown)).toEqual([
+      JSON.stringify({ P: KEY }),
+    ]);
+    expect(nestedRowParameterReadings(block, {})).toBeUndefined();
+  });
 });

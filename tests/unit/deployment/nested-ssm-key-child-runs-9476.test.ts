@@ -18,8 +18,9 @@ vi.mock('@aws-sdk/client-ssm', async (actual) =>
 );
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
+import { nestedRowsPassingSsmKey } from '../../../src/deployment/nested-ssm-key-rows.js';
 import { aws, resetDoubles } from './_held-reference-doubles.js';
-import type { Bag } from './_held-reference-harness.js';
+import { PUBLIC, type Bag } from './_held-reference-harness.js';
 import { warnings, World } from './_held-reference-world.js';
 
 const KEY = '/app/key';
@@ -34,7 +35,7 @@ beforeEach(() => {
   aws.ssm = async (command: { input?: { Name?: string } }) => {
     const name = command.input?.Name ?? '';
     reads.push(name);
-    const value = store.get(name);
+    const value = store.get(name) ?? (name.startsWith('/app/public') ? 'public-text' : undefined);
     if (value === undefined) throw Object.assign(new Error(''), { name: 'ParameterNotFound' });
     return { Parameter: { Value: value, Type: 'String', Version: 1 } };
   };
@@ -110,6 +111,10 @@ describe.each(Object.keys(ROUTES))('%s', (route) => {
     expect(preview.changed).toContain('R/C');
     expect(preview.changed).toContain(`${stackOf(route)}/T`);
     expect(preview.text).toContain('it passes a key to an SSM-typed parameter');
+    const row = (JSON.parse(preview.json) as { changes: Bag[] }).changes.find(
+      (c) => c['logicalId'] === 'C'
+    );
+    expect(row?.['nestedChildSsmKey']).toBe(true);
     expect(await w.deploy(template)).toBeUndefined();
     expect(display(w)).toBe('stored-one');
     const noEcho = route === 'a NoEcho SSM-typed parameter';
@@ -171,5 +176,85 @@ describe('a row that passes no SSM-typed key', () => {
     expect(reads).toEqual([]);
     expect(aws.calls).toBe(calls);
     expect((await w.diff(template)).changed).toEqual([]);
+  });
+});
+
+describe('a row passing an SSM-typed key, shown with another cause', () => {
+  const rootChanges = (json: string): Array<Record<string, unknown>> =>
+    (JSON.parse(json) as { changes: Array<Record<string, unknown>> }).changes;
+
+  it('whose own properties change: shown as any other update', async () => {
+    const w = new World();
+    store.set('/app/other', 'stored-other');
+    expect(await w.deploy(ROUTES['a literal key']!(w))).toBeUndefined();
+    const changed = flagged('yes', { C: w.nested(child(), { P: '/app/other' }) });
+    const { json, text } = await w.diff(changed);
+    const row = rootChanges(json).find((c) => c['logicalId'] === 'C');
+    expect(row?.['changeType']).toBe('UPDATE');
+    expect(row).not.toHaveProperty('nestedChildHeal');
+    expect(row).not.toHaveProperty('nestedChildSsmKey');
+    expect(text).not.toContain('correct a resource below it');
+    expect(text).not.toContain('it passes a key to an SSM-typed parameter');
+    expect(await w.deploy(changed)).toBeUndefined();
+    expect(display(w)).toBe('stored-other');
+  });
+
+  it('whose child also holds reference text an earlier cdkd sent: named by that cause', async () => {
+    const w = new World();
+    const own = child();
+    (own['Parameters'] as Bag)['Token'] = { Type: 'String', Default: PUBLIC };
+    (own['Resources'] as Bag)['U'] = {
+      Type: 'AWS::SNS::Topic',
+      Properties: { DisplayName: { Ref: 'Token' } },
+    };
+    const template = flagged('yes', { C: w.nested(own, { P: KEY }) });
+    expect(await w.deploy(template)).toBeUndefined();
+    w.states.get('R~C')!.resources['U']!.properties = { DisplayName: PUBLIC };
+    w.live.set('U', { DisplayName: PUBLIC });
+    const { json, text } = await w.diff(template);
+    const row = rootChanges(json).find((c) => c['logicalId'] === 'C');
+    expect(row?.['nestedChildHeal']).toBe(true);
+    expect(row).not.toHaveProperty('nestedChildSsmKey');
+    expect(text).toContain('correct a resource below it');
+    expect(text).not.toContain('it passes a key to an SSM-typed parameter');
+  });
+});
+
+describe('nestedRowsPassingSsmKey', () => {
+  const recorded = { C: { resourceType: 'AWS::CloudFormation::Stack', properties: {} } } as never;
+  it.each([
+    ['a block only the resolver can split', { 'Fn::Select': [0, [{ P: KEY }]] }, true],
+    ['an AWS::NoValue block', { Ref: 'AWS::NoValue' }, false],
+    ['no block', undefined, false],
+  ])('%s', (_label, block, forced) => {
+    const w = new World();
+    const row = w.nested(child());
+    const template = {
+      Resources: {
+        C: { ...row, Properties: { ...(row['Properties'] as Bag), Parameters: block } },
+      },
+    };
+    const rows = nestedRowsPassingSsmKey({
+      template: template as never,
+      resources: recorded,
+      nestedTemplates: w.filesOf(template),
+      conditions: {},
+    });
+    expect(rows.forcedRows.has('C')).toBe(forced);
+  });
+
+  it('defers a row whose record holds a mask nothing explains', () => {
+    const w = new World();
+    const template = { Resources: { C: w.nested(child(), { P: KEY }) } };
+    const rows = nestedRowsPassingSsmKey({
+      template: template as never,
+      resources: {
+        C: { resourceType: 'AWS::CloudFormation::Stack', properties: { Parameters: { P: '***' } } },
+      } as never,
+      nestedTemplates: w.filesOf(template),
+      conditions: {},
+    });
+    expect([...rows.forcedRows]).toEqual([]);
+    expect([...rows.deferredRows]).toEqual(['C']);
   });
 });
