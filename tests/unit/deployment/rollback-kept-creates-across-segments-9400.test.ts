@@ -1,7 +1,7 @@
 /**
  * A record a newer journal segment's deploy wrote, which this segment does not put back, may
- * still be on that deploy's copy: a segment whose rollback would delete or replace a copy that
- * record reaches through its dependencies is refused before any of its ops runs.
+ * still read that deploy's copies: a segment whose rollback acts on anything that record reaches
+ * through its dependencies is refused before any of its ops runs.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
 import { runScenario, T_NEW, type Scenario } from './_listed-copy-readers-driver.js';

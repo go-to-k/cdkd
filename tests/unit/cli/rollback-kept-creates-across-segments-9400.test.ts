@@ -316,6 +316,43 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
     expect(planned).not.toContain('cdkd deploy');
   });
 
+  it('--orphan of a reader whose op the run holds: neither the plan nor the run refuses', async () => {
+    const tUpdate = {
+      logicalId: 'T',
+      changeType: 'UPDATE' as const,
+      resourceType: TYPE,
+      provisionedBy: 'sdk' as const,
+      physicalId: 't-new',
+      previousState: { ...rec('t-new', ['A']), properties: { DisplayName: 't-before' } },
+    };
+    const base = older();
+    install([{ ...base, operations: [...base.operations, tUpdate], supersededLogicalIds: ['T'] }]);
+    await runError(STACK, { orphan: ['T'] });
+    expect(infoLines().some((line) => line.includes('REFUSED: Not rolling back'))).toBe(false);
+    expect(errored().some((line) => line.includes('Not rolling back this journal segment'))).toBe(false);
+  });
+
+  it("--orphan of a reader whose failed update stayed behind after its segment popped still refuses", async () => {
+    const failedT = {
+      logicalId: 'T',
+      changeType: 'UPDATE',
+      resourceType: TYPE,
+      physicalId: 't-new',
+      previousState: { ...rec('t-new', ['A']), properties: { DisplayName: 't-before' } },
+      attemptedProperties: { DisplayName: 't-after' },
+    };
+    install([
+      older({
+        supersededLogicalIds: ['T'],
+        failedOperations: [failedT] as RollbackJournalSegment['failedOperations'],
+      }),
+    ]);
+    await runError(STACK, { orphan: ['T'] });
+    expect(errored()).toContainEqual(expect.stringContaining(REFUSED));
+    expect(deleted()).not.toContain('a-new');
+    expect(touchedA()).toBe(false);
+  });
+
   it("a re-run under --orphan of a reader whose segment popped still refuses: nothing holds what it reads", async () => {
     const backend = install([older({ supersededLogicalIds: ['T'] })]);
     const error = await runError(STACK, { orphan: ['T'] });
@@ -344,7 +381,7 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
   });
 
   for (const failed of ['create', 'update'] as const) {
-    it(`--revert-failed: a newer record reading X refuses only when X's failed op deletes a copy (${failed})`, async () => {
+    it(`--revert-failed: a newer record reading X refuses when X's failed op is replayed (${failed})`, async () => {
       const x =
         failed === 'create'
           ? { logicalId: 'X', changeType: 'CREATE', resourceType: TYPE, physicalId: 'x-1', physicalIdRecoveredFromError: true }
@@ -373,13 +410,8 @@ describe('cdkd rollback: a kept created resource across segments (#9400)', () =>
       await runError(STACK, { revertFailed: true });
       const refusal = errored().find((line) => line.includes('Not rolling back this journal segment'));
       const planned = infoLines().some((line) => line.includes('REFUSED: Not rolling back'));
-      if (failed === 'create') {
-        expect(refusal).toContain('N, which a newer deploy wrote');
-        expect(planned).toBe(true);
-      } else {
-        expect(refusal).toBeUndefined();
-        expect(planned).toBe(false);
-      }
+      expect(refusal).toContain('N, which a newer deploy wrote');
+      expect(planned).toBe(true);
     });
   }
 });

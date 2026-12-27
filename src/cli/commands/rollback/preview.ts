@@ -67,7 +67,6 @@ export interface RollbackPlanPreviewContext {
   setup: StateSetup;
   stackName: string;
   orphanLogicalIds: Set<string>;
-  /** The copies `supersededResources` lists, as the replay's view reads them. */
 }
 
 export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext): Promise<void> {
@@ -85,6 +84,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   } = ctx;
   const moves: RevisionMoves = new Map();
   const childViews = new Map<string, Record<string, ResourceState>>();
+  const childMoves = new Map<string, RevisionMoves>();
   // The op ids each pop carries onto the next older segment.
   const poppedIds = new Set<string>();
   const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
@@ -142,7 +142,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
               region,
               segment.runId,
               options.skipFinalSnapshot === true,
-              childViews
+              childViews,
+              childMoves
             )) {
               logger.info(line);
             }
@@ -179,7 +180,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           region,
           segment.runId,
           options.skipFinalSnapshot === true,
-          childViews
+          childViews,
+          childMoves
         )) {
           logger.info(line);
         }
@@ -195,8 +197,9 @@ export async function previewNestedChildRevert(
   region: string,
   runId: string | undefined,
   skipFinalSnapshot: boolean,
-  /** Each child's previewed records, carried across parent segments as its replay carries them. */
-  childViews: Map<string, Record<string, ResourceState>> = new Map()
+  /** Each child's previewed records and moves, carried across parent segments as its revert does. */
+  childViews: Map<string, Record<string, ResourceState>> = new Map(),
+  childMoves: Map<string, RevisionMoves> = new Map()
 ): Promise<string[]> {
   const plain = isPasteableIdent(childStackName);
   const shown = plain
@@ -230,10 +233,10 @@ export async function previewNestedChildRevert(
     childViews.set(childStackName, view);
     const lines = [`      ${shown} replays its own journal:`];
     const failed = nestedChildFailedOps(segments, childState.state.resources);
-    // As the child's revert accumulates them, segment by segment.
-    const childMoves: RevisionMoves = new Map();
+    const revisionMoves: RevisionMoves = childMoves.get(childStackName) ?? new Map();
+    childMoves.set(childStackName, revisionMoves);
     for (let s = segments.length - 1; s >= 0; s--) {
-      addRestoredMoves(childMoves, segments[s]!.restoredMoves);
+      addRestoredMoves(revisionMoves, segments[s]!.restoredMoves);
       const childOps = splitImportedOps(segments[s]!.operations, segments[s]!);
       for (const op of childOps.imported) lines.push(`    ${importedOpLabel(op)}`);
       for (const op of childOps.displaced) lines.push(`    ${displacedOpLabel(op, segments[s]!)}`);
@@ -243,7 +246,7 @@ export async function previewNestedChildRevert(
         stateResources: view,
         newerIds: newerJournalIds(journal?.segments ?? [], segments[s]!),
         orphanLogicalIds: new Set(),
-        moves: childMoves,
+        moves: revisionMoves,
       });
       if (newerHit !== undefined) {
         const refusal = newerReaderRefusal(newerHit, childStackName, true).message;
@@ -265,7 +268,8 @@ export async function previewNestedChildRevert(
               region,
               runId,
               skipFinalSnapshot,
-              childViews
+              childViews,
+              childMoves
             )
           ).map((line) => `    ${line}`)
         );

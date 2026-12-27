@@ -6,14 +6,9 @@ import type { ResourceState } from '../../types/state.js';
 import { classifyRollbackOp } from './plan.js';
 import { stringDependencies } from './replay-completed-settle.js';
 import { shownLogicalId } from './messages.js';
-import {
-  revertMayMoveRevision,
-  withRevisionReaderProperties,
-  type RevisionMoves,
-} from './revision-readers.js';
+import { withRevisionReaderProperties, type RevisionMoves } from './revision-readers.js';
 import { replayRunOperations, replayRunView } from './replay-view.js';
 import { classifyFailedOp } from './plan/failed-ops.js';
-import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 import type { CompletedOperation, FailedOperation } from './types.js';
 
 export const ROLLBACK_SEGMENT_READ_BY_NEWER = 'ROLLBACK_SEGMENT_READ_BY_NEWER';
@@ -28,38 +23,20 @@ const OWNING_VERDICTS: ReadonlySet<string> = new Set([
   'skip-already-done',
 ]);
 
-/** Verdicts whose step deletes or replaces the record's copy. */
-const COPY_DELETING_VERDICTS: ReadonlySet<string> = new Set([
-  'delete',
-  'delete-with-final-snapshot',
-  'reverse-replacement',
-  'reverse-replacement-readopt',
-]);
-
-/** Failed-op verdicts whose step deletes or replaces a copy. */
-const FAILED_COPY_DELETING_VERDICTS: ReadonlySet<string> = new Set([
-  'delete-failed-create',
-  'delete-failed-create-with-final-snapshot',
-  'recreate-failed-replaced-deleted',
-]);
-
-/** A custom resource's revert may answer a new id, and the id it moved off is then deleted. */
-const revertMayMoveId = (op: {
-  resourceType: string;
-  oldPhysicalIdLeftForCleanup?: boolean | undefined;
-}) => op.oldPhysicalIdLeftForCleanup === true || isCustomResourceType(op.resourceType);
+/** Any act but a skip can change what a newer reader reads: its copy, id, attributes or revision. */
+const acts = (verdict: string): boolean => !verdict.startsWith('skip-');
 
 export interface NewerReaderHit {
   /** The record a newer segment's deploy wrote. */
   reader: string;
-  /** The id this segment's rollback would delete or replace a copy of, which `reader` reaches. */
+  /** The id this segment's rollback acts on, which `reader` reaches. */
   target: string;
 }
 
 /**
  * Before a segment runs: a record a newer segment's deploy wrote that this segment does not leave
- * as the older deploy left it may still be on that deploy's copy, so no copy it depends on may be
- * deleted here. Verdicts are the run's own (`replay-view.ts`); where one cannot be predicted the
+ * as the older deploy left it may still read that deploy's copies, so nothing it depends on may be
+ * acted on here. Verdicts are the run's own (`replay-view.ts`); where one cannot be predicted the
  * check takes the refusing side.
  */
 export function newerReaderHit(args: {
@@ -92,36 +69,28 @@ export function newerReaderHit(args: {
         !stringDependencies(op.previousState?.dependencies).some((dep) => orphans.has(dep))
       );
     });
-  const deleting = new Set([
-    ...operations
-      .filter((op) => {
-        const verdict = verdictOf(op);
-        return (
-          COPY_DELETING_VERDICTS.has(verdict) ||
-          (verdict === 'revert' && (revertMayMoveId(op) || revertMayMoveRevision(op)))
-        );
-      })
-      .map((op) => op.logicalId),
+  const acting = new Set([
+    ...operations.filter((op) => acts(verdictOf(op))).map((op) => op.logicalId),
     ...args.failedOperations
-      .filter((op) => {
-        const verdict = classifyFailedOp(op, stateResources, args.failedOperations, args.moves);
-        return (
-          FAILED_COPY_DELETING_VERDICTS.has(verdict) ||
-          (verdict === 'revert-failed-update' &&
-            (revertMayMoveId(op) || revertMayMoveRevision(op as CompletedOperation)))
-        );
-      })
+      .filter((op) => acts(classifyFailedOp(op, stateResources, args.failedOperations, args.moves)))
       .map((op) => op.logicalId),
   ]);
-  if (deleting.size === 0) return undefined;
+  if (acting.size === 0) return undefined;
+  // An `--orphan` reader is left out only while this run's replays hold everything it reads here.
+  const heldForOrphan = (id: string): boolean => {
+    const held = args.orphanedReaders?.get(id);
+    return (
+      held !== undefined &&
+      stringDependencies(stateResources[id]?.dependencies).every(
+        (dep) => !acting.has(dep) || held.has(dep)
+      )
+    );
+  };
   // Only through records a newer deploy wrote and this segment leaves: any other record is the
   // older deploy's, whose own dependencies this segment's ordering already serves.
-  // An `--orphan` reader whose op is in this run is left out: every segment's replay already
-  // holds what it reads (`orphanReaders`). One with no op here, after its segment popped, is not.
   const unowned = new Set(
     [...args.newerIds].filter(
-      (id) =>
-        Object.hasOwn(stateResources, id) && args.orphanedReaders?.has(id) !== true && !owned(id)
+      (id) => Object.hasOwn(stateResources, id) && !heldForOrphan(id) && !owned(id)
     )
   );
   const reachedFrom = new Map<string, string>();
@@ -134,7 +103,7 @@ export function newerReaderHit(args: {
     const id = queue.shift()!;
     const reader = reachedFrom.get(id)!;
     for (const dep of stringDependencies(stateResources[id]?.dependencies)) {
-      if (dep !== reader && deleting.has(dep)) return { reader, target: dep };
+      if (dep !== reader && acting.has(dep)) return { reader, target: dep };
       if (!unowned.has(dep) || reachedFrom.has(dep)) continue;
       reachedFrom.set(dep, reader);
       queue.push(dep);
@@ -152,8 +121,8 @@ export function newerReaderRefusal(
     new CdkdError(
       safeMsg`Not rolling back this journal segment: ${shownLogicalId(hit.reader)}, which a newer ` +
         safeMsg`deploy wrote and its rollback left in state, depends on ${shownLogicalId(hit.target)}, ` +
-        `whose copy this segment's rollback would delete or replace while that newer copy may ` +
-        `still read it. Nothing was changed, and no older segment was replayed. ` +
+        `which this segment's rollback would change while that newer resource may still read ` +
+        `what the newer deploy left. Nothing was changed, and no older segment was replayed. ` +
         (nestedChild
           ? `Re-deploy the top-level stack to converge it; its success sets the journal aside.`
           : safeMsg`Run ${proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`')} to converge ` +

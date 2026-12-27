@@ -1,7 +1,7 @@
 /**
  * Over every reversal arm of `A` (delete-first, renamed, re-adopt; listable or not), every way a
  * newer segment leaves `T` (reading `A`) in state or deletes it, and every split of the journal:
- * an older segment that would delete or replace a copy `T` reads is refused before it runs, one
+ * an older segment that would act on what `T` reads is refused before it runs, one
  * whose op on `T` puts it back runs, and one nothing newer reads replays as one segment would.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
