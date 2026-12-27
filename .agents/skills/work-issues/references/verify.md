@@ -16,21 +16,21 @@
 
 **Run the integ LAST — after every reviewer RETURNS and the final edit to any
 `integ-destroy`-scoped file.** A lane runs no integ (it still runs `triage.md`'s
-throwaway CFn change set itself: never brief it down to read-only probes,
+throwaway CFn change set: never brief it down to read-only probes,
 #5401. Its permissions refuse a create→update→delete STACK, so the PARENT plans
 that one and asks via `AskUserQuestion` before the lane starts, #5830), so only
 the parent finds an integ-time AWS rejection:
 run a NEW or edited arm EARLY, to GREEN, from a
 `--detach` sibling at the pushed sha (§8-d's `worktree add`, no revert), so no
 fix round waits on it (#2762). It and §8-d's probe set no marker and commit no
-ledger row (#5795),
+ledger row (`/run-integ` step 11, #5795),
 and it is no §8-d proof (#4618).
 Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
 (§8-d says when it follows instead) → rebase (#5475) → FULL suite (rx pre-push, else
 the PR's CI), whose file-reading fences `--changed` skips (#7481) → integ → marker.
 An integ whose ledger row this PR commits need not wait for that CI: the row's
 push re-runs it, so wait once, on that head.
-A UNIT-test-only fix round may overlap an integ in the integ's tree; a `src/**`
+A UNIT-test-only fix round may overlap an integ in its tree; a `src/**`
 one, even unpushed, takes ship.md §9's `--detach` sibling, IN-PLACE's one tree too (#7427).
 Brief the lane: no build, `/check` or `/verify-pr` there (a build rewrites the
 live fixture's `dist/`), no rebase or install, never the live fixture's
