@@ -38,6 +38,8 @@ exports.handler = async (event) => {
         : 'cr-noecho-nested-' + event.LogicalResourceId,
     Data: { Value: props.Prefix + '-' + seed },
   };
+  // Assembled, so that no template or state text spells it. Must match SHORT_TOKEN in verify.sh.
+  if (props.ShortCode === 'true') response.Data.Code = ['q7', 'z'].join('');
   if (props.Sensitive === 'true') response.NoEcho = true;
   return response;
 };
@@ -49,7 +51,7 @@ export function valueResource(
   scope: Construct,
   id: string,
   handler: lambda.IFunction,
-  props: { prefix: string; seed: string; noEcho: boolean; idFromSeed?: boolean; nonce?: string }
+  props: { prefix: string; seed: string; noEcho: boolean; idFromSeed?: boolean; nonce?: string; shortCode?: boolean }
 ): cdk.CustomResource {
   return new cdk.CustomResource(scope, id, {
     serviceToken: handler.functionArn,
@@ -58,6 +60,7 @@ export function valueResource(
       Seed: props.seed,
       Sensitive: props.noEcho ? 'true' : 'false',
       ...(props.idFromSeed === true && { IdFromSeed: 'true' }),
+      ...(props.shortCode === true && { ShortCode: 'true' }),
       ...(props.nonce !== undefined && { Nonce: props.nonce }),
     },
   });
