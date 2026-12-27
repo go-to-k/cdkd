@@ -136,6 +136,6 @@ describe('recordNestedStackParameterExpressions over a whole-block Fn::If (#9474
     const resolved = await resolver.resolve(source, contextFor(true) as never);
     recordNestedStackParameterExpressions(bag, 'AWS::CloudFormation::Stack', resolved, source);
     const marks = attributionRefusedParameters.get(bag);
-    for (const name of Object.keys(BRANCH)) expect(marks?.has(name), name).toBe(true);
+    for (const name of Object.keys(BRANCH)) expect(marks?.get(name), name).toBe('masked');
   });
 });
