@@ -30,6 +30,7 @@ import {
   recordFreshNoEchoValuesIn,
   recordPhysicalNameCopy,
   recoverMaskedOutput,
+  subFloorComputedReadKey,
   subFloorLeavesOf,
   wholeStringLeavesOf,
 } from '../../secret-redaction.js';
@@ -97,15 +98,21 @@ export async function reresolveCrossStackValue(
       publicTokens.add(producerOutput.region);
     }
     const subFloor = recovered === undefined ? [] : subFloorLeavesOf(recovered, publicTokens);
+    // The read is the secret's: one equal to a public token is still hidden in logs and positioned.
+    const unfound = recovered === undefined ? [] : subFloorLeavesOf(recovered, new Set());
     // Every recovered read is positioned: a split piece or a short value escapes the value scan.
-    // One no needle can find is served only where its read is recorded.
+    const reads = context.subFloorNoEchoReads;
     const recorded =
-      recovered !== undefined && noteSubFloorNoEchoRead(context.subFloorNoEchoReads, sourceKey);
-    const positioned =
-      recovered === undefined || recorded || subFloorLeavesOf(recovered, new Set()).length === 0;
+      recovered !== undefined &&
+      (sourceKey !== undefined
+        ? noteSubFloorNoEchoRead(reads, sourceKey)
+        : noteSubFloorNoEchoRead(reads, subFloorComputedReadKey('Fn::ImportValue')) &&
+          noteSubFloorNoEchoRead(reads, subFloorComputedReadKey('Fn::GetStackOutput')));
+    // One no needle can find is served only where its read is recorded.
+    const positioned = recovered === undefined || recorded || unfound.length === 0;
     if (!positioned) {
       resolver.logger.warn(
-        safeMsg`${displayMasked(resolver, origin, context)} serves a NoEcho value too short to mask by value, and cdkd cannot record where it is read: name the export or output with a literal string.`
+        safeMsg`${displayMasked(resolver, origin, context)} serves a NoEcho value too short to mask by value, and cdkd cannot record where it is read here.`
       );
     }
     if (recovered !== undefined && positioned) {
@@ -113,7 +120,7 @@ export async function reresolveCrossStackValue(
         recordFreshNoEchoValuesIn(recovered, context.recordedSecretValues, undefined, publicTokens);
         for (const leaf of subFloor) recordLogOnlyValue(context.recordedSecretValues, leaf);
       }
-      for (const leaf of subFloor) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
+      for (const leaf of unfound) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
       return recovered;
     }
     if (context.redactedAttributeReads !== undefined) {

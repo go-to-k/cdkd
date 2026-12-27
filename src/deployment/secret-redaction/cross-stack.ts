@@ -203,6 +203,11 @@ export function subFloorAttributeOwnerKey(logicalId: string): string {
   return ['Fn::GetAtt', logicalId, ''].join(CROSS_STACK_KEY_SEPARATOR);
 }
 
+/** Stands for every read of `kind` whose name the template computes. */
+export function subFloorComputedReadKey(kind: 'Fn::ImportValue' | 'Fn::GetStackOutput'): string {
+  return [kind, '', ''].join(CROSS_STACK_KEY_SEPARATOR);
+}
+
 export function readsSubFloorNoEchoRead(
   source: Record<string, unknown>,
   reads: ReadonlySet<string> | undefined
@@ -210,6 +215,9 @@ export function readsSubFloorNoEchoRead(
   if (reads === undefined || reads.size === 0) return false;
   const key = crossStackSourceKey(source);
   if (key !== undefined) return reads.has(key);
+  for (const kind of ['Fn::ImportValue', 'Fn::GetStackOutput'] as const) {
+    if (Object.hasOwn(source, kind)) return reads.has(subFloorComputedReadKey(kind));
+  }
   const getAtt = source['Fn::GetAtt'];
   return (
     Array.isArray(getAtt) &&

@@ -106,7 +106,8 @@ export function noteAttributeSecrecy(
     const publicTokens = publicNoEchoTokens(resolver, context, logicalId);
     recordFreshNoEchoValuesIn(value, context.recordedSecretValues, undefined, publicTokens);
     // No needle finds it: its log twin and the read's position hide it.
-    const subFloor = subFloorLeavesOf(value, publicTokens);
+    // The read is the declared one: a value equal to a public token is hidden here too.
+    const subFloor = subFloorLeavesOf(value, new Set());
     for (const leaf of subFloor) rememberLogTwin(resolver, context, leaf, SECRET_MASK);
     if (subFloor.length > 0) {
       const reads = context.subFloorNoEchoReads;

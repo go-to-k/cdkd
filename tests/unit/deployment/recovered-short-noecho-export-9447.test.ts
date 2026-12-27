@@ -298,14 +298,15 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
     expect(logLines.filter((line) => line.includes('97531'))).toEqual([]);
   });
 
-  it('refuses a short recovered value read through a computed name, which nothing can position', async () => {
+  it('a read through a computed name is positioned too, its Fn::Split pieces included', async () => {
     recordRecoverableMaskedOutput(
       credentialFingerprint(ambientCredentialConfig()),
       PRODUCER,
       REGION,
       EXPORT,
-      'QZ'
+      'QZXWV||K'
     );
+    const computed = { 'Fn::ImportValue': { 'Fn::Sub': EXPORT } };
     const template = {
       Resources: {
         Computed: {
@@ -313,25 +314,62 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
           Properties: {
             Name: '/c/computed',
             Type: 'String',
-            Value: { 'Fn::ImportValue': { 'Fn::Sub': EXPORT } },
+            Value: { 'Fn::Select': [1, { 'Fn::Split': ['||', computed] }] },
           },
         },
       },
     } as CloudFormationTemplate;
 
-    const outcome = await makeEngine()
-      .deploy(CONSUMER, template)
-      .then(
-        () => 'ok',
-        (error: unknown) => String(error)
-      );
+    await makeEngine().deploy(CONSUMER, template);
 
-    expect(outcome).not.toBe('ok');
-    expect(sentValue('Computed'), 'a value was sent').toBeUndefined();
-    expect(
-      logLines.some((line) => line.includes('name the export or output with a literal string'))
-    ).toBe(true);
-    expect(JSON.stringify(stateBackend.saveState.mock.calls)).not.toContain('"QZ"');
+    expect(sentValue('Computed')).toBe('K');
+    const saves = stateBackend.saveState.mock.calls.filter((call) => call[0] === CONSUMER);
+    expect((saves.at(-1)![2] as StackState).resources['Computed']!.properties['Value']).toBe('***');
+  });
+
+  it('a declared attribute: a value equal to the stack name, and a split piece of a long one, are positioned', async () => {
+    provider.create.mockImplementation((logicalId: string) =>
+      Promise.resolve(
+        logicalId === 'Cr'
+          ? {
+              physicalId: 'Cr-phys',
+              attributes: { Short: 'QZ', Long: 'QZXWV||K' },
+              noEchoAttributes: true,
+            }
+          : { physicalId: `${logicalId}-phys`, attributes: {} }
+      )
+    );
+    const template = {
+      Resources: {
+        Cr: { Type: 'Custom::Token9447', Properties: { ServiceToken: 'arn:aws:lambda:x' } },
+        Named: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: {
+            Name: '/c/named',
+            Type: 'String',
+            Value: { 'Fn::Join': ['', ['u:', { 'Fn::GetAtt': ['Cr', 'Short'] }, '@h']] },
+          },
+        },
+        Piece: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: {
+            Name: '/c/piece',
+            Type: 'String',
+            Value: { 'Fn::Select': [1, { 'Fn::Split': ['||', { 'Fn::GetAtt': ['Cr', 'Long'] }] }] },
+          },
+        },
+      },
+    } as CloudFormationTemplate;
+
+    await makeEngine().deploy('QZ', template);
+
+    expect(sentValue('Named')).toBe('u:QZ@h');
+    expect(sentValue('Piece')).toBe('K');
+    const saves = stateBackend.saveState.mock.calls.filter((call) => call[0] === 'QZ');
+    const saved = saves.at(-1)![2] as StackState;
+    expect(saved.resources['Named']!.properties['Value']).toBe('***');
+    expect(saved.resources['Piece']!.properties['Value']).toBe('***');
+    expect(logLines.filter((line) => line.includes('u:QZ@h'))).toEqual([]);
   });
 
   it('each Fn::Split piece of a recovered value is masked by position, at any length', async () => {
@@ -514,6 +552,24 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
         logLines.some((line) => line.includes('Named.Name carries a NoEcho value')),
         'the readback ceiling never judged the key'
       ).toBe(true);
+    });
+
+    // go-to-k/cdkd#3729, as for a recovered value of 4 or more characters: every uncertainty
+    // keeps the replacement.
+    it('keeps the replacement of a CREATE-ONLY key AWS cannot report', async () => {
+      await deployTwiceWith(createOnlyTemplate, () => ({ Type: 'String', Value: 'v' }), 'QZ', 'QZ');
+
+      expect(
+        logLines.some((line) =>
+          line.includes('Named.Name carries a NoEcho value that AWS could not confirm unchanged')
+        )
+      ).toBe(true);
+      expect(
+        provider.update.mock.calls.filter(
+          (call) => call[0] === 'Named' && (call[3] as Record<string, unknown>)['Name'] !== undefined
+        ),
+        'an immutable Name was sent in place'
+      ).toEqual([]);
     });
 
     it('holds an unchanged value of a CREATE-ONLY key in place, replacing nothing', async () => {
