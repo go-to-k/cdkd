@@ -5,8 +5,9 @@ import { cutSecretParameters, markCutSecretParameter } from './nested-stack/para
 import type { RecordedSecretValues } from '../secret-redaction.js';
 
 /**
- * Display only: the stack's parameters its parent fed a piece an `Fn::Split` cut from a secret.
- * Never evidence for a redaction gate or a bag hand-on: those move persisted state.
+ * Display only: the stack's parameters its parent fed a piece an `Fn::Split` cut from a secret, or
+ * text embedding one below the floor. Never evidence for a redaction gate or a bag hand-on: those
+ * move persisted state.
  */
 const scope = new AsyncLocalStorage<ReadonlySet<string>>();
 
@@ -55,7 +56,7 @@ export function handedOnCutParameters(
   return names === undefined || names.size === 0 ? undefined : new Set(names);
 }
 
-/** Cut from a secret by `Fn::Split`, or reading a parameter that was. */
+/** Cut from a secret by `Fn::Split`, embedding one below the floor, or reading a parameter that was. */
 export function feedsCutSecret(sourceLeaf: unknown, secrets?: RecordedSecretValues): boolean {
   if (holdsSecretCut(sourceLeaf)) return true;
   const marked = secrets === undefined ? undefined : cutSecretParameters.get(secrets);

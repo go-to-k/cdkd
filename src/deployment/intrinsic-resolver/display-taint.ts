@@ -235,6 +235,8 @@ export function withDisplayScope<T>(
       parameters: names,
       attributeIsNoEcho: (logicalId) => names.has(logicalId),
     });
+  // No value scan places what a tainted read yields: a nested parameter it feeds masks by name.
+  if (tainted) noteSecretCut(node);
   return scope.run({ node, tainted, parent: scope.getStore() }, resolve);
 }
 
