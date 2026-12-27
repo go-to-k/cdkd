@@ -431,6 +431,16 @@ describe('a read the child does not make', () => {
       { N: '1.0' },
     ],
     [
+      'an import in the other branch, joined with a NoEcho value',
+      {
+        Parameters: { S: { Type: 'String', NoEcho: true, Default: 'hidden-default' } },
+        Conditions: { Use: never },
+        Resources: { T: topic({ 'Fn::Join': ['-', [{ Ref: 'S' }, { 'Fn::If': ['Use', absent, 'own'] }]] }) },
+        Outputs: { V: { Value: { 'Fn::Join': ['-', [{ Ref: 'S' }, { 'Fn::If': ['Use', absent, 'own'] }]] } } },
+      },
+      {},
+    ],
+    [
       'metadata shaped like a condition',
       { Resources: { T: topic(REF, { Metadata: { Condition: { toString: 'text' } } }) } },
       {},
@@ -443,7 +453,7 @@ describe('a read the child does not make', () => {
     expect(await ranBelow(() => w.deploy(template))).toEqual([]);
   });
 
-  it('an export name is one it makes', async () => {
+  it.each(['two', 'V'])('an export name is one it makes, moved to %s', async (next) => {
     const w = new World();
     const template = {
       Resources: {
@@ -456,10 +466,10 @@ describe('a read the child does not make', () => {
     };
     expect(await w.deploy(template)).toBeUndefined();
     expect((await w.diff(template)).changed).toEqual([]);
-    store.set('/feed', 'two');
+    store.set('/feed', next);
     expect((await w.diff(template)).changed).toContain('R/C');
     expect(await w.deploy(template)).toBeUndefined();
-    expect(w.states.get('R~C')!.outputs).toEqual({ V: 'fixed', two: 'fixed' });
+    expect(w.states.get('R~C')!.outputs).toEqual({ V: 'fixed', [next]: 'fixed' });
     expect((await w.diff(template)).changed).toEqual([]);
   });
 });
@@ -486,6 +496,24 @@ describe('a row the check cannot force', () => {
     const { changed, text } = await w.diff(template);
     expect(changed).not.toContain('R/C');
     expect(text).toContain(told);
+  });
+
+  it('a deferred row whose policy alone changes is left behind too', async () => {
+    const w = new World();
+    const child = { ...reader, Parameters: { S: { Type: 'String', Default: 's' } } };
+    const withS = (S: unknown, extra: Bag = {}): Bag => ({
+      Resources: { C: { ...w.nested(child, { S }), ...extra }, A: topic('a') },
+    });
+    expect(await w.deploy(withS('x'))).toBeUndefined();
+    const { resources } = w.states.get('R')!;
+    (resources['C']!.properties['Parameters'] as Bag)['S'] = '***';
+    resources['A']!.attributes = { Secret: '***' };
+    store.set('/feed', 'two');
+    const left = vi.fn();
+    const template = withS({ 'Fn::GetAtt': ['A', 'Secret'] }, { DeletionPolicy: 'Retain' });
+    expect(await ranBelow(() => w.deploy(template, { onNestedStackLeftBehind: left }))).toEqual([]);
+    expect(display(w)).toBe('one');
+    expect(left).toHaveBeenCalledTimes(1);
   });
 
   it('a deferred row planned for a sibling output that comes out the same is left behind too', async () => {
@@ -621,6 +649,7 @@ describe('outsideReadsOf', () => {
     ['an import', { 'Fn::ImportValue': 'X' }, true],
     ['an output of another stack', { 'Fn::GetStackOutput': { StackName: 'S' } }, true],
     ['an IAM policy Condition block', { Statement: [{ Condition: { Bool: { a: 'b' } } }] }, false],
+    ['a member named Condition', { Variables: { Condition: REF } }, true],
     ['a literal Fn::Sub escape', { 'Fn::Sub': '${!P}' }, false],
   ])('%s', (_label, value, expected) => {
     expect(holds(value, { Parameters: { P: SSM_TYPED } })).toBe(expected);

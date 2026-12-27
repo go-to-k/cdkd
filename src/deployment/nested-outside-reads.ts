@@ -257,7 +257,7 @@ export function outsideReadsOf(
         case 'Ref':
           return typeof value === 'string' && parameters.has(value);
         case 'Condition':
-          return typeof value === 'string' ? conditions.has(value) : reads(value);
+          return (typeof value === 'string' && conditions.has(value)) || reads(value);
         case 'Fn::If':
           return (typeof named === 'string' && conditions.has(named)) || reads(value);
         case 'Fn::FindInMap':
@@ -332,6 +332,22 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * A node without the branches a condition skips. One over an outside value stays whole: another
+ * branch may have been selected when the record was written.
+ */
+function selected(node: unknown, reads: ReadsOutside, holds: ConditionVerdict): unknown {
+  if (Array.isArray(node)) return node.map((item) => selected(item, reads, holds));
+  if (!isObject(node)) return node;
+  const chosen = branchOf(node, holds);
+  if (chosen !== undefined && !reads({ Condition: (node['Fn::If'] as unknown[])[0] })) {
+    return selected(chosen.branch, reads, holds);
+  }
+  return Object.fromEntries(
+    Object.entries(node).map(([key, value]) => [key, selected(value, reads, holds)])
+  );
+}
+
 function selectsByUnknown(node: unknown, holds: ConditionVerdict): boolean {
   if (typeof node !== 'object' || node === null) return false;
   const chosen = branchOf(node, holds);
@@ -344,26 +360,18 @@ function selectsByUnknown(node: unknown, holds: ConditionVerdict): boolean {
  * reads a value from outside, which the mask hides the movement of.
  */
 function asRecordedMasks(
-  source: unknown,
+  raw: unknown,
   recorded: unknown,
   desired: unknown,
-  reads: ReadsOutside,
-  holds: ConditionVerdict
+  reads: ReadsOutside
 ): { value: unknown; unproven: boolean } {
   if (!mentionsMask(recorded)) return { value: desired, unproven: false };
-  let raw = source;
-  for (let chosen = branchOf(raw, holds); chosen !== undefined; chosen = branchOf(raw, holds)) {
-    // Another branch may have been selected when the record was written.
-    if (reads({ Condition: (raw as Record<string, unknown[]>)['Fn::If']![0] })) break;
-    raw = chosen.branch;
-  }
   const inner = (key: string | number): { value: unknown; unproven: boolean } =>
     asRecordedMasks(
       (raw as Record<string | number, unknown>)[key],
       (recorded as Record<string | number, unknown>)[key],
       (desired as Record<string | number, unknown>)[key],
-      reads,
-      holds
+      reads
     );
   if (
     Array.isArray(raw) &&
@@ -443,7 +451,8 @@ async function ownReadsVerdict(
     }
     const properties: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(declared.Properties ?? {})) {
-      if (!reads(value)) continue;
+      const live = selected(value, reads, holds);
+      if (!reads(live)) continue;
       if (selectsByUnknown(value, holds) || (await readsMaskedImport(value, holds, resolve))) {
         unproven = true;
         continue;
@@ -453,7 +462,7 @@ async function ownReadsVerdict(
       const recorded = isReadableBag(record.properties) ? record.properties?.[key] : undefined;
       properties[key] = value;
       if (!mentionsMask(recorded)) continue;
-      const settled = asRecordedMasks(value, recorded, desired, reads, holds);
+      const settled = asRecordedMasks(live, recorded, desired, reads);
       unproven ||= settled.unproven;
       properties[key] = settled.value;
     }
@@ -535,6 +544,9 @@ async function outputsVerdict(
   resolve: (node: unknown) => Promise<unknown>
 ): Promise<Verdict> {
   const recorded = isReadableBag(state.outputs) ? (state.outputs ?? {}) : {};
+  const exportNames = Array.isArray(state.exportNames)
+    ? new Set(state.exportNames)
+    : new Set(Object.keys(recorded));
   let verdict: Verdict = 'same';
   for (const [name, output] of Object.entries(template.Outputs ?? {})) {
     const { Value, Condition, Export } = (output ?? {}) as {
@@ -553,11 +565,11 @@ async function outputsVerdict(
     if (!present) continue;
     if (reads(exported)) {
       const now = await resolve(exported);
-      if (typeof now === 'string' && !mentionsMask(now) && !Object.hasOwn(recorded, now)) {
+      if (typeof now === 'string' && !mentionsMask(now) && !exportNames.has(now)) {
         return 'moved';
       }
     }
-    if (!reads(Value)) continue;
+    if (!reads(selected(Value, reads, holds))) continue;
     if (
       mentionsMask(recorded[name]) ||
       selectsByUnknown(Value, holds) ||
