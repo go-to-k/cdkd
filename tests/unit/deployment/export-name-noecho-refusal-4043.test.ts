@@ -452,8 +452,8 @@ describe('DeployEngine - a NoEcho value that is a whole {{resolve:...}} token (g
 
 describe('DeployEngine - a NoEcho Number spelled by the operator (go-to-k/cdkd#4043)', () => {
   it('refuses a literal name spelling the user value as written, though the parameter binds coerced', async () => {
-    const h = harness({ Secret: '0x1F2A', ResourceOnly: RESOURCE_ONLY });
-    const template = templateOf(true, { Echo: { Value: 'v', Export: { Name: 'exp-0x1F2A' } }, ...INNOCENT }, h.props);
+    const h = harness({ Secret: '0007978', ResourceOnly: RESOURCE_ONLY });
+    const template = templateOf(true, { Echo: { Value: 'v', Export: { Name: 'exp-0007978' } }, ...INNOCENT }, h.props);
     template.Parameters!['Secret'] = { Type: 'Number', NoEcho: true };
     await h.engine.deploy('s', template);
     const states = h.saveState.mock.calls.map((call) => call[2] as StackState);
