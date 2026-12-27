@@ -105,7 +105,8 @@ command, a template, or a query.
   deploy or no real app has a reason for (a secret of one to three characters;
   one cut, joined or encoded only to test the mask). Raise none, at any
   severity; the rest of your focus list stands. For each exposure you do raise,
-  name the real app, and who can read the secret now who could not before.
+  name the real app, and who can read the place the secret landed (the state
+  bucket and its old versions, a CI log), not only the operator.
 
 ## Report format
 

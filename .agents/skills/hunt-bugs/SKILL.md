@@ -140,8 +140,8 @@ CloudFormation cannot split a `{{resolve:...}}` one), and search for every
 form. Search every output the run produces (deploy, diff, drift, events,
 `state show`, `export`, `local`, `--verbose`, error and refusal messages) and
 every state-bucket object the run wrote, in all versions: state, rollback
-journal, exports index, orphans, `deployments/*.jsonl`. A hit is a finding
-unless `SECURITY.md` or the secrets docs (`docs/state-management-secrets.md`,
+journal, exports index, orphans, `deployments/*.jsonl`. A hit is a
+candidate for §6's three questions unless `SECURITY.md` or the secrets docs (`docs/state-management-secrets.md`,
 `docs/cli-diff-secrets.md`, `docs/cli-drift-secrets.md`) name that exact place
 as storing or showing it in the clear; logs and error messages are never
 covered. A secret the pattern puts into a name or other identifier is public
@@ -210,7 +210,8 @@ is not enough. Not an exposure:
 - by 3: a queue named after a secret, a copy of a `String` SSM parameter.
 
 The issue names the app, a realistic value, and who can read the secret now
-who could not before. If no one can, there is no exposure.
+who could not before: count everyone who can read the place it landed (the
+state bucket and its old versions, a CI log), not only the operator.
 
 **Always file a GitHub issue for every confirmed bug**, even when fixing it in
 the same session, and close it from the PR (`Closes #<n>`). The body carries
