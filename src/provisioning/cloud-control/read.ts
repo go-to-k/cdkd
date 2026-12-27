@@ -22,7 +22,12 @@ import type { ResourceNotFound } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
 import { maskCallerIdentity, describeJsonKeys } from './caller-identity.js';
 import { writableAttributeNames } from '../read-only-properties.js';
-import { type IdLogSink, isLiteralDeployOnlyKey, maskLeavesDeep } from './id-log.js';
+import {
+  type IdLogSink,
+  isLiteralDeployOnlyKey,
+  maskLeavesDeep,
+  maskSentLeaves,
+} from './id-log.js';
 import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { withRetry } from '../../deployment/retry.js';
 import { isThrottlingError } from '../../deployment/retryable-errors.js';
@@ -422,7 +427,11 @@ export async function maskDeployedNonAttributeKeys(
   const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const [key, value] of Object.entries(attributes)) {
     Object.defineProperty(out, key, {
-      value: narrowed.has(key) ? maskLeavesDeep(value) : value,
+      value: !narrowed.has(key)
+        ? value
+        : certified !== undefined
+          ? maskLeavesDeep(value)
+          : maskSentLeaves(value, desired[key]),
       enumerable: true,
       writable: true,
       configurable: true,

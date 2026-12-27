@@ -189,10 +189,11 @@ SHORT_PIN="q7z"
 [ "$(wg_field 'Description')" = "${SHORT_PIN}" ] || { echo "FAIL: Phase 2b: premise: the NoEcho Pin did not reach Description on AWS" >&2; exit 1; }
 P2B_ATTRS="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -c '.resources.WorkGroup.attributes')"
 [ "$(jq -r '.Description // "<absent>"' <<<"${P2B_ATTRS}")" = "***" ] || { echo "FAIL: Phase 2b: the recorded Description attribute is not masked" >&2; exit 1; }
-P2B_CREATED="$(jq -r '.CreationTime // "<absent>" | tostring' <<<"${P2B_ATTRS}")"
-case "${P2B_CREATED}" in
-  "***" | "<absent>") echo "FAIL: Phase 2b: the CreationTime attribute, which the template does not send, is '${P2B_CREATED}'" >&2; exit 1 ;;
-esac
+# Other masks also hide a NoEcho Description, so a plain sent property proves this one ran.
+P2B_CUTOFF="$(jq -r '.WorkGroupConfiguration.BytesScannedCutoffPerQuery // "<absent>" | tostring' <<<"${P2B_ATTRS}")"
+[ "${P2B_CUTOFF}" = "***" ] || { echo "FAIL: Phase 2b: the recorded attributes hold the sent cutoff as '${P2B_CUTOFF}', want it masked" >&2; exit 1; }
+P2B_ENGINE="$(jq -r '.WorkGroupConfiguration.EngineVersion.EffectiveEngineVersion // "<absent>"' <<<"${P2B_ATTRS}")"
+[ "${P2B_ENGINE}" = "${EFFECTIVE}" ] || { echo "FAIL: Phase 2b: the read-only EffectiveEngineVersion attribute is recorded as '${P2B_ENGINE}', want '${EFFECTIVE}'" >&2; exit 1; }
 rm -f "${P2B_LOG}"
 echo "    OK: updated in place from the snapshot, EngineVersion intact, the short NoEcho value masked"
 

@@ -26,6 +26,27 @@ describe('the recorded Cloud Control model of a type whose schema cannot be read
     });
   });
 
+  it('keeps a read-only attribute AWS adds inside a sent property', async () => {
+    const sent = {
+      ServiceName: 'web',
+      PrivateRegistryAccess: { EcrImagePullerRole: { IsActive: true }, Note: '42' },
+    };
+    const model = {
+      ServiceName: 'web',
+      PrivateRegistryAccess: {
+        EcrImagePullerRole: { IsActive: true, PrincipalArn: 'arn:aws:iam::1:role/puller' },
+        Note: '42',
+      },
+    };
+    expect(await record('AWS::Lightsail::Container', model, sent)).toEqual({
+      ServiceName: '***',
+      PrivateRegistryAccess: {
+        EcrImagePullerRole: { IsActive: '***', PrincipalArn: 'arn:aws:iam::1:role/puller' },
+        Note: '***',
+      },
+    });
+  });
+
   it('keeps a sent property that is an attribute too', async () => {
     const sent = { BranchName: 'main', BasicAuthConfig: { Password: '42' } };
     expect(await record('AWS::Amplify::Branch', { ...sent }, sent)).toEqual({
