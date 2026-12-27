@@ -698,56 +698,82 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
   });
 
   // The skip taint outlives the segment that set it: carried onto the older segment in the pop's
-  // own write, a re-run after that older segment failed still leaves the copy alone.
-  it('a skip carried through the pop keeps an older CREATE from deleting the copy on a re-run', async () => {
-    const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
-    const later = 'arn:aws:sns:us-east-1:123456789012:topic-later-0002';
-    const create = { ...createOp, physicalId: before, properties: topicRecord('deployed').properties };
-    const other = {
-      ...inPlaceUpdate('other-0001'),
-      logicalId: 'Other',
-      previousState: { ...topicRecord('pre-deploy'), physicalId: 'other-0001' },
-    };
-    install(
-      {
-        Topic: { ...topicRecord('deployed'), physicalId: later },
-        Other: { ...topicRecord('deployed'), physicalId: 'other-0001' },
-      },
-      []
-    );
-    const segments: Record<string, unknown>[] = [
-      { operations: [create, other], restoredMoves: { Topic: { [before]: later } } },
-      { operations: [inPlaceUpdate(before)] },
-    ];
-    const journal = () => ({ journalVersion: 1, stackName: STACK, region: REGION, segments: structuredClone(segments) });
-    backend['loadRollbackJournal'] = vi.fn(async () => (segments.length === 0 ? null : journal()));
-    backend['popRollbackJournalSegment'] = vi.fn(
-      async (_s: string, _r: string, _moves: unknown, _regen: unknown, tainted: Iterable<string> = []) => {
-        segments.pop();
-        const older = segments[segments.length - 1] as { taintedLogicalIds?: string[] } | undefined;
-        if (older !== undefined) {
-          older.taintedLogicalIds = [...new Set([...(older.taintedLogicalIds ?? []), ...tainted])];
-        }
-        return segments.length;
-      }
-    );
-    provider.update.mockImplementation(async (logicalId: string) => {
-      if (logicalId === 'Other') throw new Error('InvalidParameter: refused');
-      return { physicalId: 'x', wasReplaced: false };
-    });
-
-    await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
-    expect(segments).toHaveLength(1);
-    expect((segments[0] as { taintedLogicalIds?: string[] }).taintedLogicalIds).toEqual(['Topic']);
-    await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
-
-    expect(provider.delete).not.toHaveBeenCalled();
-    expect(
-      (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls.some((c) =>
-        String(c[0]).includes('an earlier skip left it on a state')
-      )
-    ).toBe(true);
+  // own write, a re-run still leaves the copy alone, whether the older segment failed or the run
+  // was killed right after the pop (the write landed, the process did not go on).
+  const policyRestore = (physicalId: string) => ({
+    ...inPlaceUpdate(physicalId),
+    properties: topicRecord('pre-deploy').properties,
+    deletionPolicy: 'Delete',
+    previousState: { ...topicRecord('pre-deploy'), physicalId, deletionPolicy: 'Retain' },
   });
+  for (const [newer, newerOp] of [
+    ['a property update', inPlaceUpdate],
+    ['a Retain -> Delete policy restore', policyRestore],
+  ] as const) {
+    for (const stop of ['another op fails', 'the run is killed after the pop'] as const) {
+      it(`a skip of ${newer} carried through the pop keeps an older CREATE from deleting the copy on a re-run (${stop})`, async () => {
+        const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
+        const later = 'arn:aws:sns:us-east-1:123456789012:topic-later-0002';
+        const create = { ...createOp, physicalId: before, properties: topicRecord('deployed').properties };
+        const other = {
+          ...inPlaceUpdate('other-0001'),
+          logicalId: 'Other',
+          previousState: { ...topicRecord('pre-deploy'), physicalId: 'other-0001' },
+        };
+        const killed = stop === 'the run is killed after the pop';
+        install(
+          {
+            Topic: { ...topicRecord('deployed'), physicalId: later },
+            Other: { ...topicRecord('deployed'), physicalId: 'other-0001' },
+          },
+          []
+        );
+        const segments: Record<string, unknown>[] = [
+          {
+            operations: killed ? [create] : [create, other],
+            restoredMoves: { Topic: { [before]: later } },
+          },
+          { operations: [newerOp(before)] },
+        ];
+        const journal = () => ({
+          journalVersion: 1,
+          stackName: STACK,
+          region: REGION,
+          segments: structuredClone(segments),
+        });
+        backend['loadRollbackJournal'] = vi.fn(async () => (segments.length === 0 ? null : journal()));
+        let pops = 0;
+        backend['popRollbackJournalSegment'] = vi.fn(
+          async (_s: string, _r: string, _moves: unknown, _regen: unknown, tainted: Iterable<string> = []) => {
+            segments.pop();
+            const older = segments[segments.length - 1] as { taintedLogicalIds?: string[] } | undefined;
+            if (older !== undefined) {
+              older.taintedLogicalIds = [...new Set([...(older.taintedLogicalIds ?? []), ...tainted])];
+            }
+            if (killed && pops++ === 0) throw new Error('killed after the write');
+            return segments.length;
+          }
+        );
+        provider.update.mockImplementation(async (logicalId: string) => {
+          if (logicalId === 'Other') throw new Error('InvalidParameter: refused');
+          return { physicalId: 'x', wasReplaced: false };
+        });
+
+        await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
+        expect(segments).toHaveLength(1);
+        expect(provider.delete).not.toHaveBeenCalled();
+        expect((segments[0] as { taintedLogicalIds?: string[] }).taintedLogicalIds).toEqual(['Topic']);
+        await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
+
+        expect(provider.delete).not.toHaveBeenCalled();
+        expect(
+          (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls.some((c) =>
+            String(c[0]).includes('an earlier skip left it on a state')
+          )
+        ).toBe(true);
+      });
+    }
+  }
 
   it('no mark: --revert-failed still force-reverts a failed UPDATE whose id a reverse-replacement changed', async () => {
     install({ Topic: { ...topicRecord('deployed'), physicalId: 'p3' } }, [
