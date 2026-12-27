@@ -165,16 +165,26 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   },
   'skip-mismatch': {
     pipeline: 'completed',
-    forward:
-      'CREATE or UPDATE whose record now names another physical id (a later attempt\'s); for an in-place UPDATE, only a re-create of this run that made that copy from the op\'s id, for its logical id, ties it to the op, never a re-point move or equal properties (go-to-k/cdkd#9435)',
-    replay:
-      'sends nothing; leaves the record; the op\'s own resource is not proven gone. Every older op on the same resource in this run is skipped too (go-to-k/cdkd#9435)',
+    forward: 'CREATE whose record now names another physical id (a later attempt\'s)',
+    replay: 'sends nothing; leaves the record; the op\'s own resource is not proven gone',
     callers: {
       auto: { decision: 'keep', recordMatchesAws: false },
       cli: { decision: 'drop', recordMatchesAws: false },
       cliRevertFailed: { decision: 'drop', recordMatchesAws: false },
     },
     dropOverMismatch: { cli: 'recorded-skip', cliRevertFailed: 'recorded-skip' },
+  },
+  'refuse-stale-update': {
+    pipeline: 'completed',
+    forward:
+      'in-place UPDATE whose record now names another copy a later attempt left, which no re-create or moved revert of this run made from the op\'s copy; equal properties or a re-point move are no evidence (go-to-k/cdkd#9435)',
+    replay:
+      'refuses (counted as a failure) before any policy restore or revert; leaves the record; no older segment is replayed (go-to-k/cdkd#9435)',
+    callers: {
+      auto: { decision: 'keep', recordMatchesAws: true },
+      cli: { decision: 'keep', recordMatchesAws: true },
+      cliRevertFailed: { decision: 'keep', recordMatchesAws: true },
+    },
   },
   'skip-absent': {
     pipeline: 'completed',

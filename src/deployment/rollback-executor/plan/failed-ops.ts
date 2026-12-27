@@ -24,7 +24,7 @@ import {
 } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
-import { isTainted, withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
+import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
 import { seedsDeleteFirstGuard } from './delete-first.js';
 import { withGuardReadRetry } from '../../guard-read-retry.js';
 
@@ -57,8 +57,6 @@ export function classifyFailedOp(
   if (op.changeType === 'DELETE') {
     return 'skip-failed-noop';
   }
-  // A newer skip left the record on a state the older segments did not write (#9435).
-  if (isTainted(moves, op.logicalId)) return 'skip-failed-mismatch';
   const current = stateResources[op.logicalId];
   if (op.changeType === 'CREATE') {
     // Falsy check on purpose: an empty physical id must never reach a delete or snapshot

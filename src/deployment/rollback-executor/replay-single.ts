@@ -19,6 +19,7 @@ import {
   resolveReplacementOldType,
   withPreviousPolicies,
   unroutableReplacementError,
+  staleUpdateError,
 } from './plan.js';
 import { createOpMasker, addRecordNames } from './names.js';
 import { safe, maskedRollbackEventError, recordRollbackSkip } from './messages.js';
@@ -59,7 +60,6 @@ export async function replaySingle(
   /** A refusal to throw before an arm writes the op's old configuration or takes its old copy. */
   heldBehind?: () => Error | undefined
 ): Promise<void> {
-  const taintedBefore = movedView?.tainted?.(op.logicalId) === true;
   const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, movedView);
   const { logger } = ctx;
   const secrets: RecordedSecretValues = new Map();
@@ -135,20 +135,6 @@ export async function replaySingle(
       }
 
       case 'skip-mismatch': {
-        // Older segments assume this change was undone: none of them may act on it now (#9435).
-        movedView?.taint?.(op.logicalId);
-        if (taintedBefore) {
-          logger.warn(
-            safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — an earlier skip left it on a state the older ` +
-              `segments did not write; manual attention may be required`
-          );
-          recordRollbackSkip(
-            scope,
-            op,
-            'An earlier skip left it on a state the older segments did not write, so the rollback left it as it is; manual attention may be required.'
-          );
-          return;
-        }
         logger.warn(
           `  Rollback: Skipping ${safe(op.logicalId)} — its physical id changed since the failed deploy ` +
             `(replaced by a later attempt); manual attention may be required`
@@ -172,6 +158,10 @@ export async function replaySingle(
         );
         return;
       }
+
+      case 'refuse-stale-update':
+        // Throw, not skip: the segment and every older one stay journaled (#9435).
+        throw staleUpdateError(op, stateResources[op.logicalId]?.physicalId, mask, ctx);
 
       case 'refuse-replacement-routing': {
         // Throw, not warn-and-skip: a skip pops the segment and discards the only record of this

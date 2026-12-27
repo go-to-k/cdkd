@@ -629,7 +629,7 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
   // WITHOUT an import mark, a physical id that differs from the record is NOT
   // evidence of an import. Nor, alone, of a copy this op owns: a newer
   // deploy's copy looks the same (#9435), so it is skipped, not reverted.
-  it('no mark: an in-place UPDATE whose record names another id, with no reversal evidence, is skipped', async () => {
+  it('no mark: an in-place UPDATE whose record names another id, with no reversal evidence, is refused', async () => {
     install({ Topic: { ...topicRecord('deployed'), physicalId: 'p3' } }, [
       { operations: [inPlaceUpdate('p1')] },
     ]);
@@ -637,8 +637,20 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
     const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
 
     expect((thrown as { exitCode?: number } | undefined)?.exitCode).toBe(2);
+    expect(String((thrown as Error).message)).toContain('Journal preserved');
     expect(provider.update).not.toHaveBeenCalled();
-    expect(infoLines().some((l) => l.includes('Topic') && l.includes('physical id changed'))).toBe(true);
+    expect(backend['popRollbackJournalSegment']).not.toHaveBeenCalled();
+    expect(backend['deleteRollbackJournal']).not.toHaveBeenCalled();
+    expect(infoLines().some((l) => l.includes('(REFUSED) Topic'))).toBe(true);
+    const logged = ['error', 'warn'].flatMap((level) =>
+      (logger[level as 'error'] as ReturnType<typeof vi.fn>).mock.calls.map((c) => String(c[0]))
+    );
+    const flat = logged.join(' ').replace(/\s+/g, ' ');
+    // The lines the rollback-deferred-old-gone integ's phase 22 matches.
+    expect(flat).toContain('Rollback failed for Topic (UPDATE): Cannot revert the in-place update of Topic');
+    expect(flat).toContain('the record now holds another copy, p3, which a later attempt left');
+    expect(flat).toContain('--orphan Topic');
+    expect(String((thrown as Error).message)).toContain('Rollback completed with 1 failed operation(s). Journal preserved');
   });
 
   // ...while the copy the newer segment's reverse-replacement re-creates in the same run is the
@@ -697,9 +709,7 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
     expect(provider.delete).not.toHaveBeenCalled();
   });
 
-  // The skip taint outlives the segment that set it: carried onto the older segment in the pop's
-  // own write, a re-run still leaves the copy alone, whether the older segment failed or the run
-  // was killed right after the pop (the write landed, the process did not go on).
+  // The refusal keeps every older segment journaled and unreplayed, on this run and the next.
   const policyRestore = (physicalId: string) => ({
     ...inPlaceUpdate(physicalId),
     properties: topicRecord('pre-deploy').properties,
@@ -710,69 +720,35 @@ describe('cdkd rollback leaves a resource cdkd import adopted after the deploy a
     ['a property update', inPlaceUpdate],
     ['a Retain -> Delete policy restore', policyRestore],
   ] as const) {
-    for (const stop of ['another op fails', 'the run is killed after the pop'] as const) {
-      it(`a skip of ${newer} carried through the pop keeps an older CREATE from deleting the copy on a re-run (${stop})`, async () => {
-        const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
-        const later = 'arn:aws:sns:us-east-1:123456789012:topic-later-0002';
-        const create = { ...createOp, physicalId: before, properties: topicRecord('deployed').properties };
-        const other = {
-          ...inPlaceUpdate('other-0001'),
-          logicalId: 'Other',
-          previousState: { ...topicRecord('pre-deploy'), physicalId: 'other-0001' },
-        };
-        const killed = stop === 'the run is killed after the pop';
-        install(
-          {
-            Topic: { ...topicRecord('deployed'), physicalId: later },
-            Other: { ...topicRecord('deployed'), physicalId: 'other-0001' },
-          },
-          []
-        );
-        const segments: Record<string, unknown>[] = [
-          {
-            operations: killed ? [create] : [create, other],
-            restoredMoves: { Topic: { [before]: later } },
-          },
-          { operations: [newerOp(before)] },
-        ];
-        const journal = () => ({
-          journalVersion: 1,
-          stackName: STACK,
-          region: REGION,
-          segments: structuredClone(segments),
-        });
-        backend['loadRollbackJournal'] = vi.fn(async () => (segments.length === 0 ? null : journal()));
-        let pops = 0;
-        backend['popRollbackJournalSegment'] = vi.fn(
-          async (_s: string, _r: string, _moves: unknown, _regen: unknown, tainted: Iterable<string> = []) => {
-            segments.pop();
-            const older = segments[segments.length - 1] as { taintedLogicalIds?: string[] } | undefined;
-            if (older !== undefined) {
-              older.taintedLogicalIds = [...new Set([...(older.taintedLogicalIds ?? []), ...tainted])];
-            }
-            if (killed && pops++ === 0) throw new Error('killed after the write');
-            return segments.length;
-          }
-        );
-        provider.update.mockImplementation(async (logicalId: string) => {
-          if (logicalId === 'Other') throw new Error('InvalidParameter: refused');
-          return { physicalId: 'x', wasReplaced: false };
-        });
-
-        await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
-        expect(segments).toHaveLength(1);
-        expect(provider.delete).not.toHaveBeenCalled();
-        expect((segments[0] as { taintedLogicalIds?: string[] }).taintedLogicalIds).toEqual(['Topic']);
-        await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
-
-        expect(provider.delete).not.toHaveBeenCalled();
-        expect(
-          (logger['warn'] as ReturnType<typeof vi.fn>).mock.calls.some((c) =>
-            String(c[0]).includes('an earlier skip left it on a state')
-          )
-        ).toBe(true);
-      });
-    }
+    it(`a refused ${newer} keeps an older CREATE and every older op from acting, on two runs`, async () => {
+      const before = 'arn:aws:sns:us-east-1:123456789012:topic-before-0001';
+      const later = 'arn:aws:sns:us-east-1:123456789012:topic-later-0002';
+      const create = { ...createOp, physicalId: before, properties: topicRecord('deployed').properties };
+      const other = {
+        ...inPlaceUpdate('other-0001'),
+        logicalId: 'Other',
+        previousState: { ...topicRecord('pre-deploy'), physicalId: 'other-0001' },
+      };
+      const resources = {
+        Topic: { ...topicRecord('deployed'), physicalId: later },
+        Other: { ...topicRecord('deployed'), physicalId: 'other-0001' },
+      };
+      install(resources, [
+        { operations: [create, other], restoredMoves: { Topic: { [before]: later } } },
+        { operations: [newerOp(before)] },
+      ]);
+      for (let run = 0; run < 2; run++) {
+        const thrown = await rollbackCommand(STACK, opts()).catch((e: unknown) => e);
+        expect((thrown as { exitCode?: number } | undefined)?.exitCode).toBe(2);
+      }
+      expect(provider.delete).not.toHaveBeenCalled();
+      expect(provider.update).not.toHaveBeenCalled();
+      expect(backend['popRollbackJournalSegment']).not.toHaveBeenCalled();
+      const saved = (backend['saveState'] as ReturnType<typeof vi.fn>).mock.calls.map(
+        (c) => (c[2] as StackState).resources
+      );
+      for (const r of saved) expect(r['Topic']?.physicalId).toBe(later);
+    });
   }
 
   it('no mark: --revert-failed still force-reverts a failed UPDATE whose id a reverse-replacement changed', async () => {

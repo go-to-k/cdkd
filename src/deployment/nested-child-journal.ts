@@ -1,9 +1,4 @@
-import {
-  addRestoredMoves,
-  addTainted,
-  taintedLogicalIdsOf,
-  type RevisionMoves,
-} from './rollback-executor/revision-readers.js';
+import { addRestoredMoves, type RevisionMoves } from './rollback-executor/revision-readers.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
 import { resolvedChildStackName, resolvedParentStackNameOf } from '../state/nested-stack-name.js';
@@ -267,21 +262,26 @@ export interface NestedRevertRun {
   /** Whether every stack above has a journal that can replay the row again. */
   readonly journaled: boolean;
   warnings: number;
-  /** Each child stack's moves, evidence and skips, shared across every parent segment (#9435). */
+  /** Each child stack's moves and re-create evidence, shared across every parent segment (#9435). */
   readonly childMoves?: Map<string, RevisionMoves>;
 }
 
 const revertRunStorage = new AsyncLocalStorage<NestedRevertRun>();
-/** A run's settled rows to its child moves, so a drop carries the skips without more plumbing. */
-const childMovesOfSettled = new WeakMap<SettledNestedRows, Map<string, RevisionMoves>>();
+
+/** A parent segment's run id, with the child moves the parent run's segments share. */
+export interface NestedRunOf {
+  readonly runId: string | undefined;
+  readonly childMoves: Map<string, RevisionMoves>;
+}
 
 export function withNestedRevertRun<T>(
-  runId: string | undefined,
+  of: string | undefined | NestedRunOf,
   fn: (run: NestedRevertRun) => T,
-  journaled = true,
-  childMoves: Map<string, RevisionMoves> = new Map()
+  journaled = true
 ): T {
   const outer = revertRunStorage.getStore();
+  const { runId, childMoves } =
+    typeof of === 'object' ? of : { runId: of, childMoves: new Map<string, RevisionMoves>() };
   const run: NestedRevertRun = {
     runId,
     settled: new Map(),
@@ -289,7 +289,6 @@ export function withNestedRevertRun<T>(
     warnings: 0,
     childMoves: outer?.childMoves ?? childMoves,
   };
-  childMovesOfSettled.set(run.settled, run.childMoves!);
   return revertRunStorage.run(run, () => fn(run));
 }
 
@@ -451,12 +450,9 @@ export async function dropSettledNestedJournals(args: {
   runId: string | undefined;
   logger: Pick<Logger, 'debug' | 'warn'>;
   depth?: number;
-  /** The run's child moves: their skips ride the drop onto the child's older kept segment. */
-  childMoves?: ReadonlyMap<string, RevisionMoves>;
 }): Promise<void> {
   const { stateBackend, parentStackName, region, runId, logger } = args;
   const depth = args.depth ?? 0;
-  const childMoves = args.childMoves ?? childMovesOfSettled.get(args.settled);
   if (runId === undefined) return;
   if (depthExceeded(depth, parentStackName, logger)) return;
   const isSettled = (segment: RollbackJournalSegment): boolean =>
@@ -469,17 +465,11 @@ export async function dropSettledNestedJournals(args: {
         parentStackName: child,
         settled: grandchildren,
         depth: depth + 1,
-        ...(childMoves !== undefined && { childMoves }),
       });
     }
     try {
       const removed = await withChildLock(args.lockManager, child, region, logger, () =>
-        stateBackend.dropRollbackJournalSegments(
-          child,
-          region,
-          isSettled,
-          taintedLogicalIdsOf(childMoves?.get(child) ?? new Map())
-        )
+        stateBackend.dropRollbackJournalSegments(child, region, isSettled)
       );
       if (removed > 0) {
         logger.debug(
@@ -797,14 +787,13 @@ async function revertNestedChildScoped(args: {
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
     const failedOps = nestedChildFailedOps(segments, stateResources);
-    // One run's moves, re-create evidence and skips, shared newest-first as the stack's own replay
-    // does (#9435).
+    // One run's moves and re-create evidence, shared newest-first as the stack's own replay does
+    // (#9435).
     const revisionMoves: RevisionMoves = run.childMoves?.get(childStackName) ?? new Map();
     run.childMoves?.set(childStackName, revisionMoves);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       addRestoredMoves(revisionMoves, segment.restoredMoves);
-      addTainted(revisionMoves, segment.taintedLogicalIds);
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
@@ -888,6 +877,8 @@ async function revertNestedChildScoped(args: {
             'not reverted, check that resource by hand'
         );
       }
+      // An older segment must not act on a state a failed newer one left (#9435).
+      if (result.failures > 0) break;
     }
     warnings += failedOps.left.length;
     for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));

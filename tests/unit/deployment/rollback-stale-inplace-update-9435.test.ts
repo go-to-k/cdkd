@@ -12,12 +12,15 @@ import {
   replayFailedOperations,
   classifyRollbackOp,
   planRollback,
-  planFailedOps,
+
   type CompletedOperation,
   type FailedOperation,
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
-import type { ReplayMoves } from '../../../src/deployment/rollback-executor/plan/classify.js';
+import {
+  staleUpdateError,
+  type ReplayMoves,
+} from '../../../src/deployment/rollback-executor/plan/classify.js';
 import {
   noteRecreatedCopy,
   noteReversalMove,
@@ -101,9 +104,9 @@ function ownedRevisionMoves(from = T0): RevisionMoves {
 }
 
 describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (#9435)', () => {
-  it('a record a later attempt left on another copy: skip-mismatch', () => {
+  it('a record a later attempt left on another copy: refused', () => {
     expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v3') }, new Set())).toBe(
-      'skip-mismatch'
+      'refuse-stale-update'
     );
   });
 
@@ -121,7 +124,7 @@ describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (
     ownedMovesOf(revisionMoves).set('X', new Map([[T0, T_NEW]]));
     const view = replayMovesOf(revisionMoves);
     expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v3') }, new Set(), view)).toBe(
-      'skip-mismatch'
+      'refuse-stale-update'
     );
     ownedMovesOf(revisionMoves).set('T', new Map([[T0, T_NEW]]));
     expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v3') }, new Set(), view)).toBe(
@@ -133,16 +136,16 @@ describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (
     const state = { T: record(T_NEW, 'v3') };
     expect(
       classifyRollbackOp(olderUpdate, state, new Set(), moves({ owned: T0, ownerId: 'X' }))
-    ).toBe('skip-mismatch');
+    ).toBe('refuse-stale-update');
     expect(classifyRollbackOp(olderUpdate, state, new Set(), moves({ owned: X }))).toBe(
-      'skip-mismatch'
+      'refuse-stale-update'
     );
   });
 
-  it('a re-point move alone (a held reversal notes one): skip-mismatch', () => {
+  it('a re-point move alone (a held reversal notes one): refused', () => {
     const state = { T: record(T_NEW, 'v3') };
     expect(classifyRollbackOp(olderUpdate, state, new Set(), moves({ moved: true }))).toBe(
-      'skip-mismatch'
+      'refuse-stale-update'
     );
   });
 
@@ -163,26 +166,26 @@ describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (
     // replay-completed.ts re-points a held delete-first reversal's readers with no forward record.
     expect(noteReversalMove(revisionMoves, newer, state, undefined)).toBe('moved');
     expect(classifyRollbackOp(olderUpdate, state, new Set(), replayMovesOf(revisionMoves))).toBe(
-      'skip-mismatch'
+      'refuse-stale-update'
     );
   });
 
-  it('a copy holding exactly what the op wrote is no evidence: skip-mismatch', () => {
+  it('a copy holding exactly what the op wrote is no evidence: refused', () => {
     expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v2') }, new Set())).toBe(
-      'skip-mismatch'
+      'refuse-stale-update'
     );
   });
 
-  it('a copy it does not own holding the previous properties is skipped, never restored', () => {
+  it('a copy it does not own holding the previous properties is refused, never restored', () => {
     expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v1') }, new Set())).toBe(
-      'skip-mismatch'
+      'refuse-stale-update'
     );
     const retained = { ...record(T_NEW, 'v1'), deletionPolicy: 'Retain' as const };
     const op = {
       ...olderUpdate,
       previousState: { ...record(T0, 'v1'), deletionPolicy: 'Delete' as const },
     };
-    expect(classifyRollbackOp(op, { T: retained }, new Set())).toBe('skip-mismatch');
+    expect(classifyRollbackOp(op, { T: retained }, new Set())).toBe('refuse-stale-update');
     expect(classifyRollbackOp(op, { T: retained }, new Set(), moves({ owned: T0 }))).toBe(
       'restore-policies'
     );
@@ -246,15 +249,36 @@ describe('replaying the older segment (#9435)', () => {
     oldResourceRetained: false,
   };
 
-  it('sends nothing, keeps the record on t-new, and warns the skip', async () => {
+  it('sends nothing, keeps the record on t-new, and fails with the refusal', async () => {
     const held = record(T_NEW, 'v3');
     const state: Record<string, ResourceState> = { T: structuredClone(held) };
-    const outcome = await replayRollback([olderUpdate], state, 'S', ctx);
+    const events: Array<Record<string, unknown>> = [];
+    const outcome = await replayRollback([olderUpdate], state, 'S', {
+      ...ctx,
+      recordEvent: (e: Record<string, unknown>) => events.push(e),
+    } as RollbackExecutorContext);
     expect(provider.update).not.toHaveBeenCalled();
     expect(provider.delete).not.toHaveBeenCalled();
     expect(state['T']).toEqual(held);
-    expect(warned.some((l) => l.includes('Skipping T — its physical id changed'))).toBe(true);
-    expect(outcome.skipped).toBe(1);
+    expect(outcome.failures).toBe(1);
+    expect(outcome.skipped).toBe(0);
+    const failed = JSON.stringify(events);
+    expect(failed).toContain('the record now holds another copy');
+    expect(failed).toContain(T_NEW);
+    expect(failed).toContain(T0);
+    expect(failed).toContain('cdkd deploy');
+    expect(failed).toContain('--orphan');
+  });
+
+  it("the refusal's error carries ROLLBACK_UPDATE_RECORD_ELSEWHERE", () => {
+    const error = staleUpdateError(olderUpdate, T_NEW, (s) => s, { region: 'us-east-1' });
+    expect((error as { code?: string }).code).toBe('ROLLBACK_UPDATE_RECORD_ELSEWHERE');
+    const nested = staleUpdateError(olderUpdate, T_NEW, (s) => s, {
+      region: 'us-east-1',
+      nestedChildRevert: true,
+    });
+    expect(nested.message).toContain('re-deploy the top-level stack');
+    expect(nested.message).not.toContain('re-running with the command below');
   });
 
   it('a re-point move from the replay is not enough: nothing is sent', async () => {
@@ -504,7 +528,7 @@ describe("rollback-deferred-old-gone's StaleSub premise (#9435 integ arm)", () =
   });
 });
 
-describe('round 5 (#9435): moved ids, the skip taint and orphaned ids', () => {
+describe('round 5 (#9435): moved ids and orphaned ids', () => {
   const TOKEN = 'arn:aws:lambda:us-east-1:123456789012:function:h';
   const CR = 'Custom::Thing';
   const crRec = (physicalId: string, v: number): ResourceState => ({
@@ -574,9 +598,8 @@ describe('round 5 (#9435): moved ids, the skip taint and orphaned ids', () => {
     expect(state['R']!.properties).toEqual({ ServiceToken: TOKEN, V: 1 });
   });
 
-  it('once an op is skipped, an older CREATE of that resource does not delete the copy', async () => {
-    // A re-run: the restored re-point move ties the CREATE to the copy, as on main, but the
-    // policy-only update between them was skipped, so the copy still has its newer policy.
+  it('a stale policy-only update is refused before its policy restore', async () => {
+    // Only the policy changed; the record names a copy no re-create of this run made from T0.
     const state: Record<string, ResourceState> = {
       T: { ...record(T_RE, 'v1'), deletionPolicy: 'Delete' },
     };
@@ -586,22 +609,11 @@ describe('round 5 (#9435): moved ids, the skip taint and orphaned ids', () => {
       properties: { DisplayName: 'v1' },
       previousState: { ...record(T0, 'v1'), deletionPolicy: 'Retain' },
     };
-    const create: CompletedOperation = {
-      logicalId: 'T',
-      changeType: 'CREATE',
-      resourceType: TOPIC,
-      provisionedBy: 'sdk',
-      physicalId: T0,
-      properties: { DisplayName: 'v1' },
-    };
-    await replayRollback([policyOnly], state, 'S', ctx, { revisionMoves });
-    const outcome = await replayRollback([create], state, 'S', ctx, { revisionMoves });
+    const outcome = await replayRollback([policyOnly], state, 'S', ctx, { revisionMoves });
+    expect(outcome.failures).toBe(1);
+    expect(state['T']).toEqual({ ...record(T_RE, 'v1'), deletionPolicy: 'Delete' });
+    expect(provider.update).not.toHaveBeenCalled();
     expect(provider.delete).not.toHaveBeenCalled();
-    expect(state['T']!.physicalId).toBe(T_RE);
-    expect(outcome.skipped).toBe(1);
-    expect(warned.some((l) => l.includes('Skipping T — an earlier skip left it on a state'))).toBe(
-      true
-    );
   });
 
   it('with nothing skipped, the same CREATE still deletes as on main', async () => {
@@ -662,7 +674,7 @@ describe('round 5 (#9435): moved ids, the skip taint and orphaned ids', () => {
   });
 });
 
-describe('round 6 (#9435): kept copies are known, and failed ops honour the skip taint', () => {
+describe('round 6 (#9435): kept copies are known', () => {
   let provider: {
     create: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
@@ -690,11 +702,6 @@ describe('round 6 (#9435): kept copies are known, and failed ops honour the skip
   });
   const recreatedFrom = (moves: RevisionMoves, createdId: string): void =>
     noteRecreatedCopy(moves, {}, { logicalId: 'Z', fromId: T0, createdId, replacedId: 'z-1' }, []);
-  const tainted = (): RevisionMoves => {
-    const moves: RevisionMoves = new Map();
-    replayMovesOf(moves).taint!('T');
-    return moves;
-  };
 
   it("a failed CREATE's Retain notes the id it left as known", async () => {
     const failedCreate = {
@@ -865,7 +872,7 @@ describe('round 6 (#9435): kept copies are known, and failed ops honour the skip
     expect(ownedMovesOf(revisionMoves).size).toBe(0);
   });
 
-  it("a reversal keeping its new copy for a taint-kept reader notes it known", async () => {
+  it('a reversal keeping its new copy for a listed reader notes it known', async () => {
     const op: CompletedOperation = {
       logicalId: 'T',
       changeType: 'UPDATE',
@@ -878,13 +885,16 @@ describe('round 6 (#9435): kept copies are known, and failed ops honour the skip
       oldDeletedBeforeCreate: false,
       oldResourceRetained: false,
     };
-    const state: Record<string, ResourceState> = {
-      T: record(T_NEW, 'v2'),
-      R: { ...record('arn:aws:sns:us-east-1:123456789012:r-1', 'r'), dependencies: ['T'] },
-    };
+    const state: Record<string, ResourceState> = { T: record(T_NEW, 'v2') };
+    const listed = [
+      {
+        logicalId: 'R',
+        state: { ...record('arn:aws:sns:us-east-1:123456789012:r-1', 'r'), dependencies: ['T'] },
+      } as SupersededResourceRecord,
+    ];
     const revisionMoves: RevisionMoves = new Map();
-    replayMovesOf(revisionMoves).taint!('R');
-    await replayRollback([op], state, 'S', ctx, { revisionMoves, onSuperseded: () => undefined }).catch(
+    const withListed = { ...ctx, supersededResources: listed } as RollbackExecutorContext;
+    await replayRollback([op], state, 'S', withListed, { revisionMoves, onSuperseded: () => undefined }).catch(
       () => undefined
     );
     expect(state['T']!.physicalId).toBe(T_RE);
@@ -894,127 +904,13 @@ describe('round 6 (#9435): kept copies are known, and failed ops honour the skip
     expect(ownedMovesOf(revisionMoves).size).toBe(0);
   });
 
-  it('after a newer skip, an older failed CREATE on the record id is not deleted', async () => {
-    const failedCreate = {
-      logicalId: 'T',
-      changeType: 'CREATE',
-      resourceType: TOPIC,
-      provisionedBy: 'sdk',
-      physicalId: T_RE,
-      attemptedProperties: { DisplayName: 'v1' },
-    } as FailedOperation;
-    const state: Record<string, ResourceState> = { T: record(T_RE, 'v1') };
-    const outcome = await replayFailedOperations([failedCreate], state, 'S', ctx, {
-      revisionMoves: tainted(),
-    });
-    expect(provider.delete).not.toHaveBeenCalled();
-    expect(state['T']!.physicalId).toBe(T_RE);
-    expect(outcome.skipped).toBe(1);
-    expect(warned.some((l) => l.includes('an earlier skip left it on a state'))).toBe(true);
-    await replayFailedOperations([failedCreate], state, 'S', ctx, { revisionMoves: new Map() });
-    expect(provider.delete).toHaveBeenCalledTimes(1);
-  });
-
-  it('after a newer skip, an older failed delete-first replacement does not re-create', async () => {
-    const failed = {
-      logicalId: 'T',
-      changeType: 'UPDATE',
-      resourceType: TOPIC,
-      provisionedBy: 'sdk',
-      physicalId: T0,
-      previousState: record(T0, 'v1'),
-      oldDeletedBeforeCreate: true,
-      attemptedProperties: { DisplayName: 'v2' },
-    } as FailedOperation;
-    const state: Record<string, ResourceState> = { T: record(T0, 'v1') };
-    await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves: tainted() });
-    expect(provider.create).not.toHaveBeenCalled();
-    expect(state['T']!.physicalId).toBe(T0);
-  });
-
-  it('after a newer skip, a failed UPDATE is not force-reverted', async () => {
-    const failed = {
-      logicalId: 'T',
-      changeType: 'UPDATE',
-      resourceType: TOPIC,
-      provisionedBy: 'sdk',
-      physicalId: T_RE,
-      previousState: record(T_RE, 'v1'),
-      attemptedProperties: { DisplayName: 'v2' },
-    } as FailedOperation;
-    const state: Record<string, ResourceState> = { T: record(T_RE, 'v2') };
-    await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves: tainted() });
-    expect(provider.update).not.toHaveBeenCalled();
-    await replayFailedOperations([failed], state, 'S', ctx, { revisionMoves: new Map() });
-    expect(provider.update).toHaveBeenCalledTimes(1);
-  });
-
-  // Only UpdateReplacePolicy went Retain -> Delete, so the newer policy restore was skipped and T
-  // tainted; T is kept on its copy, which reads D's new copy: the older reversal of D holds it.
-  it("a taint-kept resource holds the copy of its dependency an older reversal would delete", async () => {
-    const D0 = 'arn:aws:sns:us-east-1:123456789012:d-0';
-    const D1 = 'arn:aws:sns:us-east-1:123456789012:d-1';
-    const dReplacement: CompletedOperation = {
-      logicalId: 'D',
-      changeType: 'UPDATE',
-      resourceType: TOPIC,
-      provisionedBy: 'sdk',
-      physicalId: D1,
-      properties: { DisplayName: 'd2' },
-      previousState: record(D0, 'd1'),
-      wasReplaced: true,
-      oldResourceRetained: true,
-      oldDeletedBeforeCreate: false,
-    };
-    const state = (): Record<string, ResourceState> => ({
-      T: { ...record(T_RE, 'v1'), dependencies: ['D'] },
-      D: record(D1, 'd2'),
-    });
-    const held = state();
-    await replayRollback([dReplacement], held, 'S', ctx, { revisionMoves: tainted() }).catch(
-      () => undefined
-    );
-    expect(provider.delete.mock.calls.some((c) => c[1] === D1)).toBe(false);
-    expect(held['D']!.physicalId).toBe(D1);
-    await replayRollback([dReplacement], state(), 'S', ctx, { revisionMoves: new Map() });
-    expect(provider.delete.mock.calls.some((c) => c[1] === D1)).toBe(true);
-  });
-
-  it('the failed-op plan previews the taint as the run does', () => {
-    const failedCreate = {
-      logicalId: 'T',
-      changeType: 'CREATE',
-      resourceType: TOPIC,
-      provisionedBy: 'sdk',
-      physicalId: T_RE,
-      attemptedProperties: { DisplayName: 'v1' },
-    } as FailedOperation;
-    const view: Record<string, ResourceState> = { T: record(T_RE, 'v1') };
-    expect(planFailedOps([failedCreate], view, tainted())[0]!.action).toBe('skip-failed-mismatch');
-    expect(planFailedOps([failedCreate], view)[0]!.action).toBe('delete-failed-create');
-  });
 });
 
-describe('the plan applies the skip taint as the run does (#9435)', () => {
-  it('after a newer op previews skipped, an older op on it previews skipped with that reason', () => {
-    const revisionMoves: RevisionMoves = new Map([['T', new Map([[T0, T_RE]])]]);
-    const view = replayMovesOf(revisionMoves);
-    const state = { T: record(T_RE, 'v1') };
-    const create: CompletedOperation = {
-      logicalId: 'T',
-      changeType: 'CREATE',
-      resourceType: TOPIC,
-      provisionedBy: 'sdk',
-      physicalId: T0,
-      properties: { DisplayName: 'v1' },
-    };
-    expect(planRollback([create], state, new Set(), replayMovesOf(new Map(revisionMoves))).map((i) => i.action)).toEqual(['delete']);
-    const [newer] = planRollback([olderUpdate], state, new Set(), view);
-    expect(newer!.action).toBe('skip-mismatch');
-    expect(newer!.taintedSkip).toBeUndefined();
-    const [older] = planRollback([create], state, new Set(), view);
-    expect(older!.action).toBe('skip-mismatch');
-    expect(older!.taintedSkip).toBe(true);
-    expect(actionLabel(older!, false)).toContain('an earlier skip left it on a state');
+describe('the plan previews the refusal as the run does (#9435)', () => {
+  it('a stale in-place update previews REFUSED, keeping the journal', () => {
+    const [item] = planRollback([olderUpdate], { T: record(T_NEW, 'v3') }, new Set());
+    expect(item!.action).toBe('refuse-stale-update');
+    expect(actionLabel(item!, false)).toContain('(REFUSED) T');
+    expect(actionLabel(item!, false)).toContain('keeps the journal');
   });
 });

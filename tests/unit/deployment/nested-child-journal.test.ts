@@ -156,7 +156,6 @@ import {
 } from '../../../src/deployment/nested-child-journal.js';
 import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
-import { replayMovesOf } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { RollbackInlinePolicyWriters } from '../../../src/deployment/inline-policy-claims.js';
 import {
   getCurrentSkipPrefix,
@@ -2054,26 +2053,6 @@ describe('dropSettledNestedJournals — after a settled rollback (#3754)', () =>
     ]);
     // Under the child's own lock.
     expect(b.locks).toEqual(['Root~Child']);
-  });
-
-  // go-to-k/cdkd#9435: the run's skips on a child ride the drop onto its older kept segment,
-  // at every depth, through the run that settled the rows.
-  it("carries the run's child skips into each child's drop", async () => {
-    const b = backend({ 'Root~Child': [seg('r', ['Q'])], 'Root~Child~Grand': [seg('r', ['G'])] });
-    await withNestedRevertRun('r', async (run) => {
-      const child = new Map();
-      replayMovesOf(child).taint?.('Q');
-      run.childMoves!.set('Root~Child', child);
-      const grand = new Map();
-      replayMovesOf(grand).taint?.('G');
-      run.childMoves!.set('Root~Child~Grand', grand);
-      run.settled.set('Child', tree([['Grand']]));
-      await settle(b, run.settled);
-    });
-    const carried = Object.fromEntries(
-      b.stateBackend.dropRollbackJournalSegments.mock.calls.map((c) => [c[0], (c as unknown[])[3]])
-    );
-    expect(carried).toEqual({ 'Root~Child': ['Q'], 'Root~Child~Grand': ['G'] });
   });
 
   it('touches nothing when no child replay completed', async () => {

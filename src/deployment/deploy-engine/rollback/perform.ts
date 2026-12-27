@@ -16,10 +16,7 @@ import {
   recreatesDeletedOld,
   seedsDeleteFirstGuard,
 } from '../../rollback-executor/plan.js';
-import {
-  taintedLogicalIdsOf,
-  type RevisionMoves,
-} from '../../rollback-executor/revision-readers.js';
+import type { RevisionMoves } from '../../rollback-executor/revision-readers.js';
 import type { LateFailedOpsRun } from '../../rollback-executor/replay-completed.js';
 import type { UnrestoredReplacements } from '../../rollback-executor/unrestored-replacements.js';
 import { snapshotSurvivorIdentities } from '../../rollback-executor/replaced-survivor.js';
@@ -473,10 +470,7 @@ async function performRollbackBody(
     superseded: supersededHost.supersededResources ?? [],
     settledNested: run.settled,
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
-    // The run's skips ride the moves map: carry it when either is set (#9435).
-    ...((revisionMoves.size > 0 || taintedLogicalIdsOf(revisionMoves).length > 0) && {
-      revisionMoves,
-    }),
+    ...(revisionMoves.size > 0 && { revisionMoves }),
     ...(regeneratedSecretsSoFar().size > 0 && { regeneratedSecrets: regeneratedSecretsSoFar() }),
     ...(heldLogicalIds.size > 0 && { heldLogicalIds }),
   };

@@ -188,7 +188,7 @@ describe('an arm acts on a record with another id only on re-create evidence (#9
     expect(violations).toEqual([]);
   });
 
-  it('an in-place op reads a record it does not own as done only by skipping it', () => {
+  it('an in-place op reads a record it does not own as done only by refusing it', () => {
     const done = all
       .filter((c) => inPlace(c) && c.action === 'skip-already-done' && !owns(c))
       .map((c) => c.label);
@@ -222,7 +222,7 @@ describe('an arm acts on a record with another id only on re-create evidence (#9
               c.mode === mode &&
               c.current.physicalId === MOVED_ID &&
               c.op.physicalId !== undefined &&
-              c.action === 'skip-mismatch'
+              c.action === 'refuse-stale-update'
           ),
           `${shape} ${mode}`
         ).toBeGreaterThanOrEqual(4);

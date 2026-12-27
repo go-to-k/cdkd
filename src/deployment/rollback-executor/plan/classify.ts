@@ -4,6 +4,8 @@ import type { ResourceState } from '../../../types/state.js';
 import { equalIdNamesDifferentResources } from '../../type-change-guard.js';
 import { effectiveDeletionPolicy } from '../../../provisioning/final-snapshot.js';
 import { CdkdError } from '../../../utils/error-handler.js';
+import { displaySafe } from '../../../utils/display-safe.js';
+import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { markNonRetryable } from '../../retryable-errors.js';
 import {
   type OldTypeSources,
@@ -92,6 +94,39 @@ export function unroutableReplacementError(
   );
 }
 
+/**
+ * An older in-place update whose record a later attempt left on another copy: refused, so the
+ * segment and every older one stay journaled and nothing acts on a state it did not write (#9435).
+ */
+export function staleUpdateError(
+  op: CompletedOperation,
+  recordedId: unknown,
+  mask: (text: string) => string,
+  remedyCtx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack' | 'region'>
+): Error {
+  const remedy = orphanRemedy(op.logicalId, remedyCtx);
+  const shown = (id: unknown): string =>
+    displaySafe(mask(String(displayPhysicalId(op.resourceType, id))));
+  return ownRemedyError(
+    markNonRetryable(
+      new CdkdError(
+        `Cannot revert the in-place update of ${refusalLogicalId(op.logicalId)} ` +
+          `(${refusalResourceType(op.resourceType)}): it updated ${shown(op.physicalId)}, but the ` +
+          `record now holds another copy, ${shown(recordedId)}, which a later attempt left, and ` +
+          `nothing in this rollback run made that copy from it. Nothing was changed, and no older ` +
+          `segment was replayed. The journal is kept: ${cdkdRemedy('cdkd deploy')} re-converges ` +
+          `the stack, and its success sets the journal aside` +
+          (remedy.offered
+            ? `; or leave this resource as it is and let the rest of the rollback proceed by ` +
+              `re-running with the command below.`
+            : '.') +
+          `${remedy.clause}${remedy.line}`,
+        'ROLLBACK_UPDATE_RECORD_ELSEWHERE'
+      )
+    )
+  );
+}
+
 export function isTypeChangeOp(op: OldTypeSources): boolean {
   const { stamped, recorded } = journaledOldTypes(op);
   return (
@@ -118,9 +153,6 @@ export interface ReplayMoves {
   noteOwned?: (logicalId: string, from: string, to: string) => void;
   /** Record an id this run orphaned under Retain: no re-create may claim it. */
   noteKnown?: (physicalId: string) => void;
-  /** Set once an op on the logical id was skipped: an older op must not act on it either. */
-  taint?: (logicalId: string) => void;
-  tainted?: (logicalId: string) => boolean;
 }
 
 const NO_MOVES: ReplayMoves = {
@@ -306,9 +338,6 @@ export function classifyRollbackOp(
 
   if (orphanLogicalIds.has(op.logicalId)) return 'orphan-flag';
 
-  // A newer op's skip left the resource on a state this older op does not expect (#9435).
-  if (moves.tainted?.(op.logicalId) === true) return 'skip-mismatch';
-
   if (op.changeType === 'CREATE') {
     const current = stateResources[op.logicalId];
     if (!current) return 'skip-already-done';
@@ -371,7 +400,7 @@ export function classifyRollbackOp(
     const retained = op.oldResourceRetained ?? op.previousState!.updateReplacePolicy === 'Retain';
     return retained ? 'reverse-replacement-readopt' : 'reverse-replacement';
   }
-  if (staleInPlaceId(op, current, moves)) return 'skip-mismatch';
+  if (staleInPlaceId(op, current, moves)) return 'refuse-stale-update';
   if (
     op.previousState &&
     deepEqual(current.properties, op.previousState.properties) &&
@@ -395,6 +424,8 @@ function staleInPlaceId(
 ): boolean {
   return (
     op.physicalId !== undefined &&
+    // A custom resource's moved-id op keeps main's own reading of a moved record (#6120).
+    !movedIdLeftForCleanup(op) &&
     // An unaddressable record names no copy; the revert refuses it on its own.
     hasAddressablePhysicalId(current) &&
     current.physicalId !== op.physicalId &&

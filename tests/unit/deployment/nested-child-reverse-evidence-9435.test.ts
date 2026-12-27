@@ -1,9 +1,9 @@
 /**
  * go-to-k/cdkd#9435: a nested child's journal replays its segments newest
- * first with ONE run's moves, re-create evidence and skips, as the stack's
- * own `cdkd rollback` does. Once the newer segment skips an in-place update
- * whose record names another copy, the older segment's CREATE of the same
- * resource does not act on that copy either.
+ * first with ONE run's moves and re-create evidence, across every parent
+ * segment, as the stack's own `cdkd rollback` does. An in-place update whose
+ * record names another copy no re-create of the run made is refused, and no
+ * older segment of the child runs.
  *
  * The replay here is the REAL executor down to the provider's calls.
  */
@@ -95,6 +95,7 @@ const created = {
 };
 
 const del = vi.fn(async () => undefined);
+const create = vi.fn(async () => ({ physicalId: RECREATED, attributes: {} }));
 const update = vi.fn(async (_logicalId: string, physicalId: string) => ({
   physicalId,
   wasReplaced: false,
@@ -119,7 +120,10 @@ function harness(
       Object.keys(states).map((stackName) => ({ stackName, region: REGION }))
     ),
     loadRollbackJournal: vi.fn().mockResolvedValue({ segments }),
-    saveState: vi.fn().mockResolvedValue('e1'),
+    saveState: vi.fn(async (name: string, _region: string, state: unknown) => {
+      states[name] = structuredClone(state);
+      return 'e1';
+    }),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
   };
@@ -130,7 +134,7 @@ function harness(
       releaseLock: vi.fn().mockResolvedValue(undefined),
     },
     providerRegistry: {
-      getProviderFor: () => ({ provider: { update, delete: del }, provisionedBy: 'sdk' }),
+      getProviderFor: () => ({ provider: { create, update, delete: del }, provisionedBy: 'sdk' }),
     },
     parentStackName: PARENT,
     parentRegion: REGION,
@@ -139,7 +143,8 @@ function harness(
     stateBucket: 'b',
   };
   const logger = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  return async () => {
+  return async (): Promise<unknown[]> => {
+    const errors: unknown[] = [];
     for (const runId of runIds) {
       const run: NestedRevertRun = {
         runId,
@@ -155,56 +160,56 @@ function harness(
         region: REGION,
         run,
         logger: logger as never,
-      }).catch(() => undefined);
+      }).catch((error: unknown) => errors.push(error));
     }
+    return errors;
   };
 }
 
 beforeEach(() => {
   update.mockClear();
   del.mockClear();
+  create.mockClear();
   vi.mocked(replayRollback).mockClear();
 });
 
-describe("a nested child's segments share one run's skips (#9435)", () => {
-  it('the newer segment skips its in-place update, so the older CREATE leaves the copy', async () => {
+describe("a nested child's segments share one run's evidence (#9435)", () => {
+  it('the newer segment refuses its stale in-place update, and the older CREATE never runs', async () => {
     // Older segment: the CREATE of LATER; newer: an in-place update journaled on BEFORE, while the
     // record names LATER, which no re-create of this run made from BEFORE.
-    await harness([segment('r', [created]), segment('r', [inPlace])])();
+    const errors = await harness([segment('r', [created]), segment('r', [inPlace])])();
+    expect(errors).toHaveLength(1);
+    expect(String((errors[0] as Error).message)).toContain('1 of its operation(s) failed to revert');
     expect(update).not.toHaveBeenCalled();
     expect(del).not.toHaveBeenCalled();
-    const passed = vi.mocked(replayRollback).mock.calls.map((c) => c[4]?.revisionMoves);
-    expect(passed.length).toBe(2);
-    expect(passed[0]).toBeDefined();
-    expect(passed[0]).toBe(passed[1]);
+    expect(vi.mocked(replayRollback)).toHaveBeenCalledTimes(1);
   });
 
-  it('with no newer skip the older CREATE deletes its copy, as on main', async () => {
+  it('with no newer refusal the older CREATE deletes its copy, as on main', async () => {
     await harness([segment('r', [created])])();
     expect(del).toHaveBeenCalledTimes(1);
   });
 
-  // Parent segments of two runs replay the child once each: the newer run's skip still holds.
-  it("the skip outlives the child's newer parent run, so the older run's CREATE leaves the copy", async () => {
-    await harness([segment('r1', [created]), segment('r2', [inPlace])], ['r2', 'r1'])();
-    expect(update).not.toHaveBeenCalled();
-    expect(del).not.toHaveBeenCalled();
-  });
-
-  it('the preview of the same two parent runs shows both steps skipped', async () => {
-    const segments = [segment('r1', [created]), segment('r2', [inPlace])];
-    const backend = {
-      getState: vi.fn(async () => ({ state: stateOf(CHILD, { NestedTopic: topicRecord(LATER, 'v0') }) })),
-      loadRollbackJournal: vi.fn().mockResolvedValue({ segments }),
+  // A newer parent run's re-create of the child's old copy is evidence for an older run's update.
+  it("a re-create in the child's newer parent run lets the older run's update revert its copy", async () => {
+    const reversal = {
+      logicalId: 'NestedTopic',
+      changeType: 'UPDATE',
+      resourceType: TOPIC,
+      physicalId: LATER,
+      provisionedBy: 'sdk',
+      properties: { DisplayName: 'v3' },
+      previousState: topicRecord(BEFORE, 'v2'),
+      wasReplaced: true,
+      oldDeletedBeforeCreate: true,
+      oldResourceRetained: false,
     };
-    const childMoves = new Map();
-    const lines = [
-      ...(await previewNestedChildRevert(backend as never, CHILD, REGION, 'r2', false, childMoves)),
-      ...(await previewNestedChildRevert(backend as never, CHILD, REGION, 'r1', false, childMoves)),
-    ];
-    const steps = lines.filter((l) => l.includes('NestedTopic'));
-    expect(steps).toHaveLength(2);
-    for (const step of steps) expect(step).toMatch(/skip/i);
+    const segments = [segment('r1', [inPlace]), segment('r2', [reversal])];
+    const shared = await harness(segments, ['r2', 'r1'])();
+    expect(shared).toEqual([]);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0]?.[1]).toBe(RECREATED);
   });
 
   // An interrupted child replay carried its move onto this segment: the CREATE follows it.

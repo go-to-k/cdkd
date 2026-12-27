@@ -9,7 +9,6 @@ import {
 } from './unrestorable-credential.js';
 import { effectiveProvisionedBy, rollbackRetainsNewResource } from './messages.js';
 import { samePhysicalId } from '../replacement-name-holder/name-keys.js';
-import { replayMovesOf } from './revision-readers.js';
 import {
   classifyRollbackOp,
   isReplacementOp,
@@ -27,6 +26,7 @@ export { orderReplaySteps, type ReplayStep } from './plan/replay-order.js';
 export {
   resolveReplacementOldType,
   unroutableReplacementError,
+  staleUpdateError,
   isTypeChangeOp,
   isReplacementOp,
   movedIdLeftForCleanup,
@@ -90,17 +90,12 @@ export function planRollback(
       refusedReaders.set(id, [...(refusedReaders.get(id) ?? []), reader.logicalId]);
     }
   }
-  // As the replay does: once an op's verdict is a skip, every older op on it previews skipped too.
-  const view = moves ?? replayMovesOf(new Map());
   return ordered.map((op) => {
-    const taintedSkip = view.tainted?.(op.logicalId) === true;
-    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, view);
-    if (action === 'skip-mismatch') view.taint?.(op.logicalId);
+    const action = classifyRollbackOp(op, stateResources, orphanLogicalIds, moves);
     const reverses = action === 'reverse-replacement' || action === 'reverse-replacement-readopt';
     const keepsNewKey =
       reverses && startedCredentialReaders(op, readers.outputsPublished === true).length > 0;
     return {
-      ...(taintedSkip && { taintedSkip: true as const }),
       ...(keepsNewKey && {
         keptNewKeyCommand: deleteKeptKeyCommand({
           physicalId: op.physicalId,

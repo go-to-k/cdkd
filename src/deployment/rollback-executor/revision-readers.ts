@@ -359,7 +359,6 @@ function movesFor(
 const OWNED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, RevisionMoves>();
 
 const KNOWN = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, Set<string>>();
-const TAINTED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, Set<string>>();
 
 function runSet(
   table: WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, Set<string>>,
@@ -373,21 +372,6 @@ function runSet(
   return set;
 }
 
-/** The logical ids this run skipped as a later attempt's copy, to carry onto an older segment. */
-export function taintedLogicalIdsOf(
-  moves: ReadonlyMap<string, ReadonlyMap<string, string>>
-): string[] {
-  return [...runSet(TAINTED, moves)].sort();
-}
-
-/** Whether this run skipped an op on the logical id as a later attempt's copy (#9435). */
-export function isTainted(
-  moves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
-  logicalId: string
-): boolean {
-  return moves !== undefined && runSet(TAINTED, moves).has(logicalId);
-}
-
 /** A live copy this run let go or kept outside the record: no re-create made it (#9435). */
 export function noteKnownCopy(
   moves: ReadonlyMap<string, ReadonlyMap<string, string>> | undefined,
@@ -396,14 +380,6 @@ export function noteKnownCopy(
   if (moves !== undefined && typeof physicalId === 'string' && physicalId !== '') {
     runSet(KNOWN, moves).add(physicalId);
   }
-}
-
-/** Load a segment's carried skips into the run (#9435). */
-export function addTainted(
-  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  logicalIds: readonly string[] | undefined
-): void {
-  for (const id of logicalIds ?? []) runSet(TAINTED, moves).add(id);
 }
 
 export function ownedMovesOf(
@@ -454,8 +430,6 @@ export function replayMovesOf(
       owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [from, to]]));
     },
     noteKnown: (physicalId) => noteKnownCopy(moves, physicalId),
-    taint: (logicalId) => runSet(TAINTED, moves).add(logicalId),
-    tainted: (logicalId) => runSet(TAINTED, moves).has(logicalId),
     withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),
     movedTo: (id) => {
       for (const pairs of moves.values()) {

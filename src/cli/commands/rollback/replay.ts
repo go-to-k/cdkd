@@ -150,7 +150,6 @@ import {
 import {
   remainingAfterFailedReplay,
   addRestoredMoves,
-  addTainted,
   firstFailedOpPass,
   popCarryingMoves,
   laterFailedOpPasses,
@@ -363,7 +362,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     const rolledBackCreates: RolledBackCreate[] = [];
     let ledgerLetGo = 0;
     const revisionMoves: RevisionMoves = new Map();
-    // Each nested child's moves and skips span every parent segment of this run (#9435).
+    // Each nested child's moves and re-create evidence span every parent segment of this run (#9435).
     const nestedChildMoves = new Map<string, RevisionMoves>();
     const supersededHost: { supersededResources?: SupersededResourceRecord[] } = {};
     const orphanLogicalIds = new Set(options.orphan ?? []);
@@ -659,7 +658,6 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
         addRestoredMoves(revisionMoves, segment.restoredMoves);
-        addTainted(revisionMoves, segment.taintedLogicalIds);
         noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
@@ -693,175 +691,170 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
             },
           },
           () =>
-            withNestedRevertRun(
-              segment.runId,
-              (run) => {
-                nestedRun = run;
-                return withReplaySegmentStart(segment.timestamp, () =>
-                  inSegmentScope(segment, async () => {
-                    let failedOpFailures = 0;
-                    let failedOpWarnings = 0;
-                    let movedByFailedOps: string[] = [];
-                    let firstPassNewCopyOf: FailedOpReplayResult['newCopyOf'];
-                    const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
-                    // Captured before the replay below strips the failed ops.
-                    const failedForGuard = segment.failedOperations ?? [];
-                    const {
-                      now: failedToReplay,
-                      deferred: deferredReaders,
-                      late: lateRecreates,
-                      awaits,
-                    } = splitDeferredReaders(
-                      failedOpsToReplay(
-                        failedOps.replay,
-                        options.revertFailed === true,
-                        orphanLogicalIds
+            withNestedRevertRun({ runId: segment.runId, childMoves: nestedChildMoves }, (run) => {
+              nestedRun = run;
+              return withReplaySegmentStart(segment.timestamp, () =>
+                inSegmentScope(segment, async () => {
+                  let failedOpFailures = 0;
+                  let failedOpWarnings = 0;
+                  let movedByFailedOps: string[] = [];
+                  let firstPassNewCopyOf: FailedOpReplayResult['newCopyOf'];
+                  const failedOps = splitImportedOps(segment.failedOperations ?? [], segment);
+                  // Captured before the replay below strips the failed ops.
+                  const failedForGuard = segment.failedOperations ?? [];
+                  const {
+                    now: failedToReplay,
+                    deferred: deferredReaders,
+                    late: lateRecreates,
+                    awaits,
+                  } = splitDeferredReaders(
+                    failedOpsToReplay(
+                      failedOps.replay,
+                      options.revertFailed === true,
+                      orphanLogicalIds
+                    ),
+                    stateResources,
+                    completedOps
+                  );
+                  const journal: FailedOpsJournal = {
+                    segment,
+                    writable: () => !declinedRewrite,
+                    set: (ops) =>
+                      setup.stateBackend.setRollbackJournalFailedOperations(
+                        stackName,
+                        region,
+                        ops,
+                        ...((regeneratedSecretsSoFar().size === 0
+                          ? []
+                          : [undefined, regeneratedSecretsSoFar()]) as [
+                          undefined?,
+                          ReadonlySet<string>?,
+                        ])
                       ),
-                      stateResources,
-                      completedOps
-                    );
-                    const journal: FailedOpsJournal = {
-                      segment,
-                      writable: () => !declinedRewrite,
-                      set: (ops) =>
-                        setup.stateBackend.setRollbackJournalFailedOperations(
-                          stackName,
-                          region,
-                          ops,
-                          ...((regeneratedSecretsSoFar().size === 0
-                            ? []
-                            : [undefined, regeneratedSecretsSoFar()]) as [
-                            undefined?,
-                            ReadonlySet<string>?,
-                          ])
+                    logger,
+                    stackName,
+                    region,
+                  };
+                  const failedOpScope = {
+                    stateResources,
+                    stackName,
+                    ctx,
+                    printing: failedOpsPrinting,
+                    journal,
+                  };
+                  const failedOpOptions = {
+                    afterOp: saveAfterStep,
+                    isInterrupted: () => interrupted,
+                    ...cleanup,
+                    onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
+                    onRolledBackCreate: (create: RolledBackCreate) =>
+                      rolledBackCreates.push(create),
+                    inlinePolicyWriters,
+                    revisionMoves,
+                    ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
+                  };
+                  if (failedToReplay.length > 0) {
+                    const failedResult = await firstFailedOpPass(
+                      failedToReplay,
+                      failedOpScope,
+                      {
+                        ...failedOpOptions,
+                        // Known before any reversal: a revert naming one's old copy waits (#9401).
+                        unrestoredReplacements: orphanedReplacements(
+                          completedOps,
+                          stateResources,
+                          orphanLogicalIds
                         ),
-                      logger,
-                      stackName,
-                      region,
-                    };
-                    const failedOpScope = {
-                      stateResources,
-                      stackName,
-                      ctx,
-                      printing: failedOpsPrinting,
-                      journal,
-                    };
-                    const failedOpOptions = {
-                      afterOp: saveAfterStep,
-                      isInterrupted: () => interrupted,
-                      ...cleanup,
-                      onOrphan: (record: StackOrphanRecord) => mintedOrphans.push(record),
-                      onRolledBackCreate: (create: RolledBackCreate) =>
-                        rolledBackCreates.push(create),
-                      inlinePolicyWriters,
-                      revisionMoves,
-                      ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
-                    };
-                    if (failedToReplay.length > 0) {
-                      const failedResult = await firstFailedOpPass(
-                        failedToReplay,
-                        failedOpScope,
-                        {
-                          ...failedOpOptions,
-                          // Known before any reversal: a revert naming one's old copy waits (#9401).
-                          unrestoredReplacements: orphanedReplacements(
-                            completedOps,
-                            stateResources,
-                            orphanLogicalIds
-                          ),
-                        },
-                        completedOps.length === 0
-                      );
-                      movedByFailedOps = failedResult.movedUpstreams ?? [];
-                      firstPassNewCopyOf = failedResult.newCopyOf;
-                      failedOpFailures = failedResult.failures;
-                      failedOpWarnings = failedResult.warnings;
-                      for (const op of failedResult.remainingFailedOps) {
-                        if (isJournaledOrphan(op) && op.physicalIdRecoveredFromError === true) {
-                          failedOrphanIds.push(op.logicalId);
-                        }
-                      }
-
-                      await stripFailedOpsJournal(
-                        journal,
-                        remainingAfterFailedReplay(
-                          failedOps,
-                          failedToReplay,
-                          failedResult,
-                          completedOps
-                        )
-                      );
-                      if (failedResult.interrupted) {
-                        return {
-                          failures: failedOpFailures,
-                          warnings: failedOpWarnings,
-                          interrupted: true,
-                        };
+                      },
+                      completedOps.length === 0
+                    );
+                    movedByFailedOps = failedResult.movedUpstreams ?? [];
+                    firstPassNewCopyOf = failedResult.newCopyOf;
+                    failedOpFailures = failedResult.failures;
+                    failedOpWarnings = failedResult.warnings;
+                    for (const op of failedResult.remainingFailedOps) {
+                      if (isJournaledOrphan(op) && op.physicalIdRecoveredFromError === true) {
+                        failedOrphanIds.push(op.logicalId);
                       }
                     }
-                    const passes = laterFailedOpPasses(
-                      failedOpScope,
-                      { ...failedOpOptions, newCopyOf: firstPassNewCopyOf },
-                      completedOps.length > 0,
-                      (counts) => {
-                        failedOpFailures += counts.failures;
-                        failedOpWarnings += counts.warnings;
-                      }
+
+                    await stripFailedOpsJournal(
+                      journal,
+                      remainingAfterFailedReplay(
+                        failedOps,
+                        failedToReplay,
+                        failedResult,
+                        completedOps
+                      )
                     );
-                    const restoredAt = regeneratedRevision();
-                    const replayResult = await withPrintingSecrets(
-                      journaledOrphanPrintingBag(
-                        completedReplayEntries(completedOps),
-                        stateResources
-                      ),
-                      () =>
-                        replayRollback(completedOps, stateResources, stackName, ctx, {
-                          ...failedOpOptions,
-                          orphanLogicalIds,
-                          orphanedReaders: orphaned,
-                          failedOperations: failedForGuard,
-                          reversalUpstreams: movedByFailedOps,
-                          heldReaders: heldFromSweep(
-                            [...deferredReaders, ...lateRecreates],
-                            failedForGuard,
-                            stateResources
-                          ),
-                          ...(lateRecreates.length > 0 && {
-                            lateFailedOps: { ops: lateRecreates, run: passes.late, awaits },
-                          }),
-                        })
-                    );
-                    warnOfFailedReadersBehind(
-                      failedForGuard.filter(
-                        (op) => !deferredReaders.includes(op) && !lateRecreates.includes(op)
-                      ),
-                      stateResources,
-                      stackName,
-                      ctx,
-                      restoredAt
-                    );
-                    if (
-                      deferredReaders.length > 0 &&
-                      !replayResult.interrupted &&
-                      (await passes.deferred(deferredReaders, replayResult))
-                    ) {
+                    if (failedResult.interrupted) {
                       return {
-                        failures: replayResult.failures + failedOpFailures,
-                        warnings: replayResult.warnings + failedOpWarnings,
+                        failures: failedOpFailures,
+                        warnings: failedOpWarnings,
                         interrupted: true,
                       };
                     }
+                  }
+                  const passes = laterFailedOpPasses(
+                    failedOpScope,
+                    { ...failedOpOptions, newCopyOf: firstPassNewCopyOf },
+                    completedOps.length > 0,
+                    (counts) => {
+                      failedOpFailures += counts.failures;
+                      failedOpWarnings += counts.warnings;
+                    }
+                  );
+                  const restoredAt = regeneratedRevision();
+                  const replayResult = await withPrintingSecrets(
+                    journaledOrphanPrintingBag(
+                      completedReplayEntries(completedOps),
+                      stateResources
+                    ),
+                    () =>
+                      replayRollback(completedOps, stateResources, stackName, ctx, {
+                        ...failedOpOptions,
+                        orphanLogicalIds,
+                        orphanedReaders: orphaned,
+                        failedOperations: failedForGuard,
+                        reversalUpstreams: movedByFailedOps,
+                        heldReaders: heldFromSweep(
+                          [...deferredReaders, ...lateRecreates],
+                          failedForGuard,
+                          stateResources
+                        ),
+                        ...(lateRecreates.length > 0 && {
+                          lateFailedOps: { ops: lateRecreates, run: passes.late, awaits },
+                        }),
+                      })
+                  );
+                  warnOfFailedReadersBehind(
+                    failedForGuard.filter(
+                      (op) => !deferredReaders.includes(op) && !lateRecreates.includes(op)
+                    ),
+                    stateResources,
+                    stackName,
+                    ctx,
+                    restoredAt
+                  );
+                  if (
+                    deferredReaders.length > 0 &&
+                    !replayResult.interrupted &&
+                    (await passes.deferred(deferredReaders, replayResult))
+                  ) {
                     return {
                       failures: replayResult.failures + failedOpFailures,
                       warnings: replayResult.warnings + failedOpWarnings,
-                      interrupted: replayResult.interrupted,
+                      interrupted: true,
                     };
-                  })
-                );
-              },
-              true,
-              nestedChildMoves
-            )
+                  }
+                  return {
+                    failures: replayResult.failures + failedOpFailures,
+                    warnings: replayResult.warnings + failedOpWarnings,
+                    interrupted: replayResult.interrupted,
+                  };
+                })
+              );
+            })
         );
         if ((displacedUnsaved || (keyHolds.keepsKeys && !stateSaved)) && !result.interrupted) {
           result.failures++;

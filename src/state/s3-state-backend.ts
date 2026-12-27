@@ -823,17 +823,9 @@ export class S3StateBackend {
     stack: string,
     region: string,
     moves?: RestoredMoves,
-    regeneratedSecrets?: Iterable<string>,
-    taintedLogicalIds?: Iterable<string>
+    regeneratedSecrets?: Iterable<string>
   ): Promise<number> {
-    return popRollbackJournalSegment.call(
-      this,
-      stack,
-      region,
-      moves,
-      regeneratedSecrets,
-      taintedLogicalIds
-    );
+    return popRollbackJournalSegment.call(this, stack, region, moves, regeneratedSecrets);
   }
 
   markRollbackJournalSuperseded(
@@ -856,10 +848,9 @@ export class S3StateBackend {
   dropRollbackJournalSegments(
     stackName: string,
     region: string,
-    drop: (segment: RollbackJournalSegment) => boolean,
-    taintedLogicalIds?: readonly string[]
+    drop: (segment: RollbackJournalSegment) => boolean
   ): Promise<number> {
-    return dropRollbackJournalSegments.call(this, stackName, region, drop, taintedLogicalIds);
+    return dropRollbackJournalSegments.call(this, stackName, region, drop);
   }
 
   deleteRollbackJournal(

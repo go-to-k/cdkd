@@ -2810,26 +2810,6 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     expect(body.segments[0].regeneratedSecrets).toEqual(['s']);
   });
 
-  // go-to-k/cdkd#9435: the replay's skips ride the pop onto the older segment, as moves do.
-  it('popRollbackJournalSegment carries the tainted logical ids onto the older segment', async () => {
-    const two = {
-      journalVersion: 1,
-      stackName: 'S',
-      region: 'us-east-1',
-      segments: [
-        { ...segment('interrupted'), taintedLogicalIds: ['A'] },
-        { ...segment('no-rollback-failure'), taintedLogicalIds: ['B'] },
-      ],
-    };
-    s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
-    s3Client.send.mockResolvedValueOnce({}); // put
-    await backend.popRollbackJournalSegment('S', 'us-east-1', undefined, [], ['C']);
-    const put = s3Client.send.mock.calls
-      .map((c: unknown[]) => c[0])
-      .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
-    expect(JSON.parse(put.input.Body as string).segments[0].taintedLogicalIds).toEqual(['A', 'B', 'C']);
-  });
-
   // go-to-k/cdkd#4584: `cdkd destroy` strips the journaled orphans it settled
   // from whichever segment holds them.
   describe('dropRollbackJournalFailedOperations (go-to-k/cdkd#4584)', () => {
@@ -3364,23 +3344,6 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
         .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
       expect(put.input.Key).toBe(journalKey);
       expect(JSON.parse(put.input.Body as string).segments.map((s: { runId: string }) => s.runId)).toEqual(['b']);
-    });
-
-    // go-to-k/cdkd#9435: a dropped segment's carried skips go onto the older kept one.
-    it("carries a dropped segment's tainted logical ids onto the older kept one", async () => {
-      const two = {
-        journalVersion: 1,
-        stackName: 'S',
-        region: 'us-east-1',
-        segments: [byRun('b'), { ...byRun('a'), taintedLogicalIds: ['T'] }],
-      };
-      s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
-      s3Client.send.mockResolvedValueOnce({}); // put
-      await backend.dropRollbackJournalSegments('S', 'us-east-1', (s) => s.runId === 'a');
-      const put = s3Client.send.mock.calls
-        .map((c: unknown[]) => c[0])
-        .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
-      expect(JSON.parse(put.input.Body as string).segments[0].taintedLogicalIds).toEqual(['T']);
     });
 
     it('deletes the journal when every segment is dropped', async () => {

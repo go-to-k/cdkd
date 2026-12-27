@@ -981,22 +981,6 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     );
   });
 
-  // go-to-k/cdkd#9435: the skips a newer segment carried onto this one.
-  it('round-trips taintedLogicalIds and refuses a malformed one without echoing it', () => {
-    const taintedLogicalIds = ['T'];
-    expect(parseRollbackJournal(body({ taintedLogicalIds }), 'S').segments[0]).toMatchObject({
-      taintedLogicalIds,
-    });
-    let message = '';
-    try {
-      parseRollbackJournal(body({ taintedLogicalIds: ['T', { secret: 'leaked-value-9435' }] }), 'S');
-    } catch (error) {
-      message = (error as Error).message;
-    }
-    expect(message).toMatch(/segments\[0\]\.taintedLogicalIds must be an array of strings/);
-    expect(message).not.toContain('leaked-value-9435');
-  });
-
   // go-to-k/cdkd#4402: the ids a removed newer segment superseded.
   it('round-trips supersededLogicalIds', () => {
     expect(
