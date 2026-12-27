@@ -1,7 +1,7 @@
 import type { S3StateBackend } from '../../state/s3-state-backend.js';
 import type { LockManager } from '../../state/lock-manager.js';
 import { nestedRecordParts } from '../../state/nested-stack-name.js';
-import { isMarkedChildRow, withChildRecordChanged } from '../../state/nested-child-record.js';
+import { hasCommandMark, withChildRecordChanged } from '../../state/nested-child-record.js';
 import { NESTED_STACK_TYPE } from '../../provisioning/providers/nested-stack/shared.js';
 import { defineOwnKey, hasOwnKey } from '../../utils/own-keys.js';
 
@@ -62,7 +62,7 @@ async function markRow(
   if (!hasOwnKey(resources, logicalId)) return false;
   const row = resources[logicalId];
   if (row?.resourceType !== NESTED_STACK_TYPE || typeof row.properties !== 'object') return false;
-  if (isMarkedChildRow(row)) return true;
+  if (hasCommandMark(row)) return true;
   const { skippedOutputs: _dropped, ...carried } = loaded.state;
   const marked = { ...resources };
   defineOwnKey(marked, logicalId, withChildRecordChanged(row));

@@ -13,7 +13,7 @@ vi.mock('../../../src/cli/commands/drift/revert-verify.js', () => ({
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
 const logLines = vi.hoisted(() => [] as string[]);
-const stacks = ['P', 'P~C'];
+const stacks = ['P', 'P~C', 'Q'];
 let held = false;
 const parentHeld = (): boolean => held;
 const saves = (): string[] => mockSaveState.mock.calls.map(([name]) => String(name));
@@ -60,7 +60,8 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
 }));
 vi.mock('../../../src/state/lock-manager.js', () => ({
   LockManager: vi.fn(() => ({
-    acquireLock: async (name: string) => !(name === 'P' && parentHeld() && saves().includes('P~C')),
+    acquireLock: async (name: string) =>
+      name !== 'Q' && !(name === 'P' && parentHeld() && saves().includes('P~C')),
     getLockInfo: vi.fn(async () => null),
     releaseLock: vi.fn(async () => undefined),
   })),
@@ -122,6 +123,7 @@ describe("drift --revert of a nested stack's resource", () => {
     }) as never);
     stored.clear();
     stored.set('P', recordOf('P', { C: row('AWS::CloudFormation::Stack', { TemplateURL: 'u' }) }));
+    stored.set('Q', recordOf('Q', { S: row(TYPE, { DeliveryStreamType: 'DirectPut' }) }));
     stored.set('P~C', recordOf('P~C', { S: row(TYPE, { DeliveryStreamType: 'DirectPut' }) }));
     mockGetState.mockImplementation(async (name) => ({
       state: structuredClone(stored.get(name)!),
@@ -142,10 +144,10 @@ describe("drift --revert of a nested stack's resource", () => {
     }));
   });
   afterEach(() => exitSpy.mockRestore());
-  const revert = async (): Promise<void> => {
+  const revert = async (...more: string[]): Promise<void> => {
     const cmd = createDriftCommand();
     cmd.exitOverride();
-    const args = ['P', '--state-bucket', 'b', '--region', 'us-east-1', '--revert', '--yes'];
+    const args = ['P', ...more, '--state-bucket', 'b', '--region', 'us-east-1', '--revert', '--yes'];
     await cmd.parseAsync(args, { from: 'user' }).catch(() => undefined);
   };
   const child = (): Record<string, unknown> => stored.get('P')!.resources['C']!.properties;
@@ -155,6 +157,12 @@ describe("drift --revert of a nested stack's resource", () => {
     expect(stored.get('P~C')!.resources['S']!.unsettledProperties).toEqual(['DeliveryStreamType']);
     expect(child()).toEqual({ TemplateURL: 'u', 'cdkd:ChildRecordChanged': true });
     expect(saves().at(-1)).toBe('P');
+  });
+
+  it('marks the row although a later stack is locked', async () => {
+    await revert('Q');
+    expect(saves()).toEqual(['P~C', 'P']);
+    expect(child()).toEqual({ TemplateURL: 'u', 'cdkd:ChildRecordChanged': true });
   });
 
   it('leaves the parent alone when the revert left nothing to send', async () => {

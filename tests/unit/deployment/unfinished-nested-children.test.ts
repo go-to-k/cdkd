@@ -489,8 +489,8 @@ describe('an unfinished nested stack that reads a value cdkd stores masked', () 
   });
 });
 
-it("a rollback that reverts the failed nested update keeps a command's mark", async () => {
-  await failPartway({ failure: 'update', depth: 1, through: 'template' });
+it.each(['update', 'update applied'] as const)("a rollback that reverts a failed nested %s keeps a command's mark", async (failure) => {
+  await failPartway({ failure, depth: 1, through: 'template' });
   await markNestedRowsForNextDeploy(`${PARENT}~Child`, 'us-east-1', {
     stateBackend: world.backend,
     lockManager: { acquireLock: async () => true, releaseLock: async () => undefined },

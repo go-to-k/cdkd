@@ -176,6 +176,23 @@ describe('a rollback that leaves a key to be sent again below the row', () => {
     expect(sentIds(w)).toEqual(['update U']);
     expect(marked(w, 'R', 'C')).toBe(false);
   });
+  it('a child record that cannot be read after the failure runs the child once more', async () => {
+    const w = new World();
+    const template = SHAPES['child']!.build(w);
+    expect(await w.deploy(template)).toBeUndefined();
+    const get = w.states.get.bind(w.states);
+    const broken = vi.spyOn(w.states, 'get').mockImplementation((name) => {
+      if (name === 'R~C' && w.sent.length > 0) throw new Error('unreadable');
+      return get(name);
+    });
+    w.failing.add('U');
+    const moved = { Resources: { C: w.nested({ Resources: { U: topic('u2'), V: topic('v') } }) } };
+    expect(await w.deploy(moved, run('run-1'))).toBeInstanceOf(Error);
+    broken.mockRestore();
+    expect(marked(w, 'R', 'C')).toBe(true);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(marked(w, 'R', 'C')).toBe(false);
+  });
   it('a run that leaves the key to be sent once more marks the row once more', async () => {
     const w = new World();
     const template = SHAPES['grandchild']!.build(w);

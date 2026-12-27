@@ -91,7 +91,21 @@ import {
   revertCommandLine,
 } from './plan.js';
 
-export async function runRevert(
+type RevertArgs = Parameters<typeof revertReports> extends [unknown, ...infer Rest] ? Rest : never;
+
+export async function runRevert(...args: RevertArgs): Promise<false | void> {
+  const [, , stateBackend, stateConfig, awsClients] = args;
+  const leftToDeploy: StackDriftReport[] = [];
+  try {
+    return await revertReports(leftToDeploy, ...args);
+  } finally {
+    // A later stack's lock ends the run with an error; the earlier ones are saved.
+    await markRevertedChildren(leftToDeploy, stateBackend, stateConfig, awsClients);
+  }
+}
+
+async function revertReports(
+  leftToDeploy: StackDriftReport[],
   reports: StackDriftReport[],
   // Writes must use the stack's own region: an upsert in the wrong region creates an untracked
   // twin.
@@ -116,7 +130,6 @@ export async function runRevert(
     statePrefix: stateConfig.prefix,
   };
 
-  const leftToDeploy: StackDriftReport[] = [];
   // Look up write-only names once, so the confirmed plan and the update read the same names.
   const unappliedRefusals = await refuseUnappliedMarkChanges(reports, regionScope);
   const writeOnlyResend = new Map<DriftedOutcome, readonly string[]>();
@@ -793,15 +806,15 @@ const revertLockOwner = (): string =>
   `${process.env['USER'] || 'unknown'}@${process.env['HOSTNAME'] || 'host'}:${process.pid}`;
 
 async function markRevertedChildren(
-  saved: readonly StackDriftReport[],
+  leftToDeploy: StackDriftReport[],
   stateBackend: S3StateBackend,
   stateConfig: { bucket: string; prefix: string },
   awsClients: AwsClients
 ): Promise<void> {
-  if (saved.length === 0) return;
+  if (leftToDeploy.length === 0) return;
   const logger = getLogger();
   const lockManager = new LockManager(awsClients.s3, stateConfig);
-  for (const { stackName, region } of saved) {
+  for (const { stackName, region } of leftToDeploy.splice(0)) {
     let failure: string | undefined;
     try {
       const { lockedBy } = await markNestedRowsForNextDeploy(stackName, region, {

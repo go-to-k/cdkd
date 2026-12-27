@@ -18,7 +18,7 @@ export function withChildRecordChanged(
   row: ResourceState,
   mark: ChildRecordMark = true
 ): ResourceState {
-  if (row.properties?.[CHILD_RECORD_CHANGED_KEY] === true) return row;
+  if (hasCommandMark(row)) return row;
   return {
     ...row,
     properties: carryRedactionMarks(row.properties, {
@@ -39,9 +39,12 @@ export function withoutChildRecordMark<T extends Record<string, unknown> | undef
  * `unsettled` one is judged again from the child's record.
  */
 export function keepingCommandMark(live: ResourceState, restored: ResourceState): ResourceState {
-  return live.properties?.[CHILD_RECORD_CHANGED_KEY] === true
-    ? withChildRecordChanged(restored)
-    : restored;
+  return hasCommandMark(live) ? withChildRecordChanged(restored) : restored;
+}
+
+/** Whether a command's mark is there: an `unsettled` one is dropped with what it stands for. */
+export function hasCommandMark(row: Pick<ResourceState, 'properties'>): boolean {
+  return row.properties?.[CHILD_RECORD_CHANGED_KEY] === true;
 }
 
 export function isMarkedChildRow(row: Pick<ResourceState, 'properties'>): boolean {

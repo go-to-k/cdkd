@@ -21,6 +21,6 @@ export async function markRowOfUnsettledChild(
   const unsent = await engine.stateBackend
     .getState(nestedChildStackName(stackName, logicalId), engine.stackRegion, { readOnly: true })
     .then((child) => recordHoldsUnsentWork(child?.state))
-    .catch(() => false);
+    .catch(() => true);
   if (unsent) resources[logicalId] = withChildRecordChanged(row, 'unsettled');
 }

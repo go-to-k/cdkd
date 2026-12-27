@@ -799,8 +799,11 @@ describe('a row the check cannot force', () => {
     });
     await expect(w.deploy(own)).resolves.toBeInstanceOf(Error);
     broken.mockRestore();
-    states.delete('R~C');
-    expect(await ranBelow(() => w.deploy(own))).toEqual([]);
+    const gone = new World();
+    const same = template(gone);
+    expect(await gone.deploy(same)).toBeUndefined();
+    gone.states.delete('R~C');
+    expect(await ranBelow(() => gone.deploy(same))).toEqual([]);
   });
 });
 
