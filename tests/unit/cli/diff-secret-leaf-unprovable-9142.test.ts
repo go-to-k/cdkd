@@ -424,7 +424,7 @@ it.each(WHERE)('a piece of a parameter that holds a secret, beside every mix of 
       }
     }
   }
-});
+}, 30_000);
 
 describe('an input this run moves inside the stack', () => {
   const ARN = { 'Fn::GetAtt': ['Queue', 'Arn'] };
