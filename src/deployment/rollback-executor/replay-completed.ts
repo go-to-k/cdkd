@@ -294,7 +294,7 @@ export async function replayRollbackUnbound(
       ([step, deps]) => [step.op.logicalId, deps]
     )
   );
-  const newCopies = replacementNewCopies(operations, stateResources, orphanLogicalIds);
+  const newCopies = replacementNewCopies(operations, stateResources, orphanLogicalIds, movedView);
   const usedByFailedRevert = (target: CompletedOperation): boolean =>
     failedReadersOf(target).length > 0 || settledReadersOf(target).length > 0;
   /** The kept rotated keys an IAM user `target` creates or replaces owns, with the user noted. */
