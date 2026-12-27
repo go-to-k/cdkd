@@ -3068,9 +3068,11 @@ and names in `acceptedCreateOnlyDrops`. That name is what lets a later deploy
 without the flag refuse the replacement instead of reporting no change
 ([`CREATE_ONLY_DROP_NEEDS_REPLACEMENT`](cli-deploy-safety-recreate.md#create-only-drop-needs-replacement)).
 Two keys are never sent. A nested stack's `AWS::CloudFormation::Stack` row
-carries `cdkd:ChildRecordChanged` after `cdkd state orphan --resource`,
-`cdkd drift --revert` or a rollback changed the child's own record, so the next
-`cdkd deploy` runs that child, and the record of that run drops it. The row
+carries `cdkd:ChildRecordChanged` while the child's own record holds work the
+row does not show, so the next `cdkd deploy` runs that child: `true` after
+`cdkd state orphan --resource` or `cdkd drift --revert`, `"unsettled"` after a
+deploy or rollback left a value AWS did not take. `cdkd diff` never lists the
+key as a property change. The row
 carries `cdkd:PendingChildDeletes` while its child stack (or one below it)
 still holds a DELETE cdkd skipped, so the next `cdkd deploy` re-runs that
 child and re-attempts the delete; it disappears once the delete lands. `observedProperties` records what AWS actually has — captured

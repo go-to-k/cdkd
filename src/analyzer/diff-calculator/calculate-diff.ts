@@ -216,9 +216,15 @@ export async function calculateDiff(
       const incomplete = new Set<string>();
       const unmovedKeys = unmovedMaskedTextKeys(currentResource, rawDesiredProps);
       const recordedForCompare = (
-        await convertScalars(desiredResource.Type, withoutChildRecordMark(currentResource.properties), {
-          ...(scalarConversion?.secretCorpora && { secretCorpora: scalarConversion.secretCorpora }),
-        })
+        await convertScalars(
+          desiredResource.Type,
+          withoutChildRecordMark(currentResource.properties),
+          {
+            ...(scalarConversion?.secretCorpora && {
+              secretCorpora: scalarConversion.secretCorpora,
+            }),
+          }
+        )
       ).properties;
       const sdkRouted = currentResource.provisionedBy !== 'cc-api';
       const sidesOf = async (resolvedProps: Record<string, unknown>) => {

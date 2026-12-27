@@ -1,6 +1,6 @@
 import { UPDATABLE_IDENTIFIER_FIELDS } from '../../provisioning/cloud-control/moved-identifier.js';
 import type { ResourceState } from '../../types/state.js';
-import { withChildRecordChanged } from '../../state/nested-child-record.js';
+import { keepingCommandMark, withChildRecordChanged } from '../../state/nested-child-record.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import type {
   ResourceCreateResult,
@@ -493,11 +493,9 @@ export async function preflightWithRollbackRetry(
  * exists.
  */
 export function restoredOnUpdatedId(prev: ResourceState, current: ResourceState): ResourceState {
-  return prev.physicalId === current.physicalId
-    ? prev
-    : {
-        ...prev,
-        physicalId: current.physicalId,
-        attributes: current.attributes ?? {},
-      };
+  const restored =
+    prev.physicalId === current.physicalId
+      ? prev
+      : { ...prev, physicalId: current.physicalId, attributes: current.attributes ?? {} };
+  return keepingCommandMark(current, restored);
 }

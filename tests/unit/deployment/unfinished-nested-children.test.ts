@@ -59,6 +59,8 @@ import {
   dropHandledChildFailedOps,
   nestedChildFailedOps,
 } from '../../../src/deployment/nested-child-failed-ops.js';
+import { markNestedRowsForNextDeploy } from '../../../src/cli/commands/nested-child-record-mark.js';
+import { isMarkedChildRow } from '../../../src/state/nested-child-record.js';
 import { unfinishedNestedChildren } from '../../../src/deployment/unfinished-nested-children.js';
 import {
   noteRegeneratedSecrets,
@@ -485,6 +487,40 @@ describe('an unfinished nested stack that reads a value cdkd stores masked', () 
     expect(live()).toEqual({ '/a': 'three', '/x': 'one', '/s': 'third' });
     expect(printed.join('\n')).not.toContain('hidden-');
   });
+});
+
+it("a rollback that reverts the failed nested update keeps a command's mark", async () => {
+  await failPartway({ failure: 'update', depth: 1, through: 'template' });
+  await markNestedRowsForNextDeploy(`${PARENT}~Child`, 'us-east-1', {
+    stateBackend: world.backend,
+    lockManager: { acquireLock: async () => true, releaseLock: async () => undefined },
+    owner: 'me',
+    operation: 'test',
+  });
+  await rollback({ revertFailed: true });
+  expect(live()).toEqual({ '/a': 'one', '/x': 'one' });
+  const row = (await world.backend.getState(PARENT, 'us-east-1'))!.state.resources['Child']!;
+  expect(row.properties!['cdkd:ChildRecordChanged']).toBe(true);
+});
+
+it("a row marked for a change of its child's record does not stop a deploy that reads a masked value", async () => {
+  const shape: Shape = { depth: 1, through: 'template', value: 'one', x: 'one', secret: 'first' };
+  await world.deploy(shape);
+  const marked = async (): Promise<boolean> =>
+    isMarkedChildRow((await world.backend.getState(PARENT, 'us-east-1'))!.state.resources['Child']!);
+  await markNestedRowsForNextDeploy(`${PARENT}~Child`, 'us-east-1', {
+    stateBackend: world.backend,
+    lockManager: { acquireLock: async () => true, releaseLock: async () => undefined },
+    owner: 'me',
+    operation: 'test',
+  });
+  printed.length = 0;
+  await world.deploy(shape);
+  expect(printed.join('\n')).toContain('or its own record changed since, and this deploy does not run it');
+  expect(await marked()).toBe(true);
+  await world.deploy({ ...shape, value: 'two', secret: 'second' });
+  expect(live()).toEqual({ '/a': 'two', '/x': 'one', '/s': 'second' });
+  expect(await marked()).toBe(false);
 });
 
 it('diff says nothing about an unfinished nested stack the deploy deletes for its Condition', async () => {

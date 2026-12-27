@@ -4420,6 +4420,7 @@
         "nested-stack-3level",
         "nested-stack-deep",
         "nested-stack-replace-guard",
+        "nested-stack-rollback",
         "nested-stack-secret",
         "nested-stack-transform",
         "network-firewall-keep-nat-gateways",

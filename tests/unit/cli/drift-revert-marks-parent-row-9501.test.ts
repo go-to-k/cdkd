@@ -157,6 +157,20 @@ describe("drift --revert of a nested stack's resource", () => {
     expect(saves().at(-1)).toBe('P');
   });
 
+  it('leaves the parent alone when the revert left nothing to send', async () => {
+    let live = 'KinesisStreamAsSource';
+    mockGetProvider.mockImplementation(() => ({
+      readCurrentState: async () => ({ DeliveryStreamType: live }),
+      update: async () => {
+        live = 'DirectPut';
+        return { physicalId: 'x', wasReplaced: false, attributes: { Arn: 'new' } };
+      },
+    }));
+    await revert();
+    expect(live).toBe('DirectPut');
+    expect(saves()).not.toContain('P');
+  });
+
   it('says so when another run holds the parent, and leaves its record alone', async () => {
     held = true;
     await revert();

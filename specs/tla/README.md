@@ -332,7 +332,7 @@ the model changed so that an invariant that held on main no longer does.
 | `unfinished-child/UC-plain-prefix` | `RefuseLeft = FALSE` (main before #9311: a plain `cdkd rollback` was refused only over completed operations of the child) | SuccessIsDeployed | **violated: #9311**, pre-fix witness |
 | `unfinished-child/UC-clean-prefix` | `IgnoreClean = FALSE` (#9311's first rule: any failed update in the child's journal made it unfinished) | RevertedIsFinished | **violated**, design witness |
 | `unfinished-child/UC-strip-prefix` | `Strip = FALSE` (#9311's first revert: the reverted operation stayed in the child's journal) | KeepsLaterChange | **violated**, design witness |
-| `unfinished-child/UC-mark-prefix` | `Mark = FALSE` (main before #9501: a `cdkd drift --revert` that stopped partway in a nested stack left nothing in the parent's row) | SuccessIsDeployed | **violated: #9501**, pre-fix witness |
+| `unfinished-child/UC-mark-prefix` | `Mark = FALSE` (main before #9501: a `cdkd drift --revert`, or the nested stack's own rollback, that left a value AWS did not take showed nothing in the parent's row) | SuccessIsDeployed | **violated: #9501**, pre-fix witness |
 | `unsent-update/U` | `MarkUnsent`, `FirstOnly`, `ProveDelete` TRUE (main) | RecordTruthful, RevertRestores, NeverSilent | holds (CI) — #9195 fixed |
 | `unsent-update/U-prefix` | `MarkUnsent = FALSE` (main before #9195: the attempted value is read as deployed) | RecordTruthful | **violated: #9195**, pre-fix witness |
 | `unsent-update/U-refused-prefix` | as U-prefix (the provider refuses the revert every time) | RevertRestores | **violated: #9195**, pre-fix witness |

@@ -110,11 +110,7 @@ export async function create(
     const pendingRecord =
       context?.replayingState === true
         ? undefined
-        : recordWithChildLeftovers(
-            properties,
-            pendingChildDeletes,
-            childOutputs.holdsUnsentWork
-          );
+        : recordWithChildLeftovers(properties, pendingChildDeletes, childOutputs.holdsUnsentWork);
 
     return {
       physicalId,

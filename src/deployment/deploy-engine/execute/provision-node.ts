@@ -337,7 +337,7 @@ export async function provisionCreateUpdateNode(
     if (attemptedGeneration !== undefined && heldNow !== undefined) {
       newResources[logicalId] = withNameGenerationReached(heldNow, logicalId, attemptedGeneration);
     }
-    if (change.changeType === 'UPDATE' && !refused) {
+    if (change.changeType === 'UPDATE') {
       await markRowOfUnsettledChild(engine, newResources, stackName, logicalId);
     }
     let replacementOrphanOp: FailedOperation | undefined;

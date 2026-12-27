@@ -109,7 +109,6 @@ import {
   withUnsettledProperties,
   owedDeleteContext,
 } from '../../state/unsettled-properties.js';
-import { keepingCommandMark } from '../../state/nested-child-record.js';
 import { namesToConfirm } from '../confirmed-lists.js';
 import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { withForwardRemovals } from './forward-removals.js';
@@ -822,7 +821,7 @@ export async function replayFailedOperationsUnbound(
                 await withRefreshedObservedBaseline(
                   withRegeneratedVersions(
                     recordAfterRollbackUpdate(
-                      keepingCommandMark(current, restoredOnUpdatedId(prev, current)),
+                      restoredOnUpdatedId(prev, current),
                       revertFailedResult,
                       warnIdentity,
                       { held: op.previousState!, sent: desiredProps }

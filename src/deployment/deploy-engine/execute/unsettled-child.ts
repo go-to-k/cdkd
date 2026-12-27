@@ -1,6 +1,9 @@
 import type { DeployEngine } from '../../deploy-engine.js';
 import { nestedChildStackName } from '../../nested-child-journal.js';
-import { recordHoldsUnsentWork, withChildRecordChanged } from '../../../state/nested-child-record.js';
+import {
+  recordHoldsUnsentWork,
+  withChildRecordChanged,
+} from '../../../state/nested-child-record.js';
 import type { ResourceState } from '../../../types/state.js';
 
 /**
@@ -18,6 +21,6 @@ export async function markRowOfUnsettledChild(
   const unsent = await engine.stateBackend
     .getState(nestedChildStackName(stackName, logicalId), engine.stackRegion, { readOnly: true })
     .then((child) => recordHoldsUnsentWork(child?.state))
-    .catch(() => true);
+    .catch(() => false);
   if (unsent) resources[logicalId] = withChildRecordChanged(row, 'unsettled');
 }

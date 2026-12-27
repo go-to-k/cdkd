@@ -19,7 +19,8 @@ vi.mock('@aws-sdk/client-ssm', async (actual) =>
 vi.mock('p-limit', () => ({ default: vi.fn(() => <T>(fn: () => T) => fn()) }));
 
 import { markNestedRowsForNextDeploy } from '../../../src/cli/commands/nested-child-record-mark.js';
-import { CHILD_RECORD_CHANGED_KEY } from '../../../src/state/nested-child-record.js';
+import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan/classify.js';
+import { CHILD_RECORD_CHANGED_KEY as KEY } from '../../../src/state/nested-child-record.js';
 import { resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
@@ -35,7 +36,7 @@ const sentIds = (w: World): string[] => w.sent.map(({ op, id }) => `${op} ${id}`
 const recordOf = (w: World, stack: string, id: string): Bag =>
   w.states.get(stack)!.resources[id] as never as Bag;
 const marked = (w: World, stack: string, id: string): boolean =>
-  Object.hasOwn(recordOf(w, stack, id)['properties'] as Bag, CHILD_RECORD_CHANGED_KEY);
+  Object.hasOwn(recordOf(w, stack, id)['properties'] as Bag, KEY);
 const run = (runId: string): Bag => ({
   eventRecorder: { runId, record: () => undefined, flush: async () => undefined },
 });
@@ -136,7 +137,7 @@ describe('marking the rows', () => {
     const w = await deployed();
     const lock = locks('R');
     expect(await mark(w, 'R~C~D', lock)).toEqual({ lockedBy: 'R' });
-    expect(marked(w, 'R', 'C')).toBe(false);
+    expect(marked(w, 'R', 'C') || marked(w, 'R~C', 'D')).toBe(false);
     expect(lock.released).toEqual(['R~C']);
   });
   it('writes nothing for a root stack, a parent with no record, or a row that is no nested stack', async () => {
@@ -151,18 +152,48 @@ describe('marking the rows', () => {
 });
 
 describe('a rollback that leaves a key to be sent again below the row', () => {
-  it("after the child's own rollback, the next deploy sends it", async () => {
+  it.each(['R~C', 'R~C~D'])('after the own rollback of %s, the next deploy sends it', async (stack) => {
     const w = new World();
-    const template = (u: string): Bag => ({
-      Resources: { C: w.nested({ Resources: { U: topic(u) } }) },
-    });
+    const template = (u: string): Bag => {
+      const holder = { Resources: { U: topic(u) } };
+      const child = stack === 'R~C' ? holder : { Resources: { D: w.nested(holder) } };
+      return { Resources: { C: w.nested(child) } };
+    };
     expect(await w.deploy(template('u'))).toBeUndefined();
+    const save = w.backend.saveState;
+    const spy = vi.spyOn(w.backend, 'saveState').mockImplementation(async (name, region, state) => {
+      const etag = await save(name, region, state);
+      if (name === stack) recordOf(w, stack, 'U')['unsettledProperties'] = ['DisplayName'];
+      return etag;
+    });
     w.acceptedThenFailing.add('U');
     expect(await w.deploy(template('u2'), run('run-1'))).toBeInstanceOf(Error);
-    recordOf(w, 'R~C', 'U')['unsettledProperties'] = ['DisplayName'];
-    expect((await w.diff(template('u'))).changed).toContain('R/C');
+    spy.mockImplementation(save);
+    expect(recordOf(w, 'R', 'C')['properties']).toMatchObject({ [KEY]: 'unsettled' });
+    // `cdkd rollback` of the parent drops the journal that names the failure.
+    w.journals.clear();
     expect(await w.deploy(template('u'), run('run-2'))).toBeUndefined();
     expect(sentIds(w)).toEqual(['update U']);
+    expect(marked(w, 'R', 'C')).toBe(false);
+  });
+  it('a run that leaves the key to be sent once more marks the row once more', async () => {
+    const w = new World();
+    const template = SHAPES['grandchild']!.build(w);
+    expect(await w.deploy(template)).toBeUndefined();
+    CHANGES['a key marked to be sent again']!.change(w, 'R~C~D');
+    await mark(w, 'R~C~D');
+    const save = w.backend.saveState;
+    const spy = vi.spyOn(w.backend, 'saveState').mockImplementation(async (name, region, state) => {
+      const etag = await save(name, region, state);
+      if (name === 'R~C~D') recordOf(w, name, 'U')['unsettledProperties'] = ['DisplayName'];
+      return etag;
+    });
+    expect(await w.deploy(template)).toBeUndefined();
+    spy.mockImplementation(save);
+    expect(marked(w, 'R', 'C') && marked(w, 'R~C', 'D')).toBe(true);
+    expect(await w.deploy(template)).toBeUndefined();
+    expect(sentIds(w)).toEqual(['update U']);
+    expect(marked(w, 'R', 'C') || marked(w, 'R~C', 'D')).toBe(false);
   });
   it.each([
     ['R~C', true],
@@ -195,5 +226,63 @@ describe('a rollback that leaves a key to be sent again below the row', () => {
     if (stack === 'R~C~D') expect(marked(w, 'R~C', 'D')).toBe(true);
     expect(await w.deploy(template('u', 'z'), run('run-2'))).toBeUndefined();
     expect(sentIds(w)).toEqual(left ? ['update U'] : []);
+  });
+});
+
+describe("a rollback of the parent keeps a command's mark", () => {
+  const template = (w: World, u: string, z: string): Bag => ({
+    Resources: {
+      C: w.nested({ Resources: { U: topic(u), V: topic('v') } }),
+      Z: topic(z, { DependsOn: 'C' }),
+    },
+  });
+  it.each(['u', 'u2'])('the failed deploy created the dropped resource (U: %s)', async (u) => {
+    const w = new World();
+    expect(await w.deploy(template(w, 'u', 'z'))).toBeUndefined();
+    delete w.states.get('R~C')!.resources['V'];
+    await mark(w, 'R~C');
+    w.failing.add('Z');
+    expect(await w.deploy(template(w, u, 'z2'), run('run-1'))).toBeInstanceOf(Error);
+    expect(w.states.get('R~C')!.resources['V']).toBeUndefined();
+    expect(recordOf(w, 'R', 'C')['properties']).toMatchObject({ [KEY]: true });
+    expect(await w.deploy(template(w, 'u', 'z'), run('run-2'))).toBeUndefined();
+    expect(sentIds(w)).toEqual(['create V']);
+    expect(marked(w, 'R', 'C')).toBe(false);
+  });
+  const row = (properties: Bag): Bag => ({
+    physicalId: 'c',
+    resourceType: 'AWS::CloudFormation::Stack',
+    properties,
+    attributes: {},
+    dependencies: [],
+  });
+  it.each([
+    ['only the child moved, and it was marked again', { p: 1 }, 'revert'],
+    ['the row moved too', { p: 2 }, 'revert'],
+  ])('%s: the child is reverted', (_name, now, verdict) => {
+    const op = {
+      logicalId: 'C',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::CloudFormation::Stack',
+      physicalId: 'c',
+      wasReplaced: false,
+      previousState: row({ p: 1, [KEY]: true }),
+      properties: now,
+    };
+    const resources = { C: row({ ...now, [KEY]: true }) };
+    expect(classifyRollbackOp(op as never, resources as never, new Set())).toBe(verdict);
+  });
+  it('a row already put back is not reverted again for its mark', () => {
+    const op = {
+      logicalId: 'C',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::CloudFormation::Stack',
+      physicalId: 'c',
+      wasReplaced: false,
+      previousState: row({ p: 1 }),
+      properties: { p: 2 },
+    };
+    const resources = { C: row({ p: 1, [KEY]: true }) };
+    expect(classifyRollbackOp(op as never, resources as never, new Set())).toBe('skip-already-done');
   });
 });
