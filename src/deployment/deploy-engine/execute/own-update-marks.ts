@@ -39,8 +39,8 @@ function withFlags(op: FailedOperation, flags: RunFlags): FailedOperation {
 }
 
 /**
- * SDK route only: a provider marks before it sends and never deletes the resource it updates, so a
- * missing one was deleted outside cdkd. A Cloud Control handler may have deleted it itself.
+ * SDK route only, no delete reported: a provider marks before it sends and deletes nothing else, so
+ * a missing resource was deleted outside cdkd. A Cloud Control handler may have deleted it itself.
  */
 export async function dropMarksOfMissingResource(
   engine: Pick<

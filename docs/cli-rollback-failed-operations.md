@@ -71,8 +71,10 @@ deploy, then restore it and deploy again. A read that fails, or a type with no
 read, keeps the entry. A resource whose failed Cloud Control update left
 properties unsettled is not treated this way: that update reached AWS and did
 not finish, so its handler removed the resource, and the rollback creates it
-again from its recorded properties. An SDK provider's update never removes its
-resource, so a missing one was deleted outside cdkd. Properties an earlier
+again from its recorded properties. An SDK provider's update removes its
+resource only when it re-creates it delete-first (an SNS subscription, an EC2
+route, a security group ingress rule), and then the rollback creates it again;
+otherwise a missing one was deleted outside cdkd. Properties an earlier
 deploy left unsettled count only when the failed update sent them again: the
 rollback journal records that the update reached AWS, so
 `cdkd rollback --revert-failed` decides as the automatic rollback did. The entry is also kept when the update was a

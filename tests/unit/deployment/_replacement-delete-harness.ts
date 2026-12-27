@@ -9,6 +9,7 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { executeDeployment } from '../../../src/deployment/deploy-engine/execute.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
+import { deleteOldFirst } from '../../../src/provisioning/old-delete-first.js';
 import type {
   CloudFormationTemplate,
   ResourceProvider,
@@ -77,6 +78,10 @@ export interface Harness {
   deleteFirstThrottledOnce: boolean;
   /** A delete-first provider's change is one CloudFormation updates in place. */
   deleteFirstCfnInPlace: boolean;
+  /** The resource a delete-first provider replaces is gone before its update, deleted outside cdkd. */
+  deleteFirstOldGone: boolean;
+  /** A delete-first provider's result leaves out `oldDeletedBeforeCreate`, as Route's does. */
+  deleteFirstResultOmitsFlag: boolean;
   provider: ResourceProvider;
   deploy(opts?: {
     entry?: Entry;
@@ -109,6 +114,8 @@ export function replacementHarness(): Harness {
     ignoresRetain: false,
     deleteFirstThrottledOnce: false,
     deleteFirstCfnInPlace: false,
+    deleteFirstResultOmitsFlag: false,
+    deleteFirstOldGone: false,
     createLeavesCopyOnce: false,
     handOver: new Set<string>(),
     skip: new Set<string>(),
@@ -199,9 +206,19 @@ export function replacementHarness(): Harness {
           } else {
             await context?.beforeReplace?.('delete-first');
           }
-          await del(logicalId, physicalId);
+          if (h.deleteFirstOldGone) h.live.delete(physicalId);
+          // As the providers do: a delete finding nothing reports it, and a skip aborts the create.
+          const deleted = await deleteOldFirst(context, async (reporting) => {
+            if (!h.live.has(physicalId)) reporting.onNothingRemoved?.();
+            return del(logicalId, physicalId);
+          });
+          if (deleted?.outcome === 'skipped') throw new Error('the old copy was not deleted');
           const made = await create(logicalId, _type, props);
-          return { ...made, wasReplaced: true, oldDeletedBeforeCreate: true as const };
+          return {
+            ...made,
+            wasReplaced: true,
+            ...(!h.deleteFirstResultOmitsFlag && { oldDeletedBeforeCreate: true as const }),
+          };
         }
         if (entry === 'provider-create-first' && replacedIds.has(logicalId)) {
           await context?.beforeReplace?.('create-first');
@@ -282,6 +299,7 @@ export function replacementHarness(): Harness {
           h.journals.push({ segments: [structuredClone(segment) as Harness['journals'][number]['segments'][number]] });
         }),
         deleteRollbackJournal: vi.fn(async () => undefined),
+        popRollbackJournalSegment: vi.fn(async () => undefined),
         purgeRollbackJournalVersions: vi.fn(async () => undefined),
         rollbackJournalReadAbsent: vi.fn(() => false),
         warmConnections: vi.fn(async () => undefined),
