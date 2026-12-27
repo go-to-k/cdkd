@@ -417,6 +417,42 @@ describe('DeployEngine — a plain CREATE onto a name another resource holds (#4
     expect(h.callOrder).toEqual(['import']);
   });
 
+  it.each([
+    [403, 'S3 answered 403 Forbidden'],
+    [301, 'S3 answered 301'],
+  ])('never advises deleting a bucket S3 answered %i for that may be the old copy state keeps (#9511)', async (status, text) => {
+    h.importResult = Object.assign(new Error('refused'), {
+      name: status === 403 ? 'Forbidden' : 'PermanentRedirect',
+      $metadata: { httpStatusCode: status },
+    });
+    const run = (own: boolean) => {
+      const engine = makeEngine(h);
+      if (own) engine.replacementRun.supersededHost = {
+      resources: {},
+      supersededResources: [
+        {
+          logicalId: 'Res',
+          supersededAt: 1,
+          state: {
+            physicalId: 'their-bucket',
+            resourceType: 'AWS::S3::Bucket',
+            properties: { BucketName: 'their-bucket', x: 1 },
+            attributes: {},
+            dependencies: [],
+          },
+        },
+      ],
+    } as never;
+      return create(engine, 'AWS::S3::Bucket', { BucketName: 'their-bucket' });
+    };
+
+    const kept = await run(true);
+    expect(kept!.message).toContain(text);
+    expect(kept!.message).toContain('do not delete it by hand');
+    expect(kept!.message).not.toMatch(/\(or delete it\)|if it is yours/);
+    expect((await run(false))!.message).toMatch(/\(or delete it\)|if it is yours/);
+  });
+
   it('refuses a bucket this account already owns, which the provider would configure', async () => {
     h.importResult = { physicalId: 'their-bucket' };
 

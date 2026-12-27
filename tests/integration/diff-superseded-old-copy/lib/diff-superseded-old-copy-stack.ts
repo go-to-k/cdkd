@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as ssm from 'aws-cdk-lib/aws-ssm';
 import type { Construct } from 'constructs';
 
 /**
@@ -28,12 +29,28 @@ export class DiffSupersededOldCopyStack extends cdk.Stack {
         })
       : undefined;
 
+    // go-to-k/cdkd#9511: a type outside the adoption name table.
+    const document = modes.has('doc')
+      ? new ssm.CfnDocument(this, 'Document', {
+          name: `cdkd-integ-9511-doc-${modes.has('docb') ? 'b' : 'a'}`,
+          documentType: 'Command',
+          content: {
+            schemaVersion: '2.2',
+            description: 'old copy probe',
+            mainSteps: [
+              { action: 'aws:runShellScript', name: 'noop', inputs: { runCommand: ['true'] } },
+            ],
+          },
+        })
+      : undefined;
+
     if (modes.has('fail')) {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', {
         queueName: `${this.stackName}-failing-queue`,
         messageRetentionPeriod: 9999999,
       });
       failing.addDependency(role.node.defaultChild as cdk.CfnResource);
+      if (document !== undefined) failing.addDependency(document);
       // The policy moves to the new bucket before the deploy fails.
       if (bucket?.policy !== undefined) {
         failing.addDependency(bucket.policy.node.defaultChild as cdk.CfnResource);

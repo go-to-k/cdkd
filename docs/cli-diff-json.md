@@ -67,7 +67,7 @@ one.
 | `blocking` | Why the deploy would refuse this stack, one message each; any entry makes the diff [exit `3`](cli-diff.md#exit-3-the-deploy-would-refuse). |
 | `destructiveChanges` | All destructive changes, including those allowed by `--allow-change`. |
 | `keptOldCopies` | Present when the deploy keeps an old copy an earlier deploy replaced, because a stack outside the selection still uses it: `logicalId`, `resourceType`, `constructPath` when recorded, and `heldBy`, the stacks that still use it. |
-| `ownNameHolders` | Present when a replacement re-creates an old copy an earlier deploy replaced and still keeps, under its name: one warning per replacement, as the text output prints it. |
+| `ownNameHolders` | Present when a replacement re-creates an old copy an earlier deploy replaced and still keeps, under its name: one warning per replacement, as the text output prints it, for [the types that get one](cli-diff.md#an-old-resource-an-earlier-deploy-replaced). |
 | `children` | One record per nested stack. |
 | `unreadable` | Resources in state the diff could not read. |
 | `unreadableContainers` | Whole parts of state the diff could not read. |

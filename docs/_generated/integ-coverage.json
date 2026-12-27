@@ -15534,6 +15534,7 @@
         "basic",
         "bench-ccapi",
         "cc-removal-end-states",
+        "diff-superseded-old-copy",
         "migrate-from-cfn",
         "rendered-definition-secrets",
         "ssm-document-replace",
@@ -15548,6 +15549,9 @@
         ],
         "cc-removal-end-states": [
           "literal"
+        ],
+        "diff-superseded-old-copy": [
+          "l1"
         ],
         "migrate-from-cfn": [
           "l1"

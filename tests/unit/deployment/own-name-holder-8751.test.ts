@@ -16,6 +16,9 @@ import {
 } from '../../../src/deployment/own-name-holder.js';
 import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
 import { markReplayMayCollide } from '../../../src/deployment/retryable-errors.js';
+import { REVERSE_REPLACEMENT_NAME_KEYS } from '../../../src/deployment/replacement-name-holder/name-keys.js';
+import { FALLBACK_NAME_RULES } from '../../../src/provisioning/resource-name/fallback-rules.js';
+import { generateResourceName, withStackScope } from '../../../src/provisioning/resource-name.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
 const QUEUE = 'AWS::SQS::Queue';
@@ -145,6 +148,142 @@ describe('ownNameHolderAdvice (#8751)', () => {
   it('gives no advice when no old copy matches', () => {
     expect(ownNameHolderAdvice({}, 'MyStack', 'NamedQ', QUEUE, { QueueName: 'app-qa' })).toBeUndefined();
     expect(ownNameHolderAdvice(undefined, 'MyStack', 'NamedQ', QUEUE, { QueueName: 'app-qa' })).toBeUndefined();
+  });
+
+  const advise = (type: string, recorded: Record<string, unknown>, desired: Record<string, unknown>, id = 'NamedQ') =>
+    ownNameHolderAdvice(copyOf(recorded, { resourceType: type }), 'MyStack', id, type, desired);
+
+  it('never leaves the holder to be deleted, for any type with a name rule or none', () => {
+    const types = [
+      ...new Set([...Object.keys(FALLBACK_NAME_RULES), ...Object.keys(REVERSE_REPLACEMENT_NAME_KEYS)]),
+      'AWS::Made::Up',
+    ];
+    expect(types.length).toBeGreaterThan(100);
+    for (const type of types) {
+      const property = FALLBACK_NAME_RULES[type]?.nameProperty ?? 'Name';
+      const advice = advise(type, { [property]: 'app-a', x: 1 }, { [property]: 'app-a' });
+      expect(advice, type).toContain('cdkd rollback MyStack');
+      expect(advice, type).toContain('do not delete it by hand');
+      expect(advice, type).not.toContain('if it is yours');
+    }
+  });
+
+  it('gives no advice where both names are readable and differ', () => {
+    expect(advise('AWS::SSM::Document', { Name: 'app-a' }, { Name: 'app-c' })).toBeUndefined();
+    expect(advise(QUEUE, { QueueName: 'app-a' }, { QueueName: 'app-c' })).toBeUndefined();
+  });
+
+  it('asks about a copy whose name it cannot read, or that differs in letter case only', () => {
+    expect(advise('AWS::SSM::Document', { Name: '***' }, { Name: 'app-c' })).toContain('If the holder is that copy');
+    expect(advise('AWS::SSM::Document', { Name: 'app-a' }, {})).toContain('If the holder is that copy');
+    expect(advise('AWS::SSM::Document', { Name: 'App-A' }, { Name: 'app-a' })).toContain('If the holder is that copy');
+  });
+
+  it("gives no advice for another resource's copy", () => {
+    expect(advise('AWS::SSM::Document', { Name: 'app-a' }, { Name: 'app-a' }, 'Other')).toBeUndefined();
+  });
+
+  it('reads an old copy of another type by its own name property', () => {
+    const table = (name: string) =>
+      ownNameHolderAdvice(
+        copyOf({ TableName: name }, { resourceType: 'AWS::DynamoDB::Table' }),
+        'MyStack',
+        'NamedQ',
+        'AWS::DynamoDB::GlobalTable',
+        { TableName: 'app-a' }
+      );
+    expect(table('app-a')).toContain('If the holder is that copy');
+    expect(table('app-b')).toBeUndefined();
+  });
+
+  it('takes a name a provider rewrites as the one it sends', () => {
+    expect(advise('AWS::IAM::Role', { RoleName: 'app_a' }, { RoleName: 'app-a' })).toContain('If the holder is that copy');
+    expect(advise('AWS::IAM::Role', { RoleName: 'app_a' }, { RoleName: 'app-b' })).toBeUndefined();
+  });
+
+  it('ignores a trailing character a provider drops from the name', () => {
+    expect(advise('AWS::IAM::Role', { RoleName: 'app_' }, { RoleName: 'app' })).toContain('If the holder is that copy');
+  });
+
+  it('allows for a name sent with the stack name in front on one side only', () => {
+    for (const [held, asked] of [['app', 'MyStack-app'], ['MyStack-app', 'app']] as const) {
+      expect(advise('AWS::IAM::Role', { RoleName: held }, { RoleName: asked })).toContain('If the holder is that copy');
+      expect(advise('AWS::SSM::Document', { Name: held }, { Name: asked })).toBeUndefined();
+    }
+  });
+
+  it('allows for a name shortened with a hash', () => {
+    const LB = 'AWS::ElasticLoadBalancingV2::LoadBalancer';
+    const long = 'a'.repeat(25);
+    const sent = withStackScope({ stackName: 'MyStack', stackInstanceId: undefined, nameGenerations: new Map() }, () => generateResourceName(long, { maxLength: 32 }));
+    expect(sent).toMatch(/^MyStack-a+-[0-9a-f]{8}$/);
+    expect(advise(LB, { Name: long }, { Name: sent })).toContain('If the holder is that copy');
+    expect(advise(LB, { Name: sent }, { Name: long })).toContain('If the holder is that copy');
+    expect(advise(LB, { Name: long }, { Name: 'other' })).toBeUndefined();
+  });
+
+  it('compares the parent of a copy recorded under the same name', () => {
+    const rule = (bus: string) =>
+      advise(
+        'AWS::Events::Rule',
+        { Name: 'r', EventBusName: 'bus-a', Description: 'x' },
+        { Name: 'r', EventBusName: bus }
+      );
+    expect(rule('bus-b')).toBeUndefined();
+    expect(rule('bus-a')).toContain('recorded under that name');
+    const table = (db: string) =>
+      advise(
+        'AWS::Glue::Table',
+        { DatabaseName: 'PROD', TableInput: { Name: 't', Description: 'x' } },
+        { DatabaseName: db, TableInput: { Name: 't' } }
+      );
+    expect(table('prod')).toContain('If the holder is that copy');
+    expect(table('dev')).toBeUndefined();
+  });
+
+  it('does not read a second name path past a masked first one', () => {
+    const DB = 'AWS::Glue::Database';
+    expect(REVERSE_REPLACEMENT_NAME_KEYS[DB]?.name).toEqual([['DatabaseInput', 'Name'], ['DatabaseName']]);
+    const asked = { DatabaseInput: { Name: 'app-a' }, DatabaseName: 'app-y' };
+    expect(advise(DB, { DatabaseInput: { Name: '***' }, DatabaseName: 'app-x' }, asked)).toContain(
+      'If the holder is that copy'
+    );
+    expect(advise(DB, { DatabaseInput: { Name: { Ref: 'P' } }, DatabaseName: 'app-x' }, asked)).toContain(
+      'If the holder is that copy'
+    );
+    expect(advise(DB, { DatabaseName: 'app-b' }, asked)).toBeUndefined();
+  });
+
+  it('gives no advice for a copy of that name under another parent', () => {
+    const stage = (api: string) =>
+      advise('AWS::ApiGateway::Stage', { StageName: 'prod', RestApiId: 'api1' }, { StageName: 'prod', RestApiId: api });
+    expect(stage('api2')).toBeUndefined();
+    expect(stage('api1')).toContain('If the holder is that copy');
+  });
+
+  it('cannot tell a parent written as an ARN from one written as a name', () => {
+    const endpoint = (fn: string) =>
+      advise(
+        'AWS::Lambda::WebFunctionEndpoint',
+        { EndpointName: 'e', FunctionName: 'my-fn' },
+        { EndpointName: 'e', FunctionName: fn }
+      );
+    expect(endpoint('arn:aws:lambda:us-east-1:123456789012:function:my-fn')).toContain('If the holder is that copy');
+    expect(endpoint('other-fn')).toBeUndefined();
+  });
+
+  it('names cdkd state orphan where the newer copy is no longer in state', () => {
+    const props = { QueueName: 'app-qa' };
+    const advice = (resources: Record<string, never>) =>
+      ownNameHolderAdvice(copyOf(props), 'MyStack', 'NamedQ', QUEUE, props, resources);
+    expect(advice({})).toContain('cdkd state orphan');
+    expect(advice({ NamedQ: {} as never })).toContain('cdkd rollback MyStack');
+  });
+
+  it('offers cdkd rollback only for a deploy that failed', () => {
+    expect(advise('AWS::SSM::Document', { Name: 'app-a' }, { Name: 'app-a' })).toContain(
+      'If that deploy failed, run'
+    );
   });
 });
 

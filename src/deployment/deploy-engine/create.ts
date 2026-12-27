@@ -96,7 +96,11 @@ import {
   passedSecretMacEntriesFor,
 } from './noecho-macs.js';
 import { baselinePendingField } from '../observed-capture-missed.js';
-import { ownStateRecordHolding, ownStateRecordRemedy } from '../own-name-holder.js';
+import {
+  ownNameHolderAdvice,
+  ownStateRecordHolding,
+  ownStateRecordRemedy,
+} from '../own-name-holder.js';
 
 export async function provisionCreate(
   engine: DeployEngine,
@@ -641,13 +645,23 @@ async function refuseTakenCreateName(
       input.createProvider
     );
   } catch (probeError) {
+    const ownCopyAdvice = ownNameHolderAdvice(
+      engine.replacementRun.supersededHost,
+      input.stackName,
+      logicalId,
+      resourceType,
+      input.createProps,
+      engine.deployStateResources
+    );
     if (probeErrorMeansNameHeld(resourceType, probeError)) {
       return refuse(
         `${subject} is created with ${named}, and S3 answered 403 Forbidden for that bucket: ` +
           `another account owns that name, or a bucket of this account denies this identity ` +
           `\`s3:ListBucket\`, or the request's credentials were rejected. Nothing was created. ` +
-          `Choose another name, or if the bucket is yours grant \`s3:ListBucket\` on it (or ` +
-          `delete it) and re-run.`,
+          `Choose another name, or if the bucket is yours grant \`s3:ListBucket\` on it` +
+          (ownCopyAdvice === undefined
+            ? ` (or delete it) and re-run.`
+            : ` and re-run. ${ownCopyAdvice}`),
         probeError
       );
     }
@@ -656,8 +670,9 @@ async function refuseTakenCreateName(
     if (resourceType === 'AWS::S3::Bucket' && status === 301) {
       return refuse(
         `${subject} is created with ${named}, and S3 answered 301 for that bucket: a bucket of ` +
-          `that name already exists in another region. Nothing was created. Choose another ` +
-          `name, or delete that bucket if it is yours and re-run.`,
+          `that name already exists in another region. Nothing was created. ` +
+          (ownCopyAdvice ??
+            `Choose another name, or delete that bucket if it is yours and re-run.`),
         probeError
       );
     }
