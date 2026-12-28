@@ -177,7 +177,8 @@ function liveOf(s: Seeded, form: Form, placement: Placement = 'top'): Record<str
   }
 }
 
-function engineFor(s: Seeded, resolvedThisRun: boolean): DeployEngine {
+/** Without `prior`, the run made the resource. */
+function engineFor(s: Seeded, resolvedThisRun: boolean, prior?: ResourceState): DeployEngine {
   const engine = new DeployEngine(
     {} as never,
     {} as never,
@@ -192,6 +193,8 @@ function engineFor(s: Seeded, resolvedThisRun: boolean): DeployEngine {
     engine.secretsRun.perResourceResolvedType.set(ID, TYPE);
     engine.secretsRun.perResourceSecrets.set(ID, s.secrets);
   }
+  if (prior === undefined) engine.secretsRun.createdIds.add(ID);
+  else engine.secretsRun.priorRecords.set(ID, prior);
   engine.noEchoRun.constructPathTemplate = s.template;
   return engine;
 }
@@ -222,7 +225,7 @@ function written(writer: Writer, s: Seeded, form: Form, placement: Placement): R
   if (writer === 'deploy-persist') return first;
   // The next deploy leaves the resource unchanged: nothing resolved for it,
   // and its readback is fresh (the deploy-start refresh).
-  return persisted(engineFor(s, false), {
+  return persisted(engineFor(s, false, first), {
     ...first,
     observedProperties: markSameGenerationBag(liveOf(s, form, placement)),
   });
