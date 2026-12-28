@@ -169,6 +169,18 @@ async function drift(...flags: string[]): Promise<number | undefined> {
   return exitCode;
 }
 
+/** The re-read is retried while a difference remains. */
+async function revertThatLeavesDrift(): Promise<void> {
+  vi.useFakeTimers();
+  try {
+    const run = drift('--revert', '--yes');
+    await vi.runAllTimersAsync();
+    await run;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 const sent = (cidr: string): Tunnel => {
   expect(provider.update).toHaveBeenCalledTimes(1);
   const tunnels = (provider.update.mock.calls[0]![3] as Record<string, Tunnel[]>)[KEY]!;
@@ -295,6 +307,41 @@ describe('drift --revert of a tunnel option the template leaves out', () => {
     }
   );
 
+  // An imported connection: the record lacks what the template declares.
+  const SET = { DPDTimeoutSeconds: 45 };
+  const held: Record<string, [Tunnel[], number[]]> = {
+    'one tunnel, no CIDR': [[SET], [0, 1]],
+    'two tunnels, no CIDR': [[SET, {}], [0, 1]],
+    'two tunnels, the other named': [[{ TunnelInsideCidr: B }, SET], [0, 1]],
+    'a CIDR AWS does not have': [[{ ...SET, TunnelInsideCidr: '169.254.44.0/30' }], [0, 1]],
+    'its CIDR': [[{ ...SET, TunnelInsideCidr: A }], [0]],
+    'its IPv6 CIDR': [[{ ...SET, ...V6[0] }], [0]],
+    'two tunnels, each named': [[{ TunnelInsideCidr: B }, { ...SET, TunnelInsideCidr: A }], [0]],
+  };
+  const holds = Object.keys(held).flatMap((name) => [0, 1].map((changed) => ({ name, changed })));
+
+  it.each(holds)('a declared value never recorded, $name, tunnel $changed', async (row) => {
+    const [template, kept] = held[row.name]!;
+    const untouched = [read(A, V6[0]), read(B, V6[1])];
+    record(template, untouched);
+    const hand = { DPDTimeoutSeconds: 60, StartupAction: 'start' };
+    live = untouched.map((t, i) => (i === row.changed ? { ...t, ...hand } : t));
+    await revertThatLeavesDrift();
+    const own = sent([A, B][row.changed]!);
+    expect(own['StartupAction']).toBe('add');
+    const out = logLines.join('\n') + stdout;
+    if (kept.includes(row.changed)) {
+      expect(own).not.toHaveProperty('DPDTimeoutSeconds');
+      expect(out).toContain('cdkd withheld it: The template sets a tunnel option');
+      expect(out.split('The template sets a tunnel option')).toHaveLength(2);
+      expect(await drift()).toBe(1);
+    } else {
+      expect(own['DPDTimeoutSeconds']).toBe(30);
+      expect(out).not.toContain('withheld');
+      expect(await drift(), stdout).toBeUndefined();
+    }
+  });
+
   it('the template only, tunnels named by their IPv6 CIDR', async () => {
     record(V6, undefined);
     live = [read(A, { ...V6[0], StartupAction: 'start' }), read(B, V6[1])];
@@ -319,14 +366,7 @@ describe('drift --revert of a tunnel option the template leaves out', () => {
   it('sends no value for a pre-shared key or a CIDR it cannot match', async () => {
     record(undefined, [read(A), read(B)]);
     live = [read('169.254.44.0/30', { StartupAction: 'start' }), read(B)];
-    vi.useFakeTimers();
-    try {
-      const run = drift('--revert', '--yes');
-      await vi.runAllTimersAsync();
-      await run;
-    } finally {
-      vi.useRealTimers();
-    }
+    await revertThatLeavesDrift();
     expect(sent(A)).toEqual(read(A));
     expect(sent(B)).toEqual(read(B));
   });

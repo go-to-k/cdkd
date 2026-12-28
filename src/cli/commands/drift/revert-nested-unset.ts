@@ -12,6 +12,7 @@ import type { UnsetRevertRoute } from '../../../provisioning/unset-revert-verdic
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { defineOwnKey, hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import { isPlainRecord } from './revert-merge.js';
+import { tunnelOptionHold } from './revert-vpn-tunnel-keys.js';
 
 type Bag = Record<string, unknown>;
 
@@ -52,8 +53,17 @@ export function withNestedUnsetCleared(
     const edit: MemberEdit = (held, live, declared, block) => {
       if (refusesToLeave !== undefined) {
         if (!refusesToLeave(live) || held === live) return undefined;
-      } else if (!holdsNoValue(held) || !holdsNoValue(declared)) {
+      } else if (!holdsNoValue(held)) {
         return undefined;
+      } else {
+        const hold = tunnelOptionHold(resourceType, segments.at(-1)!, block, bags);
+        if (hold !== undefined) {
+          const seen = withheld.some((entry) => entry.reason === hold);
+          const cleared = verdict.verdict === 'reset-by-value' && verdict.readsBackCleared?.(live);
+          if (!seen && !cleared) withheld.push({ path: driftPathOf(segments), reason: hold });
+          return undefined;
+        }
+        if (!holdsNoValue(declared)) return undefined;
       }
       if (verdict.verdict === 'reset-by-value') {
         if (verdict.readsBackCleared?.(live) === true) return undefined;
