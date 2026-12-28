@@ -479,6 +479,7 @@ describe('stream tags, read only while the template declares them', () => {
     // name, from, to, earlier baseline, live, expected, plan
     ['the first ones, beside an outside tag nobody could see', block(undefined), block(own), block(undefined), block(withOrg), block(withOrg), plan({}, own)],
     ['the first ones, where one sent reads back changed', block(undefined), block(own), block(undefined), block({ team: 'core' }), block(own), plan({}, own)],
+    ['another one, where the removal of the last was accepted, beside a later outside tag', block(own), block({ ...own, more: 'm' }), block(undefined), block({ ...withOrg, more: 'm' }), block({ ...own, more: 'm' }), plan(own, { ...own, more: 'm' })],
     ['the last ones, beside an accepted outside tag', block(own), block(undefined), block(withOrg), block(undefined), block(undefined), plan(own, {})],
     ['a stream made anew, without the accepted outside tag', block(own), block(own, 'NEW_IMAGE'), block(withOrg), block(own, 'NEW_IMAGE'), block(own, 'NEW_IMAGE'), () => noteFreshTags(list(own))],
     ['the same stream, whose accepted tag was removed by hand', block({ team: 'old' }), block(own), block({ team: 'old', org: 'o' }), block(own), block(withOrg), plan({ team: 'old' }, own)],

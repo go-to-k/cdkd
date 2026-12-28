@@ -25,12 +25,20 @@ export const NESTED_TAG_HOLDERS: ReadonlyMap<string, readonly string[]> = new Ma
   ],
 ]);
 
-/** Read only while the template declares tags there: a read without `Tags` does not say there are none. */
+/** Read only while the template declares tags there. */
 const READ_WHERE_DECLARED: ReadonlySet<string> = new Set(['AWS::DynamoDB::Table']);
 
-/** Whether a read `holder` of nested tags shows them. */
-export const showsNestedTags = (resourceType: string, holder: Readonly<Bag> | undefined): boolean =>
-  holder !== undefined && (hasOwnKey(holder, 'Tags') || !READ_WHERE_DECLARED.has(resourceType));
+/**
+ * Whether a read `holder` of nested tags shows them: without `Tags` it says there are none only where
+ * they were asked for.
+ */
+export const showsNestedTags = (
+  resourceType: string,
+  holder: Readonly<Bag> | undefined,
+  wasDeclared = false
+): boolean =>
+  holder !== undefined &&
+  (hasOwnKey(holder, 'Tags') || wasDeclared || !READ_WHERE_DECLARED.has(resourceType));
 
 interface Step {
   key: string;

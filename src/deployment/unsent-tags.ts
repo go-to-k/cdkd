@@ -125,12 +125,13 @@ export function withUnsentTags(baseline: Bag, args: UnsentTagsArgs): Bag {
     if (!live || !declared || before.length < starts.length) return holder;
     if (!showsNestedTags(resourceType, live)) return holder;
     const then = was!.get(address);
+    const wasDeclared = before.every((bag) => hasOwnKey(bag, 'Tags') && bag['Tags'] != null);
     return withUnsentTagsOfOne(holder, {
       key: 'Tags',
       read: live,
       before,
       after: declared,
-      earlier: showsNestedTags(resourceType, then) ? then : undefined,
+      earlier: showsNestedTags(resourceType, then, wasDeclared) ? then : undefined,
       holder: address,
       sends: args.sends,
     });

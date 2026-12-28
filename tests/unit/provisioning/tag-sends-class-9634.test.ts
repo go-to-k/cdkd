@@ -240,6 +240,12 @@ describe('each part has its own plan', () => {
     ['a rule version', 'AWS::FraudDetector::Detector', 'Rules', tagHolderAt(['Rules', 'r']),
       { name: 'n', ruleId: 'r', expression: 'x > 1', language: 'DETECTORPL', outcomes: ['o'] },
       (tags) => [{ RuleId: 'r', Expression: tags === TO ? 'x > 2' : 'x > 1', Language: 'DETECTORPL', Outcomes: [{ Name: 'o' }], Tags: list(TO) }]],
+    ['an event type', 'AWS::FraudDetector::Detector', 'EventType', tagHolderAt('EventType'),
+      { eventTypes: [] },
+      (tags) => ({ Name: 'n', Inline: true, Tags: list(tags) })],
+    ['an inline entity', 'AWS::FraudDetector::Detector', 'Rules', tagHolderAt(['Rules', 'r'], ['Outcomes', 'o']),
+      { outcomes: [] },
+      (tags) => [{ RuleId: 'r', Expression: 'x > 1', Language: 'DETECTORPL', Outcomes: [{ Name: 'o', Inline: true, Tags: list(tags) }] }]],
   ])('%s made anew lost the tags of the one before it', async (_name, type, key, holder, answers, spell) => {
     held = answers;
     const { sends } = await runUpdate(type, key, spell);
@@ -247,6 +253,20 @@ describe('each part has its own plan', () => {
     expect(tagsRemovedIn(sends, holder, names)).toBeUndefined();
     expect(tagsNotSentIn(sends, holder, new Map(Object.entries(TO)))).toEqual(new Set());
   });
+});
+
+it('an outcome two rules share is planned for both', async () => {
+  held = { name: 'o', ruleId: 'r', expression: 'x > 1', language: 'DETECTORPL' };
+  const { sends } = await runUpdate('AWS::FraudDetector::Detector', 'Rules', (tags) =>
+    ['r', 's'].map((RuleId) => ({
+      RuleId, Expression: 'x > 1', Language: 'DETECTORPL',
+      Outcomes: [{ Name: 'o', Inline: true, Tags: Object.entries(tags).map(([Key, Value]) => ({ Key, Value })) }],
+    }))
+  );
+  for (const id of ['r', 's']) {
+    const holder = tagHolderAt(['Rules', id], ['Outcomes', 'o']);
+    expect(tagsNotSentIn(sends, holder, new Map(Object.entries(TO)))).toEqual(new Set(['team']));
+  }
 });
 
 describe('what the plans say', () => {
