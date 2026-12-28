@@ -195,29 +195,29 @@ export function predictHolds(args: {
       else if (hold === 'in-use' || action.startsWith('refuse-'))
         unrestored.set(op.logicalId, 'failed');
     }
-    // A custom resource's revert, or a reversal's re-create of an old one (a type change too), may
-    // answer another id, a listed copy's among them; the run's next step save then drops that row.
-    // Unknown here: no listed copy of such a type reads anything after.
-    const answered =
+    const created =
       hold === undefined || hold === 'kept-listed' || hold === 'runtime'
         ? action === 'revert'
-          ? [op.resourceType]
+          ? op.resourceType
           : action.startsWith('reverse-replacement')
-            ? [op.resourceType, op.previousState?.resourceType]
-            : []
-        : [];
-    const customTypes = new Set(answered.filter((t) => t !== undefined && isCustomResourceType(t)));
-    if (customTypes.size > 0) {
-      listed.splice(
-        0,
-        listed.length,
-        ...listed.filter(
-          (row) =>
-            row.heldForCredentialReaders !== undefined || !customTypes.has(row.state.resourceType)
-        )
-      );
-    }
+            ? op.previousState?.resourceType
+            : undefined
+        : undefined;
+    if (created !== undefined && isCustomResourceType(created)) dropRowsACustomIdMayHold(listed);
     dropHeld();
   }
   return out;
+}
+
+/**
+ * A custom resource's write may answer any id, a listed copy's among them, and a record of that id
+ * holds the row (superseded-resources.ts `supersededHolderOf`, any type): unknown here, so no row
+ * reads anything after, bar one held for credential readers, which no record holds.
+ */
+export function dropRowsACustomIdMayHold(listed: SupersededResourceRecord[]): void {
+  listed.splice(
+    0,
+    listed.length,
+    ...listed.filter((row) => row.heldForCredentialReaders !== undefined)
+  );
 }

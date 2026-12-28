@@ -26,7 +26,7 @@ import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../deployment/rollback-executor/types.js';
-import { predictHolds, type PlannedHold } from './preview-holds.js';
+import { dropRowsACustomIdMayHold, predictHolds, type PlannedHold } from './preview-holds.js';
 import {
   planRollback,
   planFailedOps,
@@ -386,30 +386,18 @@ function childListed(
   return listed;
 }
 
-/**
- * A custom resource's failed-op revert may answer a listed copy's id, which the run's next step
- * save drops (preview-holds.ts does the same for completed reverts).
- */
 function dropRevertedCustomRows(
   plan: readonly FailedOpPlanItem[],
   listed: SupersededResourceRecord[]
 ): void {
-  const types = new Set(
-    plan
-      .filter(
-        (item) =>
-          item.action === 'revert-failed-update' && isCustomResourceType(item.op.resourceType)
-      )
-      .map((item) => item.op.resourceType)
+  const creates = plan.some(
+    (item) =>
+      (item.action === 'revert-failed-update' && isCustomResourceType(item.op.resourceType)) ||
+      (item.action === 'recreate-failed-replaced-deleted' &&
+        item.op.previousState !== undefined &&
+        isCustomResourceType(item.op.previousState.resourceType))
   );
-  if (types.size === 0) return;
-  listed.splice(
-    0,
-    listed.length,
-    ...listed.filter(
-      (row) => row.heldForCredentialReaders !== undefined || !types.has(row.state.resourceType)
-    )
-  );
+  if (creates) dropRowsACustomIdMayHold(listed);
 }
 
 function rowsAtStart(
