@@ -13,6 +13,7 @@ import type { PhaseClock } from '../../../utils/phase-timings.js';
 import type { DeployResult } from '../options.js';
 import type { executeDeployment } from '../execute.js';
 import { clearReadoptedRetained } from '../../retained-readoption.js';
+import { retainedRow } from '../../retained-copy-identity.js';
 
 type ExecutedDeployment = Awaited<ReturnType<typeof executeDeployment>>;
 
@@ -60,7 +61,7 @@ export async function settleSuccessfulDeploy(
           engine.stackRegion,
           readopted.flatMap((logicalId) => {
             const record = newState.resources[logicalId];
-            return record === undefined ? [] : [{ logicalId, resourceType: record.resourceType }];
+            return typeof record?.physicalId === 'string' ? [retainedRow(logicalId, record)] : [];
           })
         );
       } catch (error) {
