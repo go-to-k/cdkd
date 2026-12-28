@@ -232,8 +232,9 @@ export function partitionMaskedEchoChanges(
   return { kept, maskedEchoPaths: paths };
 }
 
+/** The position of a change at or above a marked one, or below one, which covers all it holds. */
 function segmentsOf(
-  path: string,
+  { path, keys = path.split('.') }: PropertyDrift,
   marked: readonly (readonly (string | number)[])[]
 ): (string | number)[] | undefined {
   for (const leaf of marked) {
@@ -243,6 +244,9 @@ function segmentsOf(
       if (typeof segment === 'number') break;
       spelled = k === 0 ? segment : `${spelled}.${segment}`;
       if (spelled === path) return leaf.slice(0, k + 1) as (string | number)[];
+    }
+    if (leaf.length < keys.length && leaf.every((segment, i) => segment === keys[i])) {
+      return [...keys];
     }
   }
   return undefined;
@@ -275,7 +279,7 @@ function partitionMarkedMaskChanges(
   const kept: PropertyDrift[] = [];
   const paths: string[] = [];
   for (const change of changes) {
-    const segmented = bySegments ? segmentsOf(change.path, marked) : undefined;
+    const segmented = bySegments ? segmentsOf(change, marked) : undefined;
     const coordinate: (string | number)[] = segmented ?? change.path.split('.');
     const touchesMarked =
       segmented !== undefined ||

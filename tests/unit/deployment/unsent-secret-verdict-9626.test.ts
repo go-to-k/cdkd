@@ -486,3 +486,90 @@ it.each([
     if (hasBaseline) expect(await verdictOf(current, 'Content')).toBe('clean');
   }
 });
+
+describe('a property with a secret that AWS keeps after the template drops it (go-to-k/cdkd#9652)', () => {
+  const target = ['AWS::MWAA::Environment', 'AirflowConfigurationOptions'] as const;
+  const key = target[1];
+  const KEPT: Readonly<Record<string, unknown>> = {
+    'a map': { A: PW, M: 'x', N: { Deep: `a ${PW}` }, L: [`a ${PW}`, 'y'] },
+    'a map of keys with dots': { 'smtp.password': PW, 'core.x': 'x' },
+    'a list': [`a ${PW}`, 'x'],
+    'a list of objects': [{ Name: 'DB', Value: PW }, { Name: 'M', Value: 'x' }],
+  };
+  const dropped = (tag: string): unknown => {
+    const { Resources } = templateOf(target, undefined, tag);
+    delete (Resources.R.Properties as Bag)[key];
+    return { Resources };
+  };
+  const reportOf = async (current: UnsentSecretWorld): Promise<Record<string, Bag[]>> =>
+    ([JSON.parse(await drift(current, '--json'))].flat() as Record<string, Bag[]>[])[0]!;
+  const isOnlyMasked = async (current: UnsentSecretWorld): Promise<void> => {
+    const { drifted, notCompared } = await reportOf(current);
+    expect(drifted).toEqual([]);
+    expect(notCompared!.map(({ cause }) => cause)).toEqual(['maskedEcho']);
+    expect(exit).not.toHaveBeenCalled();
+    const record = current.state.resources['R']!;
+    expect(record.observedMaskedLeaves).toEqual([[key]]);
+    expect(shownIn(current.saved)).toEqual([]);
+  };
+  const cells = Object.keys(KEPT).flatMap((shape) =>
+    ['unchanged', 'rotated'].map((rotation) => [shape, rotation] as const)
+  );
+  it.each(cells)('%s, the secret %s: not compared, and an edit of another property is drift', async (shape, rotation) => {
+    const current = new UnsentSecretWorld(target[0]);
+    current.keepsRemoved = true;
+    expect(await current.deploy(templateOf(target, KEPT[shape], '1'))).toBeUndefined();
+    if (rotation === 'rotated') Object.assign(secret, SECOND);
+    expect(await current.deploy(dropped('2'))).toBeUndefined();
+    const held = structuredClone(current.live[key]);
+    expect(held).toBeDefined();
+    await isOnlyMasked(current);
+    for (const mode of ['--revert', '--accept']) {
+      current.live['Tags'] = [{ Key: 'k', Value: 'edited' }];
+      const { drifted } = await reportOf(current);
+      expect((drifted![0]!['changes'] as { path: string }[]).map(({ path }) => path)).toEqual(['Tags']);
+      expect(exit.mock.calls.flat()).toEqual([1]);
+      const update = vi.spyOn(current.provider, 'update');
+      await drift(current, mode, '--yes');
+      // A provider may clear a key that only the previous bag holds.
+      const bags = update.mock.calls.flatMap(([, , , next, previous]) => [next[key], previous[key]]);
+      expect(bags).toEqual(mode === '--revert' ? [held, held] : []);
+      update.mockRestore();
+      expect(current.live).toEqual({
+        [key]: held,
+        Tags: [{ Key: 'k', Value: mode === '--revert' ? '2' : 'edited' }],
+      });
+      await isOnlyMasked(current);
+    }
+    expect(await current.deploy(dropped('3'))).toBeUndefined();
+    expect(current.live[key]).toEqual(held);
+    await isOnlyMasked(current);
+  });
+
+  it('a masked member covers what is below it, and no other member', async () => {
+    const current = new UnsentSecretWorld(target[0]);
+    await current.deploy(dropped('1'));
+    current.live['Echo'] = { A: { x: 'v', 'y.z': 'v' }, AB: 'v', 'A.B': 'v', C: 'edited' };
+    Object.assign(current.state.resources['R']!, {
+      observedMaskedLeaves: [['Echo', 'A']],
+      observedProperties: {
+        ...current.state.resources['R']!.observedProperties,
+        Echo: { A: { x: '***', 'y.z': '***' }, AB: '***', 'A.B': '***', C: 'c' },
+      },
+    });
+    const { drifted } = await reportOf(current);
+    const paths = (drifted![0]!['changes'] as { path: string }[]).map(({ path }) => path);
+    expect(paths.sort()).toEqual(['Echo.A.B', 'Echo.AB', 'Echo.C']);
+  });
+
+  it('a public value below a masked member that changed is drift', async () => {
+    const current = new UnsentSecretWorld(target[0]);
+    await current.deploy(dropped('1'));
+    current.live['Echo'] = { A: { x: 'edited' } };
+    Object.assign(current.state.resources['R']!, {
+      observedMaskedLeaves: [['Echo', 'A']],
+      observedProperties: { ...current.state.resources['R']!.observedProperties, Echo: { A: { x: 'v' } } },
+    });
+    expect((await reportOf(current))['drifted']).toHaveLength(1);
+  });
+});
