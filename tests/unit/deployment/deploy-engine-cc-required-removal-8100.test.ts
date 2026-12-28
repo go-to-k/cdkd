@@ -307,6 +307,7 @@ describe("a refusal on a row whose Condition the diff could not settle is a warn
 
   const preview = (template: CloudFormationTemplate, stillUnknown: string[]) =>
     previewTemplatePreflightRefusals(template, records(), previewRegistry(), { Gate: true }, (t) => t, {
+      stackName: 'S',
       template,
       conditions: { Gate: true },
       stillUnknown,

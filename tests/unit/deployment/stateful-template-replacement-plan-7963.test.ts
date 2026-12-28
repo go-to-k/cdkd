@@ -444,7 +444,7 @@ describe('findStatefulTemplateReplacementRefusals - population (go-to-k/cdkd#796
                   },
                 },
               },
-              stackRegion: REGION,
+              stackName: 'S', stackRegion: REGION,
               replace: false,
               ...(exempt && { exempt: new Set(['R']) }),
             });
@@ -499,7 +499,7 @@ describe('findStatefulTemplateReplacementRefusals - pairs of rows (go-to-k/cdkd#
             changes: new Map([['R', change]]),
             state: { resources: { R: record } },
             template: { Resources: { R: { Type: change.resourceType } } },
-            stackRegion: REGION,
+            stackName: 'S', stackRegion: REGION,
             replace: false,
           });
           expect({ resourceType, refused: found.length > 0 }).toEqual({
@@ -526,7 +526,7 @@ describe('findStatefulTemplateReplacementRefusals - what a pending row says', ()
       changes: new Map([['R', change]]),
       state: { resources: { R: rec('r-old', resourceType, change.currentProperties!, []) } },
       template: { Resources: { R: { Type: resourceType } } },
-      stackRegion: REGION,
+      stackName: 'S', stackRegion: REGION,
       replace,
     });
     expect(found).toHaveLength(1);
@@ -592,7 +592,7 @@ describe('findStatefulTemplateReplacementRefusals - accepted create-only drops (
       changes: new Map([['R', changeOf('certain', TABLE_TYPE)]]),
       state: { resources: { R: record } },
       template: { Resources: { R: { Type: TABLE_TYPE } } },
-      stackRegion: REGION,
+      stackName: 'S', stackRegion: REGION,
       replace: false,
     });
 
@@ -616,7 +616,7 @@ describe('cdkd diff - the plan-time stateful refusal as a warning (go-to-k/cdkd#
     template: { Resources: { R: { Type: TABLE_TYPE } } },
     ccRouteUnavailableReason: undefined,
     conditionSettled: () => true,
-    stackRegion: REGION,
+    stackName: 'S', stackRegion: REGION,
   };
 
   it('warns that the deploy refuses without --force-stateful-recreation', async () => {

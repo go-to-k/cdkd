@@ -47,6 +47,7 @@ JOIN_PARAM="/cdkd-iam-access-key/imported-join-7831"
 KEY_EXPORT_NAME="CdkdIamAccessKeySecretExport-7409"
 
 USER_NAME="cdkd-iam-access-key-user"
+RENAMED_USER_NAME="cdkd-iam-access-key-renamed"
 # The nested key needs its own user: IAM allows two keys per user, and the rotation needs the
 # spare slot on USER_NAME.
 NESTED_USER_NAME="cdkd-iam-access-key-nested-user"
@@ -87,7 +88,7 @@ cleanup() {
     s3_purge_key_versions "${STATE_BUCKET}" "${INDEX_KEY:-}" noncurrent || true
   fi
   local kid user
-  for user in "${USER_NAME}" "${NESTED_USER_NAME}"; do
+  for user in "${USER_NAME}" "${RENAMED_USER_NAME}" "${NESTED_USER_NAME}"; do
     for kid in $(aws iam list-access-keys --user-name "${user}" \
       --query 'AccessKeyMetadata[].AccessKeyId' --output text 2>/dev/null); do
       aws iam delete-access-key --user-name "${user}" --access-key-id "${kid}" >/dev/null 2>&1
@@ -95,6 +96,8 @@ cleanup() {
   done
   aws iam delete-login-profile --user-name "${USER_NAME}" >/dev/null 2>&1
   aws iam delete-user --user-name "${USER_NAME}" >/dev/null 2>&1
+  aws iam delete-login-profile --user-name "${RENAMED_USER_NAME}" >/dev/null 2>&1
+  aws iam delete-user --user-name "${RENAMED_USER_NAME}" >/dev/null 2>&1
   aws iam delete-user --user-name "${NESTED_USER_NAME}" >/dev/null 2>&1
   # The Phase 2c inline policy makes DeleteGroup fail unless removed first.
   aws iam delete-group-policy --group-name "${GROUP_NAME}" --policy-name cdkd-7538-companion >/dev/null 2>&1
@@ -243,7 +246,7 @@ run_guarded() { # usage: run_guarded <label> <command...>; output printed only o
 
 NO_MODES=(env -u CDKD_TEST_UPDATE -u CDKD_TEST_REMOVAL -u CDKD_TEST_PATH_ROLLBACK -u CDKD_TEST_ROTATE
   -u CDKD_TEST_LATE_READER -u CDKD_TEST_SECRET_SUFFIX -u CDKD_TEST_CONSUMER_SUFFIX
-  -u CDKD_TEST_SECRET_DESCRIPTION -u CDKD_TEST_SECRET_JSON)
+  -u CDKD_TEST_SECRET_DESCRIPTION -u CDKD_TEST_SECRET_JSON -u CDKD_TEST_USER_RENAME)
 
 assert_join_masked() { # usage: assert_join_masked <prefix|whole> <label>
   grep -qF 'Resolved Fn::Join' "${CMD_SHOWN}" ||
@@ -946,6 +949,85 @@ grep -qE '^[A-Za-z0-9/+=]{40}$' <<<"${SECRET_2E}" ||
 unset SECRET_2E
 echo "    OK: the retry succeeded; each user holds exactly the key its state records, state holds no plaintext"
 
+RENAME_MODES=("${NO_MODES[@]}" CDKD_TEST_UPDATE=true CDKD_TEST_REMOVAL=true CDKD_TEST_ROTATE=3)
+KEY_ID_2F=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""')
+[ -n "${KEY_ID_2F}" ] || { echo "FAIL: Phase 2f premise: state records no CiKey" >&2; exit 1; }
+VERSION_2F=$(secret_current_version)
+[ -n "${VERSION_2F}" ] || { echo "FAIL: Phase 2f premise: the secret has no AWSCURRENT version" >&2; exit 1; }
+
+echo "==> Phase 2f: a case-only change of the user's name (CDKD_TEST_USER_RENAME=case) is still refused (go-to-k/cdkd#9550)"
+rc=0
+"${RENAME_MODES[@]}" CDKD_TEST_USER_RENAME=case node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force-stateful-recreation >"${CMD_OUT}" 2>&1 || rc=$?
+print_if_keyless "Phase 2f deploy (case)" "${CMD_OUT}"
+[ "${rc}" -ne 0 ] || { echo "FAIL: Phase 2f: the deploy changing only the case of the user's name succeeded" >&2; exit 1; }
+assert_refusal "Phase 2f: cdkd deploy (case)" "${CRED_HEAD}" "${JSON_LINE}" 'change its Serial property' 'CiSecret.*CiKey'
+[ "$(secret_current_version)" = "${VERSION_2F}" ] ||
+  { echo "FAIL: Phase 2f: the refused deploy wrote the secret" >&2; exit 1; }
+keys_match_state "${USER_NAME}" "${STATE_KEY}" CiKey ||
+  { echo "FAIL: Phase 2f: could not read ${USER_NAME}'s keys or the parent state" >&2; exit 1; }
+[ "$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""')" = "${KEY_ID_2F}" ] ||
+  { echo "FAIL: Phase 2f: the refused deploy replaced the key" >&2; exit 1; }
+echo "    OK: the case-only change is refused before any write"
+
+echo "==> Phase 2f: rename the user (CDKD_TEST_USER_RENAME=true): its key is replaced and the secret takes the new key"
+rc=0
+"${RENAME_MODES[@]}" CDKD_TEST_USER_RENAME=true node "${LOCAL_DIST}" diff "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" >"${CMD_OUT}" 2>&1 || rc=$?
+print_if_keyless "Phase 2f diff" "${CMD_OUT}"
+[ "${rc}" -eq 0 ] || { echo "FAIL: Phase 2f: cdkd diff exited ${rc}" >&2; exit 1; }
+grep -qF "${RENAMED_USER_NAME}" "${CMD_SHOWN}" ||
+  { echo "FAIL: Phase 2f premise: cdkd diff shows no rename to ${RENAMED_USER_NAME}" >&2; exit 1; }
+if grep -qF "${CRED_HEAD}" "${CMD_SHOWN}"; then
+  echo "FAIL: Phase 2f: cdkd diff warns that the key's secret is unavailable, though the rename makes a new key (go-to-k/cdkd#9550)" >&2
+  exit 1
+fi
+# The flag is for the user: replacing a user is guarded, replacing a key is not.
+run_guarded "Phase 2f deploy" "${RENAME_MODES[@]}" CDKD_TEST_USER_RENAME=true node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes --force-stateful-recreation
+KEY_ID_RENAMED=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '.resources.CiKey.physicalId // ""')
+if [ -z "${KEY_ID_RENAMED}" ] || [ "${KEY_ID_RENAMED}" = "${KEY_ID_2F}" ]; then
+  echo "FAIL: Phase 2f: state records CiKey as '${KEY_ID_RENAMED}' after the rename, expected a new id (old: ${KEY_ID_2F})" >&2
+  exit 1
+fi
+keys_match_state "${RENAMED_USER_NAME}" "${STATE_KEY}" CiKey ||
+  { echo "FAIL: Phase 2f: could not read ${RENAMED_USER_NAME}'s keys or the parent state" >&2; exit 1; }
+SECRET_2F=$(aws secretsmanager get-secret-value --secret-id "${SECRET_NAME}" \
+  --region "${REGION}" --query 'SecretString' --output text)
+remember_secret "${SECRET_2F}"
+grep -qE '^[A-Za-z0-9/+=]{40}$' <<<"${SECRET_2F}" ||
+  { echo "FAIL: Phase 2f: the secret is not a 40-char key after the rename (length: ${#SECRET_2F})" >&2; exit 1; }
+# Only the new key's own secret can sign as the new user. The template leaves the key Inactive.
+aws iam update-access-key --user-name "${RENAMED_USER_NAME}" --access-key-id "${KEY_ID_RENAMED}" --status Active
+CALLER_2F=""
+for _ in $(seq 1 24); do
+  CALLER_2F=$(
+    unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_SESSION_TOKEN
+    export AWS_ACCESS_KEY_ID="${KEY_ID_RENAMED}" AWS_SECRET_ACCESS_KEY="${SECRET_2F}"
+    aws sts get-caller-identity --region "${REGION}" --query 'Arn' --output text 2>/dev/null
+  ) || CALLER_2F=""
+  [ -n "${CALLER_2F}" ] && break
+  sleep 5
+done
+unset SECRET_2F
+aws iam update-access-key --user-name "${RENAMED_USER_NAME}" --access-key-id "${KEY_ID_RENAMED}" --status Inactive
+[ "${CALLER_2F##*/}" = "${RENAMED_USER_NAME}" ] ||
+  { echo "FAIL: Phase 2f: the secret does not hold the secret of the new key ${KEY_ID_RENAMED} (it signs as '${CALLER_2F##*/}')" >&2; exit 1; }
+# IAM deletes no user that still has a key, so the old key is gone with its user.
+OLD_USER_GONE=0
+for _ in $(seq 1 12); do
+  if gone_probe aws iam get-user --user-name "${USER_NAME}"; then
+    OLD_USER_GONE=1
+    break
+  fi
+  sleep 5
+done
+[ "${OLD_USER_GONE}" = "1" ] ||
+  { echo "FAIL: Phase 2f: the old user ${USER_NAME} (key ${KEY_ID_2F}) still exists 60s after the rename" >&2; exit 1; }
+assert_state_keyless "Phase 2f" "${STATE_KEY}" "${CHILD_STATE_KEY}" "${INDEX_KEY}"
+assert_state_shape "Phase 2f: the key, or a reader of it, is not stored as *** after the rename" "${STATE_KEY}" "${PARENT_MASKED}"
+echo "    OK: renamed ${USER_NAME} -> ${RENAMED_USER_NAME}; the secret holds the new key, the old user and key are gone, state holds no plaintext"
+
 echo "==> Phase 2b: destroy refuses a group an out-of-stack user is in (issue #6750)"
 aws iam create-user --user-name "${OOB_USER}" >/dev/null
 aws iam add-user-to-group --group-name "${GROUP_NAME}" --user-name "${OOB_USER}"
@@ -990,6 +1072,8 @@ run_guarded "Phase 3 destroy" node "${LOCAL_DIST}" destroy "${STACK}" \
 
 assert_gone "user ${USER_NAME} still exists after destroy (key deletion must precede user deletion)" \
   aws iam get-user --user-name "${USER_NAME}"
+assert_gone "renamed user ${RENAMED_USER_NAME} still exists after destroy" \
+  aws iam get-user --user-name "${RENAMED_USER_NAME}"
 echo "    OK: user (and its access key) are gone"
 assert_gone "nested child's user ${NESTED_USER_NAME} still exists after destroy" \
   aws iam get-user --user-name "${NESTED_USER_NAME}"
@@ -1037,4 +1121,4 @@ s3_assert_key_versions_swept "${STATE_BUCKET}" "${INDEX_KEY}" noncurrent \
   "iam-access-key exports index (the exported SecretAccessKey)"
 
 echo ""
-echo "==> iam-access-key test passed (one-run create + masked state and index + late-reader and cross-stack refusals + rotation + Description-only update + JSON SecretString refusal + in-place Status and Path update + secret preservation + clean destroy + zero surviving state versions)"
+echo "==> iam-access-key test passed (one-run create + masked state and index + late-reader and cross-stack refusals + rotation + Description-only update + JSON SecretString refusal + in-place Status and Path update + secret preservation + renamed user + clean destroy + zero surviving state versions)"

@@ -98,6 +98,7 @@ import { segmentCleanupOptions } from '../../../deployment/rollback-executor/rep
 import {
   replayDeleteMarks,
   settleRecreated,
+  settleRevertMarks,
   revertGate,
   settlingAfterOp,
 } from '../../../deployment/rollback-executor/replay-delete-marks.js';
@@ -302,8 +303,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       region,
       setup.prefix
     );
-    // Must run before the plan and every replay, so an orphan later activity may own is never
-    // deleted.
+    // Before the plan and every replay: an orphan later activity may own is never deleted.
     demoteSupersededOrphans(
       journal.segments,
       Array.isArray(record.state.orphans) ? record.state.orphans : []
@@ -506,8 +506,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     // A state-save failure must not count as a rollback failure (AWS is already reverted): afterOp
     // never throws.
     let currentEtag = record.etag;
-    // A credential hold is what keeps its key from every later delete: an unsaved one fails the
-    // rollback, so its journal segment stays for the re-run.
+    // Only a saved credential hold keeps its key from later deletes: an unsaved one fails the run.
     let displacedUnsaved = false;
     const keepDisplacedKeys = displacedKeyRecorder(stackName, logger);
     let started = false;
@@ -607,7 +606,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       },
       stackName
     );
-    ctx.beforeRevert = revertGate(() => reverts, saveLanded, stackName);
+    const gate = revertGate(() => reverts, saveLanded, stackName);
+    Object.assign(ctx, gate);
     const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
       reverts?.done(logicalId);
       await saveState();
@@ -889,17 +889,18 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         totalFailures += result.failures;
         totalWarnings += result.warnings + (nestedRun?.warnings ?? 0) + displaced.length;
         if (declinedRewrite) break;
+        const marksSaved = await settleRevertMarks(reverts, stateResources, saveLanded);
         if (result.interrupted) {
           interrupted = true;
           break;
         }
         if (result.failures > 0) break;
-        if (!(await settleRecreated(ctx.deleteMarks, saveLanded))) {
+        if (!marksSaved || !(await settleRecreated(ctx.deleteMarks, saveLanded))) {
           if (declinedRewrite) break;
           totalFailures++;
           logger.error(
-            'The rollback re-created resources the failed deploy deleted, but could not save that ' +
-              'in state, so the rollback journal keeps this step.'
+            'cdkd could not save which resources this step of the rollback re-created or left as ' +
+              'they were, so the rollback journal keeps the step.'
           );
           break;
         }
@@ -982,8 +983,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     }
     logger.info(`\nRollback of ${stackRegionShown(stackName, region)} complete.`);
   } finally {
-    // Release the lock BEFORE removing signal handlers: a Ctrl-C mid-release would strand it for
-    // the full TTL.
+    // Lock first, signal handlers after: a Ctrl-C mid-release would strand it for the full TTL.
     try {
       await setup.lockManager.releaseLock(stackName, region).catch((err) => {
         logger.warn(

@@ -111,8 +111,9 @@ export async function recreateOldResource(
       secrets,
       ctx.logOnlyNeedlesFor?.(op.logicalId),
     ]);
-    const sendDeleteNewFirst = () =>
-      withReplayDeletePrinting(s, () =>
+    const sendDeleteNewFirst = () => {
+      ctx.noteSending?.(op.logicalId);
+      return withReplayDeletePrinting(s, () =>
         deleteNewFirstRoute.provider.delete(
           op.logicalId,
           current.physicalId,
@@ -141,6 +142,7 @@ export async function recreateOldResource(
           }
         )
       );
+    };
     const deleteNewFirst = await markedReplayDelete(ctx.deleteMarks, op.logicalId, () =>
       deleteWithRollbackRetry(deleteNewFirstRoute.provider, sendDeleteNewFirst, op.logicalId, s)
     ).catch((error: unknown) => {
@@ -170,8 +172,9 @@ export async function recreateOldResource(
     try {
       return await createWithRollbackRetry(
         createProvider,
-        () =>
-          inOriginalPrefix(() =>
+        () => {
+          ctx.noteSending?.(op.logicalId);
+          return inOriginalPrefix(() =>
             withCurrentResourceSecrets(secrets, () =>
               createProvider.create(
                 op.logicalId,
@@ -185,7 +188,8 @@ export async function recreateOldResource(
                 )
               )
             )
-          ),
+          );
+        },
         op.logicalId,
         logger,
         isInterrupted,
@@ -288,8 +292,9 @@ export async function recreateOldResource(
       // the delete-new-first fallback.
       createResult = await createWithRollbackRetry(
         createProvider,
-        () =>
-          inOriginalPrefix(() =>
+        () => {
+          ctx.noteSending?.(op.logicalId);
+          return inOriginalPrefix(() =>
             withCurrentResourceSecrets(secrets, () =>
               createProvider.create(
                 op.logicalId,
@@ -303,7 +308,8 @@ export async function recreateOldResource(
                 )
               )
             )
-          ),
+          );
+        },
         op.logicalId,
         logger,
         isInterrupted,

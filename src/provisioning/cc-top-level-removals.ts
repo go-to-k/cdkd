@@ -5,8 +5,12 @@
 import { RESET_16, refused16 } from './cc-top-level-removals-batch-16.js';
 import { KEPT_10, RESET_10, refused10 } from './cc-top-level-removals-batch-10.js';
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
+import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
-import { updateReplacesForCertain } from '../analyzer/replacement-certainty.js';
+import {
+  planReplacesForCertain,
+  type ReplacementCreatesWithSdk,
+} from '../deployment/propagated-name-replacement.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { RESET_8874 } from './cc-lifted-removal-rows.js';
 import { LATER_REMOVAL_BATCHES } from './cc-removal-batches.js';
@@ -838,6 +842,10 @@ function siblingDeclared(
 export function findCcTopLevelRemovalRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   stateResources: Record<string, ResourceState>;
+  /** Without it, a replacement that only propagates from a renamed resource stays refused. */
+  template?: CloudFormationTemplate | undefined;
+  stackName?: string | undefined;
+  createsWithSdk?: ReplacementCreatesWithSdk | undefined;
   recreateTargetIds?: ReadonlySet<string> | undefined;
   routesToCloudControl?: (
     logicalId: string,
@@ -853,7 +861,18 @@ export function findCcTopLevelRemovalRefusals(input: {
     const measured = table.get(change.resourceType) ?? {};
     if (!Object.hasOwn(input.stateResources, logicalId)) continue;
     const record = input.stateResources[logicalId];
-    if (record === undefined || updateReplacesForCertain(change, record.resourceType)) continue;
+    if (record === undefined) continue;
+    if (
+      planReplacesForCertain(logicalId, {
+        changes: input.changes,
+        resources: input.stateResources,
+        template: input.template,
+        stackName: input.stackName,
+        createsWithSdk: input.createsWithSdk,
+      })
+    ) {
+      continue;
+    }
     if (input.recreateTargetIds?.has(logicalId) === true) continue;
     const propertyChanges = change.propertyChanges ?? [];
     for (const pc of propertyChanges) {

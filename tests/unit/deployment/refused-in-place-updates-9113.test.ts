@@ -107,7 +107,7 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
       template,
       ccRouteUnavailableReason: undefined,
       conditionSettled: () => true,
-      stackRegion: 'us-east-1',
+      stackName: 'S', stackRegion: 'us-east-1',
       uncertain,
     });
     expect(reasons).toHaveLength(1);
@@ -208,7 +208,7 @@ describe('updates refused in place (go-to-k/cdkd#9113)', () => {
       createRouteOf: (() => ({ provisionedBy })) as never,
       ccRouteUnavailableReason: undefined,
       conditionSettled: () => true,
-      stackRegion: 'us-east-1',
+      stackName: 'S', stackRegion: 'us-east-1',
     });
     expect(reasons).toHaveLength(refused);
   });

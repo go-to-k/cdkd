@@ -126,7 +126,7 @@ describe('the stateful refusal lead-in never contradicts its body (go-to-k/cdkd#
           template: template(arm),
           ccRouteUnavailableReason: undefined,
           conditionSettled: () => true,
-          stackRegion: REGION,
+          stackName: 'S', stackRegion: REGION,
         }
       );
       expect(reasons).toHaveLength(1);
@@ -156,7 +156,7 @@ describe('the stateful refusal lead-in never contradicts its body (go-to-k/cdkd#
         state,
         template: template(arm),
         conditions: {},
-        scope: { template: template(arm), conditions: {}, stillUnknown: [] },
+        scope: { stackName: 'S', template: template(arm), conditions: {}, stillUnknown: [] },
         warn: (message) => void warned.push(message),
       });
       expect(blocking).toEqual([]);

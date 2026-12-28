@@ -55,7 +55,7 @@ async function judge({ resources, changes, state = {}, unroutable, crossStack }:
       template: { Resources: resources } as unknown as CloudFormationTemplate,
       ccRouteUnavailableReason: unroutable === undefined ? undefined : () => unroutable,
       conditionSettled: (name) => name !== 'Gate',
-      stackRegion: 'us-east-1',
+      stackName: 'S', stackRegion: 'us-east-1',
       uncertain,
       unsettledConditions: new Set(['Gate']),
       ...(crossStack && {

@@ -330,7 +330,6 @@ describe("cdkd diff blocks on the same rows (#8171)", () => {
         changes: new Map([['R', change]]),
         stateResources: { R: stale },
         stackHasInstanceId: true,
-        template: template(type, { Name: 'n' }),
         knownConditions: {},
         maskForLog: (t) => t,
         scope: { template: template(type, { Name: 'n' }), knownConditions: {} } as never,

@@ -66,6 +66,12 @@ before any AWS write; the remedy is a rotation (bump `Serial`).
    back: the deploy fails, state holds no key (nor does any S3 version of the
    rollback journal), and a retry without the queue succeeds, leaving exactly
    the keys state records on both users.
+   **2f** (`CDKD_TEST_USER_RENAME`, go-to-k/cdkd#9550) — `case` changes only
+   the letter case of the user's name: refused at plan time, nothing changes.
+   `true` renames the user (`--force-stateful-recreation`, which the user's
+   replacement needs): `cdkd diff` has no credential warning, the key is
+   replaced with its user, the secret signs as the new user, and the old user
+   and key are gone.
 3. **destroy** — assert both users (with their keys), the group, the secret,
    and the state file are gone.
 

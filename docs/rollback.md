@@ -318,7 +318,10 @@ things are outside its reach:
      `aws iam list-access-keys` commands to check by hand: deleting the key or
      its user then leaves the record until the stack is destroyed. The IAM
      user it kept for the key is deleted by the deploy after that, unless the
-     template still declares it.
+     template still declares it. When the failed deploy renamed that user, put
+     the old name back for these two deploys: until the kept user is deleted,
+     deploying the same new name again fails because the name is taken. Another
+     new name deploys at once.
   4. Rotate the key again only then: IAM allows two access keys per user, so a
      rotation fails while the kept key exists.
 

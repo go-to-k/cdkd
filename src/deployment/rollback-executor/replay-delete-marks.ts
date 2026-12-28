@@ -8,7 +8,7 @@ import {
   ReplacementDeleteMarking,
 } from '../deploy-engine/replacement/delete-marker.js';
 import { deleteChangedNothing } from '../../provisioning/delete-started.js';
-import type { StackState } from '../../types/state.js';
+import type { ResourceState, StackState } from '../../types/state.js';
 import type { UpdateContext } from '../../types/resource.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import { safeMsg } from '../../utils/display-safe.js';
@@ -81,6 +81,15 @@ export async function settleRecreated(
   return await save();
 }
 
+/** After a segment's replay returned; false when a stale name could not be saved away. */
+export async function settleRevertMarks(
+  reverts: RevertWriteMarks,
+  resources: Record<string, ResourceState>,
+  save: () => Promise<boolean>
+): Promise<boolean> {
+  return !reverts.settle(resources) || (await save());
+}
+
 /** Every replay delete of a resource a record names is sent through here. */
 export async function markedReplayDelete<T>(
   marks: ReplayDeleteMarks | undefined,
@@ -97,28 +106,38 @@ export async function markedReplayDelete<T>(
   }
 }
 
-/**
- * Before an in-place revert's update is sent: resolves once a saved body names its keys
- * unsettled (`reverts`' overlay); a failed save throws and the caller sends nothing.
- */
+export interface RevertGate {
+  /**
+   * Before an in-place revert's update is sent: resolves once a saved body names its keys
+   * unsettled (`reverts`' overlay); a failed save throws and the caller sends nothing.
+   */
+  beforeRevert(logicalId: string): Promise<void>;
+  /** Before a reversal sends a delete or a create: its resource may no longer match the record. */
+  noteSending(logicalId: string): void;
+}
+
 export function revertGate(
   reverts: () => RevertWriteMarks | undefined,
   save: () => Promise<boolean>,
   stackName: string
-): (logicalId: string) => Promise<void> {
+): RevertGate {
   let saved: RevertWriteMarks | undefined;
-  return async (logicalId) => {
-    const marks = reverts();
-    if (marks === undefined || !marks.has(logicalId) || saved === marks) return;
-    if (!(await save())) {
-      throw markNonRetryable(
-        new CdkdError(
-          safeMsg`Could not record in the state of ${stackName} that the rollback reverts ${logicalId}, so its update was not sent. State keeps its record.`,
-          'ROLLBACK_REVERT_MARK_UNSAVED'
-        )
-      );
-    }
-    saved = marks;
+  return {
+    beforeRevert: async (logicalId) => {
+      const marks = reverts();
+      if (marks === undefined || !marks.has(logicalId)) return;
+      if (saved !== marks && !(await save())) {
+        throw markNonRetryable(
+          new CdkdError(
+            safeMsg`Could not record in the state of ${stackName} that the rollback reverts ${logicalId}, so its update was not sent. State keeps its record.`,
+            'ROLLBACK_REVERT_MARK_UNSAVED'
+          )
+        );
+      }
+      saved = marks;
+      marks.noteSent(logicalId);
+    },
+    noteSending: (logicalId) => reverts()?.noteSent(logicalId),
   };
 }
 
