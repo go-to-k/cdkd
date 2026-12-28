@@ -1018,6 +1018,18 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(holds([R], { R: td('td:2'), Q: record('q') }, listed).R).toBe('runtime');
   });
 
+  it('a re-created id is known only when the old record carries it; a generated name is generated again', () => {
+    const asked = (old: ResourceState) => {
+      const R = op('R', 'UPDATE', 'r', { previousState: old, wasReplaced: true });
+      return holds([R], { R: record('r'), Q: record('q') }, [listedRow('Q', record('q-old', ['R']))]).R;
+    };
+    const generated = { ...record('S-R-1a2b', [], 'old'), properties: { Tag: 'old' } };
+    expect(asked(generated)).toBe('runtime');
+    expect(asked({ ...record('r0', [], 'old'), physicalId: 'arn:topic:r0' })).toBe('kept-listed');
+    expect(asked({ ...record('r0', [], 'old'), physicalId: 'groups/r0' })).toBe('kept-listed');
+    expect(asked(record('r0', [], 'old'))).toBe('kept-listed');
+  });
+
   it('an --orphan reader refuses the reversal of the copy it reads (a transient holder)', () => {
     const view = { R: record('r'), O: record('o', ['R']) };
     const ops = [reversal('R'), op('O', 'UPDATE', 'o', { previousState: record('o', ['R'], 'old') })];

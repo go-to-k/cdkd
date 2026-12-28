@@ -398,9 +398,9 @@ function dropRowsAfterUnknownIds(
   const writes = plan.some(
     (item) =>
       (item.action === 'revert-failed-update' &&
-        idUnknown(item.op.resourceType, item.op.previousState?.properties)) ||
+        idUnknown(item.op.resourceType, item.op.previousState)) ||
       (item.action === 'recreate-failed-replaced-deleted' &&
-        idUnknown(item.op.previousState?.resourceType, item.op.previousState?.properties))
+        idUnknown(item.op.previousState?.resourceType, item.op.previousState))
   );
   if (writes) dropRowsAnUnknownIdMayHold(listed);
 }

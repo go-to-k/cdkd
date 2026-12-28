@@ -27,7 +27,6 @@ import {
 } from '../../../deployment/superseded-resources.js';
 import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
 import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
-import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
 import { SDK_PHYSICAL_ID_CLASSES } from '../../../deployment/physical-id-classes.js';
 import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 
@@ -85,7 +84,7 @@ export function predictHolds(args: {
     deletedFirst: boolean
   ): PlannedHold | undefined => {
     if (item.deletesNewLater === true) return 'runtime';
-    if (op.previousState === undefined || idUnknown(oldTypeOf(op), op.previousState.properties)) {
+    if (op.previousState === undefined || idUnknown(oldTypeOf(op), op.previousState)) {
       return 'runtime';
     }
     // The step leaves this record in the view whatever the answer.
@@ -220,9 +219,8 @@ export function predictHolds(args: {
     const writes = hold === undefined || hold === 'runtime';
     if (
       writes &&
-      ((action === 'revert' && idUnknown(op.resourceType, op.previousState?.properties)) ||
-        (action.startsWith('reverse-replacement') &&
-          idUnknown(oldTypeOf(op), op.previousState?.properties)))
+      ((action === 'revert' && idUnknown(op.resourceType, op.previousState)) ||
+        (action.startsWith('reverse-replacement') && idUnknown(oldTypeOf(op), op.previousState)))
     ) {
       dropRowsAnUnknownIdMayHold(listed);
     }
@@ -239,15 +237,29 @@ const PROPERTY_DERIVED_IDS: ReadonlySet<string> = new Set(
 );
 
 /**
- * A write whose id the plan cannot know: one AWS mints or cdkd generates, a custom resource's (any
- * id), a type not classified, or a name resolving a dynamic reference.
+ * A write whose id the plan cannot know: one AWS mints or cdkd generates (a name the record does not
+ * carry is generated again, under the stack and logical id of the run), a custom resource's (any
+ * id), a type not classified, or a name resolving a dynamic reference. An in-place revert counts:
+ * some providers' `update()` replaces the resource (IAM role, ACM certificate, EC2 route, ...).
  */
-export function idUnknown(type: string | undefined, properties: unknown): boolean {
-  return (
-    type === undefined ||
-    !PROPERTY_DERIVED_IDS.has(type) ||
-    isCustomResourceType(type) ||
-    valueMentionsDynamicReference(properties)
+export function idUnknown(type: string | undefined, record: ResourceState | undefined): boolean {
+  if (record === undefined || !PROPERTY_DERIVED_IDS.has(type ?? '')) return true;
+  const properties: unknown = record.properties;
+  if (valueMentionsDynamicReference(properties)) return true;
+  const id = record.physicalId;
+  if (
+    typeof id !== 'string' ||
+    id === '' ||
+    typeof properties !== 'object' ||
+    properties === null
+  ) {
+    return true;
+  }
+  return !Object.values(properties).some(
+    (value) =>
+      typeof value === 'string' &&
+      value !== '' &&
+      (id === value || id.endsWith(`:${value}`) || id.endsWith(`/${value}`))
   );
 }
 
