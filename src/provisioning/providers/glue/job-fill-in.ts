@@ -55,7 +55,10 @@ export function onlyJobTagsChanged(
   );
 }
 
-/** After an update that sent no job setting, a setting AWS reads differently is a change by hand. */
+/**
+ * After an update that sent no job setting, a setting AWS reads differently is a change by hand. Only
+ * one the earlier baseline lacks is taken from the read.
+ */
 export function jobSettingsToRecord(
   this: GlueJobProvider,
   physicalId: string,
@@ -66,7 +69,7 @@ export function jobSettingsToRecord(
   return context?.afterOwnWrite === true &&
     earlier !== undefined &&
     this.sentUpdateJob.get(physicalId) === false
-    ? settingsOf(earlier)
+    ? { ...read, ...settingsOf(earlier) }
     : read;
 }
 

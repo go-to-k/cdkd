@@ -297,6 +297,15 @@ describe('a setting changed by hand before a deploy of a tag alone', () => {
     expect(reported.length > 0).toBe(!silent);
   });
 
+  it('is recorded where the baseline of an earlier cdkd has no such key', async () => {
+    create(base());
+    const before = await recordOf(base());
+    const { MaintenanceWindow: _none, ...older } = before.observedProperties!;
+    job = { ...job, MaintenanceWindow: 'Sun:10', MaxRetries: 5 };
+    const now = await deploy({ ...before, observedProperties: older }, base(OTHER_TAG));
+    expect(now.observedProperties).toMatchObject({ MaintenanceWindow: 'Sun:10', MaxRetries: 0 });
+  });
+
   it('stays the baseline where it was accepted', async () => {
     create(base());
     job = { ...job, MaxCapacity: 5, AllocatedCapacity: 5 };

@@ -27,6 +27,8 @@ import { compareOwnWriteRead, type TypeOutcome } from './own-write-capture-8283-
 
 const REPO = join(import.meta.dirname, '..', '..', '..');
 
+// A provider with its own client (Glue's tag ARN) reads the region from here.
+process.env['AWS_REGION'] = 'us-east-1';
 setAwsClients(new AwsClients({ region: 'us-east-1' }));
 const registry = new ProviderRegistry();
 registerAllProviders(registry, await loadProviderClasses());
@@ -90,6 +92,7 @@ const BRANCH_FILES: Readonly<Record<string, readonly string[]>> = {
   // go-to-k/cdkd#8554: an undeclared policy is read on drift only, never after an own write.
   'src/provisioning/providers/emr-cluster/read-state.ts': ['AWS::EMR::Cluster'],
   'src/provisioning/providers/eventbridge-bus-provider.ts': ['AWS::Events::EventBus'],
+  'src/provisioning/providers/glue/job-fill-in.ts': ['AWS::Glue::Job'],
   'src/provisioning/providers/iam-instance-profile-provider.ts': ['AWS::IAM::InstanceProfile'],
   'src/provisioning/providers/iam-managed-policy/read-state.ts': ['AWS::IAM::ManagedPolicy'],
   'src/provisioning/providers/iam-policy/read-state.ts': ['AWS::IAM::Policy'],
@@ -150,7 +153,6 @@ const NOT_READ: readonly string[] = [
   'AWS::AppSync::ApiKey',
   'AWS::AppSync::DataSource',
   'AWS::AppSync::Resolver',
-  'AWS::Budgets::Budget',
   'AWS::EC2::NetworkAclEntry',
   'AWS::EC2::Route',
   'AWS::EC2::SubnetNetworkAclAssociation',
@@ -162,7 +164,6 @@ const NOT_READ: readonly string[] = [
   'AWS::EMR::InstanceGroupConfig',
   'AWS::FraudDetector::Detector',
   'AWS::Glue::Table',
-  'AWS::Glue::Workflow',
   'AWS::KMS::Alias',
   'AWS::LakeFormation::DataLakeSettings',
   'AWS::Lambda::WebFunctionEndpoint',
@@ -178,7 +179,7 @@ const NOT_READ: readonly string[] = [
  * Declared keys the generated responses reach across every type (branching or
  * not). Raise it when a scenario reaches more; it never goes down.
  */
-const REACHED_FLOOR = 1017;
+const REACHED_FLOOR = 1054;
 
 /** Provisioning source files whose code (not a comment) names `afterOwnWrite`. */
 function branchFiles(): string[] {
