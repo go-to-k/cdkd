@@ -5,7 +5,7 @@
 
 import { isIntrinsicShaped } from './create-only-properties.js';
 import { hasNoRegistrySchema } from './describe-type.js';
-import { defineOwnKey, hasOwnKey } from '../utils/own-keys.js';
+import { defineOwnKey, hasOwnKey, ownValue } from '../utils/own-keys.js';
 import { displayIdent, safeMsg } from '../utils/display-safe.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 
@@ -18,8 +18,18 @@ const PROPAGATE_AT_LAUNCH_TYPES: ReadonlySet<string> = new Set([
 export type StackTagTarget =
   | { readonly kind: 'apply'; readonly property: string; readonly shape: 'array' | 'object' }
   | { readonly kind: 'replicas' }
-  | { readonly kind: 'skip' }
-  | { readonly kind: 'unknown'; readonly reason: string };
+  | { readonly kind: 'skip'; readonly fromRecord?: RecordedTagProperty }
+  | {
+      readonly kind: 'unknown';
+      readonly reason: string;
+      readonly fromRecord?: RecordedTagProperty;
+    };
+
+/**
+ * After a failed lookup, the property whose recorded stack tags prove that the type takes them:
+ * only a `Tags` the bundled schema does not list, or any `*Tags` of a type it does not know.
+ */
+export type RecordedTagProperty = 'Tags' | '*Tags';
 
 export interface ApplyStackTagsResult {
   readonly template: CloudFormationTemplate;
@@ -136,7 +146,7 @@ function notApplied(logicalId: string, resourceType: string, why: string): strin
 export function applyStackTags(
   template: CloudFormationTemplate,
   stackTags: Readonly<Record<string, string>> | undefined,
-  targetOf: (resourceType: string) => StackTagTarget
+  targetOf: (resourceType: string, logicalId: string) => StackTagTarget
 ): ApplyStackTagsResult {
   const tags = nonEmptyStackTags(stackTags);
   const warnings: string[] = [];
@@ -148,7 +158,7 @@ export function applyStackTags(
     const type = resource['Type'];
     if (typeof type !== 'string') continue;
     if (type === NESTED_STACK_ROW_TYPE || hasNoRegistrySchema(type)) continue;
-    const target = targetOf(type);
+    const target = targetOf(type, logicalId);
     if (target.kind === 'skip') continue;
     if (target.kind === 'unknown') {
       if (!warnedTypes.has(type)) {
@@ -203,6 +213,54 @@ export function applyStackTags(
         : { ...template, Resources: resources as CloudFormationTemplate['Resources'] },
     warnings,
   };
+}
+
+function recordedTagKeys(
+  value: unknown
+): { shape: 'array' | 'object'; keys: string[] } | undefined {
+  if (Array.isArray(value)) {
+    const keys: string[] = [];
+    for (const entry of value) {
+      if (!isRecord(entry) || typeof entry['Key'] !== 'string') return undefined;
+      if (Object.keys(entry).some((member) => member !== 'Key' && member !== 'Value')) {
+        return undefined;
+      }
+      keys.push(entry['Key']);
+    }
+    return { shape: 'array', keys };
+  }
+  if (!isRecord(value) || Object.values(value).some((v) => typeof v === 'object')) return undefined;
+  return { shape: 'object', keys: Object.keys(value) };
+}
+
+/**
+ * Where a record of an earlier deploy holds a stack tag the template does not declare, for a type
+ * whose schema cannot be read: leaving the stack tags off there would remove them from AWS.
+ */
+export function recordedStackTagTarget(
+  declared: unknown,
+  recorded: unknown,
+  stackTags: Readonly<Record<string, string>>,
+  from: RecordedTagProperty
+): StackTagTarget | undefined {
+  if (!isRecord(recorded)) return undefined;
+  const found: { property: string; shape: 'array' | 'object' }[] = [];
+  for (const [property, value] of Object.entries(recorded)) {
+    if (from === 'Tags' ? property !== 'Tags' : !property.endsWith('Tags')) continue;
+    const tags = recordedTagKeys(value);
+    if (tags === undefined) continue;
+    const own = isRecord(declared) ? ownValue(declared, property) : undefined;
+    const ownKeys = Array.isArray(own)
+      ? own.map((entry: unknown) => (isRecord(entry) ? entry['Key'] : undefined))
+      : isRecord(own)
+        ? Object.keys(own)
+        : [];
+    if (tags.keys.some((key) => hasOwnKey(stackTags, key) && !ownKeys.includes(key))) {
+      found.push({ property, shape: tags.shape });
+    }
+  }
+  const target = found.find(({ property }) => property === 'Tags') ?? found[0];
+  return target === undefined ? undefined : { kind: 'apply', ...target };
 }
 
 export function literalRowTags(value: unknown): Record<string, string> | undefined {

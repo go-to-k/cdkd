@@ -77,9 +77,9 @@ BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
 CI_CONFIGS="$CI_CONFIGS moved-id-cleanup/M"
 BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-prefix:NoReaderOnDeletedId moved-id-cleanup/M-left-prefix:NoReaderOnDeletedId moved-id-cleanup/M-seg-prefix:NoReaderOnDeletedId"
-# retained-copies/CdkdRetainedCopies.tla (#9444).
-CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444"
-BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed"
+# retained-copies/CdkdRetainedCopies.tla (#9444, #9594).
+CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444 retained-copies/R-9594"
+BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed retained-copies/R-9594-prefix:RetainedNamed"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"

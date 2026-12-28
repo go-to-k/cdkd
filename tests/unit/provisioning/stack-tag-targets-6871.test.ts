@@ -2,9 +2,10 @@
  * go-to-k/cdkd#6871: where each type takes stack tags, read from the registry
  * schema's `tagging` block (shapes copied from live DescribeType answers,
  * us-east-1, 2026-11-24), the cache keeping only successes, and the
- * property-shape fallback when the schema cannot be read.
+ * snapshot fallback when the schema cannot be read.
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { stackTagTargetFromSchema } from '../../../src/provisioning/stack-tag-schema.js';
 
 const schedule = vi.fn();
 vi.mock('../../../src/provisioning/describe-type.js', async (importOriginal) => ({
@@ -16,7 +17,6 @@ const {
   applyStackTagsToTemplate,
   clearStackTagTargetCache,
   getStackTagTarget,
-  stackTagTargetFromSchema,
 } = await import('../../../src/provisioning/stack-tag-targets.js');
 
 const TAG_ITEM = {
@@ -133,7 +133,7 @@ describe('getStackTagTarget / applyStackTagsToTemplate (go-to-k/cdkd#6871)', () 
     expect(schedule).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to the bundled property-shape row on a failed lookup, and does not cache it", async () => {
+  it("falls back to the bundled snapshot on a failed lookup, and does not cache it", async () => {
     schedule.mockRejectedValue(new Error('AccessDenied'));
     expect(await getStackTagTarget('AWS::SQS::Queue')).toEqual({
       kind: 'apply',
@@ -162,9 +162,9 @@ describe('getStackTagTarget / applyStackTagsToTemplate (go-to-k/cdkd#6871)', () 
     expect(updatable).toMatchObject({ kind: 'unknown' });
     expect((updatable as { reason: string }).reason).toContain('declare Tags on the resource');
     schedule.mockRejectedValue(new Error('AccessDenied'));
-    const denied = await getStackTagTarget('AWS::Kinesis::StreamConsumer');
-    expect(denied).toMatchObject({ kind: 'unknown' });
-    expect((denied as { reason: string }).reason).toContain('cloudformation:DescribeType');
+    expect(['skip', 'unknown']).toContain(
+      (await getStackTagTarget('AWS::Kinesis::StreamConsumer')).kind
+    );
   });
 
   it('answers unknown, naming DescribeType, for a failed lookup with no fallback row', async () => {

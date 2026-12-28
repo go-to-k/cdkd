@@ -251,6 +251,22 @@ describe('a value that did not move, beside one the deploy rewrites', () => {
     expect((await w.diff(template, options)).changed).toEqual([]);
     expect(await ranBelow(() => w.deploy(template, options))).toEqual([]);
   });
+
+  it('a recorded stack tag of a type whose schema cannot be read: the child does not run', async () => {
+    const w = new World();
+    const type = 'AWS::NotInTheSnapshot::Thing';
+    const child = {
+      Resources: { T: { Type: type, Properties: { ThingTags: [{ Key: 'feed', Value: REF }] } } },
+    };
+    const template = { Resources: { C: w.nested(child) } };
+    const options = { stackTags: { team: 'a' } };
+    expect(await w.deploy(template, options)).toBeUndefined();
+    // As a run whose lookup succeeded left it.
+    const tags = w.states.get('R~C')!.resources['T']!.properties['ThingTags'] as unknown[];
+    tags.push({ Key: 'team', Value: 'a' });
+    expect(await ranBelow(() => w.deploy(template, options))).toEqual([]);
+    expect((await w.diff(template, options)).changed).toEqual([]);
+  });
 });
 
 describe('a NoEcho value beside the read, which the records hold masked', () => {

@@ -3,13 +3,13 @@ import { getLogger } from '../utils/logger.js';
 import { parseJsonNamingNoBody } from '../utils/json-parse-failure.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { isAwsEmulatorRegistryMiss, scheduleDescribeType } from './describe-type.js';
-import { hasOwnKey } from '../utils/own-keys.js';
-import { PROPERTY_SHAPES } from './property-shape.generated.js';
-import { IN_PLACE_TAG_TYPES, tagsChangeInPlace } from './in-place-tag-types.js';
-import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
+import { describeTypeRemedy } from './describe-type-remedy.js';
+import { ownValue } from '../utils/own-keys.js';
+import { stackTagTargetFromSchema } from './stack-tag-schema.js';
 import {
   applyStackTags,
   nonEmptyStackTags,
+  recordedStackTagTarget,
   stackTagCandidateTypes,
   type StackTagTarget,
 } from './stack-tags.js';
@@ -22,133 +22,49 @@ const FIXED_TARGETS: ReadonlyMap<string, StackTagTarget> = new Map<string, Stack
   ['AWS::DynamoDB::GlobalTable', { kind: 'replicas' }],
 ]);
 
-export function clearStackTagTargetCache(): void {
-  targetCache.clear();
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function deref(schema: Record<string, unknown>, node: unknown): unknown {
-  if (!isRecord(node)) return node;
-  const ref = node['$ref'];
-  if (typeof ref !== 'string') return node;
-  const match = /^#\/definitions\/([^/]+)$/.exec(ref);
-  const definitions = schema['definitions'];
-  if (!match || !isRecord(definitions)) return undefined;
-  return hasOwnKey(definitions, match[1]!) ? definitions[match[1]!] : undefined;
+export function clearStackTagTargetCache(): void {
+  targetCache.clear();
 }
 
-const EXTRA_REQUIRED_ENTRY_MEMBERS: Readonly<Record<string, readonly string[]>> = {
-  'AWS::AutoScaling::AutoScalingGroup': ['PropagateAtLaunch'],
-};
+let snapshotTargets: Promise<ReadonlyMap<string, StackTagTarget>> | undefined;
 
-export function stackTagTargetFromSchema(resourceType: string, schema: unknown): StackTagTarget {
-  if (!isRecord(schema)) return { kind: 'unknown', reason: 'its registry schema is not an object' };
-  const tagging = schema['tagging'];
-  if (tagging !== undefined && !isRecord(tagging)) {
-    return { kind: 'unknown', reason: "its registry schema's tagging block is malformed" };
-  }
-  if (tagging?.['taggable'] === false) return { kind: 'skip' };
-  // CloudFormation applies no stack tag to a `tagUpdatable: false` type, even at create.
-  if (tagging?.['tagUpdatable'] === false) return { kind: 'skip' };
-  const pointer = tagging?.['tagProperty'] ?? '/properties/Tags';
-  const match = typeof pointer === 'string' ? /^\/properties\/([^/]+)$/.exec(pointer) : null;
-  if (!match) {
-    return { kind: 'unknown', reason: 'its tag property is not a top-level property' };
-  }
-  const property = match[1]!;
-  const createOnly = schema['createOnlyProperties'];
-  if (
-    Array.isArray(createOnly) &&
-    createOnly.includes(`/properties/${property}`) &&
-    !tagsChangeInPlace(resourceType, property)
-  ) {
-    if (tagging?.['tagUpdatable'] !== true) return { kind: 'skip' };
-    return {
-      kind: 'unknown',
-      reason:
-        `its ${property} can be set only when a resource is created, and a later stack-tag change would replace it. ` +
-        `CloudFormation tags it; to tag it here, declare ${property} on the resource`,
-    };
-  }
-  const properties = isRecord(schema['properties']) ? schema['properties'] : {};
-  const definition = hasOwnKey(properties, property)
-    ? deref(schema, properties[property])
-    : undefined;
-  if (definition === undefined) {
-    return tagging === undefined
-      ? { kind: 'skip' }
-      : {
-          kind: 'unknown',
-          reason: `its registry schema does not define its tag property ${property}`,
-        };
-  }
-  if (!isRecord(definition)) {
-    return { kind: 'unknown', reason: `its tag property ${property} has an unreadable schema` };
-  }
-  if (definition['type'] === 'object') {
-    const members = definition['properties'];
-    if (isRecord(members) && Object.keys(members).length > 0) {
-      return { kind: 'unknown', reason: `its tag property ${property} is not a key-value map` };
+function loadSnapshotTargets(): Promise<ReadonlyMap<string, StackTagTarget>> {
+  snapshotTargets ??= import('./stack-tag-snapshot.generated.js').then(({ STACK_TAG_TARGETS }) => {
+    const targets = new Map<string, StackTagTarget>();
+    let target: StackTagTarget | undefined;
+    for (const line of STACK_TAG_TARGETS.split('\n')) {
+      if (line.startsWith('{')) target = JSON.parse(line) as StackTagTarget;
+      else if (line !== '' && target !== undefined) targets.set(line, target);
     }
-    return { kind: 'apply', property, shape: 'object' };
-  }
-  if (definition['type'] === 'array') {
-    const item = deref(schema, definition['items']);
-    const members = isRecord(item) && isRecord(item['properties']) ? item['properties'] : {};
-    if (!hasOwnKey(members, 'Key') || !hasOwnKey(members, 'Value')) {
-      return { kind: 'unknown', reason: `its tag property ${property} is not a Key/Value list` };
-    }
-    const allowed = new Set([
-      'Key',
-      'Value',
-      ...(EXTRA_REQUIRED_ENTRY_MEMBERS[resourceType] ?? []),
-    ]);
-    const required = isRecord(item) && Array.isArray(item['required']) ? item['required'] : [];
-    if (required.some((member) => typeof member !== 'string' || !allowed.has(member))) {
-      return {
-        kind: 'unknown',
-        reason: `its tag entries require members other than Key and Value`,
-      };
-    }
-    return { kind: 'apply', property, shape: 'array' };
-  }
-  return { kind: 'unknown', reason: `its tag property ${property} is neither a list nor a map` };
+    return targets;
+  });
+  return snapshotTargets;
 }
 
-function fallbackTarget(resourceType: string, error: unknown): StackTagTarget {
-  const inPlace = IN_PLACE_TAG_TYPES.get(resourceType);
-  if (inPlace !== undefined) return { kind: 'apply', property: 'Tags', shape: inPlace };
-  // The shape table has no tagging flags: tagging a create-only `Tags` here would replace the
-  // resource.
-  const createOnly =
-    CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType)?.some(
-      (path) => path.length === 1 && path[0] === 'Tags'
-    ) === true;
-  const row = createOnly ? undefined : PROPERTY_SHAPES.get(resourceType);
-  if (row !== undefined) {
-    try {
-      const shape = (JSON.parse(row) as Record<string, unknown>)['Tags'];
-      if (shape === 'array' || shape === 'object') {
-        return { kind: 'apply', property: 'Tags', shape };
-      }
-    } catch {
-      // A generated row that does not parse: no fallback.
-    }
+async function fallbackTarget(resourceType: string, error: unknown): Promise<StackTagTarget> {
+  const detail = describeAwsFailure(error).detail;
+  const target = (await loadSnapshotTargets()).get(resourceType);
+  if (target !== undefined) {
+    getLogger()
+      .child('StackTags')
+      .debug(
+        safeMsg`${resourceType}: cloudformation:DescribeType failed (${detail}); cdkd's bundled schema snapshot answers how it takes stack tags`
+      );
+    return target;
   }
-  if (isAwsEmulatorRegistryMiss(error)) {
-    return {
-      kind: 'unknown',
-      reason: "AWS Emulator's CloudFormation registry has no full schema for it",
-    };
-  }
+  const kept = 'A resource whose record holds one of the current stack tags keeps them';
   return {
     kind: 'unknown',
-    reason:
-      `its registry schema could not be read (cloudformation:DescribeType: ${describeAwsFailure(error).detail}). ` +
-      'Grant cloudformation:DescribeType so cdkd can tell how it takes tags',
+    fromRecord: '*Tags',
+    reason: isAwsEmulatorRegistryMiss(error)
+      ? `neither AWS Emulator's CloudFormation registry nor cdkd's bundled schema snapshot has a full schema for it. ${kept}`
+      : `its registry schema could not be read (cloudformation:DescribeType: ${detail}), and cdkd's ` +
+        'bundled schema snapshot does not have the type. ' +
+        `${describeTypeRemedy(error, 'so cdkd can tell how it takes tags')}. ${kept}`,
   };
 }
 
@@ -178,30 +94,67 @@ export function getStackTagTarget(resourceType: string): Promise<StackTagTarget>
   return entry;
 }
 
-export async function applyStackTagsToTemplate(
+/** `recorded` is the `resources` of the stack's state; it keeps the tags a failed lookup would drop. */
+export type SettleStackTags = (recorded: unknown) => Promise<CloudFormationTemplate>;
+
+/** Starts the lookups at once, so a caller can start them before it holds the state. */
+export function prepareStackTags(
   template: CloudFormationTemplate,
   stackTags: Readonly<Record<string, string>> | undefined,
   warn: (line: string) => void
-): Promise<CloudFormationTemplate> {
+): SettleStackTags {
   const tags = nonEmptyStackTags(stackTags);
-  if (tags === undefined) return template;
-  try {
-    const types = stackTagCandidateTypes(template);
-    const targets = new Map(
-      await Promise.all(types.map(async (type) => [type, await getStackTagTarget(type)] as const))
-    );
-    const result = applyStackTags(
-      template,
-      tags,
-      (type) => targets.get(type) ?? { kind: 'unknown', reason: 'it was not looked up' }
-    );
-    for (const line of result.warnings) warn(line);
-    return result.template;
-  } catch (error) {
-    // Must never reject: a caller may start this before the lock and never await it.
-    warn(
-      `Stack tags were not applied to this stack's resources: ${describeAwsFailure(error).detail}.`
-    );
-    return template;
-  }
+  if (tags === undefined) return () => Promise.resolve(template);
+  // Must never reject: a caller may start this before the lock and never await it.
+  const lookups = lookUpTargets(template).then(
+    (targets) => ({ targets }),
+    (error: unknown) => ({ error })
+  );
+  return async (recorded) => {
+    try {
+      const looked = await lookups;
+      if ('error' in looked) throw looked.error;
+      const result = applyStackTags(template, tags, (type, logicalId) => {
+        const target = looked.targets.get(type) ?? {
+          kind: 'unknown',
+          reason: 'it was not looked up',
+        };
+        if (!('fromRecord' in target) || target.fromRecord === undefined) return target;
+        const record = isRecord(recorded) ? ownValue(recorded, logicalId) : undefined;
+        if (!isRecord(record) || record['resourceType'] !== type) return target;
+        const declared = template.Resources[logicalId]?.Properties;
+        return (
+          recordedStackTagTarget(declared, record['properties'], tags, target.fromRecord) ?? target
+        );
+      });
+      for (const line of result.warnings) warn(line);
+      return result.template;
+    } catch (error) {
+      warn(
+        `Stack tags were not applied to this stack's resources: ${describeAwsFailure(error).detail}.`
+      );
+      return template;
+    }
+  };
+}
+
+async function lookUpTargets(
+  template: CloudFormationTemplate
+): Promise<ReadonlyMap<string, StackTagTarget>> {
+  return new Map(
+    await Promise.all(
+      stackTagCandidateTypes(template).map(
+        async (type) => [type, await getStackTagTarget(type)] as const
+      )
+    )
+  );
+}
+
+export function applyStackTagsToTemplate(
+  template: CloudFormationTemplate,
+  stackTags: Readonly<Record<string, string>> | undefined,
+  warn: (line: string) => void,
+  recorded?: unknown
+): Promise<CloudFormationTemplate> {
+  return prepareStackTags(template, stackTags, warn)(recorded);
 }
