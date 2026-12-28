@@ -95,6 +95,9 @@ export class CiCdStack extends cdk.Stack {
               project: buildProject,
               input: sourceOutput,
               outputs: [buildOutput],
+              environmentVariables: {
+                STAGE_MARK: { value: process.env.CDKD_TEST_UPDATE === 'true' ? 'v2' : 'v1' },
+              },
             }),
           ],
         },
