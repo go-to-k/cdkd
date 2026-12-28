@@ -437,23 +437,31 @@ export async function withRefreshedObservedBaseline(
   const stamped = { ...afterPutBack(refreshed, putBack) };
   replaceUnheldBaselineSecrets(stamped, restored.properties, refresh.secrets, {
     isCreated: !inPlace,
-    ...(inPlace && {
-      earlier: {
-        ...record,
-        observedProperties: withStaleTagsMasked(record.observedProperties ?? {}, {
-          resourceType: refresh.op.resourceType,
-          read: held,
-          before: revertedBags(refresh).filter((bag) => bag !== undefined),
-          after: record.properties,
-        }),
-      },
-    }),
+    ...(inPlace && { earlier: withoutStaleTags(record, refresh, held) }),
   });
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
   settleUnreadKeysAtCapture(stamped, unreadKeys, inPlace ? record : undefined);
   return stamped;
 }
+
+/** The earlier record as evidence only, never stored. */
+const withoutStaleTags = (
+  record: ResourceState,
+  refresh: ObservedBaselineRefresh,
+  read: Record<string, unknown>
+): ResourceState =>
+  record.observedProperties === undefined
+    ? record
+    : {
+        ...record,
+        observedProperties: withStaleTagsMasked(record.observedProperties, {
+          resourceType: record.resourceType,
+          read,
+          before: revertedBags(refresh).filter((bag) => bag !== undefined),
+          after: record.properties,
+        }),
+      };
 
 /**
  * The refresh through the route the restored record names, which read its snapshot and which

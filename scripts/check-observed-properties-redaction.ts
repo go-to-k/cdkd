@@ -292,6 +292,15 @@ export const EXEMPTIONS: readonly Exemption[] = [
       '(go-to-k/cdkd#9634); both are in state form, and no AWS read enters',
   },
   {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withoutStaleTags',
+    count: 1,
+    reason:
+      'the stored baseline with a mask at some tags, on an in-memory copy that only ' +
+      '`replaceUnheldBaselineSecrets` compares with, never stored (go-to-k/cdkd#9634); the AWS read says ' +
+      'which tags, and none of its text enters',
+  },
+  {
     file: 'src/cli/commands/scrub/twin-references.ts',
     fn: 'withObservedTwinsPositioned',
     count: 1,
@@ -398,6 +407,13 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
     count: 2,
     kind: 'expected-seeded',
     reason: 'a rollback in-place revert: each key it sent that AWS did not take (`replay-revert-unapplied.ts`); over the read, the earlier values it kept; a re-created record reads its own new resource',
+  },
+  {
+    file: 'src/deployment/rollback-executor/replay-observed-refresh.ts',
+    fn: 'withoutStaleTags',
+    count: 1,
+    kind: 'stored-rewrite',
+    reason: 'the earlier baseline with a mask at some tags, on an in-memory copy to compare with, never saved (#9634)',
   },
   {
     file: 'src/deployment/unsent-baseline.ts',
