@@ -7,7 +7,7 @@
  */
 import { withUnsettledProperties } from '../../state/unsettled-properties.js';
 import type { ResourceState } from '../../types/state.js';
-import { deepEqual } from './plan/classify.js';
+import { deepEqual, isReplacementOp, oldAndNewCopyDiffer } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
@@ -26,6 +26,9 @@ export class RevertWriteMarks {
       const previous = op.previousState;
       if (record === undefined || previous === undefined) continue;
       if (record.physicalId !== previous.physicalId) continue;
+      // One id can name two resources: no reversal writes the old one's values to the new one.
+      const twoCopies = record.resourceType !== previous.resourceType || oldAndNewCopyDiffer(op);
+      if (isReplacementOp(op) && twoCopies) continue;
       const now = record.properties ?? {};
       const before = previous.properties ?? {};
       const names = [...new Set([...Object.keys(now), ...Object.keys(before)])].filter(

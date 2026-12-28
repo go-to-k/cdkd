@@ -125,7 +125,8 @@ const world = (
   ...(more.orphan && { orphan: more.orphan }),
 });
 
-type Expected = 'reverted' | 'unsent' | 'kept' | 'by-send';
+/** `never`: the keys belong to another resource than the record's, so no save names them. */
+type Expected = 'reverted' | 'unsent' | 'kept' | 'by-send' | 'never';
 interface Ending {
   expected: Expected;
   build: () => World;
@@ -158,6 +159,17 @@ const masked = (properties: Record<string, unknown>): Partial<ResourceState> => 
 });
 
 const SAME_ID = { oldDeletedBeforeCreate: true, wasReplaced: true };
+
+const failCreate = (): void => {
+  fake.provider.create.mockImplementation(async () => {
+    throw Object.assign(new Error('socket hang up'), { name: 'TimeoutError' });
+  });
+};
+const failSaveBeforeDelete = (): void => {
+  failSave = (state) =>
+    state.resources['U']?.properties['Tag'] === 'v1' ||
+    JSON.stringify(state.destroyUnsettled ?? null).includes('"U"');
+};
 
 const ENDINGS: Record<string, Ending> = {
   reverted: { expected: 'reverted', says: /U restored successfully/, build: () => world() },
@@ -269,6 +281,60 @@ const ENDINGS: Record<string, Ending> = {
         throw Object.assign(new Error('socket hang up'), { name: 'TimeoutError' });
       });
     },
+  },
+  'a type change under one name whose old copy was not re-created': {
+    expected: 'never',
+    says: /Rollback failed for U \(UPDATE\): .*socket hang up/,
+    build: () => {
+      const w = world(
+        { resourceType: 'AWS::CloudWatch::Alarm' },
+        { resourceType: 'AWS::Lambda::Function' }
+      );
+      w.ops[0]!.resourceType = 'AWS::Lambda::Function';
+      return w;
+    },
+    arrange: failCreate,
+  },
+  'one id under two parents whose old copy was not re-created': {
+    expected: 'never',
+    says: /Rollback failed for U \(UPDATE\): .*socket hang up/,
+    build: () => {
+      const resourceType = 'AWS::Scheduler::Schedule';
+      const now = { Tag: 'v2', GroupName: 'b' };
+      const w = world(
+        { resourceType, properties: { Tag: 'v1', GroupName: 'a' } },
+        { resourceType, properties: now }
+      );
+      w.ops[0]!.properties = now;
+      return w;
+    },
+    arrange: failCreate,
+  },
+  'a re-adopt of another type whose save before the delete failed': {
+    expected: 'never',
+    says: /Rollback failed for U \(UPDATE\): .*was not sent/,
+    build: () => {
+      const w = world(
+        { resourceType: 'AWS::CloudWatch::Alarm' },
+        { resourceType: 'AWS::Lambda::Function' }
+      );
+      Object.assign(w.ops[0]!, {
+        resourceType: 'AWS::Lambda::Function',
+        oldResourceRetained: true,
+      });
+      return w;
+    },
+    arrange: failSaveBeforeDelete,
+  },
+  'a re-adopt under the same id whose save before the delete failed': {
+    expected: 'unsent',
+    says: /Rollback failed for U \(UPDATE\): .*was not sent/,
+    build: () => {
+      const w = world();
+      Object.assign(w.ops[0]!, SAME_ID, { oldResourceRetained: true });
+      return w;
+    },
+    arrange: failSaveBeforeDelete,
   },
   'interrupted while a check before the send refused it': {
     says: /Rollback failed for U \(UPDATE\): no provider/,
@@ -513,6 +579,13 @@ describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () =
             expect(record.properties['Tag']).toBe('v1');
           } else {
             expect(record.properties['Tag'], 'the record keeps what AWS holds').toBe('v2');
+          }
+          if (expected === 'never') {
+            expect(uSent).toBe(0);
+            const own = earlierMark ? ['Tag'] : [];
+            for (const state of saved) {
+              expect(state.resources['U']!.unsettledProperties ?? []).toEqual(own);
+            }
           }
           if (expected === 'unsent') {
             expect(uSent, 'the ending sends nothing').toBe(0);
