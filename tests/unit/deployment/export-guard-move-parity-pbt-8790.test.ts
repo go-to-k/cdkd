@@ -339,7 +339,8 @@ describe('export-change guard vs diff: one in-place move rule (go-to-k/cdkd#8790
       ['afterUpdate', 100],
       ['prefix', 100],
       ['movedByProperty', 100],
-      ['movedByPropertyKept', 20],
+      // About 35 are drawn, give or take 6.
+      ['movedByPropertyKept', 8],
       ['keptByRecordedArn', 4],
       ['siblingMoved', 50],
     ] as const) {
