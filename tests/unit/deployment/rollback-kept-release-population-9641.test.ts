@@ -162,6 +162,7 @@ describe('the release step over every reader, cleanup, interrupt and take shape 
       }
       if (c.take !== 'none' && extra.length === 0) tally.takenKept++;
       if (c.interrupt !== 'none' && result.interrupted) tally.interruptKept++;
+      if (c.interrupt === 'at-cleanup') expect(fix.world.interruptFired, label).toBe(true);
       const clean =
         c.shape !== 'none' &&
         !c.failCleanup &&

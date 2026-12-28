@@ -54,6 +54,7 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
       true
     );
     expect(result.warnings).toBeGreaterThan(0);
+    expect(listed(world)).not.toContain('X:x-new-2');
   });
 
   it('re-adopt: an interrupt after the first cleanup delete releases nothing', async () => {
@@ -149,6 +150,9 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
   it('a cascade: the created resource goes first, then the new copy it read', async () => {
     const world: World = { ...cascadeWorld(), timeline: [] };
     const result = await replay(world);
+    expect(
+      world.timeline!.filter((e) => /the copies that used the kept copy of (C|X)/.test(e))
+    ).toHaveLength(2);
     expect(world.deleted).toEqual(['R:r-fwd', 'C:c-1', 'X:x-new-2']);
     expect(listed(world)).toEqual([]);
     expect(world.state.C).toBeUndefined();
@@ -160,6 +164,24 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
     const result = await replay(world);
     expect(world.deleted).toEqual(['R:r-fwd', 'C:c-1', 'X:x-new-2']);
     expect(result.warnings).toBe(0);
+  });
+
+  it('R -> C -> X: an interrupt after the first release stops the next one and is reported', async () => {
+    const world: World = { ...chainWorld(), interruptOnDelete: 'C:c-1' };
+    const result = await replay(world);
+    expect(world.deleted).toEqual(['R:r-fwd', 'C:c-1']);
+    expect(result.interrupted).toBe(true);
+    expect(listed(world)).toEqual(['X:x-new-2']);
+  });
+
+  it('R -> C -> X: a release whose delete fails keeps what it read, and counts a failure', async () => {
+    const world: World = { ...chainWorld(), failDelete: ['C:c-1'] };
+    const result = await replay(world);
+    expect(world.deleted).toEqual(['R:r-fwd']);
+    expect(world.state.C?.physicalId).toBe('c-1');
+    expect(listed(world)).toEqual(['X:x-new-2']);
+    expect(result.failures).toBe(1);
+    expect(result.warnings).toBe(1);
   });
 
   it('R -> C -> X: a cleanup that fails keeps the created resource and the new copy it reads', async () => {
@@ -241,7 +263,7 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
     await replay(world);
     expect(world.warns.some((w) => /Other records the same physical id/.test(w))).toBe(true);
     expect(world.deleted).toEqual(['X:x-new-2']);
-    expect(world.timeline!.some((e) => /kept above/.test(e))).toBe(false);
+    expect(world.timeline!.some((e) => /the copies that used the kept copy/.test(e))).toBe(false);
   });
 
   // Codex round 14, R3: a record takes R's id after X's keep; the cleanup settles R's entry unsent.

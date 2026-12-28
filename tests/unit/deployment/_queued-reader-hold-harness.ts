@@ -1,5 +1,6 @@
 /** The #9641 worlds: a copy kept for readers the moved-id cleanup deletes, replayed for real. */
 import { vi } from 'vite-plus/test';
+import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import {
   replayRollback,
   type CompletedOperation,
@@ -58,6 +59,10 @@ export interface World {
   interruptAtCleanup?: boolean;
   /** Ctrl-C lands once the cleanup's first delete returned. */
   interruptAfterFirstDelete?: boolean;
+  /** Ctrl-C lands once this `<logicalId>:<physicalId>` delete returned. */
+  interruptOnDelete?: string;
+  /** Deletes of these `<logicalId>:<physicalId>` fail. */
+  failDelete?: string[];
   interruptFired?: boolean;
   /** Deletes and warnings in the order they happened. */
   timeline?: string[];
@@ -67,6 +72,16 @@ export interface World {
   options?: Record<string, unknown>;
 }
 
+function awsFailure(
+  name: string,
+  resourceType: string,
+  logicalId: string,
+  physicalId: string
+): ProvisioningError {
+  const cause = Object.assign(new Error(`${name}: refused`), { name });
+  return new ProvisioningError(`${name}: refused`, resourceType, logicalId, physicalId, cause);
+}
+
 export async function replay(world: World): Promise<RollbackReplayResult> {
   const provider = {
     create: vi.fn(async (logicalId: string) => ({
@@ -74,7 +89,9 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
       attributes: {},
     })),
     update: vi.fn(async (logicalId: string, physicalId: string, resourceType: string) => {
-      if (world.failUpdate?.includes(logicalId) === true) throw new Error('ValidationException');
+      if (world.failUpdate?.includes(logicalId) === true) {
+        throw awsFailure('ValidationException', resourceType, logicalId, physicalId);
+      }
       if (resourceType !== CR && world.movesTo?.[logicalId] === undefined) {
         return { physicalId, wasReplaced: false, attributes: {} };
       }
@@ -85,8 +102,13 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
         oldPhysicalIdLeftForCleanup: true,
       };
     }),
-    delete: vi.fn(async (logicalId: string, physicalId: string) => {
-      if (world.failCleanup === true && logicalId !== 'X') throw new Error('AccessDenied');
+    delete: vi.fn(async (logicalId: string, physicalId: string, resourceType: string) => {
+      if (
+        (world.failCleanup === true && logicalId !== 'X') ||
+        world.failDelete?.includes(`${logicalId}:${physicalId}`) === true
+      ) {
+        throw awsFailure('AccessDenied', resourceType, logicalId, physicalId);
+      }
       world.deleted.push(`${logicalId}:${physicalId}`);
       world.timeline?.push(`deleted ${logicalId}:${physicalId}`);
     }),
@@ -96,7 +118,9 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
     region: 'us-east-1',
     logger: {
       debug: vi.fn(),
-      info: vi.fn(),
+      info: (m: unknown) => {
+        world.timeline?.push(`info ${String(m)}`);
+      },
       warn: (m: unknown) => {
         world.warns.push(String(m));
         world.timeline?.push(`warn ${String(m)}`);
@@ -111,14 +135,14 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
     ...world.options,
     revisionMoves: new Map(),
     isInterrupted: () => {
-      if (world.interruptAfterFirstDelete === true && world.deleted.length > 0) {
-        world.interruptFired = true;
-        return true;
-      }
-      if (world.interruptAtCleanup !== true) return false;
-      if (new Error().stack?.includes('runCleanups') !== true) return false;
-      world.interruptFired = true;
-      return true;
+      // A Ctrl-C stays set once it lands.
+      if (world.interruptFired === true) return true;
+      const fires =
+        (world.interruptAfterFirstDelete === true && world.deleted.length > 0) ||
+        (world.interruptOnDelete !== undefined && world.deleted.includes(world.interruptOnDelete)) ||
+        (world.interruptAtCleanup === true && new Error().stack?.includes('runCleanups') === true);
+      if (fires) world.interruptFired = true;
+      return fires;
     },
     listedCopies: () => rows,
     onSuperseded: (e: SupersededResourceRecord) => {

@@ -118,8 +118,8 @@ export async function releaseKeptCopies(
       }
       kept.splice(kept.indexOf(entry), 1);
       scope.ctx.logger.info(
-        safeMsg`  Rollback: deleting the copy of ${shownLogicalId(entry.logicalId)} kept above: ` +
-          `the copies that used it were deleted at the end of this rollback`
+        safeMsg`  Rollback: the copies that used the kept copy of ${shownLogicalId(entry.logicalId)} ` +
+          `were deleted at the end of this rollback; deleting it`
       );
       // The keep counted a warning; the release reports its own outcome.
       scope.result.warnings--;

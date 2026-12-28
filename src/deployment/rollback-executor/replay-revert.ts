@@ -266,6 +266,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           safeMsg`physical id. Check it with ${cdkdRemedy('cdkd drift')}.`
       );
       result.warnings++;
+      // The record holds it now: the entry would only be dropped unsent by the next deploy.
+      s.movedIdCleanups?.onSupersededSettled?.(entry);
+      await afterOp?.(op.logicalId);
       return false;
     }
     try {

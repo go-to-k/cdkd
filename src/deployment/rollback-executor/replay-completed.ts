@@ -380,7 +380,6 @@ export async function replayRollbackUnbound(
       .filter(([id, refs]) => id !== target.logicalId && refs.has(target.logicalId))
       .map(([id]) => id);
   }
-  /** Whether main's check, run now, finds nothing holding `target`'s copy. */
   function newCopyReaders(
     target: CompletedOperation,
     peek = false,
