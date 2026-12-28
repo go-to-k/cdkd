@@ -1,7 +1,8 @@
 /**
  * go-to-k/cdkd#9609: a deploy that changes one tag leaves the others alone, so another tag that AWS
  * holds with a different value is no sign that AWS applies the deploy late: `drift --revert` puts it
- * back. A tag the deploy did send, and that the read shows with its old value, still is one.
+ * back. A tag the deploy did send, and that the read shows with its old value, still is one, and only
+ * the provider can say which tags it sent.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -62,6 +63,7 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
+import { sentTagsOnly } from '../../../src/deployment/deploy-engine/untouched-list-entries.js';
 import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js';
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { sentUnshownKeysOf } from '../../../src/state/sent-unshown-keys.js';
@@ -98,7 +100,7 @@ function answer(command: unknown): Promise<unknown> {
   return Promise.resolve({});
 }
 
-/** A type whose read is what AWS shows, tags included. It sends the changed tags only. */
+/** A type whose read is what AWS shows, tags included. It sends every tag, and leaves no note. */
 const reader = (key: string, spell: (tags: Tags) => unknown): ResourceProvider => {
   const mapOf = (value: unknown): Tags =>
     Array.isArray(value) ? Object.fromEntries((value as Bag[]).map((t) => [t['Key'], t['Value']])) : (value as Tags);
@@ -106,7 +108,7 @@ const reader = (key: string, spell: (tags: Tags) => unknown): ResourceProvider =
     readCurrentState: async () => ({ [key]: spell(lagging ?? live) }),
     update: async (_id: string, physicalId: string, _type: string, to: Bag, from: Bag) => {
       const [next, was] = [mapOf(to[key]), mapOf(from[key])];
-      for (const [name, value] of Object.entries(next)) if (was[name] !== value) live = { ...live, [name]: value };
+      live = { ...Object.fromEntries(Object.entries(live).filter(([name]) => !(name in was))), ...next };
       return { physicalId, wasReplaced: false, attributes: {} };
     },
   } as unknown as ResourceProvider;
@@ -212,19 +214,31 @@ describe.each(Object.keys(OWN_WRITE))('%s: a tag the deploy did not send', (type
   });
 });
 
+it('a note that names no tag still leaves out one that no template declares', () => {
+  const only = sentTagsOnly('Tags', { Tags: list(TEMPLATE) }, { Tags: list(NEXT) }, new Set());
+  expect(only({ Tags: list({ color: 'red', team: 'old', extra: 'x' }) })).toEqual({
+    Tags: list({ color: 'red', team: 'old' }),
+  });
+});
+
 describe.each(Object.keys(READ_BACK))('%s: a read that shows the tags', (type) => {
   const of = READ_BACK[type]!;
 
-  it('with another value for a tag the deploy did not send, sets no mark', async () => {
-    live = { color: 'red', team: 'hand' };
+  it('with the old value of a tag that did not change, sets a mark: --revert does not write it back', async () => {
+    live = { color: 'red', team: 'accepted' };
+    lagging = { color: 'blue', team: 'accepted' };
     const record = await deploy(type, of, live);
-    expect([...sentUnshownKeysOf(record)]).toEqual([]);
-    expect(record.unsettledProperties).toBeUndefined();
+    expect(live).toEqual(NEXT);
+    expect([...sentUnshownKeysOf(record), ...(record.unsettledProperties ?? [])]).toContain(of.key);
+
+    lagging = undefined;
+    await drift('--revert', '--yes');
+    expect(live).toEqual(NEXT);
   });
 
   it.each([
     ['', 'core'],
-    [', and another one for a tag it did not send', 'hand'],
+    [', and another one for an unchanged tag', 'hand'],
   ])('with the old value of the tag the deploy sent%s, sets one: --revert does not undo the deploy', async (_name, team) => {
     live = { color: 'red', team };
     lagging = live;
@@ -233,6 +247,6 @@ describe.each(Object.keys(READ_BACK))('%s: a read that shows the tags', (type) =
 
     lagging = undefined;
     await drift('--revert', '--yes');
-    expect(live).toEqual({ color: 'blue', team });
+    expect(live).toEqual(NEXT);
   });
 });

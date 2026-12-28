@@ -14,6 +14,15 @@ export function recordOwnWriteRemoval(
   memberKey: string,
   identity: string
 ): void {
+  noteOwnWriteMember(resourceType, id, memberKey).add(identity);
+}
+
+/** Returns `memberKey`'s identities, noted even while there are none. */
+export function noteOwnWriteMember(
+  resourceType: string,
+  id: string,
+  memberKey: string
+): Set<string> {
   let byId = removals.get(resourceType);
   if (byId === undefined) {
     byId = new Map();
@@ -29,7 +38,14 @@ export function recordOwnWriteRemoval(
     entries = new Set();
     byMember.set(memberKey, entries);
   }
-  entries.add(identity);
+  return entries;
+}
+
+export function peekOwnWriteRemovals(
+  resourceType: string,
+  id: string
+): OwnWriteRemovals | undefined {
+  return removals.get(resourceType)?.get(id);
 }
 
 /** The capture must take these before its first await, or a concurrent rollback's notes mix in. */
