@@ -20,6 +20,7 @@ import {
   readsRegeneratingSecret,
 } from '../../../deployment/rollback-executor/regenerated-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { regeneratedSecretsSoFar } from '../../../deployment/rollback-executor/regenerated-scope.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
 import { backendErrorText } from './render.js';
 import {
@@ -35,6 +36,31 @@ import {
   type RecordReversal,
   type ReversalStampTarget,
 } from '../../../deployment/rollback-executor/reversal-stamp.js';
+
+/** Writes a segment's remaining failed ops, with the secrets this run regenerated so far. */
+export function failedOpsSetter(
+  backend: {
+    setRollbackJournalFailedOperations(
+      stackName: string,
+      region: string,
+      remaining: FailedOperation[],
+      match?: undefined,
+      regenerated?: Iterable<string>
+    ): Promise<void>;
+  },
+  stackName: string,
+  region: string,
+  /** Runs first; `false` keeps the ops journaled (what a skipped op left live is saved there). */
+  before: () => Promise<boolean>
+): (ops: FailedOperation[]) => Promise<void> {
+  return async (ops) => {
+    if (!(await before())) throw new Error('the resources it left in AWS were not saved first');
+    const regenerated = regeneratedSecretsSoFar();
+    return regenerated.size === 0
+      ? backend.setRollbackJournalFailedOperations(stackName, region, ops)
+      : backend.setRollbackJournalFailedOperations(stackName, region, ops, undefined, regenerated);
+  };
+}
 
 export interface FailedOpsJournal {
   segment: {

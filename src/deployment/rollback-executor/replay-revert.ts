@@ -270,6 +270,8 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
         safeMsg`${asIsMessage(keepRemedy(held, verifiable, current))}`
     );
     if (!verifiable) {
+      // Unlisted, the kept copy reads what no record shows.
+      s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record: current });
       survivorReason =
         `The new resource (${displayPhysicalId(current.resourceType, current.physicalId)}) was kept: ` +
         `${UNVERIFIED_COPY_REMEDY}.`;
@@ -277,6 +279,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     result.warnings++;
   } else if (rollbackRetainsNewResource(current)) {
     s.moves?.noteKnown?.(current.physicalId);
+    s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record: current });
     await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);

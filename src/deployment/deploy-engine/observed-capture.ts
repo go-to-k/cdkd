@@ -100,6 +100,7 @@ import {
   goneRecords,
   resourcesWithoutRedactedSiblingMembers,
 } from '../sibling-redacted-baselines.js';
+import { tagsNotSentBy } from '../../provisioning/own-write-tags.js';
 import {
   redactedSiblingsAmong,
   withoutRedactedSiblingMembers,
@@ -133,7 +134,10 @@ export class ObservedCapture {
     new Map();
   readonly refreshTasks = new Map<string, Promise<unknown>>();
 
-  readonly ownWriteCaptures: Map<string, { own: OwnWriteSent; task: Promise<unknown> }> = new Map();
+  readonly ownWriteCaptures: Map<
+    string,
+    { own: OwnWriteSent; task: Promise<unknown>; tagsNotSent?: ReadonlySet<string> | undefined }
+  > = new Map();
 
   readonly ownWriteReads = new Map<string, OwnWriteRead>();
 
@@ -232,6 +236,7 @@ export class ObservedCapture {
     };
     // The readback runs outside the create/update secret scope, so rebind it around the whole
     // chain, `catch` included.
+    const tagsNotSent = tagsNotSentBy(resourceType, physicalId);
     const promise = secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read);
     this.observedCaptureTasks.set(logicalId, promise);
     this.rereads.set(promise, {
@@ -240,7 +245,7 @@ export class ObservedCapture {
       read: () => (secrets === undefined ? read() : withCurrentResourceSecrets(secrets, read)),
     });
     if (context?.afterOwnWrite === true && ownWrite !== undefined) {
-      this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise });
+      this.ownWriteCaptures.set(logicalId, { own: ownWrite, task: promise, tagsNotSent });
     }
     if (context?.afterOwnWrite === true)
       this.ownWriteReads.set(logicalId, { task: promise, missed });
@@ -431,7 +436,8 @@ export class ObservedCapture {
             target,
             prior,
             observed,
-            () => buildReadCurrentStateContext({ resources: stateResources }, logicalId)
+            () => buildReadCurrentStateContext({ resources: stateResources }, logicalId),
+            sent && mark?.tagsNotSent
           );
           const mask = createUnionSecretMasker([
             this.deps.printingSecretsFor(logicalId),

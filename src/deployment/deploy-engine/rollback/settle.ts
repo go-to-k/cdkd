@@ -8,7 +8,7 @@ import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import type { ResourceState, StackState } from '../../../types/state.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { nestedDependencySnapshot } from '../record-shape.js';
-import type { RollbackJournalSegment } from '../../../types/rollback-journal.js';
+import type { LeftLiveRead, RollbackJournalSegment } from '../../../types/rollback-journal.js';
 import {
   asIsMessage,
   displaySafe,
@@ -279,7 +279,9 @@ export async function settleJournalAfterCleanRollback(
   initialDeploy: boolean,
   revisionMoves?: ReadonlyMap<string, ReadonlyMap<string, string>>,
   removedByOwn?: (op: FailedOperation) => boolean,
-  regeneratedSecrets?: ReadonlySet<string>
+  regeneratedSecrets?: ReadonlySet<string>,
+  /** The popped segment's: the new one its revertable ops go to must carry them. */
+  leftLiveReads?: readonly LeftLiveRead[]
 ): Promise<boolean> {
   // What the replay left in the record (a held reversal's copy) is marked on the older segment.
   const left = revisionMoves === undefined ? {} : takeLeftCopies(revisionMoves, {}, {});
@@ -330,7 +332,9 @@ export async function settleJournalAfterCleanRollback(
     'auto-rollback-clean',
     initialDeploy,
     undefined,
-    regeneratedSecrets
+    regeneratedSecrets,
+    undefined,
+    leftLiveReads
   );
   if (!kept) return true;
   if (revertable.every(revertFailedHasNothingToDo)) {
