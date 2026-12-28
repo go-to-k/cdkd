@@ -13,6 +13,7 @@ import {
   isReplacementOp,
   movedIdLeftForCleanup,
   orphanedReaderRefs,
+  resolveReplacementOldType,
 } from '../../../deployment/rollback-executor/plan.js';
 import {
   heldBehind,
@@ -154,7 +155,10 @@ export function predictHolds(args: {
           hold =
             verdict.kind === 'proceed'
               ? verdict.keptListed
-                ? 'kept-listed'
+                ? // replay-completed.ts asks a split reversal's readers again at its delete step.
+                  item.deletesNewLater === true
+                  ? 'runtime'
+                  : 'kept-listed'
                 : undefined
               : verdict.kind;
         }
@@ -200,7 +204,7 @@ export function predictHolds(args: {
         ? action === 'revert'
           ? op.resourceType
           : action.startsWith('reverse-replacement')
-            ? op.previousState?.resourceType
+            ? oldTypeOf(op)
             : undefined
         : undefined;
     if (created !== undefined && isCustomResourceType(created)) dropRowsACustomIdMayHold(listed);
@@ -220,4 +224,9 @@ export function dropRowsACustomIdMayHold(listed: SupersededResourceRecord[]): vo
     listed.length,
     ...listed.filter((row) => row.heldForCredentialReaders !== undefined)
   );
+}
+
+function oldTypeOf(op: CompletedOperation): string | undefined {
+  const resolved = resolveReplacementOldType(op);
+  return resolved.ok ? resolved.oldType : undefined;
 }

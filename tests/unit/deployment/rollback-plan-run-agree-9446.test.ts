@@ -843,6 +843,16 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(planDeletes(shown, 'R')).toBe(true);
   });
 
+  it("a split reversal's readers are asked again at its delete step, after a custom resource's revert may have dropped them", async () => {
+    // X's old record reads R's old copy, so R's re-create runs before X's revert and its new copy's
+    // delete after it; the run asks R's readers at that delete (replay-completed.ts).
+    const R = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true });
+    const X = { ...op('X', 'UPDATE', 'x', { previousState: { ...record('x', ['R'], 'old'), resourceType: 'Custom::Q' } }), resourceType: 'Custom::Q' } as CompletedOperation;
+    const shown = await plan([R, X], { R: record('r'), X: { ...record('x'), resourceType: 'Custom::Q' } }, [listedRow('Q', record('q-old', ['R']))]);
+    expect(shown).not.toMatch(/keep +R\b/);
+    expect(planDeletes(shown, 'R')).toBe(true);
+  });
+
   it('with no reader both reverse and delete the new copy', async () => {
     const ops = [
       op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
@@ -918,6 +928,9 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
       keptListed: ['kept-listed', 'reverse-replacement'],
       runtime: ['runtime', 'reverse-replacement'],
     });
+    // The run reads the old type from the journal's stamp first (classify.ts `resolveReplacementOldType`).
+    const stamped = { ...op('X', 'UPDATE', 'x', { previousState: { ...old, resourceType: undefined }, wasReplaced: true }), previousResourceType: 'Custom::Q' } as CompletedOperation;
+    expect(holds([reversal('R'), stamped], view, [row]).R).toBe('reverse-replacement');
     // Without the custom resource's step the row holds R.
     expect(holds([reversal('R')], view, [row]).R).toBe('held');
   });
