@@ -229,7 +229,7 @@ drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
 drift-nested-unset-members	2026-12-25T07:29:50Z	PASS	496	verify.sh	PR 9292 at 8a1543902f; rc ok, orph clean
-drift-no-snapshot-spellings	2026-12-28T08:35:24Z	PASS	1103	verify.sh	PR #9577; rc ok, orph clean
+drift-no-snapshot-spellings	2026-12-28T13:48:45Z	PASS	1622	verify.sh	issue 9600; rc ok, orph clean
 drift-revert	2026-12-28T05:38:08Z	PASS	1017	verify.sh	#9559; rc ok, orph clean
 drift-revert-arrays	2026-12-23T20:59:44Z	PASS	311	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
