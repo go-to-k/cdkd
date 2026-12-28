@@ -38,16 +38,6 @@ function declaredAt(record: Pick<ResourceState, 'properties'>, path: readonly st
   return containerAt(record.properties ?? {}, path.slice(0, -1)) ?? {};
 }
 
-/** A declared scalar AWS reads back as another scalar type, spelled as AWS does. */
-function inLiveType(value: unknown, live: unknown): unknown {
-  if (typeof value !== 'string' || typeof live === 'string') return value;
-  if (typeof live === 'number' && value.trim() !== '' && Number.isFinite(Number(value))) {
-    return Number(value);
-  }
-  if (typeof live === 'boolean' && (value === 'true' || value === 'false')) return value === 'true';
-  return value;
-}
-
 /** A recorded secret under `key` whose container AWS no longer returns there may have moved. */
 function movedCoordinate(record: ResourceState, key: string, read: Bag): boolean {
   return [record.noEchoLeaves, record.derivedSecretLeaves, record.observedMaskedLeaves].some(
@@ -55,12 +45,22 @@ function movedCoordinate(record: ResourceState, key: string, read: Bag): boolean
       Array.isArray(leaves) &&
       leaves.some(
         (leaf) =>
-          Array.isArray(leaf) &&
-          leaf[0] === key &&
-          (!leaf.every((segment) => typeof segment === 'string') ||
-            containerAt(read, (leaf as string[]).slice(0, -1)) === undefined)
+          Array.isArray(leaf) && leaf[0] === key && nodeAt(read, leaf.slice(0, -1)) === undefined
       )
   );
+}
+
+/** The object or list at `segments` in `bag`, through objects and lists. */
+function nodeAt(bag: Bag, segments: readonly unknown[]): object | undefined {
+  let node: unknown = bag;
+  for (const segment of segments) {
+    if (node === null || typeof node !== 'object') return undefined;
+    const container = node as Record<string, unknown>;
+    if (!(typeof segment === 'string' || typeof segment === 'number')) return undefined;
+    if (!Object.hasOwn(container, segment)) return undefined;
+    node = container[segment];
+  }
+  return node !== null && typeof node === 'object' ? node : undefined;
 }
 
 /** Whether a recorded secret coordinate lies on or under `path`, or above it. */
@@ -136,7 +136,7 @@ export function seedPlainMembers(
       skipped++;
       continue;
     }
-    if (hasOwnKey(from, member)) held[member] = inLiveType(from[member], live[member]);
+    if (hasOwnKey(from, member)) held[member] = from[member];
     else delete held[member];
     wrote = true;
   }

@@ -36,7 +36,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 const TAGS = 'Tags';
 
-type UnseededReason = 'secret' | 'tags-shape' | 'unresolved';
+type UnseededReason = 'secret' | 'secret-beside' | 'tags-shape' | 'unresolved';
 
 export interface ExpectedBaseline {
   baseline: Record<string, unknown>;
@@ -169,7 +169,9 @@ export async function seedExpected(
     ) {
       const members = seedPlainMembers(baseline, record, read, prior ?? declared, key, keyChanges);
       if (members.wrote) [seeded, memberSeeded].forEach((set) => set.add(key));
-      if (members.skipped > 0) unseeded.push({ key, reason: 'secret' });
+      if (members.skipped > 0) {
+        unseeded.push({ key, reason: members.wrote ? 'secret-beside' : 'secret' });
+      }
       continue;
     }
     if (prior !== undefined) {

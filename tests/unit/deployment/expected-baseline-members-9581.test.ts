@@ -10,6 +10,7 @@ import { seedPlainMembers } from '../../../src/deployment/expected-baseline-memb
 import type { ResourceState } from '../../../src/types/state.js';
 import { installExpectedBaseline } from '../../../src/deployment/deploy-engine/observed-capture-expected.js';
 import { isSameGenerationBag } from '../../../src/deployment/secret-redaction/pairs.js';
+import { reportDeployedDifferences } from '../../../src/cli/commands/import/deployed-drift-baseline.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
 const TYPE = 'AWS::Lambda::Function';
@@ -96,7 +97,7 @@ describe('plain members beside a secret keep the recorded value (#9581)', () => 
     const read = { FunctionName: 'f', Environment: { Variables: { DB_PASSWORD: PLAINTEXT, LOG_LEVEL: 'debug', CFG: { x: 1 } } } };
     const out = await baselineHoldingExpected({ logicalId: 'Fn', record: record(declared), read, provider });
     expect(out.seeded).toEqual(['Environment']);
-    expect(out.unseeded).toEqual([{ key: 'Environment', reason: 'secret' }]);
+    expect(out.unseeded).toEqual([{ key: 'Environment', reason: 'secret-beside' }]);
     expect((out.baseline['Environment'] as { Variables: unknown }).Variables).toEqual({
       DB_PASSWORD: PLAINTEXT,
       LOG_LEVEL: 'info',
@@ -148,12 +149,27 @@ describe('plain members beside a secret keep the recorded value (#9581)', () => 
     expect(base).toEqual(READ);
   });
 
-  it('writes a declared number-like text in the type AWS reads it back as', () => {
-    const declared = { Cfg: { s: REF, Timeout: '5000', On: 'true' } };
-    const read = { Cfg: { s: PLAINTEXT, Timeout: 6000, On: false } };
+  it('seeds beside a secret held in a list elsewhere in the key', async () => {
+    const declared = { Integration: { Responses: [{ Template: REF }], TimeoutInMillis: 5000 } };
+    const read = { Integration: { Responses: [{ Template: PLAINTEXT }], TimeoutInMillis: 6000 } };
+    const masked = record(declared, { observedMaskedLeaves: [['Integration', 'Responses', 0, 'Template']] });
     const base = structuredClone(read);
-    const changes = ['Cfg.Timeout', 'Cfg.On'].map((path) => ({ path }) as never);
-    seedPlainMembers(base, record(declared), read, declared, 'Cfg', changes);
-    expect(base).toEqual({ Cfg: { s: PLAINTEXT, Timeout: 5000, On: true } });
+    seedPlainMembers(base, masked, read, declared, 'Integration', [{ path: 'Integration.TimeoutInMillis' } as never]);
+    expect(base).toEqual({ Integration: { Responses: [{ Template: PLAINTEXT }], TimeoutInMillis: 5000 } });
+  });
+
+  it('import lists a partly seeded key once, as holding a secret beside reported settings', () => {
+    const info: string[] = [];
+    const warn: string[] = [];
+    const logger = { info: (m: string) => info.push(m), warn: (m: string) => warn.push(m) };
+    const outcome = {
+      baseline: {},
+      seeded: ['Environment', 'Timeout'],
+      unseeded: [{ key: 'Environment', reason: 'secret-beside' as const }],
+      compared: true,
+    };
+    reportDeployedDifferences(logger as never, 'App', new Map([['Fn', { resourceType: TYPE, outcome }]]));
+    expect(info.join('\n')).toContain('Fn (Timeout)');
+    expect(warn.join('\n')).toContain('Environment (holds a secret; the settings beside it are reported)');
   });
 });
