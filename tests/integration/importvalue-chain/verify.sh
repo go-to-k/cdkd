@@ -306,10 +306,14 @@ CDKD_IMPORTCHAIN_FRESH_CONSUMER=1 ${CDKD} destroy ${STACK_C_FRESH} --region "${A
   --state-bucket "${STATE_BUCKET}" --state-prefix "${FRESH_PREFIX}" --force
 assert_gone "fresh-prefix C state still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" \
   --key "${FRESH_PREFIX}/${STACK_C_FRESH}/${AWS_REGION}/state.json"
-aws s3 rm "s3://${STATE_BUCKET}/${FRESH_PREFIX}/" --recursive >/dev/null
-FRESH_LEFT=$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "${FRESH_PREFIX}/" --query 'length(Contents || `[]`)' --output text)
-if [[ "${FRESH_LEFT}" != "0" ]]; then
-  echo "FAIL: ${FRESH_LEFT} object(s) remain under s3://${STATE_BUCKET}/${FRESH_PREFIX}/"
+case "${FRESH_PREFIX}" in
+  cdkd-importchain-fresh-?*) aws s3 rm "s3://${STATE_BUCKET}/${FRESH_PREFIX}/" --recursive >/dev/null ;;
+  *) echo "FAIL: teardown sweep refused a prefix outside cdkd-importchain-fresh-*: '${FRESH_PREFIX:-<empty>}'" >&2; exit 1 ;;
+esac
+FRESH_LEFT=$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "${FRESH_PREFIX}/" --query 'Contents[].Key' --output text)
+if [[ -n "${FRESH_LEFT}" && "${FRESH_LEFT}" != "None" ]]; then
+  echo "FAIL: objects remain under s3://${STATE_BUCKET}/${FRESH_PREFIX}/:"
+  echo "${FRESH_LEFT}"
   exit 1
 fi
 echo "    fresh prefix ${FRESH_PREFIX} destroyed and empty (✓)"
