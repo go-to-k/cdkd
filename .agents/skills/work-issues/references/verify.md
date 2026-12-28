@@ -50,10 +50,8 @@ The gate's `hash: diff` (`tla-sync`'s too) stales on a rebase or main merge only
 when main changed a scoped file THIS branch changes too, so a set marker on a
 MERGEABLE PR needs no rebase (after either, re-read `mise exec -- markgate status
 integ-destroy` before `gh pr merge`) — unless main changed a code path the
-fixture's run TAKES, not merely loads (#4683): re-run it rebased. Else, when
-the in-scope diff (`--explain`'s scope), `index` / `@@` lines stripped, equals
-the marked sha's against its own base, only offsets moved: re-set the marker.
-A commit that only MOVES that code is no such change — proven by
+fixture's run TAKES, not merely loads (#4683): re-run it rebased. With the marker set, a commit
+that only MOVES that code is no such change — proven by
 `git show -M --color=always --color-moved=dimmed-zebra <sha>` showing no
 non-dimmed `+`/`-` line beyond import/export plumbing: merge over it (#6019).
 A split of a file THIS branch changes stales the marker and re-runs (#5873).
@@ -153,8 +151,9 @@ GREEN pre-fix run BLOCKS the merge: rework the arm so the symptom reaches AWS
 deterministic by shrinking that wait with a per-type `--resource-timeout
 '<Type>=<n>m'` on the fixture's command (a global value shrinks the competing
 resource's too), plus a verdict that the shrink took
-effect (#5975); an interrupt never races cdkd: a handler blocking on a
-fixture-set SSM parameter, a resource after it, holds the window open (#9621). An AWS-side window no flag shrinks goes to the maintainer via
+effect (#5975). An interrupt never races cdkd: a custom resource's
+handler, with a resource ordered after it, marks that it is waiting and blocks
+on an SSM parameter; `verify.sh` sees the mark, signals, then sets it (#9621). An AWS-side window no flag shrinks goes to the maintainer via
 `AskUserQuestion` with the GREEN counts (#7731), offering a
 unit-test proof AND a probabilistic arm with its measured pre-fix red rate
 up front (#7793). A NEEDLE (hint, retry regex,

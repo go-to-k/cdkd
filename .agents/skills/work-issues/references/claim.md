@@ -28,8 +28,8 @@ it and say so here; I will stand down."
 ```
 
 When the run ends before reaching one — or before an open PR holding the lines a
-lane's fix needs (triage.md §2) merges, so the lane cannot rebase and merge
-(push its branch and name it) — **stand it down**:
+lane's fix needs (triage.md §2) leaves OPEN, so the lane cannot rebase and
+merge — **stand it down**:
 say it is unclaimed, carry the four classification fields, and **when the
 blocker is EXTERNAL name the query that clears it** via `--body-file` (a
 backticked query in `--body` executes) and, **while the run lives, ARM it**
@@ -39,8 +39,8 @@ never a Monitor: it stops at 30 min), then resume unasked (#7491).
 ```bash
 cat > "$SCRATCH/standdown-<n>.md" <<'EOF'
 Standing this down UNCLAIMED — <the session that queued it ended first | open
-PR #N holds <file, or the lines of it the fix needs>>. <Resume query, when the
-blocker is external.>
+PR #N holds <file, or the lines of it the fix needs>; the fix waits on pushed
+branch <b>>. <Resume query, when the blocker is external.>
 Session-fit: next (not this session) — <reason>.
 Severity: <v> — <what stays broken>.
 Effort: <v> — <cycle>.

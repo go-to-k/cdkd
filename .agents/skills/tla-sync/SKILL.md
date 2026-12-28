@@ -54,8 +54,7 @@ against the code paths their harnesses drive; this review covers the rest.
    and put a verdict line for EVERY file step 1 lists at that sha in the PR
    body under "TLA+ sync" (#9453).
 
-Never set the marker to get past the hook; a rebase that only moved offsets
-is re-set without a review (work-issues `verify.md` §8-b). A file that is in scope but
+Never set the marker to get past the hook. A file that is in scope but
 unrelated to every model is removed from both the model's "Cited files" block
 and `.markgate.yml`'s `tla-sync.include` in a reviewed change
 (`tests/unit/scripts/tla-sync-scope.test.ts` keeps the two consistent).

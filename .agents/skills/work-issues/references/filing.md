@@ -15,7 +15,8 @@ go-to-k/cdk-local work (in-session, not upstream; cdk-local#962), an AWS
 probe still to run or a buildable prerequisite (a role, #8681), "a different shape", a design choice among options
 the lane can name (STOP and report them; the parent picks, #7936), a scope-creep trip, or a file shared with another code
 path — each is a SEPARATE PR, still `now`. Lines an open PR this session did not open
-holds (triage.md §2) ARE (a), and are not this PR's to edit: before a sweep
+holds (triage.md §2) are not this PR's to edit — a separate PR whose merge
+waits on that one: before a sweep
 touches a file the claim did not name, ask LIVE, then read the hit's
 `gh pr diff` (#4273), and post the claim addendum naming it BEFORE the edit,
 not at hand-back: a later peer reads only the claim (#6673's unnamed
@@ -107,8 +108,9 @@ it (claim.md; no lane reads it, #5615).
 condition a reader can CHECK (`PR #N holds the lines this fix needs`), never a
 state of the lane ("the files are cold"). Check it before writing EITHER value,
 the held-file query above once per file the fix edits: one whose needed lines
-an open PR this session did not open holds (triage.md §2) is `next` (a), naming
-THAT PR (#3959). A PR of THIS run, the lane's OWN included (#5741), is not
+an open PR this session did not open holds (triage.md §2) is `now` with its
+merge waiting on THAT PR, and `next` (a), naming it, only once the run ends
+before it leaves OPEN (#3959). A PR of THIS run, the lane's OWN included (#5741), is not
 external input: `now`, queued behind that PR; say so in the lane report. A
 defect the lane's OWN diff introduced is not filed: it blocks that PR (fix it
 there, or merge a shared fix first; #5092).
