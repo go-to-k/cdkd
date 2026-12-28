@@ -220,6 +220,7 @@ function makeResource(overrides: Partial<ResourceState> = {}): ResourceState {
     ...(overrides.observedProperties && { observedProperties: overrides.observedProperties }),
     ...(overrides.attributes && { attributes: overrides.attributes }),
     ...(overrides.dependencies && { dependencies: overrides.dependencies }),
+    ...(overrides.unreadKeysAtCapture && { unreadKeysAtCapture: overrides.unreadKeysAtCapture }),
     // The key must be absent, not present-and-undefined: a real state file's JSON has no key.
     ...(overrides.observedBaselineRefused && {
       observedBaselineRefused: overrides.observedBaselineRefused,
@@ -1837,10 +1838,34 @@ describe('cdkd state refresh-observed — a declared property changed outside cd
         resourceType: TYPE,
         properties: declared,
         observedProperties: { ...unread, Name: 'dest' },
+        unreadKeysAtCapture: ['InvocationRateLimitPerSecond'],
       }),
       { ...declared, InvocationRateLimitPerSecond: 50, Name: 'dest' }
     );
     expect(saved?.observedProperties).toEqual({ ...declared, Name: 'dest' });
+  });
+
+  it('keeps a removal drift --accept took at a declared key', async () => {
+    const { InvocationRateLimitPerSecond: _removed, ...accepted } = declared;
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Dest: makeResource({
+          physicalId: 'dest',
+          resourceType: TYPE,
+          properties: declared,
+          observedProperties: { ...accepted, Name: 'dest' },
+        }),
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ ...accepted, Name: 'dest' }),
+      getDriftReadbackKeys: () => Object.keys(declared),
+    });
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const saved = mockSaveState.mock.calls[0]?.[2] as StackState;
+    expect(saved.resources['Dest']?.observedProperties).toEqual({ ...accepted, Name: 'dest' });
   });
 
   it('takes an engine version AWS moved within the declared one', async () => {

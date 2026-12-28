@@ -1,5 +1,5 @@
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
-import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
+import { settleUnreadKeysAtCapture, unreadAtCaptureOf } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import {
   type CrossStackWriterLoader,
@@ -65,7 +65,6 @@ import {
   baselineHoldingExpected,
 } from '../../../deployment/expected-baseline.js';
 import { isWithinVersion } from '../../../deployment/unsent-baseline.js';
-import { hasOwnKey } from '../../../utils/own-keys.js';
 import { warnUncompared } from '../../../deployment/deploy-engine/observed-capture-expected.js';
 import { formatStackRefSafe } from './refs.js';
 import { stampCcUnsetKeysAtCapture } from '../../../provisioning/cc-unset-at-capture.js';
@@ -512,6 +511,7 @@ async function keepingDeclaredDrift(
 ): Promise<Record<string, unknown>> {
   const declared = resource.properties ?? {};
   const prior = resource.observedProperties;
+  const unread = new Set(unreadAtCaptureOf(resource));
   // AWS moves an engine within the version the template names on its own.
   const keys = Object.keys(declared).filter(
     (key) => key !== 'EngineVersion' || !isWithinVersion(read[key], declared[key])
@@ -529,12 +529,10 @@ async function keepingDeclaredDrift(
       readContext,
       against,
       keys: new Set(
-        keys.filter(
-          (key) => (against === 'template') === (prior === undefined || !hasOwnKey(prior, key))
-        )
+        keys.filter((key) => (against === 'template') === (prior === undefined || unread.has(key)))
       ),
     }).then((next) => ({ ...next, seeded: [...seeded, ...next.seeded].sort() }));
-  // A declared key the earlier snapshot lacks (its read failed then) is compared with the template.
+  // A key the earlier read failed on has no recorded value to keep; one --accept removed does.
   let expected = await seed(read, [], 'template');
   if (prior !== undefined) {
     const kept = await seed(expected.baseline, expected.seeded, 'drift-baseline');
