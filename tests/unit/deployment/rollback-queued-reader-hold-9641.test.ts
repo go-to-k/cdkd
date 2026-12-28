@@ -116,6 +116,27 @@ describe('a copy read by a copy the moved-id cleanup deletes (#9641)', () => {
     expect(result).toMatchObject({ warnings: 0, failures: 0, skipped: 0 });
   });
 
+  it.each([
+    ['one-step', oneStepWorld, 'x-new-2'],
+    ['re-adopt', readoptWorld, 'x-new-2'],
+    ['created', createdWorld, 'x-c'],
+  ])('%s: a created resource reading the moved-off id goes first, then it, then the copy', async (_, make, xId) => {
+    const world = make();
+    const ssm = 'AWS::SSM::Parameter';
+    world.state.D = reader('d-1', 'r-fwd', ssm, ['R']);
+    world.ops.push({
+      logicalId: 'D',
+      changeType: 'CREATE',
+      resourceType: ssm,
+      provisionedBy: 'sdk',
+      physicalId: 'd-1',
+      properties: { Target: 'r-fwd' },
+    } as unknown as CompletedOperation);
+    const result = await replay(world);
+    expect(world.deleted).toEqual(['D:d-1', 'R:r-fwd', `X:${xId}`]);
+    expect(result).toMatchObject({ warnings: 0, failures: 0, skipped: 0 });
+  });
+
   it('R -> C -> X: a cleanup that fails keeps the created resource and the new copy it reads', async () => {
     const world: World = { ...chainWorld(), failCleanup: true };
     await replay(world);

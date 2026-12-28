@@ -17,6 +17,7 @@
      src/deployment/rollback-executor/unrestored-replacements.ts
      src/deployment/rollback-executor/replay-scope.ts
      src/deployment/rollback-executor/delete-first-readers.ts
+     src/deployment/rollback-executor/replay-moved-id-cleanup.ts
      src/deployment/deploy-engine/dependencies.ts
      src/deployment/deploy-engine/create.ts
      src/deployment/deploy-engine/execute.ts
@@ -30,6 +31,10 @@
      kind[r]   what the deploy does to r:
        "none"     unchanged
        "inplace"  in-place UPDATE; reverted in place (classify.ts#classifyRollbackOp)
+       "moved"    as "inplace", for a custom resource whose rollback Update
+                  answers a new physical id: the copy it moved off (its
+                  forward configuration, under its old id) stays live, queued
+                  for the moved-id cleanup (replay-moved-id-cleanup.ts#queueMovedIdCleanup)
        "cfKeep"   create-first replacement, new physical id, the old copy's
                   delete deferred to the cleanup phase a failed deploy never
                   reaches (delete-replaced.ts#deleteReplacedAfterCreate 'deferred'); reversed by
@@ -258,7 +263,7 @@ Pairs == {p \in Res \X Res : p[2] < p[1]}
 CF == {"cfKeep", "cfGone", "cfGoneU", "cfKeepGone", "tcGone", "tcKeepGone"}
 \* Replaced under a new physical id: a Ref to it changes value.
 NewId == CF \cup {"pdf"}
-Writes == {"inplace", "cfGone", "cfGoneU", "cfKeepGone", "tcGone", "tcKeepGone", "df", "pdf"}
+Writes == {"inplace", "moved", "cfGone", "cfGoneU", "cfKeepGone", "tcGone", "tcKeepGone", "df", "pdf"}
 
 VARIABLES kind, edge, needs, phase, done, live, acts, pc, refused, unrun, kept, dangling
 vars == <<kind, edge, needs, phase, done, live, acts, pc, refused, unrun, kept, dangling>>
@@ -275,6 +280,13 @@ Fix9465 == TRUE
 Fix9465Off == FALSE
 Fix9465Order == TRUE
 Fix9465OrderOff == FALSE
+\* #9641 fix: a moved-off copy is deleted before the next step once nothing live or still to
+\* replay reads its id (replay-moved-id-cleanup.ts#runReadyMovedIdCleanups); else at the end.
+Fix9641 == TRUE
+Fix9641Off == FALSE
+\* ... and (Fix9641Order) a copy's delete waits for the readers of a reader that may move off its id.
+Fix9641Order == TRUE
+Fix9641OrderOff == FALSE
 \* #9531 fix: the split re-create of a reversal whose new copy no entry can list runs after each
 \* dependent's step moving off that copy.
 Fix9531 == TRUE
@@ -473,7 +485,7 @@ StepOne == OrderIP(OrderDF(Rev(OtherOps)))
 Act(a, r) == [a |-> a, r |-> r]
 NoAct == Act("none", 0)
 RunActs(r) ==
-  CASE kind[r] = "inplace" -> <<Act("revert", r)>>
+  CASE kind[r] \in {"inplace", "moved"} -> <<Act("revert", r)>>
     [] kind[r] = "cfKeep"  -> <<Act("readopt", r)>>
     [] kind[r] \in {"cfKeepGone", "tcKeepGone"} -> <<Act("survivor", r)>>
     [] kind[r] \in {"cfGone", "cfGoneU", "tcGone"} -> <<Act("recreateOld", r), Act("delNew", r)>>
@@ -535,7 +547,7 @@ PlanBefore7556 ==
 \* re-adopting a survivor or deleting the new copy ("survivorDel").
 Deferred(r) == kind[r] \in {"cfKeep", "cfKeepGone"} \cup (IF Fix8674 THEN {"tcKeepGone"} ELSE {})
 UParts(r) ==
-  CASE kind[r] = "inplace" -> <<"revert">>
+  CASE kind[r] \in {"inplace", "moved"} -> <<"revert">>
     [] Deferred(r) /\ Fix8632 -> <<"survivorAhead", "survivorDel">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>
     [] kind[r] \in {"cfKeepGone", "tcKeepGone"} -> <<"survivor">>
@@ -583,7 +595,18 @@ UEdges(ns) ==
                /\ IF ns[q[2]].a = "dfReverse" THEN Fix9465Order ELSE Fix9531
                /\ ns[q[2]].r # ns[q[1]].r
                /\ ns[q[2]].r \in Nearest(ns[q[1]].r, CurDepsF, SetOf(done))}
-  IN <<Intrinsic, T1, T2, T3, T4>>
+      \* #9641: ... and after the steps of the readers of a dependent whose revert may move it off
+      \* its id (a custom resource), whose moved-off copy waits for them (replay-order.ts
+      \* `readersThroughMoves`; one level here, a chain in the code).
+      T5 == {<<l, i>> : <<i, l>> \in
+               {q \in (1..K) \X (1..K) :
+                  /\ Fix9641 /\ Fix9641Order /\ IsDelete(ns[q[1]]) /\ IsLeaveNew(ns[q[2]])
+                  /\ ns[q[2]].r # ns[q[1]].r
+                  /\ \E m \in SetOf(done) :
+                       /\ kind[m] = "moved" /\ m # ns[q[2]].r /\ m # ns[q[1]].r
+                       /\ m \in Nearest(ns[q[2]].r, CurDepsF, SetOf(done))
+                       /\ ns[q[1]].r \in Nearest(m, CurDepsF, SetOf(done))}}
+  IN <<Intrinsic, T1, T2 \cup T5, T3, T4>>
 \* Each edge unless it closes a cycle, class by class; within a class the
 \* edges along the base order first (replay-order.ts `flush`), each ascending.
 RECURSIVE AddEach(_, _, _)
@@ -734,17 +757,39 @@ Unrun(r) ==
   /\ unrun' = unrun \cup {r} /\ pc' = pc + 1
   /\ UNCHANGED <<phase, live, refused, kept, dangling>>
 
+\* The moved-id cleanup (replay-moved-id-cleanup.ts): r's moved-off copy, its "new" after its revert.
+RevertRan(r) == \E i \in 1..(pc - 1) : i <= Len(acts) /\ acts[i] = Act("revert", r)
+Queued(r, lv) == kind[r] = "moved" /\ RevertRan(r) /\ "new" \in lv[r]
+\* A live copy whose configuration names r's id: a current one, or an old one sent back.
+LiveReaders(r, lv) ==
+  {x \in Res \ {r} : ("new" \in lv[x] /\ r \in RefNew(x)) \/ ("old" \in lv[x] /\ r \in RefOld(x))}
+Drainable(r) ==
+  /\ Queued(r, live) /\ LiveReaders(r, live) = {}
+  /\ ~\E j \in pc..Len(acts) : acts[j].r # r /\ r \in RefOld(acts[j].r) \cup RefNew(acts[j].r)
+RECURSIVE EndCleanup(_)
+EndCleanup(lv) ==
+  LET ready == {r \in Res : Queued(r, lv) /\ LiveReaders(r, lv) = {}} IN
+  IF ready = {} THEN lv ELSE EndCleanup([x \in Res |-> IF x \in ready THEN lv[x] \ {"new"} ELSE lv[x]])
+Drain ==
+  /\ Fix9641 /\ phase = "replay"
+  /\ \E r \in Res : Drainable(r) /\ live' = [live EXCEPT ![r] = @ \ {"new"}]
+  /\ UNCHANGED <<kind, edge, needs, phase, done, acts, pc, refused, unrun, kept, dangling>>
+
 Step ==
   /\ phase = "replay"
   /\ pc <= Len(acts) => ~Around(acts[pc])
+  /\ ~(Fix9641 /\ \E r \in Res : Drainable(r))
   /\ IF pc > Len(acts)
-     THEN /\ phase' = "end" /\ UNCHANGED <<live, pc, refused, unrun, kept, dangling>>
+     THEN /\ phase' = "end" /\ live' = EndCleanup(live)
+          /\ kept' = kept \cup {r \in Res : Queued(r, EndCleanup(live))}
+          /\ UNCHANGED <<pc, refused, unrun, dangling>>
      ELSE
        LET a == acts[pc]  r == a.r
            \* the outcome: <<ok, live after>>
            res ==
              CASE a.a = "revert" ->
-                    <<WOk(r, live), [live EXCEPT ![r] = {"old"}]>>
+                    <<WOk(r, live),
+                      [live EXCEPT ![r] = IF kind[r] = "moved" THEN {"old", "new"} ELSE {"old"}]>>
                [] a.a = "recreateOld" ->
                     <<WOk(r, live) /\ ~KeyClash(r, live), [live EXCEPT ![r] = @ \cup {"old"}]>>
                [] a.a = "delNew" ->
@@ -796,7 +841,7 @@ StepAround ==
         /\ Unrun(r)
   /\ UNCHANGED <<kind, edge, needs, done, acts>>
 
-Next == (\E r \in Res : Complete(r)) \/ Fail \/ Step \/ StepAround
+Next == (\E r \in Res : Complete(r)) \/ Fail \/ Step \/ StepAround \/ Drain
 
 Spec == Init /\ [][Next]_vars
 
@@ -833,4 +878,14 @@ NoStrandedReader ==
 \* ... and every op whose steps all ran ends at its pre-deploy state.
 RestoredOutsideUnrun ==
   (phase = "end" /\ refused = NoAct) => \A r \in Res \ (unrun \cup kept) : live[r] = Pre(r)
+\* #9641: a copy's delete is refused only under a moved-off copy whose id something keeps naming
+\* to the end (a reader not to be replayed, or one whose old record names it), and no moved-off
+\* copy is deleted while a live copy names its id.
+Future == {acts[j].r : j \in pc..Len(acts)}
+Lasting(x) ==
+  (LiveReaders(x, live) \ Future) \cup {y \in Future \ {x} : x \in RefOld(y)}
+CopyRefusalJustified ==
+  refused # NoAct => \E x \in Res : Queued(x, live) /\ refused.r \in RefNew(x) /\ Lasting(x) # {}
+NoDeleteUnderReader ==
+  \A r \in Res : (kind[r] = "moved" /\ RevertRan(r) /\ "new" \notin live[r]) => LiveReaders(r, live) = {}
 =============================================================================

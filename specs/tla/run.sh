@@ -45,6 +45,9 @@ BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9465-prefix:NoStrandedReader rollbac
 # #9531: the split re-create of a reversal whose new copy no entry can list, over a failed reader.
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9531"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9531-prefix:NoStrandedReader"
+# #9641: a custom resource whose revert moves its id; its moved-off copy goes before the deletes of what it reads.
+CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9641"
+BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9641-prefix:CopyRefusalJustified rollback-order/O3-9641-order-prefix:CopyRefusalJustified"
 # cognito-removals/CdkdCognitoRemovals.tla (#8325 and #8326).
 CI_CONFIGS="$CI_CONFIGS cognito-removals/C"
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals/W-prefix:VerificationParity"
@@ -82,7 +85,7 @@ CI_CONFIGS="$CI_CONFIGS retained-copies/R-9444 retained-copies/R-9594"
 BUG_CONFIGS="$BUG_CONFIGS retained-copies/R-9444-prefix:RetainedNamed retained-copies/R-9444-order-prefix:RetainedNamed retained-copies/R-9594-prefix:RetainedNamed"
 # queued-reader-hold/CdkdQueuedReaderHold.tla (#9641).
 CI_CONFIGS="$CI_CONFIGS queued-reader-hold/Q"
-BUG_CONFIGS="$BUG_CONFIGS queued-reader-hold/Q-prefix:NoUnusedKept queued-reader-hold/Q-eager-prefix:NoDeleteUnderReader queued-reader-hold/R1-prefix:NoDeleteUnderReader queued-reader-hold/R2-prefix:NoDeleteHeld queued-reader-hold/R3-prefix:NoDeleteUnderReader queued-reader-hold/I-prefix:InterruptHonoured"
+BUG_CONFIGS="$BUG_CONFIGS queued-reader-hold/Q-prefix:NoUnusedKept queued-reader-hold/Q-release-prefix:NoDeleteUnderReader queued-reader-hold/A-prefix:NoDeleteUnderReader"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"

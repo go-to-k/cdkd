@@ -9,6 +9,7 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { shownLogicalId } from '../messages.js';
 import { samePhysicalId } from '../../replacement-name-holder/name-keys.js';
 import { canRecordSuperseded } from '../../superseded-resources.js';
+import { isCustomResourceType } from '../../../provisioning/custom-resource-secure-references.js';
 
 export interface ReplayStep {
   readonly op: CompletedOperation;
@@ -240,6 +241,26 @@ export function orderReplaySteps(
       dependents.set(dep, list);
     }
   }
+  // A custom resource's revert may move it off its id, and the moved-id cleanup deletes that copy
+  // only after its own readers' steps: they go before a delete of what the copy reads.
+  const mayMoveOff = (id: string): boolean => {
+    const op = firstNode.get(id)?.op;
+    return op !== undefined && op.changeType !== 'CREATE' && isCustomResourceType(op.resourceType);
+  };
+  const readersThroughMoves = (id: string): string[] => {
+    const seen = new Set<string>([id]);
+    const out: string[] = [];
+    const walk = (via: string): void => {
+      for (const dependent of dependents.get(via) ?? []) {
+        if (seen.has(dependent)) continue;
+        seen.add(dependent);
+        if (via !== id) out.push(dependent);
+        if (mayMoveOff(dependent)) walk(dependent);
+      }
+    };
+    walk(id);
+    return out;
+  };
   nodes.forEach((node, at) => {
     // IAM refuses a user delete while it has keys: a delete-first reversal of a user waits here for
     // the pure delete of a dependent access key, and for nothing else.
@@ -259,6 +280,11 @@ export function orderReplaySteps(
         continue;
       }
       edge(from, at, !userFirst);
+    }
+    if (userFirst) return;
+    for (const reader of readersThroughMoves(node.op.logicalId)) {
+      const from = leaveNewOf(reader);
+      if (from !== undefined && from !== at) edge(from, at, false);
     }
   });
 

@@ -1,268 +1,233 @@
 -------------------------- MODULE CdkdQueuedReaderHold --------------------------
-(* `cdkd rollback` of a replacement X whose new copy, and of a created C,
-   are kept at their steps for readers the moved-id cleanup deletes at the
-   end of the replay: R's copy the replay moved off (R's revert answered a
-   new physical id, so the copy it left is listed in `supersededResources`
-   and queued for the cleanup).  R's copy may read X's new copy, C, or both;
-   C may read X's new copy.  #9641: the keep was decided before the cleanup
-   ran and never revisited, so once the cleanup deleted R's copy the rollback
-   ended with an unused copy in state and exit 2.
+(* `cdkd rollback` of a replacement X whose new copy, and of a created C, that
+   R's copy may read: R's revert answered a new physical id, so the copy it
+   moved off is listed in `supersededResources` and queued for the moved-id
+   cleanup.  C may read X's new copy; so may B, another copy (a re-adopt's
+   kept new copy, a moved-off copy whose delete failed).  #9641: the cleanup
+   ran only after the whole replay, so X's and C's steps kept them for R's
+   copy, which the cleanup then deleted: an unused copy in state and exit 2.
 
    Cited files (each short citation below resolves to one of these; the
    tla-sync gate in .markgate.yml covers every one):
      src/deployment/rollback-executor/replay-completed.ts
-     src/deployment/rollback-executor/replay-kept-release.ts
      src/deployment/rollback-executor/replay-moved-id-cleanup.ts
-     src/deployment/rollback-executor/replay-reverse-replacement/finish.ts
-     src/deployment/rollback-executor/replay-orphan-delete.ts
-     src/deployment/rollback-executor/replay-revert.ts
-     src/deployment/superseded-resources.ts
-     src/deployment/deploy-engine/superseded-retry.ts
+     src/deployment/rollback-executor/listed-copy-readers.ts
 
-   The steps decide as main always did (StepC, StepX): a held copy is kept
-   (`keep` in finish.ts / replay-completed.ts, a re-adopt's keep in
-   replay-revert.ts, the created-delete keep in replay-orphan-delete.ts
-   `replayDelete`), each keep registering a release (`NewCopyReaders.onKept`).
-   X stands for any of the three reversal arms' new copy.  The fix (Release) runs after
-   `runMovedIdCleanups` (replay-kept-release.ts `releaseKeptCopies`): it
-   releases a kept copy, in fixpoint order, only when a fresh run of main's
-   check passes at that moment.  Its parts, each a flag:
+   Each copy has TRUTH (`*Live`: it exists in AWS) apart from VISIBILITY
+   (`*Tracked`: in state, listed, or held by the replay's queue).  Decisions
+   read only what is tracked; NoDeleteUnderReader is judged on what is live.
 
-     ConfirmedDelete  every listed copy that read it at its keep was deleted by
-                      the cleanup (or by an earlier release), confirmed by the
-                      provider for that copy's own logical id (a physical id is
-                      unique per provider only), not merely gone from the
-                      listing: a record
-                      that took R's id makes the cleanup settle R's entry
-                      without a delete (replay-moved-id-cleanup.ts
-                      `queue.deleted`).
-     FreshCheck       main's full reader check, run again now, plus the
-                      resources the replay left live and the moved-off copies
-                      the cleanup did not delete that read it: a kept C
-                      that reads X's new copy still holds it (`keptCreatesOf`).
-     RecheckHolder    a record of the stack, of any type, that took the copy's
-                      physical id keeps it (replay-kept-release.ts
-                      `heldElsewhere`, then superseded-resources.ts
-                      `supersededHolderOf` again in finish.ts):
-                      the copy stays kept and listed, and the next deploy
-                      drops its entry unsent.
-     RecheckInterrupt the interrupt is read before each release, not once at
-                      the cleanup's start; a release it stops reports it.
+     Mode = "D"        the fix: R's queued delete runs as soon as nothing left
+                       to replay can read the id (replay-moved-id-cleanup.ts
+                       `runReadyMovedIdCleanups`, called before each step in
+                       replay-completed.ts), so C's and X's steps come after it.
+                       A record holding the id leaves it to the end (`Drain`).
+     Mode = "Main"     main before #9641: the cleanup runs after every step.
+     Mode = "Release"  main, plus the earlier attempt at #9641: after the
+                       cleanup, a kept copy no tracked reader reads is deleted.
 
-     StepC / StepX  main's decisions: C (dependents first) kept iff R's copy
-                    reads it, X's new copy kept iff R's copy or a live C reads
-                    it.  Eager deletes at the step instead (a design witness).
-     RepointC       the replay re-points a kept C (its record moves off its
-                    created id): its release is refused, and X stays held by
-                    it, as on main.
-     TakeR / TakeX / TakeC  another resource's update answers that physical
-                    id: a record now holds it.
-     Interrupt      Ctrl-C during the cleanup or the release.
-     Kill           a force quit anywhere in the run.
-     Cleanup        R's copy is deleted, its delete fails, or (taken) its entry
-                    is settled unsent; nothing is sent once interrupted at the
-                    cleanup's start.
-     ReleaseC / ReleaseX  one release; ReleaseEnd when none is ready.
+     Untracked = "after"  a copy reading X stops being tracked only after X's
+                       step decided (the environment: an unverifiable keep, a
+                       failed delete no entry could list, a segment boundary).
+     Untracked = "any"    also before X's step, and R's copy too: main's own
+                       checks never see such a copy (#9651).
+
+     TakeR       another record answers R's moved-off id: it owns that id, so
+                 R's copy no longer reads anything (listed-copy-readers.ts
+                 `listedCopyReaders` skips a held row; the cleanup settles it
+                 unsent).
+     Interrupt   Ctrl-C: the loop stops before its next step and the end
+                 cleanup sends nothing.
+     Kill        a force quit anywhere in the run.
      NextDeploy / DeployDelete  the next deploy deletes the listed copies and
-                    the kept C, dependents first; one a record holds is dropped
-                    unsent (superseded-retry.ts `carriedSupersededRetrier`).
+                 the kept C, dependents first.
 
-   Witnesses: Release = FALSE (`Q-prefix`), main before #9641: an unused copy
-   is kept; Eager = TRUE (`Q-eager-prefix`): deleting at the step removes a
-   copy R's copy still reads; FreshCheck = FALSE (`R1-prefix`): X's new copy
-   is released while the kept C reads it; RecheckHolder = FALSE
-   (`R2-prefix`): a release deletes a physical id a record took;
-   ConfirmedDelete = FALSE (`R3-prefix`): a record takes R's id, the cleanup
-   settles R's entry unsent, and X's new copy is deleted under R's live copy;
-   RecheckInterrupt = FALSE (`I-prefix`): an interrupt during the cleanup
-   does not stop the release. *)
+   Witnesses: `Q-prefix` (Mode = "Main") violates NoUnusedKept (#9641);
+   `Q-release-prefix` (Mode = "Release") violates NoDeleteUnderReader: B is
+   kept tracked at X's step, then left live untracked, and the release
+   deletes X under it; `A-prefix` (Mode = "D", Untracked = "any") violates
+   NoDeleteUnderReader, #9651's class, which only a registry of every copy
+   left live (live and not in state implies tracked) closes. *)
 EXTENDS Naturals
 
-CONSTANTS Release, Eager, FreshCheck, RecheckHolder, ConfirmedDelete, RecheckInterrupt
+CONSTANTS Mode, Untracked
 
-VARIABLES phase, rReadsX, rReadsC, cReadsX, rLive, rListed, rGone, rTaken,
-  cLive, cFate, cMoved, cTaken, xLive, xListed, xFate, xTaken,
-  interrupted, cleanupSawInterrupt, actedAfterInterrupt, stoppedForInterrupt, reported
+VARIABLES phase, rReadsX, rReadsC, cReadsX, bReadsX, rLive, rTracked, rQueued, rTaken,
+  cLive, cFate, xLive, xFate, bLive, bTracked, interrupted
 
-vars == <<phase, rReadsX, rReadsC, cReadsX, rLive, rListed, rGone, rTaken,
-  cLive, cFate, cMoved, cTaken, xLive, xListed, xFate, xTaken,
-  interrupted, cleanupSawInterrupt, actedAfterInterrupt, stoppedForInterrupt, reported>>
+vars == <<phase, rReadsX, rReadsC, cReadsX, bReadsX, rLive, rTracked, rQueued, rTaken,
+  cLive, cFate, xLive, xFate, bLive, bTracked, interrupted>>
 
-rVars == <<rLive, rListed, rGone, rTaken>>
-cVars == <<cLive, cFate, cMoved, cTaken>>
-xVars == <<xLive, xListed, xFate, xTaken>>
-iVars == <<interrupted, cleanupSawInterrupt, actedAfterInterrupt, stoppedForInterrupt, reported>>
-reads == <<rReadsX, rReadsC, cReadsX>>
+reads == <<rReadsX, rReadsC, cReadsX, bReadsX>>
+rVars == <<rLive, rTracked, rQueued, rTaken>>
+cVars == <<cLive, cFate>>
+xVars == <<xLive, xFate>>
+bVars == <<bLive, bTracked>>
+
+Running == {"stepB", "revertR", "drain", "stepC", "stepX", "endCleanup", "release"}
+Steps == {"drain", "stepC", "stepX"}
 
 Init ==
-  /\ phase = "stepC"
-  /\ rReadsX \in BOOLEAN /\ rReadsC \in BOOLEAN /\ cReadsX \in BOOLEAN
-  /\ rLive = TRUE /\ rListed = TRUE /\ rGone = FALSE /\ rTaken = FALSE
-  /\ cLive = TRUE /\ cFate = "open" /\ cMoved = FALSE /\ cTaken = FALSE
-  /\ xLive = TRUE /\ xListed = TRUE /\ xFate = "open" /\ xTaken = FALSE
-  /\ interrupted = FALSE /\ cleanupSawInterrupt = FALSE /\ actedAfterInterrupt = FALSE
-  /\ stoppedForInterrupt = FALSE /\ reported = FALSE
+  /\ phase = "stepB"
+  /\ rReadsX \in BOOLEAN /\ rReadsC \in BOOLEAN /\ cReadsX \in BOOLEAN /\ bReadsX \in BOOLEAN
+  /\ rLive = TRUE /\ rTracked = TRUE /\ rQueued = FALSE /\ rTaken = FALSE
+  /\ cLive = TRUE /\ cFate = "open"
+  /\ xLive = TRUE /\ xFate = "open"
+  /\ bLive = TRUE /\ bTracked = TRUE
+  /\ interrupted = FALSE
+
+\* R's copy, as the steps' reader check sees it, and as AWS holds it.
+RSeen(readsIt) == readsIt /\ rLive /\ rTracked /\ ~rTaken
+RReads(readsIt) == readsIt /\ rLive /\ ~rTaken
+
+\* B's own step: deleted, or kept in state (tracked).
+StepB ==
+  /\ phase = "stepB"
+  /\ bLive' \in BOOLEAN
+  /\ phase' = "revertR"
+  /\ UNCHANGED <<reads, rVars, cVars, xVars, bTracked, interrupted>>
+
+RevertR ==
+  /\ phase = "revertR" /\ ~interrupted
+  /\ rQueued' = TRUE
+  /\ phase' = IF Mode = "D" THEN "drain" ELSE "stepC"
+  /\ UNCHANGED <<reads, rLive, rTracked, rTaken, cVars, xVars, bVars, interrupted>>
+
+\* replay-moved-id-cleanup.ts `sendableNow`: a record holding the id leaves it to the end.
+Drain ==
+  /\ phase = "drain" /\ ~interrupted
+  /\ IF rQueued /\ ~rTaken
+       THEN \/ rLive' = FALSE /\ rTracked' = FALSE /\ rQueued' = FALSE
+            \/ rQueued' = FALSE /\ UNCHANGED <<rLive, rTracked>>
+       ELSE UNCHANGED <<rLive, rTracked, rQueued>>
+  /\ phase' = "stepC"
+  /\ UNCHANGED <<reads, rTaken, cVars, xVars, bVars, interrupted>>
 
 StepC ==
-  /\ phase = "stepC"
-  /\ IF rReadsC /\ ~Eager
+  /\ phase = "stepC" /\ ~interrupted
+  /\ IF RSeen(rReadsC)
        THEN cFate' = "kept" /\ UNCHANGED cLive
        ELSE cFate' = "deleted" /\ cLive' = FALSE
-  /\ phase' = "repoint"
-  /\ UNCHANGED <<reads, rVars, cMoved, cTaken, xVars, iVars>>
-
-RepointC ==
-  /\ phase = "repoint"
-  /\ \/ cFate = "kept" /\ cMoved' = TRUE
-     \/ UNCHANGED cMoved
   /\ phase' = "stepX"
-  /\ UNCHANGED <<reads, rVars, cLive, cFate, cTaken, xVars, iVars>>
+  /\ UNCHANGED <<reads, rVars, xVars, bVars, interrupted>>
+
+XSeen == RSeen(rReadsX) \/ (cReadsX /\ cLive) \/ (bReadsX /\ bLive /\ bTracked)
 
 StepX ==
-  /\ phase = "stepX"
-  /\ IF (rReadsX \/ (cReadsX /\ cLive)) /\ ~Eager
-       THEN xFate' = "kept" /\ UNCHANGED <<xLive, xListed>>
-       ELSE xFate' = "deleted" /\ xLive' = FALSE /\ xListed' = FALSE
-  /\ phase' = "cleanup"
-  /\ UNCHANGED <<reads, rVars, cVars, xTaken, iVars>>
+  /\ phase = "stepX" /\ ~interrupted
+  /\ IF XSeen
+       THEN xFate' = "kept" /\ UNCHANGED xLive
+       ELSE xFate' = "deleted" /\ xLive' = FALSE
+  /\ phase' = "endCleanup"
+  /\ UNCHANGED <<reads, rVars, cVars, bVars, interrupted>>
+
+\* The loop reads the interrupt before each step and breaks to the end.
+Stop ==
+  /\ phase \in Steps \cup {"revertR"} /\ interrupted
+  /\ phase' = "endCleanup"
+  /\ UNCHANGED <<reads, rVars, cVars, xVars, bVars, interrupted>>
+
+EndCleanup ==
+  /\ phase = "endCleanup"
+  /\ IF rQueued /\ ~interrupted
+       THEN IF rTaken
+              THEN rQueued' = FALSE /\ rTracked' = FALSE /\ UNCHANGED rLive
+              ELSE \/ rLive' = FALSE /\ rTracked' = FALSE /\ rQueued' = FALSE
+                   \/ rQueued' = FALSE /\ UNCHANGED <<rLive, rTracked>>
+       ELSE UNCHANGED <<rLive, rTracked, rQueued>>
+  /\ phase' = IF Mode = "Release" /\ ~interrupted THEN "release" ELSE "done"
+  /\ UNCHANGED <<reads, rTaken, cVars, xVars, bVars, interrupted>>
+
+\* The earlier attempt: a kept copy is deleted once no tracked reader reads it.
+Release ==
+  /\ phase = "release"
+  /\ LET cGo == cFate = "kept" /\ ~RSeen(rReadsC)
+         cLiveNext == IF cGo THEN FALSE ELSE cLive
+         xGo == xFate = "kept" /\ ~(RSeen(rReadsX) \/ (cReadsX /\ cLiveNext)
+                                    \/ (bReadsX /\ bLive /\ bTracked))
+     IN /\ cLive' = cLiveNext
+        /\ cFate' = IF cGo THEN "released" ELSE cFate
+        /\ xLive' = IF xGo THEN FALSE ELSE xLive
+        /\ xFate' = IF xGo THEN "released" ELSE xFate
+  /\ phase' = "done"
+  /\ UNCHANGED <<reads, rVars, bVars, interrupted>>
 
 TakeR ==
-  /\ phase = "cleanup" /\ rLive /\ ~rTaken
+  /\ phase \in {"revertR", "drain", "stepC", "stepX"} /\ rLive /\ ~rTaken
   /\ rTaken' = TRUE
-  /\ UNCHANGED <<phase, reads, rLive, rListed, rGone, cVars, xVars, iVars>>
+  /\ UNCHANGED <<phase, reads, rLive, rTracked, rQueued, cVars, xVars, bVars, interrupted>>
 
-TakeX ==
-  /\ phase \in {"cleanup", "release"} /\ xLive /\ ~xTaken
-  /\ xTaken' = TRUE
-  /\ UNCHANGED <<phase, reads, rVars, cVars, xLive, xListed, xFate, iVars>>
+LeaveBUntracked ==
+  /\ phase \in Running /\ bLive /\ bTracked
+  /\ Untracked = "any" \/ xFate # "open"
+  /\ bTracked' = FALSE
+  /\ UNCHANGED <<phase, reads, rVars, cVars, xVars, bLive, interrupted>>
 
-TakeC ==
-  /\ phase \in {"cleanup", "release"} /\ cLive /\ cFate = "kept" /\ ~cTaken
-  /\ cTaken' = TRUE
-  /\ UNCHANGED <<phase, reads, rVars, cLive, cFate, cMoved, xVars, iVars>>
+LeaveRUntracked ==
+  /\ Untracked = "any" /\ phase \in Running /\ rLive /\ rTracked /\ rQueued
+  /\ rTracked' = FALSE
+  /\ UNCHANGED <<phase, reads, rLive, rQueued, rTaken, cVars, xVars, bVars, interrupted>>
 
 Interrupt ==
-  /\ phase \in {"cleanup", "release"} /\ ~interrupted
+  /\ phase \in Running /\ ~interrupted
   /\ interrupted' = TRUE
-  /\ UNCHANGED <<phase, reads, rVars, cVars, xVars, cleanupSawInterrupt, actedAfterInterrupt,
-       stoppedForInterrupt, reported>>
+  /\ UNCHANGED <<phase, reads, rVars, cVars, xVars, bVars>>
 
 Kill ==
-  /\ phase \in {"stepC", "repoint", "stepX", "cleanup", "release"}
+  /\ phase \in Running
   /\ phase' = "killed"
-  /\ UNCHANGED <<reads, rVars, cVars, xVars, iVars>>
-
-Cleanup ==
-  /\ phase = "cleanup"
-  /\ cleanupSawInterrupt' = interrupted
-  /\ \/ interrupted /\ UNCHANGED <<rLive, rListed, rGone>>
-     \/ ~interrupted /\ rTaken /\ rListed' = FALSE /\ UNCHANGED <<rLive, rGone>>
-     \/ ~interrupted /\ ~rTaken /\ rLive' = FALSE /\ rListed' = FALSE /\ rGone' = TRUE
-     \/ ~interrupted /\ ~rTaken /\ UNCHANGED <<rLive, rListed, rGone>>
-  /\ phase' = IF Release THEN "release" ELSE "done"
-  /\ UNCHANGED <<reads, rTaken, cVars, xVars, interrupted, actedAfterInterrupt,
-       stoppedForInterrupt, reported>>
-
-\* What the release reads as "R's copy no longer reads it".
-RReleased == IF ConfirmedDelete THEN rGone ELSE ~rListed
-\* What the release reads as "interrupted".
-SeesInterrupt == IF RecheckInterrupt THEN interrupted ELSE cleanupSawInterrupt
-
-CReady == cFate = "kept" /\ ~cMoved /\ (rReadsC => RReleased) /\ ~(RecheckHolder /\ cTaken)
-XReady ==
-  /\ xFate = "kept"
-  /\ ~(RecheckHolder /\ xTaken)
-  /\ rReadsX => RReleased
-  /\ FreshCheck => (cReadsX => ~cLive)
-
-StopForInterrupt ==
-  /\ phase = "release" /\ (CReady \/ XReady) /\ SeesInterrupt
-  /\ stoppedForInterrupt' = TRUE /\ reported' = TRUE /\ phase' = "done"
-  /\ UNCHANGED <<reads, rVars, cVars, xVars, interrupted, cleanupSawInterrupt,
-       actedAfterInterrupt>>
-
-ReleaseC ==
-  /\ phase = "release" /\ CReady /\ ~SeesInterrupt
-  /\ cFate' = "released" /\ cLive' = FALSE
-  /\ actedAfterInterrupt' = (actedAfterInterrupt \/ interrupted)
-  /\ UNCHANGED <<phase, reads, rVars, cMoved, cTaken, xVars, interrupted, cleanupSawInterrupt,
-       stoppedForInterrupt, reported>>
-
-ReleaseX ==
-  /\ phase = "release" /\ XReady /\ ~SeesInterrupt
-  /\ xFate' = "released" /\ xLive' = FALSE /\ xListed' = FALSE
-  /\ actedAfterInterrupt' = (actedAfterInterrupt \/ interrupted)
-  /\ UNCHANGED <<phase, reads, rVars, cVars, xTaken, interrupted, cleanupSawInterrupt,
-       stoppedForInterrupt, reported>>
-
-ReleaseEnd ==
-  /\ phase = "release" /\ ~CReady /\ ~XReady
-  /\ phase' = "done"
-  /\ UNCHANGED <<reads, rVars, cVars, xVars, iVars>>
+  /\ UNCHANGED <<reads, rVars, cVars, xVars, bVars, interrupted>>
 
 NextDeploy ==
   /\ phase \in {"done", "killed"}
   /\ phase' = "deploy"
-  /\ UNCHANGED <<reads, rVars, cVars, xVars, iVars>>
+  /\ UNCHANGED <<reads, rVars, cVars, xVars, bVars, interrupted>>
 
-\* Dependents first: R's copy, then the kept C, then X's listed new copy.
+\* Dependents first: R's listed copy, then the kept C, then X's kept new copy.
 DeployDelete ==
   /\ phase = "deploy"
-  /\ CASE rListed ->
-            /\ rListed' = FALSE /\ rLive' = (rLive /\ rTaken)
-            /\ UNCHANGED <<rGone, cVars, xVars, phase>>
-       [] ~rListed /\ cLive /\ cFate \in {"open", "kept"} ->
-            /\ cFate' = "deployed" /\ cLive' = cTaken
-            /\ UNCHANGED <<rVars, cMoved, cTaken, xVars, phase>>
-       [] ~rListed /\ ~(cLive /\ cFate \in {"open", "kept"}) /\ xListed ->
-            /\ xListed' = FALSE /\ xLive' = (xLive /\ xTaken)
-            /\ UNCHANGED <<rVars, cVars, xFate, xTaken, phase>>
+  /\ CASE rLive /\ rTracked /\ ~rTaken ->
+            rLive' = FALSE /\ rTracked' = FALSE /\ rQueued' = FALSE
+            /\ UNCHANGED <<cVars, xVars, phase>>
+       [] ~(rLive /\ rTracked /\ ~rTaken) /\ cLive /\ cFate = "kept" ->
+            cLive' = FALSE /\ cFate' = "deployed" /\ UNCHANGED <<rLive, rTracked, rQueued, xVars, phase>>
+       [] ~(rLive /\ rTracked /\ ~rTaken) /\ ~(cLive /\ cFate = "kept") /\ xLive /\ xFate = "kept" ->
+            xLive' = FALSE /\ xFate' = "deployed" /\ UNCHANGED <<rLive, rTracked, rQueued, cVars, phase>>
        [] OTHER ->
-            phase' = "converged" /\ UNCHANGED <<rVars, cVars, xVars>>
-  /\ UNCHANGED <<reads, rTaken, iVars>>
+            phase' = "converged" /\ UNCHANGED <<rLive, rTracked, rQueued, cVars, xVars>>
+  /\ UNCHANGED <<reads, rTaken, bVars, interrupted>>
 
 Converged == phase = "converged" /\ UNCHANGED vars
 
 Next ==
-  StepC \/ RepointC \/ StepX \/ TakeR \/ TakeX \/ TakeC \/ Interrupt \/ Kill \/ Cleanup
-  \/ StopForInterrupt \/ ReleaseC \/ ReleaseX \/ ReleaseEnd \/ NextDeploy \/ DeployDelete
-  \/ Converged
+  StepB \/ RevertR \/ Drain \/ StepC \/ StepX \/ Stop \/ EndCleanup \/ Release
+  \/ TakeR \/ LeaveBUntracked \/ LeaveRUntracked \/ Interrupt \/ Kill
+  \/ NextDeploy \/ DeployDelete \/ Converged
 Spec ==
   Init /\ [][Next]_vars
-  /\ WF_vars(StepC) /\ WF_vars(RepointC) /\ WF_vars(StepX) /\ WF_vars(Cleanup)
-  /\ WF_vars(StopForInterrupt \/ ReleaseC \/ ReleaseX \/ ReleaseEnd)
+  /\ WF_vars(StepB) /\ WF_vars(RevertR) /\ WF_vars(Drain) /\ WF_vars(StepC) /\ WF_vars(StepX)
+  /\ WF_vars(Stop) /\ WF_vars(EndCleanup) /\ WF_vars(Release)
   /\ WF_vars(NextDeploy) /\ WF_vars(DeployDelete)
 
 TypeOK ==
-  /\ phase \in {"stepC", "repoint", "stepX", "cleanup", "release", "done", "killed", "deploy",
-       "converged"}
-  /\ rReadsX \in BOOLEAN /\ rReadsC \in BOOLEAN /\ cReadsX \in BOOLEAN
-  /\ rLive \in BOOLEAN /\ rListed \in BOOLEAN /\ rGone \in BOOLEAN /\ rTaken \in BOOLEAN
-  /\ cLive \in BOOLEAN /\ cMoved \in BOOLEAN /\ cTaken \in BOOLEAN
-  /\ cFate \in {"open", "kept", "deleted", "released", "deployed"}
-  /\ xLive \in BOOLEAN /\ xListed \in BOOLEAN /\ xTaken \in BOOLEAN
-  /\ xFate \in {"open", "kept", "deleted", "released"}
-  /\ interrupted \in BOOLEAN /\ cleanupSawInterrupt \in BOOLEAN
-  /\ actedAfterInterrupt \in BOOLEAN /\ stoppedForInterrupt \in BOOLEAN /\ reported \in BOOLEAN
+  /\ phase \in Running \cup {"done", "killed", "deploy", "converged"}
+  /\ rReadsX \in BOOLEAN /\ rReadsC \in BOOLEAN /\ cReadsX \in BOOLEAN /\ bReadsX \in BOOLEAN
+  /\ rLive \in BOOLEAN /\ rTracked \in BOOLEAN /\ rQueued \in BOOLEAN /\ rTaken \in BOOLEAN
+  /\ cLive \in BOOLEAN /\ cFate \in {"open", "kept", "deleted", "released", "deployed"}
+  /\ xLive \in BOOLEAN /\ xFate \in {"open", "kept", "deleted", "released", "deployed"}
+  /\ bLive \in BOOLEAN /\ bTracked \in BOOLEAN /\ interrupted \in BOOLEAN
 
-\* NoDeleteUnderReader: the rollback deletes no copy while a live copy still reads it.
+\* NoDeleteUnderReader: the rollback deletes no copy while a live copy, tracked or not, reads it.
 NoDeleteUnderReader ==
   phase \notin {"deploy", "converged"} =>
-    /\ ~xLive => ~(rReadsX /\ rLive) /\ ~(cReadsX /\ cLive)
-    /\ ~cLive => ~(rReadsC /\ rLive)
-\* NoUnusedKept (#9641): a run that ends uninterrupted, with every reader of a kept copy deleted
-\* and no record holding it, does not leave it kept. A re-pointed C stays, as on main.
+    /\ ~xLive => ~RReads(rReadsX) /\ ~(cReadsX /\ cLive) /\ ~(bReadsX /\ bLive)
+    /\ ~cLive => ~RReads(rReadsC)
+\* NoUnusedKept (#9641): a run that ends uninterrupted keeps no copy nothing live reads.
 NoUnusedKept ==
-  phase = "done" /\ ~interrupted =>
-    /\ (~cMoved /\ ~cTaken /\ ~(rReadsC /\ rLive)) => cFate # "kept"
-    /\ (~cMoved /\ ~xTaken /\ ~(rReadsX /\ rLive) /\ ~(cReadsX /\ cLive)) => xFate # "kept"
-\* NoDeleteHeld: a physical id a record of the stack holds is never deleted.
-NoDeleteHeld == (xTaken => xLive) /\ (cTaken => cLive)
-\* InterruptHonoured: no release deletes after a Ctrl-C, and one it stops reports it.
-InterruptHonoured == ~actedAfterInterrupt /\ (stoppedForInterrupt => reported)
-\* Untracked: a live copy is listed, in state, or held by a record, so a kill loses none.
-Untracked ==
-  /\ rLive => rListed \/ rTaken
-  /\ xLive => xListed \/ xTaken
+  phase = "done" /\ ~interrupted /\ ~rTaken =>
+    /\ cFate = "kept" => RReads(rReadsC)
+    /\ xFate = "kept" => RReads(rReadsX) \/ (cReadsX /\ cLive) \/ (bReadsX /\ bLive)
+\* QueuedListed: a copy of R the replay still owns is listed, so a kill loses none.
+QueuedListed == (Untracked = "after" /\ rQueued) => rTracked
 Converges == <>(phase = "converged")
 =============================================================================
