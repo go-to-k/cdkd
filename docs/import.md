@@ -693,7 +693,7 @@ with no `--resource`, or with `--auto`.
 | GameLift | `AWS::GameLift::GameServerGroup` (by `GameServerGroupName`, which is unique per account and region; otherwise `--resource <id>=<groupArn>`) |
 | Glue | `AWS::Glue::Database`, `AWS::Glue::Table`, `AWS::Glue::Job`, `AWS::Glue::Crawler`, `AWS::Glue::Connection`, `AWS::Glue::Trigger`, `AWS::Glue::Workflow`, `AWS::Glue::SecurityConfiguration` |
 | IAM | `AWS::IAM::Role`, `AWS::IAM::ManagedPolicy`, `AWS::IAM::InstanceProfile`, `AWS::IAM::User`, `AWS::IAM::Group` |
-| Kinesis, Firehose | `AWS::Kinesis::Stream`, `AWS::Kinesis::StreamConsumer`, `AWS::KinesisFirehose::DeliveryStream` |
+| Kinesis, Firehose | `AWS::Kinesis::Stream`, `AWS::Kinesis::StreamConsumer` (by `ConsumerName`, when `StreamARN` is a literal ARN; otherwise `--resource <id>=<consumerArn>`), `AWS::KinesisFirehose::DeliveryStream` |
 | KMS | `AWS::KMS::Key`, `AWS::KMS::Alias` |
 | Lambda | `AWS::Lambda::Function`, `AWS::Lambda::LayerVersion` |
 | Lightsail | `AWS::Lightsail::Alarm` (by `AlarmName`) |

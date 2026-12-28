@@ -449,16 +449,16 @@ describe('EventBridgeRuleProvider', () => {
 
       expect(mockSend).toHaveBeenCalledTimes(3);
       const [listCall, removeCall, deleteCall] = mockSend.mock.calls.map((c) => c[0]);
-      expect(listCall.input).toMatchObject({ Rule: 'my-rule', EventBusName: 'my-bus' });
+      expect(listCall.input).toMatchObject({ Rule: 'my-rule', EventBusName: 'arn:aws:events:us-east-1:123456789012:event-bus/my-bus' });
       expect(removeCall.input).toMatchObject({
         Rule: 'my-rule',
         Ids: ['Target1'],
-        EventBusName: 'my-bus',
+        EventBusName: 'arn:aws:events:us-east-1:123456789012:event-bus/my-bus',
       });
-      expect(deleteCall.input).toMatchObject({ Name: 'my-rule', EventBusName: 'my-bus' });
+      expect(deleteCall.input).toMatchObject({ Name: 'my-rule', EventBusName: 'arn:aws:events:us-east-1:123456789012:event-bus/my-bus' });
     });
 
-    it('omits EventBusName when deleting a default-bus rule', async () => {
+    it('names the default bus by its ARN when deleting a default-bus rule', async () => {
       mockSend.mockResolvedValueOnce({ Targets: [] });
       mockSend.mockResolvedValueOnce({});
 
@@ -470,8 +470,37 @@ describe('EventBridgeRuleProvider', () => {
 
       const listCall = mockSend.mock.calls[0][0];
       const deleteCall = mockSend.mock.calls[1][0];
-      expect(listCall.input.EventBusName).toBeUndefined();
-      expect(deleteCall.input.EventBusName).toBeUndefined();
+      const EventBusName = 'arn:aws:events:us-east-1:123456789012:event-bus/default';
+      expect(listCall.input.EventBusName).toBe(EventBusName);
+      expect(deleteCall.input.EventBusName).toBe(EventBusName);
+    });
+
+    it.each([
+      ['rule/orders/my-rule', 'orders'],
+      ['rule/my-rule', 'default'],
+    ])('addresses another account\'s bus in every call for %s', async (resource, bus) => {
+      const arn = `arn:aws:events:us-east-1:999999999999:${resource}`;
+      const EventBusName = `arn:aws:events:us-east-1:999999999999:event-bus/${bus}`;
+      mockSend.mockResolvedValueOnce({ Targets: [{ Id: 'T' }] });
+      mockSend.mockResolvedValue({ Arn: arn, Name: 'my-rule' });
+
+      await provider.delete('MyRule', arn, 'AWS::Events::Rule');
+      await provider.getAttribute(arn, 'AWS::Events::Rule', 'Arn');
+      await provider.readCurrentState(arn, 'MyRule', 'AWS::Events::Rule');
+
+      const calls = mockSend.mock.calls
+        .map((c) => [c[0].constructor.name, c[0].input.EventBusName])
+        .filter(([name]) => name !== 'ListTagsForResourceCommand');
+      expect(calls).toEqual(
+        [
+          'ListTargetsByRuleCommand',
+          'RemoveTargetsCommand',
+          'DeleteRuleCommand',
+          'DescribeRuleCommand',
+          'DescribeRuleCommand',
+          'ListTargetsByRuleCommand',
+        ].map((name) => [name, EventBusName])
+      );
     });
 
     // Partner-bus NAMES contain slashes (aws.partner/foo.com/...), while rule
@@ -491,11 +520,11 @@ describe('EventBridgeRuleProvider', () => {
       const deleteCall = mockSend.mock.calls[1][0];
       expect(listCall.input).toMatchObject({
         Rule: 'my-rule',
-        EventBusName: 'aws.partner/foo.com/123',
+        EventBusName: 'arn:aws:events:us-east-1:123456789012:event-bus/aws.partner/foo.com/123',
       });
       expect(deleteCall.input).toMatchObject({
         Name: 'my-rule',
-        EventBusName: 'aws.partner/foo.com/123',
+        EventBusName: 'arn:aws:events:us-east-1:123456789012:event-bus/aws.partner/foo.com/123',
       });
     });
 
@@ -620,7 +649,7 @@ describe('EventBridgeRuleProvider', () => {
       );
 
       const describeCall = mockSend.mock.calls[0][0];
-      expect(describeCall.input).toMatchObject({ Name: 'my-rule', EventBusName: 'my-bus' });
+      expect(describeCall.input).toMatchObject({ Name: 'my-rule', EventBusName: 'arn:aws:events:us-east-1:123456789012:event-bus/my-bus' });
     });
 
     it('should throw for unsupported attribute', async () => {
@@ -665,6 +694,57 @@ describe('EventBridgeRuleProvider', () => {
       const describeCall = mockSend.mock.calls[0][0];
       expect(describeCall.input).toMatchObject({ Name: 'my-rule', EventBusName: 'my-bus' });
       expect(result?.physicalId).toBe('arn:aws:events:us-east-1:123456789012:rule/my-bus/my-rule');
+    });
+
+    describe('a rule on the bus of another account', () => {
+      const FOREIGN = 'arn:aws:events:us-east-1:999999999999';
+      const LOCAL = 'arn:aws:events:us-east-1:123456789012';
+
+      it.each([
+        [`${FOREIGN}:rule/orders/r`, 'orders', 'orders', 'rule/orders/r'],
+        [`${FOREIGN}:event-bus/orders|r`, 'orders', 'orders', 'rule/orders/r'],
+        [`${FOREIGN}:rule/orders/r`, { Ref: 'Bus' }, 'orders', 'rule/orders/r'],
+        [`${FOREIGN}:rule/r`, undefined, undefined, 'rule/r'],
+        [`${FOREIGN}:event-bus/default|r`, undefined, undefined, 'rule/r'],
+      ])(
+        'is not imported for %s when the template gives no bus ARN',
+        async (knownPhysicalId, EventBusName, sent, local) => {
+          mockSend.mockResolvedValueOnce({ Arn: `${LOCAL}:${local}`, Name: 'r' });
+
+          const result = await provider.import(
+            makeInput({ knownPhysicalId, properties: { EventBusName } })
+          );
+
+          expect(mockSend.mock.calls[0][0].input).toEqual({
+            Name: 'r',
+            ...(sent && { EventBusName: sent }),
+          });
+          expect(result).toBeNull();
+        }
+      );
+
+      it.each([
+        [`${FOREIGN}:rule/orders/r`, 'orders', 'rule/orders/r'],
+        [`${FOREIGN}:event-bus/orders|r`, 'orders', 'rule/orders/r'],
+        [`${FOREIGN}:rule/r`, 'default', 'rule/r'],
+        [`${FOREIGN}:event-bus/default|r`, 'default', 'rule/r'],
+        [`${FOREIGN}:rule/aws.partner/x.com/1/r`, 'aws.partner/x.com/1', 'rule/aws.partner/x.com/1/r'],
+        ['orders|r', 'orders', 'rule/orders/r'],
+        ['aws.partner/x.com/1|r', 'aws.partner/x.com/1', 'rule/aws.partner/x.com/1/r'],
+      ])(
+        'is imported for %s when the template gives that bus as an ARN',
+        async (knownPhysicalId, bus, rule) => {
+          const EventBusName = `${FOREIGN}:event-bus/${bus}`;
+          mockSend.mockResolvedValueOnce({ Arn: `${FOREIGN}:${rule}`, Name: 'r' });
+
+          const result = await provider.import(
+            makeInput({ knownPhysicalId, properties: { EventBusName } })
+          );
+
+          expect(mockSend.mock.calls[0][0].input).toEqual({ Name: 'r', EventBusName });
+          expect(result?.physicalId).toBe(`${FOREIGN}:${rule}`);
+        }
+      );
     });
 
     it('explicit override (ARN): DescribeRule returns the rule ARN', async () => {
