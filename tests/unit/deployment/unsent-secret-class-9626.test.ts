@@ -61,7 +61,7 @@ const READERS: Readonly<Record<string, readonly [string, string, Answer] | 'name
   'cloud-control/service-tag-types.ts': ['AWS::MWAA::Environment', 'AirflowConfigurationOptions', 'reported by cloud-control/update.ts'],
   'providers/apigateway-provider.ts': ['AWS::ApiGateway::RestApi', 'Body', 'never read back'],
   'providers/apigateway/core.ts': ['AWS::ApiGateway::RestApi', 'Body', 'never read back'],
-  'providers/apigateway/rest-api.ts': ['AWS::ApiGateway::RestApi', 'Description', 'never read back'],
+  'providers/apigateway/rest-api.ts': ['AWS::ApiGateway::RestApi', 'Body', 'never read back'],
   'providers/appsync/create-update.ts': ['AWS::AppSync::GraphQLApi', 'Name', 'reports'],
   'providers/docdb/shared.ts': ['AWS::DocDB::DBCluster', 'MasterUserPassword', 'never read back'],
   'providers/ec2/instance-delete-on-termination.ts': ['AWS::EC2::Instance', 'BlockDeviceMappings', 'decides no write'],
@@ -71,7 +71,7 @@ const READERS: Readonly<Record<string, readonly [string, string, Answer] | 'name
   'providers/firehose/update.ts': ['AWS::KinesisFirehose::DeliveryStream', 'RedshiftDestinationConfiguration', 'decides no write'],
   'providers/iam-user-group-provider.ts': ['AWS::IAM::User', 'LoginProfile', 'never read back'],
   'providers/iam-user-group/core.ts': ['AWS::IAM::User', 'LoginProfile', 'never read back'],
-  'providers/iam-user-group/user-update.ts': ['AWS::IAM::User', 'Policies', 'never read back'],
+  'providers/iam-user-group/user-update.ts': ['AWS::IAM::User', 'LoginProfile', 'never read back'],
   'providers/rds/instance-members.ts': ['AWS::RDS::DBInstance', 'ProcessorFeatures', 'on main'],
   'providers/rds/instance-restore.ts': ['AWS::RDS::DBInstance', 'MasterUserPassword', 'on main'],
   'providers/rds/instance-update.ts': ['AWS::RDS::DBInstance', 'MasterUserPassword', 'on main'],
@@ -434,7 +434,8 @@ it('keeps no earlier value of an unsettled property, or of one the template chan
       isFreshRead: true,
       earlier: { properties: { K: declared }, observedProperties: { K: was }, ...evidence },
     })['K'];
-  expect(stored({})).toEqual(was);
+  // The other value of the baseline is in neither: it can be an earlier secret too.
+  expect(stored({})).toEqual({ ...declared, B: '***' });
   expect(stored({ unsettledProperties: ['K'] })).toEqual(declared);
   expect(stored({ properties: { K: { ...declared, B: 'stale' } } })).toEqual(declared);
 });
@@ -456,6 +457,123 @@ it('stores the read of a definition after the template changed what fills it', (
   const read = { Definition: { token: 'x-public-y' } };
   const evidence = { isFreshRead: true, earlier };
   expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toBe(read);
+});
+
+describe('a stored baseline that mixes an earlier value with the reference', () => {
+  const old = `app ${FIRST.pw}@h`;
+  const now = `app ${PW}@h`;
+  const MIXED: Readonly<Record<string, readonly [unknown, unknown, unknown, unknown?]>> = {
+    'the old command first': [[now], [old, now], [now]],
+    'the old command last': [[now, 'ls'], [now, 'ls', old], [now, 'ls']],
+    'an object item': [[{ run: now }], [{ run: old }, { run: now }], [{ run: now }]],
+    'one text': [`a ${PW}`, `a ${PW} ${FIRST.pw}`, `a ${PW}`],
+    'a member the template lacks': [{ A: now }, { A: now, B: old }, { A: now }, { A: now, B: '***' }],
+    'a plain member': [{ A: now, B: 'x' }, { A: now, B: old }, { A: now, B: 'x' }],
+  };
+  for (const reportsLeftOut of [true, false]) {
+    it.each(Object.keys(MIXED))(
+      `${reportsLeftOut ? 'left out' : 'not reported'}, the old value removed by hand: %s`,
+      async (name) => {
+        const [declared, stored, live, kept] = MIXED[name]!;
+        const target: Target = ['AWS::SSM::Document', 'Content'];
+        const world = new UnsentSecretWorld(target[0]);
+        world.reportsLeftOut = reportsLeftOut;
+        await world.deploy(templateOf(...target, declared, '1'));
+        world.state.resources['R']!.observedProperties!['Content'] = structuredClone(stored);
+        world.live['Content'] = JSON.parse(JSON.stringify(live).replaceAll(PW, FIRST.pw));
+        world.saved.length = 0;
+        expect(await world.deploy(templateOf(...target, declared, '2'))).toBeUndefined();
+        expect(JSON.stringify(world.saved.at(-1))).not.toContain(FIRST.pw);
+        const after = world.state.resources['R']!.observedProperties!['Content'];
+        expect(after).toEqual(reportsLeftOut ? (kept ?? live) : live);
+      }
+    );
+  }
+
+  it('masks it also while AWS still holds it in a list with the secret', () => {
+    const properties = { K: [now] };
+    const earlier = { properties, observedProperties: { K: [old, now] } };
+    const evidence = { isFreshRead: true, earlier };
+    const read = { K: [old, now] };
+    expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual({
+      K: ['***', now],
+    });
+  });
+
+  it('keeps the texts of AWS beside the secret that did not change', () => {
+    const properties = { K: { A: now } };
+    const K = { A: now, Added: 'by AWS', Items: ['a', 'b'] };
+    const evidence = { isFreshRead: true, earlier: { properties, observedProperties: { K } } };
+    const read = { K: { ...K, A: old } };
+    expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual({ K });
+    // One AWS changed by itself looks like an edit that holds an earlier secret.
+    const changed = { K: { ...K, Added: 'by AWS again' } };
+    expect(withUnheldSecretsReplaced(changed, properties, new Map(), evidence)).toEqual({
+      K: { ...K, Added: '***' },
+    });
+  });
+});
+
+it('keeps the reference of a rendered definition, whose place the template does not say', () => {
+  const properties = { DefinitionString: `{"token":"x-${PW}-y"}` };
+  const Definition = { token: `x-${PW}-y` };
+  const evidence = { isFreshRead: true, earlier: { properties, observedProperties: { Definition } } };
+  const read = { Definition: { token: `x-${FIRST.pw}-y` } };
+  expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual({ Definition });
+});
+
+it('never brings back a text the read has masked, though AWS still holds it', () => {
+  const properties = { K: { A: PW } };
+  const K = { A: PW, Echo: NO_ECHO };
+  const evidence = {
+    isFreshRead: true,
+    earlier: { properties, observedProperties: { K } },
+    live: { K: { A: FIRST.pw, Echo: NO_ECHO } },
+  };
+  const read = { K: { A: FIRST.pw, Echo: '***' } };
+  expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual({
+    K: { A: PW, Echo: '***' },
+  });
+});
+
+it('does not name a mask the template has there too', () => {
+  const properties = { K: { A: PW, B: '***' } };
+  const record = {
+    observedProperties: { K: { A: FIRST.pw, B: OUTSIDE_NO_ECHO } } as Bag,
+    observedMaskedLeaves: undefined,
+  };
+  replaceUnheldBaselineSecrets(record, properties, new Map(), { isFreshRead: true });
+  expect(record).toEqual({ observedProperties: properties });
+});
+
+it('reads masked leaves an older or edited state spells wrong', () => {
+  for (const observedMaskedLeaves of [[null], 'x', [['K', 'C'], null], [[{}]]]) {
+    const record = {
+      observedProperties: { K: { A: 'old', C: 'n' } } as Bag,
+      observedMaskedLeaves: observedMaskedLeaves as unknown,
+    };
+    replaceUnheldBaselineSecrets(record, { K: { A: PW } }, new Map(), {
+      isFreshRead: true,
+      earlier: { properties: {}, observedMaskedLeaves },
+    });
+    expect(record).toEqual({
+      observedProperties: { K: { A: PW, C: '***' } },
+      observedMaskedLeaves: [['K', 'C']],
+    });
+  }
+});
+
+it('checks a long list in linear time', () => {
+  const items = Array.from({ length: 20_000 }, (_, i) => ({ Name: `n${i}`, Value: `v${i}` }));
+  const properties = { K: [{ Name: 's', Value: PW }, ...items] };
+  const read = { K: [...items, { Name: 's', Value: 'old' }] };
+  const start = performance.now();
+  withUnheldSecretsReplaced(read, properties, new Map(), {
+    isFreshRead: true,
+    earlier: { properties, observedProperties: { K: [...properties.K].reverse() } },
+  });
+  // Comparing each item with each other one takes minutes.
+  expect(performance.now() - start).toBeLessThan(10_000);
 });
 
 it('names the masks it takes from the earlier baseline', () => {

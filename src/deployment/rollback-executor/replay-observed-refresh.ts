@@ -428,6 +428,7 @@ export async function withRefreshedObservedBaseline(
   replaceUnheldBaselineSecrets(stamped, restored.properties, refresh.secrets, {
     isFreshRead: true,
     isCreated: !inPlace,
+    live: held,
     ...(inPlace && { earlier: record }),
   });
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);

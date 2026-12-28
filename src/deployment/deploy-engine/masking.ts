@@ -78,6 +78,8 @@ export class SecretsRunState {
   priorRecords = new Map<string, ResourceState>();
   /** Ids whose resource this run made, so that its read holds this run's secrets. */
   createdIds = new Set<string>();
+  /** What AWS returned, where the baseline can keep an earlier value. Never persisted. */
+  liveReads = new Map<string, Record<string, unknown>>();
 
   /**
    * Cannot be derived from `state.resources`: an orphan being recorded is not there, and its

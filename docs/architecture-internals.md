@@ -644,8 +644,10 @@ by design.
   of before a rotation, or one set outside cdkd. So it is stored as read only
   where this run sent the property and the read holds each secret, or where each
   text is the template's or the earlier `observedProperties`'. Else the earlier
-  value of that property is kept; without one, the reference text or `***`
-  stands in for each text that is neither. A value
+  value of that property is kept, less each text that is neither the template's
+  nor, away from the secret, still in AWS; without a usable one, the reference
+  text or `***` stands in for each text that is not known. `cdkd drift` names
+  such a `***` (`observedMaskedLeaves`) as not compared. A value
   that is exactly the template's own plain string is stored as written, even
   when a secret's text occurs inside it (the generated username `postgres` in
   `Engine: aurora-postgresql`) or IS it (`Engine: postgres`): nothing was

@@ -45,6 +45,7 @@ export function freshObservedCapture(this: DeployEngine, stackName?: string): Ob
     // Getter: replaced mid-run by the schema-upgrade backfill.
     fingerprintNoEchoValues: () => this.secretsRun.fingerprintNoEchoValues,
     provenanceCapture: () => this.provenanceCapture,
+    noteLiveRead: (logicalId, read) => void this.secretsRun.liveReads.set(logicalId, read),
     usedSecret: () =>
       this.noEchoRun.noEchoAttributeResources.size > 0 ||
       this.noEchoRun.subFloorNoEchoReads.size > 0 ||

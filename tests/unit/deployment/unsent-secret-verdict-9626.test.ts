@@ -280,17 +280,33 @@ describe('a property the update left out, without an earlier baseline', () => {
   });
 });
 
+/** As on main: each text is known, so the new order becomes the baseline of such a provider. */
+const MOVED = [
+  'a document: an item more, with the new secret',
+  'a document: an item more before it, with the new secret',
+  'a document: the items swapped',
+  'a list with an item like the secret one: the items swapped',
+  'a list with an item that is the secret: the items swapped',
+  'a list with an item that is the secret: the public item is the new secret',
+  'two items with it: the items swapped',
+  'a list of texts and objects: the items swapped',
+  'a list of named items: the variables swapped',
+];
+
 describe('a property the update left out, where the provider does not say so', () => {
   for (const hasBaseline of [true, false]) {
     it.each(CELLS)(`${hasBaseline ? 'an' : 'no'} earlier baseline: %s, changed outside: %s, the secret %s`, async (...cell) => {
       const { current, value, key, before, after } = await tagUpdate(cell, hasBaseline, DOCUMENT, false);
       expect(current.sent).toEqual([['Tags']]);
       expect(shownIn(current.saved)).toEqual([]);
-      if (cell[1] === 'none' && hasBaseline) expect(after).toBe(before);
+      if (hasBaseline) expect(after).toBe(MOVED.includes(`${cell[0]}: ${cell[1]}`) && cell[2] === 'unchanged' ? 'clean' : before);
       // What was not compared stays: no text comes back that neither AWS nor the template has.
       const known = [...textsOf(current.live[key]), ...textsOf(resolved(value))];
       await drift(current, '--revert', '--yes');
       expect(textsOf(current.live[key]).filter((text) => !known.includes(text))).toEqual([]);
+      // Nothing stays reported but the old secret itself, in a list with an item no revert can send.
+      const isLeft = JSON.stringify(current.live[key]).includes(FIRST.pw) && cell[2] === 'rotated';
+      if (!isLeft) expect(await verdictOf(current, key)).not.toBe('drifted');
     });
   }
 });
