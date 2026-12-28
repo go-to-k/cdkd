@@ -1,0 +1,200 @@
+/**
+ * Every cdkd before #9493 wrote a Number parameter into `Fn::Join` / `Fn::Sub` as its number
+ * (`1.5` for `1.50`). A replacement that only that spelling causes is refused, never made.
+ */
+import type { ResourceChange } from '../types/state.js';
+import { CdkdError } from '../utils/error-handler.js';
+import type { RecordedSecretValues } from './secret-redaction.js';
+import { safeMsg } from '../utils/display-safe.js';
+import { plainTextOf } from './padded-comparison.js';
+
+function textOf(value: unknown, map: (leaf: string) => string): string {
+  return (
+    JSON.stringify(value, (_key, leaf: unknown) => (typeof leaf === 'string' ? map(leaf) : leaf)) ??
+    ''
+  );
+}
+
+/** Whether `recorded` is `desired` with some of its given texts written as their numbers. */
+function asEarlierText(
+  recorded: string,
+  desired: string,
+  pairs: ReadonlyArray<readonly [string, string]>
+): boolean {
+  // Each occurrence, overlapping ones too, may stay or take its number's text. Iterative: a
+  // UserData script is longer than the call stack.
+  const seen = new Set<number>();
+  const pending: Array<readonly [number, number]> = [[0, 0]];
+  const visit = (at: number, from: number): void => {
+    const key = at * (recorded.length + 1) + from;
+    if (seen.has(key)) return;
+    seen.add(key);
+    pending.push([at, from]);
+  };
+  while (pending.length > 0) {
+    const [at, from] = pending.pop()!;
+    if (at === desired.length) {
+      if (from === recorded.length) return true;
+      continue;
+    }
+    if (desired[at] === recorded[from]) visit(at + 1, from + 1);
+    for (const [given, number] of pairs) {
+      if (desired.startsWith(given, at) && recorded.startsWith(number, from)) {
+        visit(at + given.length, from + number.length);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether two values differ, and only by a Number parameter's spelling: `respellings` maps each
+ * given text to its number's (`numberRespellingsOf`), and writing some of the desired value's
+ * given texts as numbers gives the record.
+ */
+export function differsOnlyInNumberText(
+  recorded: unknown,
+  desired: unknown,
+  respellings: ReadonlyMap<string, string>
+): boolean {
+  if (respellings.size === 0) return false;
+  const pairs = [...respellings];
+  // As sent, or as one base64 encoding carries it: decoding again misreads a word as base64.
+  return [(leaf: string) => leaf, (leaf: string) => plainTextOf(leaf, 1)].some((read) => {
+    const [then, now] = [textOf(recorded, read), textOf(desired, read)];
+    return then !== now && asEarlierText(then, now, pairs);
+  });
+}
+
+/**
+ * Whether a template value reads one of `names` (a Number parameter given another spelling, or in
+ * a nested stack any parameter its parent passes) or another stack: never a literal edit.
+ */
+export function readsInputs(node: unknown, names: ReadonlySet<string>): boolean {
+  if (Array.isArray(node)) return node.some((item) => readsInputs(item, names));
+  if (node === null || typeof node !== 'object') return false;
+  return Object.entries(node as Record<string, unknown>).some(
+    ([key, value]) =>
+      (key === 'Ref' && typeof value === 'string' && names.has(value)) ||
+      (key === 'Fn::Sub' &&
+        [...(JSON.stringify(value) ?? '').matchAll(/\$\{([^}!]+)\}/g)].some(([, name]) =>
+          names.has(name!)
+        )) ||
+      key === 'Fn::ImportValue' ||
+      key === 'Fn::GetStackOutput' ||
+      (key === 'Fn::GetAtt' && JSON.stringify(value).includes('Outputs.')) ||
+      readsInputs(value, names)
+  );
+}
+
+/** What a stack's refusal reads: the respellings, and the parameters that may carry them. */
+export interface NumberSpellings {
+  readonly respellings: ReadonlyMap<string, string>;
+  readonly readers: ReadonlySet<string>;
+}
+
+export const NO_NUMBER_SPELLINGS: NumberSpellings = { respellings: new Map(), readers: new Set() };
+
+/** A stack's spellings: its own respelled Numbers, and in a nested stack its parents'. */
+export function numberSpellingsOf(
+  givenTexts: ReadonlyMap<string, string | readonly string[]>,
+  inherited: ReadonlyMap<string, string> | undefined,
+  parameterNames: readonly string[]
+): NumberSpellings {
+  const handed = inherited !== undefined && inherited.size > 0;
+  return {
+    respellings: new Map([...(inherited ?? []), ...numberRespellingsOf(givenTexts)]),
+    readers: new Set([...givenTexts.keys(), ...(handed ? parameterNames : [])]),
+  };
+}
+
+/** The replacing rows of `change` that only a Number's spelling causes. */
+export function numberSpellingPaths(
+  change: ResourceChange,
+  properties: Readonly<Record<string, unknown>> | undefined,
+  { respellings, readers }: NumberSpellings
+): string[] {
+  return (change.propertyChanges ?? [])
+    .filter(
+      (row) =>
+        row.requiresReplacement === true &&
+        readsInputs(properties?.[row.path.split('.')[0]!], readers) &&
+        differsOnlyInNumberText(row.oldValue, row.newValue, respellings)
+    )
+    .map((row) => row.path);
+}
+
+export function numberSpellingRefusal(
+  stackName: string,
+  logicalId: string,
+  paths: readonly string[]
+): CdkdError {
+  return new CdkdError(
+    safeMsg`${stackName}: cdkd refuses to replace ${logicalId}: ${paths.join(', ')} differs from ` +
+      'what an earlier cdkd sent only by how a Number parameter is spelled (it wrote 1.50 as 1.5 ' +
+      'and 007 as 7, where CloudFormation writes the text given). Nothing was changed. Give the ' +
+      'parameter in the form the resource holds (1.5, 7), or declare it String.',
+    'NUMBER_SPELLING_REPLACEMENT'
+  );
+}
+
+/** Each given text of `givenNumberTexts` to the text its number writes. */
+export function numberRespellingsOf(
+  texts: ReadonlyMap<string, string | readonly string[]>
+): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  for (const text of texts.values()) {
+    for (const item of typeof text === 'string' ? [text] : text) {
+      if (String(Number(item)) !== item) out.set(item, String(Number(item)));
+    }
+  }
+  return out;
+}
+
+/** Each planned replacement that only a Number's spelling causes: its logical id and refusal. */
+export function numberSpellingRefusals(
+  stackName: string,
+  changes: ReadonlyMap<string, ResourceChange>,
+  resources: Readonly<Record<string, { Properties?: Record<string, unknown> } | undefined>>,
+  spellings: NumberSpellings
+): Array<readonly [string, string]> {
+  if (spellings.respellings.size === 0) return [];
+  const refused: Array<readonly [string, string]> = [];
+  for (const [logicalId, change] of changes) {
+    if (change.changeType !== 'UPDATE') continue;
+    const properties = Object.hasOwn(resources, logicalId)
+      ? resources[logicalId]?.Properties
+      : undefined;
+    const paths = numberSpellingPaths(change, properties, spellings);
+    if (paths.length > 0) {
+      refused.push([logicalId, numberSpellingRefusal(stackName, logicalId, paths).message]);
+    }
+  }
+  return refused;
+}
+
+/** The refusal for the first planned replacement that only a Number's spelling causes. */
+export function numberSpellingReplacementRefusal(
+  stackName: string,
+  changes: ReadonlyMap<string, ResourceChange>,
+  resources: Readonly<Record<string, { Properties?: Record<string, unknown> } | undefined>>,
+  spellings: NumberSpellings
+): CdkdError | undefined {
+  const [first] = numberSpellingRefusals(stackName, changes, resources, spellings);
+  return first && new CdkdError(first[1], 'NUMBER_SPELLING_REPLACEMENT');
+}
+
+const handedDown = new WeakMap<object, ReadonlyMap<string, string>>();
+
+/** Hands a nested stack, beside `bag`, the respellings of the texts its parent passes it. */
+export function passNumberRespellings(
+  bag: RecordedSecretValues | object,
+  respellings: ReadonlyMap<string, string> | undefined
+): void {
+  if (respellings === undefined || respellings.size === 0) handedDown.delete(bag);
+  else handedDown.set(bag, respellings);
+}
+
+export const numberRespellingsHandedTo = (
+  bag: object | undefined
+): ReadonlyMap<string, string> | undefined => (bag === undefined ? undefined : handedDown.get(bag));

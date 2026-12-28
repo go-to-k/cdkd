@@ -661,7 +661,8 @@ export async function buildDiffTree(args: {
         undefined,
         previewedSsm,
         numberText,
-        noEchoHeld
+        noEchoHeld,
+        stackDiff.givenTexts
       )
     );
     const childMixedSecretParameters = mixedSecretRowKeys(
@@ -738,7 +739,8 @@ export async function buildDiffTree(args: {
             previewedSsm,
             // An untrimmed deploy hands a nested stack no Number: the child keeps today's text.
             asEarlier ? bound.numberText : numberText,
-            noEchoHeld
+            noEchoHeld,
+            bound.givenTexts
           )
         );
         return {

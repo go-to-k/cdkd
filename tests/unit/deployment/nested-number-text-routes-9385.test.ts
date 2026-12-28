@@ -4,6 +4,7 @@
  * parent's Defaults `1.50`, `007`, `+1`, `1e3` reach the child as exactly that text). Generated
  * over spellings × row shapes; each route is driven through its own entry point.
  */
+import { givenNumberTexts } from '../../../src/deployment/scalar-spelling.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vite-plus/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -134,6 +135,7 @@ async function deployRoute(t: CloudFormationTemplate): Promise<Record<string, st
     resources: {},
     parameters,
     conditions: { Always: true },
+    givenNumberTexts: givenNumberTexts(t, parameters, undefined),
   })) as Record<string, unknown>;
   const converted = await coerceResolvedProperties(
     fakeDeployEngine(),
@@ -341,6 +343,7 @@ describe('every route hands a nested stack a Number parameter as the text it was
       },
     } as unknown as CloudFormationTemplate;
     const deployed = (await deployRoute(t))['C']!;
+    expect(deployed).toBe('1.50,007');
     expect(await scrubRoute(t)).toBe(deployed);
     expect(await diffRoute(t, deployed)).toBe(true);
   });

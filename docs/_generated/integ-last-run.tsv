@@ -155,7 +155,7 @@ cognito-resource-server	2026-11-29T12:42:14Z	PASS	87	verify.sh	rc ok, orph clean
 cognito-schema-rollback	2026-12-24T07:40:33Z	PASS	75	verify.sh	PR #9120; rc ok, orph clean
 cognito-userpool-user-ref	2026-11-29T12:53:06Z	PASS	87	verify.sh	rc ok, orph clean; #7208 full sweep
 composite-stack	2026-12-03T13:10:28Z	PASS	50	standard	rc ok, orph clean (#7640 b3)
-conditions	2026-12-27T13:30:54Z	PASS	60	verify.sh	PR 9494 at 3a5c32676: rc ok, orph clean, own bucket
+conditions	2026-12-28T04:00:58Z	PASS	85	verify.sh	rc ok, orph clean; #9493 Number given text, rerun at the final src
 conditions-and-if	2026-12-27T05:37:03Z	PASS	76	verify.sh	PR 9463 at 501da566c (rebased on #9456): rc ok, orph clean, us-west-2 own bucket; PaddedPolicy arm; pre-fix RED at the trimmed Description
 conditions-update-2	2026-11-29T12:56:15Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
 connect-campaigns	2026-12-14T14:10:48Z	PASS	591	verify.sh	Initialized journey and Lambda removed before offboarding, 0 errors, 0 orphans

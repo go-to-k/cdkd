@@ -53,6 +53,11 @@ import type { DeployEngine } from '../../deploy-engine.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../types/state.js';
 import type { PassedSecretMacsMember } from '../../noecho-value-macs.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
+import {
+  numberSpellingReplacementRefusal,
+  numberSpellingsOf,
+} from '../../number-spelling-refusal.js';
+import { givenNumberTexts } from '../../scalar-spelling.js';
 import type { PhaseClock } from '../../../utils/phase-timings.js';
 
 export async function calculateDeployDiff(
@@ -384,6 +389,18 @@ export async function calculateDeployDiff(
     if (changeType === 'NO_CHANGE')
       await earlier?.warnOfHiddenText?.(currentState.resources, logicalId);
   }
+  engine.replacementRun.numberSpellings = numberSpellingsOf(
+    givenNumberTexts(effectiveTemplate, parameterValues, engine.options.parameters),
+    engine.options.inheritedNumberRespellings,
+    Object.keys(effectiveTemplate.Parameters ?? {})
+  );
+  const respelled = numberSpellingReplacementRefusal(
+    stackName,
+    changes,
+    effectiveTemplate.Resources ?? {},
+    engine.replacementRun.numberSpellings
+  );
+  if (respelled !== undefined) throw respelled;
   planResentUpdates(changes, effectiveTemplate, engine.replacementRun.resentUpdates);
   markUnfinishedChildRuns(changes, unfinishedChildren);
   const otherwiseForced = unionOfRows(forcedNestedChildRuns, unfinishedChildren);

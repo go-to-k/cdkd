@@ -20,6 +20,7 @@ import type {
 import { deleteHandedOver, deleteSkipReason } from '../../delete-outcome.js';
 import type { DeferredReplacedDelete } from './deferred-deletes.js';
 import { ReplacementDeleteMarking } from './delete-marker.js';
+import { NO_NUMBER_SPELLINGS, type NumberSpellings } from '../../number-spelling-refusal.js';
 
 /**
  * deploy() replaces this object rather than clearing it, so a reused engine never sees old
@@ -27,6 +28,8 @@ import { ReplacementDeleteMarking } from './delete-marker.js';
  */
 export class ReplacementRunState {
   ccCreateSegments: readonly RollbackJournalSegment[] | null | undefined;
+  /** This stack's and its parents' Number respellings, and the parameters that carry them. */
+  numberSpellings: NumberSpellings = NO_NUMBER_SPELLINGS;
   replacedDeleteSkips = new Map<string, string>();
   /** Old copies an access-key refusal kept: each one is an unaddressed delete (exit 2). */
   refusedOldCopies = 0;

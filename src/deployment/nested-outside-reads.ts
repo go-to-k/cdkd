@@ -17,6 +17,7 @@ import type { ChildTemplateLoader, NestedTemplate } from './masked-property-fing
 import { childTemplateLoader } from './nested-output-templates.js';
 import { mayForceNestedRow, type NestedRecordReader } from './nested-ssm-name-check.js';
 import { numberParameterText } from './scalar-coerce.js';
+import { givenNumberTexts } from './scalar-spelling.js';
 import {
   countDynamicReferenceOpenings,
   mentionsDynamicReference,
@@ -422,6 +423,7 @@ async function ownReadsVerdict(
     ...previewStackPseudoFields(stackName, state, check.stateBackend, region),
     ...check.crossStack,
     suppliedParameterTexts: passed,
+    givenNumberTexts: givenNumberTexts(template, parameters, passed),
     // State holds a secret reference as its expression.
     skipDynamicReferences: true,
     recordedSecretValues: new Map(),
