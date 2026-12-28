@@ -261,6 +261,15 @@ if ! grep -qF -- "Rollback: ${READER_ID}'s old physical id (${OLD_READER}) delet
   echo "FAIL: Phase 4: premise: the rollback did not delete ${OLD_READER}, the id ${READER_ID} moved off" >&2
   exit 1
 fi
+# The named connection is kept at its step for ${READER_ID}'s old id, then released once it is deleted.
+if ! grep -qF -- "the copies that used the kept copy of ${CONN_ID} were deleted at the end of this rollback" "${LOG_DIR}/p4-rollback.log"; then
+  if grep -qF -- "was not deleted: ${READER_ID}" "${LOG_DIR}/p4-rollback.log"; then
+    echo "FAIL: Phase 4: the named connection was kept for ${READER_ID} and not released (or the release line drifted)" >&2
+  else
+    echo "FAIL: Phase 4: premise: the rollback never kept the named connection for ${READER_ID}, so no release ran" >&2
+  fi
+  exit 1
+fi
 wait_gone "the replacement connection ${NAMED_CONN} was not deleted by the rollback" \
   aws events describe-connection --name "${NAMED_CONN}"
 if journal_present; then
