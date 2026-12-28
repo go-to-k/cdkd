@@ -32,8 +32,14 @@ CHILD_PREFIX="cdkd/${STACK}~"
 G1="cdkd-ncar-g1"
 G2="cdkd-ncar-g2"
 SCHEDULE="cdkd-ncar-schedule"
+BUS_PREFIX="cdkd-ncar-bus-"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+
+bus_names() {
+  aws events list-event-buses --name-prefix "${BUS_PREFIX}" --region "${REGION}" \
+    --query 'sort(EventBuses[].Name)' --output text | tr '\t' ' '
+}
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -45,6 +51,14 @@ cleanup() {
   for g in "${G1}" "${G2}"; do
     aws scheduler delete-schedule --name "${SCHEDULE}" --group-name "${g}" --region "${REGION}" >/dev/null 2>&1 || true
     aws scheduler delete-schedule-group --name "${g}" --region "${REGION}" >/dev/null 2>&1 || true
+  done
+  local pair bus rule
+  for pair in childroot siblings grandroot childgrand rootgrand rootchild new; do
+    bus="${BUS_PREFIX}${pair}"
+    for rule in $(aws events list-rules --event-bus-name "${bus}" --region "${REGION}" --query 'Rules[].Name' --output text 2>/dev/null); do
+      aws events delete-rule --name "${rule}" --event-bus-name "${bus}" --region "${REGION}" >/dev/null 2>&1 || true
+    done
+    aws events delete-event-bus --name "${bus}" --region "${REGION}" >/dev/null 2>&1 || true
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
@@ -60,6 +74,7 @@ cleanup() {
   fi
   [ -n "${P2_LOG:-}" ] && rm -f "${P2_LOG}"
   [ -n "${P3_LOG:-}" ] && rm -f "${P3_LOG}"
+  [ -n "${P3B_LOG:-}" ] && rm -f "${P3B_LOG}"
   set -eu
 }
 
@@ -113,6 +128,11 @@ if [ -z "${CREATED_P1}" ] || [ "${CREATED_P1}" = "None" ]; then
   exit 1
 fi
 echo "    schedule is in ${G1} (created ${CREATED_P1})"
+OLD_BUSES="$(bus_names)"
+if [ "$(wc -w <<<"${OLD_BUSES}" | tr -d ' ')" -ne 6 ]; then
+  echo "FAIL: expected six buses after Phase 1, got: ${OLD_BUSES}" >&2
+  exit 1
+fi
 
 echo "==> Phase 2: rename the group without --replace (child B refuses, the parent rolls back)"
 P2_LOG="$(mktemp -t cdkd-ncar-p2.XXXXXX)"
@@ -202,6 +222,36 @@ echo "    the old group was deleted at the root's cleanup, after the schedule mo
 QUEUE_URL="$(child_b_queue_url)"
 rm -f "${P3_LOG}"
 
+echo "==> Phase 3b: move every rule to a new bus and drop the old buses (issue #9633)"
+P3B_LOG="$(mktemp -t cdkd-ncar-p3b.XXXXXX)"
+set +e
+env -u CDKD_TEST_FAIL CDKD_TEST_UPDATE=true CDKD_TEST_BUSES_MOVED=true \
+  node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${P3B_LOG}" 2>&1
+P3B_RC=$?
+set -e
+cat "${P3B_LOG}"
+if [ "${P3B_RC}" -ne 0 ]; then
+  echo "FAIL: Phase 3b deploy exited ${P3B_RC}: a bus was deleted while an old rule in another stack still used it (issue #9633)" >&2
+  exit 1
+fi
+if grep -qF 'refuses to delete an event bus that has rules' "${P3B_LOG}"; then
+  echo "FAIL: AWS refused a bus delete in Phase 3b, so the cleanup order was wrong (issue #9633)" >&2
+  exit 1
+fi
+BUSES_LEFT="$(bus_names)"
+if [ "${BUSES_LEFT}" != "${BUS_PREFIX}new" ]; then
+  echo "FAIL: expected only ${BUS_PREFIX}new after Phase 3b, got: ${BUSES_LEFT}" >&2
+  exit 1
+fi
+MOVED_RULES="$(aws events list-rules --event-bus-name "${BUS_PREFIX}new" --region "${REGION}" --query 'length(Rules)' --output text)"
+if [ "${MOVED_RULES}" != "6" ]; then
+  echo "FAIL: expected six rules on ${BUS_PREFIX}new, got ${MOVED_RULES}" >&2
+  exit 1
+fi
+rm -f "${P3B_LOG}"
+echo "    six rules moved, six old buses deleted in one deploy"
+
 echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
@@ -209,6 +259,11 @@ assert_gone "schedule ${SCHEDULE} still exists after destroy" aws scheduler get-
 assert_gone "group ${G2} still exists after destroy" aws scheduler get-schedule-group --name "${G2}" --region "${REGION}"
 assert_gone "group ${G1} still exists after destroy" aws scheduler get-schedule-group --name "${G1}" --region "${REGION}"
 assert_gone "target queue ${QUEUE_URL} still exists after destroy" aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}"
+BUSES_LEFT="$(bus_names)"
+if [ -n "${BUSES_LEFT}" ]; then
+  echo "FAIL: buses left after destroy: ${BUSES_LEFT}" >&2
+  exit 1
+fi
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 CHILD_KEYS="$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "${CHILD_PREFIX}" \
   --query "Contents[?ends_with(Key, '/state.json')].Key" --output text)"
@@ -218,4 +273,4 @@ if [ -n "${CHILD_KEYS}" ] && [ "${CHILD_KEYS}" != "None" ]; then
 fi
 echo "    groups, schedule, queue and every cdkd state record removed"
 
-echo "[verify] PASS — a nested child's replaced schedule group is deleted only after the root deploy succeeds, so a failed root keeps the schedules"
+echo "[verify] PASS — a nested child's replaced schedule group is deleted only after the root deploy succeeds, so a failed root keeps the schedules, and old buses go after the rules other stacks had on them"

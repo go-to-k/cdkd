@@ -9170,6 +9170,7 @@
         "local-aws-emulator",
         "logs-delivery",
         "migrate-from-cfn",
+        "nested-cleanup-at-root",
         "recreate-renamed-logs-delivery",
         "resource-policy-fresh-principal",
         "sdk-ccapi-crossref"
@@ -9233,6 +9234,9 @@
           "l2",
           "literal"
         ],
+        "nested-cleanup-at-root": [
+          "l1"
+        ],
         "recreate-renamed-logs-delivery": [
           "l2"
         ],
@@ -9259,6 +9263,7 @@
         "iam-propagation-stress",
         "import-rule-event-bus",
         "migrate-from-cfn",
+        "nested-cleanup-at-root",
         "nested-stack-secret",
         "partial-create-handback",
         "perf-cross-backend-check",
@@ -9312,6 +9317,9 @@
         "migrate-from-cfn": [
           "l2",
           "literal"
+        ],
+        "nested-cleanup-at-root": [
+          "l1"
         ],
         "nested-stack-secret": [
           "l1",

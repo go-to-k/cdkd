@@ -7,6 +7,7 @@ import {
   computeImplicitDeleteEdges,
   typesDeletedBefore,
 } from '../../../analyzer/implicit-delete-deps.js';
+import { nearestMemberDependencies } from '../dependencies.js';
 
 export interface CleanupOrderNode extends CleanupTarget {
   readonly id: string;
@@ -26,9 +27,17 @@ const emptyEdges = (nodes: readonly CleanupOrderNode[]): Edges =>
 
 export const removalNodeId = (logicalId: string): string => `removal#${logicalId}`;
 
+export interface NestedCleanupRows {
+  readonly rows: readonly string[];
+  /** What a resource depended on in the old template, for every resource of the stack. */
+  readonly dependenciesOf: (logicalId: string) => readonly string[];
+}
+
+/** A nested stack's cleanup takes its row's place; own nodes none waits for come after them all. */
 export function cleanupDeleteOrder(
   nodes: readonly CleanupOrderNode[],
-  removalOrder: ReadonlyMap<string, ReadonlySet<string>> = new Map()
+  removalOrder: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
+  nestedRows?: NestedCleanupRows
 ): Map<string, Set<string>> {
   const strong = emptyEdges(nodes);
   const typed = emptyEdges(nodes);
@@ -67,6 +76,10 @@ export function cleanupDeleteOrder(
       }
     }
   }
+  if (nestedRows !== undefined) {
+    // Before the edges inferred below, which yield to a recorded dependency.
+    existing.push(...placeNestedRows(strong, nodes, nestedRows));
+  }
   const records = Object.fromEntries(
     nodes.map((node) => [
       node.id,
@@ -104,14 +117,66 @@ export function cleanupDeleteOrder(
     }
   }
   for (const cycle of cyclesOf(union(strong, typed))) {
-    for (const id of cycle) for (const other of cycle) typed.get(id)!.delete(other);
+    for (const id of cycle) for (const other of cycle) typed.get(id)?.delete(other);
   }
   const waitsFor = union(strong, typed);
   for (const cycle of cyclesOf(waitsFor)) {
     for (const id of cycle) for (const other of cycle) waitsFor.get(id)!.delete(other);
   }
   addWeakCarriedOrder(nodes, waitsFor);
+  const nested = (nestedRows?.rows ?? []).map(nestedNodeId);
+  const first = reachedFrom(waitsFor, nested);
+  for (const node of nodes) {
+    if (!first.has(node.id)) for (const id of nested) waitsFor.get(node.id)!.add(id);
+  }
   return waitsFor;
+}
+
+export const nestedNodeId = (row: string): string => `nested#${row}`;
+
+function reachedFrom(waitsFor: Edges, starts: Iterable<string>): Set<string> {
+  const seen = new Set<string>();
+  const stack = [...starts];
+  for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(waitsFor.get(id) ?? []));
+  }
+  return seen;
+}
+
+function placeNestedRows(
+  waitsFor: Edges,
+  nodes: readonly CleanupOrderNode[],
+  { rows, dependenciesOf }: NestedCleanupRows
+): ImplicitDeleteEdge[] {
+  const added: ImplicitDeleteEdge[] = [];
+  const isRow = new Set(rows);
+  const own = new Map<string, string[]>();
+  for (const node of nodes) own.set(node.logicalId, [...(own.get(node.logicalId) ?? []), node.id]);
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  // A resource between the two may have nothing to clean up: go through its record.
+  const nearest = nearestMemberDependencies(
+    [...rows, ...byId.keys()],
+    (id) => byId.get(id)?.dependencies ?? dependenciesOf(id),
+    (id) => isRow.has(id) || own.has(id)
+  );
+  const add = (after: string, before: string): void => {
+    if (reachedFrom(waitsFor, [before]).has(after)) return;
+    waitsFor.get(after)!.add(before);
+    added.push({ before, after });
+  };
+  for (const row of rows) waitsFor.set(nestedNodeId(row), new Set());
+  for (const [user, dependencies] of nearest) {
+    const node = byId.get(user);
+    const before = node?.id ?? nestedNodeId(user);
+    for (const dep of dependencies) {
+      if (dep === node?.logicalId) continue;
+      if (isRow.has(dep)) add(nestedNodeId(dep), before);
+      else if (node === undefined) for (const id of own.get(dep)!) add(id, before);
+    }
+  }
+  return added;
 }
 
 function union(a: Edges, b: Edges): Edges {

@@ -332,6 +332,9 @@ CI_CONFIGS="$CI_CONFIGS export-index-removal/E export-index-removal/K"
 CI_CONFIGS="$CI_CONFIGS in-run-consumer-order/O"
 BUG_CONFIGS="$BUG_CONFIGS in-run-consumer-order/O-prefix:NoStaleImport"
 BUG_CONFIGS="$BUG_CONFIGS in-run-consumer-order/O-hold-prefix:NoDanglingImport"
+# nested-cleanup-order/CdkdNestedCleanupOrder.tla (#9633).
+CI_CONFIGS="$CI_CONFIGS nested-cleanup-order/O"
+BUG_CONFIGS="$BUG_CONFIGS nested-cleanup-order/O-prefix:NothingKept"
 # events-index/CdkdEventsIndex.tla (#9293).
 CI_CONFIGS="$CI_CONFIGS events-index/E"
 # export-index-region/CdkdExportIndexRegion.tla (#9249; R-none-prefix: before #5176).
@@ -440,6 +443,7 @@ module_for() {
     import-destroy-race) echo CdkdImportDestroyRace.tla ;;
     events-index) echo CdkdEventsIndex.tla ;;
     in-run-consumer-order) echo CdkdInRunConsumerOrder.tla ;;
+    nested-cleanup-order) echo CdkdNestedCleanupOrder.tla ;;
     *) echo "unknown model directory: $1" >&2; return 1 ;;
   esac
 }
