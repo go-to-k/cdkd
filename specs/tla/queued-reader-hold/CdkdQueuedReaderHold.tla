@@ -15,13 +15,15 @@
      src/deployment/rollback-executor/replay-moved-id-cleanup.ts
      src/deployment/rollback-executor/replay-reverse-replacement/finish.ts
      src/deployment/rollback-executor/replay-orphan-delete.ts
+     src/deployment/rollback-executor/replay-revert.ts
      src/deployment/superseded-resources.ts
      src/deployment/deploy-engine/superseded-retry.ts
 
    The steps decide as main always did (StepC, StepX): a held copy is kept
-   (`keep` in finish.ts / replay-completed.ts, the created-delete keep in
-   replay-orphan-delete.ts `replayDelete`), each keep registering a release
-   (`NewCopyReaders.onKept`).  The fix (Release) runs after
+   (`keep` in finish.ts / replay-completed.ts, a re-adopt's keep in
+   replay-revert.ts, the created-delete keep in replay-orphan-delete.ts
+   `replayDelete`), each keep registering a release (`NewCopyReaders.onKept`).
+   X stands for any of the three reversal arms' new copy.  The fix (Release) runs after
    `runMovedIdCleanups` (replay-kept-release.ts `releaseKeptCopies`): it
    releases a kept copy, in fixpoint order, only when a fresh run of main's
    check passes at that moment.  Its parts, each a flag:
@@ -30,12 +32,14 @@
                       the cleanup (or by an earlier release), confirmed by the
                       provider, not merely gone from the listing: a record
                       that took R's id makes the cleanup settle R's entry
-                      without a delete (`queue.deleted`).
+                      without a delete (replay-moved-id-cleanup.ts
+                      `queue.deleted`).
      FreshCheck       main's full reader check, run again now: a kept C that
                       reads X's new copy still holds it (`keptCreatesOf`).
      RecheckHolder    a record of the stack that took the copy's physical id
-                      keeps it (finish.ts `supersededHolderOf`, the created
-                      path's `keptForAnotherHolder`).
+                      keeps it (superseded-resources.ts `supersededHolderOf` in
+                      finish.ts and replay-revert.ts, the created path's
+                      replay-kept-release.ts `createdCopyMoved`).
      RecheckInterrupt the interrupt is read before each release, not once at
                       the cleanup's start; a release it stops reports it.
 
