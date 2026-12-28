@@ -375,11 +375,21 @@ describe('a proven replacement lifts every plan refusal a replacement lifts (go-
     const readModel = vi.fn().mockResolvedValue(undefined);
     const of = ({ changes, resources, template }: Plan) =>
       previewLiveHeldRemovals(changes, resources, CC_ROUTE as never, readModel, template);
-    const type = 'AWS::IAM::User';
-    await of(planOf(WRITE_ONLY, { type, nameRow: RENAME }, { Ref: 'P' }));
+    const unread: Reader = {
+      type: 'AWS::Athena::DataCatalog',
+      link: 'Name',
+      removed: { property: 'ConnectionType', value: 'MYSQL' },
+    };
+    const planned = (nameRow: Producer['nameRow']): Plan => {
+      const plan = planOf(unread, { type: 'AWS::IAM::User', nameRow }, { Ref: 'P' });
+      plan.resources['R']!.ccReadModelOmittedKeys = ['ConnectionType'];
+      return plan;
+    };
+    await of(planned(undefined));
+    expect(readModel).toHaveBeenCalledTimes(1);
+    readModel.mockClear();
+    await of(planned(RENAME));
     expect(readModel).not.toHaveBeenCalled();
-    await of(planOf(WRITE_ONLY, { type, nameRow: undefined }, { Ref: 'P' }));
-    expect(readModel).toHaveBeenCalled();
   });
 
   it('keeps the refusal where the caller has no template to prove from', () => {
