@@ -18,6 +18,7 @@ import {
   generateResourceName,
 } from '../../../src/provisioning/resource-name.js';
 import { markRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
+import { markReplayMayCollide } from '../../../src/deployment/retryable-errors.js';
 import { markCreatedBeforeFailure } from '../../../src/provisioning/auxiliary-failure.js';
 import {
   reportCreatedResource,
@@ -4211,6 +4212,8 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       expect(ops).toHaveLength(1);
       expect(ops[0]).toMatchObject({ changeType: 'UPDATE', oldDeletedBeforeCreate: true });
       expect(ops[0]).not.toHaveProperty('replacementOrphaned');
+      // go-to-k/cdkd#9548: the journal says no copy is left under the old id.
+      expect(ops[0]!['forwardCopyLeft']).toBe(false);
     });
 
     // go-to-k/cdkd#6655: the delete-first deleted the resource the record
@@ -4245,6 +4248,44 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       await expect(engine.deploy(stackName, replaceTemplate(ROLE))).rejects.toThrow();
       const saved = saveState.mock.calls.at(-1)![2] as { resources: Record<string, ResourceState> };
       expect(saved.resources['B']!.attributes).toEqual({ Arn: 'arn-old', RoleId: 'role-id-made' });
+      // go-to-k/cdkd#9548: a rollback must not read that RoleId as its own re-create's.
+      const ops = journal.appendRollbackJournalSegment.mock.calls[0]![2].failedOperations as Array<
+        Record<string, unknown>
+      >;
+      expect(ops.find((o) => o['changeType'] === 'UPDATE')!['forwardCopyLeft']).toBe(true);
+    });
+
+    it('a failed delete-first replacement whose create may have made a copy journals no forward-copy fact (#9548)', async () => {
+      const ROLE = 'AWS::IAM::Role';
+      const { engine, provider } = replacingEngine(
+        // What withRetry stamps once an attempt failed with an ambiguous outcome.
+        markReplayMayCollide(new Error('create failed after an ambiguous attempt')),
+        { inPlace: true, type: ROLE, prevAttributes: { Arn: 'arn-old', RoleId: 'role-id-old' } }
+      );
+      (provider as unknown as { update: ReturnType<typeof vi.fn> }).update.mockRejectedValue(
+        Object.assign(new Error('update not supported'), { name: 'UnsupportedActionException' })
+      );
+      await expect(engine.deploy(stackName, replaceTemplate(ROLE))).rejects.toThrow();
+      const ops = journal.appendRollbackJournalSegment.mock.calls[0]![2].failedOperations as Array<
+        Record<string, unknown>
+      >;
+      expect(ops.find((o) => o['changeType'] === 'UPDATE')).not.toHaveProperty('forwardCopyLeft');
+    });
+
+    it('a failed delete-first replacement whose same-id copy reported no identity journals it left (#9548)', async () => {
+      const ROLE = 'AWS::IAM::Role';
+      const { engine, provider } = replacingEngine(
+        markCreatedBeforeFailure(new Error('x'), 'B', ROLE, 'b-old'),
+        { inPlace: true, type: ROLE, prevAttributes: { Arn: 'arn-old', RoleId: 'role-id-old' } }
+      );
+      (provider as unknown as { update: ReturnType<typeof vi.fn> }).update.mockRejectedValue(
+        Object.assign(new Error('update not supported'), { name: 'UnsupportedActionException' })
+      );
+      await expect(engine.deploy(stackName, replaceTemplate(ROLE))).rejects.toThrow();
+      const ops = journal.appendRollbackJournalSegment.mock.calls[0]![2].failedOperations as Array<
+        Record<string, unknown>
+      >;
+      expect(ops.find((o) => o['changeType'] === 'UPDATE')!['forwardCopyLeft']).toBe(true);
     });
 
     // go-to-k/cdkd#6655: the adopt / ambiguous paths. A create that adopted a
