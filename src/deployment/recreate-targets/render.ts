@@ -5,44 +5,53 @@ import { canonicalizeRegion } from '../../utils/aws-partition.js';
 import { plainIdentOr } from '../../utils/display-safe.js';
 import { type RecreateTargetsValidation, NESTED_STACK_RESOURCE_TYPE } from './validate.js';
 
+const FLAG_UMBRELLA = '--recreate-via-cc-api / --recreate-via-sdk-provider';
+
+export function renderUnknownRecreateTargets(
+  unknownLogicalIds: readonly string[],
+  nestedStackLogicalIds: readonly string[]
+): string {
+  const lines = [
+    `${FLAG_UMBRELLA} named ${unknownLogicalIds.length} ` +
+      `logical id(s) not present in the synth template:`,
+    ...unknownLogicalIds.map((id) => `  - ${id}`),
+    `  Fix: confirm each id exists in the template (CDK display path is the ` +
+      `parent; the logical id is the CFn-emitted name, e.g. ` +
+      `cdkd synth | jq '.Resources | keys'). Recreate operates on the ` +
+      `synth template's logical ids, not CDK display paths.`,
+  ];
+  if (nestedStackLogicalIds.length > 0) {
+    lines.push(
+      `  Note: resources inside a nested stack are NOT addressable — the ` +
+        `flags name logical ids of a top-level stack of this run, and that ` +
+        `template's nested stack(s) (` +
+        `${nestedStackLogicalIds.join(', ')}) carry their own. ` +
+        `A logical id that a nested child happens to share with a top-level ` +
+        `resource recreates the TOP-LEVEL one only, and the nested stack ` +
+        `row itself is refused as a target.`
+    );
+  }
+  return lines.join('\n');
+}
+
+export function renderConflictingRecreateDirections(logicalIds: readonly string[]): string {
+  return [
+    `Conflicting recreate direction — ${logicalIds.length} ` +
+      `logical id(s) named in BOTH --recreate-via-cc-api AND ` +
+      `--recreate-via-sdk-provider:`,
+    ...logicalIds.map((id) => `  - ${id}`),
+    `  Fix: pick ONE direction per resource. The two flags drive opposite ` +
+      `provisionedBy targets ('cc-api' vs 'sdk').`,
+  ].join('\n');
+}
+
 export function renderRecreateTargetsErrors(validation: RecreateTargetsValidation): string | null {
   const lines: string[] = [];
 
-  const FLAG_UMBRELLA = '--recreate-via-cc-api / --recreate-via-sdk-provider';
-
   if (validation.unknownLogicalIds.length > 0) {
     lines.push(
-      `${FLAG_UMBRELLA} named ${validation.unknownLogicalIds.length} ` +
-        `logical id(s) not present in the synth template:`
+      renderUnknownRecreateTargets(validation.unknownLogicalIds, validation.nestedStackLogicalIds)
     );
-    for (const id of validation.unknownLogicalIds) {
-      lines.push(`  - ${id}`);
-    }
-    lines.push(
-      `  Fix: confirm each id exists in the template (CDK display path is the ` +
-        `parent; the logical id is the CFn-emitted name, e.g. ` +
-        `cdkd synth | jq '.Resources | keys'). Recreate operates on the ` +
-        `synth template's logical ids, not CDK display paths.`
-    );
-    // Do not describe here what the run does next: multi-stack orchestration makes such claims
-    // wrong.
-    lines.push(
-      `  Note: each stack of this deploy validates this WHOLE flag list ` +
-        `against its OWN template, so an id declared by a different stack of ` +
-        `the same run is reported here as unknown. Name it in a deploy of ` +
-        `only that stack.`
-    );
-    if (validation.nestedStackLogicalIds.length > 0) {
-      lines.push(
-        `  Note: resources inside a nested stack are NOT addressable — the ` +
-          `flags name logical ids of the stack being deployed, and this ` +
-          `template's nested stack(s) (` +
-          `${validation.nestedStackLogicalIds.join(', ')}) carry their own. ` +
-          `A logical id that a nested child happens to share with a top-level ` +
-          `resource recreates the TOP-LEVEL one only, and the nested stack ` +
-          `row itself is refused as a target.`
-      );
-    }
   }
 
   if (validation.missingFromState.length > 0) {
@@ -155,18 +164,7 @@ export function renderRecreateTargetsErrors(validation: RecreateTargetsValidatio
 
   if (validation.conflictingDirections.length > 0) {
     if (lines.length > 0) lines.push('');
-    lines.push(
-      `Conflicting recreate direction — ${validation.conflictingDirections.length} ` +
-        `logical id(s) named in BOTH --recreate-via-cc-api AND ` +
-        `--recreate-via-sdk-provider:`
-    );
-    for (const id of validation.conflictingDirections) {
-      lines.push(`  - ${id}`);
-    }
-    lines.push(
-      `  Fix: pick ONE direction per resource. The two flags drive opposite ` +
-        `provisionedBy targets ('cc-api' vs 'sdk').`
-    );
+    lines.push(renderConflictingRecreateDirections(validation.conflictingDirections));
   }
 
   if (validation.blockedAlreadySdk.length > 0) {
