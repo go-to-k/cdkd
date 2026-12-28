@@ -413,25 +413,33 @@ export class EventBridgeRuleProvider implements ResourceProvider {
       try {
         // CloudFormation's id of a rule on a custom bus is `<bus>|<rule>`.
         const [, idBus, idRule] = /^(.+)\|([^|:/]+)$/.exec(input.knownPhysicalId) ?? [];
+        const givenArn = idBus?.startsWith('arn:')
+          ? `${idBus.replace(/:event-bus\/(?:default$)?/, ':rule/').replace(/\/$/, '')}/${idRule}`
+          : input.knownPhysicalId.startsWith('arn:')
+            ? input.knownPhysicalId
+            : undefined;
         const ruleName = idRule ?? this.extractRuleNameFromArn(input.knownPhysicalId);
+        const templateBus =
+          typeof eventBusName === 'string' && eventBusName ? eventBusName : undefined;
+        // A later update sends the template's bus, so a bus given by name is looked up on the
+        // caller's account even when the id names another one.
+        const busFromId =
+          givenArn === undefined
+            ? idBus
+            : templateBus?.startsWith('arn:')
+              ? this.busParamFromArn(givenArn).EventBusName
+              : /:rule\/(.+)\/[^/]+$/.exec(givenArn)?.[1];
         // Take the bus from the id when it names one: the template property may still be an
         // unresolved intrinsic.
-        const idBusParam =
-          idBus !== undefined
-            ? { EventBusName: idBus }
-            : this.busParamFromArn(input.knownPhysicalId);
-        const busParam =
-          'EventBusName' in idBusParam
-            ? idBusParam
-            : typeof eventBusName === 'string' && eventBusName
-              ? { EventBusName: eventBusName }
-              : {};
+        const bus = busFromId ?? templateBus;
+        const busParam = bus === undefined ? {} : { EventBusName: bus };
         const resp = await this.eventBridgeClient.send(
           new DescribeRuleCommand({
             Name: ruleName,
             ...busParam,
           })
         );
+        if (givenArn !== undefined && resp.Arn !== undefined && resp.Arn !== givenArn) return null;
         return { physicalId: resp.Arn ?? input.knownPhysicalId, attributes: {} };
       } catch (err) {
         if (err instanceof ResourceNotFoundException) return null;
