@@ -274,9 +274,9 @@ if [ -n "${LEFT}" ]; then
   exit 1
 fi
 assert_gone "state.json survived the destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
-s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "state teardown"
 
 trap - EXIT INT TERM
 rm -f "${LOG}" "${STATE}" "${KEY_FILE}"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "state teardown"
 echo "[verify] PASS"
