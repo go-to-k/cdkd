@@ -344,8 +344,8 @@ export function partitionPlacedMaskChanges(
     valueMentionsDynamicReference(properties[String(leaf[0])])
   );
   // With a mask of the template at or below it, what the one of the baseline stands for is unclear.
-  const isUnclear = ({ path }: PropertyDrift): boolean =>
-    holdsMaskLeaf(valueAtCoordinate(properties, path.split('.')));
+  const isUnclear = ({ path, keys }: PropertyDrift): boolean =>
+    holdsMaskLeaf(valueAtCoordinate(properties, keys ?? path.split('.')));
   const { kept, paths } = partitionMarkedMaskChanges(
     changes.filter((change) => !isUnclear(change)),
     placed,

@@ -442,10 +442,47 @@ describe('a mask cdkd placed for a value it was not certain of', () => {
   });
 
 
+  it('is reported as drift where the template itself spells the mask under a key with a dot', async () => {
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    await current.deploy(templateOf(DOCUMENT, { A: PW, '--app.redaction': '***' }, '1'));
+    (current.live['Content'] as Bag)['--app.redaction'] = 'edited';
+    expect(await verdictOf(current, 'Content')).toBe('drifted');
+  });
+
   it('is reported as drift where the template itself spells the mask', async () => {
     const current = new UnsentSecretWorld(DOCUMENT[0]);
     await current.deploy(templateOf(DOCUMENT, { A: PW, B: '***' }, '1'));
     (current.live['Content'] as Bag)['B'] = 'edited';
     expect(await verdictOf(current, 'Content')).toBe('drifted');
   });
+});
+
+it.each([
+  ['read as its item', true, true],
+  ['read as its item, with no earlier baseline', true, false],
+  ['declared as its item', false, true],
+  ['declared as its item, with no earlier baseline', false, false],
+])('a list of one secret is not masked by a tag-only deploy: %s', async (_, isDeclaredList, hasBaseline) => {
+  const statement = (id: unknown) => [
+    { Effect: 'Allow', Condition: { StringEquals: { 'sts:ExternalId': id } } },
+    { Effect: 'Deny' },
+  ];
+  for (const reports of [true, false]) {
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    current.reportsLeftOut = reports;
+    current.render = (live) => {
+      const [first] = live['Content'] as { Condition: { StringEquals: Bag } }[];
+      const id = first!.Condition.StringEquals['sts:ExternalId'];
+      return { ...live, Content: statement(Array.isArray(id) ? id[0] : [id]) };
+    };
+    const value = statement(isDeclaredList ? [PW] : PW);
+    await current.deploy(templateOf(DOCUMENT, value, '1'));
+    const before = await verdictOf(current, 'Content');
+    if (!hasBaseline) delete current.state.resources['R']!.observedProperties;
+    await current.deploy(templateOf(DOCUMENT, value, '2'));
+    expect(JSON.stringify(current.state.resources['R']!.observedProperties)).not.toContain('***');
+    expect(before).toBe('clean');
+    // Without one the template's spelling is stored, as for a property without a secret.
+    if (hasBaseline) expect(await verdictOf(current, 'Content')).toBe('clean');
+  }
 });

@@ -595,7 +595,7 @@ it('does not list a mask it places, and keeps the entries the masks of the read 
 it('lists a mask it places in a property the template does not set, but not in a definition', () => {
   const listed = (key: string, properties: Bag): unknown => {
     const record = {
-      observedProperties: { [key]: { A: '***', B: 'new' } } as Bag,
+      observedProperties: { [key]: { A: '***', B: 'new', C: ['new'] } } as Bag,
       observedMaskedLeaves: [[key, 'A']] as (string | number)[][] | undefined,
     };
     replaceUnheldBaselineSecrets(record, properties, new Map(), {
@@ -605,10 +605,10 @@ it('lists a mask it places in a property the template does not set, but not in a
         unsettledProperties: [key],
       },
     });
-    expect(record.observedProperties[key]).toEqual({ A: '***', B: '***' });
+    expect(record.observedProperties[key]).toEqual({ A: '***', B: '***', C: ['***'] });
     return record.observedMaskedLeaves;
   };
-  expect(listed('Echo', { V: PW })).toEqual([['Echo', 'A'], ['Echo', 'B']]);
+  expect(listed('Echo', { V: PW })).toEqual([['Echo', 'A'], ['Echo', 'B'], ['Echo', 'C', 0]]);
   expect(listed('Definition', { DefinitionString: PW })).toEqual([['Definition', 'A']]);
 });
 
@@ -622,6 +622,9 @@ describe('an earlier baseline, by the shape an older cdkd or AWS left it in', ()
     'objects in another order': [declared, env(['B', 'pub'], ['A', PW])],
     'a default AWS adds in an item': [declared, env(['A', PW, { Cpu: 0 }], ['B', 'pub'])],
     'an accepted member of an item': [declared, env(['A', PW], ['B', 'accepted'])],
+    'a list of one as its item': [{ T: [PW], D: ['x'] }, { T: PW, D: 'x' }],
+    'an item as a list of one': [{ T: `a ${PW}` }, { T: [`a ${PW}`] }],
+    'a list of one in an item': [[{ C: { Id: [PW] }, E: 'Allow' }], [{ C: { Id: PW }, E: 'Allow' }]],
     'a mask of a read in a list': [pair, [`a ${PW}`, '***']],
     'white space AWS drops': [{ T: `a  ${PW}\n` }, { T: `a ${PW}` }],
     'a member away from the secret': [{ T: PW, D: 'x' }, { T: PW, D: 'accepted', E: ['n'] }],
@@ -634,6 +637,7 @@ describe('an earlier baseline, by the shape an older cdkd or AWS left it in', ()
     'a text item with another value': [pair, [`a ${PW}`, 'old'], '***'],
     'an item more': [pair, [...pair, 'made'], '***'],
     'an object item more': [declared, env(['A', PW], ['B', 'pub'], ['C', 'old']), '***'],
+    'a list of one as its item, the old value': [[{ Id: [PW] }], [{ Id: 'old' }], '***'],
     'an item less': [declared, env(['A', PW, { Cpu: 0 }]), '***'],
     'an item less, the old value': [pair, ['a old'], '***'],
     'a list in an item': [[{ run: pair }], [{ run: ['a old', 'ls'] }], '***'],

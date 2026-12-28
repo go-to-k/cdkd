@@ -990,7 +990,7 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: 'go-to-k/cdkd#9626: only names why a masked position was not compared; both answers exit non-zero and no value is printed',
   },
-  "src/cli/commands/drift/redaction.ts#isUnclear#holdsMaskLeaf(valueAtCoordinate(properties, path.split('.')))": {
+  "src/cli/commands/drift/redaction.ts#isUnclear#holdsMaskLeaf(valueAtCoordinate(properties, keys ?? path.split('.')))": {
     count: 1,
     why: 'go-to-k/cdkd#9626: a wrong yes only leaves the position reported as drift, with its value masked',
   },

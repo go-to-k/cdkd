@@ -178,7 +178,7 @@ function settledStored(
     if (held === undefined || held === SECRET_MASK) return held;
     if (!hasMask(from) && !holdsSecret(from, judge)) return held;
     const own = new Texts([from], judge, parse, true);
-    if (own.has(held)) return held;
+    if (own.hasAlone(held)) return held;
     const [was, declared] = [parse(held), parse(from)];
     if (Array.isArray(was) && Array.isArray(declared)) {
       const isInPlace = (): boolean =>
@@ -205,6 +205,9 @@ function settledStored(
   };
   return settled(stored, source);
 }
+
+const isListOfOne = (value: unknown): value is [unknown] =>
+  Array.isArray(value) && value.length === 1;
 
 const isNested = (value: unknown): value is object => value !== null && typeof value === 'object';
 
@@ -344,6 +347,13 @@ class Texts {
     );
   }
 
+  /** AWS can return a list of one item as the item, or the other way round. */
+  hasAlone(value: unknown): boolean {
+    const isInList = this.values.length === 1 && isListOfOne(this.values[0]);
+    const text = isListOfOne(value) ? value[0] : value;
+    return !isNested(text) && (isInList ? this.items : this).has(text);
+  }
+
   /** One spelling for each secret, and the value for each public reference. */
   private spelled(value: unknown): string {
     const { secrets } = this.judge;
@@ -375,7 +385,7 @@ const below = (known: Known, step: (texts: Texts) => Texts): Known => ({
 function isKnown(held: unknown, known: Known): boolean {
   if (held === undefined || held === null || held === SECRET_MASK) return true;
   const { own, other, open } = known;
-  if (open?.hasMasked === true) return true;
+  if (open?.hasMasked === true || own.hasAlone(held)) return true;
   if (Array.isArray(held)) {
     const items = below(known, (texts) => texts.items);
     return held.every((item) => isKnown(item, items));
@@ -388,7 +398,6 @@ function isKnown(held: unknown, known: Known): boolean {
       )
     );
   }
-  if (own.has(held)) return true;
   // In the place of a secret, or in a list with one, any other text can be its earlier value.
   if (!own.holdsSecret && other.has(held)) return true;
   if (!own.hasDocument && !other.hasDocument) return false;
