@@ -27,6 +27,11 @@ const AROUND_OPERAND: Record<string, Build> = {
   Join: (inner) => ({ 'Fn::Join': ['-', ['a', inner]] }),
   Select: (inner) => ({ 'Fn::Select': [0, [inner]] }),
   'If branch': (inner) => ({ 'Fn::If': ['Region', 'a', inner] }),
+  Base64: (inner) => ({ 'Fn::Base64': inner }),
+  'Cidr block': (inner) => ({ 'Fn::Select': [0, { 'Fn::Cidr': [inner, 2, 8] }] }),
+  'Cidr count': (inner) => ({ 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/16', inner, 8] }] }),
+  Length: (inner) => ({ 'Fn::Length': [inner] }),
+  ToJsonString: (inner) => ({ 'Fn::ToJsonString': { a: inner } }),
   'Select of a Split': (inner) => ({ 'Fn::Select': [0, { 'Fn::Split': ['-', inner] }] }),
 };
 const equals: Build = (inner) => ({ 'Fn::Equals': [inner, 'x'] });

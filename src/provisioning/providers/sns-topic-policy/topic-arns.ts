@@ -47,9 +47,12 @@ export function cfnTopicPolicyImport(
  * topic, though the id can name the old topic after an update that moved the policy.
  */
 function deployedTopics(deployed: Record<string, unknown>, input: ResourceImportInput): string[] {
-  const listed = Array.isArray(deployed['Topics']) ? (deployed['Topics'] as unknown[]) : [];
+  const topics = deployed['Topics'];
+  // One intrinsic in place of the list can stand for several topics.
+  const wholeListUnknown = topics !== null && typeof topics === 'object' && !Array.isArray(topics);
+  const listed: unknown[] = Array.isArray(topics) ? topics : [];
   const allKnown = listed.every((topic) => typeof topic === 'string' && isSnsTopicArn(topic));
-  if (!allKnown && listed.length > 1) {
+  if (wholeListUnknown || (!allKnown && listed.length > 1)) {
     throw new Error(
       'Topics holds a value not known during import, and cdkd destroy would leave the policy on ' +
         'that topic. ' +

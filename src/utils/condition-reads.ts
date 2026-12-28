@@ -4,13 +4,16 @@ import { subTargets } from './sub-target.js';
 const PURE_FUNCTIONS: ReadonlySet<string> = new Set([
   'Fn::And',
   'Fn::Base64',
+  'Fn::Cidr',
   'Fn::Equals',
   'Fn::FindInMap',
   'Fn::Join',
+  'Fn::Length',
   'Fn::Not',
   'Fn::Or',
   'Fn::Select',
   'Fn::Split',
+  'Fn::ToJsonString',
 ]);
 
 const MAX_DEPTH = 256;
