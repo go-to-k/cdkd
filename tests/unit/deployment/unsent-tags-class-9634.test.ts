@@ -23,6 +23,7 @@ import { isTagListKey } from '../../../src/cli/commands/drift/revert-merge.js';
 import { sentUnshownDriftKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
 import { installExpectedBaseline } from '../../../src/deployment/deploy-engine/observed-capture-expected.js';
 import { markUnappliedSentKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
+import { withNewerUnsentTags } from '../../../src/deployment/unsent-tags.js';
 import { NESTED_TAG_HOLDERS } from '../../../src/deployment/nested-tags.js';
 import { JsonPatchGenerator } from '../../../src/provisioning/json-patch-generator.js';
 import { baselineAfterRevert } from '../../../src/deployment/rollback-executor/replay-revert-unapplied.js';
@@ -503,6 +504,19 @@ describe('stream tags, read only while the template declares them', () => {
       proof: { StreamSpecification: expected }, tagSends: sends, reverted: [prior.properties!], converged: new Set(), read, provider: row.provider, logger,
     });
     expect(baseline).toEqual({ StreamSpecification: expected });
+  });
+
+  it.each<[string, Bag, Bag, Bag]>([
+    ['only the older', block(withOrg), block(undefined), block(withOrg)],
+    ['only the newer', block(undefined), block(withOrg), block(undefined)],
+    ['both', block(withOrg), block({ team: 'core', org: 'new' }), block({ team: 'core', org: 'new' })],
+  ])('of two baselines, where %s shows them', (_name, older, newer, expected) => {
+    const [from, to] = [{ StreamSpecification: block({ color: 'red' }) }, { StreamSpecification: block({ color: 'blue' }) }];
+    expect(
+      withNewerUnsentTags({ StreamSpecification: older }, { StreamSpecification: newer }, {
+        resourceType: type, key: 'StreamSpecification', before: [from], after: to,
+      })
+    ).toEqual({ StreamSpecification: expected });
   });
 });
 
