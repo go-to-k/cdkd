@@ -43,10 +43,26 @@ describe('inRefOrder', () => {
 describe('inRefOrder with the deployed template', () => {
   const refs = (ids: readonly string[]) => ({ X: ids.map((Ref) => ({ Ref })) });
 
+  const everyId = ['A', 'B', 'C', 'D', 'E', 'F', 'Queue', 'Policy', 'Other'];
+  const deployed = (ids: readonly string[], siblings: readonly string[] = everyId) => ({
+    declared: refs(ids),
+    siblings: new Set(siblings),
+    conditions: undefined,
+  });
+
+  it('ignores a deployed reference to a parameter with the name of a resource', () => {
+    const order = (siblings: readonly string[]) =>
+      inRefOrder([res('A'), res('B')], (id) => deployed(id === 'A' ? ['B'] : [], siblings)).map(
+        (r) => r.logicalId
+      );
+    expect(order(['A', 'B'])).toEqual(['B', 'A']);
+    expect(order(['A'])).toEqual(['A', 'B']);
+  });
+
   it('drops a deployed reference that closes a cycle with the synthesized ones', () => {
     const order = inRefOrder(
       [res('Queue', refs(['Other'])), res('Policy', refs(['Queue'])), res('Other')],
-      (id) => (id === 'Other' ? refs(['Policy']) : {})
+      (id) => deployed(id === 'Other' ? ['Policy'] : [])
     ).map((r) => r.logicalId);
     expect(order).toEqual(['Other', 'Queue', 'Policy']);
   });
@@ -62,13 +78,13 @@ describe('inRefOrder with the deployed template', () => {
         )
       );
     fc.assert(
-      fc.property(graph, graph, fc.shuffledSubarray(ids, { minLength: 6 }), (synth, deployed, listed) => {
+      fc.property(graph, graph, fc.shuffledSubarray(ids, { minLength: 6 }), (synth, deployedGraph, listed) => {
         const at = (deployedOf: Record<string, string[]>): string[] =>
           inRefOrder(
             listed.map((id) => res(id, refs(synth[id]!))),
-            (id) => refs(deployedOf[id]!)
+            (id) => deployed(deployedOf[id]!)
           ).map((r) => r.logicalId);
-        const order = at(deployed);
+        const order = at(deployedGraph);
         expect([...order].sort()).toEqual(ids);
         for (const id of ids) {
           for (const parent of synth[id]!) {
@@ -81,10 +97,10 @@ describe('inRefOrder with the deployed template', () => {
         }
         const alone = inRefOrder(
           listed.map((id) => res(id)),
-          (id) => refs(deployed[id]!)
+          (id) => deployed(deployedGraph[id]!)
         ).map((r) => r.logicalId);
         for (const id of ids) {
-          for (const parent of deployed[id]!) {
+          for (const parent of deployedGraph[id]!) {
             expect(alone.indexOf(parent)).toBeLessThan(alone.indexOf(id));
           }
         }

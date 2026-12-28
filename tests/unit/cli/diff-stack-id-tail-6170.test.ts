@@ -145,6 +145,21 @@ describe('cdkd diff evaluates a Condition on AWS::StackId with the record\'s tai
     return computeStackDiff(state, conditioned, 'us-east-1', 'S', backend, new DiffCalculator());
   }
 
+  it.each([
+    ['Ref', { Ref: 'AWS::StackId' }],
+    ['Fn::Sub text', { 'Fn::Sub': '${AWS::StackId}' }],
+    ['an Fn::Sub variable', { 'Fn::Sub': ['${V}', { V: { Ref: 'AWS::StackId' } }] }],
+  ])('does not rely on a condition that reads the id through %s', async (_form, read) => {
+    resetAccountInfoCache();
+    const reading = {
+      ...conditioned,
+      Conditions: { Id: { 'Fn::Equals': [read, 'x'] }, Region: { 'Fn::Equals': [{ Ref: 'AWS::Region' }, 'x'] } },
+      Resources: template.Resources,
+    } as unknown as CloudFormationTemplate;
+    const result = await computeStackDiff(stateOf('cdkd', {}), reading, 'us-east-1', 'S', backend, new DiffCalculator());
+    expect([...result.trust.conditions]).toEqual(['Region']);
+  });
+
   it('a marked record: the gated resource is a CREATE', async () => {
     const result = await diffOf(
       stateOf(DERIVED, { stackInstanceId: INSTANCE_ID, stackIdFromInstance: true })

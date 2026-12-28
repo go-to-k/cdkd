@@ -78,8 +78,8 @@ export function importAloneAdvice(
   const write = `Write the literal value of ${literals.join(' and ')} in the template`;
   if (input.stackName.includes('~')) {
     return (
-      `${write}. While the CloudFormation stack still exists, run 'cdk deploy' and then the ` +
-      `migration again. Once it is retired, move the resource to the top-level stack too, because ` +
+      `${write}. If you declined to retire the CloudFormation stack, run 'cdk deploy' and then the ` +
+      `migration again with --force. If it is retired, move the resource to the top-level stack too, because ` +
       `--resource cannot name one in a nested stack, and import it there: --resource ` +
       `${commandHole('newLogicalId')}=${commandHole(idShape)}, without --migrate-from-cloudformation.`
     );

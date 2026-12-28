@@ -779,7 +779,7 @@ describe('a child whose parent is named by an attribute of a resource in the sam
           overrideFromCloudFormation: true,
           deployed: deployedSide(deployedOf(logicalId)),
         }),
-      deployedOf
+      (logicalId) => deployedSide(deployedOf(logicalId))
     );
     expect(row).toMatchObject({
       outcome: 'imported',

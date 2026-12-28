@@ -1,5 +1,6 @@
 import { cfnRefValueFromPhysicalId } from '../../../deployment/intrinsic-resolver/ref-values.js';
 import type { TemplateResource } from '../../../types/resource.js';
+import type { DeployedLookup } from './deployed-side.js';
 import type { ImportRow } from './types.js';
 
 /** `{"Fn::GetAtt": ["X", "Attr"]}` or `{"Fn::GetAtt": "X.Attr"}`. */
@@ -38,13 +39,13 @@ function refTargets(value: unknown, out: Set<string>): void {
   for (const v of Object.values(obj)) refTargets(v, out);
 }
 
-/** The properties CloudFormation deployed: an import can read a reference only they have. */
-export type DeployedPropertiesLookup = (logicalId: string) => Record<string, unknown> | undefined;
-
-/** A reference only the deployed template has counts unless it closes a cycle. */
+/**
+ * A reference only the deployed template has counts too, as an import can read it, unless it closes
+ * a cycle.
+ */
 export function inRefOrder<T extends { logicalId: string; resource: TemplateResource }>(
   resources: readonly T[],
-  deployedOf: DeployedPropertiesLookup = () => undefined
+  deployedOf: DeployedLookup = () => undefined
 ): T[] {
   const byId = new Map(resources.map((r) => [r.logicalId, r]));
   const targetsOf = (logicalId: string, properties: unknown): Set<string> => {
@@ -65,7 +66,9 @@ export function inRefOrder<T extends { logicalId: string; resource: TemplateReso
   };
   for (const { logicalId } of resources) {
     const own = parents.get(logicalId)!;
-    for (const id of targetsOf(logicalId, deployedOf(logicalId))) {
+    const deployed = deployedOf(logicalId);
+    for (const id of targetsOf(logicalId, deployed?.declared)) {
+      if (!deployed!.siblings.has(id)) continue;
       if (!own.has(id) && !reaches(id, logicalId)) own.add(id);
     }
   }
@@ -111,7 +114,7 @@ export async function dispatchInRefOrder<
     refValues: Map<string, string>,
     imported: ReadonlyMap<string, ImportRow>
   ) => Promise<ImportRow>,
-  deployedOf?: DeployedPropertiesLookup
+  deployedOf?: DeployedLookup
 ): Promise<ImportRow[]> {
   const refValues = new Map(overrides);
   const imported = new Map<string, ImportRow>();

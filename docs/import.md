@@ -347,13 +347,17 @@ each nested stack row as `unsupported`. See
 
 ### Edge cases
 
-- **A resource could not be imported.** cdkd warns before it retires the
-  CloudFormation stack. If you continue, that resource stays in AWS and
+- **A resource could not be imported.** For the root stack, cdkd warns before
+  it asks to retire the CloudFormation stack. If you continue, that resource stays in AWS and
   neither tool manages it. Import it first with `--resource`, or accept that.
-  `--resource` cannot name a resource of a nested stack: decline, write the
-  value the error names in the CDK code, run `cdk deploy`, and migrate again.
-  Once the stack is retired, move the resource to the top-level stack and
-  import it there.
+  A nested stack's resources are imported after that question, and the
+  retirement goes on when one of them fails. To see such a failure first, run
+  without `--yes` and answer no to the second prompt: cdkd writes the state of
+  every stack and keeps the CloudFormation stack. Then write the value the
+  error names in the CDK code, run `cdk deploy`, and migrate again with
+  `--force`, which is needed because state now exists. `--resource` cannot name
+  a resource of a nested stack, so once the stack is retired, move the resource
+  to the top-level stack and import it there.
 - **`--dry-run` together with the flag.** This combination is not supported,
   because the stack update and delete cannot be simulated. Use a plain
   `cdkd import --dry-run` for the preview.

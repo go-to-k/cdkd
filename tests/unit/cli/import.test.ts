@@ -9332,8 +9332,13 @@ describe('cdkd import', () => {
             const root = saved('P') ?? { resources: {} };
             let logicalId = 'R';
             if (nested) {
-              expect(reason).toContain("run 'cdk deploy' and then the migration again");
-              await migrate(of(followed), cfnId, true, ['--force']);
+              const again = /run 'cdk deploy' and then the migration again(?: with (--force))?/.exec(reason);
+              expect(again).not.toBeNull();
+              // The declined run wrote the root's state.
+              mockGetState.mockImplementation(async (name) =>
+                name === 'P' ? ({ state: root, etag: '"e"' } as never) : null
+              );
+              await migrate(of(followed), cfnId, true, again![1] === undefined ? [] : [again![1]]);
               expect(saved(stack)?.resources['R']).toBeDefined();
               expect(reason).toContain('move the resource to the top-level stack');
               logicalId = 'Moved';

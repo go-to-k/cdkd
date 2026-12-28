@@ -388,7 +388,7 @@ export async function importNestedStackChildrenRecursive(args: {
             ? withRemovedFromCodeNote(outcome, childDeployedOnlyEntry.get(logicalId)!)
             : outcome;
         },
-        (logicalId) => deployedSide(logicalId)?.declared
+        deployedSide
       );
       const settled = settleDeployedOnly(
         childDeployedOnly,
