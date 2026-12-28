@@ -424,6 +424,7 @@ const backendOf = (stackName: string, w: World) => ({
     return 0;
   },
   setRollbackJournalFailedOperations: async () => undefined,
+  addRollbackJournalEvidence: async () => undefined,
   deleteState: async () => undefined,
   deleteRollbackJournal: async () => {
     popped++;
