@@ -118,6 +118,8 @@ export interface StackDiffResult {
   resolvedParameters: Record<string, unknown> | undefined;
   /** The text each Number parameter was given. UNMASKED. */
   numberText: ReadonlyMap<string, string>;
+  /** What `Fn::Join` / `Fn::Sub` write for a Number parameter (`givenNumberTexts`). UNMASKED. */
+  givenTexts?: ReadonlyMap<string, string | readonly string[]>;
   conditions: Record<string, boolean> | undefined;
   /** What an earlier cdkd bound; set where a parameter or a mapping holds a reference. UNMASKED. */
   earlier?: () => Promise<BoundForChildren>;
@@ -200,6 +202,7 @@ export interface ComputeStackDiffOptions {
 export interface BoundForChildren {
   mergedParameters: Record<string, unknown> | undefined;
   numberText: ReadonlyMap<string, string>;
+  givenTexts?: ReadonlyMap<string, string | readonly string[]>;
   conditions: Record<string, boolean> | undefined;
   effectiveTemplate: CloudFormationTemplate;
 }
@@ -214,6 +217,8 @@ export interface EarlierInputs {
 export interface PassedInputs {
   classes: ReadonlyMap<string, PassedParameterClass>;
   texts: ReadonlyMap<string, unknown>;
+  /** The parents' Number respellings in the texts they pass, as the deploy hands them down. */
+  numberRespellings?: ReadonlyMap<string, string>;
 }
 
 export interface NodeTrust {

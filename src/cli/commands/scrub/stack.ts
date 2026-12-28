@@ -67,6 +67,7 @@ import { scrubStackRewritePass } from './stack-rewrite.js';
 import { copiesOfParentRow } from './noecho.js';
 import { stackIdTailOf } from '../../../state/stack-id-tail.js';
 import { stackNameResolverFor, stateRecordReader } from '../../../state/nested-stack-name.js';
+import { givenNumberTexts } from '../../../deployment/scalar-spelling.js';
 
 export async function scrubStack(
   stack: StackInfo,
@@ -311,6 +312,10 @@ export async function scrubStack(
     // resource's own bag, which positions what is persisted.
     const secretNameSink: RecordedSecretValues = new Map();
     const secretNameNeedles = stateSecretNameNeedles(state.resources);
+    const numberTexts = givenNumberTexts(stack.template, parameters, nestedInput?.parameters, {
+      names: new Set(nestedInput?.noEchoParameters ?? []),
+      secrets: nestedInput?.inheritedSecrets,
+    });
     // exportIndex is omitted on purpose: resolution would patch the index, even under --dry-run.
     const resolverContext = (recordedSecretValues?: RecordedSecretValues): ResolverContext => ({
       template: stack.template,
@@ -319,6 +324,7 @@ export async function scrubStack(
       secretNameSink,
       ...(Object.keys(parameters).length > 0 && { parameters }),
       ...(nestedInput && { suppliedParameterTexts: nestedInput.parameters }),
+      ...(numberTexts.size > 0 && { givenNumberTexts: numberTexts }),
       ...(Object.keys(conditions).length > 0 && { conditions }),
       stackName: stack.stackName,
       stackIdTail: () => stackIdTailOf(state, stack.stackName),

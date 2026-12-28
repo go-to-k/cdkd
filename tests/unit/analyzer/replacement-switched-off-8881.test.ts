@@ -187,10 +187,14 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
       expect(replaces(change, N2N)).toBe(false);
       const approve = vi.fn().mockResolvedValue(true);
       await raiseResolvedCreateOnlyReplacements({
+        stackName: 'S',
         engine: {
           diffCalculator: new DiffCalculator(),
           logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-          replacementRun: { replacedFromInPlaceRow: new Set<string>() },
+          replacementRun: {
+        replacedFromInPlaceRow: new Set<string>(),
+        numberSpellings: { respellings: new Map(), readers: new Set() },
+      },
         } as never,
         logicalId: 'R',
         resourceType: type,

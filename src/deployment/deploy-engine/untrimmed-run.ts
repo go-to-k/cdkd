@@ -127,6 +127,7 @@ async function bindUntrimmedRun(
     }),
     earlier: undefined,
     untrimmed: undefined,
+    numbersAsBound: true,
   };
   const run = Object.create(engine) as DeployEngine;
   Object.assign(run, {
