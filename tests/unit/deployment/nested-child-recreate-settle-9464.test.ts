@@ -346,7 +346,7 @@ describe("a nested child's revert settles the marker of a resource it re-created
     expect(create).toHaveBeenCalledTimes(1);
   });
 
-  it('drops an op whose stamp no write could land when no read can recognise its copy (#9548)', async () => {
+  it('drops an op kept only for the settle whose stamp no write could land (#9548)', async () => {
     const w = world();
     create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
     failStampWrites = 2;
