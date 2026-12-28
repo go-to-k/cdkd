@@ -182,7 +182,7 @@ export async function refuseKeptChildRecord(
         new CdkdError(
           safeMsg`Cannot create nested stack ${displayIdent(logicalId)}: the rollback journal of ` +
             safeMsg`${displayStackName(childStackName)} could not be read ` +
-            safeMsg`(${displaySafe(describeAwsFailure(childJournal.unread).detail)}), so cdkd ` +
+            safeMsg`(${displaySafe(describeAwsFailure(childJournal.unread).summary)}), so cdkd ` +
             `cannot tell whether it still holds resources that are not this row's to change. ` +
             `Nothing was created. Re-run once it can be read. If it stays unreadable, choose one, ` +
             `then re-run:\n` +
