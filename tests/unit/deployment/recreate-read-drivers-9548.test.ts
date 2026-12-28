@@ -40,6 +40,7 @@ import type { RollbackStepSaves } from '../../../src/deployment/deploy-engine/ro
 import { RESOURCE_NOT_FOUND, type ResourceProvider } from '../../../src/types/resource.js';
 import type { RollbackJournal, RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { RollbackInlinePolicyWriters } from '../../../src/deployment/inline-policy-claims.js';
 
 const ROLE = 'AWS::IAM::Role';
 const ID = 'my-role';
@@ -56,7 +57,7 @@ const record = (roleId: string): ResourceState => ({
   provisionedBy: 'sdk',
 });
 
-const failedOp = (): FailedOperation =>
+const failedOp = (forwardCopy: FailedOperation['forwardCopy'] | 'absent' = null): FailedOperation =>
   ({
     logicalId: 'R',
     changeType: 'UPDATE',
@@ -66,11 +67,29 @@ const failedOp = (): FailedOperation =>
     previousState: record(OLD),
     oldDeletedBeforeCreate: true,
     attemptedProperties: { RoleName: ID, Description: 'v2' },
+    ...(forwardCopy !== 'absent' && { forwardCopy }),
   }) as FailedOperation;
 
 /** The record's RoleId, and what AWS holds under the name. */
 const worlds = [
   { name: 'a copy the saved record names', saved: NEW, live: NEW as string | undefined, creates: 0, refused: false },
+  {
+    // The failed create's own copy, whose identity the forward's failure wrote into the record.
+    name: 'the copy the failed create left, which the record names',
+    saved: NEW,
+    live: NEW as string | undefined,
+    creates: 0,
+    refused: true,
+    forward: { identity: NEW },
+  },
+  {
+    name: 'a copy the record names, journaled by an older cdkd',
+    saved: NEW,
+    live: NEW as string | undefined,
+    creates: 0,
+    refused: true,
+    forward: 'absent' as const,
+  },
   { name: 'a copy the record does not name', saved: OLD, live: NEW as string | undefined, creates: 0, refused: true },
   { name: 'a free id', saved: OLD, live: undefined, creates: 1, refused: false },
 ] as const;
@@ -122,6 +141,7 @@ describe('the automatic rollback reads the old id first (#9548)', () => {
   for (const w of worlds) {
     it(`over ${w.name}`, async () => {
       live = w.live;
+      const outcomes = vi.spyOn(RollbackInlinePolicyWriters.prototype, 'noteOutcome');
       const state = { R: record(w.saved) };
       const steps: RollbackStepSaves = {
         host: {},
@@ -143,7 +163,7 @@ describe('the automatic rollback reads the old id first (#9548)', () => {
         state,
         'MyStack',
         previous,
-        [failedOp()],
+        [failedOp('forward' in w ? w.forward : null)],
         [],
         undefined,
         true,
@@ -155,6 +175,10 @@ describe('the automatic rollback reads the old id first (#9548)', () => {
       expect(provider.create).toHaveBeenCalledTimes(w.creates);
       expect(provider.resourceIdentity).toHaveBeenCalledTimes(1);
       expect((outcome as { failures?: number }).failures).toBe(w.refused ? 1 : 0);
+      // A recognised copy settles the op for inline-policy holders as a completed one.
+      const settled = outcomes.mock.calls.filter(([op]) => op.logicalId === 'R').map(([, done]) => done);
+      expect(settled).toEqual([!w.refused]);
+      outcomes.mockRestore();
       expect(state.R.physicalId).toBe(ID);
     });
   }
@@ -251,7 +275,7 @@ describe("a nested child's revert reads the old id first (#9548)", () => {
             reason: 'no-rollback-failure',
             initialDeploy: false,
             operations: [],
-            failedOperations: [failedOp()],
+            failedOperations: [failedOp('forward' in w ? w.forward : null)],
           } as unknown as RollbackJournalSegment,
         ],
       };

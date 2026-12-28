@@ -14,6 +14,7 @@ import {
   type RecreatedCopyVerdict,
 } from '../../../src/deployment/rollback-executor/recreated-copy-read.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -26,6 +27,7 @@ const NEW = 'AROANEW';
 type Live = 'gone' | 'old' | 'new' | 'other' | 'empty' | 'undefined' | 'throws' | 'hangs';
 type Saved = 'old' | 'new' | 'absent';
 type RecordShape = 'same' | 'other-id' | 'other-type' | 'missing';
+type Forward = 'absent' | 'none' | 'made-new' | 'made-unread';
 
 const liveAnswer = (live: Live): Promise<unknown> => {
   switch (live) {
@@ -54,6 +56,7 @@ function scopeFor(c: {
   saved: Saved;
   record: RecordShape;
   live: Live;
+  forward?: Forward;
   interrupted?: boolean;
 }) {
   const resourceIdentity = vi.fn(() => liveAnswer(c.live));
@@ -84,6 +87,14 @@ function scopeFor(c: {
     physicalId: ID,
     oldDeletedBeforeCreate: true,
     previousState: prev,
+    ...(c.forward !== 'absent' && {
+      forwardCopy:
+        c.forward === 'made-new'
+          ? { identity: NEW }
+          : c.forward === 'made-unread'
+            ? { identity: null }
+            : null,
+    }),
   } as FailedOperation;
   const s: RecreatedCopyScope = {
     op,
@@ -101,17 +112,24 @@ function oracle(c: Parameters<typeof scopeFor>[0]): RecreatedCopyVerdict {
   const live =
     c.live === 'old' ? OLD : c.live === 'new' ? NEW : c.live === 'other' ? 'AROAOTHER' : undefined;
   if (live === undefined || live === OLD) return 'create';
-  if (c.saved === 'new' && live === NEW) return 'restored';
+  // The failed create's own copy may be what the record names: only a journal saying it left none
+  // lets the record prove a re-create.
+  if ((c.forward ?? 'none') === 'none' && c.saved === 'new' && live === NEW) return 'restored';
   return 'held';
 }
 
 const lives: Live[] = ['gone', 'old', 'new', 'other', 'empty', 'undefined', 'throws', 'hangs'];
 const saves: Saved[] = ['old', 'new', 'absent'];
 const records: RecordShape[] = ['same', 'other-id', 'other-type', 'missing'];
+const forwards: Forward[] = ['absent', 'none', 'made-new', 'made-unread'];
 const cases = [ROLE, TOPIC].flatMap((type) =>
   [true, false].flatMap((prevIdentity) =>
     saves.flatMap((saved) =>
-      records.flatMap((record) => lives.map((live) => ({ type, prevIdentity, saved, record, live })))
+      records.flatMap((record) =>
+        lives.flatMap((live) =>
+          forwards.map((forward) => ({ type, prevIdentity, saved, record, live, forward }))
+        )
+      )
     )
   )
 );
@@ -125,7 +143,7 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
   });
 
   for (const c of cases) {
-    const name = `${c.type} prev:${c.prevIdentity} saved:${c.saved} record:${c.record} live:${c.live}`;
+    const name = `${c.type} prev:${c.prevIdentity} saved:${c.saved} record:${c.record} live:${c.live} forward:${c.forward}`;
     it(name, async () => {
       const { s, resourceIdentity } = scopeFor(c);
       expect(await readRecreatedCopy(s, 20)).toBe(oracle(c));
@@ -142,6 +160,7 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
       saved: 'new' as const,
       record: 'same' as const,
       live: 'new' as const,
+      forward: 'none' as const,
       interrupted: true,
     };
     const { s, resourceIdentity } = scopeFor(c);
@@ -180,6 +199,7 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
         physicalId: prev.physicalId,
         oldDeletedBeforeCreate: true,
         previousState: prev,
+        forwardCopy: null,
       } as FailedOperation,
       record: { ...prev, attributes: { CreationDate: '2026-01-02T03:04:05Z' } },
       ctx: {
@@ -189,6 +209,33 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
       secrets: new Map(),
     };
     expect(await readRecreatedCopy(s, 20)).toBe('restored');
+  });
+
+  it('sends the create, never refusing, where the SDK create adopts an identical holder', async () => {
+    for (const forward of ['none', 'made-new'] as const) {
+      const { s } = scopeFor({
+        type: ROLE,
+        prevIdentity: true,
+        saved: 'old',
+        record: 'same',
+        live: 'other',
+        forward,
+      });
+      const machine = 'AWS::StepFunctions::StateMachine';
+      s.op.previousState = {
+        ...s.op.previousState!,
+        resourceType: machine,
+        attributes: { CreationDate: '2026-01-01T00:00:00Z' },
+      };
+      s.record = { ...s.op.previousState, attributes: { CreationDate: '2026-01-01T00:00:00Z' } };
+      s.ctx = {
+        ...s.ctx,
+        providerRegistry: {
+          getProvider: () => ({ resourceIdentity: async () => '2026-02-02T00:00:00Z' }),
+        } as never,
+      };
+      expect(await readRecreatedCopy(s, 20)).toBe('create');
+    }
   });
 });
 
@@ -213,4 +260,39 @@ describe('the refusal of a held old id (#9548)', () => {
     expect(error.message).not.toContain(OLD);
     expect((error as { code?: string }).code).toBe('ROLLBACK_RECREATE_ID_HELD');
   });
+});
+
+describe('the journal parser reads the forward-copy fact (#9548)', () => {
+  const journal = (forwardCopy: unknown) =>
+    JSON.stringify({
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        {
+          timestamp: 1,
+          operations: [],
+          failedOperations: [
+            {
+              logicalId: 'R',
+              changeType: 'UPDATE',
+              resourceType: ROLE,
+              physicalId: ID,
+              oldDeletedBeforeCreate: true,
+              ...(forwardCopy !== undefined && { forwardCopy }),
+            },
+          ],
+        },
+      ],
+    });
+  for (const ok of [undefined, null, { identity: null }, { identity: NEW }]) {
+    it(`reads ${JSON.stringify(ok)}`, () => {
+      expect(() => parseRollbackJournal(journal(ok), 'S')).not.toThrow();
+    });
+  }
+  for (const bad of ['', NEW, { identity: '' }, { identity: 7 }, {}, { identity: NEW, extra: 1 }, []]) {
+    it(`refuses ${JSON.stringify(bad)}`, () => {
+      expect(() => parseRollbackJournal(journal(bad), 'S')).toThrow(/forwardCopy/);
+    });
+  }
 });

@@ -293,6 +293,14 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   ) {
     fail('oldDeletedBeforeCreate', o['oldDeletedBeforeCreate'], 'a boolean when present');
   }
+  const forwardCopy: unknown = o['forwardCopy'];
+  if (forwardCopy !== undefined && forwardCopy !== null && !isForwardCopy(forwardCopy)) {
+    fail(
+      'forwardCopy',
+      forwardCopy,
+      'null or { identity: null | a non-empty string } when present'
+    );
+  }
   const recreated: unknown = o['recreatedPhysicalId'];
   if (recreated !== undefined && !(typeof recreated === 'string' && recreated !== '')) {
     fail('recreatedPhysicalId', recreated, 'a non-empty string when present');
@@ -536,6 +544,17 @@ export function rollbackJournalParseFailure(
   error: unknown
 ): { namesAccessKey: boolean } | undefined {
   return typeof error === 'object' && error !== null ? parseFailures.get(error) : undefined;
+}
+
+function isForwardCopy(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const keys = Object.keys(value);
+  const identity: unknown = (value as { identity?: unknown }).identity;
+  return (
+    keys.length === 1 &&
+    keys[0] === 'identity' &&
+    (identity === null || (typeof identity === 'string' && identity !== ''))
+  );
 }
 
 export function parseRollbackJournal(bodyString: string, stackName: string): RollbackJournal {

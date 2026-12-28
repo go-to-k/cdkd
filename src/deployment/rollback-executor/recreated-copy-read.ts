@@ -6,6 +6,7 @@ import { cdkdRemedy } from '../../utils/pasteable-command.js';
 import { CdkdError } from '../../utils/error-handler.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
+import { replacementCreateAdoptsName } from '../replacement-name-holder.js';
 import {
   isSameIdentityValue,
   SURVIVOR_IDENTITY_ATTRIBUTES,
@@ -64,8 +65,24 @@ export async function readRecreatedCopy(
   if (s.isInterrupted?.() === true) return 'create';
   const live = await readLiveIdentity(s, oldType, id, timeoutMs);
   if (live === undefined || isSameIdentityValue(old, live)) return 'create';
-  // live differs from the old copy's, so a saved identity equal to it is the re-created copy's.
-  return saved !== undefined && isSameIdentityValue(saved, live) ? 'restored' : 'held';
+  // Only a journal saying the failed create left no copy here lets the record's identity, which
+  // differs from the old copy's, be the re-create's.
+  if (op.forwardCopy === null && saved !== undefined && isSameIdentityValue(saved, live)) {
+    return 'restored';
+  }
+  // A create adopting an identical holder behaves as before: it takes this copy or refuses another.
+  return replacementCreateAdoptsName(oldType, prev.provisionedBy) ? 'create' : 'held';
+}
+
+/** Whether a re-run's read can recognise this op's re-created copy without its stamp. */
+export function recreatedCopyRecognisable(op: FailedOperation): boolean {
+  const prev = op.previousState;
+  return (
+    op.forwardCopy === null &&
+    prev !== undefined &&
+    Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, prev.resourceType) &&
+    recordedIdentityId(prev.resourceType, { recordedAttributes: prev.attributes }) !== undefined
+  );
 }
 
 /** Use the type's provider, not the record's route: Cloud Control's has no resourceIdentity. */
@@ -127,9 +144,10 @@ export function recreatedCopyHeldRefusal(
     markNonRetryable(
       new CdkdError(
         `Cannot re-create ${refusalLogicalId(op.logicalId)} (${refusalResourceType(oldType)}) ` +
-          `under its old id (${shownId}): AWS already holds a resource there whose ${key} is ` +
-          `neither the deleted old resource's nor the one state records, so it may be a copy an ` +
-          `interrupted rollback created before its state was saved, or another owner's. A create ` +
+          `under its old id (${shownId}): AWS already holds a resource there whose ${key} is not ` +
+          `the deleted old resource's, and cdkd cannot prove a rollback re-created it: it may be ` +
+          `the copy the failed deploy's create left, one an interrupted rollback created before ` +
+          `its state was saved, or another owner's. A create ` +
           `cannot take that id while it exists, so nothing was sent and the journal is kept. If ` +
           `that resource is not in use, delete it and re-run ${rerun}, which ` +
           `creates it again; if it is another owner's, free the name first.`,

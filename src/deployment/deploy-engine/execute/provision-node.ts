@@ -341,14 +341,21 @@ export async function provisionCreateUpdateNode(
       engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) &&
       deadRecord !== undefined
     ) {
+      const madeIdentity =
+        markedCreatedId === deadRecord.physicalId
+          ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
+          : undefined;
       const attributes = replaceDeadIdentity(
         deadRecord.resourceType,
         deadRecord.attributes,
         previousState?.attributes,
-        markedCreatedId === deadRecord.physicalId
-          ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
-          : undefined
+        madeIdentity
       );
+      // A rollback must not take an identity this copy leaves in the record for its own re-create's.
+      failedOp.forwardCopy =
+        markedCreatedId === deadRecord.physicalId
+          ? { identity: madeIdentity === undefined || madeIdentity === '' ? null : madeIdentity }
+          : null;
       if (attributes !== deadRecord.attributes) {
         newResources[logicalId] = { ...deadRecord, ...(attributes && { attributes }) };
       }

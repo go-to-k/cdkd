@@ -191,7 +191,10 @@
    and "noStamp" keep a kill out of the window between a re-create under the old
    id and its save. The read models a type
    whose record carries an identity AWS mints per copy; for any other the
-   re-run still sends the create, which a held name refuses.
+   re-run still sends the create, which a held name refuses. The failed
+   create may leave its own copy under the old id; "forwardRead" takes the
+   identity it leaves in the record for a re-create's (main before #9548's
+   `forwardCopy` journal fact).
    Op = "cliRev" is Op = "cli" with resource 1 a completed reversal
    (replay-reverse-replacement/finish.ts) instead of a failed op: never stripped,
    done on a re-run once its record names the old copy, and noted again only by
@@ -237,8 +240,11 @@ Rev == Res \ Del
 \* The rollback modes that mark each delete and name each revert's keys unsettled.
 Marks == Mode \in {"fixed", "staleMark", "stopMark", "dropSent"}
 
+\* Op = "cli": the failed create may have left its own copy under the old id (provision-node.ts's
+\* journaled `forwardCopy`), whose identity the record may hold.
 Init ==
-  /\ aws = [r \in Res |-> IF IsCli THEN "gone" ELSE "live"]
+  /\ aws \in {[r \in Res |-> IF IsCli THEN "gone" ELSE "live"]} \cup
+            (IF IsCli THEN {[r \in Res |-> IF r \in Same THEN "live" ELSE "gone"]} ELSE {})
   /\ rec = [r \in Res |-> TRUE]
   /\ inFlight = {}
   /\ notGone = {}
@@ -262,7 +268,8 @@ Init ==
   /\ copy = [r \in Res |-> FALSE]
   /\ recNew = [r \in Res |-> FALSE]
   /\ done = [r \in Res |-> FALSE]
-  /\ saved = [r \in Res |-> FALSE]
+  \* "forwardRead" takes the identity that copy left in the record for a saved re-create.
+  /\ saved = [r \in Res |-> Mode = "forwardRead" /\ r \in Same /\ aws[r] = "live"]
   /\ val = [r \in Res |-> "new"]
   /\ recVal = [r \in Res |-> "new"]
   /\ unsettled = {}
@@ -578,7 +585,7 @@ CStrip ==
   \* A completed op is never stripped: it stays until the pop.
   /\ journaled' = (journaled \cap Reversed) \cup
                    CASE Mode \in {"fixed", "popUnsaved", "carried", "sinceGate", "keepStamp", "unread",
-                                  "noRevStamp", "noRead"}
+                                  "noRevStamp", "noRead", "forwardRead"}
                         -> {r \in journaled : r \in noted}
                      [] Mode = "noStamp" -> {r \in journaled : r \in noted /\ r \notin Same}
                      [] OTHER -> {}
@@ -716,6 +723,9 @@ NoStaleSuspect ==
 
 \* Op = "cli": no run sends a create for a resource whose copy AWS already holds.
 NoCreateOverLive == ~collided
+
+\* Op = "cli": a popped segment's op under its old id was restored by a rollback's own create.
+RestoredByRollback == (IsCli /\ phase = "cliStopped" /\ ~segment) => \A r \in Same : done[r]
 
 \* Op = "cli": a record naming a deleted resource is always a suspect, so a
 \* settle drops only what the rollback re-created.

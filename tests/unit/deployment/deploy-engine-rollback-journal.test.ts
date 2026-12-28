@@ -4211,6 +4211,8 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       expect(ops).toHaveLength(1);
       expect(ops[0]).toMatchObject({ changeType: 'UPDATE', oldDeletedBeforeCreate: true });
       expect(ops[0]).not.toHaveProperty('replacementOrphaned');
+      // go-to-k/cdkd#9548: the journal says no copy is left under the old id.
+      expect(ops[0]!['forwardCopy']).toBeNull();
     });
 
     // go-to-k/cdkd#6655: the delete-first deleted the resource the record
@@ -4245,6 +4247,29 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
       await expect(engine.deploy(stackName, replaceTemplate(ROLE))).rejects.toThrow();
       const saved = saveState.mock.calls.at(-1)![2] as { resources: Record<string, ResourceState> };
       expect(saved.resources['B']!.attributes).toEqual({ Arn: 'arn-old', RoleId: 'role-id-made' });
+      // go-to-k/cdkd#9548: a rollback must not read that RoleId as its own re-create's.
+      const ops = journal.appendRollbackJournalSegment.mock.calls[0]![2].failedOperations as Array<
+        Record<string, unknown>
+      >;
+      expect(ops.find((o) => o['changeType'] === 'UPDATE')!['forwardCopy']).toEqual({
+        identity: 'role-id-made',
+      });
+    });
+
+    it('a failed delete-first replacement whose same-id copy reported no identity journals it unread (#9548)', async () => {
+      const ROLE = 'AWS::IAM::Role';
+      const { engine, provider } = replacingEngine(
+        markCreatedBeforeFailure(new Error('x'), 'B', ROLE, 'b-old'),
+        { inPlace: true, type: ROLE, prevAttributes: { Arn: 'arn-old', RoleId: 'role-id-old' } }
+      );
+      (provider as unknown as { update: ReturnType<typeof vi.fn> }).update.mockRejectedValue(
+        Object.assign(new Error('update not supported'), { name: 'UnsupportedActionException' })
+      );
+      await expect(engine.deploy(stackName, replaceTemplate(ROLE))).rejects.toThrow();
+      const ops = journal.appendRollbackJournalSegment.mock.calls[0]![2].failedOperations as Array<
+        Record<string, unknown>
+      >;
+      expect(ops.find((o) => o['changeType'] === 'UPDATE')!['forwardCopy']).toEqual({ identity: null });
     });
 
     // go-to-k/cdkd#6655: the adopt / ambiguous paths. A create that adopted a

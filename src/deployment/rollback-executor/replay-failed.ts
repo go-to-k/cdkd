@@ -152,8 +152,7 @@ export async function replayFailedOperationsUnbound(
   const emitEnvelope = options.emitEnvelope === true && failedOps.length > 0;
   if (emitEnvelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
 
-  // Still pending = revert threw or never reached (interrupt). Reverted, deleted and skipped ops
-  // leave the journal.
+  // Still pending = revert threw or never reached; reverted, deleted and skipped ops leave the journal.
   const pending = new Set<FailedOperation>();
   const newCopies = new NewCopyTracker(failedOps, pending);
 
@@ -165,7 +164,7 @@ export async function replayFailedOperationsUnbound(
     }
     const op = failedOps[i]!;
     const classified = classifyFailedOp(op, stateResources, failedOps, options.revisionMoves);
-    const action =
+    let action =
       ctx.foreignHolder === undefined
         ? classified
         : await recheckMismatchedFailedCreate(op, classified, stateResources, failedOps, ctx);
@@ -208,13 +207,15 @@ export async function replayFailedOperationsUnbound(
             newCopy: options.newCopyOf?.(op) ?? newCopies.of(op),
             keepPending: () => pending.add(op),
           });
-          if (restored === 'restored') await skipFailedNoop(skipScope, op, options);
+          if (restored === 'restored') {
+            action = 'skip-failed-noop';
+            await skipFailedNoop(skipScope, op, options);
+          }
           break;
         }
 
         case 'skip-failed-superseded': {
-          // Left alone under Retain, it is still recorded: a later user delete strips
-          // unrecorded keys.
+          // Left alone under Retain it stays recorded: a later user delete strips unrecorded keys.
           if (
             effectiveDeletionPolicy(op.resourceType, op.deletionPolicy, op.attemptedProperties) ===
             'Retain'
@@ -986,8 +987,7 @@ export async function replayFailedOperationsUnbound(
       failedOpSettledItsRecord(op, action, stateResources, recordBefore, pending)
     );
   }
-  // No put-back here: the caller's `replayRollback` does it next. An interrupt returns before
-  // that, so warn now.
+  // No put-back here: the caller's `replayRollback` does it next, unless interrupted: warn now.
   if (result.interrupted) {
     await restoreHeldInlinePolicies(inlinePolicyWriters, stateResources, stackName, ctx, result, {
       refuseAll: true,
