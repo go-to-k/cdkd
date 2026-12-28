@@ -853,6 +853,24 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(planDeletes(shown, 'R')).toBe(true);
   });
 
+  it("a reversal re-creating an old custom resource asks its readers again after the re-create, which may hold one", async () => {
+    const R = op('R', 'UPDATE', 'r', { previousState: { ...record('r0', [], 'old'), resourceType: 'Custom::R' }, wasReplaced: true });
+    const listed = [listedRow('Q', record('q-old', ['R']))];
+    const shown = await plan([R], { R: record('r'), Q: record('q') }, listed);
+    expect(shown).not.toMatch(/keep +R\b/);
+    expect(planDeletes(shown, 'R')).toBe(true);
+    const child = (
+      await previewNestedChildRevert(
+        byName({ 'P~C': { resources: { R: record('r'), Q: record('q') }, segments: [{ timestamp: 1, runId: 'r1', operations: [R], failedOperations: [], reason: 'no-rollback-failure', initialDeploy: false }], listed } }) as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      )
+    ).join('\n');
+    expect(child).not.toMatch(/keep +R\b/);
+  });
+
   it('with no reader both reverse and delete the new copy', async () => {
     const ops = [
       op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
@@ -907,7 +925,7 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(holds([user, X], { ...view, U: { ...record('u'), resourceType: 'AWS::IAM::User' } }, [credential]).U).toBe('runtime');
   });
 
-  it("a custom resource's reversal drops the rows of its old type whether it proceeds, keeps its copy listed or is decided at run time", () => {
+  it("a custom resource's reversal drops the rows of its old type whether it proceeds or is decided at run time", () => {
     const old = { ...record('x0', [], 'old'), resourceType: 'Custom::Q' };
     const view = { R: record('r'), Q: record('q'), X: record('x'), K: record('k') };
     const row = listedRow('Q', { ...record('q-old', ['R']), resourceType: 'Custom::Q' });
@@ -925,7 +943,8 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     );
     expect(seen).toEqual({
       proceeds: ['reverse-replacement', 'reverse-replacement'],
-      keptListed: ['kept-listed', 'reverse-replacement'],
+      // Its own re-create may hold the reader, so the run asks again.
+      keptListed: ['runtime', 'reverse-replacement'],
       runtime: ['runtime', 'reverse-replacement'],
     });
     // The run reads the old type from the journal's stamp first (classify.ts `resolveReplacementOldType`).

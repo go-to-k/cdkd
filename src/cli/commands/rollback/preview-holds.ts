@@ -155,8 +155,9 @@ export function predictHolds(args: {
           hold =
             verdict.kind === 'proceed'
               ? verdict.keptListed
-                ? // replay-completed.ts asks a split reversal's readers again at its delete step.
-                  item.deletesNewLater === true
+                ? // The run asks again at a split reversal's delete step (replay-completed.ts), and
+                  // after a custom resource's re-create, which may hold a reader (finish.ts).
+                  item.deletesNewLater === true || isCustomResourceType(oldTypeOf(op) ?? '')
                   ? 'runtime'
                   : 'kept-listed'
                 : undefined
@@ -200,7 +201,7 @@ export function predictHolds(args: {
         unrestored.set(op.logicalId, 'failed');
     }
     const created =
-      hold === undefined || hold === 'kept-listed' || hold === 'runtime'
+      hold === undefined || hold === 'runtime'
         ? action === 'revert'
           ? op.resourceType
           : action.startsWith('reverse-replacement')
