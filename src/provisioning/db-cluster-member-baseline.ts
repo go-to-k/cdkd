@@ -5,6 +5,7 @@ import {
 } from '../deployment/secret-redaction/recorded-secrecy.js';
 import type { ReadCurrentStateContext } from '../types/resource.js';
 import { hasOwnKey, ownValue } from '../utils/own-keys.js';
+import { coerceCfnBoolean } from './config-shape.js';
 import { isMajorEngineChange } from './providers/db-transition.js';
 
 type Bag = Record<string, unknown>;
@@ -115,7 +116,7 @@ export function withClusterDecidedValues(
     const own = ownValue(settable ? cluster.properties : held, clusterKey);
     if (live === undefined) {
       const enabled = ownValue(cluster.properties, 'PerformanceInsightsEnabled');
-      if (FEATURE_MEMBERS.includes(key) && textOf(enabled) === 'false') delete out[key];
+      if (FEATURE_MEMBERS.includes(key) && coerceCfnBoolean(enabled) === false) delete out[key];
     } else if (isCopy(own, live)) {
       out[key] = live;
     } else if (observed !== undefined && own !== undefined && !settable && !isUnresolved(own)) {
