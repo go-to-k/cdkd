@@ -539,7 +539,7 @@ nested-stack	2026-12-27T13:31:17Z	PASS	91	verify.sh	PR 9494 at 3a5c32676: rc ok,
 nested-stack-3level	2026-12-27T14:32:46Z	PASS	484	verify.sh	us-east-2, PR 9504 898c7f85bb; rc ok, orph clean
 nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
-nested-stack-rollback	2026-12-27T15:01:29Z	PASS	501	verify.sh	us-east-2, PR 9504 c39d7e8c7c; rc ok, orph clean
+nested-stack-rollback	2026-12-28T03:02:43Z	PASS	762	verify.sh	rc ok, orph clean, step 3i ok
 nested-stack-secret	2026-12-27T14:40:49Z	PASS	311	verify.sh	us-east-2, PR 9504 898c7f85bb; rc ok, orph clean
 nested-stack-transform	2026-12-23T18:19:29Z	PASS	160	verify.sh	#9050 shared diff walk, orph clean
 network-firewall-keep-nat-gateways	2026-12-03T06:44:00Z	PASS	926	verify.sh	rc ok, orph clean; us-east-1 (#7617)

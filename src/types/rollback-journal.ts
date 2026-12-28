@@ -34,6 +34,10 @@ export interface RollbackJournalSegment {
   failedOperations?: FailedOperation[];
   previousOutputs?: { outputs: Record<string, unknown>; exportNames?: string[] };
   previousCrossStackReads?: Pick<StackState, 'imports' | 'outputReads'>;
+  /** The child's `nestedStackTags` before the run; `{}` = none. Absent (older journal) = unknown. */
+  previousNestedStackTags?: Record<string, Record<string, string>>;
+  /** The child's `conditionVerdicts` before the run; `{}` = none. Absent (older journal) = unknown. */
+  previousConditionVerdicts?: Record<string, { verdict: boolean; fingerprint: string }>;
   previousDependencies?: Record<string, string[]>;
   templateDependencies?: Record<string, string[]>;
   supersededLogicalIds?: string[];
@@ -680,6 +684,44 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
           `segments[${s}].${field} must map logical ids to string arrays when present.`
         );
       }
+    }
+    const tags: unknown = seg['previousNestedStackTags'];
+    if (
+      tags !== undefined &&
+      (typeof tags !== 'object' ||
+        tags === null ||
+        Array.isArray(tags) ||
+        !Object.values(tags).every(
+          (row: unknown) =>
+            typeof row === 'object' &&
+            row !== null &&
+            !Array.isArray(row) &&
+            Object.values(row).every((value: unknown) => typeof value === 'string')
+        ))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].previousNestedStackTags must map logical ids to string maps when present.`
+      );
+    }
+    const verdicts: unknown = seg['previousConditionVerdicts'];
+    if (
+      verdicts !== undefined &&
+      (typeof verdicts !== 'object' ||
+        verdicts === null ||
+        Array.isArray(verdicts) ||
+        !Object.values(verdicts).every(
+          (entry: unknown) =>
+            typeof entry === 'object' &&
+            entry !== null &&
+            typeof (entry as Record<string, unknown>)['verdict'] === 'boolean' &&
+            typeof (entry as Record<string, unknown>)['fingerprint'] === 'string'
+        ))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].previousConditionVerdicts must map condition names to { verdict, fingerprint } when present.`
+      );
     }
     const prevOut: unknown = seg['previousOutputs'];
     if (prevOut !== undefined) {

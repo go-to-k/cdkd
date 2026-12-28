@@ -506,6 +506,68 @@ assert_nothing_to_deploy after-second-revert
 assert_no_journals "after the deploy that follows the second --revert-failed"
 echo "[verify] step 3h ok: a second --revert-failed wrote nothing"
 
+echo "[verify] step 3i: go-to-k/cdkd#9538 -- stack tags two levels down after a rolled-back deploy"
+TAG_KEY="cdkd-9538"
+grand_tag() {
+  aws ssm list-tags-for-resource --resource-type Parameter --resource-id "${GRAND_PARAM}" \
+    --region "${REGION}" --output json | jq -r --arg k "${TAG_KEY}" \
+    '[.TagList[]? | select(.Key == $k) | .Value][0] // "<absent>"'
+}
+assert_grand_tag() { # usage: assert_grand_tag <where> <expected value>
+  local got
+  got="$(grand_tag)" || return 1
+  if [ "${got}" != "$2" ]; then
+    echo "[verify] FAIL: $1: the grandchild's ${TAG_KEY} tag is '${got}' (expected '$2') (go-to-k/cdkd#9538)"
+    exit 1
+  fi
+}
+deploy_tagged() { # usage: deploy_tagged <log name> <tag value> [flags]: the previous template
+  local log="${LOG_DIR}/$1.log" value="$2" rc=0
+  shift 2
+  CHILD_VT=45 WITH_GRAND=true ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+    -t "${TAG_KEY}=${value}" "$@" > "${log}" 2>&1 || rc=$?
+  if [ "${rc}" -ne 0 ]; then
+    sed 's/^/  /' "${log}"
+    echo "[verify] FAIL: the $1 deploy exited ${rc}"
+    exit 1
+  fi
+}
+fail_tagged() { # usage: fail_tagged <log name> <tag value> [flags]: fails after both depths ran
+  local log="${LOG_DIR}/$1.log" value="$2" rc=0
+  shift 2
+  CHILD_VT=45 WITH_GRAND=true INJECT_FAIL=true ${CLI} deploy "${STACK}" \
+    --state-bucket "${STATE_BUCKET}" -t "${TAG_KEY}=${value}" "$@" > "${log}" 2>&1 || rc=$?
+  if [ "${rc}" -eq 0 ] || ! grep -q "Updating nested stack ${GRAND_STACK}" "${log}" \
+    || ! grep -q "Failed to create SQS queue FailingQueue" "${log}"; then
+    sed 's/^/  /' "${log}"
+    echo "[verify] FAIL: premise: the deploy exited ${rc}, did not run the grandchild, or did not fail at FailingQueue"
+    exit 1
+  fi
+}
+assert_grand_reverted() { # usage: assert_grand_reverted <log name>
+  if ! grep -q "Reverting nested stack ${GRAND_STACK}" "${LOG_DIR}/$1.log"; then
+    sed 's/^/  /' "${LOG_DIR}/$1.log"
+    echo "[verify] FAIL: premise: the $1 rollback did not revert the grandchild"
+    exit 1
+  fi
+}
+deploy_tagged tags-baseline a
+assert_grand_tag "premise: the baseline" a
+fail_tagged tags-auto b
+assert_grand_tag "after the automatic rollback" a
+assert_grand_reverted tags-auto
+deploy_tagged tags-after-auto b
+assert_grand_tag "after the deploy that follows the automatic rollback" b
+fail_tagged tags-kept a --no-rollback
+assert_grand_tag "premise: after --no-rollback" a
+rollback_ok tags-rollback "${STACK}"
+assert_grand_tag "after cdkd rollback" b
+assert_grand_reverted tags-rollback
+deploy_tagged tags-after-rollback a
+assert_grand_tag "after the deploy that follows cdkd rollback" a
+assert_no_journals "after the deploy that follows the tag rollback"
+echo "[verify] step 3i ok: the deploy after each rollback re-tagged the grandchild"
+
 echo "[verify] step 4: destroy"
 set +e
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force > "${LOG_DIR}/destroy.log" 2>&1
