@@ -65,29 +65,51 @@ export function journalRecreateStamp(
     unwritten.add(op);
     onStamped?.(op);
     if (target.writable?.() === false) return false;
-    let held = 0;
-    try {
-      await target.backend.rewriteRollbackJournalFailedOperations(
-        target.stackName,
-        target.region,
-        (journaled, segment) => {
-          if (!ours(segment) || !sameJournaledOp(journaled, op)) return journaled;
-          held++;
-          return journaled.recreatedPhysicalId === physicalId
-            ? journaled
-            : { ...journaled, recreatedPhysicalId: physicalId };
-        }
-      );
-    } catch (error) {
+    return await writeStamps(target, ours, [op]);
+  };
+}
+
+/** Writes the stamps of `ops` still held only in memory; true once the journal holds each. */
+export async function writeUnwrittenStamps(
+  target: Omit<RecreateStampTarget, 'saved'>,
+  ours: (segment: RollbackJournalSegment) => boolean,
+  ops: readonly FailedOperation[]
+): Promise<boolean> {
+  const owed = ops.filter((op) => unwritten.has(op));
+  if (owed.length === 0 || target.writable?.() === false) return owed.length === 0;
+  return await writeStamps(target, ours, owed);
+}
+
+async function writeStamps(
+  target: Omit<RecreateStampTarget, 'saved'>,
+  ours: (segment: RollbackJournalSegment) => boolean,
+  ops: readonly FailedOperation[]
+): Promise<boolean> {
+  const held = new Set<FailedOperation>();
+  try {
+    await target.backend.rewriteRollbackJournalFailedOperations(
+      target.stackName,
+      target.region,
+      (journaled, segment) => {
+        const op = ours(segment) ? ops.find((o) => sameJournaledOp(journaled, o)) : undefined;
+        const id = op?.recreatedPhysicalId;
+        if (op === undefined || id === undefined) return journaled;
+        held.add(op);
+        return journaled.recreatedPhysicalId === id
+          ? journaled
+          : { ...journaled, recreatedPhysicalId: id };
+      }
+    );
+  } catch (error) {
+    for (const op of ops) {
       target.logger.warn(
         safeMsg`Could not record in the rollback journal that ${shownLogicalId(op.logicalId)} was re-created: ${displaySafe(describeAwsFailure(error).detail)}. A re-run of the rollback may try to create it again.`
       );
-      return false;
     }
-    if (held === 0) return false;
-    unwritten.delete(op);
-    return true;
-  };
+    return false;
+  }
+  for (const op of held) unwritten.delete(op);
+  return held.size === ops.length;
 }
 
 /** A copy an earlier rollback re-created under the id the record still names. */
