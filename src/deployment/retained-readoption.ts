@@ -114,6 +114,30 @@ export function keptAccessKeyWriter(
     });
 }
 
+/** Appends kept copies by type and physical id, every other entry kept; a failed write throws. */
+export function keptCopiesWriter(
+  backend: Pick<S3StateBackend, 'loadRetainedRecord' | 'saveRetainedResources'>,
+  stackName: string,
+  region: string
+): (entries: readonly RetainedResource[]) => Promise<void> {
+  return (entries) =>
+    serialRetained(backend, stackName, region, async () => {
+      const before = (await backend.loadRetainedRecord(stackName, region)) ?? [];
+      const added = entries.filter(
+        (entry) =>
+          !before.some(
+            (e) => e.resourceType === entry.resourceType && e.physicalId === entry.physicalId
+          )
+      );
+      if (added.length === 0) return;
+      try {
+        await backend.saveRetainedResources(stackName, region, [...before, ...added]);
+      } catch (error) {
+        if (!(error instanceof RetainedTimeUnconfirmedError)) throw error;
+      }
+    });
+}
+
 /** Drops the entries a deploy re-adopted, by logical id AND type, in the stack's write queue. */
 export function clearReadoptedRetained(
   backend: Pick<S3StateBackend, 'loadRetainedResources' | 'saveRetainedResources'>,

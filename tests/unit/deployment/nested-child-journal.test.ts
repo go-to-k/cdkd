@@ -244,6 +244,8 @@ function harness(opts: {
     stackRef: vi.fn((stack: string, region: string) => `${stack} (${region})`),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
+    loadRetainedRecord: vi.fn().mockResolvedValue(null),
+    saveRetainedResources: vi.fn().mockResolvedValue(undefined),
   };
   const lockManager = {
     acquireLockWithRetry: vi.fn().mockResolvedValue(true),
@@ -345,9 +347,9 @@ describe('revertNestedChildFromJournal (#3754)', () => {
   });
 
   it.each([
-    ['the replacement (new) adopted: names the kept old id', 'q-new', 'replaced q-old but kept it'],
-    ['the kept old resource imported back: names the replacement', 'q-old', 'recorded q-new'],
-  ])('a displaced replacement in a child warns from the MARK: %s', async (_what, importedId, clause) => {
+    ['the replacement (new) adopted: names the kept old id', 'q-new', 'replaced q-old but kept it', ['q-old']],
+    ['the kept old resource imported back: names the replacement', 'q-old', 'recorded q-new', []],
+  ])('a displaced replacement in a child warns from the MARK: %s', async (_what, importedId, clause, kept) => {
     const h = harness({
       segments: [
         seg('run-1', [], {
@@ -370,6 +372,11 @@ describe('revertNestedChildFromJournal (#3754)', () => {
 
     expect(replay.calls.map((c) => c.ops)).toEqual([[]]);
     expect(h.logger.warn.mock.calls.some((c) => String(c[0]).includes(clause))).toBe(true);
+    // The kept old copy no import recorded goes to the child's retained.json (#9444).
+    const written = h.stateBackend.saveRetainedResources.mock.calls.flatMap(
+      (c) => (c[2] as Array<{ physicalId: string }>).map((e) => e.physicalId)
+    );
+    expect(written).toEqual(kept);
   });
 
   it('an op of a marked id that recorded ANOTHER resource is displaced: not replayed, counted as a warning', async () => {

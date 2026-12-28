@@ -558,7 +558,10 @@ explains the rule and the fix.
 When the resource declares `UpdateReplacePolicy: Retain`, the rollback
 deletes nothing. The new copy is left running and removed from state. If the
 deploy had kept the old resource under that policy, cdkd takes the old
-resource back under management, with its data.
+resource back under management, with its data. When it cannot (the record
+moved to another copy, `--orphan`, or a held newer copy), cdkd lists the old
+resource in the stack's `retained.json` and warns; see
+[`UpdateReplacePolicy: Retain` also protects the new resource](cli-rollback-limitations.md#updatereplacepolicy-retain-also-protects-the-new-resource).
 
 A re-create cdkd makes for a change CloudFormation updates in place, such as
 an SNS subscription's filter policy, is not a replacement to CloudFormation:

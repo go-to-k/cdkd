@@ -185,6 +185,17 @@ copy as before.
 So when the deploy kept the old resource, both copies survive the rollback,
 and the state record names the old one.
 
+When the rollback does not put that kept old copy back as the record (a later
+deploy left the record on another copy or removed it, `--orphan` names the
+resource, or a newer copy is held for its readers), cdkd lists the old copy in
+the stack's `retained.json` before it removes the journal entry, and warns with
+its physical ID. cdkd never deletes it, a destroy included: delete it by hand
+once you no longer need its data, or adopt it with `cdkd import`. A whole-stack
+`cdkd state orphan` forgets the entry. If the list cannot be written, the
+rollback fails and keeps the journal, so a re-run writes it. The same holds
+for a nested stack's records that no parent run replays, before cdkd
+discards them.
+
 A copy that keeps a fixed name still holds it after the rollback, so the next
 deploy that asks for that name is refused. The refusal says that this stack's
 event history records the kept copy under that name. If the holder is that copy

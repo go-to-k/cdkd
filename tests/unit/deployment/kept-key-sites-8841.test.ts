@@ -78,6 +78,7 @@ const DECISIONS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': 2,
   'src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts': 2,
   'src/deployment/rollback-executor/replay-revert.ts': 5,
+  'src/deployment/rollback-executor/retained-copies.ts': 1,
   'src/deployment/stack-records-scope.ts': 5,
   'src/provisioning/providers/acm-certificate/update.ts': 1,
   'src/provisioning/providers/apigateway-provider.ts': 1,
@@ -201,6 +202,7 @@ const CHOKE_CALLS: Record<string, number> = {
   'src/deployment/rollback-executor/replay-reverse-replacement/finish.ts': 1,
   'src/deployment/rollback-executor/replay-reverse-replacement/recreate.ts': 1,
   'src/deployment/rollback-executor/replay-revert.ts': 1,
+  'src/deployment/rollback-executor/retained-copies.ts': 1,
   'src/deployment/stack-access-keys.ts': 1,
   'src/provisioning/providers/create-token-ledger.ts': 2,
 };
