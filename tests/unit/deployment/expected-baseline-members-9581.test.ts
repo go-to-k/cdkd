@@ -172,4 +172,13 @@ describe('plain members beside a secret keep the recorded value (#9581)', () => 
     expect(info.join('\n')).toContain('Fn (Timeout)');
     expect(warn.join('\n')).toContain('Environment (holds a secret; the settings beside it are reported)');
   });
+
+  it('skips a key a dotted verbatim policy path starts with', () => {
+    const declared = { StreamSpecification: { StreamViewType: 'NEW_IMAGE', Note: REF } };
+    const read = { StreamSpecification: { StreamViewType: 'KEYS_ONLY', Note: PLAINTEXT } };
+    const base = structuredClone(read);
+    const rec = { ...record(declared), resourceType: 'AWS::DynamoDB::Table' };
+    const change = { path: 'StreamSpecification.StreamViewType' } as never;
+    expect(seedPlainMembers(base, rec, read, declared, 'StreamSpecification', [change]).wrote).toBe(false);
+  });
 });
