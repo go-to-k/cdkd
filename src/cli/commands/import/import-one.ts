@@ -20,7 +20,8 @@ import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.
 import { importRouteFor } from '../../../provisioning/provider-registry/import-route.js';
 import { getPrimaryIdentifierFields } from '../../../provisioning/cc-import-identifier.js';
 import { refuseIdOfAnotherAddress } from './address-in-id.js';
-import { substituteOverrideRefs, substituteParentIdGetAtts } from './overrides.js';
+import { substituteOverrideRefs } from './overrides.js';
+import { substituteParentAttributes } from './parent-attributes.js';
 import { resolvePseudoParameterIntrinsics } from './pseudo-parameters.js';
 import type { ImportOutcome, ImportRow, ImportTask } from './types.js';
 
@@ -80,17 +81,19 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       resource.Properties ?? {},
       region
     );
-    const properties = substituteParentIdGetAtts(
-      substituteOverrideRefs(pseudoResolved, overrides),
-      (id) => task.siblings?.(id)
-    ) as Record<string, unknown>;
+    const imported = task.imported ?? new Map<string, ImportRow>();
+    const withParents = async (bag: unknown): Promise<Record<string, unknown>> =>
+      (await substituteParentAttributes(
+        substituteOverrideRefs(bag, overrides),
+        imported
+      )) as Record<string, unknown>;
+    const properties = await withParents(pseudoResolved);
     const deployedResolved =
       cloudFormationDeployedProperties === undefined
         ? undefined
-        : (substituteOverrideRefs(
-            await resolvePseudoParameterIntrinsics(cloudFormationDeployedProperties, region),
-            overrides
-          ) as Record<string, unknown>);
+        : await withParents(
+            await resolvePseudoParameterIntrinsics(cloudFormationDeployedProperties, region)
+          );
     // Record the route's layer: a Cloud Control-only type recorded `sdk` slips past
     // --recreate-via-cc-api's refusal.
     const route = importRouteFor(providerRegistry, resource.Type, properties, {
@@ -191,6 +194,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       outcome: 'imported',
       physicalId: result.physicalId,
       ...shownPhysicalId(result.physicalId, printingBagWith(result.physicalId)),
+      ...(task.overrideReadsSecret === true && { idFromSecret: true }),
       ...(result.attributes !== undefined && { attributes: result.attributes }),
       provisionedBy: route.provisionedBy,
     };

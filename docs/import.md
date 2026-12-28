@@ -502,9 +502,13 @@ same name must use `--resource`. cdkd cannot find resources by the
 `aws:cdk:path` tag, because AWS resources do not carry it: CloudFormation
 keeps the construct path in template metadata.
 
-A resource that names another by `Ref` is looked up after it. Once the other
-resource is imported, its `Ref` value replaces the reference, so a Route 53
-record finds the hosted zone imported in the same run.
+A resource that names another by `Ref` or `Fn::GetAtt` is looked up after it.
+Once the other resource is imported, its value replaces the reference, so a
+Route 53 record finds the hosted zone imported in the same run. For
+`Fn::GetAtt` this covers the attribute that is the resource's id, and the
+attributes the import read. Any other `Fn::GetAtt`, and one of a resource the
+run did not import, stays as written, and a resource that cannot be looked up
+without it fails with the reason.
 
 [How the lookups can fall short](import-reference.md#how-the-lookups-can-fall-short)
 covers a missing permission and a name built from the account or region.

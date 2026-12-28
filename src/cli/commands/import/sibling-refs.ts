@@ -2,6 +2,22 @@ import { cfnRefValueFromPhysicalId } from '../../../deployment/intrinsic-resolve
 import type { TemplateResource } from '../../../types/resource.js';
 import type { ImportRow } from './types.js';
 
+/** `{"Fn::GetAtt": ["X", "Attr"]}` or `{"Fn::GetAtt": "X.Attr"}`. */
+export function getAttTarget(node: object): { logicalId: string; attribute: string } | undefined {
+  const entries = Object.entries(node);
+  if (entries.length !== 1 || entries[0]![0] !== 'Fn::GetAtt') return undefined;
+  const getAtt: unknown = entries[0]![1];
+  const [logicalId, attribute, ...rest]: unknown[] =
+    typeof getAtt === 'string'
+      ? (/^([^.]+)\.(.+)$/.exec(getAtt)?.slice(1) ?? [])
+      : Array.isArray(getAtt)
+        ? getAtt
+        : [];
+  return typeof logicalId === 'string' && typeof attribute === 'string' && rest.length === 0
+    ? { logicalId, attribute }
+    : undefined;
+}
+
 function refTargets(value: unknown, out: Set<string>): void {
   if (Array.isArray(value)) {
     for (const v of value) refTargets(v, out);
@@ -12,6 +28,11 @@ function refTargets(value: unknown, out: Set<string>): void {
   const keys = Object.keys(obj);
   if (keys.length === 1 && keys[0] === 'Ref' && typeof obj['Ref'] === 'string') {
     out.add(obj['Ref']);
+    return;
+  }
+  const getAtt = getAttTarget(obj);
+  if (getAtt !== undefined) {
+    out.add(getAtt.logicalId);
     return;
   }
   for (const v of Object.values(obj)) refTargets(v, out);
@@ -64,13 +85,19 @@ export async function dispatchInRefOrder<
 >(
   resources: readonly T[],
   overrides: ReadonlyMap<string, string>,
-  importRow: (entry: T, refValues: Map<string, string>) => Promise<ImportRow>
+  importRow: (
+    entry: T,
+    refValues: Map<string, string>,
+    imported: ReadonlyMap<string, ImportRow>
+  ) => Promise<ImportRow>
 ): Promise<ImportRow[]> {
   const refValues = new Map(overrides);
+  const imported = new Map<string, ImportRow>();
   const rows: ImportRow[] = [];
   for (const entry of inRefOrder(resources)) {
-    const row = await importRow(entry, refValues);
+    const row = await importRow(entry, refValues, imported);
     rows.push(row);
+    if (row.outcome === 'imported') imported.set(entry.logicalId, row);
     const refValue = overrides.has(entry.logicalId) ? undefined : adoptedRefValue(row);
     if (refValue !== undefined) refValues.set(entry.logicalId, refValue);
   }

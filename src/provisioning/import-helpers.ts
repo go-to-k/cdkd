@@ -7,7 +7,7 @@ import {
   SECRET_REF_MAX_CODE_POINTS,
 } from '../utils/display-safe.js';
 import { commandHole, pasteableCommand } from '../utils/pasteable-command.js';
-import { COMPOSITE_ID_SEPARATOR, resourceTypeShown } from './composite-id.js';
+import { COMPOSITE_ID_SEPARATOR, logicalIdShown, resourceTypeShown } from './composite-id.js';
 
 /** A logical id is template text: unguarded in a pasted command, `;`, `$( )` or `'` would execute. */
 export function remedyLogicalId(logicalId: string): string {
@@ -58,6 +58,24 @@ export function isPlainImportJson(value: unknown): boolean {
   const json = JSON.stringify(value);
   return (
     typeof json === 'string' && json.length <= SECRET_REF_MAX_CODE_POINTS && PLAIN_JSON.test(json)
+  );
+}
+
+/** For a type AWS finds only through another resource, whose id the import does not know. */
+export function unknownParentError(
+  input: ResourceImportInput,
+  parent: { noun: string; property: string; shape: string }
+): Error {
+  const { noun, property, shape } = parent;
+  const value = input.properties[property];
+  return new Error(
+    `Cannot look up ${refusalTypeShown(input.resourceType)} ${logicalIdShown(input.logicalId)}: ` +
+      `AWS finds it only through its ${noun}, and ${property} ` +
+      `${isPlainImportJson(value) ? JSON.stringify(value) : VALUE_NOT_SHOWN} is not known as ` +
+      `${shape} during import. If the ${noun} is in this stack, import it in the same run ` +
+      `(--resource ${commandHole('parentLogicalId')}=${commandHole('parentId')}). Otherwise write ` +
+      `the literal value of ${property} in the template and re-run; the reference can go back ` +
+      `after the import.`
   );
 }
 

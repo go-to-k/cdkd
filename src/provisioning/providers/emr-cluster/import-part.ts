@@ -6,10 +6,10 @@ import {
 } from '../../../types/resource.js';
 import { logicalIdShown } from '../../composite-id.js';
 import {
-  isPlainImportJson,
   isPlainImportValue,
   refusalTypeShown,
   remedyLogicalId,
+  unknownParentError,
   VALUE_NOT_SHOWN,
 } from '../../import-helpers.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
@@ -33,15 +33,11 @@ export async function importClusterPart(
   const subject = `${refusalTypeShown(input.resourceType)} ${logicalIdShown(input.logicalId)}`;
   const clusterId = input.properties[clusterProperty];
   if (typeof clusterId !== 'string' || !CLUSTER_ID.test(clusterId)) {
-    const value = isPlainImportJson(clusterId) ? JSON.stringify(clusterId) : VALUE_NOT_SHOWN;
-    throw new Error(
-      `Cannot look up ${subject}: EMR lists an instance ${noun} only by its cluster, and ` +
-        `${clusterProperty} ${value} is not known as a cluster id (j-...) during import. If the ` +
-        `cluster is in this stack, import it in the same run (--resource ` +
-        `${commandHole('clusterLogicalId')}=${commandHole('clusterId')}). Otherwise write the ` +
-        `cluster's id as ${clusterProperty} in the template and re-run; the reference can go back ` +
-        `after the import.`
-    );
+    throw unknownParentError(input, {
+      noun: 'cluster',
+      property: clusterProperty,
+      shape: 'a cluster id (j-...)',
+    });
   }
   const live = await part.read(id);
   if (live === RESOURCE_NOT_FOUND) return null;

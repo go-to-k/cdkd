@@ -8,6 +8,8 @@ import {
 import { getLogger } from '../../utils/logger.js';
 import { ProvisioningError } from '../../utils/error-handler.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { unknownParentError } from '../import-helpers.js';
+import { isRedactedRecordedValue } from '../redacted-delete-address.js';
 import { assertRegionMatch, type DeleteContext } from '../region-check.js';
 import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import {
@@ -407,7 +409,25 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
     if (input.resourceType !== TYPE || !input.knownPhysicalId) return null;
     const listenerArn = input.properties['ListenerArn'];
     const wanted = readCertificateArns(input.properties['Certificates']);
-    if (typeof listenerArn !== 'string' || listenerArn === '' || !wanted?.length) return null;
+    if (
+      typeof listenerArn !== 'string' ||
+      listenerArn === '' ||
+      isRedactedRecordedValue(listenerArn)
+    ) {
+      throw unknownParentError(input, {
+        noun: 'listener',
+        property: 'ListenerArn',
+        shape: 'a listener ARN',
+      });
+    }
+    if (wanted === undefined || wanted.some(isRedactedRecordedValue)) {
+      throw unknownParentError(input, {
+        noun: 'certificate',
+        property: 'Certificates',
+        shape: 'a list of certificate ARNs',
+      });
+    }
+    if (wanted.length === 0) return null;
     const live = await this.readListenerCertificates(listenerArn);
     if (live === undefined || !wanted.every((arn) => live.has(arn))) return null;
     return { physicalId: input.knownPhysicalId, attributes: {} };

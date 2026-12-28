@@ -46,6 +46,8 @@ export interface ImportRow {
   provisionedBy?: 'sdk' | 'cc-api';
   /** Display only: the record and the resource mapping keep `physicalId`. */
   physicalIdShown?: string;
+  /** The id was given as one that reads a secret. */
+  idFromSecret?: true;
   note?: string;
   /**
    * Left out of --record-resource-mapping: --resource-mapping refuses a logical id the synthesized
@@ -68,6 +70,8 @@ export interface ImportTask {
   providerRegistry: ProviderRegistry;
   override: string | undefined;
   overrides: Map<string, string>;
+  /** The resources this run has imported so far, by logical id. */
+  imported?: ReadonlyMap<string, ImportRow>;
   overrideFromCloudFormation?: boolean;
   siblings?: SiblingLookup;
   cloudFormationDeployedProperties?: Record<string, unknown> | undefined;

@@ -282,67 +282,72 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
 
   const routeConditions = await parameterIndependentVerdicts(stateTemplate, targetRegion);
   const collectRows = (): Promise<ImportRow[]> =>
-    dispatchInRefOrder(dispatchResources, overrides, async ({ logicalId, resource }, refValues) => {
-      if (selectiveMode && !overrides.has(logicalId)) {
-        return {
-          logicalId,
-          resourceType: resource.Type,
-          outcome: 'skipped-out-of-scope',
-          reason: 'not in --resource / --resource-mapping (use --auto to include)',
-        };
-      }
+    dispatchInRefOrder(
+      dispatchResources,
+      overrides,
+      async ({ logicalId, resource }, refValues, imported) => {
+        if (selectiveMode && !overrides.has(logicalId)) {
+          return {
+            logicalId,
+            resourceType: resource.Type,
+            outcome: 'skipped-out-of-scope',
+            reason: 'not in --resource / --resource-mapping (use --auto to include)',
+          };
+        }
 
-      // NestedStackProvider has no import(): adopt nested rows here with the synthesized ARN, or
-      // Ref to them mis-resolves.
-      if (
-        resource.Type === NESTED_STACK_RESOURCE_TYPE &&
-        migrationTree &&
-        migrationTree.nested.has(logicalId) &&
-        accountIdForNestedSynth
-      ) {
-        return {
-          logicalId,
-          resourceType: resource.Type,
-          outcome: 'imported',
-          physicalId: synthesizeNestedStackArn(
-            targetRegion,
-            accountIdForNestedSynth,
-            stackInfo.stackName,
-            logicalId
-          ),
-        };
-      }
+        // NestedStackProvider has no import(): adopt nested rows here with the synthesized ARN, or
+        // Ref to them mis-resolves.
+        if (
+          resource.Type === NESTED_STACK_RESOURCE_TYPE &&
+          migrationTree &&
+          migrationTree.nested.has(logicalId) &&
+          accountIdForNestedSynth
+        ) {
+          return {
+            logicalId,
+            resourceType: resource.Type,
+            outcome: 'imported',
+            physicalId: synthesizeNestedStackArn(
+              targetRegion,
+              accountIdForNestedSynth,
+              stackInfo.stackName,
+              logicalId
+            ),
+          };
+        }
 
-      const row = await importOne({
-        logicalId,
-        resource,
-        stackName: stackInfo.stackName,
-        region: targetRegion,
-        providerRegistry,
-        override: overrides.get(logicalId),
-        overrides: refValues,
-        overrideFromCloudFormation: !userOverrideIds.has(logicalId),
-        siblings: (id) => {
-          const entry = dispatchResources.find((r) => r.logicalId === id);
-          const physicalId = refValues.get(id);
-          // A sibling still to be looked up can get another id than its old record has.
-          if (physicalId === undefined) {
-            return entry !== undefined && !selectiveMode
-              ? undefined
-              : existingState?.resources?.[id];
-          }
-          return entry && { resourceType: entry.resource.Type, physicalId };
-        },
-        ...(deployedTemplate !== undefined && {
-          cloudFormationDeployedProperties: deployedPropertiesOf(deployedTemplate, logicalId),
-        }),
-        overrideReadsSecret: deployedOnlyResource.get(logicalId)?.idFromSecret === true,
-        conditions: routeConditions,
-        previous: existingState?.resources?.[logicalId],
-      });
-      const removed = deployedOnlyResource.get(logicalId);
-      return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;
-    });
+        const row = await importOne({
+          logicalId,
+          resource,
+          stackName: stackInfo.stackName,
+          region: targetRegion,
+          providerRegistry,
+          override: overrides.get(logicalId),
+          overrides: refValues,
+          imported,
+          overrideFromCloudFormation: !userOverrideIds.has(logicalId),
+          siblings: (id) => {
+            const entry = dispatchResources.find((r) => r.logicalId === id);
+            const physicalId = refValues.get(id);
+            // A sibling still to be looked up can get another id than its old record has.
+            if (physicalId === undefined) {
+              return entry !== undefined && !selectiveMode
+                ? undefined
+                : existingState?.resources?.[id];
+            }
+            return entry && { resourceType: entry.resource.Type, physicalId };
+          },
+          ...(deployedTemplate !== undefined && {
+            cloudFormationDeployedProperties: deployedPropertiesOf(deployedTemplate, logicalId),
+          }),
+          overrideReadsSecret: deployedOnlyResource.get(logicalId)?.idFromSecret === true,
+          conditions: routeConditions,
+          previous: existingState?.resources?.[logicalId],
+        });
+        const removed = deployedOnlyResource.get(logicalId);
+        return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;
+      }
+    );
   await refuseImportPropertyViolations(
     dispatchResources.filter((r) => !selectiveMode || overrides.has(r.logicalId)),
     undefined,
