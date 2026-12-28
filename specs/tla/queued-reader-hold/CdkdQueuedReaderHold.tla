@@ -37,7 +37,8 @@
                       without a delete (replay-moved-id-cleanup.ts
                       `queue.deleted`).
      FreshCheck       main's full reader check, run again now, plus the
-                      resources the replay left live that read it: a kept C
+                      resources the replay left live and the moved-off copies
+                      the cleanup did not delete that read it: a kept C
                       that reads X's new copy still holds it (`keptCreatesOf`).
      RecheckHolder    a record of the stack, of any type, that took the copy's
                       physical id keeps it (replay-kept-release.ts
