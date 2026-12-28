@@ -33,7 +33,7 @@ export interface NestedCleanupRows {
   readonly dependenciesOf: (logicalId: string) => readonly string[];
 }
 
-/** A nested stack's cleanup takes its row's place; own nodes none waits for come after them all. */
+/** A nested stack's cleanup takes its row's place; own nodes wait for every nested one they can. */
 export function cleanupDeleteOrder(
   nodes: readonly CleanupOrderNode[],
   removalOrder: ReadonlyMap<string, ReadonlySet<string>> = new Map(),
@@ -76,7 +76,7 @@ export function cleanupDeleteOrder(
       }
     }
   }
-  if (nestedRows !== undefined) {
+  if (nestedRows !== undefined && nestedRows.rows.length > 0) {
     // Before the edges inferred below, which yield to a recorded dependency.
     existing.push(...placeNestedRows(strong, nodes, nestedRows));
   }
@@ -124,10 +124,11 @@ export function cleanupDeleteOrder(
     for (const id of cycle) for (const other of cycle) waitsFor.get(id)!.delete(other);
   }
   addWeakCarriedOrder(nodes, waitsFor);
-  const nested = (nestedRows?.rows ?? []).map(nestedNodeId);
-  const first = reachedFrom(waitsFor, nested);
-  for (const node of nodes) {
-    if (!first.has(node.id)) for (const id of nested) waitsFor.get(node.id)!.add(id);
+  // A nested stack can hold an old user no current dependency names. No cycle: only a node the
+  // nested one does not wait for gets the edge.
+  for (const nested of (nestedRows?.rows ?? []).map(nestedNodeId)) {
+    const first = reachedFrom(waitsFor, [nested]);
+    for (const node of nodes) if (!first.has(node.id)) waitsFor.get(node.id)!.add(nested);
   }
   return waitsFor;
 }
@@ -161,20 +162,27 @@ function placeNestedRows(
     (id) => byId.get(id)?.dependencies ?? dependenciesOf(id),
     (id) => isRow.has(id) || own.has(id)
   );
-  const add = (after: string, before: string): void => {
-    if (reachedFrom(waitsFor, [before]).has(after)) return;
-    waitsFor.get(after)!.add(before);
-    added.push({ before, after });
-  };
+  const wanted: ImplicitDeleteEdge[] = [];
   for (const row of rows) waitsFor.set(nestedNodeId(row), new Set());
   for (const [user, dependencies] of nearest) {
     const node = byId.get(user);
     const before = node?.id ?? nestedNodeId(user);
     for (const dep of dependencies) {
       if (dep === node?.logicalId) continue;
-      if (isRow.has(dep)) add(nestedNodeId(dep), before);
-      else if (node === undefined) for (const id of own.get(dep)!) add(id, before);
+      for (const after of isRow.has(dep) ? [nestedNodeId(dep)] : own.get(dep)!) {
+        // The delete phase already ordered two removals.
+        if (byId.get(after)?.kind === 'removal' && node?.kind === 'removal') continue;
+        wanted.push({ before, after });
+      }
     }
+  }
+  // An earlier deploy's copy may follow an older template: its edges yield to the others.
+  const ofCarried = ({ before, after }: ImplicitDeleteEdge): boolean =>
+    byId.get(before)?.kind === 'carried' || byId.get(after)?.kind === 'carried';
+  for (const edge of [...wanted.filter((e) => !ofCarried(e)), ...wanted.filter(ofCarried)]) {
+    if (reachedFrom(waitsFor, [edge.before]).has(edge.after)) continue;
+    waitsFor.get(edge.after)!.add(edge.before);
+    added.push(edge);
   }
   return added;
 }

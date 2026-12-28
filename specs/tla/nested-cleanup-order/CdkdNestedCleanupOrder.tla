@@ -30,7 +30,9 @@
 (*     stack's own deletes (main before #9633). "place": a nested cleanup  *)
 (*     waits for what depended on its row, what the row depended on waits  *)
 (*     for it, and an own resource no nested cleanup waits for goes after  *)
-(*     every nested cleanup.                                               *)
+(*     every nested cleanup. The code lets the other own resources wait    *)
+(*     for unrelated nested cleanups too, where that makes no cycle (unit  *)
+(*     test). That only delays a delete, so it is left out here.           *)
 (***************************************************************************)
 EXTENDS Naturals
 

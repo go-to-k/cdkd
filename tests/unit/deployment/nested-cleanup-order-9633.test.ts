@@ -51,7 +51,8 @@ const KINDS = ['deferred', 'carried', 'removal'] as const;
 
 /** Deterministic, so a failing seed replays. */
 function random(seed: number): () => number {
-  let x = seed + 1;
+  // A small seed would make the first value close to 0 every time.
+  let x = seed * 1_000_003;
   return () => {
     x = (Math.imul(x, 48271) >>> 0) % 2147483647;
     return x / 2147483647;
@@ -72,9 +73,11 @@ function reaches(edges: ReadonlyMap<string, ReadonlySet<string>>, from: string):
 describe('nested stack rows in the delete order, over generated templates', () => {
   it('orders every dependency through a row, waits for unrelated ones, and never makes a cycle', () => {
     let through = 0;
+    let largest = 0;
     for (let seed = 1; seed <= 400; seed++) {
       const next = random(seed);
       const size = 3 + Math.floor(next() * 6);
+      largest = Math.max(largest, size);
       // An entry depends only on earlier ones, as an acyclic template does.
       const entries = Array.from({ length: size }, (_, i) => ({
         id: `L${i}`,
@@ -114,14 +117,45 @@ describe('nested stack rows in the delete order, over generated templates', () =
       for (const node of nodes) {
         for (const row of rows.keys()) {
           const id = nestedNodeId(row);
-          const usedByNested = [...rows.keys()].some((r) =>
-            reaches(order, nestedNodeId(r)).has(node.id)
-          );
-          if (!usedByNested) expect(reaches(order, node.id).has(id), `seed ${seed}`).toBe(true);
+          // Either way round, never unordered: the nested stack may hold an old user no
+          // dependency names.
+          expect(
+            reaches(order, node.id).has(id) !== reaches(order, id).has(node.id),
+            `seed ${seed}`
+          ).toBe(true);
         }
       }
     }
     expect(through).toBeGreaterThan(200);
+    expect(largest).toBe(8);
+  });
+
+  const own = (
+    id: string,
+    kind: CleanupOrderNode['kind'],
+    dependencies: string[]
+  ): CleanupOrderNode => ({ id, kind, logicalId: id, resourceType: 'T', dependencies });
+
+  it('keeps an order between own resources that goes through an idle one', () => {
+    const template: Record<string, string[]> = { Rule: ['Relay'], Relay: ['Q'], Q: ['Row'] };
+    const order = cleanupDeleteOrder(
+      [own('Rule', 'deferred', ['Relay']), own('Q', 'removal', ['Row'])],
+      undefined,
+      { rows: ['Row'], dependenciesOf: (id) => template[id] ?? [] }
+    );
+    expect(reaches(order, nestedNodeId('Row'))).toEqual(new Set(['Q', 'Rule']));
+  });
+
+  it("follows the last template before an earlier deploy's copy", () => {
+    const template: Record<string, string[]> = { Rule: ['Row'], Row: ['Q'] };
+    const nodes = [own('Rule', 'deferred', ['Row']), own('Q', 'carried', ['Rule'])];
+    for (const list of [nodes, [...nodes].reverse()]) {
+      const order = cleanupDeleteOrder(list, undefined, {
+        rows: ['Row'],
+        dependenciesOf: (id) => template[id] ?? [],
+      });
+      expect(reaches(order, nestedNodeId('Row')).has('Rule')).toBe(true);
+    }
   });
 
   it('breaks a cycle that records of two template generations make', () => {
@@ -280,12 +314,13 @@ describe('the queue', () => {
       running--;
     };
     const ran: string[] = [];
-    for (const name of ['R~A~1', 'R~A~2', 'R~A~3', 'R~B~1', 'R~B~2', 'R~B~3', 'R~A', 'R~B']) {
+    for (const name of ['R~A~1', 'R~A~2', 'R~A~3', 'R~B~1', 'R~B~2', 'R~B~3', 'R~C~1', 'R~A', 'R~B', 'R~C']) {
       queue.enqueue({
         stackName: name,
         run: async ({ below }) => {
           await Promise.all(below!.rows.map((row) => below!.run(row)));
-          if (below!.rows.length === 0) await work();
+          // A pass that waited for its nested stacks goes on with its own deletes.
+          await work();
           ran.push(name);
           return { updatePartial: 0 };
         },
@@ -294,7 +329,7 @@ describe('the queue', () => {
       });
     }
     await queue.runAll({ interrupted: () => false }, { info: vi.fn(), warn: vi.fn() }, limit);
-    expect(ran).toHaveLength(8);
+    expect(ran).toHaveLength(10);
     expect(most).toBe(limit);
   });
 

@@ -134,7 +134,8 @@ export class NestedCleanupQueue {
       }
       return rows;
     };
-    // `limit` counts over every drain; a pass that waits for its nested stacks' passes is left out.
+    // `limit` counts over every drain. A pass gives its slot up while its nested stacks' passes run,
+    // and takes one again before it goes on.
     let active = 0;
     let wake: () => void = () => {};
     let woken = new Promise<void>((resolve) => (wake = resolve));
@@ -146,12 +147,23 @@ export class NestedCleanupQueue {
     };
     const belowOf = (stackName: string, counted: boolean): CleanupsBelow => {
       let draining = 0;
+      let holdsSlot = counted;
       const drainBelow = async (inScope: (name: string) => boolean): Promise<void> => {
-        if (draining++ === 0 && counted) adjustActive(-1);
+        draining++;
+        if (holdsSlot) {
+          holdsSlot = false;
+          adjustActive(-1);
+        }
         try {
           await inThisScope(() => drain(inScope));
         } finally {
-          if (--draining === 0 && counted) adjustActive(1);
+          draining--;
+          while (counted && !holdsSlot && draining === 0) {
+            if (active < limit) {
+              holdsSlot = true;
+              adjustActive(1);
+            } else await woken;
+          }
         }
       };
       return {
