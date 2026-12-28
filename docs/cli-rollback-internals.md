@@ -261,6 +261,16 @@ re-created resource has to be reverted after it; if that revert fails, the
 rollback warns that the reader may still name the deleted resource, and a
 re-run or `cdkd deploy` moves it on.
 
+A create-first reversal whose new resource cannot be listed for a later delete
+(an IAM inline policy, or a custom resource whose delete needs a NoEcho value)
+cannot keep it either. Such a reversal re-creates the old resource after every
+reader that does not need it, so a failed reader refuses it the same way. A
+reader that does need it runs between the re-create and the new resource's
+delete; if that reader fails, the delete still runs, and the same warning
+names the reader. The warning also follows any reversal when a reader in an
+older journal segment fails after a newer segment's reversal deleted the new
+resource.
+
 Such a replacement counts even when the new resource got the SAME physical id
 as the old one (a fixed name): the id cannot tell the two apart, but an
 in-place revert could not undo the create-only change that forced the

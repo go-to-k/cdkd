@@ -9,47 +9,59 @@ import { canRecordSuperseded } from '../superseded-resources.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { rerunRollbackPhrase, shownLogicalId } from './messages.js';
 import type { ReplayOpScope } from './replay-scope.js';
-import type { CompletedOperation, RollbackExecutorContext } from './types.js';
+import type { RollbackExecutorContext } from './types.js';
 
-/** Per state bag: the logical ids whose new copy a delete-first reversal deleted in this process. */
-const deletedFirst = new WeakMap<Record<string, ResourceState>, Set<string>>();
+/** How a reversal deleted its new copy: before or after re-creating the old one, or re-adopting it. */
+export type DeletedCopyWhen = 'first' | 'after' | 'readopt';
 
-export function noteDeletedFirstCopy(
+/** Per state bag: the logical ids whose new copy a reversal deleted in this process. */
+const deletedCopies = new WeakMap<Record<string, ResourceState>, Map<string, DeletedCopyWhen>>();
+
+export function noteDeletedCopy(
   stateResources: Record<string, ResourceState>,
-  logicalId: string
+  logicalId: string,
+  when: DeletedCopyWhen
 ): void {
-  const ids = deletedFirst.get(stateResources) ?? new Set<string>();
-  ids.add(logicalId);
-  deletedFirst.set(stateResources, ids);
+  const ids = deletedCopies.get(stateResources) ?? new Map<string, DeletedCopyWhen>();
+  ids.set(logicalId, when);
+  deletedCopies.set(stateResources, ids);
 }
 
 /**
- * A reader whose revert runs after a delete-first reversal it depends on cannot run first (its old
- * configuration names the re-created copy), so when it fails it is left naming the deleted copy.
+ * A reader whose revert runs after a reversal it depends on (its old configuration names the
+ * re-created copy, or another segment holds it) is left naming the deleted copy when it fails.
  */
-export function warnReaderOfDeletedFirstCopy(
-  op: CompletedOperation,
+export function warnReaderOfDeletedCopy(
+  readerId: string,
   stateResources: Record<string, ResourceState>,
   logger: Pick<Logger, 'warn'>,
   ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack'>,
   stackName: string
 ): void {
-  const ids = deletedFirst.get(stateResources);
-  const record = Object.hasOwn(stateResources, op.logicalId)
-    ? stateResources[op.logicalId]
-    : undefined;
+  const ids = deletedCopies.get(stateResources);
+  const record = Object.hasOwn(stateResources, readerId) ? stateResources[readerId] : undefined;
   if (ids === undefined || !Array.isArray(record?.dependencies)) return;
   const named = record.dependencies
-    .filter((id): id is string => typeof id === 'string' && id !== op.logicalId && ids.has(id))
+    .filter((id): id is string => typeof id === 'string' && id !== readerId && ids.has(id))
     .sort();
   if (named.length === 0) return;
   const one = named.length === 1;
+  const old = `the old ${one ? 'one' : 'ones'}`;
+  const kinds = new Set(named.map((id) => ids.get(id)));
+  const how =
+    kinds.size > 1
+      ? 'when it reversed their replacements'
+      : kinds.has('first')
+        ? `to re-create ${old}`
+        : kinds.has('readopt')
+          ? `when it re-adopted ${old}`
+          : `when it re-created ${old}`;
   const deploy =
     ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
       ? 'a deploy of the top-level stack'
       : proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`');
   logger.warn(
-    safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} may still name ${one ? 'a copy' : 'copies'} of ${named.map(shownLogicalId).join(', ')} that no longer ${one ? 'exists' : 'exist'}: this rollback deleted the new ${one ? 'one' : 'ones'} to re-create the old ${one ? 'one' : 'ones'}. ` +
+    safeMsg`  Rollback: ${shownLogicalId(readerId)} may still name ${one ? 'a copy' : 'copies'} of ${named.map(shownLogicalId).join(', ')} that no longer ${one ? 'exists' : 'exist'}: this rollback deleted the new ${one ? 'one' : 'ones'} ${how}. ` +
       safeMsg`Re-running ${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} retries its revert, or ${deploy} re-converges it.`
   );
 }

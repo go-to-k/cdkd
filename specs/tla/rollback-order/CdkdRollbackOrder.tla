@@ -41,6 +41,10 @@
                   reversed by re-creating the old copy, then deleting the new
                   one -- a "renamed" reversal (plan.ts#renamedReverseReplacement), which the replay
                   may split into two steps (replay-completed.ts#replayRollbackUnbound)
+       "cfGoneU"  as "cfGone", for a new copy no `supersededResources` entry can list
+                  (`canRecordSuperseded`: a custom resource
+                  holding a NoEcho value, an IAM inline policy): its split
+                  delete cannot keep the new copy for a reader left on it
        "cfKeepGone"  as "cfKeep", but the old copy is gone by the rollback
                   (deleted out of band): the replay reads AWS
                   (replay-reverse-replacement.ts#replayReverseReplacement) and re-creates it
@@ -192,6 +196,16 @@
    (delete-first-readers.ts#refuseRemovingFailedReadersCopy) and orders it
    after each dependent's step moving off its new copy (replay-order.ts#orderReplaySteps),
    unless that step's write needs the re-create.
+   FOUND, FIXED by #9531 (Fix9531; O3-9531.cfg lets "cfGoneU" in and checks
+   NoStrandedReader, with a fix-off copy O3-9531-prefix.cfg): the split re-create
+   of a "cfGoneU" reversal kept its base place ahead of a dependent's in-place
+   revert that does not need it, so a failure of that revert came after the
+   re-create's refusal check, and the delete step, which cannot keep the new
+   copy, deleted it under the reader.  The fix orders the re-create after each
+   such step (replay-order.ts#orderReplaySteps), so the failure holds it
+   (delete-first-readers.ts#refuseRemovingFailedReadersCopy); a reader whose write
+   needs the re-create still runs in between, and is warned of
+   (delete-first-readers.ts#warnReaderOfDeletedCopy).
    With OutsideFail the replay also goes on past a failure, as the code does:
    a grant refusal fails the write, and a delete whose new copy a held or kept
    copy still reads keeps it (a split one) or is refused (the rest), so the
@@ -241,10 +255,10 @@ CONSTANTS N, Kinds, EdgeKinds, Implicit, InUseRefusal, Fix6423, Fix7377, Fix7537
 
 Res == 1..N
 Pairs == {p \in Res \X Res : p[2] < p[1]}
-CF == {"cfKeep", "cfGone", "cfKeepGone", "tcGone", "tcKeepGone"}
+CF == {"cfKeep", "cfGone", "cfGoneU", "cfKeepGone", "tcGone", "tcKeepGone"}
 \* Replaced under a new physical id: a Ref to it changes value.
 NewId == CF \cup {"pdf"}
-Writes == {"inplace", "cfGone", "cfKeepGone", "tcGone", "tcKeepGone", "df", "pdf"}
+Writes == {"inplace", "cfGone", "cfGoneU", "cfKeepGone", "tcGone", "tcKeepGone", "df", "pdf"}
 
 VARIABLES kind, edge, needs, phase, done, live, acts, pc, refused, unrun, kept, dangling
 vars == <<kind, edge, needs, phase, done, live, acts, pc, refused, unrun, kept, dangling>>
@@ -261,6 +275,10 @@ Fix9465 == TRUE
 Fix9465Off == FALSE
 Fix9465Order == TRUE
 Fix9465OrderOff == FALSE
+\* #9531 fix: the split re-create of a reversal whose new copy no entry can list runs after each
+\* dependent's step moving off that copy.
+Fix9531 == TRUE
+Fix9531Off == FALSE
 
 \* ---------------------------------------------------------------- helpers
 SetOf(s) == {s[i] : i \in DOMAIN s}
@@ -331,7 +349,7 @@ WallReach(S, r) == IF Fix7377 THEN OpReach(S, r) ELSE RevRefs(r)
 JournaledDF(r) == kind[r] = "df" \/ (kind[r] = "pdf" /\ Fix8001)
 \* renamedReverseReplacement (plan.ts#renamedReverseReplacement): no oldDeletedBeforeCreate, a
 \* different old id (read by the plan before #7556, which ran a deferred op as one step).
-Renamed == {r \in Res : kind[r] \in {"cfGone", "tcGone"} \/ (kind[r] = "pdf" /\ ~Fix8001)}
+Renamed == {r \in Res : kind[r] \in {"cfGone", "cfGoneU", "tcGone"} \/ (kind[r] = "pdf" /\ ~Fix8001)}
 
 \* ------------------------------------- orderDeleteFirstAfterDependencies
 \* plan at f51e8739d: latest-first, each delete-first reversal to just after its
@@ -458,7 +476,7 @@ RunActs(r) ==
   CASE kind[r] = "inplace" -> <<Act("revert", r)>>
     [] kind[r] = "cfKeep"  -> <<Act("readopt", r)>>
     [] kind[r] \in {"cfKeepGone", "tcKeepGone"} -> <<Act("survivor", r)>>
-    [] kind[r] \in {"cfGone", "tcGone"} -> <<Act("recreateOld", r), Act("delNew", r)>>
+    [] kind[r] \in {"cfGone", "cfGoneU", "tcGone"} -> <<Act("recreateOld", r), Act("delNew", r)>>
     [] kind[r] = "df"      -> <<Act("dfReverse", r)>>
     [] kind[r] = "pdf"     -> IF Fix8001 THEN <<Act("dfReverse", r)>>
                               ELSE <<Act("recreateOld", r), Act("delNew", r)>>
@@ -521,7 +539,7 @@ UParts(r) ==
     [] Deferred(r) /\ Fix8632 -> <<"survivorAhead", "survivorDel">>
     [] kind[r] = "cfKeep"  -> <<"readopt">>
     [] kind[r] \in {"cfKeepGone", "tcKeepGone"} -> <<"survivor">>
-    [] kind[r] = "cfGone"  -> <<"recreateOld", "delNew">>
+    [] kind[r] \in {"cfGone", "cfGoneU"} -> <<"recreateOld", "delNew">>
     [] kind[r] = "tcGone"  -> IF Fix8674 THEN <<"recreateOld", "delNew">> ELSE <<"recreateDel">>
     [] kind[r] = "df"      -> <<"dfReverse">>
     [] kind[r] = "pdf"     -> IF Fix8001 THEN <<"dfReverse">> ELSE <<"recreateOld", "delNew">>
@@ -534,6 +552,8 @@ UNodes == UNodesOf(Rev(OtherOps) \o Levels(CreateOps))
 IsWrite(a) == a.a \in {"revert", "recreateOld", "dfReverse", "survivorAhead", "recreateDel"}  \* also restores old
 IsLeaveNew(a) == a.a \in {"revert", "readopt", "delNew", "dfReverse", "delete", "survivor", "survivorDel", "recreateDel"}
 IsDelete(a) == a.a \in {"readopt", "delNew", "delete", "survivor", "survivorDel"}
+\* A step past which no later step of its op can keep the new copy (replay-order.ts `early`).
+IsEarly(a) == a.a = "dfReverse" \/ (a.a = "recreateOld" /\ kind[a.r] = "cfGoneU")
 \* The old-record walk: an op's old record, a non-op's current one; members
 \* are the ops with a restoring node (replay-order.ts step 3).
 UOldDepsF == [x \in Res |-> IF x \in SetOf(done) THEN PrevDeps(x) ELSE CurDeps(x)]
@@ -552,14 +572,15 @@ UEdges(ns) ==
                   /\ IsDelete(ns[q[1]]) /\ IsLeaveNew(ns[q[2]])
                   /\ ns[q[2]].r # ns[q[1]].r
                   /\ ns[q[1]].r \in Nearest(ns[q[2]].r, CurDepsF, SetOf(done))}}
-      \* A delete-first reversal after each dependent's copy delete (#9393, the `early` nodes).
+      \* An early node after each dependent's copy delete (#9393).
       T3 == {q \in (1..K) \X (1..K) :
-               /\ (IsDelete(ns[q[1]]) \/ ns[q[1]].a = "dfReverse") /\ ns[q[2]].a = "dfReverse"
+               /\ (IsDelete(ns[q[1]]) \/ ns[q[1]].a = "dfReverse") /\ IsEarly(ns[q[2]])
                /\ ns[q[2]].r # ns[q[1]].r
                /\ ns[q[2]].r \in Nearest(ns[q[1]].r, CurDepsF, SetOf(done))}
-      \* #9465: ... then after each dependent's step moving off its new copy, a revert too.
+      \* #9465, #9531: ... then after each dependent's step moving off its new copy, a revert too.
       T4 == {q \in (1..K) \X (1..K) :
-               /\ Fix9465Order /\ IsLeaveNew(ns[q[1]]) /\ ns[q[2]].a = "dfReverse"
+               /\ IsLeaveNew(ns[q[1]]) /\ IsEarly(ns[q[2]])
+               /\ IF ns[q[2]].a = "dfReverse" THEN Fix9465Order ELSE Fix9531
                /\ ns[q[2]].r # ns[q[1]].r
                /\ ns[q[2]].r \in Nearest(ns[q[1]].r, CurDepsF, SetOf(done))}
   IN <<Intrinsic, T1, T2, T3, T4>>
@@ -691,11 +712,14 @@ Counted(a) == IF a.a = "dfReverse" /\ ~Fix9465 THEN {x \in Res : kind[x] # "inpl
 \* A delete of a new copy that a copy left on it (not run, or kept) still reads.
 \* Since #9465 a delete-first reversal refuses on ANY such reader
 \* (delete-first-readers.ts#refuseRemovingFailedReadersCopy).
+\* A "cfGoneU" re-create refuses on any such reader, as its delete step cannot keep the copy.
 KeptBy(a) ==
-  /\ a.a \in Deletes
-  /\ LET rs == Readers(a.r, live) \cap Counted(a) IN
-     IF a.a = "dfReverse" /\ Fix9465 THEN rs \cap (unrun \cup kept) # {}
-     ELSE rs # {} /\ rs \subseteq unrun \cup kept
+  \/ /\ a.a \in Deletes /\ ~(a.a = "delNew" /\ kind[a.r] = "cfGoneU")
+     /\ LET rs == Readers(a.r, live) \cap Counted(a) IN
+        IF a.a = "dfReverse" /\ Fix9465 THEN rs \cap (unrun \cup kept) # {}
+        ELSE rs # {} /\ rs \subseteq unrun \cup kept
+  \/ /\ a.a = "recreateOld" /\ kind[a.r] = "cfGoneU"
+     /\ Readers(a.r, live) \cap (unrun \cup kept) # {}
 \* OutsideFail: steps the code takes in place of Step's.
 Around(a) ==
   /\ OutsideFail
@@ -790,19 +814,21 @@ Restored == (phase = "end" /\ refused = NoAct /\ unrun = {} /\ kept = {})
               => \A r \in Res : live[r] = Pre(r)
 \* #9401: no write names a replaced resource's old copy while it is gone.
 NoDanglingWrite == ~dangling
-\* #9465: no reader left on its new copy (its step did not run) names a delete-first
-\* reversal's deleted new copy -- unless the plan must run the reader after that reversal
-\* (its write needs the re-create; accepted: delete-first-readers.ts#warnReaderOfDeletedFirstCopy).
+\* #9465, #9531: no reader left on its new copy (its step did not run) names the deleted
+\* new copy of a reversal that cannot keep it (delete-first, or "cfGoneU") -- unless the plan
+\* must run the reader after that reversal's early step (its write needs the re-create;
+\* accepted: delete-first-readers.ts#warnReaderOfDeletedCopy).
 NodeAt(a) == CHOOSE i \in 1..Len(UNodes) : UNodes[i] = a
-\* x's steps run after r's delete-first reversal only where the plan's edges force them there.
+EarlyAct(r) == IF JournaledDF(r) THEN Act("dfReverse", r) ELSE Act("recreateOld", r)
+\* x's steps run after r's early step only where the plan's edges force them there.
 ForcedAfter(x, r) ==
   \E i \in 1..Len(UNodes) :
-    UNodes[i].r = x /\ Reaches(UGraph, NodeAt(Act("dfReverse", r)), i, Len(UNodes))
+    UNodes[i].r = x /\ Reaches(UGraph, NodeAt(EarlyAct(r)), i, Len(UNodes))
 NoStrandedReader ==
   (phase = "end" /\ refused = NoAct /\ Fix7556) =>
     \A x, r \in Res :
       ~(/\ x \in unrun /\ "new" \in live[x] /\ r \in RefNew(x)
-        /\ JournaledDF(r) /\ r \notin unrun /\ "new" \notin live[r]
+        /\ (JournaledDF(r) \/ kind[r] = "cfGoneU") /\ r \notin unrun /\ "new" \notin live[r]
         /\ ~ForcedAfter(x, r))
 \* ... and every op whose steps all ran ends at its pre-deploy state.
 RestoredOutsideUnrun ==
