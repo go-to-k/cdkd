@@ -108,6 +108,7 @@ import {
 } from '../provisioning/providers/create-token-ledger.js';
 import {
   childFailedOpLeftWarning,
+  childRecreateStamp,
   dropHandledChildFailedOps,
   nestedChildFailedOps,
   rolledBackOnItsOwnHint,
@@ -811,6 +812,7 @@ async function revertNestedChildScoped(args: {
     // One run's moves and re-create evidence, shared newest-first as the stack's own replay does
     // (#9435).
     const revisionMoves: RevisionMoves = run.childMoves?.get(childStackName) ?? new Map();
+    const stampTarget = { backend: ctx.stateBackend, stackName: childStackName, region, logger };
     run.childMoves?.set(childStackName, revisionMoves);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
@@ -847,6 +849,7 @@ async function revertNestedChildScoped(args: {
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
+                    recordRecreate: childRecreateStamp(stampTarget, segment, failedOps.entries),
                     ...segmentCleanupOptions(
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,

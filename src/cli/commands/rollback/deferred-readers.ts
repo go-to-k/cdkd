@@ -26,9 +26,19 @@ import {
   type RevisionMoves,
 } from '../../../deployment/rollback-executor/revision-readers.js';
 import { backendErrorText } from './render.js';
+import {
+  journalRecreateStamp,
+  sameJournalSegment,
+  type RecordRecreate,
+  type RecreateStampTarget,
+} from '../../../deployment/rollback-executor/recreate-stamp.js';
 
 export interface FailedOpsJournal {
-  segment: { failedOperations?: FailedOperation[] | undefined };
+  segment: {
+    failedOperations?: FailedOperation[] | undefined;
+    timestamp?: number | undefined;
+    runId?: string | undefined;
+  };
   writable: () => boolean;
   set: (ops: FailedOperation[]) => Promise<void>;
   logger: Pick<ConsoleLogger, 'warn'>;
@@ -55,6 +65,14 @@ export async function stripFailedOpsJournal(
       safeMsg`Failed to strip replayed failed-ops from the journal: ${backendErrorText(stripError, journal.stackName, journal.region)}`
     );
   }
+}
+
+/** Stamps a re-create on the segment this journal rewrites. */
+export function stampRecreates(
+  journal: FailedOpsJournal,
+  backend: RecreateStampTarget['backend']
+): RecordRecreate {
+  return journalRecreateStamp({ ...journal, backend }, sameJournalSegment(journal.segment));
 }
 
 export function remainingAfterFailedReplay(

@@ -70,7 +70,7 @@ export interface ReplacedDeletedScope {
   resolver: ReplayResolvers;
   options: Pick<
     ReplayFailedOperationsOptions,
-    'forDestroy' | 'isInterrupted' | 'afterOp' | 'revisionMoves' | 'listedCopies'
+    'forDestroy' | 'isInterrupted' | 'afterOp' | 'revisionMoves' | 'listedCopies' | 'recordRecreate'
   >;
   /**
    * NewCopyVerdict: `none` = no orphan, or deleted/gone; `pending` = delete failed or kept for a
@@ -264,6 +264,10 @@ export async function recreateFailedReplacedDeleted(
     }
     throw createError;
   }
+  const stamped =
+    cause === 'replacement' &&
+    createResult.physicalId === op.physicalId &&
+    (await s.options.recordRecreate?.(op, createResult.physicalId)) === true;
   const createDeclaredNoEcho = recordNoEchoAttributeValues(
     createResult,
     secrets,
@@ -355,11 +359,11 @@ export async function recreateFailedReplacedDeleted(
   }
   // Must run before the save that follows, so readers move onto the re-created id.
   noteRecreatedOldMove(s);
-  // A re-run cannot tell a copy restored under its old id from the deleted one.
+  // Under its old id, only the journal's stamp tells a re-run the copy is restored.
   noteRecreatedRecord(
     ctx.deleteMarks,
     op.logicalId,
-    createResult.physicalId !== op.physicalId ? { op, result: s.result } : undefined
+    createResult.physicalId !== op.physicalId || stamped ? { op, result: s.result } : undefined
   );
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await s.options.afterOp?.(op.logicalId);

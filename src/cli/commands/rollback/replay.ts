@@ -160,6 +160,7 @@ import {
   popCarryingMoves,
   laterFailedOpPasses,
   splitDeferredReaders,
+  stampRecreates,
   stripFailedOpsJournal,
   type FailedOpsJournal,
 } from './deferred-readers.js';
@@ -258,8 +259,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         logger,
         stateResources: stateData?.state.resources,
         otherCopies: stateData?.state,
-        // Read the id without minting, so a name the abandoned create generated still reads as a
-        // name.
+        // Read the id without minting: a name the abandoned create generated still reads as a name.
         stackInstanceId:
           stateData === null
             ? () => setup.stateBackend.readStackInstanceSibling(stackName, region)
@@ -772,6 +772,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
+                    recordRecreate: stampRecreates(journal, setup.stateBackend),
                     ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
                   };
                   if (failedToReplay.length > 0) {
