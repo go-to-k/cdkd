@@ -30,10 +30,12 @@ STACK="CdkdDriftVpnTunnelOptionsExample"
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 TEST_DIR="${REPO_ROOT}/tests/integration/drift-vpn-tunnel-options"
 CLI="node ${REPO_ROOT}/dist/cli.js"
+. "${REPO_ROOT}/tests/integration/s3-versions.sh"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET="${STATE_BUCKET:-cdkd-state-${ACCOUNT_ID}}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+STATE_PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 echo "[verify] region=${REGION} stack=${STACK}"
 
 echo "[verify] step 1: install + build cdkd"
@@ -66,6 +68,7 @@ cleanup() {
     done
     ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force >"${LOG}" 2>&1 </dev/null || true
     if holds_key "${LOG}"; then echo "[verify] the destroy output holds the pre-shared key; not shown"; else cat "${LOG}"; fi
+    s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" noncurrent || true
   fi
   aws secretsmanager delete-secret --secret-id "${CDKD_INTEG_VPN_KEY_SECRET}" --region "${REGION}" \
     --force-delete-without-recovery </dev/null >/dev/null 2>&1 || true
@@ -271,6 +274,8 @@ if [ -n "${LEFT}" ]; then
   exit 1
 fi
 assert_gone "state.json survived the destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
+s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
+s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "state teardown"
 
 trap - EXIT INT TERM
 rm -f "${LOG}" "${STATE}" "${KEY_FILE}"
