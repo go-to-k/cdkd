@@ -80,16 +80,10 @@ const isSentFrom = (
   name: string
 ): boolean => starts.some((bag) => !sameTag(bag!.get(name), declared.get(name), true));
 
-/** The baseline of `record`, or undefined where its capture could not read the tags at `key`. */
-export function tagBaselineOf(
-  record: ResourceState,
-  key: string,
-  read: Readonly<Bag>
-): Readonly<Bag> | undefined {
+/** Whether the baseline of `record` shows the tags at `key`: a capture may have failed to read them. */
+export function hasReadTags(record: ResourceState, key: string, read: Readonly<Bag>): boolean {
   const known = withFailedTagCaptureUnread(record, read);
-  return unreadAtCaptureOf(known).some((name) => unreadKeyOf(name) === key)
-    ? undefined
-    : known.observedProperties;
+  return !unreadAtCaptureOf(known).some((name) => unreadKeyOf(name) === key);
 }
 
 /** The properties with tags that a write changed. */

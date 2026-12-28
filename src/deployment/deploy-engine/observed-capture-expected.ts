@@ -16,7 +16,7 @@ import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
-import { changedTagKeys, tagBaselineOf, withUnsentTags } from '../unsent-tags.js';
+import { changedTagKeys, hasReadTags, withUnsentTags } from '../unsent-tags.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
@@ -96,19 +96,21 @@ export async function installExpectedBaseline(
     const bags = before.filter((bag) => bag !== undefined);
     if (since === undefined || bags.length === 0) return;
     const skipped = keysNeverSeeded(target, read);
+    const held = since.observedProperties;
     for (const key of changedTagKeys(target.resourceType, bags, target.properties)) {
       if (skipped.has(key) || unknown.includes(key)) continue;
       const isComparable =
         holdsBaseline &&
         since.provisionedBy === target.provisionedBy &&
-        !unsettledPropertiesOf(since).has(key);
+        !unsettledPropertiesOf(since).has(key) &&
+        hasReadTags(since, key, read);
       const next = withUnsentTags(into.baseline, {
         resourceType: target.resourceType,
         key,
         read,
         before: bags,
         after: target.properties,
-        earlier: isComparable ? tagBaselineOf(since, key, read) : undefined,
+        earlier: isComparable ? held : undefined,
         sends: tagSends,
       });
       if (next === into.baseline) continue;

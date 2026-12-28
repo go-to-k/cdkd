@@ -75,7 +75,7 @@ import { OWN_WRITE_REREAD_DELAYS_MS } from '../../provisioning/settle-after-own-
 import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
-import { changedTagKeys, withNewerUnsentTags, tagBaselineOf } from '../unsent-tags.js';
+import { changedTagKeys, withNewerUnsentTags, hasReadTags } from '../unsent-tags.js';
 import {
   createSecretMasker,
   recordNoEchoAttributeValues,
@@ -816,7 +816,7 @@ async function withNewestSnapshot(
     for (const key of changedTagKeys(resourceType, bags, after)) {
       if (refresh.sent?.names.has(key)) continue;
       // What either capture could not read is unknown, not absent.
-      if (!tagBaselineOf(record, key, now) || !tagBaselineOf(current!, key, before)) continue;
+      if (!hasReadTags(record, key, now) || !hasReadTags(current!, key, before)) continue;
       merged = withNewerUnsentTags(merged, now, { resourceType, key, before: bags, after });
     }
   }

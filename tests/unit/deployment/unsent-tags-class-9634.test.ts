@@ -199,10 +199,11 @@ async function write(
     await markUnappliedSentKeys(logger, row, 'R', target, prior, read, undefined, { sends });
     return target;
   }
+  const earlier = baseline === 'unread' ? { Other: 'o' } : { [row.key]: row.spell(baseline) };
   const { baseline: observedProperties } = await baselineAfterRevert({
     logicalId: 'R',
-    record: { ...target, ...(baseline === 'unread' && { unreadKeysAtCapture: [row.key] }) },
-    earlier: baseline === 'unread' ? { Other: 'o' } : { [row.key]: row.spell(baseline) },
+    record: { ...target, observedProperties: earlier, ...(baseline === 'unread' && { unreadKeysAtCapture: [row.key] }) },
+    earlier,
     proof: baseline === 'unread' ? undefined : { [row.key]: row.spell(baseline) },
     tagSends: sends,
     reverted: [{ [row.key]: row.spell(from) }],
@@ -410,7 +411,7 @@ describe('what the earlier baseline can say', () => {
     const target = recordOf(glue, to);
     const deps = { logger, providerRegistry: { getProviderFor: () => glue } as never };
     await installExpectedBaseline(
-      deps, 'R', target, { Tags: list({ color: 'blue', team: 'core' }) }, { R: target }, recordOf(glue, from, {})
+      deps, 'R', target, { Tags: list({ color: 'blue', team: 'hand' }) }, { R: target }, recordOf(glue, from, {})
     );
     expect(tagsAsMap(target.observedProperties!['Tags'])).toEqual({ color: 'blue', team: 'core' });
   });

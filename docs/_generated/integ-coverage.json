@@ -2081,6 +2081,7 @@
       "integs": [
         "cc-mrsc-global-table-destroy",
         "cc-update-read-back-defaults",
+        "drift-revert-readback-placeholders",
         "drift-unread-properties",
         "dynamodb-globaltable",
         "dynamodb-globaltable-implied-stream",
@@ -2108,6 +2109,9 @@
         "cc-update-read-back-defaults": [
           "l1",
           "literal"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l2"
         ],
         "drift-unread-properties": [
           "l1"
