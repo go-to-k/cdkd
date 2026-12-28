@@ -1,3 +1,5 @@
+import { describeAwsFailure } from '../utils/aws-failure-text.js';
+
 const SYSTEM_TAG_REFUSAL = /not allowed to mutate system tags/i;
 
 /**
@@ -16,7 +18,7 @@ export async function sendWithSystemTags(
     try {
       live = await readLiveTags();
     } catch (readError) {
-      const reason = readError instanceof Error ? readError.message : String(readError);
+      const reason = describeAwsFailure(readError).detail;
       error.message += ` cdkd could not read its live tags to send the aws: ones along: ${reason}`;
       throw error;
     }
