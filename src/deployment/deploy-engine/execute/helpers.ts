@@ -120,7 +120,12 @@ export async function settleReportedCreates(
       );
       orphanOp = failedOp;
     } else {
-      if (report.physicalId === replaced.physicalId) continue;
+      if (report.physicalId === replaced.physicalId) {
+        if (engine.replacementRun.oldDeletedBeforeCreate.has(failedOp.logicalId)) {
+          failedOp.forwardCopyLeft = true;
+        }
+        continue;
+      }
       failedOp.replacementOrphaned = engine.replacementRun.oldDeletedBeforeCreate.has(
         failedOp.logicalId
       )

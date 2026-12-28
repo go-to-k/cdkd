@@ -106,7 +106,7 @@ const deleteFirstOp = (): FailedOperation => ({
   previousState: rec(OLD_ROLE_ID),
   attemptedProperties: { RoleName: ID, Description: 'v2' },
   oldDeletedBeforeCreate: true,
-  forwardCopy: null,
+  forwardCopyLeft: false,
 });
 
 interface World {

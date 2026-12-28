@@ -67,7 +67,7 @@ export async function readRecreatedCopy(
   if (live === undefined || isSameIdentityValue(old, live)) return 'create';
   // Only a journal saying the failed create left no copy here lets the record's identity, which
   // differs from the old copy's, be the re-create's.
-  if (op.forwardCopy === null && saved !== undefined && isSameIdentityValue(saved, live)) {
+  if (op.forwardCopyLeft === false && saved !== undefined && isSameIdentityValue(saved, live)) {
     return 'restored';
   }
   // A create adopting an identical holder behaves as before: it takes this copy or refuses another.
@@ -78,7 +78,7 @@ export async function readRecreatedCopy(
 export function recreatedCopyRecognisable(op: FailedOperation): boolean {
   const prev = op.previousState;
   return (
-    op.forwardCopy === null &&
+    op.forwardCopyLeft === false &&
     prev !== undefined &&
     Object.hasOwn(SURVIVOR_IDENTITY_ATTRIBUTES, prev.resourceType) &&
     recordedIdentityId(prev.resourceType, { recordedAttributes: prev.attributes }) !== undefined

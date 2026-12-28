@@ -194,7 +194,7 @@
    re-run still sends the create, which a held name refuses. The failed
    create may leave its own copy under the old id; "forwardRead" takes the
    identity it leaves in the record for a re-create's (main before #9548's
-   `forwardCopy` journal fact).
+   `forwardCopyLeft` journal fact).
    Op = "cliRev" is Op = "cli" with resource 1 a completed reversal
    (replay-reverse-replacement/finish.ts) instead of a failed op: never stripped,
    done on a re-run once its record names the old copy, and noted again only by
@@ -241,7 +241,7 @@ Rev == Res \ Del
 Marks == Mode \in {"fixed", "staleMark", "stopMark", "dropSent"}
 
 \* Op = "cli": the failed create may have left its own copy under the old id (provision-node.ts's
-\* journaled `forwardCopy`), whose identity the record may hold.
+\* journaled `forwardCopyLeft`), whose identity the record may hold.
 Init ==
   /\ aws \in {[r \in Res |-> IF IsCli THEN "gone" ELSE "live"]} \cup
             (IF IsCli THEN {[r \in Res |-> IF r \in Same THEN "live" ELSE "gone"]} ELSE {})

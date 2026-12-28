@@ -135,11 +135,10 @@ export interface FailedOperation {
    */
   recreatedPhysicalId?: string | undefined;
   /**
-   * `null`: the failed create left no copy under `physicalId`; else the identity of the one it left
-   * (`null` when unread), which the record may hold. Absent: unknown, so no record identity proves
-   * a rollback's re-create.
+   * Whether the failed create left its own copy under `physicalId`, whose identity the record may
+   * hold. Absent: unknown, so no record identity proves a rollback's re-create.
    */
-  forwardCopy?: { identity: string | null } | null | undefined;
+  forwardCopyLeft?: boolean | undefined;
   nameGeneration?: number | undefined;
   nameTakenAtCreate?: true | undefined;
   nameHeldBy?: string | undefined;

@@ -57,7 +57,7 @@ const record = (roleId: string): ResourceState => ({
   provisionedBy: 'sdk',
 });
 
-const failedOp = (forwardCopy: FailedOperation['forwardCopy'] | 'absent' = null): FailedOperation =>
+const failedOp = (forwardCopyLeft: boolean | 'absent' = false): FailedOperation =>
   ({
     logicalId: 'R',
     changeType: 'UPDATE',
@@ -67,7 +67,7 @@ const failedOp = (forwardCopy: FailedOperation['forwardCopy'] | 'absent' = null)
     previousState: record(OLD),
     oldDeletedBeforeCreate: true,
     attemptedProperties: { RoleName: ID, Description: 'v2' },
-    ...(forwardCopy !== 'absent' && { forwardCopy }),
+    ...(forwardCopyLeft !== 'absent' && { forwardCopyLeft }),
   }) as FailedOperation;
 
 /** The record's RoleId, and what AWS holds under the name. */
@@ -80,7 +80,7 @@ const worlds = [
     live: NEW as string | undefined,
     creates: 0,
     refused: true,
-    forward: { identity: NEW },
+    forward: true,
   },
   {
     name: 'a copy the record names, journaled by an older cdkd',
@@ -163,7 +163,7 @@ describe('the automatic rollback reads the old id first (#9548)', () => {
         state,
         'MyStack',
         previous,
-        [failedOp('forward' in w ? w.forward : null)],
+        [failedOp('forward' in w ? w.forward : false)],
         [],
         undefined,
         true,
@@ -275,7 +275,7 @@ describe("a nested child's revert reads the old id first (#9548)", () => {
             reason: 'no-rollback-failure',
             initialDeploy: false,
             operations: [],
-            failedOperations: [failedOp('forward' in w ? w.forward : null)],
+            failedOperations: [failedOp('forward' in w ? w.forward : false)],
           } as unknown as RollbackJournalSegment,
         ],
       };
@@ -287,3 +287,30 @@ describe("a nested child's revert reads the old id first (#9548)", () => {
     });
   }
 });
+
+describe('a same-id copy a deadline-fired create reported is journaled as left (#9548)', () => {
+  it('marks the delete-first UPDATE, and journals no orphan for it', async () => {
+    const { settleReportedCreates } = await import(
+      '../../../src/deployment/deploy-engine/execute/helpers.js'
+    );
+    const failedOp = { ...failedOp9548(), forwardCopyLeft: false } as FailedOperation;
+    const failedOperations: FailedOperation[] = [failedOp];
+    const engine = {
+      replacementRun: { oldDeletedBeforeCreate: new Set(['R']) },
+    } as unknown as Parameters<typeof settleReportedCreates>[0];
+    await settleReportedCreates(engine, { Resources: {} } as never, failedOperations, [
+      {
+        sink: { report: { physicalId: ID, createdResourceIdentity: NEW } },
+        failedOp,
+        replaced: record(OLD),
+        refused: false,
+      } as never,
+    ]);
+    expect(failedOp.forwardCopyLeft).toBe(true);
+    expect(failedOperations).toHaveLength(1);
+  });
+});
+
+function failedOp9548(): FailedOperation {
+  return failedOp();
+}
