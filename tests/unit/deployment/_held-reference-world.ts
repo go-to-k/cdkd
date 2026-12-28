@@ -111,6 +111,18 @@ export class World {
       });
     },
     deleteRollbackJournal: async (name: string) => void this.journals.delete(name),
+    addRollbackJournalEvidence: async (
+      name: string,
+      _region: string,
+      evidence: Pick<RollbackJournalSegment, 'recreatedCopies' | 'heldCopies' | 'leftCopies'>,
+      timestamp?: number
+    ) => {
+      const segments = this.journals.get(name)?.segments ?? [];
+      const segment =
+        timestamp === undefined ? segments.at(-1) : segments.find((s) => s.timestamp === timestamp);
+      if (segment === undefined) throw new Error(`no rollback journal segment of ${name}`);
+      Object.assign(segment, structuredClone(evidence));
+    },
     popRollbackJournalSegment: async (name: string) => {
       const journal = this.journals.get(name);
       journal?.segments.pop();

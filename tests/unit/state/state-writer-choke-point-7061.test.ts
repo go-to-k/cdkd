@@ -257,6 +257,11 @@ const SITES: Record<string, Site> = {
   [`${JOURNAL}#reduceRollbackJournalToFailedOperations#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#popRollbackJournalSegment#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#markRollbackJournalSuperseded#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
+  [`${JOURNAL}#addRollbackJournalEvidence#JSON.stringify(journal, null, 2)`]: {
+    kind: 'carry',
+    why: 'adds physical ids of re-created and held copies to a segment appendRollbackJournalSegment already wrote redacted',
+    count: 1,
+  },
   [`${JOURNAL}#markRollbackJournalImported#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   [`${JOURNAL}#dropRollbackJournalSegments#JSON.stringify(journal, null, 2)`]: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   ['src/state/s3-state-backend/sidecars.ts#saveCreateTokenLedger#JSON.stringify(ledger, null, 2)']: {
