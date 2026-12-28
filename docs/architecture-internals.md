@@ -736,12 +736,16 @@ A nested stack's cleanup phase runs at the end of the whole stack tree's
 deploy, as CloudFormation's does. A child's replaced resources stay recorded
 in its state while the rest of the tree deploys, because a sibling or the
 parent may still reference them through a parameter. Once its outputs
-resolved, the top-level stack runs the children's cleanup passes, each under
-that child's lock, up to `--concurrency` at once, a pass only after every pass
-of its descendants (issue [#7209](https://github.com/go-to-k/cdkd/issues/7209)),
-and then its own, so a child's old resource goes before the parent's old
-resource it used (issue
-[#6398](https://github.com/go-to-k/cdkd/issues/6398)). Within a pass, the
+resolved, the top-level stack runs the cleanup passes, each under
+its stack's lock, up to `--concurrency` at once (issue
+[#7209](https://github.com/go-to-k/cdkd/issues/7209)). A nested stack's pass
+runs inside its parent's, at the place its row has in the old template's
+dependencies: after the parent's old resources that used the nested stack, and
+before those it used (issues
+[#6398](https://github.com/go-to-k/cdkd/issues/6398),
+[#9633](https://github.com/go-to-k/cdkd/issues/9633)). An old resource with no
+such relation goes after every nested pass, since a nested stack may still
+hold an old user of it. Within a pass, the
 stack's old copies (this deploy's and those an earlier deploy recorded) are
 deleted in one dependency-ordered `DagExecutor` pass, ordered by each old
 copy's own record (its recorded dependencies, and the per-resource rules such
