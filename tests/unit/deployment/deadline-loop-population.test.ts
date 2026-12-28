@@ -184,6 +184,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: 'rollback, outside any resource deadline',
   },
+  'src/deployment/rollback-executor/recreated-copy-read.ts': {
+    count: 1,
+    reason: 'rollback, outside any resource deadline',
+  },
   'src/deployment/rollback-executor/replaced-survivor.ts': {
     count: 4,
     reason: 'rollback, outside any resource deadline',
