@@ -106,6 +106,11 @@ async function destroy(
   const state = stateOf(ids);
   const startedAt = Date.now();
   const saveState = vi.fn().mockResolvedValue('"etag"');
+  let sending = false;
+  const deleteOne = (id: string): Promise<void> => {
+    sending = true;
+    return send(id);
+  };
   const pending = runDestroyForStack('Wide', state, {
     stateBackend: {
       saveState,
@@ -118,7 +123,7 @@ async function destroy(
       releaseLock: vi.fn().mockResolvedValue(undefined),
     } as unknown as LockManager,
     providerRegistry: {
-      getProviderFor: () => ({ provider: { delete: send }, provisionedBy: 'sdk' }),
+      getProviderFor: () => ({ provider: { delete: deleteOne }, provisionedBy: 'sdk' }),
     } as unknown as ProviderRegistry,
     baseAwsClients: {} as AwsClients,
     baseRegion: 'us-east-1',
@@ -130,6 +135,8 @@ async function destroy(
   });
   let settledAt: number | undefined;
   const done = pending.finally(() => (settledAt = Date.now()));
+  // Module loading is real I/O: advance the fake clock only once a delete was sent.
+  await vi.waitFor(() => expect(sending || settledAt !== undefined).toBe(true), 30_000);
   for (let guard = 0; settledAt === undefined && guard < 5_000; guard++) {
     if (options.interruptAtMs !== undefined && Date.now() - startedAt >= options.interruptAtMs) {
       options.interruptAtMs = undefined;
@@ -137,6 +144,7 @@ async function destroy(
     }
     await vi.advanceTimersByTimeAsync(500);
   }
+  if (settledAt === undefined) throw new Error(`still destroying after ${Date.now() - startedAt} ms`);
   return { result: await done, elapsedMs: settledAt! - startedAt, saveState };
 }
 
