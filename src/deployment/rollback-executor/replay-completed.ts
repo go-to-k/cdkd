@@ -106,12 +106,7 @@ import {
   reversalNewCopyFate,
 } from './listed-copy-readers.js';
 import { namesSameResource } from '../superseded-resources.js';
-import {
-  releasableKeep,
-  releaseKeptCopies,
-  type KeptCopy,
-  type KeptRelease,
-} from './replay-kept-release.js';
+import { releaseKeptCopies, type KeptCopy, type KeptRelease } from './replay-kept-release.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -402,7 +397,7 @@ export async function replayRollbackUnbound(
     releaseCreated: (() => Promise<boolean>) | undefined
   ): void {
     const release = kept.release ?? releaseCreated;
-    if (release === undefined || !releasableKeep(newCopyReaders(target, true, false))) return;
+    if (release === undefined) return;
     keptReleases.push({
       logicalId: target.logicalId,
       copy: kept.copy,

@@ -2,7 +2,6 @@ import type { ResourceState, SupersededResourceRecord } from '../../types/state.
 import { namesSameResource } from '../superseded-resources.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { shownLogicalId } from './messages.js';
-import type { NewCopyReaders } from './replay-scope.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
 
 /** A copy a step kept for its readers, with the delete the step would have sent unheld. */
@@ -20,27 +19,6 @@ export interface KeptRelease {
   readonly listedReaders: readonly SupersededResourceRecord[];
   /** Main's full check, run now: true when nothing holds the copy. */
   readonly unheld: () => boolean;
-}
-
-/**
- * Whether a keep may be released later: every reader holding it is a listed copy or a created
- * resource this replay kept, either of which a delete at the end of the run can remove.
- */
-export function releasableKeep(readers: NewCopyReaders): boolean {
-  const removable = new Set([...(readers.settledListed ?? []), ...(readers.settledKept ?? [])]);
-  return (
-    readers.blocking.length === 0 &&
-    readers.settled.length > 0 &&
-    readers.settled.every((id) => removable.has(id)) &&
-    [
-      readers.settledLost,
-      readers.settledOrphaned,
-      readers.settledStarted,
-      readers.settledHeldKeys,
-      readers.failedCopies,
-    ].every((ids) => (ids?.length ?? 0) === 0) &&
-    readers.credentialHold?.() === undefined
-  );
 }
 
 /**
