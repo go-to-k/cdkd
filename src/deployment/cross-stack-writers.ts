@@ -20,7 +20,21 @@ export interface CrossStackWriters {
   unreadableWriterStacks: string[];
   /** Unreadable stacks of other regions: only a global service's record there matters here. */
   unreadableElsewhere?: string[];
+  /** Custom resources of this region's other stacks, for a stack `siblings` was not loaded for. */
+  customResourceWriters?: Record<string, WriterRecord>;
+  /** Other stacks of this region whose custom resources could not be read for that check. */
+  customResourceWritersUnreadable?: string[];
 }
+
+const isCustomResourceType = (type: string): boolean =>
+  type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource';
+
+/** A custom resource whose properties are absent or not a map cannot be read for what it names. */
+const unreadableCustomResource = (entry: ResourceState): boolean =>
+  isCustomResourceType(entry.resourceType) &&
+  (typeof entry.properties !== 'object' ||
+    entry.properties === null ||
+    Array.isArray(entry.properties));
 
 /** The unreadable stacks that may write onto a resource of this type. */
 export function unreadableStacksFor(writers: CrossStackWriters, resourceType: string): string[] {
@@ -77,7 +91,8 @@ type Loaded =
 
 export function createCrossStackWriterLoader(
   stateBackend: Pick<S3StateBackend, 'getState'>,
-  refs: readonly StackStateRef[]
+  refs: readonly StackStateRef[],
+  opts: { customResourceWriters?: boolean } = {}
 ): CrossStackWriterLoader {
   const cache = new Map<string, Promise<Loaded>>();
   const load = (ref: { stackName: string; region: string }): Promise<Loaded> => {
@@ -109,7 +124,6 @@ export function createCrossStackWriterLoader(
     const holdsParent = Object.values(state.resources ?? {}).some(
       (r) => isReadableResourceEntry(r) && isWritableParentType((r as ResourceState).resourceType)
     );
-    if (!holdsParent) return NO_CROSS_STACK_WRITERS;
     const others = refs.filter(
       (r): r is { stackName: string; region: string } =>
         r.region === region && r.stackName !== stackName
@@ -117,11 +131,56 @@ export function createCrossStackWriterLoader(
     // A region-less v1 record may be this region's, so report it unreadable unless the stack also
     // has a record here.
     const migrated = new Set(refs.filter((r) => r.region === region).map((r) => r.stackName));
-    const unreadableWriterStacks: string[] = refs
+    const legacyUnreadable = refs
       .filter(
         (r) => r.region === undefined && r.stackName !== stackName && !migrated.has(r.stackName)
       )
       .map((r) => r.stackName);
+    if (!holdsParent) {
+      if (opts.customResourceWriters !== true) return NO_CROSS_STACK_WRITERS;
+      const customResourceWriters: Record<string, WriterRecord> = {};
+      const unreadable = [...legacyUnreadable];
+      for (let i = 0; i < others.length; i += LOAD_CONCURRENCY) {
+        const batch = others.slice(i, i + LOAD_CONCURRENCY);
+        for (const { ref, rec } of await Promise.all(
+          batch.map(async (ref) => ({ ref, rec: await load(ref) }))
+        )) {
+          if (!rec.ok) {
+            unreadable.push(ref.stackName);
+            continue;
+          }
+          for (const [lid, res] of Object.entries(rec.resources)) {
+            if (!isReadableResourceEntry(res)) {
+              unreadable.push(ref.stackName);
+              continue;
+            }
+            const entry = res as ResourceState;
+            if (!isCustomResourceType(entry.resourceType)) continue;
+            if (unreadableCustomResource(entry)) {
+              unreadable.push(ref.stackName);
+              continue;
+            }
+            customResourceWriters[injectiveKey(ref.stackName, lid)] = {
+              resourceType: entry.resourceType,
+              physicalId: entry.physicalId,
+              properties: entry.properties ?? {},
+              attributes: entry.attributes ?? {},
+            };
+          }
+        }
+      }
+      if (Object.keys(customResourceWriters).length === 0 && unreadable.length === 0) {
+        return NO_CROSS_STACK_WRITERS;
+      }
+      return {
+        ...NO_CROSS_STACK_WRITERS,
+        customResourceWriters,
+        ...(unreadable.length > 0 && {
+          customResourceWritersUnreadable: [...new Set(unreadable)].sort(),
+        }),
+      };
+    }
+    const unreadableWriterStacks: string[] = [...legacyUnreadable];
     const otherRegions = Object.values(state.resources).some(
       (r) =>
         isReadableResourceEntry(r) &&
@@ -135,6 +194,7 @@ export function createCrossStackWriterLoader(
       : [];
     others.push(...otherRegions);
     const unreadableElsewhere: string[] = [];
+    const unreadableCustom: string[] = [];
     const loaded: Array<{ ref: { stackName: string; region: string }; rec: Loaded }> = [];
     for (let i = 0; i < others.length; i += LOAD_CONCURRENCY) {
       const batch = others.slice(i, i + LOAD_CONCURRENCY);
@@ -159,6 +219,7 @@ export function createCrossStackWriterLoader(
         }
         const entry = res as ResourceState;
         if (!here && !isGlobalType(entry.resourceType)) continue;
+        if (here && unreadableCustomResource(entry)) unreadableCustom.push(label);
         siblings[injectiveKey(label, lid)] = {
           resourceType: entry.resourceType,
           physicalId: entry.physicalId,
@@ -168,9 +229,14 @@ export function createCrossStackWriterLoader(
       }
       if (damaged) unreadable.push(label);
     }
+    const customUnreadable =
+      opts.customResourceWriters === true
+        ? [...new Set([...unreadableWriterStacks, ...unreadableCustom])].sort()
+        : [];
     return {
       siblings,
       unreadableWriterStacks: [...new Set(unreadableWriterStacks)].sort(),
+      ...(customUnreadable.length > 0 && { customResourceWritersUnreadable: customUnreadable }),
       ...(unreadableElsewhere.length > 0 && {
         unreadableElsewhere: [...new Set(unreadableElsewhere)].sort(),
       }),
