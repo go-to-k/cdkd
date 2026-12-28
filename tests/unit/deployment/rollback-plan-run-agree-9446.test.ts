@@ -571,6 +571,57 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(shown).toMatch(/- delete +X\b/);
   });
 
+  it("in a nested child, a row after one decided at run time reaches its own child, even one the plan would skip", async () => {
+    const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
+    // Equal templates: the plan alone would skip this row and never look at its child.
+    const gRow = {
+      logicalId: 'G', changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', physicalId: 'g-arn',
+      properties: { TemplateURL: 'x' },
+      previousState: { physicalId: 'g-arn', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', properties: { TemplateURL: 'x' }, attributes: {}, dependencies: [] },
+    } as unknown as CompletedOperation;
+    const stacks = byName({
+      'P~C': {
+        resources: { R: record('r'), G: { ...gRow.previousState! } },
+        segments: [{ timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: [gRow, runtimeR] }],
+      },
+      'P~C~G': {
+        resources: { X: record('x') },
+        segments: [{ timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: [op('X', 'CREATE', 'x')] }],
+      },
+    });
+    const state = await stacks.getState('P~C');
+    state!.state = { ...state!.state, supersededResources: [listedRow('Q', record('q-old', ['R']))] } as never;
+    stacks.getState.mockImplementation(async (name: string) =>
+      name === 'P~C'
+        ? state
+        : { state: { version: 10, stackName: name, region: 'us-east-1', outputs: {}, lastModified: 0, resources: { X: record('x') } } }
+    );
+    const shown = (await previewNestedChildRevert(stacks as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
+    expect(shown).toMatch(/decided at run time; if not kept\) reverse-replace R/);
+    expect(shown).toMatch(/decided at run time\) X\b[^\n]*may delete/);
+  });
+
+  it("a custom resource's revert names the id it may move off and delete, completed or failed", async () => {
+    const cr = { ...op('Z', 'UPDATE', 'z', { previousState: { ...record('z', [], 'old'), resourceType: 'Custom::Z' } }), resourceType: 'Custom::Z' } as CompletedOperation;
+    const shown = await plan([cr], { Z: { ...record('z'), resourceType: 'Custom::Z' } }, []);
+    expect(shown).toMatch(/- revert +Z\b[^\n]*the one it moves off is deleted/);
+    const info: string[] = [];
+    const failed = { logicalId: 'Z', changeType: 'UPDATE', resourceType: 'Custom::Z', provisionedBy: 'sdk', physicalId: 'z', attemptedProperties: {}, previousState: { ...record('z', [], 'old'), resourceType: 'Custom::Z' } };
+    await printRollbackPlanSegments({
+      journal: { journalVersion: 1, stackName: 'S', region: 'us-east-1', segments: [{ timestamp: 1, operations: [], failedOperations: [failed], reason: 'no-rollback-failure', initialDeploy: false }] },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: { revertFailed: true },
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { Z: { ...record('z'), resourceType: 'Custom::Z' } },
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: { stateBackend: {} },
+      stackName: 'S',
+      orphanLogicalIds: new Set(),
+    } as never);
+    expect(info.join('\n')).toMatch(/revert +Z\b[^\n]*FAILED update[^\n]*the one it moves off is deleted/);
+  });
+
   it("a custom resource's update past a row decided at run time names the id its revert may delete", async () => {
     const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
     const cr = { ...op('Z', 'UPDATE', 'z', { previousState: { ...record('z', [], 'old'), resourceType: 'Custom::Z' } }), resourceType: 'Custom::Z' } as CompletedOperation;

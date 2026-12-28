@@ -1,3 +1,4 @@
+import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
 import type { RollbackOptions } from './options.js';
 import { logicalIdShown, resourceTypeShown } from '../../../provisioning/composite-id.js';
 import {
@@ -329,7 +330,7 @@ export function actionLabel(
     case 'orphan-flag':
       return `  - orphan   ${safe(op.logicalId)} (${safe(op.resourceType)}) [--orphan]`;
     case 'revert':
-      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)})${rep}`;
+      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)})${rep}${movedIdNote(op.resourceType)}`;
     case 'restore-policies':
       return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [DeletionPolicy / UpdateReplacePolicy only, in state; no AWS call]`;
     case 'reverse-replacement':
@@ -422,6 +423,13 @@ export function failedOpsToReplay(
   );
 }
 
+/** replay-moved-id-cleanup.ts: a custom resource's revert may answer another id; the old is deleted. */
+function movedIdNote(resourceType: string): string {
+  return isCustomResourceType(resourceType)
+    ? ' [if the revert answers another physical id, the one it moves off is deleted]'
+    : '';
+}
+
 export function failedActionLabel(
   item: FailedOpPlanItem,
   skipFinalSnapshot: boolean,
@@ -430,7 +438,7 @@ export function failedActionLabel(
   const { op, action } = item;
   switch (action) {
     case 'revert-failed-update':
-      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED update — remote state unknown, force-applying previous properties]`;
+      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED update — remote state unknown, force-applying previous properties]${movedIdNote(op.resourceType)}`;
     case 'delete-failed-create':
       return op.physicalIdRecoveredFromError === true
         ? `  - delete   ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) [FAILED ` +
