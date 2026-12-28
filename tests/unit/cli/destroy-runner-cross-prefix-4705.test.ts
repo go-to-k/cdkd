@@ -416,13 +416,14 @@ describe('runDestroyForStack -- what a destroy keeps, and the registry marker (g
     expect(text).not.toMatch(/Could not record the/);
   });
 
-  it('merges with what an earlier destroy kept, replacing the same logical id', async () => {
+  it('merges with what an earlier destroy or rollback kept, replacing only an entry of the same copy (#9594)', async () => {
     const h = makeCtx({
       crossPrefixCheck: true,
       prefixes: ['cdkd'],
       retained: [
         { logicalId: 'Old', resourceType: 'AWS::SQS::Queue', physicalId: 'https://q/App-Old' },
         { logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', physicalId: 'stale' },
+        { logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', physicalId: 'app-bucket-x' },
       ],
     });
     primeReread(h, retainedState());
@@ -430,10 +431,48 @@ describe('runDestroyForStack -- what a destroy keeps, and the registry marker (g
     const [, , entries] = h.saveRetainedResources.mock.calls[0]! as unknown as [string, string, Array<{ logicalId: string; physicalId: string }>];
     expect(entries.map((e) => `${e.logicalId}=${e.physicalId}`)).toEqual([
       'Old=https://q/App-Old',
+      'Bucket=stale',
       'Bucket=app-bucket-x',
       'Logs=/cdkd/App-Logs',
       'Role=App-Role',
     ]);
+  });
+
+  it('a kept equal-id copy carries its parent only from a record a v11+ deploy masked (#9594)', async () => {
+    const state = (): StackState => ({
+      ...emptyState(),
+      resources: {
+        Rule: {
+          physicalId: 'sgr-1',
+          resourceType: 'AWS::EC2::SecurityGroupIngress',
+          properties: { CidrIp: '203.0.113.7/32' },
+          deletionPolicy: 'Retain',
+          provisionedBy: 'sdk',
+        },
+        Nightly: {
+          physicalId: 'nightly',
+          resourceType: 'AWS::Scheduler::Schedule',
+          properties: { GroupName: 'g' },
+          deletionPolicy: 'Retain',
+          provisionedBy: 'sdk',
+          noEchoLeaves: [],
+        },
+      },
+    });
+    const h = makeCtx({ crossPrefixCheck: true, prefixes: ['cdkd'] });
+    primeReread(h, state());
+    await runDestroyForStack('App', state(), h.ctx);
+    const [, , entries] = h.saveRetainedResources.mock.calls[0]! as unknown as [string, string, unknown[]];
+    expect(entries).toEqual([
+      { logicalId: 'Rule', resourceType: 'AWS::EC2::SecurityGroupIngress', physicalId: 'sgr-1' },
+      {
+        logicalId: 'Nightly',
+        resourceType: 'AWS::Scheduler::Schedule',
+        physicalId: 'nightly',
+        identity: { properties: { GroupName: 'g' } },
+      },
+    ]);
+    expect(JSON.stringify(entries)).not.toContain('203.0.113.7');
   });
 
   it('releases the registry marker AFTER the record is deleted, for a top-level stack', async () => {

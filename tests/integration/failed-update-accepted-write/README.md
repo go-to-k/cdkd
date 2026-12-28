@@ -28,3 +28,8 @@ that is too long. After `--no-rollback`, `cdkd diff` lists the role, the old
 template puts the description back, the deploy after that finds no changes, and
 no secret value is in state, the rollback journal or the output
 (go-to-k/cdkd#9209).
+
+An endpoint moved to a route table that does not exist, and a stream given an
+encryption beside a retention past the maximum, are updates AWS refuses whole,
+and it refuses their undo as well. `cdkd rollback --revert-failed` must finish, with both as they
+were (go-to-k/cdkd#9599).

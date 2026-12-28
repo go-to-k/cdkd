@@ -34,6 +34,7 @@ import {
   keptForReadoption,
   keptForRetainedRecord,
 } from '../retained-readoption.js';
+import { keptRecordRow } from '../retained-copy-identity.js';
 import { getCurrentStackInstanceId } from '../../provisioning/resource-name.js';
 
 export interface DeleteDeps {
@@ -98,7 +99,7 @@ export async function provisionDelete(
         kept = new KeptForReadoption(deps.stateBackend, stackName, deps.stackRegion, deps.logger);
         keptByEngine.set(deps.owner, kept);
       }
-      kept.add({ logicalId, resourceType, physicalId: currentResource.physicalId });
+      kept.add(keptRecordRow(logicalId, currentResource));
     }
     return;
   }

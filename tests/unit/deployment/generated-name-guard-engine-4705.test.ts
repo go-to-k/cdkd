@@ -510,6 +510,22 @@ describe('the generated-name guard through the deploy engine (go-to-k/cdkd#4705)
     expect(stateBackend.saveRetainedResources).toHaveBeenCalledWith(STACK, 'us-east-1', [kept[1]]);
   });
 
+  it('a re-adopt forgets only the copy it took back, in any spelling: an older copy of the id stays listed (#9594)', async () => {
+    const legacyHost = (name: string) => `https://queue.amazonaws.com/123456789012/${name}`;
+    const kept = [
+      { logicalId: 'Q2', resourceType: QUEUE, physicalId: legacyHost('App-Q2') },
+      { logicalId: 'Q2', resourceType: QUEUE, physicalId: urlOf('App-Q2-old') },
+    ];
+    const { engine, provider, stateBackend } = buildEngine({
+      records: {},
+      holders: { 'App-Q2': urlOf('App-Q2') },
+      retained: kept,
+    });
+    await engine.deploy(STACK, template);
+    expect(provider.create.mock.calls.map((c) => c[0])).toContain('Q2');
+    expect(stateBackend.saveRetainedResources).toHaveBeenCalledWith(STACK, 'us-east-1', [kept[1]]);
+  });
+
   it('on a stack with an instance id, nothing that left the stack licenses a holder (go-to-k/cdkd#5064)', async () => {
     // A first deploy mints an id: what retained.json or the history names is
     // never taken back implicitly, so a holder of a planned name is refused.
