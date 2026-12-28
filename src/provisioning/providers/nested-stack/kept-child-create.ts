@@ -9,12 +9,23 @@ import {
 } from '../../../deployment/prior-attempt-scope.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import { CdkdError } from '../../../utils/error-handler.js';
-import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
+import {
+  displayIdent,
+  displaySafe,
+  displayStackName,
+  safeMsg,
+} from '../../../utils/display-safe.js';
+import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { refuseDetachingSource } from '../../../deployment/retained-nested-child.js';
 import { loadJournaledOrphans } from '../../../deployment/rollback-executor/journaled-orphans.js';
 import { leftoversTakenBy } from '../../../deployment/unfinished-nested-creates.js';
 import { getLogger } from '../../../utils/logger.js';
+
+/** The child's journal when its read failed: what it names is unknown, never nothing. */
+type UnreadJournal = { unread: unknown };
+const isUnread = (journal: RollbackJournal | UnreadJournal | null): journal is UnreadJournal =>
+  journal !== null && 'unread' in journal;
 
 type GuardedChildContext = NestedStackProviderContext & {
   /** Whether the child's record and journal named no resource at the start; false until read. */
@@ -54,11 +65,10 @@ export function withKeptChildGuard(
       // A child deploy's save rebuilds the record without the move's mark: only the move writes it.
       refuseDetachingSource(childStackName, read?.state);
       if (op === 'create') {
-        // Unreadable, it is the child engine's to report.
-        const journal = await readJournalAtStart().catch(() => undefined);
-        await refuseKeptChildRecord(ctx, logicalId, childStackName, read?.state, journal ?? null);
+        const journal = await readJournalAtStart().catch((error: unknown) => ({ unread: error }));
+        await refuseKeptChildRecord(ctx, logicalId, childStackName, read?.state, journal);
         emptyRecord = read === null || recordHoldsNothing(read.state);
-        emptyJournal = journal !== undefined && journalNamesNothing(journal);
+        emptyJournal = !isUnread(journal) && journalNamesNothing(journal);
       }
       // After the refusals: a refused create leaves no row.
       started = onCreateStarted?.();
@@ -142,13 +152,14 @@ export async function refuseKeptChildRecord(
   logicalId: string,
   childStackName: string,
   child: StackState | undefined,
-  childJournal: RollbackJournal | null = null
+  childJournal: RollbackJournal | UnreadJournal | null = null
 ): Promise<void> {
   if (!child) return;
   const region = ctx.parentRegion;
   const inRecord = !recordHoldsNothing(child);
   if (
     !inRecord &&
+    !isUnread(childJournal) &&
     !(await childJournalHolds(ctx.stateBackend, childStackName, region, childJournal))
   ) {
     return;
@@ -165,6 +176,23 @@ export async function refuseKeptChildRecord(
   const regionArg = { flag: '--stack-region', value: region, hole: 'region' } as const;
   const orphan = pasteableCommand('cdkd state orphan', [target, regionArg]).command;
   const destroy = pasteableCommand('cdkd state destroy', [target, regionArg]).command;
+  if (!inRecord && isUnread(childJournal)) {
+    throw markRefusedBeforeApplying(
+      markNonRetryable(
+        new CdkdError(
+          safeMsg`Cannot create nested stack ${displayIdent(logicalId)}: the rollback journal of ` +
+            safeMsg`${displayStackName(childStackName)} could not be read ` +
+            safeMsg`(${displaySafe(describeAwsFailure(childJournal.unread).detail)}), so cdkd ` +
+            `cannot tell whether it still holds resources that are not this row's to change. ` +
+            `Nothing was created. Re-run once it can be read. If it stays unreadable, choose one, ` +
+            `then re-run:\n` +
+            `  keep what it may hold in AWS and forget the record: ${orphan}\n` +
+            `  delete what its record names: ${destroy}`,
+          'NESTED_CREATE_OVER_KEPT_CHILD'
+        )
+      )
+    );
+  }
   throw markRefusedBeforeApplying(
     markNonRetryable(
       new CdkdError(

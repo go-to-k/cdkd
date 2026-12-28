@@ -1118,8 +1118,73 @@ describe('whose the child is, and what the next deploy and a destroy may do to i
       return load(name, region);
     });
     printed.length = 0;
-    await world.deployApp(app(1, undefined, 'ok')).catch(() => undefined);
+    await expect(world.deployApp(app(1, undefined, 'ok'))).rejects.toThrow();
     expect(printed.join('\n')).not.toContain('already holds resources');
+    expect(printed.join('\n')).toContain('could not be read');
+  });
+
+  describe('a create whose child has an unreadable journal', () => {
+    const CHILD = `${PARENT}~Child`;
+    /** The journal of the child cannot be read by the next deploy. */
+    async function deployUnread(depth: Depth, noRollback = true): Promise<'ok' | string> {
+      const load = world.backend.loadRollbackJournal.bind(world.backend);
+      const spy = vi.spyOn(world.backend, 'loadRollbackJournal').mockImplementation(async (name, region) => {
+        if (name === (depth === 1 ? CHILD : `${CHILD}~Grand`)) throw new Error('SlowDown');
+        return load(name, region);
+      });
+      printed.length = 0;
+      const outcome = await world.deployApp(app(depth, undefined, 'ok'), { noRollback }).then(
+        () => 'ok',
+        () => printed.join('\n')
+      );
+      spy.mockRestore();
+      return outcome;
+    }
+    const REFUSED = `the rollback journal of ${CHILD} could not be read (SlowDown), so cdkd cannot tell`;
+
+    it.each([
+      ['a pending request', true, 'destroy'],
+      ['a pending request', true, 'state destroy'],
+      ['a proven create', false, 'destroy'],
+      ['a proven create', false, 'state destroy'],
+    ] as const)('orphaned with %s (%s): refused, and a later %s keeps it', async (_n, pending, next) => {
+      await journalOnly(1, undefined);
+      if (pending) pendingInstead();
+      await orphanRow();
+      const before = ofChild();
+      const said = await deployUnread(1);
+      expect(said).toContain(REFUSED);
+      expect(said).toContain("cdkd state orphan 'Parent~Child' --stack-region");
+      expect(said).toContain("cdkd state destroy 'Parent~Child' --stack-region");
+      expect(rowOf(PARENT, 'Child')).toBe('none');
+      await run(next, app(1, undefined, 'ok'));
+      expect(world.aws.has('/a')).toBe(true);
+      expect(ofChild()).toEqual(before);
+    });
+
+    it('unreadable once, over a child that holds nothing: the re-run works', async () => {
+      await ARRIVALS['rolled back']![1](1);
+      world.fault = undefined;
+      expect(recordOf(CHILD)?.resources).toEqual({});
+      expect(await deployUnread(1)).toContain(REFUSED);
+      expect(rowOf(PARENT, 'Child')).toBe('none');
+      await world.deployApp(app(1, undefined, 'ok'));
+      expect(rowOf(PARENT, 'Child')).toBe('finished');
+    });
+
+    it('licensed by the journal of the parent: goes on', async () => {
+      await ARRIVALS['an old cdkd: failed']![1](1);
+      world.fault = undefined;
+      const key = `cdkd/${CHILD}/${REGION}/state.json`;
+      const state = JSON.parse(world.s3.body(key)!) as StackState;
+      world.s3.objects.get(key)!.body = JSON.stringify({ ...state, resources: {}, outputs: {} });
+      expect(await deployUnread(1)).not.toContain('cannot tell');
+    });
+
+    it.each([1, 2] as const)('no record: goes on, depth %s', async (depth) => {
+      expect(await deployUnread(depth)).not.toContain('cannot tell');
+      expect(world.aws.has('/x')).toBe(true);
+    });
   });
 
   it.each(['failed', 'force quit', 'finished'] as const)(
