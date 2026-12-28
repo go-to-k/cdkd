@@ -4,7 +4,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { withoutRedactedSiblingMembers } from '../../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { withoutReplacedDefaultEgress } from '../../../provisioning/sg-egress-holders.js';
 import { acceptRawReadValue } from '../../../provisioning/providers/ec2/instance-drift-ebs.js';
-import { listAcceptedRemovals } from '../../../provisioning/cc-unset-at-capture.js';
+import {
+  listAcceptedDeclaredRemovals,
+  listAcceptedRemovals,
+} from '../../../provisioning/cc-unset-at-capture.js';
 import {
   recordWithoutRedactedSiblingMembers,
   stateWithoutRedactedSiblingMembers,
@@ -472,6 +475,7 @@ export async function runAccept(
           !kept.has(String(segmentsOf(changeAddress(change))[0]));
         if (recordedChanges.some(isSaved)) acceptedResourceCount++;
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
+        listAcceptedDeclaredRemovals(acceptedRecord, existing.observedProperties);
         stampAcceptedLateReadPaths(
           acceptedRecord,
           regionScope(report.region).registry.getProviderFor({

@@ -44,7 +44,11 @@ export function unsetKeyRevertSplit(
   resourceType: string,
   record: Pick<
     ResourceState,
-    'observedProperties' | 'properties' | 'ccUnsetKeysAtCapture' | 'observedMaskedLeaves'
+    | 'observedProperties'
+    | 'properties'
+    | 'ccUnsetKeysAtCapture'
+    | 'observedMaskedLeaves'
+    | 'acceptedRemovedKeys'
   >,
   changes: readonly PropertyDrift[],
   awsProperties: Readonly<Record<string, unknown>>,
