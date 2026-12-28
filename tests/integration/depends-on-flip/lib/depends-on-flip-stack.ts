@@ -46,6 +46,12 @@ export class DependsOnFlipStack extends cdk.Stack {
       a.node.addDependency(b);
     }
 
+    // Refused by AWS after B's update, so the deploy fails with B updated and A untouched.
+    if (process.env.CDKD_TEST_FAIL_FLIP === 'true') {
+      const refused = new sqs.CfnQueue(this, 'RefusedQueue', { messageRetentionPeriod: 9999999 });
+      refused.node.addDependency(b);
+    }
+
     const child = new DependsOnFlipChild(this, 'Nested', this.stackName);
     if (process.env.CDKD_TEST_FAIL_NESTED === 'true') {
       const failing = new sqs.CfnQueue(this, 'FailingQueue', { messageRetentionPeriod: 9999999 });
