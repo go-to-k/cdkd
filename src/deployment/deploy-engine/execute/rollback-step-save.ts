@@ -90,7 +90,12 @@ export function rollbackStepSaves(
             engine.stackRegion,
             engine.logger
           ),
-          at: segmentTimestamp,
+          at: {
+            timestamp: segmentTimestamp,
+            ...(engine.options.eventRecorder?.runId !== undefined && {
+              runId: engine.options.eventRecorder.runId,
+            }),
+          },
         };
   const reverts = new RevertWriteMarks(completedOperations, newResources);
   // Another process wrote the record: no later step writes over it.

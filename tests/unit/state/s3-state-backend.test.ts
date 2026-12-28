@@ -2906,7 +2906,7 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
       }),
     });
     s3Client.send.mockResolvedValueOnce({}); // put
-    await backend.addRollbackJournalEvidence('S', 'us-east-1', { leftCopies: {} }, 5);
+    await backend.addRollbackJournalEvidence('S', 'us-east-1', { leftCopies: {} }, { timestamp: 5 });
     const put = s3Client.send.mock.calls
       .map((c: unknown[]) => c[0])
       .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
@@ -2916,7 +2916,7 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
   it('addRollbackJournalEvidence refuses a journal without the segment, so the caller warns', async () => {
     s3Client.send.mockResolvedValueOnce({ Body: rawBody({ journalVersion: 1, stackName: 'S', region: 'us-east-1', segments: [{ ...segment('interrupted'), timestamp: 5 }] }) });
     await expect(
-      backend.addRollbackJournalEvidence('S', 'us-east-1', { recreatedCopies: { R: { a: 'b' } } }, 9)
+      backend.addRollbackJournalEvidence('S', 'us-east-1', { recreatedCopies: { R: { a: 'b' } } }, { timestamp: 9 })
     ).rejects.toThrow(/no longer holds the segment/);
   });
 
@@ -2939,7 +2939,7 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
       'S',
       'us-east-1',
       { recreatedCopies: { R0: { 'r0-b': 'r0-c' } }, heldCopies: { R0: ['r0-c'] } },
-      timestamp
+      timestamp === undefined ? undefined : { timestamp }
     );
     const put = s3Client.send.mock.calls
       .map((c: unknown[]) => c[0])
@@ -2951,6 +2951,28 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     });
     expect(body.segments[index].heldCopies).toEqual({ R0: ['r0-c'] });
     expect(body.segments[1 - index].recreatedCopies).toEqual({ R1: { 'r1-a': 'r1-x' } });
+  });
+
+  it('addRollbackJournalEvidence never writes on another run whose segment shares the timestamp', async () => {
+    s3Client.send.mockResolvedValueOnce({
+      Body: rawBody({
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          { ...segment('interrupted'), timestamp: 5, runId: 'mine' },
+          { ...segment('no-rollback-failure'), timestamp: 5, runId: 'other' },
+        ],
+      }),
+    });
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.addRollbackJournalEvidence('S', 'us-east-1', { leftCopies: { Q: ['x'] } }, { timestamp: 5, runId: 'mine' });
+    const put = s3Client.send.mock.calls
+      .map((c: unknown[]) => c[0])
+      .find((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand;
+    const body = JSON.parse(put.input.Body as string);
+    expect(body.segments[0].leftCopies).toEqual({ Q: ['x'] });
+    expect(body.segments[1].leftCopies).toBeUndefined();
   });
 
   // go-to-k/cdkd#4584: `cdkd destroy` strips the journaled orphans it settled

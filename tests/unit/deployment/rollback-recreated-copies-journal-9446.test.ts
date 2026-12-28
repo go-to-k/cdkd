@@ -30,6 +30,8 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import { CdkdError } from '../../../src/utils/error-handler.js';
+import { settleJournalAfterCleanRollback } from '../../../src/deployment/deploy-engine/rollback/settle.js';
+import { withoutPendingParentSegments } from '../../../src/cli/commands/rollback/superseded-segments.js';
 import {
   classifyFailedOp,
   planFailedOps,
@@ -96,9 +98,17 @@ describe('a copy a newer segment left in the record is no older op\u2019s (#9446
     );
     expect(classifyRollbackOp(create('b'), state, new Set(), view)).toBe('skip-mismatch');
     expect(classifyRollbackOp(replace('z', 'b'), state, new Set(), view)).toBe('skip-mismatch');
+    // An in-place update skips the newer deploy's copy and the run goes on, its own id included.
     expect(classifyRollbackOp({ ...replace('b', 'b'), wasReplaced: false }, state, new Set(), view)).toBe(
-      'refuse-stale-update'
+      'skip-mismatch'
     );
+    expect(classifyRollbackOp({ ...replace('a', 'a'), wasReplaced: false }, state, new Set(), view)).toBe(
+      'skip-mismatch'
+    );
+    // Unmarked, another copy still refuses (#9445 / #9449).
+    expect(
+      classifyRollbackOp({ ...replace('a', 'a'), wasReplaced: false }, { R: rec('c') }, new Set(), view)
+    ).toBe('refuse-stale-update');
   });
 
   it('a segment that left its new copy in the record marks it; one whose reversal ran marks nothing', () => {
@@ -359,6 +369,59 @@ describe('cdkd rollback marks what a popped segment left (#9446)', () => {
   });
 });
 
+describe("a nested child's leftCopies write (#9446)", () => {
+  it('is skipped when it would change nothing, and replaces a stale outcome', async () => {
+    const write = vi.fn(async () => undefined);
+    const saver = recreatedCopiesSaver({ addRollbackJournalEvidence: write }, 'S', 'us-east-1', { warn: vi.fn() });
+    expect(await saver.markLeft(new Map(), seg([]) as never, {})).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    const moves: RevisionMoves = new Map();
+    noteLeftCopies(moves, { R: ['b'] });
+    expect(await saver.markLeft(moves, seg([], { leftCopies: { R: ['b'] } }) as never, {})).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    expect(await saver.markLeft(new Map(), seg([], { leftCopies: { R: ['x'] } }) as never, {})).toBe(true);
+    expect(write).toHaveBeenCalledWith('S', 'us-east-1', { leftCopies: {} }, { timestamp: 1 });
+  });
+});
+
+describe("an orphaned child segment's in-memory drop carries what the on-disk drop carries (#9446)", () => {
+  it('the older CREATE never takes the copy the dropped segment left', () => {
+    const older = seg([create('x')], { reason: 'no-rollback-failure', initialDeploy: false });
+    const dropped = seg([replace('x', 'x')], {
+      timestamp: 2,
+      reason: 'nested-pending-parent',
+      initialDeploy: false,
+      leftCopies: { R: ['x'] },
+      recreatedCopies: { R: { a: 'x' } },
+    });
+    const [kept, ...rest] = withoutPendingParentSegments([older, dropped] as never) as unknown as ReturnType<typeof seg>[];
+    expect(rest).toEqual([]);
+    expect(kept).toMatchObject({ heldCopies: { R: ['x'] }, recreatedCopies: { R: { a: 'x' } } });
+    expect(older).not.toHaveProperty('heldCopies');
+    const moves: RevisionMoves = new Map();
+    loadSegmentMoves(moves, kept as never);
+    const view = replayMovesOf(moves);
+    expect(classifyRollbackOp(create('x'), { R: rec('x') }, new Set(), view)).toBe('skip-mismatch');
+  });
+});
+
+describe("the automatic rollback's pop marks what its replay left (#9446)", () => {
+  it('carries the held copy onto the older segment in the same write', async () => {
+    const pop = vi.fn(async () => 1);
+    const deps = {
+      stateBackend: { popRollbackJournalSegment: pop },
+      stackRegion: 'us-east-1',
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    } as never;
+    const moves: RevisionMoves = new Map();
+    noteLeftCopies(moves, { R: ['b'] });
+    expect(await settleJournalAfterCleanRollback(deps, 'S', [], false, moves)).toBe(true);
+    expect(pop).toHaveBeenLastCalledWith('S', 'us-east-1', {}, undefined, { R: ['b'] });
+    await settleJournalAfterCleanRollback(deps, 'S', [], false, new Map());
+    expect(pop).toHaveBeenLastCalledWith('S', 'us-east-1', {}, undefined);
+  });
+});
+
 describe('the plan reads what the run reads (#9446)', () => {
   const plan = async (extra: Record<string, unknown>): Promise<string> => {
     const info: string[] = [];
@@ -445,7 +508,7 @@ describe('saveRecreatedCopies (#9446)', () => {
       'us-east-1',
       logger
     );
-    saver.replaying(moves, 1);
+    saver.replaying(moves, { timestamp: 1 });
     await saver.save();
     expect(String(logger.warn.mock.calls[0]![0])).toMatch(
       /Could not save to the rollback journal which copies this rollback re-created: .*AccessDenied.*a re-run cannot tell that it re-created them, and skips them with a warning/
@@ -461,15 +524,17 @@ describe("the automatic rollback's step saves (#9446)", () => {
     recordedOutputReads: [],
     crossStackReadKeyNormalizer: () => (name: string) => name,
     withParentInfo: (state: StackState) => state,
-    options: {},
+    options: { eventRecorder: { runId: 'run-1' } },
     stateBackend: {
       saveState: vi.fn(async () => {
         calls.push('state');
         return 'e';
       }),
-      addRollbackJournalEvidence: vi.fn(async (_s: string, _r: string, _e: unknown, at?: number) => {
-        calls.push(`evidence@${at}`);
-      }),
+      addRollbackJournalEvidence: vi.fn(
+        async (_s: string, _r: string, _e: unknown, at?: { timestamp: number; runId?: string }) => {
+          calls.push(`evidence@${at?.timestamp}${at?.runId === undefined ? '' : `/${at.runId}`}`);
+        }
+      ),
       readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'foreign' }),
       stackRef: (stack: string, region: string) => `${stack} (${region})`,
     },
@@ -507,7 +572,7 @@ describe("the automatic rollback's step saves (#9446)", () => {
   };
 
   it('saves the evidence before the state, on its own journaled segment by timestamp', async () => {
-    expect(await run(7)).toEqual(['evidence@7', 'state']);
+    expect(await run(7)).toEqual(['evidence@7/run-1', 'state']);
     expect(await run(undefined)).toEqual(['state']);
   });
 

@@ -20,6 +20,7 @@
      src/cli/commands/rollback/preview.ts
      src/deployment/nested-child-journal.ts
      src/deployment/deploy-engine/execute/rollback-step-save.ts
+     src/cli/commands/rollback/superseded-segments.ts
 
    A COPY is a token; `idOf` is its physical id, which two tokens may share
    (ids recur).  The classifier sees ids, never tokens.  The record names one
@@ -73,6 +74,9 @@
                            interrupted replay saved on a newer segment it
                            plans itself: it previews a skip where the
                            re-replay reverses and the older CREATE deletes.
+     S-9446-orphan-prefix  `cdkd rollback` of a nested child drops an orphaned
+                           segment in memory without the carry the on-disk
+                           drop makes: the older CREATE deletes the held copy.
      S-9446-target-prefix  the automatic rollback saves on the journal's
                            newest segment, not its own by timestamp: after
                            another writer's append the evidence lands there.
@@ -81,7 +85,7 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Scenario, HeldMarks, SaveHeld, MarkByIdOnly, MarkForwardOnly, Heuristic, PreviewLoadsNewer, PreviewPlannedFirst,
-          SaveByTimestamp,
+          SaveByTimestamp, DropCarries,
           MaxRuns, MaxInterrupts
 
 VARIABLES segs, rec, idOf, live, nextTok, protected, ev, held, newer,
@@ -176,6 +180,15 @@ Init ==
           /\ idOf = [t \in Toks |-> IF t \in {1, 2} THEN 1 ELSE 0]
           /\ live = {2} /\ rec = 2 /\ protected = None /\ nextTok = 3
           /\ phase = "preview"
+       [] Scenario = "orphan" ->
+          \* `cdkd rollback` of a nested child: S1, the segment of a parent run that
+          \* popped before an interrupt, saved X (its held same-id copy, 2) as left;
+          \* the run drops S1 as orphaned before S0's CREATE of X runs.
+          /\ segs = << Seg("create", 0, 1, 0, FALSE, FALSE),
+                       [Seg("replace", 1, 1, 1, TRUE, FALSE) EXCEPT !.lm = {1}, !.child = TRUE] >>
+          /\ idOf = [t \in Toks |-> IF t \in {1, 2} THEN 1 ELSE 0]
+          /\ live = {2} /\ rec = 2 /\ protected = 2 /\ nextTok = 3
+          /\ phase = "drop"
        [] Scenario = "target" ->
           \* The automatic rollback's own segment (newest at its start) reverses
           \* R; another writer appends a segment between its steps.
@@ -279,6 +292,15 @@ Step ==
         /\ phase' = IF Scenario = "target" THEN "appended" ELSE phase
   /\ UNCHANGED <<protected, runs, failed, interrupts, previewAct>>
 
+\* The run drops an orphaned child segment from the journal it replays: with
+\* the on-disk drop's carry (superseded-segments.ts `withoutPendingParentSegments`).
+DropOrphan ==
+  /\ phase = "drop"
+  /\ segs' = IF DropCarries THEN Remove(segs, Len(segs)) ELSE SubSeq(segs, 1, Len(segs) - 1)
+  /\ phase' = "run"
+  /\ UNCHANGED <<rec, idOf, live, nextTok, protected, ev, held, newer, runs, failed, interrupts,
+                 previewAct, ranAct, savedOn>>
+
 \* Another writer appends a segment between the automatic rollback's steps.
 ForeignAppend ==
   /\ Scenario = "target" /\ phase = "appended"
@@ -313,8 +335,8 @@ Rerun ==
 Finished == phase \in {"run", "done"} /\ ~failed /\ (Cur = 0 \/ phase = "done")
 Done == (Finished \/ (failed /\ runs >= MaxRuns)) /\ UNCHANGED vars
 
-Next == Preview \/ Step \/ ForeignAppend \/ SecondSave \/ Interrupt \/ Rerun \/ Done
-Spec == Init /\ [][Next]_vars /\ WF_vars(Preview) /\ WF_vars(Step) /\ WF_vars(ForeignAppend)
+Next == Preview \/ DropOrphan \/ Step \/ ForeignAppend \/ SecondSave \/ Interrupt \/ Rerun \/ Done
+Spec == Init /\ [][Next]_vars /\ WF_vars(Preview) /\ WF_vars(DropOrphan) /\ WF_vars(Step) /\ WF_vars(ForeignAppend)
           /\ WF_vars(SecondSave) /\ WF_vars(Rerun)
 
 TypeOK == rec \in 0..9 /\ live \subseteq Toks /\ runs \in 1..MaxRuns

@@ -249,7 +249,7 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
       CHILD,
       REGION,
       { recreatedCopies: { NestedTopic: { [BEFORE]: RECREATED } } },
-      1
+      { timestamp: 1, runId: 'r2' }
     );
     // ...before the state save that records the copy.
     const afterCreate = calls.slice(calls.indexOf('create') + 1);
@@ -273,9 +273,11 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
     addRecreated.mockImplementation(async (...args: unknown[]) => {
       if ('leftCopies' in (args[2] as object)) throw new Error('test: the journal write was refused');
     });
-    const errors = await harness([segment('r', [created]), segment('r', [reversal])])();
+    // An earlier interrupted replay saved an outcome this one replaces.
+    const stale = { ...segment('r', [reversal]), leftCopies: { NestedTopic: ['stale'] } };
+    const errors = await harness([segment('r', [created]), stale])();
     expect(errors).toHaveLength(1);
-    expect(addRecreated).toHaveBeenCalledWith(CHILD, REGION, { leftCopies: {} }, 1);
+    expect(addRecreated).toHaveBeenCalledWith(CHILD, REGION, { leftCopies: {} }, { timestamp: 1, runId: 'r' });
     expect(del).not.toHaveBeenCalledWith('NestedTopic', RECREATED, expect.anything(), expect.anything());
   });
 
@@ -471,10 +473,10 @@ describe("a nested child's segments share one run's evidence (#9435)", () => {
       stackName: PARENT,
       orphanLogicalIds: new Set(),
     } as never);
-    const refused = info.filter((l) => l.includes('(REFUSED) NestedTopic'));
-    expect(refused).toHaveLength(1);
-    expect(refused[0]).toContain('re-deploy the top-level stack');
-    expect(refused[0]).not.toContain('--orphan');
+    // r2's copy, which the record still holds, is the newer deploy's: skipped, the run goes on (#9446).
+    expect(info.filter((l) => l.includes('(REFUSED) NestedTopic'))).toEqual([]);
+    expect(info.filter((l) => /- skip +NestedTopic/.test(l))).toHaveLength(1);
+    expect(info.filter((l) => /- revert +NestedTopic/.test(l))).toEqual([]);
   });
 
   describe('the preview treats each parent row as the run does (#9435)', () => {

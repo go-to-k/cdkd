@@ -303,7 +303,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
               stack: string,
               region: string,
               evidence: { recreatedCopies?: Record<string, Record<string, string>> },
-              timestamp?: number
+              at?: { timestamp: number; runId?: string }
             ) => {
               // A copy's evidence is saved before the state save that records it.
               const recorded = new Set(Object.values(saved.resources).map((r) => r.physicalId));
@@ -311,7 +311,7 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
                 if (!evidenceSeen.has(id) && recorded.has(id)) evidenceAfterState.push(id);
                 evidenceSeen.add(id);
               }
-              return addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, timestamp);
+              return addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, at);
             },
             setRollbackJournalFailedOperations: async () => undefined,
             deleteState: async () => {

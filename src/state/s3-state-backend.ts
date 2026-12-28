@@ -834,9 +834,9 @@ export class S3StateBackend {
     stack: string,
     region: string,
     evidence: { recreatedCopies?: RestoredMoves; heldCopies?: HeldCopies; leftCopies?: HeldCopies },
-    segmentTimestamp?: number
+    at?: { timestamp: number; runId?: string }
   ): Promise<void> {
-    return addRollbackJournalEvidence.call(this, stack, region, evidence, segmentTimestamp);
+    return addRollbackJournalEvidence.call(this, stack, region, evidence, at);
   }
 
   popRollbackJournalSegment(

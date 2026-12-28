@@ -176,6 +176,7 @@ the model changed so that an invariant that held on main no longer does.
 | `segments/S-7746-persist-prefix` | as S-7746 (one Ctrl-C at any point) with `Persist = FALSE` (main before #7746's interrupt fix: the moves lived in memory only, so a Ctrl-C after the newer segment popped left the older one without evidence) | ReplayConverges | **violated: #7746**, pre-fix witness |
 | `segments/S-9446-save-prefix` | as S-7746 with `SaveEvidence = FALSE` (#9446's evidence in memory only, and no equal-properties recognition: a Ctrl-C after the reversal's state save leaves the re-run without evidence) | ReplayConverges | **violated**, design witness |
 | `stale-update/S-9446-create-prefix` | as S-9435 with `CreateRanOnly = FALSE` (an even older CREATE follows a re-point move a held reversal noted) | OldestOwnCopy | **violated: #9446**, pre-fix witness |
+| `stale-update/S-9446-inplace-prefix` | as S-9435 with `HeldSkips = FALSE` (an in-place update on a copy the newer segment left marked is refused) | HeldNoStop | **violated**, review witness |
 | `held-copies/H-9446-reuse` | CdkdHeldCopies.tla: ids A -> (re-created B) -> C -> B, the newest replacement held; one Ctrl-C at any point; every fix on | HeldStays, Tracked, ReplayFinishes, Finishes | holds (CI) — #9446 fixed |
 | `held-copies/H-9446-reuseheld` | a held replacement whose new copy an earlier rollback re-created under another id the older CREATE's evidence also names | HeldStays, Tracked, ReplayFinishes, Finishes | holds (CI) |
 | `held-copies/H-9446-sameid` | a held delete-first same-id replacement over an older CREATE of that id | HeldStays, Tracked, ReplayFinishes, Finishes | holds (CI) |
@@ -184,12 +185,14 @@ the model changed so that an invariant that held on main no longer does.
 | `held-copies/H-9446-unique` | AWS-minted ids 1 -> 2 -> 3, nothing held (#7746's shape) | Reverted, ReplayFinishes, Finishes | holds (CI) |
 | `held-copies/H-9446-preview` | a nested child's plan after its newer parent run popped (its child segment kept, not replayed) | PreviewAgrees | holds (CI) |
 | `held-copies/H-9446-stale` | a nested child's plan over a newer segment it plans itself, whose interrupted earlier replay saved what it left; the re-replay reverses a same-id replacement | PreviewAgrees, Reverted | holds (CI) |
+| `held-copies/H-9446-orphan` | `cdkd rollback` of a nested child drops an orphaned segment holding a left mark before the older CREATE runs | HeldStays | holds (CI) |
 | `held-copies/H-9446-target` | the automatic rollback's evidence saves around another writer's append | SavedOnOwn | holds (CI) |
 | `held-copies/S-9446-reuse-prefix` | as H-9446-reuse with no marks and #9446's round-one guard (`Heuristic`: a newer id the record holds guards older ops in memory; a pop strips older links to the removed segment's new id) | HeldStays | **violated**, design witness |
 | `held-copies/S-9446-sameid-prefix` | as H-9446-sameid with the round-one guard (a same-id op names no new id) | HeldStays | **violated**, design witness |
 | `held-copies/S-9446-memory-prefix` | as H-9446-reuse with `SaveHeld = FALSE` (marks in memory only, lost to a Ctrl-C after the held segment's pop) | HeldStays | **violated**, design witness |
 | `held-copies/S-9446-preview-prefix` | as H-9446-preview with `PreviewLoadsNewer = FALSE` | PreviewAgrees | **violated**, design witness |
 | `held-copies/S-9446-stale-prefix` | as H-9446-stale with `PreviewPlannedFirst = FALSE` | PreviewAgrees | **violated**, review witness |
+| `held-copies/S-9446-orphan-prefix` | as H-9446-orphan with `DropCarries = FALSE` (the in-memory drop of an orphaned child segment carries no evidence) | HeldStays | **violated**, review witness |
 | `held-copies/S-9446-target-prefix` | as H-9446-target with `SaveByTimestamp = FALSE` (saves on the journal's newest segment) | SavedOnOwn | **violated**, design witness |
 | `held-copies/S-9446-overmark-prefix` | as H-9446-sameidrev with `MarkByIdOnly = TRUE` (a mark by id alone: the same-id reversal's re-created copy is marked and the older CREATE never deletes it) | Reverted | **violated**, design witness |
 | `held-copies/S-9446-forwardonly-prefix` | as H-9446-reuseheld with `MarkForwardOnly = TRUE` (a held op marks only its own new id, not the re-created copy the record holds) | HeldStays | **violated**, design witness |

@@ -423,6 +423,14 @@ export function classifyRollbackOp(
     const retained = op.oldResourceRetained ?? op.previousState!.updateReplacePolicy === 'Retain';
     return retained ? 'reverse-replacement-readopt' : 'reverse-replacement';
   }
+  // The newer deploy's copy: never this op's to overwrite, and no reason to stop the run.
+  if (
+    op.physicalId !== undefined &&
+    hasAddressablePhysicalId(current) &&
+    moves.heldCopy?.(op.logicalId, current.physicalId) === true
+  ) {
+    return 'skip-mismatch';
+  }
   if (staleInPlaceId(op, current, moves)) return 'refuse-stale-update';
   if (
     op.previousState &&
@@ -459,8 +467,7 @@ function childMovedUnderSameRow(op: CompletedOperation, previous: ResourceState)
 
 /**
  * The record names a copy this in-place update never touched: neither id the op journaled (its
- * own copy before and after) nor a copy a re-create of this run made from it (#9435), or a copy a
- * newer op left in the record under one of those ids.
+ * own copy before and after) nor a copy a re-create of this run made from it (#9435).
  */
 function staleInPlaceId(
   op: CompletedOperation,
@@ -471,10 +478,9 @@ function staleInPlaceId(
     op.physicalId !== undefined &&
     // An unaddressable record names no copy; the revert refuses it on its own.
     hasAddressablePhysicalId(current) &&
-    ((current.physicalId !== op.physicalId &&
-      current.physicalId !== op.previousState?.physicalId &&
-      moves.ownedTo?.(op.logicalId, op.physicalId) !== current.physicalId) ||
-      moves.heldCopy?.(op.logicalId, current.physicalId) === true)
+    current.physicalId !== op.physicalId &&
+    current.physicalId !== op.previousState?.physicalId &&
+    moves.ownedTo?.(op.logicalId, op.physicalId) !== current.physicalId
   );
 }
 

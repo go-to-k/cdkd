@@ -482,6 +482,7 @@ type LoadedSegment = Pick<
   | 'recreatedCopies'
   | 'heldCopies'
   | 'leftCopies'
+  | 'runId'
 >;
 
 /**
@@ -555,6 +556,20 @@ export function takeLeftCopies(
   }
   LEFT.delete(moves);
   return out;
+}
+
+function segmentKey(segment: JournalSegmentKey): JournalSegmentKey {
+  return {
+    timestamp: segment.timestamp,
+    ...(typeof segment.runId === 'string' && { runId: segment.runId }),
+  };
+}
+
+function sameHeldCopies(a: HeldCopies, b: HeldCopies): boolean {
+  const ids = (h: HeldCopies) =>
+    Object.entries(h).flatMap(([id, c]) => c.map((x) => `${id}\0${x}`));
+  const [x, y] = [new Set(ids(a)), new Set(ids(b))];
+  return x.size === y.size && [...x].every((k) => y.has(k));
 }
 
 export function heldCopiesUnsavedLine(errorText: string): string {
@@ -643,8 +658,14 @@ export interface RollbackEvidenceWriter {
       heldCopies?: HeldCopies;
       leftCopies?: HeldCopies;
     },
-    segmentTimestamp?: number
+    segment?: JournalSegmentKey
   ): Promise<void>;
+}
+
+/** A journal segment by its timestamp, and its run where it has one. */
+export interface JournalSegmentKey {
+  timestamp: number;
+  runId?: string;
 }
 
 /**
@@ -668,7 +689,7 @@ export function recreatedCopiesSaver(
   ): void;
   replaying(
     moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
-    target: number | LoadedSegment
+    target: JournalSegmentKey | LoadedSegment
   ): void;
   save(): Promise<void>;
   /**
@@ -693,28 +714,23 @@ export function recreatedCopiesSaver(
   ): Promise<void>;
 } {
   let at:
-    | { moves: ReadonlyMap<string, ReadonlyMap<string, string>>; segmentTimestamp?: number }
+    | { moves: ReadonlyMap<string, ReadonlyMap<string, string>>; key: JournalSegmentKey }
     | undefined;
   return {
     replaying: (moves, target) => {
       // A journal driver's moves are its own mutable map; the automatic rollback loads nothing.
-      if (typeof target !== 'number') loadSegmentMoves(moves as RevisionMoves, target);
-      at = { moves, segmentTimestamp: typeof target === 'number' ? target : target.timestamp };
+      if ('operations' in target) loadSegmentMoves(moves as RevisionMoves, target);
+      at = { moves, key: segmentKey(target) };
     },
     loadNewer: (moves, all, replayed, records) =>
       loadNewerSegmentMoves(moves, all, replayed, records),
     save: async () => {
       if (at === undefined || state.declined()) return;
-      const { moves, segmentTimestamp } = at;
+      const { moves, key } = at;
       await saveRecreatedCopies(
         moves,
         (recreatedCopies) =>
-          backend.addRollbackJournalEvidence(
-            stackName,
-            region,
-            { recreatedCopies },
-            segmentTimestamp
-          ),
+          backend.addRollbackJournalEvidence(stackName, region, { recreatedCopies }, key),
         (error) =>
           logger.warn(recreatedCopiesUnsavedLine(displaySafe(describeAwsFailure(error).detail)))
       );
@@ -722,12 +738,13 @@ export function recreatedCopiesSaver(
     markLeft: async (moves, segment, records) => {
       if (state.declined()) return true;
       const leftCopies = takeLeftCopies(moves, segment, records);
+      if (sameHeldCopies(leftCopies, segment.leftCopies ?? {})) return true;
       try {
         await backend.addRollbackJournalEvidence(
           stackName,
           region,
           { leftCopies },
-          segment.timestamp
+          segmentKey(segment)
         );
         return true;
       } catch (error) {

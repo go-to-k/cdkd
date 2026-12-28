@@ -377,7 +377,7 @@ function setEvidence(
 }
 
 /** Onto the next older segment, with what the caller adds there (`heldCopies`). */
-function carryEvidence(
+export function carryEvidence(
   removed: RollbackJournalSegment,
   older: RollbackJournalSegment | undefined,
   heldCopies?: HeldCopies
@@ -400,13 +400,16 @@ export async function addRollbackJournalEvidence(
   region: string,
   /** `leftCopies` replaces the segment's own, `{}` included. */
   evidence: { recreatedCopies?: RestoredMoves; heldCopies?: HeldCopies; leftCopies?: HeldCopies },
-  segmentTimestamp?: number
+  /** The segment by timestamp, and by run where it has one: another run may share a timestamp. */
+  at?: { timestamp: number; runId?: string }
 ): Promise<void> {
   const journal = await this.loadRollbackJournal(stackName, region);
   const segment =
-    segmentTimestamp === undefined
+    at === undefined
       ? journal?.segments.at(-1)
-      : journal?.segments.findLast((s) => s.timestamp === segmentTimestamp);
+      : journal?.segments.findLast(
+          (s) => s.timestamp === at.timestamp && (at.runId === undefined || s.runId === at.runId)
+        );
   if (!journal || !segment) throw new Error('the rollback journal no longer holds the segment');
   const held = keysBefore(journal);
   setEvidence(
