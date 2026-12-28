@@ -33,6 +33,36 @@ function containerAt(bag: Bag, segments: readonly string[]): Bag | undefined {
   return isPlainRecord(node) ? node : undefined;
 }
 
+/** The declared container at `path`'s parent, or an empty one. */
+function declaredAt(record: Pick<ResourceState, 'properties'>, path: readonly string[]): Bag {
+  return containerAt(record.properties ?? {}, path.slice(0, -1)) ?? {};
+}
+
+/** A declared scalar AWS reads back as another scalar type, spelled as AWS does. */
+function inLiveType(value: unknown, live: unknown): unknown {
+  if (typeof value !== 'string' || typeof live === 'string') return value;
+  if (typeof live === 'number' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  if (typeof live === 'boolean' && (value === 'true' || value === 'false')) return value === 'true';
+  return value;
+}
+
+/** A recorded secret under `key` whose container AWS no longer returns there may have moved. */
+function movedCoordinate(record: ResourceState, key: string, read: Bag): boolean {
+  return [record.noEchoLeaves, record.derivedSecretLeaves, record.observedMaskedLeaves].some(
+    (leaves) =>
+      Array.isArray(leaves) &&
+      leaves.some(
+        (leaf) =>
+          Array.isArray(leaf) &&
+          leaf[0] === key &&
+          (!leaf.every((segment) => typeof segment === 'string') ||
+            containerAt(read, (leaf as string[]).slice(0, -1)) === undefined)
+      )
+  );
+}
+
 /** Whether a recorded secret coordinate lies on or under `path`, or above it. */
 function underCoordinate(
   record: Pick<ResourceState, 'noEchoLeaves' | 'derivedSecretLeaves' | 'observedMaskedLeaves'>,
@@ -51,7 +81,7 @@ function underCoordinate(
 
 /**
  * Seeds the members under `key` the changes name from `source` (the earlier baseline, else the
- * declared properties); answers whether any member was written.
+ * declared properties); answers whether any member was written and how many changes were not.
  */
 export function seedPlainMembers(
   baseline: Bag,
@@ -60,31 +90,56 @@ export function seedPlainMembers(
   source: Bag,
   key: string,
   changes: readonly PropertyDrift[]
-): boolean {
-  if (key === 'Tags' || verbatimEchoDriftKeys(record.resourceType).includes(key)) return false;
+): { wrote: boolean; skipped: number } {
+  const none = { wrote: false, skipped: changes.length };
+  if (key === 'Tags' || verbatimEchoDriftKeys(record.resourceType).includes(key)) return none;
   for (const fingerprints of [
     record.maskedPropertyFingerprints,
     record.maskedPropertyInputFingerprints,
   ]) {
-    if (isPlainRecord(fingerprints) && hasOwnKey(fingerprints, key)) return false;
+    if (isPlainRecord(fingerprints) && hasOwnKey(fingerprints, key)) return none;
   }
+  if (movedCoordinate(record, key, read)) return none;
   let wrote = false;
+  let skipped = 0;
   for (const change of changes) {
-    const segments = revertPathSegments(change.path);
-    if (segments.length < 2 || segments[0] !== key) continue;
-    if (!segments.every((segment): segment is string => typeof segment === 'string')) continue;
+    const segments = change.keys ?? revertPathSegments(change.path);
+    if (segments.length < 2 || segments[0] !== key) {
+      skipped++;
+      continue;
+    }
+    if (!segments.every((segment): segment is string => typeof segment === 'string')) {
+      skipped++;
+      continue;
+    }
     const parents = [baseline, source, read].map((bag) => containerAt(bag, segments.slice(0, -1)));
     const [held, from, live] = parents;
     const member = segments.at(-1) as string;
-    if (held === undefined || from === undefined || live === undefined) continue;
-    if (!hasOwnKey(from, member) && !hasOwnKey(live, member)) continue;
-    if (!plainMember(from, member) || !plainMember(live, member)) continue;
-    if (underCoordinate(record, segments as string[])) continue;
-    if (hasOwnKey(from, member)) held[member] = from[member];
+    if (held === undefined || from === undefined || live === undefined) {
+      skipped++;
+      continue;
+    }
+    if (!hasOwnKey(from, member) && !hasOwnKey(live, member)) {
+      skipped++;
+      continue;
+    }
+    if (
+      !plainMember(from, member) ||
+      !plainMember(live, member) ||
+      !plainMember(declaredAt(record, segments), member)
+    ) {
+      skipped++;
+      continue;
+    }
+    if (underCoordinate(record, segments as string[])) {
+      skipped++;
+      continue;
+    }
+    if (hasOwnKey(from, member)) held[member] = inLiveType(from[member], live[member]);
     else delete held[member];
     wrote = true;
   }
-  return wrote;
+  return { wrote, skipped };
 }
 
 /** AWS returned the object without the member, so it holds no secret there. */

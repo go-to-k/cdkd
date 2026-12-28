@@ -8,6 +8,8 @@ import { describe, expect, it } from 'vite-plus/test';
 import { baselineHoldingExpected } from '../../../src/deployment/expected-baseline.js';
 import { seedPlainMembers } from '../../../src/deployment/expected-baseline-members.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { installExpectedBaseline } from '../../../src/deployment/deploy-engine/observed-capture-expected.js';
+import { isSameGenerationBag } from '../../../src/deployment/secret-redaction/pairs.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
 const TYPE = 'AWS::Lambda::Function';
@@ -82,7 +84,76 @@ describe('plain members beside a secret keep the recorded value (#9581)', () => 
       stateValue: undefined,
       awsValue: undefined,
     }));
-    expect(seedPlainMembers(baseline, record(DECLARED), READ, source, 'Environment', changes)).toBe(true);
+    expect(seedPlainMembers(baseline, record(DECLARED), READ, source, 'Environment', changes)).toEqual({
+      wrote: true,
+      skipped: 2,
+    });
     expect(baseline).toEqual(env({ DB_PASSWORD: PLAINTEXT, LOG_LEVEL: 'info' }));
+  });
+
+  it('still reports the key unseeded when a change beside the seeded member was skipped', async () => {
+    const declared = { FunctionName: 'f', Environment: { Variables: { DB_PASSWORD: REF, LOG_LEVEL: 'info', CFG: 'a' } } };
+    const read = { FunctionName: 'f', Environment: { Variables: { DB_PASSWORD: PLAINTEXT, LOG_LEVEL: 'debug', CFG: { x: 1 } } } };
+    const out = await baselineHoldingExpected({ logicalId: 'Fn', record: record(declared), read, provider });
+    expect(out.seeded).toEqual(['Environment']);
+    expect(out.unseeded).toEqual([{ key: 'Environment', reason: 'secret' }]);
+    expect((out.baseline['Environment'] as { Variables: unknown }).Variables).toEqual({
+      DB_PASSWORD: PLAINTEXT,
+      LOG_LEVEL: 'info',
+      CFG: { x: 1 },
+    });
+  });
+
+  it('skips Tags, a numeric path segment and a member AWS holds as an object', () => {
+    const tags = { Tags: { a: REF, b: 'x' } };
+    const tagRead = { Tags: { a: PLAINTEXT, b: 'y' } };
+    const tagBase = structuredClone(tagRead);
+    expect(
+      seedPlainMembers(tagBase, record(tags), tagRead, tags, 'Tags', [{ path: 'Tags.b' } as never]).wrote
+    ).toBe(false);
+    const numbered = env({ DB_PASSWORD: REF, 0: 'v' });
+    const numberedRead = env({ DB_PASSWORD: PLAINTEXT, 0: 'w' });
+    const numberedBase = structuredClone(numberedRead);
+    const changes = [{ path: 'Environment.Variables[0]' } as never];
+    expect(seedPlainMembers(numberedBase, record(numbered), numberedRead, numbered, 'Environment', changes).wrote).toBe(false);
+  });
+
+  it('keeps the same-generation mark on a first capture that seeded only plain members', async () => {
+    const deps = {
+      logger: { debug: () => undefined },
+      providerRegistry: { getProviderFor: () => ({ provider }) },
+    } as never;
+    const onlyMembers = record(DECLARED);
+    await installExpectedBaseline(deps, 'Fn', onlyMembers, READ, { Fn: onlyMembers });
+    expect(isSameGenerationBag(onlyMembers.observedProperties)).toBe(true);
+    const mixed = record({ ...DECLARED, Timeout: 3 });
+    await installExpectedBaseline(deps, 'Fn', mixed, { ...READ, Timeout: 9 }, { Fn: mixed });
+    expect(isSameGenerationBag(mixed.observedProperties)).toBe(false);
+  });
+
+  it('addresses a member whose name holds a dot by the change keys', () => {
+    const declared = { Params: { 'header.X-Secret': REF, 'header.X-Mode': 'a' } };
+    const read = { Params: { 'header.X-Secret': PLAINTEXT, 'header.X-Mode': 'b' } };
+    const base = structuredClone(read);
+    const change = { path: 'Params.header.X-Mode', keys: ['Params', 'header.X-Mode'] } as never;
+    seedPlainMembers(base, record(declared), read, declared, 'Params', [change]);
+    expect(base).toEqual({ Params: { 'header.X-Secret': PLAINTEXT, 'header.X-Mode': 'a' } });
+  });
+
+  it('never drops a member the template declares as a secret that the earlier baseline lacks', () => {
+    const prior = env({ LOG_LEVEL: 'info' });
+    const base = structuredClone(READ);
+    const change = { path: 'Environment.Variables.DB_PASSWORD' } as never;
+    seedPlainMembers(base, record(DECLARED, { observedProperties: prior }), READ, prior, 'Environment', [change]);
+    expect(base).toEqual(READ);
+  });
+
+  it('writes a declared number-like text in the type AWS reads it back as', () => {
+    const declared = { Cfg: { s: REF, Timeout: '5000', On: 'true' } };
+    const read = { Cfg: { s: PLAINTEXT, Timeout: 6000, On: false } };
+    const base = structuredClone(read);
+    const changes = ['Cfg.Timeout', 'Cfg.On'].map((path) => ({ path }) as never);
+    seedPlainMembers(base, record(declared), read, declared, 'Cfg', changes);
+    expect(base).toEqual({ Cfg: { s: PLAINTEXT, Timeout: 5000, On: true } });
   });
 });

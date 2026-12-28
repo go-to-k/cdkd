@@ -103,6 +103,7 @@ export async function installExpectedBaseline(
     const claimed = await install(read, prior, sentBefore, false);
     expected = await install(claimed.baseline, journaled.record, unsentByAll, true);
     expected.seeded = [...claimed.seeded, ...expected.seeded].sort();
+    expected.memberSeeded = [...(claimed.memberSeeded ?? []), ...(expected.memberSeeded ?? [])];
     expected.compared &&= claimed.compared;
   }
   const baseline = expected.baseline;
@@ -117,8 +118,10 @@ export async function installExpectedBaseline(
   }
   // A refresh mixes in earlier values, so no same-generation mark; an update needs it or short
   // embedded secrets persist in plaintext.
+  // Plain members beside a secret are template literals, so the bag stays this deploy's read.
+  const mixed = expected.seeded.some((key) => !expected.memberSeeded?.includes(key));
   target.observedProperties =
-    seeded && prior === undefined ? { ...baseline } : markSameGenerationBag({ ...baseline });
+    mixed && prior === undefined ? { ...baseline } : markSameGenerationBag({ ...baseline });
 }
 
 /** For a read stored with no earlier baseline to keep. */
