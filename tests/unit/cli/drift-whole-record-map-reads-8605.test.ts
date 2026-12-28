@@ -74,6 +74,14 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
     count: 1,
     why: 'the stack-records scope a provider update consults for this stack\'s own live records',
   },
+  'src/cli/commands/drift/revert-apply.ts#applyRevertUpdateInScope#report.state.resources': {
+    count: 1,
+    why: 'an RDS member\'s cluster in the same stack, whose recorded value the member\'s revert would also write; no other stack\'s record is judged',
+  },
+  'src/cli/commands/drift/revert-sibling.ts#clusterWriteThroughRefusal#report.state.resources': {
+    count: 1,
+    why: 'an RDS member\'s cluster in the same stack, whose recorded value the member\'s revert would also write; no other stack\'s record is judged',
+  },
   'src/cli/commands/drift/revert-deleted-refs.ts#deletedResourceIds#report.state.resources': {
     count: 2,
     why: 'a deleted row\'s own record by id, and every live record of the run (other stacks\' writers beside it through crossStackWriters) holding an id that is then not the deleted one\'s (go-to-k/cdkd#8655)',

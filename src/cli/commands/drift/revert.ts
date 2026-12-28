@@ -60,6 +60,7 @@ import {
   customWriterRevertRefusal,
   unattributableIngressRevertRefusal,
   busStatementRevertRefusal,
+  clusterWriteThroughRefusal,
   stackResourceTypes,
   otherStackTypesNaming,
   unreadableWriterRevertRefusal,
@@ -158,7 +159,8 @@ async function runRevert(
             customWriterRevertRefusal(o, report) ??
             unattributableIngressRevertRefusal(o, report) ??
             unreadableWriterRevertRefusal(o, report) ??
-            busStatementRevertRefusal(o, report);
+            busStatementRevertRefusal(o, report) ??
+            clusterWriteThroughRefusal(o, report);
           if (!refusal) return false;
           siblingRefusals.set(o, refusal);
           return true;

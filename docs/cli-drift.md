@@ -444,7 +444,10 @@ retention set on the cluster. AWS still reports the
 cluster's value of several of them on the instance. When the cluster is in the
 same stack, drift reports a change of one on the cluster, where `--revert`
 restores it, and leaves it out of the instance unless the template sets it there.
-If the cluster cannot be read, it is listed as not compared and the run exits 2.
+A changed KMS key of the managed master secret is reported but not reverted.
+If the cluster cannot be read, it is listed as not compared. The run then exits 2,
+or 1 when something else drifted; `--revert` with nothing to revert says that the
+comparison is incomplete and exits 0, as for any resource it could not compare.
 When the cluster is in another stack, or cdkd does not manage it, drift reports
 the change on the instance; `--revert` refuses it there and names the cluster, so
 change it back on the cluster. The same applies when the cluster's record holds no baseline value for the
@@ -453,7 +456,9 @@ from a snapshot, is compared as usual, even if its template names a cluster.
 What an instance can set for itself, such as its class, parameter group or
 promotion tier, is compared as usual too, and so is Enhanced Monitoring, which can
 also be managed on the cluster. Reverting `AutoMinorVersionUpgrade` on an instance
-changes the cluster's value with it, so `--revert` leaves the cluster's own to you.
+changes the cluster's value with it, so `--revert` leaves the cluster's own to you,
+and refuses to revert the instance when the cluster in the same stack is recorded
+with another value.
 
 An `AWS::CodeDeploy::DeploymentGroup`'s `Deployment` is compared only if the
 template sets it. AWS reports the group's last deployment there, so every

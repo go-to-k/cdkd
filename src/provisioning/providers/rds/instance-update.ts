@@ -73,6 +73,7 @@ import {
   unconfirmedCreateTimeKeys,
 } from './instance-restore.js';
 import { POINT_IN_TIME_KEYS, declaresPointInTimeRestore } from './instance-pitr.js';
+import { waitForRevertReadback } from './instance-revert-wait.js';
 import {
   blockingMovedChanges,
   movedAttributeChanges,
@@ -753,6 +754,21 @@ export async function updateDBInstance(
       );
     }
 
+    const applied =
+      replication.kept === true
+        ? withKeptBackupReplication(effectiveProperties ?? properties, previousProperties)
+        : effectiveProperties;
+    await waitForRevertReadback.call(
+      this,
+      logicalId,
+      physicalId,
+      applied ?? properties,
+      previousProperties,
+      // A new CA certificate may stay out of use until a reboot.
+      moved === undefined || waitsForMovedChanges(moved) ? [] : ['CACertificateIdentifier'],
+      context
+    );
+
     return {
       physicalId,
       wasReplaced: false,
@@ -760,14 +776,7 @@ export async function updateDBInstance(
         dbInstanceAttributes(described, { settled: !noWait }),
         unapplied
       ),
-      ...(replication.kept === true
-        ? {
-            effectiveProperties: withKeptBackupReplication(
-              effectiveProperties ?? properties,
-              previousProperties
-            ),
-          }
-        : effectiveProperties !== undefined && { effectiveProperties }),
+      ...(applied !== undefined && { effectiveProperties: applied }),
     };
   } catch (error) {
     // Rethrow unwrapped so the deploy engine's `--replace` fallback sees the type.

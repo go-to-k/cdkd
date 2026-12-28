@@ -1,3 +1,4 @@
+import { clusterWrittenThrough } from '../../../provisioning/providers/rds/cluster-managed-member-keys.js';
 import {
   withoutServiceAddedEntries,
   withServiceAddedDeciders,
@@ -488,6 +489,20 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         ...keptForSiblings.map((kept) => kept.path),
       ],
     });
+    const cluster = clusterWrittenThrough(outcome, outcome.awsProperties, report.state.resources);
+    if (cluster !== undefined) {
+      const { logicalId, key, written } = cluster;
+      const before = report.outcomes.find((o) => o.logicalId === logicalId);
+      tally.reverted.push({
+        stackName: report.stackName,
+        region: report.region,
+        logicalId,
+        resourceType: 'AWS::RDS::DBCluster',
+        paths: [key],
+        driftedBefore: before?.kind === 'drifted' ? before.changes.map((c) => c.path) : [],
+        differsFromSent: (live) => (String(live[key]) === String(written) ? [] : [key]),
+      });
+    }
     recordReturnedIdentity(args, updateResult, 'reverted');
   } catch (err) {
     const kept = owedByFailure.keptOn(stateResource);

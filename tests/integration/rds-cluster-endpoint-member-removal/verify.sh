@@ -199,7 +199,8 @@ node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region 
 REVERT_RC=$?
 set -e
 if [ "${REVERT_RC}" -ne 0 ]; then
-  echo "FAIL: drift --revert exited ${REVERT_RC} (pre-fix: possible sibling writer / InvalidParameterCombination)" >&2
+  echo "FAIL: drift --revert exited ${REVERT_RC}; its output is below" >&2
+  echo "  now: cluster '$(cluster_settings)', want '${CLUSTER_BEFORE}'; member '$(member_settings)', want '${MEMBER_BEFORE}'" >&2
   tail -40 "${DEPLOY_LOG}" >&2
   exit 1
 fi

@@ -44,36 +44,47 @@ function clusterOf(live: Record<string, unknown>): string | undefined {
 }
 
 /**
- * Drift compares an undeclared key only from a baseline that holds it. A cluster without a
+ * Drift walks the keys of the baseline, or of the declaration without one. A cluster without a
  * Performance Insights retention holds none, and its instances set their own.
  */
 function comparedOnCluster(cluster: ResourceState, key: string): boolean {
-  if (hasOwnKey(cluster.properties ?? {}, key)) return true;
+  const declared = hasOwnKey(cluster.properties ?? {}, key);
+  const baseline = cluster.observedProperties;
+  if (baseline === undefined) return declared;
+  if (!hasOwnKey(baseline, key)) return false;
   return (
-    !isCapturedEmpty(ownValue(cluster.observedProperties ?? {}, key)) &&
-    !undeclaredWrittenDriftKeys(cluster).includes(key)
+    declared ||
+    (!isCapturedEmpty(baseline[key]) && !undeclaredWrittenDriftKeys(cluster).includes(key))
   );
 }
 
-/**
- * The undeclared settings of a cluster member that drift reports on its cluster instead. Decided by
- * the live membership: a restore ignores a declared `DBClusterIdentifier`.
- */
-export function keysReportedOnCluster(
-  member: Pick<ResourceState, 'resourceType' | 'properties'>,
+type OwnStackResources = Readonly<Record<string, ResourceState>> | undefined;
+
+/** By the live membership: a restore ignores a declared `DBClusterIdentifier`. */
+function ownStackCluster(
   live: Record<string, unknown>,
-  ownStackResources: Readonly<Record<string, ResourceState>> | undefined
-): string[] {
-  if (member.resourceType !== 'AWS::RDS::DBInstance') return [];
+  ownStackResources: OwnStackResources
+): { logicalId: string; record: ResourceState } | undefined {
   const identifier = clusterOf(live);
-  if (identifier === undefined) return [];
-  const cluster = Object.values(ownStackResources ?? {}).find(
-    (entry) =>
+  if (identifier === undefined) return undefined;
+  const found = Object.entries(ownStackResources ?? {}).find(
+    ([, entry]) =>
       isReadableResourceEntry(entry) &&
       entry.resourceType === 'AWS::RDS::DBCluster' &&
       typeof entry.physicalId === 'string' &&
       entry.physicalId.toLowerCase() === identifier
   );
+  return found && { logicalId: found[0], record: found[1] };
+}
+
+/** The undeclared settings of a cluster member that drift reports on its cluster instead. */
+export function keysReportedOnCluster(
+  member: Pick<ResourceState, 'resourceType' | 'properties'>,
+  live: Record<string, unknown>,
+  ownStackResources: OwnStackResources
+): string[] {
+  if (member.resourceType !== 'AWS::RDS::DBInstance') return [];
+  const cluster = ownStackCluster(live, ownStackResources)?.record;
   if (cluster === undefined) return [];
   return Object.entries(CLUSTER_KEY_OF_MEMBER_KEY)
     .filter(
@@ -81,6 +92,32 @@ export function keysReportedOnCluster(
         !hasOwnKey(member.properties ?? {}, key) && comparedOnCluster(cluster, clusterKey)
     )
     .map(([key]) => key);
+}
+
+/** ModifyDBInstance sets this one on the cluster too. */
+const WRITTEN_THROUGH_KEY = 'AutoMinorVersionUpgrade';
+
+/** The cluster of the same stack that a revert of the member's `changes` writes as well. */
+export function clusterWrittenThrough(
+  member: { resourceType: string; changes: readonly { path: string; stateValue: unknown }[] },
+  live: Record<string, unknown>,
+  ownStackResources: OwnStackResources
+): { logicalId: string; key: string; written: unknown; differs: boolean } | undefined {
+  if (member.resourceType !== 'AWS::RDS::DBInstance') return undefined;
+  const written = member.changes.find(({ path }) => path === WRITTEN_THROUGH_KEY)?.stateValue;
+  if (written == null) return undefined;
+  const cluster = ownStackCluster(live, ownStackResources);
+  if (cluster === undefined) return undefined;
+  const { observedProperties, properties } = cluster.record;
+  const recorded =
+    ownValue(observedProperties ?? {}, WRITTEN_THROUGH_KEY) ??
+    ownValue(properties ?? {}, WRITTEN_THROUGH_KEY);
+  return {
+    logicalId: cluster.logicalId,
+    key: WRITTEN_THROUGH_KEY,
+    written,
+    differs: recorded != null && spelled(recorded) !== spelled(written),
+  };
 }
 
 /** A revert's bag is the whole readback, so an unchanged one must be left out of the call. */
@@ -128,6 +165,7 @@ export async function refuseClusterManagedRevert(
     let live: DBCluster | undefined;
     try {
       live = await this.describeDBCluster(cluster);
+      if (live === undefined) throw new Error('RDS returned no description of it');
     } catch (error) {
       throw this.wrapCaughtError(
         context.maskSecrets,
@@ -142,7 +180,7 @@ export async function refuseClusterManagedRevert(
           )
       );
     }
-    if (live?.PerformanceInsightsRetentionPeriod === undefined) {
+    if (live.PerformanceInsightsRetentionPeriod === undefined) {
       changed = changed.filter((key) => key !== retention);
     }
   }

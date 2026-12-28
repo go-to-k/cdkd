@@ -350,11 +350,22 @@ async function reported(): Promise<{ drifted: string[]; notCompared: string[] }>
 }
 
 let clusterReadFails = false;
+let clusterMissing = false;
+/** RDS shows a member's new value only after this many more reads, `available` all the while. */
+let readsUntilShown = 0;
+let showLater: (() => void) | undefined;
+let readsLeft = 0;
+/** What the cluster holds after a member wrote AutoMinorVersionUpgrade through, if not that. */
+let clusterAfterWriteThrough: boolean | undefined;
 let memberReadFails = false;
 let exitSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   logged.lines.length = 0;
   clusterReadFails = false;
+  clusterMissing = false;
+  readsUntilShown = 0;
+  showLater = undefined;
+  clusterAfterWriteThrough = undefined;
   memberReadFails = false;
   const shared = Object.fromEntries(ROWS.map((r) => [r.field, liveValue(r, 'recorded')]));
   live.instance = {
@@ -394,9 +405,14 @@ beforeEach(() => {
     switch (cmd.constructor.name) {
       case 'DescribeDBInstancesCommand':
         if (memberReadFails) throw new Error('read failed');
+        if (showLater !== undefined && readsLeft-- <= 0) {
+          showLater();
+          showLater = undefined;
+        }
         return { DBInstances: [structuredClone({ ...live.instance })] };
       case 'DescribeDBClustersCommand':
         if (clusterReadFails) throw new Error('read failed');
+        if (clusterMissing) return { DBClusters: [] };
         return { DBClusters: [structuredClone(live.cluster)] };
       case 'ListTagsForResourceCommand':
         return { TagList: [] };
@@ -414,9 +430,13 @@ beforeEach(() => {
             { name: 'InvalidParameterCombination' }
           );
         }
-        applyModify(live.instance, cmd.input);
+        if (readsUntilShown > 0) {
+          readsLeft = readsUntilShown;
+          showLater = () => applyModify(live.instance, cmd.input);
+        } else applyModify(live.instance, cmd.input);
         if (cmd.input['AutoMinorVersionUpgrade'] !== undefined) {
-          live.cluster['AutoMinorVersionUpgrade'] = cmd.input['AutoMinorVersionUpgrade'];
+          live.cluster['AutoMinorVersionUpgrade'] =
+            clusterAfterWriteThrough ?? cmd.input['AutoMinorVersionUpgrade'];
         }
         return { DBInstance: structuredClone({ ...live.instance }) };
       }
@@ -573,20 +593,55 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
     });
   });
 
-  it.each<[string, (cluster: ResourceState) => void]>([
-    ['has no recorded baseline', (c) => delete c.observedProperties],
-    ['leaves the key out as filled by another writer', (c) => {
-      c.undeclaredWrittenKeys = ['VpcSecurityGroupIds'];
-    }],
-    ['has a baseline without the key', (c) => delete c.observedProperties!['VpcSecurityGroupIds']],
-    ['recorded the key empty', (c) => {
-      c.observedProperties!['VpcSecurityGroupIds'] = [];
-    }],
-  ])('keeps the change on the member when the cluster %s', async (_name, change) => {
+  // Declared or not x with a baseline or not x the key in it, empty or not.
+  it.each<[declared: boolean, baseline: 'none' | 'without the key' | 'empty' | 'holds it', onCluster: boolean]>([
+    [true, 'none', true],
+    [true, 'without the key', false],
+    [true, 'empty', true],
+    [true, 'holds it', true],
+    [false, 'none', false],
+    [false, 'without the key', false],
+    [false, 'empty', false],
+    [false, 'holds it', true],
+  ])('cluster key declared: %s, baseline: %s, so left to the cluster: %s', (declared, baseline, onCluster) => {
+    const cluster = clusterRecord(declared ? { VpcSecurityGroupIds: ['sg-1'] } : {});
+    if (baseline === 'none') delete cluster.observedProperties;
+    if (baseline === 'without the key') delete cluster.observedProperties!['VpcSecurityGroupIds'];
+    if (baseline === 'empty') cluster.observedProperties!['VpcSecurityGroupIds'] = [];
+    const member = { resourceType: 'AWS::RDS::DBInstance', properties: MEMBER_DECLARED };
+    expect(
+      keysReportedOnCluster(member, MEMBER_DECLARED, { Cluster: cluster }).includes('VPCSecurityGroups')
+    ).toBe(onCluster);
+  });
+
+  it.each([[true], [false]])(
+    'never loses a change when the cluster baseline lacks the key, declared there: %s',
+    async (declared) => {
+      record({ ...(declared && { cluster: { VpcSecurityGroupIds: ['sg-1'] } }) });
+      delete state.resources['Cluster']!.observedProperties!['VpcSecurityGroupIds'];
+      editCluster(groups);
+      expect(await drifted()).toEqual(['Writer.VPCSecurityGroups']);
+    }
+  );
+
+  it('keeps the change on the member when the cluster leaves the key to another writer', async () => {
     record();
-    change(state.resources['Cluster']!);
+    state.resources['Cluster']!.undeclaredWrittenKeys = ['VpcSecurityGroupIds'];
     editCluster(groups);
-    expect(await drifted()).toContain('Writer.VPCSecurityGroups');
+    expect(await drifted()).toEqual(['Writer.VPCSecurityGroups']);
+  });
+
+  it('compares the retention on the member after --accept of Performance Insights off on the cluster', async () => {
+    const key = 'PerformanceInsightsRetentionPeriod';
+    record({ cluster: { [key]: 7 } });
+    delete live.cluster[key];
+    expect(await drifted()).toEqual([`Cluster.${key}`]);
+    await runDrift(['--accept', '--yes']);
+    // As S3 returns it: an undefined value is no key.
+    state = JSON.parse(JSON.stringify(saved.mock.calls.at(-1)![2])) as StackState;
+    expect(state.resources['Cluster']!.properties![key]).toBe(7);
+    live.instance[key] = 31;
+    expect(await drifted()).toEqual([`Writer.${key}`]);
   });
 
   it('restores the Performance Insights retention of a member whose cluster has none', async () => {
@@ -621,32 +676,115 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
     expect(logged.lines.join('\n')).toContain('could not read its DB cluster c-1');
   });
 
-  it.each([
-    ['the same', true, true],
-    ['different', true, false],
-  ])(
-    'a member revert of AutoMinorVersionUpgrade never claims the cluster too, %s values declared',
-    async (_name, onMember, onCluster) => {
-      record({
-        member: { AutoMinorVersionUpgrade: onMember },
-        cluster: { AutoMinorVersionUpgrade: onCluster },
-      });
-      state.resources['Writer']!.observedProperties!['AutoMinorVersionUpgrade'] = onMember;
-      live.instance['AutoMinorVersionUpgrade'] = !onMember;
-      live.cluster['AutoMinorVersionUpgrade'] = !onCluster;
-      await runDrift(['--revert', '--yes']);
-      expect(sent('ModifyDBInstanceCommand')).toEqual([
-        expect.objectContaining({ AutoMinorVersionUpgrade: onMember }),
-      ]);
-      expect(sent('ModifyDBClusterCommand')).toEqual([]);
-      const cluster = logged.lines.filter((line) => line.includes('Cluster (AWS::RDS::DBCluster)'));
-      expect(cluster.join('\n')).toContain('could not revert');
-      expect(cluster.join('\n')).not.toMatch(/✓|: reverted/);
-      expect(await drifted()).toEqual(
-        onMember === onCluster ? [] : ['Cluster.AutoMinorVersionUpgrade']
+  it('--revert sends nothing when RDS describes no cluster', async () => {
+    record({ at: 'unmanaged' });
+    live.instance['PerformanceInsightsRetentionPeriod'] = 31;
+    clusterMissing = true;
+    await runDrift(['--revert', '--yes']);
+    expect(sent('ModifyDBInstanceCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toContain('could not read its DB cluster c-1');
+  });
+
+  describe('a value RDS shows some time after it accepted it, still `available`', () => {
+    const revert = async (): Promise<string> => {
+      vi.useFakeTimers();
+      try {
+        const run = runDrift(['--revert', '--yes']);
+        await vi.runAllTimersAsync();
+        await run;
+      } finally {
+        vi.useRealTimers();
+      }
+      return logged.lines.join('\n');
+    };
+    const applied = OWN_ROWS.filter((r) => r.member !== 'AutoMinorVersionUpgrade');
+
+    it.each(applied.map((r) => [r.member, r] as const))(
+      '%s: --revert waits until the value reads back',
+      async (_name, r) => {
+        record();
+        live.instance['DBInstanceStatus'] = 'available';
+        changeOnMember(r);
+        readsUntilShown = 30;
+        expect(await revert()).not.toContain('not applied by AWS');
+        expect(await drifted()).toEqual([]);
+      }
+    );
+
+    it('stops waiting for a value that never shows, and says it was not applied', async () => {
+      record();
+      live.instance['DBInstanceStatus'] = 'available';
+      changeOnMember(OWN_ROWS.find((r) => r.member === 'PromotionTier')!);
+      readsUntilShown = 1000;
+      expect(await revert()).toContain('not applied by AWS');
+      expect(readsLeft).toBeGreaterThan(800);
+    });
+
+    it('a deploy does not wait for it', async () => {
+      record();
+      live.instance['DBInstanceStatus'] = 'available';
+      live.instance['PromotionTier'] = 5;
+      readsUntilShown = 1000;
+      const provider = registry.provider as ResourceProvider;
+      const before = { ...MEMBER_DECLARED, PromotionTier: 5 };
+      const after = { ...MEMBER_DECLARED, PromotionTier: 1 };
+      await provider.update('Writer', 'i-1', 'AWS::RDS::DBInstance', after, before);
+      expect(sent('ModifyDBInstanceCommand')).toEqual([expect.objectContaining({ PromotionTier: 1 })]);
+      expect(readsLeft).toBeGreaterThan(995);
+    });
+  });
+
+  describe('AutoMinorVersionUpgrade, which a member writes on its cluster too', () => {
+    const KEY = 'AutoMinorVersionUpgrade';
+    const setUp = (options: { onCluster?: boolean; declaredOnly?: boolean; liveCluster: boolean }): void => {
+      record({ ...(options.declaredOnly && { cluster: { [KEY]: options.onCluster } }) });
+      const cluster = state.resources['Cluster']!;
+      delete cluster.observedProperties![KEY];
+      if (options.onCluster !== undefined && !options.declaredOnly) {
+        cluster.observedProperties![KEY] = options.onCluster;
+      }
+      live.instance[KEY] = false;
+      live.cluster[KEY] = options.liveCluster;
+    };
+
+    it.each([['the baseline', false], ['only the declaration', true]] as const)(
+      'is refused on the member when %s of the cluster holds another value',
+      async (_name, declaredOnly) => {
+        setUp({ onCluster: false, declaredOnly, liveCluster: false });
+        expect(await drifted()).toEqual([`Writer.${KEY}`]);
+        await runDrift(['--revert', '--yes']);
+        expect(sent('ModifyDBInstanceCommand')).toEqual([]);
+        expect(live.cluster[KEY]).toBe(false);
+        expect(logged.lines.join('\n')).toContain('the cluster Cluster in this stack differs');
+      }
+    );
+
+    it.each([['the same value', true], ['no value', undefined]] as const)(
+      'is sent when the cluster records %s',
+      async (_name, onCluster) => {
+        setUp({ ...(onCluster !== undefined && { onCluster }), liveCluster: false });
+        await runDrift(['--revert', '--yes']);
+        expect(sent('ModifyDBInstanceCommand')).toEqual([expect.objectContaining({ [KEY]: true })]);
+        expect(await drifted()).toEqual([]);
+      }
+    );
+
+    it('checks the row of the cluster after the revert', async () => {
+      setUp({ onCluster: true, liveCluster: true });
+      clusterAfterWriteThrough = false;
+      vi.useFakeTimers();
+      try {
+        const run = runDrift(['--revert', '--yes']);
+        await vi.runAllTimersAsync();
+        await run;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(logged.lines.join('\n')).toMatch(
+        /✗ TestStack\/Cluster \(AWS::RDS::DBCluster\): not applied by AWS .*AutoMinorVersionUpgrade/
       );
-    }
-  );
+    });
+  });
 
   it('leaves out the log exports an earlier baseline holds for the member', async () => {
     record({ earlierBaseline: true });
