@@ -124,7 +124,6 @@ describe('the deploy sends and records schema-typed scalars (go-to-k/cdkd#7896)'
         getState: vi.fn(),
         saveState,
         loadRollbackJournal: vi.fn().mockResolvedValue(null),
-        saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),

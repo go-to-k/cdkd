@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vite-plus/test';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/logger.js', async () => {
   const fns: Record<string, unknown> = {};
@@ -142,16 +143,18 @@ async function deploy(
         return 'etag';
       },
       getStateIfExists: async () => ({ state, etag: 'e0' }),
-      loadRollbackJournal: async () => null,
+      ...rollbackJournalFake({
+        loadRollbackJournal: async () => null,
+        appendRollbackJournalSegment: async (_s, _r, segment) => {
+          segments.push(JSON.parse(JSON.stringify(segment)));
+        },
+        popRollbackJournalSegment: async () => 0,
+        deleteRollbackJournal: async () => true,
+        rewriteRollbackJournalFailedOperations: async () => 0,
+      }),
       purgeRollbackJournalVersions: async () => undefined,
       rollbackJournalReadAbsent: () => false,
       warmConnections: async () => undefined,
-      appendRollbackJournalSegment: async (_s: string, _r: string, segment: (typeof segments)[0]) => {
-        segments.push(JSON.parse(JSON.stringify(segment)));
-      },
-      popRollbackJournalSegment: async () => 0,
-      deleteRollbackJournal: async () => undefined,
-      rewriteRollbackJournalFailedOperations: async () => undefined,
     } as never,
     { acquireLockWithRetry: async () => true, releaseLock: async () => undefined } as never,
     {

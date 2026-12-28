@@ -73,7 +73,6 @@ describe('DeployEngine Auto Scaling UpdatePolicy rollouts (go-to-k/cdkd#6437, #6
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
       warmConnections: vi.fn().mockResolvedValue(undefined),
       appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
-      saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
       deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
     };
     diffCalculator = {

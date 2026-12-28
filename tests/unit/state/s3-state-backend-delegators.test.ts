@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 // The compiler API lives under `typescript-v6`, as in the other source-reading fences.
 import ts from 'typescript-v6';
+import type { RollbackJournalMethod } from '../_rollback-journal-fake.js';
 
 /** Replace every function a module exports with a pass-through spy. */
 async function spied(path: string): Promise<Record<string, unknown>> {
@@ -76,8 +77,30 @@ const MODULES: Record<string, Record<string, unknown>> = {
   legacy,
 };
 
+/**
+ * Every rollback-journal delegator and its declared parameter count. Keyed by the class's own
+ * journal method names, so a method added to the class without a row, or a count outside what its
+ * signature allows, fails `typecheck:test`.
+ */
+const JOURNAL_ARITY: { [K in RollbackJournalMethod]: Parameters<S3StateBackend[K]>['length'] } = {
+  loadRollbackJournal: 2,
+  appendRollbackJournalSegment: 4,
+  setRollbackJournalFailedOperations: 5,
+  dropRollbackJournalFailedOperations: 4,
+  rewriteRollbackJournalFailedOperations: 3,
+  rewriteRollbackJournalOperations: 3,
+  reduceRollbackJournalToFailedOperations: 5,
+  popRollbackJournalSegment: 5,
+  addRollbackJournalEvidence: 4,
+  markRollbackJournalSuperseded: 3,
+  markRollbackJournalImported: 4,
+  dropRollbackJournalSegments: 3,
+  deleteRollbackJournal: 3,
+};
+
 /** [class method, companion module, declared parameter count]; the function shares the method's name. */
 const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
+  ...Object.entries(JOURNAL_ARITY).map(([m, n]) => [m, 'rollback-journal', n] as const),
   ['clientForScan', 'client', 0],
   ['warmConnections', 'client', 3],
   ['ensureClientForBucket', 'client', 0],
@@ -129,19 +152,6 @@ const DELEGATORS: ReadonlyArray<readonly [string, string, number]> = [
   ['readStackInstanceSibling', 'sidecars', 2],
   ['deleteStackInstanceSibling', 'sidecars', 2],
   ['dropStackInstanceSiblingAfterSave', 'sidecars', 2],
-  ['loadRollbackJournal', 'rollback-journal', 2],
-  ['appendRollbackJournalSegment', 'rollback-journal', 4],
-  ['setRollbackJournalFailedOperations', 'rollback-journal', 5],
-  ['dropRollbackJournalFailedOperations', 'rollback-journal', 4],
-  ['rewriteRollbackJournalFailedOperations', 'rollback-journal', 3],
-  ['rewriteRollbackJournalOperations', 'rollback-journal', 3],
-  ['reduceRollbackJournalToFailedOperations', 'rollback-journal', 5],
-  ['popRollbackJournalSegment', 'rollback-journal', 5],
-  ['addRollbackJournalEvidence', 'rollback-journal', 4],
-  ['markRollbackJournalSuperseded', 'rollback-journal', 3],
-  ['markRollbackJournalImported', 'rollback-journal', 4],
-  ['dropRollbackJournalSegments', 'rollback-journal', 3],
-  ['deleteRollbackJournal', 'rollback-journal', 3],
   ['adoptKeyRegion', 'legacy', 4],
   ['probeLegacyState', 'legacy', 1],
   ['readLegacyRegion', 'legacy', 1],

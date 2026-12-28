@@ -20,6 +20,7 @@ import { CONTENDED_CASE_TIMEOUT_MS } from '../../contended-case-timeout.js';
 import { provisioningSources } from './_refusal-sites.js';
 import { callsBeforeRefusal } from './_calls-before-refusal.js';
 import { ccUpdateUnsupportedRejection } from '../_cc-unsupported-action.js';
+import { rollbackJournalFake, type RollbackJournalFakeShape } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
@@ -197,6 +198,7 @@ async function failDeploy(
   };
   let segments: Array<{ failedOperations?: FailedOperation[] }> = [];
   const backend = {
+    ...rollbackJournalFake(),
     getState: vi.fn().mockResolvedValue({ state, etag: 'e0' }),
     saveState: vi.fn().mockResolvedValue('e1'),
     readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'e1' }),
@@ -209,13 +211,14 @@ async function failDeploy(
     deleteRollbackJournal: vi.fn(),
     popRollbackJournalSegment: vi.fn(async () => {
       segments = segments.slice(0, -1);
+      return segments.length;
     }),
     loadRollbackJournal: vi.fn().mockResolvedValue(null),
     purgeRollbackJournalVersions: vi.fn(),
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
     warmConnections: vi.fn().mockResolvedValue(undefined),
     markRollbackJournalSuperseded: vi.fn(),
-  };
+  } satisfies RollbackJournalFakeShape;
   const engine = new DeployEngine(
     backend as never,
     {

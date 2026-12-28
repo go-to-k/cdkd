@@ -37,6 +37,7 @@ import {
   type SentCreateToken,
 } from '../../../src/state/create-token-ledger.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 const warn = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/utils/logger.js', () => {
@@ -773,7 +774,7 @@ describe('a record that takes on a file system no create made (#9145)', () => {
   const fsNew = { physicalId: 'fs-new', resourceType: FSX } as ResourceState;
   const imported = (w: World, over: object = {}, resources = { Fs: fsNew }) =>
     recordImportOnRollbackJournal(
-      { ...w.backend, markRollbackJournalImported: async () => [], ...over } as never,
+      { ...rollbackJournalFake({ markRollbackJournalImported: async () => [] }), ...w.backend, ...over } as never,
       'S',
       'us-east-1',
       ['Fs'],
@@ -817,12 +818,12 @@ describe('a record that takes on a file system no create made (#9145)', () => {
         template: { Resources: { Fs: { Type: FSX, Properties: {} } } },
       } as never,
       stateBackend: {
+        ...rollbackJournalFake({ loadRollbackJournal: async () => null }),
         ...w.backend,
         getState: async () => ({
           state: { ...state, resources: { Old: { ...fsNew, properties: {}, attributes: {}, dependencies: [] } } },
           etag: 'e0',
         }),
-        loadRollbackJournal: async () => null,
         rotateCreateTokenNonce: async () => undefined,
         saveState,
       } as never,

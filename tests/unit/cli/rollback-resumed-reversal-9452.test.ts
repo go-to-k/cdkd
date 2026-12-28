@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { StackState } from '../../../src/types/state.js';
 import { readAtKeyRegion } from '../_state-read-double.js';
+import { rollbackJournalFake, type RollbackJournalFakeShape } from '../_rollback-journal-fake.js';
 
 const logger = vi.hoisted(() => {
   const l: Record<string, unknown> = {};
@@ -73,6 +74,7 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const STACK = 'S';
@@ -171,6 +173,7 @@ function wire(): void {
     return `etag-${world.saved.length + 1}`;
   };
   const backend = {
+    ...rollbackJournalFake(),
     getRegistryMarker: vi.fn().mockResolvedValue(null),
     claimRegistryMarker: vi.fn().mockResolvedValue('claimed'),
     lockUnderPrefix: vi.fn().mockResolvedValue(false),
@@ -180,6 +183,7 @@ function wire(): void {
     listRawKeys: vi.fn().mockResolvedValue([]),
     getState: vi.fn(async () => readAtKeyRegion(structuredClone(world.state), REGION)),
     loadRollbackJournal: vi.fn(async () =>
+      (
       world.segments.length === 0
         ? null
         : {
@@ -188,6 +192,7 @@ function wire(): void {
             region: REGION,
             segments: structuredClone(world.segments),
           }
+      ) as unknown as RollbackJournal | null
     ),
     saveState: vi.fn(save),
     ...(confirmOwnWrite && {
@@ -226,7 +231,7 @@ function wire(): void {
     ),
     deleteState: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
-  };
+  } satisfies RollbackJournalFakeShape;
   setupMock.mockResolvedValue({
     stateBackend: { ...backend, prefix: 'cdkd' },
     lockManager: {

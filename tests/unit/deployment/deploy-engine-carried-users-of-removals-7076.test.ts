@@ -165,7 +165,6 @@ describe('a deploy deletes a kept old copy before the removed resource it uses (
         getState: vi.fn(),
         saveState: vi.fn(async () => 'etag'),
         loadRollbackJournal: vi.fn().mockResolvedValue(null),
-        saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),

@@ -215,7 +215,6 @@ async function deploy(
     purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
     warmConnections: vi.fn().mockResolvedValue(undefined),
-    saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
     appendRollbackJournalSegment: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
   };

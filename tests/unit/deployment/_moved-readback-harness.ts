@@ -13,6 +13,7 @@ import { SSMDocumentProvider } from '../../../src/provisioning/providers/ssm-doc
 import { documentContent } from '../../../src/provisioning/providers/ssm-document/shape.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 type Bag = Record<string, any>;
 export const STACK = 's';
@@ -224,16 +225,17 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
       h.states.set(name, JSON.parse(JSON.stringify(next)) as StackState);
       return 'etag';
     },
-    loadRollbackJournal: async () => null,
+    ...rollbackJournalFake({
+      loadRollbackJournal: async () => null,
+      appendRollbackJournalSegment: async (...args) => journal(...args),
+      popRollbackJournalSegment: vi.fn(),
+      deleteRollbackJournal: async () => true,
+    }),
     loadCreateTokenLedger: async () => null,
     purgeRollbackJournalVersions: async () => undefined,
     rollbackJournalReadAbsent: () => false,
     stackInstanceIdForFirstWrite: async () => '00000000-0000-4000-8000-0000000000aa',
     warmConnections: async () => undefined,
-    saveRollbackJournal: journal,
-    appendRollbackJournalSegment: journal,
-    popRollbackJournalSegment: vi.fn(),
-    deleteRollbackJournal: async () => undefined,
   };
   h.deploy = async (properties, { capture = true, other = 'one', extra = {} } = {}) => {
     clearRecordedSecretExpressions();

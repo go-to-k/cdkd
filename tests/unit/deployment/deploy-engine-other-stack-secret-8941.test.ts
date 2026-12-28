@@ -3,6 +3,7 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/aws-clients.js', async (importOriginal) =>
   (await import('./_inert-cloudformation-client.js')).withInertCloudFormationClient(importOriginal)
@@ -95,11 +96,12 @@ async function deploy({ changed, type = 'AWS::SNS::Topic', failing = false, crea
         states[name] ? { state: structuredClone(states[name]), etag: '"1"' } : null,
       listStacks,
       saveState,
-      ...(failing && {
-        appendRollbackJournalSegment: async () => {},
-        loadRollbackJournal: async () => null,
-        deleteRollbackJournal: async () => {},
-      }),
+      ...(failing &&
+        rollbackJournalFake({
+          appendRollbackJournalSegment: async () => {},
+          loadRollbackJournal: async () => null,
+          deleteRollbackJournal: async () => true,
+        })),
     } as never,
     { acquireLockWithRetry: async () => true, releaseLock: async () => {} } as never,
     {

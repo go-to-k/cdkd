@@ -114,7 +114,6 @@ describe('the cleanup pass orders replaced alarms by their old records (go-to-k/
         getState: vi.fn(),
         saveState: vi.fn().mockResolvedValue('etag'),
         loadRollbackJournal: vi.fn().mockResolvedValue(null),
-        saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),

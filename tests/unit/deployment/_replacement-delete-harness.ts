@@ -291,7 +291,6 @@ export function replacementHarness(): Harness {
           return `e${++etagSeq}`;
         }),
         loadRollbackJournal: vi.fn(async () => null),
-        saveRollbackJournal: vi.fn(async () => undefined),
         appendRollbackJournalSegment: vi.fn(async (_stack: string, _region: string, segment: unknown) => {
           if ((segment as { reason?: unknown }).reason === 'auto-rollback-started') {
             h.rollbackStartedAt ??= h.trace.length;

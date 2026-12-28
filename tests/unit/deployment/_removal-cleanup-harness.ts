@@ -108,7 +108,6 @@ export function removalHarness(): Harness {
           }
         ),
         loadRollbackJournal: vi.fn(async () => null),
-        saveRollbackJournal: vi.fn(async () => undefined),
         deleteRollbackJournal: vi.fn(async () => undefined),
         purgeRollbackJournalVersions: vi.fn(async () => undefined),
         rollbackJournalReadAbsent: vi.fn(() => false),

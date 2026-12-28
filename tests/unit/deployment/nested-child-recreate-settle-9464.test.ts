@@ -9,8 +9,10 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import type { StackState } from '../../../src/types/state.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
+import { rollbackJournalFake, type RollbackJournalFakeShape } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -33,6 +35,7 @@ import {
   type NestedRevertRun,
 } from '../../../src/deployment/nested-child-journal.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const PARENT = 'Parent';
@@ -88,6 +91,7 @@ function harness(
     [PARENT]: { version: 10, stackName: PARENT, region: REGION, resources: {}, outputs: {} },
   };
   const stateBackend = {
+    ...rollbackJournalFake(),
     getState: vi.fn(async (name: string) => {
       const state = name === CHILD ? world.child : states[name];
       return state === undefined ? null : { state: structuredClone(state), etag: 'e0' };
@@ -96,7 +100,7 @@ function harness(
       { stackName: PARENT, region: REGION },
       { stackName: CHILD, region: REGION },
     ]),
-    loadRollbackJournal: vi.fn(async () => ({ segments: structuredClone(world.segments) })),
+    loadRollbackJournal: vi.fn(async () => ({ segments: structuredClone(world.segments) }) as RollbackJournal),
     addRollbackJournalEvidence: vi.fn(async () => undefined),
     saveState: vi.fn(async (name: string, _region: string, state: StackState) => {
       if (refuseSave(state)) throw new Error('AccessDenied: cannot write the state');
@@ -106,10 +110,10 @@ function harness(
     readOwnStateWrite: vi.fn(async () => ({ kind: 'own', etag: 'e1' })),
     stackRef: (stack: string) => stack,
     dropRollbackJournalFailedOperations: vi.fn(
-      async (_s: string, _r: string, drop: (op: unknown, of: { runId: string }) => boolean) => {
+      async (_s: string, _r: string, drop: (op: FailedOperation, of: RollbackJournalSegment) => boolean) => {
         for (const segment of world.segments) {
           const kept = (segment.failedOperations ?? []).filter((op) => {
-            if (!drop(op, segment as { runId: string })) return true;
+            if (!drop(op, segment)) return true;
             world.dropped.push(op.logicalId);
             return false;
           });
@@ -140,7 +144,7 @@ function harness(
     ),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
-  };
+  } satisfies RollbackJournalFakeShape;
   const ctx = {
     stateBackend,
     lockManager: {

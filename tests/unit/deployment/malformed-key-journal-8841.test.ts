@@ -11,6 +11,7 @@ import {
 } from '../../../src/deployment/unsettled-key-holds.js';
 import { judgeNestedPendingRecords } from '../../../src/cli/commands/rollback/guards.js';
 import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 const REMOVE = "Remove the stack's rollback-journal.json";
 const failure = (journal: unknown): unknown => {
@@ -92,9 +93,11 @@ describe('a malformed rollback journal', () => {
 
 describe("cdkd rollback's other journal reads", () => {
   const backend = (error: unknown, state: unknown = { resources: {} }) => ({
-    loadRollbackJournal: async () => {
-      throw error;
-    },
+    ...rollbackJournalFake({
+      loadRollbackJournal: async () => {
+        throw error;
+      },
+    }),
     getState: vi.fn(async () => ({ state, etag: 'e' })),
   });
 
@@ -142,9 +145,11 @@ describe("cdkd rollback's other journal reads", () => {
   it('the nested child preview keeps the journal when its state read fails after the journal read', async () => {
     let failState!: () => void;
     const stateBackend = {
-      loadRollbackJournal: async () => {
-        throw truncatedKeyless;
-      },
+      ...rollbackJournalFake({
+        loadRollbackJournal: async () => {
+          throw truncatedKeyless;
+        },
+      }),
       getState: () =>
         new Promise((_resolve, reject) => {
           failState = () => reject(new Error('AccessDenied'));
