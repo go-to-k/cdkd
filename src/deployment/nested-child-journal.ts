@@ -52,7 +52,6 @@ import {
 } from '../types/rollback-journal.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
-  importableOutputKeys,
   importableOutputs,
   orphansAfterRollback,
   stackInstanceIdCarriedFrom,
@@ -113,6 +112,11 @@ import {
   nestedChildFailedOps,
   rolledBackOnItsOwnHint,
 } from './nested-child-failed-ops.js';
+import {
+  nestedStackTagsMoved,
+  restoreConditionVerdicts,
+  restoreNestedStackTags,
+} from './nested-pending-snapshot.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
 import {
@@ -130,35 +134,6 @@ const MAX_NESTED_WALK_DEPTH = 32;
 
 export function nestedChildStackName(parentStackName: string, logicalId: string): string {
   return `${parentStackName}~${logicalId}`;
-}
-
-export function nestedPendingSnapshot(
-  state: Pick<StackState, 'outputs' | 'exportNames' | 'imports' | 'outputReads'>,
-  /**
-   * Omit a refused export name (key and export), so a child revert cannot republish an alias
-   * spelling a NoEcho value.
-   */
-  refusesExportName: (name: string) => boolean
-): Pick<RollbackJournalSegment, 'previousOutputs' | 'previousCrossStackReads'> {
-  const outputs: Record<string, unknown> = {
-    ...(isPlainRecord(state.outputs) ? state.outputs : {}),
-  };
-  let exportNames = Array.isArray(state.exportNames) ? [...state.exportNames] : undefined;
-  const refused = new Set(importableOutputKeys(state).filter((name) => refusesExportName(name)));
-  if (refused.size > 0) {
-    for (const name of refused) Reflect.deleteProperty(outputs, name);
-    if (exportNames !== undefined) exportNames = exportNames.filter((name) => !refused.has(name));
-  }
-  return {
-    previousOutputs: {
-      outputs,
-      ...(exportNames !== undefined && { exportNames }),
-    },
-    previousCrossStackReads: {
-      ...(Array.isArray(state.imports) && { imports: [...state.imports] }),
-      ...(Array.isArray(state.outputReads) && { outputReads: [...state.outputReads] }),
-    },
-  };
 }
 
 export function displacedPhysicalIdShown(
@@ -640,11 +615,13 @@ async function revertNestedChildScoped(args: {
     recordStackAccessKeys(supersededHost);
     // Use the oldest segment that CARRIES a snapshot: segments[0] may be the child's own failure
     // segment, which has none.
-    const restoredOutputs = segments.find((s) => s.previousOutputs)?.previousOutputs;
+    const snapshot = segments.find((s) => s.previousOutputs);
+    const restoredOutputs = snapshot?.previousOutputs;
     const restoredReads = segments.find((s) => s.previousCrossStackReads)?.previousCrossStackReads;
     // Stays false during the replay: restore outputs/reads only if no op failed, or consumers read
     // old exports over unreverted resources.
     let restoring = false;
+    let revertedClean = false;
     let reverts: RevertWriteMarks | undefined;
     // The marker comes from `base` at each save: a copy taken here would write back a dropped one.
     const {
@@ -676,6 +653,8 @@ async function revertNestedChildScoped(args: {
     });
     const nextState = (): StackState => {
       const state = next();
+      restoreNestedStackTags(state, snapshot, base.nestedStackTags, revertedClean);
+      restoreConditionVerdicts(state, snapshot, revertedClean);
       if (!restoring) return state;
       if (restoredOutputs && !restoredOutputs.exportNames) delete state.exportNames;
       if (restoredOutputs) delete state.outputReferenceProvenance;
@@ -794,6 +773,15 @@ async function revertNestedChildScoped(args: {
       if (!run.journaled) refuse(`no rollback journal of its parent was written. ${notStarted}`);
       await save();
       if (displacedUnsaved || !saver.persisted()) refuse(notStarted);
+    }
+    // A kill after a nested row's revert must not leave this run's tags recorded for it.
+    if (nestedStackTagsMoved(snapshot, base.nestedStackTags, stateResources)) {
+      await save();
+      if (displacedUnsaved || !saver.persisted()) {
+        refuse(
+          'its record of the stack tags of its nested stacks could not be marked first, so no step ran.'
+        );
+      }
     }
     await noteRecordedCreates(
       childLedger,
@@ -919,6 +907,7 @@ async function revertNestedChildScoped(args: {
     warnings += failedOps.left.length;
     for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));
     restoring = failures === 0;
+    revertedClean = restoring && warnings === 0;
     noteFailures(failures);
     if (restoring) {
       const lists: Record<string, string[]> = {};
