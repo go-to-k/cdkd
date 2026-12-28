@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vite-plus/test';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import { REPLICA_DRIFT_DEFAULTS } from '../../../src/provisioning/providers/dynamodb-globaltable/replica-shape.js';
 import {
   sentDesiredOf,
   sentValueComparator,
@@ -63,6 +64,7 @@ const AWS_FILLED: Record<string, unknown> = {
   TableClass: 'STANDARD',
   DeletionProtectionEnabled: false,
   ContributorInsightsSpecification: { Enabled: false },
+  PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false },
   Tags: [],
 };
 
@@ -82,6 +84,12 @@ describe('every Replicas member the schema declares (#9512)', () => {
     expect(leaves).toContain('GlobalSecondaryIndexes.ReadOnDemandThroughputSettings.MaxReadRequestUnits');
   });
 
+  it('fills in every member the drift comparison knows a default of', () => {
+    expect(Object.keys(AWS_FILLED).sort()).toEqual(
+      REPLICA_DRIFT_DEFAULTS.map(([member]) => member).sort()
+    );
+  });
+
   it.each(leaves)('%s: shown when held, unshown when moved or absent', async (path) => {
     const sent = replicaWith(path, 'sent-value');
     expect(await settled(sent, readOf(sent))).toBe(true);
@@ -94,6 +102,39 @@ describe('every Replicas member the schema declares (#9512)', () => {
     expect(await settled(sent, readOf(sent))).toBe(true);
     const moved = { ...readOf(sent), [member]: member === 'Tags' ? [{ Key: 'k', Value: 'v' }] : { x: 1 } };
     expect(await settled(sent, moved)).toBe(false);
+  });
+
+  const switches: [string, (on: unknown) => unknown][] = [
+    ['DeletionProtectionEnabled', (on) => on],
+    ['ContributorInsightsSpecification', (on) => ({ Enabled: on })],
+    ['PointInTimeRecoverySpecification', (on) => ({ PointInTimeRecoveryEnabled: on })],
+  ];
+
+  it.each(switches)('%s: shown only when the read holds the sent state', async (member, of) => {
+    for (const sent of [true, false, 'false']) {
+      for (const live of [true, false]) {
+        const verdict = await settled(
+          { Region: 'us-east-1', [member]: of(sent) },
+          readOf({ Region: 'us-east-1', [member]: of(live) })
+        );
+        expect(verdict, `sent ${JSON.stringify(sent)}, read ${live}`).toBe(
+          String(sent) === String(live)
+        );
+      }
+    }
+    // Sent as nothing, a setting AWS still holds on is not shown.
+    const on = readOf({ Region: 'us-east-1', [member]: of(true) });
+    expect(await settled({ Region: 'us-east-1' }, on)).toBe(false);
+  });
+
+  it('recovery sent off with a period: shown when the read holds it off', async () => {
+    const sent = {
+      Region: 'us-east-1',
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false, RecoveryPeriodInDays: 35 },
+    };
+    expect(await settled(sent, readOf({ Region: 'us-east-1' }))).toBe(true);
+    const on = { PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true, RecoveryPeriodInDays: 35 } };
+    expect(await settled(sent, readOf({ Region: 'us-east-1', ...on }))).toBe(false);
   });
 
   it('a bare index entry the read omits: shown only beside nothing else', async () => {

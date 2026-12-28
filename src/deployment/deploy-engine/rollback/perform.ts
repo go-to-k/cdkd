@@ -48,6 +48,7 @@ import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { handlerChanges } from '../../rollback-executor/failed-after-completed.js';
 import { completedReplayEntries } from '../../secret-name-needles.js';
 import type { ForeignHolding } from '../../rollback-executor/journaled-orphans.js';
+import { journalRecreateStamp } from '../../rollback-executor/recreate-stamp.js';
 import type { RollbackDeps } from './deps.js';
 import { replayPrintingBag } from './printing-bag.js';
 import type { UnsettledRevertHooks } from './unsettled-revert.js';
@@ -199,6 +200,25 @@ async function performRollbackBody(
   // Before the failed-op pass, which may reach a rotated key's user first.
   holdStartedRotations(completedOperations);
   const runId = deps.options.eventRecorder?.runId;
+  // The journal holds the originals; the replay stamps its copy, and this stamps both.
+  // Only with a save per step: the stamp follows the save of the re-created record.
+  const recordRecreate =
+    journaled && runId !== undefined && hooks !== undefined
+      ? journalRecreateStamp(
+          {
+            backend: deps.stateBackend,
+            stackName,
+            region: deps.stackRegion,
+            logger: deps.logger,
+            saved: hooks.saved,
+          },
+          (segment) => segment.runId === runId && segment.reason === 'auto-rollback-started',
+          (copy) => {
+            const original = failedOperations[orphanIndexes[orphanOps.indexOf(copy)] ?? -1];
+            if (original !== undefined) original.recreatedPhysicalId = copy.recreatedPhysicalId;
+          }
+        )
+      : undefined;
   // Must run before any revert writes.
   await snapshotSurvivorIdentities(ctx, completedOperations);
   // A re-create whose producer a completed op's reversal may re-create must run after that replay.
@@ -230,6 +250,7 @@ async function performRollbackBody(
               inlinePolicyWriters,
               revisionMoves,
               listedCopies: cleanup.listedCopies,
+              recordRecreate,
               ...resolvers,
               newCopyOf: failedFirst?.newCopyOf,
               unrestoredReplacements: unrestored,
@@ -292,6 +313,7 @@ async function performRollbackBody(
                   inlinePolicyWriters,
                   revisionMoves,
                   listedCopies: cleanup.listedCopies,
+                  recordRecreate,
                   ...resolvers,
                   ...step,
                 })

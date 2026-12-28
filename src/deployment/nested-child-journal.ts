@@ -108,6 +108,7 @@ import {
 } from '../provisioning/providers/create-token-ledger.js';
 import {
   childFailedOpLeftWarning,
+  childRecreateStamp,
   dropHandledChildFailedOps,
   nestedChildFailedOps,
   rolledBackOnItsOwnHint,
@@ -345,8 +346,7 @@ export async function dropNestedChildJournals(args: {
     } catch (error) {
       warnUncleared(logger, child, error);
     }
-    // Outside the state read's try: a child with unreadable state still has its own journal
-    // deleted.
+    // Outside the state read's try: a child with unreadable state still has its journal deleted.
     try {
       const deleted = await withChildLock(args.lockManager, child, region, logger, async () => {
         if (args.beforeDelete) {
@@ -727,8 +727,7 @@ async function revertNestedChildScoped(args: {
       finalSnapshotClients: ctx.options?.finalSnapshotClients,
       skipFinalSnapshot:
         ctx.options?.skipFinalSnapshot === true || ctx.destroyOptions?.skipFinalSnapshot === true,
-      // Read destroyOptions only, never ctx.options: a deploy's automatic rollback must not remove
-      // protection.
+      // Only destroyOptions, never ctx.options: a deploy's automatic rollback keeps protection.
       ...(ctx.destroyOptions?.removeProtection === true && {
         removeProtection: true,
         foreignHolder: makeForeignHolderScan(ctx.stateBackend)({
@@ -808,9 +807,10 @@ async function revertNestedChildScoped(args: {
     await snapshotSegmentSurvivors(execCtx, segments);
     holdStartedRotations(completedOps, true);
     const failedOps = nestedChildFailedOps(segments, stateResources);
-    // One run's moves and re-create evidence, shared newest-first as the stack's own replay does
-    // (#9435).
+    // One run's moves and re-create evidence, shared newest-first as the stack's own replay does.
     const revisionMoves: RevisionMoves = run.childMoves?.get(childStackName) ?? new Map();
+    const saved = (): boolean => saver.persisted() && !displacedUnsaved;
+    const stamps = { backend: ctx.stateBackend, stackName: childStackName, region, logger, saved };
     run.childMoves?.set(childStackName, revisionMoves);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
@@ -847,6 +847,7 @@ async function revertNestedChildScoped(args: {
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
+                    recordRecreate: childRecreateStamp(stamps, segment, failedOps.entries),
                     ...segmentCleanupOptions(
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,

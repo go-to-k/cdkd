@@ -112,6 +112,11 @@ export interface FailedOperation {
   replacedResourceDeleted?: boolean | undefined;
   replacementOrphaned?: 'create-first' | 'delete-first' | undefined;
   oldDeletedBeforeCreate?: boolean | undefined;
+  /**
+   * A rollback re-created the deleted old copy under this id, which is also `physicalId`: the record
+   * alone cannot tell the copy from the deleted one. Written only after AWS returned the create.
+   */
+  recreatedPhysicalId?: string | undefined;
   nameGeneration?: number | undefined;
   nameTakenAtCreate?: true | undefined;
   nameHeldBy?: string | undefined;

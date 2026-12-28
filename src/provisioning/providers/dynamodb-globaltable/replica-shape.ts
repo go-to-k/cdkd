@@ -103,13 +103,17 @@ export function readReplicaDisassociationProtection(
   return coerceCfnBoolean(replica?.[DISASSOCIATION_PROTECTION_KEY]);
 }
 
-const REPLICA_DRIFT_DEFAULTS: ReadonlyArray<readonly [string, (value: unknown) => boolean]> = [
-  ['TableClass', (v) => v === 'STANDARD'],
-  ['DeletionProtectionEnabled', (v) => v === false],
-  ['ContributorInsightsSpecification', (v) => isExactly(v, { Enabled: false })],
-  ['PointInTimeRecoverySpecification', (v) => isExactly(v, { PointInTimeRecoveryEnabled: false })],
-  ['Tags', (v) => Array.isArray(v) && v.length === 0],
-];
+export const REPLICA_DRIFT_DEFAULTS: ReadonlyArray<readonly [string, (value: unknown) => boolean]> =
+  [
+    ['TableClass', (v) => v === 'STANDARD'],
+    ['DeletionProtectionEnabled', (v) => v === false],
+    ['ContributorInsightsSpecification', (v) => isExactly(v, { Enabled: false })],
+    [
+      'PointInTimeRecoverySpecification',
+      (v) => isExactly(v, { PointInTimeRecoveryEnabled: false }),
+    ],
+    ['Tags', (v) => Array.isArray(v) && v.length === 0],
+  ];
 
 export function isReplicaDriftDefault(member: string, value: unknown): boolean {
   return REPLICA_DRIFT_DEFAULTS.some(([key, isDefault]) => key === member && isDefault(value));

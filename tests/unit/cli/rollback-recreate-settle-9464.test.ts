@@ -209,6 +209,15 @@ function wire(): void {
       const segment = world.segments.at(-1)!;
       segment['failedOperations'] = structuredClone(ops);
     }),
+    rewriteRollbackJournalFailedOperations: vi.fn(
+      async (_s: string, _r: string, rewrite: (op: never, segment: never) => unknown) => {
+        for (const segment of world.segments) {
+          const ops = (segment['failedOperations'] as never[] | undefined) ?? [];
+          segment['failedOperations'] = ops.map((op) => structuredClone(rewrite(op, segment as never)));
+        }
+        return 0;
+      }
+    ),
     deleteState: vi.fn().mockResolvedValue(undefined),
     deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
   };
@@ -482,16 +491,19 @@ describe('cdkd rollback settles the marker of a resource it re-created (#9464)',
     expect(world.saved.length).toBe(settling - 1);
   });
 
-  it('keeps no op journaled whose re-create took its old id back: a re-run could not tell', async () => {
+  it('keeps the op whose re-create took its old id back journaled, stamped, until the settle (#9514)', async () => {
     install();
     provider.create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
     refuseSave = (state) => state.destroyUnsettled === undefined;
     expect(await run()).toBeInstanceOf(Error);
     expect(world.pops).toBe(0);
-    expect(journaledFailedIds()).toEqual([]);
+    expect(journaledFailedIds()).toEqual(['R']);
     refuseSave = () => false;
+    provider.readCurrentState.mockResolvedValue({ Protocol: 'sqs' });
     expect(await run()).toBeUndefined();
     expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(world.state).not.toHaveProperty('destroyUnsettled');
+    expect(world.pops).toBe(1);
   });
 
   it("settles a provider's own delete-first update re-created on its gone read, across a re-run", async () => {
