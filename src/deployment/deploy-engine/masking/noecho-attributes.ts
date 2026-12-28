@@ -29,6 +29,7 @@ export function registerNoEchoAttributes(
     attributes?: Record<string, unknown>;
     noEchoAttributes?: boolean;
     noEchoAttributeNames?: readonly string[];
+    physicalId?: string;
   },
   secrets: RecordedSecretValues,
   ownProperties?: Record<string, unknown>,
@@ -42,7 +43,7 @@ export function registerNoEchoAttributes(
     result.attributes,
     secrets,
     ownProperties,
-    (result as { physicalId?: unknown }).physicalId,
+    result.physicalId,
     stackName
   );
   if (declared === true) {

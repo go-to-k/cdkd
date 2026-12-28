@@ -365,6 +365,27 @@ describe('stale attribute heal — resolver (#1852)', () => {
       expect(error.message).not.toContain('not enriched');
     });
 
+    it('--strict-getatt does not advise dropping the flag where the refusal stands without it', async () => {
+      const context = () =>
+        mkContext(
+          {
+            Reg: {
+              physicalId: 'arn-like-id',
+              resourceType: 'AWS::EventSchemas::Registry',
+              properties: {},
+              attributes: {},
+              provisionedBy: 'cc-api',
+            },
+          },
+          vi.fn().mockResolvedValue({ kind: 'failed', error: accessDenied() })
+        );
+      const read = { 'Fn::GetAtt': ['Reg', 'RegistryName'] };
+      const strict = new IntrinsicFunctionResolver('us-east-1', { strictGetAtt: true });
+
+      expect((await refusalOf(strict.resolve(read, context()))).message).not.toContain('Drop --strict');
+      await refusalOf(resolver.resolve(read, context()));
+    });
+
     it('renders a template-borne logical id display-safely in the stale refusal', async () => {
       const id = 'Par\u001b[31mam';
       const error = await refusalOf(
@@ -878,7 +899,7 @@ describe('stale attribute heal — resolver (#1852)', () => {
       expect(other.message).toContain('reports none by that name');
     });
 
-    it('the warn-and-return arm names the withholding too', async () => {
+    it('a Cloud Control record is refused, not served its physical id, when the value was withheld (#9527)', async () => {
       const healer = vi.fn().mockResolvedValue({
         kind: 'read',
         attributes: {},
@@ -896,12 +917,12 @@ describe('stale attribute heal — resolver (#1852)', () => {
         },
         healer
       );
-      expect(await resolver.resolve({ 'Fn::GetAtt': ['Db', 'Endpoint.Address'] }, ctx)).toBe(
-        'mydb'
+      const error = await refusalOf(
+        resolver.resolve({ 'Fn::GetAtt': ['Db', 'Endpoint.Address'] }, ctx)
       );
-      const warned = String(warnSpy.mock.calls.at(-1)![0]);
-      expect(warned).toContain('Unknown attribute Endpoint.Address');
-      expect(warned).toContain('cloudformation:DescribeType');
+      expect(error.message).toContain('withheld the value');
+      expect(error.message).toContain('cloudformation:DescribeType');
+      expect(warnSpy).not.toHaveBeenCalled();
     });
 
     it('a placeholder ARN is not "healed" by a masked read', async () => {

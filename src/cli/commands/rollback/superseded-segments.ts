@@ -81,6 +81,8 @@ export function setAsideSupersededSegments(
     };
     delete reduced.previousOutputs;
     delete reduced.previousCrossStackReads;
+    delete reduced.previousNestedStackTags;
+    delete reduced.previousConditionVerdicts;
     delete reduced.previousDependencies;
     delete reduced.templateDependencies;
     kept.push(reduced);

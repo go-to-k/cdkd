@@ -146,7 +146,6 @@ import {
   dropNestedChildJournals,
   dropSettledNestedJournals,
   getNestedRevertRun,
-  nestedPendingSnapshot,
   recordChildTemplateDependencies,
   revertNestedChildFromJournal,
   revertedNestedRowIds,
@@ -154,6 +153,7 @@ import {
   type NestedRevertRun,
   type SettledNestedRows,
 } from '../../../src/deployment/nested-child-journal.js';
+import { nestedPendingSnapshot } from '../../../src/deployment/nested-pending-snapshot.js';
 import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../../src/deployment/inline-policy-claims.js';
@@ -1705,8 +1705,33 @@ describe('recordChildTemplateDependencies (go-to-k/cdkd#6314)', () => {
   });
 });
 
+describe('revertNestedChildFromJournal puts back condition verdicts (#9538)', () => {
+  const v = (verdict: boolean, fingerprint: string) => ({ verdict, fingerprint });
+  const saved = (h: ReturnType<typeof harness>) =>
+    (h.stateBackend.saveState.mock.calls.at(-1)![2] as StackState).conditionVerdicts;
+
+  it('restores the earlier verdicts on a clean revert', async () => {
+    const h = harness({
+      state: { ...childState(), conditionVerdicts: { A: v(true, 'f2') } },
+      segments: [seg('r1', ['Q'], { previousOutputs: { outputs: {} }, previousConditionVerdicts: { A: v(false, 'f1') } })],
+    });
+    await h.run('r1');
+    expect(saved(h)).toEqual({ A: v(false, 'f1') });
+  });
+
+  it("keeps the run's verdicts when the revert was not clean", async () => {
+    replay.warningsFor.add('Q');
+    const h = harness({
+      state: { ...childState(), conditionVerdicts: { A: v(true, 'f2') } },
+      segments: [seg('r1', ['Q'], { previousOutputs: { outputs: {} }, previousConditionVerdicts: { A: v(false, 'f1') } })],
+    });
+    await h.run('r1').catch(() => undefined);
+    expect(saved(h)).toEqual({ A: v(true, 'f2') });
+  });
+});
+
 describe('nestedPendingSnapshot / revertedNestedRowIds (#3754)', () => {
-  it('copies outputs, exportNames, imports and outputReads — and only what the record holds', () => {
+  it('copies outputs, exportNames, imports, outputReads, nestedStackTags and conditionVerdicts — and only what the record holds', () => {
     const state = {
       outputs: { A: 1 },
       exportNames: ['E'],
@@ -1716,6 +1741,8 @@ describe('nestedPendingSnapshot / revertedNestedRowIds (#3754)', () => {
     expect(snap).toEqual({
       previousOutputs: { outputs: { A: 1 }, exportNames: ['E'] },
       previousCrossStackReads: { imports: [{ exportName: 'I' }] },
+      previousNestedStackTags: {},
+      previousConditionVerdicts: {},
     });
     (state.outputs as Record<string, unknown>)['A'] = 2;
     expect(snap.previousOutputs!.outputs['A']).toBe(1);
