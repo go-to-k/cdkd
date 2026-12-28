@@ -194,13 +194,13 @@ deletion-ordering-complex	2026-11-29T11:18:33Z	PASS	182	verify.sh	rc ok, orph cl
 deletion-policy-retain	2026-12-23T15:55:39Z	PASS	35	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 deletion-policy-snapshot	2026-11-28T19:04:50Z	PASS	281	verify.sh	us-west-2 lane C on perf/7208-destroy-dag, rc ok, orph clean (#7208)
 deletion-policy-snapshot-heavy	2026-12-23T11:34:58Z	PASS	1077	verify.sh	PR 9009 at 809cd23f1e; rc ok, orph clean; own bucket; new another-cluster arm
-depends-on-flip	2026-12-27T17:33:40Z	PASS	151	verify.sh	PR 9521 at 03cae1684: rc ok, orph clean; phases 5 and 6 new
+depends-on-flip	2026-12-28T01:15:45Z	PASS	151	verify.sh	PR 9521 at 719d9c83c: rc ok, orph clean
 deploy-first-force-quit	2026-12-23T03:37:51Z	PASS	165	verify.sh	rc ok, orph clean, #8971
 deploy-force-quit-rollback	2026-12-25T08:35:29Z	PASS	285	verify.sh	rc ok, orph clean; #9279 lock step + SIGKILL arm lists the killed run UNKNOWN (#9293); own state bucket
 deployment-events	2026-12-01T05:37:33Z	PASS	40	verify.sh	rc ok, orph clean (#7481)
 destroy-cr-provider-log-group	2026-12-09T04:00:00Z	PASS	154	verify.sh	#7929 errexit restored at end of cleanup, VM rx --integ; rc ok, orph clean
 destroy-data-guard	2026-12-23T15:21:40Z	PASS	105	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-destroy-failed-delete-keeps-dependencies	2026-12-27T17:34:52Z	PASS	88	verify.sh	PR 9521 at 03cae1684: rc ok, orph clean
+destroy-failed-delete-keeps-dependencies	2026-12-28T01:20:56Z	PASS	92	verify.sh	PR 9521 at 719d9c83c: rc ok, orph clean
 destroy-force-quit-inflight	2026-12-27T03:52:02Z	PASS	742	verify.sh	PR 9459 at db0b336638: 3/3 (last run PASS)
 destroy-interrupt	2026-12-25T05:11:00Z	PASS	1519	verify.sh	PR 9272: rc ok, orph clean; AWS held the Lambda ENIs ~19 min
 destroy-manifest-deps	2026-11-29T11:09:09Z	PASS	190	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -324,7 +324,7 @@ eventbridge-pipes	2026-12-25T07:25:40Z	PASS	572	verify.sh	PR 9292 at 8a1543902f;
 eventbridge-scheduler	2026-12-25T19:37:55Z	PASS	90	verify.sh	rc ok, orph clean (#9342)
 eventbus-policy	2026-12-24T06:44:16Z	PASS	331	verify.sh	PR for #9082 on the 77b81271f build: rc ok, orph clean
 eventsourcemapping-race	2026-12-09T12:18:19Z	PASS	105	verify.sh	regression at e38efcf9c; orph clean
-export	2026-12-27T16:48:25Z	PASS	972	verify.sh	PR 9510 at 102f303b2: rc ok, orph clean
+export	2026-12-28T01:14:55Z	PASS	1023	verify.sh	PR 9521 at 03cae1684: rc ok, orph clean
 export-common-shapes	2026-12-25T05:14:39Z	PASS	323	verify.sh	PR 9271 at ef5df7b901: rc ok, orph clean
 export-imported-bucket-notification	2026-12-01T10:33:57Z	PASS	200	verify.sh	rc ok, orph clean; foreign rule asserted as config only
 export-nested-stack	2026-12-27T11:08:33Z	PASS	306	verify.sh	PR 9487 at 73cce0f21: rc ok, orph clean, us-east-1 own bucket; step 9d; pre-fix RED (IMPORT of the FALSE branch fails)
@@ -774,7 +774,7 @@ update-policy-mutations	2026-11-29T12:57:27Z	PASS	73	verify.sh	rc ok, orph clean
 update-replace	2026-12-24T14:34:39Z	PASS	93	verify.sh	PR 9116 (#9131, #9134): rc ok, orph clean
 validate-command	2026-12-24T22:01:13Z	PASS	125	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
 verified-access-endpoint-policy	2026-12-20T17:57:03Z	PASS	3301	verify.sh	rc ok, orph clean; sse-dropped + policy-dropped in place (#8729)
-vpc-ipv6-block-reader	2026-12-28T00:50:42Z	PASS	214	verify.sh	PR 9510 at 0825166b0: rc ok, orph clean
+vpc-ipv6-block-reader	2026-12-28T01:19:24Z	PASS	216	verify.sh	PR 9521 at 719d9c83c: rc ok, orph clean
 vpc-lambda	2026-12-20T14:45:39Z	PASS	341	standard	PR #8744 8071a934e us-east-1 rc ok, orph clean
 vpc-lambda-cr-race	2026-11-29T05:09:30Z	PASS	1455	standard	c8878fd02 #7208 EIP-order re-run, rc ok, orph clean
 vpc-lookup	2026-11-29T13:02:44Z	PASS	32	standard	rc ok, orph clean; #7208 full sweep
