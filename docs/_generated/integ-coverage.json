@@ -2186,6 +2186,7 @@
         "destroy-force-quit-inflight",
         "drift-revert",
         "drift-revert-autoscaling",
+        "drift-revert-readback-placeholders",
         "drift-unread-properties",
         "drift-verbatim-readback",
         "dynamodb-autoscaling",
@@ -2259,6 +2260,9 @@
         "drift-revert-autoscaling": [
           "l2",
           "literal"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l2"
         ],
         "drift-unread-properties": [
           "l1"
@@ -11620,6 +11624,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert",
         "drift-revert-firehose",
+        "drift-revert-readback-placeholders",
         "drift-rotation-schedule-revert",
         "drift-sdk-unset-keys",
         "dynamodb-stream-filter",
@@ -11925,6 +11930,9 @@
           "l2"
         ],
         "drift-revert-firehose": [
+          "l2"
+        ],
+        "drift-revert-readback-placeholders": [
           "l2"
         ],
         "drift-rotation-schedule-revert": [
@@ -14871,6 +14879,7 @@
         "drift-no-snapshot-spellings",
         "drift-revert-arrays",
         "drift-revert-create-only",
+        "drift-revert-readback-placeholders",
         "drift-s3-fresh-bucket-baseline",
         "drift-sdk-unset-keys",
         "drift-sns-sibling-subscription",
@@ -15194,6 +15203,9 @@
         ],
         "drift-revert-create-only": [
           "l1"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l2"
         ],
         "drift-s3-fresh-bucket-baseline": [
           "l1",
