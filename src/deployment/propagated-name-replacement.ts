@@ -9,6 +9,7 @@ import {
 } from './secret-redaction/recorded-secrecy.js';
 import {
   generateResourceName,
+  getExplicitSkipPrefix,
   PATTERN_B_NAME_OPTIONS,
   withSkipPrefix,
   withStackScope,
@@ -44,6 +45,13 @@ export const NAME_DERIVED_READS: Readonly<
   },
 };
 
+/** Whether a replacement creates this resource through its SDK provider; `false` when not known. */
+export type ReplacementCreatesWithSdk = (
+  logicalId: string,
+  change: ResourceChange,
+  record: ResourceState
+) => boolean;
+
 /** For plan refusals that a replacement lifts: when it is not proven, answer `false`. */
 export function planReplacesForCertain(
   logicalId: string,
@@ -52,9 +60,10 @@ export function planReplacesForCertain(
     resources: Readonly<Record<string, ResourceState>>;
     template: CloudFormationTemplate | undefined;
     stackName?: string | undefined;
+    createsWithSdk?: ReplacementCreatesWithSdk | undefined;
   }
 ): boolean {
-  const { changes, resources, template, stackName } = input;
+  const { changes, resources, template, stackName, createsWithSdk } = input;
   const change = changes.get(logicalId);
   if (change?.changeType !== 'UPDATE') return false;
   const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
@@ -66,6 +75,7 @@ export function planReplacesForCertain(
       state: { resources },
       template,
       stackName,
+      createsWithSdk,
     })
   );
 }
@@ -79,6 +89,7 @@ export function isNameDerivedPropagatedReplacement(
     template: CloudFormationTemplate;
     /** Without it, a type whose names can get the stack prefix is never proven. */
     stackName?: string | undefined;
+    createsWithSdk?: ReplacementCreatesWithSdk | undefined;
   }
 ): boolean {
   if (
@@ -131,10 +142,16 @@ export function isNameDerivedPropagatedReplacement(
   }
   const recordedRead = pc.oldValue;
   if (typeof recordedRead !== 'string' || unreadable(recordedRead)) return false;
-  const recordedName = physicalNamesOf(producerType, oldName, input.stackName).find((name) =>
-    holdsNameSegment(recordedRead, name)
+  // An earlier deploy may have run with the other prefix setting.
+  const recordedName = physicalNamesOf(producerType, oldName, input.stackName, [true, false]).find(
+    (name) => holdsNameSegment(recordedRead, name)
   );
-  const nextNames = physicalNamesOf(producerType, newName, input.stackName);
+  const nextNames = physicalNamesOf(
+    producerType,
+    newName,
+    input.stackName,
+    nextPrefixSkips(() => input.createsWithSdk?.(read.logicalId, producer, record) === true)
+  );
   return (
     recordedName !== undefined &&
     nextNames.length > 0 &&
@@ -143,17 +160,25 @@ export function isNameDerivedPropagatedReplacement(
   );
 }
 
-/** Every name a create can give, with the stack prefix on and off; empty when not known. */
+/** Which prefix settings the next create may use; Cloud Control always gets the declared name. */
+function nextPrefixSkips(createsWithSdk: () => boolean): readonly boolean[] {
+  const skip = getExplicitSkipPrefix();
+  if (skip === true) return [true];
+  return skip === false && createsWithSdk() ? [false] : [true, false];
+}
+
+/** Empty when the stack name, and so the prefixed form, is not known. */
 function physicalNamesOf(
   resourceType: string,
   declared: string,
-  stackName: string | undefined
+  stackName: string | undefined,
+  skips: readonly boolean[]
 ): string[] {
   if (!Object.hasOwn(PATTERN_B_NAME_OPTIONS, resourceType)) return [declared];
   if (stackName === undefined) return [];
   const options = { ...PATTERN_B_NAME_OPTIONS[resourceType]!, userSupplied: true };
   return withStackScope({ stackName, stackInstanceId: undefined, nameGenerations: undefined }, () =>
-    [true, false].map((skip) => withSkipPrefix(skip, () => generateResourceName(declared, options)))
+    skips.map((skip) => withSkipPrefix(skip, () => generateResourceName(declared, options)))
   );
 }
 

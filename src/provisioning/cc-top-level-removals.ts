@@ -7,7 +7,10 @@ import { KEPT_10, RESET_10, refused10 } from './cc-top-level-removals-batch-10.j
 import { RESET_9 } from './cc-top-level-removals-batch-9.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
-import { planReplacesForCertain } from '../deployment/propagated-name-replacement.js';
+import {
+  planReplacesForCertain,
+  type ReplacementCreatesWithSdk,
+} from '../deployment/propagated-name-replacement.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { RESET_8874 } from './cc-lifted-removal-rows.js';
 import { LATER_REMOVAL_BATCHES } from './cc-removal-batches.js';
@@ -842,6 +845,7 @@ export function findCcTopLevelRemovalRefusals(input: {
   /** Without it, a replacement that only propagates from a renamed resource stays refused. */
   template?: CloudFormationTemplate | undefined;
   stackName?: string | undefined;
+  createsWithSdk?: ReplacementCreatesWithSdk | undefined;
   recreateTargetIds?: ReadonlySet<string> | undefined;
   routesToCloudControl?: (
     logicalId: string,
@@ -864,6 +868,7 @@ export function findCcTopLevelRemovalRefusals(input: {
         resources: input.stateResources,
         template: input.template,
         stackName: input.stackName,
+        createsWithSdk: input.createsWithSdk,
       })
     ) {
       continue;

@@ -544,8 +544,9 @@ These renames are still refused; change the key's `Serial` in the same deploy:
 - Only the letter case changes.
 - The old or the new name is longer than 63 characters, or holds anything but
   letters, digits and single hyphens between them. cdkd rewrites most of these.
-- The new name is the old one without the stack's own name in front (`<stack>-`),
-  which `--prefix-user-supplied-names` can put back.
+- With `--prefix-user-supplied-names`, the new name is the one AWS already has,
+  because the create puts `<stack>-` back in front, or because Cloud Control
+  creates the user and adds nothing.
 - The key reads the user through another function, such as `Fn::Sub`.
 
 If a deploy that rotates the key fails, the rollback cannot give a reader the

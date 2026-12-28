@@ -4,7 +4,10 @@
  */
 import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
-import { planReplacesForCertain } from '../deployment/propagated-name-replacement.js';
+import {
+  planReplacesForCertain,
+  type ReplacementCreatesWithSdk,
+} from '../deployment/propagated-name-replacement.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
@@ -688,6 +691,7 @@ export function findCcWriteOnlyRemovalRefusals(input: {
   /** Without it, a replacement that only propagates from a renamed resource stays refused. */
   template?: CloudFormationTemplate | undefined;
   stackName?: string | undefined;
+  createsWithSdk?: ReplacementCreatesWithSdk | undefined;
   routesToCloudControl: (
     logicalId: string,
     change: ResourceChange,
@@ -709,6 +713,7 @@ export function findCcWriteOnlyRemovalRefusals(input: {
         resources: input.stateResources,
         template: input.template,
         stackName: input.stackName,
+        createsWithSdk: input.createsWithSdk,
       })
     ) {
       continue;

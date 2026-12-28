@@ -1,5 +1,8 @@
 import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
-import { planReplacesForCertain } from './propagated-name-replacement.js';
+import {
+  planReplacesForCertain,
+  type ReplacementCreatesWithSdk,
+} from './propagated-name-replacement.js';
 import { createOnlyCredentialAttributesOf } from '../provisioning/create-only-credential-attributes.js';
 import {
   cachedCreateOnlyPropertyPaths,
@@ -49,6 +52,7 @@ export async function findCreateOnlyCredentialReads(input: {
   resources: Readonly<Record<string, ResourceState>>;
   template: CloudFormationTemplate;
   stackName?: string | undefined;
+  createsWithSdk?: ReplacementCreatesWithSdk | undefined;
   recreateTargets?: ReadonlySet<string> | undefined;
   conditions?: Readonly<Record<string, boolean>> | undefined;
   parameters?: Readonly<Record<string, unknown>> | undefined;
@@ -180,6 +184,7 @@ function producerHoldsOnlyMask(
     resources: Readonly<Record<string, ResourceState>>;
     template: CloudFormationTemplate;
     stackName?: string | undefined;
+    createsWithSdk?: ReplacementCreatesWithSdk | undefined;
     recreateTargets?: ReadonlySet<string> | undefined;
   }
 ): boolean {

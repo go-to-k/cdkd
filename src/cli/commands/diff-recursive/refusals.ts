@@ -7,6 +7,7 @@ import {
   type CreateRouteOf,
   findUpdatePolicyReplacementRefusals,
   replacementCreateRoutesToCloudControl,
+  replacementCreatesWithSdk,
 } from '../../../deployment/deploy-engine/update-policy.js';
 import { acceptedCreateOnlyDropsOf } from '../../../types/state.js';
 import {
@@ -334,6 +335,7 @@ export async function previewLiveHeldRemovals(
     changes,
     template: scope.template,
     stackName: scope.stackName,
+    createsWithSdk: replacementCreatesWithSdk(createRouteOf),
     stateResources,
     routesToCloudControl,
   });
@@ -368,6 +370,7 @@ export function previewTypeAndServiceTokenRefusals(
     )
   );
   const routesToCloudControl = recordedRoute(createRouteOf);
+  const createsWithSdk = createRouteOf && replacementCreatesWithSdk(createRouteOf);
   refused.push(
     ...findCcTopLevelRemovalRefusals({
       changes,
@@ -375,6 +378,7 @@ export function previewTypeAndServiceTokenRefusals(
       routesToCloudControl,
       template: scope?.template,
       stackName: scope?.stackName,
+      createsWithSdk,
     }).map((refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const)
   );
   const resentWarnings: string[] = [];
@@ -384,6 +388,7 @@ export function previewTypeAndServiceTokenRefusals(
         changes,
         template: scope?.template,
         stackName: scope?.stackName,
+        createsWithSdk,
         stateResources,
         routesToCloudControl,
         onUnprovenReadbackOmission: (row) =>
@@ -550,12 +555,14 @@ export async function deployRefusalWarnings(
       options.uncertain.add(reason);
     }
   }
+  const createsWithSdk = options.createRouteOf && replacementCreatesWithSdk(options.createRouteOf);
   const statefulRefusals = (of: ReadonlyMap<string, ResourceChange>): string[] =>
     findStatefulTemplateReplacementRefusals({
       changes: of,
       state: { resources: stateResources },
       template: options.template,
       stackName: options.stackName,
+      createsWithSdk,
       stackRegion: options.stackRegion,
       replace: false,
       ...(options.replaceResources !== undefined && { exempt: options.replaceResources }),
@@ -584,6 +591,7 @@ export async function deployRefusalWarnings(
     resources: stateResources,
     template: options.template,
     stackName: options.stackName,
+    createsWithSdk,
     conditions: options.knownConditions,
     parameters: options.parameters,
     routesToSdk: (logicalId) => {

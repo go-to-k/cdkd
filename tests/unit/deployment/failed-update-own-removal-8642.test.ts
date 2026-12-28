@@ -124,6 +124,9 @@ const REMARKED_JOURNALED_EXAMPLE: Case = {
   entry: 'revert-failed-journaled',
 };
 
+/** Too rare for the generator alone: about 1 run in 200 drew none. */
+const RECREATE_FAILED_EXAMPLE: Case = { ...REMARKED_EXAMPLE, recreateFails: true };
+
 type Expected = 'recreated' | 'recreate-failed' | 'deleted-outside' | 'destroy-dropped' | 'failed';
 
 /**
@@ -296,7 +299,12 @@ describe('a failed update whose resource is gone after it (go-to-k/cdkd#8642)', 
             break;
         }
       }),
-      { numRuns, ...(seed !== undefined && { seed }), examples: [[REMARKED_EXAMPLE], [REMARKED_JOURNALED_EXAMPLE]] }
+      { numRuns, ...(seed !== undefined && { seed }), examples: [
+          [REMARKED_EXAMPLE],
+          [REMARKED_JOURNALED_EXAMPLE],
+          [RECREATE_FAILED_EXAMPLE],
+        ],
+      }
     );
     expect(remarkedRecreated.automatic).toBeGreaterThan(0);
     expect(remarkedRecreated['revert-failed-journaled']).toBeGreaterThan(0);

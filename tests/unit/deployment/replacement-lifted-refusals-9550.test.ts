@@ -197,7 +197,11 @@ function planOf(reader: Reader, producer: Producer, read: unknown): Plan {
   };
 }
 
-const CC_ROUTE = (): { provisionedBy: 'cc-api' } => ({ provisionedBy: 'cc-api' });
+/** The readers go through Cloud Control; `userRoute` is the route of a user's next create. */
+let userRoute: 'sdk' | 'cc-api' = 'sdk';
+const CC_ROUTE = (input: { resourceType: string }): { provisionedBy: 'sdk' | 'cc-api' } => ({
+  provisionedBy: input.resourceType === 'AWS::IAM::User' ? userRoute : 'cc-api',
+});
 
 async function planCodeOf(plan: Plan): Promise<unknown[]> {
   const provider = { create: vi.fn(), update: vi.fn(), delete: vi.fn(), getAttribute: vi.fn() };
@@ -232,7 +236,7 @@ async function planCodeOf(plan: Plan): Promise<unknown[]> {
     } as never,
     {
       getProvider: vi.fn().mockReturnValue(provider),
-      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'cc-api' }),
+      getProviderFor: (input: { resourceType: string }) => ({ provider, ...CC_ROUTE(input) }),
       getRegisteredTypes: vi.fn().mockReturnValue([]),
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
@@ -386,6 +390,40 @@ describe('a proven replacement lifts every plan refusal a replacement lifts (go-
     expect(await of({ type, nameRow: RENAME })).toEqual([]);
   });
 
+  /** Made as `S-old-name` in the prefix mode, and now declared `S-old-name`. */
+  it.each(['sdk', 'cc-api'] as const)(
+    'asks for the route of the next create in the prefix mode (%s)',
+    async (route) => {
+      userRoute = route;
+      try {
+        const prefixed = `${STACK}-${OLD}`;
+        const of = (reader: Reader): Plan => {
+          const plan = planOf(
+            reader,
+            { type: 'AWS::IAM::User', nameRow: { newValue: prefixed } },
+            { Ref: 'P' }
+          );
+          plan.changes.get('R')!.propertyChanges![0]!.oldValue = prefixed;
+          return plan;
+        };
+        await withSkipPrefix(false, async () => {
+          for (const [reader, code, property] of [
+            [KEY, 'CREATE_ONLY_CREDENTIAL_UNAVAILABLE', undefined],
+            [TOP_LEVEL, 'CC_TOP_LEVEL_REMOVAL_REFUSED', 'PolicyDocument'],
+            [WRITE_ONLY, 'CC_WRITE_ONLY_REMOVAL_REFUSED', 'PodIdentityAssociations'],
+          ] as const) {
+            const refused = route === 'cc-api';
+            expect((await planCodeOf(of(reader))).includes(code), code).toBe(refused);
+            if (property === undefined) continue;
+            expect((await nodeRefusals(of(reader))).includes(property), property).toBe(refused);
+          }
+        });
+      } finally {
+        userRoute = 'sdk';
+      }
+    }
+  );
+
   it('reads no live model for a removal the rename lifts', async () => {
     const readModel = vi.fn().mockResolvedValue(undefined);
     const of = ({ changes, resources, template }: Plan) =>
@@ -429,8 +467,8 @@ describe('a proven replacement lifts every plan refusal a replacement lifts (go-
 const PREFIXED_TYPES = TYPES.filter((type) => Object.hasOwn(PATTERN_B_NAME_OPTIONS, type));
 
 /**
- * Old name x new name x prefix off/on when the resource was made x prefix off/on when it is made
- * again x producer type. The expected answer comes from the names the provider sends, not from
+ * Old name x new name x prefix off/on when the resource was made x prefix mode and route of the
+ * next create x producer type. The expected answer comes from the names the provider sends, not from
  * the helper: the read moves in every mode the next create may run in, or it is not proven.
  */
 describe('a rename is proven exactly where the physical name moves (go-to-k/cdkd#9550)', () => {
@@ -451,11 +489,31 @@ describe('a rename is proven exactly where the physical name moves (go-to-k/cdkd
     );
   }
 
-  const proves = (type: string, oldName: string, newName: string, recorded: string, stackName?: string) => {
+  /** The prefix mode of the running command, and the route of the next create. */
+  const RUNS: Array<{ skip: boolean | undefined; route: 'sdk' | 'cc-api' | undefined }> = [
+    undefined,
+    true,
+    false,
+  ].flatMap((skip) => [undefined, 'sdk' as const, 'cc-api' as const].map((route) => ({ skip, route })));
+
+  const proves = (
+    type: string,
+    oldName: string,
+    newName: string,
+    recorded: string,
+    stackName?: string,
+    { skip, route }: (typeof RUNS)[number] = { skip: undefined, route: undefined }
+  ) => {
     const plan = planOf(KEY, { type, nameRow: { oldValue: oldName, newValue: newName } }, { Ref: 'P' });
     const row = plan.changes.get('R')!.propertyChanges![0]!;
     row.oldValue = recorded;
-    return planReplacesForCertain('R', { ...plan, stackName });
+    const ask = () =>
+      planReplacesForCertain('R', {
+        ...plan,
+        stackName,
+        ...(route !== undefined && { createsWithSdk: (id: string) => id === 'P' && route === 'sdk' }),
+      });
+    return skip === undefined ? ask() : withSkipPrefix(skip, ask);
   };
 
   it('covers both kinds of type', () => {
@@ -472,11 +530,22 @@ describe('a rename is proven exactly where the physical name moves (go-to-k/cdkd
           if (oldName === newName) continue;
           for (const madeWithout of [true, false]) {
             const recorded = sentName(type, oldName, stackName, madeWithout);
-            const next = [true, false].map((skip) => sentName(type, newName, stackName, skip));
-            const expected = next.every((name) => name.toLowerCase() !== recorded.toLowerCase());
-            seen[expected ? 'proven' : 'unproven']++;
-            if (proves(type, oldName, newName, recorded, stackName) !== expected) {
-              wrong.push(`${stackName}: ${oldName} -> ${newName}, recorded ${recorded}`);
+            for (const ran of RUNS) {
+              const bare = sentName(type, newName, stackName, true);
+              const prefixed = sentName(type, newName, stackName, false);
+              const next =
+                ran.skip === true
+                  ? [bare]
+                  : ran.skip === false && ran.route === 'sdk'
+                    ? [prefixed]
+                    : [bare, prefixed];
+              const expected = next.every((name) => name.toLowerCase() !== recorded.toLowerCase());
+              seen[expected ? 'proven' : 'unproven']++;
+              if (proves(type, oldName, newName, recorded, stackName, ran) !== expected) {
+                wrong.push(
+                  `${stackName}: ${oldName} -> ${newName}, recorded ${recorded}, ${JSON.stringify(ran)}`
+                );
+              }
             }
           }
         }

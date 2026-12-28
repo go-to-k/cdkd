@@ -10,6 +10,7 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
 import { DagBuilder } from '../../../src/analyzer/dag-builder.js';
 import { deployRefusalWarnings } from '../../../src/cli/commands/diff-recursive/refusals.js';
+import { withSkipPrefix } from '../../../src/provisioning/resource-name.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, ResourceState, StackState } from '../../../src/types/state.js';
 import { STATE_SCHEMA_VERSION_CURRENT } from '../../../src/types/state.js';
@@ -85,6 +86,9 @@ interface Case {
   keyRecord?: Partial<ResourceState>;
   template?: Partial<CloudFormationTemplate>;
   options?: Record<string, unknown>;
+  /** The prefix mode the command runs in; not set by default. */
+  skipPrefix?: boolean;
+  userRoute?: 'sdk' | 'cc-api';
 }
 
 function templateOf(c: Case): CloudFormationTemplate {
@@ -122,6 +126,9 @@ function stateOf(c: Case): StackState {
     lastModified: 0,
   };
 }
+
+const inMode = <T>(c: Case, fn: () => Promise<T>): Promise<T> =>
+  c.skipPrefix === undefined ? fn() : withSkipPrefix(c.skipPrefix, fn);
 
 type Verb = 'create' | 'update' | 'delete' | 'getAttribute';
 type Provider = Record<Verb, ReturnType<typeof vi.fn>>;
@@ -180,7 +187,10 @@ describe('DeployEngine - an access key whose user is renamed (go-to-k/cdkd#9550)
       new DiffCalculator(),
       {
         getProvider: vi.fn().mockReturnValue(sdk),
-        getProviderFor: vi.fn().mockReturnValue({ provider: sdk, provisionedBy: 'sdk' }),
+        getProviderFor: vi.fn(({ resourceType }: { resourceType: string }) => ({
+          provider: sdk,
+          provisionedBy: resourceType === USER ? (c.userRoute ?? 'sdk') : 'sdk',
+        })),
         getRegisteredTypes: vi.fn().mockReturnValue([]),
         validateResourceTypes: vi.fn(),
         validateResourceProperties: vi.fn(),
@@ -196,7 +206,7 @@ describe('DeployEngine - an access key whose user is renamed (go-to-k/cdkd#9550)
         patchEntry: vi.fn().mockResolvedValue(undefined),
       } as never
     );
-    const error = await engine.deploy(STACK, templateOf(c)).then(
+    const error = await inMode(c, () => engine.deploy(STACK, templateOf(c))).then(
       () => undefined,
       (e: unknown) => e
     );
@@ -224,16 +234,24 @@ describe('DeployEngine - an access key whose user is renamed (go-to-k/cdkd#9550)
   };
   const warningsOf = async (c: Case, changes: Map<string, ResourceChange>): Promise<string> =>
     (
-      await deployRefusalWarnings(changes, stateOf(c).resources, {
+      await inMode(c, () => deployRefusalWarnings(changes, stateOf(c).resources, {
         template: templateOf(c),
         stackName: STACK,
         ccRouteUnavailableReason: undefined,
         conditionSettled: () => true,
         stackRegion: REGION,
-      })
+        createRouteOf: ({ resourceType }) => ({
+          provisionedBy: resourceType === USER ? (c.userRoute ?? 'sdk') : 'sdk',
+        }),
+      }))
     ).join('\n');
 
   const RENAMED: Props = { UserName: 'ci-user-b' };
+  /** Declared `ci-user`, made by a deploy that adds the stack prefix. */
+  const PREFIXED_USER: Case = {
+    userRecord: rec(`${STACK}-ci-user`, USER, { UserName: 'ci-user' }, []),
+    keyRecord: { properties: { UserName: `${STACK}-ci-user` } },
+  };
   const UNAVAILABLE = 'CREATE_ONLY_CREDENTIAL_UNAVAILABLE';
   const CREDENTIAL_TEXT = 'needs a credential AWS returns only when it is created';
 
@@ -265,6 +283,29 @@ describe('DeployEngine - an access key whose user is renamed (go-to-k/cdkd#9550)
     const c: Case = { user: { UserName: name } };
     const { error, changes } = await deploy(c);
     expect(error).toBeUndefined();
+    expect(updatesOf('Secret').map((props) => props['SecretString'])).toEqual([NEW_SECRET]);
+    expect(await warningsOf(c, changes)).not.toContain(CREDENTIAL_TEXT);
+  });
+
+  it.each<[string, Case]>([
+    [
+      'drops the stack prefix in the default mode',
+      {
+        skipPrefix: true,
+        userRecord: rec(`${STACK}-ci-user`, USER, { UserName: `${STACK}-ci-user` }, []),
+        keyRecord: { properties: { UserName: `${STACK}-ci-user` } },
+        user: { UserName: 'ci-user' },
+      },
+    ],
+    [
+      'spells out the stack prefix in the prefix mode, which adds another',
+      { ...PREFIXED_USER, skipPrefix: false, user: { UserName: `${STACK}-ci-user` } },
+    ],
+  ])('replaces the key when the rename %s', async (_label, c) => {
+    if (c.skipPrefix === false) createdUserId = (declared) => `${STACK}-${String(declared)}`;
+    const { error, changes } = await deploy(c);
+    expect(error).toBeUndefined();
+    expect(calls('create')).toEqual(['User', 'Key']);
     expect(updatesOf('Secret').map((props) => props['SecretString'])).toEqual([NEW_SECRET]);
     expect(await warningsOf(c, changes)).not.toContain(CREDENTIAL_TEXT);
   });
@@ -305,11 +346,21 @@ describe('DeployEngine - an access key whose user is renamed (go-to-k/cdkd#9550)
     ],
     ['only the case of the name changes', { user: { UserName: 'CI-user-a' } }],
     [
-      'only the stack prefix is dropped, which the prefix setting can put back',
+      'only the stack prefix is dropped, and the create may put it back',
       {
+        skipPrefix: false,
         userRecord: rec(`${STACK}-ci-user`, USER, { UserName: `${STACK}-ci-user` }, []),
         keyRecord: { properties: { UserName: `${STACK}-ci-user` } },
         user: { UserName: 'ci-user' },
+      },
+    ],
+    [
+      'the prefix mode is on and Cloud Control, which adds no prefix, creates the user',
+      {
+        ...PREFIXED_USER,
+        skipPrefix: false,
+        userRoute: 'cc-api',
+        user: { UserName: `${STACK}-ci-user` },
       },
     ],
     ['the new name is longer than 63 characters', { user: { UserName: 'u'.repeat(64) } }],
@@ -359,6 +410,23 @@ describe('DeployEngine - an access key whose user is renamed (go-to-k/cdkd#9550)
     expect(codes(error)).toContain(UNAVAILABLE);
     expect([...calls('create'), ...calls('update'), ...calls('delete')]).toEqual([]);
     expect(await warningsOf(c, changes)).toContain(CREDENTIAL_TEXT);
+  });
+
+  it('still refuses in the prefix mode when --recreate-via-cc-api creates the user', async () => {
+    const { error } = await deploy({
+      ...PREFIXED_USER,
+      skipPrefix: false,
+      user: { UserName: `${STACK}-ci-user` },
+      options: {
+        recreateTargets: {
+          stackName: STACK,
+          viaCcApi: new Set(['User']),
+          viaSdkProvider: new Set<string>(),
+        },
+      },
+    });
+    expect(codes(error)).toContain(UNAVAILABLE);
+    expect(calls('create')).toEqual([]);
   });
 
   it('still refuses a new reader when the user is recreated under the same name', async () => {
