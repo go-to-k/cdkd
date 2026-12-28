@@ -22,6 +22,7 @@ type Tags = Record<string, string>;
 
 let live: Tags;
 let refusal: Error;
+let readFails: boolean;
 const updates: (Tags | undefined)[] = [];
 
 const systemOf = (tags: Tags): Tags =>
@@ -31,6 +32,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   vi.stubEnv('AWS_REGION', 'us-east-1');
   updates.length = 0;
+  readFails = false;
   live = { ...SYSTEM, k: '1' };
   refusal = Object.assign(
     new Error('Caller is an end user and not allowed to mutate system tags'),
@@ -40,6 +42,7 @@ beforeEach(() => {
     command: unknown
   ) => {
     if (command instanceof DescribeUserPoolCommand) {
+      if (readFails) throw new Error('no read access');
       return { UserPool: { Arn: 'arn:aws:cognito-idp:us-east-1:1:userpool/x', UserPoolTags: live } };
     }
     if (command instanceof UpdateUserPoolCommand) {
@@ -76,6 +79,17 @@ describe('UpdateUserPool on a pool that holds aws: tags', () => {
   it('sends one update when the template declares no tags', async () => {
     await update({ UserPoolName: 'b' }, { UserPoolName: 'a' });
     expect(updates).toEqual([undefined]);
+  });
+
+  it('keeps the refusal when the live tags cannot be read', async () => {
+    readFails = true;
+    const error: unknown = await update({ UserPoolTags: { k: '2' } }, { UserPoolTags: { k: '1' } }).catch(
+      (e: unknown) => e
+    );
+    const { cause } = error as { cause: Error };
+    expect(cause).toBe(refusal);
+    expect(cause.message).toMatch(/mutate system tags.*no read access/);
+    expect(updates).toHaveLength(1);
   });
 
   it('surfaces any other refusal after one update', async () => {

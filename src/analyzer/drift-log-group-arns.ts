@@ -51,6 +51,7 @@ export const LOG_GROUP_ARN_PATHS: Readonly<Record<string, readonly (readonly str
   'AWS::FIS::ExperimentTemplate': [
     ['LogConfiguration', 'CloudWatchLogsConfiguration', 'LogGroupArn'],
   ],
+  'AWS::FSx::FileCache': [['LustreConfiguration', 'LogConfiguration', 'Destination']],
   'AWS::GameLift::ContainerFleet': [
     ['LogConfiguration', 'LogDestination'],
     ['LogConfiguration', 'LogGroupArn'],
@@ -82,6 +83,7 @@ export const LOG_GROUP_ARN_PATHS: Readonly<Record<string, readonly (readonly str
     ],
   ],
   'AWS::Logs::Delivery': [['DeliveryDestinationArn']],
+  'AWS::Logs::DeliveryDestination': [['DestinationResourceArn']],
   'AWS::Logs::LogAnomalyDetector': [['LogGroupArnList', '*']],
   'AWS::Logs::LogGroup': [['LogGroupArn']],
   'AWS::Logs::ScheduledQuery': [['LogGroupIdentifiers', '*']],

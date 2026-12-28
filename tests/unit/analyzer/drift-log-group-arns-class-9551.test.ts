@@ -25,7 +25,8 @@ function takesLogGroupArn(type: string, path: readonly string[]): boolean {
   const leaf = path.filter((segment) => segment !== '*').at(-1) ?? '';
   return (
     /LogGroup(Arn|Identifier)|LogDestination(Configs|s)?$/.test(leaf) ||
-    (leaf.endsWith('DestinationArn') && `${type}.${path.join('.')}`.includes('Log'))
+    path.join('.').endsWith('LogConfiguration.Destination') ||
+    (/Destination(Resource)?Arn$/.test(leaf) && `${type}.${path.join('.')}`.includes('Log'))
   );
 }
 

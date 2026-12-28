@@ -1,4 +1,5 @@
 import { sameFilledValue } from './drift-filled-value.js';
+import { sameLogGroupArn } from './drift-log-group-arns.js';
 import { sameScalarText } from './drift-scalar-text.js';
 
 const TUNNELS = 'VpnTunnelOptionsSpecifications';
@@ -44,9 +45,14 @@ function tunnelsOf(properties: Record<string, unknown>): Tunnel[] | undefined {
 
 function sameOptions(own: Tunnel, live: Tunnel): boolean {
   const [a, b] = [setOptions(own), setOptions(live)];
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every(
-    (key) => sameFilledValue(a[key], b[key]) || sameScalarText(a[key], b[key])
-  );
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].every((key) => {
+    const [sent, read] = [a[key], b[key]];
+    return (
+      sameFilledValue(sent, read) ||
+      sameScalarText(sent, read) ||
+      (typeof sent === 'string' && typeof read === 'string' && sameLogGroupArn(sent, read))
+    );
+  });
 }
 
 function setOptions(tunnel: Tunnel): Tunnel {
@@ -58,5 +64,5 @@ function setOptions(tunnel: Tunnel): Tunnel {
   const on = Object.entries(cloudWatch ?? {}).filter(
     ([, value]) => isSet(value) && value !== false && !sameScalarText(value, false)
   );
-  return on.length === 0 ? options : { ...options, LogOptions: Object.fromEntries(on) };
+  return { ...options, ...Object.fromEntries(on) };
 }

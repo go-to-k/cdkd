@@ -12,7 +12,15 @@ export async function sendWithSystemTags(
     await send([]);
   } catch (error) {
     if (!(error instanceof Error) || !SYSTEM_TAG_REFUSAL.test(error.message)) throw error;
-    const system = [...(await readLiveTags())].filter(([key]) => key.startsWith('aws:'));
+    let live: Iterable<readonly [key: string, value: string]>;
+    try {
+      live = await readLiveTags();
+    } catch (readError) {
+      const reason = readError instanceof Error ? readError.message : String(readError);
+      error.message += ` cdkd could not read its live tags to send the aws: ones along: ${reason}`;
+      throw error;
+    }
+    const system = [...live].filter(([key]) => key.startsWith('aws:'));
     if (system.length === 0) throw error;
     await send(system);
   }

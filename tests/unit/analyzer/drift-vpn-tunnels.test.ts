@@ -73,6 +73,18 @@ describe('the tunnels of a VPN connection against a template baseline', () => {
     }
   });
 
+  it('a log group read back without its closing `:*`, in either order', () => {
+    const logs = (group: string) => ({
+      LogOptions: { CloudwatchLogOptions: { ...LOGS, LogGroupArn: group } },
+    });
+    const bare = LOGS.LogGroupArn.slice(0, -2);
+    for (const [group, drifts] of [[bare, 0], [`${bare}2`, 1]] as const) {
+      const live = [read(A, logs(group)), read(B)];
+      expect(drift([logs(LOGS.LogGroupArn), {}], live)).toHaveLength(drifts);
+      expect(drift([logs(LOGS.LogGroupArn), {}], live.reverse())).toHaveLength(drifts);
+    }
+  });
+
   it.each(names.filter((name) => name !== 'cidr'))('%s set on the undeclared tunnel', (name) => {
     expect(drift([{ TunnelInsideCidr: A }], [read(A), read(B, OPTIONS[name]![0])])).not.toEqual([]);
   });

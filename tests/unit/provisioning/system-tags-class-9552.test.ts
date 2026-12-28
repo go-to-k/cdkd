@@ -12,9 +12,11 @@ const RESENDS = 'goes through sendWithSystemTags';
 const REVIEWED: Readonly<Record<string, string>> = {
   'cognito-identity-provider UpdateUserPool': RESENDS,
   'codebuild UpdateProject': RESENDS,
+  'application-auto-scaling RegisterScalableTarget': 'sent without tags',
   'cloudwatch PutMetricAlarm': 'measured: tags are ignored on an existing alarm',
   'cloudwatch-logs PutDeliveryDestination': 'sent by the create alone',
   'cloudwatch-logs PutDeliverySource': 'sent by the create alone',
+  'ecs RegisterTaskDefinition': 'creates a revision',
   'eventbridge PutRule': 'measured: tags are ignored on an existing rule',
   'frauddetector PutDetector': 'sent with tags by the create alone',
   'frauddetector PutEntityType': 'sent with tags by the create alone',
@@ -22,8 +24,11 @@ const REVIEWED: Readonly<Record<string, string>> = {
   'frauddetector PutLabel': 'sent with tags by the create alone',
   'frauddetector PutOutcome': 'sent with tags by the create alone',
   'frauddetector UpdateRuleVersion': 'tags the new rule version',
+  'kinesis RegisterStreamConsumer': 'a create',
   'lightsail PutAlarm': 'CloudFormation has no tag on it',
+  'route-53 ChangeTagsForResource': 'adds and removes single tags',
   's3 PutBucketTagging': 'measured: CloudFormation takes its tags off the bucket when the import retires the stack',
+  'service-catalog UpdateProvisionedProduct': 'measured: CloudFormation puts no aws: tag of its own on it',
   'ssm PutParameter': 'sent with tags by the create alone',
 };
 
@@ -39,9 +44,9 @@ function commandsTakingTags(): string[] {
   const imported = new Set<string>();
   for (const text of sources('src/provisioning')) {
     for (const [, names, client] of text.matchAll(
-      /import\s*\{([^}]*)\}\s*from\s*'@aws-sdk\/client-([a-z0-9-]+)'/g
+      /\{([^{}]*)\}\s*(?:from|=\s*await\s+import\()\s*'@aws-sdk\/client-([a-z0-9-]+)'/g
     )) {
-      for (const [, name] of names!.matchAll(/\b((?:Update|Put|Modify|Set)\w+)Command\b/g)) {
+      for (const [, name] of names!.matchAll(/\b((?:Update|Put|Modify|Set|Register|Change|Replace)\w+)Command\b/g)) {
         imported.add(`${client} ${name}`);
       }
     }
