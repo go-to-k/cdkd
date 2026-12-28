@@ -435,6 +435,9 @@ describe("the automatic rollback's pop marks what its replay left (#9446)", () =
     expect(pop).toHaveBeenLastCalledWith('S', 'us-east-1', {}, undefined, { R: ['b'] });
     await settleJournalAfterCleanRollback(deps, 'S', [], false, new Map());
     expect(pop).toHaveBeenLastCalledWith('S', 'us-east-1', {}, undefined);
+    // The ids the rollback put back go in the same write (#9601).
+    await settleJournalAfterCleanRollback(deps, 'S', [], false, new Map(), undefined, undefined, undefined, { Q: 'q' });
+    expect(pop).toHaveBeenLastCalledWith('S', 'us-east-1', {}, undefined, {}, { Q: 'q' });
   });
 });
 
@@ -597,8 +600,10 @@ describe('the plan predicts a reversal a listed copy holds, as the run does (#94
     provider.delete.mockClear();
     await replayRollback([op('R', 'CREATE', 'r')], { R: record('r') }, 'S', ctx, { revisionMoves: new Map() });
     expect(provider.delete).not.toHaveBeenCalled();
-    // With no listed reader the reversal runs, and the older CREATE of R under D is refused.
-    expect(await preview([])).toContain('REFUSED');
+    // With no listed reader both ops of the newer segment are undone, so nothing holds the older.
+    const undone = await preview([]);
+    expect(undone).not.toContain('REFUSED');
+    expect(undone).toMatch(/- delete +D\b/);
   });
 });
 

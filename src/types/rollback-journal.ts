@@ -24,6 +24,9 @@ export type RestoredMoves = Record<string, Record<string, string>>;
 
 export type HeldCopies = Record<string, string[]>;
 
+/** By logical id, the digest of the record a rollback put back (`restoredFingerprint`). */
+export type RestoredRecords = Record<string, string>;
+
 /** `readers`, left live in AWS by this run, read `logicalId`'s record at `physicalId`. Ids only. */
 export interface LeftLiveRead {
   logicalId: string;
@@ -36,6 +39,8 @@ export interface JournalEvidence {
   heldCopies?: HeldCopies;
   /** Replaces the segment's own, `{}` included. */
   leftCopies?: HeldCopies;
+  /** Saved with `leftCopies`: the records of the segment's own ops its replay put back. */
+  restored?: RestoredRecords;
   /** Unioned with the segment's own: only the segment's removal drops one. */
   leftLiveReads?: LeftLiveRead[];
 }
@@ -59,6 +64,13 @@ export interface RollbackJournalSegment {
   previousDependencies?: Record<string, string[]>;
   templateDependencies?: Record<string, string[]>;
   supersededLogicalIds?: string[];
+  /**
+   * Those of `supersededLogicalIds` whose record the removed segment's rollback proved it put back,
+   * so it reads nothing the newer deploy left. Absent = none proven.
+   */
+  restoredRecords?: RestoredRecords;
+  /** On a replayed nested segment, saved with `leftCopies`: its own ops' records put back. */
+  ownRestoredRecords?: RestoredRecords;
   /** Must be saved in the same write that pops the newer segment (interrupt safety). */
   restoredMoves?: RestoredMoves;
   /**
@@ -636,15 +648,30 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
         refuseMalformedOperation(shownStack, `segments[${s}].failedOperations[${i}]`, op)
       );
     }
+    const superseded = seg['supersededLogicalIds'];
     if (
-      seg['supersededLogicalIds'] !== undefined &&
-      (!Array.isArray(seg['supersededLogicalIds']) ||
-        !seg['supersededLogicalIds'].every((id: unknown) => typeof id === 'string'))
+      superseded !== undefined &&
+      (!Array.isArray(superseded) || !superseded.every((id: unknown) => typeof id === 'string'))
     ) {
       refuseMalformed(
         shownStack,
         `segments[${s}].supersededLogicalIds must be an array of strings when present.`
       );
+    }
+    for (const field of ['restoredRecords', 'ownRestoredRecords'] as const) {
+      const bag = seg[field];
+      if (
+        bag !== undefined &&
+        (bag === null ||
+          typeof bag !== 'object' ||
+          Array.isArray(bag) ||
+          !Object.values(bag).every((digest: unknown) => typeof digest === 'string'))
+      ) {
+        refuseMalformed(
+          shownStack,
+          `segments[${s}].${field} must be an object of strings when present.`
+        );
+      }
     }
     const regenerated = seg['regeneratedSecrets'];
     if (
