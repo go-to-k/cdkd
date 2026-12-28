@@ -67,11 +67,14 @@ vi.mock('../../../src/provisioning/write-only-properties.js', async (original) =
 }));
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { withDeclaredTunnelKeys } from '../../../src/cli/commands/drift/revert-vpn-tunnel-keys.js';
 
 type Tunnel = Record<string, unknown>;
 const KEY = 'VpnTunnelOptionsSpecifications';
 const TYPE = 'AWS::EC2::VPNConnection';
 const [A, B] = ['169.254.10.0/30', '169.254.9.0/30'];
+const [A6, B6] = ['fd00:1::/126', 'fd00:2::/126'];
+const CIDRS = ['TunnelInsideCidr', 'TunnelInsideIpv6Cidr'];
 const list = (...items: (string | number)[]): Tunnel[] => items.map((Value) => ({ Value }));
 const LISTS = [
   'IKEVersions',
@@ -185,7 +188,10 @@ beforeEach(() => {
   provider.update.mockImplementation(
     async (_id: string, physicalId: string, _type: string, properties: Record<string, Tunnel[]>) => {
       live = live.map((tunnel) => {
-        const own = properties[KEY]!.find((t) => t['TunnelInsideCidr'] === tunnel['TunnelInsideCidr']);
+        const own = properties[KEY]!.find((t) => {
+          const named = CIDRS.filter((name) => name in t);
+          return named.length > 0 && named.every((name) => t[name] === tunnel[name]);
+        });
         const { PreSharedKey: _key, ...set } = own ?? {};
         const options = Object.entries(set).filter(([, v]) => !(Array.isArray(v) && v.length === 0));
         return { ...tunnel, ...Object.fromEntries(options) };
@@ -249,6 +255,65 @@ describe('drift --revert of a tunnel option the template leaves out', () => {
     expect(sent(A)).toMatchObject({ StartupAction: 'add', PreSharedKey: 'psk_example_0' });
     expect(sent(B)).toMatchObject({ PreSharedKey: 'psk_example_1' });
     expect(logLines.join('\n') + stdout).not.toContain('psk_example');
+  });
+
+  const V6 = [{ TunnelInsideIpv6Cidr: A6 }, { TunnelInsideIpv6Cidr: B6 }];
+  const NAMED: Record<string, Tunnel> = {
+    'its CIDR': { TunnelInsideCidr: A },
+    'its IPv6 CIDR': V6[0]!,
+    'both CIDRs': { TunnelInsideCidr: A, ...V6[0] },
+    'no CIDR': {},
+  };
+  const PSK = { PreSharedKey: 'psk_example_a' };
+  const shapes = Object.keys(NAMED).flatMap((named) =>
+    [{}, { DPDTimeoutSeconds: 45 }].flatMap((own) =>
+      [{}, PSK]
+        .filter((key) => named !== 'no CIDR' || key !== PSK)
+        .flatMap((key) =>
+          [0, 1].flatMap((changed) => [1, 2].map((count) => ({ named, own, key, changed, count })))
+        )
+    )
+  );
+
+  it.each(shapes)(
+    'a captured baseline, $count declared by $named with $own $key, tunnel $changed changed',
+    async ({ named, own, key, changed, count }) => {
+      const first = { ...NAMED[named], ...own, ...key };
+      const second = named === 'no CIDR' ? {} : { TunnelInsideCidr: B };
+      const untouched = [read(A, { ...V6[0], ...own }), read(B, V6[1])];
+      record(count === 1 ? [first] : [second, first], untouched);
+      live = untouched.map((t, i) => (i === changed ? { ...t, StartupAction: 'start' } : t));
+      expect(await drift()).toBe(1);
+      await drift('--revert', '--yes');
+      expect(sent([A, B][changed]!)['StartupAction']).toBe('add');
+      expect(sent([A, B][1 - changed]!)).not.toHaveProperty('StartupAction');
+      expect(sent(A)['PreSharedKey']).toBe(key === PSK ? PSK.PreSharedKey : undefined);
+      expect(sent(B)).not.toHaveProperty('PreSharedKey');
+      expect(sent(A)['DPDTimeoutSeconds']).toBe('DPDTimeoutSeconds' in own ? 45 : undefined);
+      expect(await drift(), stdout).toBeUndefined();
+      expect(logLines.join('\n') + stdout).not.toContain('psk_example');
+    }
+  );
+
+  it('the template only, tunnels named by their IPv6 CIDR', async () => {
+    record(V6, undefined);
+    live = [read(A, { ...V6[0], StartupAction: 'start' }), read(B, V6[1])];
+    expect(await drift()).toBe(1);
+    await drift('--revert', '--yes');
+    expect(await drift(), stdout).toBeUndefined();
+  });
+
+  it('sends the template list for a key that names no single tunnel', () => {
+    const type = [TYPE, KEY] as const;
+    const tunnels = [read(A), read(B)];
+    for (const declared of [
+      [PSK],
+      [{ ...PSK, TunnelInsideCidr: '169.254.44.0/30' }],
+      [{ ...PSK, TunnelInsideCidr: A }, { ...PSK, TunnelInsideCidr: A }],
+      [{ ...PSK, TunnelInsideCidr: A }, PSK],
+    ])
+      expect(withDeclaredTunnelKeys(...type, tunnels, declared)).toBeUndefined();
+    expect(withDeclaredTunnelKeys('AWS::EC2::Other', KEY, tunnels, [])).toBeUndefined();
   });
 
   it('sends no value for a pre-shared key or a CIDR it cannot match', async () => {

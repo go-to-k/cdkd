@@ -101,6 +101,22 @@ describe('the tunnels of a VPN connection against a template baseline', () => {
   });
 });
 
+describe('the tunnels of an IPv6 connection', () => {
+  const [A6, B6] = ['fd00:1::/126', 'fd00:2::/126'];
+  const live = [
+    read(A, { TunnelInsideIpv6Cidr: A6 }),
+    read(B, { TunnelInsideIpv6Cidr: B6 }),
+  ];
+  it.each([[{}], [{ TunnelInsideCidr: A }], [{ TunnelInsideIpv6Cidr: A6 }]])('%o', (own) => {
+    expect(drift([own], live)).toEqual([]);
+    expect(drift([own], [...live].reverse())).toEqual([]);
+    expect(drift([own], [live[1]!, { ...live[0], StartupAction: 'start' }])).not.toEqual([]);
+  });
+  it('another IPv6 CIDR than the declared one', () => {
+    expect(drift([{ TunnelInsideIpv6Cidr: 'fd00:3::/126' }], live)).not.toEqual([]);
+  });
+});
+
 describe('an option at its default against one left out', () => {
   const others: Readonly<Record<string, unknown>> = {
     DPDTimeoutAction: 'none',

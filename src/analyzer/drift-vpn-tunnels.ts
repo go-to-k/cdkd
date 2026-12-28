@@ -3,7 +3,8 @@ import { sameLogGroupArn } from './drift-log-group-arns.js';
 import { sameScalarText } from './drift-scalar-text.js';
 
 const TUNNELS = 'VpnTunnelOptionsSpecifications';
-const CIDR = 'TunnelInsideCidr';
+/** They name a tunnel; EC2 picks each one the template leaves out. */
+export const VPN_TUNNEL_CIDRS = ['TunnelInsideCidr', 'TunnelInsideIpv6Cidr'] as const;
 
 type Tunnel = Readonly<Record<string, unknown>>;
 
@@ -19,7 +20,7 @@ const INTEGRITY = values('SHA1', 'SHA2-256', 'SHA2-384', 'SHA2-512');
  */
 export const VPN_TUNNEL_DEFAULTS: Readonly<Record<string, unknown>> = {
   DPDTimeoutAction: 'clear',
-  // The EC2 modify API and the user guide say 40, which EC2 does not apply to an omitted option.
+  // As the EC2 create API says; its modify API and the user guide say 40.
   DPDTimeoutSeconds: 30,
   EnableTunnelLifecycleControl: false,
   IKEVersions: values('ikev1', 'ikev2'),
@@ -63,14 +64,13 @@ export function withoutVpnTunnelDefaults(
   if (declared === undefined || read === undefined || declared.length > read.length) return aws;
   const left = [...read];
   // A declared CIDR names its tunnel, so those pick first.
-  for (const own of [...declared].sort((a, b) => Number(CIDR in b) - Number(CIDR in a))) {
-    const at = left.findIndex((live) =>
-      sameOptions(own, CIDR in own ? live : { ...live, [CIDR]: undefined })
-    );
+  const cidrs = (tunnel: Tunnel): number => VPN_TUNNEL_CIDRS.filter((c) => c in tunnel).length;
+  for (const own of [...declared].sort((a, b) => cidrs(b) - cidrs(a))) {
+    const at = left.findIndex((live) => sameOptions(own, withoutPickedCidrs(own, live)));
     if (at < 0) return aws;
     left.splice(at, 1);
   }
-  const othersUnset = left.every((live) => sameOptions({}, { ...live, [CIDR]: undefined }));
+  const othersUnset = left.every((live) => sameOptions({}, withoutPickedCidrs({}, live)));
   return othersUnset ? { ...aws, [TUNNELS]: baseline[TUNNELS] } : aws;
 }
 
@@ -80,6 +80,11 @@ function tunnelsOf(properties: Record<string, unknown>): Tunnel[] | undefined {
   const isTunnel = (item: unknown): item is Tunnel =>
     typeof item === 'object' && item !== null && !Array.isArray(item);
   return tunnels.every(isTunnel) ? tunnels : undefined;
+}
+
+function withoutPickedCidrs(own: Tunnel, live: Tunnel): Tunnel {
+  const picked = VPN_TUNNEL_CIDRS.filter((cidr) => !(cidr in own));
+  return { ...live, ...Object.fromEntries(picked.map((cidr) => [cidr, undefined])) };
 }
 
 function sameOptions(own: Tunnel, live: Tunnel): boolean {

@@ -1,5 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
-import { isVpnTunnelDefault, VPN_TUNNEL_DEFAULTS } from '../analyzer/drift-vpn-tunnels.js';
+import {
+  isVpnTunnelDefault,
+  VPN_TUNNEL_CIDRS,
+  VPN_TUNNEL_DEFAULTS,
+} from '../analyzer/drift-vpn-tunnels.js';
 import type { UnsetRevertRoute } from './unset-revert-verdicts.js';
 
 /**
@@ -189,18 +193,20 @@ const ATHENA_REMOVE = (flag: string): string =>
   `ConfigurationUpdates.ResultConfigurationUpdates.${flag}=true.`;
 
 const VPN_TUNNEL_OPTIONS: Rows = Object.fromEntries(
-  Object.entries(VPN_TUNNEL_DEFAULTS).map(([option, value]): [string, NestedUnsetVerdict] => [
-    `VpnTunnelOptionsSpecifications.[TunnelInsideCidr].${option}`,
-    {
-      verdict: 'reset-by-value',
-      measuredOn: '2026-12-28',
-      evidence:
-        'EC2 kept an omitted option; the default, sent, reads back as sent (measured on ' +
-        'DPDTimeoutSeconds and StartupAction)',
-      clear: () => structuredClone(value),
-      readsBackCleared: (live) => isVpnTunnelDefault(option, live),
-    },
-  ])
+  VPN_TUNNEL_CIDRS.flatMap((cidr) =>
+    Object.entries(VPN_TUNNEL_DEFAULTS).map(([option, value]): [string, NestedUnsetVerdict] => [
+      `VpnTunnelOptionsSpecifications.[${cidr}].${option}`,
+      {
+        verdict: 'reset-by-value',
+        measuredOn: '2026-12-28',
+        evidence:
+          'EC2 kept an omitted option; the default, sent, reads back as sent (measured on ' +
+          'DPDTimeoutSeconds and StartupAction)',
+        clear: () => structuredClone(value),
+        readsBackCleared: (live) => isVpnTunnelDefault(option, live),
+      },
+    ])
+  )
 );
 
 export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {

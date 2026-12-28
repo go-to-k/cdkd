@@ -566,7 +566,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       resolvedDeclared,
       provisionedBy === 'cc-api' ? args.writeOnlyResend : [],
       [...getSettledWriteOnlyPropertyPaths(outcome.resourceType), ...masked],
-      await scalarTypeTreeFor(outcome.resourceType)
+      await scalarTypeTreeFor(outcome.resourceType),
+      outcome.resourceType
     );
     const placeholders = maskedPlaceholderPaths(outcome.resourceType, writeOnly.properties);
     if (masked.length > 0 && placeholders.length > 0) {
