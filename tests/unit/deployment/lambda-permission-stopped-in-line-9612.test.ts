@@ -46,6 +46,7 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { LambdaPermissionProvider } from '../../../src/provisioning/providers/lambda-permission-provider.js';
 import { disarmInterruptWatchForTests } from '../../../src/provisioning/interrupt-watch.js';
+import { markReplayMayCollide } from '../../../src/deployment/retryable-errors/name-collision.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange } from '../../../src/types/state.js';
 
@@ -200,6 +201,35 @@ describe('a deploy that stops while permission creates wait in line (#9612)', ()
     expect(sent).toHaveLength(1);
     expect(append).toHaveBeenCalled();
     expect(journaled().map((op) => op.logicalId)).toEqual(['Bad']);
+  });
+
+  it("a retry that comes back after a sibling's failure, with nobody ahead, sends nothing", async () => {
+    answers['P0'] = () =>
+      Promise.reject(
+        Object.assign(new Error('Rate exceeded'), { name: 'TooManyRequestsException' })
+      );
+    const { deploy, journaled } = setup(['Bad', 'P0'], `fn${run}`);
+    await failed(deploy);
+    expect(sent).toEqual(['P0']);
+    expect(journaled().map((op) => op.logicalId)).toEqual(['Bad']);
+  });
+
+  it("one refused only after the SDK's own replay is journaled when a sibling fails", async () => {
+    answers['P0'] = () =>
+      Promise.reject(
+        markReplayMayCollide(
+          Object.assign(new Error('refused due to a concurrent update operation'), {
+            name: 'ResourceConflictException',
+          })
+        )
+      );
+    const { deploy, journaled } = setup(['Bad', 'P0'], `fn${run}`);
+    await failed(deploy);
+    expect(
+      journaled()
+        .map((op) => op.logicalId)
+        .sort()
+    ).toEqual(['Bad', 'P0']);
   });
 
   it('after a Ctrl-C none of them is sent or journaled', async () => {

@@ -35,6 +35,7 @@ ROUTE_KEY='$default'
 REQUEST_AUTHORIZER_NAME="request-authorizer"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
+LOG_DIR=""
 
 cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
@@ -53,7 +54,7 @@ cleanup() {
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
-  [ -z "${LOG_DIR:-}" ] || rm -rf "${LOG_DIR}"
+  [ -z "${LOG_DIR}" ] || rm -rf "${LOG_DIR}"
   set -eu
 }
 

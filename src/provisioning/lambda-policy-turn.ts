@@ -8,6 +8,10 @@ import {
   whileEnclosingDeadlinesPaused,
 } from '../deployment/resource-deadline.js';
 import { getPriorAttempts } from '../deployment/prior-attempt-scope.js';
+import {
+  hasReplayMayCollide,
+  markReplayMayCollide,
+} from '../deployment/retryable-errors/name-collision.js';
 import { isAmbiguousOutcomeError } from '../deployment/retryable-errors/transient.js';
 import { injectiveKey } from '../state/record-keys.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -113,25 +117,34 @@ async function sendPolicyChange(
   change: PolicyChange,
   throwIfStopped: () => void
 ): Promise<void> {
-  for (let retry = 0; ; retry++) {
-    try {
-      await send();
-      return;
-    } catch (error) {
-      if (change.createOf !== undefined && isAmbiguousOutcomeError(error)) {
-        getPriorAttempts(change.logicalId)?.notePossiblyLanded();
+  const creates = change.createOf !== undefined;
+  let mayHaveLanded = false;
+  try {
+    for (let retry = 0; ; retry++) {
+      // A retry of the whole create can come back after the stop, with nobody ahead.
+      if (creates || retry > 0) throwIfStopped();
+      try {
+        await send();
+        return;
+      } catch (error) {
+        // The SDK resends after a reset connection itself, so a refusal can follow a lost answer.
+        if (creates && (isAmbiguousOutcomeError(error) || hasReplayMayCollide(error))) {
+          mayHaveLanded = true;
+          getPriorAttempts(change.logicalId)?.notePossiblyLanded();
+        }
+        if (retry >= CONFLICT_RETRIES || !isPolicyChangeConflict(error)) throw error;
+        const ceiling = FIRST_CONFLICT_DELAY_MS * 2 ** retry;
+        const delayMs = Math.round(ceiling / 2 + (Math.random() * ceiling) / 2);
+        if (!deadlineAllowsRetryAfter(delayMs)) throw error;
+        getLogger().debug(
+          safeMsg`Resending the policy change of ${change.logicalId} in ${delayMs} ms: Lambda refused it because of a concurrent one`
+        );
+        throwIfStopped();
+        await deadlineRetrySleep(delayMs, error);
       }
-      if (retry >= CONFLICT_RETRIES || !isPolicyChangeConflict(error)) throw error;
-      const ceiling = FIRST_CONFLICT_DELAY_MS * 2 ** retry;
-      const delayMs = Math.round(ceiling / 2 + (Math.random() * ceiling) / 2);
-      if (!deadlineAllowsRetryAfter(delayMs)) throw error;
-      getLogger().debug(
-        safeMsg`Resending the policy change of ${change.logicalId} in ${delayMs} ms: Lambda refused it because of a concurrent one`
-      );
-      // AWS refused every send of this attempt so far, so a stop here still reports it as not sent.
-      throwIfStopped();
-      await deadlineRetrySleep(delayMs, error);
-      throwIfStopped();
     }
+  } catch (error) {
+    // An "already exists" can then be this create's own statement.
+    throw mayHaveLanded ? markReplayMayCollide(error) : error;
   }
 }
