@@ -7,6 +7,7 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { planTagDiff, tagPlanWarning, type CfnTagEntry } from '../../tag-list.js';
+import { noteTagsNotSent } from '../../own-write-tags.js';
 import { type MaskerFn } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
 import { safeMsg } from '../../../utils/display-safe.js';
@@ -164,6 +165,9 @@ export async function applyTagDiff(
       const tagHead = `Failed to remove tags from ${resourceId}: `;
       this.logger.warn(`${tagHead}${this.warnFailureText(tagHead, error, mask)}`);
     }
+  }
+  if (OWN_WRITE_TAG_TYPES.has(resourceType)) {
+    noteTagsNotSent(resourceType, resourceId, newTagsRaw, plan.set);
   }
   if (tagsToAdd.length > 0) {
     try {

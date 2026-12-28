@@ -1,4 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
+import {
+  isVpnTunnelDefault,
+  VPN_TUNNEL_CIDRS,
+  VPN_TUNNEL_DEFAULTS,
+} from '../analyzer/drift-vpn-tunnels.js';
 import type { UnsetRevertRoute } from './unset-revert-verdicts.js';
 
 /**
@@ -187,6 +192,22 @@ const ATHENA_REMOVE = (flag: string): string =>
   'Cloud Control cannot clear it. Clear it with the Athena API: UpdateWorkGroup with ' +
   `ConfigurationUpdates.ResultConfigurationUpdates.${flag}=true.`;
 
+const VPN_TUNNEL_OPTIONS: Rows = Object.fromEntries(
+  VPN_TUNNEL_CIDRS.flatMap((cidr) =>
+    Object.entries(VPN_TUNNEL_DEFAULTS).map(([option, value]): [string, NestedUnsetVerdict] => [
+      `VpnTunnelOptionsSpecifications.[${cidr}].${option}`,
+      {
+        verdict: 'reset-by-value',
+        measuredOn: '2026-12-28',
+        evidence:
+          'all 16 options set by hand on one IPv4 tunnel; a revert sent each default, read back as sent',
+        clear: () => structuredClone(value),
+        readsBackCleared: (live) => isVpnTunnelDefault(option, live),
+      },
+    ])
+  )
+);
+
 export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {
   'cc-api': new Map<string, Rows>([
     ['AWS::ApiGateway::UsagePlan', recorded('Throttle.RateLimit', 'Quota.Offset')],
@@ -265,6 +286,7 @@ export const NESTED_UNSET_REVERT_VERDICTS: NestedUnsetVerdictTable = {
         ),
       },
     ],
+    ['AWS::EC2::VPNConnection', VPN_TUNNEL_OPTIONS],
     ['AWS::Location::PlaceIndex', recorded('DataSourceConfiguration.IntendedUse')],
     [
       'AWS::Logs::MetricFilter',

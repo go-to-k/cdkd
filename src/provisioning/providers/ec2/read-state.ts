@@ -21,7 +21,11 @@ import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { VPC_ENCRYPTION_CONTROL_EXCLUSIONS, isEc2NotFoundCode } from './common.js';
 import { readbackEc2Tags } from './read-network-state.js';
-import { ownWriteTagCapture, type OwnWriteTagNote } from '../../own-write-tags.js';
+import {
+  ownWriteTagCapture,
+  ownWriteTagNoteOf,
+  type OwnWriteTagNote,
+} from '../../own-write-tags.js';
 import { findResourceRoute } from './cidr-spelling.js';
 import {
   type CfnSgRule,
@@ -233,7 +237,7 @@ export async function readSecurityGroupCurrentState(
   const tags = ownWriteTagCapture(
     normalizeAwsTagsToCfn(sg.Tags),
     properties?.['Tags'],
-    context?.afterOwnWrite === true ? { removedKeys: removed?.get('Tags') ?? new Set() } : undefined
+    context?.afterOwnWrite === true ? ownWriteTagNoteOf(removed, context) : undefined
   );
   if (tags !== undefined) result['Tags'] = tags;
 

@@ -15,7 +15,13 @@ import { withStackRecords } from '../../stack-records-scope.js';
 import { maskSecretsInText } from '../../secret-redaction.js';
 import { DagExecutor } from '../../dag-executor.js';
 import type { ReplacementRunState, ReplacementDeps } from './run-state.js';
-import { type CleanupOrderNode, cleanupDeleteOrder, removalNodeId } from './cleanup-order.js';
+import {
+  type CleanupOrderNode,
+  type NestedCleanupRows,
+  cleanupDeleteOrder,
+  nestedNodeId,
+  removalNodeId,
+} from './cleanup-order.js';
 
 export interface DeferredReplacedDelete extends CleanupTarget {
   physicalId: string;
@@ -48,6 +54,10 @@ export interface CleanupRemovals {
   readonly unsent: (logicalIds: readonly string[]) => void;
 }
 
+export interface NestedCleanups extends NestedCleanupRows {
+  readonly run: (row: string) => Promise<void>;
+}
+
 export interface CleanupRemoval extends CleanupTarget {
   readonly logicalId: string;
   readonly resourceType: string;
@@ -64,7 +74,8 @@ export async function retryDeferredReplacedDeletes(
   stackName: string,
   counts: { updated: number; updatePartial: number },
   carried: readonly CarriedOldCopy[] = [],
-  removals?: CleanupRemovals
+  removals?: CleanupRemovals,
+  nested?: NestedCleanups
 ): Promise<void> {
   const deferred = run.deferredReplacedDeletes;
   run.deferredReplacedDeletes = undefined;
@@ -72,7 +83,8 @@ export async function retryDeferredReplacedDeletes(
   if (
     (deferred === undefined || deferred.size === 0) &&
     carried.length === 0 &&
-    removed.length === 0
+    removed.length === 0 &&
+    (nested?.rows.length ?? 0) === 0
   ) {
     return;
   }
@@ -97,7 +109,17 @@ export async function retryDeferredReplacedDeletes(
   const pending = new Map(deferred ?? []);
   const unsentRemovals = new Set(removed.map((removal) => removal.logicalId));
   try {
-    await runCleanupDag(run, deps, stackName, counts, pending, carried, removals, unsentRemovals);
+    await runCleanupDag(
+      run,
+      deps,
+      stackName,
+      counts,
+      pending,
+      carried,
+      removals,
+      unsentRemovals,
+      nested
+    );
   } finally {
     if (unsentRemovals.size > 0) removals?.unsent([...unsentRemovals]);
   }
@@ -107,7 +129,8 @@ export async function retryDeferredReplacedDeletes(
 type CleanupJob =
   | { kind: 'deferred'; logicalId: string; entry: DeferredReplacedDelete }
   | { kind: 'carried'; copy: CarriedOldCopy }
-  | { kind: 'removal'; removal: CleanupRemoval; waitedFor: readonly string[] };
+  | { kind: 'removal'; removal: CleanupRemoval; waitedFor: readonly string[] }
+  | { kind: 'nested'; row: string };
 
 /**
  * An entry leaves `pending` / `unsentRemovals` only once its delete is sent; after an interrupt,
@@ -121,7 +144,8 @@ async function runCleanupDag(
   pending: Map<string, DeferredReplacedDelete>,
   carried: readonly CarriedOldCopy[],
   removals: CleanupRemovals | undefined,
-  unsentRemovals: Set<string>
+  unsentRemovals: Set<string>,
+  nested: NestedCleanups | undefined
 ): Promise<void> {
   const jobs = new Map<string, CleanupJob>();
   const order: CleanupOrderNode[] = [];
@@ -172,11 +196,13 @@ async function runCleanupDag(
     });
   }
   const dag = new DagExecutor<CleanupJob>();
-  for (const [id, waitsFor] of cleanupDeleteOrder(order, removals?.order)) {
+  for (const row of nested?.rows ?? []) jobs.set(nestedNodeId(row), { kind: 'nested', row });
+  for (const [id, waitsFor] of cleanupDeleteOrder(order, removals?.order, nested)) {
     dag.add({ id, dependencies: waitsFor, state: 'pending', data: jobs.get(id)! });
   }
   const send = async (job: CleanupJob): Promise<void> => {
     if (deps.interrupted()) return;
+    if (job.kind === 'nested') return nested!.run(job.row);
     if (job.kind === 'carried') return job.copy.remove();
     if (job.kind === 'removal') {
       unsentRemovals.delete(job.removal.logicalId);

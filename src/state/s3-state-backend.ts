@@ -833,7 +833,7 @@ export class S3StateBackend {
   addRollbackJournalEvidence(
     stack: string,
     region: string,
-    evidence: { recreatedCopies?: RestoredMoves; heldCopies?: HeldCopies; leftCopies?: HeldCopies },
+    evidence: Parameters<typeof addRollbackJournalEvidence>[2],
     at?: { timestamp: number; runId?: string }
   ): Promise<void> {
     return addRollbackJournalEvidence.call(this, stack, region, evidence, at);

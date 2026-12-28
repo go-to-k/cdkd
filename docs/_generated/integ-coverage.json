@@ -2596,6 +2596,7 @@
         "drift-revert-arrays",
         "drift-revert-autoscaling",
         "drift-revert-batch-fargate",
+        "drift-revert-readback-placeholders",
         "drift-revert-vpc",
         "drift-sg-sibling-rules",
         "ec2-association-replace",
@@ -2819,6 +2820,9 @@
         ],
         "drift-revert-batch-fargate": [
           "l2"
+        ],
+        "drift-revert-readback-placeholders": [
+          "l1"
         ],
         "drift-revert-vpc": [
           "l2"
@@ -9229,6 +9233,7 @@
         "local-aws-emulator",
         "logs-delivery",
         "migrate-from-cfn",
+        "nested-cleanup-at-root",
         "recreate-renamed-logs-delivery",
         "resource-policy-fresh-principal",
         "sdk-ccapi-crossref"
@@ -9292,6 +9297,9 @@
           "l2",
           "literal"
         ],
+        "nested-cleanup-at-root": [
+          "l1"
+        ],
         "recreate-renamed-logs-delivery": [
           "l2"
         ],
@@ -9318,6 +9326,7 @@
         "iam-propagation-stress",
         "import-rule-event-bus",
         "migrate-from-cfn",
+        "nested-cleanup-at-root",
         "nested-stack-secret",
         "partial-create-handback",
         "perf-cross-backend-check",
@@ -9371,6 +9380,9 @@
         "migrate-from-cfn": [
           "l2",
           "literal"
+        ],
+        "nested-cleanup-at-root": [
+          "l1"
         ],
         "nested-stack-secret": [
           "l1",
@@ -10997,6 +11009,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "diff-prefix-migration",
         "drift-no-snapshot-spellings",
+        "drift-revert-readback-placeholders",
         "drift-sdk-unset-keys",
         "drift-verbatim-readback",
         "held-key-rename",
@@ -11036,6 +11049,9 @@
           "literal"
         ],
         "drift-no-snapshot-spellings": [
+          "l1"
+        ],
+        "drift-revert-readback-placeholders": [
           "l1"
         ],
         "drift-sdk-unset-keys": [
