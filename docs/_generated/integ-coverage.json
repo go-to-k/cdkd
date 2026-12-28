@@ -630,6 +630,7 @@
         "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
+        "import-migrate-cfn-drift",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -680,6 +681,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "import-migrate-cfn-drift": [
+          "l1"
         ],
         "local-aws-emulator": [
           "l2",
@@ -905,6 +909,7 @@
         "drift-revert",
         "export",
         "export-common-shapes",
+        "import-migrate-cfn-drift",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -940,6 +945,10 @@
         ],
         "export-common-shapes": [
           "l2",
+          "literal"
+        ],
+        "import-migrate-cfn-drift": [
+          "l1",
           "literal"
         ],
         "local-aws-emulator": [
@@ -1732,6 +1741,7 @@
         "codebuild-webhook",
         "drift-no-snapshot-spellings",
         "force-delete-options",
+        "import-migrate-cfn-drift",
         "secrets-array-nested"
       ],
       "signals": {
@@ -1752,6 +1762,10 @@
           "l1"
         ],
         "force-delete-options": [
+          "l2",
+          "literal"
+        ],
+        "import-migrate-cfn-drift": [
           "l2",
           "literal"
         ],
@@ -1815,6 +1829,7 @@
         "drift-unread-properties",
         "export-common-shapes",
         "import-attribute-readback-final",
+        "import-migrate-cfn-drift",
         "local-start-alb-cognito-from-state",
         "local-start-api-user-pool-authorizer",
         "propagation-races-2",
@@ -1873,6 +1888,7 @@
           "literal"
         ],
         "cognito-remove-protection-temp-password": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -1900,6 +1916,10 @@
         ],
         "import-attribute-readback-final": [
           "l1"
+        ],
+        "import-migrate-cfn-drift": [
+          "l2",
+          "literal"
         ],
         "local-start-alb-cognito-from-state": [
           "l2",
@@ -2200,6 +2220,7 @@
         "remove-protection",
         "rename-refactor",
         "renamed-named-table-create-advice",
+        "rollback-deferred-old-gone",
         "rollback-inplace-revert-order",
         "rollback-same-id-recreate",
         "s3-event-notification",
@@ -2353,6 +2374,9 @@
         "renamed-named-table-create-advice": [
           "l2",
           "literal"
+        ],
+        "rollback-deferred-old-gone": [
+          "l1"
         ],
         "rollback-inplace-revert-order": [
           "l2"
@@ -8590,6 +8614,7 @@
         "efs-replication",
         "efs-standalone",
         "import-attribute-readback-network",
+        "import-migrate-cfn-drift",
         "resource-policy-fresh-principal",
         "sdk-to-cc-autoroute",
         "stack-copy-create-tokens"
@@ -8627,6 +8652,10 @@
         ],
         "import-attribute-readback-network": [
           "l1"
+        ],
+        "import-migrate-cfn-drift": [
+          "l1",
+          "literal"
         ],
         "resource-policy-fresh-principal": [
           "l1"
@@ -10106,6 +10135,7 @@
         "multi-resource",
         "multi-stack-deps",
         "nested-approval-order",
+        "nested-child-first-deploy-failure",
         "nested-old-copy-retry",
         "nested-stack",
         "no-wait-cr-nat-egress",
@@ -10141,6 +10171,7 @@
         "rollback-observed-baseline-refresh",
         "rollback-orphan-reader-keep",
         "rollback-replay-cc-generated-name",
+        "rollback-split-inline-policy-failed-reader",
         "rollback-type-change-same-id",
         "s3-cloudfront",
         "s3-replication-and-filter",
@@ -10671,6 +10702,9 @@
         "nested-approval-order": [
           "l2"
         ],
+        "nested-child-first-deploy-failure": [
+          "l2"
+        ],
         "nested-old-copy-retry": [
           "l2"
         ],
@@ -10785,6 +10819,10 @@
         ],
         "rollback-replay-cc-generated-name": [
           "l1",
+          "literal"
+        ],
+        "rollback-split-inline-policy-failed-reader": [
+          "l2",
           "literal"
         ],
         "rollback-type-change-same-id": [
@@ -11641,6 +11679,7 @@
         "multi-asset",
         "multi-resource",
         "multi-stack-deps",
+        "nested-child-first-deploy-failure",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "nodejs-function",
@@ -11657,6 +11696,7 @@
         "redacted-delete-address",
         "ref-shape-compound-cc-ids",
         "refactor-lambda-version",
+        "refresh-observed-declared-drift",
         "rename-refactor",
         "replaced-user-of-removed-resource",
         "require-approval-broadening",
@@ -11666,6 +11706,7 @@
         "rollback-inplace-revert-order",
         "rollback-observed-baseline-refresh",
         "rollback-regenerated-secret",
+        "rollback-split-inline-policy-failed-reader",
         "s3-asset-deploy",
         "s3-event-notification",
         "scheduled-task",
@@ -12130,6 +12171,7 @@
           "l2"
         ],
         "macro-expansion": [
+          "l2",
           "literal"
         ],
         "microservices": [
@@ -12148,6 +12190,9 @@
           "l2"
         ],
         "multi-stack-deps": [
+          "l2"
+        ],
+        "nested-child-first-deploy-failure": [
           "l2"
         ],
         "no-wait-cr-nat-egress": [
@@ -12202,6 +12247,9 @@
         "refactor-lambda-version": [
           "l2"
         ],
+        "refresh-observed-declared-drift": [
+          "l2"
+        ],
         "rename-refactor": [
           "l2",
           "literal"
@@ -12231,6 +12279,10 @@
         ],
         "rollback-regenerated-secret": [
           "l2"
+        ],
+        "rollback-split-inline-policy-failed-reader": [
+          "l2",
+          "literal"
         ],
         "s3-asset-deploy": [
           "l2"
@@ -12685,6 +12737,7 @@
         "pipes-input-template-removal",
         "recreate-renamed-logs-delivery",
         "ref-shape-compound-cc-ids",
+        "refresh-observed-declared-drift",
         "remove-protection",
         "rollback-observed-baseline-refresh",
         "rollback-replacement-retain",
@@ -12897,6 +12950,9 @@
         "ref-shape-compound-cc-ids": [
           "l1",
           "literal"
+        ],
+        "refresh-observed-declared-drift": [
+          "l1"
         ],
         "remove-protection": [
           "l1"
@@ -13384,6 +13440,7 @@
         "route53",
         "route53-drift-import",
         "sdk-unmodelled-nested-route",
+        "throttle-wide-dag",
         "unrecognized-key-autoroute"
       ],
       "signals": {
@@ -13421,6 +13478,9 @@
           "l1",
           "literal"
         ],
+        "throttle-wide-dag": [
+          "l2"
+        ],
         "unrecognized-key-autoroute": [
           "l1",
           "literal"
@@ -13434,7 +13494,8 @@
         "migrate-from-cfn",
         "rollback-observed-baseline-refresh",
         "route53",
-        "route53-drift-import"
+        "route53-drift-import",
+        "throttle-wide-dag"
       ],
       "signals": {
         "cc-write-only-reapplied-inputs": [
@@ -13453,6 +13514,9 @@
           "l2"
         ],
         "route53-drift-import": [
+          "l2"
+        ],
+        "throttle-wide-dag": [
           "l2"
         ]
       }
@@ -14736,6 +14800,7 @@
         "cloudwatch-anomaly-detector",
         "cloudwatch-metric-stream-default-name",
         "codedeploy-lambda-deployment-group",
+        "cognito-remove-protection-temp-password",
         "cognito-schema-rollback",
         "composite-stack",
         "conditions-update-2",
@@ -14812,6 +14877,7 @@
         "language-extensions",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
+        "macro-expansion",
         "microservices",
         "migrate-from-cfn",
         "multi-resource",
@@ -14834,6 +14900,7 @@
         "refactor-command",
         "refactor-lambda-version",
         "refactor-move",
+        "refresh-observed-declared-drift",
         "removal-delete-failure-kept",
         "rename-refactor",
         "replace-predelete-snapshot-failed-rollback",
@@ -14990,6 +15057,9 @@
         ],
         "codedeploy-lambda-deployment-group": [
           "l1"
+        ],
+        "cognito-remove-protection-temp-password": [
+          "literal"
         ],
         "cognito-schema-rollback": [
           "l1"
@@ -15250,6 +15320,9 @@
           "l2",
           "literal"
         ],
+        "macro-expansion": [
+          "l2"
+        ],
         "microservices": [
           "l2"
         ],
@@ -15321,6 +15394,9 @@
         ],
         "refactor-move": [
           "l2"
+        ],
+        "refresh-observed-declared-drift": [
+          "l1"
         ],
         "removal-delete-failure-kept": [
           "l2"
@@ -17087,6 +17163,7 @@
     "AWS::DocDB::EventSubscription",
     "AWS::DocDB::GlobalCluster",
     "AWS::EC2::CapacityReservation",
+    "AWS::EC2::CustomerGateway",
     "AWS::EC2::DHCPOptions",
     "AWS::EC2::EIPAssociation",
     "AWS::EC2::EgressOnlyInternetGateway",
@@ -17111,6 +17188,7 @@
     "AWS::EC2::VPCDHCPOptionsAssociation",
     "AWS::EC2::VPCEndpointService",
     "AWS::EC2::VPCPeeringConnection",
+    "AWS::EC2::VPNConnection",
     "AWS::EC2::VPNGateway",
     "AWS::EC2::VerifiedAccessEndpoint",
     "AWS::EC2::VerifiedAccessGroup",

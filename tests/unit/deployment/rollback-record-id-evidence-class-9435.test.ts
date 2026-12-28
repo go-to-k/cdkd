@@ -124,8 +124,6 @@ function movesOf(mode: MoveMode, recordId: string): ReplayMoves {
             JSON.stringify(record.properties ?? {}).replaceAll(OP_ID, MOVED_ID)
           ) as Record<string, unknown>)
         : record.properties,
-    movedTo: (id) => (on && id === OP_ID ? MOVED_ID : undefined),
-    isMoveTarget: (id) => on && id === MOVED_ID,
     ownedTo: (logicalId, id) => (owns && logicalId === owner && id === from ? to : undefined),
   };
 }

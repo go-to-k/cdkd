@@ -1,3 +1,4 @@
+import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
 import { getStackRecords } from '../stack-records-scope.js';
@@ -53,7 +54,6 @@ import {
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { heldRecordOf, journaledPreviousState } from './revision-readers.js';
-import { canRecordSuperseded } from '../superseded-resources.js';
 import {
   resolveReplayProps,
   refuseMaskedReplayBaseline,
@@ -97,6 +97,7 @@ import { withForwardRemovals } from './forward-removals.js';
 import { namesToConfirm } from '../confirmed-lists.js';
 import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+import { noteDeletedCopy } from './delete-first-readers.js';
 
 /**
  * No `reason` for a deferred delete that was never sent: a reason on the event marks a survivor
@@ -210,16 +211,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     : undefined;
   const readers = rollbackRetainsNewResource(current) ? undefined : s.readersOnNewCopy?.();
   const settled = readers?.settled ?? [];
-  const keepAsSuperseded =
-    readers !== undefined &&
-    readers.blocking.length === 0 &&
-    settled.length > 0 &&
-    readers.recordSuperseded !== undefined &&
-    canRecordSuperseded(current, {});
-  const holders =
-    readers === undefined
-      ? []
-      : [...new Set([...readers.blocking, ...(keepAsSuperseded ? [] : settled)])];
+  const verdict = readoptVerdict(readers, current);
+  const keepAsSuperseded = verdict.kind === 'proceed' && verdict.keptListed;
+  const holders = verdict.kind === 'proceed' ? [] : [...verdict.holders];
   if (holders.length > 0) {
     const one = holders.length === 1;
     const orphaned = new Set(readers?.settledOrphaned ?? []);
@@ -258,7 +252,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       )
     );
   }
-  if (keepAsSuperseded) {
+  if (keepAsSuperseded && readers !== undefined) {
     // A new copy the re-adopt keeps live is no re-create's (#9435).
     s.moves?.noteKnown?.(current.physicalId);
     const { verifiable, recorded } = await keptCopyIdentity(
@@ -327,8 +321,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       [s.secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
       current
     );
-    const sendReadoptDelete = () =>
-      withReplayDeletePrinting(s, () =>
+    const sendReadoptDelete = () => {
+      ctx.noteSending?.(op.logicalId);
+      return withReplayDeletePrinting(s, () =>
         newDeleteProvider.delete(
           op.logicalId,
           current.physicalId,
@@ -351,6 +346,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           }
         )
       );
+    };
     const repoint = await repointBeforeNewCopyDelete(s, current, prev, {
       inlinePolicyClaimed: readoptClaimed,
       finalSnapshotIdentifier,
@@ -384,6 +380,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       throw error;
     }
     repoint?.settle();
+    noteDeletedCopy(stateResources, op.logicalId, 'readopt');
   }
   stateResources[op.logicalId] = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);

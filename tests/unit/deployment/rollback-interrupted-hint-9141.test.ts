@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 /**
  * go-to-k/cdkd#9141: an interrupted automatic rollback always says how to finish it, whatever else
@@ -85,17 +86,19 @@ async function failingDeploy(
       stackRef: (stack: string) => stack,
       stackInstanceIdForFirstWrite: async () => '00000000-0000-4000-8000-000000000000',
       listStacks: async () => [],
-      appendRollbackJournalSegment: done,
-      deleteRollbackJournal: done,
-      loadRollbackJournal: async () => null,
+      ...rollbackJournalFake({
+        appendRollbackJournalSegment: done,
+        deleteRollbackJournal: async () => true,
+        loadRollbackJournal: async () => null,
+        markRollbackJournalSuperseded: done,
+        popRollbackJournalSegment: async () => 0,
+        reduceRollbackJournalToFailedOperations: async () => 1,
+        dropRollbackJournalFailedOperations: async () => 1,
+        rewriteRollbackJournalFailedOperations: async () => 1,
+      }),
       purgeRollbackJournalVersions: done,
       rollbackJournalReadAbsent: () => false,
       warmConnections: done,
-      markRollbackJournalSuperseded: done,
-      popRollbackJournalSegment: async () => 0,
-      reduceRollbackJournalToFailedOperations: async () => 1,
-      dropRollbackJournalFailedOperations: async () => 1,
-      rewriteRollbackJournalFailedOperations: async () => 1,
     } as never,
     { acquireLockWithRetry: async () => true, releaseLock: done } as never,
     {

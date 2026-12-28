@@ -13,6 +13,7 @@ const queue = new DriftCrossStackWritersQueueStack(app, 'CdkdDriftCrossStackWrit
 new DriftCrossStackWritersConsStack(app, 'CdkdDriftCrossStackWritersCons', {
   env,
   sharedQueue: queue.queue,
+  plainQueue: queue.plainQueue,
   role: prod.role,
   vpc: prod.vpc,
   appSg: prod.appSg,

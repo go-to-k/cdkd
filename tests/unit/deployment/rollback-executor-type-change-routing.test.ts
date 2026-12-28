@@ -14,6 +14,11 @@
  * "create was called" is satisfied by the mis-route this fixes.
  */
 
+import {
+  addRecreatedCopies,
+  replayMovesOf,
+  type RevisionMoves,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
   classifyFailedOp,
@@ -242,7 +247,11 @@ describe('classification is type-aware', () => {
     const movedOldType = {
       Thing: res({ physicalId: 'a-third-id', resourceType: OLD_TYPE, properties: { t: 1 } }),
     };
-    expect(classifyRollbackOp(op, movedOldType, new Set())).toBe('skip-already-done');
+    // Equal bags alone are no evidence; a saved re-create of the old copy is (#9446).
+    expect(classifyRollbackOp(op, movedOldType, new Set())).toBe('skip-mismatch');
+    const moves: RevisionMoves = new Map();
+    addRecreatedCopies(moves, { Thing: { [OLD_ID]: 'a-third-id' } });
+    expect(classifyRollbackOp(op, movedOldType, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
   });
 
   it('an unroutable replacement is refused, but only AFTER the idempotent skips', () => {

@@ -52,6 +52,7 @@ const mockListStacks = vi.hoisted(() => vi.fn());
 const mockVerifyBucketExists = vi.hoisted(() => vi.fn(async () => undefined));
 const mockKeepLostKeys = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
 const mockRotateCreateTokenNonce = vi.hoisted(() => vi.fn(async () => undefined));
+const mockMarkSuperseded = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => undefined));
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
@@ -61,6 +62,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     verifyBucketExists: mockVerifyBucketExists,
     keepLostKeysOfState: mockKeepLostKeys,
     rotateCreateTokenNonce: mockRotateCreateTokenNonce,
+    markRollbackJournalSuperseded: mockMarkSuperseded,
   })),
 }));
 
@@ -204,6 +206,47 @@ describe('cdkd orphan (per-resource)', () => {
     expect(message).toMatch(/cdkd orphan' now expects a construct path/);
     expect(message).toMatch(/cdkd state orphan MyStack/);
     expect(mockGetState).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a nested stack', 'AWS::CloudFormation::Stack', false],
+    ['a nested stack whose journal cannot be written', 'AWS::CloudFormation::Stack', true],
+    ['another resource', 'AWS::S3::Bucket', false],
+  ])('supersedes the journal of a nested row before it saves: %s (go-to-k/cdkd#9540)', async (_n, Type, denied) => {
+    mockSynthesize.mockResolvedValue({
+      stacks: [
+        {
+          stackName: 'MyStack',
+          displayName: 'MyStack',
+          template: templateWith({}, { Row: { Type, cdkPath: 'MyStack/Row' } }),
+          region: 'us-east-1',
+        },
+      ],
+    });
+    mockListStacks.mockResolvedValue([{ stackName: 'MyStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValue({
+      state: {
+        version: 2,
+        stackName: 'MyStack',
+        region: 'us-east-1',
+        resources: { Row: { physicalId: 'x', resourceType: Type, properties: {} } },
+        outputs: {},
+        lastModified: 0,
+      },
+      etag: '"e"',
+    });
+    if (denied) mockMarkSuperseded.mockRejectedValueOnce(new Error('journal denied'));
+    const run = runOrphan(['MyStack/Row', '--app', 'noop', '--yes']);
+    if (denied) await expect(run).rejects.toThrow();
+    else await run;
+    const nested = Type === 'AWS::CloudFormation::Stack';
+    expect(mockMarkSuperseded.mock.calls).toEqual(nested ? [['MyStack', 'us-east-1', ['Row']]] : []);
+    expect(mockSaveState).toHaveBeenCalledTimes(denied ? 0 : 1);
+    if (nested && !denied) {
+      expect(mockMarkSuperseded.mock.invocationCallOrder[0]!).toBeLessThan(
+        mockSaveState.mock.invocationCallOrder[0]!
+      );
+    }
   });
 
   it('does not save the record when the create-token rotation fails (go-to-k/cdkd#4438)', async () => {

@@ -4,6 +4,7 @@
  * child alone.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { type RollbackJournalApi, rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 vi.mock('../../../src/utils/logger.js', async () =>
   (await import('./_held-reference-doubles.js')).loggerModule()
@@ -418,8 +419,10 @@ function journalWriter(w: World) {
     return dropped;
   };
   return {
+    ...rollbackJournalFake(),
     ...w.backend,
     putRawObject: async () => undefined,
+    ...({
     dropRollbackJournalSegments: (
       name: string,
       _region: string,
@@ -448,8 +451,8 @@ function journalWriter(w: World) {
       _region: string,
       remaining: FailedOperation[],
       segmentMatch?: (segment: RollbackJournalSegment) => boolean
-    ) =>
-      rewrite(name, (segments) => {
+    ) => {
+      await rewrite(name, (segments) => {
         const newest = segments[segments.length - 1];
         if (segmentMatch !== undefined && (!newest || !segmentMatch(newest))) {
           throw new Error('the rollback journal no longer ends with the expected segment');
@@ -458,6 +461,8 @@ function journalWriter(w: World) {
         if (remaining.length === 0) delete newest.failedOperations;
         else newest.failedOperations = remaining;
         return 1;
-      }),
+      });
+    },
+    } satisfies Partial<RollbackJournalApi>),
   };
 }

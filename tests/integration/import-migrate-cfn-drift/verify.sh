@@ -37,6 +37,8 @@ QUEUE_URL=""
 CHILD_QUEUE_URL=""
 LOG_GROUP=""
 POLICY_ARN=""
+POOL_ID=""
+PROJECT=""
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/cdkd-import-migrate-cfn-drift.XXXXXX")"
 
@@ -95,6 +97,25 @@ policy_document() {
   version="$(aws iam get-policy --policy-arn "${POLICY_ARN}" --query 'Policy.DefaultVersionId' --output text)" || return 1
   aws iam get-policy-version --policy-arn "${POLICY_ARN}" --version-id "${version}" \
     --query 'PolicyVersion.Document' --output json
+}
+pool_state() {
+  aws cognito-idp describe-user-pool --user-pool-id "${POOL_ID}" --output json | python3 -c '
+import json, sys
+pool = json.load(sys.stdin)["UserPool"]
+tags = pool.get("UserPoolTags", {})
+system = sum(1 for key in tags if key.startswith("aws:cloudformation:"))
+length = pool["Policies"]["PasswordPolicy"]["MinimumLength"]
+print("length=%s team=%s system=%s" % (length, tags.get("team"), system))
+'
+}
+project_state() {
+  aws codebuild batch-get-projects --names "${PROJECT}" --output json | python3 -c '
+import json, sys
+project = json.load(sys.stdin)["projects"][0]
+tags = {tag["key"]: tag["value"] for tag in project.get("tags", [])}
+system = sum(1 for key in tags if key.startswith("aws:cloudformation:"))
+print("description=%s team=%s system=%s" % (project.get("description"), tags.get("team"), system))
+'
 }
 cfn_physical_id() { # usage: cfn_physical_id <stack> <type> <logical-id prefix>
   aws cloudformation describe-stack-resources --stack-name "$1" --region "${REGION}" \
@@ -174,6 +195,8 @@ echo "[verify] step 3: cdk deploy"
 queue_found="$(cfn_physical_id "${STACK}" AWS::SQS::Queue Queue)"
 log_found="$(cfn_physical_id "${STACK}" AWS::Logs::LogGroup Logs)"
 policy_found="$(cfn_physical_id "${STACK}" AWS::IAM::ManagedPolicy ReadPolicy)"
+pool_found="$(cfn_physical_id "${STACK}" AWS::Cognito::UserPool Pool)"
+project_found="$(cfn_physical_id "${STACK}" AWS::CodeBuild::Project Build)"
 child_stack="$(cfn_physical_id "${STACK}" AWS::CloudFormation::Stack Child)"
 case "${child_stack}" in
   arn:*:cloudformation:*) ;;
@@ -193,11 +216,30 @@ case "${policy_found}" in
   arn:*:iam::*:policy/?*) ;;
   *) echo "[verify] FAIL: CloudFormation reported '${policy_found}' for the managed policy"; exit 1 ;;
 esac
+case "${pool_found}" in
+  ?*_?*) ;;
+  *) echo "[verify] FAIL: CloudFormation reported '${pool_found}' for the user pool"; exit 1 ;;
+esac
+case "${project_found}" in
+  ''|None) echo "[verify] FAIL: CloudFormation reported no CodeBuild project name"; exit 1 ;;
+esac
+POOL_ID="${pool_found}"
+PROJECT="${project_found}"
 QUEUE_URL="${queue_found}"
 CHILD_QUEUE_URL="${child_queue_found}"
 LOG_GROUP="${log_found}"
 POLICY_ARN="${policy_found}"
-echo "[verify] step 3 ok: queue, nested queue, log group and policy deployed"
+POOL_BEFORE="$(pool_state)"
+if [ "${POOL_BEFORE}" != "length=12 team=a system=3" ]; then
+  echo "[verify] FAIL: premise: the pool CloudFormation created reads '${POOL_BEFORE}'"
+  exit 1
+fi
+PROJECT_BEFORE="$(project_state)"
+if [ "${PROJECT_BEFORE}" != "description=first team=a system=3" ]; then
+  echo "[verify] FAIL: premise: the project CloudFormation created reads '${PROJECT_BEFORE}'"
+  exit 1
+fi
+echo "[verify] step 3 ok: queue, nested queue, log group, policy, pool and project deployed"
 
 echo "[verify] step 4: change them out of band while CloudFormation manages the stack"
 aws sqs set-queue-attributes --queue-url "${QUEUE_URL}" --attributes VisibilityTimeout=61
@@ -247,7 +289,7 @@ DRIFT1="$(drift_verdict "${WORK}/drift1.json")"
 EXPECTED='nested:ChildQueue:VisibilityTimeout root:Logs:RetentionInDays root:Queue:VisibilityTimeout root:ReadPolicy:PolicyDocument'
 if [ "${DRIFT_RC}" -ne 1 ] || [ "${DRIFT1}" != "${EXPECTED}" ]; then
   tail -20 "${WORK}/drift1.err" >&2 || true
-  echo "[verify] FAIL: cdkd drift exited ${DRIFT_RC} with '${DRIFT1}'; expected exit 1 with '${EXPECTED}' (issue #8654)"
+  echo "[verify] FAIL: cdkd drift exited ${DRIFT_RC} with '${DRIFT1}'; expected exit 1 with '${EXPECTED}' (issues #8654, #9551, #9554, #9561)"
   exit 1
 fi
 echo "[verify] step 6 ok: ${DRIFT1}"
@@ -295,11 +337,38 @@ if [ "${DRIFT2_RC}" -ne 0 ] || [ "${DRIFT2}" != "clean" ]; then
 fi
 echo "[verify] step 8 ok: deployed values restored; drift clean"
 
+echo "[verify] step 8b: a tagged pool and project that keep CloudFormation's aws: tags can be updated"
+(cd "${TEST_DIR}" && ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" -c tagged=changed)
+POOL_AFTER="$(pool_state)"
+if [ "${POOL_AFTER}" != "length=13 team=b system=3" ]; then
+  echo "[verify] FAIL: after the deploy the pool reads '${POOL_AFTER}' (issue #9552)"
+  exit 1
+fi
+PROJECT_AFTER="$(project_state)"
+if [ "${PROJECT_AFTER}" != "description=second team=b system=3" ]; then
+  echo "[verify] FAIL: after the deploy the project reads '${PROJECT_AFTER}' (issue #9552)"
+  exit 1
+fi
+echo "[verify] step 8b ok: ${POOL_AFTER}; ${PROJECT_AFTER}"
+
 echo "[verify] step 9: cdkd destroy --force"
 (cd "${TEST_DIR}" && ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force)
 assert_gone "queue ${QUEUE_URL} still exists" aws sqs get-queue-attributes --queue-url "${QUEUE_URL}"
 assert_gone "nested queue ${CHILD_QUEUE_URL} still exists" aws sqs get-queue-attributes --queue-url "${CHILD_QUEUE_URL}"
 assert_gone "managed policy ${POLICY_ARN} still exists" aws iam get-policy --policy-arn "${POLICY_ARN}"
+assert_gone "user pool ${POOL_ID} still exists" aws cognito-idp describe-user-pool --user-pool-id "${POOL_ID}"
+LEFT_PROJECT="$(aws codebuild batch-get-projects --names "${PROJECT}" --query 'projects[].name' --output text)"
+if [ -n "${LEFT_PROJECT}" ] && [ "${LEFT_PROJECT}" != "None" ]; then
+  echo "[verify] FAIL: CodeBuild project ${PROJECT} still exists"
+  exit 1
+fi
+LEFT_VPN="$(aws ec2 describe-vpn-connections --region "${REGION}" \
+  --filters "Name=tag:aws:cloudformation:stack-name,Values=${STACK}" "Name=state,Values=pending,available,modifying" \
+  --query 'VpnConnections[].VpnConnectionId' --output text)"
+if [ -n "${LEFT_VPN}" ] && [ "${LEFT_VPN}" != "None" ]; then
+  echo "[verify] FAIL: VPN connection ${LEFT_VPN} still exists"
+  exit 1
+fi
 LEFT_LOGS="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" \
   --query "logGroups[?logGroupName=='${LOG_GROUP}'].logGroupName" --output text)"
 if [ -n "${LEFT_LOGS}" ] && [ "${LEFT_LOGS}" != "None" ]; then

@@ -4,6 +4,7 @@ import { holdsSupersededResources } from '../../../deployment/superseded-resourc
 import { loadJournaledOrphans } from '../../../deployment/rollback-executor/journaled-orphans.js';
 import type { LockRecoveryContext } from '../../../state/lock-contention-message.js';
 import { shouldRetainResource, type ResourceState, type StackState } from '../../../types/state.js';
+import { destroyChildSentence } from '../../../deployment/retained-nested-child.js';
 import { destroyEmptyStack } from './preflight.js';
 import type { DestroyLogger, DestroyRunnerContext, DestroyRunnerResult } from './types.js';
 
@@ -92,10 +93,10 @@ async function retireOne(
   logger: DestroyLogger,
   refusalRecovery: LockRecoveryContext
 ): Promise<'retired' | 'kept' | 'not-ours'> {
-  const keptNote = (reason: string): 'kept' => {
+  const keptNote = (reason: string, remedy = ''): 'kept' => {
     logger.warn(
       safeMsg`Kept the nested-stack record ${displayStackName(childName)}: ${reason} ` +
-        `\`cdkd state show\` shows it.`
+        safeMsg`\`cdkd state show\` shows it.${remedy}`
     );
     return 'kept';
   };
@@ -112,7 +113,8 @@ async function retireOne(
   if (!holdsNothing(state)) {
     return keptNote(
       'it still records resources, rollback orphans or superseded resources (or holds a ' +
-        'container cdkd cannot read) that no row of its parent addresses.'
+        'container cdkd cannot read) that no row of its parent addresses.',
+      ` ${destroyChildSentence(childName, region)}`
     );
   }
   const journaledOrphans = await loadJournaledOrphans(
@@ -123,11 +125,15 @@ async function retireOne(
     logger
   );
   if (journaledOrphans.count > 0 || journaledOrphans.unreadable === true) {
-    return keptNote('its rollback journal records resources a failed deploy created.');
+    return keptNote(
+      'its rollback journal records resources a failed deploy created.',
+      ` ${destroyChildSentence(childName, region)}`
+    );
   }
   if ((journaledOrphans.pendingRequests ?? 0) > 0) {
     return keptNote(
-      'its rollback journal tracks a Cloud Control request that may still be running.'
+      'its rollback journal tracks a Cloud Control request that may still be running.',
+      ` ${destroyChildSentence(childName, region)}`
     );
   }
   const result: DestroyRunnerResult = {

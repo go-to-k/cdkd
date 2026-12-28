@@ -54,8 +54,10 @@ import {
 import {
   noteRecreatedCopy,
   ownedMovesOf,
+  takeLeftCopies,
   type RevisionMoves,
 } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import { markNonRetryable } from '../../../src/deployment/retryable-errors.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -202,5 +204,29 @@ describe("the automatic rollback's failed-op re-create reads the run's listed co
     expect(recreated.createdId).toBe(P_NEW);
     expect([...listedIds]).toContain(P_NEW);
     expect(ownedMovesOf(moves as RevisionMoves).get('T')).toBeUndefined();
+  });
+
+  // go-to-k/cdkd#9446: what the replay left rides the moves map even when it moved nothing.
+  it('hands on the copies its replay left, with no move to carry', async () => {
+    vi.mocked(provider.delete).mockRejectedValue(markNonRetryable(new Error('test: in use')));
+    const created = {
+      logicalId: 'T',
+      changeType: 'CREATE',
+      resourceType: TOPIC,
+      provisionedBy: 'sdk',
+      physicalId: OLD,
+      properties: { DisplayName: 'v1' },
+    } as CompletedOperation;
+    const previousState = {
+      version: 8,
+      stackName: 'MyStack',
+      region: 'us-east-1',
+      resources: {},
+      outputs: {},
+      lastModified: 1,
+    } as unknown as StackState;
+    const result = await performRollback(engine().rollbackDeps(), [created], { T: record(OLD) }, 'MyStack', previousState, []);
+    expect(result.revisionMoves?.size ?? 0).toBe(0);
+    expect(takeLeftCopies(result.revisionMoves ?? new Map(), {}, {})).toEqual({ T: [OLD] });
   });
 });

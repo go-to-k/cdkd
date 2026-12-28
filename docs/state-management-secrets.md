@@ -530,6 +530,25 @@ take the new secret and the old key is deleted, so everything using the old
 secret must switch to the new one. A reader in another stack gets the new
 value only when both stacks deploy in one run (`cdkd deploy --all`).
 
+Renaming the key's IAM user replaces the key too, so that deploy is not refused
+for the key's secret, when the plan proves that the user gets another name:
+`UserName` changes from one fixed name to another, and the key reads the user
+with a plain `Ref`, as the CDK renders it. Adding or dropping a prefix, such as
+`ci-user` to `prod-ci-user`, is such a change. Replacing the user itself needs
+[`--force-stateful-recreation`](cli-deploy-safety.md).
+
+These renames are still refused; change the key's `Serial` in the same deploy:
+
+- `UserName` is added or removed, or comes from a parameter or an intrinsic
+  function.
+- Only the letter case changes.
+- The old or the new name is longer than 63 characters, or holds anything but
+  letters, digits and single hyphens between them. cdkd rewrites most of these.
+- With `--prefix-user-supplied-names`, the new name is the one AWS already has,
+  because the create puts `<stack>-` back in front, or because Cloud Control
+  creates the user and adds nothing.
+- The key reads the user through another function, such as `Fn::Sub`.
+
 If a deploy that rotates the key fails, the rollback cannot give a reader the
 old secret back. It keeps the new key and its readers as they are, and says so,
 in one of two ways:

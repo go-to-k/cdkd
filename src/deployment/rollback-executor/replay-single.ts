@@ -30,12 +30,26 @@ import { replayReadopt, replayRevert } from './replay-revert.js';
 import { replayReverseReplacement } from './replay-reverse-replacement.js';
 import { refusedAsInvalidRequest } from './replay-completed-settle.js';
 import { noteRevertFailure, noteUnrestorableCredential } from './invalid-refusals.js';
-import { warnReaderOfDeletedFirstCopy } from './delete-first-readers.js';
+import { warnReaderOfDeletedCopy } from './delete-first-readers.js';
 import {
   isUnrestorableCredentialRefusal,
   unrestorableCredentialProducers,
   unrestorableCredentialRefusal,
 } from './unrestorable-credential.js';
+
+/** Their sends report themselves (`beforeRevert`, `noteSending`), or they send nothing. */
+const REPORTS_ITS_SENDS: ReadonlySet<string> = new Set([
+  'revert',
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+  'restore-policies',
+  'orphan-flag',
+  'skip-already-done',
+  'skip-mismatch',
+  'skip-absent',
+  'refuse-stale-update',
+  'refuse-replacement-routing',
+]);
 
 export async function replaySingle(
   op: CompletedOperation,
@@ -117,6 +131,7 @@ export async function replaySingle(
       heldUnsent = held !== undefined;
       if (held !== undefined) throw held;
     }
+    if (!REPORTS_ITS_SENDS.has(action)) ctx.noteSending?.(op.logicalId);
     switch (action) {
       case 'unrecoverable-delete': {
         logger.warn(
@@ -136,6 +151,24 @@ export async function replaySingle(
       }
 
       case 'skip-mismatch': {
+        const current = Object.hasOwn(stateResources, op.logicalId)
+          ? stateResources[op.logicalId]
+          : undefined;
+        if (
+          current !== undefined &&
+          movedView?.heldCopy?.(op.logicalId, current.physicalId) === true
+        ) {
+          logger.warn(
+            safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — its record holds the copy a newer deploy ` +
+              `made, which this rollback left as that deploy made it; manual attention may be required`
+          );
+          recordRollbackSkip(
+            scope,
+            op,
+            'Its record holds the copy a newer deploy made, which this rollback left as that deploy made it, so the rollback left it as it is; manual attention may be required.'
+          );
+          return;
+        }
         logger.warn(
           `  Rollback: Skipping ${safe(op.logicalId)} — its physical id changed since the failed deploy ` +
             `(replaced by a later attempt); manual attention may be required`
@@ -233,7 +266,7 @@ export async function replaySingle(
       noteUnrestorableCredential(stackName, ctx.region, op.logicalId);
     }
     logger.warn(rollbackFailedLine('', op, rollbackError, mask, ctx));
-    warnReaderOfDeletedFirstCopy(op, stateResources, logger, ctx, stackName);
+    warnReaderOfDeletedCopy(op.logicalId, stateResources, logger, ctx, stackName);
     logger.warn('  Continuing with remaining rollback operations...');
     result.failures++;
     const failedRoute = scope.createRollbackRoute ?? op.provisionedBy;

@@ -60,6 +60,7 @@ import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import { withLicensedNameHolder } from '../../provisioning/licensed-name-holder.js';
 import { markNonRetryable, markRedactedCause } from '../retryable-errors.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
+import { nestedCreateStarted } from '../unfinished-nested-creates.js';
 import {
   type RecordedSecretValues,
   createSecretMasker,
@@ -301,6 +302,13 @@ export async function provisionCreate(
                   maskSecrets: createSecretMasker(createSecrets),
                   ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
                   ...(customResourceStackId !== undefined && { customResourceStackId }),
+                  ...nestedCreateStarted(
+                    engine.saveRecordNow,
+                    stateResources,
+                    template,
+                    resourceType,
+                    logicalId
+                  ),
                 })
               )
             ),

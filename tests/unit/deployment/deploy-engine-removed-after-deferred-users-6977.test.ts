@@ -238,7 +238,6 @@ describe('an old copy using a removed resource is deleted before it (go-to-k/cdk
         }),
         saveState: vi.fn(async () => 'etag'),
         loadRollbackJournal: vi.fn().mockResolvedValue(null),
-        saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
         deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
         purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
         rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),

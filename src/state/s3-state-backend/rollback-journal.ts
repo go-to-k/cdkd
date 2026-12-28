@@ -8,11 +8,14 @@ import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import {
   ROLLBACK_JOURNAL_VERSION,
   parseRollbackJournal,
+  safeMoveKey,
+  type HeldCopies,
   type ImportedResourceMark,
+  type RestoredMoves,
   type RollbackJournal,
   type RollbackJournalSegment,
 } from '../../types/rollback-journal.js';
-import type { FailedOperation } from '../../deployment/rollback-executor.js';
+import type { CompletedOperation, FailedOperation } from '../../deployment/rollback-executor.js';
 import {
   errorDetail,
   ROLLBACK_JOURNAL_OBJECT_DESCRIPTION,
@@ -243,6 +246,33 @@ export async function rewriteRollbackJournalFailedOperations(
   return changed;
 }
 
+/** Rewrites completed operations in place; the callback returns `op` itself for no change. */
+export async function rewriteRollbackJournalOperations(
+  this: S3StateBackend,
+  stackName: string,
+  region: string,
+  rewrite: (op: CompletedOperation, segment: RollbackJournalSegment) => CompletedOperation
+): Promise<number> {
+  const journal = await this.loadRollbackJournal(stackName, region);
+  if (!journal) return 0;
+  const held = keysBefore(journal);
+  let changed = 0;
+  for (const segment of journal.segments) {
+    segment.operations = segment.operations.map((op) => {
+      const out = rewrite(op, segment);
+      if (out !== op) changed++;
+      return out;
+    });
+  }
+  if (changed === 0) return 0;
+  await keepLeavingKeys(this, stackName, region, held, journal);
+  await this.putRawObject(
+    this.getRollbackJournalKey(stackName, region),
+    JSON.stringify(journal, null, 2)
+  );
+  return changed;
+}
+
 export async function reduceRollbackJournalToFailedOperations(
   this: S3StateBackend,
   stackName: string,
@@ -304,6 +334,95 @@ export async function reduceRollbackJournalToFailedOperations(
   return count;
 }
 
+/** Drops a link the parser refuses (an unsafe key or an empty target). */
+function mergedMoves(...sources: (RestoredMoves | undefined)[]): RestoredMoves {
+  const merged = new Map<string, Map<string, string>>();
+  for (const source of sources) {
+    for (const [logicalId, pairs] of Object.entries(source ?? {})) {
+      if (!safeMoveKey(logicalId)) continue;
+      const into = merged.get(logicalId) ?? new Map<string, string>();
+      for (const [from, to] of Object.entries(pairs)) {
+        if (safeMoveKey(from) && typeof to === 'string' && to !== '') into.set(from, to);
+      }
+      if (into.size > 0) merged.set(logicalId, into);
+    }
+  }
+  return Object.fromEntries(
+    [...merged].map(([logicalId, pairs]) => [logicalId, Object.fromEntries(pairs)])
+  );
+}
+
+function mergedHeld(...sources: (HeldCopies | undefined)[]): HeldCopies {
+  const merged = new Map<string, Set<string>>();
+  for (const source of sources) {
+    for (const [logicalId, ids] of Object.entries(source ?? {})) {
+      if (!safeMoveKey(logicalId)) continue;
+      const into = merged.get(logicalId) ?? new Set<string>();
+      for (const id of ids) if (typeof id === 'string' && id !== '') into.add(id);
+      if (into.size > 0) merged.set(logicalId, into);
+    }
+  }
+  return Object.fromEntries([...merged].map(([logicalId, ids]) => [logicalId, [...ids]]));
+}
+
+function setEvidence(
+  segment: RollbackJournalSegment,
+  recreated: RestoredMoves,
+  heldCopies: HeldCopies
+): void {
+  if (Object.keys(recreated).length > 0) segment.recreatedCopies = recreated;
+  else delete segment.recreatedCopies;
+  if (Object.keys(heldCopies).length > 0) segment.heldCopies = heldCopies;
+  else delete segment.heldCopies;
+}
+
+/** Onto the next older segment, with what the caller adds there (`heldCopies`). */
+export function carryEvidence(
+  removed: RollbackJournalSegment,
+  older: RollbackJournalSegment | undefined,
+  heldCopies?: HeldCopies
+): void {
+  if (older === undefined) return;
+  setEvidence(
+    older,
+    mergedMoves(older.recreatedCopies, removed.recreatedCopies),
+    mergedHeld(older.heldCopies, removed.heldCopies, removed.leftCopies, heldCopies)
+  );
+}
+
+/**
+ * Save a rollback run's evidence on a segment (by `timestamp`, else the newest): its re-creates
+ * before the state save recording a copy, or the copies a newer segment left (`heldCopies`).
+ */
+export async function addRollbackJournalEvidence(
+  this: S3StateBackend,
+  stackName: string,
+  region: string,
+  /** `leftCopies` replaces the segment's own, `{}` included. */
+  evidence: { recreatedCopies?: RestoredMoves; heldCopies?: HeldCopies; leftCopies?: HeldCopies },
+  /** The segment by timestamp, and by run where it has one: another run may share a timestamp. */
+  at?: { timestamp: number; runId?: string }
+): Promise<void> {
+  const journal = await this.loadRollbackJournal(stackName, region);
+  const segment =
+    at === undefined
+      ? journal?.segments.at(-1)
+      : journal?.segments.findLast((s) => s.timestamp === at.timestamp && s.runId === at.runId);
+  if (!journal || !segment) throw new Error('the rollback journal no longer holds the segment');
+  const held = keysBefore(journal);
+  setEvidence(
+    segment,
+    mergedMoves(segment.recreatedCopies, evidence.recreatedCopies),
+    mergedHeld(segment.heldCopies, evidence.heldCopies)
+  );
+  if (evidence.leftCopies !== undefined) segment.leftCopies = mergedHeld(evidence.leftCopies);
+  await keepLeavingKeys(this, stackName, region, held, journal);
+  await this.putRawObject(
+    this.getRollbackJournalKey(stackName, region),
+    JSON.stringify(journal, null, 2)
+  );
+}
+
 export async function popRollbackJournalSegment(
   this: S3StateBackend,
   stackName: string,
@@ -311,7 +430,9 @@ export async function popRollbackJournalSegment(
   /** Moved ids are carried onto the next older segment in the same PUT as the pop. */
   restoredMoves?: Record<string, Record<string, string>>,
   /** Carried with them. */
-  regeneratedSecrets: Iterable<string> = []
+  regeneratedSecrets: Iterable<string> = [],
+  /** The copies the popped segment's ops left in the record, marked on the older segment. */
+  heldCopies?: HeldCopies
 ): Promise<number> {
   const journal = await this.loadRollbackJournal(stackName, region);
   if (!journal || journal.segments.length === 0) {
@@ -334,18 +455,9 @@ export async function popRollbackJournalSegment(
       ...Object.entries(restoredMoves ?? {}),
     ]);
     if (Object.keys(carried).length > 0) {
-      const merged = new Map<string, Map<string, string>>();
-      for (const source of [older.restoredMoves ?? {}, carried]) {
-        for (const [logicalId, pairs] of Object.entries(source)) {
-          const into = merged.get(logicalId) ?? new Map<string, string>();
-          for (const [from, to] of Object.entries(pairs)) into.set(from, to);
-          merged.set(logicalId, into);
-        }
-      }
-      older.restoredMoves = Object.fromEntries(
-        [...merged].map(([logicalId, pairs]) => [logicalId, Object.fromEntries(pairs)])
-      );
+      older.restoredMoves = mergedMoves(older.restoredMoves, carried);
     }
+    carryEvidence(popped, older, heldCopies);
   }
   // Only the stack's own rollback pops, and it deletes a key only published Outputs read.
   await keepLeavingKeys(this, stackName, region, held, journal, false);
@@ -429,7 +541,10 @@ export async function dropRollbackJournalSegments(
   const kept: RollbackJournalSegment[] = [];
   for (const segment of journal.segments) {
     if (!drop(segment)) kept.push(segment);
-    else carrySupersededIds(segment, kept[kept.length - 1]);
+    else {
+      carrySupersededIds(segment, kept[kept.length - 1]);
+      carryEvidence(segment, kept[kept.length - 1]);
+    }
   }
   const removed = journal.segments.length - kept.length;
   if (removed === 0) return 0;

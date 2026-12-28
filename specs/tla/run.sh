@@ -42,6 +42,9 @@ journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 # #9465: a delete-first reversal over an in-place reader whose revert failed (O3-9401 holds the fix).
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9465-pdf"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9465-prefix:NoStrandedReader rollback-order/O3-9465-order-prefix:NoStrandedReader"
+# #9531: the split re-create of a reversal whose new copy no entry can list, over a failed reader.
+CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9531"
+BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9531-prefix:NoStrandedReader"
 # cognito-removals/CdkdCognitoRemovals.tla (#8325 and #8326).
 CI_CONFIGS="$CI_CONFIGS cognito-removals/C"
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals/W-prefix:VerificationParity"
@@ -62,10 +65,13 @@ BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/RJ-prefix:KeepRequest"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/X-prefix:ObserveWithinExplicit cc-create-budget/G-prefix:KeepRequest cc-create-budget/B-prefix:RollbackFollowsCreate"
 CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P delete-in-flight/N"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
-BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges"
+BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges segments/S-9446-save-prefix:ReplayConverges"
 # stale-update/CdkdStaleUpdate.tla (#9435).
 CI_CONFIGS="$CI_CONFIGS stale-update/S-9435"
-BUG_CONFIGS="$BUG_CONFIGS stale-update/S-9435-prefix:NoUntrackedCopy stale-update/S-9435-moved-prefix:NoUntrackedCopy stale-update/S-9435-evidence-prefix:RevertsOwnCopy stale-update/S-9435-props-prefix:RevertsOwnCopy stale-update/S-9435-held-prefix:RevertsOwnCopy stale-update/S-9435-restore-prefix:RevertsOwnCopy stale-update/S-9435-promote-prefix:RevertsOwnCopy stale-update/S-9435-stop-prefix:NoOlderAfterRefusal stale-update/S-9435-movedrevert-prefix:RevertsMovedCopy"
+BUG_CONFIGS="$BUG_CONFIGS stale-update/S-9435-prefix:NoUntrackedCopy stale-update/S-9435-moved-prefix:NoUntrackedCopy stale-update/S-9435-evidence-prefix:RevertsOwnCopy stale-update/S-9435-props-prefix:RevertsOwnCopy stale-update/S-9435-held-prefix:RevertsOwnCopy stale-update/S-9435-restore-prefix:RevertsOwnCopy stale-update/S-9435-promote-prefix:RevertsOwnCopy stale-update/S-9435-stop-prefix:NoOlderAfterRefusal stale-update/S-9435-movedrevert-prefix:RevertsMovedCopy stale-update/S-9446-create-prefix:OldestOwnCopy stale-update/S-9446-inplace-prefix:HeldNoStop"
+# held-copies/CdkdHeldCopies.tla (#9446): recurring ids and held copies.
+CI_CONFIGS="$CI_CONFIGS held-copies/H-9446-reuse held-copies/H-9446-reuseheld held-copies/H-9446-sameid held-copies/H-9446-sameidrev held-copies/H-9446-named held-copies/H-9446-unique held-copies/H-9446-preview held-copies/H-9446-stale held-copies/H-9446-orphan held-copies/H-9446-planheld held-copies/H-9446-runtime held-copies/H-9446-target"
+BUG_CONFIGS="$BUG_CONFIGS held-copies/S-9446-reuse-prefix:HeldStays held-copies/S-9446-sameid-prefix:HeldStays held-copies/S-9446-memory-prefix:HeldStays held-copies/S-9446-preview-prefix:PreviewAgrees held-copies/S-9446-stale-prefix:PreviewAgrees held-copies/S-9446-orphan-prefix:HeldStays held-copies/S-9446-planheld-prefix:PreviewAgrees held-copies/S-9446-runtime-prefix:PreviewCovers held-copies/S-9446-target-prefix:SavedOnOwn held-copies/S-9446-overmark-prefix:Reverted held-copies/S-9446-forwardonly-prefix:HeldStays"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
@@ -217,9 +223,9 @@ BUG_CONFIGS="$BUG_CONFIGS arming-identity/A-prefix:ArmsOnlyDetected arming-ident
 # destroy-holdback/CdkdDestroyHoldback.tla (#8756, recurrence of #5670).
 CI_CONFIGS="$CI_CONFIGS destroy-holdback/H"
 BUG_CONFIGS="$BUG_CONFIGS destroy-holdback/H-prefix:NoLostDependency"
-# destroy-interrupt/CdkdDestroyInterrupt.tla (#9194, #9207, #9227, #9242; D-flush-only: no marker before the first delete; D-finish-clears: an abandoned delete unmarked at the end; R: a replacement's old delete; B: the automatic rollback's steps, B-step-only: a save per step with no marks; B-no-overlay: no revert keys unsettled; C: `cdkd rollback` settles what it re-created, #9464, C-pop-unsaved: popped over an unsaved settle, C-strip: the op stripped before its settle, C-unread: a re-run settling a restored copy it did not read, C-carried: a nested child's carried marker written back; C-since-restamp / C-since-keep: a marker-wide since gate, which the rollback's own later mark leaves stale and a removal flush keeping the old since defeats; C-keep-stamp: a re-delete keeping a held suspect's old stamp; C-no-stamp / C-no-stamp-settle: a copy re-created under its old id stamped nowhere in the journal, #9514).
-CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D destroy-interrupt/R destroy-interrupt/B destroy-interrupt/C"
-BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges destroy-interrupt/D-finish-clears:DeployConverges destroy-interrupt/R-prefix:DeployConverges destroy-interrupt/B-prefix:DeployConverges destroy-interrupt/B-step-only:DeployConverges destroy-interrupt/B-no-overlay:DeployConverges destroy-interrupt/C-prefix:NoStaleSuspect destroy-interrupt/C-pop-unsaved:NoStaleSuspect destroy-interrupt/C-strip:NoStaleSuspect destroy-interrupt/C-unread:GoneRecordStaysSuspect destroy-interrupt/C-carried:NoStaleSuspect destroy-interrupt/C-since-restamp:NoStaleSuspect destroy-interrupt/C-since-keep:GoneRecordStaysSuspect destroy-interrupt/C-keep-stamp:GoneRecordStaysSuspect destroy-interrupt/C-no-stamp:NoCreateOverLive destroy-interrupt/C-no-stamp-settle:NoStaleSuspect"
+# destroy-interrupt/CdkdDestroyInterrupt.tla (#9194, #9207, #9227, #9242; D-flush-only: no marker before the first delete; D-finish-clears: an abandoned delete unmarked at the end; R: a replacement's old delete; B: the automatic rollback's steps, B-step-only: a save per step with no marks; B-no-overlay: no revert keys unsettled; B-stale-mark: a refused revert's keys left unsettled, #9566; B-stop-mark: those a Ctrl-C left unrun; B-drop-sent: a sent and failed one's dropped; C: `cdkd rollback` settles what it re-created, #9464, C-pop-unsaved: popped over an unsaved settle, C-strip: the op stripped before its settle, C-unread: a re-run settling a restored copy it did not read, C-carried: a nested child's carried marker written back; C-since-restamp / C-since-keep: a marker-wide since gate, which the rollback's own later mark leaves stale and a removal flush keeping the old since defeats; C-keep-stamp: a re-delete keeping a held suspect's old stamp; C-no-stamp / C-no-stamp-settle: a copy re-created under its old id stamped nowhere in the journal, #9514; C-rev: a completed reversal's settle across a re-run, #9452, C-rev-prefix: no reversal stamp).
+CI_CONFIGS="$CI_CONFIGS destroy-interrupt/D destroy-interrupt/R destroy-interrupt/B destroy-interrupt/C destroy-interrupt/C-rev"
+BUG_CONFIGS="$BUG_CONFIGS destroy-interrupt/D-prefix:DeployConverges destroy-interrupt/D-flush-only:DeployConverges destroy-interrupt/D-finish-clears:DeployConverges destroy-interrupt/R-prefix:DeployConverges destroy-interrupt/B-prefix:DeployConverges destroy-interrupt/B-step-only:DeployConverges destroy-interrupt/B-no-overlay:DeployConverges destroy-interrupt/B-stale-mark:UnsentUnmarked destroy-interrupt/B-stop-mark:UnsentUnmarked destroy-interrupt/B-drop-sent:DeployConverges destroy-interrupt/C-prefix:NoStaleSuspect destroy-interrupt/C-pop-unsaved:NoStaleSuspect destroy-interrupt/C-strip:NoStaleSuspect destroy-interrupt/C-unread:GoneRecordStaysSuspect destroy-interrupt/C-carried:NoStaleSuspect destroy-interrupt/C-since-restamp:NoStaleSuspect destroy-interrupt/C-since-keep:GoneRecordStaysSuspect destroy-interrupt/C-keep-stamp:GoneRecordStaysSuspect destroy-interrupt/C-no-stamp:NoCreateOverLive destroy-interrupt/C-no-stamp-settle:NoStaleSuspect destroy-interrupt/C-rev-prefix:NoStaleSuspect"
 # nested-detach/CdkdNestedDetach.tla (#9241; N-no-inert: no inert copy; N-no-complete: a copy live once its source is gone; N-no-mark: completing an unmarked copy; N-kill-window / N-partial-delete: no detachingTo mark on the sources; N-update-erases: a child UPDATE rewrites a marked source; N-delete-first: source before copy; N-no-refuse: no create refusal over a legacy record).
 CI_CONFIGS="$CI_CONFIGS nested-detach/N"
 BUG_CONFIGS="$BUG_CONFIGS nested-detach/N-prefix:NoAdoption nested-detach/N-no-inert:NoDeleteInUse nested-detach/N-no-complete:NoForeignDelete nested-detach/N-no-mark:NoForeignDelete nested-detach/N-kill-window:NoForeignDelete nested-detach/N-partial-delete:NoForeignDelete nested-detach/N-update-erases:NoForeignDelete nested-detach/N-delete-first:KeptNamed nested-detach/N-no-refuse:NoAdoption"
@@ -269,6 +275,9 @@ BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld ge
 # create-intent/CdkdCreateIntent.tla (#9139).
 CI_CONFIGS="$CI_CONFIGS create-intent/I"
 BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak create-intent/I-rerun-prefix:NoSilentLeak"
+# unfinished-nested-create/CdkdUnfinishedNestedCreate.tla (#9540).
+CI_CONFIGS="$CI_CONFIGS unfinished-nested-create/NC"
+BUG_CONFIGS="$BUG_CONFIGS unfinished-nested-create/NC-prefix:NothingForgotten unfinished-nested-create/NC-late-prefix:NothingForgotten unfinished-nested-create/NC-save-prefix:NothingForgotten unfinished-nested-create/NC-drop-prefix:NothingForgotten unfinished-nested-create/NC-stop-prefix:KeptSurvives unfinished-nested-create/NC-named-prefix:KeptSurvives unfinished-nested-create/NC-orphan-prefix:KeptSurvives unfinished-nested-create/NC-undo-prefix:RollbackOwn unfinished-nested-create/NC-seen-prefix:KeptSurvives unfinished-nested-create/NC-guard-prefix:KeptSurvives unfinished-nested-create/NC-except-prefix:PolicyKept"
 # unfinished-child/CdkdUnfinishedChild.tla (#9311, #9501).
 CI_CONFIGS="$CI_CONFIGS unfinished-child/UC"
 BUG_CONFIGS="$BUG_CONFIGS unfinished-child/UC-prefix:SuccessIsDeployed unfinished-child/UC-left-prefix:SuccessIsDeployed unfinished-child/UC-plain-prefix:SuccessIsDeployed unfinished-child/UC-clean-prefix:RevertedIsFinished unfinished-child/UC-strip-prefix:KeepsLaterChange unfinished-child/UC-mark-prefix:SuccessIsDeployed"
@@ -290,6 +299,9 @@ BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
 # endpoint-change/CdkdEndpointChange.tla (#9367).
 CI_CONFIGS="$CI_CONFIGS endpoint-change/E"
 BUG_CONFIGS="$BUG_CONFIGS endpoint-change/E-prefix:OthersRestored endpoint-change/E-wait-prefix:OthersRestored"
+# throttled-destroy/CdkdThrottledDestroy.tla (#9576).
+CI_CONFIGS="$CI_CONFIGS throttled-destroy/D"
+BUG_CONFIGS="$BUG_CONFIGS throttled-destroy/D-prefix:NoThrottledOut throttled-destroy/D-deaf:NoSendAfterInterrupt"
 # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
 CI_CONFIGS="$CI_CONFIGS lattice-target-drain/D"
 BUG_CONFIGS="$BUG_CONFIGS lattice-target-drain/D-prefix:AppliedIsTrue lattice-target-drain/D-prefix-noop:NoFalseNoop lattice-target-drain/D-prefix-draining:AppliedIsTrue lattice-target-drain/D-prefix-delete:NoStuckDelete"
@@ -364,6 +376,7 @@ module_for() {
     retained-reference) echo CdkdRetainedReference.tla ;;
     segments) echo CdkdSegments.tla ;;
     stale-update) echo CdkdStaleUpdate.tla ;;
+    held-copies) echo CdkdHeldCopies.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
     ecs-rollout-wait) echo CdkdEcsRolloutWait.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;
@@ -405,10 +418,12 @@ module_for() {
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;
     unfinished-child) echo CdkdUnfinishedChild.tla ;;
+    unfinished-nested-create) echo CdkdUnfinishedNestedCreate.tla ;;
     nested-tags-revert) echo CdkdNestedTagsRevert.tla ;;
     unsent-update) echo CdkdUnsentUpdate.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;
+    throttled-destroy) echo CdkdThrottledDestroy.tla ;;
     endpoint-change) echo CdkdEndpointChange.tla ;;
     pending-id-add) echo CdkdPendingIdAdd.tla ;;
     reverted-version) echo CdkdRevertedVersion.tla ;;

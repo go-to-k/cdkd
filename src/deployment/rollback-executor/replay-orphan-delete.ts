@@ -1,3 +1,4 @@
+import { createdDeleteVerdict } from './plan/new-copy-readers.js';
 import { owedDeleteContext } from '../../state/unsettled-properties.js';
 import { getStackRecords } from '../stack-records-scope.js';
 import {
@@ -163,7 +164,8 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
   }
   if (await keptForAnotherHolder(s, logger, op, op.physicalId)) return;
   const readers = s.readersOnNewCopy?.();
-  const holders = readers?.blocking ?? [];
+  const verdict = createdDeleteVerdict(readers);
+  const holders = verdict.kind === 'in-use' ? verdict.holders : [];
   if (holders.length > 0) {
     const one = holders.length === 1;
     const { refused, nestedRows, onlyRefused, unrestorable } = refusedHolders(
@@ -189,7 +191,7 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
       )
     );
   }
-  const settled = readers?.settled ?? [];
+  const settled = verdict.kind === 'held' ? verdict.holders : [];
   if (readers !== undefined && settled.length > 0) {
     const why = settledReadersWhy(readers);
     logger.warn(

@@ -9,49 +9,87 @@ import { canRecordSuperseded } from '../superseded-resources.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { rerunRollbackPhrase, shownLogicalId } from './messages.js';
 import type { ReplayOpScope } from './replay-scope.js';
-import type { CompletedOperation, RollbackExecutorContext } from './types.js';
+import type { RollbackExecutorContext } from './types.js';
 
-/** Per state bag: the logical ids whose new copy a delete-first reversal deleted in this process. */
-const deletedFirst = new WeakMap<Record<string, ResourceState>, Set<string>>();
+/**
+ * How a reversal let its new copy go: deleted before re-creating the old one, sent its delete after
+ * re-creating or re-adopting it, or found it already gone.
+ */
+export type DeletedCopyWhen = 'first' | 'after' | 'readopt' | 'gone';
 
-export function noteDeletedFirstCopy(
+/** Per state bag: the logical ids whose new copy a reversal deleted in this process. */
+const deletedCopies = new WeakMap<Record<string, ResourceState>, Map<string, DeletedCopyWhen>>();
+/** Per state bag: the reader-and-copy pairs already warned of, so a later step repeats none. */
+const warnedPairs = new WeakMap<Record<string, ResourceState>, Set<string>>();
+
+export function noteDeletedCopy(
   stateResources: Record<string, ResourceState>,
-  logicalId: string
+  logicalId: string,
+  when: DeletedCopyWhen
 ): void {
-  const ids = deletedFirst.get(stateResources) ?? new Set<string>();
-  ids.add(logicalId);
-  deletedFirst.set(stateResources, ids);
+  const ids = deletedCopies.get(stateResources) ?? new Map<string, DeletedCopyWhen>();
+  ids.set(logicalId, when);
+  deletedCopies.set(stateResources, ids);
 }
 
 /**
- * A reader whose revert runs after a delete-first reversal it depends on cannot run first (its old
- * configuration names the re-created copy), so when it fails it is left naming the deleted copy.
+ * A reader whose revert runs after a reversal it depends on (its old configuration names the
+ * re-created copy, another segment holds it, or the rollback stopped first) is left naming the
+ * deleted copy. `lasting`: AWS refuses its revert for good, so only a deploy moves it on.
  */
-export function warnReaderOfDeletedFirstCopy(
-  op: CompletedOperation,
+export function warnReaderOfDeletedCopy(
+  readerId: string,
   stateResources: Record<string, ResourceState>,
   logger: Pick<Logger, 'warn'>,
   ctx: Pick<RollbackExecutorContext, 'nestedChildRevert' | 'nestedChildStack'>,
-  stackName: string
-): void {
-  const ids = deletedFirst.get(stateResources);
-  const record = Object.hasOwn(stateResources, op.logicalId)
-    ? stateResources[op.logicalId]
-    : undefined;
-  if (ids === undefined || !Array.isArray(record?.dependencies)) return;
-  const named = record.dependencies
-    .filter((id): id is string => typeof id === 'string' && id !== op.logicalId && ids.has(id))
-    .sort();
-  if (named.length === 0) return;
+  stackName: string,
+  lasting = false
+): boolean {
+  const ids = deletedCopies.get(stateResources);
+  const record = Object.hasOwn(stateResources, readerId) ? stateResources[readerId] : undefined;
+  if (ids === undefined || !Array.isArray(record?.dependencies)) return false;
+  const warned = warnedPairs.get(stateResources) ?? new Set<string>();
+  const pair = (id: string): string => JSON.stringify([readerId, id]);
+  const named = [
+    ...new Set(
+      record.dependencies.filter(
+        (id): id is string =>
+          typeof id === 'string' && id !== readerId && ids.has(id) && !warned.has(pair(id))
+      )
+    ),
+  ].sort();
+  if (named.length === 0) return false;
+  for (const id of named) warned.add(pair(id));
+  warnedPairs.set(stateResources, warned);
   const one = named.length === 1;
+  const old = `the old ${one ? 'one' : 'ones'}`;
+  const kinds = new Set(named.map((id) => ids.get(id)));
+  // Only a delete-first reversal is sure it deleted the copy: a later delete may find it gone or
+  // handed to another owner.
+  const them = one ? 'the new one' : 'the new ones';
+  const what =
+    kinds.size === 1 && kinds.has('first')
+      ? `that no longer ${one ? 'exists' : 'exist'}: this rollback deleted ${them} to re-create ${old}`
+      : `that this rollback no longer keeps: ${
+          kinds.size > 1
+            ? `it let ${them} go when it reversed their replacements`
+            : kinds.has('gone')
+              ? `it found ${them} already gone when it re-created ${old}`
+              : kinds.has('readopt')
+                ? `it let ${them} go when it re-adopted ${old}`
+                : `it let ${them} go when it re-created ${old}`
+        }`;
   const deploy =
     ctx.nestedChildRevert === true || ctx.nestedChildStack !== undefined
       ? 'a deploy of the top-level stack'
       : proseQuoted(cdkdRemedy('cdkd deploy', stackName), '`');
   logger.warn(
-    safeMsg`  Rollback: ${shownLogicalId(op.logicalId)} may still name ${one ? 'a copy' : 'copies'} of ${named.map(shownLogicalId).join(', ')} that no longer ${one ? 'exists' : 'exist'}: this rollback deleted the new ${one ? 'one' : 'ones'} to re-create the old ${one ? 'one' : 'ones'}. ` +
-      safeMsg`Re-running ${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} retries its revert, or ${deploy} re-converges it.`
+    safeMsg`  Rollback: ${shownLogicalId(readerId)} may still name ${one ? 'a copy' : 'copies'} of ${named.map(shownLogicalId).join(', ')} ${what}. ` +
+      (lasting
+        ? safeMsg`AWS refuses its revert for good, so a re-run cannot move it on: ${deploy} re-converges it.`
+        : safeMsg`Re-running ${rerunRollbackPhrase(ctx, proseQuoted(cdkdRemedy('cdkd rollback'), '`'))} retries its revert, or ${deploy} re-converges it.`)
   );
+  return true;
 }
 
 /** Of `ids`, those whose current record still depends on the op's new copy. */

@@ -6,6 +6,7 @@ import type {
 } from '../../../types/state.js';
 import {
   type ReplayDeleteMarks,
+  type RevertGate,
   replayDeleteMarks,
   revertGate,
 } from '../../rollback-executor/replay-delete-marks.js';
@@ -27,14 +28,16 @@ export interface RollbackStepSaves {
   readonly reverts: RevertWriteMarks;
   /** Never throws: `false` when the body was not written. */
   save(progress: RollbackProgress): Promise<boolean>;
+  /** Never throws; runs before each save, so a re-run knows the copies this rollback re-created. */
+  saveRecreatedCopies?(progress: RollbackProgress): Promise<void>;
 }
 
 export interface RollbackStepHooks {
   readonly deleteMarks: ReplayDeleteMarks;
   readonly afterOp: (logicalId: string) => Promise<void>;
+  readonly revertGate: RevertGate;
   /** Whether the last step's save landed. */
   readonly saved: () => boolean;
-  readonly beforeRevert: (logicalId: string) => Promise<void>;
 }
 
 /** One save per step, in order; a marker save rides the same queue. */
@@ -46,8 +49,9 @@ export function rollbackStepHooks(
   let chain: Promise<unknown> = Promise.resolve();
   let landed = false;
   const queue = (onStart?: () => void): Promise<boolean> => {
-    const save = chain.then(() => {
+    const save = chain.then(async () => {
       onStart?.();
+      await steps.saveRecreatedCopies?.(progress);
       return steps.save(progress);
     });
     chain = save.catch(() => undefined);
@@ -68,7 +72,7 @@ export function rollbackStepHooks(
       landed = await queue();
     },
     saved: () => landed,
-    beforeRevert: revertGate(
+    revertGate: revertGate(
       () => reverts,
       () => queue(),
       steps.stackName

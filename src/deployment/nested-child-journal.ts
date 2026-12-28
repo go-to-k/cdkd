@@ -1,4 +1,4 @@
-import { addRestoredMoves, type RevisionMoves } from './rollback-executor/revision-readers.js';
+import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
 import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
@@ -27,12 +27,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import type { LockManager } from '../state/lock-manager.js';
 import type { Logger } from '../types/config.js';
-import type {
-  ResourceState,
-  StackOrphanRecord,
-  StackState,
-  SupersededResourceRecord,
-} from '../types/state.js';
 import {
   recordsToReplay,
   supersededAfterRollback,
@@ -55,6 +49,10 @@ import {
   importableOutputs,
   orphansAfterRollback,
   stackInstanceIdCarriedFrom,
+  type ResourceState,
+  type StackOrphanRecord,
+  type StackState,
+  type SupersededResourceRecord,
 } from '../types/state.js';
 import {
   refuseMalformedOrphanRecords,
@@ -107,7 +105,7 @@ import {
 } from '../provisioning/providers/create-token-ledger.js';
 import {
   childFailedOpLeftWarning,
-  childRecreateStamp,
+  childJournalStamps,
   dropHandledChildFailedOps,
   nestedChildFailedOps,
   rolledBackOnItsOwnHint,
@@ -623,6 +621,7 @@ async function revertNestedChildScoped(args: {
     let restoring = false;
     let revertedClean = false;
     let reverts: RevertWriteMarks | undefined;
+    let marksStale = false;
     // The marker comes from `base` at each save: a copy taken here would write back a dropped one.
     const {
       skippedOutputs: _dropped,
@@ -674,9 +673,11 @@ async function revertNestedChildScoped(args: {
     });
     const keepDisplacedKeys = displacedKeyRecorder(childStackName, logger);
     let displacedUnsaved = false;
+    const evidence = recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger, saver);
     const save = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
+      await evidence.save();
       await saver.save();
     };
 
@@ -748,13 +749,13 @@ async function revertNestedChildScoped(args: {
       },
       childStackName
     );
-    execCtx.beforeRevert = revertGate(
-      () => reverts,
-      async () => {
-        await save();
-        return !displacedUnsaved && saver.persisted();
-      },
-      childStackName
+    const saveLanded = async (): Promise<boolean> => {
+      await save();
+      return !displacedUnsaved && saver.persisted();
+    };
+    Object.assign(
+      execCtx,
+      revertGate(() => reverts, saveLanded, childStackName)
     );
     const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
       reverts?.done(id);
@@ -800,14 +801,14 @@ async function revertNestedChildScoped(args: {
     const saved = (): boolean => saver.persisted() && !displacedUnsaved;
     const stamps = { backend: ctx.stateBackend, stackName: childStackName, region, logger, saved };
     run.childMoves?.set(childStackName, revisionMoves);
+    evidence.loadNewer(revisionMoves, journal?.segments ?? [], segments, stateResources);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
-      addRestoredMoves(revisionMoves, segment.restoredMoves);
+      evidence.replaying(revisionMoves, segment);
       const newerIds = newerJournalIds(journal?.segments ?? [], segment);
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
-      reverts = new RevertWriteMarks(split.replay, stateResources);
       const newerHit = newerReaderHit({
         operations: split.replay,
         failedOperations: failedOps.replay.get(segment) ?? [],
@@ -821,6 +822,7 @@ async function revertNestedChildScoped(args: {
         failures++;
         break;
       }
+      reverts = new RevertWriteMarks(split.replay, stateResources);
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
@@ -835,7 +837,7 @@ async function revertNestedChildScoped(args: {
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
-                    recordRecreate: childRecreateStamp(stamps, segment, failedOps.entries),
+                    ...childJournalStamps(stamps, segment, failedOps.entries),
                     ...segmentCleanupOptions(
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,
@@ -891,6 +893,7 @@ async function revertNestedChildScoped(args: {
           )
         )
       );
+      marksStale = reverts.settle(stateResources) || marksStale;
       failures += result.failures;
       warnings += result.warnings + split.displaced.length;
       recordDisplacedSkips(execCtx.recordEvent, childStackName, split.displaced);
@@ -903,6 +906,8 @@ async function revertNestedChildScoped(args: {
       }
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
+      if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
+      if (failures > 0) break;
     }
     warnings += failedOps.left.length;
     for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));
@@ -938,6 +943,9 @@ async function revertNestedChildScoped(args: {
     saver.throwIfDeclined();
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
+    }
+    if (marksStale && !saver.persisted()) {
+      refuse('its state, naming properties it did not send as unsettled, was not saved again.');
     }
     if (recreatedSettled && !saver.persisted()) {
       refuse('its state, naming the resources it re-created as live, was not saved.');

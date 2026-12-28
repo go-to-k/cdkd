@@ -18,12 +18,15 @@ than treated as fatal — and to surface DAG-scheduling or partial-failure bugs
 that only appear at scale.
 
 The resources are deliberately CHEAP, fast, and quota-friendly so the fixture
-can run at ~400 resources without cost or quota blow-ups. No VPC — every
+can run at ~700 resources without cost or quota blow-ups. No VPC — every
 resource is a control-plane-only create.
 
 ## Fixture
 
-`CdkdThrottleWideDagExample` (`lib/throttle-wide-dag-stack.ts`) — ~400 resources:
+Two stacks in `lib/throttle-wide-dag-stack.ts`, deployed and destroyed by one
+command each (CDK refuses more than 500 resources in one stack):
+`CdkdThrottleWideDagExample` with 400 resources, and
+`CdkdThrottleWideRecordsExample` with the hosted zone and its 300 record sets.
 
 | Type | Count | Role |
 | --- | --- | --- |
@@ -31,6 +34,7 @@ resource is a control-plane-only create.
 | `AWS::IAM::Role` | 10 | Broadens the throttle surface to a second service |
 | `AWS::SNS::Topic` | 10 | Third service in the burst |
 | `AWS::CloudWatch::Alarm` | 300 | One `PutMetricAlarm` per alarm on deploy (#4781) and one `DeleteAlarms` per alarm on destroy (#4774) meet CloudWatch's `Rate exceeded` |
+| `AWS::Route53::RecordSet` (and its zone) | 300 | Route 53 accepts five writes a second per account, so most deletes of the burst wait out throttles (#9576) |
 
 ### DAG shape
 
@@ -51,7 +55,7 @@ Env: `AWS_REGION` (default `us-east-1`), `STATE_BUCKET` (required),
 maximise throttle pressure).
 
 1. Install fixture deps (`pnpm install --ignore-workspace`).
-2. **Deploy** all ~400 resources with `--concurrency 40 --verbose`.
+2. **Deploy** all ~700 resources with `--concurrency 40 --verbose`.
    - Prints any `⏳ Retrying ... / TooManyRequests / Rate exceeded / 429`
      activity observed (documents that the retry path was exercised when AWS
      throttled — throttling is probabilistic, so a clean run is also valid).
@@ -59,16 +63,16 @@ maximise throttle pressure).
      classifier did NOT retry it -> a **real finding**; the throttle error is
      printed.
 3. Asserts all resources reached AWS:
-   - cdkd state records exactly 400 resources.
+   - cdkd state records exactly 400 + 301 resources.
    - 80 SSM parameters under `/CdkdThrottleWideDagExample/` (paginated count).
    - The deepest chain parameter (`/.../chain/9`) holds a `child-of-...`
      `Fn::Sub` value -> the executor serialized the chain in DAG order.
-   - 10 IAM roles + 10 SNS topics + 300 CloudWatch alarms exist.
-4. **Destroy** all ~400 resources and assert the delete burst also exits 0
-   (the destroy path must absorb ~400 deletes without throttle-failing).
+   - 10 IAM roles + 10 SNS topics + 300 CloudWatch alarms + 300 record sets exist.
+4. **Destroy** all ~700 resources and assert the delete burst also exits 0
+   (the destroy path must absorb ~700 deletes without throttle-failing).
 5. Asserts **0 orphans**: 0 SSM parameters / 0 IAM roles / 0 SNS topics /
-   0 CloudWatch alarms remain,
-   and the cdkd state file is gone.
+   0 CloudWatch alarms / 0 hosted zones remain,
+   and both cdkd state files are gone.
 
 `verify.sh` is BSD-portable (no `grep -P`, no `date -d`), captures the real
 deploy/destroy exit codes, and ends with an explicit PASS line.

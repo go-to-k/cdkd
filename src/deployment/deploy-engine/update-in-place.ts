@@ -776,6 +776,10 @@ export async function updateInPlace(
         noEchoAttributeNames: currentResource.noEchoAttributeNames,
       }),
     ...(!result.wasReplaced &&
+      currentResource.acceptedRemovedKeys !== undefined && {
+        acceptedRemovedKeys: currentResource.acceptedRemovedKeys,
+      }),
+    ...(!result.wasReplaced &&
       currentResource.noEchoExactEchoLeaves !== undefined && {
         noEchoExactEchoLeaves: currentResource.noEchoExactEchoLeaves,
       }),

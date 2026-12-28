@@ -3748,6 +3748,11 @@
       "scenarios": []
     },
     {
+      "name": "refresh-observed-declared-drift",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "remote-nested-stack-refusal",
       "annotated": false,
       "scenarios": []
@@ -4016,6 +4021,11 @@
     },
     {
       "name": "rollback-skip-delete-first",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
+      "name": "rollback-split-inline-policy-failed-reader",
       "annotated": false,
       "scenarios": []
     },
@@ -5992,6 +6002,7 @@
     "refactor-command",
     "refactor-lambda-version",
     "refactor-move",
+    "refresh-observed-declared-drift",
     "remote-nested-stack-refusal",
     "removal-delete-failure-kept",
     "remove-protection-compensation",
@@ -6029,6 +6040,7 @@
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
     "rollback-skip-delete-first",
+    "rollback-split-inline-policy-failed-reader",
     "rollback-stacked-renames",
     "rollback-type-change-same-id",
     "route53resolver-rule",

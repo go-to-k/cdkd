@@ -41,13 +41,13 @@ import { shouldRetainResource, type ResourceState, type StackState } from '../..
 import type { ResourceDeleteResult } from '../../../types/resource.js';
 import { extractDeploymentEventError } from '../../../types/deployment-events.js';
 import {
-  deadlineAllowsRetryAfter,
   enclosingDeadlineExpired,
   formatWarnElapsed,
   sleepUntil,
 } from '../../../deployment/resource-deadline.js';
 import { recordedReferenceRegions } from '../../../deployment/reference-provenance-record.js';
 import {
+  isCcHandlerThrottlingError,
   isRetryableDeleteFailure,
   retryClassificationText,
 } from '../../../deployment/retryable-errors.js';
@@ -74,6 +74,7 @@ import { keepRetainedNestedChild } from '../../../deployment/retained-nested-chi
 import type { HeldStackLock } from '../stack-lock-guard.js';
 import { isMarkedNotGone } from '../../../provisioning/not-gone.js';
 import type { DeleteProgress } from './unsettled-marker.js';
+import { deleteRetryBudget, sleepUntilOrInterrupted } from './delete-retry.js';
 
 export interface DeleteResourceFrame {
   lock: HeldStackLock;
@@ -248,6 +249,8 @@ export async function deleteStackResource(
   deleteProgress.inFlight.add(logicalId);
   renderer.addTask(logicalId, baseLabel);
   const resourceStartedAt = Date.now();
+  // Such a delete is neither already gone nor still running in AWS.
+  let refusedInAws = false;
   const childSlot: NestedChildUnaddressedSlot = {};
   const noteHeldChild = (target: string): void => {
     if (childSlot.last?.holdsBlocked === true) {
@@ -367,7 +370,10 @@ export async function deleteStackResource(
 
     await withOptionalResourceDeadline(
       async () => {
-        const maxAttempts = provider.disableOuterRetry ? 0 : 3;
+        const retryBudget = deleteRetryBudget({
+          retries: provider.disableOuterRetry !== true,
+          interrupted: () => lock.interrupted,
+        });
         // NoEcho values are re-resolved inside the deadline (may call SSM/STS) and are never
         // persisted or logged.
         const noEchoDeleteValues = readsNoEchoDeleteValues(resource.resourceType)
@@ -380,19 +386,9 @@ export async function deleteStackResource(
           resource
         );
         let lastDeleteError: unknown;
-        for (let attempt = 0; attempt <= maxAttempts; attempt++) {
-          const delay = 5000 * Math.pow(2, attempt);
-          // Ask finality once and keep it: a `--remove-protection` compensation relies on the
-          // answer it was told.
-          let finalAnswer: boolean | undefined;
-          let backoffEndMs = 0;
-          const isFinal = (): boolean => {
-            if (finalAnswer === undefined) {
-              finalAnswer = attempt >= maxAttempts || !deadlineAllowsRetryAfter(delay);
-              backoffEndMs = Date.now() + delay;
-            }
-            return finalAnswer;
-          };
+        for (let attempt = 1; ; attempt++) {
+          const sent = retryBudget.nextAttempt();
+          const isFinal = (error: unknown): boolean => sent.judge(error).final;
           try {
             const { value: outcome, unaddressed } = await runDeleteAttempt(isFinal, () =>
               collectNestedChildUnaddressed(
@@ -447,12 +443,17 @@ export async function deleteStackResource(
             const classify = retryClassificationText(retryError);
             const isRetryable = isRetryableDeleteFailure(retryError, classify);
             if (!isRetryable) break;
-            const promised = finalAnswer !== undefined;
-            if (isFinal()) {
-              if (attempt < maxAttempts) {
+            // A promised attempt puts back the guard `--remove-protection` turned off, if refused.
+            const owed = sent.asked() && ctx.removeProtection === true;
+            const verdict = sent.judge(retryError);
+            // A throttle inside a Cloud Control handler may have acted on part of the delete.
+            const mayStillRun = !verdict.stillThere || isCcHandlerThrottlingError(retryError);
+            if (verdict.final) {
+              refusedInAws = verdict.stillThere;
+              if (verdict.outOfTime) {
                 // Mark not-gone: a deadline stop must never read as "already deleted", whatever
                 // the message names.
-                lastDeleteError = markNotGone(retryError);
+                if (mayStillRun) lastDeleteError = markNotGone(retryError);
                 logger.warn(
                   safeMsg`  ${logicalId}: not retrying its delete - the next attempt would start after its --resource-timeout`
                 );
@@ -460,13 +461,18 @@ export async function deleteStackResource(
               break;
             }
             logger.debug(
-              `  ⏳ Retrying delete ${displaySafe(logicalId)} in ${delay / 1000}s (attempt ${attempt + 1}/${maxAttempts})`
+              `  ⏳ Retrying delete ${displaySafe(logicalId)} in ${verdict.delayMs / 1000}s (attempt ${attempt} ${verdict.throttled ? 'was throttled' : 'was refused'})`
             );
-            await sleepUntil(backoffEndMs);
-            // Past the deadline, send only an attempt promised to a `--remove-protection`
-            // compensation: it puts the guard back if the delete is refused.
-            if (enclosingDeadlineExpired() && !(promised && ctx.removeProtection === true)) {
-              lastDeleteError = markNotGone(retryError);
+            const stopsOnInterrupt = verdict.throttled && !owed;
+            if (stopsOnInterrupt) {
+              await sleepUntilOrInterrupted(verdict.endMs, () => lock.interrupted);
+            } else {
+              await sleepUntil(verdict.endMs);
+            }
+            if (!owed && (enclosingDeadlineExpired() || (stopsOnInterrupt && lock.interrupted))) {
+              if (mayStillRun && enclosingDeadlineExpired())
+                lastDeleteError = markNotGone(retryError);
+              refusedInAws = verdict.stillThere;
               break;
             }
           }
@@ -597,7 +603,7 @@ export async function deleteStackResource(
     const msg = describeAwsFailure(error).detail;
     // Typed checks precede the NotFound message match: messages embed user-chosen names that can
     // contain any needle.
-    if (isAlreadyDeletedFailure(error, msg, [logicalId, resource.physicalId])) {
+    if (!refusedInAws && isAlreadyDeletedFailure(error, msg, [logicalId, resource.physicalId])) {
       logger.debug(`  ${displaySafe(logicalId)} already deleted, removing from state`);
       result.deletedCount++;
       recordDestroyEvent(ctx.eventRecorder, {

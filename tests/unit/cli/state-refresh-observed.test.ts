@@ -220,6 +220,7 @@ function makeResource(overrides: Partial<ResourceState> = {}): ResourceState {
     ...(overrides.observedProperties && { observedProperties: overrides.observedProperties }),
     ...(overrides.attributes && { attributes: overrides.attributes }),
     ...(overrides.dependencies && { dependencies: overrides.dependencies }),
+    ...(overrides.unreadKeysAtCapture && { unreadKeysAtCapture: overrides.unreadKeysAtCapture }),
     // The key must be absent, not present-and-undefined: a real state file's JSON has no key.
     ...(overrides.observedBaselineRefused && {
       observedBaselineRefused: overrides.observedBaselineRefused,
@@ -1746,5 +1747,157 @@ describe('cdkd state refresh-observed — import-refused baselines (issue #2944)
       expect(error).toBeUndefined();
       expect(seenIds).toEqual([STACK_INSTANCE_ID]);
     });
+  });
+});
+
+describe('cdkd state refresh-observed — a declared property changed outside cdkd (issue #9580)', () => {
+  let exitSpy: ReturnType<typeof vi.spyOn>;
+  const TYPE = 'AWS::Events::ApiDestination';
+  const declared = {
+    ConnectionArn: 'arn:aws:events:us-east-1:111111111111:connection/c/1',
+    InvocationEndpoint: 'https://example.com/hook',
+    HttpMethod: 'POST',
+    InvocationRateLimitPerSecond: 5,
+  };
+
+  beforeEach(() => {
+    mockGetState.mockReset();
+    mockListStacks.mockReset();
+    mockVerifyBucketExists.mockReset().mockResolvedValue(undefined);
+    mockSaveState.mockReset().mockResolvedValue('"etag-2"');
+    mockAcquireLock.mockReset().mockResolvedValue(true);
+    mockReleaseLock.mockReset().mockResolvedValue(undefined);
+    mockRegistryGetProvider.mockReset();
+    mockRegistryShouldSkip.mockReset().mockReturnValue(false);
+    errorSpy.mockReset();
+    infoSpy.mockReset();
+    warnSpy.mockReset();
+    exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => {
+      throw new Error('__exit__');
+    }) as never);
+  });
+
+  afterEach(() => {
+    exitSpy.mockRestore();
+    vi.clearAllMocks();
+  });
+
+  async function refreshWith(
+    resource: ResourceState,
+    read: Record<string, unknown>
+  ): Promise<ResourceState | undefined> {
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Dest: resource }));
+    mockRegistryGetProvider.mockReturnValue({ readCurrentState: async () => read });
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const saved = mockSaveState.mock.calls[0]?.[2] as StackState;
+    return saved.resources['Dest'];
+  }
+
+  it('keeps the declared value in a first baseline, so drift still reports the change', async () => {
+    const saved = await refreshWith(
+      makeResource({ physicalId: 'dest', resourceType: TYPE, properties: declared }),
+      { ...declared, InvocationRateLimitPerSecond: 50, Name: 'dest' }
+    );
+    expect(saved?.observedProperties).toEqual({ ...declared, Name: 'dest' });
+  });
+
+  it('keeps the earlier baseline at a declared key, and takes AWS at an undeclared one', async () => {
+    const saved = await refreshWith(
+      makeResource({
+        physicalId: 'dest',
+        resourceType: TYPE,
+        properties: declared,
+        observedProperties: { ...declared, Name: 'dest', Description: 'before' },
+      }),
+      { ...declared, InvocationRateLimitPerSecond: 50, Name: 'dest', Description: 'after' }
+    );
+    expect(saved?.observedProperties).toEqual({ ...declared, Name: 'dest', Description: 'after' });
+  });
+
+  it('keeps a value drift --accept took, which AWS still holds', async () => {
+    const accepted = { ...declared, InvocationRateLimitPerSecond: 50, Name: 'dest' };
+    const saved = await refreshWith(
+      makeResource({
+        physicalId: 'dest',
+        resourceType: TYPE,
+        properties: declared,
+        observedProperties: accepted,
+      }),
+      accepted
+    );
+    expect(saved?.observedProperties).toEqual(accepted);
+  });
+
+  it('compares a declared key the earlier baseline lacks with the template', async () => {
+    const { InvocationRateLimitPerSecond: _unread, ...unread } = declared;
+    const saved = await refreshWith(
+      makeResource({
+        physicalId: 'dest',
+        resourceType: TYPE,
+        properties: declared,
+        observedProperties: { ...unread, Name: 'dest' },
+        unreadKeysAtCapture: ['InvocationRateLimitPerSecond'],
+      }),
+      { ...declared, InvocationRateLimitPerSecond: 50, Name: 'dest' }
+    );
+    expect(saved?.observedProperties).toEqual({ ...declared, Name: 'dest' });
+  });
+
+  it('keeps a removal drift --accept took at a declared key', async () => {
+    const { InvocationRateLimitPerSecond: _removed, ...accepted } = declared;
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Dest: makeResource({
+          physicalId: 'dest',
+          resourceType: TYPE,
+          properties: declared,
+          observedProperties: { ...accepted, Name: 'dest' },
+        }),
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ ...accepted, Name: 'dest' }),
+      getDriftReadbackKeys: () => Object.keys(declared),
+    });
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const saved = mockSaveState.mock.calls[0]?.[2] as StackState;
+    expect(saved.resources['Dest']?.observedProperties).toEqual({ ...accepted, Name: 'dest' });
+  });
+
+  it('takes an engine version AWS moved within the declared one', async () => {
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Db: makeResource({
+          physicalId: 'db',
+          resourceType: 'AWS::RDS::DBInstance',
+          properties: { Engine: 'postgres', EngineVersion: '15' },
+          observedProperties: { Engine: 'postgres', EngineVersion: '15.5' },
+        }),
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({ Engine: 'postgres', EngineVersion: '15.6' }),
+    });
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const saved = mockSaveState.mock.calls[0]?.[2] as StackState;
+    expect(saved.resources['Db']?.observedProperties).toEqual({
+      Engine: 'postgres',
+      EngineVersion: '15.6',
+    });
+  });
+
+  it('takes AWS whole when nothing declared differs', async () => {
+    const read = { ...declared, Name: 'dest' };
+    const saved = await refreshWith(
+      makeResource({ physicalId: 'dest', resourceType: TYPE, properties: declared }),
+      read
+    );
+    expect(saved?.observedProperties).toEqual(read);
   });
 });

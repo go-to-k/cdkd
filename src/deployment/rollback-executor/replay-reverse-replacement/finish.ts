@@ -8,7 +8,11 @@ import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
-import { stillNamingNewCopy } from '../delete-first-readers.js';
+import {
+  noteDeletedCopy,
+  stillNamingNewCopy,
+  warnReaderOfDeletedCopy,
+} from '../delete-first-readers.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
@@ -45,6 +49,7 @@ import { withRegeneratedVersions } from '../replay-props.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { markedReplayDelete, noteRecreatedRecord } from '../replay-delete-marks.js';
+import { noteOldCopyRecreated } from '../reversal-stamp.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import type { HeldCredentialReaders, SupersededResourceRecord } from '../../../types/state.js';
 import {
@@ -150,6 +155,7 @@ export async function finishReverseReplacement(
     noEchoValueMacs: _staleMacs,
     ccReadModelOmittedKeys: _staleReadModelKeys,
     ccUnsetKeysAtCapture: _staleUnsetKeys,
+    acceptedRemovedKeys: _staleAcceptedRemovals,
     unreadKeysAtCapture: _staleUnreadKeys,
     lateReadPathsUnsetAtCapture: _staleLateReadPaths,
     undeclaredWrittenKeys: _staleWrittenKeys,
@@ -315,6 +321,7 @@ export async function finishReverseReplacement(
   }
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   noteRecreatedRecord(ctx.deleteMarks, op.logicalId);
+  noteOldCopyRecreated(op);
   await afterOp?.(op.logicalId);
 
   const finish = async (): Promise<boolean> => {
@@ -396,11 +403,13 @@ export async function finishReverseReplacement(
           newDeleteGuardScope(deleteNewAfterRecreateRoute.provisionedBy)
         );
         ctx.deleteMarks?.settle(op.logicalId);
+        noteDeletedCopy(stateResources, op.logicalId, 'after');
         // A recorded superseded row settles below with a save that carries this; otherwise save it.
         if (!recordSuperseded) await afterOp?.(op.logicalId);
       } catch (deleteError) {
         const goneCause = oldCopyGoneCause(deleteError, op.resourceType);
         if (goneCause !== undefined) {
+          noteDeletedCopy(stateResources, op.logicalId, 'gone');
           logger.warn(
             mask(
               safeMsg`  ⚠ Rollback: the new ${shownLogicalId(op.logicalId)} ` +
@@ -547,6 +556,18 @@ export async function finishReverseReplacement(
             gone = true;
           } else {
             gone = await finish();
+            // A reader whose revert needed the re-create ran between the two steps.
+            if (gone) {
+              const readers = s.readersOnNewCopy?.(true);
+              const lost = new Set(readers?.settledLost ?? []);
+              for (const id of stillNamingNewCopy(s, [...(readers?.blocking ?? []), ...lost])) {
+                if (
+                  warnReaderOfDeletedCopy(id, stateResources, logger, ctx, stackName, lost.has(id))
+                ) {
+                  result.warnings++;
+                }
+              }
+            }
           }
         } catch (finishError) {
           logger.warn(

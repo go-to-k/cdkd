@@ -17,6 +17,17 @@ and `--revert` restores it.
 - An SQS queue (`VisibilityTimeout` 60), a log group (7-day retention) and a
   managed policy with one narrow statement.
 - A nested stack holding a queue (`VisibilityTimeout` 45).
+- An HTTP API stage and a log anomaly detector that name the log group by its
+  `Arn` ([#9551](https://github.com/go-to-k/cdkd/issues/9551)), a file
+  system that declares its backups off
+  ([#9554](https://github.com/go-to-k/cdkd/issues/9554)), and a VPN connection
+  with tunnel options
+  ([#9555](https://github.com/go-to-k/cdkd/issues/9555)). Nothing changes
+  them, so any drift on one fails step 4.
+- A tagged user pool and a tagged CodeBuild project
+  ([#9552](https://github.com/go-to-k/cdkd/issues/9552)); the project's
+  `EncryptionKey` must not drift either
+  ([#9561](https://github.com/go-to-k/cdkd/issues/9561)).
 
 ## Flow
 
@@ -30,7 +41,9 @@ and `--revert` restores it.
    (CloudFormation parity).
 6. `cdkd drift --revert --yes` restores the deployed values, and the next
    `cdkd drift` is clean.
-7. `cdkd destroy --force`; every resource, the state files and the
+7. `cdkd deploy -c tagged=changed` changes a setting and a tag of the pool and of
+   the project; CloudFormation's `aws:` tags stay on both.
+8. `cdkd destroy --force`; every resource, the state files and the
    CloudFormation stack are gone.
 
 ## Run

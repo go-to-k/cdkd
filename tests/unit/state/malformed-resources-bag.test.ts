@@ -271,6 +271,7 @@ const ROLLBACK_ORDER = [
   'replay.ts',
   'deferred-readers.ts',
   'preview.ts',
+  'preview-holds.ts',
 ] as const;
 function rollbackModules(): string[] {
   return readdirSync(join(repoRoot, ROLLBACK_DIR), { recursive: true, encoding: 'utf8' })
@@ -298,6 +299,7 @@ const DESTROY_RUNNER_ORDER = [
   'superseded-schedule.ts',
   'delete-dag.ts',
   'delete-resource.ts',
+  'delete-retry.ts',
   'protection-refusal-hint.ts',
   'state-and-receiver.ts',
   'ledger-only-creates.ts',

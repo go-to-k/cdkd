@@ -136,6 +136,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'copy',
     why: "The journaled rotation's recorded properties, on the kept row of a key no state save recorded.",
   },
+  'src/deployment/rollback-executor/listed-copy-readers.ts#stampedDeletedNewCopy': {
+    sites: 1,
+    kind: 'transient',
+    why: "A journaled op's new copy, compared against the listed copies' records for a warning, never saved.",
+  },
   'src/deployment/rollback-executor/plan/classify.ts#recreatedNewCopy': {
     sites: 1,
     kind: 'transient',
@@ -230,6 +235,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     sites: 1,
     kind: 'rename',
     why: '`cdkd refactor` / `state orphan` rename references in existing values.',
+  },
+  'src/state/nested-child-record.ts#unfinishedCreateRow': {
+    sites: 1,
+    kind: 'copy',
+    why: 'Only the record-only `creating` mark: no property is recorded until the create finishes.',
   },
   'src/state/nested-child-record.ts#withChildRecordChanged': {
     sites: 1,

@@ -69,6 +69,7 @@ import {
 } from '../../utils/pasteable-command.js';
 import type { StackState, SupersededResourceRecord } from '../../types/state.js';
 import { orphanableIds, supersededResourcesOf } from '../../deployment/superseded-resources.js';
+import { disownNestedCreates } from '../../deployment/unfinished-nested-creates.js';
 import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import type { RecordedSecretValues } from '../../deployment/secret-redaction.js';
 import { secretNamedRecordNeedles } from '../../deployment/secret-name-needles.js';
@@ -345,6 +346,13 @@ async function orphanCommand(pathArgs: string[], options: OrphanOptions): Promis
       await stateBackend.rotateCreateTokenNonce(
         stackInfo.stackName,
         targetRegion,
+        orphanLogicalIds
+      );
+      await disownNestedCreates(
+        stateBackend,
+        stackInfo.stackName,
+        targetRegion,
+        state,
         orphanLogicalIds
       );
       await stateBackend.saveState(stackInfo.stackName, targetRegion, rewriteResult.state, {

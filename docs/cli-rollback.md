@@ -89,10 +89,14 @@ Five of these rows have more to them:
 - **Created.** The delete follows the resource's `DeletionPolicy`, so a
   `Retain` resource stays in AWS. See
   [DeletionPolicy on a rolled-back CREATE](#deletionpolicy-on-a-rolled-back-create).
-- **Updated.** When the record now names another copy of the resource, because
-  a later failed deploy replaced it and that deploy's rollback kept the new
-  copy, the rollback refuses the update (`ROLLBACK_UPDATE_RECORD_ELSEWHERE`)
-  and stops there: nothing is changed, no older segment runs, the journal is
+- **Updated.** When the record now holds a copy a later failed deploy left,
+  because that deploy's rollback kept its new copy for a reader, the update is
+  skipped with a warning and the run goes on: that copy stays as the later
+  deploy made it, and `cdkd deploy` converges it. When the record names
+  another copy no newer segment marked as left (a journal an older cdkd wrote,
+  a record changed outside cdkd, or a copy an interrupted earlier run
+  re-created), the rollback refuses the
+  update (`ROLLBACK_UPDATE_RECORD_ELSEWHERE`) and stops there: nothing is changed, no older segment runs, the journal is
   kept and the run exits 2. `cdkd deploy` re-converges the stack and its
   success clears the journal; or re-run with `--orphan <id>` to leave that
   resource as it is (a nested stack's resource: re-deploy the top-level
@@ -130,7 +134,19 @@ In order, the command does the following:
 2. **Locks the stack** for the whole rollback. If a deploy holds the lock, the
    command fails with the usual lock error.
 3. **Prints the plan.** The journal holds one segment for each failed deploy
-   attempt. The plan has one block per segment, newest first.
+   attempt. The plan has one block per segment, newest first. A resource a
+   copy listed for the next deploy still uses shows as `keep`, the same
+   decision the rollback makes, until the rollback first writes to AWS.
+
+   Some rows the rollback decides only when it meets the resource: it reads
+   AWS first, or a write answered an id the plan cannot know (a re-created
+   resource's new id may be a listed copy's). Such a row says
+   `decided at run time` and shows the delete it sends if it does not keep it.
+   Every op after it, in older segments and in the nested stacks they revert,
+   is then shown as `decided at run time` with the most it may do (a delete,
+   a re-create and a delete, or a revert, which for a custom resource may
+   delete the id it moves off), and `May be REFUSED at run time` marks where
+   the newer-resource check may stop a segment.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after
    each operation and removes a segment from the journal once the segment

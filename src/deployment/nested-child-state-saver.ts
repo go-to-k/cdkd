@@ -12,6 +12,8 @@ export interface ChildStateSaver {
   save: () => Promise<void>;
   persisted: () => boolean;
   throwIfDeclined: () => void;
+  /** Another process took the record: nothing more is written for this child. */
+  declined: () => boolean;
   /** The first step is about to run: from here a failed save leaves AWS ahead of the state. */
   begin: () => void;
 }
@@ -40,6 +42,7 @@ export function childStateSaver(args: {
       started = true;
     },
     persisted: () => persisted,
+    declined: () => declined !== undefined,
     save: async () => {
       persisted = false;
       if (declined !== undefined) return;

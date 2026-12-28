@@ -19,10 +19,9 @@ const rec = (physicalId: string, properties: Record<string, unknown>): ResourceS
 function replayMoves(map: Map<string, ReadonlyMap<string, string>>): ReplayMoves {
   return {
     withMoves: (record) => withMovedDependencyValues(record, record.properties, map),
-    movedTo: (id) => [...map.values()].map((m) => m.get(id)).find((to) => to !== undefined),
-    isMoveTarget: (id) => [...map.values()].some((m) => [...m.values()].includes(id)),
     // A move of the op's own logical id stands for its re-create in this run.
     ownedTo: (logicalId, id) => map.get(logicalId)?.get(id),
+    recreatedFrom: (logicalId, from, copy) => map.get(logicalId)?.get(from) === copy,
   };
 }
 

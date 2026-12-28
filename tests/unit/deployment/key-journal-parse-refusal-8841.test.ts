@@ -7,6 +7,7 @@ import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
 import { revertNestedChildFromJournal } from '../../../src/deployment/nested-child-journal.js';
 import { dropFailedJournalEntry } from '../../../src/cli/commands/rollback-drop-failed.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 const REGION = 'us-east-1';
 const REMOVE = "Remove the stack's rollback-journal.json";
@@ -30,7 +31,7 @@ async function revertChild(state: object, body: string): Promise<Error & { code?
       stateBackend: {
         getState: async () => ({ state: structuredClone(state), etag: 'e' }),
         saveState,
-        loadRollbackJournal: parseFailure(body),
+        ...rollbackJournalFake({ loadRollbackJournal: parseFailure(body) }),
       },
       lockManager: { acquireLockWithRetry: async () => true, releaseLock: async () => {} },
       parentStackName: 'Parent',
@@ -75,7 +76,7 @@ describe('cdkd rollback --drop-failed over an unparseable journal', () => {
     const releaseLock = vi.fn(async () => {});
     const result = dropFailedJournalEntry({
       stateBackend: {
-        loadRollbackJournal: parseFailure(body),
+        ...rollbackJournalFake({ loadRollbackJournal: parseFailure(body) }),
         getState: state,
       } as never,
       lockManager: { acquireLockWithRetry: async () => true, releaseLock } as never,

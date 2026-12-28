@@ -17,6 +17,8 @@ import {
   STANDARD_USER_POOL_ATTRIBUTES,
   customAcrLevels,
 } from './shared.js';
+import { sendWithSystemTags } from '../../system-tags.js';
+import { sendWithOnePasswordValidity } from './password-validity-send.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import type { UpdateContext, ResourceUpdateResult } from '../../../types/resource.js';
@@ -35,9 +37,11 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   type UpdateUserPoolCommandInput,
+  UpdateUserPoolCommand,
   type LambdaConfigType,
   type VerifiedAttributeType,
   type UserPoolMfaType,
+  type UserPoolType,
   type AdminCreateUserConfigType,
   type AccountRecoverySettingType,
   type DeletionProtectionType,
@@ -51,7 +55,6 @@ import {
   type KeyConfigurationType,
   type IssuerConfigurationType,
   type DcrConfigurationType,
-  UpdateUserPoolCommand,
   type SchemaAttributeType,
   DescribeUserPoolCommand,
   UntagResourceCommand,
@@ -397,16 +400,18 @@ export async function update(
       ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
     };
 
+    const replacedByRevert = stateBorneDesired ? previousProperties : undefined;
+
     if (mfaFirstPrior) {
       await this.applyMfaConfig(physicalId, properties, mfaConfiguration, mfaOptions);
       try {
-        await this.getClient().send(new UpdateUserPoolCommand(updateParams));
+        await sendUserPoolUpdate.call(this, updateParams, replacedByRevert);
       } catch (updateError) {
         await this.restoreMfaConfig(physicalId, mfaFirstPrior);
         throw updateError;
       }
     } else {
-      await this.getClient().send(new UpdateUserPoolCommand(updateParams));
+      await sendUserPoolUpdate.call(this, updateParams, replacedByRevert);
     }
 
     await this.reconcileSchemaCustomAttributes(physicalId, schemaPlan.addedCustom);
@@ -482,6 +487,35 @@ export async function update(
         )
     );
   }
+}
+
+async function sendUserPoolUpdate(
+  this: CognitoUserPoolProvider,
+  params: UpdateUserPoolCommandInput,
+  replacedByRevert?: Record<string, unknown>
+): Promise<void> {
+  const readLive = async (): Promise<UserPoolType> => {
+    const command = new DescribeUserPoolCommand({ UserPoolId: params.UserPoolId });
+    return (await this.getClient().send(command)).UserPool ?? {};
+  };
+  if (replacedByRevert) {
+    await sendWithOnePasswordValidity(
+      params,
+      replacedByRevert,
+      (one) => sendUserPoolUpdate.call(this, one),
+      async () => (await readLive()).Policies
+    );
+    return;
+  }
+  await sendWithSystemTags(
+    async (system) => {
+      const UserPoolTags = { ...params.UserPoolTags, ...Object.fromEntries(system) };
+      await this.getClient().send(
+        new UpdateUserPoolCommand(system.length === 0 ? params : { ...params, UserPoolTags })
+      );
+    },
+    async () => Object.entries((await readLive()).UserPoolTags ?? {})
+  );
 }
 
 /** UpdateUserPool keeps omitted tags but CloudFormation removes them. Never untag `aws:` keys. */

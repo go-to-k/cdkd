@@ -103,6 +103,12 @@ Each resource ends in one of five ways, and the summary line counts them:
 | `N blocked` | Kept, not deleted | Kept |
 | `N errors` | May still exist | Kept |
 
+A delete AWS refuses for a reason that can pass, such as a dependency still
+being removed, is retried 3 times over about 35 seconds. A delete AWS throttles
+waits longer, up to 10 minutes in all, because AWS accepts only a few writes a second
+for some types, such as Route 53 records. Neither retry runs past
+`--resource-timeout`, and Ctrl-C ends the wait of a throttled one.
+
 When a delete fails, cdkd does not delete the resources that resource depends
 on, directly or through others. They are counted as `blocked`.
 CloudFormation's `DELETE_FAILED` keeps them too: the failed resource may still
