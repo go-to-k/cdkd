@@ -43,7 +43,7 @@
      RecheckHolder    a record of the stack, of any type, that took the copy's
                       physical id keeps it (replay-kept-release.ts
                       `heldElsewhere`, then superseded-resources.ts
-                      `supersededHolderOf` in finish.ts and replay-revert.ts):
+                      `supersededHolderOf` again in finish.ts):
                       the copy stays kept and listed, and the next deploy
                       drops its entry unsent.
      RecheckInterrupt the interrupt is read before each release, not once at

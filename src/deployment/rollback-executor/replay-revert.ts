@@ -100,7 +100,6 @@ import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergenc
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { noteDeletedCopy } from './delete-first-readers.js';
 import { maskedFailureText } from './failed-line.js';
-import { supersededHolderOf } from '../superseded-resources.js';
 import { noteNewCopyKept } from './reversal-stamp.js';
 
 /**
@@ -256,21 +255,10 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       )
     );
   }
-  /** A kept new copy's delete after the steps: a record that took its physical id keeps it. */
+  /** A kept new copy's delete after the steps; the release step checked its id's holders. */
   const releaseKeptNewCopy = async (): Promise<boolean> => {
     const entry = { logicalId: op.logicalId, supersededAt: 0, state: current };
     const shown = mask(String(displayPhysicalId(current.resourceType, current.physicalId)));
-    if (supersededHolderOf(entry, stateResources) !== undefined) {
-      logger.warn(
-        safeMsg`  Rollback: not deleting the new ${shownLogicalId(op.logicalId)} (${shown}): a record of this stack now holds its ` +
-          safeMsg`physical id. Check it with ${cdkdRemedy('cdkd drift')}.`
-      );
-      result.warnings++;
-      // The record holds it now: the entry would only be dropped unsent by the next deploy.
-      s.movedIdCleanups?.onSupersededSettled?.(entry);
-      await afterOp?.(op.logicalId);
-      return false;
-    }
     try {
       await deleteNewCopy(false);
     } catch (error) {
