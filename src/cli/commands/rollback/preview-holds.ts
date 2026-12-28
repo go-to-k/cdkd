@@ -20,6 +20,10 @@ import {
   type UnrestoredKind,
 } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { listedCopyReaders } from '../../../deployment/rollback-executor/listed-copy-readers.js';
+import {
+  dropHeldSuperseded,
+  supersededResourcesOf,
+} from '../../../deployment/superseded-resources.js';
 import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
 import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
 
@@ -60,6 +64,15 @@ export function predictHolds(args: {
   // The records as the run leaves them step by step: a restore takes the old record back, a
   // created resource's delete drops it, and a kept copy stays.
   const view: Record<string, ResourceState> = { ...args.view };
+  // Every step save of the run drops a listed copy a live record of its type holds again
+  // (superseded-resources.ts `supersededAfterRollback`). Within a segment the held copy reads
+  // nothing anyway (`listedCopyReaders`); dropping it here keeps it gone for older segments.
+  const dropHeld = (): void => {
+    const host = { supersededResources: [...listed] };
+    dropHeldSuperseded(host, view);
+    listed.splice(0, listed.length, ...supersededResourcesOf(host));
+  };
+  dropHeld();
   const ops = plan.map((item) => item.op);
   const restored = restoredRecordsOf(ops);
   const blockers = deleteFirstBlockers(ops, args.failedOps);

@@ -16,6 +16,7 @@ import {
 import type { RevisionMoves } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { planRollback } from '../../../src/deployment/rollback-executor/plan.js';
 import { predictHolds } from '../../../src/cli/commands/rollback/preview-holds.js';
+import { dropHeldSuperseded, supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::SNS::Topic';
@@ -116,12 +117,29 @@ async function run(
   } as unknown as RollbackExecutorContext;
   const moves: RevisionMoves = new Map();
   const records = structuredClone(state);
+  // As `cdkd rollback` does before its first segment (`recordsToReplay`).
+  const startHost = { supersededResources: [...rows] };
+  dropHeldSuperseded(startHost, records);
+  rows.splice(0, rows.length, ...supersededResourcesOf(startHost));
   // Newest first, one shared state, moves and listed copies, as `cdkd rollback` replays them.
   for (const operations of [...segments].reverse()) {
     await replayRollback(operations, records, 'S', ctx, {
       revisionMoves: moves,
       listedCopies: () => rows,
       onSuperseded: (entry: SupersededResourceRecord) => rows.push(entry),
+      onSupersededSettled: (entry: SupersededResourceRecord) => {
+        const at = rows.findIndex(
+          (row) => row.logicalId === entry.logicalId && row.state.physicalId === entry.state.physicalId
+        );
+        if (at >= 0) rows.splice(at, 1);
+        return at >= 0;
+      },
+      // As `cdkd rollback`'s step save does (`supersededAfterRollback`).
+      afterOp: () => {
+        const host = { supersededResources: [...rows] };
+        dropHeldSuperseded(host, records);
+        rows.splice(0, rows.length, ...supersededResourcesOf(host));
+      },
     } as never);
   }
   return deleted;
@@ -659,6 +677,37 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const cr = { ...op('Z', 'UPDATE', 'z', { previousState: { ...record('z', [], 'old'), resourceType: 'Custom::Z' } }), resourceType: 'Custom::Z' } as CompletedOperation;
     const shown = await plan([[cr], [runtimeR]], { R: record('r'), Z: { ...record('z'), resourceType: 'Custom::Z' } }, [listedRow('Q', record('q-old', ['R']))]);
     expect(shown).toMatch(/decided at run time\) Z\b[^\n]*delete a physical id it moves off/);
+  });
+
+  it('a listed copy a step save drops once a record holds it again reads nothing later', async () => {
+    // Newer: Q's reversal puts its old copy back, so the step save drops Q's listed row.
+    const newer = [op('Q', 'UPDATE', 'q', { previousState: record('q-old', [], 'old'), wasReplaced: true })];
+    // Older: Q's CREATE of that copy deletes it, then R's delete-first reversal meets no reader.
+    const older = [
+      op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
+      op('Q', 'CREATE', 'q-old'),
+    ];
+    const state = { R: record('r'), Q: record('q') };
+    const listed = [listedRow('Q', record('q-old', ['R']))];
+    const shown = await plan([older, newer], state, listed);
+    const deleted = await run([older, newer], state, listed);
+    expect(deleted).toContain('r');
+    expect(planDeletes(shown, 'R')).toBe(true);
+    expect(shown).not.toMatch(/keep +R\b/);
+  });
+
+  it('a listed copy a record holds at the start is dropped, so it reads nothing once that record goes', async () => {
+    // Newer: Q's CREATE deletes the copy; older: R's delete-first reversal.
+    const ops = [
+      [op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true })],
+      [op('Q', 'CREATE', 'q-old')],
+    ];
+    const state = { R: record('r'), Q: record('q-old') };
+    const listed = [listedRow('Q', record('q-old', ['R']))];
+    const shown = await plan(ops, state, listed);
+    const deleted = await run(ops, state, listed);
+    expect(deleted).toContain('r');
+    expect(planDeletes(shown, 'R')).toBe(true);
   });
 
   it('with no reader both reverse and delete the new copy', async () => {
