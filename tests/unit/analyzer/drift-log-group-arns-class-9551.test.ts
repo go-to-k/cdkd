@@ -24,11 +24,14 @@ function stringLeaves(tree: unknown, path: string[] = []): string[][] {
 function takesLogGroupArn(type: string, path: readonly string[]): boolean {
   const leaf = path.filter((segment) => segment !== '*').at(-1) ?? '';
   return (
-    /LogGroup(Arn|Identifier)|LogDestination(Configs|s)?$/.test(leaf) ||
-    path.join('.').endsWith('LogConfiguration.Destination') ||
+    /LogGroup(Arn|Identifier)|LogDestination(Configs|s)?$|^AuditDestinationARN$/.test(leaf) ||
+    /LogConfiguration\.Destination$|^EventTargets\.\*\.Arn$/.test(path.join('.')) ||
     (/Destination(Resource)?Arn$/.test(leaf) && `${type}.${path.join('.')}`.includes('Log'))
   );
 }
+
+/** Types that take one but have no registry schema in the generated table. */
+const NO_SCHEMA = ['AWS::FSx::FileSystem LustreConfiguration.LogConfiguration.Destination'];
 
 const nest = (path: readonly string[], value: unknown): Bag =>
   path.reduceRight<unknown>(
@@ -61,6 +64,10 @@ describe('a log group ARN with and without its closing `:*`', () => {
         .map((path) => `${type} ${path.join('.')}`)
     );
     expect(population.length).toBeGreaterThan(30);
+    for (const path of NO_SCHEMA) {
+      expect(PROPERTY_SCALAR_TYPES.has(path.split(' ')[0]!), path).toBe(false);
+      population.push(path);
+    }
     expect(rows.map(({ type, path }) => `${type} ${path.join('.')}`).sort()).toEqual(
       population.sort()
     );

@@ -52,6 +52,7 @@ export const LOG_GROUP_ARN_PATHS: Readonly<Record<string, readonly (readonly str
     ['LogConfiguration', 'CloudWatchLogsConfiguration', 'LogGroupArn'],
   ],
   'AWS::FSx::FileCache': [['LustreConfiguration', 'LogConfiguration', 'Destination']],
+  'AWS::FSx::FileSystem': [['LustreConfiguration', 'LogConfiguration', 'Destination']],
   'AWS::GameLift::ContainerFleet': [
     ['LogConfiguration', 'LogDestination'],
     ['LogConfiguration', 'LogGroupArn'],
@@ -96,6 +97,7 @@ export const LOG_GROUP_ARN_PATHS: Readonly<Record<string, readonly (readonly str
     ['LoggingConfiguration', 'WebserverLogs', 'CloudWatchLogGroupArn'],
     ['LoggingConfiguration', 'WorkerLogs', 'CloudWatchLogGroupArn'],
   ],
+  'AWS::MediaLive::EventBridgeRuleTemplate': [['EventTargets', '*', 'Arn']],
   'AWS::Pipes::Pipe': [['LogConfiguration', 'CloudwatchLogsLogDestination', 'LogGroupArn']],
   'AWS::Route53::HostedZone': [['QueryLoggingConfig', 'CloudWatchLogsLogGroupArn']],
   'AWS::Route53::QueryLoggingConfig': [['CloudWatchLogsLogGroupArn']],
@@ -103,6 +105,8 @@ export const LOG_GROUP_ARN_PATHS: Readonly<Record<string, readonly (readonly str
   'AWS::SMSVOICE::ConfigurationSet': [
     ['EventDestinations', '*', 'CloudWatchLogsDestination', 'LogGroupArn'],
   ],
+  'AWS::StorageGateway::NFSFileShare': [['AuditDestinationARN']],
+  'AWS::StorageGateway::SMBFileShare': [['AuditDestinationARN']],
   'AWS::StepFunctions::StateMachine': [
     ['LoggingConfiguration', 'Destinations', '*', 'CloudWatchLogsLogGroup', 'LogGroupArn'],
   ],
