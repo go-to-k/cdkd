@@ -102,6 +102,17 @@ def handler(event, context):
       },
     });
 
+    // One per route, as HttpLambdaIntegration makes them. Lambda takes one policy change of a
+    // function at a time, whichever way the function is named.
+    for (let i = 0; i < 29; i++) {
+      new lambda.CfnPermission(this, `RoutePermission${i}`, {
+        action: 'lambda:InvokeFunction',
+        functionName: i % 2 === 0 ? fn.functionName : fn.functionArn,
+        principal: 'apigateway.amazonaws.com',
+        sourceArn: `arn:aws:execute-api:${this.region}:${this.account}:${httpApi.ref}/*/*/route-${i}`,
+      });
+    }
+
     const authorizer = new apigatewayv2.CfnAuthorizer(this, 'JwtAuthorizer', {
       apiId: httpApi.ref,
       authorizerType: 'JWT',

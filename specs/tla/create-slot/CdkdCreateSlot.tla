@@ -7,9 +7,10 @@
    Cited files:
      src/provisioning/cloud-control/create-slot.ts
      src/provisioning/cloud-control/create.ts
+     src/provisioning/keyed-line.ts
 
-   Slot is withCreateSlot's in-process line, Lists the read of what is still
-   creating before the send. A create leaves the line when cdkd stops
+   Slot is withCreateSlot's in-process line (keyed-line.ts#KeyedLine),
+   Lists the read of what is still creating before the send. A create leaves the line when cdkd stops
    watching it or its resource deadline passes (without a deadline, as in a
    rollback, a fixed time after the send), which can be before AWS is done
    with it (Abandon), so the line alone is not enough. Other is a cluster
