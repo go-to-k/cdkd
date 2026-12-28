@@ -38,6 +38,7 @@ nothing. When you do pass `--resource` for one, use this form:
 | `AWS::SecretsManager::SecretTargetAttachment` (on [AWS Emulator](aws-emulator.md#a-secret-attachment-adds-no-host-or-port) only) | The secret's ARN or name; the secret must already hold the declared target's connection keys. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
 | `AWS::SecretsManager::ResourcePolicy`, `AWS::SecretsManager::RotationSchedule` (on [AWS Emulator](aws-emulator.md#a-secret-does-not-rotate-or-has-no-resource-policy) only) | The secret's ARN or name; the secret must already hold a resource policy, or have rotation turned on, respectively. On real AWS, use the [Cloud Control API fallback](#cloud-control-api-fallback). |
 | `AWS::SSM::Parameter` | The parameter name only. |
+| `AWS::CodeCommit::Repository` | The repository name, or its id (a UUID, which is CloudFormation's id for it). |
 | `AWS::EC2::EIP` | An `eipalloc-...` allocation id, a public IP, or `<publicIp>\|<allocationId>`. |
 | `AWS::EC2::InternetGateway` | The `igw-...` id. |
 | `AWS::EC2::RouteTable` | The `rtb-...` id. |
@@ -228,6 +229,8 @@ and the rule id as the `Id` attribute. You cannot pass that stored form to
 | `AWS::EC2::SubnetRouteTableAssociation` | The `rtbassoc-...` association id. |
 | `AWS::EC2::SubnetNetworkAclAssociation` | The `aclassoc-...` association id. |
 | `AWS::EC2::VPCGatewayAttachment` | `<gatewayId>\|<vpcId>` (an `igw-...` or `vgw-...` gateway), or CloudFormation's `IGW\|<vpcId>` / `VGW\|<vpcId>`. |
+| `AWS::EMR::InstanceFleetConfig` | The `if-...` fleet id. |
+| `AWS::EMR::InstanceGroupConfig` | The `ig-...` group id. |
 | `AWS::BedrockAgentCore::Runtime` | The runtime ARN. |
 | `AWS::BedrockAgentCore::Evaluator` | The evaluator ARN or bare id. |
 | `AWS::Lambda::MicrovmImage` | The image ARN. |
@@ -249,6 +252,9 @@ These types take the plain physical id: `AWS::SNS::Subscription`,
   `VGW|<vpcId>`, cdkd takes the gateway from the template's
   `InternetGatewayId` / `VpnGatewayId`, or else from the one gateway of that
   kind attached to that VPC.
+- **`AWS::EMR::InstanceFleetConfig`** and **`AWS::EMR::InstanceGroupConfig`**:
+  cdkd looks the id up in the cluster the template names (`ClusterId`,
+  `JobFlowId`), so import the cluster in the same run.
 - **`AWS::BedrockAgentCore::Evaluator`**: cdkd turns a bare id into the ARN
   with `GetEvaluator`.
 - **`AWS::Lambda::MicrovmImage`**: a bare name is rejected.

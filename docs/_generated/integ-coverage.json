@@ -1767,7 +1767,8 @@
         "cc-required-name-generation",
         "cc-to-sdk-reroute-common-types-10",
         "cc-write-only-reapplied-inputs",
-        "codecommit"
+        "codecommit",
+        "migrate-from-cfn"
       ],
       "signals": {
         "cc-required-name-generation": [
@@ -1780,6 +1781,9 @@
           "literal"
         ],
         "codecommit": [
+          "literal"
+        ],
+        "migrate-from-cfn": [
           "literal"
         ]
       }

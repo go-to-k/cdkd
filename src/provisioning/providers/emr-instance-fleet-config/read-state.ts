@@ -4,7 +4,12 @@ import {
   ListInstanceFleetsCommand,
   type InstanceFleet,
 } from '@aws-sdk/client-emr';
-import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../../types/resource.js';
+import {
+  RESOURCE_NOT_FOUND,
+  type ResourceImportInput,
+  type ResourceImportResult,
+  type ResourceNotFound,
+} from '../../../types/resource.js';
 import { fleetSubSpecsOf } from '../emr-cluster/readback.js';
 
 const CLUSTER_ID = /^j-[A-Z0-9]+$/;
@@ -54,4 +59,20 @@ export async function readCurrentState(
     out['ResizeSpecifications'] = sub['ResizeSpecifications'];
   }
   return out;
+}
+
+export async function importImpl(
+  this: EMRInstanceFleetConfigProvider,
+  input: ResourceImportInput
+): Promise<ResourceImportResult | null> {
+  const id = input.knownPhysicalId;
+  if (!id) return null;
+  const live = await this.readCurrentState(
+    id,
+    input.logicalId,
+    input.resourceType,
+    input.properties
+  );
+  if (live === undefined || live === RESOURCE_NOT_FOUND) return null;
+  return { physicalId: id, attributes: { Id: id, InstanceFleetId: id } };
 }

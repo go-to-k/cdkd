@@ -7,6 +7,8 @@ import { maskerOrIdentity, type MaskerFn } from '../masked-retry-logger.js';
 import { withoutServerErrorRetries } from './ambiguous-create.js';
 import type {
   CreateContext,
+  ResourceImportInput,
+  ResourceImportResult,
   ResourceProvider,
   ResourceCreateResult,
   ResourceNotFound,
@@ -31,7 +33,7 @@ import {
 } from './emr-instance-fleet-config/create.js';
 import { update } from './emr-instance-fleet-config/update.js';
 import { deleteImpl } from './emr-instance-fleet-config/delete.js';
-import { readCurrentState } from './emr-instance-fleet-config/read-state.js';
+import { importImpl, readCurrentState } from './emr-instance-fleet-config/read-state.js';
 import {
   targetCapacities,
   waitForFleetReady,
@@ -239,6 +241,10 @@ export class EMRInstanceFleetConfigProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readCurrentState.call(this, physicalId, logicalId, resourceType, properties);
+  }
+
+  import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
+    return importImpl.call(this, input);
   }
 
   getDriftReadbackKeys(resourceType: string): readonly string[] {

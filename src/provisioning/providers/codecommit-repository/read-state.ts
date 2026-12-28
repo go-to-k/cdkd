@@ -3,12 +3,13 @@ import type { ReadCurrentStateContext } from '../../../types/resource.js';
 import {
   GetRepositoryCommand,
   GetRepositoryTriggersCommand,
+  ListRepositoriesCommand,
   ListTagsForResourceCommand,
   RepositoryDoesNotExistException,
   type RepositoryMetadata,
 } from '@aws-sdk/client-codecommit';
 import type { CodeCommitRepositoryProvider } from '../codecommit-repository-provider.js';
-import { normalizeAwsTagsToCfn, resolveExplicitPhysicalId } from '../../import-helpers.js';
+import { normalizeAwsTagsToCfn, readNameProperty } from '../../import-helpers.js';
 import type {
   ResourceImportInput,
   ResourceImportResult,
@@ -77,25 +78,65 @@ export async function readCurrentState(
   };
 }
 
+const REPOSITORY_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 export async function importImpl(
   this: CodeCommitRepositoryProvider,
   input: ResourceImportInput
 ): Promise<ResourceImportResult | null> {
-  const explicit = resolveExplicitPhysicalId(input, 'RepositoryName');
-  if (explicit) {
-    try {
-      const resp = await this.getClient().send(
-        new GetRepositoryCommand({ repositoryName: explicit })
-      );
-      return resp.repositoryMetadata?.repositoryName
-        ? { physicalId: explicit, attributes: this.toAttributes(resp.repositoryMetadata) }
-        : null;
-    } catch (err) {
-      if (err instanceof RepositoryDoesNotExistException) return null;
-      throw err;
-    }
+  const known = input.knownPhysicalId || undefined;
+  const templateName = readNameProperty(input, 'RepositoryName');
+  // CloudFormation's physical id is the repository id, and another repository can hold the name.
+  if (known !== undefined && input.knownPhysicalIdFromCloudFormation === true) {
+    return importByRepositoryId.call(this, known, templateName);
   }
+  const name = known ?? templateName;
+  if (name === undefined) return null;
+  const metadata = await repositoryNamed.call(this, name);
+  if (metadata?.repositoryName) {
+    return { physicalId: name, attributes: this.toAttributes(metadata) };
+  }
+  return known !== undefined && REPOSITORY_ID.test(known)
+    ? importByRepositoryId.call(this, known, templateName)
+    : null;
+}
 
+async function repositoryNamed(
+  this: CodeCommitRepositoryProvider,
+  repositoryName: string
+): Promise<RepositoryMetadata | undefined> {
+  try {
+    const resp = await this.getClient().send(new GetRepositoryCommand({ repositoryName }));
+    return resp.repositoryMetadata;
+  } catch (err) {
+    if (err instanceof RepositoryDoesNotExistException) return undefined;
+    throw err;
+  }
+}
+
+/** CodeCommit has no read by id, so the template's name is tried before listing every repository. */
+async function importByRepositoryId(
+  this: CodeCommitRepositoryProvider,
+  repositoryId: string,
+  templateName: string | undefined
+): Promise<ResourceImportResult | null> {
+  const adopt = async (name: string): Promise<ResourceImportResult | null> => {
+    const metadata = await repositoryNamed.call(this, name);
+    return metadata?.repositoryId === repositoryId && metadata.repositoryName
+      ? { physicalId: metadata.repositoryName, attributes: this.toAttributes(metadata) }
+      : null;
+  };
+  const named = templateName === undefined ? null : await adopt(templateName);
+  if (named) return named;
+  let nextToken: string | undefined;
+  do {
+    const page = await this.getClient().send(
+      new ListRepositoriesCommand(nextToken === undefined ? {} : { nextToken })
+    );
+    const match = page.repositories?.find((r) => r.repositoryId === repositoryId);
+    if (match?.repositoryName) return adopt(match.repositoryName);
+    nextToken = page.nextToken;
+  } while (nextToken);
   return null;
 }
 

@@ -2,6 +2,7 @@ import * as cdk from 'aws-cdk-lib';
 import * as appconfig from 'aws-cdk-lib/aws-appconfig';
 import * as apigwv2 from 'aws-cdk-lib/aws-apigatewayv2';
 import * as apigwv2Integ from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as codecommit from 'aws-cdk-lib/aws-codecommit';
 import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import * as ecr from 'aws-cdk-lib/aws-ecr';
 import * as events from 'aws-cdk-lib/aws-events';
@@ -18,6 +19,7 @@ import { Construct } from 'constructs';
 // covers: AWS::AppConfig::Environment
 // covers: AWS::ApplicationAutoScaling::ScalableTarget
 // covers: AWS::ApplicationAutoScaling::ScalingPolicy
+// covers: AWS::CodeCommit::Repository
 // covers: AWS::Events::EventBus
 // covers: AWS::Events::Rule
 // covers: AWS::IAM::Policy
@@ -145,7 +147,7 @@ export class MigrateSmallStack extends cdk.Stack {
       })
     );
 
-    // Three types whose CloudFormation physical id is not the id a plain lookup takes.
+    // Types whose CloudFormation physical id is not the id a plain lookup takes.
     const bus = new events.EventBus(this, 'OrderBus');
     new events.Rule(this, 'OrderRule', {
       eventBus: bus,
@@ -170,6 +172,11 @@ export class MigrateSmallStack extends cdk.Stack {
     new kinesis.CfnStreamConsumer(this, 'OrderConsumer', {
       consumerName: 'orders',
       streamArn: stream.streamArn,
+    });
+    new codecommit.Repository(this, 'NamedRepo', { repositoryName: 'cdkd-migrate-named' });
+    // Its name is not known until the queue is imported, so only the repository id finds it.
+    new codecommit.Repository(this, 'DerivedRepo', {
+      repositoryName: cdk.Fn.join('-', ['repo', exampleQueue.queueName]),
     });
   }
 }

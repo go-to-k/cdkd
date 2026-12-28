@@ -729,6 +729,7 @@ of the same name.
 | EC2 | `AWS::EC2::NetworkAclEntry`, `AWS::EC2::Route`, `AWS::EC2::SecurityGroupIngress`, `AWS::EC2::SubnetNetworkAclAssociation`, `AWS::EC2::SubnetRouteTableAssociation`, `AWS::EC2::TransitGatewayMeteringPolicy`, `AWS::EC2::VPCGatewayAttachment`, `AWS::EC2::VPNGatewayRoutePropagation` |
 | EFS | `AWS::EFS::MountTarget` |
 | ELB v2 | `AWS::ElasticLoadBalancingV2::Listener`, `AWS::ElasticLoadBalancingV2::ListenerCertificate` |
+| EMR | `AWS::EMR::InstanceFleetConfig`, `AWS::EMR::InstanceGroupConfig` |
 | EventBridge Scheduler | `AWS::Scheduler::Schedule` |
 | IAM | `AWS::IAM::AccessKey`, `AWS::IAM::Policy`, `AWS::IAM::UserToGroupAddition` |
 | Lake Formation | `AWS::LakeFormation::DataLakeSettings` |
@@ -745,7 +746,6 @@ The plan reports these types as `unsupported` and skips them.
 | Resource type | Why |
 | --- | --- |
 | `AWS::CloudFormation::Stack` | A plain import cannot adopt a nested stack. Use `--migrate-from-cloudformation`, which walks the tree. |
-| `AWS::EMR::InstanceGroupConfig`, `AWS::EMR::InstanceFleetConfig` | Each is part of a cluster and has no name of its own. |
 
 ## Related
 

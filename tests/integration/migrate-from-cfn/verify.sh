@@ -365,6 +365,7 @@ assert_cfn_id_forms_migrated() {
   POLICY_ID="$(recorded_id AWS::ApplicationAutoScaling::ScalingPolicy)"
   CONSUMER_ARN="$(recorded_id AWS::Kinesis::StreamConsumer)"
   MIGRATED_BUS="$(recorded_id AWS::Events::EventBus)"
+  MIGRATED_REPOS="$(jq -r '.state.resources[] | select(.resourceType == "AWS::CodeCommit::Repository") | .physicalId' <<<"${state}")"
   if [[ "${CFN_RULE_ID}" != *"|"* || "${CFN_POLICY_ID}" != arn:* || "${CFN_CONSUMER_ID}" != arn:* ||
     "${RULE_ARN}" != arn:*":rule/${CFN_RULE_ID/|//}" ||
     "${POLICY_ID}" != "${CFN_POLICY_ID}|dynamodb:table:ReadCapacityUnits" ||
@@ -377,7 +378,20 @@ assert_cfn_id_forms_migrated() {
   aws events describe-rule --region "${REGION}" --name "${RULE_ARN##*/}" \
     --event-bus-name "${MIGRATED_BUS##*/}" >/dev/null
   aws kinesis describe-stream-consumer --region "${REGION}" --consumer-arn "${CONSUMER_ARN}" >/dev/null
-  echo "  ok: the rule, the scaling policy and the stream consumer are recorded"
+  local repo id ids=""
+  for repo in ${MIGRATED_REPOS}; do
+    id="$(aws codecommit get-repository --region "${REGION}" --repository-name "${repo}" \
+      --query repositoryMetadata.repositoryId --output text)" || return 1
+    ids="${ids}${id}"$'\n'
+  done
+  ids="$(sed '/^$/d' <<<"${ids}" | sort)"
+  if [[ "$(grep -cE '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' <<<"${CFN_REPO_IDS}")" != 2 ||
+    "${ids}" != "${CFN_REPO_IDS}" ]]; then
+    echo "ASSERTION FAILED: [${stack}] recorded repositories '${MIGRATED_REPOS}' have ids '${ids}'," >&2
+    echo "  CloudFormation had: '${CFN_REPO_IDS}'" >&2
+    exit 1
+  fi
+  echo "  ok: the rule, the scaling policy, the stream consumer and the repositories are recorded"
 }
 
 assert_cfn_id_forms_gone() {
@@ -386,6 +400,11 @@ assert_cfn_id_forms_gone() {
     --event-bus-name "${MIGRATED_BUS##*/}"
   assert_gone "stream consumer ${CONSUMER_ARN} outlived the destroy" \
     aws kinesis describe-stream-consumer --region "${REGION}" --consumer-arn "${CONSUMER_ARN}"
+  local repo
+  for repo in ${MIGRATED_REPOS}; do
+    assert_gone "repository ${repo} outlived the destroy" \
+      aws codecommit get-repository --region "${REGION}" --repository-name "${repo}"
+  done
   local left arn="${POLICY_ID%|*}"
   left="$(aws application-autoscaling describe-scaling-policies --region "${REGION}" \
     --service-namespace dynamodb \
@@ -394,7 +413,7 @@ assert_cfn_id_forms_gone() {
     echo "FAIL: scaling policy ${arn} outlived the destroy (count: ${left})" >&2
     exit 1
   fi
-  echo "  ok: the rule, the scaling policy and the stream consumer are deleted"
+  echo "  ok: the rule, the scaling policy, the stream consumer and the repositories are deleted"
 }
 
 run_one() {
@@ -452,6 +471,9 @@ run_one() {
     CFN_RULE_ID="$(cfn_physical_id "${stack}" AWS::Events::Rule)"
     CFN_POLICY_ID="$(cfn_physical_id "${stack}" AWS::ApplicationAutoScaling::ScalingPolicy)"
     CFN_CONSUMER_ID="$(cfn_physical_id "${stack}" AWS::Kinesis::StreamConsumer)"
+    CFN_REPO_IDS="$(aws cloudformation describe-stack-resources --stack-name "${stack}" --region "${REGION}" \
+      --query "StackResources[?ResourceType=='AWS::CodeCommit::Repository'].PhysicalResourceId" \
+      --output text | tr '\t' '\n' | sort)" || return 1
   fi
 
   log "[${stack}] cdkd import --migrate-from-cloudformation"
