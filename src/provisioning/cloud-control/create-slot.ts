@@ -7,24 +7,15 @@ import {
   throwIfDeadlineExpired,
   whileEnclosingDeadlinesPaused,
 } from '../../deployment/resource-deadline.js';
-import {
-  getPriorAttempts,
-  markRefusedBeforeApplying,
-} from '../../deployment/prior-attempt-scope.js';
-import { hasUnansweredCreate } from '../../deployment/create-token-scope.js';
-import { markNonRetryable } from '../../deployment/retryable-errors/marks.js';
+import { getPriorAttempts } from '../../deployment/prior-attempt-scope.js';
 import { isAmbiguousOutcomeError } from '../../deployment/retryable-errors/transient.js';
 import { injectiveKey } from '../../state/record-keys.js';
 import { describeAwsFailure } from '../../utils/aws-failure-text.js';
 import { safeMsg } from '../../utils/display-safe.js';
-import { deployStopCause } from '../deferred-readiness.js';
-import {
-  InterruptedWaitError,
-  type InterruptWatch,
-  startInterruptWatch,
-} from '../interrupt-watch.js';
+import { type InterruptWatch, startInterruptWatch } from '../interrupt-watch.js';
 import { KeyedLine, untilSettled } from '../keyed-line.js';
 import { ccPollCapMs } from '../slow-cc-operation-timeouts.js';
+import { createStopCheck, mayHaveLanded, unsent } from '../unsent-create.js';
 import { withReadDeadline } from './companion-read-deadline.js';
 import { handlerVerdict, regionOrUndefined } from './handler-settle.js';
 
@@ -125,15 +116,6 @@ export async function withCreateSlot<T>(
   }
 }
 
-function mayHaveLanded(logicalId: string): boolean {
-  return getPriorAttempts(logicalId)?.possiblyLanded() === true || hasUnansweredCreate(logicalId);
-}
-
-/** After an earlier attempt that may have landed, the failure must still be journaled. */
-function unsent(logicalId: string, error: Error): Error {
-  return markNonRetryable(mayHaveLanded(logicalId) ? error : markRefusedBeforeApplying(error));
-}
-
 /** Keyed by type and region: when this process last sent a create. */
 const lastSent = new Map<string, number>();
 
@@ -184,14 +166,7 @@ async function withCreateInterval<T>(
 }
 
 function stopCheck(logicalId: string, resourceType: string, watch: InterruptWatch): () => void {
-  return () => {
-    const cause = watch.isInterrupted() ? 'user' : deployStopCause(logicalId, resourceType);
-    if (cause === undefined) return;
-    // This rejection can surface before the failure that caused it. As an InterruptedWaitError it
-    // would then make the stack skip its rollback.
-    const stop = new InterruptedWaitError(waitingTo(logicalId, resourceType), cause);
-    throw unsent(logicalId, cause === 'user' ? stop : new Error(stop.message));
-  };
+  return createStopCheck(logicalId, resourceType, waitingTo(logicalId, resourceType), watch);
 }
 
 function waitingTo(logicalId: string, resourceType: string): string {

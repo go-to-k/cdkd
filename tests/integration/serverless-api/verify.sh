@@ -53,12 +53,12 @@ cleanup() {
     fi
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
   fi
+  [ -z "${LOG_DIR:-}" ] || rm -rf "${LOG_DIR}"
   set -eu
 }
 
-LOG_DIR="$(mktemp -d)"
 assert_no_permission_retry() { # usage: assert_no_permission_retry <log> <what>
-  if grep -E '(Retrying (delete )?|Failed to (create|delete) (Lambda permission )?)RoutePermission[0-9]+' "$1" >&2; then
+  if grep -E '(Retrying (delete )?|Resending the policy change of |Failed to (create|delete) (Lambda permission )?)RoutePermission[0-9]+' "$1" >&2; then
     echo "FAIL: $2: the policy changes of one function collided (go-to-k/cdkd#9612)" >&2
     exit 1
   fi
@@ -85,6 +85,8 @@ fi
 
 echo "==> Pre-run cleanup"
 cleanup
+
+LOG_DIR="$(mktemp -d)"
 
 echo "==> Phase 1: deploy with the local binary"
 node "${LOCAL_DIST}" deploy "${STACK}" \

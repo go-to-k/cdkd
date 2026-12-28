@@ -43,6 +43,9 @@ import {
   interruptWatchTestSeam,
   isInterruptedWaitError,
 } from '../../../src/provisioning/interrupt-watch.js';
+import { withDeferredReadinessScope } from '../../../src/provisioning/deferred-readiness.js';
+import { isRefusedBeforeApplying } from '../../../src/deployment/prior-attempt-scope.js';
+import { getLogger } from '../../../src/utils/logger.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { isRetryableTransientError } from '../../../src/deployment/retryable-errors.js';
 import { isRetryableDeleteFailure } from '../../../src/deployment/retryable-errors/transient.js';
@@ -315,6 +318,78 @@ it('Ctrl-C stops the changes still in line, and the running one ends (#9612)', a
   expect(sent).toHaveLength(1);
   delete interruptWatchTestSeam.forceQuit;
   stderr.mockRestore();
+});
+
+describe('a stop between the sends of one change (#9612)', () => {
+  const stoppable = <T>(id: string, stopped: () => 'sibling-failure' | undefined, op: () => Promise<T>) =>
+    withDeferredReadinessScope(
+      {
+        logicalId: id,
+        resourceType: TYPE,
+        deferred: new Map(),
+        awaitUpstreamReadiness: async () => undefined,
+        awaitUpstreamReadinessRaw: async () => undefined,
+        awaitDeferredResource: () => undefined,
+        stoppedBy: stopped,
+      },
+      op
+    );
+
+  it('a sibling failure stops a create between two resends, and it reads as never applied', async () => {
+    const provider = new LambdaPermissionProvider();
+    outside.add('us-east-1/fn');
+    let stopped: 'sibling-failure' | undefined;
+    const all = settle([stoppable('A', () => stopped, () => add(provider, 'A', 'fn'))]);
+    await vi.advanceTimersByTimeAsync(10);
+    stopped = 'sibling-failure';
+    outside.clear();
+    await vi.advanceTimersByTimeAsync(10_000);
+    const [{ reason }] = (await all) as [PromiseRejectedResult];
+    expect(isRefusedBeforeApplying(reason, 'A')).toBe(true);
+    expect(isInterruptedWaitError(reason)).toBe(false);
+    expect(sent).toHaveLength(1);
+  });
+
+  it.each(['sibling-failure', 'Ctrl-C'])(
+    'an update whose remove was sent goes on to its add after a %s',
+    async (how) => {
+      interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+      interruptWatchTestSeam.forceQuit = () => undefined;
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const provider = new LambdaPermissionProvider();
+      let stopped: 'sibling-failure' | undefined;
+      const all = settle([
+        stoppable('A', () => stopped, () =>
+          provider.update('A', 'OldA', TYPE, props('fn'), props('fn'))
+        ),
+      ]);
+      await vi.advanceTimersByTimeAsync(100);
+      if (how === 'Ctrl-C') process.emit('SIGINT');
+      else stopped = 'sibling-failure';
+      outside.add('us-east-1/fn');
+      setTimeout(() => outside.clear(), 500);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await all)[0]!.status).toBe('fulfilled');
+      expect(sent.filter((s) => s.op === 'Add').length).toBeGreaterThan(1);
+      delete interruptWatchTestSeam.forceQuit;
+      stderr.mockRestore();
+    }
+  );
+
+  it('each resend is named in a debug line, without the function name', async () => {
+    const provider = new LambdaPermissionProvider();
+    outside.add('us-east-1/hidden-fn');
+    setTimeout(() => outside.clear(), 100);
+    const debug = vi.mocked(getLogger().debug);
+    debug.mockClear();
+    const all = settle([remove(provider, 'A', 'hidden-fn')]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await all;
+    const lines = debug.mock.calls.map(String).filter((l) => l.includes('Resending'));
+    expect(lines).toHaveLength(sent.length - 1);
+    expect(lines[0]).toContain('Resending the policy change of A in ');
+    expect(lines.join()).not.toContain('hidden-fn');
+  });
 });
 
 describe('policy changes over random overlaps (#9612)', () => {

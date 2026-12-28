@@ -76,7 +76,7 @@ const WAITS: Record<string, WaitClass> = {
       'dynamodb-tag-conflict.ts#sendAfterTableTags',
       'keyed-line.ts#untilSettled',
       'lambda-policy-turn.ts#inLambdaPolicyTurn',
-      'lambda-policy-turn.ts#sendLambdaPolicyChange',
+      'lambda-policy-turn.ts#sendPolicyChange',
       'lambda-policy-turn.ts#waitBehind',
       'final-snapshot/in-flight-delete.ts#statusShowsDelete',
       'recorded-identity.ts#assertRecordedIdentity',

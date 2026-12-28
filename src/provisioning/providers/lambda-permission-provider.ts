@@ -8,7 +8,7 @@ import {
 } from '@aws-sdk/client-lambda';
 import { getLogger } from '../../utils/logger.js';
 import { lambdaFunctionNameForMask } from '../../utils/lambda-function-name.js';
-import { inLambdaPolicyTurn, sendLambdaPolicyChange } from '../lambda-policy-turn.js';
+import { inLambdaPolicyTurn } from '../lambda-policy-turn.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -219,8 +219,11 @@ export class LambdaPermissionProvider implements ResourceProvider {
         addParams.InvokedViaFunctionUrl = properties['InvokedViaFunctionUrl'] as boolean;
 
       const createClient = await this.createClient.get();
-      await inLambdaPolicyTurn(this.lambdaClient, [functionName], () =>
-        sendLambdaPolicyChange(() => createClient.send(new AddPermissionCommand(addParams)))
+      await inLambdaPolicyTurn(
+        this.lambdaClient,
+        [functionName],
+        { logicalId, createOf: resourceType },
+        (send) => send(() => createClient.send(new AddPermissionCommand(addParams)))
       );
 
       log.debug(`Successfully created Lambda permission ${logicalId}: ${statementId}`);
@@ -291,9 +294,10 @@ export class LambdaPermissionProvider implements ResourceProvider {
       const createResult = await inLambdaPolicyTurn(
         this.lambdaClient,
         [oldFunctionName, (properties['FunctionName'] as string) || oldFunctionName],
-        async () => {
+        { logicalId },
+        async (send) => {
           try {
-            await sendLambdaPolicyChange(() =>
+            await send(() =>
               this.lambdaClient.send(
                 new RemovePermissionCommand({
                   FunctionName: oldFunctionName,
@@ -425,8 +429,8 @@ export class LambdaPermissionProvider implements ResourceProvider {
     }
 
     try {
-      await inLambdaPolicyTurn(this.lambdaClient, [functionName], () =>
-        sendLambdaPolicyChange(() =>
+      await inLambdaPolicyTurn(this.lambdaClient, [functionName], { logicalId }, (send) =>
+        send(() =>
           this.lambdaClient.send(
             new RemovePermissionCommand({
               FunctionName: functionName,
