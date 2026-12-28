@@ -389,7 +389,7 @@ assert_cfn_id_forms_gone() {
   local left arn="${POLICY_ID%|*}"
   left="$(aws application-autoscaling describe-scaling-policies --region "${REGION}" \
     --service-namespace dynamodb \
-    --query "length(ScalingPolicies[?PolicyARN=='${arn}'])" --output json)"
+    --query "length(ScalingPolicies[?PolicyARN=='${arn}'])" --output json)" || return 1
   if [[ "${left}" != 0 ]]; then
     echo "FAIL: scaling policy ${arn} outlived the destroy (count: ${left})" >&2
     exit 1
