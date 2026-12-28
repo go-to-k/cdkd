@@ -329,6 +329,7 @@ describe('CloudControlProvider update of a Verified Access trust provider (go-to
   it('re-adds the declared OidcOptions to the cleared-sibling re-send too', async () => {
     let updates = 0;
     const model = (withDescription: boolean) => ({
+      ...base,
       OidcOptions: { ...OIDC, ClientSecret: 'REDACTED' },
       ...(withDescription ? { Description: 'd' } : {}),
       Tags: [{ Key: 'Phase', Value: updates > 0 ? 'b' : 'a' }],

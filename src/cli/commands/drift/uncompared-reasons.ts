@@ -17,6 +17,12 @@ export const UNCOMPARED_REASONS: Record<
     kind: 'unknown',
     phrase: 'not compared AT ALL: the read or comparison failed',
   },
+  incompleteRead: {
+    kind: 'unknown',
+    phrase:
+      'not compared AT ALL: AWS returned them without a property their type requires, as it does ' +
+      'while it modifies a resource',
+  },
   readAborted: {
     kind: 'unknown',
     phrase:
@@ -109,6 +115,7 @@ export const ANY_OF_IT_COMPARED: Record<NotComparedCause, boolean> = {
   captureMissed: true,
   propertyNotRead: true,
   readFailed: false,
+  incompleteRead: false,
   readAborted: false,
   baselineRefused: false,
   unreadableRecord: false,
