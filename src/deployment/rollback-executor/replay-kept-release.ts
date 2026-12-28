@@ -18,8 +18,6 @@ export interface KeptRelease {
   readonly release: () => Promise<boolean>;
   /** The listed copies that read it at the keep: each must be confirmed deleted. */
   readonly listedReaders: readonly SupersededResourceRecord[];
-  /** The created resources kept in state that read it at the keep: each must be released. */
-  readonly keptReaders: readonly string[];
   /** Main's full check, run now: true when nothing holds the copy. */
   readonly unheld: () => boolean;
 }
@@ -61,10 +59,8 @@ export async function releaseKeptCopies(
   }
 ): Promise<void> {
   const gone = [...scope.deleted];
-  const released = new Set<string>();
   const ready = (entry: KeptRelease): boolean =>
     entry.listedReaders.every((row) => gone.some((g) => namesSameResource(g, row.state))) &&
-    entry.keptReaders.every((id) => released.has(id)) &&
     entry.unheld();
   for (let progress = true; progress;) {
     progress = false;
@@ -83,7 +79,6 @@ export async function releaseKeptCopies(
       scope.result.warnings--;
       if (await entry.release()) {
         gone.push(entry.copy);
-        released.add(entry.logicalId);
         progress = true;
       }
     }

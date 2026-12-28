@@ -408,7 +408,6 @@ export async function replayRollbackUnbound(
       copy: kept.copy,
       release,
       listedReaders: listedRowsReading(target),
-      keptReaders: keptCreatesOf(target),
       unheld:
         target.changeType === 'CREATE'
           ? () =>
