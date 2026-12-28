@@ -136,6 +136,39 @@ describe('reverting the temporary password validity of a user pool (#9568)', () 
     expect(pool.days).toBe(3);
   });
 
+  for (const tagsFirst of [true, false]) {
+    it(`keeps the aws: tags of a pool migrated from CloudFormation, ${tagsFirst ? 'tags' : 'validity'} checked first`, async () => {
+      Object.assign(pool, { mode: 'current', days: 10 });
+      const held = { 'aws:cloudformation:stack-name': 'Old' };
+      let sent: Record<string, string> | undefined;
+      const checkTags = (input: UpdateUserPoolCommandInput): void => {
+        if (input.UserPoolTags?.['aws:cloudformation:stack-name'] === 'Old') return;
+        throw Object.assign(new Error('Caller is not allowed to mutate system tags'), {
+          name: 'InvalidParameterException',
+        });
+      };
+      mockSend.mockImplementation(async (command: unknown) => {
+        if (!(command instanceof UpdateUserPoolCommand)) {
+          return { UserPool: { Id: 'us-east-1_a', ...read(), UserPoolTags: held } };
+        }
+        if (tagsFirst) checkTags(command.input);
+        const before = { ...pool };
+        update(command.input);
+        try {
+          checkTags(command.input);
+        } catch (error) {
+          Object.assign(pool, before);
+          throw error;
+        }
+        sent = command.input.UserPoolTags;
+        return {};
+      });
+      await revert(BASELINES[0]![1](3), BASELINES[0]![2], false);
+      expect(pool).toMatchObject({ days: 3, mode: 'current' });
+      expect(sent).toMatchObject(held);
+    });
+  }
+
   it('relays any other refusal without a second try', async () => {
     Object.assign(pool, { mode: 'current', days: 10 });
     const other = Object.assign(new Error('Pool is busy'), { name: 'InvalidParameterException' });
