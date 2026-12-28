@@ -425,7 +425,6 @@ export function classifyRollbackOp(
   }
   // The newer deploy's copy: never this op's to overwrite, and no reason to stop the run.
   if (
-    op.physicalId !== undefined &&
     hasAddressablePhysicalId(current) &&
     moves.heldCopy?.(op.logicalId, current.physicalId) === true
   ) {

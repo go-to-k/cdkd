@@ -4,6 +4,7 @@ import { displayPhysicalId } from '../../provisioning/secret-physical-id.js';
 import { assertNoUnmeasuredProtection } from '../../provisioning/unmeasured-protection.js';
 import { convertReplayedScalars } from '../scalar-coerce.js';
 import type { ResourceState, SupersededResourceRecord } from '../../types/state.js';
+import type { CompletedOperation } from './types.js';
 import { canRecordSuperseded, namesSameResource } from '../superseded-resources.js';
 import { nameGenerationOf } from '../../state/name-generation.js';
 import { cdkdRemedy, deployReplaceCommand, proseQuoted } from '../../utils/pasteable-command.js';
@@ -349,15 +350,8 @@ export async function replayReverseReplacement(s: ReplayOpScope): Promise<void> 
   }
   // A new key a started reader may hold is kept, so the old one is re-created beside it.
   const keepsHeldNewKey =
-    op.oldDeletedBeforeCreate === true &&
-    !rollbackRetainsNewResource(current) &&
-    deleteFirstBlocked === undefined &&
-    newKeyKeptForStartedReaders(s, current);
-  const reverseDeleteFirst =
-    op.oldDeletedBeforeCreate === true &&
-    !rollbackRetainsNewResource(current) &&
-    deleteFirstBlocked === undefined &&
-    !keepsHeldNewKey;
+    reversalDeletesFirst(op, current) && newKeyKeptForStartedReaders(s, current);
+  const reverseDeleteFirst = reversalDeletesFirst(op, current) && !keepsHeldNewKey;
   if (!rollbackRetainsNewResource(current)) {
     refuseRemovingFailedReadersCopy(s, current, reverseDeleteFirst);
     refuseRemovingOrphanReadersCopy(s, current, reverseDeleteFirst);
@@ -707,6 +701,18 @@ export function deferredDeleteStillPending(
   if (superseded === undefined) return true;
   return superseded.some((entry) =>
     namesSameResource({ ...prev, resourceType: oldType }, entry.state)
+  );
+}
+
+/**
+ * A reversal deletes the new copy first unless it is retained or blocked; a new key a started
+ * reader may hold then still goes create-first. The plan reads it to predict a hold.
+ */
+export function reversalDeletesFirst(op: CompletedOperation, current: ResourceState): boolean {
+  return (
+    op.oldDeletedBeforeCreate === true &&
+    !rollbackRetainsNewResource(current) &&
+    deleteFirstBlocker(op) === undefined
   );
 }
 

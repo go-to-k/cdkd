@@ -16,7 +16,14 @@ import {
   revertedNestedRowIds,
 } from '../../../deployment/nested-child-journal.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
-import { orphanReaders } from '../../../deployment/rollback-executor/plan.js';
+import {
+  markDeleteFirstBlocked,
+  movedIdLeftForCleanup,
+  orphanReaders,
+} from '../../../deployment/rollback-executor/plan.js';
+import { reversalDeletesFirst } from '../../../deployment/rollback-executor/replay-reverse-replacement.js';
+import { canRecordSuperseded } from '../../../deployment/superseded-resources.js';
+import { rollbackRetainsNewResource } from '../../../deployment/rollback-executor/messages.js';
 import {
   planRollback,
   planFailedOps,
@@ -181,7 +188,15 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       orphanLogicalIds,
       replayMovesOf(moves)
     );
-    const held = planHolds(plan, planStateView, ctx.listedCopies ?? []);
+    markDeleteFirstBlocked(
+      plan.map((item) => item.op),
+      failedToReplay
+    );
+    const held = planHolds(
+      plan,
+      planStateView,
+      listedNotCleaned(ctx.listedCopies, journal.segments)
+    );
     for (const item of plan) {
       if (held.has(item)) {
         logger.info(heldLabel(item));
@@ -269,19 +284,59 @@ function planHolds(
         : []
     )
   );
-  return new Set(
-    plan.filter(
-      (item) =>
-        item.action === 'reverse-replacement' &&
-        listedCopyReaders(item.op.logicalId, listed, view, restored).length > 0
-    )
+  const held = new Set(
+    plan.filter((item) => {
+      const current = view[item.op.logicalId];
+      if (current === undefined) return false;
+      const readers = listedCopyReaders(item.op.logicalId, listed, view, restored).length;
+      // replay-orphan-delete.ts: a created resource a listed copy reads is kept.
+      if (item.op.changeType === 'CREATE' && item.action.startsWith('delete')) return readers > 0;
+      if (item.action !== 'reverse-replacement' || readers === 0) return false;
+      if (rollbackRetainsNewResource(current)) return false;
+      // replay-scope.ts `refuseRemovingOrphanReadersCopy`: a create-first reversal keeps the new
+      // copy listed instead. A new key a started reader may hold goes create-first: not predicted.
+      const rotation = item.op.readersPresent === true || item.op.readerStarted === true;
+      return (
+        (reversalDeletesFirst(item.op, current) && !rotation) || !canRecordSuperseded(current, {})
+      );
+    })
+  );
+  // unrestored-replacements.ts `heldBehind`: an old record depending on a held one is kept too.
+  for (let grew = true; grew;) {
+    grew = false;
+    const ids = new Set([...held].map((item) => item.op.logicalId));
+    for (const item of plan) {
+      const deps = item.op.previousState?.dependencies ?? [];
+      if (held.has(item) || !RESTORING.has(item.action) || !deps.some((d) => ids.has(d))) continue;
+      held.add(item);
+      grew = true;
+    }
+  }
+  return held;
+}
+
+/** A listed copy a moved-id cleanup of the journal deletes during the run holds nothing for long. */
+function listedNotCleaned(
+  listed: readonly SupersededResourceRecord[] | undefined,
+  segments: readonly { operations: readonly RollbackPlanItem['op'][] }[]
+): SupersededResourceRecord[] {
+  const cleaned = segments.flatMap((segment) =>
+    segment.operations
+      .filter(movedIdLeftForCleanup)
+      .map((op) => [op.logicalId, op.previousState!.physicalId])
+  );
+  return (listed ?? []).filter(
+    (row) =>
+      !cleaned.some(
+        ([id, physicalId]) => row.logicalId === id && row.state.physicalId === physicalId
+      )
   );
 }
 
 function heldLabel(item: RollbackPlanItem): string {
   return (
     `  - keep     ${safe(item.op.logicalId)} (${safe(item.op.resourceType)}) — a copy listed ` +
-    `for the next deploy reads its new copy, so the replacement is left as the deploy made it`
+    `for the next deploy reads it or what it depends on, so it is left as the deploy made it`
   );
 }
 
@@ -417,7 +472,15 @@ export async function previewNestedChildRevert(
         replayMovesOf(revisionMoves),
         { outputsPublished: true }
       );
-      const held = planHolds(childPlan, view, childState.state.supersededResources ?? []);
+      markDeleteFirstBlocked(
+        childPlan.map((item) => item.op),
+        failed.replay.get(segments[s]!) ?? []
+      );
+      const held = planHolds(
+        childPlan,
+        view,
+        listedNotCleaned(childState.state.supersededResources, segments)
+      );
       for (const item of childPlan) {
         lines.push(
           `    ${held.has(item) ? heldLabel(item) : actionLabel(item, skipFinalSnapshot, true)}`

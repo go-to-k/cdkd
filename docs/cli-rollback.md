@@ -93,8 +93,9 @@ Five of these rows have more to them:
   because that deploy's rollback kept its new copy for a reader, the update is
   skipped with a warning and the run goes on: that copy stays as the later
   deploy made it, and `cdkd deploy` converges it. When the record names
-  another copy with no journal record of where it came from (a journal an
-  older cdkd wrote, or a record changed outside cdkd), the rollback refuses the
+  another copy no newer segment marked as left (a journal an older cdkd wrote,
+  a record changed outside cdkd, or a copy an interrupted earlier run
+  re-created), the rollback refuses the
   update (`ROLLBACK_UPDATE_RECORD_ELSEWHERE`) and stops there: nothing is changed, no older segment runs, the journal is
   kept and the run exits 2. `cdkd deploy` re-converges the stack and its
   success clears the journal; or re-run with `--orphan <id>` to leave that

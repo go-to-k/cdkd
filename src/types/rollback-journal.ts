@@ -824,3 +824,11 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
 export function safeMoveKey(key: string): boolean {
   return key !== '' && key !== '__proto__';
 }
+
+/** Whether two sets of held copies name the same copies, in any order. */
+export function sameHeldCopies(a: HeldCopies, b: HeldCopies): boolean {
+  const ids = (h: HeldCopies) =>
+    Object.entries(h).flatMap(([id, c]) => c.map((x) => JSON.stringify([id, x])));
+  const [x, y] = [new Set(ids(a)), new Set(ids(b))];
+  return x.size === y.size && [...x].every((k) => y.has(k));
+}

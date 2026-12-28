@@ -407,9 +407,7 @@ export async function addRollbackJournalEvidence(
   const segment =
     at === undefined
       ? journal?.segments.at(-1)
-      : journal?.segments.findLast(
-          (s) => s.timestamp === at.timestamp && (at.runId === undefined || s.runId === at.runId)
-        );
+      : journal?.segments.findLast((s) => s.timestamp === at.timestamp && s.runId === at.runId);
   if (!journal || !segment) throw new Error('the rollback journal no longer holds the segment');
   const held = keysBefore(journal);
   setEvidence(

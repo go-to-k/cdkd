@@ -1807,6 +1807,52 @@ describe('rollbackCommand — plan preview vs the refusal matrix (#1366)', () =>
     }
   );
 
+  it('go-to-k/cdkd#9446: the plan reads the record\'s listed copies, as the run does', async () => {
+    const { getLogger } = await import('../../../../src/utils/logger.js');
+    const info = getLogger().info as unknown as ReturnType<typeof vi.fn>;
+    const record = (physicalId: string, dependencies: string[]) => ({
+      physicalId,
+      resourceType: 'AWS::SNS::Topic',
+      properties: {},
+      attributes: {},
+      dependencies,
+      provisionedBy: 'sdk',
+    });
+    installSetup({
+      listStacks: vi.fn().mockResolvedValue([{ stackName: 'S', region: 'us-east-1' }]),
+      getState: vi.fn().mockResolvedValue({
+        state: {
+          version: 8,
+          stackName: 'S',
+          region: 'us-east-1',
+          resources: { R: record('phys-R', []) },
+          supersededResources: [{ logicalId: 'Q', state: record('phys-Q-old', ['R']) }],
+          outputs: {},
+          lastModified: 1,
+        },
+        etag: 'e0',
+      }),
+      loadRollbackJournal: vi.fn().mockResolvedValue({
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          {
+            timestamp: 1,
+            reason: 'no-rollback-failure',
+            initialDeploy: false,
+            operations: [
+              { logicalId: 'R', changeType: 'CREATE', resourceType: 'AWS::SNS::Topic', provisionedBy: 'sdk', physicalId: 'phys-R', properties: {} },
+            ],
+          },
+        ],
+      }),
+    });
+    await rollbackCommand('S', baseOpts).catch(() => undefined);
+    const lines = info.mock.calls.map((c) => String(c[0]));
+    expect(lines.some((l) => /- keep +R\b/.test(l))).toBe(true);
+  });
+
   it('go-to-k/cdkd#8543: completed CREATE, cc-api-routed DocDB cluster: the plan promises the snapshot', async () => {
     const lines = await planLines('AWS::DocDB::DBCluster', 'cc-api', 'completed');
     expect(lines.some((l) => /final snapshot, then delete/.test(l))).toBe(true);

@@ -2975,6 +2975,20 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     expect(body.segments[1].leftCopies).toBeUndefined();
   });
 
+  it('addRollbackJournalEvidence without a run writes on no segment that has one', async () => {
+    s3Client.send.mockResolvedValueOnce({
+      Body: rawBody({
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [{ ...segment('no-rollback-failure'), timestamp: 5, runId: 'other' }],
+      }),
+    });
+    await expect(
+      backend.addRollbackJournalEvidence('S', 'us-east-1', { leftCopies: {} }, { timestamp: 5 })
+    ).rejects.toThrow(/no longer holds the segment/);
+  });
+
   // go-to-k/cdkd#4584: `cdkd destroy` strips the journaled orphans it settled
   // from whichever segment holds them.
   describe('dropRollbackJournalFailedOperations (go-to-k/cdkd#4584)', () => {

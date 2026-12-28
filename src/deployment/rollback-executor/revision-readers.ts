@@ -2,6 +2,7 @@ import type { ResourceState, StackState } from '../../types/state.js';
 import {
   safeMoveKey,
   type HeldCopies,
+  sameHeldCopies,
   type RollbackJournalSegment,
 } from '../../types/rollback-journal.js';
 import { type CompletedOperation, type FailedOperation } from './types.js';
@@ -538,6 +539,11 @@ export function noteLeftCopies(
   LEFT.set(moves, Object.assign(Object.create(null) as HeldCopies, LEFT.get(moves), left));
 }
 
+/** Whether a replay noted copies it left that no pop or drop has taken yet. */
+export function hasLeftCopies(moves: ReadonlyMap<string, ReadonlyMap<string, string>>): boolean {
+  return LEFT.has(moves);
+}
+
 /**
  * What the segment just replayed left, failed ops included (one not replayed leaves its copy), to
  * mark on the older segment in the write that removes it. Clears the pending set.
@@ -563,13 +569,6 @@ function segmentKey(segment: JournalSegmentKey): JournalSegmentKey {
     timestamp: segment.timestamp,
     ...(typeof segment.runId === 'string' && { runId: segment.runId }),
   };
-}
-
-function sameHeldCopies(a: HeldCopies, b: HeldCopies): boolean {
-  const ids = (h: HeldCopies) =>
-    Object.entries(h).flatMap(([id, c]) => c.map((x) => JSON.stringify([id, x])));
-  const [x, y] = [new Set(ids(a)), new Set(ids(b))];
-  return x.size === y.size && [...x].every((k) => y.has(k));
 }
 
 export function heldCopiesUnsavedLine(errorText: string): string {
@@ -738,7 +737,9 @@ export function recreatedCopiesSaver(
     markLeft: async (moves, segment, records) => {
       if (state.declined()) return true;
       const leftCopies = takeLeftCopies(moves, segment, records);
-      if (sameHeldCopies(leftCopies, segment.leftCopies ?? {})) return true;
+      // An absent `leftCopies` says the segment never ran here: `{}` is written to say it did.
+      const saved = segment.leftCopies;
+      if (saved !== undefined && sameHeldCopies(leftCopies, saved)) return true;
       try {
         await backend.addRollbackJournalEvidence(
           stackName,
