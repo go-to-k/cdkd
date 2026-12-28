@@ -206,7 +206,8 @@ aws lambda wait function-updated-v2 --region "${REGION}" --function-name "${ENV_
 assert_drift "Phase 8a" 1 "EnvFn.Environment.Variables.LOG_LEVEL"
 refresh "Phase 8b"
 assert_drift "Phase 8b" 1 "EnvFn.Environment.Variables.LOG_LEVEL"
-if aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | grep -qF "${SECRET_VALUE}"; then
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK_DIR}/state8.json" >/dev/null
+if grep -qF "${SECRET_VALUE}" "${WORK_DIR}/state8.json"; then
   echo "FAIL: Phase 8b: the state record holds the secret's value in plaintext" >&2
   exit 1
 fi
