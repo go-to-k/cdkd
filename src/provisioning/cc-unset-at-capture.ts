@@ -6,6 +6,10 @@ import type { ResourceState } from '../types/state.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { hasOwnKey, ownValue } from '../utils/own-keys.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
+import {
+  holdsMaskLeaf,
+  valueMentionsDynamicReference,
+} from '../deployment/secret-redaction/recorded-secrecy.js';
 import { TOP_LEVEL_DEFAULTS, TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
 import { SIBLING_WRITE_PAIRS } from './sibling-owned-members/pairs.js';
 import { READ_ONLY_ELEMENT_PATHS } from './read-only-element-paths.generated.js';
@@ -115,13 +119,17 @@ function holdsDeclaredValue(
   declared: unknown,
   live: unknown
 ): boolean {
-  const text = JSON.stringify(declared) ?? '';
-  if (/\{\{resolve:|"\*\*\*"|"(Fn::[A-Za-z]+|Ref)":/.test(text)) return true;
+  if (valueMentionsDynamicReference(declared) || holdsMaskLeaf(declared)) return true;
+  if (/"(Fn::[A-Za-z]+|Ref)":/.test(JSON.stringify(declared) ?? '')) return true;
   const scalar = (value: unknown): boolean =>
     ['string', 'number', 'boolean'].includes(typeof value);
   if (scalar(declared) && scalar(live) && String(declared) === String(live)) return true;
   return (
-    calculateResourceDrift({ [key]: declared }, { [key]: live }, { resourceType }).length === 0
+    calculateResourceDrift(
+      { [key]: declared },
+      { [key]: live },
+      { resourceType, declaredProperties: { [key]: declared } }
+    ).length === 0
   );
 }
 
