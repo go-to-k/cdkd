@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, it, expect } from 'vite-plus/test';
 import { DynamoDBGlobalTableProvider } from '../../../src/provisioning/providers/dynamodb-globaltable-provider.js';
+import { REPLICA_DRIFT_DEFAULTS } from '../../../src/provisioning/providers/dynamodb-globaltable/replica-shape.js';
 import {
   sentDesiredOf,
   sentValueComparator,
@@ -63,6 +64,7 @@ const AWS_FILLED: Record<string, unknown> = {
   TableClass: 'STANDARD',
   DeletionProtectionEnabled: false,
   ContributorInsightsSpecification: { Enabled: false },
+  PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false },
   Tags: [],
 };
 
@@ -80,6 +82,12 @@ describe('every Replicas member the schema declares (#9512)', () => {
     expect(leaves.length).toBeGreaterThanOrEqual(25);
     expect(leaves).toContain('DeletionProtectionEnabled');
     expect(leaves).toContain('GlobalSecondaryIndexes.ReadOnDemandThroughputSettings.MaxReadRequestUnits');
+  });
+
+  it('fills in every member the drift comparison knows a default of', () => {
+    expect(Object.keys(AWS_FILLED).sort()).toEqual(
+      REPLICA_DRIFT_DEFAULTS.map(([member]) => member).sort()
+    );
   });
 
   it.each(leaves)('%s: shown when held, unshown when moved or absent', async (path) => {
