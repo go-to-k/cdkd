@@ -186,13 +186,12 @@ describe('cdkd diff over a replacement only a Number spelling causes (#9493)', (
     expect(json).toMatch(/cdkd refuses to replace F: UserData differs/);
   });
 
-  it('warns of it in a nested stack, which runs only when its row changes', async () => {
+  it('shows it in a nested stack too, whose row the respelling changes', async () => {
     const w = new World();
     const template = templateOf(w, 'a child given the joined text', 'create-only', 'Sub', 'Number', '007');
     expect(await w.deploy(template)).toBeUndefined();
     asAnEarlierCdkd(w, { 'y-007': 'y-7' });
-    const { json, text } = await w.diff(template);
-    expect(json).not.toMatch(/cdkd refuses to replace/);
-    expect(text).toMatch(/cdkd refuses to replace F: UserData differs/);
+    const { json } = await w.diff(template);
+    expect(json).toMatch(/cdkd refuses to replace F: UserData differs/);
   });
 });

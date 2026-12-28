@@ -8,10 +8,10 @@ function textOfNode(context: ResolverContext, node: unknown, depth = 0): unknown
   const texts = context.givenNumberTexts;
   if (texts === undefined || texts.size === 0 || depth > 8) return undefined;
   if (node === null || typeof node !== 'object' || Array.isArray(node)) return undefined;
-  const keys = Object.keys(node);
-  if (keys.length !== 1) return undefined;
-  const args = (node as Record<string, unknown>)[keys[0]!];
-  switch (keys[0]) {
+  const entries = Object.entries(node as Record<string, unknown>);
+  if (entries.length !== 1) return undefined;
+  const [fn, args] = entries[0]!;
+  switch (fn) {
     case 'Ref':
       return typeof args === 'string' && texts.has(args) ? texts.get(args) : undefined;
     case 'Fn::If': {
@@ -25,14 +25,17 @@ function textOfNode(context: ResolverContext, node: unknown, depth = 0): unknown
       if (!Array.isArray(args) || args.length !== 2) return undefined;
       const [index, list] = args as [unknown, unknown];
       const ref = (index as { Ref?: unknown } | null)?.Ref;
+      const parameters = new Map(Object.entries(context.parameters ?? {}));
       const at =
         typeof index === 'string' && /^[0-9]+$/.test(index)
           ? Number(index)
-          : typeof ref === 'string' && Object.hasOwn(context.parameters ?? {}, ref)
-            ? context.parameters![ref]
+          : typeof ref === 'string'
+            ? parameters.get(ref)
             : index;
       const items = textOfNode(context, list, depth + 1);
-      return Number.isInteger(at) && Array.isArray(items) ? items[at as number] : undefined;
+      return typeof at === 'number' && Number.isInteger(at) && at >= 0 && Array.isArray(items)
+        ? items.at(at)
+        : undefined;
     }
     default:
       return undefined;

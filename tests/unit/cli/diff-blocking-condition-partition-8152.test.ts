@@ -86,6 +86,8 @@ interface Source {
   /** The refused row, without its `Condition`. */
   resource: TemplateResource;
   others?: Record<string, TemplateResource>;
+  /** Parameters beside `Flag`. */
+  parameters?: Record<string, unknown>;
   record?: ResourceState;
   orphan?: ResourceState;
   options: ComputeStackDiffOptions;
@@ -179,6 +181,15 @@ const SOURCES: Source[] = [
     needle: '--force-stateful-recreation',
     hedge: 'cdkd deploy refuses this stateful replacement',
   },
+  {
+    site: 'respelling',
+    // An earlier cdkd wrote the Number `007` as `7` (go-to-k/cdkd#9493).
+    resource: { Type: 'AWS::SQS::Queue', Properties: { QueueName: { 'Fn::Sub': 'q-${N}' } } },
+    parameters: { N: { Type: 'Number', Default: '007' } },
+    record: rec('AWS::SQS::Queue', { QueueName: 'q-7' }),
+    options: {},
+    needle: 'cdkd refuses to replace R: QueueName differs',
+  },
 ];
 
 /** Refuses the whole stack, not a row on a condition; `diff-binding-parity-8903` drives it. */
@@ -187,7 +198,10 @@ const STACK_LEVEL_SITES = ['binding'];
 /** `R` on condition `Gate`, settled (the parameter has a default) or not (unbound). */
 function caseOf(source: Source, settled: boolean): { state: StackState; template: CloudFormationTemplate } {
   const template = {
-    Parameters: { Flag: { Type: 'String', ...(settled && { Default: 'on' }) } },
+    Parameters: {
+      Flag: { Type: 'String', ...(settled && { Default: 'on' }) },
+      ...source.parameters,
+    },
     Conditions: { Gate: { 'Fn::Equals': [{ Ref: 'Flag' }, 'on'] } },
     Resources: { R: { ...source.resource, Condition: 'Gate' }, ...source.others },
   } as unknown as CloudFormationTemplate;

@@ -151,6 +151,28 @@ export function numberRespellingsOf(
   return out;
 }
 
+/** Each planned replacement that only a Number's spelling causes: its logical id and refusal. */
+export function numberSpellingRefusals(
+  stackName: string,
+  changes: ReadonlyMap<string, ResourceChange>,
+  resources: Readonly<Record<string, { Properties?: Record<string, unknown> } | undefined>>,
+  spellings: NumberSpellings
+): Array<readonly [string, string]> {
+  if (spellings.respellings.size === 0) return [];
+  const refused: Array<readonly [string, string]> = [];
+  for (const [logicalId, change] of changes) {
+    if (change.changeType !== 'UPDATE') continue;
+    const properties = Object.hasOwn(resources, logicalId)
+      ? resources[logicalId]?.Properties
+      : undefined;
+    const paths = numberSpellingPaths(change, properties, spellings);
+    if (paths.length > 0) {
+      refused.push([logicalId, numberSpellingRefusal(stackName, logicalId, paths).message]);
+    }
+  }
+  return refused;
+}
+
 /** The refusal for the first planned replacement that only a Number's spelling causes. */
 export function numberSpellingReplacementRefusal(
   stackName: string,
@@ -158,16 +180,8 @@ export function numberSpellingReplacementRefusal(
   resources: Readonly<Record<string, { Properties?: Record<string, unknown> } | undefined>>,
   spellings: NumberSpellings
 ): CdkdError | undefined {
-  if (spellings.respellings.size === 0) return undefined;
-  for (const [logicalId, change] of changes) {
-    if (change.changeType !== 'UPDATE') continue;
-    const properties = Object.hasOwn(resources, logicalId)
-      ? resources[logicalId]?.Properties
-      : undefined;
-    const paths = numberSpellingPaths(change, properties, spellings);
-    if (paths.length > 0) return numberSpellingRefusal(stackName, logicalId, paths);
-  }
-  return undefined;
+  const [first] = numberSpellingRefusals(stackName, changes, resources, spellings);
+  return first && new CdkdError(first[1], 'NUMBER_SPELLING_REPLACEMENT');
 }
 
 const handedDown = new WeakMap<object, ReadonlyMap<string, string>>();

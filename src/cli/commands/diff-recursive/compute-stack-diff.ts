@@ -59,7 +59,7 @@ import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earli
 import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
 import {
-  numberSpellingReplacementRefusal,
+  numberSpellingRefusals,
   numberSpellingsOf,
 } from '../../../deployment/number-spelling-refusal.js';
 import {
@@ -72,7 +72,12 @@ import {
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
 import type { BoundForChildren, StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
-import { type ConditionScope, conditionSettledIn, deployRefusalWarnings } from './refusals.js';
+import {
+  type ConditionScope,
+  conditionSettledIn,
+  deployRefusalWarnings,
+  partitionByCondition,
+} from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
@@ -707,16 +712,13 @@ async function stackDiffOf(
     options.inheritedInputs?.numberRespellings,
     Object.keys(effectiveTemplate.Parameters ?? {})
   );
-  const respelled = numberSpellingReplacementRefusal(
-    stackName,
-    changes,
-    effectiveTemplate.Resources ?? {},
-    spellings
-  )?.message;
-  // A nested stack runs only when its row changes: its deploy may not reach the refusal.
-  if (respelled !== undefined && options.previewMaskedInputs === true)
-    blocking = [...blocking, respelled];
-  else if (respelled !== undefined) warnOfRefusal(logger, stackName, printing.mask(respelled));
+  const respelling = partitionByCondition(
+    numberSpellingRefusals(stackName, changes, effectiveTemplate.Resources ?? {}, spellings),
+    conditionScope
+  );
+  for (const warning of respelling.warnings)
+    warnOfRefusal(logger, stackName, printing.mask(warning));
+  blocking = [...blocking, ...respelling.blocking];
   warnLegacySpelling(changes, effectiveTemplate, stackName, logger);
   const heldText: string[] = [];
   const macMoved = await previewNoEchoMacChanges({
