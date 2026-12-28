@@ -46,6 +46,7 @@ dax_subnets_left() { aws dax describe-subnet-groups --region "${REGION}" --query
 dms_subs_left() { aws dms describe-event-subscriptions --region "${REGION}" --query 'EventSubscriptionsList[].CustSubscriptionId' --output text 2>/dev/null | names_by_prefix; }
 dms_endpoints_left() { aws dms describe-endpoints --region "${REGION}" --query 'Endpoints[].EndpointIdentifier' --output text 2>/dev/null | names_by_prefix; }
 report_plans_left() { aws backup list-report-plans --region "${REGION}" --query 'ReportPlans[].ReportPlanName' --output text 2>/dev/null | names_by_prefix; }
+analyzers_left() { aws accessanalyzer list-analyzers --region "${REGION}" --query 'analyzers[].name' --output text 2>/dev/null | names_by_prefix; }
 cleanup() {
   if [ "${CLEANED_UP:-0}" = "1" ]; then
     return 0
@@ -102,6 +103,10 @@ cleanup() {
       for n in $(report_plans_left); do
         if [ "${PRE_RUN}" = "1" ]; then LEFT_BY_NAME="${LEFT_BY_NAME} ${n}"; else
           aws backup delete-report-plan --region "${REGION}" --report-plan-name "${n}" >/dev/null 2>&1 || echo "WARN: could not delete ${n}" >&2; fi
+      done
+      for n in $(analyzers_left); do
+        if [ "${PRE_RUN}" = "1" ]; then LEFT_BY_NAME="${LEFT_BY_NAME} ${n}"; else
+          aws accessanalyzer delete-analyzer --region "${REGION}" --analyzer-name "${n}" >/dev/null 2>&1 || echo "WARN: could not delete ${n}" >&2; fi
       done
       ;;
     *)
@@ -160,7 +165,7 @@ dms_sub_field() { aws dms describe-event-subscriptions --region "${REGION}" --su
 dms_endpoint_field() { aws dms describe-endpoints --region "${REGION}" --filters "Name=endpoint-arn,Values=$1" --query "Endpoints[0].$2" --output text; }
 report_plan_name() { aws backup list-report-plans --region "${REGION}" --query "ReportPlans[?ReportPlanArn=='$1'].ReportPlanName | [0]" --output text; }
 
-echo "==> Phase 1: deploy (DocumentDB, DAX, DMS and Backup resources, none named)"
+echo "==> Phase 1: deploy (DocumentDB, DAX, DMS, Backup and Access Analyzer resources, none named)"
 DEPLOY_RC=0
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes >"${WORK_DIR}/deploy.log" 2>&1 || DEPLOY_RC=$?
 cat "${WORK_DIR}/deploy.log"
@@ -171,7 +176,7 @@ fi
 [ "${DEPLOY_RC}" -eq 0 ] || { echo "FAIL: deploy exited ${DEPLOY_RC}" >&2; exit 1; }
 
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
-for logical in DocDbParams1 DocDbParams2 DocDbParams3 DocDbSubscription DaxParams DaxSubnets DmsSubscription DmsEndpoint ReportPlan; do
+for logical in DocDbParams1 DocDbParams2 DocDbParams3 DocDbSubscription DaxParams DaxSubnets DmsSubscription DmsEndpoint ReportPlan Analyzer; do
   route="$(read_state "s['resources']['${logical}'].get('provisionedBy', '')")"
   [ "${route}" = "cc-api" ] || { echo "FAIL: ${logical} provisionedBy '${route}', expected cc-api" >&2; exit 1; }
 done
@@ -203,7 +208,12 @@ assert_generated_name "the Backup report plan" "${REPORT_PLAN}" 256
 case "${REPORT_PLAN}" in *-*) echo "FAIL: report plan name '${REPORT_PLAN}' holds a '-', which Backup refuses" >&2; exit 1 ;; esac
 [ "$(dax_subnet_field "${DAX_SUBNETS}" Description)" = "cdkd integ 8086" ] || { echo "FAIL: DAX subnet group description" >&2; exit 1; }
 [ "$(dms_endpoint_field "${DMS_ENDPOINT_ARN}" Port)" = "3306" ] || { echo "FAIL: DMS endpoint port before the update" >&2; exit 1; }
-echo "    all nine created via cc-api under generated, letter-first names"
+ANALYZER_ARN="$(physical_id Analyzer)"
+ANALYZER="${ANALYZER_ARN##*/}"
+[ "$(aws accessanalyzer get-analyzer --region "${REGION}" --analyzer-name "${ANALYZER}" --query analyzer.arn --output text)" = "${ANALYZER_ARN}" ] ||
+  { echo "FAIL: analyzer '${ANALYZER_ARN}' not found" >&2; exit 1; }
+assert_generated_name "the analyzer" "${ANALYZER}" 255
+echo "    all ten created via cc-api under generated, letter-first names"
 
 echo "==> Phase 2: diff (expect no changes)"
 CDKD_TEST_UPDATE= assert_clean_diff "after the create"
@@ -247,9 +257,11 @@ assert_gone "DMS endpoint ${DMS_ENDPOINT} still exists after destroy" \
   aws dms describe-endpoints --region "${REGION}" --filters "Name=endpoint-arn,Values=${DMS_ENDPOINT_ARN}"
 assert_gone "Backup report plan ${REPORT_PLAN} still exists after destroy" \
   aws backup describe-report-plan --region "${REGION}" --report-plan-name "${REPORT_PLAN}"
+assert_gone "analyzer ${ANALYZER} still exists after destroy" \
+  aws accessanalyzer get-analyzer --region "${REGION}" --analyzer-name "${ANALYZER}"
 assert_gone "state file ${STATE_KEY} still exists after destroy" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
 cleanup
 trap - EXIT INT TERM
-echo "[verify] PASS — un-named DocumentDB, DAX, DMS and Backup resources deployed under generated, letter-first names, updated in place, diff clean, destroy left nothing"
+echo "[verify] PASS — un-named DocumentDB, DAX, DMS, Backup and Access Analyzer resources deployed under generated, letter-first names, updated in place, diff clean, destroy left nothing"

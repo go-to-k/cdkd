@@ -3561,7 +3561,8 @@ const arn = bucketState.attributes['Arn'];
    persisted `''` would shadow its computed fallback and make `Fn::GetAtt`
    resolve to the empty string.
 4. **`cdkd deploy`, on a miss**: when a `Fn::GetAtt` is about to fall back to
-   the physical ID for a resource this deploy does not update, cdkd re-reads the
+   the physical ID for a resource this deploy does not update, or one it just
+   wrote through Cloud Control, cdkd re-reads the
    resource's attributes once through the provider's read-only `import()` and
    adds them to the record at the next state save. Only keys the record does
    not already hold are added (a wildcard placeholder ARN from an old release

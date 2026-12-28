@@ -317,7 +317,8 @@ function noEchoAttributeNamesFor(
   leaves: readonly NoEchoCoordinate[] | undefined,
   persisted: ResourceState
 ): string[] | undefined {
-  const attributes = record.attributes ?? {};
+  // `persisted` also holds what a later read of the resource added.
+  const attributes = { ...persisted.attributes, ...record.attributes };
   // A public property echoed by a same-named attribute is not secret, but a mask already saved is
   // kept.
   let asPersisted: RecordedSecrecySource | undefined;
