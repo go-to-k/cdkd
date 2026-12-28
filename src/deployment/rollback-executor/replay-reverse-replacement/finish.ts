@@ -8,6 +8,7 @@ import { isMarkedNameTaken } from '../../../provisioning/name-taken.js';
 import { newCopyDeleteAttributes } from '../../recorded-identity-attributes.js';
 import { getStackRecords } from '../../stack-records-scope.js';
 import { replayStackMask, settledReadersWhy, withReplayDeletePrinting } from '../replay-scope.js';
+import { stillNamingNewCopy } from '../delete-first-readers.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import { protectionRefusalNote } from '../../../provisioning/protection-refusal.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
@@ -575,6 +576,11 @@ export async function finishReverseReplacement(
   }
   const leftInUse =
     retained || deletedNewFirst || adoptedLiveNewResource ? undefined : s.readersOnNewCopy?.(true);
+  // Readers left on their own new record after a failed or refused revert.
+  const leftOnIt = stillNamingNewCopy(s, [
+    ...(leftInUse?.blocking ?? []),
+    ...(leftInUse?.settledLost ?? []),
+  ]);
   const holders = [
     ...new Set([
       ...(leftInUse?.settledOrphaned ?? []),
@@ -583,6 +589,7 @@ export async function finishReverseReplacement(
       ...(leftInUse?.settledListed ?? []),
       ...(leftInUse?.settledKept ?? []),
       ...(leftInUse?.failedCopies ?? []),
+      ...leftOnIt,
     ]),
   ].sort();
   const recordable = leftInUse?.recordSuperseded !== undefined && canRecordSuperseded(current, {});
@@ -594,7 +601,7 @@ export async function finishReverseReplacement(
     // Save before anything else runs, so a kill leaves it recorded.
     await afterOp?.(op.logicalId);
     await keep(
-      safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...leftInUse, settled: holders })}, still ${holders.length === 1 ? 'uses' : 'use'} it`
+      safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...leftInUse, settled: holders, failedCopies: [...(leftInUse.failedCopies ?? []), ...leftOnIt.filter((id) => leftInUse.blocking.includes(id))] })}, still ${holders.length === 1 ? 'uses' : 'use'} it`
     );
     return;
   }

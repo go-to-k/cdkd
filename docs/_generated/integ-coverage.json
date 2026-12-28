@@ -11647,6 +11647,7 @@
         "replaced-user-of-removed-resource",
         "require-approval-broadening",
         "rollback-deferred-old-gone",
+        "rollback-delete-first-failed-reader",
         "rollback-failure-injection",
         "rollback-inplace-revert-order",
         "rollback-observed-baseline-refresh",
@@ -12198,6 +12199,10 @@
           "l2"
         ],
         "rollback-deferred-old-gone": [
+          "l2",
+          "literal"
+        ],
+        "rollback-delete-first-failed-reader": [
           "l2",
           "literal"
         ],
@@ -14085,6 +14090,7 @@
         "replace-resource-flag",
         "replaced-queue-topic-failed-rollback",
         "rollback-deferred-old-gone",
+        "rollback-delete-first-failed-reader",
         "rollback-stacked-renames",
         "secret-derived-immutable-names",
         "sns-event-source",
@@ -14136,6 +14142,10 @@
           "literal"
         ],
         "rollback-deferred-old-gone": [
+          "l1",
+          "literal"
+        ],
+        "rollback-delete-first-failed-reader": [
           "l1",
           "literal"
         ],
@@ -14246,6 +14256,7 @@
         "retain-orphan-redeploy",
         "role-arn-default-region",
         "rollback-deferred-old-gone",
+        "rollback-delete-first-failed-reader",
         "rollback-inplace-revert-order",
         "rollback-leftover-settings",
         "rollback-stacked-renames",
@@ -14504,6 +14515,10 @@
         ],
         "rollback-deferred-old-gone": [
           "l1",
+          "literal"
+        ],
+        "rollback-delete-first-failed-reader": [
+          "l2",
           "literal"
         ],
         "rollback-inplace-revert-order": [
@@ -14810,6 +14825,7 @@
         "rollback-command",
         "rollback-cross-region-secret",
         "rollback-deferred-old-gone",
+        "rollback-delete-first-failed-reader",
         "rollback-deletion-policy-snapshot",
         "rollback-explicit-name-rewrite",
         "rollback-failure-injection",
@@ -15332,6 +15348,10 @@
         ],
         "rollback-deferred-old-gone": [
           "l1",
+          "literal"
+        ],
+        "rollback-delete-first-failed-reader": [
+          "l2",
           "literal"
         ],
         "rollback-deletion-policy-snapshot": [
