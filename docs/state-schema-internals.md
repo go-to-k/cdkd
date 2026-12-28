@@ -1350,9 +1350,9 @@ last deploy, it is the new one. The delete stays skipped when:
 
 The value goes into the handler's request only; the record keeps `***`. The
 warnings, errors and handler log lines cdkd prints are masked like a create's:
-a value shorter than 4 characters embedded in a longer line, or one the
-handler re-encodes (as Base64, for example), can still show. Quoting it as
-JSON or in a Python error is covered.
+a value the handler re-encodes (as Base64, for example), or one shorter than
+4 characters with a letter or digit right beside it, can still show. Quoting it
+as JSON or in a Python error is covered.
 
 A handler whose `Update` is not idempotent, or that compares the two bags to
 decide what to do, should take a name or an ARN (for example of a Secrets

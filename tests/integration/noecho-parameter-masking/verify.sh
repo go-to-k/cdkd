@@ -1424,17 +1424,20 @@ assert_noecho_failed_deploy() {
 }
 
 echo "==> Phase 2j: a rejected create whose error quotes the NoEcho value as JSON (go-to-k/cdkd#9431)"
-QUOTED_TOKEN="CdkdQuoted\"$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')\\Zq"
+# A 3-character value is searched for with the quote before it: alone, it could stand in a random id.
+for QUOTED_TOKEN in "CdkdQuoted\"$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')\\Zq" "Z$(od -An -N1 -tx1 /dev/urandom | tr -d ' \n')"; do
+QUOTED_BEFORE=""
+[ "${#QUOTED_TOKEN}" -gt 3 ] || QUOTED_BEFORE='"'
 QUOTED_ONCE=$(jq -Rr '@json | .[1:-1]' <<< "${QUOTED_TOKEN}")
 QUOTED_TWICE=$(jq -Rr '@json | .[1:-1]' <<< "${QUOTED_ONCE}")
-if [ "${#QUOTED_TOKEN}" -lt 20 ] || [ "${QUOTED_ONCE}" = "${QUOTED_TOKEN}" ] || [ "${QUOTED_TWICE}" = "${QUOTED_ONCE}" ]; then
+if [ "${#QUOTED_TOKEN}" -lt 3 ] || { [ -z "${QUOTED_BEFORE}" ] && { [ "${QUOTED_ONCE}" = "${QUOTED_TOKEN}" ] || [ "${QUOTED_TWICE}" = "${QUOTED_ONCE}" ]; }; }; then
   echo "FAIL: premise: Phase 2j: JSON does not respell the generated NoEcho value" >&2
   exit 1
 fi
 assert_no_quoted_token() { # usage: assert_no_quoted_token <what> <text>
   local spelling
   for spelling in "${QUOTED_TOKEN}" "${QUOTED_ONCE}" "${QUOTED_TWICE}"; do
-    if [[ "$2" == *"${spelling}"* ]]; then
+    if [[ "$2" == *"${QUOTED_BEFORE}${spelling}"* ]]; then
       echo "FAIL: Phase 2j: $1 carries the NoEcho value in plaintext or in its JSON spelling (go-to-k/cdkd#9431)" >&2
       exit 1
     fi
@@ -1473,7 +1476,8 @@ if [ "${P2J_FAILED_EVENTS}" -lt 1 ]; then
   echo "FAIL: Phase 2j: no new deployment events object records the failure of NoEchoJsonReject -- the scan passes for free" >&2
   exit 1
 fi
-echo "    OK: the policy SQS quoted as JSON is printed and stored without the NoEcho value"
+echo "    OK: the policy SQS quoted as JSON is printed and stored without the ${#QUOTED_TOKEN}-character NoEcho value"
+done
 
 echo "==> Phase 2b: --no-rollback deploy changing the NoEcho value fails; cdkd rollback"
 TOKEN_RB="$(gen_rb_token rb)"

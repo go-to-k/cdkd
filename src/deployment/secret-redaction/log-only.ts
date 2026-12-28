@@ -1,6 +1,6 @@
 import { type RecordedSecretValues, SECRET_MASK } from './pairs.js';
 import { sideSetOf, wholeStringLeavesOf, type WalkedContainers } from './mask-only.js';
-import { MIN_NEEDLE_LENGTH, maskMatchSpans, printingNeedles } from './rules.js';
+import { MIN_NEEDLE_LENGTH, maskMatchSpans, maskShortValues, printingNeedles } from './rules.js';
 import { type SecretMasker } from './mask-errors.js';
 import { boundParameterText } from '../../utils/parameter-types.js';
 
@@ -19,8 +19,24 @@ export function recordLogOnlyValue(secrets: RecordedSecretValues, plaintext: str
   if (bound !== '') values.add(bound);
 }
 
-/** Copying a bag's map drops this side set: carry it before masking with a copy. */
+/**
+ * Values only the maskers of printed text read. A decision (scalar conversion, an export name, a
+ * row tag) must never see them: a custom resource may answer a public `443`.
+ */
+const printOnlyValuesOf = new WeakMap<RecordedSecretValues, Set<string>>();
+
+export function recordPrintOnlyValue(secrets: RecordedSecretValues, plaintext: string): void {
+  if (plaintext !== '') sideSetOf(printOnlyValuesOf, secrets).add(plaintext);
+}
+
+/** Every value of the bag's side sets, for a masker of printed text only. */
+export function printedSideValuesOf(secrets: RecordedSecretValues): string[] {
+  return [...(logOnlyValuesOf.get(secrets) ?? []), ...(printOnlyValuesOf.get(secrets) ?? [])];
+}
+
+/** Copying a bag's map drops its side sets: carry them before masking with a copy. */
 export function carryLogOnlyValues(from: RecordedSecretValues, to: RecordedSecretValues): void {
+  for (const value of printOnlyValuesOf.get(from) ?? []) recordPrintOnlyValue(to, value);
   const values = logOnlyValuesOf.get(from);
   if (values === undefined || values.size === 0) return;
   const into = sideSetOf(logOnlyValuesOf, to);
@@ -33,17 +49,19 @@ export function carryLogOnlyValuesCarriedBy(
   value: unknown
 ): void {
   const values = logOnlyValuesOf.get(from);
-  if (values === undefined || values.size === 0) return;
-  const leaves = printedLeavesOf(value);
-  if (leaves.size === 0) return;
-  for (const needle of values) {
-    for (const leaf of leaves) {
-      if (leaf === needle || (needle.length >= MIN_NEEDLE_LENGTH && leaf.includes(needle))) {
-        recordLogOnlyValue(to, needle);
-        break;
-      }
-    }
-  }
+  const printOnly = printOnlyValuesOf.get(from);
+  if (!values?.size && !printOnly?.size) return;
+  const leaves = [...printedLeavesOf(value)];
+  if (leaves.length === 0) return;
+  const carried = (needle: string): boolean =>
+    leaves.some(
+      (leaf) => leaf === needle || (needle.length >= MIN_NEEDLE_LENGTH && leaf.includes(needle))
+    );
+  // Snapshots: `to` can share these sets.
+  for (const needle of [...(printOnly ?? [])])
+    if (carried(needle)) recordPrintOnlyValue(to, needle);
+  if (values === undefined) return;
+  for (const needle of [...values]) if (carried(needle)) recordLogOnlyValue(to, needle);
   carryListElementFragments(values, to, value);
 }
 
@@ -181,6 +199,7 @@ function printedLeavesOf(value: unknown): Set<string> {
 /** Call when the view is created, before anything records: the side set is keyed by bag instance. */
 export function shareLogOnlyValues(view: RecordedSecretValues, target: RecordedSecretValues): void {
   logOnlyValuesOf.set(view, sideSetOf(logOnlyValuesOf, target));
+  printOnlyValuesOf.set(view, sideSetOf(printOnlyValuesOf, target));
 }
 
 /**
@@ -291,26 +310,41 @@ export function unionOfSecretBags(
  * cache is keyed on size.
  */
 export function createUnionSecretMasker(
-  bags: ReadonlyArray<RecordedSecretValues | undefined>
+  bags: ReadonlyArray<RecordedSecretValues | undefined>,
+  shortValues: 'where quoted' | 'whole text only' = 'where quoted'
 ): SecretMasker {
   const present = bags.filter((bag): bag is RecordedSecretValues => bag !== undefined);
   let stamp: string | undefined;
   let needles = new Set<string>();
   let scanned: string[] = [];
   return (text: string) => {
-    const now = present.map((bag) => `${bag.size}:${logOnlyValueCount(bag)}`).join(',');
+    const now = present.map((bag) => `${bag.size}:${printedSideValuesOf(bag).length}`).join(',');
     if (now !== stamp) {
       needles = new Set<string>();
       for (const bag of present) {
         for (const plaintext of bag.keys()) needles.add(plaintext);
-        for (const plaintext of logOnlyValuesOf.get(bag) ?? []) needles.add(plaintext);
+        for (const plaintext of printedSideValuesOf(bag)) needles.add(plaintext);
       }
       scanned = printingNeedles(needles);
       stamp = now;
     }
     if (text !== '' && needles.has(text)) return SECRET_MASK;
-    return maskMatchSpans(text, scanned, SECRET_MASK);
+    const masked = maskMatchSpans(text, scanned, SECRET_MASK);
+    return shortValues === 'whole text only'
+      ? masked
+      : maskShortValues(masked, needles, 'quoted', SECRET_MASK);
   };
+}
+
+/** For text a custom resource handler wrote: it may name a short secret in a sentence. */
+export function maskFreestandingShortSecrets(
+  text: string,
+  bags: ReadonlyArray<RecordedSecretValues | undefined>
+): string {
+  const values = bags.flatMap((bag) =>
+    bag === undefined ? [] : [...bag.keys(), ...printedSideValuesOf(bag)]
+  );
+  return maskShortValues(text, values, 'alone', SECRET_MASK);
 }
 
 /**
@@ -330,15 +364,11 @@ export function containsRecordedSecret(
 }
 
 export function hasLogOnlyValues(secrets: RecordedSecretValues | undefined): boolean {
-  if (secrets === undefined) return false;
-  const logOnly = logOnlyValuesOf.get(secrets);
-  return logOnly !== undefined && logOnly.size > 0;
+  return secrets !== undefined && printedSideValuesOf(secrets).length > 0;
 }
 
 /** Masking short-circuits must use this, not `size`; persistence sites keep using `size`. */
 export function hasMaskableValues(secrets: RecordedSecretValues | undefined): boolean {
   if (secrets === undefined) return false;
-  if (secrets.size > 0) return true;
-  const logOnly = logOnlyValuesOf.get(secrets);
-  return logOnly !== undefined && logOnly.size > 0;
+  return secrets.size > 0 || hasLogOnlyValues(secrets);
 }

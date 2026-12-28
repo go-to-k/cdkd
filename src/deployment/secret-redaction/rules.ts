@@ -46,6 +46,37 @@ function quotedSpellings(value: string): string[] {
   ]);
 }
 
+/**
+ * Mask values too short to search for anywhere in a text, only where no letter or digit touches
+ * them. `quoted` also asks for an unbroken run after a quote or `=`, as in `"db://app:z8@host"`:
+ * without that, cdkd's own lines would lose counts and words. `alone` is for text a handler wrote.
+ */
+export function maskShortValues(
+  text: string,
+  values: Iterable<string>,
+  where: 'quoted' | 'alone',
+  mask: string
+): string {
+  const spellings = new Set<string>();
+  for (const value of values) {
+    if (value.length >= MIN_NEEDLE_LENGTH || value.trim() === '' || /^\*+$/.test(value)) continue;
+    for (const spelling of [value, ...quotedSpellings(value)]) {
+      if (text.includes(spelling)) spellings.add(spelling);
+    }
+  }
+  if (spellings.size === 0) return text;
+  const any = [...spellings]
+    .sort((a, b) => b.length - a.length)
+    // A number is also left alone in a version, a time or a decimal.
+    .map((s) => escapeRegExp(s) + (/^[0-9]+$/.test(s) ? '(?![.:][0-9])' : ''))
+    .join('|');
+  // The bound keeps a long unbroken line from being rescanned at every match.
+  const inRun = where === 'quoted' ? `(?=${any})(?<=["'=](?:[^"'\\s\\\\]|\\\\/){0,512})` : '';
+  // A line break is written `\n` in quoted text: its letter does not touch the value.
+  const start = '(?:(?<![A-Za-z0-9_])|(?<=\\\\[nrt]))';
+  return text.replace(new RegExp(`${start}${inRun}(?:${any})(?![A-Za-z0-9_])`, 'g'), () => mask);
+}
+
 const FLATTENED_MEMO_CAP = 4096;
 const flattenedMemo = new Map<string, string>();
 

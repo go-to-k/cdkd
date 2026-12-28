@@ -1,3 +1,4 @@
+import { maskHandlerText } from '../../../deployment/resource-secrets-scope.js';
 import type { CustomResourceProvider } from '../custom-resource-provider.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { S3Client } from '@aws-sdk/client-s3';
@@ -207,7 +208,7 @@ export async function create(
 
     if (cfnResponse.Status === 'FAILED') {
       throw new Error(
-        `Custom resource handler returned FAILED: ${show(cfnResponse.Reason || 'Unknown reason')}`
+        `Custom resource handler returned FAILED: ${maskHandlerText(cfnResponse.Reason || 'Unknown reason', context?.maskSecrets)}`
       );
     }
 
@@ -307,7 +308,7 @@ export async function update(
 
     if (cfnResponse.Status === 'FAILED') {
       throw new Error(
-        `Custom resource handler returned FAILED: ${show(cfnResponse.Reason || 'Unknown reason')}`
+        `Custom resource handler returned FAILED: ${maskHandlerText(cfnResponse.Reason || 'Unknown reason', context?.maskSecrets)}`
       );
     }
 
