@@ -443,6 +443,7 @@ gates:
       - "src/deployment/nested-child-journal.ts"
       - "src/deployment/deploy-engine/rollback/perform.ts"
       - "src/deployment/rollback-executor/replay-moved-id-cleanup.ts"
+      - "src/deployment/rollback-executor/left-live-reads.ts"
       - "src/provisioning/cc-cognito-removals.ts"
       - "src/provisioning/cc-top-level-removals.ts"
       - "src/provisioning/cc-top-level-removals-batch-8.ts"
