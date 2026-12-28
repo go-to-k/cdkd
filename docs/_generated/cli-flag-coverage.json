@@ -4010,6 +4010,7 @@
         "secret-derived-immutable-names",
         "secrets-array-nested",
         "secrets-dynamic-ref",
+        "serverless-api",
         "servicecatalog-product-stack",
         "servicediscovery",
         "sqs-esm-max-concurrency",

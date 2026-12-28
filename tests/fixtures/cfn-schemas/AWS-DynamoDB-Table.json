@@ -1,6 +1,6 @@
 {
   "resourceType": "AWS::DynamoDB::Table",
-  "generatedAt": "2026-12-09",
+  "generatedAt": "2026-12-28",
   "properties": [
     "Arn",
     "AttributeDefinitions",
@@ -140,6 +140,10 @@
     "ResourcePolicy": [
       "PolicyDocument"
     ],
+    "KeySchema": [
+      "AttributeName",
+      "KeyType"
+    ],
     "LocalSecondaryIndexes": [
       "AttributeName",
       "IndexName",
@@ -148,10 +152,6 @@
       "NonKeyAttributes",
       "Projection",
       "ProjectionType"
-    ],
-    "KeySchema": [
-      "AttributeName",
-      "KeyType"
     ],
     "Tags": [
       "Key",
@@ -253,6 +253,10 @@
     "ResourcePolicy": [
       "PolicyDocument"
     ],
+    "KeySchema": [
+      "AttributeName",
+      "KeyType"
+    ],
     "LocalSecondaryIndexes": [
       "IndexName",
       "KeySchema",
@@ -261,10 +265,6 @@
       "Projection",
       "Projection.NonKeyAttributes",
       "Projection.ProjectionType"
-    ],
-    "KeySchema": [
-      "AttributeName",
-      "KeyType"
     ],
     "Tags": [
       "Key",
@@ -289,11 +289,11 @@
       "VectorIndexes": "array",
       "TableName": "scalar",
       "AttributeDefinitions": "array",
-      "GlobalSecondaryIndexes": "array",
       "BillingMode": "scalar",
+      "GlobalSecondaryIndexes": "array",
       "ResourcePolicy": "object",
-      "LocalSecondaryIndexes": "array",
       "KeySchema": "mixed",
+      "LocalSecondaryIndexes": "array",
       "Arn": "scalar",
       "StreamArn": "scalar",
       "DeletionProtectionEnabled": "scalar",
