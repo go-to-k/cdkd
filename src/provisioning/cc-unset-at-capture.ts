@@ -6,10 +6,7 @@ import type { ResourceState } from '../types/state.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { hasOwnKey, ownValue } from '../utils/own-keys.js';
 import { calculateResourceDrift } from '../analyzer/drift-calculator.js';
-import {
-  holdsMaskLeaf,
-  valueMentionsDynamicReference,
-} from '../deployment/secret-redaction/recorded-secrecy.js';
+import { recordedSecrecyOf } from '../deployment/secret-redaction/recorded-secrecy.js';
 import { TOP_LEVEL_DEFAULTS, TOP_LEVEL_PROPERTIES } from './top-level-required.generated.js';
 import { SIBLING_WRITE_PAIRS } from './sibling-owned-members/pairs.js';
 import { READ_ONLY_ELEMENT_PATHS } from './read-only-element-paths.generated.js';
@@ -115,11 +112,12 @@ export function listAcceptedRemovals(
 /** A declared value cdkd cannot read here (a reference, a mask, an intrinsic) counts as held. */
 function holdsDeclaredValue(
   resourceType: string,
+  record: Pick<ResourceState, 'properties'>,
   key: string,
-  declared: unknown,
   live: unknown
 ): boolean {
-  if (valueMentionsDynamicReference(declared) || holdsMaskLeaf(declared)) return true;
+  if (recordedSecrecyOf(record, { field: 'properties', key }) !== 'clear') return true;
+  const declared = ownValue(record.properties ?? {}, key);
   if (/"(Fn::[A-Za-z]+|Ref)":/.test(JSON.stringify(declared) ?? '')) return true;
   const scalar = (value: unknown): boolean =>
     ['string', 'number', 'boolean'].includes(typeof value);
@@ -242,7 +240,7 @@ export function unsetAtCaptureDriftKeys(
         if (
           hasOwnKey(declared, key) &&
           (!accepted.includes(key) ||
-            holdsDeclaredValue(resourceType, key, ownValue(declared, key), ownValue(live, key)))
+            holdsDeclaredValue(resourceType, record, key, ownValue(live, key)))
         ) {
           return false;
         }
