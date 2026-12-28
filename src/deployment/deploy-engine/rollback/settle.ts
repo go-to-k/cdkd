@@ -21,9 +21,9 @@ import {
   type SettledNestedRows,
   dropNestedChildJournals,
   dropSettledNestedJournals,
-  nestedPendingSnapshot,
   recordChildTemplateDependencies,
 } from '../../nested-child-journal.js';
+import { nestedPendingSnapshot } from '../../nested-pending-snapshot.js';
 import type { CompletedOperation, FailedOperation } from '../../rollback-executor.js';
 import {
   type ForeignHolding,

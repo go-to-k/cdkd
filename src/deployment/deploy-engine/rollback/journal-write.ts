@@ -29,7 +29,12 @@ export async function writeRollbackJournalSegment(
    */
   nestedPending?: Pick<
     RollbackJournalSegment,
-    'previousOutputs' | 'previousCrossStackReads' | 'previousDependencies' | 'templateDependencies'
+    | 'previousOutputs'
+    | 'previousCrossStackReads'
+    | 'previousNestedStackTags'
+    | 'previousConditionVerdicts'
+    | 'previousDependencies'
+    | 'templateDependencies'
   >,
   regeneratedSecrets?: ReadonlySet<string>
 ): Promise<boolean> {
@@ -67,6 +72,12 @@ export async function writeRollbackJournalSegment(
       }),
       ...(nestedPending?.previousCrossStackReads && {
         previousCrossStackReads: nestedPending.previousCrossStackReads,
+      }),
+      ...(nestedPending?.previousNestedStackTags && {
+        previousNestedStackTags: nestedPending.previousNestedStackTags,
+      }),
+      ...(nestedPending?.previousConditionVerdicts && {
+        previousConditionVerdicts: nestedPending.previousConditionVerdicts,
       }),
       ...(nestedPending?.previousDependencies && {
         previousDependencies: nestedPending.previousDependencies,

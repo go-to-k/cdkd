@@ -275,6 +275,9 @@ BUG_CONFIGS="$BUG_CONFIGS unfinished-nested-create/NC-prefix:NothingForgotten un
 # unfinished-child/CdkdUnfinishedChild.tla (#9311, #9501).
 CI_CONFIGS="$CI_CONFIGS unfinished-child/UC"
 BUG_CONFIGS="$BUG_CONFIGS unfinished-child/UC-prefix:SuccessIsDeployed unfinished-child/UC-left-prefix:SuccessIsDeployed unfinished-child/UC-plain-prefix:SuccessIsDeployed unfinished-child/UC-clean-prefix:RevertedIsFinished unfinished-child/UC-strip-prefix:KeepsLaterChange unfinished-child/UC-mark-prefix:SuccessIsDeployed"
+# nested-tags-revert/CdkdNestedTagsRevert.tla (#9538).
+CI_CONFIGS="$CI_CONFIGS nested-tags-revert/NT"
+BUG_CONFIGS="$BUG_CONFIGS nested-tags-revert/NT-prefix:TaggedAfterSuccess nested-tags-revert/NT-kill-prefix:TaggedAfterSuccess nested-tags-revert/NT-drop-prefix:TaggedAfterSuccess"
 # unsent-update/CdkdUnsentUpdate.tla (#9195).
 CI_CONFIGS="$CI_CONFIGS unsent-update/U"
 BUG_CONFIGS="$BUG_CONFIGS unsent-update/U-prefix:RecordTruthful unsent-update/U-refused-prefix:RevertRestores unsent-update/U-resend-prefix:RevertRestores unsent-update/U-strip-prefix:NeverSilent"
@@ -406,6 +409,7 @@ module_for() {
     create-intent) echo CdkdCreateIntent.tla ;;
     unfinished-child) echo CdkdUnfinishedChild.tla ;;
     unfinished-nested-create) echo CdkdUnfinishedNestedCreate.tla ;;
+    nested-tags-revert) echo CdkdNestedTagsRevert.tla ;;
     unsent-update) echo CdkdUnsentUpdate.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;
     lattice-target-drain) echo CdkdLatticeDrain.tla ;;

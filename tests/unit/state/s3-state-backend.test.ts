@@ -2997,6 +2997,8 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
               failedOperations: [fop('Orphan')],
               previousOutputs: { outputs: { O: 'v' } },
               previousCrossStackReads: { imports: [] },
+              previousNestedStackTags: { D: { team: 'a' } },
+              previousConditionVerdicts: {},
             },
           ],
         }),
@@ -3005,6 +3007,8 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
       await backend.reduceRollbackJournalToFailedOperations('S', 'us-east-1', () => true);
       expect(putBody().segments[0]).not.toHaveProperty('previousOutputs');
       expect(putBody().segments[0]).not.toHaveProperty('previousCrossStackReads');
+      expect(putBody().segments[0]).not.toHaveProperty('previousNestedStackTags');
+      expect(putBody().segments[0]).not.toHaveProperty('previousConditionVerdicts');
       expect(putBody().segments[0]).not.toHaveProperty('supersededLogicalIds');
     });
 

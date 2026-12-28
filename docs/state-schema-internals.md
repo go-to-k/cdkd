@@ -2204,7 +2204,10 @@ the condition's FALSE branch, as before
   next save; this binary reads its absence, or any malformed shape, as no
   record. A writer that carries the loaded record forward (rollback, drift,
   scrub, orphan rewrite, `state refresh-observed`) may carry it, since none of
-  them changes a definition or an input the fingerprint covers.
+  them changes a definition or an input the fingerprint covers. A rollback
+  that cleanly reverts a nested stack puts back each verdict it held before
+  the failed deploy whose fingerprint that deploy changed or dropped, and
+  keeps the deploy's other verdicts, which stay true of their fingerprints.
 
 ### `noEchoValueMacs` (version 17, conditional)
 
