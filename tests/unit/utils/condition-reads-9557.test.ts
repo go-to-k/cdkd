@@ -30,8 +30,6 @@ const AROUND_OPERAND: Record<string, Build> = {
   Base64: (inner) => ({ 'Fn::Base64': inner }),
   'Cidr block': (inner) => ({ 'Fn::Select': [0, { 'Fn::Cidr': [inner, 2, 8] }] }),
   'Cidr count': (inner) => ({ 'Fn::Select': [0, { 'Fn::Cidr': ['10.0.0.0/16', inner, 8] }] }),
-  Length: (inner) => ({ 'Fn::Length': [inner] }),
-  ToJsonString: (inner) => ({ 'Fn::ToJsonString': { a: inner } }),
   'Select of a Split': (inner) => ({ 'Fn::Select': [0, { 'Fn::Split': ['-', inner] }] }),
 };
 const equals: Build = (inner) => ({ 'Fn::Equals': [inner, 'x'] });
@@ -90,6 +88,9 @@ describe('which conditions the import decides without the parameters (#9557)', (
   it.each([
     ['an unknown function', equals({ 'Fn::New': ['a'] })],
     ['a function that reads outside the template', equals({ 'Fn::ImportValue': 'a' })],
+    // The resolver has no case for these two, so their verdict would be a wrong `false`.
+    ['Fn::Length', equals({ 'Fn::Length': ['a'] })],
+    ['Fn::ToJsonString', equals({ 'Fn::ToJsonString': { a: 1 } })],
     ['a condition that is not declared', { Condition: 'Missing' }],
     ['a malformed Fn::Sub', equals({ 'Fn::Sub': [{ Ref: 'AWS::Region' }, {}] })],
     ['a malformed Ref', equals({ Ref: ['Stage'] })],

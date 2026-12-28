@@ -1,6 +1,6 @@
 import { subTargets } from './sub-target.js';
 
-/** The functions whose value comes from their arguments alone. */
+/** The functions cdkd evaluates whose value comes from their arguments alone. */
 const PURE_FUNCTIONS: ReadonlySet<string> = new Set([
   'Fn::And',
   'Fn::Base64',
@@ -8,12 +8,10 @@ const PURE_FUNCTIONS: ReadonlySet<string> = new Set([
   'Fn::Equals',
   'Fn::FindInMap',
   'Fn::Join',
-  'Fn::Length',
   'Fn::Not',
   'Fn::Or',
   'Fn::Select',
   'Fn::Split',
-  'Fn::ToJsonString',
 ]);
 
 const MAX_DEPTH = 256;
