@@ -871,6 +871,47 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(child).not.toMatch(/keep +R\b/);
   });
 
+  it("a reversal's re-create landing on a listed reader's id holds that reader, so both delete the new copy", async () => {
+    // R's old copy is named q-old, the id of Q's listed copy of another type: once re-created, R's
+    // record holds that row (supersededHolderOf), and the run asks R's readers again.
+    const R = op('R', 'UPDATE', 'r', { previousState: record('q-old', [], 'old'), wasReplaced: true });
+    const state = { R: record('r'), Q: { ...record('q'), resourceType: 'Custom::Q' } };
+    const listed = [listedRow('Q', { ...record('q-old', ['R']), resourceType: 'Custom::Q' })];
+    const shown = await plan([R], state, listed);
+    const deleted = await run([R], state, listed);
+    expect(deleted).toContain('r');
+    expect(planDeletes(shown, 'R')).toBe(true);
+    // A known id elsewhere keeps the reader, in both.
+    const other = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true });
+    expect(await run([other], state, listed)).not.toContain('r');
+    expect(planDeletes(await plan([other], state, listed), 'R')).toBe(false);
+  });
+
+  it('a name resolving a dynamic reference may land on any listed id, so the plan keeps nothing after it', async () => {
+    const dynamic = (id: string, refs: string[] = []): ResourceState => ({ ...record(id, refs, 'old'), properties: { TopicName: '{{resolve:ssm:/group}}', Tag: 'old' } });
+    const R = op('R', 'UPDATE', 'r', { previousState: dynamic('r0'), wasReplaced: true });
+    const listed = [listedRow('Q', record('q-old', ['R']))];
+    expect(planDeletes(await plan([R], { R: record('r'), Q: record('q') }, listed), 'R')).toBe(true);
+    // A failed op's re-create by such a name drops the row before a later delete-first reversal.
+    const failedX = { logicalId: 'X', changeType: 'UPDATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'x', attemptedProperties: {}, oldDeletedBeforeCreate: true, previousState: dynamic('x0') };
+    const D = op('D', 'UPDATE', 'd', { previousState: record('d0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true });
+    const info: string[] = [];
+    await printRollbackPlanSegments({
+      journal: { journalVersion: 1, stackName: 'S', region: 'us-east-1', segments: [{ timestamp: 1, operations: [D], failedOperations: [failedX], reason: 'no-rollback-failure', initialDeploy: false }] },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: { revertFailed: true },
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { D: record('d'), X: record('x'), Q: record('q') },
+      listedCopies: [listedRow('Q', record('q-old', ['D']))],
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: { stateBackend: {} },
+      stackName: 'S',
+      orphanLogicalIds: new Set(),
+    } as never);
+    expect(planDeletes(info.join('\n'), 'D')).toBe(true);
+  });
+
   it('with no reader both reverse and delete the new copy', async () => {
     const ops = [
       op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),

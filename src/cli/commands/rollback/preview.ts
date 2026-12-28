@@ -26,7 +26,12 @@ import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../deployment/rollback-executor/types.js';
-import { dropRowsACustomIdMayHold, predictHolds, type PlannedHold } from './preview-holds.js';
+import {
+  dropRowsAnUnknownIdMayHold,
+  idUnknown,
+  predictHolds,
+  type PlannedHold,
+} from './preview-holds.js';
 import {
   planRollback,
   planFailedOps,
@@ -190,7 +195,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           }
         }
         applyFailedPlanToPreview(failedPlan, planStateView, options.skipFinalSnapshot === true);
-        dropRevertedCustomRows(failedPlan, listedRows);
+        dropRowsAfterUnknownIds(failedPlan, listedRows);
         failedPlanFails = failedPlan.some((item) =>
           plannedFailure(item, options.skipFinalSnapshot === true, item.op.attemptedProperties)
         );
@@ -386,18 +391,18 @@ function childListed(
   return listed;
 }
 
-function dropRevertedCustomRows(
+function dropRowsAfterUnknownIds(
   plan: readonly FailedOpPlanItem[],
   listed: SupersededResourceRecord[]
 ): void {
-  const creates = plan.some(
+  const writes = plan.some(
     (item) =>
-      (item.action === 'revert-failed-update' && isCustomResourceType(item.op.resourceType)) ||
+      (item.action === 'revert-failed-update' &&
+        idUnknown(item.op.resourceType, item.op.previousState?.properties)) ||
       (item.action === 'recreate-failed-replaced-deleted' &&
-        item.op.previousState !== undefined &&
-        isCustomResourceType(item.op.previousState.resourceType))
+        idUnknown(item.op.previousState?.resourceType, item.op.previousState?.properties))
   );
-  if (creates) dropRowsACustomIdMayHold(listed);
+  if (writes) dropRowsAnUnknownIdMayHold(listed);
 }
 
 function rowsAtStart(
@@ -523,7 +528,7 @@ export async function previewNestedChildRevert(
         );
       }
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
-      dropRevertedCustomRows(
+      dropRowsAfterUnknownIds(
         failedPlan,
         childListed(childState.state.supersededResources, revisionMoves, childState.state.resources)
       );

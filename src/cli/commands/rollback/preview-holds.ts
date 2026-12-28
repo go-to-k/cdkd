@@ -28,6 +28,7 @@ import {
 import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
 import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
 import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
+import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 
 import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
 import type { RollbackPlanItem } from '../../../deployment/rollback-executor.js';
@@ -74,6 +75,26 @@ export function predictHolds(args: {
     listed.splice(0, listed.length, ...supersededResourcesOf(host));
   };
   dropHeld();
+  // The run asks a reversal's readers again after its re-create, whose record may hold one
+  // (replay-reverse-replacement/finish.ts), and a split reversal's at its later delete step.
+  const askedAfterRecreate = (
+    op: CompletedOperation,
+    item: RollbackPlanItem,
+    current: ResourceState,
+    deletedFirst: boolean
+  ): PlannedHold | undefined => {
+    if (item.deletesNewLater === true) return 'runtime';
+    if (op.previousState === undefined) return 'kept-listed';
+    if (idUnknown(oldTypeOf(op), op.previousState.properties)) return 'runtime';
+    const before = view[op.logicalId];
+    view[op.logicalId] = op.previousState;
+    const readers = readersOf(op);
+    if (before === undefined) delete view[op.logicalId];
+    else view[op.logicalId] = before;
+    if (readers === 'runtime') return 'runtime';
+    const verdict = reversalVerdict(readers, current, deletedFirst);
+    return verdict.kind === 'proceed' && !verdict.keptListed ? undefined : 'kept-listed';
+  };
   const ops = plan.map((item) => item.op);
   const restored = restoredRecordsOf(ops);
   const blockers = deleteFirstBlockers(ops, args.failedOps);
@@ -155,11 +176,7 @@ export function predictHolds(args: {
           hold =
             verdict.kind === 'proceed'
               ? verdict.keptListed
-                ? // The run asks again at a split reversal's delete step (replay-completed.ts), and
-                  // after a custom resource's re-create, which may hold a reader (finish.ts).
-                  item.deletesNewLater === true || isCustomResourceType(oldTypeOf(op) ?? '')
-                  ? 'runtime'
-                  : 'kept-listed'
+                ? askedAfterRecreate(op, item, current, order.deletedFirst)
                 : undefined
               : verdict.kind;
         }
@@ -200,26 +217,36 @@ export function predictHolds(args: {
       else if (hold === 'in-use' || action.startsWith('refuse-'))
         unrestored.set(op.logicalId, 'failed');
     }
-    const created =
-      hold === undefined || hold === 'runtime'
-        ? action === 'revert'
-          ? op.resourceType
-          : action.startsWith('reverse-replacement')
-            ? oldTypeOf(op)
-            : undefined
-        : undefined;
-    if (created !== undefined && isCustomResourceType(created)) dropRowsACustomIdMayHold(listed);
+    const writes = hold === undefined || hold === 'runtime';
+    if (
+      writes &&
+      ((action === 'revert' && idUnknown(op.resourceType, op.previousState?.properties)) ||
+        (action.startsWith('reverse-replacement') &&
+          idUnknown(oldTypeOf(op), op.previousState?.properties)))
+    ) {
+      dropRowsAnUnknownIdMayHold(listed);
+    }
     dropHeld();
   }
   return out;
 }
 
 /**
- * A custom resource's write may answer any id, a listed copy's among them, and a record of that id
- * holds the row (superseded-resources.ts `supersededHolderOf`, any type): unknown here, so no row
- * reads anything after, bar one held for credential readers, which no record holds.
+ * A write whose id the plan cannot know: a custom resource answers any id, and a name may resolve a
+ * dynamic reference.
  */
-export function dropRowsACustomIdMayHold(listed: SupersededResourceRecord[]): void {
+export function idUnknown(type: string | undefined, properties: unknown): boolean {
+  return (
+    (type !== undefined && isCustomResourceType(type)) || valueMentionsDynamicReference(properties)
+  );
+}
+
+/**
+ * Such a write may land on a listed copy's id, and a record of that id holds the row
+ * (superseded-resources.ts `supersededHolderOf`, any type): no row reads anything after, bar one
+ * held for credential readers, which no record holds.
+ */
+export function dropRowsAnUnknownIdMayHold(listed: SupersededResourceRecord[]): void {
   listed.splice(
     0,
     listed.length,
