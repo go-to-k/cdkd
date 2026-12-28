@@ -396,7 +396,8 @@ export async function computeDriftChanges(args: ComputeDriftChangesArgs): Promis
 
 /** Never every recorded ARN: an attribute can name another account's resource. */
 export function ownArnsOf(resource: Pick<ResourceState, 'physicalId' | 'attributes'>): string[] {
-  return [resource.physicalId, resource.attributes?.['Arn']].filter(
+  const { physicalId, attributes } = resource;
+  return [physicalId, attributes?.['Arn'], attributes?.['EventSourceMappingArn']].filter(
     (value): value is string => typeof value === 'string' && value.startsWith('arn:')
   );
 }

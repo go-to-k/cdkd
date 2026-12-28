@@ -143,6 +143,7 @@ export const RESOURCE_NAME_KEYS: Readonly<
   'AWS::Glue::Crawler': { Role: ['role/'] },
   'AWS::KMS::Alias': { TargetKeyId: ['key/'] },
   'AWS::Lambda::Alias': { FunctionName: ['function:'] },
+  'AWS::Lambda::EventSourceMapping': { FunctionName: ['function:'] },
   'AWS::Lambda::Url': { TargetFunctionArn: ['function:'] },
   'AWS::SageMaker::ModelPackage': { ModelPackageGroupName: ['model-package-group/'] },
 };
