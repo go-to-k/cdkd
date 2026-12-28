@@ -15,7 +15,8 @@
    Code map:
      Runs(t)        nested-stack-tags.ts#nestedRowsNeedingTagRun: a level runs
                     when its parent ran and the parent's record holds other
-                    tags for it.
+                    tags for it.  `"none"` is a deploy with no tags: a record
+                    without the field holds it too.
      Deploy(t)      a deploy that succeeds: every level that ran saves `t`
                     for its own row (nested-stack-tags.ts#recordNestedStackTags).
      Fail(t, o)     the same deploy, the root failing after every level ran,
@@ -27,19 +28,28 @@
                     tags.  The revert of a level
                     (nested-child-journal.ts#revertNestedChildFromJournal,
                     nested-pending-snapshot.ts#restoreNestedStackTags) puts
-                    the snapshot back (`Restore`), or drops the field when
-                    the snapshot lacks it.
+                    the snapshot back (`Restore`), or, when the snapshot
+                    lacks it, records `Unknown`
+                    (nested-pending-snapshot.ts#UNKNOWN_NESTED_STACK_TAGS),
+                    which no deploy's tags equal (`Unknown = "unknown"`;
+                    `"none"` is dropping the field instead).
+     Killed(t)      the rollback killed after every level's resources were put
+                    back and before the levels' records were saved.
+                    `MarkFirst`: each level's revert saved `Unknown` before
+                    its first step (nested-pending-snapshot.ts#nestedStackTagsMoved).
 
    ASSUMPTIONS: the root's record is never saved by a failed deploy; a
    level's own failure is outside this model (it saves no record); every
    revert step succeeds (a skipped one is reported for attention by hand,
-   and the code then drops the field as well); two tag values suffice,
-   since a deploy compares equal or not equal. *)
+   and the code then records `Unknown` as well); a kill that leaves some
+   resource at the failed deploy's tags leaves the root's rollback
+   unfinished, which is outside this model; three tag values suffice, since
+   a deploy compares equal or not equal. *)
 EXTENDS Naturals
 
-CONSTANTS Restore, Tags, Depth
+CONSTANTS Restore, MarkFirst, Unknown, Tags, Depth
 
-Absent == "absent"
+NoDeploy == "failed"
 Levels == 1..Depth
 Records == 0..(Depth - 1)
 
@@ -69,22 +79,33 @@ Fail(t, o) ==
           IF k = 0 \/ k \notin ran THEN recorded[k]
           ELSE IF ~Restore THEN t
           ELSE IF k \notin o THEN recorded[k]
-          ELSE Absent]
-  /\ lastOk' = Absent
+          ELSE Unknown]
+  /\ lastOk' = NoDeploy
+
+Killed(t) ==
+  LET ran == Runs(t) IN
+  /\ UNCHANGED applied
+  /\ recorded' =
+       [k \in Records |->
+          IF k = 0 \/ k \notin ran THEN recorded[k]
+          ELSE IF MarkFirst THEN Unknown
+          ELSE t]
+  /\ lastOk' = NoDeploy
 
 Next ==
   \E t \in Tags :
     \/ Deploy(t)
     \/ \E o \in SUBSET Levels : Fail(t, o)
+    \/ Killed(t)
 
 Spec == Init /\ [][Next]_vars
 
 TypeOK ==
-  /\ recorded \in [Records -> Tags \cup {Absent}]
+  /\ recorded \in [Records -> Tags \cup {Unknown}]
   /\ applied \in [Levels -> Tags]
-  /\ lastOk \in Tags \cup {Absent}
+  /\ lastOk \in Tags \cup {NoDeploy}
 
 \* A deploy that succeeds leaves every nested stack's resources with its tags.
 TaggedAfterSuccess ==
-  lastOk # Absent => \A l \in Levels : applied[l] = lastOk
+  lastOk # NoDeploy => \A l \in Levels : applied[l] = lastOk
 =============================================================================

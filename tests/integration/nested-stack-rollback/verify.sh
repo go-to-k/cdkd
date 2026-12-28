@@ -537,9 +537,17 @@ fail_tagged() { # usage: fail_tagged <log name> <tag value> [flags]: fails after
   shift 2
   CHILD_VT=45 WITH_GRAND=true INJECT_FAIL=true ${CLI} deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" -t "${TAG_KEY}=${value}" "$@" > "${log}" 2>&1 || rc=$?
-  if [ "${rc}" -eq 0 ] || ! grep -q "Updating nested stack ${GRAND_STACK}" "${log}"; then
+  if [ "${rc}" -eq 0 ] || ! grep -q "Updating nested stack ${GRAND_STACK}" "${log}" \
+    || ! grep -q "FailingQueue" "${log}"; then
     sed 's/^/  /' "${log}"
-    echo "[verify] FAIL: premise: the deploy exited ${rc}, or did not run the grandchild"
+    echo "[verify] FAIL: premise: the deploy exited ${rc}, did not run the grandchild, or did not fail at FailingQueue"
+    exit 1
+  fi
+}
+assert_grand_reverted() { # usage: assert_grand_reverted <log name>
+  if ! grep -q "Reverting nested stack ${GRAND_STACK}" "${LOG_DIR}/$1.log"; then
+    sed 's/^/  /' "${LOG_DIR}/$1.log"
+    echo "[verify] FAIL: premise: the $1 rollback did not revert the grandchild"
     exit 1
   fi
 }
@@ -547,12 +555,14 @@ deploy_tagged tags-baseline a
 assert_grand_tag "premise: the baseline" a
 fail_tagged tags-auto b
 assert_grand_tag "after the automatic rollback" a
+assert_grand_reverted tags-auto
 deploy_tagged tags-after-auto b
 assert_grand_tag "after the deploy that follows the automatic rollback" b
 fail_tagged tags-kept a --no-rollback
 assert_grand_tag "premise: after --no-rollback" a
 rollback_ok tags-rollback "${STACK}"
 assert_grand_tag "after cdkd rollback" b
+assert_grand_reverted tags-rollback
 deploy_tagged tags-after-rollback a
 assert_grand_tag "after the deploy that follows cdkd rollback" a
 assert_no_journals "after the deploy that follows the tag rollback"

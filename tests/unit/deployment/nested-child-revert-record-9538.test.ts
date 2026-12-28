@@ -1,8 +1,9 @@
 /**
- * A rollback puts every nested stack's record back as it was before the failed deploy, whatever
- * the deploy changed and however deep the stack sits: a field a child's successful run writes and
- * its revert leaves (go-to-k/cdkd#9538's `nestedStackTags`) fails here for every input that moves
- * it. Only `lastModified` may differ, so a new record field is checked without listing it.
+ * A rollback puts every nested stack's record back as it was before the failed deploy, for each
+ * input below and however deep the stack sits: a field a child's successful run writes and its
+ * revert leaves (go-to-k/cdkd#9538's `nestedStackTags`) fails here when one of these inputs moves
+ * it. Only `lastModified` may differ, so a new field moved by these inputs is checked without
+ * listing it; one moved only by another input (a condition, an import) needs that input here.
  */
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
@@ -28,6 +29,7 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
   registerAllProviders: vi.fn(),
 }));
 
+import { isDeepStrictEqual } from 'node:util';
 import type { StackState } from '../../../src/types/state.js';
 import { resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
@@ -49,6 +51,7 @@ const BASE: Knobs = { tags: { team: 'a' }, rowTag: 'r1', output: 'o1', display: 
 /** What the failed deploy changes; each moves a different part of a child's record. */
 const INPUTS: Record<string, { knobs: Partial<Knobs>; earlierFailure?: true }> = {
   'the stack tags': { knobs: { tags: { team: 'b' } } },
+  'the stack tags, to none': { knobs: { tags: {} } },
   "a nested stack row's own Tags": { knobs: { rowTag: 'r2' } },
   "a nested stack's output": { knobs: { output: 'o2' } },
   'a resource property': { knobs: { display: 'd2' } },
@@ -111,9 +114,11 @@ describe('a rolled-back deploy leaves every nested stack record as before it (#9
         const moved = w.written.filter((saved): saved is StackState => {
           if (typeof saved !== 'object' || saved === null || !('stackName' in saved)) return false;
           const { lastModified: _clock, ...rest } = saved as StackState;
-          return JSON.stringify(rest) !== JSON.stringify(before[(saved as StackState).stackName]);
+          return (
+            rest.stackName.includes('~') && !isDeepStrictEqual(rest, before[rest.stackName])
+          );
         });
-        expect(moved.length, 'the failed deploy saved no changed record').toBeGreaterThan(0);
+        expect(moved.length, 'the failed deploy saved no changed nested record').toBeGreaterThan(0);
         if (!automatic) await cdkdRollback(w, registry);
 
         expect(withoutClock(w.states)).toEqual(before);

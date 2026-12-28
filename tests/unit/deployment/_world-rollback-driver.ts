@@ -40,8 +40,10 @@ export async function deployRun(
 }
 
 export async function cdkdRollback(w: World, registry: { current: unknown }): Promise<void> {
+  const captured = registries.get(w);
+  if (captured === undefined) throw new Error('no deploy of this world captured its provider registry');
   registry.current = {
-    ...(registries.get(w) as Bag),
+    ...(captured as Bag),
     setCustomResourceResponseBucket: () => undefined,
   };
   await runRollbackReplay({

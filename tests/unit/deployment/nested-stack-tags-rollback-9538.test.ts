@@ -32,8 +32,11 @@ import type { Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
 import {
   nestedPendingSnapshot,
+  nestedStackTagsMoved,
   restoreNestedStackTags,
+  UNKNOWN_NESTED_STACK_TAGS,
 } from '../../../src/deployment/nested-pending-snapshot.js';
+import { setAsideSupersededSegments } from '../../../src/cli/commands/rollback/superseded-segments.js';
 import { cdkdRollback, deployRun } from './_world-rollback-driver.js';
 
 beforeEach(() => {
@@ -119,16 +122,73 @@ describe('a rolled-back deploy that changed the stack tags (#9538)', () => {
     expect(stacks.map((name) => w.states.get(name)!.nestedStackTags)).toEqual(before);
   });
 
-  it('drops the tags of a nested stack whose journal predates the snapshot, so the next deploy re-tags', async () => {
-    const { w, template, stacks } = await rolledBack(2, false, (world) => {
-      const segments = [...world.journals.values()].flatMap((journal) => journal.segments);
-      expect(segments.some((s) => s.previousNestedStackTags !== undefined)).toBe(true);
-      for (const segment of segments) delete segment.previousNestedStackTags;
-    });
-    expect(w.states.get(stacks[0]!)!.nestedStackTags).toBeUndefined();
-    expect(await deployRun(w, template, { team: 'b' })).toBeUndefined();
-    expect(sentIds(w)).toEqual(['update T']);
+  const UNKNOWN = { D: UNKNOWN_NESTED_STACK_TAGS };
+
+  it.each([
+    ['the same tags', { team: 'b' }],
+    ['no tags at all', {}],
+  ])(
+    'marks the rows of a nested stack whose journal predates the snapshot, so the next deploy with %s re-tags',
+    async (_label, next) => {
+      const { w, template, stacks } = await rolledBack(2, false, (world) => {
+        const segments = [...world.journals.values()].flatMap((journal) => journal.segments);
+        expect(segments.some((s) => s.previousNestedStackTags !== undefined)).toBe(true);
+        for (const segment of segments) delete segment.previousNestedStackTags;
+      });
+      expect(w.states.get(stacks[0]!)!.nestedStackTags).toEqual(UNKNOWN);
+      expect(await deployRun(w, template, next)).toBeUndefined();
+      expect(sentIds(w)).toEqual(['update T']);
+      expect(String(liveTags(w))).not.toContain('"a"');
+      expect(w.states.get(stacks[0]!)!.nestedStackTags).toEqual(
+        Object.keys(next).length > 0 ? { D: next } : undefined
+      );
+    }
+  );
+
+  it('marks the rows of a nested stack whose revert failed below it', async () => {
+    const w = new World();
+    const { template, stacks } = build(w, 2);
+    await deployRun(w, template, { team: 'a' });
+    w.failing.add('Boom');
+    await deployRun(w, failing(template), { team: 'b' }, { noRollback: true });
+    w.failing.add('T');
+    await expect(cdkdRollback(w, registry)).rejects.toThrow();
     expect(liveTags(w)).toContain('"b"');
+    expect(w.states.get(stacks[0]!)!.nestedStackTags).toEqual(UNKNOWN);
+  });
+
+  it('marks the rows of a nested stack whose revert skipped an operation below it', async () => {
+    const w = new World();
+    const { template, stacks } = build(w, 2);
+    await deployRun(w, template, { team: 'a' });
+    w.failing.add('Boom');
+    await deployRun(w, failing(template), { team: 'b' }, { noRollback: true });
+    const segment = w.journals.get(stacks[1]!)!.segments.at(-1)!;
+    expect(segment.operations.map((op) => op.logicalId)).toContain('T');
+    segment.importedResources = [
+      { logicalId: 'T', physicalId: 'another-copy', resourceType: 'AWS::SNS::Topic' },
+    ];
+    await expect(cdkdRollback(w, registry)).rejects.toThrow('1 skipped');
+    expect(liveTags(w)).toContain('"b"');
+    expect(w.states.get(stacks[0]!)!.nestedStackTags).toEqual(UNKNOWN);
+  });
+
+  it('marks the rows before the first step, so a kill after a nested stack was put back re-tags it', async () => {
+    const saved: Array<[string, unknown]> = [];
+    const { w, stacks } = await rolledBack(2, false, (world) => {
+      const save = world.backend.saveState;
+      world.backend.saveState = async (name, region, state) => {
+        saved.push([name, structuredClone(state.nestedStackTags)]);
+        return save(name, region, state);
+      };
+    });
+    const firstChild = saved.findIndex(([name]) => name === stacks[0]);
+    const firstBelow = saved.findIndex(([name]) => name === stacks[1]);
+    expect(firstBelow).toBeGreaterThanOrEqual(0);
+    expect(firstChild).toBeGreaterThanOrEqual(0);
+    expect(firstChild).toBeLessThan(firstBelow);
+    expect(saved[firstChild]![1]).toEqual(UNKNOWN);
+    expect(w.states.get(stacks[0]!)!.nestedStackTags).toEqual({ D: { team: 'a' } });
   });
 
   it('keeps the record of a nested stack whose own deploy failed: it never recorded new tags', async () => {
@@ -146,26 +206,43 @@ describe('a rolled-back deploy that changed the stack tags (#9538)', () => {
 
 describe('nestedPendingSnapshot / restoreNestedStackTags (#9538)', () => {
   const failed = { D: { team: 'b' } };
+  const unknown = { D: UNKNOWN_NESTED_STACK_TAGS, E: UNKNOWN_NESTED_STACK_TAGS };
   const after = (
     snapshot: Parameters<typeof restoreNestedStackTags>[1],
-    clean: boolean
+    clean: boolean,
+    current: unknown = failed
   ): unknown => {
-    const state: { nestedStackTags?: Record<string, Record<string, string>> } = {
-      nestedStackTags: structuredClone(failed),
+    const state = {
+      ...(current !== undefined && { nestedStackTags: structuredClone(current) as never }),
+      resources: {
+        E: { physicalId: 'e', resourceType: 'AWS::CloudFormation::Stack', properties: {} },
+        Q: { physicalId: 'q', resourceType: 'AWS::SQS::Queue', properties: {} },
+      },
     };
-    restoreNestedStackTags(state, snapshot, clean);
+    restoreNestedStackTags(state, snapshot, current, clean);
     return 'nestedStackTags' in state ? state.nestedStackTags : 'absent';
   };
+  const a = { previousNestedStackTags: { D: { team: 'a' } } };
 
-  it.each<[string, Parameters<typeof restoreNestedStackTags>[1], boolean, unknown]>([
-    ['no snapshot: the child never succeeded in this run', undefined, true, failed],
-    ['no snapshot, unclean', undefined, false, failed],
-    ['a snapshot of tags, clean revert', { previousNestedStackTags: { D: { team: 'a' } } }, true, { D: { team: 'a' } }],
-    ['a snapshot of tags, unclean revert', { previousNestedStackTags: { D: { team: 'a' } } }, false, 'absent'],
-    ['a snapshot of none', { previousNestedStackTags: {} }, true, 'absent'],
-    ['an older snapshot without the field', {}, true, 'absent'],
-  ])('%s', (_label, snapshot, clean, expected) => {
-    expect(after(snapshot, clean)).toEqual(expected);
+  it.each<[string, Parameters<typeof restoreNestedStackTags>[1], boolean, unknown, unknown]>([
+    ['no snapshot: the child never succeeded in this run', undefined, true, failed, failed],
+    ['no snapshot, unclean', undefined, false, failed, failed],
+    ['a snapshot of tags, clean revert', a, true, failed, { D: { team: 'a' } }],
+    ['a snapshot of tags, unclean revert', a, false, failed, unknown],
+    ['a snapshot of none, clean revert', { previousNestedStackTags: {} }, true, failed, 'absent'],
+    ['a snapshot of none, unclean revert', { previousNestedStackTags: {} }, false, failed, unknown],
+    ['an older snapshot without the field', {}, true, failed, unknown],
+    ['tags the run did not move, unclean revert', a, false, { D: { team: 'a' } }, { D: { team: 'a' } }],
+    ['a run that removed every tag, unclean revert', a, false, undefined, unknown],
+  ])('%s', (_label, snapshot, clean, current, expected) => {
+    expect(after(snapshot, clean, current)).toEqual(expected);
+  });
+
+  it('leaves a child with no nested stack alone, also under an older snapshot', () => {
+    const state = { resources: {} };
+    expect(nestedStackTagsMoved({}, undefined, state.resources)).toBe(false);
+    restoreNestedStackTags(state, {}, undefined, false);
+    expect(state).not.toHaveProperty('nestedStackTags');
   });
 
   it('snapshots the tags, none as {}, and leaves a malformed field out', () => {
@@ -176,5 +253,37 @@ describe('nestedPendingSnapshot / restoreNestedStackTags (#9538)', () => {
     expect(snap(undefined)).toEqual({});
     expect(snap('x')).toBeUndefined();
     expect(snap({ D: { team: 1 } })).toBeUndefined();
+  });
+
+  it('leaves the snapshot off a segment cdkd rollback reduces to its proven orphans', () => {
+    const orphan = {
+      logicalId: 'Q',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SQS::Queue',
+      physicalId: 'q',
+      physicalIdRecoveredFromError: true,
+    };
+    const { segments } = setAsideSupersededSegments(
+      [
+        {
+          runId: 'r',
+          timestamp: 1,
+          reason: 'no-rollback-failure',
+          initialDeploy: false,
+          operations: [],
+          failedOperations: [orphan as never],
+          previousOutputs: { outputs: {} },
+          previousNestedStackTags: { D: { team: 'a' } },
+        },
+      ],
+      [{ timestamp: 1, runId: 'r' }]
+    );
+    expect(segments).toHaveLength(1);
+    expect(segments[0]).not.toHaveProperty('previousOutputs');
+    expect(segments[0]).not.toHaveProperty('previousNestedStackTags');
+  });
+
+  it('marks a key AWS refuses on a stack tag, so no deploy expects it', () => {
+    expect(Object.keys(UNKNOWN_NESTED_STACK_TAGS).every((key) => key.startsWith('aws:'))).toBe(true);
   });
 });

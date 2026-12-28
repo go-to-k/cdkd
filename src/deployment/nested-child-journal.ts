@@ -111,7 +111,7 @@ import {
   nestedChildFailedOps,
   rolledBackOnItsOwnHint,
 } from './nested-child-failed-ops.js';
-import { restoreNestedStackTags } from './nested-pending-snapshot.js';
+import { nestedStackTagsMoved, restoreNestedStackTags } from './nested-pending-snapshot.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
 import {
@@ -649,7 +649,7 @@ async function revertNestedChildScoped(args: {
     });
     const nextState = (): StackState => {
       const state = next();
-      restoreNestedStackTags(state, snapshot, revertedClean);
+      restoreNestedStackTags(state, snapshot, base.nestedStackTags, revertedClean);
       if (!restoring) return state;
       if (restoredOutputs && !restoredOutputs.exportNames) delete state.exportNames;
       if (restoredOutputs) delete state.outputReferenceProvenance;
@@ -769,6 +769,15 @@ async function revertNestedChildScoped(args: {
       if (!run.journaled) refuse(`no rollback journal of its parent was written. ${notStarted}`);
       await save();
       if (displacedUnsaved || !saver.persisted()) refuse(notStarted);
+    }
+    // A kill after a nested row's revert must not leave this run's tags recorded for it.
+    if (nestedStackTagsMoved(snapshot, base.nestedStackTags, stateResources)) {
+      await save();
+      if (displacedUnsaved || !saver.persisted()) {
+        refuse(
+          'its record of the stack tags of its nested stacks could not be marked first, so no step ran.'
+        );
+      }
     }
     await noteRecordedCreates(
       childLedger,

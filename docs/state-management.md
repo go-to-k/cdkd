@@ -337,8 +337,9 @@ it can skip reading the nested stacks' records for that one-time check.
 template did not change: one whose stack tags differ from the recorded ones
 is updated, so its resources get the new tags. A record without the field
 updates each tagged nested stack once. A rollback that reverts a nested stack
-puts its field back as it was before the failed deploy, or drops it when it
-cannot. `cdkd import --migrate-from-cloudformation`
+puts its field back as it was before the failed deploy; when it cannot, it
+marks each of its nested stacks with the tag key `aws:cdkd:unknown`, which no
+deploy's tags match, so the next deploy updates each one and records its tags. `cdkd import --migrate-from-cloudformation`
 writes the field from the tags each nested stack was migrated with.
 
 An `outputs` value is not always a string. Where CloudFormation defines an
