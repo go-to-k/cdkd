@@ -437,11 +437,12 @@ only if the template sets it on the global cluster. Otherwise, a change of
 primary is not reported and `--revert` leaves the membership alone.
 
 An `AWS::RDS::DBInstance` that belongs to a DB cluster (`DBClusterIdentifier`)
-repeats the cluster's settings in what AWS reports: its security groups, backup
-retention and window, deletion protection, IAM authentication, engine version,
-storage, port, network type and log exports. Drift compares those on the
-instance only if the template sets them there, and reports a change on the
-cluster, where `--revert` restores it. What an instance has of its own, such as
+cannot change what the cluster manages: security groups, backup retention and
+window, deletion protection, IAM authentication, engine version, storage, port,
+network type and log exports. AWS still reports the cluster's value of several
+of them on the instance. Drift compares them on the instance only if the
+template sets them there, and reports a change on the cluster, where `--revert`
+restores it. What an instance has of its own, such as
 its class, parameter group, promotion tier or monitoring, is compared as usual.
 
 An `AWS::CodeDeploy::DeploymentGroup`'s `Deployment` is compared only if the

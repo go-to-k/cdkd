@@ -2,20 +2,17 @@ import { isDeepStrictEqual } from 'node:util';
 import type { UpdateContext } from '../../../types/resource.js';
 
 /**
- * What DescribeDBInstances repeats from the cluster on a member instance, which cannot change it: a
- * change to one is the cluster's drift.
+ * ModifyDBInstance refuses these on a cluster member, so a change read there is the cluster's. Add a
+ * key only once that refusal is measured.
  */
 const CLUSTER_MANAGED_MEMBER_KEYS = [
   'AllocatedStorage',
   'BackupRetentionPeriod',
-  'DatabaseInsightsMode',
   'DeletionProtection',
   'EnableCloudwatchLogsExports',
   'EnableIAMDatabaseAuthentication',
-  'EngineLifecycleSupport',
   'EngineVersion',
   'Iops',
-  'MasterUserSecret',
   'NetworkType',
   'Port',
   'PreferredBackupWindow',
@@ -29,7 +26,7 @@ export function clusterManagedMemberKeys(properties: Record<string, unknown>): r
   return cluster == null || cluster === '' ? [] : CLUSTER_MANAGED_MEMBER_KEYS;
 }
 
-/** A revert's bag is the whole readback, and RDS refuses a member's call that names one of these. */
+/** A revert's bag is the whole readback, so an unchanged one must be left out of the call. */
 export function withoutUnchangedClusterKeys(
   properties: Record<string, unknown>,
   previousProperties: Record<string, unknown>,

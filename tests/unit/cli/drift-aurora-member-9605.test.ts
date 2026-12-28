@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
-// go-to-k/cdkd#9605: DescribeDBInstances repeats the cluster's settings on a member instance, and
+// go-to-k/cdkd#9605: DescribeDBInstances repeats settings of the cluster on a member instance, and
 // ModifyDBInstance refuses them there. Real `cdkd drift`, real RDS provider, a mocked RDS client
 // that echoes and refuses as RDS does.
 
@@ -118,6 +118,8 @@ interface Row {
   readonly edited: unknown;
   readonly recordedLive?: unknown;
   readonly editedLive?: unknown;
+  /** False where the member's own value stays as it is when the cluster's changes. */
+  readonly repeated?: false;
   /** The member's Describe response carries it in no form cdkd reads. */
   readonly notRead?: true;
 }
@@ -130,8 +132,7 @@ const row = (
 
 const ROWS: readonly Row[] = [
   row('BackupRetentionPeriod', 1, 5),
-  row('DatabaseInsightsMode', 'standard', 'advanced'),
-  row('DeletionProtection', false, true),
+  row('DeletionProtection', false, true, { repeated: false }),
   row('EnableIAMDatabaseAuthentication', false, true, { field: 'IAMDatabaseAuthenticationEnabled' }),
   row('EngineVersion', '16.11', '16.13'),
   row('NetworkType', 'IPV4', 'DUAL'),
@@ -144,19 +145,12 @@ const ROWS: readonly Row[] = [
     recordedLive: sg('sg-1'),
     editedLive: sg('sg-2'),
   }),
-  row('MasterUserSecret', { KmsKeyId: 'k-1' }, { KmsKeyId: 'k-2' }),
   row('AllocatedStorage', 1, 2, { cluster: undefined }),
   row('Iops', 1000, 2000, { cluster: undefined }),
   row('EnableCloudwatchLogsExports', ['postgresql'], ['instance'], {
     field: 'EnabledCloudwatchLogsExports',
     notRead: true,
   }),
-  row(
-    'EngineLifecycleSupport',
-    'open-source-rds-extended-support',
-    'open-source-rds-extended-support-disabled',
-    { notRead: true }
-  ),
 ];
 
 /** Settings a member instance has of its own. */
@@ -179,6 +173,9 @@ const valuesOf = (rows: readonly Row[], key: 'member' | 'cluster'): Bag =>
 const live = { instance: {} as Bag, cluster: {} as Bag };
 const editCluster = (r: Row): void => {
   live.cluster[r.field] = liveValue(r, 'edited');
+  if (r.repeated !== false) live.instance[r.field] = liveValue(r, 'edited');
+};
+const changeOnMember = (r: Row): void => {
   live.instance[r.field] = liveValue(r, 'edited');
 };
 
@@ -363,7 +360,9 @@ beforeEach(() => {
       }
       case 'ModifyDBClusterCommand': {
         applyModify(live.cluster, cmd.input);
-        for (const { field } of ROWS) live.instance[field] = live.cluster[field];
+        for (const { field, repeated } of ROWS) {
+          if (repeated !== false) live.instance[field] = live.cluster[field];
+        }
         return { DBCluster: structuredClone(live.cluster) };
       }
       default:
@@ -412,14 +411,14 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
     if (r.notRead !== true) {
       it('is still compared where the member declares it', async () => {
         record({ clusterElsewhere: true, member: { [r.member]: r.recorded } });
-        editCluster(r);
+        changeOnMember(r);
         expect(await drifted()).toEqual([`Writer.${r.member}`]);
       });
     }
 
     it('is still compared on an instance outside a cluster', async () => {
       record({ standalone: true });
-      editCluster(r);
+      changeOnMember(r);
       expect(await drifted()).toEqual([`Writer.${r.member}`]);
     });
 

@@ -132,9 +132,9 @@ cluster_settings() { # prints "<security group ids> <retention> <deletion protec
   aws rds describe-db-clusters --db-cluster-identifier "${CLUSTER}" --region "${REGION}" --output json \
     | jq -r '.DBClusters[0] | "\([.VpcSecurityGroups[].VpcSecurityGroupId] | sort | join(",")) \(.BackupRetentionPeriod) \(.DeletionProtection)"'
 }
-member_settings() { # the same three as the member instance repeats them, then its own promotion tier
+member_settings() { # the first two as the member instance repeats them, then its own promotion tier
   aws rds describe-db-instances --db-instance-identifier "${MEMBER}" --region "${REGION}" --output json \
-    | jq -r '.DBInstances[0] | "\([.VpcSecurityGroups[].VpcSecurityGroupId] | sort | join(",")) \(.BackupRetentionPeriod) \(.DeletionProtection) \(.PromotionTier)"'
+    | jq -r '.DBInstances[0] | "\([.VpcSecurityGroups[].VpcSecurityGroupId] | sort | join(",")) \(.BackupRetentionPeriod) \(.PromotionTier)"'
 }
 wait_member_settings() { # usage: wait_member_settings <expected member_settings line>
   local i got=""
@@ -175,16 +175,16 @@ GROUP="$(aws ec2 describe-security-groups --region "${REGION}" \
 grep -qE '^sg-[0-9a-f]+$' <<<"${GROUP}" || { echo "FAIL: want one HandEditGroup, got '${GROUP}'" >&2; exit 1; }
 CLUSTER_BEFORE="$(cluster_settings)"
 MEMBER_BEFORE="$(member_settings)"
-[ "${MEMBER_BEFORE}" = "${CLUSTER_BEFORE} 1" ] || { echo "FAIL: premise: the member reads '${MEMBER_BEFORE}', want the cluster's '${CLUSTER_BEFORE}' and tier 1" >&2; exit 1; }
+[ "${MEMBER_BEFORE}" = "${CLUSTER_BEFORE% *} 1" ] || { echo "FAIL: premise: the member reads '${MEMBER_BEFORE}', want the cluster's '${CLUSTER_BEFORE}' and tier 1" >&2; exit 1; }
 ROWS="$(drift_rows)"
 [ -z "${ROWS}" ] || { echo "FAIL: premise: the fresh stack drifts: ${ROWS}" >&2; exit 1; }
 aws rds modify-db-cluster --db-cluster-identifier "${CLUSTER}" --vpc-security-group-ids "${GROUP}" \
   --backup-retention-period 5 --deletion-protection --apply-immediately --region "${REGION}" >/dev/null
-wait_member_settings "${GROUP} 5 true 1"
+wait_member_settings "${GROUP} 5 1"
 aws rds wait db-instance-available --db-instance-identifier "${MEMBER}" --region "${REGION}"
 aws rds modify-db-instance --db-instance-identifier "${MEMBER}" --promotion-tier 5 \
   --apply-immediately --region "${REGION}" >/dev/null
-wait_member_settings "${GROUP} 5 true 5"
+wait_member_settings "${GROUP} 5 5"
 [ "$(cluster_settings)" = "${GROUP} 5 true" ] || { echo "FAIL: premise: the cluster does not hold the hand edit" >&2; exit 1; }
 WANT_ROWS="Cluster.BackupRetentionPeriod Cluster.DeletionProtection Cluster.VpcSecurityGroupIds Instance.PromotionTier"
 ROWS="$(drift_rows)"

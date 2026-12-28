@@ -146,12 +146,12 @@ export const KEPT_REFUSALS_8593: Readonly<
     why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster AutoMinorVersionUpgrade': {
-    verdict: 'unsettled',
-    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+    verdict: 'writer',
+    why: "Measured on an Aurora PostgreSQL member: ModifyDBInstance accepts it and the cluster's AutoMinorVersionUpgrade follows, on and off.",
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster CopyTagsToSnapshot': {
     verdict: 'unsettled',
-    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+    why: "Measured on an Aurora PostgreSQL member: ModifyDBInstance accepts it and the cluster's value had not moved 5 seconds later, which is too short to settle it.",
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster DBInstanceParameterGroupName': {
     verdict: 'unsettled',
@@ -203,7 +203,7 @@ export const KEPT_REFUSALS_8593: Readonly<
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster PerformanceInsightsRetentionPeriod': {
     verdict: 'unsettled',
-    why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+    why: 'Measured on an Aurora PostgreSQL member: turning on Performance Insights with 7 days left the cluster as it was after 25 seconds; other retention periods are not measured.',
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster PreferredMaintenanceWindow': {
     verdict: 'unsettled',
