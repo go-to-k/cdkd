@@ -482,7 +482,8 @@ export function failedActionLabel(
   const { op, action } = item;
   switch (action) {
     case 'revert-failed-update':
-      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED update — remote state unknown, force-applying previous properties]${movedIdNote(op.resourceType)}`;
+      // deleted-outside-cdkd.ts: a replacement's sent old delete is refused unless proven harmless.
+      return `  - revert   ${safe(op.logicalId)} (${safe(op.resourceType)}) [FAILED update — remote state unknown, force-applying previous properties${op.replacementAttempt === 'old-delete-sent' ? '; REFUSED if cdkd cannot prove the delete it sent changed nothing' : ''}]${movedIdNote(op.resourceType)}`;
     case 'delete-failed-create':
       return op.physicalIdRecoveredFromError === true
         ? `  - delete   ${logicalIdShown(op.logicalId)} (${resourceTypeShown(op.resourceType)}) [FAILED ` +

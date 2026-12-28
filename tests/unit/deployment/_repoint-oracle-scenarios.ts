@@ -28,13 +28,23 @@ export interface StackSpec {
     target: Target;
     custom: boolean;
     /** `created-*`: an older segment's CREATE recorded the same id as the record, or another one. */
-    place: 'outside' | 'journaled' | 'failed' | 'created-same' | 'created-other';
+    place: 'outside' | 'journaled' | 'journaled-revert' | 'failed' | 'created-same' | 'created-other';
     seg: number;
     /** What a custom reader's update answers: a fresh id, the id its CREATE recorded, or its own. */
     moves: 'fresh' | 'created' | 'none';
   };
+  /**
+   * Another segment's completed in-place UPDATE of R, on the id R's record holds: a newer
+   * segment's move of R leaves that older update's record on another copy (D4).
+   */
+  ru?: { seg: number };
   o?: { target: Target };
   held: boolean;
+  /**
+   * A nested stack's newest segment is its own failed deploy's, not one pending its parent, so its
+   * failed ops replay with the parent's revert of that run.
+   */
+  own?: boolean;
   f?: { seg: number };
   prevDeps?: { seg: number; reader: 'B' | 'R'; to: 'restore' | 'remove' };
   /** Per segment: the nested Child row it journals, if any. */
@@ -69,6 +79,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         place: fc.constantFrom<NonNullable<StackSpec['r']>['place']>(
           'outside',
           'journaled',
+          'journaled-revert',
           'failed',
           'created-same',
           'created-other',
@@ -78,8 +89,10 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         moves: fc.constantFrom<'fresh' | 'created' | 'none'>('fresh', 'fresh', 'created', 'created', 'none'),
       })
     ),
+    ru: opt(fc.record({ seg: seg(nSeg) })),
     o: opt(fc.record({ target: fc.constantFrom<Target>('X', 'G', 'A') })),
     held: fc.boolean(),
+    own: depth > 0 ? fc.boolean() : fc.constant(undefined),
     f: opt(fc.record({ seg: seg(nSeg) })),
     prevDeps: opt(
       fc.record({
@@ -168,7 +181,7 @@ function buildStack(
       ({
         runId,
         timestamp: i + 1,
-        reason: nested ? 'nested-pending-parent' : 'no-rollback-failure',
+        reason: nested && !(spec.own === true && i === runIds.length - 1) ? 'nested-pending-parent' : 'no-rollback-failure',
         initialDeploy: false,
         skipPrefix: false,
         operations: [],
@@ -332,7 +345,9 @@ function buildStack(
           physicalId: createdId,
           properties: r.properties,
         } as never);
-      } else if (spec.r.place === 'journaled') {
+      } else if (spec.r.place === 'journaled' || spec.r.place === 'journaled-revert') {
+        const prev = structuredClone(r);
+        if (spec.r.place === 'journaled-revert') prev.properties = { ...prev.properties, Prev: 'y' };
         segments[spec.r.seg]!.operations.push({
           logicalId: R,
           changeType: 'UPDATE',
@@ -340,7 +355,7 @@ function buildStack(
           provisionedBy: 'sdk',
           physicalId: r.physicalId,
           properties: r.properties,
-          previousState: structuredClone(r),
+          previousState: prev,
         } as never);
       } else if (spec.r.place === 'failed') {
         failed(spec.r.seg).push({
@@ -354,6 +369,18 @@ function buildStack(
         } as never);
       }
     }
+  }
+  if (spec.ru && spec.r && spec.ru.seg !== spec.r.seg && resources[id('R')] !== undefined) {
+    const r = resources[id('R')]!;
+    segments[spec.ru.seg]!.operations.push({
+      logicalId: id('R'),
+      changeType: 'UPDATE',
+      resourceType: r.resourceType,
+      provisionedBy: 'sdk',
+      physicalId: r.physicalId,
+      properties: r.properties,
+      previousState: { ...structuredClone(r), properties: { ...r.properties, Older: 'y' } },
+    } as never);
   }
   if (spec.o) {
     const O = id('O');
