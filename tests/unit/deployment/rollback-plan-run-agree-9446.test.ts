@@ -1049,6 +1049,7 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'default' }, 'arn:ecs:service/r0')).toBe('runtime');
     expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'arn:ecs:cluster/default' }, 'arn:ecs:service/default/r0')).toBe('kept-listed');
     expect(typed('AWS::ECS::Service', { ServiceName: 'r0' }, 'arn:ecs:service/default/r0')).toBe('runtime');
+    expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'def' }, 'arn:ecs:service/default/r0')).toBe('runtime');
     expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'cluster/' }, 'arn:ecs::service/r0')).toBe('runtime');
     // A name-class type with no name key carries nothing the plan can read.
     expect(typed('AWS::EC2::NetworkAclEntry', { TopicName: 'r0' })).toBe('runtime');
