@@ -74,6 +74,8 @@ export interface NewCopyReaders {
   readonly settledListedQueued?: readonly string[] | undefined;
   /** Created resources this replay kept in state, whose record depends on this one. */
   readonly settledKept?: readonly string[] | undefined;
+  /** Of `settledKept`, those whose delete waits on the moved-id cleanup: live until it decides. */
+  readonly settledAwaiting?: readonly string[] | undefined;
   /** Failed ops whose copy depending on this one stays, in state or listed. */
   readonly failedCopies?: readonly string[] | undefined;
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
@@ -86,14 +88,15 @@ export function heldOnlyByQueuedCopies(
   readers: NewCopyReaders,
   holders: readonly string[] = readers.settled
 ): boolean {
-  const queued = new Set(readers.settledListedQueued ?? []);
+  const awaiting = new Set(readers.settledAwaiting ?? []);
+  const queued = new Set([...(readers.settledListedQueued ?? []), ...awaiting]);
   const other = new Set([
     ...readers.blocking,
     ...(readers.settledLost ?? []),
     ...(readers.settledOrphaned ?? []),
     ...(readers.settledStarted ?? []),
     ...(readers.settledHeldKeys ?? []),
-    ...(readers.settledKept ?? []),
+    ...(readers.settledKept ?? []).filter((id) => !awaiting.has(id)),
     ...(readers.failedCopies ?? []),
   ]);
   return (

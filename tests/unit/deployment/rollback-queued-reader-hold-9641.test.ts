@@ -377,18 +377,31 @@ describe('a new copy held only by queued moved-id copies (#9641)', () => {
     expect(listed(world)).toContain('X:x-new-2');
   });
 
-  it('a queued reader whose delete is skipped for a shared physical id keeps holding the copy', async () => {
+  it('a queued copy whose id a record holds reads through that record, as on main', async () => {
     const world = oneStepWorld();
     world.state.Other = reader('r-fwd', 'none', 'Custom::Other', []);
     await replay(world);
     expect(world.warns.some((w) => /Other records the same physical id/.test(w))).toBe(true);
-    expect(world.deleted).toEqual([]);
-    expect(listed(world)).toContain('X:x-new-2');
+    expect(world.deleted).toEqual(['X:x-new-2']);
+  });
+
+  it.each([
+    ['delete-first', { oldDeletedBeforeCreate: true }],
+    ['create-first', {}],
+  ])('R -> C -> X, %s: the new copy outlives the created resource that reads it', async (_, extra) => {
+    for (const failCleanup of [false, true]) {
+      const world: World = { ...chainWorld(), failCleanup, timeline: [] };
+      world.ops[1] = { ...world.ops[1]!, ...extra } as CompletedOperation;
+      await replay(world);
+      const at = (e: string) => world.timeline!.indexOf(`deleted ${e}`);
+      if (at('X:x-new-2') >= 0) expect(at('C:c-1')).toBeGreaterThanOrEqual(0);
+      if (at('X:x-new-2') >= 0) expect(at('C:c-1')).toBeLessThan(at('X:x-new-2'));
+    }
   });
 
   it('the deferred delete leaves a physical id a record took after the hold', async () => {
     const world = oneStepWorld();
-    world.state.Y = reader('y-1', 'x-new-2', CR);
+    world.state.Y = reader('y-1', 'none', CR, []);
     world.ops.unshift({
       logicalId: 'Y',
       changeType: 'UPDATE',
@@ -401,6 +414,7 @@ describe('a new copy held only by queued moved-id copies (#9641)', () => {
     world.movesTo = { Y: 'x-new-2' };
     await replay(world);
     expect(world.state.Y?.physicalId).toBe('x-new-2');
-    expect(world.deleted).not.toContain('X:x-new-2');
+    expect(world.deleted).toEqual(['R:r-fwd', 'Y:y-1']);
+    expect(world.warns.some((w) => /a record of this stack now holds its physical id/.test(w))).toBe(true);
   });
 });

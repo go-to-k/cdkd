@@ -143,6 +143,11 @@ export interface Outcome {
   plan: string[];
   /** Every error line the run logged. */
   errors: string[];
+  /**
+   * Each Delete of a physical id another live resource reads, or another logical id's resource now
+   * holds: `<stack>|<run>|<id>:<physical>|<readers>` or `...|owner <id>`.
+   */
+  readDeletes?: string[];
 }
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -217,34 +222,80 @@ export function makeBucket(
   return { backend, states: st, journals: jr };
 }
 
+/**
+ * What AWS holds, by physical id: the logical id it was made for and the properties it was last
+ * sent, which name the physical ids it reads.
+ */
+export type LiveResources = Map<string, { logicalId: string; properties: unknown }>;
+
+/** Every record and listed copy of every stack, as live resources. */
+export function liveFrom(states: Record<string, StackState>): LiveResources {
+  const live: LiveResources = new Map();
+  for (const state of Object.values(states)) {
+    for (const [logicalId, r] of Object.entries(state.resources ?? {})) {
+      if (typeof r?.physicalId === 'string') live.set(r.physicalId, { logicalId, properties: r.properties });
+    }
+    for (const row of state.supersededResources ?? []) {
+      live.set(row.state.physicalId, { logicalId: row.logicalId, properties: row.state.properties });
+    }
+  }
+  return live;
+}
+
+/** The other logical ids whose live resource reads `physicalId`. */
+export function liveReadersOf(live: LiveResources, logicalId: string, physicalId: string): string[] {
+  const needle = JSON.stringify(physicalId);
+  return [...live.values()]
+    .filter((r) => r.logicalId !== logicalId && JSON.stringify(r.properties ?? {}).includes(needle))
+    .map((r) => r.logicalId)
+    .sort();
+}
+
 /** The AWS fake: one provider for every non-nested type. */
 export function makeProvider(
   world: AwsWorld,
   deleted: SentDelete[],
   log: string[] = [],
-  thrown: string[] = []
+  thrown: string[] = [],
+  live?: { resources: LiveResources; readDeletes: string[] }
 ): Record<string, Mock> {
   const updates: Record<string, number> = {};
   return {
-    create: vi.fn(async (logicalId: string, resourceType: string) => {
+    create: vi.fn(async (logicalId: string, resourceType: string, properties?: unknown) => {
       const physicalId = world.createIds[logicalId] ?? `${logicalId}-created`;
+      if (world.fails[logicalId] === 'create-made') live?.resources.set(physicalId, { logicalId, properties });
       injected(world, logicalId, 'create', resourceType, thrown, physicalId);
+      live?.resources.set(physicalId, { logicalId, properties });
       return { physicalId, attributes: {} };
     }),
-    update: vi.fn(async (logicalId: string, physicalId: string, resourceType: string) => {
+    update: vi.fn(async (logicalId: string, physicalId: string, resourceType: string, properties?: unknown) => {
       injected(world, logicalId, 'update', resourceType, thrown);
       const n = (updates[logicalId] = (updates[logicalId] ?? 0) + 1);
       const to = world.movesTo[logicalId];
       if (to !== undefined && resourceType.startsWith('Custom::')) {
+        live?.resources.set(to, { logicalId, properties });
         return { physicalId: to, wasReplaced: true, attributes: {}, oldPhysicalIdLeftForCleanup: true };
       }
+      live?.resources.set(physicalId, { logicalId, properties });
       const list = world.updateAttributes[logicalId] ?? [];
       return { physicalId, wasReplaced: false, attributes: list[Math.min(n, list.length) - 1] ?? {} };
     }),
     delete: vi.fn(async (logicalId: string, physicalId: string, resourceType: string) => {
-      deleted.push(sentFrom(logicalId, physicalId));
+      const at = sentFrom(logicalId, physicalId);
+      deleted.push(at);
       log.push(`DELETE ${logicalId}:${physicalId}`);
+      if (live !== undefined) {
+        const readers = liveReadersOf(live.resources, logicalId, physicalId);
+        if (readers.length > 0) {
+          live.readDeletes.push(`${at.stack}|${at.runId}|${logicalId}:${physicalId}|${readers.join(',')}`);
+        }
+        const owner = live.resources.get(physicalId)?.logicalId;
+        if (owner !== undefined && owner !== logicalId) {
+          live.readDeletes.push(`${at.stack}|${at.runId}|${logicalId}:${physicalId}|owner ${owner}`);
+        }
+      }
       injected(world, logicalId, 'delete', resourceType, thrown);
+      live?.resources.delete(physicalId);
     }),
     getAttribute: vi.fn(),
   };

@@ -9,7 +9,7 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { journalOf, stackState, type AwsWorld, type FailOn } from './_repoint-oracle-world.js';
 
 export type XMode = 'create-first' | 'delete-first' | 'failed-delete-first' | 'old-delete-sent' | 'own-update';
-export type Target = 'X' | 'G' | 'A';
+export type Target = 'X' | 'G' | 'A' | 'C';
 export type Failing = 'X' | 'R' | 'G' | 'A' | 'B' | 'F' | 'O';
 
 export interface RowSpec {
@@ -33,6 +33,8 @@ export interface StackSpec {
     seg: number;
     /** What a custom reader's update answers: a fresh id, the id its CREATE recorded, or its own. */
     moves: 'fresh' | 'created' | 'none';
+    /** R's record reads X's new copy, which its own segment's or an older one's replacement made. */
+    onNew?: boolean;
   };
   /**
    * Another segment's completed in-place UPDATE of R, on the id R's record holds: a newer
@@ -41,6 +43,10 @@ export interface StackSpec {
   ru?: { seg: number; more?: number[] };
   /** Another segment's completed in-place UPDATE of X, on the id X's record held then. */
   xu?: { seg: number };
+  /** A resource this deploy created that reads X's new copy; R may read it in turn. */
+  c?: { seg: number };
+  /** A custom resource whose revert answers X's new physical id once X's reversal ran. */
+  y?: { seg: number };
   /** The call AWS fails for one logical id of this stack. */
   fail?: { who: Failing; on: FailOn };
   /** A nested stack this deploy CREATED, so its rollback deletes it with what it holds. */
@@ -81,7 +87,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
     b: opt(fc.record({ seg: seg(nSeg), dep: fc.constantFrom<'A' | 'X' | 'none'>('A', 'X', 'none') })),
     r: opt(
       fc.record({
-        target: fc.constantFrom<Target>('X', 'G', 'A'),
+        target: fc.constantFrom<Target>('X', 'G', 'A', 'C'),
         custom: fc.boolean(),
         place: fc.constantFrom<NonNullable<StackSpec['r']>['place']>(
           'outside',
@@ -94,6 +100,7 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         ),
         seg: seg(nSeg),
         moves: fc.constantFrom<'fresh' | 'created' | 'none'>('fresh', 'fresh', 'created', 'created', 'none'),
+        onNew: fc.boolean(),
       })
     ),
     ru: opt(fc.record({ seg: seg(nSeg), more: fc.array(seg(nSeg), { maxLength: 2 }) })),
@@ -104,6 +111,8 @@ export function stackSpec(nSeg: number, depth: number, maxDepth: number): fc.Arb
         on: fc.constantFrom<FailOn>('update', 'create', 'create-made', 'delete'),
       })
     ),
+    c: opt(fc.record({ seg: seg(nSeg) })),
+    y: opt(fc.record({ seg: seg(nSeg) })),
     childNew: opt(fc.record({ seg: seg(nSeg) })),
     o: opt(fc.record({ target: fc.constantFrom<Target>('X', 'G', 'A') })),
     held: fc.boolean(),
@@ -315,10 +324,44 @@ function buildStack(
       previousState: topic(oldIdOf.A, 'old'),
     } as never);
   }
+  const xNewId =
+    spec.x?.mode === 'create-first' || spec.x?.mode === 'delete-first' ? resources[id('X')]!.physicalId : undefined;
+  if (spec.c && xNewId !== undefined) {
+    const C = id('C');
+    oldIdOf.C = `${lower('C')}-created-1`;
+    // X's new copy exists from its own segment on.
+    const reads = spec.c.seg >= spec.x!.seg ? xNewId : oldIdOf.X!;
+    resources[C] = { ...topic(oldIdOf.C, 'new', [id('X')]), resourceType: PLAIN, properties: { Target: reads } };
+    segments[spec.c.seg]!.operations.push({
+      logicalId: C,
+      changeType: 'CREATE',
+      resourceType: PLAIN,
+      provisionedBy: 'sdk',
+      physicalId: oldIdOf.C,
+      properties: resources[C]!.properties,
+    } as never);
+  }
+  if (spec.y && xNewId !== undefined) {
+    const Y = id('Y');
+    const props = (target: string) => ({ ServiceToken: 'arn:aws:lambda:us-east-1:1:function:h', Target: target });
+    resources[Y] = { ...topic(`${lower('Y')}-1`, 'new'), resourceType: CUSTOM, properties: props('none') };
+    out.world.movesTo[Y] = xNewId;
+    // Completed before X's replacement: its revert waits for X's re-create all the same.
+    segments[spec.y.seg]!.operations.unshift({
+      logicalId: Y,
+      changeType: 'UPDATE',
+      resourceType: CUSTOM,
+      provisionedBy: 'sdk',
+      physicalId: `${lower('Y')}-1`,
+      properties: props('none'),
+      previousState: { ...resources[Y]!, properties: props(oldIdOf.X!), dependencies: [id('X')] },
+    } as never);
+  }
   const depsOf = (name: string, target: string | undefined): string[] => {
     const deps = target === undefined || resources[id(target)] === undefined ? [] : [id(target)];
     const pd = spec.prevDeps;
-    if (pd?.reader === name && deps.length > 0) {
+    // A dependency on C, which a journaled deploy created, is never one from before it.
+    if (pd?.reader === name && deps.length > 0 && target !== 'C') {
       segments[pd.seg]!.previousDependencies = {
         ...segments[pd.seg]!.previousDependencies,
         [id(name)]: pd.to === 'restore' ? deps : [],
@@ -360,8 +403,21 @@ function buildStack(
   };
   if (spec.r) {
     const R = id('R');
-    const r = readerRecord('R', spec.r.target, spec.r.custom);
-    if (r) {
+    const r =
+      spec.r.target === 'C' && !(spec.c !== undefined && spec.c.seg <= spec.r.seg)
+        ? undefined
+        : readerRecord('R', spec.r.target, spec.r.custom);
+    // C did not exist before the deploy that created it: only an older segment's C is read before.
+    const readsNewC = spec.r.target === 'C' && !(spec.c !== undefined && spec.c.seg < spec.r.seg);
+    const onNewX = spec.r.onNew === true && spec.r.target === 'X' && xNewId !== undefined && spec.r.seg >= spec.x!.seg;
+    if (r && onNewX) r.properties = { ...r.properties, Target: xNewId };
+    const before = (rec: ResourceState): ResourceState =>
+      // Before the deploy that made X's new copy, R read nothing: that deploy added the reference.
+      readsNewC || (onNewX && spec.r!.seg === spec.x!.seg)
+        ? { ...rec, properties: { ...rec.properties, Target: 'none' }, dependencies: [] }
+        : rec;
+    // Every deploy since C's journals its ops: an unjournaled reader of C has no deploy to come from.
+    if (r && !(spec.r.target === 'C' && spec.r.place === 'outside')) {
       resources[R] = r;
       const createdId = spec.r.place === 'created-same' ? r.physicalId : `${lower('R')}-0`;
       if (spec.r.moves === 'fresh') out.world.movesTo[R] = `${lower('R')}-2`;
@@ -376,7 +432,7 @@ function buildStack(
           properties: r.properties,
         } as never);
       } else if (spec.r.place === 'journaled' || spec.r.place === 'journaled-revert') {
-        const prev = structuredClone(r);
+        const prev = before(structuredClone(r));
         if (spec.r.place === 'journaled-revert') prev.properties = { ...prev.properties, Prev: 'y' };
         segments[spec.r.seg]!.operations.push({
           logicalId: R,
@@ -394,7 +450,7 @@ function buildStack(
           resourceType: r.resourceType,
           provisionedBy: 'sdk',
           physicalId: r.physicalId,
-          previousState: structuredClone(r),
+          previousState: before(structuredClone(r)),
           attemptedProperties: { ...r.properties, Extra: 'x' },
         } as never);
       }
@@ -404,14 +460,26 @@ function buildStack(
     const r = resources[id('R')]!;
     const segs = [...new Set([spec.ru.seg, ...(spec.ru.more ?? [])])].filter((k) => k !== spec.r!.seg);
     for (const k of segs) {
+      const noC = spec.r.target === 'C' && !(spec.c !== undefined && spec.c.seg <= k);
       segments[k]!.operations.push({
         logicalId: id('R'),
         changeType: 'UPDATE',
         resourceType: r.resourceType,
         provisionedBy: 'sdk',
         physicalId: r.physicalId,
-        properties: r.properties,
-        previousState: { ...structuredClone(r), properties: { ...r.properties, Older: `y${k}` } },
+        properties: noC
+          ? { ...r.properties, Target: 'none' }
+          : r.properties['Target'] === xNewId && k < spec.x!.seg
+            ? { ...r.properties, Target: oldIdOf.X }
+            : r.properties,
+        previousState: {
+          ...structuredClone(r),
+          properties: {
+            ...r.properties,
+            Older: `y${k}`,
+            ...(spec.r.target === 'C' && !(spec.c !== undefined && spec.c.seg < k) && { Target: 'none' }),
+          },
+        },
       } as never);
     }
   }

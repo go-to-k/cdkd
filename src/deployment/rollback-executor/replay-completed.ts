@@ -357,12 +357,7 @@ export async function replayRollbackUnbound(
     const rows = onlyQueued
       ? listed.filter((row) => awaitsQueuedEnd(movedIdCleanups, row))
       : listed;
-    return [
-      ...new Set([
-        ...listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords),
-        ...(onlyQueued ? awaitingCreatesOf(target) : []),
-      ]),
-    ].sort();
+    return listedCopyReaders(target.logicalId, rows, stateResources, restoredRecords);
   }
   /** Created resources whose delete waits on the moved-id cleanup, and whose record reads `target`. */
   function awaitingCreatesOf(target: CompletedOperation): string[] {
@@ -405,7 +400,8 @@ export async function replayRollbackUnbound(
       settledHeldKeys: heldKeys,
       settledListed: listedReadersOf(target),
       settledListedQueued: listedReadersOf(target, true),
-      settledKept: keptCreatesOf(target).filter((id) => !awaitingCreates.has(id)),
+      settledKept: keptCreatesOf(target),
+      settledAwaiting: awaitingCreatesOf(target),
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       credentialHold: () =>

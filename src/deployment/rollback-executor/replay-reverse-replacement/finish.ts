@@ -549,6 +549,30 @@ export async function finishReverseReplacement(
       error: maskedRollbackEventError(finishError, mask),
     });
   };
+  /** A delete decided after other steps ran: a record that took the physical id since keeps it. */
+  const keptForRecordHolder = (): boolean => {
+    if (supersededHolderOf(superseded, stateResources) === undefined) return false;
+    noteNewCopyKept(op);
+    logger.warn(
+      safeMsg`  Rollback: not deleting the new ${shownLogicalId(op.logicalId)} ` +
+        safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): a record of this stack now holds its ` +
+        safeMsg`physical id. Check it with ${cdkdRemedy('cdkd drift')}.`
+    );
+    result.warnings++;
+    ctx.recordEvent?.({
+      eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
+      stackName,
+      operation: 'UPDATE',
+      logicalId: op.logicalId,
+      resourceType: op.resourceType,
+      ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
+      reason: mask(
+        `The old resource was re-created; the new one (${displayPhysicalId(current.resourceType, current.physicalId)}) was not ` +
+          `deleted because a record of this stack now holds its physical id.`
+      ),
+    });
+    return true;
+  };
   if (deferral !== undefined) {
     logger.info(
       safeMsg`  Rollback: old ${safe(op.logicalId)} re-created first; the new resource ` +
@@ -559,27 +583,7 @@ export async function finishReverseReplacement(
       async () => {
         let gone = false;
         try {
-          const holder = supersededHolderOf(superseded, stateResources);
-          if (holder !== undefined) {
-            noteNewCopyKept(op);
-            logger.warn(
-              safeMsg`  Rollback: not deleting the new ${shownLogicalId(op.logicalId)} ` +
-                safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): a record of this stack now holds its ` +
-                safeMsg`physical id. Check it with ${cdkdRemedy('cdkd drift')}.`
-            );
-            result.warnings++;
-            ctx.recordEvent?.({
-              eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
-              stackName,
-              operation: 'UPDATE',
-              logicalId: op.logicalId,
-              resourceType: op.resourceType,
-              ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-              reason: mask(
-                `The old resource was re-created; the new one (${displayPhysicalId(current.resourceType, current.physicalId)}) was not ` +
-                  `deleted because a record of this stack now holds its physical id.`
-              ),
-            });
+          if (keptForRecordHolder()) {
             gone = true;
           } else {
             gone = await finish();
@@ -636,7 +640,7 @@ export async function finishReverseReplacement(
             return;
           }
           try {
-            if (await finish()) await settle();
+            if (keptForRecordHolder() || (await finish())) await settle();
           } catch (finishError) {
             finishFailed(finishError);
           }

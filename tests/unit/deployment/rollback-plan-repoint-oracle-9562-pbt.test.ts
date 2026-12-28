@@ -162,6 +162,7 @@ import { NestedStackProvider } from '../../../src/provisioning/providers/nested-
 import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
 import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import {
+  liveFrom,
   makeBucket,
   makeProvider,
   deleteKind,
@@ -184,7 +185,11 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   hooks.printPlan = printPlan;
   hooks.plan = [];
   hooks.injected = isInjected;
-  hooks.provider = makeProvider(s.world, deleted, errors, thrown);
+  const readDeletes: string[] = [];
+  hooks.provider = makeProvider(s.world, deleted, errors, thrown, {
+    resources: liveFrom(s.states),
+    readDeletes,
+  });
   hooks.refusals = [];
   hooks.runOf = getNestedRevertRun;
   hooks.stackOf = getCurrentNestedStackContext;
@@ -240,7 +245,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   ];
   errors.push(...calls);
   const refused = [...new Set(hooks.refusals.map((r) => `${r.stack}|${r.runId}|${r.code}|${r.detail}`))];
-  return { deleted, thrown, refused, calls, plan: [...hooks.plan], errors };
+  return { deleted, thrown, refused, calls, plan: [...hooks.plan], errors, readDeletes };
 }
 
 /**
@@ -378,6 +383,26 @@ async function findings(s: Scenario): Promise<string[]> {
       calls: [...o.calls].sort(),
     });
   if (key(printed) !== key(bare)) found.push(`plan-changes-run ${key(bare)} -> ${key(printed)}`);
+  // The copy a failed re-create made is deleted whatever reads its id (failures.ts), as on main.
+  const made = new Set(
+    printed.deleted.filter((d) => deleteKind(d, s.journals) === 'made').map((d) => `${d.stack}|${d.runId}|${d.logicalId}:${d.physicalId}`)
+  );
+  // A reader whose op the run skips as stale stays as AWS has it, as on main (replay-completed.ts).
+  // So does a failed op the run leaves as-is without --revert-failed.
+  const stale = new Set([
+    ...printed.errors.flatMap((l) => /Skipping (\S+) — its physical id changed since the failed deploy/.exec(l)?.[1] ?? []),
+    ...printed.plan.flatMap((l) => /^\s*- \(left as-is\) (\S+) \(/.exec(l)?.[1] ?? []),
+  ]);
+  for (const r of printed.readDeletes ?? []) {
+    const [stack, runId, what, readers] = r.split('|') as [string, string, string, string];
+    if (made.has(`${stack}|${runId}|${what}`)) continue;
+    if (!readers.startsWith('owner ') && readers.split(',').every((id) => stale.has(id))) continue;
+    found.push(
+      readers.startsWith('owner ')
+        ? `run-deletes-other-owner ${what} at ${stack}/${runId} held by ${readers.slice(6)}`
+        : `run-deletes-live-read ${what} at ${stack}/${runId} read by ${readers}`
+    );
+  }
   return found;
 }
 
@@ -411,10 +436,12 @@ const RUNS = Number(process.env['ORACLE_RUNS'] ?? 1000);
 const DEPTH = Number(process.env['ORACLE_DEPTH'] ?? 2);
 const OUT = process.env['ORACLE_OUT'];
 /**
- * Fail only on findings whose class matches: shrinks one class's counterexample. By default all
- * but the copy a failed re-create made, which the plan does not name (reported on #9639).
+ * Fail only on findings whose class matches: shrinks one class's counterexample. By default every
+ * plan class; the run-side `run-deletes-*` classes main's run also hits in generated journals, so
+ * they are compared against main's run in survey mode (`ORACLE_OUT` on both trees) and pinned by
+ * the R1 and R2 shapes below.
  */
-const CLASS = new RegExp(process.env['ORACLE_CLASS'] ?? '');
+const CLASS = new RegExp(process.env['ORACLE_CLASS'] ?? '^(?!run-deletes-)');
 
 describe('the rollback plan names every delete and refusal its run makes (#9562)', () => {
   it(
@@ -425,15 +452,17 @@ describe('the rollback plan names every delete and refusal its run makes (#9562)
         const { writeFileSync } = await import('node:fs');
         const samples = fc.sample(topSpec(DEPTH), { seed: SEED, numRuns: RUNS });
         const classes = new Map<string, { first: number; count: number; spec: unknown; found: string[] }>();
+        const perSample: string[][] = [];
         for (const [i, spec] of samples.entries()) {
           const found = await findings(build(spec));
+          perSample.push(found.some((f) => f.startsWith("run-")) ? [...found, JSON.stringify(spec)] : found);
           for (const f of new Set(found.map(classOf))) {
             const c = classes.get(f) ?? { first: i + 1, count: 0, spec, found };
             c.count++;
             classes.set(f, c);
           }
         }
-        writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
+        writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes), perSample }, null, 1));
         return;
       }
       for (const k of ['runs', ...REACH] as const) stats[k] = 0;
@@ -467,7 +496,8 @@ function classOf(f: string): string {
 }
 
 /**
- * The shrunk counterexamples of each class found on 408ff4852 (seed 9562), and the hand-built D1.
+ * The shrunk counterexamples of each class found on 408ff4852 (seed 9562), the hand-built D1, and the
+ * run-side R1 and R2, which a run before their fix fails and main's run passes.
  * `PROBE_SPEC=<file> PROBE_OUT=<file>` dumps one spec's plan, run log and journals instead.
  */
 const SHAPES: Array<[string, string]> = [
@@ -494,6 +524,14 @@ const SHAPES: Array<[string, string]> = [
   [
     "D4 nested: the same stale refusal in a child whose newest segment is its own failed deploy's",
     '{"stack":{"nSeg":2,"held":false,"rows":[{"mode":"revert","reads":"none"},{"mode":"revert","reads":"none"}],"child":{"nSeg":2,"a":{"seg":1},"r":{"target":"A","custom":true,"place":"failed","seg":1,"moves":"fresh"},"ru":{"seg":0},"held":false,"own":true,"rows":[null,null]}},"revertFailed":true}',
+  ],
+  [
+    "R1 (#9641): a created C waiting on R's moved-id cleanup reads X's new copy; X's delete-first reversal deleted it first",
+    '{"stack":{"nSeg":1,"g":{"seg":0,"already":true},"held":false,"rows":[{"mode":"skip","reads":"G"}],"child":{"nSeg":1,"x":{"seg":0,"mode":"delete-first","recreateOld":true},"r":{"target":"C","custom":true,"place":"journaled-revert","seg":0,"moves":"fresh"},"c":{"seg":0},"held":false,"own":false,"rows":[null]}},"revertFailed":false}',
+  ],
+  [
+    "R2 (#9641): Y's revert answers X's new physical id after X's delete was deferred; the deferred delete sent it anyway",
+    '{"stack": {"nSeg": 1, "x": {"seg": 0, "mode": "create-first", "recreateOld": false}, "r": {"target": "X", "custom": true, "place": "journaled", "seg": 0, "moves": "fresh", "onNew": true}, "y": {"seg": 0}, "held": false, "rows": [null]}, "revertFailed": false}',
   ],
 ];
 
@@ -537,7 +575,7 @@ describe('minimize', () => {
       changed = false;
       const depth = stacks(spec).length;
       for (let d = 0; d < depth; d++) {
-        for (const key of ['child', 'x', 'xu', 'g', 'a', 'b', 'r', 'ru', 'o', 'f', 'fail', 'childNew', 'prevDeps', 'held', 'own', 'rows', 'revertFailed']) {
+        for (const key of ['child', 'x', 'xu', 'g', 'a', 'b', 'c', 'y', 'r', 'ru', 'o', 'f', 'fail', 'childNew', 'prevDeps', 'held', 'own', 'rows', 'revertFailed']) {
           const cand = structuredClone(spec);
           const st = stacks(cand)[d];
           if (st === undefined) continue;
