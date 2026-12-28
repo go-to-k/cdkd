@@ -532,7 +532,10 @@ function holdLabel(label: string, hold: PlannedHold | undefined): string {
     // replay-orphan-delete.ts: a reader that did not revert refuses a created resource's delete.
     return label
       .replace(/^ {2}- /, '  - (decided at run time; if not kept) ')
-      .replace(/^( {2}- \(decided at run time; if not kept\) delete .*)$/, '$1 (REFUSED instead if a resource reading it did not revert)');
+      .replace(
+        /^( {2}- \(decided at run time; if not kept\) delete .*)$/,
+        '$1 (REFUSED instead if a resource reading it did not revert)'
+      );
   }
   return label;
 }
