@@ -72,9 +72,11 @@ function withoutRefused(value: unknown, refused: readonly MissingMember[]): unkn
       const below = refused
         .filter((at) => at.path[0] === key)
         .map((at) => ({ path: at.path.slice(1), member: at.member }));
-      const lacks = below.some(
-        (at) => at.path.length === 0 && isPlainObject(child) && !Object.hasOwn(child, at.member)
-      );
+      const here = below.filter((at) => at.path.length === 0);
+      const lacks =
+        here.length > 0 &&
+        isPlainObject(child) &&
+        here.every((at) => !Object.hasOwn(child, at.member));
       return lacks
         ? []
         : [
@@ -115,8 +117,8 @@ function covers(held: unknown, declared: unknown): boolean {
 
 /**
  * The patch with each of `keys` written whole as the template declares it, or undefined when that
- * is not possible for all of them. `baseline` is the read-back a drift revert puts back, which
- * the re-send must not lose: beside the template's value it may hold only what AWS `refused`.
+ * is not possible for all of them. A `revert` puts back a read-back, which the re-send must not
+ * lose: beside the template's value it may hold only what AWS `refused`.
  */
 export function withDeclaredProperties(
   keys: readonly string[],
@@ -124,11 +126,11 @@ export function withDeclaredProperties(
     readonly patch: readonly JsonPatchOp[];
     readonly declared: Json;
     readonly live: Json | undefined;
-    readonly baseline?: Json | undefined;
+    readonly revert?: boolean;
     readonly refused?: readonly MissingMember[];
   }
 ): JsonPatchOp[] | undefined {
-  const { declared, live, baseline, refused = [] } = input;
+  const { declared, live, revert = false, refused = [] } = input;
   const sent = live && appliedModel(live, input.patch);
   if (live === undefined || sent === undefined || keys.length === 0) return undefined;
   let patch = [...input.patch];
@@ -137,22 +139,21 @@ export function withDeclaredProperties(
     if (mentionsMask(declared[key]) || valueMentionsDynamicReference(declared[key])) {
       return undefined;
     }
-    if (baseline !== undefined) {
+    if (revert) {
       const rest = withoutRefused(
         sent[key],
         refused
           .filter((at) => at.path[0] === key && at.path.length > 1)
           .map((at) => ({ path: at.path.slice(1), member: at.member }))
       );
-      // Both ways: the resource can have changed since the baseline was compared.
-      const same = covers(rest, declared[key]) && covers(declared[key], rest);
-      if (!same || !covers(baseline[key], declared[key])) return undefined;
+      // Both ways: the resource can have changed since the revert compared it.
+      if (!covers(rest, declared[key]) || !covers(declared[key], rest)) return undefined;
     }
     const on = patch.filter((op) => parsePointer(op.path)?.[0] === key);
     const below = on.filter((op) => parsePointer(op.path)!.length > 1);
     if (below.length < on.length) {
       // A deploy wrote the template's own value; a revert wrote the read-back, which AWS refused.
-      if (baseline === undefined || on.length > 1 || on[0]!.op === 'remove') return undefined;
+      if (!revert || on.length > 1 || on[0]!.op === 'remove') return undefined;
     }
     // An index is a position in the live list, not in the declared one.
     if (below.some((op) => parsePointer(op.path)!.some((token) => /^(?:\d+|-)$/.test(token)))) {
@@ -233,12 +234,11 @@ export async function sendWithDeclaredProperties<T>(
   if (live === undefined || readOnly === undefined) throw last;
   const fixed = [...createOnly, ...readOnly].filter((path) => path.length === 1);
   if (fixed.some((path) => keys.includes(path[0]!))) throw last;
-  const baseline = revert ? args.desired : undefined;
   const replaced = withDeclaredProperties(keys, {
     patch,
     declared,
     live,
-    baseline,
+    revert,
     refused: missing,
   });
   if (replaced === undefined) throw last;
@@ -258,12 +258,11 @@ export async function sendWithDeclaredProperties<T>(
     result = await args.send(retry);
   } catch (retryError) {
     if (retryError === last || !isSettledContentRefusal(retryError)) throw retryError;
-    // The engine classifies an error by its text, so the first refusal's own words stay out.
+    // The engine classifies an error by its text: no words of the first refusal, no property name.
     try {
       (retryError as { message: string }).message +=
-        `
-cdkd: this answers a re-send with the template's ${shown(keys)}, because what AWS read ` +
-        `back there lacked a member it requires (go-to-k/cdkd#9628).`;
+        '\ncdkd: this answers a re-send with what the template declares, because what AWS read ' +
+        'back lacked a member it requires (go-to-k/cdkd#9628).';
     } catch {
       // A frozen error: propagate it as AWS sent it.
     }

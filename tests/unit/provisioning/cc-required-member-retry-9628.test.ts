@@ -246,7 +246,7 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
     });
     const failure = await update(bag('b'), bag('a')).catch((e: Error) => e);
     expect((failure as Error).message).toMatch(
-      /second answer\ncdkd: this answers a re-send with the template's Definition/
+      /second answer\ncdkd: this answers a re-send with what the template declares/
     );
     expect(sentPatches()).toHaveLength(2);
   });
@@ -294,8 +294,15 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
       }
       return answer(cmd);
     });
-    await withRetry(() => update(bag('b'), bag('a')), 'Act', { initialDelayMs: 1, maxDelayMs: 1 });
-    expect(failed).toBe(true);
+    const answers: string[] = [];
+    const attempt = () =>
+      update(bag('b'), bag('a')).catch((e: Error) => {
+        answers.push(e.message);
+        throw e;
+      });
+    await withRetry(attempt, 'Act', { initialDelayMs: 1, maxDelayMs: 1 });
+    expect(answers.join()).toContain(message);
+    expect(answers.join()).not.toContain('answers a re-send');
     expect(live['Description']).toBe('b');
   });
 
@@ -308,10 +315,13 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
     expect(lines.filter((l) => l.includes(secret))).toEqual([]);
   });
 
-  it('sends nothing more once the resource deadline has passed', async () => {
+  it.each([
+    ['during the send', 'UpdateResourceCommand', 0],
+    ['during the read before the re-send', 'GetResourceCommand', 1],
+  ])('sends nothing more once the resource deadline has passed %s', async (_when, slow, after) => {
     const answer = mockCloudControlSend.getMockImplementation()!;
     mockCloudControlSend.mockImplementation(async (cmd: unknown) => {
-      if (commandName(cmd) === 'UpdateResourceCommand') await new Promise((r) => setTimeout(r, 60));
+      if (commandName(cmd) === slow && sentPatches().length >= after) await new Promise((r) => setTimeout(r, 60));
       return answer(cmd);
     });
     await expect(
@@ -375,6 +385,23 @@ describe('withDeclaredProperties', () => {
     ['declines beside an op on a list position', [touch, { op: 'replace', path: '/A/L/0/K', value: 'z' }], undefined],
   ])('%s', (_what, patch, expected) => {
     expect(withDeclaredProperties(['A'], { patch, declared, live })).toEqual(expected);
+  });
+
+  it.each([
+    ['drops an entry that lacks every member AWS named', { Key: 'r' }, true],
+    ['keeps an entry that has gained one of them', { Key: 'r', V: '1' }, false],
+  ])('a revert %s', (_what, held, sent) => {
+    const refused = ['V', 'W'].map((member) => ({ path: ['A', '1'], member }));
+    const own = { Key: 'k', V: '1', W: '1' };
+    expect(
+      withDeclaredProperties(['A'], {
+        patch: [touch],
+        declared: { A: [own] },
+        live: { A: [own, held] },
+        revert: true,
+        refused,
+      }) !== undefined
+    ).toBe(sent);
   });
 
   it('declines when it would send the same model again', () => {
