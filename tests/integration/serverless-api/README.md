@@ -18,6 +18,7 @@ This example demonstrates cdkd deployment of a realistic serverless API pattern.
 - SNS topic creation
 - IAM permission grants (grantReadWriteData, grantPublish)
 - Lambda permission for API Gateway invocation
+- 30 permissions on one function: deploy and destroy send them one after another, none is retried
 - Cross-resource references (Ref, Fn::GetAtt, Fn::Join)
 - Environment variable resolution (TABLE_NAME, TOPIC_ARN)
 - CfnOutputs with computed values (API URL construction)

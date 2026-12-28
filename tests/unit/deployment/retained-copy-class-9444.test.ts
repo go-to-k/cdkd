@@ -201,7 +201,12 @@ describe('retained old copies a replay leaves unrecorded: generated (#9444)', ()
     const onB = { resourceType: STAGE, physicalId: 'prod', properties: { RestApiId: 'api-b' } };
     const onA = { resourceType: STAGE, physicalId: 'prod', properties: { RestApiId: 'api-a' } };
     expect(unrecordedRetainedCopies([op], [onB])).toEqual([
-      { logicalId: 'Stage', resourceType: STAGE, physicalId: 'prod'},
+      {
+        logicalId: 'Stage',
+        resourceType: STAGE,
+        physicalId: 'prod',
+        identity: { properties: { RestApiId: 'api-a' } },
+      },
     ]);
     expect(unrecordedRetainedCopies([op], [onA])).toEqual([]);
     // An import's mark carries no bag: it cannot show which API, so it names no Stage copy.

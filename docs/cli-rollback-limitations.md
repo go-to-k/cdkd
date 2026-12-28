@@ -190,8 +190,9 @@ deploy left the record on another copy or removed it, `--orphan` names the
 resource, or a newer copy is held for its readers), cdkd lists the old copy in
 the stack's `retained.json` before it removes the journal entry, and warns with
 its physical ID. cdkd never deletes it, a destroy included: delete it by hand
-once you no longer need its data, or adopt it with `cdkd import`. A whole-stack
-`cdkd state orphan` forgets the entry. If the list cannot be written, the
+once you no longer need its data, or adopt it with `cdkd import`. A later
+destroy or deploy that keeps or takes back another copy of the resource leaves
+that entry; a whole-stack `cdkd state orphan` forgets it. If the list cannot be written, the
 rollback fails and keeps the journal, so a re-run writes it. The same holds
 for a nested stack's records that no parent run replays, before cdkd
 discards them.

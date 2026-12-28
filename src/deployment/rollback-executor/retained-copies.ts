@@ -15,7 +15,7 @@ import {
   type StackState,
 } from '../../types/state.js';
 import type { RollbackJournalSegment } from '../../types/rollback-journal.js';
-import { EQUAL_ID_HOOK_TYPES, equalIdNamesDifferentResources } from '../type-change-guard.js';
+import { retainedRow, sameRetainedCopy } from '../retained-copy-identity.js';
 import { completedReplayEntries, journaledOrphanPrintingBag } from '../secret-name-needles.js';
 
 type RecordedCopy =
@@ -23,26 +23,19 @@ type RecordedCopy =
   | null
   | undefined;
 
-const bagOf = (value: unknown): Record<string, unknown> | undefined =>
-  value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : undefined;
-
-/** Whether `record` names `copy`: one type and id, and not two resources an equal id can name. */
+/** Whether `record` names `copy`: proven one copy, by the rules every `retained.json` writer uses. */
 function namesCopy(record: RecordedCopy, copy: ResourceState, type: string): boolean {
-  if (record == null || record.resourceType !== type || record.physicalId !== copy.physicalId) {
-    return false;
-  }
-  const bag = bagOf(record.properties);
-  // A record with no bag (an import's mark) cannot show the parent an equal id leaves open.
-  if (bag === undefined) return !EQUAL_ID_HOOK_TYPES.has(type);
-  const layer = (v: unknown) => (v === 'sdk' || v === 'cc-api' ? v : undefined);
-  return !equalIdNamesDifferentResources({
-    resourceType: type,
-    physicalId: copy.physicalId,
-    oldProperties: bagOf(copy.properties),
-    newProperties: bag,
-    oldLayer: layer(copy.provisionedBy),
-    newLayer: layer(record.provisionedBy),
-  });
+  if (record == null || typeof record.resourceType !== 'string') return false;
+  if (typeof record.physicalId !== 'string') return false;
+  return sameRetainedCopy(
+    retainedRow('', {
+      resourceType: record.resourceType,
+      physicalId: record.physicalId,
+      properties: record.properties,
+      provisionedBy: record.provisionedBy,
+    }),
+    retainedRow('', { ...copy, resourceType: type })
+  );
 }
 
 /**
@@ -68,12 +61,7 @@ export function unrecordedRetainedCopies(
     if (typeof old.physicalId !== 'string' || old.physicalId === '' || !oldType.ok) continue;
     if (named.some((record) => namesCopy(record, old, oldType.oldType))) continue;
     named.push({ ...old, resourceType: oldType.oldType });
-    out.push({
-      logicalId: op.logicalId,
-      resourceType: oldType.oldType,
-      physicalId: old.physicalId,
-      ...(keptAt !== undefined && { keptAt }),
-    });
+    out.push(retainedRow(op.logicalId, { ...old, resourceType: oldType.oldType }, keptAt));
   }
   return out;
 }
