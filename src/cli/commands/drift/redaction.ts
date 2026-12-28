@@ -17,6 +17,7 @@ import {
 } from '../../../analyzer/drift-calculator.js';
 import { METHOD_RESPONSE_PATHS } from '../../../deployment/secret-redaction/identity-keys.js';
 import { canonicalJson } from '../../../deployment/secret-redaction/noecho-leaves.js';
+import { hasPlainPrototype } from '../../../utils/own-keys.js';
 import { displaySafe } from '../../../utils/display-safe.js';
 import {
   readbackIdentityKeyFor,
@@ -217,19 +218,61 @@ export function derivedSecretPathsClause(record: ResourceState | undefined): str
   return pathsClause(record && unreadPositionsOf(record, derivedSecretCoordinatesOf(record)));
 }
 
+/** `*` for a masked or live scalar; lists as sets, since masked items have no order to compare. */
+function shapeOf(value: unknown, isLive: boolean): string {
+  if (Array.isArray(value)) {
+    return `[${value
+      .map((item) => shapeOf(item, isLive))
+      .sort()
+      .join()}]`;
+  }
+  if (value === null || value === undefined) return 'null';
+  if (typeof value === 'object' && hasPlainPrototype(value)) {
+    const members = Object.entries(value).filter(([, member]) => member !== undefined);
+    return `{${members
+      .map(([key, member]) => `${JSON.stringify(key)}:${shapeOf(member, isLive)}`)
+      .sort()
+      .join()}}`;
+  }
+  return isLive || isMaskLeaf(value) ? '*' : JSON.stringify(value);
+}
+
+/**
+ * Compares the read itself with the record: the steps before a comparison drop defaults and respell
+ * values on the live side only, as the recorded one is masked.
+ */
+function isReadAsRecorded(
+  change: PropertyDrift,
+  marked: readonly (readonly (string | number)[])[],
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
+): boolean {
+  if (change.stateValue !== undefined && !holdsMaskLeaf(change.stateValue)) return false;
+  const at = segmentsOf(change, marked);
+  if (!at || !marked.some((leaf) => leaf.every((segment, i) => segment === at[i]))) return false;
+  const recorded = valueAtCoordinate(baseline, at);
+  return (
+    holdsMaskLeaf(recorded) &&
+    shapeOf(recorded, false) === shapeOf(valueAtCoordinate(aws, at), true)
+  );
+}
+
 export function partitionMaskedEchoChanges(
   changes: PropertyDrift[],
   record: ResourceState,
-  baseline: Record<string, unknown>
+  baseline: Record<string, unknown>,
+  aws: Record<string, unknown>
 ): { kept: PropertyDrift[]; maskedEchoPaths: string[] } {
+  const marked = observedMaskedLeavesOf(record) ?? [];
+  const asRecorded = changes.filter((change) => isReadAsRecorded(change, marked, baseline, aws));
   const { kept, paths } = partitionMarkedMaskChanges(
-    changes,
-    observedMaskedLeavesOf(record),
+    changes.filter((change) => !asRecorded.includes(change)),
+    marked,
     record.properties ?? {},
     baseline,
     true
   );
-  return { kept, maskedEchoPaths: paths };
+  return { kept, maskedEchoPaths: [...asRecorded.map(({ path }) => path), ...paths] };
 }
 
 /** The position of a change at or above a marked one, or below one, which covers all it holds. */
