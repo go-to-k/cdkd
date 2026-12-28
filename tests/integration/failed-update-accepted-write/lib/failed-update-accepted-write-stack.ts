@@ -1,6 +1,7 @@
 import * as cdk from 'aws-cdk-lib';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as kinesis from 'aws-cdk-lib/aws-kinesis';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import type { Construct } from 'constructs';
@@ -41,7 +42,9 @@ const awsManaged = (name: string): string => `arn:aws:iam::aws:policy/${name}`;
  * changes a custom resource together with its handler, whose new code puts an object in a bucket the
  * same deploy creates and then fails: only the handler empties that bucket again. `masked` moves two
  * encoded secrets of a second role: AWS takes the description and then refuses the tag's length, and
- * state and the rollback journal hold `***` for every one of those values.
+ * state and the rollback journal hold `***` for every one of those values. `refused` moves an
+ * endpoint to a route table that does not exist, and gives a stream a retention AWS refuses beside
+ * an encryption: AWS takes none of it, nor the undo of the route table or the encryption.
  */
 export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -54,6 +57,7 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
       handler: [],
       third: ['AmazonSNSReadOnlyAccess'],
       masked: [],
+      refused: [],
     };
     const mode = process.env.CDKD_TEST_MODE ?? 'base';
     const role = new iam.CfnRole(this, 'Role', {
@@ -82,6 +86,22 @@ export class FailedUpdateAcceptedWriteStack extends cdk.Stack {
           toPort: Number(port),
           cidrIp,
         })),
+    });
+    const tables = ['TableA', 'TableB'].map(
+      (id) => new ec2.CfnRouteTable(this, id, { vpcId: vpc.ref }).ref
+    );
+    new ec2.CfnVPCEndpoint(this, 'Endpoint', {
+      vpcId: vpc.ref,
+      serviceName: `com.amazonaws.${this.region}.s3`,
+      routeTableIds: mode === 'refused' ? [tables[1]!, 'rtb-0123456789abcdef0'] : [tables[0]!],
+    });
+    new kinesis.CfnStream(this, 'Stream', {
+      shardCount: 1,
+      ...(mode === 'refused' && {
+        // Past the maximum, which AWS refuses before cdkd asks for the encryption.
+        retentionPeriodHours: 8761,
+        streamEncryption: { encryptionType: 'KMS', keyId: 'alias/cdkd-9599-no-such-key' },
+      }),
     });
     new cdk.CfnOutput(this, 'GroupId', { value: group.attrGroupId });
     const document = {

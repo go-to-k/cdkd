@@ -57,6 +57,8 @@ export interface DeferredReadinessScope {
   readonly awaitDeferredResource: (physicalId: string, reason: string) => Promise<void> | undefined;
   /** Why the deploy starts nothing more, or undefined while it goes on. */
   readonly stoppedBy?: () => 'user' | 'sibling-failure' | undefined;
+  /** A replacement has deleted the old resource, so its create is all that puts one back. */
+  readonly oldDeleted?: () => boolean;
 }
 
 const storage = new AsyncLocalStorage<DeferredReadinessScope>();
@@ -114,6 +116,10 @@ export function deployStopCause(
   resourceType: string
 ): 'user' | 'sibling-failure' | undefined {
   return anchoredScope(logicalId, resourceType)?.stoppedBy?.();
+}
+
+export function createRestoresDeleted(logicalId: string, resourceType: string): boolean {
+  return anchoredScope(logicalId, resourceType)?.oldDeleted?.() === true;
 }
 
 export function currentDeferredReadinessScope(): DeferredReadinessScope | undefined {
