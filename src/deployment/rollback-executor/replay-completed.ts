@@ -12,7 +12,7 @@ import {
   type NewCopyReaders,
   type ReplayDeferral,
   settleHeldNewCopy,
-  settledReadersWhy,
+  newCopyKeepReason,
 } from './replay-scope.js';
 import {
   newMovedIdCleanupQueue,
@@ -106,7 +106,12 @@ import {
   reversalNewCopyFate,
 } from './listed-copy-readers.js';
 import { namesSameResource } from '../superseded-resources.js';
-import { releaseKeptCopies, type KeptCopy, type KeptRelease } from './replay-kept-release.js';
+import {
+  keptRelease,
+  releaseKeptCopies,
+  type KeptCopy,
+  type KeptRelease,
+} from './replay-kept-release.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -348,11 +353,11 @@ export async function replayRollbackUnbound(
       ]),
     ].sort();
   }
+  function listedRows(): readonly SupersededResourceRecord[] {
+    return options.listedCopies?.() ?? [...(ctx.supersededResources ?? []), ...recordedSuperseded];
+  }
   function listedReadersOf(target: CompletedOperation, onlyQueued = false): string[] {
-    const listed = options.listedCopies?.() ?? [
-      ...(ctx.supersededResources ?? []),
-      ...recordedSuperseded,
-    ];
+    const listed = listedRows();
     // A moved-off id this replay's cleanup still deletes is listed only until then.
     const queued = movedIdCleanups.pending.filter((p) => p.superseded !== undefined);
     const rows = onlyQueued
@@ -375,49 +380,7 @@ export async function replayRollbackUnbound(
       .filter(([id, refs]) => id !== target.logicalId && refs.has(target.logicalId))
       .map(([id]) => id);
   }
-  /** The listed copies that read `target`, each row on its own. */
-  function listedRowsReading(target: CompletedOperation): SupersededResourceRecord[] {
-    const listed = options.listedCopies?.() ?? [
-      ...(ctx.supersededResources ?? []),
-      ...recordedSuperseded,
-    ];
-    return listed.filter(
-      (row) =>
-        listedCopyReaders(target.logicalId, [row], stateResources, restoredRecords).length > 0
-    );
-  }
   /** Whether main's check, run now, finds nothing holding `target`'s copy. */
-  function unheldNow(target: CompletedOperation): boolean {
-    const readers = newCopyReaders(target, true, false);
-    return readers.blocking.length === 0 && readers.settled.length === 0;
-  }
-  function noteKept(
-    target: CompletedOperation,
-    kept: KeptCopy,
-    releaseCreated: (() => Promise<boolean>) | undefined
-  ): void {
-    const release = kept.release ?? releaseCreated;
-    if (release === undefined) return;
-    keptReleases.push({
-      logicalId: target.logicalId,
-      copy: kept.copy,
-      release,
-      listedReaders: listedRowsReading(target),
-      unheld:
-        target.changeType === 'CREATE'
-          ? () =>
-              stateResources[target.logicalId]?.physicalId === target.physicalId &&
-              !Object.entries(stateResources).some(
-                ([id, record]) =>
-                  id !== target.logicalId &&
-                  typeof record === 'object' &&
-                  record !== null &&
-                  namesSameResource(record, kept.copy)
-              ) &&
-              unheldNow(target)
-          : () => unheldNow(target),
-    });
-  }
   function newCopyReaders(
     target: CompletedOperation,
     peek = false,
@@ -444,12 +407,16 @@ export async function replayRollbackUnbound(
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
       ...(register && {
-        onKept: (kept: KeptCopy) =>
-          noteKept(
-            target,
-            kept,
-            target.changeType === 'CREATE' ? () => releaseCreated(target) : undefined
-          ),
+        onKept: (kept: KeptCopy) => {
+          const entry = keptRelease(target, kept, {
+            listed: listedRows(),
+            stateResources,
+            restored: restoredRecords,
+            readers: () => newCopyReaders(target, true, false),
+            releaseCreated: () => releaseCreated(target),
+          });
+          if (entry !== undefined) keptReleases.push(entry);
+        },
       }),
       credentialHold: () =>
         credentialHoldFor(
@@ -889,21 +856,7 @@ export async function replayRollbackUnbound(
       pendingNewDeletes.delete(op);
       if (pending?.keep !== undefined && usedByFailedRevert(op)) {
         const readers = newCopyReaders(op, true);
-        const orphaned = readers.settledOrphaned ?? [];
-        const kept = [
-          ...(readers.settledStarted ?? []),
-          ...(readers.settledHeldKeys ?? []),
-          ...(readers.settledListed ?? []),
-          ...(readers.settledKept ?? []),
-        ];
-        await pending.keep(
-          orphaned.length > 0
-            ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
-            : kept.length > 0
-              ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
-              : 'a resource that references it did not revert',
-          readers.credentialHold?.()
-        );
+        await pending.keep(newCopyKeepReason(readers), readers.credentialHold?.());
         if (pending.copy !== undefined) {
           readers.onKept?.({ copy: pending.copy, release: pending.finish });
         }

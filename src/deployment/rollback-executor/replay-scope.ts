@@ -277,3 +277,19 @@ export function refuseRemovingOrphanReadersCopy(
     )
   );
 }
+
+/** Why a new copy stays: the readers that keep it, or the revert that did not run. */
+export function newCopyKeepReason(readers: NewCopyReaders): string {
+  const orphaned = readers.settledOrphaned ?? [];
+  const kept = [
+    ...(readers.settledStarted ?? []),
+    ...(readers.settledHeldKeys ?? []),
+    ...(readers.settledListed ?? []),
+    ...(readers.settledKept ?? []),
+  ];
+  return orphaned.length > 0
+    ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
+    : kept.length > 0
+      ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
+      : 'a resource that references it did not revert';
+}
