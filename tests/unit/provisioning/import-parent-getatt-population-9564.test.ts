@@ -496,8 +496,8 @@ const cases = Object.entries(CHILDREN).flatMap(([type, rows]) =>
   rows.map((row) => ({ type, ...row }))
 );
 
-const deployedSide = (properties: Input = {}) => ({
-  properties,
+const deployedSide = (declared: Input = {}) => ({
+  declared,
   siblings: new Set(['Parent', 'A', 'B']),
   conditions: undefined,
 });

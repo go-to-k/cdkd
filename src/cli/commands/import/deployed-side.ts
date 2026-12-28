@@ -5,7 +5,7 @@ import { parameterIndependentVerdicts } from './nested-preflight.js';
 
 /** What CloudFormation deployed for one resource, and how to read its references. */
 export interface DeployedSide {
-  properties: Record<string, unknown>;
+  declared: Record<string, unknown>;
   /**
    * The logical ids that name the same resource in both templates. Another one can be a parameter
    * in the deployed template, with a value of its own.
@@ -30,7 +30,7 @@ export async function deployedSideOf(
   );
   const conditions = await parameterIndependentVerdicts(deployedTemplate, region);
   return (logicalId) => {
-    const properties = deployedPropertiesOf(deployedTemplate, logicalId);
-    return properties && { properties, siblings, conditions };
+    const declared = deployedPropertiesOf(deployedTemplate, logicalId);
+    return declared && { declared, siblings, conditions };
   };
 }

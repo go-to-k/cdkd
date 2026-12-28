@@ -99,7 +99,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
         ? undefined
         : await withParents(
             await resolvePseudoParameterIntrinsics(
-              withTakenBranches(deployed.properties, deployed.conditions),
+              withTakenBranches(deployed.declared, deployed.conditions),
               region
             ),
             inDeployed(overrides),
