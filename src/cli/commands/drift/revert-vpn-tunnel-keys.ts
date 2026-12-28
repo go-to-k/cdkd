@@ -1,3 +1,5 @@
+import { sameFilledValue } from '../../../analyzer/drift-filled-value.js';
+import { sameScalarText } from '../../../analyzer/drift-scalar-text.js';
 import { cdkdRemedy, proseQuoted } from '../../../utils/pasteable-command.js';
 import { ownValue } from '../../../utils/own-keys.js';
 import { isPlainRecord } from './revert-merge.js';
@@ -20,23 +22,49 @@ function tunnelNamedBy(own: Bag, tunnels: readonly Bag[]): Bag | undefined {
 
 /**
  * Why the default of `option` must not be sent to the live `tunnel`: the template sets the option
- * on it, or on a tunnel no CIDR names, which can be this one.
+ * on it, or on a tunnel that can be this one. A declaration without a CIDR is the one tunnel no
+ * other declaration names that the record holds its value on.
  */
 export function tunnelOptionHold(
   resourceType: string,
   option: string,
   tunnel: Bag,
-  bags: { live: Bag; declared: Bag }
+  bags: { recorded: Bag; live: Bag; declared: Bag }
 ): string | undefined {
   if (resourceType !== TYPE) return undefined;
-  const [live, declared] = [ownValue(bags.live, TUNNELS), ownValue(bags.declared, TUNNELS)];
-  if (!isRecordList(live) || !isRecordList(declared)) return undefined;
-  const isSet = (value: unknown): boolean =>
-    value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
-  const names = declared
-    .filter((own) => isSet(ownValue(own, option)))
-    .map((own) => tunnelNamedBy(own, live));
-  if (!names.some((named) => named === undefined || named === tunnel)) return undefined;
+  const [recorded, live, declared] = [bags.recorded, bags.live, bags.declared].map((bag) =>
+    ownValue(bag, TUNNELS)
+  );
+  if (!isRecordList(recorded) || !isRecordList(live) || !isRecordList(declared)) return undefined;
+  const sets = (own: Bag): boolean => {
+    const value = ownValue(own, option);
+    return value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
+  };
+  const free = new Set(live);
+  const unplaced: Bag[] = [];
+  let setHere = false;
+  for (const own of declared) {
+    const at = tunnelNamedBy(own, live);
+    if (at !== undefined) free.delete(at);
+    if (!sets(own)) continue;
+    if (at === undefined) unplaced.push(own);
+    else if (at === tunnel) setHere = true;
+  }
+  const holding = unplaced.filter((own) => {
+    if (CIDRS.some((name) => ownValue(own, name) !== undefined)) return true;
+    const value = ownValue(own, option);
+    const at = recorded
+      .filter((was) => {
+        const held = ownValue(was, option);
+        return sameFilledValue(value, held) || sameScalarText(value, held);
+      })
+      .map((was) => tunnelNamedBy(was, live))
+      .filter((named) => named !== undefined && free.has(named));
+    if (at.length !== 1) return true;
+    free.delete(at[0]!);
+    return false;
+  });
+  if (!setHere && !(holding.length > 0 && free.has(tunnel))) return undefined;
   return (
     'The template sets a tunnel option that the recorded state lacks for a tunnel, so cdkd left ' +
     'that option as AWS holds it. If the live value is right, record it with ' +

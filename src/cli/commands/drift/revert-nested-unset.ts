@@ -56,7 +56,10 @@ export function withNestedUnsetCleared(
       } else if (!holdsNoValue(held)) {
         return undefined;
       } else {
-        const hold = tunnelOptionHold(resourceType, segments.at(-1)!, block, bags);
+        const hold = tunnelOptionHold(resourceType, segments.at(-1)!, block, {
+          ...bags,
+          recorded: bags.desired,
+        });
         if (hold !== undefined) {
           const seen = withheld.some((entry) => entry.reason === hold);
           const cleared = verdict.verdict === 'reset-by-value' && verdict.readsBackCleared?.(live);

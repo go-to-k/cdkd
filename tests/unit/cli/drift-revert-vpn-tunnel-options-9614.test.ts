@@ -307,40 +307,67 @@ describe('drift --revert of a tunnel option the template leaves out', () => {
     }
   );
 
-  // An imported connection: the record lacks what the template declares.
+  type Sent = 'default' | 'declared' | 'withheld';
+  type Expected = readonly [Sent, Sent];
   const SET = { DPDTimeoutSeconds: 45 };
-  const held: Record<string, [Tunnel[], number[]]> = {
-    'one tunnel, no CIDR': [[SET], [0, 1]],
-    'two tunnels, no CIDR': [[SET, {}], [0, 1]],
-    'two tunnels, the other named': [[{ TunnelInsideCidr: B }, SET], [0, 1]],
-    'a CIDR AWS does not have': [[{ ...SET, TunnelInsideCidr: '169.254.44.0/30' }], [0, 1]],
-    'its CIDR': [[{ ...SET, TunnelInsideCidr: A }], [0]],
-    'its IPv6 CIDR': [[{ ...SET, ...V6[0] }], [0]],
-    'two tunnels, each named': [[{ TunnelInsideCidr: B }, { ...SET, TunnelInsideCidr: A }], [0]],
+  const [D, V, W] = ['default', 'declared', 'withheld'] as const;
+  /** What a hand-set A and B are sent, by the tunnels the record holds the declared value on. */
+  type ByRecord = Record<'A' | 'B' | 'both' | 'none', Expected>;
+  const NAMES_A: ByRecord = { A: [V, D], B: [W, V], both: [V, V], none: [W, D] };
+  const NAMES_NONE: ByRecord = { A: [V, D], B: [D, V], both: [V, V], none: [W, W] };
+  const CAN_BE_EITHER: ByRecord = { A: [V, W], B: [W, V], both: [V, V], none: [W, W] };
+  const B4 = { TunnelInsideCidr: B };
+  const TEMPLATES: Record<string, [Tunnel[], ByRecord]> = {
+    'IPv4': [[{ ...SET, TunnelInsideCidr: A }], NAMES_A],
+    'IPv4, B named': [[B4, { ...SET, TunnelInsideCidr: A }], NAMES_A],
+    'IPv4, another unnamed': [[{}, { ...SET, TunnelInsideCidr: A }], NAMES_A],
+    'IPv6': [[{ ...SET, ...V6[0] }], NAMES_A],
+    'IPv6, B named': [[V6[1]!, { ...SET, ...V6[0] }], NAMES_A],
+    'IPv6, another unnamed': [[{}, { ...SET, ...V6[0] }], NAMES_A],
+    'nothing': [[SET], NAMES_NONE],
+    'nothing, another unnamed': [[SET, {}], NAMES_NONE],
+    'nothing, B named by IPv4': [[B4, SET], NAMES_A],
+    'nothing, B named by IPv6': [[SET, V6[1]!], NAMES_A],
+    'nothing, another sets the same': [[SET, SET], CAN_BE_EITHER],
+    'nothing, another sets 50': [[{ DPDTimeoutSeconds: 50 }, SET], CAN_BE_EITHER],
+    'a CIDR AWS does not have': [
+      [{ ...SET, TunnelInsideCidr: '169.254.44.0/30' }],
+      CAN_BE_EITHER,
+    ],
   };
-  const holds = Object.keys(held).flatMap((name) => [0, 1].map((changed) => ({ name, changed })));
+  const table = Object.entries(TEMPLATES).flatMap(([named, [template, byRecord]]) =>
+    Object.entries(byRecord).flatMap(([recorded, expected]) =>
+      ['A', 'B', 'both'].map((changed) => ({ named, template, recorded, expected, changed }))
+    )
+  );
 
-  it.each(holds)('a declared value never recorded, $name, tunnel $changed', async (row) => {
-    const [template, kept] = held[row.name]!;
-    const untouched = [read(A, V6[0]), read(B, V6[1])];
-    record(template, untouched);
-    const hand = { DPDTimeoutSeconds: 60, StartupAction: 'start' };
-    live = untouched.map((t, i) => (i === row.changed ? { ...t, ...hand } : t));
-    await revertThatLeavesDrift();
-    const own = sent([A, B][row.changed]!);
-    expect(own['StartupAction']).toBe('add');
-    const out = logLines.join('\n') + stdout;
-    if (kept.includes(row.changed)) {
-      expect(own).not.toHaveProperty('DPDTimeoutSeconds');
-      expect(out).toContain('cdkd withheld it: The template sets a tunnel option');
-      expect(out.split('The template sets a tunnel option')).toHaveLength(2);
+  it.each(table)(
+    '45 declared, named by $named, recorded on $recorded, changed on $changed',
+    async ({ template, recorded, expected, changed }) => {
+      const on = (where: string, i: number): boolean => where === 'both' || where === 'AB'[i];
+      const untouched = [read(A, V6[0]), read(B, V6[1])].map((tunnel, i) => ({
+        ...tunnel,
+        ...(on(recorded, i) && SET),
+      }));
+      record(template, untouched);
+      live = untouched.map((t, i) => ({ ...t, ...(on(changed, i) && { DPDTimeoutSeconds: 60 }) }));
       expect(await drift()).toBe(1);
-    } else {
-      expect(own['DPDTimeoutSeconds']).toBe(30);
-      expect(out).not.toContain('withheld');
-      expect(await drift(), stdout).toBeUndefined();
+      await revertThatLeavesDrift();
+      const code = exitCode ?? 0;
+      const withheld = expected.some((what, i) => on(changed, i) && what === W);
+      const out = logLines.join('\n') + stdout;
+      expect(code, out).toBe(withheld ? 2 : 0);
+      expect(out.split('The template sets a tunnel option')).toHaveLength(withheld ? 2 : 1);
+      [A, B].forEach((cidr, i) => {
+        const value = { default: 30, declared: 45, withheld: undefined }[expected[i]!];
+        const want = on(changed, i) || expected[i] === V ? value : undefined;
+        expect(sent(cidr!)['DPDTimeoutSeconds'], cidr).toBe(want);
+        const now = live.find((t) => t['TunnelInsideCidr'] === cidr)!['DPDTimeoutSeconds'];
+        expect(now, cidr).toBe(want ?? (on(changed, i) ? 60 : undefined));
+      });
+      expect(await drift()).toBe(withheld ? 1 : undefined);
     }
-  });
+  );
 
   it('the template only, tunnels named by their IPv6 CIDR', async () => {
     record(V6, undefined);
