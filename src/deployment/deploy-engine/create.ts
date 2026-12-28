@@ -302,7 +302,13 @@ export async function provisionCreate(
                   maskSecrets: createSecretMasker(createSecrets),
                   ...(typedPayloadLeaves !== undefined && { typedPayloadLeaves }),
                   ...(customResourceStackId !== undefined && { customResourceStackId }),
-                  ...nestedCreateStarted(engine, stateResources, template, resourceType, logicalId),
+                  ...nestedCreateStarted(
+                    engine.saveRecordNow,
+                    stateResources,
+                    template,
+                    resourceType,
+                    logicalId
+                  ),
                 })
               )
             ),

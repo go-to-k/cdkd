@@ -1,4 +1,4 @@
-import { isUnfinishedCreateRow } from '../state/nested-child-record.js';
+import { holdsUnfinishedCreateMark } from '../state/nested-child-record.js';
 import { holdsMaskLeaf, mentionsDynamicReference } from './secret-redaction/recorded-secrecy.js';
 import * as fs from 'node:fs';
 import type { CloudFormationTemplate } from '../types/resource.js';
@@ -534,12 +534,7 @@ export class TemplateNoEchoReresolver {
         if (holdsMaskLeaf(raw) || holdsMaskLeaf(value)) masked.add(name);
       }
       // The row records no parameter, and a Default need not be what the create sent.
-      if (
-        isUnfinishedCreateRow({
-          resourceType: 'AWS::CloudFormation::Stack',
-          properties: row.properties ?? {},
-        })
-      ) {
+      if (holdsUnfinishedCreateMark(row.properties)) {
         for (const name of Object.keys(child.template.Parameters ?? {})) masked.add(name);
       }
       const parentNeedles = await this.noEchoNeedles();

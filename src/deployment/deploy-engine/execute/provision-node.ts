@@ -198,7 +198,13 @@ export async function provisionCreateUpdateNode(
     // may be another owner's.
     const refused = isRefusedBeforeApplying(provisionError, logicalId);
     if (change.changeType === 'CREATE') {
-      await dropRowOfEmptyChild(engine, newResources, stackName, logicalId);
+      await dropRowOfEmptyChild(
+        engine.stateBackend,
+        engine.stackRegion,
+        newResources,
+        stackName,
+        logicalId
+      );
     }
     const attemptedGeneration =
       change.changeType === 'UPDATE' &&

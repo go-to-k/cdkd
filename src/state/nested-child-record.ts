@@ -61,10 +61,14 @@ export function hasCommandMark(row: Pick<ResourceState, 'properties' | 'resource
 export function isUnfinishedCreateRow(
   row: Pick<ResourceState, 'properties' | 'resourceType'> | null | undefined
 ): boolean {
-  return (
-    row?.resourceType === NESTED_STACK_TYPE &&
-    row.properties?.[CHILD_RECORD_CHANGED_KEY] === 'creating'
-  );
+  return row?.resourceType === NESTED_STACK_TYPE && holdsUnfinishedCreateMark(row.properties);
+}
+
+/** For the properties of a row known to be a nested stack's. */
+export function holdsUnfinishedCreateMark(
+  properties: Record<string, unknown> | undefined
+): boolean {
+  return properties?.[CHILD_RECORD_CHANGED_KEY] === 'creating';
 }
 
 /**

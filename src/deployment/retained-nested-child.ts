@@ -11,7 +11,6 @@ import {
   pasteableCommand,
   proseQuoted,
   withheldTargetClause,
-  type PasteableCommand,
 } from '../utils/pasteable-command.js';
 import { isUnfinishedCreateRow } from '../state/nested-child-record.js';
 import { getLogger } from '../utils/logger.js';
@@ -403,7 +402,7 @@ export async function detachKeptNestedChild(
   return target;
 }
 
-function destroyChildRemedy(child: string, region: string): PasteableCommand {
+function destroyChildRemedy(child: string, region: string): ReturnType<typeof pasteableCommand> {
   return pasteableCommand('cdkd state destroy', [
     { value: child, hole: 'stack', opts: { plainIdent: true } },
     { flag: '--stack-region', value: region, hole: 'region' },

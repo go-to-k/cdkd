@@ -42,6 +42,8 @@ const AUDITED_MEMBERS = [
   'onFirstDeployLeftNoRecord',
   'parentStackInfo',
   'onDestructivePlan',
+  // Overwritten: only the row whose child this engine deploys may set it.
+  'beforeFirstChange',
   'onApprovalSettled',
   'crossPrefixHolder',
   'eventRecorder',
@@ -202,6 +204,7 @@ describe('the parent→child option boundary audit stays complete (#2567)', () =
     expect(OVERWRITTEN_AFTER_SPREAD).toEqual([
       'parameters',
       'onDestructivePlan',
+      'beforeFirstChange',
       'inheritedSecrets',
       'inheritedPhysicalNameCopies',
       'inheritedReferenceProvenance',

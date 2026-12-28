@@ -264,7 +264,7 @@ fail_child() { # usage: fail_child <arm>
 responses_expire() {
   local shape
   shape="$(aws s3api get-bucket-lifecycle-configuration --bucket "${STATE_BUCKET}" --region "${REGION}" \
-    --query "Rules[?ID=='cdkd-custom-resource-responses-expiration'].[Status,Filter.Prefix,Expiration.Days]" --output text)"
+    --query "Rules[?ID=='cdkd-custom-resource-responses-expiration'].[Status,Filter.Prefix,Expiration.Days]" --output text)" || return 1
   shape="$(tr '\t' ' ' <<<"${shape}")"
   if [ "${shape}" != "Enabled custom-resource-responses/cdkd-1 1" ]; then
     echo "FAIL: [${LEFT}] no lifecycle rule expires a late custom resource response (rule: '${shape}')" >&2

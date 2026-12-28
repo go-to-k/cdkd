@@ -5,7 +5,6 @@ import { isUnfinishedCreateRow, unfinishedCreateRow } from '../state/nested-chil
 import { recordHoldsNothing } from '../state/record-holds-nothing.js';
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
-import type { DeployEngine } from './deploy-engine.js';
 import type { FailedOperation } from './rollback-executor.js';
 import { extractAllDependencies, extractTemplateAttributes } from './deploy-engine/record-shape.js';
 import { journaledOrphanPolicy } from './deploy-engine/execute/helpers.js';
@@ -37,13 +36,12 @@ function rowFrom(
  * quit leaves a parent record that names the child.
  */
 export function nestedCreateStarted(
-  engine: DeployEngine,
+  save: ((logicalId: string) => Promise<void>) | undefined,
   resources: Record<string, ResourceState>,
   template: CloudFormationTemplate | undefined,
   resourceType: string,
   logicalId: string
 ): Pick<CreateContext, 'onNestedCreateStarted' | 'onNestedCreateEnded'> {
-  const save = engine.saveRecordNow;
   if (resourceType !== NESTED_STACK_TYPE || save === undefined) return {};
   let row: ResourceState | undefined;
   return {
@@ -75,7 +73,8 @@ export function createdItsChild(op: FailedOperation): boolean {
 
 /** After a failed nested create: the row stays only while the child still tracks something. */
 export async function dropRowOfEmptyChild(
-  engine: DeployEngine,
+  backend: Reader,
+  region: string,
   resources: Record<string, ResourceState>,
   stackName: string,
   logicalId: string
@@ -83,7 +82,7 @@ export async function dropRowOfEmptyChild(
   const row = resources[logicalId];
   if (row === undefined || !isUnfinishedCreateRow(row) || !endedChildDeploys.has(row)) return;
   const child = nestedChildStackName(stackName, logicalId);
-  if (await childTracksNothing(engine.stateBackend, child, engine.stackRegion)) {
+  if (await childTracksNothing(backend, child, region)) {
     delete resources[logicalId];
   }
 }

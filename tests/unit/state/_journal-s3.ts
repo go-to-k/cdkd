@@ -85,7 +85,8 @@ const never = (): Promise<never> => new Promise<never>(() => undefined);
 
 export class JournalS3 {
   readonly objects = new Map<string, StoredObject>();
-  private counter = 0;
+  /** Starts high: a real ETag never equals a short value a test looks for in the output. */
+  private counter = 100_000;
   /** Calls the fake does not model: the harness fails the run on any. */
   readonly unexpected: string[] = [];
 
