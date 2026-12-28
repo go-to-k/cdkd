@@ -203,6 +203,79 @@ if [ "${rc}" -ne 0 ]; then
 fi
 echo "[verify] step 6a ok: reordered targets are not drift"
 
+echo "[verify] step 6a2: a prefix list entry removed by hand is reverted, whatever order EC2 returns (#9607)"
+PL_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -r '[.resources[] | select(.resourceType == "AWS::EC2::PrefixList") | .physicalId] | first // ""')"
+case "${PL_ID}" in pl-*) ;; *) echo "[verify] FAIL: premise (#9607): no prefix list id in state (got '${PL_ID}')"; exit 1 ;; esac
+pl_cidrs() {
+  aws ec2 get-managed-prefix-list-entries --prefix-list-id "${PL_ID}" --region "${REGION}" \
+    --query 'Entries[].Cidr' --output text | tr '\t' ' '
+}
+pl_settle() { # usage: pl_settle <CIDRs in sorted order>
+  local got="" state=""
+  for _ in $(seq 1 30); do
+    state="$(aws ec2 describe-managed-prefix-lists --prefix-list-ids "${PL_ID}" --region "${REGION}" --query 'PrefixLists[0].State' --output text)" || return 1
+    got="$(pl_cidrs)" || return 1
+    got="$(tr ' ' '\n' <<<"${got}" | sort | paste -sd' ' -)"
+    case "${state}" in *-complete) [ "${got}" = "$1" ] && return 0 ;; esac
+    sleep 2
+  done
+  echo "[verify] FAIL: prefix list ${PL_ID} is '${state}' with '${got}', expected '$1'"
+  return 1
+}
+PL_VERSION="$(aws ec2 describe-managed-prefix-lists --prefix-list-ids "${PL_ID}" --region "${REGION}" --query 'PrefixLists[0].Version' --output text)"
+aws ec2 modify-managed-prefix-list --prefix-list-id "${PL_ID}" --current-version "${PL_VERSION}" \
+  --remove-entries Cidr=10.10.0.0/16 --region "${REGION}" >/dev/null
+pl_settle "10.20.0.0/16" || exit 1
+set +e
+${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" > "${DRIFT_OUT}" 2>&1
+rc=$?
+set -e
+if [ "${rc}" -ne 1 ] || ! grep -q 'ArraysPrefixList' "${DRIFT_OUT}"; then
+  cat "${DRIFT_OUT}"
+  echo "[verify] FAIL: premise (#9607): the removed prefix list entry was not reported (exit ${rc})"
+  exit 1
+fi
+set +e
+${CLI} drift "${STACK}" --revert -y --state-bucket "${STATE_BUCKET}" >"${DRIFT_OUT}" 2>&1
+rc=$?
+set -e
+if [ "${rc}" -ne 0 ]; then
+  cat "${DRIFT_OUT}"
+  echo "[verify] FAIL: reverting the prefix list exited ${rc}, expected 0 (#9607: pre-fix 'not applied by AWS' at Entries)"
+  exit 1
+fi
+pl_settle "10.10.0.0/16 10.20.0.0/16" || exit 1
+# AWS does not always answer in another order, so record the reverse of what drift will read.
+if ! PL_LIVE="$(aws cloudcontrol get-resource --type-name AWS::EC2::PrefixList --identifier "${PL_ID}" \
+  --region "${REGION}" --query 'ResourceDescription.Properties' --output text | jq -r '[.Entries[].Cidr] | join(" ")')"; then
+  echo "[verify] FAIL: premise (#9607): Cloud Control did not return the entries of ${PL_ID}"
+  exit 1
+fi
+PL_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors)"
+jq --arg id "${PL_ID}" --arg live "${PL_LIVE}" '
+  (.resources[] | select(.physicalId == $id) | .observedProperties.Entries)
+    |= sort_by(.Cidr as $c | $live | split(" ") | index($c) | -.)' <<<"${PL_STATE}" |
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+PL_RECORDED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -r --arg id "${PL_ID}" '[.resources[] | select(.physicalId == $id) | .observedProperties.Entries[]?.Cidr] | join(" ")')"
+echo "[verify] recorded prefix list order: ${PL_RECORDED}; live order: ${PL_LIVE}"
+if [ "${PL_RECORDED}" = "${PL_LIVE}" ] ||
+  [ "$(tr ' ' '\n' <<<"${PL_RECORDED}" | sort | paste -sd' ' -)" != "10.10.0.0/16 10.20.0.0/16" ]; then
+  echo "[verify] FAIL: premise (#9607): the recorded and live entries are not the same set in two orders"
+  exit 1
+fi
+set +e
+${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" > "${DRIFT_OUT}" 2>&1
+rc=$?
+set -e
+if [ "${rc}" -ne 0 ]; then
+  cat "${DRIFT_OUT}"
+  echo "[verify] FAIL: the reverted prefix list still reports drift (exit ${rc}, #9607)"
+  exit 1
+fi
+echo "[verify] step 6a2 ok: the reverted prefix list is clean"
+
 # Strip observedProperties so the template '6' is the baseline (else both sides hold `tcp`). Keep
 # this step last.
 echo "[verify] step 6b: properties-fallback baseline for the inline numeric rule (expect exit 0)"
