@@ -20,6 +20,7 @@ import {
   nestedTagHolders,
   showsNestedTags,
 } from './nested-tags.js';
+import { SECRET_MASK } from './secret-redaction/pairs.js';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
@@ -35,6 +36,9 @@ const plain = (value: unknown): string =>
   typeof value === 'object' && value !== null ? keyOrderFreeJson(value)! : String(value ?? '');
 const isSecret = (tag: Tag | undefined): boolean =>
   tag !== undefined && (mentionsMask(valueOf(tag)) || valueMentionsDynamicReference(valueOf(tag)));
+
+const masked = (tag: Tag): Tag =>
+  'entry' in tag ? { entry: { ...tag.entry, Value: SECRET_MASK } } : { value: SECRET_MASK };
 
 function tagsOf(bag: Readonly<Bag> | undefined, key: string): Map<string, Tag> | undefined {
   const value = bag !== undefined && hasOwnKey(bag, key) ? bag[key] : undefined;
@@ -150,6 +154,13 @@ function withUnsentTagsOfOne(baseline: Bag, args: OneListArgs): Bag {
   // An answer without any tag that lacks one just sent does not show tags at all.
   if (!hasOwnKey(read, key) && [...declared.keys()].some(isSent)) return baseline;
   const removed = tagsRemovedIn(args.sends ?? [], args.holder, new Set(declared.keys()));
+  const lists = [declared, was, ...starts].map((tags) => [...tags!.values()]);
+  const isBesideSecret = lists.some((tags) => tags.some(isSecret));
+  // Beside a secret, an earlier text that nothing shows any more can be its value of before a rotation.
+  const kept = (then: Tag | undefined, now: Tag | undefined, own?: Tag): Tag | undefined =>
+    then && isBesideSecret && ![now, own].some((tag) => tag && sameTag(then, tag, false))
+      ? masked(then)
+      : then;
   const wanted = new Map<string, Tag | undefined>();
   for (const name of new Set([...declared.keys(), ...live.keys(), ...was.keys()])) {
     if (isSent(name) || (isServiceManagedTagKey(name) && !declared.has(name))) continue;
@@ -159,10 +170,10 @@ function withUnsentTagsOfOne(baseline: Bag, args: OneListArgs): Bag {
     const isKnown = earlier !== undefined && !isSecret(then);
     if (own !== undefined) {
       const holdsOwn = now !== undefined && sameTag(own, now, false);
-      wanted.set(name, holdsOwn ? now : isKnown ? then : own);
+      wanted.set(name, holdsOwn ? now : isKnown ? kept(then, now, own) : own);
     } else if (isKnown && (now !== undefined || removed?.has(name) === false)) {
       // With no tag plan, one AWS lacks can be gone because the write replaced every tag.
-      wanted.set(name, then);
+      wanted.set(name, kept(then, now));
     }
   }
   return withTags(baseline, key, wanted, [read[key], earlier?.[key], args.after?.[key]], declared);

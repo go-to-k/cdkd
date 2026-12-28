@@ -103,7 +103,8 @@ describe.each(Object.keys(SHAPES))('%s', (name) => {
         world.edit(HANDS['edited']!);
         if (isRotated) secret.pw = SECOND;
         await run(world);
-        expect(world.stored).toEqual({ color, team: 'accepted', token: `a ${PW}` });
+        // Beside a secret, no earlier text comes back that nothing shows any more.
+        expect(world.stored).toEqual({ color, team: '***', token: `a ${PW}` });
         hasNoSecret(world);
       });
 
@@ -114,7 +115,7 @@ describe.each(Object.keys(SHAPES))('%s', (name) => {
         if (isRotated) secret.pw = SECOND;
         await run(world);
         expect(world.liveTags).not.toHaveProperty('extra');
-        expect(world.stored).toEqual({ ...accepted, color });
+        expect(world.stored).toEqual({ ...accepted, color, extra: '***' });
         hasNoSecret(world);
       });
 

@@ -48,6 +48,10 @@ export const HANDS: Readonly<Record<string, (live: Tags) => void>> = {
 };
 
 export class TagWorld extends UnsentSecretWorld {
+  /** The tags each update set or removed. */
+  readonly plans: unknown[] = [];
+  /** Whether the template has a secret in a tag. */
+  hasSecret = true;
   /** Whether the template lists its tags the other way round. */
   isReversed = false;
   /** Whether AWS answers them in the opposite order. */
@@ -65,6 +69,7 @@ export class TagWorld extends UnsentSecretWorld {
       const [next, was] = [props, previous].map((bag) => toList(mapOf(tags(bag[key]))));
       const plan = () => planTagDiff(was, next);
       const { set, remove } = holder === undefined ? plan() : planningTagsOf([holder], plan);
+      this.plans.push([[...set], remove]);
       this.edit((live) => {
         for (const name of remove) delete live[name];
         for (const [name, value] of set) live[name] = value;
@@ -101,7 +106,7 @@ export class TagWorld extends UnsentSecretWorld {
   /** Without a color the template has no such tag. */
   template(color: string | undefined): unknown {
     const { type, key, hold } = this.shape;
-    const own = { ...(color !== undefined && { color }), team: 'core', token: `a ${PW}` };
+    const own = { ...(color !== undefined && { color }), team: 'core', token: this.hasSecret ? `a ${PW}` : 'plain' };
     const tags = this.isReversed ? reversed(own) : own;
     return {
       Resources: {

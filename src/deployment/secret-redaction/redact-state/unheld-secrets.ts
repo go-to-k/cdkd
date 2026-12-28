@@ -151,7 +151,7 @@ function settledValue(
   if (isKnown(held, known) && (isSent || !lacksTokensOf(held, was, judge))) return held;
   const unsettled = earlier?.unsettledProperties;
   const isUnsettled = Array.isArray(unsettled) && unsettled.includes(key);
-  return isSent || isUnsettled || stored === undefined || unmasks(was, held)
+  return isSent || isUnsettled || stored === undefined || unmasks(was, held, key)
     ? withKnownOnly(held, known, judge, false, key)
     : structuredClone(was);
 }
@@ -184,19 +184,26 @@ function settledStored(
     const [was, declared] = [parse(held), parse(from)];
     const [tags, declaredTags] = [tagsIn(was, key), tagsIn(declared, key)];
     if (tags && declaredTags) {
-      const items = [...tags].map(([tag, item]) => settled(item, declaredTags.get(tag)));
-      if (items.every((item, i) => item === (was as unknown[])[i])) return held;
-      return maskPaths(items).length > maskPaths(was).length ? SECRET_MASK : items;
+      const items = [...tags].map(([tag, item]) =>
+        declaredTags.has(tag) || own.items.member('Value').has(item['Value'])
+          ? settled(item, declaredTags.get(tag))
+          : { ...item, Value: SECRET_MASK }
+      );
+      return items.every((item, i) => item === (was as unknown[])[i]) ? held : items;
     }
     if (Array.isArray(was) && Array.isArray(declared)) {
-      const isInPlace = (): boolean =>
-        was.length === declared.length &&
-        was.every((item, i) =>
-          isNested(item) && isNested(declared[i])
-            ? settled(item, declared[i]) === item
-            : own.of([declared[i]]).has(item)
-        );
-      return isKnown(was, { own, other: own.of([]) }) || isInPlace() ? held : SECRET_MASK;
+      if (isKnown(was, { own, other: own.of([]) })) return held;
+      if (was.length !== declared.length) return SECRET_MASK;
+      const items = was.map((item, i): unknown =>
+        isNested(item) && isNested(declared[i]) ? settled(item, declared[i]) : item
+      );
+      const isInPlace = was.every((item, i) =>
+        isNested(item) && isNested(declared[i])
+          ? isSameBesideTags(item, items[i])
+          : own.of([declared[i]]).has(item)
+      );
+      if (!isInPlace) return SECRET_MASK;
+      return items.every((item, i) => item === was[i]) ? held : items;
     }
     // A template text that is all mask says nothing of the document AWS returns.
     if (from === SECRET_MASK && isNested(held)) return held;
@@ -227,6 +234,18 @@ function tagsIn(value: unknown, name: string | undefined): Map<string, Bag> | un
     tags.set(item['Key'], item);
   }
   return tags;
+}
+
+/** Whether `next`, which shares with `value` what it leaves alone, differs in lists of tags only. */
+function isSameBesideTags(value: unknown, next: unknown, name?: string): boolean {
+  if (value === next) return true;
+  if (tagsIn(value, name) && tagsIn(next, name)) return true;
+  if (!isNested(value) || !isNested(next)) return false;
+  const keys = Object.keys(value);
+  return (
+    keys.length === Object.keys(next).length &&
+    keys.every((key) => isSameBesideTags((value as Bag)[key], (next as Bag)[key], key))
+  );
 }
 
 const isNested = (value: unknown): value is object => value !== null && typeof value === 'object';
@@ -499,17 +518,16 @@ function maskPaths(value: unknown, path: Path = []): Path[] {
 }
 
 /** An older cdkd can have stored in clear what the read has masked. */
-function unmasks(was: unknown, held: unknown): boolean {
-  return maskPaths(held).some((path) => {
-    const value = path.reduce<unknown>(
-      (node, key) =>
-        node !== null && typeof node === 'object' && Object.hasOwn(node, key)
-          ? (node as Bag)[key]
-          : undefined,
-      was
-    );
-    return value !== undefined && !hasSecretText(value);
-  });
+function unmasks(was: unknown, held: unknown, name?: string): boolean {
+  if (typeof held === 'string') {
+    return mentionsMask(held) && was !== undefined && !hasSecretText(was);
+  }
+  if (!isNested(held)) return false;
+  const [before, tags] = [tagsIn(was, name), tagsIn(held, name)];
+  if (before && tags) return [...tags].some(([tag, item]) => unmasks(before.get(tag), item));
+  return Object.entries(held).some(([key, value]) =>
+    unmasks(isNested(was) && Object.hasOwn(was, key) ? (was as Bag)[key] : undefined, value, key)
+  );
 }
 
 /** Some services return the declared text with stars for its secret. */

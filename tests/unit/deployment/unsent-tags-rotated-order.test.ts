@@ -90,7 +90,7 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction/mask-only.js';
-import { EARLIER, FIRST, HANDS, SECOND, SHAPES, TagWorld } from './_rotated-tags-world.js';
+import { EARLIER, FIRST, HANDS, PW, SECOND, SHAPES, TagWorld } from './_rotated-tags-world.js';
 import { type Bag, UnsentSecretWorld } from './_unsent-secret-harness-9626.js';
 
 let exit: ReturnType<typeof vi.spyOn>;
@@ -219,6 +219,78 @@ describe.each(CELLS)('$shape, $order, $route, a tag $change, read before the rot
       } else {
         expect(verdict, hand).toBe('clean');
       }
+    }
+  });
+});
+
+/** `u` is no tag of the template: AWS, or someone, copied the secret into it. */
+describe.each(Object.keys(SHAPES))('%s: a stored tag that holds the secret of before the rotation', (shape) => {
+  const { key } = SHAPES[shape]!;
+  const holding = async (tag: string, hasSecret = true): Promise<TagWorld> => {
+    secret.pw = FIRST;
+    const world = Object.assign(new TagWorld(SHAPES[shape]!), { hasSecret });
+    expect(await world.deploy(world.template('red'))).toBeUndefined();
+    secret.pw = SECOND;
+    world.edit((live) => void (live[tag] = FIRST));
+    const plain = structuredClone(world.stored);
+    world.baseline[key] = SHAPES[shape]!.hold({ ...plain, [tag]: FIRST });
+    return world;
+  };
+  const HAND_EDITS: Record<string, (tag: string) => (live: Record<string, unknown>) => void> = {
+    'set to another value': (tag) => (live) => void (live[tag] = 'clean'),
+    removed: (tag) => (live) => void delete live[tag],
+  };
+
+  describe.each(Object.keys(ROUTES) as Route[])('%s', (route) => {
+    for (const tag of ['u', 'team']) {
+      it.each(Object.keys(HAND_EDITS))(`${tag}, %s by hand: it comes back nowhere`, async (hand) => {
+        const world = await holding(tag);
+        world.edit(HAND_EDITS[hand]!(tag));
+        const held = structuredClone(world.liveTags[tag]);
+        const color = route === 'a rollback' ? 'red' : 'blue';
+        await ROUTES[route](world, 'blue');
+        const stored = { color, team: 'core', token: `a ${PW}`, [tag]: '***' };
+        expect(world.stored).toEqual(stored);
+        expect(await verdictOf(world, key)).toBe(held === undefined ? 'drifted' : 'not compared');
+        // What a deploy that fails journals is the record as it was, whatever that holds.
+        if (route === 'a deploy') expect(world.journaled).toEqual([]);
+
+        world.plans.length = 0;
+        world.edit((live) => void (live['color'] = 'hand'));
+        await drift(world, '--revert', '--yes');
+        const sent = JSON.stringify(world.plans);
+        for (const text of ['***', FIRST]) expect(sent).not.toContain(text);
+        expect(world.liveTags[tag]).toEqual(held);
+        expect(world.stored).toEqual(stored);
+
+        // The next change of a tag compares it with the template again.
+        expect(await world.deploy(world.template('last'))).toBeUndefined();
+        expect(await verdictOf(world, key)).toBe(tag === 'team' ? 'drifted' : 'clean');
+        if (tag === 'team') await drift(world, '--revert', '--yes');
+        expect(await verdictOf(world, key)).toBe('clean');
+        expect(world.liveTags['team']).toBe('core');
+        expect(JSON.stringify(world.state)).not.toContain(FIRST);
+      });
+
+      it.each(Object.keys(HAND_EDITS))(`${tag}, %s by hand, with no secret beside it: reported, and put back`, async (hand) => {
+        const world = await holding(tag, false);
+        world.edit(HAND_EDITS[hand]!(tag));
+        await ROUTES[route](world, 'blue');
+        expect(world.stored[tag]).toBe(FIRST);
+        expect(await verdictOf(world, key)).toBe('drifted');
+        // `--revert` adds no tag to a list that the template does not have.
+        if (tag === 'u' && hand === 'removed' && shape !== 'a map') return;
+        await drift(world, '--revert', '--yes');
+        expect(world.liveTags[tag]).toBe(FIRST);
+        expect(await verdictOf(world, key)).toBe('clean');
+      });
+
+      it(`${tag}, left alone: stays as it was`, async () => {
+        const world = await holding(tag);
+        await ROUTES['a deploy'](world, 'blue');
+        expect(world.stored[tag]).toBe(FIRST);
+        expect(await verdictOf(world, key)).toBe('clean');
+      });
     }
   });
 });
