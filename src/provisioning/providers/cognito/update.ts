@@ -17,6 +17,7 @@ import {
   STANDARD_USER_POOL_ATTRIBUTES,
   customAcrLevels,
 } from './shared.js';
+import { sendWithSystemTags } from '../../system-tags.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import type { UpdateContext, ResourceUpdateResult } from '../../../types/resource.js';
@@ -35,6 +36,7 @@ import {
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
   type UpdateUserPoolCommandInput,
+  UpdateUserPoolCommand,
   type LambdaConfigType,
   type VerifiedAttributeType,
   type UserPoolMfaType,
@@ -51,7 +53,6 @@ import {
   type KeyConfigurationType,
   type IssuerConfigurationType,
   type DcrConfigurationType,
-  UpdateUserPoolCommand,
   type SchemaAttributeType,
   DescribeUserPoolCommand,
   UntagResourceCommand,
@@ -400,13 +401,13 @@ export async function update(
     if (mfaFirstPrior) {
       await this.applyMfaConfig(physicalId, properties, mfaConfiguration, mfaOptions);
       try {
-        await this.getClient().send(new UpdateUserPoolCommand(updateParams));
+        await sendUserPoolUpdate.call(this, updateParams);
       } catch (updateError) {
         await this.restoreMfaConfig(physicalId, mfaFirstPrior);
         throw updateError;
       }
     } else {
-      await this.getClient().send(new UpdateUserPoolCommand(updateParams));
+      await sendUserPoolUpdate.call(this, updateParams);
     }
 
     await this.reconcileSchemaCustomAttributes(physicalId, schemaPlan.addedCustom);
@@ -482,6 +483,26 @@ export async function update(
         )
     );
   }
+}
+
+async function sendUserPoolUpdate(
+  this: CognitoUserPoolProvider,
+  params: UpdateUserPoolCommandInput
+): Promise<void> {
+  await sendWithSystemTags(
+    async (system) => {
+      const UserPoolTags = { ...params.UserPoolTags, ...Object.fromEntries(system) };
+      await this.getClient().send(
+        new UpdateUserPoolCommand(system.length === 0 ? params : { ...params, UserPoolTags })
+      );
+    },
+    async () => {
+      const { UserPool: live } = await this.getClient().send(
+        new DescribeUserPoolCommand({ UserPoolId: params.UserPoolId })
+      );
+      return Object.entries(live?.UserPoolTags ?? {});
+    }
+  );
 }
 
 /** UpdateUserPool keeps omitted tags but CloudFormation removes them. Never untag `aws:` keys. */

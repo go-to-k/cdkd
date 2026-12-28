@@ -4,6 +4,7 @@ import { ARRAY_ELEMENT_FILLED_DEFAULTS } from '../../../src/analyzer/drift-array
 import {
   ARN_LIST_READ_AS_NAMES,
   EMPTY_OMITTED_PATHS,
+  OFF_OMITTED,
   ZERO_OMITTED_PATHS,
   ENUM_CASE_PATHS,
   LOCAL_ONLY_TYPES,
@@ -283,6 +284,19 @@ describe('members sent empty that the read omits', () => {
     for (const zero of [0, '0']) expect(drift(type, bag(path, zero, beside), absent)).toEqual([]);
     expect(drift(type, bag(path, 7, beside), absent)).not.toEqual([]);
     expect(drift(type, bag(path, 0, beside), bag(path, 7, beside))).not.toEqual([]);
+  });
+
+  const offs = Object.entries(OFF_OMITTED).flatMap(([type, row]) =>
+    Object.entries(row).map(([key, off]) => ({ type, key, off }))
+  );
+
+  it.each(offs)('$type $key left out as off (#9554)', ({ type, key, off }) => {
+    const beside = { Marker: 'kept' };
+    const absent = bag([key], undefined, beside);
+    const on = { Status: 'ENABLED' };
+    expect(drift(type, bag([key], off, beside), absent)).toEqual([]);
+    expect(drift(type, bag([key], on, beside), absent)).not.toEqual([]);
+    expect(drift(type, bag([key], off, beside), bag([key], on, beside))).not.toEqual([]);
   });
 
   it('takes every container member the ECS read drops when empty', () => {
