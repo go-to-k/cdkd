@@ -12,7 +12,8 @@ const sources = (dir: string): string[] =>
   });
 const SOURCE = new Map(sources('src').map((file) => [file, readFileSync(join(ROOT, file), 'utf8')]));
 
-const NESTED_TYPE = /NESTED_STACK_(?:RESOURCE_|ROW_)?TYPE\b|'AWS::CloudFormation::Stack'/;
+const NESTED_TYPE = /NESTED_STACK(?:_(?:RESOURCE_|ROW_)?TYPE)?\b|'AWS::CloudFormation::Stack'/;
+const RUN_FLAGS = ['nestedChildHeal', 'nestedStackTagsChanged'];
 const calls = (names: string[]) => (text: string) =>
   text
     .split('\n')
@@ -38,6 +39,8 @@ const RULES: Record<string, { finds: (text: string) => boolean; floor: number }>
       'nestedRowsPassingSsmKey',
       'isMarkedChildRow',
       'childMovedUnderSameRow',
+      'checkNestedSsmNames',
+      'nestedRowsHoldingSentText',
     ]),
     floor: 10,
   },
@@ -54,9 +57,15 @@ const RULES: Record<string, { finds: (text: string) => boolean; floor: number }>
     ]),
     floor: 9,
   },
-  'reads a NO_CHANGE verdict beside the nested-stack type': {
-    finds: (text) => NESTED_TYPE.test(text) && text.includes("'NO_CHANGE'"),
-    floor: 15,
+  'reads a NO_CHANGE or UPDATE verdict beside the nested-stack type': {
+    finds: (text) =>
+      NESTED_TYPE.test(text) &&
+      /'NO_CHANGE'|changeType\s*[!=]==\s*'UPDATE'|filterByType\([^)]*'UPDATE'/.test(text),
+    floor: 29,
+  },
+  "reads a row's run flags": {
+    finds: (text) => RUN_FLAGS.some((flag) => text.includes(flag)),
+    floor: 11,
   },
 };
 
@@ -82,7 +91,12 @@ describe.each(SITES.map((site) => [`${site.role} ${site.files.join(' + ')}`, sit
   (_name, site) => {
     it('exists and still holds what it is listed for', () => {
       for (const file of site.files) expect(SOURCE.has(file), file).toBe(true);
-      const tokens = site.role === 'verdict' ? Object.values(site.uses) : [site.anchor];
+      const tokens =
+        site.role === 'verdict'
+          ? Object.values(site.uses)
+          : site.role === 'flag-gate'
+            ? [site.anchor, ...RUN_FLAGS]
+            : [site.anchor];
       for (const token of tokens.filter((t) => !t.startsWith('n/a: '))) {
         expect(textOf(site), token).toContain(token);
       }

@@ -36,7 +36,8 @@ export interface VerdictSite {
   uses: Record<Signal, string>;
 }
 export interface OtherSite {
-  role: 'signal' | 'record-writer' | 'consumer' | 'no-row-equality';
+  /** `flag-gate`: runs or skips a promoted row by its flags, so it must read both of them. */
+  role: 'signal' | 'flag-gate' | 'record-writer' | 'consumer' | 'no-row-equality';
   files: string[];
   /** A token of the files that the role rests on. */
   anchor: string;
@@ -107,6 +108,36 @@ export const SITES: Site[] = [
     files: ['src/analyzer/diff-calculator/calculate-diff.ts'],
     anchor: 'for (const logicalId of forcedNestedChildRuns ?? [])',
     why: 'turns a forced NO_CHANGE row into an UPDATE for both verdict sites',
+  },
+  {
+    role: 'signal',
+    files: ['src/deployment/nested-ssm-name-check.ts'],
+    anchor: 'export async function checkNestedSsmNames(',
+    why: 'rows whose child an earlier cdkd sent an SSM parameter name instead of its value',
+  },
+  {
+    role: 'signal',
+    files: ['src/deployment/nested-unsent-references.ts'],
+    anchor: 'export async function nestedRowsHoldingSentText(',
+    why: "rows whose child's record holds reference text an earlier cdkd sent",
+  },
+  {
+    role: 'flag-gate',
+    files: ['src/deployment/deploy-engine/update/provision-update.ts'],
+    anchor: 'const mayTakeNoChangeSkip =',
+    why: 'the deploy skips a row unchanged apart from its flags',
+  },
+  {
+    role: 'flag-gate',
+    files: ['src/deployment/padded-comparison.ts'],
+    anchor: 'export function withoutPaddedRows(',
+    why: 'the deploy turns a row left with no change back into NO_CHANGE',
+  },
+  {
+    role: 'flag-gate',
+    files: ['src/cli/commands/diff-recursive/node-refusals.ts'],
+    anchor: 'export function childRowRunsEngine(',
+    why: "cdkd diff previews a child's refusals only where the deploy runs its engine",
   },
   {
     role: 'signal',
@@ -194,6 +225,30 @@ export const SITES: Site[] = [
   },
   ...(
     [
+      [
+        'src/deployment/nested-child-journal.ts',
+        "op.resourceType === NESTED_STACK_TYPE && op.changeType === 'UPDATE'",
+      ],
+      ['src/deployment/rollback-executor/replay-lost-resolvers.ts', 'resourceType === NESTED_STACK)'],
+      [
+        'src/deployment/rollback-executor/revert-write-marks.ts',
+        "if (op.changeType !== 'UPDATE' || op.resourceType === NESTED_STACK_TYPE) continue;",
+      ],
+      [
+        'src/deployment/rollback-executor/revision-readers.ts',
+        "if (op.changeType !== 'UPDATE' || op.previousState === undefined) return [];",
+      ],
+    ] as const
+  ).map(
+    ([file, anchor]): OtherSite => ({
+      role: 'consumer',
+      files: [file],
+      anchor,
+      why: 'reads the ops a deploy journaled, each one a verdict the deploy already took',
+    })
+  ),
+  ...(
+    [
       ['src/analyzer/allow-change.ts', "if (change.changeType === 'NO_CHANGE') continue;"],
       ['src/analyzer/read-provenance-promotion.ts', "changeType !== 'NO_CHANGE'"],
       ['src/analyzer/recheck-only-replacements.ts', "change.changeType !== 'NO_CHANGE'"],
@@ -204,6 +259,25 @@ export const SITES: Site[] = [
       ['src/deployment/deploy-engine/deploy-flow/plan-checks.ts', "'NO_CHANGE'"],
       ['src/deployment/deployment-approval.ts', "c.changeType !== 'NO_CHANGE'"],
       ['src/deployment/replace-resource-targets.ts', "change?.changeType === 'NO_CHANGE'"],
+      ['src/analyzer/cross-stack-preview.ts', "if (change.changeType !== 'UPDATE') continue;"],
+      ['src/analyzer/moved-grants.ts', "if (change?.changeType !== 'UPDATE' || record === undefined)"],
+      ['src/cli/commands/diff-recursive/allow-change.ts', "change.changeType === 'UPDATE' &&"],
+      ['src/cli/commands/diff-recursive/refusals.ts', "if (change.changeType !== 'UPDATE') continue;"],
+      [
+        'src/deployment/deploy-engine/execute/nested-approval-hold.ts',
+        "(change.changeType === 'CREATE' || change.changeType === 'UPDATE')",
+      ],
+      [
+        'src/deployment/deploy-engine/provision.ts',
+        "if (change.changeType === 'CREATE' || change.changeType === 'UPDATE') {",
+      ],
+      [
+        'src/deployment/retryable-errors/fresh-principal-provenance.ts',
+        "(change.changeType !== 'CREATE' && change.changeType !== 'UPDATE') ||",
+      ],
+      ['src/cli/commands/diff-recursive/json.ts', 'change.nestedChildHeal === true'],
+      ['src/cli/commands/diff-recursive/render.ts', 'change.nestedStackTagsChanged === true'],
+      ['src/types/state/changes.ts', 'nestedStackTagsChanged?: true;'],
     ] as const
   ).map(
     ([file, anchor]): OtherSite => ({
