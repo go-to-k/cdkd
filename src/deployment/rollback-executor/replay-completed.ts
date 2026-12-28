@@ -1,3 +1,4 @@
+import { restoredRecordsOf } from './plan/new-copy-readers.js';
 import {
   noteRegeneratedNow,
   noteRegeneratedSecrets,
@@ -275,19 +276,7 @@ export async function replayRollbackUnbound(
     orphanedReaders.set(id, new Set([...(orphanedReaders.get(id) ?? []), ...refs]));
   }
   // The old copies a replacement this replay reverses takes back: they predate this deploy's copies.
-  // Not when the old id is also the new copy's (an in-place update's id the rollback moves off, a
-  // delete-first or same-id re-create): a row on that id may carry the newer record.
-  const restoredRecords = new Map(
-    operations.flatMap((op) =>
-      isReplacementOp(op) &&
-      op.oldDeletedBeforeCreate !== true &&
-      op.previousState !== undefined &&
-      (op.previousState.physicalId !== op.physicalId ||
-        (op.previousState.resourceType ?? op.resourceType) !== op.resourceType)
-        ? [[op.logicalId, op.previousState] as const]
-        : []
-    )
-  );
+  const restoredRecords = restoredRecordsOf(operations);
   const keptCreates = new Set<string>();
   // A revert naming one's old copy is held (#9401). `--orphan` leaves the new copy from the start.
   const unrestoredCopies: Map<string, UnrestoredKind> = orphanedReplacements(

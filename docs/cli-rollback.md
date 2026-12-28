@@ -134,7 +134,13 @@ In order, the command does the following:
 2. **Locks the stack** for the whole rollback. If a deploy holds the lock, the
    command fails with the usual lock error.
 3. **Prints the plan.** The journal holds one segment for each failed deploy
-   attempt. The plan has one block per segment, newest first.
+   attempt. The plan has one block per segment, newest first. A resource a
+   copy listed for the next deploy still uses shows as `keep`, the same
+   decision the rollback makes. Where the rollback decides that only when it
+   meets the resource (it reads AWS first), the row says `decided at run time`
+   and shows the delete it sends if it does not keep it; older segments then
+   show every delete they may send, and `May be REFUSED at run time` where the
+   newer-resource check may stop them.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after
    each operation and removes a segment from the journal once the segment

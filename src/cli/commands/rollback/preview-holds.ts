@@ -1,0 +1,165 @@
+import type { ResourceState, SupersededResourceRecord } from '../../../types/state.js';
+import type { CompletedOperation } from '../../../deployment/rollback-executor/types.js';
+import type { NewCopyReaders } from '../../../deployment/rollback-executor/replay-scope.js';
+import {
+  createdDeleteVerdict,
+  readoptVerdict,
+  restoredRecordsOf,
+  reversalOrder,
+  reversalVerdict,
+} from '../../../deployment/rollback-executor/plan/new-copy-readers.js';
+import {
+  deleteFirstBlockers,
+  isReplacementOp,
+  movedIdLeftForCleanup,
+  orphanedReaderRefs,
+} from '../../../deployment/rollback-executor/plan.js';
+import {
+  heldBehind,
+  orphanedReplacements,
+  type UnrestoredKind,
+} from '../../../deployment/rollback-executor/unrestored-replacements.js';
+import { listedCopyReaders } from '../../../deployment/rollback-executor/listed-copy-readers.js';
+import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
+import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
+import type { RollbackPlanItem } from '../../../deployment/rollback-executor.js';
+
+/**
+ * What the run will do with an item's copy that its readers still use, through the run's own
+ * verdicts (rollback-executor/plan/new-copy-readers.ts). `runtime`: the run decides it from what it
+ * meets (an AWS read, a moved-id cleanup's timing, a kept key's owner), so the plan cannot.
+ */
+export type PlannedHold = 'held' | 'in-use' | 'kept-listed' | 'runtime';
+
+/** The plan assumes every op succeeds; skips and refusals leave a replacement unrestored. */
+const SKIPS: ReadonlySet<string> = new Set([
+  'unrecoverable-delete',
+  'skip-mismatch',
+  'skip-absent',
+]);
+
+export function predictHolds(args: {
+  plan: readonly RollbackPlanItem[];
+  view: Record<string, ResourceState>;
+  /** The record's `supersededResources`; a new copy the run keeps listed is added, as the run does. */
+  listed: SupersededResourceRecord[];
+  /** Every journal segment, for the moved-id cleanups that delete a listed copy during the run. */
+  journalOps: readonly CompletedOperation[];
+  failedOps: readonly FailedOperation[];
+  orphanLogicalIds: ReadonlySet<string>;
+  /** This run's `--orphan` readers across segments (`orphanReaders`). */
+  orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
+  nested: boolean;
+}): Map<RollbackPlanItem, PlannedHold> {
+  const { plan, view, listed, orphanLogicalIds, nested } = args;
+  const ops = plan.map((item) => item.op);
+  const restored = restoredRecordsOf(ops);
+  const blockers = deleteFirstBlockers(ops, args.failedOps);
+  const cleaned = args.journalOps
+    .filter(movedIdLeftForCleanup)
+    .map((op) => [op.logicalId, op.previousState!.physicalId] as const);
+  const orphaned = new Map(args.orphanedReaders ?? []);
+  for (const [id, refs] of orphanedReaderRefs(ops, view, orphanLogicalIds)) {
+    orphaned.set(id, new Set([...(orphaned.get(id) ?? []), ...refs]));
+  }
+  const unrestored: Map<string, UnrestoredKind> = orphanedReplacements(ops, view, orphanLogicalIds);
+  const runtimeIds = new Set<string>();
+  const kept = new Set<string>();
+  const out = new Map<RollbackPlanItem, PlannedHold>();
+  const readersOf = (op: CompletedOperation): NewCopyReaders | 'runtime' => {
+    const listedReaders = listedCopyReaders(op.logicalId, listed, view, restored);
+    const rows = listed.filter((row) => listedReaders.includes(row.logicalId));
+    // A copy a moved-id cleanup deletes during the run reads the new copy only until then.
+    if (
+      rows.some((row) =>
+        cleaned.some(([id, pid]) => row.logicalId === id && row.state.physicalId === pid)
+      )
+    ) {
+      return 'runtime';
+    }
+    if (
+      op.resourceType === 'AWS::IAM::User' &&
+      listed.some((row) => row.heldForCredentialReaders)
+    ) {
+      return 'runtime';
+    }
+    const started = startedCredentialReaders(op, nested);
+    const orphanedIds = [...orphaned]
+      .filter(([id, refs]) => id !== op.logicalId && refs.has(op.logicalId))
+      .map(([id]) => id);
+    const keptIds = [...kept].filter(
+      (id) => id !== op.logicalId && view[id]?.dependencies?.includes(op.logicalId) === true
+    );
+    return {
+      blocking: [],
+      settled: [...new Set([...orphanedIds, ...started, ...listedReaders, ...keptIds])].sort(),
+      settledOrphaned: orphanedIds,
+      settledStarted: started,
+      settledListed: listedReaders,
+      settledKept: keptIds,
+      recordSuperseded: () => undefined,
+    };
+  };
+  for (const item of plan) {
+    const { op, action } = item;
+    const current = view[op.logicalId];
+    let hold: PlannedHold | undefined;
+    const deps = op.previousState?.dependencies ?? [];
+    const behind =
+      action === 'revert' || action.startsWith('reverse-replacement')
+        ? heldBehind(op.previousState, op.logicalId, unrestored)
+        : undefined;
+    if (
+      deps.some((d: unknown) => typeof d === 'string' && runtimeIds.has(d)) &&
+      behind === undefined
+    ) {
+      hold = 'runtime';
+    } else if (behind !== undefined) {
+      hold = behind.failed.length > 0 ? 'in-use' : 'held';
+    } else if (current !== undefined) {
+      const readers = readersOf(op);
+      if (readers === 'runtime') {
+        if (action.startsWith('reverse-replacement') || action.startsWith('delete'))
+          hold = 'runtime';
+      } else if (action === 'reverse-replacement') {
+        // An old copy that may survive is read from AWS first, and may be re-adopted.
+        if (op.oldResourceMaySurvive !== undefined) hold = 'runtime';
+        else {
+          const order = reversalOrder(op, current, readers, blockers.get(op));
+          const verdict = reversalVerdict(readers, current, order.deletedFirst);
+          hold =
+            verdict.kind === 'proceed'
+              ? verdict.keptListed
+                ? 'kept-listed'
+                : undefined
+              : verdict.kind;
+        }
+      } else if (action === 'reverse-replacement-readopt') {
+        const verdict = readoptVerdict(readers, current);
+        hold =
+          verdict.kind === 'proceed'
+            ? verdict.keptListed
+              ? 'kept-listed'
+              : undefined
+            : verdict.kind;
+      } else if (op.changeType === 'CREATE' && action.startsWith('delete')) {
+        const verdict = createdDeleteVerdict(readers);
+        if (verdict.kind === 'held') {
+          hold = 'held';
+          kept.add(op.logicalId);
+        } else if (verdict.kind === 'in-use') hold = 'in-use';
+      }
+    }
+    if (hold !== undefined) out.set(item, hold);
+    if (hold === 'kept-listed' && current !== undefined) {
+      listed.push({ logicalId: op.logicalId, supersededAt: 0, state: current });
+    }
+    if (isReplacementOp(op)) {
+      if (hold === 'runtime') runtimeIds.add(op.logicalId);
+      else if (hold === 'held' || SKIPS.has(action)) unrestored.set(op.logicalId, 'left');
+      else if (hold === 'in-use' || action.startsWith('refuse-'))
+        unrestored.set(op.logicalId, 'failed');
+    }
+  }
+  return out;
+}

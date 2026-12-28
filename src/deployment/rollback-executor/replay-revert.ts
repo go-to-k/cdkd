@@ -1,3 +1,4 @@
+import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
 import { getStackRecords } from '../stack-records-scope.js';
@@ -53,7 +54,6 @@ import {
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
 import { heldRecordOf, journaledPreviousState } from './revision-readers.js';
-import { canRecordSuperseded } from '../superseded-resources.js';
 import {
   resolveReplayProps,
   refuseMaskedReplayBaseline,
@@ -211,16 +211,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     : undefined;
   const readers = rollbackRetainsNewResource(current) ? undefined : s.readersOnNewCopy?.();
   const settled = readers?.settled ?? [];
-  const keepAsSuperseded =
-    readers !== undefined &&
-    readers.blocking.length === 0 &&
-    settled.length > 0 &&
-    readers.recordSuperseded !== undefined &&
-    canRecordSuperseded(current, {});
-  const holders =
-    readers === undefined
-      ? []
-      : [...new Set([...readers.blocking, ...(keepAsSuperseded ? [] : settled)])];
+  const verdict = readoptVerdict(readers, current);
+  const keepAsSuperseded = verdict.kind === 'proceed' && verdict.keptListed;
+  const holders = verdict.kind === 'proceed' ? [] : [...verdict.holders];
   if (holders.length > 0) {
     const one = holders.length === 1;
     const orphaned = new Set(readers?.settledOrphaned ?? []);
@@ -259,7 +252,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       )
     );
   }
-  if (keepAsSuperseded) {
+  if (keepAsSuperseded && readers !== undefined) {
     // A new copy the re-adopt keeps live is no re-create's (#9435).
     s.moves?.noteKnown?.(current.physicalId);
     const { verifiable, recorded } = await keptCopyIdentity(

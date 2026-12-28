@@ -389,6 +389,12 @@ describe("a nested child's leftCopies write (#9446)", () => {
     noteLeftCopies(moves, { R: ['b'] });
     expect(await saver.markLeft(moves, seg([], { leftCopies: { R: ['b'] } }) as never, {})).toBe(true);
     expect(write).not.toHaveBeenCalled();
+    // Same size, other copies: replaced too.
+    const other: RevisionMoves = new Map();
+    noteLeftCopies(other, { R: ['y'] });
+    write.mockClear();
+    expect(await saver.markLeft(other, seg([], { leftCopies: { R: ['x'] } }) as never, {})).toBe(true);
+    expect(write).toHaveBeenLastCalledWith('S', 'us-east-1', { leftCopies: { R: ['y'] } }, { timestamp: 1 });
     expect(await saver.markLeft(new Map(), seg([], { leftCopies: { R: ['x'] } }) as never, {})).toBe(true);
     expect(write).toHaveBeenCalledWith('S', 'us-east-1', { leftCopies: {} }, { timestamp: 1 });
   });
@@ -624,7 +630,7 @@ describe('what a planned segment leaves binds the older ones, as the run\'s pop 
       await previewNestedChildRevert(
         {
           getState: vi.fn(async () => ({ state: { version: 10, stackName: 'P~C', region: 'us-east-1', resources: view, outputs: {}, lastModified: 0 } })),
-          loadRollbackJournal: vi.fn().mockResolvedValue({ segments: (segments as object[]).map((x) => ({ ...x, runId: 'r1', reason: 'nested-pending-parent' })) }),
+          loadRollbackJournal: vi.fn().mockResolvedValue({ segments: (segments as { childReason?: string }[]).map((x) => ({ ...x, runId: 'r1', reason: x.childReason ?? 'nested-pending-parent' })) }),
         } as never,
         'P~C',
         'us-east-1',
@@ -642,6 +648,14 @@ describe('what a planned segment leaves binds the older ones, as the run\'s pop 
     expect(await topLevel([older([op('R', 'CREATE', 'r')]), newer([skipping, refused])], view())).toMatch(/- delete +R\b/);
     expect(await nested([older([op('R', 'CREATE', 'r')]), newer([skipping])], view())).not.toMatch(/- delete +R\b/);
     expect(await nested([older([op('R', 'CREATE', 'r')]), newer([skipping, refused])], view())).toMatch(/- delete +R\b/);
+  });
+
+  it("a nested segment whose failed-op pass the run refuses marks nothing", async () => {
+    const bucket = { logicalId: 'B', changeType: 'CREATE', resourceType: 'AWS::S3::Bucket', provisionedBy: 'sdk', physicalId: 'b', attemptedProperties: {} } as unknown as FailedOperation;
+    const childView = () => ({ ...view(), B: { ...rec('b'), resourceType: 'AWS::S3::Bucket', deletionPolicy: 'Snapshot' as const } });
+    const refusing = await nested([older([op('R', 'CREATE', 'r')]), newer([skipping], { failedOperations: [bucket], childReason: 'no-rollback-failure' })], childView());
+    expect(refusing).toMatch(/will REFUSE it/);
+    expect(refusing).toMatch(/- delete +R\b/);
   });
 
   it('a failed op the run does not replay marks a changed new id it left', async () => {

@@ -21,6 +21,8 @@
      src/deployment/nested-child-journal.ts
      src/deployment/deploy-engine/execute/rollback-step-save.ts
      src/cli/commands/rollback/superseded-segments.ts
+     src/cli/commands/rollback/preview-holds.ts
+     src/deployment/rollback-executor/plan/new-copy-readers.ts
 
    A COPY is a token; `idOf` is its physical id, which two tokens may share
    (ids recur).  The classifier sees ids, never tokens.  The record names one
@@ -74,6 +76,9 @@
                            interrupted replay saved on a newer segment it
                            plans itself: it previews a skip where the
                            re-replay reverses and the older CREATE deletes.
+     S-9446-runtime-prefix the plan guesses a hold the run decides only when it
+                           meets the copy: where the run does not hold it, the
+                           plan hides the older CREATE's delete.
      S-9446-planheld-prefix the plan does not predict a newer reversal a listed
                            copy holds, nor mark what it leaves: it plans the
                            older CREATE's delete where the run skips.
@@ -88,7 +93,7 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Scenario, HeldMarks, SaveHeld, MarkByIdOnly, MarkForwardOnly, Heuristic, PreviewLoadsNewer, PreviewPlannedFirst,
-          SaveByTimestamp, DropCarries, PreviewMarksPlanned,
+          SaveByTimestamp, DropCarries, PreviewMarksPlanned, PreviewGuessesRuntime,
           MaxRuns, MaxInterrupts
 
 VARIABLES segs, rec, idOf, live, nextTok, protected, ev, held, newer,
@@ -104,11 +109,14 @@ None == 0
 \* own: the run's own segment; child: a nested child's segment of a newer
 \* parent run that this run does not replay (its parent popped).
 \* tok: the copy a same-id op made (its properties tell it from the old copy).
+\* rt: whether the run decides the hold only when it meets the copy (an AWS read, a moved-id
+\* cleanup's timing); the plan cannot know it.
 \* lm: what an earlier, interrupted replay of the segment left (`leftCopies`): a
 \* replay of it replaces it, and its pop marks it on the older segment.
 Seg(k, o, n, r, same, h) ==
   [kind |-> k, oldId |-> o, newId |-> n, reId |-> r, same |-> same,
-   hold |-> h, re |-> {}, hm |-> {}, lm |-> {}, own |-> TRUE, child |-> FALSE, tok |-> 0]
+   hold |-> h, re |-> {}, hm |-> {}, lm |-> {}, own |-> TRUE, child |-> FALSE, tok |-> 0,
+   rt |-> FALSE]
 
 Init ==
   /\ runs = 1 /\ failed = FALSE /\ interrupts = 0
@@ -191,6 +199,14 @@ Init ==
           /\ idOf = [t \in Toks |-> IF t \in {1, 2} THEN 1 ELSE 0]
           /\ live = {2} /\ rec = 2 /\ protected = 2 /\ nextTok = 3
           /\ phase = "preview"
+       [] Scenario = "runtime" ->
+          \* As "planheld", but whether a listed copy holds S1's reversal is decided only when
+          \* the run meets it.
+          /\ segs = << Seg("create", 0, 1, 0, FALSE, FALSE),
+                       [Seg("replace", 1, 1, 1, TRUE, FALSE) EXCEPT !.tok = 2, !.rt = TRUE] >>
+          /\ idOf = [t \in Toks |-> IF t \in {1, 2} THEN 1 ELSE 0]
+          /\ live = {2} /\ rec = 2 /\ protected = None /\ nextTok = 3
+          /\ phase = "preview"
        [] Scenario = "orphan" ->
           \* `cdkd rollback` of a nested child: S1, the segment of a parent run that
           \* popped before an interrupt, saved X (its held same-id copy, 2) as left;
@@ -245,7 +261,8 @@ PlannedLeft == IF PreviewPlannedFirst THEN {}
 \* What the plan's own newer held reversals leave (preview.ts `planHolds`, `markPlannedLeft`):
 \* the record's copy, as the run's marks do.
 PlannedHeld == IF PreviewMarksPlanned
-                 THEN UNION {IF segs[j].hold /\ ~segs[j].child THEN {RecId} ELSE {} : j \in 2..Len(segs)}
+                 THEN UNION {IF (segs[j].hold \/ (segs[j].rt /\ PreviewGuessesRuntime))
+                                /\ ~segs[j].child THEN {RecId} ELSE {} : j \in 2..Len(segs)}
                  ELSE {}
 
 \* The plan of a nested child (preview.ts `previewNestedChildRevert`).
@@ -274,8 +291,17 @@ Remove(ss, i) ==
   LET rest == [k \in 1..(Len(ss) - 1) |-> IF k < i THEN ss[k] ELSE ss[k + 1]]
   IN IF i > 1 THEN [rest EXCEPT ![i - 1] = Carry(@, ss[i])] ELSE rest
 
+\* The run meets a row whose hold it decides then (preview-holds.ts `runtime`).
+Decide ==
+  /\ phase = "run" /\ ~failed /\ Cur # 0 /\ segs[Cur].rt
+  /\ \E h \in BOOLEAN :
+       /\ segs' = [segs EXCEPT ![Cur].hold = h, ![Cur].rt = FALSE]
+       /\ protected' = IF h THEN rec ELSE protected
+  /\ UNCHANGED <<rec, idOf, live, nextTok, ev, held, newer, runs, failed, interrupts, phase,
+                 previewAct, ranAct, savedOn>>
+
 Step ==
-  /\ phase = "run" /\ ~failed /\ Cur # 0
+  /\ phase = "run" /\ ~failed /\ Cur # 0 /\ ~segs[Cur].rt
   /\ LET i == Cur
          s == segs[i]
          a == Act(i, EvNow(i), HeldNow(i))
@@ -352,8 +378,8 @@ Rerun ==
 Finished == phase \in {"run", "done"} /\ ~failed /\ (Cur = 0 \/ phase = "done")
 Done == (Finished \/ (failed /\ runs >= MaxRuns)) /\ UNCHANGED vars
 
-Next == Preview \/ DropOrphan \/ Step \/ ForeignAppend \/ SecondSave \/ Interrupt \/ Rerun \/ Done
-Spec == Init /\ [][Next]_vars /\ WF_vars(Preview) /\ WF_vars(DropOrphan) /\ WF_vars(Step) /\ WF_vars(ForeignAppend)
+Next == Preview \/ DropOrphan \/ Decide \/ Step \/ ForeignAppend \/ SecondSave \/ Interrupt \/ Rerun \/ Done
+Spec == Init /\ [][Next]_vars /\ WF_vars(Preview) /\ WF_vars(DropOrphan) /\ WF_vars(Decide) /\ WF_vars(Step) /\ WF_vars(ForeignAppend)
           /\ WF_vars(SecondSave) /\ WF_vars(Rerun)
 
 TypeOK == rec \in 0..9 /\ live \subseteq Toks /\ runs \in 1..MaxRuns
@@ -373,6 +399,8 @@ Reverted ==
   /\ (Scenario \in {"sameidrev", "stale"} /\ Finished) => (rec = None /\ live = {})
 \* The plan shows what the run does.
 PreviewAgrees == (previewAct # "" /\ ranAct # "") => previewAct = ranAct
+\* Where the run decides a hold itself, the plan never hides the delete it may send.
+PreviewCovers == (previewAct # "" /\ ranAct = "delete") => previewAct = "delete"
 \* A save lands only on the segment the run replays.
 SavedOnOwn == \A k \in savedOn : k <= Len(segs) => segs[k].own
 =============================================================================
