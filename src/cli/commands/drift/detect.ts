@@ -163,6 +163,14 @@ export async function runDriftForStack(
       logger.warn(line);
       crossStackWarnings.push(line);
     }
+    const customOnly = (crossStack.customResourceWritersUnreadable ?? []).filter(
+      (s) => !unreadable.includes(s)
+    );
+    if (customOnly.length > 0) {
+      const line = safeMsg`Could not read the custom resources of ${customOnly.length} other stack(s) (${customOnly.join(', ')}): --revert refuses a property of ${displayStackName(stackName)} the template does not declare and cdkd recorded unset, since one of them may write it. ${readableStateHint()}, then run the command again.`;
+      logger.warn(line);
+      crossStackWarnings.push(line);
+    }
     const entries = Object.entries(state.resources ?? {}).sort(([a], [b]) => a.localeCompare(b));
     const printingBagOf = secretNamePrintingBags(state.resources ?? {}, undefined);
     const stackSecretNames = secretNamedRecordNeedles(state.resources ?? {}, undefined);

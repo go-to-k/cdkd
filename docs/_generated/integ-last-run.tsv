@@ -224,7 +224,7 @@ docdb-restore	2026-11-29T09:58:27Z	PASS	493	verify.sh	rc ok, orph clean; #7208 f
 docker-image-asset	2026-12-25T03:12:30Z	PASS	110	verify.sh	#9248 us-east-1; rc 0, orph clean
 drift-cc-read-only-props	2026-12-13T10:22:24Z	PASS	176	verify.sh	rc ok, orph clean
 drift-cc-unset-keys	2026-12-22T17:19:01Z	PASS	226	verify.sh	rc ok, orph clean
-drift-cross-stack-writers	2026-12-24T06:29:32Z	PASS	427	verify.sh	PR for #9082 on the 33c36e3e0 build: rc ok, orph clean
+drift-cross-stack-writers	2026-12-28T01:26:10Z	PASS	521	verify.sh	rc ok, orph clean
 drift-ecs-capacity-association	2026-12-22T22:12:06Z	PASS	244	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean
 drift-firewall-rule-group	2026-12-15T16:38:21Z	PASS	531	verify.sh	rc ok, orph clean, us-east-1
 drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph clean; final sha, reformat clean, change reported+reverted (#7496)
@@ -642,6 +642,7 @@ rollback-attribute-only-revert	2026-12-24T03:25:32Z	PASS	75	verify.sh	#9067: rc 
 rollback-command	2026-12-27T02:09:13Z	PASS	1063	verify.sh	PR 9451 at d79007153: rc ok, orph clean
 rollback-cross-region-secret	2026-12-26T19:38:30Z	PASS	300	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 rollback-deferred-old-gone	2026-12-27T08:23:03Z	PASS	593	verify.sh	PR 9417 at 9c28952561
+rollback-delete-first-failed-reader	2026-12-28T02:02:32Z	PASS	165	verify.sh	rc ok, orph clean; pre-fix probe red at #9465 assertion
 rollback-deletion-policy-snapshot	2026-12-23T19:03:44Z	PASS	456	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-explicit-name-rewrite	2026-12-23T19:08:47Z	PASS	250	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-failure-injection	2026-12-24T04:04:00Z	PASS	366	verify.sh	#9067: rc ok, orph clean
