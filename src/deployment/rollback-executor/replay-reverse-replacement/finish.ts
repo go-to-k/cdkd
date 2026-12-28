@@ -525,77 +525,77 @@ export async function finishReverseReplacement(
     hooks?.onSupersededSettled?.(superseded);
     await afterOp?.(op.logicalId);
   };
+  /** The new copy's delete after other steps ran: a record that took its physical id keeps it. */
+  const deleteLater = async (): Promise<boolean> => {
+    let gone = false;
+    let deleted = false;
+    try {
+      const holder = supersededHolderOf(superseded, stateResources);
+      if (holder !== undefined) {
+        noteNewCopyKept(op);
+        logger.warn(
+          safeMsg`  Rollback: not deleting the new ${shownLogicalId(op.logicalId)} ` +
+            safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): a record of this stack now holds its ` +
+            safeMsg`physical id. Check it with ${cdkdRemedy('cdkd drift')}.`
+        );
+        result.warnings++;
+        ctx.recordEvent?.({
+          eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
+          stackName,
+          operation: 'UPDATE',
+          logicalId: op.logicalId,
+          resourceType: op.resourceType,
+          ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
+          reason: mask(
+            `The old resource was re-created; the new one (${displayPhysicalId(current.resourceType, current.physicalId)}) was not ` +
+              `deleted because a record of this stack now holds its physical id.`
+          ),
+        });
+        gone = true;
+      } else {
+        gone = await finish();
+        deleted = gone;
+        // A reader whose revert needed the re-create ran between the two steps.
+        if (gone) {
+          const readers = s.readersOnNewCopy?.(true);
+          const lost = new Set(readers?.settledLost ?? []);
+          for (const id of stillNamingNewCopy(s, [...(readers?.blocking ?? []), ...lost])) {
+            if (warnReaderOfDeletedCopy(id, stateResources, logger, ctx, stackName, lost.has(id))) {
+              result.warnings++;
+            }
+          }
+        }
+      }
+    } catch (finishError) {
+      logger.warn(
+        maskedFailureText(
+          `  Rollback failed for ${shownLogicalId(op.logicalId)} (UPDATE): `,
+          finishError,
+          mask
+        )
+      );
+      result.failures++;
+      ctx.recordEvent?.({
+        eventType: 'ROLLBACK_RESOURCE_FAILED',
+        stackName,
+        operation: op.changeType,
+        logicalId: op.logicalId,
+        resourceType: op.resourceType,
+        ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
+        error: maskedRollbackEventError(finishError, mask),
+      });
+    }
+    // A failed delete keeps the superseded entry so the next deploy retries it.
+    if (gone) await settle();
+    return deleted;
+  };
   if (deferral !== undefined) {
     logger.info(
       safeMsg`  Rollback: old ${safe(op.logicalId)} re-created first; the new resource ` +
         safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}) is deleted once the resources that reference it ` +
         `are reverted`
     );
-    deferral.defer(
-      async () => {
-        let gone = false;
-        try {
-          const holder = supersededHolderOf(superseded, stateResources);
-          if (holder !== undefined) {
-            noteNewCopyKept(op);
-            logger.warn(
-              safeMsg`  Rollback: not deleting the new ${shownLogicalId(op.logicalId)} ` +
-                safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): a record of this stack now holds its ` +
-                safeMsg`physical id. Check it with ${cdkdRemedy('cdkd drift')}.`
-            );
-            result.warnings++;
-            ctx.recordEvent?.({
-              eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
-              stackName,
-              operation: 'UPDATE',
-              logicalId: op.logicalId,
-              resourceType: op.resourceType,
-              ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-              reason: mask(
-                `The old resource was re-created; the new one (${displayPhysicalId(current.resourceType, current.physicalId)}) was not ` +
-                  `deleted because a record of this stack now holds its physical id.`
-              ),
-            });
-            gone = true;
-          } else {
-            gone = await finish();
-            // A reader whose revert needed the re-create ran between the two steps.
-            if (gone) {
-              const readers = s.readersOnNewCopy?.(true);
-              const lost = new Set(readers?.settledLost ?? []);
-              for (const id of stillNamingNewCopy(s, [...(readers?.blocking ?? []), ...lost])) {
-                if (
-                  warnReaderOfDeletedCopy(id, stateResources, logger, ctx, stackName, lost.has(id))
-                ) {
-                  result.warnings++;
-                }
-              }
-            }
-          }
-        } catch (finishError) {
-          logger.warn(
-            maskedFailureText(
-              `  Rollback failed for ${shownLogicalId(op.logicalId)} (UPDATE): `,
-              finishError,
-              mask
-            )
-          );
-          result.failures++;
-          ctx.recordEvent?.({
-            eventType: 'ROLLBACK_RESOURCE_FAILED',
-            stackName,
-            operation: op.changeType,
-            logicalId: op.logicalId,
-            resourceType: op.resourceType,
-            ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
-            error: maskedRollbackEventError(finishError, mask),
-          });
-        }
-        // A failed delete keeps the superseded entry so the next deploy retries it.
-        if (gone) await settle();
-      },
-      canKeep || mustKeep ? keep : undefined
-    );
+    deferral.defer(deleteLater, canKeep || mustKeep ? keep : undefined);
     return;
   }
   const leftInUse =
@@ -627,6 +627,7 @@ export async function finishReverseReplacement(
     await keep(
       safeMsg`${holders.map(shownLogicalId).join(', ')}, ${settledReadersWhy({ ...leftInUse, settled: holders, failedCopies: [...(leftInUse.failedCopies ?? []), ...leftOnIt.filter((id) => leftInUse.blocking.includes(id))] })}, still ${holders.length === 1 ? 'uses' : 'use'} it`
     );
+    if (!mustKeep) leftInUse.onKept?.({ copy: current, release: deleteLater });
     return;
   }
   if (await finish()) await settle();

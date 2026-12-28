@@ -25,6 +25,7 @@ import { stillNamingNewCopy } from './delete-first-readers.js';
 import { reversalVerdict } from './plan/new-copy-readers.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
+import type { KeptCopy } from './replay-kept-release.js';
 import type { ReplayResolvers } from './replay-secrets.js';
 import type {
   CompletedOperation,
@@ -79,6 +80,8 @@ export interface NewCopyReaders {
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   /** What a kept credential copy's entry must carry. */
   readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
+  /** Told of each copy kept for these readers, once the keep is saved. */
+  readonly onKept?: ((kept: KeptCopy) => void) | undefined;
 }
 
 export function settledReadersWhy(readers: NewCopyReaders): string {
@@ -156,7 +159,8 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  */
 export interface ReplayDeferral {
   defer(
-    finish: () => Promise<void>,
+    /** True once the new copy is confirmed gone. */
+    finish: () => Promise<boolean>,
     keep?: (reason: string, held?: HeldCredentialReaders) => Promise<void>
   ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;

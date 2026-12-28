@@ -49,6 +49,8 @@ export interface MovedIdCleanupQueue {
   readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
   /** The entries the run's saves list for `state`'s resource, loaded ones included. */
   readonly supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
+  /** The moved-off copies a delete the provider confirmed removed; a settled entry may be live. */
+  readonly deleted: ResourceState[];
 }
 
 export function newMovedIdCleanupQueue(hooks: {
@@ -65,6 +67,7 @@ export function newMovedIdCleanupQueue(hooks: {
     onSuperseded: hooks.onSuperseded,
     onSupersededSettled: hooks.onSupersededSettled,
     supersededNaming: hooks.supersededNaming,
+    deleted: [],
   };
 }
 
@@ -462,6 +465,7 @@ export async function runMovedIdCleanups(
       if (superseded === undefined) untracked('its Delete did not complete');
     }
     if (deleted) {
+      queue.deleted.push(sent);
       logger.info(mask(`  ✓ Rollback: ${safe(logicalId)}'s old physical id (${shown}) deleted`));
       await settle();
     }

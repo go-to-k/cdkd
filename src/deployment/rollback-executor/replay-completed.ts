@@ -106,6 +106,12 @@ import {
   reversalNewCopyFate,
 } from './listed-copy-readers.js';
 import { namesSameResource } from '../superseded-resources.js';
+import {
+  releasableKeep,
+  releaseKeptCopies,
+  type KeptCopy,
+  type KeptRelease,
+} from './replay-kept-release.js';
 import { discardedNoEchoProducers } from './unrestorable-credential.js';
 import { startedCredentialReaders } from './started-credential-readers.js';
 import { credentialHoldFor, heldKeysOfUser, readHeldKeyOwnerIds } from './credential-hold.js';
@@ -257,10 +263,12 @@ export async function replayRollbackUnbound(
   const pendingNewDeletes = new Map<
     CompletedOperation,
     {
-      finish: () => Promise<void>;
+      finish: () => Promise<boolean>;
       keep: ((reason: string, held?: HeldCredentialReaders) => Promise<void>) | undefined;
+      copy: ResourceState | undefined;
     }
   >();
+  const keptReleases: KeptRelease[] = [];
   const recreatedAhead = new Set<CompletedOperation>();
   const failedOps = new Set<CompletedOperation>();
   // A skipped restore generates nothing, now or on a re-run: only a failed one is worth waiting for.
@@ -372,7 +380,55 @@ export async function replayRollbackUnbound(
       .filter(([id, refs]) => id !== target.logicalId && refs.has(target.logicalId))
       .map(([id]) => id);
   }
-  function newCopyReaders(target: CompletedOperation, peek = false): NewCopyReaders {
+  /** The listed copies that read `target`, each row on its own. */
+  function listedRowsReading(target: CompletedOperation): SupersededResourceRecord[] {
+    const listed = options.listedCopies?.() ?? [
+      ...(ctx.supersededResources ?? []),
+      ...recordedSuperseded,
+    ];
+    return listed.filter(
+      (row) =>
+        listedCopyReaders(target.logicalId, [row], stateResources, restoredRecords).length > 0
+    );
+  }
+  /** Whether main's check, run now, finds nothing holding `target`'s copy. */
+  function unheldNow(target: CompletedOperation): boolean {
+    const readers = newCopyReaders(target, true, false);
+    return readers.blocking.length === 0 && readers.settled.length === 0;
+  }
+  function noteKept(
+    target: CompletedOperation,
+    kept: KeptCopy,
+    releaseCreated: (() => Promise<boolean>) | undefined
+  ): void {
+    const release = kept.release ?? releaseCreated;
+    if (release === undefined || !releasableKeep(newCopyReaders(target, true, false))) return;
+    keptReleases.push({
+      logicalId: target.logicalId,
+      copy: kept.copy,
+      release,
+      listedReaders: listedRowsReading(target),
+      keptReaders: keptCreatesOf(target),
+      unheld:
+        target.changeType === 'CREATE'
+          ? () =>
+              stateResources[target.logicalId]?.physicalId === target.physicalId &&
+              !Object.entries(stateResources).some(
+                ([id, record]) =>
+                  id !== target.logicalId &&
+                  typeof record === 'object' &&
+                  record !== null &&
+                  namesSameResource(record, kept.copy)
+              ) &&
+              unheldNow(target)
+          : () => unheldNow(target),
+    });
+  }
+  function newCopyReaders(
+    target: CompletedOperation,
+    peek = false,
+    register = true
+  ): NewCopyReaders {
     const started = startedOf(target);
     // A started reader keeps the new key on every arm, recorded or refused: guard it at once.
     if (started.length > 0) noteHeldAccessKey(target.physicalId!);
@@ -393,6 +449,14 @@ export async function replayRollbackUnbound(
       settledKept: keptCreatesOf(target),
       failedCopies: blocking.filter((id) => copyDeps.get(id)?.includes(target.logicalId) === true),
       recordSuperseded: onSuperseded,
+      ...(register && {
+        onKept: (kept: KeptCopy) =>
+          noteKept(
+            target,
+            kept,
+            target.changeType === 'CREATE' ? () => releaseCreated(target) : undefined
+          ),
+      }),
       credentialHold: () =>
         credentialHoldFor(
           started,
@@ -732,6 +796,43 @@ export async function replayRollbackUnbound(
     for (const id of ran.movedUpstreams) reversalUpstreams.add(id);
     if (ran.interrupted) result.interrupted = true;
   };
+  /** True once the created resource's delete landed and its record left state. */
+  const replayCreated = async (op: CompletedOperation, register: boolean): Promise<boolean> => {
+    const failuresBefore = result.failures;
+    const skippedBefore = result.skipped;
+    keptCreates.delete(op.logicalId);
+    await replaySingle(
+      op,
+      stateResources,
+      stackName,
+      ctx,
+      resolver,
+      orphanLogicalIds,
+      result,
+      options.onOrphan,
+      inlinePolicyWriters,
+      afterOp,
+      options.isInterrupted,
+      createdInSegment,
+      options.onRolledBackCreate,
+      undefined,
+      movedIdCleanups,
+      (peek) => newCopyReaders(op, peek, register),
+      // Its orphan-retain notes the id it lets go as known (#9435).
+      movedView
+    );
+    const failed = result.failures > failuresBefore || result.skipped > skippedBefore;
+    if (failed) failedOps.add(op);
+    else if (
+      typeof op.physicalId === 'string' &&
+      Object.hasOwn(stateResources, op.logicalId) &&
+      stateResources[op.logicalId]?.physicalId === op.physicalId
+    ) {
+      keptCreates.add(op.logicalId);
+    }
+    return !failed && !Object.hasOwn(stateResources, op.logicalId);
+  };
+  const releaseCreated = (op: CompletedOperation): Promise<boolean> => replayCreated(op, false);
   for (const { op, part } of steps) {
     if (options.isInterrupted?.()) {
       result.interrupted = true;
@@ -743,36 +844,7 @@ export async function replayRollbackUnbound(
     if (result.interrupted) break;
     pendingOps.delete(op.logicalId);
     if (op.changeType === 'CREATE') {
-      const failuresBefore = result.failures;
-      const skippedBefore = result.skipped;
-      await replaySingle(
-        op,
-        stateResources,
-        stackName,
-        ctx,
-        resolver,
-        orphanLogicalIds,
-        result,
-        options.onOrphan,
-        inlinePolicyWriters,
-        afterOp,
-        options.isInterrupted,
-        createdInSegment,
-        options.onRolledBackCreate,
-        undefined,
-        movedIdCleanups,
-        (peek) => newCopyReaders(op, peek),
-        // Its orphan-retain notes the id it lets go as known (#9435).
-        movedView
-      );
-      if (result.failures > failuresBefore || result.skipped > skippedBefore) failedOps.add(op);
-      else if (
-        typeof op.physicalId === 'string' &&
-        Object.hasOwn(stateResources, op.logicalId) &&
-        stateResources[op.logicalId]?.physicalId === op.physicalId
-      ) {
-        keptCreates.add(op.logicalId);
-      }
+      await replayCreated(op, true);
       continue;
     }
     if (part === 'recreate') {
@@ -789,7 +861,8 @@ export async function replayRollbackUnbound(
         continue;
       }
       recreatedAhead.add(op);
-      const newId = stateResources[op.logicalId]?.physicalId;
+      const newCopy = ownRecord(stateResources, op.logicalId);
+      const newId = newCopy?.physicalId;
       let postponed = false;
       await runOp(op, {
         postpone: () => {
@@ -798,10 +871,12 @@ export async function replayRollbackUnbound(
         defer: (finish, keep) => {
           pendingNewDeletes.set(op, {
             finish: async () => {
-              await finish();
+              const deleted = await finish();
               if (typeof newId === 'string') pendingNewIds.delete(newId);
+              return deleted;
             },
             keep,
+            copy: newCopy,
           });
           if (typeof newId === 'string') pendingNewIds.add(newId);
         },
@@ -835,6 +910,9 @@ export async function replayRollbackUnbound(
               : 'a resource that references it did not revert',
           readers.credentialHold?.()
         );
+        if (pending.copy !== undefined) {
+          readers.onKept?.({ copy: pending.copy, release: pending.finish });
+        }
       } else {
         await pending?.finish();
       }
@@ -869,6 +947,14 @@ export async function replayRollbackUnbound(
   pendingNewDeletes.clear();
 
   await runCleanups();
+  if (!result.interrupted) {
+    await releaseKeptCopies(keptReleases, {
+      deleted: movedIdCleanups.deleted,
+      isInterrupted: () => options.isInterrupted?.() === true,
+      ctx,
+      result,
+    });
+  }
   // A new copy's delete or keep after the last step save.
   await stamps.flush();
 
