@@ -18,9 +18,10 @@ import { safeMsg } from '../utils/display-safe.js';
 import { lambdaFunctionNameForMask } from '../utils/lambda-function-name.js';
 import { getLogger } from '../utils/logger.js';
 import { regionOrUndefined } from './cloud-control/handler-settle.js';
+import { createRestoresDeleted } from './deferred-readiness.js';
 import { type InterruptWatch, startInterruptWatch } from './interrupt-watch.js';
 import { KeyedLine, untilSettled } from './keyed-line.js';
-import { createStopCheck } from './unsent-create.js';
+import { createStopCheck, throwIfSiblingFailed } from './unsent-create.js';
 
 /** A call that never answers must not hold the others: their own clocks are paused in line. */
 export const POLICY_TURN_HOLD_MS = 30_000;
@@ -59,7 +60,8 @@ export async function inLambdaPolicyTurn<T>(
   );
   const held = holding.getStore();
   if (held !== undefined && [...keys].every((key) => held.has(key))) {
-    return run((send) => sendPolicyChange(send, change, () => undefined));
+    const goOn = (): void => undefined;
+    return run((send) => sendPolicyChange(send, change, goOn, goOn));
   }
 
   const { ahead, leave } = functions.join(keys);
@@ -71,7 +73,14 @@ export async function inLambdaPolicyTurn<T>(
     hold = setTimeout(leave, POLICY_TURN_HOLD_MS);
     hold.unref();
     return await holding.run(keys, () =>
-      run((send) => sendPolicyChange(send, change, throwIfStopped))
+      run((send) =>
+        sendPolicyChange(send, change, throwIfStopped, () => {
+          // A retry of the whole create can come back after the failure, with nobody ahead.
+          if (change.createOf !== undefined) {
+            throwIfSiblingFailed(change.logicalId, change.createOf, waitingTo(change));
+          }
+        })
+      )
     );
   } finally {
     clearTimeout(hold);
@@ -86,7 +95,13 @@ function waitingTo(change: PolicyChange): string {
 
 function stopCheck(change: PolicyChange, watch: InterruptWatch): () => void {
   if (change.createOf !== undefined) {
-    return createStopCheck(change.logicalId, change.createOf, waitingTo(change), watch);
+    const { logicalId, createOf } = change;
+    const check = createStopCheck(logicalId, createOf, waitingTo(change), watch);
+    // After its old statement is gone the create runs to its end, which the turns ahead and
+    // CONFLICT_RETRIES bound.
+    return () => {
+      if (!createRestoresDeleted(logicalId, createOf)) check();
+    };
   }
   return () => {
     if (watch.isInterrupted()) throw watch.onInterrupted();
@@ -115,14 +130,15 @@ function isPolicyChangeConflict(error: unknown): boolean {
 async function sendPolicyChange(
   send: () => Promise<unknown>,
   change: PolicyChange,
-  throwIfStopped: () => void
+  throwIfStopped: () => void,
+  beforeFirstSend: () => void
 ): Promise<void> {
   const creates = change.createOf !== undefined;
   let mayHaveLanded = false;
   try {
     for (let retry = 0; ; retry++) {
-      // A retry of the whole create can come back after the stop, with nobody ahead.
-      if (creates || retry > 0) throwIfStopped();
+      if (retry === 0) beforeFirstSend();
+      else throwIfStopped();
       try {
         await send();
         return;

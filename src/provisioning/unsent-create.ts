@@ -23,9 +23,20 @@ export function createStopCheck(
   return () => {
     const cause = watch.isInterrupted() ? 'user' : deployStopCause(logicalId, resourceType);
     if (cause === undefined) return;
-    // This rejection can surface before the failure that caused it. As an InterruptedWaitError it
-    // would then make the stack skip its rollback.
-    const stop = new InterruptedWaitError(what, cause);
-    throw unsent(logicalId, cause === 'user' ? stop : new Error(stop.message));
+    throw stoppedError(logicalId, what, cause);
   };
+}
+
+/** For a create that has not waited: a Ctrl-C lets it go, as it does any call about to be sent. */
+export function throwIfSiblingFailed(logicalId: string, resourceType: string, what: string): void {
+  if (deployStopCause(logicalId, resourceType) === 'sibling-failure') {
+    throw stoppedError(logicalId, what, 'sibling-failure');
+  }
+}
+
+function stoppedError(logicalId: string, what: string, cause: 'user' | 'sibling-failure'): Error {
+  // This rejection can surface before the failure that caused it. As an InterruptedWaitError it
+  // would then make the stack skip its rollback.
+  const stop = new InterruptedWaitError(what, cause);
+  return unsent(logicalId, cause === 'user' ? stop : new Error(stop.message));
 }

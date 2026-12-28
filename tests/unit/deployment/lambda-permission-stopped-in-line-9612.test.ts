@@ -45,7 +45,10 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { LambdaPermissionProvider } from '../../../src/provisioning/providers/lambda-permission-provider.js';
-import { disarmInterruptWatchForTests } from '../../../src/provisioning/interrupt-watch.js';
+import {
+  beginCommandInterruptScope,
+  disarmInterruptWatchForTests,
+} from '../../../src/provisioning/interrupt-watch.js';
 import { markReplayMayCollide } from '../../../src/deployment/retryable-errors/name-collision.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange } from '../../../src/types/state.js';
@@ -60,15 +63,23 @@ let answers: Record<string, () => Promise<unknown>>;
 const after = (ms: number): Promise<object> =>
   new Promise((resolve) => setTimeout(() => resolve({}), ms));
 
-function setup(ids: readonly string[], fn: string) {
+/** `recreated` ones exist, and are deleted and created again as by `--recreate-via-sdk-provider`. */
+function setup(
+  ids: readonly string[],
+  fn: string,
+  recreated: readonly string[] = [],
+  createStartsAfterMs = 0
+) {
   const permissions = new LambdaPermissionProvider();
   const provider = {
-    create: (id: string, type: string, props: Record<string, unknown>, context: never) =>
-      id === 'Bad'
-        ? after(500).then(() => Promise.reject(new Error('Bad is refused')))
-        : permissions.create(id, type, props, context),
+    create: async (id: string, type: string, props: Record<string, unknown>, context: never) => {
+      if (id === 'Bad') return after(500).then(() => Promise.reject(new Error('Bad is refused')));
+      if (createStartsAfterMs > 0 && !recreated.includes(id)) await after(createStartsAfterMs);
+      return permissions.create(id, type, props, context);
+    },
     update: vi.fn(),
-    delete: vi.fn(),
+    delete: (id: string, physicalId: string, type: string, props: Record<string, unknown>) =>
+      permissions.delete(id, physicalId, type, props),
   };
   const properties = (id: string) => ({
     FunctionName: fn,
@@ -80,9 +91,10 @@ function setup(ids: readonly string[], fn: string) {
       logicalId,
       {
         logicalId,
-        changeType: 'CREATE',
+        changeType: recreated.includes(logicalId) ? 'UPDATE' : 'CREATE',
         resourceType: TYPE,
         desiredProperties: properties(logicalId),
+        ...(recreated.includes(logicalId) && { currentProperties: properties(logicalId) }),
         propertyChanges: [],
       } as unknown as ResourceChange,
     ])
@@ -95,7 +107,17 @@ function setup(ids: readonly string[], fn: string) {
           version: 8,
           stackName: STACK,
           region: 'us-east-1',
-          resources: {},
+          resources: Object.fromEntries(
+            recreated.map((id) => [
+              id,
+              {
+                physicalId: `old-${id}`,
+                resourceType: TYPE,
+                properties: properties(id),
+                provisionedBy: 'cc-api',
+              },
+            ])
+          ),
           outputs: {},
           lastModified: 1,
         },
@@ -137,7 +159,17 @@ function setup(ids: readonly string[], fn: string) {
       validateResourceTypes: vi.fn(),
       validateResourceProperties: vi.fn(),
     } as never,
-    { concurrency: 10, noRollback: true },
+    {
+      concurrency: 10,
+      noRollback: true,
+      ...(recreated.length > 0 && {
+        recreateTargets: {
+          stackName: STACK,
+          viaCcApi: new Set<string>(),
+          viaSdkProvider: new Set(recreated),
+        },
+      }),
+    },
     'us-east-1'
   );
   const template = {
@@ -158,13 +190,16 @@ function setup(ids: readonly string[], fn: string) {
 
 let run = 0;
 beforeEach(() => {
+  // As every command does: without it no wait hears the Ctrl-C.
+  beginCommandInterruptScope();
   vi.useFakeTimers();
   sent.length = 0;
   answers = {};
   run += 1;
   mocks.send.mockReset();
-  mocks.send.mockImplementation((command: { input: { Principal: string } }) => {
-    const id = command.input.Principal;
+  mocks.send.mockImplementation((command: { input: { Principal?: string; StatementId: string } }) => {
+    // A removal names only the statement: `old-P0`.
+    const id = command.input.Principal ?? command.input.StatementId;
     sent.push(id);
     return answers[id]?.() ?? after(1_000);
   });
@@ -183,7 +218,10 @@ async function until(done: () => boolean): Promise<void> {
   }
 }
 
-async function failed(deploy: () => Promise<unknown>, during?: () => Promise<void>): Promise<void> {
+async function settled(
+  deploy: () => Promise<unknown>,
+  during?: () => Promise<void>
+): Promise<string> {
   let outcome: string | undefined;
   void deploy().then(
     () => (outcome = 'deployed'),
@@ -191,7 +229,11 @@ async function failed(deploy: () => Promise<unknown>, during?: () => Promise<voi
   );
   await during?.();
   await until(() => outcome !== undefined);
-  expect(outcome).toBe('failed');
+  return outcome!;
+}
+
+async function failed(deploy: () => Promise<unknown>, during?: () => Promise<void>): Promise<void> {
+  expect(await settled(deploy, during)).toBe('failed');
 }
 
 describe('a deploy that stops while permission creates wait in line (#9612)', () => {
@@ -267,5 +309,65 @@ describe('a deploy that stops while permission creates wait in line (#9612)', ()
         attemptedProperties: expect.objectContaining({ Principal: 'P0' }),
       }),
     ]);
+  });
+});
+
+describe('Ctrl-C once a re-create has started to delete its old statement (#9612)', () => {
+  const interruptWhen = async (reached: () => boolean): Promise<void> => {
+    await until(reached);
+    await vi.advanceTimersByTimeAsync(300);
+    process.emit('SIGINT');
+  };
+  const duringDelete = () => sent.length === 1;
+
+  it('with nobody ahead, the new statement is still sent', async () => {
+    const { deploy } = setup(['P0'], `fn${run}`, ['P0']);
+    await settled(deploy, () => interruptWhen(duringDelete));
+    expect(sent).toEqual(['old-P0', 'P0']);
+  });
+
+  it('with others in line, they stop and the new statement is still sent', async () => {
+    const { deploy, journaled } = setup(IDS, `fn${run}`, ['P0'], 100);
+    await settled(deploy, () => interruptWhen(duringDelete));
+    expect(sent).toEqual(['old-P0', 'P0']);
+    expect(journaled()).toEqual([]);
+  });
+
+  it('behind a running change, it waits for that one and is then sent', async () => {
+    const { deploy } = setup(['P0', 'P1'], `fn${run}`, ['P0'], 100);
+    await settled(deploy, () => interruptWhen(() => sent.length === 2));
+    expect(sent).toEqual(['old-P0', 'P1', 'P0']);
+  });
+
+  const conflict = () =>
+    Promise.reject(
+      Object.assign(new Error('refused due to a concurrent update operation'), {
+        name: 'ResourceConflictException',
+      })
+    );
+
+  it('refused with a conflict at first, it is sent again', async () => {
+    let refusals = 2;
+    answers['P0'] = () => (refusals-- > 0 ? conflict() : after(1_000));
+    const { deploy } = setup(['P0'], `fn${run}`, ['P0']);
+    await settled(deploy, () => interruptWhen(duringDelete));
+    expect(sent).toEqual(['old-P0', 'P0', 'P0', 'P0']);
+  });
+
+  it('refused every time, it ends after a bounded number of sends', async () => {
+    answers['P0'] = conflict;
+    const { deploy } = setup(['P0'], `fn${run}`, ['P0']);
+    await failed(deploy, () => interruptWhen(duringDelete));
+    expect(sent).toEqual(['old-P0', ...Array(6).fill('P0')]);
+  });
+
+  it('while the delete is still in line, neither is sent', async () => {
+    answers['P1'] = () => after(20_000);
+    const { deploy } = setup(['P1', 'P0'], `fn${run}`, ['P0']);
+    let polls = 0;
+    const outcome = await settled(deploy, () =>
+      interruptWhen(() => sent.length === 1 && ++polls > 50)
+    );
+    expect({ sent, outcome }).toEqual({ sent: ['P1'], outcome: 'failed' });
   });
 });

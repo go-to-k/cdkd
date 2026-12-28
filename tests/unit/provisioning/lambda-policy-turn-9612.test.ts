@@ -320,6 +320,24 @@ it('Ctrl-C stops the changes still in line, and the running one ends (#9612)', a
   stderr.mockRestore();
 });
 
+it('a create that has not waited is sent after a Ctrl-C, as a rollback re-creates (#9612)', async () => {
+  interruptWatchTestSeam.commandOwnsInterrupts = () => true;
+  interruptWatchTestSeam.forceQuit = () => undefined;
+  const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+  const provider = new LambdaPermissionProvider();
+  const all = settle([remove(provider, 'A', 'fn')]);
+  await vi.advanceTimersByTimeAsync(100);
+  process.emit('SIGINT');
+  await vi.advanceTimersByTimeAsync(100);
+  await all;
+  const created = settle([add(provider, 'B', 'fn')]);
+  await vi.advanceTimersByTimeAsync(200);
+  expect((await created)[0]!.status).toBe('fulfilled');
+  expect(sent.map((s) => s.op)).toEqual(['Remove', 'Add']);
+  delete interruptWatchTestSeam.forceQuit;
+  stderr.mockRestore();
+});
+
 describe('a stop between the sends of one change (#9612)', () => {
   const stoppable = <T>(id: string, stopped: () => 'sibling-failure' | undefined, op: () => Promise<T>) =>
     withDeferredReadinessScope(
