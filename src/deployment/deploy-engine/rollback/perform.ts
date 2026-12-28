@@ -201,14 +201,16 @@ async function performRollbackBody(
   holdStartedRotations(completedOperations);
   const runId = deps.options.eventRecorder?.runId;
   // The journal holds the originals; the replay stamps its copy, and this stamps both.
+  // Only with a save per step: the stamp follows the save of the re-created record.
   const recordRecreate =
-    journaled && runId !== undefined
+    journaled && runId !== undefined && hooks !== undefined
       ? journalRecreateStamp(
           {
             backend: deps.stateBackend,
             stackName,
             region: deps.stackRegion,
             logger: deps.logger,
+            saved: hooks.saved,
           },
           (segment) => segment.runId === runId && segment.reason === 'auto-rollback-started',
           (copy) => {

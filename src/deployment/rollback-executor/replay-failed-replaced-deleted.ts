@@ -264,10 +264,6 @@ export async function recreateFailedReplacedDeleted(
     }
     throw createError;
   }
-  const stamped =
-    cause === 'replacement' &&
-    createResult.physicalId === op.physicalId &&
-    (await s.options.recordRecreate?.(op, createResult.physicalId)) === true;
   const createDeclaredNoEcho = recordNoEchoAttributeValues(
     createResult,
     secrets,
@@ -359,14 +355,19 @@ export async function recreateFailedReplacedDeleted(
   }
   // Must run before the save that follows, so readers move onto the re-created id.
   noteRecreatedOldMove(s);
-  // Under its old id, only the journal's stamp tells a re-run the copy is restored.
-  noteRecreatedRecord(
-    ctx.deleteMarks,
-    op.logicalId,
-    createResult.physicalId !== op.physicalId || stamped ? { op, result: s.result } : undefined
-  );
+  const sameId = createResult.physicalId === op.physicalId;
+  noteRecreatedRecord(ctx.deleteMarks, op.logicalId, sameId ? undefined : { op, result: s.result });
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await s.options.afterOp?.(op.logicalId);
+  // Under its old id only the journal's stamp tells a re-run the copy is restored; it follows the
+  // save, so a stamped op always has a record naming the copy's attributes.
+  if (
+    sameId &&
+    cause === 'replacement' &&
+    (await s.options.recordRecreate?.(op, createResult.physicalId)) === true
+  ) {
+    noteRecreatedRecord(ctx.deleteMarks, op.logicalId, { op, result: s.result });
+  }
   ctx.recordEvent?.({
     eventType: 'ROLLBACK_RESOURCE_SUCCEEDED',
     stackName: s.stackName,

@@ -34,6 +34,8 @@ import { performRollback } from '../../../src/deployment/deploy-engine/rollback.
 import type { FailedOperation } from '../../../src/deployment/rollback-executor.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
 import type { RollbackJournalSegment } from '../../../src/types/rollback-journal.js';
+import { RevertWriteMarks } from '../../../src/deployment/rollback-executor/revert-write-marks.js';
+import type { RollbackStepSaves } from '../../../src/deployment/deploy-engine/rollback/step-saves.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 
@@ -74,7 +76,8 @@ describe('the automatic rollback stamps a re-create under the old id in its jour
     } as unknown as ResourceProvider;
     segments = [
       { runId: 'run-0', timestamp: 1, reason: 'auto-rollback-started', operations: [], failedOperations: [failedOp()] },
-      { runId: 'run-1', timestamp: 2, reason: 'auto-rollback-started', operations: [], failedOperations: [failedOp()] },
+      { runId: 'run-1', timestamp: 2, reason: 'no-rollback-failure', operations: [], failedOperations: [failedOp()] },
+      { runId: 'run-1', timestamp: 3, reason: 'auto-rollback-started', operations: [], failedOperations: [failedOp()] },
     ] as unknown as RollbackJournalSegment[];
   });
 
@@ -115,6 +118,13 @@ describe('the automatic rollback stamps a re-create under the old id in its jour
     );
   }
 
+  const steps = (state: Record<string, ResourceState>, landed = true): RollbackStepSaves => ({
+    host: {},
+    stackName: 'MyStack',
+    reverts: new RevertWriteMarks([], state),
+    save: vi.fn(async () => landed),
+  });
+
   const previousState = (): StackState =>
     ({
       version: 8,
@@ -128,19 +138,38 @@ describe('the automatic rollback stamps a re-create under the old id in its jour
   it('stamps its own segment and the op the engine holds, and a later rollback skips it', async () => {
     const held = failedOp();
     const state = { T: record(OLD) };
-    await performRollback(engine().rollbackDeps(), [], state, 'MyStack', previousState(), [held]);
+    const stepSaves = steps(state);
+    await performRollback(engine().rollbackDeps(), [], state, 'MyStack', previousState(), [held], [], undefined, true, stepSaves);
     expect(provider.create).toHaveBeenCalledTimes(1);
+    expect(stepSaves.save).toHaveBeenCalled();
     expect(segments.map((s) => s.failedOperations?.[0]?.recreatedPhysicalId)).toEqual([
+      undefined,
       undefined,
       OLD,
     ]);
     expect(held.recreatedPhysicalId).toBe(OLD);
-    expect(classifyFailedOp(segments[1]!.failedOperations![0]!, state)).toBe('skip-failed-noop');
+    expect(classifyFailedOp(segments[2]!.failedOperations![0]!, state)).toBe('skip-failed-noop');
   });
+
+  for (const [name, landed, withSteps] of [
+    ['the step save did not land', false, true],
+    ['the rollback saves no step', true, false],
+  ] as const) {
+    it(`stamps nothing when ${name}`, async () => {
+      const state = { T: record(OLD) };
+      const deps = engine().rollbackDeps();
+      const held = failedOp();
+      await performRollback(deps, [], state, 'MyStack', previousState(), [held], [], undefined, true, withSteps ? steps(state, landed) : undefined);
+      expect(provider.create).toHaveBeenCalledTimes(1);
+      expect(held.recreatedPhysicalId).toBeUndefined();
+      expect(vi.mocked(deps.stateBackend.rewriteRollbackJournalFailedOperations)).not.toHaveBeenCalled();
+    });
+  }
 
   it('writes nothing when its journal segment was not written', async () => {
     const deps = engine().rollbackDeps();
-    await performRollback(deps, [], { T: record(OLD) }, 'MyStack', previousState(), [failedOp()], [], undefined, false);
+    const state = { T: record(OLD) };
+    await performRollback(deps, [], state, 'MyStack', previousState(), [failedOp()], [], undefined, false, steps(state));
     expect(provider.create).toHaveBeenCalledTimes(1);
     expect(vi.mocked(deps.stateBackend.rewriteRollbackJournalFailedOperations)).not.toHaveBeenCalled();
   });
@@ -148,7 +177,8 @@ describe('the automatic rollback stamps a re-create under the old id in its jour
   it('writes nothing for a re-create under a new id', async () => {
     vi.mocked(provider.create).mockResolvedValue({ physicalId: `${OLD}-2`, attributes: {} });
     const deps = engine().rollbackDeps();
-    await performRollback(deps, [], { T: record(OLD) }, 'MyStack', previousState(), [failedOp()]);
+    const state = { T: record(OLD) };
+    await performRollback(deps, [], state, 'MyStack', previousState(), [failedOp()], [], undefined, true, steps(state));
     expect(vi.mocked(deps.stateBackend.rewriteRollbackJournalFailedOperations)).not.toHaveBeenCalled();
   });
 });

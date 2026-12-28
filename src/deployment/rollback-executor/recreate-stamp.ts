@@ -15,6 +15,19 @@ export interface RecreateStampTarget {
   region: string;
   logger: { warn: (message: string) => void };
   writable?: () => boolean;
+  /** Whether the step's state save, naming the re-created copy, landed. */
+  saved: () => boolean;
+}
+
+/** Stamped in memory, not yet in the journal: the next rewrite of the segment from memory owes it. */
+const unwritten = new WeakSet<FailedOperation>();
+
+export function stampUnwritten(ops: readonly FailedOperation[]): boolean {
+  return ops.some((op) => unwritten.has(op));
+}
+
+export function stampsWritten(ops: readonly FailedOperation[]): void {
+  for (const op of ops) unwritten.delete(op);
 }
 
 /** The journal segment a replay loaded, found again by what a rewrite keeps. */
@@ -36,7 +49,7 @@ function sameJournaledOp(journaled: FailedOperation, op: FailedOperation): boole
 
 /**
  * The stamp is the only proof a re-run has that the record's id names the re-created copy: written
- * after AWS returned the create and before the step's save.
+ * only once the step's save landed, so the record already holds the copy's attributes.
  */
 export function journalRecreateStamp(
   target: RecreateStampTarget,
@@ -45,9 +58,11 @@ export function journalRecreateStamp(
 ): RecordRecreate {
   return async (op, physicalId) => {
     // Under a new id the record itself is the evidence.
-    if (physicalId !== op.physicalId) return false;
+    const deleteFirst = op.changeType === 'UPDATE' && op.oldDeletedBeforeCreate === true;
+    if (!deleteFirst || physicalId !== op.physicalId || !target.saved()) return false;
     // In memory first: a later rewrite of this segment from memory must carry it.
     op.recreatedPhysicalId = physicalId;
+    unwritten.add(op);
     onStamped?.(op);
     if (target.writable?.() === false) return false;
     let held = 0;
@@ -69,7 +84,9 @@ export function journalRecreateStamp(
       );
       return false;
     }
-    return held > 0;
+    if (held === 0) return false;
+    unwritten.delete(op);
+    return true;
   };
 }
 

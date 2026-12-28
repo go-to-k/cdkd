@@ -136,6 +136,8 @@ let world: World;
 let snapshots: Snapshot[];
 let refuseSave: (state: StackState) => boolean;
 let refuseCompletedDelete: boolean;
+let failNextRewrite = false;
+let confirmOwnWrite = false;
 
 const snap = (after: string): void => {
   snapshots.push({
@@ -214,6 +216,9 @@ function wire(): void {
       snap('save');
       return 'etag';
     }),
+    ...(confirmOwnWrite && {
+      readOwnStateWrite: vi.fn(async () => ({ kind: 'own', etag: 'etag-own' })),
+    }),
     stackRef: (stack: string, region: string) => `${stack} (${region})`,
     popRollbackJournalSegment: vi.fn(async () => {
       world.segments.pop();
@@ -232,6 +237,10 @@ function wire(): void {
         _r: string,
         rewrite: (op: FailedOperation, segment: RollbackJournalSegment) => FailedOperation | null
       ) => {
+        if (failNextRewrite) {
+          failNextRewrite = false;
+          throw new Error('SlowDown');
+        }
         let changed = 0;
         for (const segment of world.segments) {
           const ops = (segment['failedOperations'] as FailedOperation[] | undefined) ?? [];
@@ -285,6 +294,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   refuseSave = () => false;
   refuseCompletedDelete = false;
+  failNextRewrite = false;
+  confirmOwnWrite = false;
   revertFailed = false;
   provider.create.mockImplementation(async (logicalId: string) => {
     if (world.live.has('r-old')) {
@@ -327,11 +338,11 @@ describe('a copy cdkd rollback re-created under its old id is created once (#951
       const writes = [...snapshots];
       const created = writes.findIndex((s) => s.after === 'create');
       expect(created).toBeGreaterThanOrEqual(0);
-      // The stamp is the write right after AWS answered the create.
-      expect(writes[created + 1]?.after).toBe('stamp');
-      // Every kill point after the stamp (the residual window between the two is the create's own).
-      const killPoints = writes.slice(created + 1);
-      expect(killPoints.length).toBeGreaterThanOrEqual(stop.settleUnsaved ? 2 : 3);
+      // The step's save, then the stamp: the record names the copy before the journal says so.
+      expect(writes.slice(created + 1, created + 3).map((w) => w.after)).toEqual(['save', 'stamp']);
+      // Every kill point from the stamp on (create to stamp is the documented residual).
+      const killPoints = writes.slice(created + 2);
+      expect(killPoints.length).toBeGreaterThanOrEqual(stop.failCompleted || stop.settleUnsaved ? 1 : 3);
       for (const point of killPoints) {
         restore(point);
         world.collisions = 0;
@@ -361,6 +372,54 @@ describe('a copy cdkd rollback re-created under its old id is created once (#951
     expect(provider.create).toHaveBeenCalledTimes(1);
     expect(world.segments).toEqual([]);
     expect(markNames('R')).toBe(false);
+  });
+
+  it('stamps nothing while the step save naming the copy has not landed', async () => {
+    install(true);
+    refuseCompletedDelete = true;
+    // A save that fails and is retried over its own write, so the run is not a declined rewrite.
+    confirmOwnWrite = true;
+    refuseSave = (state) => state.resources['R']?.attributes?.['Arn'] === 'arn:new';
+    provider.create.mockImplementation(async () => {
+      world.live.add('r-old');
+      return { physicalId: 'r-old', attributes: { Arn: 'arn:new' } };
+    });
+    await run();
+    const journaled = world.segments.at(-1)?.['failedOperations'] as FailedOperation[];
+    expect(journaled.map((op) => op.recreatedPhysicalId)).toEqual([undefined]);
+  });
+
+  it('writes a stamp whose own write failed with the next rewrite of the segment', async () => {
+    install(true);
+    refuseCompletedDelete = true;
+    failNextRewrite = true;
+    await run();
+    expect(failNextRewrite).toBe(false);
+    const journaled = world.segments.at(-1)?.['failedOperations'] as FailedOperation[];
+    expect(journaled.map((op) => [op.logicalId, op.recreatedPhysicalId])).toEqual([['R', 'r-old']]);
+    refuseCompletedDelete = false;
+    expect(await run()).toBeUndefined();
+    expect(world.collisions).toBe(0);
+    expect(provider.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("stamps only the replayed segment's op, not an older segment's op of the same resource", async () => {
+    install(false);
+    world.segments.unshift({
+      runId: 'run-0',
+      timestamp: 0,
+      operations: [],
+      failedOperations: [deleteFirstOp()],
+    });
+    refuseSave = (state) => state.destroyUnsettled === undefined;
+    await run();
+    expect(
+      world.segments.map((seg) =>
+        ((seg['failedOperations'] as FailedOperation[] | undefined) ?? []).map(
+          (op) => op.recreatedPhysicalId
+        )
+      )
+    ).toEqual([[undefined], ['r-old']]);
   });
 
   it('a re-run leaves a stamped copy another command deleted to the next deploy', async () => {
@@ -394,6 +453,12 @@ describe('the stamp classifies only the copy it names (#9514)', () => {
     ['stamped with another id', op('r-x'), rec('r-old'), 'recreate-failed-replaced-deleted'],
     ['stamped, record of another type', op('r-old'), { ...rec('r-old'), resourceType: 'AWS::SQS::Queue' }, 'recreate-failed-replaced-deleted'],
     ['stamped, empty', op(''), rec('r-old'), 'recreate-failed-replaced-deleted'],
+    [
+      'stamped with the record id, which is not the op id',
+      { ...op('r-x'), physicalId: 'r-old2' },
+      rec('r-x', { Protocol: 'http' }),
+      'skip-failed-mismatch',
+    ],
   ];
   for (const [name, failed, record, expected] of cases) {
     it(name, () => {
@@ -455,7 +520,7 @@ describe('journalRecreateStamp writes only the op of its segment (#9514)', () =>
     const warn = vi.fn();
     const inMemory = deleteFirstOp();
     const stamp = journalRecreateStamp(
-      { backend: backendOver(held), stackName: STACK, region: REGION, logger: { warn } },
+      { backend: backendOver(held), stackName: STACK, region: REGION, logger: { warn }, saved: () => true },
       (segment) => segment.runId === 'b'
     );
     expect(await stamp(inMemory, 'r-old')).toBe(true);
@@ -478,9 +543,72 @@ describe('journalRecreateStamp writes only the op of its segment (#9514)', () =>
     expect(sameJournalSegment({ timestamp: 2 })(seg(undefined, 2))).toBe(true);
   });
 
+  for (const [name, change] of [
+    ['an op the deploy did not delete first', { oldDeletedBeforeCreate: false }],
+    ['a CREATE', { changeType: 'CREATE' as const }],
+    ['a re-create under a new id', { physicalId: 'r-other' }],
+  ] as const) {
+    it(`stamps nothing, in memory or in the journal, for ${name}`, async () => {
+      const held = segments();
+      const inMemory = { ...deleteFirstOp(), ...change } as FailedOperation;
+      const backend = backendOver(held);
+      const stamp = journalRecreateStamp(
+        { backend, stackName: STACK, region: REGION, logger: { warn: vi.fn() }, saved: () => true },
+        () => true
+      );
+      expect(await stamp(inMemory, 'r-old')).toBe(false);
+      expect(inMemory.recreatedPhysicalId).toBeUndefined();
+      expect(backend.rewriteRollbackJournalFailedOperations).not.toHaveBeenCalled();
+    });
+  }
+
+  it('stamps nothing while the step save has not landed', async () => {
+    const backend = backendOver(segments());
+    const inMemory = deleteFirstOp();
+    const stamp = journalRecreateStamp(
+      { backend, stackName: STACK, region: REGION, logger: { warn: vi.fn() }, saved: () => false },
+      () => true
+    );
+    expect(await stamp(inMemory, 'r-old')).toBe(false);
+    expect(inMemory.recreatedPhysicalId).toBeUndefined();
+    expect(backend.rewriteRollbackJournalFailedOperations).not.toHaveBeenCalled();
+  });
+
+  it('leaves a journaled op of another kind or id of the same resource unstamped', async () => {
+    const held = [
+      {
+        runId: 'b',
+        timestamp: 2,
+        failedOperations: [
+          { ...deleteFirstOp(), oldDeletedBeforeCreate: false },
+          { ...deleteFirstOp(), changeType: 'CREATE' as const },
+          { ...deleteFirstOp(), physicalId: 'r-other' },
+          deleteFirstOp(),
+        ],
+      },
+    ];
+    const stamp = journalRecreateStamp(
+      {
+        backend: backendOver(held),
+        stackName: STACK,
+        region: REGION,
+        logger: { warn: vi.fn() },
+        saved: () => true,
+      },
+      () => true
+    );
+    expect(await stamp(deleteFirstOp(), 'r-old')).toBe(true);
+    expect(held[0]!.failedOperations.map((o) => o.recreatedPhysicalId)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      'r-old',
+    ]);
+  });
+
   it('answers false when no journaled op matches, the journal is not writable, or the write fails', async () => {
     const warn = vi.fn();
-    const target = { stackName: STACK, region: REGION, logger: { warn } };
+    const target = { stackName: STACK, region: REGION, logger: { warn }, saved: () => true };
     expect(
       await journalRecreateStamp({ ...target, backend: backendOver(segments()) }, () => false)(
         deleteFirstOp(),

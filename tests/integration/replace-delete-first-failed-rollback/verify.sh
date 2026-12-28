@@ -260,9 +260,8 @@ journal_stamp() { # prints the Role op's recreatedPhysicalId, or "absent"; fails
   jq -r '[.segments[-1].failedOperations[]? | select(.logicalId == "Role") | (.recreatedPhysicalId // "absent")] | first // "no-op"' <<<"${body}" || return 1
 }
 STAMP_3B=$(journal_stamp) || { echo "[verify] FAIL: phase 3b: rollback-journal.json unreadable" >&2; exit 1; }
-# A NOTE, not a FAIL: the second rollback below is the assertion, and a build without the stamp
-# must go red there.
-echo "[verify] NOTE: phase 3b: the journaled Role op's recreatedPhysicalId is ${STAMP_3B} (expected ${ROLE})"
+expect_eq "phase 3b: the journaled Role op names the copy re-created under its old name" "${STAMP_3B}" "${ROLE}"
+expect_eq "phase 3b: state RoleId attribute after the stopped rollback" "$(state_field .attributes.RoleId)" "${ROLE_ID_4}"
 aws iam remove-role-from-instance-profile --instance-profile-name "${STOP_PROFILE}" --role-name "${STOP_ROLE}"
 aws iam delete-instance-profile --instance-profile-name "${STOP_PROFILE}"
 set +e
@@ -281,6 +280,7 @@ if grep -qF -- "Rollback: re-creating Role (AWS::IAM::Role)" <<<"${rc2_plain}"; 
   exit 1
 fi
 expect_eq "phase 3b: Role kept the copy the first rollback made" "$(role_field RoleId)" "${ROLE_ID_4}"
+expect_eq "phase 3b: state RoleId attribute after the second rollback" "$(state_field .attributes.RoleId)" "${ROLE_ID_4}"
 assert_gone "StopRole ${STOP_ROLE} survived the second cdkd rollback" aws iam get-role --role-name "${STOP_ROLE}"
 assert_gone "rollback-journal.json survived the second cdkd rollback" \
   aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"

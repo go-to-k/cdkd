@@ -112,12 +112,14 @@
      CRecreate(r)  the failed op's re-create
                    (replay-failed-replaced-deleted.ts#recreateFailedReplacedDeleted);
                    the record still names the old one. A resource in Same keeps
-                   its old physical id, so only the journal's stamp
-                   (recreate-stamp.ts#journalRecreateStamp) tells a re-run it is
-                   restored (plan/failed-ops.ts#classifyFailedOp's `skip-failed-noop`);
-                   a create sent for it while AWS holds a copy collides.
+                   its old physical id, so only the journal's stamp tells a re-run
+                   it is restored (plan/failed-ops.ts#classifyFailedOp's
+                   `skip-failed-noop`); a create sent for it while AWS holds a
+                   copy collides.
      CSave(r)      the step's save: the record names the live copy; the id is
                    noted while the marker names it (replay-delete-marks.ts#noteRecreatedRecord).
+                   For a resource in Same the journal stamp follows the landed save
+                   (recreate-stamp.ts#journalRecreateStamp).
      CRecognise(r) a re-run finds the record on the restored copy (the
                    `skip-failed-noop` arm, plan/failed-ops.ts#recreatedOwnRemoval) and
                    notes it once AWS reads it present (replay-failed-skips.ts#skipFailedNoop).
@@ -166,8 +168,9 @@
    the segment holds back every id), which a rollback's own later mark and a
    removal pass re-deleting a held suspect (keeping the old since) both
    defeat; "keepStamp" lets that re-delete keep the suspect's old stamp. The
-   journal's stamp lands with the create: a kill between AWS's answer and that
-   write is not modelled. Nor is a completed reversal killed before its settle
+   journal stamp lands with the step's save: a kill between AWS's answer to a
+   re-create under the old id and that stamp is not modelled (a re-run sends the
+   create again and fails, as on main before #9514). Nor is a completed reversal killed before its settle
    (replay-reverse-replacement/finish.ts): its mark waits for the next deploy (#9452). *)
 EXTENDS Naturals, FiniteSets
 
@@ -458,14 +461,13 @@ CRecreate(r) ==
   /\ IF aws[r] = "gone"
        THEN /\ aws' = [aws EXCEPT ![r] = "live"]
             /\ done' = [done EXCEPT ![r] = TRUE]
-            /\ jStamp' = IF r \in Same /\ Mode \notin {"none", "noStamp"}
-                            THEN jStamp \cup {r} ELSE jStamp
             /\ made' = made \cup {r}
             /\ UNCHANGED collided
        ELSE /\ collided' = TRUE
-            /\ UNCHANGED <<aws, done, jStamp, made>>
+            /\ UNCHANGED <<aws, done, made>>
   /\ UNCHANGED <<marked, suspect, phase, saved, journaled, segment, noted, runs, failedRun,
-                 stamp, sinceAfter, rec, inFlight, notGone, copy, recNew, val, recVal, unsettled>>
+                 stamp, sinceAfter, jStamp, rec, inFlight, notGone, copy, recNew, val, recVal,
+                 unsettled>>
 
 CSave(r) ==
   /\ phase = "cliRun"
@@ -474,7 +476,9 @@ CSave(r) ==
   /\ r \in Same => r \in made
   /\ saved' = [saved EXCEPT ![r] = TRUE]
   /\ noted' = IF Mode # "none" /\ r \in suspect THEN noted \cup {r} ELSE noted
-  /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, journaled, segment, runs, failedRun, cliRest>>
+  /\ jStamp' = IF r \in Same /\ Mode \notin {"none", "noStamp"} THEN jStamp \cup {r} ELSE jStamp
+  /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, journaled, segment, runs, failedRun,
+                 rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, collided, made>>
 
 CRecognise(r) ==
   /\ phase = "cliRun" /\ Mode # "none"
@@ -524,8 +528,10 @@ CEndFailed ==
   /\ phase' = "cliStopped"
   /\ UNCHANGED <<aws, marked, suspect, done, saved, cliVars, cliRest>>
 
+\* Not between a re-create under the old id and its step's save: the residual window.
 CKill ==
   /\ phase \in {"cliRun", "cliStripped", "cliPopping"}
+  /\ \A r \in Same : r \in made => saved[r]
   /\ phase' = "cliStopped"
   /\ UNCHANGED <<aws, marked, suspect, done, saved, cliVars, cliRest>>
 

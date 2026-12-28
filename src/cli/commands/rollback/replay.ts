@@ -207,8 +207,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
   registerAllProviders(providerRegistry, providerClasses);
   providerRegistry.setCustomResourceResponseBucket(setup.bucket);
 
-  // Register signal handlers before acquiring the lock, so a signal during acquisition cannot
-  // strand it.
+  // Signal handlers go in before the lock, so a signal during acquisition cannot strand it.
   let interrupted = false;
   // Not routed through isInterrupted: stopping in-arm retries can leave neither old nor new
   // resource. The segment in flight must finish.
@@ -740,6 +739,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   const journal: FailedOpsJournal = {
                     segment,
                     writable: () => !declinedRewrite,
+                    saved: () => stateSaved && !displacedUnsaved,
                     set: (ops) =>
                       setup.stateBackend.setRollbackJournalFailedOperations(
                         stackName,

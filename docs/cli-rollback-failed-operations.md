@@ -42,8 +42,8 @@ The delete of a failed create follows
 
 Once cdkd has handled a failed operation, it removes that operation from the
 journal. A re-run therefore attempts only what is still outstanding. An
-operation whose deleted resource the rollback created again stays in the
-journal, marked as re-created, until the rest of its deploy's operations are
+operation whose deleted resource the rollback created again under its old
+name stays in the journal, marked as re-created, until the rest of its deploy's operations are
 reverted; a re-run reads that mark and does not create the resource a second
 time.
 

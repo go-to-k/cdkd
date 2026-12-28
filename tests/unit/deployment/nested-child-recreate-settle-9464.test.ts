@@ -307,6 +307,22 @@ describe("a nested child's revert settles the marker of a resource it re-created
     });
   }
 
+  it("stamps only the replayed segment's op, not an older segment's op of the resource (#9514)", async () => {
+    const w = world();
+    w.segments.unshift({
+      ...(w.segments[0] as object),
+      timestamp: 0,
+      failedOperations: [structuredClone(deleteFirstOp)],
+    } as unknown as RollbackJournalSegment);
+    create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
+    await harness(w, (state) => state.destroyUnsettled === undefined)();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(w.segments.map((seg) => seg.failedOperations?.map((op) => op.recreatedPhysicalId))).toEqual([
+      [undefined],
+      ['r-old'],
+    ]);
+  });
+
   it('drops a stamped op it handled from the child journal (#9514)', async () => {
     const w = world({ resources: { R: rec('r-old'), Q: rec('q-1') }, inFlight: ['Q'] });
     create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
