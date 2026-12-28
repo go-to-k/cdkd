@@ -449,6 +449,39 @@ describe('DeployEngine — rollback journal (issue #1183)', () => {
     );
   });
 
+  it("the clean rollback's pop names the updates it put back, for the older segment (#9601)", async () => {
+    const before = {
+      physicalId: 'phys-A',
+      resourceType: 'AWS::S3::Bucket',
+      properties: { Note: 'before' },
+      attributes: {},
+      dependencies: [],
+    };
+    const update = {
+      logicalId: 'A',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::S3::Bucket',
+      currentProperties: { Note: 'before' },
+      desiredProperties: { Note: 'after' },
+      propertyChanges: [
+        { path: 'Note', oldValue: 'before', newValue: 'after', requiresReplacement: false },
+      ],
+    } as unknown as ResourceChange;
+    const engine = buildEngine({
+      changes: new Map([
+        ['A', update],
+        ['B', makeChange('B')],
+      ]),
+      deps: { A: [], B: ['A'] },
+      failOn: new Set(['B']),
+      currentEtag: 'e0',
+      currentResources: { A: before as unknown as ResourceState },
+    });
+    await expect(engine.deploy(stackName, template)).rejects.toThrow();
+    expect(journal.popRollbackJournalSegment).toHaveBeenCalledTimes(1);
+    expect(journal.popRollbackJournalSegment.mock.calls[0]!.at(-1)).toEqual({ A: expect.any(String) });
+  });
+
   // go-to-k/cdkd#8470: the refused-revert record is advice for THIS rollback,
   // so an automatic rollback forgets an earlier one's records in the process
   // (its nested children's too) before it replays, and no other stack's.

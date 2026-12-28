@@ -92,15 +92,13 @@ export async function writeRollbackJournalSegment(
       }),
     };
     const cleared = deps.clearedLeftovers?.() ?? [];
-    const append =
-      cleared.length === 0
-        ? deps.stateBackend.appendRollbackJournalSegment(stackName, deps.stackRegion, segment)
-        : deps.stateBackend.appendRollbackJournalSegment(
-            stackName,
-            deps.stackRegion,
-            segment,
-            (op, of) => isSettledWithOrphan(cleared, of, op)
-          );
+    const append = deps.stateBackend.appendRollbackJournalSegment(
+      stackName,
+      deps.stackRegion,
+      segment,
+      cleared.length === 0 ? undefined : (op, of) => isSettledWithOrphan(cleared, of, op),
+      () => deps.savedRecords?.(stackName) ?? {}
+    );
     await trackJournalWrite(
       append,
       deps.options.parentStackInfo === undefined ? stackName : undefined

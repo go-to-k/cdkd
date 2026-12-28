@@ -426,6 +426,8 @@ gates:
       - "src/deployment/rollback-executor/replay-scope.ts"
       - "src/deployment/rollback-executor/newer-readers-preflight.ts"
       - "src/state/s3-state-backend/shared.ts"
+      - "src/state/newer-ids.ts"
+      - "src/deployment/rollback-executor/restored-records.ts"
       - "src/deployment/rollback-executor/replaced-survivor.ts"
       - "src/deployment/rollback-executor/replay-revert.ts"
       - "src/deployment/rollback-executor/unrestored-replacements.ts"

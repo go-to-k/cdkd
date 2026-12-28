@@ -102,7 +102,8 @@ secret, a secret inside a list, a reference embedded in a longer string) is in
 - **Earlier S3 versions of a file it did not rewrite.** They are kept as
   recovery history unless you pass `--purge-history`.
 - **A stack's `rollback-journal.json`.** This file in the state bucket lists
-  what a failed deploy completed. Scrub does not rewrite it. A nested stack
+  what a failed deploy completed, and holds a digest of the records a rollback
+  put back. Scrub does not rewrite it. A nested stack
   keeps its journal until its top-level stack's deploy succeeds, so a value
   scrub repaired in `state.json` can remain in the journal until then.
 

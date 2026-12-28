@@ -1,3 +1,5 @@
+import type { RestoredRecords } from '../../../types/rollback-journal.js';
+import { restoredByReplay } from '../../rollback-executor/restored-records.js';
 import { displayPhysicalId } from '../../../provisioning/secret-physical-id.js';
 import {
   performRollback,
@@ -143,6 +145,13 @@ export async function rollbackFailedDeploy(
         superseded: rollbackSuperseded,
         revisionMoves: rollbackRevisionMoves,
       }
+    );
+
+  const restoredRecords = (): RestoredRecords =>
+    restoredByReplay(
+      { operations: completedOperations, failedOperations },
+      newResources,
+      engine.withParentInfo(postRollbackState()).resources
     );
 
   /** A clean rollback that left no failed operation also left no journal. */
@@ -419,7 +428,8 @@ export async function rollbackFailedDeploy(
           rollbackRevisionMoves,
           ownRunMarked,
           rollbackRegeneratedSecrets,
-          rollbackSteps?.savedReads?.()
+          rollbackSteps?.savedReads?.(),
+          restoredRecords()
         )
       );
     }
@@ -451,7 +461,8 @@ export async function rollbackFailedDeploy(
             rollbackRevisionMoves,
             ownRunMarked,
             rollbackRegeneratedSecrets,
-            rollbackSteps?.savedReads?.()
+            rollbackSteps?.savedReads?.(),
+            restoredRecords()
           )
         );
       }
