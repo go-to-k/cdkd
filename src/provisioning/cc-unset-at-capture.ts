@@ -264,15 +264,18 @@ export function unsetKeysForRead(
   const routeKeys = read.ccRead
     ? undefined
     : readbackKeysOf(read.provider, resourceType, record.observedProperties);
-  if (!read.ccRead && routeKeys === undefined) return [];
-  const emptyUniverse = routeKeys ?? TOP_LEVEL_PROPERTIES.get(resourceType) ?? [];
+  const accepted = acceptedRemovalsOf(record);
+  const emptyUniverse =
+    routeKeys ?? (read.ccRead ? (TOP_LEVEL_PROPERTIES.get(resourceType) ?? []) : []);
   return unsetAtCaptureDriftKeys(
     resourceType,
     record,
     aws,
     read.readOnlyPaths ?? [],
     emptyUniverse
-  ).filter((key) => routeKeys === undefined || routeKeys.includes(key));
+  ).filter(
+    (key) => accepted.includes(key) || (read.ccRead ? true : routeKeys?.includes(key) === true)
+  );
 }
 
 let siblingWrittenCache: ReadonlyMap<string, ReadonlySet<string>> | undefined;

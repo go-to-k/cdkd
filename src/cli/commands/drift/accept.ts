@@ -475,7 +475,10 @@ export async function runAccept(
           !kept.has(String(segmentsOf(changeAddress(change))[0]));
         if (recordedChanges.some(isSaved)) acceptedResourceCount++;
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
-        listAcceptedDeclaredRemovals(acceptedRecord, existing.observedProperties);
+        listAcceptedDeclaredRemovals(
+          acceptedRecord,
+          existing.observedProperties ?? existing.properties
+        );
         stampAcceptedLateReadPaths(
           acceptedRecord,
           regionScope(report.region).registry.getProviderFor({

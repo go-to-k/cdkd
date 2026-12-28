@@ -11,6 +11,7 @@ import { CloudControlProvider } from '../../../src/provisioning/cloud-control-pr
 import {
   listAcceptedDeclaredRemovals,
   stampCcUnsetKeysAtCapture,
+  unsetKeysForRead,
 } from '../../../src/provisioning/cc-unset-at-capture.js';
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { readOnlyPathsFromSegments } from '../../../src/provisioning/read-only-paths.js';
@@ -111,6 +112,15 @@ describe('a declared property set again after drift --accept took its removal (#
     delete record.acceptedRemovedKeys;
     record.ccUnsetKeysAtCapture = [...record.ccUnsetKeysAtCapture!, 'DisplayName'];
     expect(await reportedPaths(record, { TopicName: 't', DisplayName: 'set-again' })).toEqual([]);
+  });
+
+  it('compares it on an SDK route whose read-back list omits the key, or has none', () => {
+    const record = { ...accepted(), provisionedBy: 'sdk' as const };
+    const aws = { TopicName: 't', DisplayName: 'set-again' };
+    for (const keys of [['TopicName'], undefined]) {
+      const read = { ccRead: false, provider: { getDriftReadbackKeys: () => keys as never } };
+      expect(unsetKeysForRead(TYPE, record, aws, read)).toEqual(['DisplayName']);
+    }
   });
 
   it('hands the key to the revert as an unset key, never ignoring it', () => {

@@ -131,6 +131,16 @@ describe('drift --accept of a declared property AWS removed (go-to-k/cdkd#9582)'
     expect(saved().acceptedRemovedKeys).toEqual(['ApiKeyRequired']);
   });
 
+  it('records it on a resource deployed without a snapshot', async () => {
+    const bare = record();
+    delete bare.observedProperties;
+    mockGetState.mockResolvedValue({ ...state(), state: { ...state().state, resources: { M: bare } } });
+    provider.readCurrentState.mockResolvedValue({ ...base });
+    await runDrift(['--accept', '--yes']);
+    expect(mockSaveState).toHaveBeenCalledTimes(1);
+    expect(saved().acceptedRemovedKeys).toEqual(['ApiKeyRequired']);
+  });
+
   it('records nothing for a changed value', async () => {
     provider.readCurrentState.mockResolvedValue({ ...base, ApiKeyRequired: false });
     await runDrift(['--accept', '--yes']);
