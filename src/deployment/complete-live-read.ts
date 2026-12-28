@@ -4,9 +4,8 @@ import { keysMissingFromIncompleteRead } from '../provisioning/incomplete-cc-rea
 
 interface ReadRecord {
   provisionedBy?: string | undefined;
-  observedProperties?: Record<string, unknown> | undefined;
+  observedProperties?: Readonly<Record<string, unknown>> | undefined;
   properties?: Record<string, unknown> | undefined;
-  ccReadModelOmittedKeys?: readonly string[] | undefined;
 }
 
 /**
@@ -28,9 +27,12 @@ export async function completeLiveRead<T>(
       baseline: record.observedProperties,
       baselineFromCloudControl: record.provisionedBy === 'cc-api',
       properties: record.properties,
-      explained: record.ccReadModelOmittedKeys,
     }
   );
   if (missing.length > 0) throw new IncompleteReadError(resourceType, missing);
   return read;
+}
+
+export function ccBaselineOf(record: ReadRecord): Readonly<Record<string, unknown>> | undefined {
+  return record.provisionedBy === 'cc-api' ? record.observedProperties : undefined;
 }

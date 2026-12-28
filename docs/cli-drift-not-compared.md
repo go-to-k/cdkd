@@ -95,6 +95,11 @@ cdkd does not treat the missing properties as removed: `--accept` leaves the
 recorded baseline as it is, and `--revert` sends nothing for the resource.
 Wait until the modification has ended, then run the command again.
 
+If an earlier version of cdkd recorded such an answer as the baseline (a deploy
+or `--accept` during the modification), drift reports most properties of the
+resource as added. Run `cdkd state refresh-observed` once the resource is
+available: it replaces that baseline.
+
 ### `readAborted`: cdkd stopped reading the stack
 
 Five reads in a row failed in the same stack, so cdkd stopped trying and

@@ -7,7 +7,7 @@ import {
 } from '../../provisioning/event-bus-statements.js';
 import type { DeployEngineOptions } from './options.js';
 import { stampRemovalShownKeys, stampSdkRemovalShownKeys } from './removal-shown-keys.js';
-import { withoutIncompleteBaseline } from '../../provisioning/incomplete-cc-read.js';
+import { keysMissingFromIncompleteRead } from '../../provisioning/incomplete-cc-read.js';
 import { withCarriedKeys } from '../../provisioning/drift-only-read-keys.js';
 import {
   captureMissedOf,
@@ -288,6 +288,23 @@ export class ObservedCapture {
       entries.map(async ([logicalId, task], i) => {
         const again = this.rereads.get(task);
         const { prior, journaled } = earlierOf(logicalId, task);
+        // A refresh did not know this baseline when it read.
+        const missIfIncomplete = async (): Promise<void> => {
+          const read = resolved[i];
+          const earlier = prior === undefined ? journaled?.record : undefined;
+          if (again === undefined || read === undefined || earlier === undefined) return;
+          const target = stateResources[logicalId];
+          const missing = await keysMissingFromIncompleteRead(earlier.resourceType, read, {
+            baseline: earlier.observedProperties,
+            baselineFromCloudControl:
+              earlier.provisionedBy === 'cc-api' && target?.provisionedBy === 'cc-api',
+            unreadKeys: again.unread,
+          });
+          if (target?.provisionedBy !== 'cc-api' || missing.length === 0) return;
+          again.missed.value = true;
+          resolved[i] = undefined;
+        };
+        await missIfIncomplete();
         if (
           again?.missed.value !== true ||
           (prior?.observedProperties === undefined && journaled === undefined)
@@ -297,6 +314,7 @@ export class ObservedCapture {
         await new Promise((resolve) => setTimeout(resolve, REREAD_DELAY_MS));
         again.missed.value = false;
         resolved[i] = await again.read();
+        await missIfIncomplete();
       })
     );
     let installed = 0;
@@ -328,8 +346,7 @@ export class ObservedCapture {
         // masked re-capture.
         const mark = ownWrites.get(logicalId);
         const sent = mark !== undefined && mark.task === entries[i]![1] ? mark.own : undefined;
-        const { prior: recorded, journaled } = earlierOf(logicalId, entries[i]![1]);
-        const prior = recorded && (await withoutIncompleteBaseline(recorded, observed));
+        const { prior, journaled } = earlierOf(logicalId, entries[i]![1]);
         const older = prior?.observedProperties === undefined ? journaled : undefined;
         const since = older?.record ?? prior;
         const carried = withCarriedKeys(

@@ -1,4 +1,3 @@
-import { withoutIncompleteBaseline } from '../../../provisioning/incomplete-cc-read.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -412,9 +411,6 @@ export async function runDriftForStack(
           if (resource.resourceType !== MANAGED_POLICY_TYPE) {
             notComparedPolicyArns ??= notComparedManagedPolicyArns(state.resources, outcomes);
           }
-          const compared = await withoutIncompleteBaseline(resource, aws);
-          // --accept and --revert take the record from the report's state.
-          if (compared !== resource) state.resources[logicalId] = compared;
           await compareDriftReadback({
             unreadableWriterStacks: unreadableStacksFor(crossStack, resource.resourceType),
             region,
@@ -425,7 +421,7 @@ export async function runDriftForStack(
             secretResolvers,
             producerRegions,
             stackSecretNames,
-            resource: compared,
+            resource,
             logicalId,
             provider,
             secrets,

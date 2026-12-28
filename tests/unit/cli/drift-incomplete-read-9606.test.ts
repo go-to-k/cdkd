@@ -45,6 +45,7 @@ vi.mock('../../../src/state/lock-manager.js', () => ({
   })),
 }));
 
+const fallback = vi.hoisted(() => ({ readCurrentState: vi.fn() }));
 const provider = vi.hoisted(() => ({
   readCurrentState: vi.fn(),
   update: vi.fn(),
@@ -63,7 +64,7 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
   registerAllProviders: vi.fn(),
 }));
 vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
-  CloudControlProvider: vi.fn(() => ({ readCurrentState: vi.fn(async () => undefined) })),
+  CloudControlProvider: vi.fn(() => fallback),
 }));
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
@@ -170,26 +171,16 @@ describe('a read AWS answered without a required property (go-to-k/cdkd#9606)', 
   });
 });
 
-describe('a baseline an earlier version accepted from such a read (go-to-k/cdkd#9606)', () => {
-  beforeEach(() => {
-    const { state: one, etag } = state();
-    const bad = {
-      ...record(),
-      observedProperties: { ReplicationGroupId: 'rg-1' },
-      ccUnsetKeysAtCapture: ['ClusterMode'],
-    } as ResourceState;
-    mockGetState.mockResolvedValue({ state: { ...one, resources: { M: bad } }, etag });
-  });
-
-  it('is not compared: the template is, and drift names the missing baseline', async () => {
-    provider.readCurrentState.mockResolvedValue({ ...base, ClusterMode: 'disabled' });
-    const printed = await runDrift(['--json']);
-    expect(printed).toContain('"captureMissed"');
-    expect(printed).not.toContain('ClusterMode');
-  });
-
-  it('still reports a change to a property the template sets', async () => {
-    provider.readCurrentState.mockResolvedValue({ ...base, Port: 6380 });
-    expect(await runDrift([])).toMatch(/Port/);
+describe('a type no provider reads (go-to-k/cdkd#9606)', () => {
+  it('hands the Cloud Control fallback the baseline, which alone proves the read incomplete', async () => {
+    const { readCurrentState } = provider;
+    Object.assign(provider, { readCurrentState: undefined });
+    fallback.readCurrentState.mockReset().mockResolvedValue(undefined);
+    try {
+      await runDrift([]);
+    } finally {
+      Object.assign(provider, { readCurrentState });
+    }
+    expect(fallback.readCurrentState.mock.calls[0]?.[4]).toEqual({ driftBaseline: base });
   });
 });

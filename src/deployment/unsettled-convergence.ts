@@ -46,6 +46,8 @@ interface Identity {
   physicalId: string;
   resourceType: string;
   recordedProperties: Record<string, unknown>;
+  /** The drift baseline a Cloud Control read recorded. */
+  ccBaseline?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export async function readLive(
@@ -88,7 +90,11 @@ export async function readLive(
     return 'unreadable';
   }
   try {
-    await completeLiveRead(provider, resourceType, live, { properties: recordedProperties });
+    await completeLiveRead(provider, resourceType, live, {
+      properties: recordedProperties,
+      observedProperties: args.ccBaseline,
+      provisionedBy: 'cc-api',
+    });
   } catch (error) {
     if (error instanceof IncompleteReadError) return 'unreadable';
     throw error;

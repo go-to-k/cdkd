@@ -113,7 +113,9 @@
                identifier alone while the service modifies the resource
                (`modifying`).  Such a read is refused (PartialRefused): a capture
                misses, and drift reports the resource as not compared; else the
-               absent properties read as removed
+               absent properties read as removed.  Outside the model: a read that lacks only
+               some properties, and a record whose baseline an earlier cdkd took from such
+               a read (`state refresh-observed` replaces it)
 
    AWS traits (per run):
      staleHead  the read client's kept-alive connection answers HEAD with 404

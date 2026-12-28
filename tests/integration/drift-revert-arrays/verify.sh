@@ -246,7 +246,21 @@ if [ "${rc}" -ne 0 ]; then
   exit 1
 fi
 pl_settle "10.10.0.0/16 10.20.0.0/16" || exit 1
-echo "[verify] live prefix list order after the revert: $(pl_cidrs)"
+# EC2 does not always answer in another order, so record the reverse of the live one.
+PL_LIVE="$(pl_cidrs)" || exit 1
+PL_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors)"
+jq --arg id "${PL_ID}" --arg live "${PL_LIVE}" '
+  (.resources[] | select(.physicalId == $id) | .observedProperties.Entries)
+    |= sort_by(.Cidr as $c | $live | split(" ") | index($c) | -.)' <<<"${PL_STATE}" |
+  aws s3 cp - "s3://${STATE_BUCKET}/${STATE_KEY}" --region "${REGION}" --only-show-errors
+PL_RECORDED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors |
+  jq -r --arg id "${PL_ID}" '[.resources[] | select(.physicalId == $id) | .observedProperties.Entries[]?.Cidr] | join(" ")')"
+echo "[verify] recorded prefix list order: ${PL_RECORDED}; live order: ${PL_LIVE}"
+if [ "${PL_RECORDED}" = "${PL_LIVE}" ] ||
+  [ "$(tr ' ' '\n' <<<"${PL_RECORDED}" | sort | paste -sd' ' -)" != "10.10.0.0/16 10.20.0.0/16" ]; then
+  echo "[verify] FAIL: premise (#9607): the recorded and live entries are not the same set in two orders"
+  exit 1
+fi
 set +e
 ${CLI} drift "${STACK}" --state-bucket "${STATE_BUCKET}" > "${DRIFT_OUT}" 2>&1
 rc=$?

@@ -20,7 +20,10 @@ import {
 import type { MaskerFn } from '../masked-retry-logger.js';
 import type { ResourceNotFound } from '../../types/resource.js';
 import { IncompleteReadError, RESOURCE_NOT_FOUND } from '../../types/resource.js';
-import { keysMissingFromIncompleteRead } from '../incomplete-cc-read.js';
+import {
+  type IncompleteReadEvidence,
+  keysMissingFromIncompleteRead,
+} from '../incomplete-cc-read.js';
 import { maskCallerIdentity, describeJsonKeys } from './caller-identity.js';
 import { writableAttributeNames } from '../read-only-properties.js';
 import {
@@ -164,7 +167,11 @@ export async function readCcResourceModelOutcome(
   resourceType: string,
   physicalId: string,
   log: IdLogSink = this.logger,
-  options: { retryThrottles?: boolean; reserveMs?: number; refuseIncomplete?: boolean } = {}
+  options: {
+    retryThrottles?: boolean;
+    reserveMs?: number;
+    evidence?: IncompleteReadEvidence | undefined;
+  } = {}
 ): Promise<CcModelReadOutcome> {
   try {
     const send = (abortSignal?: AbortSignal): Promise<GetResourceCommandOutput> => {
@@ -200,8 +207,8 @@ export async function readCcResourceModelOutcome(
       return { failure: 'GetResource returned a model that is not an object', transient: false };
     }
     const model = withCurrentVersionMembers(resourceType, parsed as Record<string, unknown>);
-    if (options.refuseIncomplete === true) {
-      const missing = await keysMissingFromIncompleteRead(resourceType, model);
+    if (options.evidence !== undefined) {
+      const missing = await keysMissingFromIncompleteRead(resourceType, model, options.evidence);
       if (missing.length > 0) {
         return {
           failure: `GetResource returned the identifier without ${missing.join(', ')}, as it does while AWS modifies the resource`,
@@ -415,7 +422,7 @@ export async function readCurrentState(
         baseline: context.previousBaseline ?? context.driftBaseline,
         baselineFromCloudControl: context.ccApiRead,
         properties,
-        explained: [...(context.unreadKeys ?? []), ...(context.readModelOmittedKeys ?? [])],
+        unreadKeys: context.unreadKeys,
       });
       if (missing.length > 0) throw new IncompleteReadError(resourceType, missing);
     }

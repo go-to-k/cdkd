@@ -68,11 +68,6 @@ export function buildReadCurrentStateContext(
         (key): key is string => typeof key === 'string'
       ),
     }),
-    ...(Array.isArray(ownFields['ccReadModelOmittedKeys']) && {
-      readModelOmittedKeys: ownFields['ccReadModelOmittedKeys'].filter(
-        (key): key is string => typeof key === 'string'
-      ),
-    }),
     ...(ownProvenance && { provenance: ownProvenance }),
   };
 }

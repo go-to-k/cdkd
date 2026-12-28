@@ -19,10 +19,12 @@ import {
   getTopLevelWriteOnlyProperties,
   WriteOnlyLookupUnresolvedError,
 } from '../write-only-properties.js';
+import type { IncompleteReadEvidence } from '../incomplete-cc-read.js';
 import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
 const refusedBeforeSendErrors = new WeakSet<object>();
 const liveModels = new WeakMap<object, UpdateLiveModel>();
+const liveReadEvidence = new WeakMap<object, IncompleteReadEvidence>();
 const warnedKeys = new WeakMap<object, Set<string>>();
 
 /**
@@ -100,6 +102,11 @@ export function updateLiveModel(
   };
 }
 
+/** What the record proves AWS returns, for each model read of the update that logs to `log`. */
+export function noteLiveReadEvidence(log: IdLogSink, evidence: IncompleteReadEvidence): void {
+  liveReadEvidence.set(log, evidence);
+}
+
 export function updateLiveModelOf(
   provider: CloudControlProvider,
   ids: { logicalId: string; physicalId: string; resourceType: string },
@@ -109,7 +116,7 @@ export function updateLiveModelOf(
     () =>
       readCcResourceModelOutcome.call(provider, ids.resourceType, ids.physicalId, log, {
         retryThrottles: true,
-        refuseIncomplete: true,
+        evidence: liveReadEvidence.get(log),
       }),
     ids
   );

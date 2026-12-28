@@ -273,6 +273,27 @@ describe('cdkd state refresh-observed', () => {
     vi.clearAllMocks();
   });
 
+  it('replaces a baseline taken while AWS was modifying the resource (go-to-k/cdkd#9606)', async () => {
+    const live = { ReplicationGroupId: 'rg', ReplicationGroupDescription: 'd', Engine: 'redis' };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Cache: {
+          ...makeResource({
+            physicalId: 'rg',
+            resourceType: 'AWS::ElastiCache::ReplicationGroup',
+            properties: { ReplicationGroupDescription: 'd' },
+            observedProperties: { ReplicationGroupId: 'rg' },
+          }),
+          provisionedBy: 'cc-api',
+        },
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({ readCurrentState: vi.fn(async () => live) });
+    await runRefresh(['TestStack']);
+    expect(mockSaveState.mock.calls[0]?.[2].resources['Cache']?.observedProperties).toEqual(live);
+  });
+
   it('refuses when the lock is held (acquireLock resolves false)', async () => {
     mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
     mockGetState.mockResolvedValueOnce(

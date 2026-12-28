@@ -51,11 +51,10 @@ const EXPECTED: Readonly<Record<string, { readonly sites: number; readonly why: 
       'on a save the same snapshot without that object. No leaf arrives from outside the record.',
   },
   'src/cli/commands/state/refresh-observed-stack.ts': {
-    sites: 3,
+    sites: 2,
     why:
       '`cdkd state refresh-observed` — the issue #1926 site, the first of this class; and the ' +
-      'in-memory earlier record `settleUnreadKeysAtCapture` compares with; and the read of ' +
-      '`withoutIncompleteBaseline`, which stores nothing.',
+      'in-memory earlier record `settleUnreadKeysAtCapture` compares with.',
   },
   'src/deployment/secret-redaction/off-template-echo.ts': {
     sites: 7,
@@ -343,7 +342,7 @@ describe('observedProperties write population (issue #2828)', () => {
     // Literal totals on purpose: sums derived from EXPECTED would still pass after rows are
     // deleted.
     const actual = scanPopulation();
-    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(57);
+    expect(Object.values(actual).reduce((a, b) => a + b, 0)).toBe(56);
     expect(Object.keys(EXPECTED)).toHaveLength(33);
   });
 

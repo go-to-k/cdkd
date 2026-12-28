@@ -3,10 +3,9 @@
  * the resource. Such a model must never be compared, recorded or sent back.
  */
 import { getSettledWriteOnlyPropertyPaths } from './write-only-properties.js';
-import { NEVER_READ_PROPERTIES, neverReadKeysMissingFrom } from './never-read-properties.js';
+import { neverReadKeysMissingFrom } from './never-read-properties.js';
 import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
 import { hasOwnKey } from '../utils/own-keys.js';
-import type { ResourceState } from '../types/state.js';
 
 type Bag = Readonly<Record<string, unknown>>;
 
@@ -16,82 +15,79 @@ export interface IncompleteReadEvidence {
   /** Whether Cloud Control made that baseline: another route can return keys this one never does. */
   baselineFromCloudControl?: boolean | undefined;
   properties?: Bag | undefined;
-  /** Keys left out for a known reason: a failed call, or a model proven to omit them. */
-  explained?: Iterable<string> | undefined;
+  /** Keys this very read left out because a call failed. */
+  unreadKeys?: Iterable<string> | undefined;
 }
 
-function holds(bag: Bag | undefined, key: string): boolean {
-  return bag !== undefined && hasOwnKey(bag, key) && bag[key] !== undefined && bag[key] !== null;
+function at(bag: Bag | undefined, key: string): unknown {
+  return bag !== undefined && hasOwnKey(bag, key) ? bag[key] : undefined;
 }
 
-/** AWS can empty a list and a handler then omits it; a required scalar cannot be unset. */
-function holdsScalar(bag: Bag | undefined, key: string): boolean {
-  const value = bag !== undefined && hasOwnKey(bag, key) ? bag[key] : undefined;
-  return (
-    typeof value === 'number' ||
-    typeof value === 'boolean' ||
-    (typeof value === 'string' && value !== '')
-  );
+/** Whether a value holds a leaf outside the write-only `paths` below it. */
+function holdsLeaf(value: unknown, paths: readonly (readonly string[])[]): boolean {
+  if (value === undefined || value === null || value === '') return false;
+  if (paths.some((path) => path.length === 0)) return false;
+  if (typeof value !== 'object') return true;
+  const below = (segment: string): (readonly string[])[] =>
+    paths.filter((path) => path[0] === segment).map((path) => path.slice(1));
+  return Array.isArray(value)
+    ? value.some((item) => holdsLeaf(item, below('*')))
+    : Object.entries(value).some(([key, item]) => holdsLeaf(item, below(key)));
 }
 
 /**
- * The required, readable properties whose absence proves the read incomplete; empty for a whole one.
- * A type whose handler never returns a required key is not misread: its baseline lacks the key too,
- * and its other properties are in the model.
+ * The required, readable properties whose absence proves the read incomplete; empty for a whole
+ * one. Two proofs:
+ * - a baseline Cloud Control made holds the property as a scalar. AWS can empty a list, and a
+ *   handler then omits it, but a required scalar cannot be unset;
+ * - the model holds the identifier alone, so it compares nothing. With a baseline, lists alone
+ *   missing are lists someone emptied.
+ * `ccReadModelOmittedKeys` explains neither: such a read teaches it wrong keys.
  */
 export async function keysMissingFromIncompleteRead(
   resourceType: string,
   model: Bag,
-  evidence: IncompleteReadEvidence = {}
+  evidence: IncompleteReadEvidence
 ): Promise<string[]> {
   const required = TOP_LEVEL_REQUIRED.get(resourceType);
-  if (required === undefined || required.every((key) => holds(model, key))) return [];
+  if (required === undefined || required.every((key) => (at(model, key) ?? null) !== null)) {
+    return [];
+  }
   const { baseline, properties } = evidence;
-  const unreadable = new Set([
-    ...getSettledWriteOnlyPropertyPaths(resourceType).map((path) => path[0]),
-    ...(Object.hasOwn(NEVER_READ_PROPERTIES, resourceType)
-      ? NEVER_READ_PROPERTIES[resourceType]!
-      : []),
+  const writeOnly = getSettledWriteOnlyPropertyPaths(resourceType);
+  const unread = new Set([
     ...neverReadKeysMissingFrom(resourceType, model),
-    ...(evidence.explained ?? []),
+    ...(evidence.unreadKeys ?? []),
   ]);
-  const missing = required.filter((key) => !holds(model, key) && !unreadable.has(key));
+  const readable = (bag: Bag | undefined, key: string): boolean =>
+    !unread.has(key) &&
+    holdsLeaf(
+      at(bag, key),
+      writeOnly.filter((path) => path[0] === key).map((path) => path.slice(1))
+    );
+  const missing = required.filter(
+    (key) =>
+      (at(model, key) ?? null) === null && (readable(baseline, key) || readable(properties, key))
+  );
   if (missing.length === 0) return [];
   if (evidence.baselineFromCloudControl === true) {
-    const recorded = missing.filter((key) => holdsScalar(baseline, key));
+    const recorded = missing.filter(
+      (key) => readable(baseline, key) && typeof at(baseline, key) !== 'object'
+    );
     if (recorded.length > 0) return recorded;
   }
-  if (baseline !== undefined && !missing.some((key) => holds(baseline, key))) return [];
-  if (baseline === undefined && properties !== undefined) {
-    if (!missing.some((key) => holds(properties, key))) return [];
-  }
-  return (await isIdentifierOnly(resourceType, model)) ? missing : [];
-}
-
-async function isIdentifierOnly(resourceType: string, model: Bag): Promise<boolean> {
   const { PRIMARY_IDENTIFIER_SNAPSHOT } =
     await import('./primary-identifier-snapshot.generated.js');
   const pointers = PRIMARY_IDENTIFIER_SNAPSHOT.get(resourceType);
-  if (pointers === undefined) return false;
-  return Object.keys(model).every((key) => pointers.includes(`/properties/${key}`));
-}
-
-/**
- * A record an earlier version gave such a read as its baseline counts as one never captured. Only a
- * later read that returns the missing key proves it: a handler may always answer that little.
- */
-export async function withoutIncompleteBaseline(
-  record: ResourceState,
-  live: Bag
-): Promise<ResourceState> {
-  const { observedProperties, ccUnsetKeysAtCapture: _unset, ...rest } = record;
-  if (observedProperties === undefined || record.provisionedBy !== 'cc-api') return record;
-  const missing = await keysMissingFromIncompleteRead(record.resourceType, observedProperties, {
-    properties: record.properties,
-  });
-  if (!missing.some((key) => holds(live, key))) return record;
-  delete rest.observedMaskedLeaves;
-  delete rest.ccReadModelOmittedKeys;
-  delete rest.unreadKeysAtCapture;
-  return { ...rest, observedCaptureMissed: true };
+  if (pointers === undefined) return [];
+  const beyondIdentifier = (bag: Bag | undefined): string[] =>
+    Object.keys(bag ?? {}).filter((key) => !pointers.includes(`/properties/${key}`));
+  if (beyondIdentifier(model).length > 0) return [];
+  if (baseline === undefined) return missing;
+  const recorded = beyondIdentifier(baseline).length > 0 ? baseline : properties;
+  return beyondIdentifier(recorded).some(
+    (key) => readable(recorded, key) && !Array.isArray(at(recorded, key))
+  )
+    ? missing
+    : [];
 }

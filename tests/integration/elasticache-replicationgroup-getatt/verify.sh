@@ -280,6 +280,10 @@ done
 MODIFYING_MODEL="$(aws cloudcontrol get-resource --type-name AWS::ElastiCache::ReplicationGroup --identifier "${CLUSTER_RG_ID}" \
   --region "${REGION}" --query 'ResourceDescription.Properties' --output text | jq -c 'keys')"
 echo "    Cloud Control returns ${MODIFYING_MODEL} while modifying"
+if ! jq -e 'type == "array" and (index("ReplicationGroupDescription") | not)' <<<"${MODIFYING_MODEL}" >/dev/null; then
+  echo "FAIL: #9606 premise: the read of ${CLUSTER_RG_ID} while modifying is not one without ReplicationGroupDescription" >&2
+  exit 1
+fi
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${DEPLOY_LOG}"
 DRIFT_RC=$?
@@ -313,9 +317,13 @@ if [ "${CLUSTER_SETTLED}" != "available" ]; then
 fi
 set +e
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json > "${DEPLOY_LOG}"
+DRIFT_RC=$?
 set -e
-if [ "$(cluster_row notCompared "${DEPLOY_LOG}")" = "incompleteRead" ]; then
-  echo "FAIL: #9606: ${CLUSTER_RG_ID} is available, but drift still reports an incomplete read" >&2
+# The added replica may be drift (1); any other resource may leave the report partial (2).
+CLUSTER_COMPARED="$(jq -r '[.. | objects | (.clean, .drifted) | arrays | .[] | select(.logicalId == "ClusterRedis")] | length' "${DEPLOY_LOG}")"
+case "${DRIFT_RC}" in 0 | 1 | 2) ;; *) CLUSTER_COMPARED="exit ${DRIFT_RC}" ;; esac
+if [ "${CLUSTER_COMPARED}" != "1" ] || [ "$(cluster_row notCompared "${DEPLOY_LOG}")" = "incompleteRead" ]; then
+  echo "FAIL: #9606: ${CLUSTER_RG_ID} is available, but drift (exit ${DRIFT_RC}) did not compare it (${CLUSTER_COMPARED})" >&2
   cat "${DEPLOY_LOG}" >&2
   exit 1
 fi

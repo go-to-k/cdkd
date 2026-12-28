@@ -60,6 +60,4 @@ export interface ReadCurrentStateContext {
   secretKeys?: Set<string>;
   /** What the capture of `driftBaseline` could not read: the baseline says nothing about it. */
   unreadAtCapture?: readonly string[];
-  /** Keys cdkd's own writes proved the Cloud Control read model omits. */
-  readModelOmittedKeys?: readonly string[];
 }
