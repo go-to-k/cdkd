@@ -516,7 +516,7 @@ CSave(r) ==
   /\ noted' = IF Mode # "none" /\ r \in suspect THEN noted \cup {r} ELSE noted
   /\ jStamp' = IF r \in Same /\ Mode \notin {"none", "noStamp"} THEN jStamp \cup {r} ELSE jStamp
   /\ UNCHANGED <<stamp, sinceAfter, aws, marked, suspect, phase, done, journaled, segment, runs, failedRun,
-                 rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, collided, made>>
+                 rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome, collided, made>>
 
 CRecognise(r) ==
   /\ phase = "cliRun" /\ Mode # "none"
