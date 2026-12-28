@@ -42,7 +42,9 @@
      RecheckHolder    a record of the stack, of any type, that took the copy's
                       physical id keeps it (replay-kept-release.ts
                       `heldElsewhere`, then superseded-resources.ts
-                      `supersededHolderOf` in finish.ts and replay-revert.ts).
+                      `supersededHolderOf` in finish.ts and replay-revert.ts):
+                      the copy stays kept and listed, and the next deploy
+                      drops its entry unsent.
      RecheckInterrupt the interrupt is read before each release, not once at
                       the cleanup's start; a release it stops reports it.
 
@@ -165,9 +167,10 @@ RReleased == IF ConfirmedDelete THEN rGone ELSE ~rListed
 \* What the release reads as "interrupted".
 SeesInterrupt == IF RecheckInterrupt THEN interrupted ELSE cleanupSawInterrupt
 
-CReady == cFate = "kept" /\ ~cMoved /\ (rReadsC => RReleased)
+CReady == cFate = "kept" /\ ~cMoved /\ (rReadsC => RReleased) /\ ~(RecheckHolder /\ cTaken)
 XReady ==
   /\ xFate = "kept"
+  /\ ~(RecheckHolder /\ xTaken)
   /\ rReadsX => RReleased
   /\ FreshCheck => (cReadsX => ~cLive)
 
@@ -179,18 +182,14 @@ StopForInterrupt ==
 
 ReleaseC ==
   /\ phase = "release" /\ CReady /\ ~SeesInterrupt
-  /\ IF RecheckHolder /\ cTaken
-       THEN cFate' = "handed" /\ UNCHANGED cLive
-       ELSE cFate' = "released" /\ cLive' = FALSE
+  /\ cFate' = "released" /\ cLive' = FALSE
   /\ actedAfterInterrupt' = (actedAfterInterrupt \/ interrupted)
   /\ UNCHANGED <<phase, reads, rVars, cMoved, cTaken, xVars, interrupted, cleanupSawInterrupt,
        stoppedForInterrupt, reported>>
 
 ReleaseX ==
   /\ phase = "release" /\ XReady /\ ~SeesInterrupt
-  /\ IF RecheckHolder /\ xTaken
-       THEN xFate' = "handed" /\ xListed' = FALSE /\ UNCHANGED xLive
-       ELSE xFate' = "released" /\ xLive' = FALSE /\ xListed' = FALSE
+  /\ xFate' = "released" /\ xLive' = FALSE /\ xListed' = FALSE
   /\ actedAfterInterrupt' = (actedAfterInterrupt \/ interrupted)
   /\ UNCHANGED <<phase, reads, rVars, cVars, xTaken, interrupted, cleanupSawInterrupt,
        stoppedForInterrupt, reported>>
@@ -239,9 +238,9 @@ TypeOK ==
   /\ rReadsX \in BOOLEAN /\ rReadsC \in BOOLEAN /\ cReadsX \in BOOLEAN
   /\ rLive \in BOOLEAN /\ rListed \in BOOLEAN /\ rGone \in BOOLEAN /\ rTaken \in BOOLEAN
   /\ cLive \in BOOLEAN /\ cMoved \in BOOLEAN /\ cTaken \in BOOLEAN
-  /\ cFate \in {"open", "kept", "deleted", "released", "handed", "deployed"}
+  /\ cFate \in {"open", "kept", "deleted", "released", "deployed"}
   /\ xLive \in BOOLEAN /\ xListed \in BOOLEAN /\ xTaken \in BOOLEAN
-  /\ xFate \in {"open", "kept", "deleted", "released", "handed"}
+  /\ xFate \in {"open", "kept", "deleted", "released"}
   /\ interrupted \in BOOLEAN /\ cleanupSawInterrupt \in BOOLEAN
   /\ actedAfterInterrupt \in BOOLEAN /\ stoppedForInterrupt \in BOOLEAN /\ reported \in BOOLEAN
 
