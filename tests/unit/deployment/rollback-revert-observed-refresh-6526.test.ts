@@ -371,6 +371,27 @@ describe('withRefreshedObservedBaseline (go-to-k/cdkd#6526)', () => {
     expect(out.observedProperties).toEqual({ L: ['b', '***'] });
   });
 
+  it('stores no secret of before a rotation, which the revert did not send (go-to-k/cdkd#9626)', async () => {
+    const reference = '{{resolve:secretsmanager:s:SecretString:pw}}';
+    const forms = [
+      [`app --db ${reference}@h`, 'x'],
+      `app ${reference}@h`,
+      { A: 'plain', B: [{ run: `app ${reference}@h` }] },
+    ];
+    for (const declared of forms) {
+      const live = JSON.parse(JSON.stringify(declared).replaceAll(reference, 'old-password-9626')) as unknown;
+      for (const observed of [declared, undefined]) {
+        const restored = res({ Doc: declared }, { Doc: observed });
+        const out = await withRefreshedObservedBaseline(
+          restored,
+          args(restored, vi.fn().mockResolvedValue({ Doc: live }))
+        );
+        expect(JSON.stringify(out)).not.toContain('old-password-9626');
+        if (observed !== undefined) expect(out.observedProperties?.['Doc']).toEqual(declared);
+      }
+    }
+  });
+
   it('masks and names a secret reference plaintext the readback echoes under a key the template lacks (go-to-k/cdkd#7152)', async () => {
     // A reference inside a list no identity field pairs: the scrub cannot
     // learn the pair, so only the raw readback teaches the value.

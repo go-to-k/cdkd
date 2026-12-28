@@ -15,6 +15,7 @@ import {
   type ScrubGenerationClaims,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { replaceUnheldBaselineSecrets } from '../secret-redaction/redact-state/unheld-secrets.js';
 import { outputMapsEqual } from '../deploy-value-equality.js';
 import {
   KEEP_REFERENCE_PROVENANCE,
@@ -183,7 +184,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
     );
     // NoEcho masking must run before the fingerprints, which read the `***` keys of the scrubbed
     // bag.
-    const noEchoScrubbed = withSecretAttributeKeysDropped(
+    const maskedRecord = withSecretAttributeKeysDropped(
       withOffTemplateEchoesMasked(
         applyNoEchoPersist(
           this.noEchoRun,
@@ -217,6 +218,18 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       secrets,
       template === undefined ? undefined : templateGetAttNamesOf(template, logicalId),
       publicTokens
+    );
+    const noEchoScrubbed = { ...maskedRecord };
+    replaceUnheldBaselineSecrets(
+      noEchoScrubbed,
+      maskedRecord.properties,
+      secrets ?? new Map<string, string>(),
+      {
+        isFreshRead: sameGenerationClaimsOf(healed).observed === 'same-generation',
+        earlier: priorRecordOf(this.secretsRun.priorRecords.get(logicalId), record).find(
+          (prior) => prior.provisionedBy === record.provisionedBy
+        ),
+      }
     );
     resources[logicalId] = withReferenceProvenance(
       withConstructPath(

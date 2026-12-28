@@ -639,7 +639,11 @@ by design.
   `drainObservedCaptures` baseline hits the persist choke point with an empty
   secrets map; they are tracked as issue
   [#2012](https://github.com/go-to-k/cdkd/issues/2012) and the per-row table
-  lives in `src/deployment/secret-redaction/readback-certification.ts`. A value
+  lives in `src/deployment/secret-redaction/readback-certification.ts`. Where
+  the record places a reference and a deploy's or a rollback's read back lacks
+  its secret (the value of before a rotation, or one set outside cdkd), the read
+  is not stored: the earlier `observedProperties` value of that property is
+  kept, else the reference text or `***` stands there. A value
   that is exactly the template's own plain string is stored as written, even
   when a secret's text occurs inside it (the generated username `postgres` in
   `Engine: aurora-postgresql`) or IS it (`Engine: postgres`): nothing was

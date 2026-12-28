@@ -83,6 +83,7 @@ import {
   type PriorSecretRecord,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { replaceUnheldBaselineSecrets } from '../secret-redaction/redact-state/unheld-secrets.js';
 
 export interface ObservedBaselineRefresh {
   provider: ResourceProvider;
@@ -421,6 +422,10 @@ export async function withRefreshedObservedBaseline(
     forwardGenerationsOf(record, refresh)
   );
   const stamped = { ...afterPutBack(refreshed, putBack) };
+  replaceUnheldBaselineSecrets(stamped, restored.properties, refresh.secrets, {
+    isFreshRead: true,
+    ...(inPlace && { earlier: record }),
+  });
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
   settleUnreadKeysAtCapture(stamped, unreadKeys, inPlace ? record : undefined);

@@ -254,6 +254,8 @@ set_secrets() { # usage: set_secrets <pin> <long>
 
 ASSEMBLY="$(mktemp -d)/cdk.out"
 node "${LOCAL_DIST}" synth "${STACK}" --output "${ASSEMBLY}" --region "${REGION}" >/dev/null
+RETAGGED_ASSEMBLY="${ASSEMBLY%/cdk.out}/retagged"
+CDKD_TEST_DOC_TAG=v2 node "${LOCAL_DIST}" synth "${STACK}" --output "${RETAGGED_ASSEMBLY}" --region "${REGION}" >/dev/null
 
 echo "==> [${SECONDS}s] Phase 0: create the secrets outside the stack"
 aws secretsmanager create-secret --name "${RDS_SECRET_PREFIX}-pin" --secret-string "${PIN}" --region "${REGION}" >/dev/null
@@ -373,6 +375,47 @@ set_definitions "${TEXT_BEFORE}" "${FILLED_BEFORE}"
 drift
 assert_eq "Phase 2d drift exit code with the definitions put back" "0" "${DRIFT_RC}"
 
+echo "==> [${SECONDS}s] Phase 2e: after a rotation, a deploy that changes only a tag stores neither value (go-to-k/cdkd#9626)"
+document_tag() {
+  aws ssm list-tags-for-resource --resource-type Document --resource-id "${DOC_NAME}" --region "${REGION}" \
+    --query "TagList[?Key=='cdkd-integ-rds'].Value | [0]" --output text
+}
+observed_command() { observed_document '.mainSteps[0].inputs.runCommand[0]'; }
+tag_deploy() { # usage: tag_deploy <assembly> <tag it sets>; the document keeps its content
+  DEPLOY_OUT="$(node "${LOCAL_DIST}" deploy "${STACK}" --app "$1" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || {
+    echo "FAIL: Phase 2e deploy of tag $2 exited non-zero" >&2
+    exit 1
+  }
+  assert_no_secret "Phase 2e deploy output, tag $2" "${DEPLOY_OUT}"
+  assert_eq "Phase 2e live tag" "$2" "$(document_tag)"
+  assert_eq "Phase 2e physicalId of Doc" "${DOC_NAME}" "$(physical_id Doc)"
+  assert_eq "Phase 2e version of Doc" "${VERSION_BEFORE}" "$(latest_document_version)"
+  assert_holds "Phase 2e live content of Doc (the pin of before the rotation)" "$(document_content)" "x-${PIN}-y"
+  assert_no_secret "Phase 2e state.json, tag $2" "$(state_json)"
+  # Compared, not printed: a wrong value may be a secret.
+  if [ "$(observed_command)" != "${COMMAND_BEFORE}" ]; then
+    echo "FAIL: Phase 2e the observed command of Doc is not the reference stored before" >&2
+    exit 1
+  fi
+}
+latest_document_version() {
+  aws ssm describe-document --name "${DOC_NAME}" --region "${REGION}" --query Document.LatestVersion --output text
+}
+COMMAND_BEFORE="$(observed_command)"
+case "${COMMAND_BEFORE}" in
+  'echo x-{{resolve:secretsmanager:'*'}}-y') : ;;
+  *) echo "FAIL: Phase 2e the observed command of Doc is not spelled as its reference" >&2; exit 1 ;;
+esac
+VERSION_BEFORE="$(latest_document_version)"
+assert_eq "Phase 2e live tag before" "v1" "$(document_tag)"
+set_secrets "${NEW_PIN}" "cdkdinteg-${NEW_PIECE}"
+tag_deploy "${RETAGGED_ASSEMBLY}" v2
+set_secrets "${PIN}" "${LONG}"
+tag_deploy "${ASSEMBLY}" v1
+assert_no_version_holds_a_secret "Phase 2e"
+drift
+assert_eq "Phase 2e drift exit code with the secrets put back" "0" "${DRIFT_RC}"
+
 echo "==> [${SECONDS}s] Phase 3: after a rotation drift shows neither the old nor the new value"
 set_secrets "${NEW_PIN}" "cdkdinteg-${NEW_PIECE}"
 assert_drift "Phase 3" 1
@@ -446,4 +489,4 @@ done
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "rendered-definition-secrets state teardown"
 
-echo "[verify] PASS — a secret in a rendered definition reaches neither state nor the drift report, and scrub removes one an older cdkd saved (${SECONDS}s) (issues #9221, #9237)"
+echo "[verify] PASS — a secret in a rendered definition reaches neither state nor the drift report, also after a rotation and a tag-only deploy, and scrub removes one an older cdkd saved (${SECONDS}s) (issues #9221, #9237, #9626)"
