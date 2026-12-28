@@ -214,7 +214,7 @@ const ROWS: Row[] = [
     make: () => new EventBridgeRuleProvider(),
     id: `arn:aws:events:us-east-1:${ACCOUNT}:rule/my-bus/my-rule`,
     command: DescribeRuleCommand,
-    input: { Name: 'my-rule', EventBusName: 'my-bus' },
+    input: { Name: 'my-rule', EventBusName: `arn:aws:events:us-east-1:${ACCOUNT}:event-bus/my-bus` },
     found: { Arn: `arn:aws:events:us-east-1:${ACCOUNT}:rule/my-bus/my-rule` },
     other: { Arn: `arn:aws:events:us-east-1:${ACCOUNT}:rule/my-rule` },
     malformed: ['my-rule', `arn:aws:events:us-east-1:${ACCOUNT}:event-bus/my-bus`],
@@ -316,13 +316,16 @@ describe('readResourceAbsence id forms (go-to-k/cdkd#7977)', () => {
     });
   });
 
-  it('Rule on the default bus sends no EventBusName', async () => {
+  it('Rule on the default bus names that bus by its ARN', async () => {
     mockSend.mockRejectedValueOnce(awsError('ResourceNotFoundException'));
     const id = `arn:aws:events:us-east-1:${ACCOUNT}:rule/my-rule`;
     await expect(
       new EventBridgeRuleProvider().readResourceAbsence(id, 'AWS::Events::Rule', CTX)
     ).resolves.toBe(true);
-    expect((mockSend.mock.calls[0]![0] as { input: unknown }).input).toEqual({ Name: 'my-rule' });
+    expect((mockSend.mock.calls[0]![0] as { input: unknown }).input).toEqual({
+      Name: 'my-rule',
+      EventBusName: `arn:aws:events:us-east-1:${ACCOUNT}:event-bus/default`,
+    });
   });
 
   it('Rule on a partner bus keeps the slashed bus name', async () => {
@@ -333,7 +336,7 @@ describe('readResourceAbsence id forms (go-to-k/cdkd#7977)', () => {
     ).resolves.toBe(true);
     expect((mockSend.mock.calls[0]![0] as { input: unknown }).input).toEqual({
       Name: 'my-rule',
-      EventBusName: 'aws.partner/acme/bus',
+      EventBusName: `arn:aws:events:us-east-1:${ACCOUNT}:event-bus/aws.partner/acme/bus`,
     });
   });
 });

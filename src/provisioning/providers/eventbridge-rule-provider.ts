@@ -507,17 +507,9 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     return parts[parts.length - 1] ?? arn;
   }
 
+  /** Sends the bus as an ARN: the rule's ARN names the account that owns the bus. */
   busParamFromArn(arn: string): { EventBusName?: string } {
-    const eventBusName = this.extractBusNameFromArn(arn);
-    return eventBusName && eventBusName !== 'default' ? { EventBusName: eventBusName } : {};
-  }
-
-  private extractBusNameFromArn(arn: string): string | undefined {
-    if (!arn.startsWith('arn:')) return undefined;
-    const parts = arn.split('/');
-    // Partner-bus names contain slashes and rule names cannot: the bus is every segment between
-    // the first and last.
-    if (parts.length >= 3) return parts.slice(1, -1).join('/');
-    return 'default';
+    const [, bus, name] = /^(arn:[^:]*:events:[^:]*:[^:]*):rule\/(?:(.+)\/)?[^/]+$/.exec(arn) ?? [];
+    return bus ? { EventBusName: `${bus}:event-bus/${name ?? 'default'}` } : {};
   }
 }
