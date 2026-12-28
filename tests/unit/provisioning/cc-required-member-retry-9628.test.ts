@@ -20,12 +20,13 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => child };
 });
 
+import { withRetry } from '../../../src/deployment/retry.js';
 import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
 import { SECRET_MASK } from '../../../src/deployment/secret-redaction/pairs.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { clearRemovableMembersCache } from '../../../src/provisioning/cc-model-validation-empty-key-retry.js';
 import {
-  topLevelKeysMissingAMember,
+  pathsMissingAMember,
   withDeclaredProperties,
 } from '../../../src/provisioning/cc-required-member-retry.js';
 import { clearCreateOnlyPropertiesCache } from '../../../src/provisioning/create-only-properties.js';
@@ -190,12 +191,24 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
     ['knows no template', undefined],
     ['has a baseline the template does not match', bag('a', [entry('Name', 'Other'), ...DECLARED.slice(1)])],
     ['holds only a mask of the value', bag('a', [entry('Name', SECRET_MASK), ...DECLARED.slice(1)])],
+    ['lacks an entry the baseline holds', bag('a', DECLARED.slice(0, 2))],
+    ['declares none of the entries the baseline holds', bag('a', [])],
   ])('a revert that %s keeps the refusal', async (_why, declaredBag) => {
     live['Description'] = 'by hand';
     await expect(
       update(bag('a', readBack(DECLARED)), bag('by hand', readBack(DECLARED)), revertContext(declaredBag))
     ).rejects.toThrow('required key [Value] not found');
     expect(sentPatches()).toHaveLength(1);
+    expect(live).toEqual({ ...bag('by hand', readBack(DECLARED)), Id: 'act-1' });
+  });
+
+  it('a revert does not undo what changed in the definition after the drift read', async () => {
+    const changed = readBack([DECLARED[0]!, entry('Version', '2'), DECLARED[2]!]);
+    live = { ...bag('by hand', changed), Id: 'act-1' };
+    await expect(
+      update(bag('a', readBack(DECLARED)), bag('by hand', readBack(DECLARED)), revertContext(bag('a')))
+    ).rejects.toThrow('required key [Value] not found');
+    expect(live['Definition']).toEqual(changed);
   });
 
   it('a revert that loses a recorded entry fails, naming the property', async () => {
@@ -217,6 +230,24 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
     const failure = await update(bag('b'), bag('a')).catch((e: Error) => e);
     expect((failure as Error).message).toMatch(/second answer[\s\S]*required key \[Value\] not found/);
     expect(sentPatches()).toHaveLength(2);
+  });
+
+  it.each([
+    ['a throttle', { name: 'ThrottlingException' }, 'Rate exceeded'],
+    ['a server error', { name: 'ServiceUnavailable', $metadata: { httpStatusCode: 503 } }, 'try later'],
+  ])('%s on the re-send is retried like any other', async (_what, shape, message) => {
+    const answer = mockCloudControlSend.getMockImplementation()!;
+    let failed = false;
+    mockCloudControlSend.mockImplementation((cmd: unknown) => {
+      if (commandName(cmd) === 'UpdateResourceCommand' && sentPatches().length === 2 && !failed) {
+        failed = true;
+        return Promise.reject(Object.assign(new Error(message), shape));
+      }
+      return answer(cmd);
+    });
+    await withRetry(() => update(bag('b'), bag('a')), 'Act', { initialDelayMs: 1, maxDelayMs: 1 });
+    expect(failed).toBe(true);
+    expect(live['Description']).toBe('b');
   });
 
   it('logs the property name and never its value', async () => {
@@ -246,22 +277,22 @@ describe('a service action whose read model lacks a required Value (go-to-k/cdkd
   });
 });
 
-describe('topLevelKeysMissingAMember', () => {
+describe('pathsMissingAMember', () => {
   const refused = (body: string, extra: object = {}): Error =>
     Object.assign(new Error(`Model validation failed (${body})`), { name: 'ValidationException', ...extra });
-  it.each<[string, string, string[]]>([
-    ['a list entry', '#/A/2: required key [V] not found', ['A']],
-    ['the property itself', '#/A: required key [V] not found', ['A']],
-    ['nested lists', '#/A/0/B/11/C: required key [V] not found', ['A']],
-    ['two properties', '#/A/2: required key [V] not found\n#/B: required key [W] not found', ['A', 'B']],
-    ['a tally line', '#: 2 schema violations found\n#/A/0: required key [V] not found\n#/A/1: required key [V] not found', ['A']],
-    ['another violation under it', '#/A/0: required key [V] not found\n#/A/0/K: expected minLength: 1, actual: 0', ['A']],
+  it.each<[string, string, string[][]]>([
+    ['a list entry', '#/A/2: required key [V] not found', [['A', '2']]],
+    ['the property itself', '#/A: required key [V] not found', [['A']]],
+    ['nested lists', '#/A/0/B/11/C: required key [V] not found', [['A', '0', 'B', '11', 'C']]],
+    ['two properties', '#/A/2: required key [V] not found\n#/B: required key [W] not found', [['A', '2'], ['B']]],
+    ['a tally line', '#: 2 schema violations found\n#/A/0: required key [V] not found\n#/A/1: required key [V] not found', [['A', '0'], ['A', '1']]],
+    ['another violation under it', '#/A/0: required key [V] not found\n#/A/0/K: expected minLength: 1, actual: 0', [['A', '0']]],
     ['a violation elsewhere', '#/A/0: required key [V] not found\n#/B: expected minItems: 1', []],
     ['a missing top-level key', '#: required key [V] not found', []],
     ['a missing top-level key beside it', '#: required key [V] not found\n#/A/0: required key [W] not found', []],
     ['another constraint', '#/A/0/K: expected minLength: 1, actual: 0', []],
-  ])('%s', (_what, body, keys) => {
-    expect(topLevelKeysMissingAMember(refused(body))).toEqual(keys);
+  ])('%s', (_what, body, at) => {
+    expect(pathsMissingAMember(refused(body))).toEqual(at);
   });
 
   it('reads a failed operation, not an interrupted wait or another code', () => {
@@ -271,10 +302,10 @@ describe('topLevelKeysMissingAMember', () => {
       ccOperation: 'UPDATE',
       ccErrorCode: 'InvalidRequest',
     });
-    expect(topLevelKeysMissingAMember(failed)).toEqual(['A']);
-    expect(topLevelKeysMissingAMember(refused(body, { name: 'InterruptedWaitError' }))).toEqual([]);
-    expect(topLevelKeysMissingAMember(refused(body, { ccErrorCode: 'Throttling' }))).toEqual([]);
-    expect(topLevelKeysMissingAMember(undefined)).toEqual([]);
+    expect(pathsMissingAMember(failed)).toEqual([['A', '2']]);
+    expect(pathsMissingAMember(refused(body, { name: 'InterruptedWaitError' }))).toEqual([]);
+    expect(pathsMissingAMember(refused(body, { ccErrorCode: 'Throttling' }))).toEqual([]);
+    expect(pathsMissingAMember(undefined)).toEqual([]);
   });
 });
 
@@ -302,6 +333,10 @@ describe('withDeclaredProperties', () => {
   });
 
   it('declines unless every named property can be written', () => {
+    const reference = { ...declared, B: '{{resolve:ssm-secure:/p}}' };
+    expect(
+      withDeclaredProperties(['B'], { patch: [touch], declared: reference, live: { ...live, B: 'x' } })
+    ).toBeUndefined();
     const both = { ...declared, B: SECRET_MASK };
     const input = { patch: [touch], declared: both, live: { ...live, B: 'x' } };
     expect(withDeclaredProperties(['A', 'B'], input)).toBeUndefined();

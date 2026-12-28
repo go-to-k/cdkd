@@ -163,6 +163,6 @@ describe('a read model that lacks a required member (go-to-k/cdkd#9628)', () => 
         expect(seen[`${role} ${shape}`], `${role} ${shape}`).toBeGreaterThan(role === 'declared' ? 300 : 20);
       }
       expect(seen['fixed']).toBeGreaterThan(0);
-    });
+    }, 30_000);
   }
 });

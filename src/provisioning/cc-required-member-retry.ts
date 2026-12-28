@@ -21,7 +21,7 @@ import {
   valueAtIndexed,
   type Json,
 } from './cc-patch-model.js';
-import { refusalText } from './cc-up-front-removal-fallback.js';
+import { isSettledContentRefusal, refusalText } from './cc-up-front-removal-fallback.js';
 import { immutablePathsBeyondSchema } from './cc-update-immutable-paths.js';
 import { ccUpdateRefusedRows } from './cc-update-refused-members.js';
 import { stringifyJsonProperties, stripNullValues } from './cloud-control/shared.js';
@@ -31,23 +31,44 @@ import { getReadOnlyPropertyPaths } from './read-only-properties.js';
 import { isWriteOnlyKeyRefusedOnUpdate } from './write-only-refused-on-update.js';
 
 const VIOLATIONS = /^Model validation failed \(([\s\S]*)\)/;
-const VIOLATION = /^#\/([A-Za-z0-9_]+)(?:\/.*?)?: (.+)$/;
+const VIOLATION = /^#(\/[A-Za-z0-9_]+(?:\/.*?)?): (.+)$/;
 const TALLY = /^#(?:\/\S*)?: \d+ schema violations found$/;
 const MISSING_MEMBER = /^required key \[[^\]]+\] not found/;
 
 /**
- * The top-level properties the refusal finds a required member missing under. None when it also
- * names a violation elsewhere: a re-send would be refused over that one.
+ * Where the refusal finds a required member missing, as paths from the resource's properties. None
+ * when it also names a violation elsewhere: a re-send would be refused over that one.
  */
-export function topLevelKeysMissingAMember(error: unknown): string[] {
+export function pathsMissingAMember(error: unknown): string[][] {
   if (!isContentRefusalCode((error as { ccErrorCode?: unknown } | null)?.ccErrorCode)) return [];
   const body = VIOLATIONS.exec(refusalText(error)?.split('\ncdkd:')[0] ?? '')?.[1];
-  const lines = (body ?? '').split('\n').map((line) => line.trim());
-  const found = lines
+  const found = (body ?? '')
+    .split('\n')
+    .map((line) => line.trim())
     .filter((line) => line !== '' && !TALLY.test(line))
-    .map((line) => VIOLATION.exec(line));
-  const missing = new Set(found.flatMap((m) => (m && MISSING_MEMBER.test(m[2]!) ? [m[1]!] : [])));
-  return found.every((m) => m !== null && missing.has(m[1]!)) ? [...missing] : [];
+    .map((line) => {
+      const match = VIOLATION.exec(line);
+      const path = match && parsePointer(match[1]!);
+      return path ? { path, missing: MISSING_MEMBER.test(match[2]!) } : undefined;
+    });
+  const missing = found.flatMap((at) => (at?.missing ? [at.path] : []));
+  const keys = new Set(missing.map((path) => path[0]));
+  return found.every((at) => at !== undefined && keys.has(at.path[0])) ? missing : [];
+}
+
+/** `value` without the list entries and members at `paths`, which AWS refused as incomplete. */
+function withoutPaths(value: unknown, paths: ReadonlyArray<readonly string[]>): unknown {
+  const below = (key: string): ReadonlyArray<readonly string[]> =>
+    paths.filter((path) => path[0] === key).map((path) => path.slice(1));
+  const kept = (entries: Array<[string, unknown]>): Array<[string, unknown]> =>
+    entries
+      .filter(([key]) => !below(key).some((path) => path.length === 0))
+      .map(([key, member]) => [key, withoutPaths(member, below(key))]);
+  if (paths.length === 0) return value;
+  if (Array.isArray(value)) {
+    return kept((value as unknown[]).map((e, i) => [String(i), e])).map(([, e]) => e);
+  }
+  return isPlainObject(value) ? Object.fromEntries(kept(Object.entries(value))) : value;
 }
 
 /** Whether `held` has every declared member, whatever the order of a list and a scalar's spelling. */
@@ -72,7 +93,8 @@ function covers(held: unknown, declared: unknown): boolean {
 
 /**
  * The patch with each of `keys` written whole as the template declares it, or undefined when that
- * is not possible for all of them. `baseline` is the read-back a drift revert puts back.
+ * is not possible for all of them. `baseline` is the read-back a drift revert puts back, which
+ * the re-send must not lose: beside the template's value it may hold only what AWS `refused`.
  */
 export function withDeclaredProperties(
   keys: readonly string[],
@@ -81,9 +103,10 @@ export function withDeclaredProperties(
     readonly declared: Json;
     readonly live: Json | undefined;
     readonly baseline?: Json | undefined;
+    readonly refused?: ReadonlyArray<readonly string[]>;
   }
 ): JsonPatchOp[] | undefined {
-  const { declared, live, baseline } = input;
+  const { declared, live, baseline, refused = [] } = input;
   const sent = live && appliedModel(live, input.patch);
   if (live === undefined || sent === undefined || keys.length === 0) return undefined;
   let patch = [...input.patch];
@@ -92,7 +115,14 @@ export function withDeclaredProperties(
     if (mentionsMask(declared[key]) || valueMentionsDynamicReference(declared[key])) {
       return undefined;
     }
-    if (baseline !== undefined && !covers(baseline[key], declared[key])) return undefined;
+    if (baseline !== undefined) {
+      const at = refused.filter((path) => path[0] === key).map((path) => path.slice(1));
+      const rest = withoutPaths(
+        sent[key],
+        at.filter((path) => path.length > 0)
+      );
+      if (!covers(baseline[key], declared[key]) || !covers(declared[key], rest)) return undefined;
+    }
     const on = patch.filter((op) => parsePointer(op.path)?.[0] === key);
     const below = on.filter((op) => parsePointer(op.path)!.length > 1);
     if (below.length < on.length) {
@@ -146,7 +176,8 @@ export async function sendWithDeclaredProperties<T>(
 ): Promise<T> {
   const { resourceType } = args;
   const revert = args.desiredIsReadBack === true;
-  const keys = topLevelKeysMissingAMember(last);
+  const refused = pathsMissingAMember(last);
+  const keys = [...new Set(refused.map((path) => path[0]!))];
   const source = revert ? args.declaredBag : args.desired;
   if (resourceType === undefined || source === undefined || keys.length === 0) throw last;
   if (keys.some((key) => !Object.hasOwn(source, key) || neverResent(resourceType, key))) throw last;
@@ -169,7 +200,7 @@ export async function sendWithDeclaredProperties<T>(
   const fixed = [...createOnly, ...readOnly].filter((path) => path.length === 1);
   if (fixed.some((path) => keys.includes(path[0]!))) throw last;
   const baseline = revert ? args.desired : undefined;
-  const replaced = withDeclaredProperties(keys, { patch, declared, live, baseline });
+  const replaced = withDeclaredProperties(keys, { patch, declared, live, baseline, refused });
   if (replaced === undefined) throw last;
   const own = replaced.slice(-keys.length);
   const gaps = [
@@ -186,7 +217,8 @@ export async function sendWithDeclaredProperties<T>(
   try {
     result = await args.send(retry);
   } catch (retryError) {
-    if (retryError === last) throw last;
+    // The engine classifies an error by its text: a transient answer keeps its own.
+    if (retryError === last || !isSettledContentRefusal(retryError)) throw retryError;
     try {
       (retryError as { message: string }).message +=
         `\ncdkd: this was a re-send with the template's ${shown(keys)} (go-to-k/cdkd#9628); ` +
@@ -200,7 +232,7 @@ export async function sendWithDeclaredProperties<T>(
   return result;
 }
 
-/** The template can lack a member the baseline holds, so prove the re-send moved none. */
+/** AWS can still drop or change what it was sent, so prove the baseline is there. */
 async function requireBaselineHeld(
   keys: readonly string[],
   before: Json,
