@@ -4942,6 +4942,7 @@
     "--detach",
     "--detector-id",
     "--detector-version-id",
+    "--device-configuration",
     "--device-ids",
     "--dhcp-options-id",
     "--dhcp-options-ids",

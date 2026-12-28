@@ -399,23 +399,18 @@ export async function update(
       ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
     };
 
-    const sendOnce = (params: UpdateUserPoolCommandInput): Promise<void> =>
-      sendUserPoolUpdate.call(this, params);
-    const sendUpdate = (params: UpdateUserPoolCommandInput): Promise<void> =>
-      stateBorneDesired
-        ? sendWithOnePasswordValidity(params, previousProperties, sendOnce)
-        : sendOnce(params);
+    const replacedByRevert = stateBorneDesired ? previousProperties : undefined;
 
     if (mfaFirstPrior) {
       await this.applyMfaConfig(physicalId, properties, mfaConfiguration, mfaOptions);
       try {
-        await sendUpdate(updateParams);
+        await sendUserPoolUpdate.call(this, updateParams, replacedByRevert);
       } catch (updateError) {
         await this.restoreMfaConfig(physicalId, mfaFirstPrior);
         throw updateError;
       }
     } else {
-      await sendUpdate(updateParams);
+      await sendUserPoolUpdate.call(this, updateParams, replacedByRevert);
     }
 
     await this.reconcileSchemaCustomAttributes(physicalId, schemaPlan.addedCustom);
@@ -495,8 +490,15 @@ export async function update(
 
 async function sendUserPoolUpdate(
   this: CognitoUserPoolProvider,
-  params: UpdateUserPoolCommandInput
+  params: UpdateUserPoolCommandInput,
+  replacedByRevert?: Record<string, unknown>
 ): Promise<void> {
+  if (replacedByRevert) {
+    await sendWithOnePasswordValidity(params, replacedByRevert, (one) =>
+      sendUserPoolUpdate.call(this, one)
+    );
+    return;
+  }
   await sendWithSystemTags(
     async (system) => {
       const UserPoolTags = { ...params.UserPoolTags, ...Object.fromEntries(system) };
