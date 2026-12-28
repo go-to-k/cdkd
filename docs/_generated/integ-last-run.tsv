@@ -61,8 +61,8 @@ budgets-action	2026-11-29T12:46:55Z	PASS	63	verify.sh	rc ok, orph clean; #7208 f
 cache-streaming	2026-12-01T04:36:05Z	FAIL	1033	verify.sh	baseline slow-log delivery 'error' (AWS internal error, reproduced with a raw-CLI log group; not cdkd); orph clean
 cc-abandoned-create-resume	2026-12-22T11:03:00Z	PASS	596	verify.sh	#8872 5b73b5517 rc ok, orph clean, us-east-1, step G ok
 cc-aoss-index-refresh-interval	2026-12-23T05:08:24Z	PASS	315	verify.sh	PR 8978 at 7e151573; rc ok, orph clean; own bucket
-cc-api-fallback	2026-12-28T03:11:22Z	PASS	317	verify.sh	rc ok, orph clean
-cc-api-fallback-transitions	2026-12-28T03:12:48Z	PASS	86	verify.sh	rc ok, orph clean
+cc-api-fallback	2026-12-28T12:46:46Z	PASS	339	verify.sh	PR #9597: rc ok, orph clean
+cc-api-fallback-transitions	2026-12-28T12:49:09Z	PASS	142	verify.sh	PR #9597: rc ok, orph clean
 cc-api-lookup	2026-11-29T12:53:30Z	PASS	62	verify.sh	rc ok, orph clean; #7208 full sweep
 cc-capacity-reservation-end-date	2026-12-20T14:59:54Z	PASS	85	verify.sh	rc ok, orph clean (batch11 #8741)
 cc-cleared-sibling-resend	2026-12-13T07:04:02Z	PASS	105	verify.sh	final sha 2e32e6b rc 0 orph clean
@@ -130,7 +130,7 @@ cc-update-read-back-defaults	2026-12-20T06:46:17Z	PASS	1888	verify.sh	rc ok, orp
 cc-write-only-create-only	2026-12-15T13:42:43Z	PASS	175	verify.sh	862a2ecf9 rc ok, orph clean
 cc-write-only-kept-beside	2026-12-26T05:47:04Z	PASS	471	verify.sh	us-east-1, PR #9376; rc ok, orph clean
 cc-write-only-reapplied-inputs	2026-12-15T18:33:08Z	PASS	181	verify.sh	rc ok, orph clean, us-east-1, CA 1 to 2
-cc-write-only-secret-version	2026-12-20T18:06:49Z	PASS	4900	verify.sh	phases 1-10 ok (#8743 WOS_DROP_ADMIN keeps cdkdadmin); destroy clean, 0 orphans
+cc-write-only-secret-version	2026-12-28T13:29:12Z	PASS	4691	verify.sh	PR #9597: rc ok, orph clean
 cdk-cross-account-lookup-role	2026-11-29T19:17:25Z	PASS	155	verify.sh	rc ok, dedicated STATE_BUCKET, orph clean (#7308)
 cfn-managed-dependency	2026-12-24T22:08:19Z	PASS	551	verify.sh	PR 9192 at db805a2937: rc ok, orph clean
 ci-cd	2026-12-28T03:39:50Z	PASS	180	verify.sh	rc ok, orph clean
@@ -303,8 +303,8 @@ ecs-taskdef-tags-launch-type	2026-12-03T10:42:06Z	PASS	171	verify.sh	rc ok, dest
 efs-immutable-replacement	2026-12-24T16:27:38Z	PASS	95	verify.sh	PR #9168; rc ok, orph clean
 efs-lambda	2026-12-24T19:58:27Z	PASS	563	verify.sh	rc ok, orph clean; #9193 pre-delete VPC detach accepted
 efs-replication	2026-12-17T17:32:44Z	PASS	1603	verify.sh	rc ok, orph clean, e95918b49
-efs-standalone	2026-12-25T21:04:22Z	PASS	847	verify.sh	us-east-1, PR 9347 pre-rebase 8ab5aabc6; rc=0 bucket=shared, orph clean
-eks-service-omissions	2026-12-22T10:57:38Z	PASS	1092	verify.sh	us-east-1: rc 0, incl. node group Version upgrade and removal arm; destroy 10 deleted, 0 errors, 0 orphans
+efs-standalone	2026-12-28T12:41:06Z	PASS	953	verify.sh	PR #9597: rc ok, orph clean
+eks-service-omissions	2026-12-28T13:46:45Z	PASS	1649	verify.sh	PR #9597: rc ok, orph clean
 elastic-beanstalk-environment-stack-failure	2026-12-12T14:37:18Z	PASS	586	verify.sh	final sha f6e01ae48 rc 0 orph clean
 elasticache-replicationgroup-getatt	2026-12-20T20:00:30Z	PASS	1424	verify.sh	rc ok, orph clean; Step 2a4 unsettled NumNodeGroups heals (#8750)
 elasticache-snapshot-arns	2026-12-23T03:22:39Z	PASS	1518	verify.sh	rc ok, orph clean; Lambda VPC ENI release 19 min; main at cb443022c; own bucket
@@ -400,7 +400,7 @@ import-deployed-parameter-secret	2026-12-26T18:27:06Z	PASS	426	verify.sh	us-east
 import-heal-prefix-record	2026-11-29T11:41:36Z	PASS	152	verify.sh	rc ok, orph clean; #7208 full sweep
 import-lambda-url-attributes	2026-11-29T12:39:25Z	PASS	110	verify.sh	rc ok, orph clean; #7208 full sweep
 import-migrate-appsync	2026-11-29T12:33:36Z	PASS	113	verify.sh	rc ok, orph clean; #7208 full sweep
-import-migrate-cfn-drift	2026-12-28T08:35:24Z	PASS	792	verify.sh	PR #9577; rc ok, orph clean
+import-migrate-cfn-drift	2026-12-28T12:25:12Z	PASS	860	verify.sh	PR #9597: rc ok, orph clean
 import-migrate-cross-stack-protect	2026-12-25T10:47:49Z	PASS	1634	verify.sh	rc ok, orph clean; pairs D/E/F
 import-migrate-custom-resource-stackid	2026-12-01T06:52:22Z	PASS	200	verify.sh	#7478 PR #7485 at 2b7a87916 (adds the plain-import arm); own state bucket; rc ok, orph clean
 import-migrate-pending-change	2026-12-15T22:15:58Z	PASS	160	verify.sh	rc ok, orph clean; role and policy identity preserved
@@ -603,7 +603,7 @@ recreate-renamed-logs-delivery	2026-11-29T12:40:23Z	PASS	102	verify.sh	rc ok, or
 recreate-sdk-generated-name-readers	2026-12-24T12:09:00Z	PASS	150	verify.sh	rc ok, orph clean
 recreate-sns-topic-subscriptions	2026-12-22T20:45:40Z	PASS	182	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 recreate-target-readers	2026-11-29T12:53:11Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
-recreate-via-cc-api	2026-12-28T03:15:25Z	PASS	157	verify.sh	rc ok, orph clean
+recreate-via-cc-api	2026-12-28T12:52:21Z	PASS	191	verify.sh	PR #9597: rc ok, orph clean
 recreate-via-sdk-provider	2026-12-03T18:42:01Z	PASS	120	verify.sh	#7659 a4d70ecf0 rc ok, orph clean
 redacted-delete-address	2026-11-29T12:50:13Z	PASS	93	verify.sh	rc ok, orph clean; #7208 full sweep
 redshift-cluster-getatt	2026-12-23T16:51:30Z	PASS	863	verify.sh	PR 9012

@@ -97,6 +97,17 @@ export class EfsStandaloneStack extends cdk.Stack {
     cdk.Tags.of(ap).add('cdkd-ap-retag', apRetag ? 'v2' : 'v1');
     if (!apRetag) cdk.Tags.of(ap).add('cdkd-ap-drop', 'x');
 
+    // EFS takes ARCHIVE only with elastic throughput, so the removal has an order.
+    const archive = new efs.CfnFileSystem(this, 'ArchiveFs', {
+      throughputMode: removal ? 'bursting' : 'elastic',
+      lifecyclePolicies: [
+        { transitionToIa: 'AFTER_30_DAYS' },
+        ...(removal ? [] : [{ transitionToArchive: 'AFTER_90_DAYS' }]),
+      ],
+    });
+    archive.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+    new cdk.CfnOutput(this, 'ArchiveFileSystemId', { value: archive.ref });
+
     new cdk.CfnOutput(this, 'FileSystemId', {
       value: fs.fileSystemId,
       description: 'EFS FileSystem ID',
