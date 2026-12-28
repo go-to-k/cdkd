@@ -217,8 +217,9 @@ describe('a destroy waits out throttled deletes (go-to-k/cdkd#9576)', () => {
     const send = vi.fn(async () => {
       throw named('ThrottlingException', 'Rate exceeded');
     });
-    const { result, elapsedMs } = await destroy(1, send, { timeoutMs: 60_000 });
+    const { result, elapsedMs, saveState } = await destroy(1, send, { timeoutMs: 60_000 });
     expect(result.errorCount).toBe(1);
+    expect(JSON.stringify(saveState.mock.calls.at(-1))).not.toContain('destroyUnsettled');
     expect(elapsedMs).toBeLessThanOrEqual(62_000);
   });
 
@@ -276,12 +277,13 @@ describe('a destroy waits out throttled deletes (go-to-k/cdkd#9576)', () => {
       const error =
         Date.now() - startedAt < 40_000
           ? named('ThrottlingException', 'Rate exceeded')
-          : named('DependencyViolation', 'DependencyViolation: resource sg-1 has a dependent object');
+          : named('DependencyViolation', 'DependencyViolation: has a dependent object (key not found)');
       answers.push(isTerminalDeleteFailure(error));
       throw error;
     });
     const startedAt = Date.now();
-    await destroy(1, send, { removeProtection: true, interruptAtMs: 40_000 });
+    const { result } = await destroy(1, send, { removeProtection: true, interruptAtMs: 40_000 });
+    expect(result.deletedCount).toBe(0);
     expect(answers.slice(0, -1).every((final) => !final)).toBe(true);
     expect(answers.at(-1)).toBe(true);
     expect(Date.now() - startedAt).toBeLessThan(65_000);

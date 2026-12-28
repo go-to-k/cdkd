@@ -248,8 +248,8 @@ export async function deleteStackResource(
   deleteProgress.inFlight.add(logicalId);
   renderer.addTask(logicalId, baseLabel);
   const resourceStartedAt = Date.now();
-  // A throttled delete was refused: it is neither already gone nor still running in AWS.
-  let endedThrottled = false;
+  // Such a delete is neither already gone nor still running in AWS.
+  let refusedInAws = false;
   const childSlot: NestedChildUnaddressedSlot = {};
   const noteHeldChild = (target: string): void => {
     if (childSlot.last?.holdsBlocked === true) {
@@ -446,11 +446,11 @@ export async function deleteStackResource(
             const owed = sent.asked() && ctx.removeProtection === true;
             const verdict = sent.judge(retryError);
             if (verdict.final) {
-              endedThrottled = verdict.throttled;
+              refusedInAws = verdict.stillThere;
               if (verdict.outOfTime) {
                 // Mark not-gone: a deadline stop must never read as "already deleted", whatever
                 // the message names.
-                lastDeleteError = markNotGone(retryError);
+                if (!verdict.stillThere) lastDeleteError = markNotGone(retryError);
                 logger.warn(
                   safeMsg`  ${logicalId}: not retrying its delete - the next attempt would start after its --resource-timeout`
                 );
@@ -467,8 +467,9 @@ export async function deleteStackResource(
               await sleepUntil(verdict.endMs);
             }
             if (!owed && (enclosingDeadlineExpired() || (stopsOnInterrupt && lock.interrupted))) {
-              if (enclosingDeadlineExpired()) lastDeleteError = markNotGone(retryError);
-              endedThrottled = verdict.throttled;
+              if (!verdict.stillThere && enclosingDeadlineExpired())
+                lastDeleteError = markNotGone(retryError);
+              refusedInAws = verdict.stillThere;
               break;
             }
           }
@@ -599,7 +600,7 @@ export async function deleteStackResource(
     const msg = describeAwsFailure(error).detail;
     // Typed checks precede the NotFound message match: messages embed user-chosen names that can
     // contain any needle.
-    if (!endedThrottled && isAlreadyDeletedFailure(error, msg, [logicalId, resource.physicalId])) {
+    if (!refusedInAws && isAlreadyDeletedFailure(error, msg, [logicalId, resource.physicalId])) {
       logger.debug(`  ${displaySafe(logicalId)} already deleted, removing from state`);
       result.deletedCount++;
       recordDestroyEvent(ctx.eventRecorder, {

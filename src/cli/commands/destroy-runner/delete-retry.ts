@@ -16,6 +16,8 @@ export interface DeleteAttemptVerdict {
   /** The deadline alone ended the retries. */
   readonly outOfTime: boolean;
   readonly throttled: boolean;
+  /** AWS refused the delete, so its text must never read as "already deleted". */
+  readonly stillThere: boolean;
   readonly delayMs: number;
   readonly endMs: number;
 }
@@ -57,6 +59,7 @@ export function deleteRetryBudget(options: {
       final: !retries || spent || outOfTime,
       outOfTime,
       throttled,
+      stillThere: throttled || afterInterrupt,
       delayMs,
       endMs: now + delayMs,
     };
