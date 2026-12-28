@@ -50,8 +50,9 @@ const SRC = join(import.meta.dirname, '../../../src/provisioning');
 
 /**
  * What such a file does about a property it leaves out: `reports` it as `leftOutProperties`, or a
- * reason why there is nothing to report (`always sent`: wherever a secret is). `on main` is for a type that stays as it was: a change made
- * outside cdkd to a text beside the secret can still become the baseline there.
+ * reason why there is nothing to report (`always sent`: wherever a secret is). `on main` is for a type
+ * that stays as it was: a change made outside cdkd to a text beside the secret can still become the
+ * baseline there.
  */
 type Answer = 'reports' | `reported by ${string}` | 'never read back' | 'always sent' | 'decides no write' | 'on main';
 
