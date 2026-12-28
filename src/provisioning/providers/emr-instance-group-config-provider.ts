@@ -39,6 +39,8 @@ import type {
   ResourceCreateResult,
   ResourceUpdateResult,
   UpdateContext,
+  ResourceImportInput,
+  ResourceImportResult,
   ResourceNotFound,
 } from '../../types/resource.js';
 import { ambientClientDefaults } from '../../utils/ambient-client-defaults.js';
@@ -50,6 +52,7 @@ import { removeScalingPolicyForDelete } from './emr-instance-group-config/remove
 import {
   canonicalizeGroupDriftProperties,
   getGroupReadbackKeys,
+  importImpl,
   readCurrentState as readGroupState,
 } from './emr-instance-group-config/read-state.js';
 import { findGroupForPoll } from './emr-instance-group-config/find-group.js';
@@ -720,6 +723,10 @@ export class EMRInstanceGroupConfigProvider implements ResourceProvider {
     properties?: Record<string, unknown>
   ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
     return readGroupState.call(this, physicalId, resourceType, properties);
+  }
+
+  import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
+    return importImpl.call(this, input);
   }
 
   async readUnsettled(

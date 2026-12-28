@@ -35,6 +35,7 @@ const replay = vi.hoisted(() => ({
     stackInstanceIdScope: string | undefined;
     skipPrefixScope: boolean;
     ctx: Record<string, unknown>;
+    stateResources: Record<string, unknown>;
   }>,
   failuresFor: new Set<string>(),
   warningsFor: new Set<string>(),
@@ -96,6 +97,7 @@ vi.mock('../../../src/deployment/rollback-executor.js', () => ({
         stackInstanceIdScope: replay.readStackInstanceId(),
         skipPrefixScope: replay.readSkipPrefix(),
         ctx,
+        stateResources,
       });
       for (const op of ops) {
         if (replay.orphanFor.has(op.logicalId)) {
@@ -156,6 +158,8 @@ import {
 import { nestedPendingSnapshot } from '../../../src/deployment/nested-pending-snapshot.js';
 import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
+import { warnReaderOfDeletedCopy } from '../../../src/deployment/rollback-executor/delete-first-readers.js';
+import type { ResourceState } from '../../../src/types/state.js';
 import { RollbackInlinePolicyWriters } from '../../../src/deployment/inline-policy-claims.js';
 import {
   getCurrentSkipPrefix,
@@ -322,6 +326,18 @@ describe('revertNestedChildFromJournal (#3754)', () => {
     };
     await withRegeneratedSecrets(() => h.run('run-1'));
     expect(seen).toEqual(['s']);
+  });
+
+  it('notes the new copies a removed newer segment let go, carried onto this one (go-to-k/cdkd#9579)', async () => {
+    const h = harness({
+      state: childState({ T: { resourceType: 'AWS::SQS::Queue', dependencies: ['A'] } }),
+      segments: [seg('run-1', ['F'], { deletedNewCopies: { A: 'after' } })],
+    });
+    await h.run('run-1');
+    const bag = replay.calls[0]!.stateResources as Record<string, ResourceState>;
+    const warn = vi.fn();
+    expect(warnReaderOfDeletedCopy('T', bag, { warn }, {}, CHILD)).toBe(true);
+    expect(String(warn.mock.calls[0]?.[0])).toContain('T may still name a copy of A that this rollback no longer keeps');
   });
 
   it('leaves the ops of an id cdkd import adopted out of THAT segment only (go-to-k/cdkd#4523)', async () => {

@@ -49,7 +49,7 @@ import { withRegeneratedVersions } from '../replay-props.js';
 import { withoutVersionAttestation } from '../../reference-provenance-record.js';
 import type { ReplayOpScope } from '../replay-scope.js';
 import { markedReplayDelete, noteRecreatedRecord } from '../replay-delete-marks.js';
-import { noteOldCopyRecreated } from '../reversal-stamp.js';
+import { noteNewCopyKept, noteOldCopyRecreated } from '../reversal-stamp.js';
 import { convertDeleteBag } from '../../scalar-coerce.js';
 import type { HeldCredentialReaders, SupersededResourceRecord } from '../../../types/state.js';
 import {
@@ -261,6 +261,7 @@ export async function finishReverseReplacement(
   // the next deploy to delete.
   const retained =
     !deletedNewFirst && !adoptedLiveNewResource && rollbackRetainsNewResource(current);
+  if (retained || adoptedLiveNewResource) noteNewCopyKept(op);
   if (retained) {
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     s.moves?.noteKnown?.(current.physicalId);
@@ -403,13 +404,13 @@ export async function finishReverseReplacement(
           newDeleteGuardScope(deleteNewAfterRecreateRoute.provisionedBy)
         );
         ctx.deleteMarks?.settle(op.logicalId);
-        noteDeletedCopy(stateResources, op.logicalId, 'after');
+        noteDeletedCopy(stateResources, op, 'after');
         // A recorded superseded row settles below with a save that carries this; otherwise save it.
         if (!recordSuperseded) await afterOp?.(op.logicalId);
       } catch (deleteError) {
         const goneCause = oldCopyGoneCause(deleteError, op.resourceType);
         if (goneCause !== undefined) {
-          noteDeletedCopy(stateResources, op.logicalId, 'gone');
+          noteDeletedCopy(stateResources, op, 'gone');
           logger.warn(
             mask(
               safeMsg`  ⚠ Rollback: the new ${shownLogicalId(op.logicalId)} ` +
@@ -486,6 +487,7 @@ export async function finishReverseReplacement(
     : UNVERIFIED_COPY_REMEDY;
   let entryRecorded = recordSuperseded;
   const keep = async (reason: string, held?: HeldCredentialReaders): Promise<void> => {
+    noteNewCopyKept(op);
     s.moves?.noteKnown?.(current.physicalId);
     if (held !== undefined) {
       superseded.heldForCredentialReaders = mergeHolds(superseded.heldForCredentialReaders, held);
@@ -535,6 +537,7 @@ export async function finishReverseReplacement(
         try {
           const holder = supersededHolderOf(superseded, stateResources);
           if (holder !== undefined) {
+            noteNewCopyKept(op);
             logger.warn(
               safeMsg`  Rollback: not deleting the new ${shownLogicalId(op.logicalId)} ` +
                 safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): a record of this stack now holds its ` +

@@ -157,7 +157,7 @@ export async function recreateOldResource(
     );
     getStackRecords()?.ccCreateKeys?.confirmDeleted(op.logicalId, current);
     delete stateResources[op.logicalId];
-    noteDeletedCopy(stateResources, op.logicalId, 'first');
+    noteDeletedCopy(stateResources, op, 'first');
     await afterOp?.(op.logicalId);
     await deleteNewFirstRoute.provider.waitForNameReleased?.(
       op.logicalId,

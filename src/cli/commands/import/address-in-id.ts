@@ -6,6 +6,7 @@ import { graphQLSchemaApiId } from '../../../provisioning/providers/appsync/shar
 import { parseRecordSetCompositeId } from '../../../provisioning/providers/route53/shared.js';
 import { isS3BucketName } from '../../../provisioning/s3-bucket-policy-helpers.js';
 import { isRedactedRecordedValue } from '../../../provisioning/redacted-delete-address.js';
+import { defineOwnKey } from '../../../utils/own-keys.js';
 import { lambdaFunctionNameForMask } from '../../../utils/lambda-function-name.js';
 
 interface AddressPart {
@@ -187,6 +188,19 @@ function takeBranches(
   if (!Array.isArray(branches) || typeof branches[0] !== 'string') return value;
   if (conditions === undefined || !Object.hasOwn(conditions, branches[0])) return value;
   return takeBranches(conditions[branches[0]] ? branches[1] : branches[2], conditions);
+}
+
+/** The bag with every decided `Fn::If` replaced by its branch; `AWS::NoValue` drops the key. */
+export function withTakenBranches(
+  bag: Readonly<Record<string, unknown>>,
+  conditions: Readonly<Record<string, boolean>> | undefined
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(bag)) {
+    const taken = takeBranches(value, conditions);
+    if (taken !== ABSENT) defineOwnKey(out, key, taken);
+  }
+  return out;
 }
 
 interface Address {

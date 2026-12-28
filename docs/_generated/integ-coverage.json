@@ -1781,7 +1781,8 @@
         "cc-required-name-generation",
         "cc-to-sdk-reroute-common-types-10",
         "cc-write-only-reapplied-inputs",
-        "codecommit"
+        "codecommit",
+        "migrate-from-cfn"
       ],
       "signals": {
         "cc-required-name-generation": [
@@ -1794,6 +1795,9 @@
           "literal"
         ],
         "codecommit": [
+          "literal"
+        ],
+        "migrate-from-cfn": [
           "literal"
         ]
       }
@@ -3658,6 +3662,7 @@
         "foreign-holder-creates",
         "held-key-rename",
         "import-migrate-vpc",
+        "migrate-from-cfn",
         "tags-propagation"
       ],
       "signals": {
@@ -3687,6 +3692,9 @@
         "import-migrate-vpc": [
           "l2"
         ],
+        "migrate-from-cfn": [
+          "l1"
+        ],
         "tags-propagation": [
           "l1"
         ]
@@ -3699,7 +3707,8 @@
         "drift-no-snapshot-spellings",
         "ec2-route-targets",
         "ec2-vpc",
-        "getatt-vpc-managed-policy"
+        "getatt-vpc-managed-policy",
+        "migrate-from-cfn"
       ],
       "signals": {
         "declared-default-in-place": [
@@ -3716,6 +3725,10 @@
           "literal"
         ],
         "getatt-vpc-managed-policy": [
+          "l1",
+          "literal"
+        ],
+        "migrate-from-cfn": [
           "l1",
           "literal"
         ]
@@ -4359,6 +4372,7 @@
         "listener-cert-vgw-propagation",
         "local-run-task-wait",
         "local-start-alb-from-state",
+        "migrate-from-cfn",
         "multi-stack-deps",
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
@@ -4674,6 +4688,9 @@
         "local-start-alb-from-state": [
           "l2",
           "literal"
+        ],
+        "migrate-from-cfn": [
+          "l1"
         ],
         "multi-stack-deps": [
           "l2"
@@ -6732,6 +6749,7 @@
         "local-aws-emulator",
         "local-run-task-wait",
         "local-start-alb-from-state",
+        "migrate-from-cfn",
         "multi-stack-deps",
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
@@ -7218,6 +7236,9 @@
           "l2",
           "literal"
         ],
+        "migrate-from-cfn": [
+          "l1"
+        ],
         "multi-stack-deps": [
           "l2"
         ],
@@ -7552,6 +7573,7 @@
         "local-aws-emulator",
         "local-run-task-wait",
         "local-start-alb-from-state",
+        "migrate-from-cfn",
         "multi-stack-deps",
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
@@ -7880,6 +7902,9 @@
           "l2",
           "literal"
         ],
+        "migrate-from-cfn": [
+          "l1"
+        ],
         "multi-stack-deps": [
           "l2"
         ],
@@ -8034,10 +8059,15 @@
     {
       "resourceType": "AWS::EC2::VPNGatewayRoutePropagation",
       "integs": [
-        "listener-cert-vgw-propagation"
+        "listener-cert-vgw-propagation",
+        "migrate-from-cfn"
       ],
       "signals": {
         "listener-cert-vgw-propagation": [
+          "literal"
+        ],
+        "migrate-from-cfn": [
+          "l1",
           "literal"
         ]
       }
@@ -10142,6 +10172,7 @@
         "rollback-orphan-reader-keep",
         "rollback-replay-cc-generated-name",
         "rollback-split-inline-policy-failed-reader",
+        "rollback-type-change-listed-reader",
         "rollback-type-change-same-id",
         "s3-cloudfront",
         "s3-replication-and-filter",
@@ -10794,6 +10825,10 @@
         ],
         "rollback-split-inline-policy-failed-reader": [
           "l2",
+          "literal"
+        ],
+        "rollback-type-change-listed-reader": [
+          "l1",
           "literal"
         ],
         "rollback-type-change-same-id": [
@@ -11681,6 +11716,7 @@
         "rollback-observed-baseline-refresh",
         "rollback-regenerated-secret",
         "rollback-split-inline-policy-failed-reader",
+        "rollback-type-change-listed-reader",
         "s3-asset-deploy",
         "s3-event-notification",
         "scheduled-task",
@@ -12256,6 +12292,10 @@
           "l2"
         ],
         "rollback-split-inline-policy-failed-reader": [
+          "l2",
+          "literal"
+        ],
+        "rollback-type-change-listed-reader": [
           "l2",
           "literal"
         ],
@@ -13413,6 +13453,7 @@
         "drift-no-snapshot-spellings",
         "drift-sibling-query-logging-archive-rule",
         "ec2-vpc",
+        "migrate-from-cfn",
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import",
@@ -13438,6 +13479,9 @@
         "ec2-vpc": [
           "l1",
           "literal"
+        ],
+        "migrate-from-cfn": [
+          "l1"
         ],
         "rollback-observed-baseline-refresh": [
           "l2"
@@ -13465,6 +13509,7 @@
       "resourceType": "AWS::Route53::RecordSet",
       "integs": [
         "cc-write-only-reapplied-inputs",
+        "migrate-from-cfn",
         "rollback-observed-baseline-refresh",
         "route53",
         "route53-drift-import",
@@ -13472,6 +13517,10 @@
       ],
       "signals": {
         "cc-write-only-reapplied-inputs": [
+          "l1",
+          "literal"
+        ],
+        "migrate-from-cfn": [
           "l1",
           "literal"
         ],
@@ -15296,6 +15345,7 @@
           "l2"
         ],
         "migrate-from-cfn": [
+          "l1",
           "l2"
         ],
         "multi-resource": [
@@ -15642,6 +15692,7 @@
           "literal"
         ],
         "migrate-from-cfn": [
+          "l1",
           "literal"
         ],
         "replaced-queue-topic-failed-rollback": [
