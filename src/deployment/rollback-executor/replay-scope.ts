@@ -21,8 +21,8 @@ import {
   rerunRollbackPhrase,
   shownLogicalId,
 } from './messages.js';
-import { canRecordSuperseded } from '../superseded-resources.js';
 import { stillNamingNewCopy } from './delete-first-readers.js';
+import { reversalVerdict } from './plan/new-copy-readers.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { ReplayResolvers } from './replay-secrets.js';
@@ -237,40 +237,13 @@ export function refuseRemovingOrphanReadersCopy(
   deletedFirst: boolean
 ): void {
   const readers = s.readersOnNewCopy?.(true);
-  if (readers === undefined) return;
-  const keepable = readers.recordSuperseded !== undefined && canRecordSuperseded(current, {});
-  if (!deletedFirst && keepable) return;
-  // Not a dependent still to run: it needs this op's old copy first, so refusing on what it may do
-  // would leave it reverted onto an old copy never re-created.
   // A reader whose revert AWS refuses for good stays on the record naming this copy.
-  const lost = stillNamingNewCopy(s, readers.settledLost ?? []);
-  const holders = [
-    ...new Set([
-      ...(readers.settledOrphaned ?? []),
-      ...(readers.settledStarted ?? []),
-      ...(readers.settledHeldKeys ?? []),
-      ...(readers.settledListed ?? []),
-      ...(readers.settledKept ?? []),
-      ...(readers.failedCopies ?? []),
-      ...lost,
-    ]),
-  ].sort();
-  if (holders.length === 0) return;
+  const lost = readers === undefined ? [] : stillNamingNewCopy(s, readers.settledLost ?? []);
+  const verdict = reversalVerdict(readers, current, deletedFirst, lost);
+  if (verdict.kind === 'proceed' || readers === undefined) return;
+  const holders = [...verdict.holders];
   const one = holders.length === 1;
-  // A listed or kept copy stays on every re-run of the rollback: refusing again would never end.
-  const lasting = new Set([
-    ...(readers.settledListed ?? []),
-    ...(readers.settledKept ?? []),
-    ...lost,
-  ]);
-  const transient = new Set([
-    ...(readers.settledOrphaned ?? []),
-    ...(readers.settledStarted ?? []),
-    ...(readers.settledHeldKeys ?? []),
-    ...(readers.failedCopies ?? []),
-    ...(readers.settledListedQueued ?? []),
-  ]);
-  if (holders.every((id) => lasting.has(id) && !transient.has(id))) {
+  if (verdict.kind === 'held') {
     throw markNonRetryable(
       new CdkdError(
         safeMsg`  Rollback: not reversing the replacement of ${shownLogicalId(s.op.logicalId)}: ` +

@@ -151,7 +151,7 @@
      CSettle       the save dropping the noted ids (replay.ts#settleRecreated;
                    the nested child's dropRecreated before its last save); a
                    save that does not land pops nothing.
-     CPop          the segment's pop (popCarryingMoves; the parent's drop of
+     CPop          the segment's pop (recreatedCopiesSaver's pop; the parent's drop of
                    the child's journal).
      CKill, CRetry a kill at any point, then `cdkd rollback` again.
 

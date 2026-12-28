@@ -642,7 +642,7 @@ role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean
 rollback-attribute-only-revert	2026-12-24T03:25:32Z	PASS	75	verify.sh	#9067: rc ok, orph clean
 rollback-command	2026-12-28T07:40:01Z	PASS	1098	verify.sh	#9556; rc ok, orph clean
 rollback-cross-region-secret	2026-12-26T19:38:30Z	PASS	300	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-rollback-deferred-old-gone	2026-12-28T09:34:33Z	PASS	1023	verify.sh	PR 9567 at 91e942c9a7 (eu-west-1): rc ok, orph clean
+rollback-deferred-old-gone	2026-12-28T10:54:32Z	PASS	973	verify.sh	PR 9544 at 23f0e42e0; rc ok, orph clean
 rollback-delete-first-failed-reader	2026-12-28T07:40:01Z	PASS	191	verify.sh	#9556; rc ok, orph clean
 rollback-deletion-policy-snapshot	2026-12-23T19:03:44Z	PASS	456	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-explicit-name-rewrite	2026-12-23T19:08:47Z	PASS	250	verify.sh	PR 8892 at 547d562112: rc ok, orph clean

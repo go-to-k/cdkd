@@ -11,6 +11,10 @@ import {
   type RollbackExecutorContext,
 } from '../../../src/deployment/rollback-executor.js';
 import { replacementNewCopies } from '../../../src/deployment/rollback-executor/listed-copy-readers.js';
+import {
+  addRecreatedCopies,
+  type RevisionMoves,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { classifyRollbackOp } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import { withReplaySegmentStart } from '../../../src/deployment/stack-access-keys.js';
 import type {
@@ -255,8 +259,12 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
     const stamped: ReversalFact[] = [];
     const op = replaced('T', { properties: { Side: 'b' } });
     const state: Record<string, ResourceState> = { T: rec('t-moved', { properties: { Side: 'b' } }) };
+    // The journal records that a reversal which ran re-created T's copy there (#9446): a re-point
+    // move alone makes the copy a newer deploy's, which this op leaves alone and stamps nothing for.
+    const moves: RevisionMoves = new Map([['X', new Map([['t-new', 't-moved']])]]);
+    addRecreatedCopies(moves, { T: { 't-new': 't-moved' } });
     await replayRollback([op], state, 'S', ctx, {
-      revisionMoves: new Map([['X', new Map([['t-new', 't-moved']])]]),
+      revisionMoves: moves,
       afterOp: async () => undefined,
       recordReversal: async (_op, f) => {
         stamped.push(f);
@@ -264,6 +272,16 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
       },
     });
     expect(stamped).toEqual([fact({ newCopyId: 't-moved' })]);
+    const bare: ReversalFact[] = [];
+    await replayRollback([op], { T: rec('t-moved', { properties: { Side: 'b' } }) }, 'S', context().ctx, {
+      revisionMoves: new Map([['X', new Map([['t-new', 't-moved']])]]),
+      afterOp: async () => undefined,
+      recordReversal: async (_op, f) => {
+        bare.push(f);
+        return true;
+      },
+    });
+    expect(bare).toEqual([]);
   });
 
   it('stamps no id for a kept new copy its record names by no addressable id, and the journal reads it', async () => {

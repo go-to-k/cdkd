@@ -48,7 +48,10 @@ import {
 import { removeMovedRecords } from '../../../src/state/logical-id-rename.js';
 import { withRecreatedId } from '../../../src/deployment/rollback-executor/plan/classify.js';
 import { replayMovesOf } from '../../../src/deployment/rollback-executor/revision-readers.js';
-import { popRollbackJournalSegment } from '../../../src/state/s3-state-backend/rollback-journal.js';
+import {
+  addRollbackJournalEvidence,
+  popRollbackJournalSegment,
+} from '../../../src/state/s3-state-backend/rollback-journal.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
@@ -261,6 +264,8 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
         let saved = structuredClone(world.state);
         let deleted = false;
         const untracked: string[] = [];
+        const evidenceSeen = new Set<string>();
+        const evidenceAfterState: string[] = [];
         const journalStore = {
           loadRollbackJournal: async () => journal,
           deleteRollbackJournal: async () => {
@@ -294,6 +299,20 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
             },
             popRollbackJournalSegment: (stack: string, region: string, moves?: never) =>
               popRollbackJournalSegment.call(journalStore as never, stack, region, moves),
+            addRollbackJournalEvidence: (
+              stack: string,
+              region: string,
+              evidence: { recreatedCopies?: Record<string, Record<string, string>> },
+              at?: { timestamp: number; runId?: string }
+            ) => {
+              // A copy's evidence is saved before the state save that records it.
+              const recorded = new Set(Object.values(saved.resources).map((r) => r.physicalId));
+              for (const id of Object.values(evidence.recreatedCopies ?? {}).flatMap((p) => Object.values(p))) {
+                if (!evidenceSeen.has(id) && recorded.has(id)) evidenceAfterState.push(id);
+                evidenceSeen.add(id);
+              }
+              return addRollbackJournalEvidence.call(journalStore as never, stack, region, evidence, at);
+            },
             setRollbackJournalFailedOperations: async () => undefined,
             deleteState: async () => {
               deleted = true;
@@ -345,6 +364,8 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
           }
         }
         expect(journal.segments).toEqual([]);
+        // A re-create's evidence is saved before the state save that records its copy (#9446).
+        expect(evidenceAfterState, 'evidence saved after the state that records its copy').toEqual([]);
         expect(untracked, 'live copies a save left out').toEqual([]);
         if (deleted) expect([...world.live.keys()], 'live under a deleted record').toEqual([]);
         expect(recordedNames(saved)).toEqual(originalNames(plan));
@@ -516,12 +537,14 @@ describe('#8842 class: no rollback leaves an entry for a copy that is gone or ta
       attributes: {},
       dependencies: ['Api'],
     } as ResourceState;
-    const moves = replayMovesOf(
-      new Map([
-        ['A', new Map([['auth-1', 'auth-2']])],
-        ['Api', new Map([['api-1', 'api-2']])],
-      ])
-    );
+    const revisionMoves = new Map([
+      ['A', new Map([['auth-1', 'auth-2']])],
+      ['Api', new Map([['api-1', 'api-2']])],
+    ]);
+    // The re-create's own evidence (#9446), not the move, ties auth-2 to the journaled auth-1.
+    expect(withRecreatedId(op, { A: record }, replayMovesOf(revisionMoves))).toBe(op);
+    const moves = replayMovesOf(revisionMoves);
+    moves.noteOwned!('A', 'auth-1', 'auth-2');
     expect(withRecreatedId(op, { A: record }, moves)).toMatchObject({
       physicalId: 'auth-2',
       properties: { RestApiId: 'api-2' },

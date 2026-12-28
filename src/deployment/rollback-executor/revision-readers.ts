@@ -1,5 +1,11 @@
 import type { ResourceState, StackState } from '../../types/state.js';
-import { type CompletedOperation } from './types.js';
+import {
+  safeMoveKey,
+  type HeldCopies,
+  sameHeldCopies,
+  type RollbackJournalSegment,
+} from '../../types/rollback-journal.js';
+import { type CompletedOperation, type FailedOperation } from './types.js';
 import { TAKEN_AWAY_MOVED_ATTRS } from '../../analyzer/diff-calculator/moved-attr-lifetime.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../provisioning/create-only-snapshot.generated.js';
 import {
@@ -14,7 +20,9 @@ import {
   type RecordedSecrecySource,
 } from '../secret-redaction/recorded-secrecy.js';
 import { importableOutputKeys } from '../../types/state.js';
-import { safeMsg } from '../../utils/display-safe.js';
+import { asIsMessage, displaySafe, safeMsg } from '../../utils/display-safe.js';
+import { describeAwsFailure } from '../../utils/aws-failure-text.js';
+import { regeneratedSecretsSoFar } from './regenerated-scope.js';
 
 const ROLLBACK_MOVED_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = TAKEN_AWAY_MOVED_ATTRS;
 
@@ -417,12 +425,405 @@ export function noteRecreatedCopy(
   owned.set(logicalId, new Map([...(owned.get(logicalId) ?? []), [fromId, createdId]]));
 }
 
+/** Re-create evidence an earlier run of the rollback saved in the journal: read, never noted. */
+const CARRIED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, RevisionMoves>();
+
+const FLUSHED = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, string>();
+
+function carriedMovesOf(moves: ReadonlyMap<string, ReadonlyMap<string, string>>): RevisionMoves {
+  let carried = CARRIED.get(moves);
+  if (carried === undefined) {
+    carried = new Map();
+    CARRIED.set(moves, carried);
+  }
+  return carried;
+}
+
+/** Load a segment's `recreatedCopies`: copies a reversal that ran made, by logical id. */
+export function addRecreatedCopies(
+  moves: RevisionMoves,
+  recreated: Record<string, Record<string, string>> | undefined
+): void {
+  addRestoredMoves(carriedMovesOf(moves), recreated);
+}
+
+/** By logical id, the copies a newer segment's op left in the record: no op takes one as its own. */
+const HELD = new WeakMap<
+  ReadonlyMap<string, ReadonlyMap<string, string>>,
+  Map<string, Set<string>>
+>();
+/** What this run's replay of the current segment left, for the caller to carry onto the older one. */
+const LEFT = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, HeldCopies>();
+
+function heldOf(moves: ReadonlyMap<string, ReadonlyMap<string, string>>): Map<string, Set<string>> {
+  let held = HELD.get(moves);
+  if (held === undefined) {
+    held = new Map();
+    HELD.set(moves, held);
+  }
+  return held;
+}
+
+function addHeld(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  copies: HeldCopies
+): void {
+  const held = heldOf(moves);
+  for (const [logicalId, ids] of Object.entries(copies)) {
+    held.set(logicalId, new Set([...(held.get(logicalId) ?? []), ...ids]));
+  }
+}
+
+type LoadedSegment = Pick<
+  RollbackJournalSegment,
+  | 'timestamp'
+  | 'operations'
+  | 'failedOperations'
+  | 'restoredMoves'
+  | 'recreatedCopies'
+  | 'heldCopies'
+  | 'leftCopies'
+  | 'runId'
+>;
+
+/**
+ * By logical id, the copies CREATE and replacement ops left in the record. An op `notUndone` says
+ * its replay did not undo (held, kept, failed, skipped) left whatever copy the record holds, its
+ * re-created new copy too; any other leaves its new copy where the record still holds it under a
+ * changed id. A same-id replacement undone put the old copy back under that id: nothing left.
+ */
+export function leftNewCopies(
+  operations: readonly (CompletedOperation | FailedOperation)[],
+  records: Record<string, ResourceState>,
+  notUndone: (op: CompletedOperation | FailedOperation) => boolean
+): HeldCopies {
+  const out: HeldCopies = Object.create(null) as HeldCopies;
+  for (const op of operations) {
+    const id = op.physicalId;
+    if (typeof id !== 'string' || id === '' || !safeMoveKey(op.logicalId)) continue;
+    if (
+      op.changeType === 'UPDATE'
+        ? !isReplacementOp(op as CompletedOperation)
+        : op.changeType !== 'CREATE'
+    ) {
+      continue;
+    }
+    const record = Object.hasOwn(records, op.logicalId) ? records[op.logicalId] : undefined;
+    const recorded = record?.physicalId;
+    if (typeof recorded !== 'string' || recorded === '') continue;
+    const left =
+      notUndone(op) ||
+      (recorded === id && (op.changeType === 'CREATE' || op.previousState?.physicalId !== id));
+    if (left) out[op.logicalId] = [...new Set([...(out[op.logicalId] ?? []), recorded])];
+  }
+  return out;
+}
+
+export function isHeldCopy(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  logicalId: string,
+  physicalId: unknown
+): boolean {
+  return (
+    typeof physicalId === 'string' && HELD.get(moves)?.get(logicalId)?.has(physicalId) === true
+  );
+}
+
+/** Called by a segment's replay with what it left; the copies bind every older op from now on. */
+export function noteLeftCopies(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  left: HeldCopies
+): void {
+  if (Object.keys(left).length === 0) return;
+  addHeld(moves, left);
+  LEFT.set(moves, Object.assign(Object.create(null) as HeldCopies, LEFT.get(moves), left));
+}
+
+/** Whether a replay noted copies it left that no pop or drop has taken yet. */
+export function hasLeftCopies(moves: ReadonlyMap<string, ReadonlyMap<string, string>>): boolean {
+  return LEFT.has(moves);
+}
+
+/**
+ * What the segment just replayed left, failed ops included (one not replayed leaves its copy), to
+ * mark on the older segment in the write that removes it. Clears the pending set.
+ */
+export function takeLeftCopies(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  segment: Pick<RollbackJournalSegment, 'failedOperations'>,
+  records: Record<string, ResourceState>
+): HeldCopies {
+  // A failed op's own outcome is not known here: by its new copy's changed id only.
+  const failed = leftNewCopies(segment.failedOperations ?? [], records, () => false);
+  addHeld(moves, failed);
+  const out: HeldCopies = Object.assign(Object.create(null) as HeldCopies, LEFT.get(moves));
+  for (const [logicalId, ids] of Object.entries(failed)) {
+    out[logicalId] = [...new Set([...(out[logicalId] ?? []), ...ids])];
+  }
+  LEFT.delete(moves);
+  return out;
+}
+
+function segmentKey(segment: JournalSegmentKey): JournalSegmentKey {
+  return {
+    timestamp: segment.timestamp,
+    ...(typeof segment.runId === 'string' && { runId: segment.runId }),
+  };
+}
+
+export function heldCopiesUnsavedLine(errorText: string): string {
+  return safeMsg`Could not save to the rollback journal which copies this rollback left as a newer deploy made them: ${asIsMessage(errorText)}. The rollback stops here and keeps the journal; re-run it once the state bucket accepts writes.`;
+}
+
+/** What a newer segment's replay carried onto this one, or saved on it before an interrupt. */
+export function loadSegmentMoves(moves: RevisionMoves, segment: LoadedSegment): void {
+  addRestoredMoves(moves, segment.restoredMoves);
+  addRecreatedCopies(moves, segment.recreatedCopies);
+  addHeld(moves, segment.heldCopies ?? {});
+}
+
+/**
+ * A nested child's segments of newer parent runs that this run does not replay (the parent popped
+ * them before an interrupt): their evidence binds the older ones, and so does every new copy of
+ * theirs the record still holds, since their ops never ran here.
+ */
+export function loadNewerSegmentMoves(
+  moves: RevisionMoves,
+  all: readonly LoadedSegment[],
+  replayed: readonly LoadedSegment[],
+  records: Record<string, ResourceState>,
+  /** The plan's: a segment it already planned in this preview, whose outcome it cannot know. */
+  plannedEarlier: (segment: LoadedSegment) => boolean = () => false
+): void {
+  const newestReplayed = Math.max(...replayed.map((segment) => all.indexOf(segment)));
+  for (let i = all.length - 1; i > newestReplayed; i--) {
+    const segment = all[i]!;
+    if (replayed.includes(segment)) continue;
+    loadSegmentMoves(moves, segment);
+    // The plan's own earlier planning wins over a `leftCopies` an earlier run saved; a segment
+    // with neither never ran here, and only it is derived.
+    addHeld(
+      moves,
+      (plannedEarlier(segment) ? {} : undefined) ??
+        segment.leftCopies ??
+        // Its ops never ran here: a copy is theirs only where the record holds their new id.
+        leftNewCopies(
+          [...segment.operations, ...(segment.failedOperations ?? [])],
+          records,
+          (op) => records[op.logicalId]?.physicalId === op.physicalId
+        )
+    );
+  }
+}
+
+const FLUSHING = new WeakMap<ReadonlyMap<string, ReadonlyMap<string, string>>, Promise<void>>();
+
+/**
+ * Save this run's evidence to the journal when it changed since the last save. Call before the
+ * state save that records a re-created copy, so a re-run after an interrupt still knows it; saves
+ * run one at a time. A failed save warns: the re-run then skips that copy instead of acting on it.
+ */
+export function saveRecreatedCopies(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  save: (recreated: Record<string, Record<string, string>>) => Promise<void>,
+  onError: (error: unknown) => void
+): Promise<void> {
+  const next = (FLUSHING.get(moves) ?? Promise.resolve()).then(async () => {
+    const owned = savableMoves(movesRecord(ownedMovesOf(moves)));
+    if (Object.keys(owned).length === 0) return;
+    const text = JSON.stringify(owned);
+    if (FLUSHED.get(moves) === text) return;
+    try {
+      await save(owned);
+      FLUSHED.set(moves, text);
+    } catch (error) {
+      onError(error);
+    }
+  });
+  FLUSHING.set(moves, next);
+  return next;
+}
+
+export function recreatedCopiesUnsavedLine(errorText: string): string {
+  return safeMsg`Could not save to the rollback journal which copies this rollback re-created: ${asIsMessage(errorText)}. If the rollback stops before it finishes, a re-run cannot tell that it re-created them, and skips them with a warning.`;
+}
+
+export interface RollbackEvidenceWriter {
+  addRollbackJournalEvidence(
+    stackName: string,
+    region: string,
+    evidence: {
+      recreatedCopies?: Record<string, Record<string, string>>;
+      heldCopies?: HeldCopies;
+      leftCopies?: HeldCopies;
+    },
+    segment?: JournalSegmentKey
+  ): Promise<void>;
+}
+
+/** A journal segment by its timestamp, and its run where it has one. */
+export interface JournalSegmentKey {
+  timestamp: number;
+  runId?: string;
+}
+
+/**
+ * Each driver's step save calls `save()` before its state save. `replaying` names the segment the
+ * evidence goes on, by timestamp; given the segment itself (a journal driver's), it loads it too.
+ */
+export function recreatedCopiesSaver(
+  backend: RollbackEvidenceWriter,
+  stackName: string,
+  region: string,
+  logger: { warn(line: string): void },
+  /** A nested child's state saver: once it declines a save, nothing more is saved here either. */
+  state: { declined(): boolean } = { declined: () => false }
+): {
+  /** `loadNewerSegmentMoves` for the segments about to replay. */
+  loadNewer(
+    moves: RevisionMoves,
+    all: readonly LoadedSegment[],
+    replayed: readonly LoadedSegment[],
+    records: Record<string, ResourceState>
+  ): void;
+  replaying(
+    moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
+    target: JournalSegmentKey | LoadedSegment
+  ): void;
+  save(): Promise<void>;
+  /**
+   * A nested child's segments are dropped, not popped: save what `segment` left on it as
+   * `leftCopies`, which the drop marks on the older segment. `false`: not saved, so the caller keeps
+   * the segment (a re-run replays it again) rather than lose the marks.
+   */
+  markLeft(
+    moves: RevisionMoves,
+    segment: LoadedSegment,
+    records: Record<string, ResourceState>
+  ): Promise<boolean>;
+  /**
+   * Pop `segment`, carrying the moves, the regenerated secrets and what it left in the record to the
+   * older segment in the pop's own write, so a re-run after an interrupt still knows them.
+   */
+  pop(
+    popper: JournalPopper,
+    moves: RevisionMoves,
+    segment: LoadedSegment,
+    records: Record<string, ResourceState>
+  ): Promise<void>;
+} {
+  let at:
+    | { moves: ReadonlyMap<string, ReadonlyMap<string, string>>; key: JournalSegmentKey }
+    | undefined;
+  return {
+    replaying: (moves, target) => {
+      // A journal driver's moves are its own mutable map; the automatic rollback loads nothing.
+      if ('operations' in target) loadSegmentMoves(moves as RevisionMoves, target);
+      at = { moves, key: segmentKey(target) };
+    },
+    loadNewer: (moves, all, replayed, records) =>
+      loadNewerSegmentMoves(moves, all, replayed, records),
+    save: async () => {
+      if (at === undefined || state.declined()) return;
+      const { moves, key } = at;
+      await saveRecreatedCopies(
+        moves,
+        (recreatedCopies) =>
+          backend.addRollbackJournalEvidence(stackName, region, { recreatedCopies }, key),
+        (error) =>
+          logger.warn(recreatedCopiesUnsavedLine(displaySafe(describeAwsFailure(error).detail)))
+      );
+    },
+    markLeft: async (moves, segment, records) => {
+      if (state.declined()) return true;
+      const leftCopies = takeLeftCopies(moves, segment, records);
+      // An absent `leftCopies` says the segment never ran here: `{}` is written to say it did.
+      const saved = segment.leftCopies;
+      if (saved !== undefined && sameHeldCopies(leftCopies, saved)) return true;
+      try {
+        await backend.addRollbackJournalEvidence(
+          stackName,
+          region,
+          { leftCopies },
+          segmentKey(segment)
+        );
+        return true;
+      } catch (error) {
+        logger.warn(heldCopiesUnsavedLine(displaySafe(describeAwsFailure(error).detail)));
+        return false;
+      }
+    },
+    pop: async (popper, moves, segment, records) => {
+      const left = takeLeftCopies(moves, segment, records);
+      await popper.popRollbackJournalSegment(
+        stackName,
+        region,
+        movesRecord(moves),
+        regeneratedSecretsSoFar(),
+        ...(Object.keys(left).length > 0 ? [left] : [])
+      );
+    },
+  };
+}
+
+export interface JournalPopper {
+  popRollbackJournalSegment(
+    stack: string,
+    region: string,
+    moves?: Record<string, Record<string, string>>,
+    regeneratedSecrets?: Iterable<string>,
+    heldCopies?: HeldCopies
+  ): Promise<number>;
+}
+
+/** A self-link is no evidence, and the journal's parser refuses an unsafe key. */
+function savableMoves(
+  record: Record<string, Record<string, string>>
+): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  for (const [logicalId, pairs] of Object.entries(record)) {
+    if (!safeMoveKey(logicalId)) continue;
+    const kept = Object.entries(pairs).filter(
+      ([from, to]) => from !== to && safeMoveKey(from) && to !== ''
+    );
+    if (kept.length > 0) out[logicalId] = Object.fromEntries(kept);
+  }
+  return out;
+}
+
+/** Each link is one reversal that ran, so a chain of them stays this logical id's lineage. */
+function recreatedLineageHas(
+  moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  logicalId: string,
+  fromId: string,
+  copyId: string
+): boolean {
+  if (HELD.get(moves)?.get(logicalId)?.has(copyId) === true) return false;
+  const owned = ownedMovesOf(moves).get(logicalId);
+  const carried = carriedMovesOf(moves).get(logicalId);
+  const seen = new Set<string>([fromId]);
+  const frontier = [fromId];
+  while (frontier.length > 0) {
+    const id = frontier.pop()!;
+    for (const next of [owned?.get(id), carried?.get(id)]) {
+      if (next === undefined || seen.has(next)) continue;
+      if (next === copyId) return true;
+      seen.add(next);
+      frontier.push(next);
+    }
+  }
+  return false;
+}
+
 export function replayMovesOf(
   moves: RevisionMoves,
   listedIds: () => Iterable<string> = () => []
 ): ReplayMoves {
   return {
     ownedTo: (logicalId, id) => ownedMovesOf(moves).get(logicalId)?.get(id),
+    recreatedFrom: (logicalId, fromId, copyId) =>
+      recreatedLineageHas(moves, logicalId, fromId, copyId),
+    heldCopy: (logicalId, physicalId) => isHeldCopy(moves, logicalId, physicalId),
     noteRecreated: (stateResources, recreated) =>
       noteRecreatedCopy(moves, stateResources, recreated, listedIds()),
     noteOwned: (logicalId, from, to) => {
@@ -431,14 +832,6 @@ export function replayMovesOf(
     },
     noteKnown: (physicalId) => noteKnownCopy(moves, physicalId),
     withMoves: (record) => withMovedDependencyValues(record, record.properties, moves),
-    movedTo: (id) => {
-      for (const pairs of moves.values()) {
-        const to = pairs.get(id);
-        if (to !== undefined) return to;
-      }
-      return undefined;
-    },
-    isMoveTarget: (id) => [...moves.values()].some((pairs) => [...pairs.values()].includes(id)),
   };
 }
 

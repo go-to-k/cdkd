@@ -256,6 +256,30 @@ async function runOnce(disk: Disk, run: Run): Promise<void> {
       if (!land()) throw new Error('killed');
       disk.segments.at(-1)!['failedOperations'] = structuredClone(ops);
     }),
+    addRollbackJournalEvidence: vi.fn(
+      async (_s: string, _r: string, evidence: Record<string, unknown>, at?: { timestamp: number; runId?: string }) => {
+        if (!land()) throw new Error('killed');
+        const segment =
+          at === undefined
+            ? disk.segments.at(-1)
+            : disk.segments.findLast((x) => x['timestamp'] === at.timestamp && x['runId'] === at.runId);
+        if (segment === undefined) throw new Error('the rollback journal no longer holds the segment');
+        // As the real writer: re-creates and held copies merge by logical id, left copies replace.
+        const recreated = evidence['recreatedCopies'] as Record<string, Record<string, string>> | undefined;
+        if (recreated !== undefined) {
+          const had = (segment['recreatedCopies'] ?? {}) as Record<string, Record<string, string>>;
+          for (const [id, moves] of Object.entries(recreated)) had[id] = { ...had[id], ...moves };
+          segment['recreatedCopies'] = had;
+        }
+        const held = evidence['heldCopies'] as Record<string, string[]> | undefined;
+        if (held !== undefined) {
+          const had = (segment['heldCopies'] ?? {}) as Record<string, string[]>;
+          for (const [id, ids] of Object.entries(held)) had[id] = [...new Set([...(had[id] ?? []), ...ids])].sort();
+          segment['heldCopies'] = had;
+        }
+        if (evidence['leftCopies'] !== undefined) segment['leftCopies'] = structuredClone(evidence['leftCopies']);
+      }
+    ),
     rewriteRollbackJournalOperations: vi.fn(
       async (_s: string, _r: string, rewrite: (op: never, segment: never) => unknown) => {
         if (!land()) {

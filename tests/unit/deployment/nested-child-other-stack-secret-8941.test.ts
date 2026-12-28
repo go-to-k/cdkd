@@ -116,6 +116,7 @@ async function run(
         getState,
         listStacks,
         saveState,
+        addRollbackJournalEvidence: async () => undefined,
         loadRollbackJournal: async () => ({
           segments: segments
             .filter((operations) => operations.length > 0)

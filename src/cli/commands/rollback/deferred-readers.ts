@@ -21,10 +21,6 @@ import {
 } from '../../../deployment/rollback-executor/regenerated-secrets.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import type { ConsoleLogger } from '../../../utils/logger.js';
-import {
-  movesRecord,
-  type RevisionMoves,
-} from '../../../deployment/rollback-executor/revision-readers.js';
 import { backendErrorText } from './render.js';
 import {
   journalRecreateStamp,
@@ -238,32 +234,6 @@ export async function firstFailedOpPass(
         emitEnvelope,
       })
     )
-  );
-}
-
-/**
- * Carry the moved ids and regenerated secrets to the older segment in the same write as the pop,
- * so a re-run after an interrupt still knows them.
- */
-export async function popCarryingMoves(
-  backend: {
-    popRollbackJournalSegment: (
-      stack: string,
-      region: string,
-      moves?: Record<string, Record<string, string>>,
-      regeneratedSecrets?: Iterable<string>
-    ) => Promise<number>;
-  },
-  stackName: string,
-  region: string,
-  moves: RevisionMoves,
-  regeneratedSecrets: ReadonlySet<string>
-): Promise<void> {
-  await backend.popRollbackJournalSegment(
-    stackName,
-    region,
-    movesRecord(moves),
-    regeneratedSecrets
   );
 }
 

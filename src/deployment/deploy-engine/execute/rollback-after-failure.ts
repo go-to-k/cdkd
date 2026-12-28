@@ -216,13 +216,17 @@ export async function rollbackFailedDeploy(
     );
   } else {
     // The segment is written first so a rollback that dies partway stays resumable.
+    const segmentTimestamp = Date.now();
     autoRollbackJournaled = await writeRollbackJournalSegment(
       engine.rollbackDeps(),
       stackName,
       completedOperations,
       failedOperations,
       'auto-rollback-started',
-      initialDeploy
+      initialDeploy,
+      undefined,
+      undefined,
+      segmentTimestamp
     );
     await diagnoseBeforeRollback(engine, stackName, run.failuresToDiagnose);
     const holds = pendingHoldRows(completedOperations, newResources);
@@ -253,7 +257,8 @@ export async function rollbackFailedDeploy(
       newResources,
       completedOperations,
       holds,
-      etag
+      etag,
+      autoRollbackJournaled ? segmentTimestamp : undefined
     );
     const rollbackResult = await performRollback(
       engine.rollbackDeps(),

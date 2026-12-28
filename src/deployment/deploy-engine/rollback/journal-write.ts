@@ -36,7 +36,9 @@ export async function writeRollbackJournalSegment(
     | 'previousDependencies'
     | 'templateDependencies'
   >,
-  regeneratedSecrets?: ReadonlySet<string>
+  regeneratedSecrets?: ReadonlySet<string>,
+  /** The segment's key: the automatic rollback saves its evidence on it by this. */
+  timestamp = Date.now()
 ): Promise<boolean> {
   // An empty clean segment is written for a first deploy only: see `proveRolledBackFirstDeploy`.
   const proof = reason === 'auto-rollback-clean' && initialDeploy;
@@ -51,7 +53,7 @@ export async function writeRollbackJournalSegment(
       ...(deps.options.eventRecorder?.runId !== undefined && {
         runId: deps.options.eventRecorder.runId,
       }),
-      timestamp: Date.now(),
+      timestamp,
       reason,
       initialDeploy,
       ...(deps.options.roleArn && { roleArn: deps.options.roleArn }),

@@ -97,6 +97,7 @@ function harness(
       { stackName: CHILD, region: REGION },
     ]),
     loadRollbackJournal: vi.fn(async () => ({ segments: structuredClone(world.segments) })),
+    addRollbackJournalEvidence: vi.fn(async () => undefined),
     saveState: vi.fn(async (name: string, _region: string, state: StackState) => {
       if (refuseSave(state)) throw new Error('AccessDenied: cannot write the state');
       if (name === CHILD) world.child = structuredClone(state);

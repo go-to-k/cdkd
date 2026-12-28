@@ -56,7 +56,12 @@ export {
 
 export { refuseUnprovenReplaySecret } from './rollback-executor/replay-secrets.js';
 export { resolversBeforeCompleted } from './rollback-executor/replay-lost-resolvers.js';
-export { movedOutputs, type RevisionMoves } from './rollback-executor/revision-readers.js';
+export {
+  movedOutputs,
+  recreatedCopiesSaver,
+  takeLeftCopies,
+  type RevisionMoves,
+} from './rollback-executor/revision-readers.js';
 
 export {
   classifyReplaySecretRegion,

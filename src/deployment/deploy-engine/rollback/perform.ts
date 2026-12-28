@@ -17,7 +17,7 @@ import {
   recreatesDeletedOld,
   seedsDeleteFirstGuard,
 } from '../../rollback-executor/plan.js';
-import type { RevisionMoves } from '../../rollback-executor/revision-readers.js';
+import { hasLeftCopies, type RevisionMoves } from '../../rollback-executor/revision-readers.js';
 import type { LateFailedOpsRun } from '../../rollback-executor/replay-completed.js';
 import type { UnrestoredReplacements } from '../../rollback-executor/unrestored-replacements.js';
 import { snapshotSurvivorIdentities } from '../../rollback-executor/replaced-survivor.js';
@@ -511,7 +511,8 @@ async function performRollbackBody(
     superseded: supersededHost.supersededResources ?? [],
     settledNested: run.settled,
     remainingFailedOps: failedOperations.filter((_, i) => !handled.has(i)),
-    ...(revisionMoves.size > 0 && { revisionMoves }),
+    // Carried even with no move: the copies the replay left ride the same map.
+    ...((revisionMoves.size > 0 || hasLeftCopies(revisionMoves)) && { revisionMoves }),
     ...(regeneratedSecretsSoFar().size > 0 && { regeneratedSecrets: regeneratedSecretsSoFar() }),
     ...(heldLogicalIds.size > 0 && { heldLogicalIds }),
   };

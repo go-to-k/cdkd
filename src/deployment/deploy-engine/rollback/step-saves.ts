@@ -28,6 +28,8 @@ export interface RollbackStepSaves {
   readonly reverts: RevertWriteMarks;
   /** Never throws: `false` when the body was not written. */
   save(progress: RollbackProgress): Promise<boolean>;
+  /** Never throws; runs before each save, so a re-run knows the copies this rollback re-created. */
+  saveRecreatedCopies?(progress: RollbackProgress): Promise<void>;
 }
 
 export interface RollbackStepHooks {
@@ -47,8 +49,9 @@ export function rollbackStepHooks(
   let chain: Promise<unknown> = Promise.resolve();
   let landed = false;
   const queue = (onStart?: () => void): Promise<boolean> => {
-    const save = chain.then(() => {
+    const save = chain.then(async () => {
       onStart?.();
+      await steps.saveRecreatedCopies?.(progress);
       return steps.save(progress);
     });
     chain = save.catch(() => undefined);

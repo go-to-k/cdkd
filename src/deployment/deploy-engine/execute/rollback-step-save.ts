@@ -12,7 +12,7 @@ import {
   skippedOutputsCarriedFrom,
 } from '../../../types/state.js';
 import { retiredAfterRollback, type RolledBackCreate } from '../../../state/name-generation.js';
-import { movedOutputs } from '../../rollback-executor/revision-readers.js';
+import { movedOutputs, recreatedCopiesSaver } from '../../rollback-executor/revision-readers.js';
 import { RevertWriteMarks } from '../../rollback-executor/revert-write-marks.js';
 import type { CompletedOperation } from '../../rollback-executor.js';
 import { displacedKeyRecorder } from '../../retained-readoption.js';
@@ -75,9 +75,28 @@ export function rollbackStepSaves(
   newResources: Record<string, ResourceState>,
   completedOperations: readonly CompletedOperation[],
   holds: readonly SupersededResourceRecord[],
-  etag: { current: string | undefined }
+  etag: { current: string | undefined },
+  /** The timestamp of this attempt's journal segment, when it was written. */
+  segmentTimestamp?: number
 ): RollbackStepSaves {
   const keepDisplacedKeys = displacedKeyRecorder(stackName, engine.logger);
+  const evidence =
+    segmentTimestamp === undefined
+      ? undefined
+      : {
+          saver: recreatedCopiesSaver(
+            engine.stateBackend,
+            stackName,
+            engine.stackRegion,
+            engine.logger
+          ),
+          at: {
+            timestamp: segmentTimestamp,
+            ...(engine.options.eventRecorder?.runId !== undefined && {
+              runId: engine.options.eventRecorder.runId,
+            }),
+          },
+        };
   const reverts = new RevertWriteMarks(completedOperations, newResources);
   // Another process wrote the record: no later step writes over it.
   let declined = false;
@@ -85,6 +104,13 @@ export function rollbackStepSaves(
     host: currentState,
     stackName,
     reverts,
+    ...(evidence !== undefined && {
+      saveRecreatedCopies: async (progress) => {
+        if (declined) return;
+        evidence.saver.replaying(progress.revisionMoves, evidence.at);
+        await evidence.saver.save();
+      },
+    }),
     save: async (progress) => {
       if (declined) return false;
       if (!(await keepDisplacedKeys(currentState, progress.orphaned))) return false;

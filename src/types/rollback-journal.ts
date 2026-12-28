@@ -22,6 +22,8 @@ export type RollbackSegmentReason =
 
 export type RestoredMoves = Record<string, Record<string, string>>;
 
+export type HeldCopies = Record<string, string[]>;
+
 export interface RollbackJournalSegment {
   runId?: string;
   timestamp: number;
@@ -43,6 +45,25 @@ export interface RollbackJournalSegment {
   supersededLogicalIds?: string[];
   /** Must be saved in the same write that pops the newer segment (interrupt safety). */
   restoredMoves?: RestoredMoves;
+  /**
+   * By logical id, the copies a reversal that ran re-created from an id (`{from: copy}`): the only
+   * cross-run evidence a record's other copy is an op's own. Saved before the state save that
+   * records the copy, and carried onto the older segment by the pop like `restoredMoves`.
+   */
+  recreatedCopies?: RestoredMoves;
+  /**
+   * By logical id, copies a newer segment's op left in the record on its new copy (its reversal
+   * held, kept or left behind): no op of this segment or an older one takes one for its own, as ids
+   * recur. Written onto the next older segment when the newer one is removed, carried like
+   * `recreatedCopies`.
+   */
+  heldCopies?: HeldCopies;
+  /**
+   * A nested child's replayed segment: the copies its own ops left in the record (`{}` for none),
+   * saved by the replay; the drop that removes it marks them on the older segment. Present means
+   * replayed: a re-run reads it instead of deriving marks from the segment's ops.
+   */
+  leftCopies?: HeldCopies;
   /**
    * Addresses of secrets a newer segment's rollback made AWS regenerate: this segment's records
    * name an older version. Saved like `restoredMoves`.
@@ -602,28 +623,50 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
         `segments[${s}].regeneratedSecrets must be an array of strings when present.`
       );
     }
-    const moves = seg['restoredMoves'];
-    if (
-      moves !== undefined &&
-      (moves === null ||
-        typeof moves !== 'object' ||
-        Array.isArray(moves) ||
-        !Object.entries(moves).every(
-          ([logicalId, pairs]: [string, unknown]) =>
-            safeMoveKey(logicalId) &&
-            pairs !== null &&
-            typeof pairs === 'object' &&
-            !Array.isArray(pairs) &&
-            Object.entries(pairs).every(
-              ([from, to]: [string, unknown]) =>
-                safeMoveKey(from) && typeof to === 'string' && to !== ''
-            )
-        ))
-    ) {
-      refuseMalformed(
-        shownStack,
-        `segments[${s}].restoredMoves must map logical ids to {from: to} string maps when present.`
-      );
+    for (const field of ['restoredMoves', 'recreatedCopies'] as const) {
+      const moves = seg[field];
+      if (
+        moves !== undefined &&
+        (moves === null ||
+          typeof moves !== 'object' ||
+          Array.isArray(moves) ||
+          !Object.entries(moves).every(
+            ([logicalId, pairs]: [string, unknown]) =>
+              safeMoveKey(logicalId) &&
+              pairs !== null &&
+              typeof pairs === 'object' &&
+              !Array.isArray(pairs) &&
+              Object.entries(pairs).every(
+                ([from, to]: [string, unknown]) =>
+                  safeMoveKey(from) && typeof to === 'string' && to !== ''
+              )
+          ))
+      ) {
+        refuseMalformed(
+          shownStack,
+          `segments[${s}].${field} must map logical ids to {from: to} string maps when present.`
+        );
+      }
+    }
+    for (const field of ['heldCopies', 'leftCopies'] as const) {
+      const heldCopies = seg[field];
+      if (
+        heldCopies !== undefined &&
+        (heldCopies === null ||
+          typeof heldCopies !== 'object' ||
+          Array.isArray(heldCopies) ||
+          !Object.entries(heldCopies).every(
+            ([logicalId, ids]: [string, unknown]) =>
+              safeMoveKey(logicalId) &&
+              Array.isArray(ids) &&
+              ids.every((id: unknown) => typeof id === 'string' && id !== '')
+          ))
+      ) {
+        refuseMalformed(
+          shownStack,
+          `segments[${s}].${field} must map logical ids to arrays of physical ids when present.`
+        );
+      }
     }
     if (
       seg['importedResources'] !== undefined &&
@@ -778,6 +821,14 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
  * `constructor` and `prototype` are legitimate ids; only the empty string and `__proto__` are
  * refused.
  */
-function safeMoveKey(key: string): boolean {
+export function safeMoveKey(key: string): boolean {
   return key !== '' && key !== '__proto__';
+}
+
+/** Whether two sets of held copies name the same copies, in any order. */
+export function sameHeldCopies(a: HeldCopies, b: HeldCopies): boolean {
+  const ids = (h: HeldCopies) =>
+    Object.entries(h).flatMap(([id, c]) => c.map((x) => JSON.stringify([id, x])));
+  const [x, y] = [new Set(ids(a)), new Set(ids(b))];
+  return x.size === y.size && [...x].every((k) => y.has(k));
 }

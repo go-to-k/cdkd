@@ -145,13 +145,18 @@ export function isTypeChangeOp(op: OldTypeSources): boolean {
 
 export interface ReplayMoves {
   withMoves: (record: ResourceState) => Record<string, unknown>;
-  movedTo: (physicalId: string) => string | undefined;
-  isMoveTarget: (physicalId: string) => boolean;
   /**
    * The copy a re-create of THIS run made from `physicalId` for `logicalId`: what ties another id
    * to an older op. Never a held or refused reversal's re-point move (#9435).
    */
   ownedTo?: (logicalId: string, physicalId: string) => string | undefined;
+  /**
+   * Whether `copyId` descends from `fromId` through re-creates of `logicalId` by reversals that ran,
+   * in this run or one the journal records. Never a re-point move or equal properties.
+   */
+  recreatedFrom?: (logicalId: string, fromId: string, copyId: string) => boolean;
+  /** A copy a newer segment's op left in the record (`heldCopies`): no op's own, as ids recur. */
+  heldCopy?: (logicalId: string, physicalId: string) => boolean;
   /** Record a re-create's own result, when it succeeds. */
   noteRecreated?: (
     stateResources: Record<string, ResourceState>,
@@ -165,9 +170,9 @@ export interface ReplayMoves {
 
 const NO_MOVES: ReplayMoves = {
   withMoves: (record) => record.properties,
-  movedTo: () => undefined,
-  isMoveTarget: () => false,
   ownedTo: () => undefined,
+  recreatedFrom: () => false,
+  heldCopy: () => false,
 };
 
 function recreatedNewCopy(
@@ -178,7 +183,7 @@ function recreatedNewCopy(
   return (
     op.properties !== undefined &&
     typeof op.physicalId === 'string' &&
-    moves.movedTo(op.physicalId) === current.physicalId &&
+    moves.recreatedFrom?.(op.logicalId, op.physicalId, current.physicalId) === true &&
     current.resourceType === op.resourceType &&
     deepEqual(moves.withMoves(current), moves.withMoves({ ...current, properties: op.properties }))
   );
@@ -356,7 +361,10 @@ export function classifyRollbackOp(
   if (op.changeType === 'CREATE') {
     const current = stateResources[op.logicalId];
     if (!current) return 'skip-already-done';
-    if (op.physicalId !== undefined && current.physicalId !== op.physicalId) {
+    if (
+      (op.physicalId !== undefined && current.physicalId !== op.physicalId) ||
+      moves.heldCopy?.(op.logicalId, current.physicalId) === true
+    ) {
       return 'skip-mismatch';
     }
     const policy = effectiveDeletionPolicy(
@@ -372,6 +380,7 @@ export function classifyRollbackOp(
   const current = stateResources[op.logicalId];
   if (!current) return 'skip-absent';
   if (replacement) {
+    if (moves.heldCopy?.(op.logicalId, current.physicalId) === true) return 'skip-mismatch';
     const sameTypeAsOld = recordIsOldType(op, current);
     if (
       recordNamesOldCopy(op, current) &&
@@ -401,10 +410,9 @@ export function classifyRollbackOp(
     if (op.physicalId !== undefined && current.physicalId !== op.physicalId) {
       if (
         sameTypeAsOld &&
-        (deepEqual(current.properties, op.previousState!.properties) ||
-          ((moves.movedTo(op.previousState!.physicalId) === current.physicalId ||
-            moves.isMoveTarget(current.physicalId)) &&
-            deepEqual(moves.withMoves(current), moves.withMoves(op.previousState!))))
+        moves.recreatedFrom?.(op.logicalId, op.previousState!.physicalId, current.physicalId) ===
+          true &&
+        deepEqual(moves.withMoves(current), moves.withMoves(op.previousState!))
       ) {
         return 'skip-already-done';
       }
@@ -414,6 +422,13 @@ export function classifyRollbackOp(
     if (!resolveReplacementOldType(op).ok) return 'refuse-replacement-routing';
     const retained = op.oldResourceRetained ?? op.previousState!.updateReplacePolicy === 'Retain';
     return retained ? 'reverse-replacement-readopt' : 'reverse-replacement';
+  }
+  // The newer deploy's copy: never this op's to overwrite, and no reason to stop the run.
+  if (
+    hasAddressablePhysicalId(current) &&
+    moves.heldCopy?.(op.logicalId, current.physicalId) === true
+  ) {
+    return 'skip-mismatch';
   }
   if (staleInPlaceId(op, current, moves)) return 'refuse-stale-update';
   if (

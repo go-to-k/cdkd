@@ -24,7 +24,7 @@ import {
 } from '../orphan-identity.js';
 import type { ResourceIdentityVerdict } from '../../../types/resource.js';
 import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
-import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
+import { isHeldCopy, withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
 import { seedsDeleteFirstGuard } from './delete-first.js';
 import { withGuardReadRetry } from '../../guard-read-retry.js';
 import { recreatedUnderOwnId } from '../recreate-stamp.js';
@@ -59,6 +59,14 @@ export function classifyFailedOp(
     return 'skip-failed-noop';
   }
   const current = stateResources[op.logicalId];
+  // A copy a newer segment left in the record is no failed op's own (#9446).
+  if (
+    current !== undefined &&
+    moves !== undefined &&
+    isHeldCopy(moves, op.logicalId, current.physicalId)
+  ) {
+    return 'skip-failed-mismatch';
+  }
   if (op.changeType === 'CREATE') {
     // Falsy check on purpose: an empty physical id must never reach a delete or snapshot
     // identifier.
@@ -385,11 +393,12 @@ export function isJournaledOrphan(op: FailedOperation): boolean {
 
 export function planFailedOps(
   failedOps: FailedOperation[],
-  stateResources: Record<string, ResourceState>
+  stateResources: Record<string, ResourceState>,
+  moves?: RevisionMoves
 ): FailedOpPlanItem[] {
   return failedOps.map((op) => ({
     op,
-    action: classifyFailedOp(op, stateResources, failedOps),
+    action: classifyFailedOp(op, stateResources, failedOps, moves),
     effectiveProvisionedBy: effectiveProvisionedBy(
       failedOpOwnRecord(op, stateResources),
       op.provisionedBy

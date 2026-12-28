@@ -237,6 +237,7 @@ function harness(opts: {
       .fn()
       .mockResolvedValue(opts.segments === null ? null : { segments: opts.segments ?? [] }),
     saveState: vi.fn().mockResolvedValue('e2'),
+    addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
     // go-to-k/cdkd#7523: a retried save finds this process's own write unless
     // a case says otherwise.
     readOwnStateWrite: vi.fn().mockResolvedValue({ kind: 'own', etag: 'e-own' }),

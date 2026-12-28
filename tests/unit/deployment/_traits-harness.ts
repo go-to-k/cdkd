@@ -120,6 +120,8 @@ export type Cmd =
        * `cdkd rollback` after it replays them too (go-to-k/cdkd#7726).
        */
       overKeptSegments?: true;
+      /** Each replaced resource's key steps down instead of up, so its new copy can match an earlier copy's properties. */
+      back?: true;
     }
   | { kind: 'destroy'; envTicks: number[] }
   /**
@@ -936,7 +938,7 @@ export async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>
   // A connection counts as stateful: replacing it needs a flag this harness does not pass.
   const replaced = (i: number): boolean =>
     cmd.replace[i]! && before.has(lid(i)) && world.sc.kinds[i] !== 'connection';
-  for (let i = 0; i < world.sc.n; i++) if (replaced(i)) world.keys[i]++;
+  for (let i = 0; i < world.sc.n; i++) if (replaced(i)) world.keys[i] += cmd.back === true ? -1 : 1;
   const template = world.template(cmd);
   const replacedNow = new Set(
     Array.from({ length: world.sc.n }, (_, i) => i).filter(replaced)
@@ -954,7 +956,7 @@ export async function deploy(world: World, cmd: Extract<Cmd, { kind: 'deploy' }>
   world.aws.armedKey =
     world.aws.armed === null
       ? undefined
-      : `k${world.keys[world.aws.armed.target] - (world.aws.armed.copy === 'old' ? 1 : 0)}`;
+      : `k${world.keys[world.aws.armed.target] - (world.aws.armed.copy === 'old' ? (cmd.back === true ? -1 : 1) : 0)}`;
   world.aws.fired = { refusals: [], refusedReplacement: false, lostBeforeRefusal: false, missing: [] };
   const proc = procFor(world, 'deploy');
   const engine = new DeployEngine(
@@ -1153,6 +1155,7 @@ export async function cliRollback(
     exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
     dispose: vi.fn(),
   };
+  const warnsBefore = (logger.warn as ReturnType<typeof vi.fn>).mock.calls.length;
   let error: unknown;
   const ok = await s.waitFor(
     rollbackCommand(STACK, {
@@ -1213,6 +1216,23 @@ export async function cliRollback(
           );
         }
       }
+    }
+  }
+  // A copy the run held for a lasting reader is left as the deploy made it: no older segment's op deletes it.
+  for (const call of (logger.warn as ReturnType<typeof vi.fn>).mock.calls.slice(warnsBefore)) {
+    const line = String(call[0]);
+    const held = /not reversing the replacement of (\S+): .*\(([^()]+)\), which this reversal cannot keep, so it is left/.exec(line);
+    if (held === null) {
+      if (line.includes('not reversing the replacement of')) world.violate(`HeldCopyStays: unparsed held line (wording drift?): ${line}`);
+      continue;
+    }
+    const [, logicalId, pid] = held;
+    const copy = world.aws.live.get(pid!);
+    const live = copy !== undefined && ['pending', 'active'].includes(world.aws.status(copy));
+    if (!live || world.recorded().get(logicalId!) !== pid) {
+      world.violate(
+        `HeldCopyStays (${when}): ${logicalId}'s copy ${pid}, which the run held for a reader, is ${live ? `no longer recorded (record: ${world.recorded().get(logicalId!) ?? 'none'})` : 'deleted'}`
+      );
     }
   }
   // After a heal, nothing this run met was a LONG window: the readers are
@@ -1326,7 +1346,9 @@ export const scenarioArb: fc.Arbitrary<Scenario> = fc.integer({ min: 2, max: 5 }
  * delete-first and R1 reads R0; up to two more readers hang off them. R1's
  * name is held past every budget (a failed delete-first op whose re-create
  * waits for R0's reversal, #7725); R0's too in the kept-segment chains, so its
- * automatic rollback keeps its segment (#7726, #7735). Traits, extra edges
+ * automatic rollback keeps its segment (#7726, #7735). In the held chain R1 is
+ * an evaluator whose listed old copy holds R0's newest reversal while older
+ * segments replay R0's CREATE or replacement (#9446). Traits, extra edges
  * and timing stay random, and every invariant is checked as for any run.
  */
 export const chainArb: fc.Arbitrary<Scenario> = fc
@@ -1335,11 +1357,12 @@ export const chainArb: fc.Arbitrary<Scenario> = fc
     readsOf: fc.array(fc.constantFrom(0, 1), { minLength: 2, maxLength: 2 }),
     extraKinds: fc.array(fc.constantFrom<Kind>('generic', 'deleteFirst'), { minLength: 2, maxLength: 2 }),
     traits: fc.array(traitsArb, { minLength: 4, maxLength: 4 }),
-    shape: fc.constantFrom('late', 'kept', 'superseded'),
+    shape: fc.constantFrom('late', 'kept', 'superseded', 'held'),
     staleOld: fc.boolean(),
+    fromCreate: fc.boolean(),
     concurrency: fc.integer({ min: 1, max: 3 }),
   })
-  .map(({ extra, readsOf, extraKinds, traits, shape, staleOld, concurrency }) => {
+  .map(({ extra, readsOf, extraKinds, traits, shape, staleOld, fromCreate, concurrency }) => {
     const n = 2 + extra;
     const none = { prop: 0, pend: 0, asyncDel: 0, inuse: false, conf: 0 };
     const bounded = (t: Traits): Traits => ({
@@ -1360,8 +1383,24 @@ export const chainArb: fc.Arbitrary<Scenario> = fc
       refuse: null,
       envTicks: [],
     });
+    const failing = (replace: boolean[]): Extract<Cmd, { kind: 'deploy' }> => ({
+      ...plain(replace),
+      fail: true,
+      failDeps: [0, 1],
+      noRollback: true,
+      overKeptSegments: true,
+    });
+    const r0 = keep.map((_, i) => i === 0);
     const cmds: Cmd[] =
-      shape === 'late'
+      shape === 'held'
+        ? [
+            ...(fromCreate ? [failing(keep)] : [plain(keep), failing(r0)]),
+            failing(both),
+            { ...failing(r0), back: true },
+            { kind: 'rollback', ...(staleOld && { staleOld: true }) },
+            { kind: 'rollback', heal: true },
+          ]
+        : shape === 'late'
         ? [
             plain(keep),
             { ...plain(both), noRollback: true },
@@ -1385,7 +1424,7 @@ export const chainArb: fc.Arbitrary<Scenario> = fc
     return {
       n,
       deps: [[], [0], ...Array.from({ length: extra }, (_, k) => [readsOf[k]!])],
-      kinds: ['deleteFirst', 'deleteFirst', ...extraKinds.slice(0, extra)] as Kind[],
+      kinds: ['deleteFirst', shape === 'held' ? 'evaluator' : 'deleteFirst', ...extraKinds.slice(0, extra)] as Kind[],
       traits: [
         shape === 'kept' ? { ...none, asyncDel: LONG } : bounded(traits[0]!),
         shape === 'late' ? { ...none, asyncDel: LONG } : bounded(traits[1]!),
@@ -1416,6 +1455,7 @@ export const REACH: Record<string, RegExp> = {
   're-adopt kept for a failed reader (#7724)': /Not re-adopting the .* yet/,
   "a copy an earlier replay put back read as this op's (#7746, #7739)": /reads the copy an earlier replay put back/,
   'CREATE kept for a failed reader (#7736)': /Not deleting created .* yet/,
+  'reversal held for a kept copy reading its new one (#9446)': /not reversing the replacement of .* which this reversal cannot keep/i,
 };
 export const reached = new Map<string, number>(Object.keys(REACH).map((k) => [k, 0]));
 export function countReach(): void {

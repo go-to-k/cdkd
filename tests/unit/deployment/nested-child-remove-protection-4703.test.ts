@@ -123,6 +123,7 @@ function harness(ctxExtra: Record<string, unknown>, others: Record<string, unkno
       Object.keys(states).map((stackName) => ({ stackName, region: REGION }))
     ),
     loadRollbackJournal: vi.fn().mockResolvedValue({ segments: [childSegment()] }),
+    addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
     saveState: vi.fn().mockResolvedValue('e1'),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),

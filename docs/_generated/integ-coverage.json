@@ -2216,6 +2216,7 @@
         "remove-protection",
         "rename-refactor",
         "renamed-named-table-create-advice",
+        "rollback-deferred-old-gone",
         "rollback-inplace-revert-order",
         "rollback-same-id-recreate",
         "s3-event-notification",
@@ -2369,6 +2370,9 @@
         "renamed-named-table-create-advice": [
           "l2",
           "literal"
+        ],
+        "rollback-deferred-old-gone": [
+          "l1"
         ],
         "rollback-inplace-revert-order": [
           "l2"

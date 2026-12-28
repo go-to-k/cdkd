@@ -151,6 +151,24 @@ export async function replaySingle(
       }
 
       case 'skip-mismatch': {
+        const current = Object.hasOwn(stateResources, op.logicalId)
+          ? stateResources[op.logicalId]
+          : undefined;
+        if (
+          current !== undefined &&
+          movedView?.heldCopy?.(op.logicalId, current.physicalId) === true
+        ) {
+          logger.warn(
+            safeMsg`  Rollback: Skipping ${safe(op.logicalId)} — its record holds the copy a newer deploy ` +
+              `made, which this rollback left as that deploy made it; manual attention may be required`
+          );
+          recordRollbackSkip(
+            scope,
+            op,
+            'Its record holds the copy a newer deploy made, which this rollback left as that deploy made it, so the rollback left it as it is; manual attention may be required.'
+          );
+          return;
+        }
         logger.warn(
           `  Rollback: Skipping ${safe(op.logicalId)} — its physical id changed since the failed deploy ` +
             `(replaced by a later attempt); manual attention may be required`
