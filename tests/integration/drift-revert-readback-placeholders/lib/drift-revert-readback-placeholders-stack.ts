@@ -8,6 +8,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
+import * as xray from 'aws-cdk-lib/aws-xray';
 
 export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -64,6 +65,9 @@ export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
     ];
     new ec2.CfnInternetGateway(this, 'Gateway', { tags });
     new iam.CfnUser(this, 'TaggedUser', { tags });
+
+    // Updated through Cloud Control, whose patch holds every declared tag.
+    new xray.CfnGroup(this, 'TaggedGroup', { groupName: `${this.stackName}-group`, tags });
 
     // Their providers read the tags back. S3 replaces the whole set with every write.
     const readBack = [

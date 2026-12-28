@@ -237,7 +237,8 @@ BUCKET_LID="$(logical_id_at "${STACK}/Scripts/Resource")"
 QUEUE_LID="$(logical_id_at "${STACK}/TaggedQueue/Resource")"
 TABLE_LID="$(logical_id_at "${STACK}/TaggedTable/Resource")"
 FUNCTION_LID="$(logical_id_at "${STACK}/TaggedFunction/Resource")"
-for name in PLAIN GATEWAY USER ROLE BUCKET QUEUE TABLE FUNCTION; do
+GROUP_LID="$(logical_id_at "${STACK}/TaggedGroup")"
+for name in PLAIN GATEWAY USER ROLE BUCKET QUEUE TABLE FUNCTION GROUP; do
   lid="${name}_LID"
   if [ -z "${!lid}" ]; then
     echo "FAIL: Phase 10: the state lacks the record for ${name}" >&2
@@ -250,6 +251,11 @@ USER_NAME="$(pid_of "${USER_LID}")"
 QUEUE_URL="$(pid_of "${QUEUE_LID}")"
 TABLE="$(pid_of "${TABLE_LID}")"
 FUNCTION="$(pid_of "${FUNCTION_LID}")"
+GROUP_ARN="$(pid_of "${GROUP_LID}")"
+if [ "$(jq -r --arg id "${GROUP_LID}" '.resources[$id].provisionedBy // empty' <<<"${STATE_JSON}")" != "cc-api" ]; then
+  echo "FAIL: premise: ${GROUP_LID} is not provisioned through Cloud Control" >&2
+  exit 1
+fi
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 PLAIN_ARN="arn:aws:glue:${REGION}:${ACCOUNT_ID}:job/${PLAIN}"
 TABLE_ARN="arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/${TABLE}"
@@ -292,6 +298,15 @@ function_tags() {
 bucket_tags() {
   aws s3api get-bucket-tagging --bucket "${SCRIPTS}" --output json | jq -r ".TagSet | ${TAG_LIST}"
 }
+group_tags() {
+  aws xray list-tags-for-resource --region "${REGION}" --resource-arn "${GROUP_ARN}" --output json | jq -r ".Tags | ${TAG_LIST}"
+}
+wait_whole_tags() { # usage: wait_whole_tags <phase label> <want>; an update of these sends every tag
+  local reader
+  for reader in bucket_tags group_tags; do
+    wait_tags "$1" "${reader}" "$2" || exit 1
+  done
+}
 wait_diff_tags() { # usage: wait_diff_tags <phase label> <want>
   local reader
   for reader in "${DIFF_READERS[@]}"; do
@@ -321,7 +336,7 @@ expect_clean() { # usage: expect_clean <phase label>; names which of the tagged 
   local id drifted=""
   run_drift
   [ "${DRIFT_RC}" = "0" ] && return 0
-  for id in "${PLAIN_LID}" "${BUCKET_LID}" "${DIFF_LIDS[@]}"; do
+  for id in "${PLAIN_LID}" "${BUCKET_LID}" "${GROUP_LID}" "${DIFF_LIDS[@]}"; do
     if grep -qF "${id} (AWS::" "${DRIFT_LOG}"; then drifted="${drifted} ${id}"; fi
   done
   echo "FAIL: $1: cdkd drift exited ${DRIFT_RC}, want 0; of the tagged resources, drifted:${drifted:- none}" >&2
@@ -345,6 +360,7 @@ hand_edit_team() { # usage: hand_edit_team <value>
   aws iam tag-role --role-name "${GLUE_ROLE}" --tags "Key=team,Value=$1"
   aws sqs tag-queue --region "${REGION}" --queue-url "${QUEUE_URL}" --tags "team=$1"
   aws dynamodb tag-resource --region "${REGION}" --resource-arn "${TABLE_ARN}" --tags "Key=team,Value=$1"
+  aws xray tag-resource --region "${REGION}" --resource-arn "${GROUP_ARN}" --tags "Key=team,Value=$1"
   aws lambda tag-resource --region "${REGION}" --resource "${FUNCTION_ARN}" --tags "team=$1"
   aws s3api put-bucket-tagging --bucket "${SCRIPTS}" --tagging "$(
     aws s3api get-bucket-tagging --bucket "${SCRIPTS}" --output json \
@@ -355,14 +371,14 @@ hand_edit_team() { # usage: hand_edit_team <value>
 echo "==> Phase 11: a deploy of another tag leaves a tag changed by hand, accepted or not"
 hand_edit_team accepted
 wait_diff_tags "Phase 11 (by hand)" "color=red extra=x team=accepted"
-wait_tags "Phase 11 (by hand)" bucket_tags "color=red extra=x team=accepted" || exit 1
+wait_whole_tags "Phase 11 (by hand)" "color=red extra=x team=accepted"
 expect_drifted "Phase 11 (by hand)" "${DIFF_LIDS[@]}"
 run_drift --accept -y
 expect_drift_rc 0 "Phase 11 (accept)"
 expect_clean "Phase 11 (after the accept)"
 deploy_mode color-blue
 wait_diff_tags "Phase 11 (accepted)" "color=blue extra=x team=accepted"
-wait_tags "Phase 11 (accepted)" bucket_tags "color=blue extra=x team=core" || exit 1
+wait_whole_tags "Phase 11 (accepted)" "color=blue extra=x team=core"
 expect_text "Phase 11" "plain job color tag" "$(job_tag color)" "blue"
 expect_text "Phase 11" "plain job after a tag-only deploy" "$(plain_settings)" "${UNFILLED}"
 expect_clean "Phase 11 (accepted, after the deploy)"
@@ -370,12 +386,14 @@ hand_edit_team unaccepted
 wait_diff_tags "Phase 11 (by hand again)" "color=blue extra=x team=unaccepted"
 deploy_mode color-green
 wait_diff_tags "Phase 11 (unaccepted)" "color=green extra=x team=unaccepted"
-wait_tags "Phase 11 (unaccepted)" bucket_tags "color=green extra=x team=core" || exit 1
+wait_whole_tags "Phase 11 (unaccepted)" "color=green extra=x team=core"
 expect_drifted "Phase 11 (unaccepted, after the deploy)" "${DIFF_LIDS[@]}"
-if grep -qF "${BUCKET_LID} (AWS::" "${DRIFT_LOG}"; then
-  echo "FAIL: Phase 11: drift reports the bucket, whose tags the deploy replaced" >&2
-  exit 1
-fi
+for id in "${BUCKET_LID}" "${GROUP_LID}"; do
+  if grep -qF "${id} (AWS::" "${DRIFT_LOG}"; then
+    echo "FAIL: Phase 11: drift reports ${id}, whose tags the deploy replaced" >&2
+    exit 1
+  fi
+done
 run_drift --revert -y
 expect_drift_rc 0 "Phase 11 (revert)"
 wait_diff_tags "Phase 11 (revert)" "color=green extra=x team=accepted"
@@ -440,6 +458,7 @@ assert_gone "user ${USER_NAME} leaked" aws iam get-user --user-name "${USER_NAME
 assert_gone "queue ${QUEUE_URL} leaked" aws sqs get-queue-attributes --region "${REGION}" --queue-url "${QUEUE_URL}"
 assert_gone "table ${TABLE} leaked" aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE}"
 assert_gone "function ${FUNCTION} leaked" aws lambda get-function --region "${REGION}" --function-name "${FUNCTION}"
+assert_gone "group ${GROUP_ARN} leaked" aws xray get-group --region "${REGION}" --group-arn "${GROUP_ARN}"
 assert_gone "trigger ${TRIGGER} leaked" aws glue get-trigger --region "${REGION}" --name "${TRIGGER}"
 assert_gone "bucket ${SCRIPTS} leaked" aws s3api head-bucket --bucket "${SCRIPTS}"
 assert_gone "role ${GLUE_ROLE} leaked" aws iam get-role --role-name "${GLUE_ROLE}"
