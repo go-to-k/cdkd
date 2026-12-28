@@ -29,6 +29,7 @@ const NOT_AWAITED = {
   'deployment/noecho-mac-key-notice.ts': 2,
   'deployment/noecho-value-macs.ts': 1,
   'provisioning/cloud-control/create-slot.ts': 1,
+  'provisioning/lambda-policy-turn.ts': 1,
   'state/deployment-events-store.ts': 1,
   'state/gc-marker.ts': 1,
   'state/lock-manager.ts': 1,

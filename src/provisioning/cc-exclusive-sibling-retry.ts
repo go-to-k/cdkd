@@ -149,22 +149,31 @@ export async function sendWithoutExclusiveSiblings<T>(
   return result;
 }
 
+/** The paths AWS holds another value at than `before`: all of them when it cannot be read. */
+export async function movedPaths(
+  paths: readonly string[],
+  before: Json,
+  readLiveModel: () => Promise<Json | undefined>
+): Promise<{ moved: string[]; unread: boolean }> {
+  const after = await readLiveModel().catch(() => undefined);
+  const moved = paths.filter((path) => {
+    const at = parsePointer(path)!;
+    return after === undefined || heldAt(before, at) !== heldAt(after, at);
+  });
+  return { moved, unread: after === undefined };
+}
+
 /** `before` is what the refused request held. A read that cannot tell fails too. */
 async function requireUnchanged(
   paths: readonly string[],
   before: Json,
   readLiveModel: () => Promise<Json | undefined>
 ): Promise<void> {
-  const after = await readLiveModel().catch(() => undefined);
-  const moved = paths.filter((path) => {
-    const at = parsePointer(path)!;
-    return after === undefined || heldAt(before, at) !== heldAt(after, at);
-  });
+  const { moved, unread } = await movedPaths(paths, before, readLiveModel);
   if (moved.length === 0) return;
-  const [found, next] =
-    after === undefined
-      ? ['cdkd could not read whether AWS changed the value there', 'check it']
-      : ['AWS changed the value there', 'see the difference'];
+  const [found, next] = unread
+    ? ['cdkd could not read whether AWS changed the value there', 'check it']
+    : ['AWS changed the value there', 'see the difference'];
   throw markNonRetryable(
     new Error(
       `AWS accepted the revert only without ${shown(moved)}, which the template does not declare, ` +
