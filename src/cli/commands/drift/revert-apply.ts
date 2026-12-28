@@ -1,4 +1,5 @@
 import { clusterWrittenThrough } from '../../../provisioning/providers/rds/cluster-managed-member-keys.js';
+import { ccBaselineOf } from '../../../deployment/complete-live-read.js';
 import {
   withoutServiceAddedEntries,
   withServiceAddedDeciders,
@@ -127,6 +128,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       physicalId: stateResource.physicalId,
       resourceType: outcome.resourceType,
       recordedProperties: stateResource.properties ?? {},
+      ccBaseline: ccBaselineOf(stateResource),
       names: convergeNames,
       attemptedItems: withoutHeldBeforeItems(unsettledItemsOf(stateResource)),
       previous: outcome.awsProperties,
