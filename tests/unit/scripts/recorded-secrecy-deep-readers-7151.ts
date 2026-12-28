@@ -200,6 +200,10 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "BOTH: reads the record's `noEchoLeaves` and `observedMaskedLeaves` coordinates already; the text narrows the split to changes whose state side is the mask, and the rest are still redacted",
   },
+  "src/cli/commands/drift/redaction.ts#partitionMarkedMaskChanges#isMaskLeaf(change.stateValue)": {
+    count: 1,
+    why: "the coordinates already place the change at or below an entry; the text only says whether the recorded side has a shape to compare, and either way the values stay redacted",
+  },
   "src/cli/commands/drift/redaction.ts#partitionUncertifiedBaselineChanges#holdsMaskLeaf(change.stateValue)": {
     count: 1,
     why: "a change against the resolved comparison baseline, not a record: a hit moves the change to not-compared and prints nothing; a wider `masked` would hide real drift",
