@@ -11,6 +11,7 @@ import {
   resolvedPlaintextOf,
   type RecordedSecretValues,
 } from './pairs.js';
+import { recordPrintOnlyValue } from './log-only.js';
 import { MIN_NEEDLE_LENGTH, isSingleDynamicReferenceToken } from './rules.js';
 import {
   isMarkedCoordinate,
@@ -121,7 +122,6 @@ export function recordDerivedSecretText(
   const readsNoEcho = (n: object): boolean =>
     noEchoNames.size > 0 && readsNoEchoSource(n, { parameters: noEchoNames });
   if (secretReferencesConsumedBy(secrets, node).size === 0 && !readsNoEcho(node)) return;
-  if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   const plaintexts: Array<string | undefined> = [];
   const walkStamps = (n: unknown): void => {
     if (n === null || typeof n !== 'object') return;
@@ -133,6 +133,8 @@ export function recordDerivedSecretText(
   walkStamps(node);
   if (readsNoEcho(node)) plaintexts.push(...[...noEcho.values()].flat());
   const encodes = containsIntrinsic(node, 'Fn::Base64');
+  recordTextsAroundShortSecrets(result, secrets, plaintexts);
+  if (!secretTextWalk(secrets, noEchoNames, undefined).derived(node)) return;
   const carriesSecretText = (leaf: string): boolean =>
     encodes ||
     plaintexts.some(
@@ -161,6 +163,41 @@ export function recordDerivedSecretText(
     else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
   };
   walk(result);
+}
+
+/**
+ * Record for the printing maskers a text a short secret cannot be found in (`mysql -pz8`, a basic
+ * authorization header). Never a text that may be a public name: `us-east-1` for the secret `1`.
+ */
+function recordTextsAroundShortSecrets(
+  result: unknown,
+  secrets: RecordedSecretValues,
+  plaintexts: ReadonlyArray<string | undefined>
+): void {
+  const short = plaintexts.filter(
+    (text): text is string => !!text?.trim() && text.length < MIN_NEEDLE_LENGTH
+  );
+  if (short.length === 0) return;
+  const holds = (text: string): boolean => short.some((secret) => text.includes(secret));
+  const walk = (value: unknown): void => {
+    if (typeof value === 'string') {
+      if (value.length < MIN_NEEDLE_LENGTH) return;
+      const encoded = value.split(/[^A-Za-z0-9+/=]+/).some((part) => holds(decodedText(part)));
+      if (encoded || (/[^A-Za-z0-9:-]/.test(value) && holds(value))) {
+        recordPrintOnlyValue(secrets, value);
+      }
+    } else if (Array.isArray(value)) value.forEach(walk);
+    else if (value !== null && typeof value === 'object') Object.values(value).forEach(walk);
+  };
+  walk(result);
+}
+
+/** Empty unless `value` is base64 of printable text: a plain word decodes to other bytes. */
+function decodedText(value: string): string {
+  const bytes = Buffer.from(value, 'base64');
+  if (bytes.toString('base64') !== value) return '';
+  const text = bytes.toString('utf8');
+  return /[\uFFFD\p{Cc}]/u.test(text.replace(/[\t\r\n]/g, '')) ? '' : text;
 }
 
 function containsIntrinsic(node: unknown, key: string): boolean {

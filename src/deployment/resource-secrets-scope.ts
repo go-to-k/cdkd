@@ -4,6 +4,7 @@ import {
   containsRecordedSecret,
   createUnionSecretMasker,
   hasMaskableValues,
+  maskFreestandingShortSecrets,
 } from './secret-redaction.js';
 import { installBoundSecretContainment } from '../provisioning/masked-retry-logger.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
@@ -51,6 +52,14 @@ export function boundPrintingBags(): readonly RecordedSecretValues[] {
 
 /** One shared instance: callers compare it by identity (memo key). */
 const NO_BOUND_BAGS: readonly RecordedSecretValues[] = Object.freeze([]);
+
+/** For text a custom resource handler wrote: it may name a short secret in a sentence. */
+export function maskHandlerText(
+  text: string,
+  mask: ((text: string) => string) | undefined
+): string {
+  return maskFreestandingShortSecrets(mask === undefined ? text : mask(text), boundPrintingBags());
+}
 
 /** Never enumerate or log the keys: they are secret plaintext. */
 export function getCurrentResourceSecrets(): RecordedSecretValues | undefined {

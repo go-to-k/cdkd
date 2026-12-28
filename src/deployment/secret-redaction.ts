@@ -52,6 +52,7 @@ export {
   isMaskOnlyPlaintext,
 } from './secret-redaction/mask-only.js';
 export {
+  maskFreestandingShortSecrets,
   recordLogOnlyValue,
   carryLogOnlyValues,
   carryLogOnlyValuesCarriedBy,
@@ -62,6 +63,7 @@ export {
   literalSplitDelimitersOf,
   printingCorpusOf,
   logOnlyValueCount,
+  printedSideValuesOf,
   unionOfSecretBags,
   containsRecordedSecret,
   createUnionSecretMasker,

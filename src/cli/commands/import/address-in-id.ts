@@ -36,9 +36,14 @@ const qualifiedFunction = (ref: string): string => {
   return qualifier === undefined || qualifier === '$LATEST' ? name : `${name}:${qualifier}`;
 };
 const zoneId = (zone: string): string => zone.replace(/^\/?hostedzone\//, '');
+const busName = (bus: string): string =>
+  bus.startsWith('arn:') ? bus.slice(bus.indexOf('/') + 1) : bus;
 // A partner bus name holds slashes; a rule name cannot.
-const rulePath = (id: string): string[] | undefined =>
-  id.startsWith('arn:') ? id.split('/').slice(1) : undefined;
+const rulePath = (id: string): string[] | undefined => {
+  const pipe = id.lastIndexOf('|');
+  if (pipe > 0) return [...busName(id.slice(0, pipe)).split('/'), id.slice(pipe + 1)];
+  return id.startsWith('arn:') ? id.split('/').slice(1) : undefined;
+};
 // One queue has several host names, so compare Region, account and name.
 const queueOfUrl = (url: string): string | undefined => {
   const parts = /^https?:\/\/([^/]+)\/(\d+\/[^/]+)$/.exec(url);
@@ -63,7 +68,7 @@ export const ADDRESS_IN_ID: Readonly<Record<string, readonly AddressPart[]>> = {
         const path = rulePath(id);
         return path && (path.slice(0, -1).join('/') || 'default');
       },
-      nameOf: (bus) => (bus.startsWith('arn:') ? bus.slice(bus.indexOf('/') + 1) : bus),
+      nameOf: busName,
       whenAbsent: 'default',
     },
     { property: 'Name', inId: (id) => rulePath(id)?.at(-1) },
@@ -264,7 +269,11 @@ export function refuseIdOfAnotherAddress(input: {
       }
       // A bare rule name is looked up on the default bus, whatever the template's bus turns out to
       // be.
-      if (part.property === 'EventBusName' && !givenId.startsWith('arn:')) {
+      if (
+        part.property === 'EventBusName' &&
+        !givenId.startsWith('arn:') &&
+        givenId.lastIndexOf('|') <= 0
+      ) {
         throw new Error(
           `the ID does not say which ${part.property} the resource has, and the one the template ` +
             `declares is not known yet. Pass the resource's ARN.`

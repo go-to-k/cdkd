@@ -179,7 +179,7 @@ custom-resource-getatt-data	2026-12-07T17:49:27Z	PASS	335	verify.sh	rc ok, orph 
 custom-resource-inline-response-module	2026-12-24T18:07:28Z	PASS	245	verify.sh	PR 9188 at 2fb900165b: rc ok, orph clean; without the fix the create fails (module not found)
 custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc ok, orph clean (#7388)
 custom-resource-noecho-answer	2026-12-26T18:48:50Z	PASS	65	verify.sh	PR 9430; rc ok, orph clean
-custom-resource-noecho-nested	2026-12-27T14:17:07Z	PASS	1713	verify.sh	PR 9499 at 8e0800647: rc ok, orph clean
+custom-resource-noecho-nested	2026-12-28T01:43:06Z	PASS	2042	verify.sh	PR 9508 at e85ec00184: rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
 custom-resource-physid-replace	2026-12-27T16:36:16Z	PASS	296	verify.sh	PR 9513; rc ok, orph clean
 custom-resource-provider	2026-12-26T18:48:50Z	PASS	282	verify.sh	PR 9430; rc ok, orph clean
@@ -316,7 +316,7 @@ emr-instance-configs	2026-12-24T11:57:01Z	PASS	1985	verify.sh	PR #9136; rc ok, o
 emr-instance-fleets	2026-12-01T15:04:34Z	PASS	2031	verify.sh	rc ok, orph clean; #7506 phases 2d/2e
 esm-replacement-rollback	2026-12-23T16:08:26Z	PASS	125	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 event-driven	2026-11-29T13:00:33Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
-eventbridge	2026-12-26T04:21:16Z	PASS	366	verify.sh	us-east-1, PR 9371 0314e085a; rc=0, orph clean, phase 1.8 (#7779, #9359) incl.
+eventbridge	2026-12-28T02:25:32Z	PASS	325	verify.sh	PR 9533 at 3cfe28725e: own state bucket, rc ok, orph clean
 eventbridge-api-destination	2026-12-23T10:55:00Z	PASS	90	verify.sh	PR 9009 at 257b126ea1; rc ok, orph clean; own bucket
 eventbridge-archive	2026-12-22T17:46:29Z	PASS	176	verify.sh	#8874 rc ok, orph clean
 eventbridge-input-transformer	2026-11-29T12:56:22Z	PASS	72	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -520,6 +520,8 @@ lost-child-after-failed-deploy	2026-12-01T16:27:26Z	PASS	90	verify.sh	rc ok, orp
 macro-expansion	2026-11-29T12:54:32Z	PASS	77	verify.sh	rc ok, orph clean; #7208 full sweep
 microservices	2026-12-28T03:18:33Z	PASS	77	standard	rc ok, orph clean
 migrate-from-cfn	2026-12-20T15:59:31Z	PASS	371	verify.sh	isolated state bucket after concurrent export marker, 28 deleted, orph clean
+microservices	2026-12-27T17:40:34Z	PASS	87	standard	PR 9521 at 03cae1684: deploy+destroy ok, 0 errors
+migrate-from-cfn	2026-12-28T02:25:32Z	PASS	436	verify.sh	PR 9533 at 1c1551e4cc: own state bucket, 35 deleted, orph clean
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-12-24T02:03:55Z	PASS	80	verify.sh	#9072 us-east-1; rc 0, orph clean
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
@@ -553,7 +555,7 @@ no-wait-cr-nat-egress	2026-11-29T13:59:14Z	PASS	924	verify.sh	rc ok, orph clean;
 no-wait-getatt-rds-endpoint	2026-11-29T15:26:24Z	PASS	434	verify.sh	rc ok, orph clean; #7208 full sweep
 nodejs-function	2026-11-29T12:54:43Z	PASS	53	verify.sh	rc ok, orph clean; #7208 full sweep
 noecho-named-producer	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-noecho-parameter-masking	2026-12-27T15:50:55Z	PASS	1922	verify.sh	PR 9505 at c3a22bc075: rc ok, orph clean
+noecho-parameter-masking	2026-12-28T01:45:20Z	PASS	2176	verify.sh	PR 9508 at e85ec00184: rc ok, orph clean
 noecho-restapi-body-mac	2026-12-26T19:38:30Z	PASS	110	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 omics-workflow-update	2026-12-21T13:44:04Z	PASS	91	verify.sh	rc ok, orph clean; #8821 rebased on #8823, Omics updates in place (integ VM)
 opaque-fresh-role	2026-12-23T13:58:46Z	PASS	105	verify.sh	#9025; rc 0, orph clean

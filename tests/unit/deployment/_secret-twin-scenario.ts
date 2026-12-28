@@ -195,12 +195,7 @@ interface Leak {
 const short = (spelling: Spelling): boolean => VALUES[spelling][0][0].length < 4;
 
 /** Each is removed by the pull request that fixes it: a leak listed here that no run hits fails. */
-const OPEN_LEAKS: Readonly<Record<string, Leak>> = {
-  'a failure text of AWS or a handler that quotes a short secret': {
-    line: /Invalid request provided|returned FAILED|Lambda function error|Traceback|login failed password=/,
-    when: (_source, spelling) => short(spelling),
-  },
-};
+const OPEN_LEAKS: Readonly<Record<string, Leak>> = {};
 
 export function describeTwins(source: Source): void {
   describe('no printed line and no stored object depends on the value of a secret', () => {

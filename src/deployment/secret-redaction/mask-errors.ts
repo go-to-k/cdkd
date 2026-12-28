@@ -1,19 +1,24 @@
 import { type RecordedSecretValues, SECRET_MASK } from './pairs.js';
-import { logOnlyValuesOf, hasMaskableValues } from './log-only.js';
-import { MIN_NEEDLE_LENGTH, maskMatchSpans, printingNeedles } from './rules.js';
+import { hasMaskableValues, printedSideValuesOf } from './log-only.js';
+import { MIN_NEEDLE_LENGTH, maskMatchSpans, maskShortValues, printingNeedles } from './rules.js';
 
 /**
  * Unlike the persist path, substring-masks mask-only values too: a partial mask in a log or error
  * is harmless.
  */
 export function maskSecretsInText(text: string, secrets: RecordedSecretValues): string {
-  const logOnly = logOnlyValuesOf.get(secrets);
-  const noLogOnly = logOnly === undefined || logOnly.size === 0;
-  if (secrets.size === 0 && noLogOnly) return text;
-  if (text !== '' && (secrets.has(text) || logOnly?.has(text) === true)) return SECRET_MASK;
+  const values = [...secrets.keys(), ...printedSideValuesOf(secrets)];
+  return maskShortValues(maskByValue(text, secrets), values, 'quoted', SECRET_MASK);
+}
+
+/** The part of `maskSecretsInText` that does not look at what surrounds a value. */
+function maskByValue(text: string, secrets: RecordedSecretValues): string {
+  const side = printedSideValuesOf(secrets);
+  if (secrets.size === 0 && side.length === 0) return text;
+  if (text !== '' && (secrets.has(text) || side.includes(text))) return SECRET_MASK;
   return maskMatchSpans(
     text,
-    printingNeedles(noLogOnly ? secrets.keys() : [...secrets.keys(), ...logOnly]),
+    printingNeedles(side.length === 0 ? secrets.keys() : [...secrets.keys(), ...side]),
     SECRET_MASK
   );
 }
@@ -297,11 +302,12 @@ export function maskSecretsInError<T>(
 
 /**
  * Per call: never cache on `this` (providers are singletons). Mask values before `JSON.stringify`,
- * as escaping defeats matching.
+ * as escaping defeats matching. A provider masks parts of a text and joins them, so this one leaves
+ * a short value inside a text to the masker that prints or stores the whole.
  */
 export type SecretMasker = (text: string) => string;
 
 /** No empty-bag short-circuit here: values added after binding must still be masked. */
 export function createSecretMasker(secrets: RecordedSecretValues): SecretMasker {
-  return (text: string) => maskSecretsInText(text, secrets);
+  return (text: string) => maskByValue(text, secrets);
 }

@@ -116,6 +116,30 @@ describe('CloudControlProvider.import composite identifier (issue #3672)', () =>
     expect(result?.attributes).toMatchObject({ Id: ASSOC_ID });
   });
 
+  it("reads a scaling policy's dimension from its target only for an id CloudFormation gave", async () => {
+    mockCloudFormationSend.mockResolvedValue({
+      Schema: JSON.stringify({
+        primaryIdentifier: ['/properties/Arn', '/properties/ScalableDimension'],
+      }),
+    });
+    wireGetResource();
+    const importPolicy = (knownPhysicalIdFromCloudFormation: boolean) =>
+      new CloudControlProvider().import({
+        logicalId: 'Policy',
+        resourceType: 'AWS::ApplicationAutoScaling::ScalingPolicy',
+        stackName: 'S',
+        region: 'us-east-1',
+        properties: { ScalingTargetId: 'table/T|dynamodb:table:ReadCapacityUnits|dynamodb' },
+        knownPhysicalId: 'arn:policy',
+        knownPhysicalIdFromCloudFormation,
+      });
+
+    await expect(importPolicy(false)).rejects.toThrow(/no literal value for Arn/);
+    expect((await importPolicy(true))?.physicalId).toBe(
+      'arn:policy|dynamodb:table:ReadCapacityUnits'
+    );
+  });
+
   it('passes an id that already carries the full composite through unchanged', async () => {
     mockCloudFormationSend.mockResolvedValue({ Schema: CIDR_SCHEMA });
     wireGetResource();

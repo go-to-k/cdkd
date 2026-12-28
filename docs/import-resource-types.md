@@ -44,6 +44,7 @@ nothing. When you do pass `--resource` for one, use this form:
 | `AWS::EC2::NetworkAcl` | The `acl-...` id. |
 | `AWS::EC2::Instance` | The `i-...` id. |
 | `AWS::ECS::Service` | The service ARN, or `<clusterArn>\|<serviceName>`. |
+| `AWS::Events::Rule` | The rule ARN, `<eventBusName>\|<ruleName>`, or the bare rule name. |
 | `AWS::Glue::Table` | `<databaseName>\|<tableName>`, or the bare table name. |
 | `AWS::Pipes::Pipe` | The pipe name. |
 | `AWS::Logs::DeliverySource` | The delivery source name. |
