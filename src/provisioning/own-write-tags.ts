@@ -8,19 +8,29 @@ import type { ReadCurrentStateContext } from '../types/resource.js';
 
 export interface OwnWriteTagNote {
   removedKeys: ReadonlySet<string>;
-  /** Set when the update sent no tag: what the baseline held before it. */
-  unsentSince?: unknown;
+  /** The declared tags the update did not send. */
+  unsentKeys?: ReadonlySet<string>;
+  /** What the baseline held before the update, if it held anything. */
+  earlier?: unknown;
 }
 
 const TAGS_NOT_SENT = 'Tags:not-sent';
 
 /**
- * An update that sets no tag must say so, or the capture takes the template's tags as written. Call
- * it after the removals, which can throw.
+ * An update must name each declared tag it does not send, or the capture takes the template's value
+ * as written. Call it after the removals, which can throw.
  */
-export function noteTagsNotSent(resourceType: string, id: string, declared: unknown): void {
-  if (!Array.isArray(declared) || declared.length === 0) return;
-  recordOwnWriteRemoval(resourceType, id, TAGS_NOT_SENT, '');
+export function noteTagsNotSent(
+  resourceType: string,
+  id: string,
+  declared: unknown,
+  sent: ReadonlyMap<string, unknown>
+): void {
+  for (const tag of Array.isArray(declared) ? (declared as (TagEntry | null)[]) : []) {
+    const key = tag?.['Key'];
+    if (typeof key !== 'string' || sent.has(key)) continue;
+    recordOwnWriteRemoval(resourceType, id, TAGS_NOT_SENT, key);
+  }
 }
 
 export function ownWriteTagNoteOf(
@@ -29,10 +39,10 @@ export function ownWriteTagNoteOf(
 ): OwnWriteTagNote {
   return {
     removedKeys: removed?.get('Tags') ?? new Set(),
-    ...(removed?.has(TAGS_NOT_SENT) === true &&
-      context?.previousBaseline !== undefined && {
-        unsentSince: context.previousBaseline['Tags'] ?? [],
-      }),
+    unsentKeys: removed?.get(TAGS_NOT_SENT) ?? new Set(),
+    ...(context?.previousBaseline !== undefined && {
+      earlier: context.previousBaseline['Tags'] ?? [],
+    }),
   };
 }
 
@@ -48,12 +58,13 @@ const sameValue = (a: TagEntry | undefined, b: TagEntry | undefined): boolean =>
     ? a === b
     : String(a['Value'] ?? '') === String(b['Value'] ?? '');
 
-/** A declared tag nobody sent: AWS's where that is accepted or the template's, else a change. */
+/** A tag the update did not send: AWS's where that is accepted or the template's, else a change. */
 function unsentTag(own: TagEntry, read: readonly TagEntry[], since: unknown): TagEntry | undefined {
   const live = entryOf(read, own['Key']);
   const earlier = entryOf(since, own['Key']);
-  if (sameValue(live, own) || sameValue(live, earlier)) return live;
-  return holdsSecretDerivedEntry(earlier?.['Value']) ? own : earlier;
+  if (sameValue(live, own) || (since !== undefined && sameValue(live, earlier))) return live;
+  // A masked or unresolved value could never equal what AWS holds.
+  return earlier === undefined || holdsSecretDerivedEntry(earlier['Value']) ? own : earlier;
 }
 
 export function ownWriteTagCapture(
@@ -67,11 +78,11 @@ export function ownWriteTagCapture(
     const declaredKeys = new Set(
       declaredList.map((tag) => (tag as Record<string, unknown> | null)?.['Key'])
     );
-    const { unsentSince } = ownWrite;
-    const own: unknown[] =
-      unsentSince === undefined
-        ? declaredList
-        : (declaredList as TagEntry[]).flatMap((tag) => unsentTag(tag, read, unsentSince) ?? []);
+    const own = (declaredList as (TagEntry | null)[]).flatMap((tag) =>
+      tag !== null && ownWrite.unsentKeys?.has(String(tag['Key'])) === true
+        ? (unsentTag(tag, read, ownWrite.earlier) ?? [])
+        : [tag]
+    );
     bag = [
       ...own,
       ...read.filter(

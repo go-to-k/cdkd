@@ -52,6 +52,7 @@ import { JOB_KEYS } from './readback-keys.js';
 import {
   jobCanonicalizeDriftPair,
   jobGetMirroredMembers,
+  jobSettingsToRecord,
   onlyJobTagsChanged,
 } from './job-fill-in.js';
 
@@ -185,9 +186,10 @@ export async function jobUpdate(
   log.debug(`Updating Glue Job ${logicalId}: ${v(physicalId)}`);
   desiredGlueTags(properties['Tags'], resourceType, logicalId, physicalId);
   try {
-    this.updatedJobs.delete(physicalId);
     // `UpdateJob` also writes settings the template does not declare.
-    if (!onlyJobTagsChanged(properties, previousProperties, context)) {
+    const sendsJob = !onlyJobTagsChanged(properties, previousProperties, context);
+    this.sentUpdateJob.set(physicalId, sendsJob);
+    if (sendsJob) {
       const command = properties['Command'] as Record<string, unknown> | undefined;
       const update: JobUpdate = {
         ...(command !== undefined && { Command: buildJobCommand(command) }),
@@ -205,7 +207,6 @@ export async function jobUpdate(
         ...(properties['Role'] !== undefined && { Role: properties['Role'] as string }),
       };
       await this.getClient().send(new UpdateJobCommand({ JobName: physicalId, JobUpdate: update }));
-      this.updatedJobs.add(physicalId);
     }
 
     await applyGlueTagDiff(
@@ -400,19 +401,16 @@ export async function jobReadCurrentState(
       ? pickDefined(job.SourceControlDetails as Record<string, unknown>)
       : {},
   };
-  Object.assign(
-    result,
-    await fetchGlueTags(
-      this.getClient(),
-      this.getStsClient(),
-      'job',
-      job.Name ?? physicalId,
-      this.cachedAccountId,
-      this.logger,
-      context
-    )
+  const tags = await fetchGlueTags(
+    this.getClient(),
+    this.getStsClient(),
+    'job',
+    job.Name ?? physicalId,
+    this.cachedAccountId,
+    this.logger,
+    context
   );
-  return result;
+  return Object.assign(jobSettingsToRecord.call(this, physicalId, result, context), tags);
 }
 
 export function jobResourceArn(this: GlueJobProvider, physicalId: string): Promise<string> {

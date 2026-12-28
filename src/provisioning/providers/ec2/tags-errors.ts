@@ -6,7 +6,7 @@ import {
 } from '@aws-sdk/client-ec2';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
-import { planTagDiff, tagPlanWarning, wholeTagsToSet, type CfnTagEntry } from '../../tag-list.js';
+import { planTagDiff, tagPlanWarning, type CfnTagEntry } from '../../tag-list.js';
 import { noteTagsNotSent } from '../../own-write-tags.js';
 import { type MaskerFn } from '../../masked-retry-logger.js';
 import { markNotGone } from '../../not-gone.js';
@@ -144,7 +144,7 @@ export async function applyTagDiff(
   if (tagWarning !== undefined) {
     this.logger.warn(tagWarning);
   }
-  const tagsToAdd = [...wholeTagsToSet(plan, newTagsRaw)].map(([Key, Value]) => ({ Key, Value }));
+  const tagsToAdd = [...plan.set].map(([Key, Value]) => ({ Key, Value }));
   const tagsToRemove = plan.remove.map((Key) => ({ Key }));
 
   if (tagsToRemove.length > 0) {
@@ -166,8 +166,8 @@ export async function applyTagDiff(
       this.logger.warn(`${tagHead}${this.warnFailureText(tagHead, error, mask)}`);
     }
   }
-  if (tagsToAdd.length === 0 && OWN_WRITE_TAG_TYPES.has(resourceType)) {
-    noteTagsNotSent(resourceType, resourceId, newTagsRaw);
+  if (OWN_WRITE_TAG_TYPES.has(resourceType)) {
+    noteTagsNotSent(resourceType, resourceId, newTagsRaw, plan.set);
   }
   if (tagsToAdd.length > 0) {
     try {

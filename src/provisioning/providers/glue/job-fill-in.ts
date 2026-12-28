@@ -1,9 +1,12 @@
 /**
- * What AWS itself writes into a job. One created without a `GlueVersion` holds no worker settings
- * and Python 2; any `UpdateJob` then makes it `G.1X` workers of the same capacity and Python 3, and
- * counts a declared worker setting's `MaxCapacity` without the unit `CreateJob` adds.
+ * AWS creates a job without `GlueVersion` with no worker settings and Python 2. Any `UpdateJob` then
+ * makes it `G.1X` workers of the same capacity and Python 3.
  */
-import type { MirroredMember, UpdateContext } from '../../../types/resource.js';
+import type {
+  MirroredMember,
+  ReadCurrentStateContext,
+  UpdateContext,
+} from '../../../types/resource.js';
 import { keyOrderFreeJson } from '../../../deployment/deploy-value-equality.js';
 import { holdsSecretDerivedEntry } from '../../iam-policy-targets.js';
 import type { GlueJobProvider } from '../glue-provider.js';
@@ -16,9 +19,23 @@ const FILLED_PYTHON_VERSION = '3';
 const WORKER_KEYS = ['WorkerType', 'NumberOfWorkers'] as const;
 const CAPACITY_KEYS = ['MaxCapacity', 'AllocatedCapacity'] as const;
 
-function settingsThatDiffer(a: Bag, b: Bag): string[] {
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(
-    (key) => key !== 'Tags' && keyOrderFreeJson(a[key]) !== keyOrderFreeJson(b[key])
+function settingsOf(bag: Readonly<Bag> | undefined): Bag {
+  const { Tags: _tags, ...settings } = bag ?? {};
+  return settings;
+}
+
+const settingsDiffer = (a: Bag, b: Bag): boolean =>
+  keyOrderFreeJson(settingsOf(a)) !== keyOrderFreeJson(settingsOf(b));
+
+/**
+ * A rotated secret reaches the job with any update, and a read of a job that was not sent it could
+ * store the old value. A rollback's bags are resolved: only the restored baseline can show it.
+ */
+function maySettingsHoldSecret(previous: Bag, context: UpdateContext | undefined): boolean {
+  const restored = context?.restoredObservedProperties;
+  return (
+    (context?.replayingState === true && restored === undefined) ||
+    [previous, restored].some((bag) => holdsSecretDerivedEntry(settingsOf(bag)))
   );
 }
 
@@ -29,13 +46,28 @@ export function onlyJobTagsChanged(
   context: UpdateContext | undefined
 ): boolean {
   if ([...(context?.unsettledProperties ?? [])].some((key) => key !== 'Tags')) return false;
-  // On a deploy the previous side holds secret references, so only the engine can tell.
+  if (maySettingsHoldSecret(previousProperties, context)) return false;
   const changed = context?.changedProperties;
   if (changed !== undefined) return changed.size === 1 && changed.has('Tags');
   return (
     keyOrderFreeJson(properties['Tags']) !== keyOrderFreeJson(previousProperties['Tags']) &&
-    settingsThatDiffer(properties, previousProperties).length === 0
+    !settingsDiffer(properties, previousProperties)
   );
+}
+
+/** After an update that sent no job setting, a setting AWS reads differently is a change by hand. */
+export function jobSettingsToRecord(
+  this: GlueJobProvider,
+  physicalId: string,
+  read: Bag,
+  context: ReadCurrentStateContext | undefined
+): Bag {
+  const earlier = context?.previousBaseline;
+  return context?.afterOwnWrite === true &&
+    earlier !== undefined &&
+    this.sentUpdateJob.get(physicalId) === false
+    ? settingsOf(earlier)
+    : read;
 }
 
 /** `UpdateJob` sets an undeclared `Command.PythonVersion`, whatever it was before. */
@@ -47,15 +79,10 @@ export function jobGetMirroredMembers(
   read: Bag
 ): Promise<MirroredMember[]> {
   const command = asRecord(properties['Command']);
-  // A secret differs from its own reference without having been sent.
-  const updated =
-    this.updatedJobs.has(String(read['Name'])) ||
-    sentFrom.some((from) =>
-      settingsThatDiffer(from, properties).some(
-        (key) => !holdsSecretDerivedEntry([from[key], properties[key]])
-      )
-    );
-  if (!updated || command === undefined || command['PythonVersion'] !== undefined) {
+  const sent =
+    this.sentUpdateJob.get(String(read['Name'])) ??
+    sentFrom.some((from) => settingsDiffer(from, properties));
+  if (!sent || command === undefined || command['PythonVersion'] !== undefined) {
     return Promise.resolve([]);
   }
   return Promise.resolve([
@@ -68,10 +95,7 @@ export function jobGetMirroredMembers(
 
 const isUnset = (value: unknown): boolean => value === undefined || value === '' || value === 0;
 
-/**
- * A revert's `UpdateJob` fills these in too, and no new baseline is read after it. Only the spelling
- * AWS derives from the same capacity is taken as the recorded one; any other value is a change.
- */
+/** Takes only what AWS derives from the same capacity as the recorded value: no other change. */
 export function jobCanonicalizeDriftPair(
   _resourceType: string,
   baseline: Bag,
@@ -99,6 +123,7 @@ export function jobCanonicalizeDriftPair(
     undeclared(CAPACITY_KEYS) &&
     WORKER_KEYS.every((key) => !isUnset(aws[key]) && baseline[key] === aws[key])
   ) {
+    // `CreateJob` without a version counts one unit more than the workers hold.
     return Promise.resolve(asRecorded(CAPACITY_KEYS));
   }
   return Promise.resolve({ baseline, aws });

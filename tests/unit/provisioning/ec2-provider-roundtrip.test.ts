@@ -465,7 +465,6 @@ describe('EC2Provider read-update round-trip', () => {
           Resources: [physicalId],
           Tags: [
             { Key: 'env', Value: 'prod' },
-            { Key: 'same', Value: 's' },
             { Key: 'added', Value: 'a' },
           ],
         });

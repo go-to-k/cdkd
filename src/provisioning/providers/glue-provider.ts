@@ -403,8 +403,8 @@ export class GlueJobProvider implements ResourceProvider {
   cachedAccountId: string | undefined;
   readonly providerRegion = ambientRegion();
   logger: ConsoleLogger = getLogger().child('GlueJobProvider');
-  /** The jobs whose last update sent `UpdateJob`. */
-  readonly updatedJobs = new Set<string>();
+  /** Whether a job's last update sent `UpdateJob`. */
+  readonly sentUpdateJob = new Map<string, boolean>();
 
   wrapMaskedError(
     mask: MaskerFn,

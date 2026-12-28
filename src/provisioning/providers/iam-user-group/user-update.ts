@@ -21,12 +21,7 @@ import {
 } from '@aws-sdk/client-iam';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
-import {
-  planTagDiff,
-  tagPlanWarning,
-  refuseMalformedDesiredTags,
-  wholeTagsToSet,
-} from '../../tag-list.js';
+import { planTagDiff, tagPlanWarning, refuseMalformedDesiredTags } from '../../tag-list.js';
 import { noteTagsNotSent } from '../../own-write-tags.js';
 import type { MaskedLogSinks } from '../../masked-retry-logger.js';
 import { diffPrincipalNames, SECRET_DERIVED_READ_LIVE } from '../../iam-policy-targets.js';
@@ -318,7 +313,7 @@ export async function applyUserTagDiff(
   if (tagWarning !== undefined) {
     log.warn(tagWarning);
   }
-  const tagsToAdd = [...wholeTagsToSet(plan, newTagsRaw)].map(([Key, Value]) => ({ Key, Value }));
+  const tagsToAdd = [...plan.set].map(([Key, Value]) => ({ Key, Value }));
   const tagsToRemove = plan.remove;
 
   if (tagsToRemove.length > 0) {
@@ -326,7 +321,7 @@ export async function applyUserTagDiff(
     for (const key of tagsToRemove) recordOwnWriteRemoval(USER_TYPE, userName, 'Tags', key);
     log.debug(`Removed ${tagsToRemove.length} tag(s) from IAM user ${v(userName)}`);
   }
-  if (tagsToAdd.length === 0) noteTagsNotSent(USER_TYPE, userName, newTagsRaw);
+  noteTagsNotSent(USER_TYPE, userName, newTagsRaw, plan.set);
   if (tagsToAdd.length > 0) {
     await this.iamClient.send(new TagUserCommand({ UserName: userName, Tags: tagsToAdd }));
     log.debug(`Added/updated ${tagsToAdd.length} tag(s) on IAM user ${v(userName)}`);
