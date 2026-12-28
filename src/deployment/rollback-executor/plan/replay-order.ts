@@ -241,8 +241,8 @@ export function orderReplaySteps(
     }
   }
   nodes.forEach((node, at) => {
-    // IAM refuses a user delete while it has keys: a delete-first reversal of a user waits for
-    // the pure delete of a dependent access key; nothing else waits on a delete-first reversal.
+    // IAM refuses a user delete while it has keys: a delete-first reversal of a user waits here for
+    // the pure delete of a dependent access key, and for nothing else.
     const userFirst =
       node.op.oldDeletedBeforeCreate === true &&
       !node.deletesNew &&
@@ -322,6 +322,19 @@ export function orderReplaySteps(
         edge(from, at, true);
       }
     });
+  });
+
+  flush();
+
+  // A delete-first reversal refuses over a dependent whose revert failed, so that revert runs first
+  // unless its write needs the re-create. Last, so a cycle drops only these edges.
+  nodes.forEach((node, at) => {
+    if (!node.early || node.op.oldDeletedBeforeCreate !== true) return;
+    for (const dependent of dependents.get(node.op.logicalId) ?? []) {
+      for (const by of nodesOf(dependent)) {
+        if (by.leaveNew) edge(indexOf.get(by)!, at, false);
+      }
+    }
   });
 
   flush();
