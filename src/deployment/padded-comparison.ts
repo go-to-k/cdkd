@@ -126,7 +126,7 @@ export function sameAroundPadding(
 }
 
 /** A text with each base64 run decoded, as often as it was encoded: what it carries. */
-export function plainTextOf(leaf: string): string {
+export function plainTextOf(leaf: string, levels = 4): string {
   const decoded = (run: string): string => {
     for (let at = 0; at < 4 && at < run.length; at++) {
       const part = run.slice(at);
@@ -140,7 +140,7 @@ export function plainTextOf(leaf: string): string {
     return run;
   };
   let out = leaf;
-  for (let depth = 0; depth < 4; depth++) {
+  for (let depth = 0; depth < levels; depth++) {
     const next = out.replace(/[A-Za-z0-9+/]{2,}={0,2}/g, decoded);
     if (next === out) break;
     out = next;

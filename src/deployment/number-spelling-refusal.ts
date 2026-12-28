@@ -15,25 +15,42 @@ function textOf(value: unknown, map: (leaf: string) => string): string {
   );
 }
 
-const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /** Whether `recorded` is `desired` with some of its given texts written as their numbers. */
 function asEarlierText(
   recorded: string,
   desired: string,
   pairs: ReadonlyArray<readonly [string, string]>
 ): boolean {
-  let pattern = escaped(desired);
-  for (const [given, number] of pairs) {
-    pattern = pattern.split(escaped(given)).join(`(?:${escaped(given)}|${escaped(number)})`);
+  // Each occurrence, overlapping ones too, may stay or take its number's text. Iterative: a
+  // UserData script is longer than the call stack.
+  const seen = new Set<number>();
+  const pending: Array<readonly [number, number]> = [[0, 0]];
+  const visit = (at: number, from: number): void => {
+    const key = at * (recorded.length + 1) + from;
+    if (seen.has(key)) return;
+    seen.add(key);
+    pending.push([at, from]);
+  };
+  while (pending.length > 0) {
+    const [at, from] = pending.pop()!;
+    if (at === desired.length) {
+      if (from === recorded.length) return true;
+      continue;
+    }
+    if (desired[at] === recorded[from]) visit(at + 1, from + 1);
+    for (const [given, number] of pairs) {
+      if (desired.startsWith(given, at) && recorded.startsWith(number, from)) {
+        visit(at + given.length, from + number.length);
+      }
+    }
   }
-  return new RegExp(`^${pattern}$`).test(recorded);
+  return false;
 }
 
 /**
  * Whether two values differ, and only by a Number parameter's spelling: `respellings` maps each
  * given text to its number's (`numberRespellingsOf`), and writing some of the desired value's
- * given texts as numbers gives the record, as sent or as its base64 text carries it.
+ * given texts as numbers gives the record.
  */
 export function differsOnlyInNumberText(
   recorded: unknown,
@@ -41,9 +58,9 @@ export function differsOnlyInNumberText(
   respellings: ReadonlyMap<string, string>
 ): boolean {
   if (respellings.size === 0) return false;
-  // Longest first: a given text holding a shorter one is matched whole.
-  const pairs = [...respellings].sort(([x], [y]) => y.length - x.length);
-  return [(leaf: string) => leaf, plainTextOf].some((read) => {
+  const pairs = [...respellings];
+  // As sent, or as one base64 encoding carries it: decoding again misreads a word as base64.
+  return [(leaf: string) => leaf, (leaf: string) => plainTextOf(leaf, 1)].some((read) => {
     const [then, now] = [textOf(recorded, read), textOf(desired, read)];
     return then !== now && asEarlierText(then, now, pairs);
   });

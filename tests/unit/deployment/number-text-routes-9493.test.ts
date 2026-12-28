@@ -125,6 +125,24 @@ describe('a replacement only a Number spelling causes', () => {
     expect(differsOnlyInNumberText('app1api', 'app01api', n01)).toBe(true);
   });
 
+  it('overlapping occurrences: 010 after a fixed 01', () => {
+    const n010 = numberRespellingsOf(new Map([['N', '010']]));
+    expect(differsOnlyInNumberText('jobs-0110', 'jobs-01010', n010)).toBe(true);
+  });
+
+  it('a base64 text is decoded once: a word inside it is not base64', () => {
+    const n01 = numberRespellingsOf(new Map([['N', '01']]));
+    const encode = (text: string): string => Buffer.from(text).toString('base64');
+    expect(
+      differsOnlyInNumberText(encode('systemctl start prod1db'), encode('systemctl start prod01db'), n01)
+    ).toBe(true);
+  });
+
+  it('a long script compares without exhausting the stack', () => {
+    const body = 'echo x\n'.repeat(4000);
+    expect(differsOnlyInNumberText(`${body}v7`, `${body}v007`, n007)).toBe(true);
+  });
+
   it('writes only some occurrences: a fixed 2024 beside a given 024', () => {
     const n024 = numberRespellingsOf(new Map([['N', '024']]));
     expect(differsOnlyInNumberText('jobs-2024-v224', 'jobs-2024-v2024', n024)).toBe(true);
