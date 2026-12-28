@@ -12,7 +12,7 @@ import {
   withoutSsmRemovals,
 } from '../../../analyzer/run-ssm-writes.js';
 import { ownNameHolderWarnings } from '../../../deployment/own-name-holder.js';
-import { applyStackTagsToTemplate } from '../../../provisioning/stack-tag-targets.js';
+import { prepareStackTags } from '../../../provisioning/stack-tag-targets.js';
 import { deletedRowRecordTainted, maskDeletedSubtree } from './deleted-subtree-taint.js';
 import { childStackTags } from '../../../provisioning/stack-tags.js';
 import { previewResentUpdates } from './preview-resent-updates.js';
@@ -269,9 +269,7 @@ export async function buildDiffTree(args: {
   } = args;
   const handedDownTokens = isNestedChild ? referenceTokensIn(parameters) : undefined;
   const unboundHealer = attributeHealerFor?.(stackName, region);
-  const stackTagged = applyStackTagsToTemplate(synthTemplate, stackTags, (line) =>
-    logger.warn(line)
-  );
+  const settleStackTags = prepareStackTags(synthTemplate, stackTags, (line) => logger.warn(line));
 
   const { state, unreadable, unreadableContainers, deployRefusals, found } = await loadStateOrEmpty(
     stackName,
@@ -279,7 +277,7 @@ export async function buildDiffTree(args: {
     stateBackend,
     refusalRecovery
   );
-  const template = await stackTagged;
+  const template = await settleStackTags(state.resources);
   const unsettledRefusal = await readUnsettledSuspects?.(stackName, region, state, template);
   if (unsettledRefusal !== undefined) deployRefusals.push(unsettledRefusal);
   const attributeHealer = unboundHealer;

@@ -535,8 +535,78 @@ expect_tag "SNS Topic (refused aws: tag)" "${SNS_TAGS_4}" CdkdFlagTag from-flag
 expect_tag "SNS Topic (refused aws: tag)" "${SNS_TAGS_4}" aws:cdkdbad ""
 echo "[verify]   ok: the aws: stack tag was refused before any change"
 
+echo "[verify] step 5e: go-to-k/cdkd#9603 -- a failed DescribeType lookup tags every resource as a live one does"
+UNREACHABLE_CFN="http://127.0.0.1:9"
+if AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" aws cloudformation describe-type --type RESOURCE \
+    --type-name AWS::APS::Workspace --region "${REGION}" --query TypeName --output text >/dev/null 2>&1; then
+  echo "[verify] FAIL: precondition -- DescribeType succeeded through ${UNREACHABLE_CFN}: the override is not honored" >&2
+  exit 1
+fi
+CDKD_TEST_LOOKUP_ARM=1 CDKD_TEST_STACK_TAGS=2 ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}"
+LOOKUP_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}")"
+ZONE_ID="$(jq -er '.resources.TaggedZone.physicalId' <<<"${LOOKUP_STATE}")"
+WORKSPACE_ARN="$(jq -er '.resources.TaggedWorkspace.attributes.Arn // .resources.TaggedWorkspace.physicalId' <<<"${LOOKUP_STATE}")"
+WORKSPACE_ID="${WORKSPACE_ARN##*/}"
+expect_lookup_tags() { # usage: expect_lookup_tags <label> <CdkdStackTag value> <CdkdTagShared value>
+  local zone workspace
+  zone="$(aws route53 list-tags-for-resource --resource-type hostedzone --resource-id "${ZONE_ID##*/}" \
+    --query 'ResourceTagSet.Tags' --output json | jq -r '.[] | "\(.Key)\t\(.Value)"')" || return 1
+  workspace="$(aws amp list-tags-for-resource --resource-arn "${WORKSPACE_ARN}" --region "${REGION}" \
+    --query 'tags' --output json | jq -r 'to_entries[] | "\(.key)\t\(.value)"')" || return 1
+  expect_tag "Route 53 hosted zone ($1)" "${zone}" CdkdStackTag "$2"
+  expect_tag "Route 53 hosted zone ($1)" "${zone}" CdkdTagShared "$3"
+  expect_tag "Route 53 hosted zone ($1)" "${zone}" CdkdTagOwner cdkd-integ
+  expect_tag "APS workspace ($1)" "${workspace}" CdkdStackTag "$2"
+  expect_tag "APS workspace ($1)" "${workspace}" CdkdTagShared "$3"
+  expect_tag "APS workspace ($1)" "${workspace}" CdkdTagOwner cdkd-integ
+}
+expect_lookup_tags "live lookup" from-stackprops-2 ""
+set +e
+LOOKUP_OUT="$(CDKD_TEST_LOOKUP_ARM=1 AWS_ENDPOINT_URL_CLOUDFORMATION="${UNREACHABLE_CFN}" \
+  ${CLI} deploy "${STACK}" --state-bucket "${STATE_BUCKET}" 2>&1)"
+LOOKUP_RC=$?
+set -e
+if [ "${LOOKUP_RC}" -ne 0 ]; then
+  printf '%s\n' "${LOOKUP_OUT}" | tail -40 >&2
+  echo "[verify] FAIL: the deploy with DescribeType failing exited ${LOOKUP_RC} (go-to-k/cdkd#9603)" >&2
+  exit 1
+fi
+if ! grep -qF 'Failed to resolve create-only properties for AWS::APS::Workspace' <<<"${LOOKUP_OUT}"; then
+  printf '%s\n' "${LOOKUP_OUT}" | tail -40 >&2
+  echo "[verify] FAIL: precondition -- the DescribeType lookup of AWS::APS::Workspace did not fail" >&2
+  exit 1
+fi
+if grep -qF 'Stack tags were not applied' <<<"${LOOKUP_OUT}"; then
+  grep -F 'Stack tags were not applied' <<<"${LOOKUP_OUT}" >&2
+  echo "[verify] FAIL: a failed lookup left stack tags off (go-to-k/cdkd#9603)" >&2
+  exit 1
+fi
+expect_lookup_tags "failed lookup" from-stackprops from-stack
+set +e
+CDKD_TEST_LOOKUP_ARM=1 ${CLI} diff "${STACK}" --state-bucket "${STATE_BUCKET}" --fail >/dev/null
+DIFF_RC=$?
+set -e
+if [ "${DIFF_RC}" -ne 0 ]; then
+  echo "[verify] FAIL: cdkd diff --fail exited ${DIFF_RC} with live lookups after the failed-lookup deploy, expected 0 (go-to-k/cdkd#9603)" >&2
+  exit 1
+fi
+echo "[verify]   ok: the failed-lookup deploy changed the stack tags as a live one does"
+
 echo "[verify] step 6: cdkd destroy --force"
 ${CLI} destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --force
+assert_gone "the hosted zone ${ZONE_ID} still exists after the destroy" aws route53 get-hosted-zone --id "${ZONE_ID}"
+WORKSPACE_GONE=""
+for _ in $(seq 1 24); do
+  if gone_probe aws amp describe-workspace --workspace-id "${WORKSPACE_ID}" --region "${REGION}"; then
+    WORKSPACE_GONE=1
+    break
+  fi
+  sleep 5
+done
+if [ -z "${WORKSPACE_GONE}" ]; then
+  echo "[verify] FAIL: APS workspace ${WORKSPACE_ID} still exists 2 minutes after the destroy" >&2
+  exit 1
+fi
 assert_new_types_gone "${STATE}" "step 6"
 
 echo "[verify] step 7: redeploy as ${ROLE} with ec2:CreateTags explicitly denied (each EC2 create re-sent untagged)"
