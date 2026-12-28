@@ -257,6 +257,13 @@ describe('CloudControlProvider generic sparse-model read-back (issue #1105)', ()
   });
 
   it('gives up a retried read that stalls before the resource deadline', async () => {
+    // A real 60 s deadline; only the read's own cut-off fires, at once.
+    const cutOff = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 0);
+      return controller.signal;
+    });
+    onTestFinished(() => cutOff.mockRestore());
     let reads = 0;
     mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }, options?: { abortSignal?: AbortSignal }) => {
       switch (cmd.constructor.name) {
@@ -279,8 +286,8 @@ describe('CloudControlProvider generic sparse-model read-back (issue #1105)', ()
     const result = await withResourceDeadline(
       () => provider.create('MyThing', 'AWS::Fake::Thing', { Name: 'my-thing' }),
       {
-        warnAfterMs: 15_050,
-        timeoutMs: 15_100,
+        warnAfterMs: 50_000,
+        timeoutMs: 60_000,
         onWarn: () => {},
         onTimeout: () => new Error('timed out'),
       }
@@ -288,7 +295,10 @@ describe('CloudControlProvider generic sparse-model read-back (issue #1105)', ()
 
     expect(result.physicalId).toBe('my-thing');
     expect(reads).toBe(2);
-  }, 20_000);
+    expect(cutOff).toHaveBeenCalledTimes(1);
+    expect(cutOff.mock.calls[0]![0]).toBeGreaterThan(0);
+    expect(cutOff.mock.calls[0]![0]).toBeLessThan(60_000);
+  });
 
   it('does not read again when the backoff itself used up the reserve', async () => {
     wireCreateSuccess({

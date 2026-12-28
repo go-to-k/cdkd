@@ -31,11 +31,15 @@ async function deployed(
   readBack: Record<string, unknown> = { Name: SECRET },
   readerProperties: Record<string, unknown> | null = { Name: { 'Fn::GetAtt': ['Rule', 'Name'] } },
   previous: StackState | null = null,
-  { password = SECRET, domainName }: { password?: string; domainName?: string } = {}
+  {
+    password = SECRET,
+    domainName,
+    ruleId = 'rslvr-rr-1',
+  }: { password?: string; domainName?: string; ruleId?: string } = {}
 ) {
   let state: StackState | undefined;
   const sent: Array<Record<string, unknown>> = [];
-  const read = vi.fn(async () => ({ physicalId: 'rslvr-rr-1', attributes: readBack }));
+  const read = vi.fn(async () => ({ physicalId: ruleId, attributes: readBack }));
   const update = vi.fn(async (..._args: unknown[]) => ({
     physicalId: 'reader',
     wasReplaced: false,
@@ -44,7 +48,7 @@ async function deployed(
   const provider = Object.setPrototypeOf(
     {
       create: vi.fn(async (id: string, _type: string, properties: Record<string, unknown>) => {
-        if (id === 'Rule') return { physicalId: 'rslvr-rr-1', attributes: attributesOfTheWrite };
+        if (id === 'Rule') return { physicalId: ruleId, attributes: attributesOfTheWrite };
         sent.push(structuredClone(properties));
         return { physicalId: 'reader', attributes: { Arn: 'reader-arn' } };
       }),
@@ -207,6 +211,19 @@ describe('Fn::GetAtt of a NoEcho value a Cloud Control resource echoes', () => {
 
     expect(second.sent).toEqual([{ Name: 'qx7' }]);
     expect(JSON.stringify(second.state)).not.toContain('qx7');
+  });
+
+  it('leaves an attribute that is the physical id in the clear, as a write does', async () => {
+    const named = { ruleId: SECRET };
+    const first = await deployed({}, {}, null, null, named);
+    const healed = await deployed({}, { Name: SECRET }, reader, first.state, named);
+    const written = await deployed({ Name: SECRET }, {}, reader, null, named);
+
+    const { attributes, noEchoAttributeNames } = healed.state.resources['Rule']!;
+    expect(attributes).toEqual({ Name: SECRET });
+    expect(noEchoAttributeNames ?? []).toEqual([]);
+    expect(attributes).toEqual(written.state.resources['Rule']!.attributes);
+    expect(healed.state.outputs).toEqual(written.state.outputs);
   });
 
   it('leaves a value the template spells itself in the clear', async () => {

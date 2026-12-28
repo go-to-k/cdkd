@@ -103,10 +103,16 @@ export function rebaseline(
         return;
       }
       // A loaded record holds `***` where its property was secret, so the value itself cannot match.
+      // The physical id stays in the clear, as after a write.
       const properties = resource.properties ?? {};
       const masked = unspelled
-        .map(([name]) => name)
-        .filter((name) => Object.hasOwn(properties, name) && carriesSecretMask(properties[name]));
+        .filter(
+          ([name, value]) =>
+            value !== resource.physicalId &&
+            Object.hasOwn(properties, name) &&
+            carriesSecretMask(properties[name])
+        )
+        .map(([name]) => name);
       // The read may leave out an attribute the write marked: add to its marks, never replace them.
       const names = new Set([...(before ?? []), ...(after ?? []), ...masked]);
       if (names.size > 0) marks.set(logicalId, names);

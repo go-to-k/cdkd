@@ -16,6 +16,7 @@ import { AttributeHealer } from '../../../src/deployment/deploy-engine/attribute
 import { IntrinsicResolutionRefusalError } from '../../../src/utils/error-handler.js';
 import { TOP_LEVEL_PROPERTIES } from '../../../src/provisioning/top-level-required.generated.js';
 import { PRIMARY_IDENTIFIER_SNAPSHOT } from '../../../src/provisioning/primary-identifier-snapshot.generated.js';
+import type { RecordedSecretValues } from '../../../src/deployment/secret-redaction.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const warnSpy = vi.hoisted(() => vi.fn());
@@ -54,13 +55,17 @@ const record = (over: Partial<ResourceState> = {}): ResourceState =>
     ...over,
   }) as unknown as ResourceState;
 
-const healerOver = (provider: object, baseline: Record<string, ResourceState> = {}) =>
+const healerOver = (
+  provider: object,
+  baseline: Record<string, ResourceState> = {},
+  secrets?: RecordedSecretValues
+) =>
   new AttributeHealer({
     providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'cc-api' }) } as never,
     baseline,
     stackRegion: 'us-east-1',
     logger: { debug: () => undefined },
-    resolvedSecretsOf: () => undefined,
+    resolvedSecretsOf: () => secrets,
     namingSecrets: () => ({}) as never,
   });
 
@@ -188,6 +193,26 @@ describe('Fn::GetAtt over a Cloud Control record with no attributes (#9527)', ()
       SchemaVersion: '1',
       Type: 'OpenApi3',
     });
+
+    // With the resource's secrets at hand the save redacts the value, so nothing is left out.
+    const resolved = healerOver(provider, { X: loaded }, new Map());
+    await getAtt('SchemaVersion', loaded, resolved);
+    expect(resolved.withHealedAttributes('X', loaded).attributes).toHaveProperty('Description');
+  });
+
+  it('does not advise dropping --strict-getatt for an attribute the schema lacks', async () => {
+    const sdkRecord = record({ provisionedBy: 'sdk' });
+    const strict = (attribute: string) =>
+      new IntrinsicFunctionResolver('us-east-1', { strictGetAtt: true }).resolve(
+        { 'Fn::GetAtt': ['X', attribute] },
+        {
+          template: { Resources: { X: { Type: REGISTRY, Properties: {} } } },
+          resources: { X: sdkRecord },
+        } as ResolverContext
+      );
+    await expect(strict('NoSuchAttribute')).rejects.toThrow(
+      expect.objectContaining({ message: expect.not.stringContaining('Drop --strict-getatt') })
+    );
   });
 
   it('leaves a record an SDK provider wrote in this deploy alone', async () => {
