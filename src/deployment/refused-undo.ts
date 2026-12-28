@@ -1,5 +1,6 @@
 import { isAccessDeniedError } from '../provisioning/name-lookup.js';
 import { sgRuleKey } from '../provisioning/providers/ec2/sg-support.js';
+import { neverReadPathsOf } from '../provisioning/never-read-paths.js';
 import { sgCidrKey, sgProtocolKey } from '../provisioning/sg-rule-identity.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { safeMsg } from '../utils/display-safe.js';
@@ -45,6 +46,30 @@ function refusalOf(error: unknown): 'absent' | 'other' | undefined {
     link = link.cause as typeof link;
   }
   return undefined;
+}
+
+const CHANGING_NAME =
+  /InUse|InProgress|Pending|Conflict|Concurrent|Retry|Incorrect\w*State|Invalid\w*State/;
+const CHANGING_TEXT =
+  /\b(in progress|pending|concurrent|try again|retry)\b|\bcurrently \w+ing\b|\bbeing \w+(ing|ed)\b/i;
+
+/** Whether AWS refused because a change of the resource may still be running. */
+function saysChanging(error: unknown, physicalId: string): boolean {
+  let link = error as
+    | { name?: unknown; message?: unknown; $metadata?: unknown; cause?: unknown }
+    | null
+    | undefined;
+  for (let depth = 0; depth < 10 && typeof link === 'object' && link !== null; depth++) {
+    // Only AWS's own error: a wrapper names the resource, and a name may say anything.
+    if (link.$metadata !== undefined) {
+      return (
+        CHANGING_NAME.test(String(link.name)) ||
+        CHANGING_TEXT.test(String(link.message).replaceAll(physicalId, ''))
+      );
+    }
+    link = link.cause as typeof link;
+  }
+  return true;
 }
 
 /** Whether AWS's entry says all that `entry` says; AWS may add members or spell a scalar as text. */
@@ -104,6 +129,89 @@ function provenOtherRule(live: unknown, entry: unknown): boolean {
 const mayBe = (live: unknown, entry: unknown): boolean =>
   !provenOtherRule(live, entry) &&
   !identityKeysOf(live).some((key) => identityKeysOf(entry).includes(key));
+
+/** Whether two plain values differ by more than spelling: a name may read back as its ARN. */
+function provenOtherScalar(live: unknown, sent: unknown): boolean {
+  if (live == null || sent == null || typeof live === 'object' || typeof sent === 'object') {
+    return false;
+  }
+  if (saysAll(live, sent)) return false;
+  if (typeof live !== 'string' && typeof live === typeof sent) return true;
+  return /^\w+$/.test(String(live)) && /^\w+$/.test(String(sent));
+}
+
+/** Whether AWS's value is not `sent` in another spelling: every plain member they share differs. */
+function provenOther(live: unknown, sent: unknown): boolean {
+  if (!isBag(live) || !isBag(sent))
+    return typeof sent !== 'string' && provenOtherScalar(live, sent);
+  const shared = Object.keys(sent).filter(
+    (key) => live[key] != null && typeof live[key] !== 'object'
+  );
+  return shared.length > 0 && shared.every((key) => provenOtherScalar(live[key], sent[key]));
+}
+
+const isEmpty = (value: unknown): boolean =>
+  value === undefined ||
+  (Array.isArray(value) ? value.length === 0 : isBag(value) && Object.keys(value).length === 0);
+
+/** Equal at every depth; AWS may spell a scalar as text. */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((entry, i) => sameValue(entry, b[i]));
+  }
+  if (isBag(a) && isBag(b)) {
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((key) => sameValue(a[key], b[key]));
+  }
+  return !isBag(a) && !Array.isArray(a) && !isBag(b) && !Array.isArray(b) && saysAll(a, b);
+}
+
+function sameInAnyOrder(a: readonly unknown[], b: readonly unknown[]): boolean {
+  const rest = [...b];
+  for (const entry of a) {
+    const at = rest.findIndex((other) => sameValue(entry, other));
+    if (at < 0) return false;
+    rest.splice(at, 1);
+  }
+  return rest.length === 0;
+}
+
+/**
+ * Whether AWS's value is the one the template declared before the failed update. A member AWS filled
+ * in is fine unless the update sent it too, and a list may hold nothing else. Its order counts where
+ * the update changed the order of what was there.
+ */
+function holdsDeclared(live: unknown, declared: unknown, sent: unknown): boolean {
+  if (isEmpty(live) && isEmpty(declared)) return isEmpty(sent) || live !== undefined;
+  if (live === undefined) return false;
+  if (declared === undefined) {
+    // A list or block that was sent has nothing to compare it by, so AWS must hold none at all.
+    const held = isBag(live) ? live : {};
+    return (
+      provenOther(live, sent) &&
+      Object.entries(isBag(sent) ? sent : {}).every(
+        ([name, value]) => typeof value !== 'object' || isEmpty(held[name])
+      )
+    );
+  }
+  if (Array.isArray(declared)) {
+    if (!Array.isArray(live)) return false;
+    const at = (Array.isArray(sent) ? sent : [])
+      .map((entry) => declared.findIndex((other) => sameValue(entry, other)))
+      .filter((index) => index >= 0);
+    // A repeated entry does not tell which of its places it is in.
+    const reordered = at.some((index, i) => i > 0 && index <= at[i - 1]!);
+    return reordered ? sameValue(live, declared) : sameInAnyOrder(live, declared);
+  }
+  if (!isBag(declared)) return saysAll(live, declared);
+  // Lambda returns `Error` in place of variables it could not read.
+  if (!isBag(live) || (live['Error'] !== undefined && declared['Error'] === undefined))
+    return false;
+  const members = new Set([...Object.keys(declared), ...(isBag(sent) ? Object.keys(sent) : [])]);
+  return [...members].every((name) =>
+    holdsDeclared(live[name], declared[name], isBag(sent) ? sent[name] : undefined)
+  );
+}
 
 /**
  * The previous side with what AWS does not hold taken out. Entries only AWS names stay out: they
@@ -194,6 +302,11 @@ export async function undoSent<T>(
     previous: Bag;
     desired: Bag;
     keys: ReadonlySet<string>;
+    /**
+     * The result where AWS holds none of what was sent. Given when no key is known to be written:
+     * what AWS holds may be anybody's then, so nothing more is sent.
+     */
+    ifNoneHeld?: T;
     /** Whether another send is still safe. */
     mayResend: () => boolean;
     warn: (message: string) => void;
@@ -219,12 +332,31 @@ export async function undoSent<T>(
     }
     const live = await readLive({ ...args, recordedProperties }, args.keys).catch(() => undefined);
     if (live === undefined || live === 'unreadable') throw error;
+    const unread = args.provider.getDriftUnknownPaths?.(args.resourceType, args.desired) ?? [];
+    const seen = (key: string): boolean =>
+      live[key] !== undefined || (refusal === 'absent' && !unread.includes(key));
+    if (args.ifNoneHeld !== undefined) {
+      // A read during a change AWS is still making shows the value from before it.
+      if (saysChanging(error, args.physicalId)) throw error;
+      // Such a member may be held unseen, on whichever side it was given.
+      const neverRead = [args.previous, args.desired].flatMap((side) =>
+        neverReadPathsOf(args.provider, args.resourceType, side)
+      );
+      for (const key of args.keys) {
+        const sent = args.previous[key];
+        const hidden = neverRead.some((path) => path[0] === key);
+        if (hidden || !holdsDeclared(live[key], args.desired[key], sent)) {
+          throw error;
+        }
+      }
+      args.warn(
+        safeMsg`${args.logicalId} (${args.resourceType}): AWS refused to undo an earlier failed update and holds none of what it sent in ${names(args.keys)}, so there was nothing to undo there.`
+      );
+      return args.ifNoneHeld;
+    }
     const held = previousHeldByAws(args.previous, args.desired, live, args.keys);
     if (deepEqualJsonValue(held.previous, args.previous)) throw error;
-    const unread = args.provider.getDriftUnknownPaths?.(args.resourceType, args.desired) ?? [];
-    const unsure = held.unsure.filter(
-      (key) => live[key] !== undefined || refusal !== 'absent' || unread.includes(key)
-    );
+    const unsure = held.unsure.filter((key) => !seen(key) || live[key] !== undefined);
     throwIfDeadlineExpired(error);
     const result = await send(held.previous);
     if (unsure.length > 0) {

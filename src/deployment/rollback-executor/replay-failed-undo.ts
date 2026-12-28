@@ -1,7 +1,10 @@
 import { safeMsg } from '../../utils/display-safe.js';
 import type { ResourceState } from '../../types/state.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
+import type { ResourceUpdateResult } from '../../types/resource.js';
+import { mentionsMask } from '../secret-redaction/recorded-secrecy.js';
 import { deepEqual } from './plan/classify.js';
+import { ownMarksLost } from './replay-failed-checks.js';
 import { safe } from './messages.js';
 import type { OpMasker } from './names.js';
 import { type FailedOperation } from './types.js';
@@ -25,19 +28,47 @@ export const unsettledOf = (
         ...(sent.items.size > 0 && { unsettledItems: sent.items }),
       };
 
-/** The keys undone from what the failed update sent rather than from a read. */
+/**
+ * The keys undone from what the failed update sent rather than from a read. Also where AWS took
+ * none of it: that is when AWS refuses to undo it.
+ */
 export function keysUndoneAsSent(
-  op: FailedOperation,
   readInstead: UnsettledNames | undefined,
   sent: Bag = {},
   restored: Bag = {}
 ): ReadonlySet<string> {
-  if (op.acceptedWrite !== true && readInstead === undefined) return new Set();
   return new Set(
     [...Object.keys(sent), ...Object.keys(restored)].filter(
       (key) => readInstead?.names.has(key) !== true && !deepEqual(sent[key], restored[key])
     )
   );
+}
+
+/**
+ * What `undoSent` may look at where AWS refuses the undo. Where no call is known accepted, it may
+ * only find that AWS holds none of what was sent; where a key of the update could be missed in
+ * that, it looks at nothing and the refusal stands.
+ */
+export function undoScope(
+  op: FailedOperation,
+  current: ResourceState,
+  sentOwn: UnsettledNames | undefined,
+  sent: Bag | undefined,
+  restored: Bag | undefined
+): { keys: ReadonlySet<string>; ifNoneHeld?: ResourceUpdateResult } {
+  const keys = keysUndoneAsSent(sentOwn, sent, restored);
+  if (op.acceptedWrite === true || sentOwn !== undefined) return { keys };
+  // Lost marks: the deploy died, so its update may still be running.
+  if (ownMarksLost(op, current)) return { keys: new Set() };
+  // A reference resolves to today's value, which may no longer be the one the update sent.
+  const journaled = op.attemptedProperties ?? {};
+  const changed = keysUndoneAsSent(undefined, journaled, op.previousState?.properties);
+  // Both sides hide a masked value, so equal masks prove nothing.
+  const hidden = Object.keys(journaled).some(
+    (key) => mentionsMask(journaled[key]) && op.sentAsChanged?.includes(key) !== false
+  );
+  if (hidden || [...changed].some((key) => !keys.has(key))) return { keys: new Set() };
+  return { keys, ifNoneHeld: { physicalId: current.physicalId, wasReplaced: false } };
 }
 
 export function revertStartLine(
