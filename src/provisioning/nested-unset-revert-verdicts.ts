@@ -200,8 +200,7 @@ const VPN_TUNNEL_OPTIONS: Rows = Object.fromEntries(
         verdict: 'reset-by-value',
         measuredOn: '2026-12-28',
         evidence:
-          'EC2 kept an omitted option; the default, sent, reads back as sent (measured on ' +
-          'DPDTimeoutSeconds and StartupAction)',
+          'all 16 options set by hand on one IPv4 tunnel; a revert sent each default, read back as sent',
         clear: () => structuredClone(value),
         readsBackCleared: (live) => isVpnTunnelDefault(option, live),
       },
