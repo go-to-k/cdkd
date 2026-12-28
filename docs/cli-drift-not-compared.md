@@ -94,11 +94,17 @@ in the `modifying` state is returned with its ID and nothing else.
 cdkd does not treat the missing properties as removed: `--accept` leaves the
 recorded baseline as it is, and `--revert` sends nothing for the resource.
 Wait until the modification has ended, then run the command again.
+If the resource has no recorded baseline and AWS still returns only its
+identifier after that, waiting does not help and `cdkd state refresh-observed`
+fails too: check in AWS whether the named properties were emptied outside cdkd.
 
 If an earlier version of cdkd recorded such an answer as the baseline (a deploy
 or `--accept` during the modification), drift reports most properties of the
-resource as added. Run `cdkd state refresh-observed` once the resource is
-available: it replaces that baseline.
+resource as added. Once the resource is available, first compare the values
+drift lists with your template: for this resource, `cdkd state refresh-observed`
+takes a template property that was changed outside cdkd as AWS holds it, and
+drift no longer reports that change. Then run `cdkd state refresh-observed`,
+which replaces the baseline.
 
 ### `readAborted`: cdkd stopped reading the stack
 
