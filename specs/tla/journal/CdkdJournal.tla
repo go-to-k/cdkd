@@ -25,7 +25,7 @@
      src/state/s3-state-backend/state-record.ts
      src/cli/commands/rollback/replay.ts
      src/deployment/rollback-executor/replay-delete-marks.ts
-     src/cli/commands/rollback/deferred-readers.ts
+     src/deployment/rollback-executor/revision-readers.ts
      src/cli/commands/rollback/ledger-hold.ts
      src/cli/commands/destroy-runner/ledger-only-creates.ts
      src/cli/commands/destroy-runner/under-lock.ts
@@ -64,7 +64,7 @@
                    (replay-delete-marks.ts#markedReplayDelete, #9242), guarded by Reconcile;
                    a kill between the two leaves only a marker over a live row
      RbSave        replay.ts#saveState per-op state save
-     RbPop         replay.ts#runRollbackReplay -> deferred-readers.ts#popCarryingMoves -> rollback-journal.ts#popRollbackJournalSegment;
+     RbPop         replay.ts#runRollbackReplay -> revision-readers.ts#recreatedCopiesSaver -> rollback-journal.ts#popRollbackJournalSegment;
                    the last pop of a first deploy's journal: replay.ts#runRollbackReplay -> ledger-hold.ts#removeFullyRolledBackRecord
                    (ledger first, state-record.ts#deleteState), guarded by constant LedgerGuard (#7704)
      Crash         kill -9 / power loss: process memory lost, lock left (taken over later)
@@ -321,7 +321,7 @@ RbSave ==         \* replay.ts#saveState
   /\ UNCHANGED <<mark, dsGone, dsNamed, rec, isInit, aws, props, pidRes, jr, ledger, pc, ep, todo, mem, done, unsaved, nextPid,
                  deploysLeft, crashesLeft, rbLeft, rbSeg, Ghost, sup, atStart>>
 
-RbPop ==          \* replay.ts#runRollbackReplay -> deferred-readers.ts#popCarryingMoves -> rollback-journal.ts#popRollbackJournalSegment
+RbPop ==          \* replay.ts#runRollbackReplay -> revision-readers.ts#recreatedCopiesSaver -> rollback-journal.ts#popRollbackJournalSegment
   /\ pc = "rb" /\ rbPend = NoOp /\ rbLetGo = {} /\ rbOps = {}
   /\ LET seg == jr[Len(jr)] IN
      /\ dupPop' = (dupPop \/ seg.ep \in popped)

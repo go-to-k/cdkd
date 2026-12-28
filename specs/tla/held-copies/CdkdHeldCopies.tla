@@ -69,6 +69,10 @@
                            popped before an interrupt (its child segment is
                            not replayed) does not load that segment, and
                            previews a skip where the run deletes.
+     S-9446-stale-prefix   the plan of a nested child reads the outcome an
+                           interrupted replay saved on a newer segment it
+                           plans itself: it previews a skip where the
+                           re-replay reverses and the older CREATE deletes.
      S-9446-target-prefix  the automatic rollback saves on the journal's
                            newest segment, not its own by timestamp: after
                            another writer's append the evidence lands there.
@@ -76,7 +80,8 @@
    converge. *)
 EXTENDS Naturals, Sequences, FiniteSets
 
-CONSTANTS Scenario, HeldMarks, SaveHeld, MarkByIdOnly, MarkForwardOnly, Heuristic, PreviewLoadsNewer, SaveByTimestamp,
+CONSTANTS Scenario, HeldMarks, SaveHeld, MarkByIdOnly, MarkForwardOnly, Heuristic, PreviewLoadsNewer, PreviewPlannedFirst,
+          SaveByTimestamp,
           MaxRuns, MaxInterrupts
 
 VARIABLES segs, rec, idOf, live, nextTok, protected, ev, held, newer,
@@ -92,9 +97,11 @@ None == 0
 \* own: the run's own segment; child: a nested child's segment of a newer
 \* parent run that this run does not replay (its parent popped).
 \* tok: the copy a same-id op made (its properties tell it from the old copy).
+\* lm: what an earlier, interrupted replay of the segment left (`leftCopies`): a
+\* replay of it replaces it, and its pop marks it on the older segment.
 Seg(k, o, n, r, same, h) ==
   [kind |-> k, oldId |-> o, newId |-> n, reId |-> r, same |-> same,
-   hold |-> h, re |-> {}, hm |-> {}, own |-> TRUE, child |-> FALSE, tok |-> 0]
+   hold |-> h, re |-> {}, hm |-> {}, lm |-> {}, own |-> TRUE, child |-> FALSE, tok |-> 0]
 
 Init ==
   /\ runs = 1 /\ failed = FALSE /\ interrupts = 0
@@ -160,6 +167,15 @@ Init ==
           /\ idOf = [t \in Toks |-> IF t = 1 THEN 1 ELSE IF t = 2 THEN 2 ELSE 0]
           /\ live = {2} /\ rec = 2 /\ protected = None /\ nextTok = 3
           /\ phase = "preview"
+       [] Scenario = "stale" ->
+          \* A nested child: S0 created X (1); S1, a newer parent run's segment the
+          \* plan and the run both replay, replaced X under the same id; an earlier
+          \* replay of S1, interrupted while a reader held it, saved X as left.
+          /\ segs = << Seg("create", 0, 1, 0, FALSE, FALSE),
+                       [Seg("replace", 1, 1, 1, TRUE, FALSE) EXCEPT !.tok = 2, !.lm = {1}] >>
+          /\ idOf = [t \in Toks |-> IF t \in {1, 2} THEN 1 ELSE 0]
+          /\ live = {2} /\ rec = 2 /\ protected = None /\ nextTok = 3
+          /\ phase = "preview"
        [] Scenario = "target" ->
           \* The automatic rollback's own segment (newest at its start) reverses
           \* R; another writer appends a segment between its steps.
@@ -181,25 +197,32 @@ Loaded(i) == {i} \cup {j \in 1..Len(segs) : j > i /\ segs[j].child}
 EvNow(i) == ev \cup UNION {segs[j].re : j \in Loaded(i)}
 HeldNow(i) == held \cup UNION {segs[j].hm : j \in Loaded(i)}
 
-Guarded(i, id) == (HeldMarks /\ id \in HeldNow(i)) \/ (Heuristic /\ id \in newer)
-Lineage(evs, i, f, t) == <<f, t>> \in evs /\ ~Guarded(i, t)
+Guarded(hs, id) == (HeldMarks /\ id \in hs) \/ (Heuristic /\ id \in newer)
+Lineage(evs, hs, f, t) == <<f, t>> \in evs /\ ~Guarded(hs, t)
 
-Act(i, evs) ==
+Act(i, evs, hs) ==
   LET s == segs[i] IN
   IF s.kind = "create"
-    THEN IF rec # None /\ ~Guarded(i, RecId) /\ (RecId = s.newId \/ Lineage(evs, i, s.newId, RecId))
+    THEN IF rec # None /\ ~Guarded(hs, RecId) /\ (RecId = s.newId \/ Lineage(evs, hs, s.newId, RecId))
            THEN "delete" ELSE "skip"
   ELSE IF s.hold THEN "held"
-  ELSE IF rec = None \/ Guarded(i, RecId) THEN "skip"
+  ELSE IF rec = None \/ Guarded(hs, RecId) THEN "skip"
   ELSE IF s.same THEN (IF rec = s.tok THEN "reverse" ELSE "done")
-  ELSE IF RecId = s.newId \/ Lineage(evs, i, s.newId, RecId) THEN "reverse"
-  ELSE IF RecId = s.oldId \/ Lineage(evs, i, s.oldId, RecId) THEN "done"
+  ELSE IF RecId = s.newId \/ Lineage(evs, hs, s.newId, RecId) THEN "reverse"
+  ELSE IF RecId = s.oldId \/ Lineage(evs, hs, s.oldId, RecId) THEN "done"
   ELSE "skip"
+
+\* What the plan reads of a newer segment it planned itself: nothing
+\* (revision-readers.ts `loadNewerSegmentMoves`, `plannedEarlier`), not the
+\* outcome an earlier replay saved, which the run's replay replaces.
+PlannedLeft == IF PreviewPlannedFirst THEN {}
+               ELSE UNION {segs[j].lm : j \in {k \in 2..Len(segs) : ~segs[k].child}}
 
 \* The plan of a nested child (preview.ts `previewNestedChildRevert`).
 Preview ==
   /\ phase = "preview"
-  /\ previewAct' = Act(1, IF PreviewLoadsNewer THEN EvNow(1) ELSE ev \cup segs[1].re)
+  /\ previewAct' = Act(1, IF PreviewLoadsNewer THEN EvNow(1) ELSE ev \cup segs[1].re,
+                        HeldNow(1) \cup PlannedLeft)
   /\ phase' = "run"
   /\ UNCHANGED <<segs, rec, idOf, live, nextTok, protected, ev, held, newer, runs, failed,
                  interrupts, ranAct, savedOn>>
@@ -215,7 +238,7 @@ Save(ss, i, addRe, addHm) ==
 Carry(older, s) ==
   [older EXCEPT
      !.re = (IF Heuristic /\ ~s.same THEN {l \in @ : l[2] # s.newId} ELSE @) \cup s.re,
-     !.hm = @ \cup s.hm]
+     !.hm = @ \cup s.hm \cup s.lm]
 
 Remove(ss, i) ==
   LET rest == [k \in 1..(Len(ss) - 1) |-> IF k < i THEN ss[k] ELSE ss[k + 1]]
@@ -225,7 +248,7 @@ Step ==
   /\ phase = "run" /\ ~failed /\ Cur # 0
   /\ LET i == Cur
          s == segs[i]
-         a == Act(i, EvNow(i))
+         a == Act(i, EvNow(i), HeldNow(i))
          t == nextTok
          addRe == IF a = "reverse" /\ s.reId # s.oldId THEN {<<s.oldId, s.reId>>} ELSE {}
          recAfter == CASE a = "delete" -> None [] a = "reverse" -> t [] OTHER -> rec
@@ -237,7 +260,7 @@ Step ==
          addHm == IF HeldMarks /\ recAfter # None
                      /\ (byId \/ (notUndone /\ (~MarkForwardOnly \/ idAfter = s.newId)))
                     THEN {idAfter} ELSE {}
-         saved == Save(segs, i, addRe, IF SaveHeld THEN addHm ELSE {})
+         saved == [Save(segs, i, addRe, IF SaveHeld THEN addHm ELSE {}) EXCEPT ![i].lm = {}]
      IN /\ ranAct' = IF i = 1 THEN a ELSE ranAct
         /\ live' = CASE a = "delete" -> live \ {rec}
                      [] a = "reverse" -> (live \ {rec}) \cup {t}
@@ -308,7 +331,7 @@ Finishes == <>Finished
 Reverted ==
   /\ (Scenario \in {"named", "unique"} /\ Finished) =>
        (rec # None /\ RecId = (IF Scenario = "named" THEN 1 ELSE 4))
-  /\ (Scenario = "sameidrev" /\ Finished) => (rec = None /\ live = {})
+  /\ (Scenario \in {"sameidrev", "stale"} /\ Finished) => (rec = None /\ live = {})
 \* The plan shows what the run does.
 PreviewAgrees == (previewAct # "" /\ ranAct # "") => previewAct = ranAct
 \* A save lands only on the segment the run replays.

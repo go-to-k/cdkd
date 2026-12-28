@@ -17,7 +17,6 @@
      src/deployment/rollback-executor/revision-readers.ts
      src/cli/commands/rollback/replay.ts
      src/state/s3-state-backend/rollback-journal.ts
-     src/cli/commands/rollback/deferred-readers.ts
      src/deployment/deploy-engine/rollback/settle.ts
 
    Resources: P (delete-first replaced in every segment; each re-create mints
@@ -53,7 +52,7 @@
    (`withRevisionReaderProperties`); AWS refuses an id that is not live, the
    run stops and keeps the segment.  A segment whose ops all completed is
    popped.  Moves live in memory; Persist (TRUE on main, #7746's interrupt fix,
-   deferred-readers.ts `popCarryingMoves`) carries them onto the older segment
+   revision-readers.ts `recreatedCopiesSaver`'s pop) carries them onto the older segment
    in the same journal write as the pop (`restoredMoves`, and the segment's
    saved evidence `recreatedCopies`, rollback-journal.ts), and a re-run starts
    from them.  SaveEvidence (TRUE on main, #9446): a reversal's re-create
