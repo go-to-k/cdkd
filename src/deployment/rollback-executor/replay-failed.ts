@@ -28,8 +28,6 @@ import {
   withKeysFrom,
   type ReplayFailedOperationsOptions,
 } from './replay-failed-checks.js';
-import { CLASSIC_ELB_RESOURCE_TYPE } from '../../provisioning/cloud-control/elb-classic-policy-detach.js';
-import { takePreWriteAttachments } from '../../provisioning/cloud-control/elb-classic-pre-write.js';
 import { withoutCreatedHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { nameGenerationOf, withNameGenerationReached } from '../../state/name-generation.js';
 import { noteRolledBackCreate, replayStackMask, withReplayDeletePrinting } from './replay-scope.js';
@@ -104,7 +102,6 @@ import {
   owedMarks,
   unsettledContextOf,
   unsettledItemsOf,
-  recordedUnsettledValues,
   unsettledPropertiesOf,
   withUnsettledItems,
   withUnsettledProperties,
@@ -121,7 +118,7 @@ import { NewCopyTracker, replayReplacedDeleted } from './replay-failed-replaced-
 import { skipFailedMismatch, skipFailedNoop } from './replay-failed-skips.js';
 import { skipNameTakenCreate } from './replay-failed-name-taken.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
-import { classicElbForwardValues, classicElbOwnedAttempt } from './replay-failed-classic-elb.js';
+import { classicElbForwardValues, classicElbPreWrite, revertUnsettledValues } from './replay-failed-classic-elb.js'; // prettier-ignore
 
 export async function replayFailedOperationsUnbound(
   journaled: FailedOperation[],
@@ -634,13 +631,7 @@ export async function replayFailedOperationsUnbound(
           const attemptedBag = fromRecord || neverAttempted ? undefined : op.attemptedProperties;
           const undoneOp = neverAttempted ? { ...op, attemptedProperties: undefined } : op;
           if (neverAttempted) await assertOldResourceIntact(ctx, op, current, fromRecord);
-          // Ownership needs ELB's read just before the update wrote: a saved observation can be stale.
-          const preWrite =
-            fromRecord &&
-            op.resourceType === CLASSIC_ELB_RESOURCE_TYPE &&
-            op.physicalId !== undefined
-              ? takePreWriteAttachments(ctx.region, op.physicalId)
-              : undefined;
+          const preWrite = classicElbPreWrite(op, fromRecord, ctx.region);
           const revertUnsettled = fromRecord
             ? { ...unsettledOf(own), ...classicElbForwardValues(op, own, preWrite) }
             : asSent
@@ -776,12 +767,7 @@ export async function replayFailedOperationsUnbound(
                           recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
                           ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
                           ...converge,
-                          unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
-                          // A Classic ELB revert's forward values carry only what that update owned.
-                          ...(fromRecord &&
-                            op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE && {
-                              unsettledForwardValues: op.attemptedProperties,
-                            }),
+                          ...revertUnsettledValues({ op, prev, attemptedBag, current, fromRecord, names: converge.unsettledProperties }), // prettier-ignore
                           typedPayloadLeaves: prev.typedPayloadLeaves,
                           recordedCustomResourceStackId: current.customResourceStackId,
                           ...restoredObservedContext(prev),
