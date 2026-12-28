@@ -254,6 +254,7 @@ drift-sns-sibling-subscription	2026-12-22T22:06:34Z	PASS	263	verify.sh	PR #8936 
 drift-unapplied-update	2026-12-25T10:33:45Z	PASS	325	verify.sh	rc ok, orph clean
 drift-unread-properties	2026-12-28T02:41:13Z	PASS	758	verify.sh	PR #9542; rc ok, orph clean
 drift-verbatim-readback	2026-12-23T03:58:08Z	PASS	1877	verify.sh	PR #8973 (#8963, #8969) 230b763d9 us-east-1; rc ok, orph clean
+drift-vpn-tunnel-options	2026-12-28T17:12:25Z	PASS	1892	verify.sh	PR #9617 sha f9d0325c2 (#9614); rc=0, orph clean
 dsql	2026-12-19T10:58:09Z	PASS	431	verify.sh	rc ok, orph clean; multi-Region Tags-only patch arm (#8629)
 dynamic-ref-cross-region	2026-11-29T16:11:36Z	PASS	182	verify.sh	rc ok, orph clean; #7208 full sweep (only the lane bucket _index exports key left)
 dynamodb-autoscaling	2026-12-18T12:22:06Z	PASS	155	verify.sh	rc ok, orph clean

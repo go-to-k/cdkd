@@ -1745,6 +1745,11 @@
       "scenarios": []
     },
     {
+      "name": "drift-vpn-tunnel-options",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "dsql",
       "annotated": true,
       "scenarios": []
@@ -5766,6 +5771,7 @@
     "drift-unapplied-update",
     "drift-unread-properties",
     "drift-verbatim-readback",
+    "drift-vpn-tunnel-options",
     "dynamodb-autoscaling",
     "dynamodb-fix-forward-orphan",
     "dynamodb-globaltable-implied-stream",
