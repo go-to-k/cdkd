@@ -85,7 +85,7 @@ export function withClusterDecidedValues(
 
   const out = { ...baseline };
   const version = textOf(ownValue(held, 'EngineVersion'));
-  if (version !== '') {
+  if (version !== '' && !isUnresolved(version)) {
     const engine = ownValue(held, 'Engine');
     const before = ownValue(baseline, 'EngineVersion');
     // A template may name only the start of a version.

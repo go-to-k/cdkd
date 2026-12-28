@@ -257,6 +257,19 @@ describe('a DB cluster member and the values its cluster decides (go-to-k/cdkd#9
       }
     );
 
+    it.each(['{{resolve:ssm:/db/version}}', '***'])(
+      'never expects the unresolved version %s, and still reports a group attached by hand',
+      async (EngineVersion) => {
+        const cluster = { observed: { Engine: 'aurora-postgresql', EngineVersion } };
+        const before = {
+          EngineVersion: '16.13',
+          DBParameterGroupName: 'default.aurora-postgresql16',
+        };
+        const live = { EngineVersion: '17.12', DBParameterGroupName: 'by-hand' };
+        expect(await drifted({ before, live, cluster })).toEqual(before);
+      }
+    );
+
     it('takes a version the template names in part, and only whole parts of it', async () => {
       const cluster = { declared: { Engine: 'aurora-postgresql', EngineVersion: '16' } };
       const before = { EngineVersion: '15.3' };
