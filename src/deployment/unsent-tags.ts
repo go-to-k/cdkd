@@ -4,9 +4,17 @@
  * one the write changed.
  */
 import { isServiceManagedTagKey, isTagListKey } from '../cli/commands/drift/revert-merge.js';
+import { tagsRemovedIn, type TagSend } from '../provisioning/tag-sends.js';
+import {
+  unreadAtCaptureOf,
+  unreadKeyOf,
+  withFailedTagCaptureUnread,
+} from '../provisioning/unread-keys.js';
+import type { ResourceState } from '../types/state.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { keyOrderFreeJson } from './deploy-value-equality.js';
 import { isIntrinsic, setOwn, tagMap } from './expected-baseline.js';
+import { holdsNestedTags, mapNestedTagHolders, nestedTagHolders } from './nested-tags.js';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
@@ -25,7 +33,9 @@ const isSecret = (tag: Tag | undefined): boolean =>
 
 function tagsOf(bag: Readonly<Bag> | undefined, key: string): Map<string, Tag> | undefined {
   const value = bag !== undefined && hasOwnKey(bag, key) ? bag[key] : undefined;
-  if (isIntrinsic(value) || tagMap(value) === undefined) return undefined;
+  const names = isIntrinsic(value) ? undefined : tagMap(value);
+  // A masked name says nothing about which tags are there.
+  if (names === undefined || [...names.keys()].some((name) => mentionsMask(name))) return undefined;
   if (Array.isArray(value)) {
     return new Map((value as Bag[]).map((entry) => [entry['Key'] as string, { entry }]));
   }
@@ -48,7 +58,8 @@ function sameTag(a: Tag | undefined, b: Tag | undefined, whole: boolean): boolea
 }
 
 export interface UnsentTagsArgs {
-  /** The tag property. */
+  resourceType: string;
+  /** The tag property, or one that holds nested tags. */
   key: string;
   read: Readonly<Bag>;
   /** The properties the writes started from, one bag per write. */
@@ -56,17 +67,41 @@ export interface UnsentTagsArgs {
   after: Readonly<Bag> | undefined;
   /** The earlier baseline. Without one, only the template says what AWS should hold. */
   earlier: Readonly<Bag> | undefined;
+  /** The tag plans of the last write, where its provider makes any. */
+  sends?: readonly TagSend[] | undefined;
 }
 
-/** The tag properties of a write that changed some of their tags. */
+type OneListArgs = Omit<UnsentTagsArgs, 'resourceType'>;
+
+/** Whether the write sent this tag. Tag plans compare values as text too. */
+const isSentFrom = (
+  starts: readonly (ReadonlyMap<string, Tag> | undefined)[],
+  declared: ReadonlyMap<string, Tag>,
+  name: string
+): boolean => starts.some((bag) => !sameTag(bag!.get(name), declared.get(name), true));
+
+/** The baseline of `record`, or undefined where its capture could not read the tags at `key`. */
+export function tagBaselineOf(
+  record: ResourceState,
+  key: string,
+  read: Readonly<Bag>
+): Readonly<Bag> | undefined {
+  const known = withFailedTagCaptureUnread(record, read);
+  return unreadAtCaptureOf(known).some((name) => unreadKeyOf(name) === key)
+    ? undefined
+    : known.observedProperties;
+}
+
+/** The properties with tags that a write changed. */
 export function changedTagKeys(
+  resourceType: string,
   before: readonly Readonly<Bag>[],
   after: Readonly<Bag> | undefined
 ): string[] {
   const keys = new Set([...before, after ?? {}].flatMap((bag) => Object.keys(bag)));
   return [...keys].filter(
     (key) =>
-      isTagListKey(key) &&
+      (isTagListKey(key) || holdsNestedTags(resourceType, key)) &&
       before.some((bag) => keyOrderFreeJson(bag[key]) !== keyOrderFreeJson(after?.[key]))
   );
 }
@@ -76,25 +111,47 @@ export function changedTagKeys(
  * else as the earlier baseline has it.
  */
 export function withUnsentTags(baseline: Bag, args: UnsentTagsArgs): Bag {
+  const { resourceType, key, earlier } = args;
+  if (isTagListKey(key)) return withUnsentTagsOfOne(baseline, args);
+  const holdersOf = (bag: Readonly<Bag> | undefined) => nestedTagHolders(resourceType, key, bag);
+  const [read, after, was] = [args.read, args.after, earlier].map(holdersOf);
+  const starts = args.before.map(holdersOf);
+  return mapNestedTagHolders(resourceType, key, baseline, (holder, address) => {
+    const [live, declared] = [read!.get(address), after!.get(address)];
+    const before = starts.flatMap((bags): Bag[] => (bags.has(address) ? [bags.get(address)!] : []));
+    // The write made one that a start lacks, with all its tags.
+    if (!live || !declared || before.length < starts.length) return holder;
+    return withUnsentTagsOfOne(holder, {
+      key: 'Tags',
+      read: live,
+      before,
+      after: declared,
+      earlier: was!.get(address),
+      sends: args.sends,
+    });
+  });
+}
+
+function withUnsentTagsOfOne(baseline: Bag, args: OneListArgs): Bag {
   const { key, read, earlier } = args;
   const [declared, live, was] = [args.after, read, earlier].map((bag) => tagsOf(bag, key));
   const starts = args.before.map((bag) => tagsOf(bag, key));
   if (!declared || !live || !was || starts.includes(undefined)) return baseline;
-  const isSent = (name: string): boolean =>
-    starts.some((bag) => keyOrderFreeJson(bag!.get(name)) !== keyOrderFreeJson(declared.get(name)));
+  const isSent = (name: string): boolean => isSentFrom(starts, declared, name);
   // An answer without any tag that lacks one just sent does not show tags at all.
   if (!hasOwnKey(read, key) && [...declared.keys()].some(isSent)) return baseline;
+  const removed = tagsRemovedIn(args.sends ?? [], new Set(declared.keys()));
   const wanted = new Map<string, Tag | undefined>();
   for (const name of new Set([...declared.keys(), ...live.keys(), ...was.keys()])) {
-    if (isSent(name) || isServiceManagedTagKey(name)) continue;
+    if (isSent(name) || (isServiceManagedTagKey(name) && !declared.has(name))) continue;
     const [own, now, then] = [declared.get(name), live.get(name), was.get(name)];
     // A masked or unresolved value could never equal what AWS holds.
     if (isSecret(own) || isSecret(then)) continue;
     if (own !== undefined) {
       const holdsOwn = now !== undefined && sameTag(own, now, false);
       wanted.set(name, holdsOwn ? now : earlier === undefined ? own : then);
-    } else if (earlier !== undefined && now !== undefined) {
-      // One AWS lacks can be gone because the write replaced every tag.
+    } else if (earlier !== undefined && (now !== undefined || removed?.has(name) === false)) {
+      // With no tag plan, one AWS lacks can be gone because the write replaced every tag.
       wanted.set(name, then);
     }
   }
@@ -136,18 +193,30 @@ function withTags(
 export function withNewerUnsentTags(
   older: Readonly<Bag>,
   newer: Readonly<Bag>,
-  { key, before, after }: Pick<UnsentTagsArgs, 'key' | 'before' | 'after'>
+  { resourceType, key, before, after }: Omit<UnsentTagsArgs, 'read' | 'earlier' | 'sends'>
 ): Bag {
+  if (!isTagListKey(key)) {
+    const holdersOf = (bag: Readonly<Bag> | undefined) => nestedTagHolders(resourceType, key, bag);
+    const [later, declared, starts] = [holdersOf(newer), holdersOf(after), before.map(holdersOf)];
+    return mapNestedTagHolders(resourceType, key, { ...older }, (holder, address) => {
+      const [now, own] = [later.get(address), declared.get(address)];
+      const bags = starts.flatMap((at): Bag[] => (at.has(address) ? [at.get(address)!] : []));
+      if (!now || !own || bags.length < starts.length) return holder;
+      const one = { resourceType, key: 'Tags', before: bags, after: own };
+      return withNewerUnsentTags(holder, now, one);
+    });
+  }
   const declared = tagsOf(after, key);
   const starts = before.map((bag) => tagsOf(bag, key));
   const [now, then] = [tagsOf(newer, key), tagsOf(older, key)];
   if (!declared || !now || !then || starts.includes(undefined)) return { ...older };
   const wanted = new Map<string, Tag | undefined>();
   for (const name of new Set([...now.keys(), ...then.keys()])) {
-    const isSent = starts.some(
-      (bag) => keyOrderFreeJson(bag!.get(name)) !== keyOrderFreeJson(declared.get(name))
-    );
-    if (!isSent && !isSecret(now.get(name)) && !isSecret(then.get(name))) {
+    if (
+      !isSentFrom(starts, declared, name) &&
+      !isSecret(now.get(name)) &&
+      !isSecret(then.get(name))
+    ) {
       wanted.set(name, now.get(name));
     }
   }

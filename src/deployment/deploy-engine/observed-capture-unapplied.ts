@@ -28,7 +28,11 @@ import { withoutDroppedTags } from '../dropped-tags.js';
 import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
-import { sentTagsOnly, withoutUntouchedListEntries } from './untouched-list-entries.js';
+import {
+  sentNestedTagsOnly,
+  sentTagsOnly,
+  withoutUntouchedListEntries,
+} from './untouched-list-entries.js';
 
 export function comparableRecordedValue(value: unknown): boolean {
   return (
@@ -158,12 +162,11 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     const liveStart = unsettledPropertiesOf(prior!);
     const shows = (key: string): boolean => {
       if (liveStart.has(key)) return !sentValueUnheld(cmp, key, current, sentCurrent, readback);
-      const only = sentTagsOnly(
-        key,
-        previous,
-        current,
-        isTagListKey(key) ? notSentOf(tagsNotSent ?? {}, current[key]) : undefined
-      );
+      const only = isTagListKey(key)
+        ? sentTagsOnly(key, previous, current, notSentOf(tagsNotSent ?? {}, current[key]))
+        : sentNestedTagsOnly(record.resourceType, key, previous, current, (tags) =>
+            notSentOf({ sends: tagsNotSent?.sends }, tags)
+          );
       return !sentValueUnheld(
         cmp,
         key,

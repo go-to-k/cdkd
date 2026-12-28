@@ -144,7 +144,10 @@ export function planTagDiff(
 ): TagDiffPlan {
   const plan = compareTagLists(recorded, desired, options);
   const next = readTagList(desired, 'desired', options);
-  if (next.kind === 'tags') noteTagSend({ declared: toTagMap(next.tags), set: plan.set });
+  if (next.kind === 'tags') {
+    const removed = new Set(plan.remove);
+    noteTagSend({ declared: toTagMap(next.tags), set: plan.set, removed });
+  }
   return plan;
 }
 

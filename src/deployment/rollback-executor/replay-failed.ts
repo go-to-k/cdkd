@@ -1,3 +1,4 @@
+import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { noteRegeneratedNow } from './regenerated-scope.js';
 import { regeneratedSecretAddresses, regeneratesOnRevert } from './regenerated-secrets.js';
 import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadline.js';
@@ -738,61 +739,64 @@ export async function replayFailedOperationsUnbound(
           let replacing = false;
           let keptRecord: Promise<ResourceState> | undefined;
           const inUpdate = replayInUpdateRepoint({ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? prev, finish: (record) => withNameGenerationReached(record, op.logicalId, op.nameGeneration), ctx, hooks: options.movedIdCleanups, afterOp: options.afterOp, secrets, stackName, inlinePolicyClaimed: revertFailedClaimed, onReplace: () => (replacing = true) }); // prettier-ignore
+          const tagSends: TagSend[] = [];
           const sendRevert = (desired: Record<string, unknown>) =>
             inOriginalPrefix(() =>
-              undoSent(
-                {
-                  provider,
-                  ...{ logicalId: op.logicalId, resourceType: op.resourceType },
-                  physicalId: current.physicalId,
-                  recordedProperties: current.properties ?? {},
-                  previous: attemptedProps ?? {},
-                  desired,
-                  ...undoScope(op, current, sentOwn, attemptedProps, resolvedProps),
-                  mayResend: () => !replacing && options.isInterrupted?.() !== true,
-                  warn: (message) => logger.warn(mask(message)),
-                },
-                (previousSide) =>
-                  updateWithRollbackRetry(
+              collectingTagSends(tagSends, () =>
+                undoSent(
+                  {
                     provider,
-                    [
+                    ...{ logicalId: op.logicalId, resourceType: op.resourceType },
+                    physicalId: current.physicalId,
+                    recordedProperties: current.properties ?? {},
+                    previous: attemptedProps ?? {},
+                    desired,
+                    ...undoScope(op, current, sentOwn, attemptedProps, resolvedProps),
+                    mayResend: () => !replacing && options.isInterrupted?.() !== true,
+                    warn: (message) => logger.warn(mask(message)),
+                  },
+                  (previousSide) =>
+                    updateWithRollbackRetry(
+                      provider,
+                      [
+                        op.logicalId,
+                        current.physicalId,
+                        op.resourceType,
+                        desired,
+                        previousSide,
+                        {
+                          maskSecrets: createSecretMasker(secrets),
+                          maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
+                          expectedRegion: ctx.region,
+                          replayingState: true,
+                          ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
+                          markAttempted: owed.markAttempted,
+                          ...inUpdate.hooks,
+                          recordedAttributes: current.attributes,
+                          recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+                          ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
+                          ...converge,
+                          unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
+                          // A Classic ELB revert's forward values carry only what that update owned.
+                          ...(fromRecord &&
+                            op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE && {
+                              unsettledForwardValues: op.attemptedProperties,
+                            }),
+                          typedPayloadLeaves: prev.typedPayloadLeaves,
+                          recordedCustomResourceStackId: current.customResourceStackId,
+                          ...restoredObservedContext(prev),
+                          ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
+                          ...revertUpdatePolicyContext(op.updatePolicy),
+                        },
+                      ],
                       op.logicalId,
-                      current.physicalId,
-                      op.resourceType,
-                      desired,
-                      previousSide,
-                      {
-                        maskSecrets: createSecretMasker(secrets),
-                        maskStackSecretNames: replayStackMask({ ctx, op, secrets }),
-                        expectedRegion: ctx.region,
-                        replayingState: true,
-                        ...(attemptedBag !== undefined && { previousIsAttempted: ownMarksLost(op, current) ? ('marks-lost' as const) : (true as const) }), // prettier-ignore
-                        markAttempted: owed.markAttempted,
-                        ...inUpdate.hooks,
-                        recordedAttributes: current.attributes,
-                        recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-                        ...(revertFailedClaimed && { inlinePolicyClaimed: revertFailedClaimed }),
-                        ...converge,
-                        unsettledRecordedValues: classicElbOwnedAttempt(op, prev, attemptedBag, recordedUnsettledValues(attemptedBag ?? current.properties, converge.unsettledProperties, attemptedBag === undefined ? current.awsReadRecordedKeys : undefined)), // prettier-ignore
-                        // A Classic ELB revert's forward values carry only what that update owned.
-                        ...(fromRecord &&
-                          op.resourceType !== CLASSIC_ELB_RESOURCE_TYPE && {
-                            unsettledForwardValues: op.attemptedProperties,
-                          }),
-                        typedPayloadLeaves: prev.typedPayloadLeaves,
-                        recordedCustomResourceStackId: current.customResourceStackId,
-                        ...restoredObservedContext(prev),
-                        ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
-                        ...revertUpdatePolicyContext(op.updatePolicy),
-                      },
-                    ],
-                    op.logicalId,
-                    logger,
-                    options.isInterrupted,
-                    secrets,
-                    mask,
-                    ctx.logOnlyNeedlesFor?.(op.logicalId)
-                  )
+                      logger,
+                      options.isInterrupted,
+                      secrets,
+                      mask,
+                      ctx.logOnlyNeedlesFor?.(op.logicalId)
+                    )
+                )
               )
             );
           const sentOnce = inUpdate.repoint.around(sendRevert);
@@ -835,6 +839,7 @@ export async function replayFailedOperationsUnbound(
                     providerRegistry: ctx.providerRegistry,
                     op: undoneOp,
                     sent: own && { from: current.properties, names: own.names },
+                    tagSends,
                     desiredProps: reverted.template,
                     sentBeside: reverted.beside,
                     restored: prev,

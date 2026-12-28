@@ -69,6 +69,13 @@ export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
     // Updated through Cloud Control, whose patch holds every declared tag.
     new xray.CfnGroup(this, 'TaggedGroup', { groupName: `${this.stackName}-group`, tags });
 
+    // Its tags are inside `Replicas`.
+    new dynamodb.TableV2(this, 'TaggedGlobalTable', {
+      partitionKey: { name: 'id', type: dynamodb.AttributeType.STRING },
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      tags,
+    });
+
     // Their providers read the tags back. S3 replaces the whole set with every write.
     const readBack = [
       role,

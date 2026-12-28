@@ -74,7 +74,8 @@ import { baselineAfterRevert } from './replay-revert-unapplied.js';
 import { OWN_WRITE_REREAD_DELAYS_MS } from '../../provisioning/settle-after-own-write.js';
 import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
-import { changedTagKeys, withNewerUnsentTags } from '../unsent-tags.js';
+import type { TagSend } from '../../provisioning/tag-sends.js';
+import { changedTagKeys, withNewerUnsentTags, tagBaselineOf } from '../unsent-tags.js';
 import {
   createSecretMasker,
   recordNoEchoAttributeValues,
@@ -101,6 +102,8 @@ export interface ObservedBaselineRefresh {
   sent?:
     | { readonly from: Record<string, unknown>; readonly names: ReadonlySet<string> }
     | undefined;
+  /** The tag plans of the revert. */
+  tagSends?: readonly TagSend[] | undefined;
   desiredProps: Record<string, unknown> | undefined;
   restored: ResourceState;
   stateResources: Record<string, ResourceState>;
@@ -389,6 +392,7 @@ export async function withRefreshedObservedBaseline(
     proof: restored.observedProperties,
     reverted: inPlace ? [...revertedBags(refresh), ...(prior?.later ?? [])] : [],
     sent: refresh.sent?.names,
+    tagSends: refresh.tagSends,
     converged: unsettledPropertiesOf(forward),
     read: held,
     otherRoute: isOtherRoute(record, refresh, prior),
@@ -808,9 +812,12 @@ async function withNewestSnapshot(
   }
   let merged = observed;
   if (before !== undefined) {
-    for (const key of changedTagKeys(bags, record.properties)) {
+    const { resourceType, properties: after } = record;
+    for (const key of changedTagKeys(resourceType, bags, after)) {
       if (refresh.sent?.names.has(key)) continue;
-      merged = withNewerUnsentTags(merged, now, { key, before: bags, after: record.properties });
+      // What either capture could not read is unknown, not absent.
+      if (!tagBaselineOf(record, key, now) || !tagBaselineOf(current!, key, before)) continue;
+      merged = withNewerUnsentTags(merged, now, { resourceType, key, before: bags, after });
     }
   }
   const newest = { ...record, observedProperties: merged };

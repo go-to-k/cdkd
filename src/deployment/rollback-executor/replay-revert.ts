@@ -1,3 +1,4 @@
+import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { readoptVerdict } from './plan/new-copy-readers.js';
 import { holdRetainedNewKey, keepRemedy, recordKeep } from './readopt-keep.js';
 import { repointBeforeNewCopyDelete } from './readopt-repoint.js';
@@ -602,49 +603,52 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
     ...{ ctx, hooks: s.movedIdCleanups, afterOp, secrets, stackName },
     inlinePolicyClaimed: revertClaimed,
   });
+  const tagSends: TagSend[] = [];
   const sendRevert = (desired: Record<string, unknown>) =>
     inOriginalPrefix(() =>
-      updateWithRollbackRetry(
-        provider,
-        [
+      collectingTagSends(tagSends, () =>
+        updateWithRollbackRetry(
+          provider,
+          [
+            op.logicalId,
+            revertAddressedId,
+            op.resourceType,
+            desired,
+            // Previous side is deliberately unguarded: a malformed one only under-supplies keys, and
+            // guarding would refuse viable rollbacks.
+            currentProps ?? {},
+            // Never set `desiredFromAwsReadback`: this bag is a recorded template, and the flag would
+            // delete live configuration.
+            {
+              maskSecrets: createSecretMasker(secrets),
+              maskStackSecretNames: replayStackMask(s),
+              expectedRegion: ctx.region,
+              replayingState: true,
+              markAttempted: owed.markAttempted,
+              ...inUpdate.hooks,
+              ...restoredObservedContext(restored),
+              ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
+              recordedAttributes: current.attributes,
+              recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
+              ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
+              // What either record names unsettled is converged against AWS, since the record built
+              // below clears it.
+              ...converge,
+              unsettledRecordedValues: recordedUnsettledValues(current.properties, converge.unsettledProperties, current.awsReadRecordedKeys), // prettier-ignore
+              unsettledForwardValues: op.forwardUnsettledValues,
+              typedPayloadLeaves: restored.typedPayloadLeaves,
+              previousTypedPayloadLeaves: current.typedPayloadLeaves,
+              recordedCustomResourceStackId: current.customResourceStackId,
+              ...revertUpdatePolicyContext(op.updatePolicy),
+            },
+          ],
           op.logicalId,
-          revertAddressedId,
-          op.resourceType,
-          desired,
-          // Previous side is deliberately unguarded: a malformed one only under-supplies keys, and
-          // guarding would refuse viable rollbacks.
-          currentProps ?? {},
-          // Never set `desiredFromAwsReadback`: this bag is a recorded template, and the flag would
-          // delete live configuration.
-          {
-            maskSecrets: createSecretMasker(secrets),
-            maskStackSecretNames: replayStackMask(s),
-            expectedRegion: ctx.region,
-            replayingState: true,
-            markAttempted: owed.markAttempted,
-            ...inUpdate.hooks,
-            ...restoredObservedContext(restored),
-            ...(kept.length > 0 && { replayKeptProperties: new Set(kept) }),
-            recordedAttributes: current.attributes,
-            recordedCreateOnlyDrops: current.acceptedCreateOnlyDrops,
-            ...(revertClaimed && { inlinePolicyClaimed: revertClaimed }),
-            // What either record names unsettled is converged against AWS, since the record built
-            // below clears it.
-            ...converge,
-            unsettledRecordedValues: recordedUnsettledValues(current.properties, converge.unsettledProperties, current.awsReadRecordedKeys), // prettier-ignore
-            unsettledForwardValues: op.forwardUnsettledValues,
-            typedPayloadLeaves: restored.typedPayloadLeaves,
-            previousTypedPayloadLeaves: current.typedPayloadLeaves,
-            recordedCustomResourceStackId: current.customResourceStackId,
-            ...revertUpdatePolicyContext(op.updatePolicy),
-          },
-        ],
-        op.logicalId,
-        logger,
-        isInterrupted,
-        secrets,
-        mask,
-        ctx.logOnlyNeedlesFor?.(op.logicalId)
+          logger,
+          isInterrupted,
+          secrets,
+          mask,
+          ctx.logOnlyNeedlesFor?.(op.logicalId)
+        )
       )
     );
   await ctx.beforeRevert?.(op.logicalId);
@@ -692,6 +696,7 @@ export async function replayRevert(s: ReplayOpScope): Promise<void> {
         routedTo: revertVia,
         providerRegistry: ctx.providerRegistry,
         op,
+        tagSends,
         desiredProps: reverted.template,
         sentBeside: reverted.beside,
         restored: restoreBase,

@@ -8,6 +8,7 @@ export interface TagSend {
   readonly declared: ReadonlyMap<string, string>;
   /** Read once the update is done, so what its provider added to the plan counts. */
   readonly set: ReadonlyMap<string, string>;
+  readonly removed: ReadonlySet<string>;
 }
 
 const scope = new AsyncLocalStorage<TagSend[]>();
@@ -34,4 +35,18 @@ export function tagsNotSentIn(
     [...declared].every(([name, value]) => planned.get(name) === value);
   if (!sends.some(isFor)) return undefined;
   return new Set([...declared.keys()].filter((name) => !sends.some(({ set }) => set.has(name))));
+}
+
+/**
+ * The tags the plans for tags of these names removed, or undefined where no plan was: the update may
+ * have replaced every tag. A plan can hold the value a template only refers to, so names decide.
+ */
+export function tagsRemovedIn(
+  sends: readonly TagSend[],
+  names: ReadonlySet<string>
+): ReadonlySet<string> | undefined {
+  const own = sends.filter(
+    ({ declared }) => declared.size === names.size && [...names].every((name) => declared.has(name))
+  );
+  return own.length === 0 ? undefined : new Set(own.flatMap(({ removed }) => [...removed]));
 }

@@ -48,7 +48,7 @@ vi.mock('../../../src/provisioning/create-only-properties.js', async (importOrig
   getCreateOnlyPropertyPaths: async () => [['QueueName']],
 }));
 
-import { replayRollback, type RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
+import { replayFailedOperations, replayRollback, type RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
 import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
 import { withUnsentTags } from '../../../src/deployment/unsent-tags.js';
 import { planTagDiff } from '../../../src/provisioning/tag-list.js';
@@ -116,12 +116,15 @@ async function deploy(color: string, secret: unknown, from?: StackState) {
 }
 const tagsIn = (record: ResourceState): Tags => mapOf(record.observedProperties!['Tags']);
 
-async function rollBack(previousState: ResourceState, state: { Queue: ResourceState }): Promise<void> {
-  const result = await replayRollback(
-    [{
-      logicalId: 'Queue', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'q-1',
-      previousState, properties: state.Queue.properties, oldResourceRetained: false,
-    }] as never,
+/** `failed`: AWS took the update, which then failed, so state still holds the record before it. */
+async function rollBack(
+  previousState: ResourceState, state: { Queue: ResourceState }, failed = false
+): Promise<void> {
+  const { properties } = state.Queue;
+  if (failed) state.Queue = structuredClone({ ...state.Queue, properties: previousState.properties! });
+  const op = { logicalId: 'Queue', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'q-1', previousState };
+  const result = await (failed ? replayFailedOperations : replayRollback)(
+    [{ ...op, ...(failed ? { attemptedProperties: properties } : { properties, oldResourceRetained: false }) }] as never,
     state, 's',
     {
       region: 'us-east-1',
@@ -184,12 +187,34 @@ describe('a tag accepted between a deploy and its rollback', () => {
 });
 
 describe('the tag that holds the secret itself', () => {
+  it('is left as read where only the baseline is masked', () => {
+    const read = { Tags: list({ color: 'blue', secret: 'hand' }) };
+    const bag = (color: string, secret: string): Bag => ({ Tags: list({ color, secret }) });
+    expect(
+      withUnsentTags(read, {
+        resourceType: TYPE, key: 'Tags', read, before: [bag('red', 'plain')], after: bag('blue', 'plain'),
+        earlier: bag('red', '***'),
+      })
+    ).toEqual(read);
+  });
+
+  it('a list masked as a whole says nothing about which tags were there', () => {
+    const read = { Tags: list({ color: 'blue', access: 'a', owner: 'automation', secret: 'x' }) };
+    const bag = (color: string): Bag => ({ Tags: list({ color, access: 'a', secret: 'x' }) });
+    const masked = Array.from({ length: 4 }, () => ({ Key: '***', Value: '***' }));
+    expect(
+      withUnsentTags(read, {
+        resourceType: TYPE, key: 'Tags', read, before: [bag('red')], after: bag('blue'), earlier: { Tags: masked },
+      })
+    ).toEqual(read);
+  });
+
   it.each([SECRET, '***'])('is left as read where the baseline holds %s', (stored) => {
     const read = { Tags: list({ color: 'blue', secret: PLAIN, team: 'hand' }) };
     const bag = (color: string, secret: string): Bag => ({ Tags: list({ color, secret, team: 'core' }) });
     expect(
       withUnsentTags(read, {
-        key: 'Tags', read, before: [bag('red', stored)], after: bag('blue', stored), earlier: bag('red', stored),
+        resourceType: TYPE, key: 'Tags', read, before: [bag('red', stored)], after: bag('blue', stored), earlier: bag('red', stored),
       })
     ).toEqual({ Tags: list({ color: 'blue', secret: PLAIN, team: 'core' }) });
   });
@@ -218,4 +243,38 @@ it('an accepted tag does not mark the one a deploy sent, so a later edit of that
   const record = second.after.resources['Queue']!;
   expect(tagsIn(record)).toEqual({ color: 'blue', team: 'accepted', secret: 'plain' });
   expect([...sentUnshownKeysOf(record), ...(record.unsettledProperties ?? [])]).toEqual([]);
+});
+
+describe.each([
+  ['a finished update', false],
+  ['a failed one', true],
+])('a rollback of %s', (_name, failed) => {
+  const accepted = { color: 'blue', team: 'core', secret: 'plain', extra: 'x' };
+  const deployed = async () => {
+    const first = await deploy('red', 'plain');
+    const second = await deploy('blue', 'plain', first.after);
+    return { restored: first.after.resources['Queue']!, state: { Queue: second.after.resources['Queue']! } };
+  };
+
+  it.each([
+    ['with a tag plan', true, 'x'],
+    ['with none, where the revert may have replaced every tag', false, undefined],
+  ])('keeps an accepted tag that was removed by hand, %s', async (_plan, planned, expected) => {
+    isPlanned = planned;
+    const { restored, state } = await deployed();
+    state.Queue.observedProperties = { ...state.Queue.observedProperties, Tags: list(accepted) };
+    if (failed) restored.observedProperties = { ...restored.observedProperties, Tags: list({ ...accepted, color: 'red' }) };
+    await rollBack(restored, state, failed);
+    expect(live).toEqual({ color: 'red', team: 'core', secret: 'plain' });
+    expect(tagsIn(state.Queue)['extra']).toBe(expected);
+  });
+
+  it('takes tags the newest capture could not read as unknown', async () => {
+    const { restored, state } = await deployed();
+    const { Tags: _unread, ...rest } = state.Queue.observedProperties!;
+    state.Queue = { ...state.Queue, observedProperties: rest, unreadKeysAtCapture: ['Tags'] };
+    live['team'] = 'hand';
+    await rollBack(restored, state, failed);
+    expect(tagsIn(state.Queue)).toEqual({ color: 'red', team: 'core', secret: 'plain' });
+  });
 });

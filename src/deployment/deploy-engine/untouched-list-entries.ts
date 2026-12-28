@@ -4,6 +4,7 @@
  */
 import { isTagListKey } from '../../cli/commands/drift/revert-merge.js';
 import { tagMap } from '../expected-baseline.js';
+import { mapNestedTagHolders, nestedTagHolders } from '../nested-tags.js';
 import { sgRemovalRuleKey, sgRulesAreDeclared } from '../../provisioning/sg-own-write-rules.js';
 import {
   declaredInlinePolicies,
@@ -150,4 +151,22 @@ export function sentTagsOnly(
       : Object.fromEntries(Object.entries(tags).filter(([name]) => isSent(name)));
     return { ...bag, [key]: kept };
   };
+}
+
+/** The same for the tags of each part of the resource that `key` holds. */
+export function sentNestedTagsOnly(
+  resourceType: string,
+  key: string,
+  previous: Record<string, unknown>,
+  current: Record<string, unknown>,
+  notSentOf: (declared: unknown) => ReadonlySet<string> | undefined
+): (bag: Record<string, unknown>) => Record<string, unknown> {
+  const [was, now] = [previous, current].map((bag) => nestedTagHolders(resourceType, key, bag));
+  if (now!.size === 0) return (bag) => bag;
+  return (bag) =>
+    mapNestedTagHolders(resourceType, key, bag, (holder, address) => {
+      const [before, after] = [was!.get(address), now!.get(address)];
+      if (before === undefined || after === undefined) return holder;
+      return sentTagsOnly('Tags', before, after, notSentOf(after['Tags']))(holder);
+    });
 }

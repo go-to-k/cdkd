@@ -206,7 +206,11 @@ export async function applyTagsDiff(
   }
   const valuesOf = (tags: Iterable<CfnTag>): Map<string, string> =>
     new Map([...tags].map((t) => [t.Key as string, String(t.Value ?? '')]));
-  noteTagSend({ declared: valuesOf(nextByKey.values()), set: valuesOf(toUpsert) });
+  noteTagSend({
+    declared: valuesOf(nextByKey.values()),
+    set: valuesOf(toUpsert),
+    removed: new Set(toDelete.map((t) => t.Key as string)),
+  });
   if (toUpsert.length > 0) {
     await this.getClient().send(
       new CreateOrUpdateTagsCommand({

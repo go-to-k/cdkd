@@ -7,7 +7,8 @@ import {
   keysNeverSeeded,
 } from '../expected-baseline.js';
 import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
-import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
+import type { TagSend } from '../../provisioning/tag-sends.js';
+import { changedTagKeys, tagBaselineOf, withUnsentTags } from '../unsent-tags.js';
 import { warnUncompared } from '../deploy-engine/observed-capture-expected.js';
 import { notInTransition } from '../deploy-engine/observed-capture-unapplied.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
@@ -43,6 +44,8 @@ export async function baselineAfterRevert(args: {
   reverted: readonly (Record<string, unknown> | undefined)[];
   /** Keys the revert sent beside those the bags show. */
   sent?: ReadonlySet<string> | undefined;
+  /** The tag plans of the revert. */
+  tagSends?: readonly TagSend[] | undefined;
   /** Keys AWS may still be changing. */
   converged: ReadonlySet<string>;
   read: Record<string, unknown>;
@@ -117,14 +120,20 @@ function withUnsentTagsKept(
   let out = baseline;
   if (before.length === 0 || before.length < args.reverted.length) return { baseline, kept };
   const skipped = keysNeverSeeded(args.record, args.read);
-  for (const key of changedTagKeys(before, args.record.properties)) {
+  for (const key of changedTagKeys(args.record.resourceType, before, args.record.properties)) {
     if (skipped.has(key) || args.sent?.has(key) === true) continue;
+    const isKnown = args.otherRoute !== true && !args.converged.has(key);
     const next = withUnsentTags(out, {
+      resourceType: args.record.resourceType,
       key,
       read: args.read,
       before,
       after: args.record.properties,
-      earlier: args.otherRoute === true || args.converged.has(key) ? undefined : args.earlier,
+      earlier:
+        isKnown && args.earlier
+          ? tagBaselineOf({ ...args.record, observedProperties: args.earlier }, key, args.read)
+          : undefined,
+      sends: args.tagSends,
     });
     if (next !== out) kept.push(key);
     out = next;

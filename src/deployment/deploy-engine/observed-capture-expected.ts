@@ -15,8 +15,8 @@ import { withKeptSiblings } from '../outside-members.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
-import { isTagListKey } from '../../cli/commands/drift/revert-merge.js';
-import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
+import type { TagSend } from '../../provisioning/tag-sends.js';
+import { changedTagKeys, tagBaselineOf, withUnsentTags } from '../unsent-tags.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
@@ -32,7 +32,8 @@ export async function installExpectedBaseline(
   prior?: ResourceState,
   settle?: SettleBaseline,
   keptInAws: readonly ResourceState[] = [],
-  journaled?: JournaledBaseline
+  journaled?: JournaledBaseline,
+  tagSends?: readonly TagSend[]
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -89,21 +90,26 @@ export async function installExpectedBaseline(
     into: ExpectedBaseline,
     since: ResourceState | undefined,
     before: readonly (Record<string, unknown> | undefined)[],
-    earlier: Record<string, unknown> | undefined
+    holdsBaseline: boolean,
+    unknown: readonly string[] = []
   ): void => {
     const bags = before.filter((bag) => bag !== undefined);
     if (since === undefined || bags.length === 0) return;
     const skipped = keysNeverSeeded(target, read);
-    for (const key of changedTagKeys(bags, target.properties)) {
-      if (skipped.has(key)) continue;
+    for (const key of changedTagKeys(target.resourceType, bags, target.properties)) {
+      if (skipped.has(key) || unknown.includes(key)) continue;
       const isComparable =
-        since.provisionedBy === target.provisionedBy && !unsettledPropertiesOf(since).has(key);
+        holdsBaseline &&
+        since.provisionedBy === target.provisionedBy &&
+        !unsettledPropertiesOf(since).has(key);
       const next = withUnsentTags(into.baseline, {
+        resourceType: target.resourceType,
         key,
         read,
         before: bags,
         after: target.properties,
-        earlier: isComparable ? earlier : undefined,
+        earlier: isComparable ? tagBaselineOf(since, key, read) : undefined,
+        sends: tagSends,
       });
       if (next === into.baseline) continue;
       into.baseline = next;
@@ -115,7 +121,7 @@ export async function installExpectedBaseline(
   let expected: ExpectedBaseline;
   if (journaled === undefined || prior?.observedProperties !== undefined) {
     expected = await install(read, prior, unsentNow, true);
-    installTags(expected, prior, [prior?.properties], prior?.observedProperties);
+    installTags(expected, prior, [prior?.properties], true);
   } else {
     const compared = unsentNow ?? new Set(Object.keys({ ...target.properties, ...read }));
     const unsentByAll = new Set(
@@ -136,11 +142,10 @@ export async function installExpectedBaseline(
     expected.seeded = [...claimed.seeded, ...expected.seeded].sort();
     expected.memberSeeded = [...(claimed.memberSeeded ?? []), ...(expected.memberSeeded ?? [])];
     expected.compared &&= claimed.compared;
-    installTags(expected, prior, [prior?.properties], undefined);
+    installTags(expected, prior, [prior?.properties], false);
     const { record, later, mayRepeat } = journaled;
-    if (!mayRepeat.some(isTagListKey)) {
-      installTags(expected, record, [prior?.properties, record.properties, ...later], record.observedProperties); // prettier-ignore
-    }
+    const before = [prior?.properties, record.properties, ...later];
+    installTags(expected, record, before, true, mayRepeat);
   }
   const baseline = expected.baseline;
   const seeded = expected.seeded.length > 0;

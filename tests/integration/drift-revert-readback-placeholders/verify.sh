@@ -237,8 +237,9 @@ BUCKET_LID="$(logical_id_at "${STACK}/Scripts/Resource")"
 QUEUE_LID="$(logical_id_at "${STACK}/TaggedQueue/Resource")"
 TABLE_LID="$(logical_id_at "${STACK}/TaggedTable/Resource")"
 FUNCTION_LID="$(logical_id_at "${STACK}/TaggedFunction/Resource")"
+GLOBAL_LID="$(logical_id_at "${STACK}/TaggedGlobalTable/Resource")"
 GROUP_LID="$(logical_id_at "${STACK}/TaggedGroup")"
-for name in PLAIN GATEWAY USER ROLE BUCKET QUEUE TABLE FUNCTION GROUP; do
+for name in PLAIN GATEWAY USER ROLE BUCKET QUEUE TABLE GLOBAL FUNCTION GROUP; do
   lid="${name}_LID"
   if [ -z "${!lid}" ]; then
     echo "FAIL: Phase 10: the state lacks the record for ${name}" >&2
@@ -250,6 +251,7 @@ GATEWAY="$(pid_of "${GATEWAY_LID}")"
 USER_NAME="$(pid_of "${USER_LID}")"
 QUEUE_URL="$(pid_of "${QUEUE_LID}")"
 TABLE="$(pid_of "${TABLE_LID}")"
+GLOBAL="$(pid_of "${GLOBAL_LID}")"
 FUNCTION="$(pid_of "${FUNCTION_LID}")"
 GROUP_ARN="$(pid_of "${GROUP_LID}")"
 if [ "$(jq -r --arg id "${GROUP_LID}" '.resources[$id].provisionedBy // empty' <<<"${STATE_JSON}")" != "cc-api" ]; then
@@ -259,10 +261,11 @@ fi
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 PLAIN_ARN="arn:aws:glue:${REGION}:${ACCOUNT_ID}:job/${PLAIN}"
 TABLE_ARN="arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/${TABLE}"
+GLOBAL_ARN="arn:aws:dynamodb:${REGION}:${ACCOUNT_ID}:table/${GLOBAL}"
 FUNCTION_ARN="arn:aws:lambda:${REGION}:${ACCOUNT_ID}:function:${FUNCTION}"
 # An update of these sends the changed tags only.
-DIFF_LIDS=("${GATEWAY_LID}" "${USER_LID}" "${ROLE_LID}" "${QUEUE_LID}" "${TABLE_LID}" "${FUNCTION_LID}")
-DIFF_READERS=(gateway_tags user_tags role_tags queue_tags table_tags function_tags)
+DIFF_LIDS=("${GATEWAY_LID}" "${USER_LID}" "${ROLE_LID}" "${QUEUE_LID}" "${TABLE_LID}" "${GLOBAL_LID}" "${FUNCTION_LID}")
+DIFF_READERS=(gateway_tags user_tags role_tags queue_tags table_tags global_tags function_tags)
 for id in "${PLAIN_LID}" "${BUCKET_LID}" "${DIFF_LIDS[@]}"; do
   if [ "$(jq -r --arg id "${id}" '.resources[$id].provisionedBy // empty' <<<"${STATE_JSON}")" != "sdk" ]; then
     echo "FAIL: premise: ${id} is not SDK provisioned" >&2
@@ -290,6 +293,10 @@ queue_tags() {
 }
 table_tags() {
   aws dynamodb list-tags-of-resource --region "${REGION}" --resource-arn "${TABLE_ARN}" --output json \
+    | jq -r ".Tags | ${TAG_LIST}"
+}
+global_tags() {
+  aws dynamodb list-tags-of-resource --region "${REGION}" --resource-arn "${GLOBAL_ARN}" --output json \
     | jq -r ".Tags | ${TAG_LIST}"
 }
 function_tags() {
@@ -360,6 +367,7 @@ hand_edit_team() { # usage: hand_edit_team <value>
   aws iam tag-role --role-name "${GLUE_ROLE}" --tags "Key=team,Value=$1"
   aws sqs tag-queue --region "${REGION}" --queue-url "${QUEUE_URL}" --tags "team=$1"
   aws dynamodb tag-resource --region "${REGION}" --resource-arn "${TABLE_ARN}" --tags "Key=team,Value=$1"
+  aws dynamodb tag-resource --region "${REGION}" --resource-arn "${GLOBAL_ARN}" --tags "Key=team,Value=$1"
   aws xray tag-resource --region "${REGION}" --resource-arn "${GROUP_ARN}" --tags "Key=team,Value=$1"
   aws lambda tag-resource --region "${REGION}" --resource "${FUNCTION_ARN}" --tags "team=$1"
   aws s3api put-bucket-tagging --bucket "${SCRIPTS}" --tagging "$(
@@ -457,6 +465,7 @@ assert_gone "gateway ${GATEWAY} leaked" aws ec2 describe-internet-gateways --reg
 assert_gone "user ${USER_NAME} leaked" aws iam get-user --user-name "${USER_NAME}"
 assert_gone "queue ${QUEUE_URL} leaked" aws sqs get-queue-attributes --region "${REGION}" --queue-url "${QUEUE_URL}"
 assert_gone "table ${TABLE} leaked" aws dynamodb describe-table --region "${REGION}" --table-name "${TABLE}"
+assert_gone "table ${GLOBAL} leaked" aws dynamodb describe-table --region "${REGION}" --table-name "${GLOBAL}"
 assert_gone "function ${FUNCTION} leaked" aws lambda get-function --region "${REGION}" --function-name "${FUNCTION}"
 assert_gone "group ${GROUP_ARN} leaked" aws xray get-group --region "${REGION}" --group-arn "${GROUP_ARN}"
 assert_gone "trigger ${TRIGGER} leaked" aws glue get-trigger --region "${REGION}" --name "${TRIGGER}"

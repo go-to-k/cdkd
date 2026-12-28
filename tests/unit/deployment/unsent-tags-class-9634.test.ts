@@ -23,10 +23,14 @@ import { isTagListKey } from '../../../src/cli/commands/drift/revert-merge.js';
 import { sentUnshownDriftKeys } from '../../../src/cli/commands/drift/revert-deploy-sent.js';
 import { installExpectedBaseline } from '../../../src/deployment/deploy-engine/observed-capture-expected.js';
 import { markUnappliedSentKeys } from '../../../src/deployment/deploy-engine/observed-capture-unapplied.js';
+import { NESTED_TAG_HOLDERS } from '../../../src/deployment/nested-tags.js';
+import { JsonPatchGenerator } from '../../../src/provisioning/json-patch-generator.js';
 import { baselineAfterRevert } from '../../../src/deployment/rollback-executor/replay-revert-unapplied.js';
 import { listsOwnTags } from '../../../src/provisioning/cloud-control/service-tag-types.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import { PROPERTY_SCALAR_TYPES } from '../../../src/provisioning/property-scalar-types.generated.js';
+import { PROPERTY_SHAPES } from '../../../src/provisioning/property-shape.generated.js';
 import { planTagDiff } from '../../../src/provisioning/tag-list.js';
 import { collectingTagSends, type TagSend } from '../../../src/provisioning/tag-sends.js';
 import { loadProviderRegistries } from '../_provider-registries.js';
@@ -49,6 +53,8 @@ interface Row {
   type: string;
   key: string;
   spell: (tags: Tags) => unknown;
+  /** Where the tags of one part of the resource are; its own are at `key`. */
+  holder?: string;
   provider: ResourceProvider;
   provisionedBy: 'sdk' | 'cc-api';
 }
@@ -64,6 +70,21 @@ const ROWS: Row[] = Object.entries(SCHEMAS).flatMap(([type, { tagging, propertie
   const spells = shape === 'object' ? [map] : shape === 'array' ? [list] : [list, map];
   return spells.map((spell) => ({ type, key, spell, ...routeOf(type) }));
 });
+/** `tags` at a path such as `Rules[RuleId].Outcomes[Name]`, below its first key, beside another entry. */
+function nested(path: string): Pick<Row, 'key' | 'spell' | 'holder'> {
+  const [first, ...rest] = path.split('.').map((part) => part.replace(']', '').split('['));
+  const at = (steps: typeof rest, by: string | undefined, tags: unknown): unknown => {
+    const [step, ...others] = steps;
+    const value = step === undefined ? { Tags: tags } : { [step[0]!]: at(others, step[1], tags) };
+    return by === undefined
+      ? value
+      : [{ [by]: 'us-east-1', ...value }, { [by]: 'eu-west-1', Tags: list({ other: 'o' }) }];
+  };
+  return { key: first![0]!, holder: path, spell: (tags) => at(rest, first![1], list(tags)) };
+}
+const NESTED_ROWS: Row[] = [...NESTED_TAG_HOLDERS].flatMap(([type, paths]) =>
+  paths.map((path) => ({ type, ...nested(path), ...routeOf(type) }))
+);
 /** Applied when the resource is created only: no update changes one of these tags. */
 const NOT_A_TAG_KEY = ['AWS::Cognito::UserPoolReplica'];
 
@@ -77,6 +98,8 @@ interface Hand {
   before: Tags;
   /** The baseline before the write, where the change was accepted. */
   accepted?: Tags;
+  /** Its capture could not read the tags. */
+  isUnread?: true;
 }
 const HAND: Record<string, Hand> = {
   'nothing': { before: TEMPLATE },
@@ -91,6 +114,11 @@ const HAND: Record<string, Hand> = {
   'an accepted addition, then an edit': {
     before: { ...TEMPLATE, extra: 'y' }, accepted: { ...TEMPLATE, extra: 'x' },
   },
+  'a removal of an accepted addition': { before: TEMPLATE, accepted: { ...TEMPLATE, extra: 'x' } },
+  'an edit and an addition, with the earlier tags unread': {
+    before: { color: 'red', team: 'hand', extra: 'x' }, isUnread: true,
+  },
+  'a removal, with the earlier tags unread': { before: { color: 'red' }, isUnread: true },
   "a service's own tag": { before: { ...TEMPLATE, 'aws:owner': 's' } },
 };
 /** What AWS holds after a write that sends the difference, or replaces every tag. */
@@ -104,14 +132,16 @@ const WRITES: Record<string, (held: Tags, from: Tags, to: Tags) => Tags> = {
   }),
 };
 
-const recordOf = (row: Row, declared: Tags, baseline?: Tags): ResourceState => ({
+const recordOf = (row: Row, declared: Tags, baseline?: Tags | 'unread'): ResourceState => ({
   physicalId: 'p-1',
   resourceType: row.type,
   provisionedBy: row.provisionedBy,
   properties: { [row.key]: row.spell(declared) },
   attributes: {},
   dependencies: [],
-  ...(baseline && { observedProperties: { [row.key]: row.spell(baseline) } }),
+  ...(baseline === 'unread'
+    ? { observedProperties: { Other: 'o' }, unreadKeysAtCapture: [row.key] }
+    : baseline && { observedProperties: { [row.key]: row.spell(baseline) } }),
 });
 const logger = { debug: vi.fn(), warn: vi.fn() } as never;
 
@@ -131,7 +161,15 @@ async function driftOf(row: Row, record: ResourceState, live: Tags): Promise<{ k
   };
 }
 
-const mapOf = (value: unknown): Tags =>
+/** The tags in what a row spells: the first list of them, however deep. */
+const mapOf = (value: unknown, row: Row): Tags => {
+  if (row.holder === undefined) return tagsAsMap(value);
+  const steps = row.holder.split('.').map((part) => part.split('[')[0]!);
+  let bag = (Array.isArray(value) ? value[0] : value) as Bag;
+  for (const step of steps.slice(1)) bag = ([bag[step]].flat() as Bag[])[0]!;
+  return tagsAsMap(bag['Tags']);
+};
+const tagsAsMap = (value: unknown): Tags =>
   Array.isArray(value)
     ? Object.fromEntries((value as Bag[]).map((tag) => [tag['Key'], tag['Value']]))
     : { ...(value as Tags) };
@@ -144,7 +182,7 @@ type Kind = (typeof KINDS_OF_WRITE)[number];
  * unfinished deploy changed another tag and saved no baseline: the earlier one is in its journal.
  */
 async function write(
-  kind: Kind, row: Row, from: Tags, to: Tags, baseline: Tags, live: Tags, sends: TagSend[]
+  kind: Kind, row: Row, from: Tags, to: Tags, baseline: Tags | 'unread', live: Tags, sends: TagSend[]
 ): Promise<ResourceState> {
   const read = { [row.key]: row.spell(live) };
   const target = recordOf(row, to);
@@ -156,16 +194,17 @@ async function write(
       : undefined;
     const providerRegistry = { getProviderFor: () => row } as never;
     await installExpectedBaseline(
-      { logger, providerRegistry }, 'R', target, structuredClone(read), { R: target }, prior, undefined, [], journaled
+      { logger, providerRegistry }, 'R', target, structuredClone(read), { R: target }, prior, undefined, [], journaled, sends
     );
     await markUnappliedSentKeys(logger, row, 'R', target, prior, read, undefined, { sends });
     return target;
   }
   const { baseline: observedProperties } = await baselineAfterRevert({
     logicalId: 'R',
-    record: target,
-    earlier: { [row.key]: row.spell(baseline) },
-    proof: { [row.key]: row.spell(baseline) },
+    record: { ...target, ...(baseline === 'unread' && { unreadKeysAtCapture: [row.key] }) },
+    earlier: baseline === 'unread' ? { Other: 'o' } : { [row.key]: row.spell(baseline) },
+    proof: baseline === 'unread' ? undefined : { [row.key]: row.spell(baseline) },
+    tagSends: sends,
     reverted: [{ [row.key]: row.spell(from) }],
     converged: new Set(),
     read,
@@ -179,30 +218,31 @@ async function check(
   row: Row, kind: Kind, change: string, hand: string, wrote: string
 ): Promise<string[]> {
   const [from, to] = [TEMPLATE, NEXT[change]!];
-  const { before, accepted } = HAND[hand]!;
+  const { before, accepted, isUnread } = HAND[hand]!;
   const live = WRITES[wrote]!(before, from, to);
-  const baseline = accepted ?? TEMPLATE;
+  // Unread, only the template says what AWS should hold.
+  const baseline: Tags = accepted ?? (isUnread ? { ...to } : TEMPLATE);
   const sends: TagSend[] = [];
   // Only an SDK provider that sends the difference says so (`tag-sends-class-9634.test.ts`).
   const isNoted = row.provisionedBy === 'sdk' && wrote === 'the changed tags';
   if (isNoted) collectingTagSends(sends, () => planTagDiff(list(from), list(to)));
-  const now = await write(kind, row, from, to, baseline, live, sends);
+  const now = await write(kind, row, from, to, isUnread ? 'unread' : baseline, live, sends);
   const { keys, refused } = await driftOf(row, now, live);
   // Of the tags the write left alone, does AWS hold one neither the template nor the baseline has?
   const isUnexpected = (key: string): boolean =>
     !key.startsWith('aws:') &&
     from[key] === to[key] &&
-    live[key] !== to[key] &&
+    (!(key in to) || live[key] !== to[key]) &&
     live[key] !== baseline[key] &&
-    // One no template has can be gone because the write replaced every tag.
-    (key in to || key in live);
-  const unexpected = [...new Set([...Object.keys(live), ...Object.keys(TEMPLATE)])].filter(isUnexpected);
+    // With no tag plan, one no template has can be gone because the write replaced every tag.
+    (key in to || (key in live ? !isUnread : isNoted));
+  const unexpected = [...new Set([live, TEMPLATE, baseline].flatMap((tags) => Object.keys(tags)))].filter(isUnexpected);
   const at = `${row.type} ${row.key}, ${kind}: ${change}, by hand ${hand}, sends ${wrote}`;
   const problems: string[] = [];
   if (keys.includes(row.key) !== unexpected.length > 0) {
     problems.push(`${at}: drift ${JSON.stringify(keys)}, unexpected ${JSON.stringify(unexpected)}`);
   }
-  const held = mapOf(now.observedProperties![row.key]);
+  const held = mapOf(now.observedProperties![row.key], row);
   for (const key of unexpected) {
     if (held[key] !== baseline[key]) problems.push(`${at}: ${key} recorded as ${held[key]}`);
   }
@@ -236,9 +276,10 @@ const KINDS = [
       [row.provisionedBy, row.key, row.spell.name].join(), row,
     ])
   ).values(),
+  ...NESTED_ROWS,
 ];
 describe.each(KINDS_OF_WRITE)('a %s that changes one tag', (kind) => {
-  it.each(KINDS)('$type $key: every change by hand, against every write', async (row) => {
+  it.each(KINDS)('$type $key $holder: every change by hand, against every write', async (row) => {
     const problems: string[] = [];
     for (const change of Object.keys(NEXT)) {
       for (const hand of Object.keys(HAND)) {
@@ -272,5 +313,155 @@ it('a tag the unfinished deploy changed is compared with the template', async ()
     recordOf(row, TEMPLATE), undefined, [],
     { record: recordOf(row, { ...TEMPLATE, team: 'old' }, { ...TEMPLATE, team: 'hand' }), later: [], mayRepeat: [] }
   );
-  expect(mapOf(target.observedProperties!['Tags'])).toEqual({ color: 'blue', team: 'core' });
+  expect(tagsAsMap(target.observedProperties!['Tags'])).toEqual({ color: 'blue', team: 'core' });
+});
+
+/** Every nested property the schemas name like tags, `[]` left out of its path. */
+function nestedTagPaths(): Map<string, string[]> {
+  const out = new Map<string, Set<string>>();
+  const add = (type: string, path: string): void => {
+    if (/\..*Tag(s|List)$/.test(path)) out.set(type, (out.get(type) ?? new Set()).add(path));
+  };
+  const walk = (type: string, node: unknown, path: string): void => {
+    if (typeof node !== 'object' || node === null) return;
+    for (const [name, value] of Object.entries(node)) {
+      const at = name === '[]' ? path : path === '' ? name : `${path}.${name}`;
+      add(type, at);
+      walk(type, value, at);
+    }
+  };
+  for (const [type, tree] of PROPERTY_SCALAR_TYPES) walk(type, JSON.parse(tree), '');
+  for (const [type, paths] of PROPERTY_SHAPES) {
+    for (const path of Object.keys(JSON.parse(paths) as Bag)) add(type, path.replaceAll('[]', ''));
+  }
+  return new Map([...out].map(([type, paths]) => [type, [...paths].sort()]));
+}
+const WHOLE = 'the update sends the block that holds it whole';
+const SETTING = 'no tags: a setting or a filter';
+/** Per SDK type, why a nested path is not in `NESTED_TAG_HOLDERS`. */
+const NOT_A_DIFFERENCE: Record<string, Record<string, string>> = {
+  'AWS::ApiGateway::Deployment': { 'StageDescription.Tags': 'the SDK provider does not handle StageDescription' },
+  'AWS::BedrockAgentCore::Runtime': { 'AuthorizerConfiguration.': WHOLE },
+  'AWS::Budgets::Budget': { 'Budget.FilterExpression.Tags': SETTING },
+  'AWS::DLM::LifecyclePolicy': { 'Exclusions.': SETTING, 'PolicyDetails.': WHOLE },
+  'AWS::DynamoDB::GlobalTable': { 'Replicas.ReplicaStreamSpecification.Tags': 'the read does not show it, so drift has nothing to lose' },
+  'AWS::EC2::Instance': { 'MetadataOptions.InstanceMetadataTags': SETTING },
+  'AWS::ECS::Service': { 'VolumeConfigurations.': WHOLE },
+  'AWS::Events::Rule': { 'Targets.EcsParameters.': WHOLE },
+  'AWS::Pipes::Pipe': { 'TargetParameters.EcsTaskParameters.': WHOLE },
+  'AWS::Scheduler::Schedule': { 'Target.EcsParameters.': WHOLE },
+};
+
+describe('nested tags', () => {
+  const paths = nestedTagPaths();
+  const isSdk = (type: string): boolean => routeOf(type).provisionedBy === 'sdk';
+
+  it('an SDK provider sends each whole, or its place is known', () => {
+    const unknown = [...paths].filter(([type]) => isSdk(type)).flatMap(([type, at]) => {
+      const known = (NESTED_TAG_HOLDERS.get(type) ?? []).map((path) => `${path.replace(/\[\w+\]/g, '')}.Tags`);
+      const reasons = Object.keys(NOT_A_DIFFERENCE[type] ?? {});
+      return at
+        .filter((path) => !known.includes(path) && !reasons.some((start) => path.startsWith(start)))
+        .map((path) => `${type} ${path}`);
+    });
+    expect(unknown).toEqual([]);
+    expect([...paths.keys()].filter((type) => !isSdk(type)).length).toBeGreaterThan(35);
+  });
+
+  it('names only places the schemas have', () => {
+    for (const [type, holders] of NESTED_TAG_HOLDERS) {
+      for (const path of holders) expect(paths.get(type)).toContain(`${path.replace(/\[\w+\]/g, '')}.Tags`);
+    }
+    for (const [type, reasons] of Object.entries(NOT_A_DIFFERENCE)) {
+      for (const start of Object.keys(reasons)) expect(paths.get(type)!.some((path) => path.startsWith(start))).toBe(true);
+    }
+  });
+
+  it('a Cloud Control patch holds the whole property around them', () => {
+    const [from, to] = ['red', 'blue'].map((color) => ({ Replicas: [{ Location: 'l', Tags: list({ color, team: 'core' }) }] }));
+    expect(new JsonPatchGenerator().generatePatch(from!, to!)).toEqual([
+      expect.objectContaining({ path: '/Replicas', value: to!.Replicas }),
+    ]);
+  });
+});
+
+describe('what the earlier baseline can say', () => {
+  const row = KINDS.find((kind) => kind.key === 'Tags' && kind.spell === list && kind.provisionedBy === 'sdk')!;
+  const [from, to] = [{ color: 'red', team: 'core' }, { color: 'blue', team: 'core' }];
+  const deployed = async (prior: ResourceState, live: Tags): Promise<Tags> => {
+    const target = recordOf(row, to);
+    const deps = { logger, providerRegistry: { getProviderFor: () => row } as never };
+    await installExpectedBaseline(deps, 'R', target, { Tags: list(live) }, { R: target }, prior);
+    return tagsAsMap(target.observedProperties!['Tags']);
+  };
+  const accepted = { color: 'red', team: 'ok' };
+  const hand = { color: 'blue', team: 'hand', extra: 'x' };
+
+  it.each<[string, Partial<ResourceState>, Tags]>([
+    ['the accepted value', {}, { color: 'blue', team: 'ok' }],
+    ['nothing where an earlier update left the tags unsettled', { unsettledProperties: ['Tags'] }, { color: 'blue', team: 'core', extra: 'x' }],
+    ['nothing where another route read it', { provisionedBy: 'cc-api' }, { color: 'blue', team: 'core', extra: 'x' }],
+  ])('%s', async (_name, change, expected) => {
+    expect(await deployed({ ...recordOf(row, from, accepted), ...change }, hand)).toEqual(expected);
+  });
+
+  it('nothing where an older cdkd recorded a refused Glue tag read as no tags', async () => {
+    const glue = { ...row, ...routeOf('AWS::Glue::Job'), type: 'AWS::Glue::Job' };
+    const target = recordOf(glue, to);
+    const deps = { logger, providerRegistry: { getProviderFor: () => glue } as never };
+    await installExpectedBaseline(
+      deps, 'R', target, { Tags: list({ color: 'blue', team: 'core' }) }, { R: target }, recordOf(glue, from, {})
+    );
+    expect(tagsAsMap(target.observedProperties!['Tags'])).toEqual({ color: 'blue', team: 'core' });
+  });
+
+  it.each<[string, Bag, Tags]>([
+    ['the accepted value', {}, { color: 'blue', team: 'ok' }],
+    ['nothing through another route', { otherRoute: true }, { color: 'blue', team: 'core', extra: 'x' }],
+    ['nothing while AWS still changes the tags', { converged: new Set(['Tags']) }, { color: 'blue', team: 'core', extra: 'x' }],
+  ])('on a rollback, %s', async (_name, change, expected) => {
+    const { baseline } = await baselineAfterRevert({
+      logicalId: 'R', record: recordOf(row, to), earlier: { Tags: list(accepted) }, proof: undefined,
+      reverted: [{ Tags: list(from) }], converged: new Set(), read: { Tags: list(hand) },
+      provider: row.provider, logger, ...change,
+    });
+    expect(tagsAsMap(baseline['Tags'])).toEqual(expected);
+  });
+
+  it('a tag whose value only changes its type was not sent', async () => {
+    const prior = recordOf(row, from, { color: 'red', team: '1' });
+    prior.properties = { Tags: [{ Key: 'color', Value: 'red' }, { Key: 'team', Value: 1 }] };
+    const target = recordOf(row, { color: 'blue', team: '1' });
+    const deps = { logger, providerRegistry: { getProviderFor: () => row } as never };
+    await installExpectedBaseline(
+      deps, 'R', target, { Tags: list({ color: 'blue', team: 'hand' }) }, { R: target }, prior
+    );
+    expect(tagsAsMap(target.observedProperties!['Tags'])).toEqual({ color: 'blue', team: '1' });
+  });
+
+  it('a number AWS answers as text was applied, so a revert of another tag is not refused', async () => {
+    const prior = recordOf(row, from, from);
+    const target = recordOf(row, to);
+    target.properties = { Tags: [{ Key: 'color', Value: 1 }, { Key: 'team', Value: 'core' }] };
+    const read = { Tags: list({ color: '1', team: 'hand' }) };
+    target.observedProperties = { Tags: list({ color: '1', team: 'core' }) };
+    const sends: TagSend[] = [];
+    collectingTagSends(sends, () => planTagDiff(prior.properties!['Tags'], target.properties!['Tags']));
+    await markUnappliedSentKeys(logger, row, 'R', target, prior, read, undefined, { sends });
+    expect((await driftOf(row, target, { color: '1', team: 'hand' })).refused).toEqual([]);
+    expect(target.unsettledProperties).toBeUndefined();
+  });
+
+  it.each([
+    ['declared', { AmazonECSManaged: 'mine' }, 'mine'],
+    ['not declared', {}, 'hand'],
+  ])('AmazonECSManaged, %s', async (_name, extra, expected) => {
+    const prior = recordOf(row, { ...from, ...extra }, { ...from, ...extra });
+    const target = recordOf(row, { ...to, ...extra });
+    const deps = { logger, providerRegistry: { getProviderFor: () => row } as never };
+    await installExpectedBaseline(
+      deps, 'R', target, { Tags: list({ ...to, AmazonECSManaged: 'hand' }) }, { R: target }, prior
+    );
+    expect(tagsAsMap(target.observedProperties!['Tags'])['AmazonECSManaged']).toBe(expected);
+  });
 });
