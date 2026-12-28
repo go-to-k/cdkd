@@ -32,6 +32,7 @@ POOL_NAME="${STACK}-pool"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 OOB_DOMAIN=""
 DESTROY_LOG=""
+ROLLBACK_LOG=""
 
 pool_id() {
   aws cognito-idp list-user-pools --max-results 60 --region "${REGION}" \
@@ -61,6 +62,7 @@ cleanup() {
   echo "==> Cleanup"
   set +eu
   [ -n "${DESTROY_LOG}" ] && rm -f "${DESTROY_LOG}"
+  [ -n "${ROLLBACK_LOG}" ] && rm -f "${ROLLBACK_LOG}"
   local pid
   pid="$(pool_id 2>/dev/null)"
   if [ -n "${pid}" ] && [ "${pid}" != "None" ]; then

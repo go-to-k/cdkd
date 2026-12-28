@@ -1884,6 +1884,7 @@
           "literal"
         ],
         "cognito-remove-protection-temp-password": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -14731,6 +14732,7 @@
         "cloudwatch-anomaly-detector",
         "cloudwatch-metric-stream-default-name",
         "codedeploy-lambda-deployment-group",
+        "cognito-remove-protection-temp-password",
         "cognito-schema-rollback",
         "composite-stack",
         "conditions-update-2",
@@ -14985,6 +14987,9 @@
         ],
         "codedeploy-lambda-deployment-group": [
           "l1"
+        ],
+        "cognito-remove-protection-temp-password": [
+          "literal"
         ],
         "cognito-schema-rollback": [
           "l1"
