@@ -65,8 +65,7 @@ export function predictHolds(args: {
   // created resource's delete drops it, and a kept copy stays.
   const view: Record<string, ResourceState> = { ...args.view };
   // Every step save of the run drops a listed copy a live record of its type holds again
-  // (superseded-resources.ts `supersededAfterRollback`). Within a segment the held copy reads
-  // nothing anyway (`listedCopyReaders`); dropping it here keeps it gone for older segments.
+  // (superseded-resources.ts `supersededAfterRollback`), and the plan drops it at each of its steps.
   const dropHeld = (): void => {
     const host = { supersededResources: [...listed] };
     dropHeldSuperseded(host, view);
@@ -195,6 +194,7 @@ export function predictHolds(args: {
       else if (hold === 'in-use' || action.startsWith('refuse-'))
         unrestored.set(op.logicalId, 'failed');
     }
+    dropHeld();
   }
   return out;
 }
