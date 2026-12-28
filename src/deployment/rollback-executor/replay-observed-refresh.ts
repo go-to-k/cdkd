@@ -806,19 +806,14 @@ async function withNewestSnapshot(
     if (Object.hasOwn(now, key)) observed[key] = now[key];
     else delete observed[key];
   }
-  const after = record.properties;
-  const newest = {
-    ...record,
-    observedProperties:
-      before === undefined
-        ? observed
-        : changedTagKeys(bags, after)
-            .filter((key) => !refresh.sent?.names.has(key))
-            .reduce(
-              (bag, key) => withNewerUnsentTags(bag, now, { key, before: bags, after }),
-              observed
-            ),
-  };
+  let merged = observed;
+  if (before !== undefined) {
+    for (const key of changedTagKeys(bags, record.properties)) {
+      if (refresh.sent?.names.has(key)) continue;
+      merged = withNewerUnsentTags(merged, now, { key, before: bags, after: record.properties });
+    }
+  }
+  const newest = { ...record, observedProperties: merged };
   listAcceptedRemovals(newest, before);
   return newest;
 }
