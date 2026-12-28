@@ -65,10 +65,13 @@ BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/RJ-prefix:KeepRequest"
 BUG_CONFIGS="$BUG_CONFIGS cc-create-budget/X-prefix:ObserveWithinExplicit cc-create-budget/G-prefix:KeepRequest cc-create-budget/B-prefix:RollbackFollowsCreate"
 CI_CONFIGS="$CI_CONFIGS delete-in-flight/A delete-in-flight/P delete-in-flight/N"
 CI_CONFIGS="$CI_CONFIGS segments/S-7746"
-BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges"
+BUG_CONFIGS="$BUG_CONFIGS segments/S-7746-prefix:ReplayConverges segments/S-7746-persist-prefix:ReplayConverges segments/S-9446-save-prefix:ReplayConverges"
 # stale-update/CdkdStaleUpdate.tla (#9435).
 CI_CONFIGS="$CI_CONFIGS stale-update/S-9435"
-BUG_CONFIGS="$BUG_CONFIGS stale-update/S-9435-prefix:NoUntrackedCopy stale-update/S-9435-moved-prefix:NoUntrackedCopy stale-update/S-9435-evidence-prefix:RevertsOwnCopy stale-update/S-9435-props-prefix:RevertsOwnCopy stale-update/S-9435-held-prefix:RevertsOwnCopy stale-update/S-9435-restore-prefix:RevertsOwnCopy stale-update/S-9435-promote-prefix:RevertsOwnCopy stale-update/S-9435-stop-prefix:NoOlderAfterRefusal stale-update/S-9435-movedrevert-prefix:RevertsMovedCopy"
+BUG_CONFIGS="$BUG_CONFIGS stale-update/S-9435-prefix:NoUntrackedCopy stale-update/S-9435-moved-prefix:NoUntrackedCopy stale-update/S-9435-evidence-prefix:RevertsOwnCopy stale-update/S-9435-props-prefix:RevertsOwnCopy stale-update/S-9435-held-prefix:RevertsOwnCopy stale-update/S-9435-restore-prefix:RevertsOwnCopy stale-update/S-9435-promote-prefix:RevertsOwnCopy stale-update/S-9435-stop-prefix:NoOlderAfterRefusal stale-update/S-9435-movedrevert-prefix:RevertsMovedCopy stale-update/S-9446-create-prefix:OldestOwnCopy"
+# held-copies/CdkdHeldCopies.tla (#9446): recurring ids and held copies.
+CI_CONFIGS="$CI_CONFIGS held-copies/H-9446-reuse held-copies/H-9446-reuseheld held-copies/H-9446-sameid held-copies/H-9446-sameidrev held-copies/H-9446-named held-copies/H-9446-unique held-copies/H-9446-preview held-copies/H-9446-target"
+BUG_CONFIGS="$BUG_CONFIGS held-copies/S-9446-reuse-prefix:HeldStays held-copies/S-9446-sameid-prefix:HeldStays held-copies/S-9446-memory-prefix:HeldStays held-copies/S-9446-preview-prefix:PreviewAgrees held-copies/S-9446-target-prefix:SavedOnOwn held-copies/S-9446-overmark-prefix:Reverted held-copies/S-9446-forwardonly-prefix:HeldStays"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer"
 # moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
@@ -373,6 +376,7 @@ module_for() {
     retained-reference) echo CdkdRetainedReference.tla ;;
     segments) echo CdkdSegments.tla ;;
     stale-update) echo CdkdStaleUpdate.tla ;;
+    held-copies) echo CdkdHeldCopies.tla ;;
     late-apply) echo CdkdLateApply.tla ;;
     ecs-rollout-wait) echo CdkdEcsRolloutWait.tla ;;
     managed-stack-settle) echo CdkdManagedStackSettle.tla ;;

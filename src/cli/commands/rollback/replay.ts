@@ -84,6 +84,7 @@ import {
   isJournaledOrphan,
   producerRegionsFromState,
   movedOutputs,
+  recreatedCopiesSaver,
   type FailedOpReplayResult,
   type RevisionMoves,
   type RollbackExecutorContext,
@@ -156,9 +157,7 @@ import {
 } from '../../../state/state-save-conflict.js';
 import {
   remainingAfterFailedReplay,
-  addRestoredMoves,
   firstFailedOpPass,
-  popCarryingMoves,
   laterFailedOpPasses,
   splitDeferredReaders,
   journalStamps,
@@ -608,8 +607,10 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
     );
     const gate = revertGate(() => reverts, saveLanded, stackName);
     Object.assign(ctx, gate);
+    const evidence = recreatedCopiesSaver(setup.stateBackend, stackName, region, logger);
     const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
       reverts?.done(logicalId);
+      if (!declinedRewrite) await evidence.save();
       await saveState();
     });
     const oldestInitialDeploy = journal.segments[0]?.initialDeploy === true;
@@ -659,7 +660,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         if (interrupted) break;
         const segment = journal.segments[journal.segments.length - 1]!;
         const newerIds = new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]);
-        addRestoredMoves(revisionMoves, segment.restoredMoves);
+        evidence.replaying(revisionMoves, segment);
         noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
@@ -904,13 +905,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
           );
           break;
         }
-        await popCarryingMoves(
-          setup.stateBackend,
-          stackName,
-          region,
-          revisionMoves,
-          regeneratedSecretsSoFar()
-        );
+        await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);
         journal.segments.pop();
         for (const id of newerIds) poppedIds.add(id);
         for (const op of segment.operations) poppedIds.add(op.logicalId);

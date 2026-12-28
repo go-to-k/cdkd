@@ -88,8 +88,6 @@ const olderUpdate: CompletedOperation = {
 function moves(opts: { moved?: boolean; owned?: string; ownerId?: string }): ReplayMoves {
   return {
     withMoves: (r) => r.properties,
-    movedTo: (id) => (opts.moved === true && id === T0 ? T_NEW : undefined),
-    isMoveTarget: (id) => opts.moved === true && id === T_NEW,
     ownedTo: (logicalId, id) =>
       opts.owned !== undefined && logicalId === (opts.ownerId ?? 'T') && id === opts.owned
         ? T_NEW
@@ -114,8 +112,6 @@ describe('classifyRollbackOp: an in-place UPDATE needs ownership of its record (
   it('a view without ownedTo is no evidence: refused', () => {
     const bare: ReplayMoves = {
       withMoves: (r) => r.properties,
-      movedTo: () => undefined,
-      isMoveTarget: () => false,
     };
     expect(classifyRollbackOp(olderUpdate, { T: record(T_NEW, 'v3') }, new Set(), bare)).toBe(
       'refuse-stale-update'
@@ -637,9 +633,10 @@ describe('round 5 (#9435): moved ids and orphaned ids', () => {
     expect(provider.delete).not.toHaveBeenCalled();
   });
 
-  it('with nothing skipped, the same CREATE still deletes as on main', async () => {
+  it('with nothing skipped, the same CREATE deletes the copy a reversal re-created', async () => {
     const state: Record<string, ResourceState> = { T: record(T_RE, 'v1') };
     const revisionMoves: RevisionMoves = new Map([['T', new Map([[T0, T_RE]])]]);
+    replayMovesOf(revisionMoves).noteOwned!('T', T0, T_RE);
     const create: CompletedOperation = {
       logicalId: 'T',
       changeType: 'CREATE',
@@ -1142,6 +1139,7 @@ describe('every replay-order input reads the arm the run takes (#9435)', () => {
       providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
     } as unknown as RollbackExecutorContext;
     const revisionMoves: RevisionMoves = new Map([['T', new Map([[T_NEW, T_RE]])]]);
+    replayMovesOf(revisionMoves).noteOwned!('T', T_NEW, T_RE);
     // The renamed-reversal test reads the run view too: the re-create runs before the reader's
     // revert, and the new copy's delete after it.
     const view = replayMovesOf(revisionMoves);
@@ -1195,6 +1193,7 @@ describe('the releasing set reads the run view (#9435)', () => {
       R: { ...record(R1, U_NEW), dependencies: ['U'] },
     };
     const view = replayMovesOf(new Map([['T', new Map([[T_NEW, T_RE]])]]));
+    view.noteOwned!('T', T_NEW, T_RE);
     const parts = replaySteps([tOp, uOp, reader], state, new Set(), undefined, view).map(
       (s) => `${s.op.logicalId}:${s.part}`
     );

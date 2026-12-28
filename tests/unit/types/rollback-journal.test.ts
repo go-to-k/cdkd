@@ -979,6 +979,31 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     expect(() => parseRollbackJournal(body({ restoredMoves: value }), 'S')).toThrow(
       /segments\[0\]\.restoredMoves must map logical ids/
     );
+    // go-to-k/cdkd#9446: re-create evidence is read the same way.
+    expect(() => parseRollbackJournal(body({ recreatedCopies: value }), 'S')).toThrow(
+      /segments\[0\]\.recreatedCopies must map logical ids/
+    );
+  });
+
+  it('round-trips heldCopies and refuses another shape (#9446)', () => {
+    const heldCopies = { R0: ['r0-b'] };
+    expect(parseRollbackJournal(body({ heldCopies }), 'S').segments[0]).toMatchObject({ heldCopies });
+    for (const bad of [['r0-b'], { R0: 'r0-b' }, { R0: [''] }, JSON.parse('{"__proto__":["x"]}')]) {
+      expect(() => parseRollbackJournal(body({ heldCopies: bad }), 'S')).toThrow(
+        /segments\[0\]\.heldCopies must map logical ids to arrays of physical ids/
+      );
+      expect(() => parseRollbackJournal(body({ leftCopies: bad }), 'S')).toThrow(
+        /segments\[0\]\.leftCopies must map logical ids to arrays of physical ids/
+      );
+    }
+    expect(parseRollbackJournal(body({ leftCopies: {} }), 'S').segments[0]).toMatchObject({ leftCopies: {} });
+  });
+
+  it('round-trips recreatedCopies', () => {
+    const recreatedCopies = { R0: { 'r0-b': 'r0-bprime' } };
+    expect(parseRollbackJournal(body({ recreatedCopies }), 'S').segments[0]).toMatchObject({
+      recreatedCopies,
+    });
   });
 
   // go-to-k/cdkd#4402: the ids a removed newer segment superseded.

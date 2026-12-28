@@ -167,7 +167,8 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   },
   'skip-mismatch': {
     pipeline: 'completed',
-    forward: 'CREATE whose record now names another physical id (a later attempt\'s)',
+    forward:
+      'CREATE or replacement whose record now names another physical id (a later attempt\'s) that no reversal that ran re-created from the op\'s id, or a copy a newer deploy left under any id, its own included (go-to-k/cdkd#9446)',
     replay: 'sends nothing; leaves the record; the op\'s own resource is not proven gone',
     callers: {
       auto: { decision: 'keep', recordMatchesAws: false },
@@ -316,7 +317,7 @@ export const ROLLBACK_OUTCOMES: Record<OutcomeKey, OutcomeRow> = {
   'skip-failed-mismatch': {
     pipeline: 'failed',
     forward:
-      'failed CREATE whose recorded physical id the record no longer names, or failed delete-first replacement UPDATE whose record names another copy than the old one re-created (go-to-k/cdkd#7726)',
+      'failed CREATE whose recorded physical id the record no longer names, or failed delete-first replacement UPDATE whose record names another copy than the old one re-created (go-to-k/cdkd#7726), or a failed op whose record holds a copy a newer deploy left, under any id (go-to-k/cdkd#9446)',
     replay: 'sends nothing (nothing deleted); records the skip',
     callers: {
       auto: { decision: 'keep-failed', recordMatchesAws: false },

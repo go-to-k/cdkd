@@ -2,8 +2,9 @@
 (* `cdkd rollback` replaying an older segment's in-place UPDATE after a newer
    segment replaced the same resource.  CdkdSegments.tla models replacement
    ops on both sides; this model adds the older in-place op and what it does
-   to a record that names another copy.  The replacement and CREATE arms keep
-   their own recognition (#9446).  Found by a unit-level repro (#9435): the older in-place op
+   to a record that names another copy, and S0, an even older op whose
+   rollback deletes the copy it takes for its own (a CREATE's delete, or a
+   replacement's reversal).  Found by a unit-level repro (#9435): the older in-place op
    reverted whatever copy the record named and rewrote the record to the id it
    journaled, so a newer copy the newer segment's rollback held stayed live
    with no record naming it.
@@ -56,6 +57,11 @@
      a refusal stops the run: StopOnRefusal (TRUE on main; FALSE: the
        refused segment is set aside and S0's CREATE acts on the copy the
        record names, through a re-point move);
+     S0 (when S1 holds no in-place op, or after S1 acted): CreateRanOnly
+       (TRUE on main, #9446 `withRecreatedId` / `recreatedNewCopy` read
+       `recreatedFrom`): it takes the record's copy for its own only on
+       re-create evidence; FALSE: a re-point move, which a held reversal
+       notes, makes it delete the newer deploy's held copy;
    The revert is sent to the record's id (replay-revert.ts `replayRevert`);
    AWS refuses a copy that is not live.  KeepAddressedId (TRUE on main): the
    reverted record keeps the id the revert addressed; FALSE: it takes 1.
@@ -65,13 +71,13 @@
 EXTENDS Naturals
 
 CONSTANTS IdEvidence, KeepAddressedId, PropsEvidence, OwnRanOnly,
-          RestoreGuard, CreatedOnly, MovedRevertOwns, StopOnRefusal
+          RestoreGuard, CreatedOnly, MovedRevertOwns, StopOnRefusal, CreateRanOnly
 
 VARIABLES rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
-          acted, phase, reverted, refused, oldestActed
+          acted, phase, reverted, refused, oldestActed, inPlace
 
 vars == <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps,
-          acted, phase, reverted, refused, oldestActed>>
+          acted, phase, reverted, refused, oldestActed, inPlace>>
 
 Ids == 1..3
 
@@ -95,6 +101,8 @@ Init ==
   \* S0, an even older segment: a CREATE of copy 1 (`withRecreatedId` reads a re-point move).
   /\ refused = FALSE
   /\ oldestActed = FALSE
+  \* Whether S1 journals the in-place UPDATE (else S0 follows S2 directly).
+  /\ inPlace \in BOOLEAN
 
 StepNewer ==
   /\ phase = "newer"
@@ -123,7 +131,7 @@ StepNewer ==
         /\ owned' = IF MovedRevertOwns THEN [owned EXCEPT ![1] = 2] ELSE owned
         /\ UNCHANGED <<rec, listed, moved>>
   /\ phase' = "older"
-  /\ UNCHANGED <<sameProps, prevProps, acted, reverted, refused, oldestActed>>
+  /\ UNCHANGED <<sameProps, prevProps, acted, reverted, refused, oldestActed, inPlace>>
 
 \* What the classifier reads as holding the properties the older op wrote.
 EqualProps(i) == i = 1 \/ copyOf[i] = 1 \/ (i = 2 /\ sameProps)
@@ -137,6 +145,7 @@ Acts == IF prevProps /\ ~RestoreGuard THEN TRUE ELSE (IdEvidence => InPlaceEvide
 
 StepOlder ==
   /\ phase = "older"
+  /\ inPlace
   /\ IF Acts /\ rec \in live
        THEN /\ acted' = rec
             /\ reverted' = TRUE
@@ -145,22 +154,29 @@ StepOlder ==
   \* No evidence: refused, a failure (classify.ts `refuse-stale-update`).
   /\ refused' = ~Acts
   /\ phase' = IF ~Acts /\ StopOnRefusal THEN "done" ELSE "oldest"
-  /\ UNCHANGED <<live, listed, moved, owned, copyOf, sameProps, prevProps, oldestActed>>
+  /\ UNCHANGED <<live, listed, moved, owned, copyOf, sameProps, prevProps, oldestActed, inPlace>>
 
-\* S0's CREATE reads the copy through a re-point move, as main does.
+NoInPlace ==
+  /\ phase = "older" /\ ~inPlace
+  /\ phase' = "oldest"
+  /\ UNCHANGED <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps, acted, reverted,
+                 refused, oldestActed, inPlace>>
+
+\* S0 takes the record's copy for its own on re-create evidence (CreateRanOnly), else a move.
 StepOldest ==
   /\ phase = "oldest"
-  /\ oldestActed' = ((rec = 1 \/ moved[1] = rec) /\ rec \in live)
+  /\ oldestActed' = ((rec = 1 \/ (IF CreateRanOnly THEN owned[1] ELSE moved[1]) = rec) /\ rec \in live)
   /\ phase' = "done"
   /\ UNCHANGED <<rec, live, listed, moved, owned, copyOf, sameProps, prevProps, acted, reverted,
-                 refused>>
+                 refused, inPlace>>
 
 Done == phase = "done" /\ UNCHANGED vars
 
-Next == StepNewer \/ StepOlder \/ StepOldest \/ Done
-Spec == Init /\ [][Next]_vars /\ WF_vars(StepNewer) /\ WF_vars(StepOlder) /\ WF_vars(StepOldest)
+Next == StepNewer \/ StepOlder \/ NoInPlace \/ StepOldest \/ Done
+Spec == Init /\ [][Next]_vars /\ WF_vars(StepNewer) /\ WF_vars(StepOlder) /\ WF_vars(NoInPlace)
+          /\ WF_vars(StepOldest)
 
-TypeOK == reverted \in BOOLEAN /\ rec \in Ids /\ live \subseteq Ids /\ listed \subseteq Ids /\ acted \in 0..3
+TypeOK == inPlace \in BOOLEAN /\ reverted \in BOOLEAN /\ rec \in Ids /\ live \subseteq Ids /\ listed \subseteq Ids /\ acted \in 0..3
 
 \* Every live copy is named by the record or listed for the next deploy,
 \* and the next deploy never deletes the recorded copy.
@@ -172,9 +188,11 @@ NoUntrackedCopy ==
 RevertsOwnCopy == acted \in {0, 1} \cup {i \in Ids : copyOf[i] = 1}
 \* ...and it does act on a re-created copy whose re-create was recorded.
 RevertsOwnedCopy ==
-  (phase = "done" /\ owned[1] # 0 /\ copyOf[owned[1]] = 1 /\ owned[1] = rec) => reverted
+  (phase = "done" /\ inPlace /\ owned[1] # 0 /\ copyOf[owned[1]] = 1 /\ owned[1] = rec) => reverted
 \* After a refusal no older op acts: the run stops with the journal kept.
 NoOlderAfterRefusal == ~(refused /\ oldestActed)
+\* S0 deletes only its own copy or one a reversal that ran re-created from it (#9446).
+OldestOwnCopy == oldestActed => (rec = 1 \/ copyOf[rec] = 1)
 \* The older op reverts a copy this run moved its id to.
-RevertsMovedCopy == (phase = "done" /\ rec \in live /\ copyOf[rec] = 1 /\ moved[1] # rec /\ rec = 2) => reverted
+RevertsMovedCopy == (phase = "done" /\ inPlace /\ rec \in live /\ copyOf[rec] = 1 /\ moved[1] # rec /\ rec = 2) => reverted
 =============================================================================

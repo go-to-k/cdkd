@@ -1,4 +1,8 @@
-import { addRestoredMoves, type RevisionMoves } from './rollback-executor/revision-readers.js';
+import {
+  loadNewerSegmentMoves,
+  recreatedCopiesSaver,
+  type RevisionMoves,
+} from './rollback-executor/revision-readers.js';
 import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
@@ -757,8 +761,10 @@ async function revertNestedChildScoped(args: {
       execCtx,
       revertGate(() => reverts, saveLanded, childStackName)
     );
+    const evidence = recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger);
     const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
       reverts?.done(id);
+      if (!saver.declined() && !displacedUnsaved) await evidence.save();
       await save();
     });
     const noteFailures = trackNestedRevert(childStackName, region);
@@ -801,9 +807,10 @@ async function revertNestedChildScoped(args: {
     const saved = (): boolean => saver.persisted() && !displacedUnsaved;
     const stamps = { backend: ctx.stateBackend, stackName: childStackName, region, logger, saved };
     run.childMoves?.set(childStackName, revisionMoves);
+    loadNewerSegmentMoves(revisionMoves, journal?.segments ?? [], segments, stateResources);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
-      addRestoredMoves(revisionMoves, segment.restoredMoves);
+      evidence.replaying(revisionMoves, segment);
       const newerIds = newerJournalIds(journal?.segments ?? [], segment);
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
@@ -905,6 +912,10 @@ async function revertNestedChildScoped(args: {
       }
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
+      if (!saver.declined() && !(await evidence.markLeft(revisionMoves, segment, stateResources))) {
+        failures++;
+      }
+      if (failures > 0) break;
     }
     warnings += failedOps.left.length;
     for (const op of failedOps.left) logger.warn(childFailedOpLeftWarning(op, childStackName));

@@ -68,6 +68,8 @@ import { warnReaderOfDeletedCopy } from './delete-first-readers.js';
 import { recordRollbackSkip, retainedSurvivorId, safe, shownLogicalId } from './messages.js';
 import {
   forwardRevisionValues,
+  leftNewCopies,
+  noteLeftCopies,
   noteReversalMove,
   noteRevisionMove,
   readersToRepoint,
@@ -939,6 +941,14 @@ export async function replayRollbackUnbound(
   }
   if (unrestoredSecrets.size > 0) result.unrestoredSecrets = unrestoredSecrets;
   if (unrestoredCopies.size > 0) result.unrestoredReplacements = new Map(unrestoredCopies);
+  noteLeftCopies(
+    revisionMoves,
+    leftNewCopies(
+      operations,
+      stateResources,
+      (op) => failedOps.has(op as CompletedOperation) || keptCreates.has(op.logicalId)
+    )
+  );
   return result;
 }
 

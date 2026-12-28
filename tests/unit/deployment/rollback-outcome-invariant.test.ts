@@ -1084,7 +1084,7 @@ describe('rollback outcome invariant (go-to-k/cdkd#7313)', () => {
         'if (!marksSaved || !(await settleRecreated(ctx.deleteMarks, saveLanded))) { if (declinedRewrite) break; totalFailures++;'
     );
     expect(squashed('src/cli/commands/rollback/replay.ts')).toContain(
-      'break; } await popCarryingMoves( setup.stateBackend, stackName, region, revisionMoves, regeneratedSecretsSoFar() );'
+      'break; } await evidence.pop(setup.stateBackend, revisionMoves, segment, stateResources);'
     );
     expect(squashed('src/cli/commands/rollback/replay.ts')).toContain(
       'failedOpsToReplay( failedOps.replay, options.revertFailed === true, orphanLogicalIds )'

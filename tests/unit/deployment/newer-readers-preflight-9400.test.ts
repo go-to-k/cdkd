@@ -16,7 +16,10 @@ import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../src/deployment/rollback-executor.js';
-import type { RevisionMoves } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import {
+  addRecreatedCopies,
+  type RevisionMoves,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::SNS::Topic';
@@ -109,6 +112,11 @@ describe('newerReaderHit: the walk (#9400)', () => {
   });
 });
 
+/** A newer replay's re-create of T's old copy, saved in the journal (#9446). */
+const RECREATED_T = { T: { 't-0': 't-new' } };
+/** The newer segment's own copy of T, since replaced: the record's t-new is no copy of its (#9446). */
+const T_R0 = 't-r0';
+
 describe('newerReaderHit: every act but a skip (#9400)', () => {
   const t = { T: rec('t-new', ['A']) };
 
@@ -130,6 +138,7 @@ describe('newerReaderHit: every act but a skip (#9400)', () => {
       properties: { DisplayName: 'a-3' },
     });
     const moves: RevisionMoves = new Map([['A', new Map([['a-1', 'a-3']])]]);
+    addRecreatedCopies(moves, { A: { 'a-1': 'a-3' } });
     expect(hit([createA], { A: rec('a-3'), ...t }, ['T', 'A'], [], moves)).toEqual({
       reader: 'T',
       target: 'A',
@@ -445,7 +454,7 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
       previousState: rec('t-0', ['A', 'X'], { properties: { Ref: 'x-old' } }),
       oldResourceRetained: false,
     });
-    const backendWith = (restoredMoves: Record<string, Record<string, string>> | undefined) => ({
+    const backendWith = (carried: Record<string, unknown>) => ({
       getState: vi.fn(async () => ({
         state: {
           version: 10,
@@ -462,15 +471,18 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
       })),
       loadRollbackJournal: vi.fn().mockResolvedValue({
         segments: [
-          segment('r1', [reverseA, sameModuloMove], restoredMoves ? { restoredMoves } : {}),
-          segment('r0', [op('T', { changeType: 'CREATE', physicalId: 't-new' })]),
+          segment('r1', [reverseA, sameModuloMove], carried),
+          segment('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
         ],
       }),
     });
-    const plan = async (moves?: Record<string, Record<string, string>>) =>
-      (await previewNestedChildRevert(backendWith(moves) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
-    expect(await plan({ X: { 'x-old': 'x-moved' } })).not.toContain('REFUSED');
-    expect(await plan(undefined)).toContain('REFUSED');
+    const plan = async (carried: Record<string, unknown>) =>
+      (await previewNestedChildRevert(backendWith(carried) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
+    const restoredMoves = { X: { 'x-old': 'x-moved' } };
+    expect(await plan({ restoredMoves, recreatedCopies: RECREATED_T })).not.toContain('REFUSED');
+    // Equal properties modulo a move are no evidence that a reversal re-created T (#9446).
+    expect(await plan({ restoredMoves })).toContain('REFUSED');
+    expect(await plan({})).toContain('REFUSED');
   });
 });
 
@@ -565,8 +577,8 @@ describe("a nested child's plan shares its moves across parent segments, as its 
       loadRollbackJournal: vi.fn().mockResolvedValue({
         segments: [
           seg('r1', [reverseA, sameModuloMove]),
-          seg('r0', [op('T', { changeType: 'CREATE', physicalId: 't-new' })]),
-          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } } }),
+          seg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
+          seg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } }, recreatedCopies: RECREATED_T }),
         ],
       }),
     };
@@ -575,7 +587,8 @@ describe("a nested child's plan shares its moves across parent segments, as its 
     const shared = new Map<string, RevisionMoves>();
     await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r2', false, new Map(), shared);
     expect((await plan(shared)).join('\n')).not.toContain('REFUSED');
-    expect((await plan()).join('\n')).toContain('REFUSED');
+    // A newer parent run's child segment loads on its own too, as the revert's does (#9446).
+    expect((await plan()).join('\n')).not.toContain('REFUSED');
   });
 });
 
@@ -658,8 +671,11 @@ describe("the parent's plan hands each child's moves from one parent segment to 
           loadRollbackJournal: vi.fn().mockResolvedValue({
             segments: [
               childSeg('r1', [reverseA, sameModuloMove]),
-              childSeg('r0', [op('T', { changeType: 'CREATE', physicalId: 't-new' })]),
-              childSeg('r2', [], { restoredMoves: { X: { 'x-old': 'x-moved' } } }),
+              childSeg('r0', [op('T', { changeType: 'CREATE', physicalId: T_R0 })]),
+              childSeg('r2', [], {
+                restoredMoves: { X: { 'x-old': 'x-moved' } },
+                recreatedCopies: RECREATED_T,
+              }),
             ],
           }),
         },

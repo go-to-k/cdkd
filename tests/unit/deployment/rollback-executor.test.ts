@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
 import {
+  addRecreatedCopies,
+  replayMovesOf,
+  type RevisionMoves,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
+import {
   classifyRollbackOp,
   classifyFailedOp,
   planRollback,
@@ -362,10 +367,9 @@ describe('classifyRollbackOp', () => {
     expect(classifyRollbackOp(op, state, new Set())).toBe('skip-mismatch');
   });
 
-  it('replacement re-run after an AUTO-NAMED reverse-replacement (fresh id, prev props) → skip-already-done', () => {
-    // A prior reverse-replacement re-created the old resource; auto-naming
-    // gave it a FRESH physical id (neither old nor new), but its properties
-    // are the previous state's — recognize as already reverted, not mismatch.
+  it('replacement re-run after an AUTO-NAMED reverse-replacement (fresh id, prev props) → skip-already-done on its saved evidence', () => {
+    // A prior reverse-replacement re-created the old resource under a FRESH id and saved that in the
+    // journal; equal properties alone are no evidence (#9446).
     const op: CompletedOperation = {
       logicalId: 'B',
       changeType: 'UPDATE',
@@ -374,7 +378,10 @@ describe('classifyRollbackOp', () => {
       previousState: res({ physicalId: 'phys-old', properties: { a: 1 } }),
     };
     const state = { B: res({ physicalId: 'phys-old-recreated', properties: { a: 1 } }) };
-    expect(classifyRollbackOp(op, state, new Set())).toBe('skip-already-done');
+    expect(classifyRollbackOp(op, state, new Set())).toBe('skip-mismatch');
+    const moves: RevisionMoves = new Map();
+    addRecreatedCopies(moves, { B: { 'phys-old': 'phys-old-recreated' } });
+    expect(classifyRollbackOp(op, state, new Set(), replayMovesOf(moves))).toBe('skip-already-done');
   });
 });
 

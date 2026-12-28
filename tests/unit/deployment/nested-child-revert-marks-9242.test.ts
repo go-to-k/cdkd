@@ -94,6 +94,7 @@ async function revertChild(): Promise<void> {
     const stateBackend = {
       getState: vi.fn().mockResolvedValue({ state, etag: 'e1' }),
       loadRollbackJournal: vi.fn().mockResolvedValue({ segments: [segment] }),
+      addRollbackJournalEvidence: vi.fn().mockResolvedValue(undefined),
       saveState: vi.fn(async (_stack: string, _region: string, body: unknown) => {
         const u = (body as StackState).resources['U'];
         if (refuse.unsettled && u?.unsettledProperties !== undefined) throw new Error('AccessDenied');
