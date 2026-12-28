@@ -26,6 +26,7 @@ import {
   isAwsEmulatorRegistryMiss,
   reportAwsEmulatorRegistryMiss,
 } from './describe-type.js';
+import { describeTypeRemedy } from './describe-type-remedy.js';
 import { parseCreateOnlyPropertyPointers } from './create-only-paths.js';
 import {
   UNREADABLE_CREATE_ONLY_PATHS_SNAPSHOT,
@@ -120,7 +121,7 @@ export function getTopLevelWriteOnlyProperties(resourceType: string): Promise<Re
             `cloudformation:DescribeType (${message}). Using cdkd's committed registry ` +
             `schema snapshot instead` +
             (snapshot.size > 0 ? ` (${[...snapshot].join(', ')})` : ` (none)`) +
-            `. Grant cloudformation:DescribeType to read the live schema.`
+            `. ${describeTypeRemedy(error, 'to read the live schema')}.`
         );
       return snapshot;
     });
