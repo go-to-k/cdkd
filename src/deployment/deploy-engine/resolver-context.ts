@@ -12,6 +12,7 @@ import {
 import type { MaskedInputSources } from '../masked-property-fingerprints.js';
 import { passedSecretMacSources } from '../noecho-value-macs.js';
 import { noteSecretNamedRecord } from './masking.js';
+import { givenNumberTexts } from '../scalar-spelling.js';
 
 /** Members that deploy() replaces or sets mid-run must stay live getters. */
 export interface ResolverContextDeps {
@@ -62,6 +63,16 @@ export function buildResolverContext(
   if (deps.options.inheritedSecrets && carriesInheritedRedaction(deps.options.inheritedSecrets)) {
     inheritNestedStackParameterAssociations(recordedSecretValues, deps.options.inheritedSecrets);
   }
+  const numberTexts =
+    deps.options.numbersAsBound === true
+      ? undefined
+      : givenNumberTexts(base.template, base.parameters, deps.options.parameters, {
+          names: new Set([
+            ...(deps.noEchoRun().inheritedNoEchoParameters ?? []),
+            ...(deps.options.passedNoEchoParameters ?? []),
+          ]),
+          secrets: deps.options.inheritedSecrets,
+        });
   return {
     template: base.template,
     resources: base.resources,
@@ -69,6 +80,7 @@ export function buildResolverContext(
       Object.keys(base.parameters).length > 0 && { parameters: base.parameters }),
     ...(base.conditions &&
       Object.keys(base.conditions).length > 0 && { conditions: base.conditions }),
+    ...(numberTexts !== undefined && numberTexts.size > 0 && { givenNumberTexts: numberTexts }),
     stateBackend: deps.stateBackend,
     stackName,
     stackIdTail: () => deps.runStackIdTail()?.(),

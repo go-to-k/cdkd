@@ -250,6 +250,17 @@ back under the id they name, so deleting the new copy first could lose it. The
 rollback says so in a warning and does not delete the new resource to free a
 name either, so if the re-create fails, the new resource is kept.
 
+A resource that reads the new resource (an SSM parameter or a custom resource
+holding its id) is reverted before that delete. If its revert fails and it
+still names the new resource, the reversal is refused: state and the journal
+keep the new resource, and re-running `cdkd rollback` reverts the reader first,
+then the replacement. A reader whose revert AWS refuses for good holds it the
+same way, and a create-first reversal keeps its new resource listed for such a
+reader instead of deleting it. A reader whose previous configuration names the
+re-created resource has to be reverted after it; if that revert fails, the
+rollback warns that the reader may still name the deleted resource, and a
+re-run or `cdkd deploy` moves it on.
+
 Such a replacement counts even when the new resource got the SAME physical id
 as the old one (a fixed name): the id cannot tell the two apart, but an
 in-place revert could not undo the create-only change that forced the

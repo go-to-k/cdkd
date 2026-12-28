@@ -167,7 +167,9 @@ export async function driftCommand(
 
     const stateRefs = await stateBackend.listStacks();
     const targetRefs = resolveTargetRefs(stacks, stateRefs, options);
-    const crossStackWriters = createCrossStackWriterLoader(stateBackend, stateRefs);
+    const crossStackWriters = createCrossStackWriterLoader(stateBackend, stateRefs, {
+      customResourceWriters: options.revert === true,
+    });
     const selectedKeys = new Set(targetRefs.map(stackRefKey));
     const stateKeys = new Set(stateRefs.map(stackRefKey));
     const nestedChildRecord = (childStackName: string, region: string): NestedChildRecord => {

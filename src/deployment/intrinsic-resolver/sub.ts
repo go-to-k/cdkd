@@ -31,6 +31,7 @@ import { nameIsNeverAResource, resolveRef } from './refs.js';
 import { resolvePseudoParameter } from './functions.js';
 import { resolveGetAtt } from './getatt.js';
 import { AWS_NO_VALUE } from './ref-values.js';
+import { givenNumberText } from './number-text.js';
 
 export function subPlaceholderWarning(
   _resolver: IntrinsicFunctionResolver,
@@ -254,11 +255,12 @@ export async function resolveSub(
     let parameterSpans: ParameterSpans = [];
 
     if (Object.hasOwn(variables, varNameStr)) {
+      const text = givenNumberText(context, variableSources[varNameStr], variables[varNameStr]);
       replacement =
-        variables[varNameStr] === AWS_NO_VALUE ? match[0] : String(variables[varNameStr]);
+        variables[varNameStr] === AWS_NO_VALUE ? match[0] : (text ?? String(variables[varNameStr]));
       twinReplacement = Object.hasOwn(variableTwins, varNameStr)
         ? variableTwins[varNameStr]
-        : productLogTwin(resolver, variables[varNameStr], context);
+        : productLogTwin(resolver, text ?? variables[varNameStr], context);
       if (Object.hasOwn(variableRecords, varNameStr)) record = variableRecords[varNameStr];
       else if (Object.hasOwn(variableSources, varNameStr)) {
         record = nestedPartResolution(resolver, context, variableSources[varNameStr], replacement);
@@ -297,8 +299,11 @@ export async function resolveSub(
             context
           );
           listRefusal ??= refusal;
-          replacement = refusal ? match[0] : String(value);
-          if (!refusal) twinReplacement = productLogTwin(resolver, value, context);
+          const text = fromParameter
+            ? givenNumberText(context, { Ref: varNameStr }, value)
+            : undefined;
+          replacement = refusal ? match[0] : (text ?? String(value));
+          if (!refusal) twinReplacement = productLogTwin(resolver, text ?? value, context);
           if (!refusal && fromParameter) {
             parameterSpans = wholeReferenceSpans({ Ref: varNameStr }, value);
           }

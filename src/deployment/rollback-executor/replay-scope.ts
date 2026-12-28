@@ -22,6 +22,7 @@ import {
   shownLogicalId,
 } from './messages.js';
 import { canRecordSuperseded } from '../superseded-resources.js';
+import { stillNamingNewCopy } from './delete-first-readers.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
 import type { ReplayResolvers } from './replay-secrets.js';
@@ -241,6 +242,8 @@ export function refuseRemovingOrphanReadersCopy(
   if (!deletedFirst && keepable) return;
   // Not a dependent still to run: it needs this op's old copy first, so refusing on what it may do
   // would leave it reverted onto an old copy never re-created.
+  // A reader whose revert AWS refuses for good stays on the record naming this copy.
+  const lost = stillNamingNewCopy(s, readers.settledLost ?? []);
   const holders = [
     ...new Set([
       ...(readers.settledOrphaned ?? []),
@@ -249,12 +252,17 @@ export function refuseRemovingOrphanReadersCopy(
       ...(readers.settledListed ?? []),
       ...(readers.settledKept ?? []),
       ...(readers.failedCopies ?? []),
+      ...lost,
     ]),
   ].sort();
   if (holders.length === 0) return;
   const one = holders.length === 1;
   // A listed or kept copy stays on every re-run of the rollback: refusing again would never end.
-  const lasting = new Set([...(readers.settledListed ?? []), ...(readers.settledKept ?? [])]);
+  const lasting = new Set([
+    ...(readers.settledListed ?? []),
+    ...(readers.settledKept ?? []),
+    ...lost,
+  ]);
   const transient = new Set([
     ...(readers.settledOrphaned ?? []),
     ...(readers.settledStarted ?? []),

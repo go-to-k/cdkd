@@ -58,7 +58,10 @@ describe('the resolved create-only check compares canonical spellings (go-to-k/c
       diffCalculator: new DiffCalculator(),
       providerRegistry: realAws,
       logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-      replacementRun: { replacedFromInPlaceRow: new Set<string>() },
+      replacementRun: {
+        replacedFromInPlaceRow: new Set<string>(),
+        numberSpellings: { respellings: new Map(), readers: new Set() },
+      },
     } as never;
     const providers = new Set<string>();
     let respelled = 0;
@@ -80,6 +83,7 @@ describe('the resolved create-only check compares canonical spellings (go-to-k/c
             propertyChanges: [],
           };
           await raiseResolvedCreateOnlyReplacements({
+            stackName: 'S',
             engine,
             logicalId: 'R',
             resourceType: type,

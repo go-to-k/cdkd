@@ -15,6 +15,11 @@ import { safeMsg } from '../../../utils/display-safe.js';
 import { ReplacementRulesRegistry } from '../../../analyzer/replacement-rules.js';
 import { keyOrderFreeJson } from '../../deploy-value-equality.js';
 import { previewReadersReplacedBy } from '../execute/fallback-replaced-readers.js';
+import {
+  differsOnlyInNumberText,
+  numberSpellingRefusal,
+  readsInputs,
+} from '../../number-spelling-refusal.js';
 
 // Built on first use: the registry takes a logger, which must not run at import.
 let defaultRules: ReplacementRulesRegistry | undefined;
@@ -213,6 +218,7 @@ export async function raiseResolvedCreateOnlyReplacements(
     readonly change: ResourceChange;
     readonly templateProperties: Readonly<Record<string, unknown>>;
     readonly judged: (key: string) => boolean;
+    readonly stackName: string;
     readonly emptied?: ReadonlySet<string>;
     readonly approve: (
       rows: readonly PropertyChange[],
@@ -241,6 +247,22 @@ export async function raiseResolvedCreateOnlyReplacements(
     else if (move.verdict === 'replace') raised.push({ key, paths: move.paths });
   }
   if (raised.length === 0) return;
+  const respelled = raised.filter(
+    ({ key }) =>
+      readsInputs(inputs.templateProperties[key], engine.replacementRun.numberSpellings.readers) &&
+      differsOnlyInNumberText(
+        current[key],
+        desired[key],
+        engine.replacementRun.numberSpellings.respellings
+      )
+  );
+  if (respelled.length > 0) {
+    throw numberSpellingRefusal(
+      inputs.stackName,
+      logicalId,
+      respelled.flatMap(({ paths }) => paths)
+    );
+  }
   const rows: PropertyChange[] = raised.map(({ key }) => {
     const existing = change.propertyChanges?.find((pc) => pc.path === key);
     const {

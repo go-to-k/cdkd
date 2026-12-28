@@ -1,5 +1,6 @@
 import { passEarlierValues } from '../earlier-run.js';
 import { passUntrimmedValues } from '../untrimmed-run.js';
+import { passNumberRespellings } from '../../number-spelling-refusal.js';
 import { passHeldTexts } from '../held-noecho.js';
 import { holdsMaskLeaf } from '../../secret-redaction/recorded-secrecy.js';
 import { coerceResolvedProperties } from '../coerce-resolved.js';
@@ -345,6 +346,7 @@ export async function resolveUpdateInputs(
     await passHeldTexts(engine, updateSecrets, desiredProps['Parameters'], context);
     await passEarlierValues(engine, updateSecrets, desiredProps, stateResources, stackName);
     await passUntrimmedValues(engine, updateSecrets, desiredProps, stateResources, stackName);
+    passNumberRespellings(updateSecrets, engine.replacementRun.numberSpellings.respellings);
   }
   if (fingerprintSources !== undefined && resourceType === 'AWS::CloudFormation::Stack') {
     recordPassedParameterClasses(
