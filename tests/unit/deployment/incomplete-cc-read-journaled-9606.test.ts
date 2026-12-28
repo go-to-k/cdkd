@@ -143,6 +143,8 @@ describe('a partial read settles no unsettled property', () => {
     (['failed', 'completed'] as const).flatMap((kind) =>
       (
         [
+          ['the current record', partial, 0],
+          ['the current record', whole, 1],
           ['the restored record', partial, 0],
           ['the restored record', whole, 1],
           ['an older segment', partial, 0],
@@ -180,7 +182,7 @@ describe('a partial read settles no unsettled property', () => {
         segments: (where === 'an older segment' ? [unfinished(record, 1)] : []) as never,
       },
     };
-    const now = { R: { ...bare, properties: sent, unsettledProperties: [FLAG] } };
+    const now = { R: { ...(where === 'the current record' ? record : bare), properties: sent, unsettledProperties: [FLAG] } };
     const result =
       kind === 'failed'
         ? await replayFailedOperations([op], now, 'stack', ctx)

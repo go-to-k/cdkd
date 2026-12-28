@@ -60,6 +60,7 @@ export async function keysMissingFromIncompleteRead(
   const unread = new Set([
     ...neverReadKeysMissingFrom(resourceType, model),
     ...(evidence.unreadKeys ?? []),
+    ...writeOnly.filter((path) => path.length === 1).map(([key]) => key),
   ]);
   const absent = required.filter((key) => (at(model, key) ?? null) === null && !unread.has(key));
   if (absent.length === 0) return [];

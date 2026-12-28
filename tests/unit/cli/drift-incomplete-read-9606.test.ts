@@ -4,8 +4,8 @@ import type { ResourceState, StackState } from '../../../src/types/state.js';
 // go-to-k/cdkd#9606: a read AWS answered without a required property is not compared, and neither
 // --accept nor --revert acts on it.
 
+const logger = vi.hoisted(() => ({ setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 vi.mock('../../../src/utils/logger.js', () => {
-  const logger = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   return { reserveStdoutForPayload: vi.fn(), getLogger: () => ({ ...logger, child: () => logger }) };
 });
 vi.mock('../../../src/cli/config-loader.js', () => ({
@@ -268,6 +268,21 @@ describe('a baseline only the journal of an unfinished deploy holds (go-to-k/cdk
     answers(PARTIAL);
     await runDrift(['--json']);
     expect(mockLoadJournal).not.toHaveBeenCalled();
+  });
+
+  it('is judged by the template, with one warning, when drift cannot read the journal', async () => {
+    mockLoadJournal.mockReset().mockRejectedValue(new Error('refused'));
+    answers(PARTIAL);
+    logger.warn.mockClear();
+    const out = await runDrift(['--json']);
+    expect(out).not.toContain('"readFailed"');
+    expect(out).toContain('ReplicationGroupDescription');
+    const named = () => logger.warn.mock.calls.flat().filter((line) => /rollback journal/.test(String(line)));
+    expect(named()).toHaveLength(1);
+    logger.warn.mockClear();
+    await runDrift(['--accept', '--yes']);
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(named()[0]).toContain('could not be compared');
   });
 
   it('a revert settles no unsettled property from a partial answer', async () => {

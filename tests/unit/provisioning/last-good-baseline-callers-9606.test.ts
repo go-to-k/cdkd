@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vite-plus/test';
+import type { ResourceState } from '../../../src/types/state.js';
+import { withJournaledBaselines, withReplayedBaselines } from '../../../src/deployment/journaled-baseline-scope.js';
 import { keysMissingFromIncompleteRead } from '../../../src/provisioning/incomplete-cc-read.js';
 import {
   lastGoodBaselineOf,
@@ -11,6 +13,9 @@ import {
  * go-to-k/cdkd#9606: whether a Cloud Control read is complete is judged by the last good baseline,
  * which after an unfinished deploy only the journal holds. The check looks it up itself, in the
  * scope its command installs, so each caller must run in one.
+ *
+ * Outside this list: a file that calls `readCcResourceModel` directly (without evidence it judges
+ * nothing), and `provisioning/providers/`, whose own reads are not Cloud Control's.
  */
 
 const root = join(import.meta.dirname, '../../../src');
@@ -48,6 +53,7 @@ const READERS: Record<string, readonly string[] | 'existence'> = {
   [IMPORT]: [IMPORT],
   [REFRESH]: [REFRESH],
   'deployment/deploy-engine/deploy-flow/destroy-unsettled.ts': 'existence',
+  'deployment/deleted-outside-cdkd.ts': 'existence',
   'deployment/held-copy-gone.ts': 'existence',
   // Never of a record Cloud Control made.
   'deployment/read-only-attribute-healer.ts': 'existence',
@@ -65,7 +71,7 @@ describe('the baseline a Cloud Control read is held to', () => {
   });
 
   it('lists every file that reads a resource', () => {
-    const readers = matching(/\breadCurrentState!?(?:\?\.)?\(/).filter((file) => !(file in JUDGES));
+    const readers = matching(/\breadCurrentState!?(?:\?\.)?\(|\breadCurrentState\??\.bind\(/).filter((file) => !(file in JUDGES));
     expect(readers).toEqual(Object.keys(READERS).sort());
   });
 
@@ -123,6 +129,62 @@ describe('the lookup of the last good baseline', () => {
       )
     );
     expect(lookup).toHaveBeenCalledTimes(times);
+  });
+
+  it('is not asked for by a required key AWS never returns', async () => {
+    const lookup = vi.fn(() => undefined);
+    const missing = await withEarlierBaselines(lookup, () =>
+      keysMissingFromIncompleteRead(
+        { ...asked, resourceType: 'AWS::EC2::LaunchTemplate' },
+        { LaunchTemplateId: 'p' },
+        { properties: { LaunchTemplateData: { ImageId: 'ami' } } }
+      )
+    );
+    expect(missing).toEqual([]);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('names the journal a command could not read', async () => {
+    const load = vi.fn(async () => {
+      throw new Error('refused');
+    });
+    const other = { ...asked, logicalId: 'Other', physicalId: 'o' };
+    await withJournaledBaselines({}, load, async () => {
+      await expect(lastGoodBaselineOf(asked, {})).rejects.toThrow('rollback journal');
+      await expect(lastGoodBaselineOf(other, {})).rejects.toThrow('rollback journal');
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the journal once for two resources', async () => {
+    const load = vi.fn(async () => null);
+    await withJournaledBaselines({}, load, async () => {
+      await lastGoodBaselineOf(asked, {});
+      await lastGoodBaselineOf({ ...asked, logicalId: 'Other', physicalId: 'o' }, {});
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes over another copy in a replay for the right one in an older segment', async () => {
+    const record = (physicalId: string): ResourceState => ({
+      ...held({ physicalId, observedProperties: { From: physicalId } }),
+      properties: {},
+      attributes: {},
+      dependencies: [],
+    });
+    const older = {
+      timestamp: 1,
+      operations: [
+        { logicalId: 'R', changeType: 'UPDATE', resourceType: 'T', physicalId: 'p', previousState: record('p'), properties: {} },
+      ],
+    };
+    const found = await withReplayedBaselines(
+      [{ logicalId: 'R', previousState: record('copy') }],
+      { R: record('copy') },
+      { segments: [older] as never },
+      () => lastGoodBaselineOf(asked, {})
+    );
+    expect(found.baseline).toEqual({ From: 'p' });
   });
 
   it('prefers the baseline of the record', async () => {

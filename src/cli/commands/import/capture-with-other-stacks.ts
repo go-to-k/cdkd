@@ -44,7 +44,10 @@ export async function captureOptionsFor(
   stack: ImportedStack,
   state: StackState,
   childrenFollow: boolean
-): Promise<ObservedCaptureOptions & { refused: ReadonlySet<string> }> {
+): Promise<
+  ObservedCaptureOptions &
+    Required<Pick<ObservedCaptureOptions, 'loadJournal'>> & { refused: ReadonlySet<string> }
+> {
   const { stateBackend, logger, stackName, region } = stack;
   let others: CrossStackWriters = NO_CROSS_STACK_WRITERS;
   let failure: string | undefined;
@@ -56,7 +59,13 @@ export async function captureOptionsFor(
   const refused = new Set<string>();
   return {
     siblings: others.siblings,
-    loadJournal: () => stateBackend.loadRollbackJournal(stackName, region),
+    loadJournal: () =>
+      stateBackend.loadRollbackJournal(stackName, region).catch((err: unknown) => {
+        logger.warn(
+          safeMsg`The rollback journal of this stack could not be read (${describeAwsFailure(err).summary}), so no drift baseline is stored for a resource whose answer from AWS may be incomplete.`
+        );
+        throw err;
+      }),
     refused,
     refuses: (logicalId, readback) => {
       const record = state.resources[logicalId]!;

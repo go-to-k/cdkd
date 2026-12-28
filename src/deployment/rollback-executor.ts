@@ -84,7 +84,7 @@ export async function replayRollback(
             ...args[3].ccCreateHistory,
           }),
           () =>
-            withReplayedBaselines(args[0], args[3].ccCreateHistory, () =>
+            withReplayedBaselines(args[0], args[1], args[3].ccCreateHistory, () =>
               replayRollbackUnbound(...args)
             )
         )
@@ -99,7 +99,7 @@ export async function replayFailedOperations(
     withProducerRegions(
       () => replayProducerRegionEvidence(args[3]),
       () =>
-        withReplayedBaselines(args[0], args[3].ccCreateHistory, () =>
+        withReplayedBaselines(args[0], args[1], args[3].ccCreateHistory, () =>
           withStackRecords(
             replayStackRecordsView(args[1], undefined, args[0], args[3].ccCreateHistory),
             async () => {

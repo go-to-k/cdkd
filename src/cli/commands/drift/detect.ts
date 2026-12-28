@@ -106,7 +106,18 @@ export async function runDriftForStack(
     withStackScope(namingScope, () =>
       withJournaledBaselines(
         result.state,
-        () => stateBackend.loadRollbackJournal(stackName, region),
+        async () => {
+          try {
+            return await stateBackend.loadRollbackJournal(stackName, region);
+          } catch (err) {
+            // --accept and --revert write what this finds.
+            if (malformedRecordMode === 'refuse') throw err;
+            getLogger().warn(
+              safeMsg`${displayStackName(stackName)}: the rollback journal could not be read (${describeAwsFailure(err).summary}), so a resource without a recorded baseline is compared with its template values alone.`
+            );
+            return null;
+          }
+        },
         run
       )
     );
