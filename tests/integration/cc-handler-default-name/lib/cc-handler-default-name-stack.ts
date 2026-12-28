@@ -1,4 +1,5 @@
 import * as cdk from 'aws-cdk-lib';
+import * as accessanalyzer from 'aws-cdk-lib/aws-accessanalyzer';
 import * as backup from 'aws-cdk-lib/aws-backup';
 import * as dax from 'aws-cdk-lib/aws-dax';
 import * as dms from 'aws-cdk-lib/aws-dms';
@@ -16,6 +17,7 @@ import type { Construct } from 'constructs';
  * covers: AWS::DMS::EventSubscription
  * covers: AWS::DMS::Endpoint
  * covers: AWS::Backup::ReportPlan
+ * covers: AWS::AccessAnalyzer::Analyzer
  */
 export class CcHandlerDefaultNameStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -67,6 +69,8 @@ export class CcHandlerDefaultNameStack extends cdk.Stack {
       reportDeliveryChannel: { S3BucketName: bucket.bucketName },
       reportSetting: { ReportTemplate: 'BACKUP_JOB_REPORT' },
     });
+
+    new accessanalyzer.CfnAnalyzer(this, 'Analyzer', { type: 'ACCOUNT' });
 
     new cdk.CfnOutput(this, 'VpcId', { value: vpc.vpcId });
   }

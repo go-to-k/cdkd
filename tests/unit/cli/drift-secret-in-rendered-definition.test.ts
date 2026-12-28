@@ -461,7 +461,7 @@ const MOVES: Record<string, (h: MovedHarness, secret: string) => void> = {
 
 /** A time may spell the digits of a secret by chance. */
 const withoutTimes = (key: string, value: unknown): unknown =>
-  key === 'lastModified' || key === 'provenDefinitionHash' ? undefined : value;
+  key === 'lastModified' || key === 'timestamp' || key === 'provenDefinitionHash' ? undefined : value;
 const shows = (value: unknown, secret: string): boolean =>
   (typeof value === 'string' ? value : (JSON.stringify(value, withoutTimes) ?? '')).includes(secret);
 

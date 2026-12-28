@@ -338,6 +338,62 @@ export const FALLBACK_NAME_RULES: Record<string, GeneratedNameRule> = {
     options: { maxLength: 63, lowercase: true },
     notAdopted: true,
   },
+  // The service refuses a leading digit, though the schema has no pattern to say so.
+  'AWS::AccessAnalyzer::Analyzer': {
+    nameProperty: 'AnalyzerName',
+    options: { maxLength: 255 },
+    notAdopted: true,
+  },
+  'AWS::RDS::Integration': {
+    nameProperty: 'IntegrationName',
+    options: { maxLength: 63, lowercase: true },
+    notAdopted: true,
+  },
+  'AWS::Redshift::Integration': {
+    nameProperty: 'IntegrationName',
+    options: { maxLength: 63, lowercase: true },
+    notAdopted: true,
+  },
+  'AWS::DMS::DataMigration': {
+    nameProperty: 'DataMigrationName',
+    options: { maxLength: 255 },
+    notAdopted: true,
+  },
+  'AWS::ODB::CloudAutonomousVmCluster': {
+    nameProperty: 'DisplayName',
+    options: { maxLength: 255 },
+    notAdopted: true,
+  },
+  'AWS::ODB::CloudExadataInfrastructure': {
+    nameProperty: 'DisplayName',
+    options: { maxLength: 255 },
+    notAdopted: true,
+  },
+  'AWS::ODB::CloudVmCluster': {
+    nameProperty: 'DisplayName',
+    options: { maxLength: 255 },
+    notAdopted: true,
+  },
+  'AWS::ODB::OdbNetwork': {
+    nameProperty: 'DisplayName',
+    options: { maxLength: 255 },
+    notAdopted: true,
+  },
+  'AWS::PCS::Cluster': {
+    nameProperty: 'Name',
+    options: { maxLength: 40 },
+    notAdopted: true,
+  },
+  'AWS::PCS::ComputeNodeGroup': {
+    nameProperty: 'Name',
+    options: { maxLength: 25 },
+    notAdopted: true,
+  },
+  'AWS::PCS::Queue': {
+    nameProperty: 'Name',
+    options: { maxLength: 25 },
+    notAdopted: true,
+  },
   'AWS::Timestream::InfluxDBInstance': {
     nameProperty: 'Name',
     options: { maxLength: 40, lowercase: true },
