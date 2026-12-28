@@ -1121,6 +1121,22 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     }
   );
 
+  it('round-trips previousNestedStackTags, and refuses anything but rows to string maps (go-to-k/cdkd#9538)', () => {
+    for (const tags of [{}, { D: { team: 'a' } }, { D: {} }]) {
+      expect(
+        parseRollbackJournal(body({ previousNestedStackTags: tags }), 'P~C').segments[0]
+      ).toMatchObject({ previousNestedStackTags: tags });
+    }
+    expect(parseRollbackJournal(body({}), 'P~C').segments[0]).not.toHaveProperty(
+      'previousNestedStackTags'
+    );
+    for (const bad of ['x', null, [], { D: 'a' }, { D: null }, { D: [] }, { D: { team: 1 } }]) {
+      expect(() => parseRollbackJournal(body({ previousNestedStackTags: bad }), 'P~C')).toThrow(
+        /segments\[0\]\.previousNestedStackTags must map logical ids to string maps when present/
+      );
+    }
+  });
+
   it('round-trips previousCrossStackReads, and refuses a non-object or a non-array list', () => {
     const reads = { imports: [{ exportName: 'E' }], outputReads: [] };
     expect(

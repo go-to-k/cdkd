@@ -146,7 +146,6 @@ import {
   dropNestedChildJournals,
   dropSettledNestedJournals,
   getNestedRevertRun,
-  nestedPendingSnapshot,
   recordChildTemplateDependencies,
   revertNestedChildFromJournal,
   revertedNestedRowIds,
@@ -154,6 +153,7 @@ import {
   type NestedRevertRun,
   type SettledNestedRows,
 } from '../../../src/deployment/nested-child-journal.js';
+import { nestedPendingSnapshot } from '../../../src/deployment/nested-pending-snapshot.js';
 import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import { replayRollback } from '../../../src/deployment/rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../../src/deployment/inline-policy-claims.js';
@@ -1706,7 +1706,7 @@ describe('recordChildTemplateDependencies (go-to-k/cdkd#6314)', () => {
 });
 
 describe('nestedPendingSnapshot / revertedNestedRowIds (#3754)', () => {
-  it('copies outputs, exportNames, imports and outputReads — and only what the record holds', () => {
+  it('copies outputs, exportNames, imports, outputReads and nestedStackTags — and only what the record holds', () => {
     const state = {
       outputs: { A: 1 },
       exportNames: ['E'],
@@ -1716,6 +1716,7 @@ describe('nestedPendingSnapshot / revertedNestedRowIds (#3754)', () => {
     expect(snap).toEqual({
       previousOutputs: { outputs: { A: 1 }, exportNames: ['E'] },
       previousCrossStackReads: { imports: [{ exportName: 'I' }] },
+      previousNestedStackTags: {},
     });
     (state.outputs as Record<string, unknown>)['A'] = 2;
     expect(snap.previousOutputs!.outputs['A']).toBe(1);

@@ -34,6 +34,8 @@ export interface RollbackJournalSegment {
   failedOperations?: FailedOperation[];
   previousOutputs?: { outputs: Record<string, unknown>; exportNames?: string[] };
   previousCrossStackReads?: Pick<StackState, 'imports' | 'outputReads'>;
+  /** The child's `nestedStackTags` before the run; `{}` = none. Absent (older journal) = unknown. */
+  previousNestedStackTags?: Record<string, Record<string, string>>;
   previousDependencies?: Record<string, string[]>;
   templateDependencies?: Record<string, string[]>;
   supersededLogicalIds?: string[];
@@ -676,6 +678,25 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
           `segments[${s}].${field} must map logical ids to string arrays when present.`
         );
       }
+    }
+    const tags: unknown = seg['previousNestedStackTags'];
+    if (
+      tags !== undefined &&
+      (typeof tags !== 'object' ||
+        tags === null ||
+        Array.isArray(tags) ||
+        !Object.values(tags).every(
+          (row: unknown) =>
+            typeof row === 'object' &&
+            row !== null &&
+            !Array.isArray(row) &&
+            Object.values(row).every((value: unknown) => typeof value === 'string')
+        ))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].previousNestedStackTags must map logical ids to string maps when present.`
+      );
     }
     const prevOut: unknown = seg['previousOutputs'];
     if (prevOut !== undefined) {
