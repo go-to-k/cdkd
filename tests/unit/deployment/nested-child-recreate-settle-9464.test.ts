@@ -127,6 +127,16 @@ function harness(
         return 1;
       }
     ),
+    rewriteRollbackJournalOperations: vi.fn(
+      async (_s: string, _r: string, rewrite: (op: never, of: RollbackJournalSegment) => unknown) => {
+        for (const segment of world.segments) {
+          segment.operations = segment.operations.map(
+            (op) => structuredClone(rewrite(op as never, segment)) as never
+          );
+        }
+        return 1;
+      }
+    ),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
   };
@@ -397,6 +407,35 @@ describe("a nested child's revert settles the marker of a resource it re-created
     });
     create.mockResolvedValue({ physicalId: 'x-old', attributes: {} });
     expect(await harness(w, () => false)()).toBeUndefined();
+    expect(w.child.resources['X']?.physicalId).toBe('x-old');
+    expect(w.child).not.toHaveProperty('destroyUnsettled');
+  });
+
+  it("a re-run settles a completed reversal whose settle an earlier revert did not save (#9452)", async () => {
+    const w = world({
+      resources: { X: rec('x-new') },
+      inFlight: ['X'],
+      operations: [
+        {
+          logicalId: 'X',
+          changeType: 'UPDATE',
+          resourceType: TYPE,
+          provisionedBy: 'sdk',
+          physicalId: 'x-new',
+          previousState: rec('x-old'),
+        },
+      ],
+      failedOperations: [],
+    });
+    // Another run's segment holding the same op: the stamp names only the replayed one.
+    w.segments.unshift({ ...structuredClone(w.segments[0]!), runId: 'other', timestamp: 0 });
+    create.mockResolvedValue({ physicalId: 'x-old', attributes: {} });
+    expect(await harness(w, (state) => state.destroyUnsettled === undefined)()).toBeInstanceOf(Error);
+    expect(w.segments.map((s) => s.operations[0]?.reversal?.oldCopy)).toEqual([undefined, 'recreated']);
+    expect(w.child.destroyUnsettled?.inFlight).toEqual(['X']);
+    create.mockClear();
+    expect(await harness(w, () => false)()).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
     expect(w.child.resources['X']?.physicalId).toBe('x-old');
     expect(w.child).not.toHaveProperty('destroyUnsettled');
   });

@@ -161,7 +161,7 @@ import {
   popCarryingMoves,
   laterFailedOpPasses,
   splitDeferredReaders,
-  stampRecreates,
+  journalStamps,
   stripFailedOpsJournal,
   type FailedOpsJournal,
 } from './deferred-readers.js';
@@ -772,7 +772,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
-                    recordRecreate: stampRecreates(journal, setup.stateBackend),
+                    ...journalStamps(journal, setup.stateBackend),
                     ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
                   };
                   if (failedToReplay.length > 0) {

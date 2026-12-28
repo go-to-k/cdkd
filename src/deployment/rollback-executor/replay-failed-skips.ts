@@ -40,28 +40,43 @@ export async function skipFailedNoop(
       safeMsg`  Rollback: ${safe(op.logicalId)}'s deleted old copy was already re-created`
     );
     noteRecreatedOldMove({ ...s, op, options });
-    // A later run may be deleting the restored copy: only a delete sent before the segment, of a copy
-    // AWS reads, settles.
-    const segmentAt = currentReplaySegmentStart();
-    if (
-      record !== undefined &&
-      segmentAt !== undefined &&
-      s.ctx.deleteMarks?.heldMarkedBy?.(op.logicalId, segmentAt) === true
-    ) {
-      const verdict = await readSuspect(
-        {
-          providerRegistry: s.ctx.providerRegistry,
-          childState: () => Promise.resolve(undefined),
-          logger: s.ctx.logger,
-        },
-        s.stackName,
-        op.logicalId,
-        record
-      );
-      if (verdict === 'present')
-        noteRecreatedRecord(s.ctx.deleteMarks, op.logicalId, { op, result: s.result });
-    }
+    await noteRestoredMarkedCopy(s.ctx, s.stackName, op.logicalId, record, {
+      op,
+      result: s.result,
+    });
   }
+}
+
+/**
+ * A copy an earlier run re-created and saved is noted for the settle again. A later run may be
+ * deleting it: only a delete sent before the segment, of a copy AWS reads, settles.
+ */
+export async function noteRestoredMarkedCopy(
+  ctx: Pick<RollbackExecutorContext, 'deleteMarks' | 'providerRegistry' | 'logger'>,
+  stackName: string,
+  logicalId: string,
+  record: ResourceState | undefined,
+  kept?: Parameters<typeof noteRecreatedRecord>[2]
+): Promise<void> {
+  const segmentAt = currentReplaySegmentStart();
+  if (
+    record === undefined ||
+    segmentAt === undefined ||
+    ctx.deleteMarks?.heldMarkedBy?.(logicalId, segmentAt) !== true
+  ) {
+    return;
+  }
+  const verdict = await readSuspect(
+    {
+      providerRegistry: ctx.providerRegistry,
+      childState: () => Promise.resolve(undefined),
+      logger: ctx.logger,
+    },
+    stackName,
+    logicalId,
+    record
+  );
+  if (verdict === 'present') noteRecreatedRecord(ctx.deleteMarks, logicalId, kept);
 }
 
 export function skipFailedMismatch(s: FailedSkipScope, op: FailedOperation): void {

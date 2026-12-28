@@ -34,6 +34,11 @@ import {
   type RecordRecreate,
   type RecreateStampTarget,
 } from '../../../deployment/rollback-executor/recreate-stamp.js';
+import {
+  journalReversalStamp,
+  type RecordReversal,
+  type ReversalStampTarget,
+} from '../../../deployment/rollback-executor/reversal-stamp.js';
 
 export interface FailedOpsJournal {
   segment: {
@@ -45,7 +50,7 @@ export interface FailedOpsJournal {
   /** Whether the last state save landed; absent, nothing is stamped. */
   saved?: () => boolean;
   set: (ops: FailedOperation[]) => Promise<void>;
-  logger: Pick<ConsoleLogger, 'warn'>;
+  logger: Pick<ConsoleLogger, 'warn'> & Partial<Pick<ConsoleLogger, 'debug'>>;
   stackName: string;
   region: string;
 }
@@ -73,15 +78,17 @@ export async function stripFailedOpsJournal(
   }
 }
 
-/** Stamps a re-create on the segment this journal rewrites. */
-export function stampRecreates(
+/** Stamps a re-create, and a finished reversal, on the segment this journal rewrites. */
+export function journalStamps(
   journal: FailedOpsJournal,
-  backend: RecreateStampTarget['backend']
-): RecordRecreate {
-  return journalRecreateStamp(
-    { ...journal, backend, saved: journal.saved ?? (() => false) },
-    sameJournalSegment(journal.segment)
-  );
+  backend: RecreateStampTarget['backend'] & ReversalStampTarget['backend']
+): { recordRecreate: RecordRecreate; recordReversal: RecordReversal } {
+  const target = { ...journal, backend, saved: journal.saved ?? (() => false) };
+  const ours = sameJournalSegment(journal.segment);
+  return {
+    recordRecreate: journalRecreateStamp(target, ours),
+    recordReversal: journalReversalStamp(target, ours),
+  };
 }
 
 export function remainingAfterFailedReplay(

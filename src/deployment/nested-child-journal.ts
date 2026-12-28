@@ -107,7 +107,7 @@ import {
 } from '../provisioning/providers/create-token-ledger.js';
 import {
   childFailedOpLeftWarning,
-  childRecreateStamp,
+  childJournalStamps,
   dropHandledChildFailedOps,
   nestedChildFailedOps,
   rolledBackOnItsOwnHint,
@@ -836,7 +836,7 @@ async function revertNestedChildScoped(args: {
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
-                    recordRecreate: childRecreateStamp(stamps, segment, failedOps.entries),
+                    ...childJournalStamps(stamps, segment, failedOps.entries),
                     ...segmentCleanupOptions(
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,

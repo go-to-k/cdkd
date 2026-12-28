@@ -12,7 +12,7 @@ import {
   type RollbackJournal,
   type RollbackJournalSegment,
 } from '../../types/rollback-journal.js';
-import type { FailedOperation } from '../../deployment/rollback-executor.js';
+import type { CompletedOperation, FailedOperation } from '../../deployment/rollback-executor.js';
 import {
   errorDetail,
   ROLLBACK_JOURNAL_OBJECT_DESCRIPTION,
@@ -233,6 +233,33 @@ export async function rewriteRollbackJournalFailedOperations(
     }
     if (next.length === 0) delete segment.failedOperations;
     else segment.failedOperations = next;
+  }
+  if (changed === 0) return 0;
+  await keepLeavingKeys(this, stackName, region, held, journal);
+  await this.putRawObject(
+    this.getRollbackJournalKey(stackName, region),
+    JSON.stringify(journal, null, 2)
+  );
+  return changed;
+}
+
+/** Rewrites completed operations in place; the callback returns `op` itself for no change. */
+export async function rewriteRollbackJournalOperations(
+  this: S3StateBackend,
+  stackName: string,
+  region: string,
+  rewrite: (op: CompletedOperation, segment: RollbackJournalSegment) => CompletedOperation
+): Promise<number> {
+  const journal = await this.loadRollbackJournal(stackName, region);
+  if (!journal) return 0;
+  const held = keysBefore(journal);
+  let changed = 0;
+  for (const segment of journal.segments) {
+    segment.operations = segment.operations.map((op) => {
+      const out = rewrite(op, segment);
+      if (out !== op) changed++;
+      return out;
+    });
   }
   if (changed === 0) return 0;
   await keepLeavingKeys(this, stackName, region, held, journal);

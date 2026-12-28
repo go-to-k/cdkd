@@ -11,7 +11,7 @@ import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
 import { bodyVerdict, type BodyVerdict } from './kept-access-keys.js';
 import { stackLockEpoch } from './stack-lock-epochs.js';
 import type { StackInstanceIdentity } from './stack-instance-id.js';
-import type { FailedOperation } from '../deployment/rollback-executor.js';
+import type { CompletedOperation, FailedOperation } from '../deployment/rollback-executor.js';
 import { getLogger } from '../utils/logger.js';
 import {
   createTokenLedgerKey,
@@ -126,6 +126,7 @@ import {
   setRollbackJournalFailedOperations,
   dropRollbackJournalFailedOperations,
   rewriteRollbackJournalFailedOperations,
+  rewriteRollbackJournalOperations,
   reduceRollbackJournalToFailedOperations,
   popRollbackJournalSegment,
   markRollbackJournalSuperseded,
@@ -800,6 +801,14 @@ export class S3StateBackend {
     rewrite: (op: FailedOperation, segment: RollbackJournalSegment) => FailedOperation | null
   ): Promise<number> {
     return rewriteRollbackJournalFailedOperations.call(this, stackName, region, rewrite);
+  }
+
+  rewriteRollbackJournalOperations(
+    stackName: string,
+    region: string,
+    rewrite: (op: CompletedOperation, segment: RollbackJournalSegment) => CompletedOperation
+  ): Promise<number> {
+    return rewriteRollbackJournalOperations.call(this, stackName, region, rewrite);
   }
 
   reduceRollbackJournalToFailedOperations(

@@ -24,6 +24,11 @@ import {
   type RecordRecreate,
   type RecreateStampTarget,
 } from './rollback-executor/recreate-stamp.js';
+import {
+  journalReversalStamp,
+  type RecordReversal,
+  type ReversalStampTarget,
+} from './rollback-executor/reversal-stamp.js';
 
 export interface NestedChildFailedOps {
   /** What the child's revert replays before a segment's completed operations. */
@@ -101,15 +106,22 @@ export function childFailedOpLeftWarning(op: FailedOperation, childStackName: st
   );
 }
 
-/** A stamped op's journal text joins its entries, so the drop of the handled op still finds it. */
-export function childRecreateStamp(
-  target: RecreateStampTarget,
+/**
+ * The child segment's journal stamps. A stamped failed op's journal text joins its entries, so the
+ * drop of the handled op still finds it.
+ */
+export function childJournalStamps(
+  target: RecreateStampTarget & ReversalStampTarget,
   segment: RollbackJournalSegment,
   entries: NestedChildFailedOps['entries']
-): RecordRecreate {
-  return journalRecreateStamp(target, sameJournalSegment(segment), (op) =>
-    entries.get(op)?.push(JSON.stringify(op))
-  );
+): { recordRecreate: RecordRecreate; recordReversal: RecordReversal } {
+  const ours = sameJournalSegment(segment);
+  return {
+    recordRecreate: journalRecreateStamp(target, ours, (op) =>
+      entries.get(op)?.push(JSON.stringify(op))
+    ),
+    recordReversal: journalReversalStamp(target, ours),
+  };
 }
 
 /**
