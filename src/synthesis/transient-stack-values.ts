@@ -82,7 +82,7 @@ function split(text: string, matchers: readonly Matcher[]): Piece[] {
 
 function restoreString(text: string, matchers: readonly Matcher[]): unknown {
   const pieces = split(text, matchers);
-  if (pieces.length === 1 && typeof pieces[0] === 'string') return text;
+  if (pieces.every((p) => typeof p === 'string')) return text;
   if (pieces.length === 1) return { Ref: (pieces[0] as { ref: string }).ref };
   return {
     'Fn::Join': ['', pieces.map((p) => (typeof p === 'string' ? p : { Ref: p.ref }))],

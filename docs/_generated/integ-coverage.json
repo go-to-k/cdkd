@@ -12100,6 +12100,7 @@
           "l2"
         ],
         "macro-expansion": [
+          "l2",
           "literal"
         ],
         "microservices": [
@@ -14773,6 +14774,7 @@
         "language-extensions",
         "local-aws-emulator",
         "local-invoke-nested-stack-from-state",
+        "macro-expansion",
         "microservices",
         "migrate-from-cfn",
         "multi-resource",
@@ -15210,6 +15212,9 @@
         "local-invoke-nested-stack-from-state": [
           "l2",
           "literal"
+        ],
+        "macro-expansion": [
+          "l2"
         ],
         "microservices": [
           "l2"
