@@ -137,7 +137,9 @@ export async function resolveChildStackParameters(
   /** The parent's Number parameter texts, which the child gets as the deploy hands them. */
   numberText?: ReadonlyMap<string, string>,
   /** This stack's NoEcho-held parameters: a text passed from one is masked in `printingSecrets`. */
-  noEchoParameters?: ReadonlySet<string>
+  noEchoParameters?: ReadonlySet<string>,
+  /** What `Fn::Join` / `Fn::Sub` write for the parent's Number parameters; absent as an earlier cdkd. */
+  givenTexts?: ReadonlyMap<string, string | readonly string[]>
 ): Promise<Record<string, unknown>> {
   const rawParams = nestedRowParametersByName(parentStackRow.Properties?.['Parameters']);
   if (rawParams === undefined) return {};
@@ -186,6 +188,7 @@ export async function resolveChildStackParameters(
         bestEffort: true,
         ...(parentParameters && { parameters: parentParameters }),
         ...(parentConditions && { conditions: parentConditions }),
+        ...(givenTexts !== undefined && givenTexts.size > 0 && { givenNumberTexts: givenTexts }),
         ...(printingSecrets &&
           hasMaskableValues(printingSecrets) && { inheritedSecrets: printingSecrets }),
         // Secret dynamic references stay unresolved, or the diff prints plaintext; child state

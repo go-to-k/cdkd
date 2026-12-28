@@ -16,10 +16,7 @@ import {
   carryLogOnlyValues,
   type RecordedSecretValues,
 } from '../../../deployment/secret-redaction.js';
-import type {
-  CrossStackRead,
-  ResolverContext,
-} from '../../../deployment/intrinsic-resolver/context.js';
+import type { CrossStackRead } from '../../../deployment/intrinsic-resolver/context.js';
 import {
   noEchoComparisonForTemplate,
   noEchoSourcesOf,
@@ -36,18 +33,16 @@ import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import {
   classifyPassedParameters,
   inputFingerprinter,
-  parameterInputsFor,
   passedParameterTextsFor,
   publicReferencesOf,
   readsOtherInputs,
-  type MaskedInputSources,
 } from '../../../deployment/masked-property-fingerprints.js';
 import { changeChecks } from './allow-change.js';
-import { movedPermissionReads, withoutInputs } from './moved-permissions.js';
+import { diffInputSources } from './input-sources.js';
+import { resolvingInto } from './resolve-recording.js';
+import { movedPermissionReads } from './moved-permissions.js';
 import { movedOutputsReader, previewOutputsForOthers } from './moved-outputs.js';
-import { childTemplateLoader } from '../../../deployment/nested-output-templates.js';
 import { producerStatesFrom } from './producer-states-from.js';
-import type { RedactedAttributeRead } from '../../../deployment/intrinsic-resolver/context/refusals.js';
 import { referenceTokensIn } from '../../../deployment/reference-provenance-record.js';
 import { crossStackOutputProvenanceSource } from '../../../deployment/read-provenance-sources.js';
 import { logger } from './logger.js';
@@ -63,11 +58,21 @@ import { withLogMuted } from '../../../utils/log-mute.js';
 import { changesSinceEarlier, comparingQuietly } from '../../../deployment/earlier-comparison.js';
 import { mayBindPadded } from '../../../deployment/untrimmed-bindings.js';
 import { paddingBetween } from '../../../deployment/padded-comparison.js';
-import { asLoadedOf, comparedAroundPadding, macPaddingOf, reuseOf } from './untrimmed-binding.js';
+import {
+  numberSpellingRefusals,
+  numberSpellingsOf,
+} from '../../../deployment/number-spelling-refusal.js';
+import {
+  asLoadedOf,
+  comparedAroundPadding,
+  givenTextsOf,
+  macPaddingOf,
+  reuseOf,
+} from './untrimmed-binding.js';
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
 import type { BoundForChildren, StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
-import { conditionSettledIn, deployRefusalWarnings } from './refusals.js';
+import { conditionSettledIn, deployRefusalWarnings, partitionByCondition } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
@@ -235,7 +240,8 @@ async function stackDiffOf(
     values: Record<string, unknown> | undefined,
     deployBinds = deployRunsPreflight({ ...options, ssmNameHeal }),
     asGiven?: true,
-    reuse?: Parameters<typeof bindParametersAndConditions>[0]['reuse']
+    reuse?: Parameters<typeof bindParametersAndConditions>[0]['reuse'],
+    numbersAsBound?: true
   ): Promise<BoundInputs> =>
     bindParametersAndConditions({
       template,
@@ -254,7 +260,14 @@ async function stackDiffOf(
       mayWriteSsm,
       ...(asGiven && { asGiven }),
       ...(reuse && { reuse }),
-    }).then((bound) => ({ ...bound, numberText: numberParameterText(template, values, asGiven) }));
+    }).then((bound) => ({
+      ...bound,
+      numberText: numberParameterText(template, values, asGiven),
+      ...givenTextsOf(template, bound.mergedParameters, values, asGiven ?? numbersAsBound, {
+        names: inheritedNoEchoParameters,
+        secrets: inheritedForResolver,
+      }),
+    }));
   const {
     refusals: bindingRefusals,
     mergedParameters,
@@ -269,6 +282,7 @@ async function stackDiffOf(
     padded,
     padding,
     numberText,
+    givenTexts,
   } = asEarlier ?? (await bindWith(options.parameters));
 
   const ssmFed = ssmFedParameters(template, parameters, previewedSsm);
@@ -372,69 +386,41 @@ async function stackDiffOf(
     options.parentSecretParameters
   );
 
-  const resolveRecordingInto =
-    (
-      bag: RecordedSecretValues,
-      printingSecrets?: RecordedSecretValues,
-      crossStackReads?: Map<string, CrossStackRead>,
-      redactedAttributeReads?: RedactedAttributeRead[],
-      backend: S3StateBackend = stateBackend,
-      records?: Readonly<Record<string, ResourceState>>,
-      inputs?: Readonly<Record<string, unknown>>
-    ) =>
-    async (value: unknown): Promise<unknown> => {
-      const context: ResolverContext = {
-        recordedSecretValues: bag,
-        ...(redactedAttributeReads && { redactedAttributeReads }),
-        ...(printingSecrets && { printingSecrets }),
-        ...(crossStackReads && { crossStackReads }),
-        secretNameNeedles: stateSecretNameNeedles(
-          currentState.resources,
-          liveNamingJudge(currentState.resources)
-        ),
-        secretNameSink: derivedNames,
-        producerCredentialSink: derivedNames,
-        ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
-        ...(secretStandInTokens && { secretStandInTokens }),
-        template: effectiveTemplate,
-        resources: records ?? currentState.resources,
-        stateBackend: backend,
-        stackName,
-        ...(crossStackPreview && { crossStackPreview }),
-        ...(movedInputs && { movedInputs: withoutInputs(movedInputs, inputs) }),
-        ...pseudo,
-        bestEffort: true,
-        // Pass parameters and defaults as the deploy does, or `Ref`s to them diff as spurious
-        // UPDATEs.
-        ...(mergedParameters && { parameters: { ...mergedParameters, ...inputs } }),
-        ...(conditions && { conditions }),
-        // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
-        // resolving would print plaintext.
-        skipDynamicReferences: true,
-        ...(asEarlier && referenceText === 'as-sent' && { keepHeldText: 'as-sent' as const }),
-        ...(attributeHealer && { attributeHealer }),
-      };
-      try {
-        return await intrinsicResolver.resolve(value, context);
-      } catch (error) {
-        const {
-          movedInputs: _moved,
-          crossStackPreview: _preview,
-          crossStackReads: _reads,
-          redactedAttributeReads: _redacted,
-          attributeHealer: _healer,
-          ...recorded
-        } = context;
-        await secretReaders.note(
-          value,
-          { ...recorded, ...(crossStackPreview && { crossStackTaint: crossStackPreview }) },
-          readsMovedInput?.(value) === true ||
-            crossStackPreview?.holdsAnyUnknown() === true ||
-            holdsUnknownSsmWrite(ssmWritesBefore)
-        );
-        throw error;
-      }
-    };
+  const resolveRecordingInto = resolvingInto({
+    resolver: intrinsicResolver,
+    base: {
+      secretNameSink: derivedNames,
+      producerCredentialSink: derivedNames,
+      ...(inheritedForResolver && { inheritedSecrets: inheritedForResolver }),
+      ...(secretStandInTokens && { secretStandInTokens }),
+      template: effectiveTemplate,
+      stackName,
+      ...(crossStackPreview && { crossStackPreview }),
+      ...pseudo,
+      bestEffort: true,
+      ...(conditions && { conditions }),
+      // Secret `{{resolve:...}}` refs stay unresolved: state stores the expression, and
+      // resolving would print plaintext.
+      skipDynamicReferences: true,
+      ...(asEarlier && referenceText === 'as-sent' && { keepHeldText: 'as-sent' as const }),
+      ...(attributeHealer && { attributeHealer }),
+    },
+    secretNameNeedles: () =>
+      stateSecretNameNeedles(currentState.resources, liveNamingJudge(currentState.resources)),
+    resources: () => currentState.resources,
+    stateBackend,
+    mergedParameters,
+    movedInputs,
+    givenTexts,
+    noteFailure: (value, recorded) =>
+      secretReaders.note(
+        value,
+        { ...recorded, ...(crossStackPreview && { crossStackTaint: crossStackPreview }) },
+        readsMovedInput?.(value) === true ||
+          crossStackPreview?.holdsAnyUnknown() === true ||
+          holdsUnknownSsmWrite(ssmWritesBefore)
+      ),
+  });
   const crossStackReads = new Map<string, CrossStackRead>();
   const resolveFn = resolveRecordingInto(diffSecrets, undefined, crossStackReads);
   const conditionScope = { stackName, template: effectiveTemplate, conditions, stillUnknown };
@@ -490,7 +476,8 @@ async function stackDiffOf(
               undefined,
               undefined,
               undefined,
-              asBound
+              asBound,
+              true
             ),
           },
         }),
@@ -522,55 +509,30 @@ async function stackDiffOf(
           resolve: resolveFn,
         })),
   };
-  const nestedChild = options.previewMaskedInputs !== true;
-  const classified = parameterInputsFor({
+  const { nestedChild, inputSources } = diffInputSources({
     template,
-    values: mergedParameters,
-    unbound: unboundParameterNames,
-    ...(nestedChild && {
-      nestedChild,
-      supplied: Object.fromEntries(
-        [...(options.parentUnresolvedParameters ?? []), ...Object.keys(parameters ?? {})].map(
-          (name) => [name, parameters?.[name]]
-        )
-      ),
-      passedClasses: options.inheritedInputs?.classes,
-      passedTexts: options.inheritedInputs?.texts,
-    }),
-  });
-  const resourcesForInputs = stateForDiff.resources;
-  const inputSources: MaskedInputSources = {
-    template: effectiveTemplate,
-    parameterInput: classified.parameterInput,
+    effectiveTemplate,
+    mergedParameters,
+    unboundParameterNames,
+    parameters,
+    options,
     conditions,
-    childTemplate: childTemplateLoader(options.nestedTemplates),
-    resolve: async (node: unknown) => {
-      const secrets: RecordedSecretValues = new Map();
-      const value = await intrinsicResolver.resolve(structuredClone(node), {
-        recordedSecretValues: secrets,
-        // A copy: the resolver adds to it. `secrets` decides, so it must not hold these.
-        printingSecrets: diffPrintingSecrets([printing.corpus()]),
-        secretNameNeedles: stateSecretNameNeedles(
-          resourcesForInputs,
-          liveNamingJudge(resourcesForInputs)
-        ),
-        secretNameSink: derivedNames,
-        template: effectiveTemplate,
-        resources: resourcesForInputs,
-        stateBackend,
-        stackName,
-        ...pseudo,
-        bestEffort: true,
-        ...(Object.keys(classified.bound).length > 0 && { parameters: classified.bound }),
-        ...(conditions && Object.keys(conditions).length > 0 && { conditions }),
-        skipDynamicReferences: true,
-        ...(asEarlier && referenceText === 'as-sent' && { keepHeldText: 'as-sent' as const }),
-        ...(crossStackPreview && { crossStackPreview }),
-        staleAttributeHeal: { phase: 'probe' },
-      });
-      return { value, secrets };
+    resources: stateForDiff.resources,
+    resolver: intrinsicResolver,
+    context: {
+      secretNameSink: derivedNames,
+      stateBackend,
+      stackName,
+      ...pseudo,
+      bestEffort: true,
+      skipDynamicReferences: true,
+      ...(asEarlier && referenceText === 'as-sent' && { keepHeldText: 'as-sent' as const }),
+      ...(crossStackPreview && { crossStackPreview }),
+      staleAttributeHeal: { phase: 'probe' },
     },
-  };
+    printingCorpus: () => printing.corpus(),
+    liveNamingJudge: () => liveNamingJudge(stateForDiff.resources),
+  });
   if (nestedChild) {
     // The untrimmed comparison judges masked inputs as this one does.
     if ((!asEarlier || referenceText === 'resolved') && options.inheritedInputs !== undefined)
@@ -740,6 +702,18 @@ async function stackDiffOf(
   markUnfinishedChildRuns(changes, options.unfinishedChildren);
   ssmKeyRuns.mark(changes);
   blocking = [...blocking, ...planned.blocking];
+  const spellings = numberSpellingsOf(
+    givenTexts ?? new Map(),
+    options.inheritedInputs?.numberRespellings,
+    Object.keys(effectiveTemplate.Parameters ?? {})
+  );
+  const respelling = partitionByCondition(
+    numberSpellingRefusals(stackName, changes, effectiveTemplate.Resources ?? {}, spellings),
+    conditionScope
+  );
+  for (const warning of respelling.warnings)
+    warnOfRefusal(logger, stackName, printing.mask(warning));
+  blocking = [...blocking, ...respelling.blocking];
   warnLegacySpelling(changes, effectiveTemplate, stackName, logger);
   const heldText: string[] = [];
   const macMoved = await previewNoEchoMacChanges({
@@ -847,7 +821,8 @@ async function stackDiffOf(
           undefined,
           undefined,
           undefined,
-          asBound
+          asBound,
+          true
         ),
       }),
       conditions,
@@ -936,6 +911,7 @@ async function stackDiffOf(
     passedInputs: async (rowParameters) => ({
       classes: await classifyPassedParameters(rowParameters, inputSources),
       texts: await passedParameterTextsFor(rowParameters, inputSources),
+      numberRespellings: spellings.respellings,
     }),
     ...ssmWritesOf({
       plannedMoves,
@@ -979,6 +955,7 @@ async function stackDiffOf(
     namingSecretsFor: noEchoJudge,
     resolvedParameters: mergedParameters,
     numberText,
+    ...(givenTexts && { givenTexts }),
     ...(earlierBinding && { earlier: earlierBinding }),
     ...(untrimmedBinding && { untrimmed: untrimmedBinding }),
     conditions,

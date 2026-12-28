@@ -103,6 +103,36 @@ export function conditionParameterValues(
   return spelled ?? bound;
 }
 
+/**
+ * The texts `Fn::Join` and `Fn::Sub` write for Number / List<Number> parameters spelled otherwise
+ * than their number. None for a secret: masking keys on the bound value, and a short text would
+ * escape it.
+ */
+export function givenNumberTexts(
+  template: CloudFormationTemplate,
+  bound: Record<string, unknown> | undefined,
+  supplied: Readonly<Record<string, string>> | undefined,
+  /** What a parent passed from a secret: NoEcho-sourced names, and the secrets it carries. */
+  held?: {
+    names?: ReadonlySet<string> | undefined;
+    secrets?: ReadonlyMap<string, string> | undefined;
+  }
+): ReadonlyMap<string, string | readonly string[]> {
+  const texts = new Map<string, string | readonly string[]>();
+  const secrets = [...(held?.secrets?.keys() ?? [])].filter((secret) => secret !== '');
+  for (const [name, { text, value, noEcho }] of boundTexts(template, bound, supplied)) {
+    if (noEcho || held?.names?.has(name) === true) continue;
+    const given =
+      supplied !== undefined && Object.hasOwn(supplied, name) ? supplied[name] : undefined;
+    if (given !== undefined && secrets.some((secret) => given.includes(secret))) continue;
+    const respelled = Array.isArray(text)
+      ? text.some((item, i) => item !== String((value as unknown[])[i]))
+      : text !== String(value);
+    if (respelled) texts.set(name, text);
+  }
+  return texts;
+}
+
 /** The texts of parameters whose condition-scope value is not their text, for `Fn::Equals`. */
 export function heldParameterTexts(
   template: CloudFormationTemplate,
