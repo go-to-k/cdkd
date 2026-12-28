@@ -47,7 +47,7 @@ const orphan = (logicalId: string, physicalId: string, resourceType = KEY): Stac
 describe("a later keep of the same logical id never erases an earlier kept key's record", () => {
   // The writer replaces an id's entries as main did; the storage write carries the earlier key over
   // (tests/unit/state/kept-key-removals-8841.test.ts).
-  it('a bulk save replaces the logical ids it writes and keeps every other entry', async () => {
+  it('a bulk save replaces only the copies it writes and keeps every other entry (#9594)', async () => {
     const b = backend([
       { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' },
       { logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', physicalId: 'old-bucket' },
@@ -56,11 +56,12 @@ describe("a later keep of the same logical id never erases an earlier kept key's
       { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK2EXAMPLE' },
       { logicalId: 'Bucket', resourceType: 'AWS::S3::Bucket', physicalId: 'new-bucket' },
     ], logger());
-    expect(b.entries!.map((e) => e.physicalId).sort()).toEqual(['AKIAK2EXAMPLE', 'new-bucket']);
+    const all = ['AKIAK1EXAMPLE', 'AKIAK2EXAMPLE', 'new-bucket', 'old-bucket'];
+    expect(b.entries!.map((e) => e.physicalId).sort()).toEqual(all);
     await recordRetainedForReadoption(b, 'S', 'us-east-1', [
       { logicalId: 'Queue', resourceType: 'AWS::SQS::Queue', physicalId: 'q' },
     ], logger());
-    expect(b.entries!.map((e) => e.physicalId).sort()).toEqual(['AKIAK2EXAMPLE', 'new-bucket', 'q']);
+    expect(b.entries!.map((e) => e.physicalId).sort()).toEqual([...all, 'q']);
     // The same key kept again is one entry.
     await recordRetainedForReadoption(b, 'S', 'us-east-1', [
       { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK2EXAMPLE' },
@@ -290,7 +291,7 @@ describe('a re-adopt clears only its own entry, in the stack write queue', () =>
       { logicalId: 'Key', resourceType: 'AWS::SQS::Queue', physicalId: 'q' },
     ]);
     await clearReadoptedRetained(b, 'S', 'us-east-1', [
-      { logicalId: 'Key', resourceType: 'AWS::SQS::Queue' },
+      { resourceType: 'AWS::SQS::Queue', physicalId: 'q' },
     ]);
     expect(b.entries!.map((e) => e.physicalId)).toEqual(['AKIAK1EXAMPLE']);
   });
@@ -304,7 +305,7 @@ describe('a re-adopt clears only its own entry, in the stack write queue', () =>
       return read;
     };
     await Promise.all([
-      clearReadoptedRetained(b, 'S', 'us-east-1', [{ logicalId: 'Q', resourceType: 'AWS::SQS::Queue' }]),
+      clearReadoptedRetained(b, 'S', 'us-east-1', [{ resourceType: 'AWS::SQS::Queue', physicalId: 'q' }]),
       keptAccessKeyWriter(b, 'S', 'us-east-1')({
         logicalId: 'Key',
         resourceType: KEY,

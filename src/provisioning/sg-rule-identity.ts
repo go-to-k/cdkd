@@ -62,7 +62,7 @@ export function recordedSgRuleId(
   return typeof recorded === 'string' && SG_RULE_ID_PATTERN.test(recorded) ? recorded : undefined;
 }
 
-const INGRESS_SOURCE_KEYS = [
+export const INGRESS_SOURCE_KEYS = [
   'CidrIp',
   'CidrIpv6',
   'SourcePrefixListId',
