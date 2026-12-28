@@ -336,6 +336,15 @@ function discoverResolvers(): string[] {
   return found.sort();
 }
 
+/** `<file under src>.<field>` for each answer beside `Schema` -> what a failed lookup says instead. */
+const OTHER_ANSWERS: Record<string, string> = {
+  'provisioning/create-only-properties.ts.ProvisioningType':
+    'NO_UPDATE_HANDLER_TYPES (every type: stack-tag-fallback-class-9603.test.ts)',
+  'cli/commands/export/type-schema.ts.ProvisioningType': "importSupport 'unknown', never a refusal",
+};
+const RESPONSE_FIELD =
+  /\.(ProvisioningType|DeprecatedStatus|Visibility|LoggingConfig|RequiredActivatedTypes|IsActivated|LatestPublicVersion|TypeTestsStatus|DefaultVersionId)\b/g;
+
 function throttled(): Promise<never> {
   return Promise.reject(
     Object.assign(new Error('Rate exceeded'), {
@@ -356,6 +365,15 @@ function denied(): Promise<never> {
 describe('DescribeType-backed resolvers answer a failed lookup from the committed snapshot (go-to-k/cdkd#8015)', () => {
   it('every exported resolver reaching DescribeType is classified', () => {
     expect(discoverResolvers()).toEqual(Object.keys(RESOLVERS).sort());
+  });
+
+  it('every other field a resolver reads has an answer for a failed lookup', () => {
+    const found = sourceFiles(SRC_ROOT).flatMap((file) => {
+      const text = readFileSync(file, 'utf8');
+      if (![...SEEDS].some((seed) => text.includes(seed))) return [];
+      return [...text.matchAll(RESPONSE_FIELD)].map((m) => `${relative(SRC_ROOT, file)}.${m[1]}`);
+    });
+    expect([...new Set(found)].sort()).toEqual(Object.keys(OTHER_ANSWERS).sort());
   });
 
   it.each<[string, string, string[]]>([

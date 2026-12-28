@@ -384,7 +384,7 @@ describe('stack tags under the emulator (go-to-k/cdkd#8366)', () => {
     setAwsEndpointOverrideSource(EMULATOR);
     mockCloudFormationSend.mockResolvedValue({ Schema: stubSchema('AWS::Not::InTheSnapshot', false) });
     const target = await getStackTagTarget('AWS::Not::InTheSnapshot');
-    expect(target).toMatchObject({ kind: 'unknown', unread: true });
+    expect(target).toMatchObject({ kind: 'unknown', fromRecord: '*Tags' });
     const { reason } = target as { reason: string };
     expect(reason).toContain("AWS Emulator's CloudFormation registry");
     expect(reason).not.toContain('Grant');

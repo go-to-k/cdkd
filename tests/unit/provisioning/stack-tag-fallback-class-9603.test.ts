@@ -1,6 +1,7 @@
 /**
  * go-to-k/cdkd#9603: a failed DescribeType lookup answers the tag target a successful one would, for
- * every registry type, and for a type cdkd's snapshot lacks the stack tags a record holds stay.
+ * every registry type, and for a type cdkd's snapshot lacks the stack tags a record holds stay. The
+ * other fact a lookup teaches, that a type has no update handler, is answered the same way.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +18,13 @@ import {
   clearStackTagTargetCache,
   getStackTagTarget,
 } from '../../../src/provisioning/stack-tag-targets.js';
+import {
+  clearCreateOnlyPropertiesCache,
+  getCreateOnlyPropertyPaths,
+  hasNoUpdateHandler,
+} from '../../../src/provisioning/create-only-properties.js';
 import { extractTagSchema } from '../../../scripts/refresh-registry-create-only-paths.js';
+import { stackTagCandidateTypes } from '../../../src/provisioning/stack-tags.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 
 const capture = (name: string): Record<string, unknown> =>
@@ -45,6 +52,7 @@ beforeEach(() => {
   describeTypeRetryDelays.sleep = async () => {};
   mockSend.mockReset();
   clearStackTagTargetCache();
+  clearCreateOnlyPropertiesCache();
 });
 afterEach(() => {
   delete describeTypeRetryDelays.sleep;
@@ -67,7 +75,10 @@ describe('the bundled tag targets cover the registry', () => {
     mockSend.mockImplementation(fail);
     const differ: string[] = [];
     for (const type of TYPES) {
-      const { unread: _unread, ...target } = { unread: undefined, ...(await getStackTagTarget(type)) };
+      const { fromRecord: _record, ...target } = {
+        fromRecord: undefined,
+        ...(await getStackTagTarget(type)),
+      };
       if (JSON.stringify(target) !== JSON.stringify(live.get(type))) differ.push(type);
     }
     expect(differ).toEqual([]);
@@ -75,6 +86,99 @@ describe('the bundled tag targets cover the registry', () => {
     expect(kinds.filter((kind) => kind === 'apply').length).toBeGreaterThan(1000);
     expect(kinds.filter((kind) => kind === 'skip').length).toBeGreaterThan(400);
     expect(kinds.filter((kind) => kind === 'unknown').length).toBeGreaterThan(5);
+  });
+
+  const listed = capture('top-level-properties') as Record<string, string[][]>;
+  const liveSchemas = async (command: { input: { TypeName: string } }): Promise<unknown> => ({
+    Schema: JSON.stringify(TAG_SCHEMAS[command.input.TypeName]),
+  });
+  const untagged = async (): Promise<string[]> => {
+    mockSend.mockImplementation(liveSchemas);
+    const types: string[] = [];
+    const Resources = Object.fromEntries(TYPES.map((type) => [type, { Type: type }]));
+    for (const type of stackTagCandidateTypes({ Resources })) {
+      const { kind } = await getStackTagTarget(type);
+      if (kind === 'skip' || kind === 'unknown') types.push(type);
+    }
+    clearStackTagTargetCache();
+    return types;
+  };
+  const apply = async (type: string, properties: Record<string, unknown>) => {
+    const template = { Resources: { R: { Type: type, Properties: {} } } };
+    const warnings: string[] = [];
+    const records = { R: { resourceType: type, properties } };
+    const out = await applyStackTagsToTemplate(
+      template,
+      { owner: 'b', env: 'x' },
+      (line) => warnings.push(line),
+      records
+    );
+    clearStackTagTargetCache();
+    return { properties: out.Resources['R']!.Properties, warnings };
+  };
+
+  it('a recorded property the capture lists never overrides a skip or unknown answer', async () => {
+    const seen: string[] = [];
+    for (const type of await untagged()) {
+      const names = listed[type]!.map((path) => path[0]!).filter((name) => name.endsWith('Tags'));
+      for (const name of new Set(names)) {
+        for (const value of [{ owner: 'a' }, [{ Key: 'owner', Value: 'a' }]]) {
+          mockSend.mockImplementation(liveSchemas);
+          const live = await apply(type, { [name]: value });
+          mockSend.mockImplementation(denied);
+          expect(await apply(type, { [name]: value }), `${type} ${name}`).toEqual(live);
+          expect(live.properties).toEqual({});
+        }
+        seen.push(`${type}.${name}`);
+      }
+    }
+    expect(seen).toEqual(
+      expect.arrayContaining([
+        'AWS::Cognito::IdentityPoolPrincipalTag.PrincipalTags',
+        'AWS::ECR::RepositoryCreationTemplate.ResourceTags',
+        'AWS::EC2::PlacementGroup.Tags',
+        'AWS::PCS::Cluster.Tags',
+      ])
+    );
+  });
+
+  it('a recorded Tags the capture does not list is kept, as the live schema that added it says', async () => {
+    const kinds = new Set<string>();
+    for (const type of await untagged()) {
+      if (listed[type]!.some((path) => path[0] === 'Tags')) continue;
+      mockSend.mockImplementation(liveSchemas);
+      kinds.add((await getStackTagTarget(type)).kind);
+      clearStackTagTargetCache();
+      mockSend.mockResolvedValue({
+        Schema: JSON.stringify({
+          properties: { Tags: { type: 'object' } },
+          tagging: { taggable: true, tagProperty: '/properties/Tags' },
+        }),
+      });
+      const live = await apply(type, { Tags: { owner: 'a' } });
+      mockSend.mockImplementation(denied);
+      expect(await apply(type, { Tags: { owner: 'a' } }), type).toEqual(live);
+      expect(live.properties).toEqual({ Tags: { owner: 'b', env: 'x' } });
+      expect((await apply(type, { NewTags: { owner: 'a' } })).properties, type).toEqual({});
+    }
+    expect([...kinds].sort()).toEqual(['skip', 'unknown']);
+  });
+
+  it.each(FAILURES)('a %s lookup knows each type without an update handler', async (_name, fail) => {
+    const handlers = capture('handlers') as Record<string, string[]>;
+    const immutable = TYPES.filter(
+      (type) => handlers[type]!.length > 0 && !handlers[type]!.includes('update')
+    );
+    expect(immutable.length).toBeGreaterThan(150);
+    mockSend.mockImplementation(fail);
+    await Promise.all(TYPES.map((type) => getCreateOnlyPropertyPaths(type)));
+    expect(TYPES.filter((type) => hasNoUpdateHandler(type))).toEqual(immutable);
+  });
+
+  it('a live answer that a type can be updated wins over the snapshot', async () => {
+    mockSend.mockResolvedValue({ ProvisioningType: 'FULLY_MUTABLE', Schema: '{}' });
+    await getCreateOnlyPropertyPaths('AWS::ACMPCA::Certificate');
+    expect(hasNoUpdateHandler('AWS::ACMPCA::Certificate')).toBe(false);
   });
 
   it('the capture keeps what decides the answer, through a $ref', () => {
@@ -215,23 +319,55 @@ describe('a type the snapshot lacks keeps the stack tags its record holds', () =
     expect(await applyStackTagsToTemplate(template, { owner: 'a' }, () => {}, records)).toBe(template);
   });
 
-  it('a type AWS made taggable after the snapshot keeps its recorded stack tags', async () => {
-    const type = TYPES.find((t) => JSON.stringify(TAG_SCHEMAS[t]).includes('"taggable":false'))!;
+  it('Tags is preferred over another recorded tag property', async () => {
     mockSend.mockImplementation(throttled);
     const out = await applyStackTagsToTemplate(
-      { Resources: { R: { Type: type, Properties: {} } } },
+      { Resources: { R: { Type: NEW_TYPE, Properties: {} } } },
       { owner: 'a' },
       () => {},
-      { R: { resourceType: type, properties: { Tags: { owner: 'a' } } } }
+      {
+        R: {
+          resourceType: NEW_TYPE,
+          properties: { InstanceTags: { owner: 'a' }, Tags: { owner: 'a' }, VolumeTags: { owner: 'a' } },
+        },
+      }
     );
     expect(out.Resources['R']!.Properties).toEqual({ Tags: { owner: 'a' } });
   });
 });
 
+it('a snapshot that cannot be loaded warns and leaves the template, without rejecting', async () => {
+  vi.resetModules();
+  vi.doMock('../../../src/provisioning/stack-tag-snapshot.generated.js', () => ({
+    get STACK_TAG_TARGETS(): string {
+      throw new Error('chunk is gone');
+    },
+  }));
+  try {
+    const { describeTypeRetryDelays: delays } =
+      await import('../../../src/provisioning/describe-type.js');
+    delays.sleep = async () => {};
+    const { prepareStackTags } = await import('../../../src/provisioning/stack-tag-targets.js');
+    mockSend.mockImplementation(denied);
+    const template = { Resources: { R: { Type: 'AWS::Route53::HostedZone', Properties: {} } } };
+    const warn = vi.fn();
+    const settle = prepareStackTags(template, { owner: 'a' }, warn);
+    // An unhandled rejection before settle is called would fail this file.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await settle({})).toBe(template);
+    expect(warn.mock.calls).toEqual([[expect.stringContaining('chunk is gone')]]);
+  } finally {
+    vi.doUnmock('../../../src/provisioning/stack-tag-snapshot.generated.js');
+    vi.resetModules();
+  }
+});
+
 describe('the warning names the cause of the failed lookup', () => {
   it.each([
     ['throttled', throttled, 'AWS throttled the lookup', 'Grant'],
+    ['an HTTP 429', failure('Unknown', 'slow', 429), 'AWS throttled the lookup', 'Grant'],
     ['denied', denied, 'Grant cloudformation:DescribeType', 'throttled'],
+    ['an HTTP 503', failure('ServiceUnavailable', 'down', 503), 'Run the command again once', 'throttled'],
     ['unreachable', unreachable, 'Run the command again once', 'Grant'],
   ] as const)('%s', async (_name, fail, says, never) => {
     mockSend.mockImplementation(fail);
@@ -239,6 +375,6 @@ describe('the warning names the cause of the failed lookup', () => {
     const reason = target.kind === 'unknown' ? target.reason : '';
     expect(reason).toContain(says);
     expect(reason).not.toContain(never);
-    expect(reason).toContain('keeps them');
+    expect(reason).toContain('holds one of the current stack tags keeps them');
   });
 });

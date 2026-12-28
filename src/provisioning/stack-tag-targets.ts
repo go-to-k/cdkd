@@ -54,14 +54,12 @@ async function fallbackTarget(resourceType: string, error: unknown): Promise<Sta
       .debug(
         safeMsg`${resourceType}: cloudformation:DescribeType failed (${detail}); cdkd's bundled schema snapshot answers how it takes stack tags`
       );
-    return target.kind === 'skip' || target.kind === 'unknown'
-      ? { ...target, unread: true }
-      : target;
+    return target;
   }
-  const kept = 'A resource whose record already holds stack tags keeps them';
+  const kept = 'A resource whose record holds one of the current stack tags keeps them';
   return {
     kind: 'unknown',
-    unread: true,
+    fromRecord: '*Tags',
     reason: isAwsEmulatorRegistryMiss(error)
       ? `neither AWS Emulator's CloudFormation registry nor cdkd's bundled schema snapshot has a full schema for it. ${kept}`
       : `its registry schema could not be read (cloudformation:DescribeType: ${detail}), and cdkd's ` +
@@ -121,11 +119,13 @@ export function prepareStackTags(
           kind: 'unknown',
           reason: 'it was not looked up',
         };
-        if (!('unread' in target)) return target;
+        if (!('fromRecord' in target) || target.fromRecord === undefined) return target;
         const record = isRecord(recorded) ? ownValue(recorded, logicalId) : undefined;
         if (!isRecord(record) || record['resourceType'] !== type) return target;
         const declared = template.Resources[logicalId]?.Properties;
-        return recordedStackTagTarget(declared, record['properties'], tags) ?? target;
+        return (
+          recordedStackTagTarget(declared, record['properties'], tags, target.fromRecord) ?? target
+        );
       });
       for (const line of result.warnings) warn(line);
       return result.template;

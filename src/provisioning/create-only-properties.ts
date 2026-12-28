@@ -9,6 +9,7 @@ import { describeTypeRemedy } from './describe-type-remedy.js';
 import { BackgroundTaskCancelledError, type ScheduledTask } from '../utils/concurrency-limiter.js';
 import { parseCreateOnlyPropertyPointers } from './create-only-paths.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
+import { NO_UPDATE_HANDLER_TYPES } from './handler-timeouts.generated.js';
 import { SPEC_REPLACEMENT_PATHS } from '../analyzer/replacement-rules/spec-replacement-properties.generated.js';
 import { describeAwsFailure } from '../utils/aws-failure-text.js';
 import { withoutInPlaceTags } from './in-place-tag-types.js';
@@ -32,7 +33,7 @@ export function createOnlyLookupFellBack(resourceType: string): boolean {
 
 const noUpdateHandlerTypes = new Set<string>();
 
-/** Known only once the type's create-only paths were read from the live registry. */
+/** Known only once the type's create-only paths were looked up. */
 export function hasNoUpdateHandler(resourceType: string): boolean {
   return noUpdateHandlerTypes.has(resourceType);
 }
@@ -136,6 +137,7 @@ function lookupCreateOnlyPropertyPaths(
   const entry: Promise<ReadonlyArray<readonly string[]>> = scheduled.promise
     .then((response) => {
       if (response.ProvisioningType === 'IMMUTABLE') noUpdateHandlerTypes.add(resourceType);
+      else noUpdateHandlerTypes.delete(resourceType);
       return parseCreateOnlyResponse(resourceType, response.Schema);
     })
     .catch((error: unknown) => {
@@ -160,6 +162,7 @@ function fallBackToSnapshot(
   awaited: boolean
 ): ReadonlyArray<readonly string[]> {
   const snapshot = CREATE_ONLY_PATHS_SNAPSHOT.get(resourceType);
+  if (NO_UPDATE_HANDLER_TYPES.has(resourceType)) noUpdateHandlerTypes.add(resourceType);
   if (isAwsEmulatorRegistryMiss(error)) {
     if (awaited) {
       reportAwsEmulatorRegistryMiss(

@@ -18,9 +18,18 @@ const PROPAGATE_AT_LAUNCH_TYPES: ReadonlySet<string> = new Set([
 export type StackTagTarget =
   | { readonly kind: 'apply'; readonly property: string; readonly shape: 'array' | 'object' }
   | { readonly kind: 'replicas' }
-  /** `unread`: the live schema could not be read, so the record may know better. */
-  | { readonly kind: 'skip'; readonly unread?: true }
-  | { readonly kind: 'unknown'; readonly reason: string; readonly unread?: true };
+  | { readonly kind: 'skip'; readonly fromRecord?: RecordedTagProperty }
+  | {
+      readonly kind: 'unknown';
+      readonly reason: string;
+      readonly fromRecord?: RecordedTagProperty;
+    };
+
+/**
+ * After a failed lookup, the property whose recorded stack tags prove that the type takes them:
+ * only a `Tags` the bundled schema does not list, or any `*Tags` of a type it does not know.
+ */
+export type RecordedTagProperty = 'Tags' | '*Tags';
 
 export interface ApplyStackTagsResult {
   readonly template: CloudFormationTemplate;
@@ -231,12 +240,13 @@ function recordedTagKeys(
 export function recordedStackTagTarget(
   declared: unknown,
   recorded: unknown,
-  stackTags: Readonly<Record<string, string>>
+  stackTags: Readonly<Record<string, string>>,
+  from: RecordedTagProperty
 ): StackTagTarget | undefined {
   if (!isRecord(recorded)) return undefined;
   const found: { property: string; shape: 'array' | 'object' }[] = [];
   for (const [property, value] of Object.entries(recorded)) {
-    if (!property.endsWith('Tags')) continue;
+    if (from === 'Tags' ? property !== 'Tags' : !property.endsWith('Tags')) continue;
     const tags = recordedTagKeys(value);
     if (tags === undefined) continue;
     const own = isRecord(declared) ? ownValue(declared, property) : undefined;
