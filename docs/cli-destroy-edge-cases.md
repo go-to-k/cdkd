@@ -151,8 +151,10 @@ as a nested stack the parent has:
 
 `DeletionPolicy: Retain` on the nested stack keeps it in each of these cases.
 Its record stays under `<parent>~<child>`, and cdkd prints the
-`cdkd state destroy` command that deletes it. `RetainExceptOnCreate` does not
-keep it, because its create never finished.
+`cdkd state destroy` command that deletes it. `RetainExceptOnCreate` keeps it
+the same way, as CloudFormation does when you delete the parent. Only a
+rollback of the create deletes it: the automatic one, or
+`cdkd rollback --revert-failed`.
 
 ### Records an earlier cdkd version wrote
 

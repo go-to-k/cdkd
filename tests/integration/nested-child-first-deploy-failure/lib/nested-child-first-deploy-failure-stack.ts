@@ -54,7 +54,9 @@ export class UnfinishedChildParentStack extends cdk.Stack {
       removalPolicy:
         process.env.CDKD_TEST_RETAIN === 'true'
           ? cdk.RemovalPolicy.RETAIN
-          : cdk.RemovalPolicy.DESTROY,
+          : process.env.CDKD_TEST_RETAIN === 'except'
+            ? cdk.RemovalPolicy.RETAIN_ON_UPDATE_OR_DELETE
+            : cdk.RemovalPolicy.DESTROY,
     });
     child.node.addDependency(parent);
     const param = new ssm.StringParameter(child, 'ChildParam', {

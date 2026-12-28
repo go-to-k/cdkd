@@ -328,19 +328,23 @@ logged D-destroy node "${LOCAL_DIST}" destroy "${LEFT}" --force \
 must ok D-destroy
 nothing_left D
 
-echo "==> [${LEFT}] E: a Retain nested stack whose create failed is kept, then destroyed by name"
-export CDKD_TEST_LEFT=bad CDKD_TEST_RETAIN=true
-fail_child E
-logged E-destroy node "${LOCAL_DIST}" destroy "${LEFT}" --force \
-  --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
-must ok E-destroy
-says E-destroy 'its create never finished'
-exists "the destroy deleted what DeletionPolicy: Retain keeps" \
-  aws ssm get-parameter --name "/cdkd-integ/${LEFT}/child" --region "${REGION}"
-RC=0
-node "${LOCAL_DIST}" state destroy "${CHILD}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --region "${REGION}" --yes >"${LOG_DIR}/E-child" 2>&1 || RC=$?
-must ok E-child
-nothing_left E
+# CloudFormation keeps both when the parent is deleted; only a rollback deletes under the second.
+for ARM in E-true E-except; do
+  export CDKD_TEST_RETAIN="${ARM#E-}"
+  echo "==> [${LEFT}] ${ARM}: a nested stack its DeletionPolicy retains whose create failed is kept, then destroyed by name"
+  export CDKD_TEST_LEFT=bad
+  fail_child "${ARM}"
+  logged "${ARM}-destroy" node "${LOCAL_DIST}" destroy "${LEFT}" --force \
+    --state-bucket "${STATE_BUCKET:-}" --region "${REGION}"
+  must ok "${ARM}-destroy"
+  says "${ARM}-destroy" 'its create never finished'
+  exists "the destroy deleted what its DeletionPolicy retains" \
+    aws ssm get-parameter --name "/cdkd-integ/${LEFT}/child" --region "${REGION}"
+  RC=0
+  node "${LOCAL_DIST}" state destroy "${CHILD}" --state-bucket "${STATE_BUCKET:-}" --stack-region "${REGION}" --region "${REGION}" --yes >"${LOG_DIR}/${ARM}-child" 2>&1 || RC=$?
+  must ok "${ARM}-child"
+  nothing_left "${ARM}"
+done
 
 cleanup
 trap - EXIT INT TERM

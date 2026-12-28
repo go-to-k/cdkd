@@ -69,7 +69,7 @@ export function isUnfinishedCreateRow(
 
 /**
  * No property is recorded: none is needed to delete or continue the child, and the resolved ones
- * can hold secrets. RetainExceptOnCreate deletes what an unfinished create made.
+ * can hold secrets.
  */
 export function unfinishedCreateRow(row: {
   physicalId: string;
@@ -83,9 +83,7 @@ export function unfinishedCreateRow(row: {
     resourceType: NESTED_STACK_TYPE,
     properties: { [CHILD_RECORD_CHANGED_KEY]: 'creating' },
     ...(dependencies && dependencies.length > 0 && { dependencies: [...dependencies] }),
-    ...(deletionPolicy !== undefined && {
-      deletionPolicy: deletionPolicy === 'RetainExceptOnCreate' ? 'Delete' : deletionPolicy,
-    }),
+    ...(deletionPolicy !== undefined && { deletionPolicy }),
     ...(updateReplacePolicy !== undefined && { updateReplacePolicy }),
     provisionedBy: 'sdk',
   };

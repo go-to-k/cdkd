@@ -283,7 +283,9 @@ function expected(how: End, { recorded, depth, policy, next }: Case): Cell {
   const untracked = how === 'killed early';
   const clean = how === 'rolled back';
   const killed = how === 'killed' || untracked;
-  const keeps = policy === 'Retain';
+  // CloudFormation (measured): only the rollback of the create deletes under RetainExceptOnCreate.
+  const reverts = next === 'rollback --revert-failed';
+  const keeps = policy === 'Retain' || (policy === 'RetainExceptOnCreate' && !reverts);
   const row = recorded === 'now' && !clean ? 'creating' : 'none';
   // Without a row: the journal and the template prove it, unless the process was killed.
   const provable = recorded === 'before' && !killed && !clean;

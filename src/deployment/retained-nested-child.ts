@@ -406,8 +406,8 @@ export function destroyChildCommand(child: string, region: string): string {
 
 function keptUnfinishedChildWarning(child: string, region: string): string {
   return (
-    safeMsg`Kept nested stack ${displayStackName(child)} where it is (DeletionPolicy: Retain): its ` +
-    `create never finished, so it does not become a stack of its own. Its resources stay in AWS; ` +
+    safeMsg`Kept nested stack ${displayStackName(child)} where it is, as its DeletionPolicy retains it: ` +
+    `its create never finished, so it does not become a stack of its own. Its resources stay in AWS; ` +
     `to delete them, run: ${destroyChildCommand(child, region)}`
   );
 }

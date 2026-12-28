@@ -343,12 +343,13 @@ the model changed so that an invariant that held on main no longer does.
 | `unfinished-child/UC-clean-prefix` | `IgnoreClean = FALSE` (#9311's first rule: any failed update in the child's journal made it unfinished) | RevertedIsFinished | **violated**, design witness |
 | `unfinished-child/UC-strip-prefix` | `Strip = FALSE` (#9311's first revert: the reverted operation stayed in the child's journal) | KeepsLaterChange | **violated**, design witness |
 | `unfinished-child/UC-mark-prefix` | `Mark = FALSE` (main before #9501: a `cdkd drift --revert`, or the nested stack's own rollback, that left a value AWS did not take showed nothing in the parent's row) | SuccessIsDeployed | **violated: #9501**, pre-fix witness |
-| `unfinished-nested-create/NC` | `Row = "first"`, `RowAfterGuard`, `Adopt`, `Proof` TRUE (main) | NothingForgotten, KeptSurvives | holds (CI) — #9540 fixed |
+| `unfinished-nested-create/NC` | `Row = "first"`, `RowAfterGuard`, `Adopt`, `Proof`, `KeepExcept` TRUE (main) | NothingForgotten, KeptSurvives, PolicyKept | holds (CI) — #9540 fixed |
 | `unfinished-nested-create/NC-prefix` | `Row = "none"`, `Adopt = FALSE` (main before #9540: no row until the create finished) | NothingForgotten | **violated: #9540**, pre-fix witness |
 | `unfinished-nested-create/NC-late-prefix` | `Row = "late"`: the child's first save does not wait for the row's | NothingForgotten | **violated**, design witness |
 | `unfinished-nested-create/NC-adopt-prefix` | `Adopt = FALSE`: a record an older cdkd left is not healed | NothingForgotten | **violated: #9540**, pre-fix witness |
 | `unfinished-nested-create/NC-proof-prefix` | `Proof = FALSE`: any journaled failed CREATE is taken as this row's child | KeptSurvives | **violated**, design witness |
 | `unfinished-nested-create/NC-guard-prefix` | `RowAfterGuard = FALSE`: the row is saved before the refusal | KeptSurvives | **violated**, design witness |
+| `unfinished-nested-create/NC-except-prefix` | `KeepExcept = FALSE`: a destroy deletes an unfinished create under RetainExceptOnCreate, which CloudFormation keeps | PolicyKept | **violated**, design witness |
 | `unsent-update/U` | `MarkUnsent`, `FirstOnly`, `ProveDelete` TRUE (main) | RecordTruthful, RevertRestores, NeverSilent | holds (CI) — #9195 fixed |
 | `unsent-update/U-prefix` | `MarkUnsent = FALSE` (main before #9195: the attempted value is read as deployed) | RecordTruthful | **violated: #9195**, pre-fix witness |
 | `unsent-update/U-refused-prefix` | as U-prefix (the provider refuses the revert every time) | RevertRestores | **violated: #9195**, pre-fix witness |

@@ -31,7 +31,11 @@
      Destroy     deletes the child when the row is there, or when Adopt finds
                  the failed CREATE in the journal
                  (unfinished-nested-creates.ts#adoptUnfinishedNestedCreates);
-                 Proof also wants the child's segment of that run.
+                 Proof also wants the child's segment of that run. KeepExcept:
+                 RetainExceptOnCreate keeps the child, as Retain does; FALSE
+                 took it as Delete for an unfinished create.
+     RevertFailed  `cdkd rollback --revert-failed` of the run that recorded
+                 the row (rollback-executor/plan/failed-ops.ts).
 
    Assumptions: `old` is a run of a cdkd before #9540, whose record the fixed
    cdkd then destroys. Killed, it left nothing that names the child, so the
@@ -40,20 +44,23 @@
    takes the row's path through the same delete. *)
 EXTENDS FiniteSets
 
-CONSTANTS Row, RowAfterGuard, Adopt, Proof
+CONSTANTS Row, RowAfterGuard, Adopt, Proof, KeepExcept
 
 ASSUME Row \in {"none", "late", "first"}
 ASSUME RowAfterGuard \in BOOLEAN
 ASSUME Adopt \in BOOLEAN
 ASSUME Proof \in BOOLEAN
+ASSUME KeepExcept \in BOOLEAN
 
-VARIABLES pc, old, retain, kept, killed, row, parentJournal, childJournal, aws
+VARIABLES pc, old, policy, kept, killed, row, parentJournal, childJournal, aws
 
-vars == <<pc, old, retain, kept, killed, row, parentJournal, childJournal, aws>>
+vars == <<pc, old, policy, kept, killed, row, parentJournal, childJournal, aws>>
+
+Policies == {"Delete", "Retain", "RetainExceptOnCreate"}
 
 TypeOK ==
-  /\ pc \in {"start", "begun", "made", "down", "destroyed"}
-  /\ old \in BOOLEAN /\ retain \in BOOLEAN /\ kept \in BOOLEAN
+  /\ pc \in {"start", "begun", "made", "down", "destroyed", "reverted"}
+  /\ old \in BOOLEAN /\ policy \in Policies /\ kept \in BOOLEAN
   /\ killed \in BOOLEAN
   /\ row \in {"none", "creating", "finished"}
   /\ parentJournal \in BOOLEAN /\ childJournal \in BOOLEAN
@@ -61,7 +68,7 @@ TypeOK ==
 
 Init ==
   /\ pc = "start"
-  /\ old \in BOOLEAN /\ retain \in BOOLEAN /\ kept \in BOOLEAN
+  /\ old \in BOOLEAN /\ policy \in Policies /\ kept \in BOOLEAN
   /\ killed = FALSE /\ row = "none"
   /\ parentJournal = FALSE /\ childJournal = FALSE
   /\ aws = IF kept THEN {"kept"} ELSE {}
@@ -72,58 +79,76 @@ Begin ==
   /\ pc = "start"
   /\ pc' = IF kept THEN "down" ELSE "begun"
   /\ row' = IF kept /\ RowAfterGuard THEN "none" ELSE RowNow
-  /\ UNCHANGED <<old, retain, kept, killed, parentJournal, childJournal, aws>>
+  /\ UNCHANGED <<old, policy, kept, killed, parentJournal, childJournal, aws>>
 
 LateRow ==
   /\ Row = "late" /\ ~old
   /\ pc \in {"begun", "made"} /\ row = "none"
   /\ row' = "creating"
-  /\ UNCHANGED <<pc, old, retain, kept, killed, parentJournal, childJournal, aws>>
+  /\ UNCHANGED <<pc, old, policy, kept, killed, parentJournal, childJournal, aws>>
 
 Make ==
   /\ pc = "begun"
   /\ pc' = "made" /\ aws' = aws \cup {"new"}
-  /\ UNCHANGED <<old, retain, kept, killed, row, parentJournal, childJournal>>
+  /\ UNCHANGED <<old, policy, kept, killed, row, parentJournal, childJournal>>
 
 Finish ==
   /\ pc = "made"
   /\ pc' = "down" /\ row' = "finished"
-  /\ UNCHANGED <<old, retain, kept, killed, parentJournal, childJournal, aws>>
+  /\ UNCHANGED <<old, policy, kept, killed, parentJournal, childJournal, aws>>
 
 Fail ==
   /\ pc \in {"begun", "made"}
   /\ pc' = "down"
   /\ parentJournal' = TRUE /\ childJournal' = (pc = "made")
-  /\ UNCHANGED <<old, retain, kept, killed, row, aws>>
+  /\ UNCHANGED <<old, policy, kept, killed, row, aws>>
 
 QuitEarly ==
   /\ pc = "start"
   /\ pc' = "down" /\ parentJournal' = TRUE
-  /\ UNCHANGED <<old, retain, kept, killed, row, childJournal, aws>>
+  /\ UNCHANGED <<old, policy, kept, killed, row, childJournal, aws>>
 
 Kill ==
   /\ pc \in {"start", "begun", "made"}
   /\ pc' = "down" /\ killed' = TRUE
-  /\ UNCHANGED <<old, retain, kept, row, parentJournal, childJournal, aws>>
+  /\ UNCHANGED <<old, policy, kept, row, parentJournal, childJournal, aws>>
 
 Addressed ==
   \/ row # "none"
   \/ Adopt /\ parentJournal /\ (Proof => childJournal)
 
+Retains ==
+  policy = "Retain" \/ (policy = "RetainExceptOnCreate" /\ KeepExcept)
+
 Destroy ==
   /\ pc = "down"
   /\ pc' = "destroyed"
-  /\ aws' = IF Addressed /\ ~retain THEN {} ELSE aws
-  /\ UNCHANGED <<old, retain, kept, killed, row, parentJournal, childJournal>>
+  /\ aws' = IF Addressed /\ ~Retains THEN {} ELSE aws
+  /\ UNCHANGED <<old, policy, kept, killed, row, parentJournal, childJournal>>
+
+RevertFailed ==
+  /\ pc = "down" /\ row = "creating" /\ parentJournal
+  /\ pc' = "reverted"
+  /\ aws' = IF policy = "Retain" THEN aws ELSE {}
+  /\ row' = "none"
+  /\ UNCHANGED <<old, policy, kept, killed, parentJournal, childJournal>>
 
 Next ==
   \/ Begin \/ LateRow \/ Make \/ Finish \/ Fail \/ QuitEarly \/ Kill \/ Destroy
+  \/ RevertFailed
 
 Spec == Init /\ [][Next]_vars
 
-\* A destroy leaves nothing the create made, but by Retain or an old kill.
+\* A destroy leaves nothing the create made, but by its policy or an old kill.
 NothingForgotten ==
-  pc = "destroyed" /\ "new" \in aws => retain \/ (old /\ killed)
+  pc = "destroyed" /\ "new" \in aws => policy # "Delete" \/ (old /\ killed)
+
+\* As CloudFormation: a destroy keeps what either Retain policy names, and the
+\* rollback of the create deletes under RetainExceptOnCreate.
+PolicyKept ==
+  /\ pc = "destroyed" /\ policy # "Delete" /\ (childJournal \/ row = "finished")
+       => "new" \in aws
+  /\ pc = "reverted" /\ policy # "Retain" => "new" \notin aws
 
 \* What an earlier Retain kept in the child's record is never deleted.
 KeptSurvives == kept => "kept" \in aws
