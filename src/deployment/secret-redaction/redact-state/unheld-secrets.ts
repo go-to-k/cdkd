@@ -48,11 +48,8 @@ export function replaceUnheldBaselineSecrets(
   const observed = record.observedProperties;
   if (observed === read) return;
   // Drift passes over a named mask only: any other would stay a difference nobody can clear.
-  const placed = maskPaths(observed).filter(
-    (path) =>
-      !mentionsMask(valueAtCoordinate(properties, path)) &&
-      !mentionsMask(valueAtCoordinate(read, path))
-  );
+  const others = new Set([read, properties].flatMap((bag) => maskPaths(bag)).map(canonicalJson));
+  const placed = maskPaths(observed).filter((path) => !others.has(canonicalJson(path)));
   const leaves = new Map(
     [...(observedMaskedLeavesOf(record) ?? []), ...placed]
       .filter((path) => mentionsMask(valueAtCoordinate(observed, path)))

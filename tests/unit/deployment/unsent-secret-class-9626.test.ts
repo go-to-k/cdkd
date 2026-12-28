@@ -554,7 +554,7 @@ it('reads masked leaves an older or edited state spells wrong', () => {
     };
     replaceUnheldBaselineSecrets(record, { K: { A: PW } }, new Map(), {
       isFreshRead: true,
-      earlier: { properties: {}, observedMaskedLeaves },
+      earlier: { properties: {} },
     });
     expect(record).toEqual({
       observedProperties: { K: { A: PW, C: '***' } },
@@ -576,7 +576,7 @@ it('checks a long list in linear time', () => {
   expect(performance.now() - start).toBeLessThan(10_000);
 });
 
-it('names the masks it takes from the earlier baseline', () => {
+it('names the masks it places that the read did not have', () => {
   const declared = { A: PW, B: 'x' };
   const record = {
     observedProperties: { K: { A: 'old', B: 'x', C: 'n' } } as Bag,
@@ -587,7 +587,6 @@ it('names the masks it takes from the earlier baseline', () => {
     earlier: {
       properties: { K: declared },
       observedProperties: { K: { ...declared, C: '***' }, L: '***' },
-      observedMaskedLeaves: [['K', 'C'], ['L']],
     },
   });
   expect(record.observedProperties).toEqual({ K: { ...declared, C: '***' } });
