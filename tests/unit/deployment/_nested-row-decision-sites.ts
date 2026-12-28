@@ -44,7 +44,7 @@ export interface OtherSite {
 }
 export type Site = VerdictSite | OtherSite;
 
-const BY_CHILD_JOURNAL = 'n/a: the op is the run the deploy made, whatever input made it';
+const BY_RUN = 'n/a: the op is the run the deploy made, whatever input made it';
 
 export const SITES: Site[] = [
   {
@@ -57,11 +57,11 @@ export const SITES: Site[] = [
     decides: 'deploy: run the child, or skip a NO_CHANGE row',
     drivers: ['deploy'],
     uses: {
-      outsideRead: 'markOutsideReadChildRuns(changes, outsideReadChildRuns',
-      ssmKey: 'markSsmKeyChildRuns(changes, ssmKeyChildRuns',
+      outsideRead: 'unionOfRows(outsideReadChildRuns, unfinishedChildren)',
+      ssmKey: 'unionOfRows(forcedNestedChildRuns, ssmKeyChildRuns)',
       ssmName: 'nestedCheck?.forcedRows',
       sentText: 'sentTextRows',
-      unfinished: 'markUnfinishedChildRuns(changes, unfinishedChildren)',
+      unfinished: 'unionOfRows(outsideReadChildRuns, unfinishedChildren)',
       stackTags: 'settleStackTagChildRuns({',
       childRecord: 'unfinishedNestedChildren({',
       sameRowRun: 'n/a: a rollback input',
@@ -77,10 +77,10 @@ export const SITES: Site[] = [
     drivers: ['diff', 'diff --recursive'],
     uses: {
       outsideRead: 'outsideReadChildRuns: outsideReads.forcedRows',
-      ssmKey: 'ssmKeyRuns.mark(changes)',
+      ssmKey: 'ssmKeyChildRunsFor({',
       ssmName: 'nestedSsmCheck?.forcedRows',
       sentText: 'sentTextRows',
-      unfinished: 'markUnfinishedChildRuns(changes, options.unfinishedChildren)',
+      unfinished: 'unionOfRows(options.forcedNestedChildRuns, options.unfinishedChildren)',
       stackTags: 'settleStackTagChildRuns({',
       childRecord: 'unfinishedNestedChildrenInBackend({',
       sameRowRun: 'n/a: a rollback input',
@@ -92,30 +92,14 @@ export const SITES: Site[] = [
     decides: 'both rollbacks: revert a completed nested-row update, or skip it as already done',
     drivers: ['automatic rollback', 'cdkd rollback'],
     uses: {
-      outsideRead: BY_CHILD_JOURNAL,
-      ssmKey: BY_CHILD_JOURNAL,
-      ssmName: BY_CHILD_JOURNAL,
-      sentText: BY_CHILD_JOURNAL,
-      unfinished: BY_CHILD_JOURNAL,
-      stackTags: BY_CHILD_JOURNAL,
+      outsideRead: BY_RUN,
+      ssmKey: BY_RUN,
+      ssmName: BY_RUN,
+      sentText: BY_RUN,
+      unfinished: BY_RUN,
+      stackTags: BY_RUN,
       childRecord: 'withoutChildRecordMark(op.resourceType, current.properties)',
       sameRowRun: '!childMovedUnderSameRow(op, op.previousState)',
-    },
-  },
-  {
-    role: 'verdict',
-    files: ['src/deployment/rollback-executor/plan/failed-ops.ts'],
-    decides: '--revert-failed: skip a failed nested-row update that applied nothing below it',
-    drivers: ['cdkd rollback'],
-    uses: {
-      outsideRead: BY_CHILD_JOURNAL,
-      ssmKey: BY_CHILD_JOURNAL,
-      ssmName: BY_CHILD_JOURNAL,
-      sentText: BY_CHILD_JOURNAL,
-      unfinished: BY_CHILD_JOURNAL,
-      stackTags: BY_CHILD_JOURNAL,
-      childRecord: BY_CHILD_JOURNAL,
-      sameRowRun: "op.resourceType === 'AWS::CloudFormation::Stack' && appliedNothing(op)",
     },
   },
   {
@@ -229,6 +213,12 @@ export const SITES: Site[] = [
       why: "reads a verdict site's changes after its signals are applied",
     })
   ),
+  {
+    role: 'no-row-equality',
+    files: ['src/deployment/rollback-executor/plan/failed-ops.ts'],
+    anchor: "op.resourceType === 'AWS::CloudFormation::Stack' && appliedNothing(op)",
+    why: "--revert-failed skips a failed row update by the child's journal, never by the row",
+  },
   {
     role: 'no-row-equality',
     files: ['src/cli/commands/drift/detect.ts'],
