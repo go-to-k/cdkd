@@ -18,8 +18,8 @@ sent the new name joined to the deleted connection's uuid, which does not exist.
    connection's ARN, state agrees, the named connection is deleted, and the
    journal is gone. `ConnReader`, which waits on the failing queue and so is
    outside the journal, is re-pointed at the re-created ARN and moves to a new
-   physical id, whose old one the rollback deletes; the named connection,
-   kept at its step for that old id, is deleted after it (#9641).
+   physical id, whose old one the rollback deletes before the named
+   connection's delete step, which then deletes it (#9641).
 5. `cdkd drift` is clean; destroy leaves nothing, state versions swept.
 
 Run with `/run-integ rollback-recreated-connection-readers`.
