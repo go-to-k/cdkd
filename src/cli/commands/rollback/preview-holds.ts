@@ -266,9 +266,8 @@ export function idUnknown(type: string | undefined, record: ResourceState | unde
   const segments = id.split(/[:/]/);
   const scoped = (key.scope ?? []).every((path) => {
     const value = read(path);
-    return (
-      typeof value === 'string' && value !== '' && segments.includes(value.split(/[:/]/).pop()!)
-    );
+    const tail = typeof value === 'string' ? value.split(/[:/]/).pop() : undefined;
+    return tail !== undefined && tail !== '' && segments.includes(tail);
   });
   return (
     !scoped ||
