@@ -437,12 +437,7 @@ async function stackDiffOf(
     };
   const crossStackReads = new Map<string, CrossStackRead>();
   const resolveFn = resolveRecordingInto(diffSecrets, undefined, crossStackReads);
-  const conditionScope: ConditionScope = {
-    stackName,
-    template: effectiveTemplate,
-    conditions,
-    stillUnknown,
-  };
+  const conditionScope = { stackName, template: effectiveTemplate, conditions, stillUnknown };
   const orphanSplice = await previewOrphanSplice({
     currentState,
     options,
