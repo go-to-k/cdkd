@@ -269,9 +269,10 @@ responses_expire() {
   local shape=""
   for _ in $(seq 1 15); do
     # A bucket with no rule yet answers with an error.
-    shape="$(aws s3api get-bucket-lifecycle-configuration --bucket "${STATE_BUCKET}" --region "${REGION}" \
-      --query "Rules[?ID=='cdkd-custom-resource-responses-expiration'].[Status,Filter.Prefix,Expiration.Days]" --output text 2>&1 || true)"
-    shape="$(tr '\t' ' ' <<<"${shape}")"
+    aws s3api get-bucket-lifecycle-configuration --bucket "${STATE_BUCKET}" --region "${REGION}" \
+      --query "Rules[?ID=='cdkd-custom-resource-responses-expiration'].[Status,Filter.Prefix,Expiration.Days]" \
+      --output text >"${LOG_DIR}/lifecycle" 2>&1 || true
+    shape="$(tr '\t' ' ' <"${LOG_DIR}/lifecycle")"
     if [ "${shape}" = "Enabled custom-resource-responses/cdkd-1 1" ]; then return 0; fi
     sleep 1
   done

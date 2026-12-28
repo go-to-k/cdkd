@@ -779,7 +779,8 @@ describe('whose the child is, and what the next deploy and a destroy may do to i
       await end('failed', depth, undefined);
       asBefore();
       for (const key of [...world.s3.objects.keys()]) {
-        if (key.includes('~') && key.endsWith('/rollback-journal.json')) world.s3.objects.delete(key);
+        const leaf = depth === 1 ? '~Child/' : '~Grand/';
+        if (key.includes(leaf) && key.endsWith('/rollback-journal.json')) world.s3.objects.delete(key);
       }
     }],
     'force quit, then cdkd orphan': ['other', async (depth) => {
