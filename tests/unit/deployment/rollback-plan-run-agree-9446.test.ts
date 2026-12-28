@@ -1034,16 +1034,21 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(asked({ ...record('r0', [], 'old'), properties: { TopicName: '{{resolve:ssm:/n}}', Other: 'r0' } })).toBe('runtime');
     // Only the type's name key counts, not another property that happens to end the id.
     expect(asked({ ...generated, physicalId: 'arn:topic:1', properties: { Version: '1' } })).toBe('runtime');
-    const typed = (type: string, properties: Record<string, unknown>) => {
-      const old: ResourceState = { ...record('r0', [], 'old'), resourceType: type, properties };
+    const typed = (type: string, properties: Record<string, unknown>, id = 'r0') => {
+      const old: ResourceState = { ...record(id, [], 'old'), resourceType: type, properties };
       const R = { ...op('R', 'UPDATE', 'r', { previousState: old, wasReplaced: true }), resourceType: type } as CompletedOperation;
       return holds([R], { R: { ...record('r'), resourceType: type }, Q: record('q') }, [listedRow('Q', record('q-old', ['R']))]).R;
     };
     // An id AWS mints is new even when the name key equals the old one.
     expect(typed('AWS::EC2::SecurityGroup', { GroupName: 'r0' })).toBe('runtime');
     // The name carries the id, but its scope resolves a dynamic reference and may move it.
-    expect(typed('AWS::Events::Rule', { Name: 'r0' })).toBe('kept-listed');
-    expect(typed('AWS::Events::Rule', { Name: 'r0', EventBusName: '{{resolve:ssm:/bus}}' })).toBe('runtime');
+    expect(typed('AWS::Events::Rule', { Name: 'r0', EventBusName: 'bus' }, 'arn:events:rule/bus/r0')).toBe('kept-listed');
+    expect(typed('AWS::Events::Rule', { Name: 'r0', EventBusName: '{{resolve:ssm:/bus}}' }, 'arn:events:rule/bus/r0')).toBe('runtime');
+    // Each scope must show in the id: an ECS service's short ARN leaves its cluster out, and the
+    // re-create answers the long one.
+    expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'default' }, 'arn:ecs:service/r0')).toBe('runtime');
+    expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'arn:ecs:cluster/default' }, 'arn:ecs:service/default/r0')).toBe('kept-listed');
+    expect(typed('AWS::ECS::Service', { ServiceName: 'r0' }, 'arn:ecs:service/default/r0')).toBe('runtime');
     // A name-class type with no name key carries nothing the plan can read.
     expect(typed('AWS::EC2::NetworkAclEntry', { TopicName: 'r0' })).toBe('runtime');
     // A name the provider rewrites is derived again, so it counts as unknown.

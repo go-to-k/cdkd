@@ -252,7 +252,7 @@ export function idUnknown(type: string | undefined, record: ResourceState | unde
   const key = nameKeyFor(type);
   const id = record.physicalId;
   if (key === undefined || typeof id !== 'string' || id === '') return true;
-  return !key.name.some((path) => {
+  const read = (path: readonly string[]): unknown => {
     let value: unknown = record.properties;
     for (const step of path) {
       value =
@@ -260,12 +260,27 @@ export function idUnknown(type: string | undefined, record: ResourceState | unde
           ? (value as Record<string, unknown>)[step]
           : undefined;
     }
+    return value;
+  };
+  // A scope the id leaves out (an ECS service's short ARN) comes back in the id AWS returns now.
+  const segments = id.split(/[:/]/);
+  const scoped = (key.scope ?? []).every((path) => {
+    const value = read(path);
     return (
-      typeof value === 'string' &&
-      value !== '' &&
-      (id === value || id.endsWith(`:${value}`) || id.endsWith(`/${value}`))
+      typeof value === 'string' && value !== '' && segments.includes(value.split(/[:/]/).pop()!)
     );
   });
+  return (
+    !scoped ||
+    !key.name.some((path) => {
+      const value = read(path);
+      return (
+        typeof value === 'string' &&
+        value !== '' &&
+        (id === value || id.endsWith(`:${value}`) || id.endsWith(`/${value}`))
+      );
+    })
+  );
 }
 
 /**
