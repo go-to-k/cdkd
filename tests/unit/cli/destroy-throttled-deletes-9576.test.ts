@@ -49,6 +49,7 @@ import { runDestroyForStack } from '../../../src/cli/commands/destroy-runner.js'
 import { THROTTLED_DELETE_BUDGET_MS } from '../../../src/cli/commands/destroy-runner/delete-retry.js';
 import { isTerminalDeleteFailure } from '../../../src/provisioning/providers/deletion-protection-compensation.js';
 import { markRedactedCause } from '../../../src/deployment/retryable-errors.js';
+import { CloudControlOperationFailedError } from '../../../src/provisioning/cloud-control/shared.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 
 const named = (name: string, message: string, extra: object = {}): Error =>
@@ -61,6 +62,7 @@ const THROTTLES: readonly (() => Error)[] = [
   () => named('TooManyRequestsException', 'Too Many Requests'),
   () => named('SomeServiceError', 'slow down', { $metadata: { httpStatusCode: 429 } }),
   () => named('ProvisioningError', 'Handler failed: Rate exceeded'),
+  () => new CloudControlOperationFailedError('no wording', 'AWS::X::Y', 'R', 'R', 'Throttling', 'DELETE'),
 ];
 const TYPES = [
   'AWS::Route53::RecordSet',
@@ -103,9 +105,10 @@ async function destroy(
   const ids = Array.from({ length: count }, (_, i) => `R${i}`);
   const state = stateOf(ids);
   const startedAt = Date.now();
+  const saveState = vi.fn().mockResolvedValue('"etag"');
   const pending = runDestroyForStack('Wide', state, {
     stateBackend: {
-      saveState: vi.fn().mockResolvedValue('"etag"'),
+      saveState,
       deleteState: vi.fn().mockResolvedValue(undefined),
       getState: vi.fn(async () => ({ state: stateOf(ids), etag: 'e' })),
       listStacks: vi.fn().mockResolvedValue([]),
@@ -134,7 +137,7 @@ async function destroy(
     }
     await vi.advanceTimersByTimeAsync(500);
   }
-  return { result: await done, elapsedMs: settledAt! - startedAt };
+  return { result: await done, elapsedMs: settledAt! - startedAt, saveState };
 }
 
 /** AWS admitting `perSecond` deletes a second, the rest throttled. */
@@ -184,10 +187,22 @@ describe('a destroy waits out throttled deletes (go-to-k/cdkd#9576)', () => {
     const send = vi.fn(async () => {
       throw named('ThrottlingException', 'Rate exceeded');
     });
-    const { result, elapsedMs } = await destroy(1, send);
+    const { result, elapsedMs, saveState } = await destroy(1, send);
     expect(result.errorCount).toBe(1);
+    // AWS refused it, so no later command is told it may still be running.
+    expect(JSON.stringify(saveState.mock.calls.at(-1))).not.toContain('destroyUnsettled');
     expect(elapsedMs).toBeGreaterThan(THROTTLED_DELETE_BUDGET_MS - 30_000);
     expect(elapsedMs).toBeLessThan(THROTTLED_DELETE_BUDGET_MS + 30_000);
+  });
+
+  it('counts the waits, not a delete that ran long before AWS throttled it', async () => {
+    let sent = 0;
+    const send = vi.fn(async () => {
+      if (++sent === 2) await new Promise((resolve) => setTimeout(resolve, 660_000));
+      if (sent < 4) throw named('ThrottlingException', 'Rate exceeded');
+    });
+    const { result } = await destroy(1, send);
+    expect(result.deletedCount).toBe(1);
   });
 
   it('stops at the resource timeout before the budget', async () => {
@@ -245,5 +260,22 @@ describe('a destroy waits out throttled deletes (go-to-k/cdkd#9576)', () => {
     await destroy(1, send, { removeProtection: true, interruptAtMs: 40_000 });
     expect(answers.at(-1)).toBe(true);
     expect(answers.filter(Boolean)).toHaveLength(1);
+  });
+
+  it('under --remove-protection the attempt sent after a Ctrl-C is the last, however it fails', async () => {
+    const answers: boolean[] = [];
+    const send = vi.fn(async () => {
+      const error =
+        Date.now() - startedAt < 40_000
+          ? named('ThrottlingException', 'Rate exceeded')
+          : named('DependencyViolation', 'DependencyViolation: resource sg-1 has a dependent object');
+      answers.push(isTerminalDeleteFailure(error));
+      throw error;
+    });
+    const startedAt = Date.now();
+    await destroy(1, send, { removeProtection: true, interruptAtMs: 40_000 });
+    expect(answers.slice(0, -1).every((final) => !final)).toBe(true);
+    expect(answers.at(-1)).toBe(true);
+    expect(Date.now() - startedAt).toBeLessThan(65_000);
   });
 });

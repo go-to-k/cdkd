@@ -105,7 +105,7 @@ Each resource ends in one of five ways, and the summary line counts them:
 
 A delete AWS refuses for a reason that can pass, such as a dependency still
 being removed, is retried 3 times over about 35 seconds. A delete AWS throttles
-waits longer, up to 10 minutes, because AWS accepts only a few writes a second
+waits longer, up to 10 minutes in all, because AWS accepts only a few writes a second
 for some types, such as Route 53 records. Neither retry runs past
 `--resource-timeout`, and Ctrl-C ends the wait of a throttled one.
 

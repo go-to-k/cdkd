@@ -87,6 +87,8 @@ export class ThrottleWideRecordsStack extends cdk.Stack {
 
     const zone = new route53.PublicHostedZone(this, 'WideZone', {
       zoneName: 'cdkd-throttle-wide-dag.integ-cdkd.net',
+      // verify.sh finds and cleans up only a zone with this comment.
+      comment: 'cdkd integ fixture throttle-wide-dag',
     });
     for (let i = 0; i < RECORD_COUNT; i++) {
       new route53.ARecord(this, `WideRecord${i}`, {

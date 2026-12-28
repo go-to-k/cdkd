@@ -4,7 +4,10 @@ import { isThrottleRefusal } from '../../../deployment/retryable-errors.js';
 const REFUSAL_RETRIES = 3;
 const FIRST_DELAY_MS = 5_000;
 const THROTTLE_MAX_DELAY_MS = 20_000;
-/** AWS accepts only a few writes a second for some types, so a wide stack waits its turn. */
+/**
+ * AWS accepts only a few writes a second for some types, so a wide stack waits its turn. Counts
+ * the waits, not the attempts: a delete that ran long before its throttle keeps its retries.
+ */
 export const THROTTLED_DELETE_BUDGET_MS = 600_000;
 const INTERRUPT_POLL_MS = 500;
 
@@ -31,21 +34,23 @@ export function deleteRetryBudget(options: {
   const { retries, interrupted, random = Math.random } = options;
   let refusals = 0;
   let throttles = 0;
-  let throttledSinceMs: number | undefined;
+  let throttleWaitMs = 0;
+  let waitedOnThrottle = false;
 
-  const verdictFor = (error: unknown): DeleteAttemptVerdict => {
+  const verdictFor = (error: unknown, afterInterrupt: boolean): DeleteAttemptVerdict => {
     const throttled = isThrottleRefusal(error);
+    waitedOnThrottle = throttled;
     const now = Date.now();
     let delayMs: number;
     let spent: boolean;
     if (throttled) {
-      throttledSinceMs ??= now;
       const ceiling = Math.min(FIRST_DELAY_MS * 2 ** throttles++, THROTTLE_MAX_DELAY_MS);
       delayMs = Math.round(ceiling / 2 + (random() * ceiling) / 2);
-      spent = now + delayMs - throttledSinceMs > THROTTLED_DELETE_BUDGET_MS || interrupted();
+      throttleWaitMs += delayMs;
+      spent = throttleWaitMs > THROTTLED_DELETE_BUDGET_MS || interrupted();
     } else {
       delayMs = FIRST_DELAY_MS * 2 ** refusals;
-      spent = refusals++ >= REFUSAL_RETRIES;
+      spent = refusals++ >= REFUSAL_RETRIES || afterInterrupt;
     }
     const outOfTime = retries && !spent && !deadlineAllowsRetryAfter(delayMs);
     return {
@@ -60,8 +65,10 @@ export function deleteRetryBudget(options: {
   return {
     nextAttempt: () => {
       let verdict: DeleteAttemptVerdict | undefined;
+      // Ctrl-C during a throttled wait leaves only the attempt owed to a compensation.
+      const afterInterrupt = waitedOnThrottle && interrupted();
       return {
-        judge: (error) => (verdict ??= verdictFor(error)),
+        judge: (error) => (verdict ??= verdictFor(error, afterInterrupt)),
         asked: () => verdict !== undefined,
       };
     },

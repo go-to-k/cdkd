@@ -248,6 +248,8 @@ export async function deleteStackResource(
   deleteProgress.inFlight.add(logicalId);
   renderer.addTask(logicalId, baseLabel);
   const resourceStartedAt = Date.now();
+  // A throttled delete was refused: it is neither already gone nor still running in AWS.
+  let endedThrottled = false;
   const childSlot: NestedChildUnaddressedSlot = {};
   const noteHeldChild = (target: string): void => {
     if (childSlot.last?.holdsBlocked === true) {
@@ -444,10 +446,11 @@ export async function deleteStackResource(
             const owed = sent.asked() && ctx.removeProtection === true;
             const verdict = sent.judge(retryError);
             if (verdict.final) {
-              // Mark not-gone: neither a throttle nor a deadline stop may read as "already
-              // deleted", whatever the message names.
-              if (verdict.outOfTime || verdict.throttled) lastDeleteError = markNotGone(retryError);
+              endedThrottled = verdict.throttled;
               if (verdict.outOfTime) {
+                // Mark not-gone: a deadline stop must never read as "already deleted", whatever
+                // the message names.
+                lastDeleteError = markNotGone(retryError);
                 logger.warn(
                   safeMsg`  ${logicalId}: not retrying its delete - the next attempt would start after its --resource-timeout`
                 );
@@ -464,7 +467,8 @@ export async function deleteStackResource(
               await sleepUntil(verdict.endMs);
             }
             if (!owed && (enclosingDeadlineExpired() || (stopsOnInterrupt && lock.interrupted))) {
-              lastDeleteError = markNotGone(retryError);
+              if (enclosingDeadlineExpired()) lastDeleteError = markNotGone(retryError);
+              endedThrottled = verdict.throttled;
               break;
             }
           }
@@ -595,7 +599,7 @@ export async function deleteStackResource(
     const msg = describeAwsFailure(error).detail;
     // Typed checks precede the NotFound message match: messages embed user-chosen names that can
     // contain any needle.
-    if (isAlreadyDeletedFailure(error, msg, [logicalId, resource.physicalId])) {
+    if (!endedThrottled && isAlreadyDeletedFailure(error, msg, [logicalId, resource.physicalId])) {
       logger.debug(`  ${displaySafe(logicalId)} already deleted, removing from state`);
       result.deletedCount++;
       recordDestroyEvent(ctx.eventRecorder, {

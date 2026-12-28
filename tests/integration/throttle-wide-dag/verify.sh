@@ -56,6 +56,7 @@ ROLE_PREFIX="${STACK}-role-"
 TOPIC_PREFIX="${STACK}-topic-"
 ALARM_PREFIX="${STACK}-alarm-"
 ZONE_NAME="cdkd-throttle-wide-dag.integ-cdkd.net."
+ZONE_COMMENT="cdkd integ fixture throttle-wide-dag"
 
 # Match only prefix + index below ALARM_COUNT: the prefix alone can match other alarms, which
 # xargs may split on spaces.
@@ -76,11 +77,12 @@ count_alarms() {
   printf '%s\n' "${names}" | fixture_alarm_names | awk 'END { print NR }'
 }
 
-# Prints the ids of the fixture's hosted zones, one per line.
+# Prints the ids of the hosted zones this fixture made, one per line: the name alone can match
+# another zone.
 fixture_zone_ids() {
   local ids
   if ! ids=$(aws route53 list-hosted-zones-by-name --dns-name "${ZONE_NAME}" \
-    --query "HostedZones[?Name=='${ZONE_NAME}'].Id" --output text); then
+    --query "HostedZones[?Name=='${ZONE_NAME}' && Config.Comment=='${ZONE_COMMENT}'].Id" --output text); then
     echo "FAIL: list-hosted-zones-by-name failed; hosted zones undetermined" >&2
     return 1
   fi
@@ -102,7 +104,10 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
-    env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" state destroy "${STACK}" "${RECORDS_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    # One command each: `state destroy` refuses the whole list when one stack has no state.
+    for NAME in "${STACK}" "${RECORDS_STACK}"; do
+      env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" state destroy "${NAME}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    done
   fi
   for i in $(seq 0 $((ROLE_COUNT - 1))); do
     aws iam delete-role --role-name "${ROLE_PREFIX}${i}" --region "${REGION}" >/dev/null 2>&1 || true
