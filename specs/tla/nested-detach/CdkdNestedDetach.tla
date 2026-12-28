@@ -54,6 +54,8 @@
                    RetainExceptOnCreate: the nested stack delete destroys every
                    resource its child record names (under Retain the rollback
                    keeps it, which is the move again).
+                   Every row here finished its CREATE: one that did not is
+                   never moved (../unfinished-nested-create).
      DestroyCopy   `cdkd state destroy` of the copy
                    (retained-nested-child.ts#refuseInertDetachedCopy refuses
                    any copy not marked complete).
