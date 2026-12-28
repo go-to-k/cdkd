@@ -107,6 +107,8 @@ export function readoptVerdict(
   readers: NewCopyReaders | undefined,
   current: ResourceState
 ): NewCopyVerdict {
+  // A retained new copy is left untracked; the run asks its readers nothing.
+  if (rollbackRetainsNewResource(current)) return { kind: 'proceed', keptListed: false };
   const settled = readers?.settled ?? [];
   const keepListed =
     readers !== undefined &&

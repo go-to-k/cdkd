@@ -55,7 +55,10 @@ export function predictHolds(args: {
   orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
   nested: boolean;
 }): Map<RollbackPlanItem, PlannedHold> {
-  const { plan, view, listed, orphanLogicalIds, nested } = args;
+  const { plan, listed, orphanLogicalIds, nested } = args;
+  // The records as the run leaves them step by step: a restore takes the old record back, a
+  // created resource's delete drops it, and a kept copy stays.
+  const view: Record<string, ResourceState> = { ...args.view };
   const ops = plan.map((item) => item.op);
   const restored = restoredRecordsOf(ops);
   const blockers = deleteFirstBlockers(ops, args.failedOps);
@@ -151,13 +154,21 @@ export function predictHolds(args: {
             : verdict.kind;
       } else if (op.changeType === 'CREATE' && action.startsWith('delete')) {
         const verdict = createdDeleteVerdict(readers);
-        if (verdict.kind === 'held') {
-          hold = 'held';
-          kept.add(op.logicalId);
-        } else if (verdict.kind === 'in-use') hold = 'in-use';
+        if (verdict.kind !== 'proceed') hold = verdict.kind;
       }
     }
     if (hold !== undefined) out.set(item, hold);
+    // replay-completed.ts: a kept created resource and a held reversal both keep what they read.
+    if (hold === 'held') kept.add(op.logicalId);
+    if (hold === undefined || hold === 'kept-listed' || hold === 'runtime') {
+      if (op.changeType === 'CREATE' && action.startsWith('delete')) delete view[op.logicalId];
+      else if (
+        (action === 'revert' || action.startsWith('reverse-replacement')) &&
+        op.previousState !== undefined
+      ) {
+        view[op.logicalId] = op.previousState;
+      }
+    }
     if (hold === 'kept-listed' && current !== undefined) {
       const row = { logicalId: op.logicalId, supersededAt: 0, state: current };
       // replaced-survivor.ts `keptCopyIdentity`: such a copy is listed only if AWS answers.
