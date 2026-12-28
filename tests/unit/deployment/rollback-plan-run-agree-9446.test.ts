@@ -601,6 +601,38 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(shown).toMatch(/decided at run time\) X\b[^\n]*may delete/);
   });
 
+  it.each([
+    ['a held row shows no child reverts', false],
+    ['past a row decided at run time, a held row still shows its child', true],
+  ])('in a nested child, %s', async (_what, withRuntime) => {
+    const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
+    // A listed copy reads H: its delete-first reversal is held, and G, whose old record reads H, with it.
+    const heldH = op('H', 'UPDATE', 'h', { previousState: record('h0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true });
+    const gRow = {
+      logicalId: 'G', changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', physicalId: 'g-arn',
+      properties: { TemplateURL: 'y' },
+      previousState: { physicalId: 'g-arn', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', properties: { TemplateURL: 'x' }, attributes: {}, dependencies: ['H'] },
+    } as unknown as CompletedOperation;
+    const ops = withRuntime ? [gRow, heldH, runtimeR] : [gRow, heldH];
+    const childState = {
+      version: 10, stackName: 'P~C', region: 'us-east-1', outputs: {}, lastModified: 0,
+      resources: { R: record('r'), H: record('h'), G: { ...gRow.previousState!, properties: { TemplateURL: 'y' }, dependencies: ['H'] } },
+      supersededResources: [listedRow('Q', record('q-old', ['H'])), listedRow('Q2', record('q2-old', ['R']))],
+    };
+    const stacks = {
+      getState: vi.fn(async (name: string) =>
+        name === 'P~C'
+          ? { state: childState }
+          : { state: { version: 10, stackName: name, region: 'us-east-1', outputs: {}, lastModified: 0, resources: { X: record('x') } } }
+      ),
+      loadRollbackJournal: vi.fn(async (name: string) => ({
+        segments: [{ timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: name === 'P~C' ? ops : [op('X', 'CREATE', 'x')] }],
+      })),
+    };
+    const shown = (await previewNestedChildRevert(stacks as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
+    expect(/\bX\b/.test(shown)).toBe(withRuntime);
+  });
+
   it("a custom resource's revert names the id it may move off and delete, completed or failed", async () => {
     const cr = { ...op('Z', 'UPDATE', 'z', { previousState: { ...record('z', [], 'old'), resourceType: 'Custom::Z' } }), resourceType: 'Custom::Z' } as CompletedOperation;
     const shown = await plan([cr], { Z: { ...record('z'), resourceType: 'Custom::Z' } }, []);
