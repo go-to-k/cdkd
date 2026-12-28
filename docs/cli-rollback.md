@@ -141,7 +141,8 @@ In order, the command does the following:
    `decided at run time` and shows the delete it sends if it does not keep it.
    Every op after it, in older segments and in the nested stacks they revert,
    is then shown as `decided at run time` with the most it may do (a delete,
-   a re-create and a delete, or a revert), and `May be REFUSED at run time` marks where
+   a re-create and a delete, or a revert, which for a custom resource may
+   delete the id it moves off), and `May be REFUSED at run time` marks where
    the newer-resource check may stop a segment.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after

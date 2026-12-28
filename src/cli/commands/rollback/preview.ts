@@ -17,6 +17,7 @@ import {
 } from '../../../deployment/nested-child-journal.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import { isReplacementOp, orphanReaders } from '../../../deployment/rollback-executor/plan.js';
+import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
 import type {
   CompletedOperation,
   FailedOperation,
@@ -307,7 +308,10 @@ function undecidedLabel(op: CompletedOperation | FailedOperation): string {
       `retain it), depending on what an earlier row leaves`
     );
   }
-  return `${head} may revert it (or skip it), depending on what an earlier row leaves`;
+  // replay-moved-id-cleanup.ts: a custom resource's revert may move its id and delete the old one.
+  return isCustomResourceType(op.resourceType)
+    ? `${head} may revert it and delete a physical id it moves off (or skip it), depending on what an earlier row leaves`
+    : `${head} may revert it (or skip it), depending on what an earlier row leaves`;
 }
 
 /** A hold that leaves the record on the deploy's copy. */
@@ -520,6 +524,23 @@ export async function previewNestedChildRevert(
                 : holdLabel(actionLabel(item, skipFinalSnapshot, true), hold)
           }`
         );
+        // A reverted row replays its own child, as the top-level plan shows.
+        if ((thisTail || item.action === 'revert') && revertedNestedRowIds([item.op]).length > 0) {
+          lines.push(
+            ...(
+              await previewNestedChildRevert(
+                backend,
+                nestedChildStackName(childStackName, item.op.logicalId),
+                region,
+                runId,
+                skipFinalSnapshot,
+                childViews,
+                childMoves,
+                undecided || itemTail
+              )
+            ).map((line) => `    ${line}`)
+          );
+        }
       }
       applyPlanToPreview(
         childPlan.filter((item) => !keeps(held.get(item))),

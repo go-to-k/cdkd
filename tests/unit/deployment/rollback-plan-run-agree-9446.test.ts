@@ -544,6 +544,40 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(shown).toMatch(/decided at run time\) Y\b[^\n]*may delete/);
   });
 
+  it("a nested child's reverted row shows its own child's plan", async () => {
+    const gRow = {
+      logicalId: 'G', changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', physicalId: 'g-arn',
+      properties: { TemplateURL: 'y' },
+      previousState: { physicalId: 'g-arn', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', properties: { TemplateURL: 'x' }, attributes: {}, dependencies: [] },
+    } as unknown as CompletedOperation;
+    const shown = (
+      await previewNestedChildRevert(
+        byName({
+          'P~C': {
+            resources: { G: { ...gRow.previousState!, properties: { TemplateURL: 'y' } } },
+            segments: [{ timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: [gRow] }],
+          },
+          'P~C~G': {
+            resources: { X: record('x') },
+            segments: [{ timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: [op('X', 'CREATE', 'x')] }],
+          },
+        }) as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      )
+    ).join('\n');
+    expect(shown).toMatch(/- delete +X\b/);
+  });
+
+  it("a custom resource's update past a row decided at run time names the id its revert may delete", async () => {
+    const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
+    const cr = { ...op('Z', 'UPDATE', 'z', { previousState: { ...record('z', [], 'old'), resourceType: 'Custom::Z' } }), resourceType: 'Custom::Z' } as CompletedOperation;
+    const shown = await plan([[cr], [runtimeR]], { R: record('r'), Z: { ...record('z'), resourceType: 'Custom::Z' } }, [listedRow('Q', record('q-old', ['R']))]);
+    expect(shown).toMatch(/decided at run time\) Z\b[^\n]*delete a physical id it moves off/);
+  });
+
   it('with no reader both reverse and delete the new copy', async () => {
     const ops = [
       op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
