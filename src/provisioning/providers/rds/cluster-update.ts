@@ -443,7 +443,12 @@ export async function updateDBCluster(
           : undefined,
         1
       ),
-      ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
+      // AWS refuses a security group list, even an unchanged one, in a major version upgrade.
+      ...(vpcSgIds !== undefined &&
+        (!engineVersionChanged ||
+          securityGroupListChanged(vpcSgIds, previousProperties['VpcSecurityGroupIds'])) && {
+          VpcSecurityGroupIds: vpcSgIds,
+        }),
       // Send only a changed password, or the declared one on a switch to password authentication:
       // any supplied password resets credentials.
       MasterUserPassword:

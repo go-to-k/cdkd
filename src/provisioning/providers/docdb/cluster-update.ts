@@ -1,4 +1,5 @@
 import type { DocDBProvider } from '../docdb-provider.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   GLOBAL_CLUSTER_REVERT_REFUSED,
   globalClusterIdOf,
@@ -18,6 +19,7 @@ import {
   isModifyNotAvailableRefusal,
   modifyDbInstanceWhenAvailable,
 } from '../db-instance-modify-retry.js';
+import { isMajorEngineChange } from '../db-transition.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -42,6 +44,7 @@ import {
   declaredChange,
   DOCDB_CLUSTER_KEPT_ON_REMOVAL,
   DOCDB_CLUSTER_UNMEASURED_ON_REMOVAL,
+  CLUSTER_AVAILABLE_MAX_WAIT_MS,
   CLUSTER_MODIFY_UNSETTLED_KEYS,
   SETTLE_MAX_WAIT_MS,
   STORAGE_SETTLE_MAX_WAIT_MS,
@@ -120,19 +123,32 @@ export async function updateDBCluster(
     // `VpcSecurityGroupIds: []` would CLEAR all SGs, and readCurrentState emits `[]` for none:
     // don't send it.
     const vpcSgIds = properties['VpcSecurityGroupIds'] as string[] | undefined;
-    const sendVpcSgIds = vpcSgIds !== undefined && vpcSgIds.length > 0;
+    const declaresVpcSgIds = vpcSgIds !== undefined && vpcSgIds.length > 0;
 
     // A removed `Port` resets to 27017. CloudFormation keeps a removed engine version, parameter
     // group, window or VpcSecurityGroupIds, so send nothing for those.
     const portToSend = clusterPortToSend(properties, previousProperties);
     const unrecorded = (key: string): boolean =>
       properties[key] != null && previousProperties[key] == null;
+    const engineVersion = docdbEngineVersionToSend(properties, previousProperties, context);
     const live =
+      (engineVersion !== undefined && unrecorded('EngineVersion')) ||
       unrecorded('NetworkType') ||
       unrecorded('StorageType') ||
       logExportConfig?.EnableLogTypes !== undefined
         ? await this.describeDBCluster(physicalId)
         : undefined;
+    const majorUpgrade = isMajorEngineChange(
+      previousProperties['EngineVersion'] ?? live?.EngineVersion,
+      engineVersion
+    );
+    // AWS refuses a security group list, even an unchanged one, in a major version upgrade.
+    const sendVpcSgIds =
+      declaresVpcSgIds &&
+      !(
+        majorUpgrade &&
+        !securityGroupListChanged(vpcSgIds, previousProperties['VpcSecurityGroupIds'])
+      );
     const networkType = properties['NetworkType'] as string | undefined;
     const networkChange = declaredChange(
       networkType,
@@ -174,7 +190,9 @@ export async function updateDBCluster(
     // computed.
     const modifyInput: ModifyDBClusterCommandInput = {
       DBClusterIdentifier: physicalId,
-      EngineVersion: docdbEngineVersionToSend(properties, previousProperties, context),
+      EngineVersion: engineVersion,
+      // The resource type has no such property: as in CloudFormation, the new version implies it.
+      ...(majorUpgrade && { AllowMajorVersionUpgrade: true }),
       DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
       BackupRetentionPeriod:
         properties['BackupRetentionPeriod'] != null
@@ -249,6 +267,12 @@ export async function updateDBCluster(
           );
         });
       }
+      if (majorUpgrade) {
+        applied.set(
+          'EngineVersion',
+          (cluster) => cluster?.EngineVersion === engineVersion && cluster?.Status === 'available'
+        );
+      }
       if (networkChange) {
         applied.set('NetworkType', (cluster) => cluster?.NetworkType === networkType);
       }
@@ -270,7 +294,11 @@ export async function updateDBCluster(
         logicalId,
         applied,
         () => this.describeDBCluster(physicalId),
-        storageChange ? STORAGE_SETTLE_MAX_WAIT_MS : SETTLE_MAX_WAIT_MS
+        majorUpgrade
+          ? sdkWaitCapMs('AWS::DocDB::DBCluster', CLUSTER_AVAILABLE_MAX_WAIT_MS)
+          : storageChange
+            ? STORAGE_SETTLE_MAX_WAIT_MS
+            : SETTLE_MAX_WAIT_MS
       );
     }
 
@@ -292,14 +320,14 @@ export async function updateDBCluster(
     if (
       process.env['CDKD_NO_WAIT'] !== 'true' &&
       securityGroupListChanged(
-        sendVpcSgIds ? vpcSgIds : undefined,
+        declaresVpcSgIds ? vpcSgIds : undefined,
         previousProperties['VpcSecurityGroupIds']
       )
     ) {
       await this.waitForSecurityGroupsApplied(
         physicalId,
         logicalId,
-        (sendVpcSgIds ? vpcSgIds : undefined) ?? []
+        (declaresVpcSgIds ? vpcSgIds : undefined) ?? []
       );
       for (const member of described?.DBClusterMembers ?? []) {
         if (member.DBInstanceIdentifier) {

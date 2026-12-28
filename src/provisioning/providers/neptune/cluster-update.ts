@@ -1,4 +1,5 @@
 import type { NeptuneProvider } from '../neptune-provider.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   ModifyDBClusterCommand,
   DescribeDBSubnetGroupsCommand,
@@ -36,6 +37,7 @@ import {
 import {
   CLUSTER_KEPT_ON_REMOVAL,
   CLUSTER_MODIFY_KEYS,
+  CLUSTER_AVAILABLE_MAX_WAIT_MS,
   CLUSTER_UNMEASURED_ON_REMOVAL,
   DEADLINE_MARGIN_MS,
   ROLE_AVAILABLE_MAX_WAIT_MS,
@@ -86,6 +88,9 @@ export async function updateDBCluster(
     // such flag, so the new version implies it.
     const unrecorded = (key: string): boolean =>
       properties[key] != null && previousProperties[key] == null;
+    // Neptune has no downgrade, so a rollback replay sends no version (as DocumentDB and RDS).
+    const engineVersion =
+      context?.replayingState === true ? undefined : properties['EngineVersion'];
     const live =
       unrecorded('EngineVersion') ||
       unrecorded('NetworkType') ||
@@ -94,7 +99,7 @@ export async function updateDBCluster(
         : undefined;
     const majorUpgrade = isMajorEngineChange(
       previousProperties['EngineVersion'] ?? live?.EngineVersion,
-      properties['EngineVersion']
+      engineVersion
     );
     const networkType = properties['NetworkType'] as string | undefined;
     const networkChange =
@@ -112,7 +117,9 @@ export async function updateDBCluster(
     );
     const modifyInput: ModifyDBClusterCommandInput = {
       DBClusterIdentifier: physicalId,
-      EngineVersion: send('EngineVersion') as string | undefined,
+      ...(engineVersion !== undefined && {
+        EngineVersion: send('EngineVersion') as string | undefined,
+      }),
       DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
       BackupRetentionPeriod:
         properties['BackupRetentionPeriod'] != null
@@ -122,7 +129,12 @@ export async function updateDBCluster(
       PreferredMaintenanceWindow: send('PreferredMaintenanceWindow') as string | undefined,
       DBClusterParameterGroupName: properties['DBClusterParameterGroupName'] as string | undefined,
       EnableIAMDatabaseAuthentication: properties['IamAuthEnabled'] as boolean | undefined,
-      ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
+      // AWS refuses a security group list, even an unchanged one, in a major version upgrade.
+      ...(vpcSgIds !== undefined &&
+        (!majorUpgrade ||
+          securityGroupListChanged(vpcSgIds, previousProperties['VpcSecurityGroupIds'])) && {
+          VpcSecurityGroupIds: vpcSgIds,
+        }),
       Port:
         properties['DBPort'] != null
           ? Number(properties['DBPort'])
@@ -174,6 +186,18 @@ export async function updateDBCluster(
           !disabled.some((type) => live?.includes(type))
         );
       });
+    }
+
+    if (majorUpgrade && process.env['CDKD_NO_WAIT'] !== 'true') {
+      await this.waitForApplied(
+        logicalId,
+        'EngineVersion',
+        async () => {
+          const cluster = await this.describeDBCluster(physicalId);
+          return cluster?.EngineVersion === engineVersion && cluster?.Status === 'available';
+        },
+        sdkWaitCapMs('AWS::Neptune::DBCluster', CLUSTER_AVAILABLE_MAX_WAIT_MS)
+      );
     }
 
     if (networkChange && process.env['CDKD_NO_WAIT'] !== 'true') {

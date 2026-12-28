@@ -265,6 +265,12 @@ export async function updateRoute(
   ) {
     input.AuthorizerId = properties['AuthorizerId'] as string;
     changed = true;
+    // AWS refuses `AuthorizerId` without `AuthorizationType`, even an unchanged one.
+    const authorizationType =
+      properties['AuthorizationType'] ?? previousProperties['AuthorizationType'];
+    if (authorizationType != null) {
+      input.AuthorizationType = authorizationType as AuthorizationType;
+    }
   }
   // CloudFormation resets removed `AuthorizationScopes`.
   {

@@ -85,3 +85,9 @@ export function dropsManagedPassword(
     properties?.['MasterUserPassword'] !== undefined
   );
 }
+
+export function isMajorEngineChange(previous: unknown, desired: unknown): boolean {
+  if (typeof previous !== 'string' || typeof desired !== 'string') return false;
+  const major = (version: string): string => version.split('.').slice(0, 2).join('.');
+  return major(previous) !== major(desired);
+}

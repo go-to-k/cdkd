@@ -21,9 +21,10 @@ export async function waitForApplied(
   this: NeptuneProvider,
   logicalId: string,
   what: string,
-  applied: () => Promise<boolean>
+  applied: () => Promise<boolean>,
+  maxWaitMs?: number
 ): Promise<void> {
-  if (await this.pollUntilSettled(applied)) return;
+  if (await this.pollUntilSettled(applied, maxWaitMs)) return;
   this.logger.warn(
     safeMsg`${logicalId}: the new ${what} did not read back when cdkd stopped waiting; AWS accepted it, so cdkd drift may report the old value as the baseline. Once it applies, run ${cdkdRemedy('cdkd drift', '--accept')}.`
   );
@@ -31,9 +32,10 @@ export async function waitForApplied(
 
 export async function pollUntilSettled(
   this: NeptuneProvider,
-  settled: () => Promise<boolean>
+  settled: () => Promise<boolean>,
+  maxWaitMs = SETTLE_MAX_WAIT_MS
 ): Promise<boolean> {
-  const capMs = Math.min(SETTLE_MAX_WAIT_MS, enclosingDeadlineRemainingMs() - DEADLINE_MARGIN_MS);
+  const capMs = Math.min(maxWaitMs, enclosingDeadlineRemainingMs() - DEADLINE_MARGIN_MS);
   const startTime = Date.now();
   let delay = 2_000;
   for (;;) {
