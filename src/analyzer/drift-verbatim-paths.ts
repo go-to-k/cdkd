@@ -1,4 +1,4 @@
-import { nullPrototypeRecord } from '../utils/own-keys.js';
+import { hasPlainPrototype, nullPrototypeRecord } from '../utils/own-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 import { parseJsonDocument } from './drift-json-document.js';
 import {
@@ -34,6 +34,17 @@ const VERBATIM_ECHO_DRIFT_KEYS: Readonly<Record<string, readonly string[]>> = {
     'DeliveryDestinationPolicy.DeliveryDestinationPolicy',
   ],
   'AWS::OpenSearchService::Domain': ['AccessPolicies'],
+  'AWS::S3::AccessPoint': ['Policy'],
+  'AWS::S3Express::BucketPolicy': ['PolicyDocument'],
+  'AWS::S3Tables::TableBucketPolicy': ['ResourcePolicy'],
+  'AWS::S3Vectors::VectorBucketPolicy': ['Policy'],
+  'AWS::Backup::BackupVault': ['AccessPolicy'],
+  'AWS::CodeArtifact::Domain': ['PermissionsPolicyDocument'],
+  'AWS::CodeArtifact::Repository': ['PermissionsPolicyDocument'],
+  'AWS::EventSchemas::RegistryPolicy': ['Policy'],
+  'AWS::Kinesis::ResourcePolicy': ['ResourcePolicy'],
+  'AWS::VpcLattice::AuthPolicy': ['Policy'],
+  'AWS::ApiGateway::RestApi': ['Policy'],
   'AWS::DynamoDB::Table': [
     'ResourcePolicy',
     'ResourcePolicy.PolicyDocument',
@@ -104,7 +115,7 @@ export function policyFoldLeafEqual(a: string, b: string): boolean {
   return root !== null && root[1] === bare.slice(BARE_ACCOUNT_MARK.length);
 }
 
-/** Do not unwrap one-element lists in Condition values. */
+/** Do not unwrap one-element lists here: the IAM types, compared by path alone, echo them as sent. */
 function conditionValueForm(value: unknown): unknown {
   const scalar = (v: unknown): unknown =>
     typeof v === 'number' || typeof v === 'boolean' ? String(v) : v;
@@ -186,6 +197,81 @@ export function canonicalPolicyFoldForm(
     }
   }
   return NOT_A_POLICY_PATH;
+}
+
+function policyFormsEqual(a: unknown, b: unknown): boolean {
+  if (typeof a === 'string' && typeof b === 'string') return policyFoldLeafEqual(a, b);
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, i) => policyFormsEqual(item, b[i]));
+  }
+  if (!isRecord(a) || !isRecord(b)) return isDeepStrictEqual(a, b);
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every((key) => Object.hasOwn(b, key) && policyFormsEqual(a[key], b[key]))
+  );
+}
+
+function documentForm(document: Record<string, unknown>): Record<string, unknown> {
+  const statement = document['Statement'];
+  return {
+    Version: OMITTED_POLICY_VERSION,
+    ...document,
+    Statement: (Array.isArray(statement) ? statement : [statement]).map((s) =>
+      mapRecord(statementFieldForm([], s) as Record<string, unknown>, (key, member) =>
+        key === 'Condition' ? withConditionValuesUnwrapped(member) : member
+      )
+    ),
+  };
+}
+
+function withConditionValuesUnwrapped(condition: unknown): unknown {
+  if (!isRecord(condition)) return condition;
+  return mapRecord(condition, (_operator, block) =>
+    isRecord(block) ? mapRecord(block, (_key, value) => unwrapOneElementList(value)) : block
+  );
+}
+
+/** Properties holding a policy below a typed member of another name. */
+const POLICY_HOLDERS = new Set(['Replicas', 'StreamSpecification']);
+
+/**
+ * `read` with every policy document that says what `sent` says there, in the service's spelling,
+ * as `sent` spells it. The IAM types return a policy as sent, so theirs stay as read, and so does
+ * a property not named as a policy: free-form JSON may take a policy's shape.
+ */
+export function alignPolicySpellings(
+  resourceType: string,
+  sent: Record<string, unknown>,
+  read: Record<string, unknown>
+): Record<string, unknown> {
+  if (resourceType.startsWith('AWS::IAM::')) return read;
+  return mapRecord(read, (key, member) =>
+    Object.hasOwn(sent, key) && (/Polic(y|ies)/.test(key) || POLICY_HOLDERS.has(key))
+      ? alignPolicies(sent[key], member)
+      : member
+  );
+}
+
+function alignPolicies(sent: unknown, read: unknown): unknown {
+  if (Array.isArray(sent) && Array.isArray(read)) {
+    const inRegion = (region: unknown): unknown =>
+      sent.find((item) => isRecord(item) && item['Region'] === region);
+    return read.map((item: unknown, i) =>
+      isRecord(item) && item['Region'] !== undefined
+        ? alignPolicies(inRegion(item['Region']), item)
+        : sent.length === read.length
+          ? alignPolicies(sent[i], item)
+          : item
+    );
+  }
+  if (!isRecord(sent) || !isRecord(read) || !hasPlainPrototype(read)) return read;
+  if (isPolicyDocument(sent) && isPolicyDocument(read)) {
+    return policyFormsEqual(documentForm(sent), documentForm(read)) ? sent : read;
+  }
+  return mapRecord(read, (key, member) =>
+    Object.hasOwn(sent, key) ? alignPolicies(sent[key], member) : member
+  );
 }
 
 /** Policies held as JSON text, where AWS unwraps a one-element list of principals. */

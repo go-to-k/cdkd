@@ -17,6 +17,8 @@ interface RowInput {
   readonly live: Readonly<Json>;
   /** What `namedIn` read from this update's refusals. */
   readonly named: ReadonlySet<string>;
+  /** Other bags that say what the resource held or declared. Compare only. */
+  readonly onRecord: readonly Readonly<Json>[];
 }
 
 export interface CcReadModelRow {
@@ -24,7 +26,7 @@ export interface CcReadModelRow {
   readonly apply: (input: RowInput) => JsonPatchOp[];
   readonly namedIn?: (refusal: string) => string[];
   /** Whether the row acts on this update, so that it must not go out without the live model. */
-  readonly needsModel: (input: Omit<RowInput, 'live' | 'named'>) => boolean;
+  readonly needsModel: (input: Omit<RowInput, 'live' | 'named' | 'onRecord'>) => boolean;
   /** Completes "the update needs the model to ...". */
   readonly purpose: string;
 }
@@ -36,6 +38,8 @@ const reaches = (patch: readonly JsonPatchOp[], at: readonly string[]): boolean 
   patch.some((op) => isPrefix(parsePointer(op.path)!, at));
 
 const isSet = (value: unknown): boolean => value !== undefined && value !== null;
+
+const isEmptyList = (value: unknown): boolean => Array.isArray(value) && value.length === 0;
 
 /**
  * A value AWS derived from `driver` is left out when `driver` changes, so AWS derives it again; a
@@ -129,6 +133,84 @@ function routeTargetAlias(): CcReadModelRow['apply'] {
   };
 }
 
+/**
+ * AWS refuses an update whose `key` lacks a member the read model shows. A declared member the
+ * template drops stays refused, as in CloudFormation, unless AWS already holds its default.
+ */
+function withHeldMembers(
+  key: string,
+  defaults: Readonly<Record<string, readonly unknown[]>>
+): Pick<CcReadModelRow, 'needsModel' | 'apply'> {
+  return {
+    needsModel: ({ patch }) => touches(patch, key),
+    apply: ({ patch, desired, previous, live }) => {
+      const held = live[key];
+      const sent = appliedModel({ ...live }, patch)?.[key];
+      const declared = desired[key];
+      if (!touches(patch, key) || !isPlainObject(held) || !isPlainObject(sent)) return [...patch];
+      if (!isPlainObject(declared)) return [...patch];
+      const before = isPlainObject(previous[key]) ? previous[key] : {};
+      const carried = Object.keys(held).filter(
+        (name) =>
+          !isSet(sent[name]) &&
+          !isSet(declared[name]) &&
+          isSet(held[name]) &&
+          (!isSet(before[name]) ||
+            isEmptyList(held[name]) ||
+            (defaults[name] ?? []).some((value) => isDeepStrictEqual(value, held[name])))
+      );
+      if (carried.length === 0) return [...patch];
+      const paths = new Set(carried.map((name) => toPointer([key, name])));
+      return [
+        ...patch.filter((op) => !paths.has(op.path)),
+        ...(patch.some((op) => op.path === toPointer([key]))
+          ? carried.map((name): JsonPatchOp => ({
+              op: 'add',
+              path: toPointer([key, name]),
+              value: structuredClone(held[name]),
+            }))
+          : []),
+      ];
+    },
+  };
+}
+
+/**
+ * A cluster without a public endpoint reads back an empty CIDR list. Once the endpoint is on, EKS
+ * refuses that list as well as a request without it, so EKS's own default is sent. Never where a
+ * record holds a narrower list: the refusal then tells the user to declare one.
+ */
+const withOpenedEndpointCidrs =
+  (apply: CcReadModelRow['apply']): CcReadModelRow['apply'] =>
+  (input) => {
+    const out = apply(input);
+    const at = ['ResourcesVpcConfig', 'PublicAccessCidrs'];
+    const sent = appliedModel({ ...input.live }, out)?.[at[0]!];
+    if (!touches(out, at[0]!) || !isPlainObject(sent) || sent['EndpointPublicAccess'] !== true) {
+      return out;
+    }
+    const opened = ['0.0.0.0/0'];
+    const narrowed = [input.previous, ...input.onRecord].some((bag) => {
+      const held = valueAtIndexed(bag, at);
+      return isSet(held) && !isEmptyList(held) && !isDeepStrictEqual(held, opened);
+    });
+    const undeclared = !isSet(valueAtIndexed(input.desired, at));
+    return isEmptyList(sent['PublicAccessCidrs']) && undeclared && !narrowed
+      ? [
+          ...out.filter((op) => op.path !== toPointer(at)),
+          { op: 'add', path: toPointer(at), value: opened },
+        ]
+      : out;
+  };
+
+const eksVpcConfig = withHeldMembers('ResourcesVpcConfig', {
+  ControlPlaneEgressMode: ['AWS_MANAGED'],
+  EndpointPrivateAccess: [false],
+  EndpointPublicAccess: [true],
+  PublicAccessCidrs: [['0.0.0.0/0']],
+  SecurityGroupIds: [[]],
+});
+
 /** The read model lists what AWS assigned for a count, and the handler takes the list over the count. */
 function withoutAssignedLists(
   lists: Readonly<Record<string, string>>
@@ -198,6 +280,16 @@ export const CC_READ_MODEL_ROWS: ReadonlyMap<string, CcReadModelRow> = new Map<
     },
   ],
   [
+    'AWS::EKS::Cluster',
+    {
+      evidence:
+        'EndpointPrivateAccess false to true with only the declared members: "The new template must include all the properties specified in the previous template, property "PublicAccessCidrs" missing"; with the read-back SecurityGroupIds [] and PublicAccessCidrs the update is accepted; with a read-back PublicAccessCidrs [] and the public endpoint turned on: "The publicAccessCidrs list should not be empty"',
+      purpose: 'keep the ResourcesVpcConfig members the template does not declare',
+      needsModel: eksVpcConfig.needsModel,
+      apply: withOpenedEndpointCidrs(eksVpcConfig.apply),
+    },
+  ],
+  [
     'AWS::EKS::Nodegroup',
     {
       evidence:
@@ -263,10 +355,11 @@ export function withCcReadModelRow(
   desired: Readonly<Json>,
   previous: Readonly<Json>,
   live: Json | undefined,
-  named: ReadonlySet<string>
+  named: ReadonlySet<string>,
+  onRecord: readonly Readonly<Json>[] = []
 ): JsonPatchOp[] {
   const row = CC_READ_MODEL_ROWS.get(resourceType);
   if (row === undefined || live === undefined || patch.length === 0) return [...patch];
   if (patch.some((op) => parsePointer(op.path) === undefined)) return [...patch];
-  return row.apply({ patch, desired, previous, live, named });
+  return row.apply({ patch, desired, previous, live, named, onRecord });
 }

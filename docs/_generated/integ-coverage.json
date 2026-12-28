@@ -5435,6 +5435,7 @@
         "held-key-rename",
         "import-attribute-readback-final",
         "import-attribute-readback-network",
+        "import-migrate-cfn-drift",
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
@@ -5804,6 +5805,9 @@
           "l1"
         ],
         "import-attribute-readback-network": [
+          "l1"
+        ],
+        "import-migrate-cfn-drift": [
           "l1"
         ],
         "import-migrate-vpc": [
@@ -6737,6 +6741,7 @@
         "held-key-rename",
         "import-attribute-readback-final",
         "import-attribute-readback-network",
+        "import-migrate-cfn-drift",
         "import-migrate-vpc",
         "infra-security",
         "inline-parent-move",
@@ -7185,6 +7190,9 @@
           "l1"
         ],
         "import-attribute-readback-network": [
+          "l1"
+        ],
+        "import-migrate-cfn-drift": [
           "l1"
         ],
         "import-migrate-vpc": [
@@ -8651,6 +8659,7 @@
           "literal"
         ],
         "efs-standalone": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -9040,6 +9049,7 @@
         "elbv2-same-name-replacement",
         "generated-name-lifecycle",
         "import-attribute-readback-network",
+        "import-migrate-cfn-drift",
         "local-aws-emulator",
         "local-engine-role-identity",
         "local-run-task-wait",
@@ -9082,6 +9092,10 @@
         ],
         "import-attribute-readback-network": [
           "l1"
+        ],
+        "import-migrate-cfn-drift": [
+          "l1",
+          "literal"
         ],
         "local-aws-emulator": [
           "l1",
@@ -11502,6 +11516,7 @@
         "eventsourcemapping-race",
         "fifo-sqs-event-source",
         "import-attribute-readback",
+        "import-migrate-cfn-drift",
         "lambda-esm-documentdb",
         "lambda-esm-self-managed-kafka",
         "lambda-esm-vpc-destroy",
@@ -11532,6 +11547,9 @@
         ],
         "import-attribute-readback": [
           "l1"
+        ],
+        "import-migrate-cfn-drift": [
+          "literal"
         ],
         "lambda-esm-documentdb": [
           "l1",
@@ -11636,6 +11654,7 @@
         "import-attribute-readback-misc",
         "import-deployed-parameter-secret",
         "import-lambda-url-attributes",
+        "import-migrate-cfn-drift",
         "kinesis-esm-filter",
         "lambda",
         "lambda-accelerator-config",
@@ -12014,6 +12033,9 @@
           "l1"
         ],
         "import-lambda-url-attributes": [
+          "l2"
+        ],
+        "import-migrate-cfn-drift": [
           "l2"
         ],
         "kinesis-esm-filter": [
