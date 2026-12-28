@@ -662,6 +662,7 @@ rollback-replay-cc-generated-name	2026-12-23T20:15:04Z	PASS	171	verify.sh	PR 889
 rollback-replay-effective-props	2026-12-24T06:37:30Z	PASS	280	verify.sh	#9068: rc ok, orph clean
 rollback-same-id-recreate	2026-12-24T19:24:44Z	PASS	205	verify.sh	#9195: rc ok, orph clean
 rollback-skip-delete-first	2026-12-23T20:31:44Z	PASS	335	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
+rollback-split-inline-policy-failed-reader	2026-12-28T05:35:32Z	PASS	397	verify.sh	rc ok, orph clean
 rollback-sqs-cooldown	2026-12-23T20:35:37Z	PASS	176	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-stacked-renames	2026-12-23T20:39:45Z	PASS	190	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-type-change-same-id	2026-12-23T20:42:20Z	PASS	106	verify.sh	PR 8892 at 547d562112: rc ok, orph clean

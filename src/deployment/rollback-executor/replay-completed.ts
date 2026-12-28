@@ -64,6 +64,7 @@ import {
   revertReferences,
 } from './plan.js';
 import { isReplacementOp } from './plan/classify.js';
+import { warnReaderOfDeletedCopy } from './delete-first-readers.js';
 import { recordRollbackSkip, safe, shownLogicalId } from './messages.js';
 import {
   forwardRevisionValues,
@@ -826,7 +827,16 @@ export async function replayRollbackUnbound(
         'the rollback was interrupted',
         newCopyReaders(op, true).credentialHold?.()
       );
-    } else await pending.finish();
+    } else {
+      await pending.finish();
+      // A reader the interrupt left unrun still names the copy no entry could keep.
+      for (const id of [...pendingOps].sort()) {
+        if (stateResources[id]?.dependencies?.includes(op.logicalId) !== true) continue;
+        if (warnReaderOfDeletedCopy(id, stateResources, ctx.logger, ctx, stackName)) {
+          result.warnings++;
+        }
+      }
+    }
   }
   pendingNewDeletes.clear();
 
