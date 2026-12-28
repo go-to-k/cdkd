@@ -288,10 +288,10 @@ export class ObservedCapture {
       entries.map(async ([logicalId, task], i) => {
         const again = this.rereads.get(task);
         const { prior, journaled } = earlierOf(logicalId, task);
-        // A refresh did not know this baseline when it read.
+        // The read itself did not know a baseline only the journal holds.
         const missIfIncomplete = async (): Promise<void> => {
           const read = resolved[i];
-          const earlier = prior === undefined ? journaled?.record : undefined;
+          const earlier = prior?.observedProperties === undefined ? journaled?.record : undefined;
           if (again === undefined || read === undefined || earlier === undefined) return;
           const target = stateResources[logicalId];
           const missing = await keysMissingFromIncompleteRead(earlier.resourceType, read, {

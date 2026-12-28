@@ -273,15 +273,23 @@ if [ "$(cluster_status)" != "available" ]; then
 fi
 aws elasticache increase-replica-count --replication-group-id "${CLUSTER_RG_ID}" --new-replica-count 2 \
   --apply-immediately --region "${REGION}" >/dev/null
-for _ in $(seq 1 30); do
-  [ "$(cluster_status)" = "modifying" ] && break
+# Cloud Control can lag the status.
+lacks_description() { jq -e 'type == "array" and (index("ReplicationGroupDescription") | not)' <<<"${MODIFYING_MODEL}" >/dev/null; }
+MODIFYING_MODEL=""
+for _ in $(seq 1 60); do
+  if [ "$(cluster_status)" = "modifying" ]; then
+    if ! MODIFYING_MODEL="$(aws cloudcontrol get-resource --type-name AWS::ElastiCache::ReplicationGroup --identifier "${CLUSTER_RG_ID}" \
+      --region "${REGION}" --query 'ResourceDescription.Properties' --output text | jq -c 'keys')"; then
+      echo "FAIL: #9606 premise: Cloud Control could not read ${CLUSTER_RG_ID} while it is modifying" >&2
+      exit 1
+    fi
+    lacks_description && break
+  fi
   sleep 2
 done
-MODIFYING_MODEL="$(aws cloudcontrol get-resource --type-name AWS::ElastiCache::ReplicationGroup --identifier "${CLUSTER_RG_ID}" \
-  --region "${REGION}" --query 'ResourceDescription.Properties' --output text | jq -c 'keys')"
 echo "    Cloud Control returns ${MODIFYING_MODEL} while modifying"
-if ! jq -e 'type == "array" and (index("ReplicationGroupDescription") | not)' <<<"${MODIFYING_MODEL}" >/dev/null; then
-  echo "FAIL: #9606 premise: the read of ${CLUSTER_RG_ID} while modifying is not one without ReplicationGroupDescription" >&2
+if ! lacks_description; then
+  echo "FAIL: #9606 premise: no read of ${CLUSTER_RG_ID} while modifying lacked ReplicationGroupDescription" >&2
   exit 1
 fi
 set +e

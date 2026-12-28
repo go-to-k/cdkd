@@ -246,8 +246,12 @@ if [ "${rc}" -ne 0 ]; then
   exit 1
 fi
 pl_settle "10.10.0.0/16 10.20.0.0/16" || exit 1
-# EC2 does not always answer in another order, so record the reverse of the live one.
-PL_LIVE="$(pl_cidrs)" || exit 1
+# AWS does not always answer in another order, so record the reverse of what drift will read.
+if ! PL_LIVE="$(aws cloudcontrol get-resource --type-name AWS::EC2::PrefixList --identifier "${PL_ID}" \
+  --region "${REGION}" --query 'ResourceDescription.Properties' --output text | jq -r '[.Entries[].Cidr] | join(" ")')"; then
+  echo "[verify] FAIL: premise (#9607): Cloud Control did not return the entries of ${PL_ID}"
+  exit 1
+fi
 PL_STATE="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - --region "${REGION}" --only-show-errors)"
 jq --arg id "${PL_ID}" --arg live "${PL_LIVE}" '
   (.resources[] | select(.physicalId == $id) | .observedProperties.Entries)

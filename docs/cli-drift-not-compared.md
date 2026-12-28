@@ -99,12 +99,11 @@ identifier after that, waiting does not help and `cdkd state refresh-observed`
 fails too: check in AWS whether the named properties were emptied outside cdkd.
 
 If an earlier version of cdkd recorded such an answer as the baseline (a deploy
-or `--accept` during the modification), drift reports most properties of the
-resource as added. Once the resource is available, first compare the values
-drift lists with your template: for this resource, `cdkd state refresh-observed`
-takes a template property that was changed outside cdkd as AWS holds it, and
-drift no longer reports that change. Then run `cdkd state refresh-observed`,
-which replaces the baseline.
+or `--accept` during the modification), drift does not see a change to a
+property your template sets. It may list properties the template does not set as
+added, or report no drift at all. Once the resource is available, compare the
+template's values with AWS yourself, because the next step takes what AWS holds.
+Then run `cdkd state refresh-observed`, which replaces the baseline.
 
 ### `readAborted`: cdkd stopped reading the stack
 

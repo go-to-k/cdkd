@@ -68,6 +68,7 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 }));
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import { IncompleteReadError } from '../../../src/types/resource.js';
 
 const base = { ReplicationGroupId: 'rg-1', ReplicationGroupDescription: 'd', Port: 6379 };
@@ -182,5 +183,31 @@ describe('a type no provider reads (go-to-k/cdkd#9606)', () => {
       Object.assign(provider, { readCurrentState });
     }
     expect(fallback.readCurrentState.mock.calls[0]?.[4]).toEqual({ driftBaseline: base });
+  });
+});
+
+describe('a revert of a record with an unsettled property (go-to-k/cdkd#9606)', () => {
+  it.each([
+    ['a partial answer', 0, { ReplicationGroupId: 'rg-1', SnapshotRetentionLimit: 5 }],
+    ['a whole answer', 1, { ...base, SnapshotRetentionLimit: 5 }],
+  ])('%s to its own read sends %i', async (_name, sends, answer) => {
+    Object.setPrototypeOf(provider, CloudControlProvider.prototype);
+    const now = state();
+    const held = now.state.resources['M']!;
+    held.properties['SnapshotRetentionLimit'] = 1;
+    held.observedProperties!['SnapshotRetentionLimit'] = 1;
+    held.unsettledProperties = ['SnapshotRetentionLimit'];
+    mockGetState.mockReset().mockResolvedValue(now);
+    // Only the comparison hands a read context.
+    provider.readCurrentState.mockImplementation(async (...args: unknown[]) =>
+      args[4] === undefined ? answer : { ...base, SnapshotRetentionLimit: 5 }
+    );
+    provider.update.mockResolvedValue({ physicalId: 'rg-1', wasReplaced: false });
+    try {
+      await runDrift(['--revert', '--yes']);
+    } finally {
+      Object.setPrototypeOf(provider, Object.prototype);
+    }
+    expect(provider.update).toHaveBeenCalledTimes(sends);
   });
 });

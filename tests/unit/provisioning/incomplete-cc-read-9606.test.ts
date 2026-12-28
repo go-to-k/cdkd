@@ -167,6 +167,7 @@ describe('CloudControlProvider.readCurrentState', () => {
     ['drift of a baseline the SDK route read', recorded({ provisionedBy: 'sdk', observedProperties: FULL }), false],
     ['the capture after an update', afterUpdate('cc-api', 'cc-api'), true],
     ['the capture after an update that changed the route', afterUpdate('sdk', 'cc-api'), false],
+    ['the capture after an update that left Cloud Control', afterUpdate('cc-api', 'sdk'), false],
   ])('%s: a partial answer', async (_name, context, refused) => {
     const partial = { ...ID_ONLY, Port: 6379 };
     answer(partial);
