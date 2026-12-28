@@ -385,7 +385,9 @@ export async function rollbackFailedDeploy(
     currentState,
     rollbackOrphans
   );
-  if (!keptKeysRecorded) {
+  // Clean or not, an older segment's re-run reads what this one left live only from the journal.
+  const readsUnsaved = rollbackSteps?.readsUnsaved?.() === true;
+  if (!keptKeysRecorded || readsUnsaved) {
     engine.logger.warn(
       'State was not saved after the rollback; it still records the deploy before the rollback. ' +
         (autoRollbackJournaled
@@ -416,7 +418,8 @@ export async function rollbackFailedDeploy(
           initialDeploy,
           rollbackRevisionMoves,
           ownRunMarked,
-          rollbackRegeneratedSecrets
+          rollbackRegeneratedSecrets,
+          rollbackSteps?.savedReads?.()
         )
       );
     }
@@ -447,7 +450,8 @@ export async function rollbackFailedDeploy(
             initialDeploy,
             rollbackRevisionMoves,
             ownRunMarked,
-            rollbackRegeneratedSecrets
+            rollbackRegeneratedSecrets,
+            rollbackSteps?.savedReads?.()
           )
         );
       }

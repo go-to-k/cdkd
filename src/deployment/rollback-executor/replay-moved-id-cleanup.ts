@@ -25,8 +25,10 @@ import { convertDeleteBag } from '../scalar-coerce.js';
 import { safe, shownLogicalId, throwIfDeleteSkipped } from './messages.js';
 import { deleteWithRollbackRetry } from './replay-retry.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
-import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
+import type { FailedOperation, RollbackExecutorContext, RollbackReplayResult } from './types.js';
+import { mergedLeftLiveReads, type LeftLiveRead } from '../../types/rollback-journal.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+import { isCustomResourceType } from '../../provisioning/custom-resource-secure-references.js';
 
 interface MovedIdCleanup {
   readonly logicalId: string;
@@ -38,8 +40,21 @@ interface MovedIdCleanup {
   readonly mask: MaskerFn;
 }
 
-/** Records the replay dropped from state while their resource stays live in AWS. */
-export type LeftLiveReaders = Array<{ readonly logicalId: string; readonly record: ResourceState }>;
+/** A record the replay dropped from state while its resource stays live in AWS. */
+export interface LeftLiveReader {
+  readonly logicalId: string;
+  readonly record: ResourceState;
+  /**
+   * A failed op's attempt AWS may hold: `record.properties` keeps only what it sent unlike its
+   * previous record, whose dependencies say nothing of it. Never settled by a revert: it keeps the
+   * id for the run, a needless keep costing a warning and the next deploy's delete.
+   */
+  readonly attempt?: true;
+  /** From the journal's `leftLiveReads`: an earlier, stopped pass of the rollback noted it. */
+  readonly saved?: true;
+}
+
+export type LeftLiveReaders = LeftLiveReader[];
 
 export interface MovedIdCleanupQueue {
   readonly pending: MovedIdCleanup[];
@@ -71,6 +86,12 @@ export function newMovedIdCleanupQueue(hooks: {
 // Keyed by the run's superseded host: an older segment's cleanup must see what a newer one left.
 const leftLiveByHost = new WeakMap<object, LeftLiveReaders>();
 
+export function leftLiveReadersOf(host: object): LeftLiveReaders {
+  let leftLive = leftLiveByHost.get(host);
+  if (leftLive === undefined) leftLiveByHost.set(host, (leftLive = []));
+  return leftLive;
+}
+
 /**
  * One queue per segment: an id a --revert-failed update moved off is deleted only after completed
  * ops revert too.
@@ -82,7 +103,17 @@ export function segmentCleanupOptions(
    * Settled entries must leave `base` too, or the save carries them and the next deploy re-sends
    * Delete.
    */
-  base?: Pick<StackState, 'supersededResources'>
+  base?: Pick<StackState, 'supersededResources'>,
+  /** The segment about to replay: its failed ops' attempts, and the reads saved on it. */
+  segment?: {
+    readonly failedOperations?: readonly FailedOperation[] | undefined;
+    readonly leftLiveReads?: readonly LeftLiveRead[] | undefined;
+    /**
+     * The automatic rollback's live view: a write accepted or marked after the ops were stamped,
+     * or an update call it abandoned that may still write.
+     */
+    readonly mayHold?: ((logicalId: string) => boolean) | undefined;
+  }
 ): {
   onSuperseded: (entry: SupersededResourceRecord) => void;
   onSupersededSettled: (entry: SupersededResourceRecord) => boolean;
@@ -91,8 +122,13 @@ export function segmentCleanupOptions(
   leftLiveReaders: LeftLiveReaders;
   movedIdCleanups?: MovedIdCleanupQueue;
 } {
-  let leftLiveReaders = leftLiveByHost.get(host);
-  if (leftLiveReaders === undefined) leftLiveByHost.set(host, (leftLiveReaders = []));
+  const leftLiveReaders = leftLiveReadersOf(host);
+  noteLeftLive(leftLiveReaders, [
+    ...(segment?.failedOperations ?? []).flatMap(
+      (op) => attemptReader(op, segment?.mayHold?.(op.logicalId) === true) ?? []
+    ),
+    ...savedReaders(segment?.leftLiveReads),
+  ]);
   const lists = base === undefined ? [host] : [host, base];
   const listedCopies = (): SupersededResourceRecord[] => [
     ...new Set(lists.flatMap((list) => supersededResourcesOf(list))),
@@ -132,11 +168,146 @@ function stringLeaves(value: unknown): string[] {
 }
 
 // Any containment keeps the id: a needless keep costs a warning, a wrong delete a resource.
-function readsMovedId(record: unknown, logicalId: string, needles: readonly string[]): boolean {
+function readsMovedId(
+  record: unknown,
+  logicalId: string,
+  needles: readonly string[],
+  anyDependency: boolean
+): boolean {
   if (typeof record !== 'object' || record === null) return false;
   const { dependencies, properties } = record as Partial<ResourceState>;
-  if (!Array.isArray(dependencies) || !dependencies.includes(logicalId)) return false;
+  const depends = Array.isArray(dependencies) && dependencies.includes(logicalId);
+  if (!depends && !anyDependency) return false;
   return stringLeaves(properties).some((leaf) => needles.some((needle) => leaf.includes(needle)));
+}
+
+/** Adds, in place, each reader not noted yet: every queue of the run shares the array. */
+export function noteLeftLive(leftLive: LeftLiveReaders, readers: readonly LeftLiveReader[]): void {
+  const key = (r: LeftLiveReader): string =>
+    JSON.stringify([r.logicalId, r.attempt ?? null, r.record]);
+  const seen = new Set(leftLive.map(key));
+  for (const reader of readers) {
+    if (seen.has(key(reader))) continue;
+    seen.add(key(reader));
+    leftLive.push(reader);
+  }
+}
+
+type AttemptSource = Pick<
+  FailedOperation,
+  | 'logicalId'
+  | 'changeType'
+  | 'resourceType'
+  | 'physicalId'
+  | 'attemptedProperties'
+  | 'previousState'
+  | 'acceptedWrite'
+  | 'ownUpdateMarked'
+  | 'pendingCloudControlRequest'
+>;
+
+/**
+ * What a failed CREATE, or an UPDATE AWS may have taken (the automatic rollback's own test: a write
+ * accepted or marked, a Cloud Control request left running), may have left in AWS: the leaves it
+ * sent unlike its previous record.
+ */
+export function attemptReader(op: AttemptSource, heldByRun = false): LeftLiveReader | undefined {
+  const attempted = op.attemptedProperties;
+  if (op.changeType === 'DELETE' || typeof attempted !== 'object' || attempted === null) {
+    return undefined;
+  }
+  const mayHold =
+    op.changeType === 'CREATE' ||
+    heldByRun ||
+    op.acceptedWrite === true ||
+    op.ownUpdateMarked === true ||
+    op.pendingCloudControlRequest !== undefined;
+  if (!mayHold) return undefined;
+  const before = new Map(
+    leavesByPath(op.changeType === 'UPDATE' ? op.previousState?.properties : undefined)
+  );
+  const sent = leavesByPath(attempted).filter(([path, value]) => before.get(path) !== value);
+  if (sent.length === 0) return undefined;
+  return {
+    logicalId: op.logicalId,
+    attempt: true,
+    record: {
+      physicalId: typeof op.physicalId === 'string' ? op.physicalId : '',
+      resourceType: op.resourceType,
+      properties: Object.fromEntries(sent),
+      dependencies: [],
+    },
+  };
+}
+
+/** `DeletionPolicy: Retain` leaves a failed CREATE in AWS, its record and what it sent. */
+export function noteRetainedCreate(
+  leftLive: LeftLiveReaders | undefined,
+  op: FailedOperation,
+  record: ResourceState | undefined
+): void {
+  const attempt = attemptReader(op);
+  noteLeftLive(leftLive ?? [], [
+    ...(record === undefined ? [] : [{ logicalId: op.logicalId, record }]),
+    ...(attempt === undefined ? [] : [attempt]),
+  ]);
+}
+
+/**
+ * Every read the journal's segments hold, replayed here or not: a nested child's segment its
+ * parent's earlier pass replayed and marked stays until the parent drops it.
+ */
+export function noteSavedReads(
+  host: object,
+  segments: ReadonlyArray<{ readonly leftLiveReads?: readonly LeftLiveRead[] | undefined }>
+): void {
+  noteLeftLive(
+    leftLiveReadersOf(host),
+    savedReaders(segments.flatMap((s) => s.leftLiveReads ?? []))
+  );
+}
+
+/** The reads a journal segment holds, as readers of the run. */
+export function savedReaders(reads: readonly LeftLiveRead[] | undefined): LeftLiveReader[] {
+  return (reads ?? []).flatMap((read) =>
+    read.readers.map((logicalId) => ({
+      logicalId,
+      saved: true as const,
+      record: {
+        physicalId: '',
+        resourceType: '',
+        properties: { reads: read.physicalId },
+        dependencies: [read.logicalId],
+      },
+    }))
+  );
+}
+
+/**
+ * The ids `leftLive` reads in `stateResources`, as the journal keeps them: after an interrupt, the
+ * re-run has no other note of what an earlier pass left live.
+ */
+export function leftLiveReadsOf(
+  leftLive: readonly LeftLiveReader[],
+  stateResources: Record<string, ResourceState>
+): LeftLiveRead[] {
+  const out: LeftLiveRead[] = [];
+  for (const reader of leftLive) {
+    const deps =
+      reader.attempt === undefined ? reader.record.dependencies : Object.keys(stateResources);
+    for (const id of Array.isArray(deps) ? deps : []) {
+      if (typeof id !== 'string' || id === reader.logicalId || !Object.hasOwn(stateResources, id)) {
+        continue;
+      }
+      const target = stateResources[id];
+      // Only a custom resource's revert moves its id off.
+      if (!isCustomResourceType(String(target?.resourceType))) continue;
+      if (typeof target?.physicalId !== 'string' || target.physicalId.trim() === '') continue;
+      if (movedIdReaders(id, target, {}, [], [reader]).length === 0) continue;
+      out.push({ logicalId: id, physicalId: target.physicalId, readers: [reader.logicalId] });
+    }
+  }
+  return mergedLeftLiveReads(out);
 }
 
 // An array index is a number in the path, so `['x']` and `{ 0: 'x' }` stay apart.
@@ -175,10 +346,16 @@ export function movedIdReaders(
   ].filter((needle) => typeof needle === 'string' && needle.trim() !== '');
   if (needles.length === 0) return [];
   const readers = [
-    ...Object.entries(stateResources).map(([id, record]) => ({ id, record })),
-    ...listed.map((row) => ({ id: row.logicalId, record: row.state })),
-    ...leftLive.map((left) => ({ id: left.logicalId, record: left.record })),
-  ].filter(({ id, record }) => id !== logicalId && readsMovedId(record, logicalId, needles));
+    ...Object.entries(stateResources).map(([id, record]) => ({ id, record, any: false })),
+    ...listed.map((row) => ({ id: row.logicalId, record: row.state, any: false })),
+    ...leftLive.map((left) => ({
+      id: left.logicalId,
+      record: left.record,
+      any: left.attempt !== undefined,
+    })),
+  ].filter(
+    ({ id, record, any }) => id !== logicalId && readsMovedId(record, logicalId, needles, any)
+  );
   return [...new Set(readers.map(({ id }) => id))].sort();
 }
 
@@ -360,21 +537,40 @@ export async function runMovedIdCleanups(
       await settle();
       continue;
     }
-    const readers = movedIdReaders(
-      logicalId,
-      sent,
-      stateResources,
-      queue.listedCopies?.() ?? ctx.supersededResources ?? [],
-      queue.leftLiveReaders
-    );
+    const listed = queue.listedCopies?.() ?? ctx.supersededResources ?? [];
+    const readers = movedIdReaders(logicalId, sent, stateResources, listed, queue.leftLiveReaders);
     if (readers.length > 0) {
+      const among = (keep: (r: LeftLiveReader) => boolean): string[] =>
+        movedIdReaders(logicalId, sent, stateResources, listed, queue.leftLiveReaders.filter(keep));
+      const reading = among((r) => r.attempt === undefined && r.saved === undefined);
+      const attempting = among((r) => r.attempt === true).filter((id) => !reading.includes(id));
+      const noted = readers.filter((id) => !reading.includes(id) && !attempting.includes(id));
       const named = readers.map((id) => safe(id)).join(', ');
+      const list = (ids: string[]): string => ids.map((id) => safe(id)).join(', ');
+      const why = [
+        ...(reading.length === 0
+          ? []
+          : [`${list(reading)} still ${reading.length === 1 ? 'reads' : 'read'} it`]),
+        ...(attempting.length === 0
+          ? []
+          : [
+              `the failed ${attempting.length === 1 ? 'operation' : 'operations'} of ` +
+                `${list(attempting)} may have written it into AWS, ` +
+                `whether or not the rollback reverted ${attempting.length === 1 ? 'it' : 'them'}`,
+            ]),
+        ...(noted.length === 0
+          ? []
+          : [
+              `an earlier, stopped pass of this rollback left ${list(noted)} in AWS, which may ` +
+                `still read it`,
+            ]),
+      ].join('; ');
       logger.warn(
         mask(
           `  ⚠ Rollback: the physical id ${safe(logicalId)} moved off (${shown}) is not sent a ` +
-            `Delete: ${named} still ${readers.length === 1 ? 'reads' : 'read'} it. ` +
+            `Delete: ${why}. ` +
             (superseded !== undefined
-              ? `${supersededKeptRemedy('not-sent')}.`
+              ? `${supersededKeptRemedy('not-sent')}${reading.length + noted.length === 0 ? '; no action is needed' : ''}.`
               : `It is no longer tracked by cdkd; delete what the handler made under it manually ` +
                 `once nothing reads it.`)
         )

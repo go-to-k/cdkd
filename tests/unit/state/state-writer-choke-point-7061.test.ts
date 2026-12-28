@@ -182,7 +182,7 @@ const SITES: Record<string, Site> = {
     why: 'calls the local `saveState` closure above (classified) for the marker save, the revert gate and the settle before a pop',
     count: 1,
   },
-  ['src/cli/commands/rollback/replay.ts#set#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
+  ['src/cli/commands/rollback/deferred-readers.ts#failedOpsSetter#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 2 },
   ['src/deployment/nested-child-state-saver.ts#save#built()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
   ['src/deployment/nested-child-journal.ts#recordChildTemplateDependencies#{ ...state, ...stackInstanceIdCarriedFrom(state), resources, lastModified: Date.now(), }']:
     { kind: 'carry', why: "rewrites only the loaded records' dependency lists", count: 1 },

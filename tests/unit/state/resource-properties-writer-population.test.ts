@@ -166,6 +166,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'sent',
     why: 'The re-create sent the previous record; it records what that create sent.',
   },
+  'src/deployment/rollback-executor/replay-moved-id-cleanup.ts#attemptReader': {
+    sites: 1,
+    kind: 'transient',
+    why: "A failed op's attempt as a reader the moved-id cleanup asks, never saved.",
+  },
   'src/deployment/rollback-executor/replay-failed-replaced-deleted.ts#withMovedDependencies': {
     sites: 1,
     kind: 'rename',

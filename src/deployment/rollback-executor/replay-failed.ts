@@ -92,7 +92,7 @@ import {
 import { keepLiveCcRemovals, refuseKeptPlaintextSecrets } from './replay-cc-removal-keep.js';
 import { withRefreshedObservedBaseline } from './replay-observed-refresh.js';
 import { putBackAfter, restoredObservedContext } from './replay-put-back.js';
-import { queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
+import { noteRetainedCreate, queueMovedIdCleanup } from './replay-moved-id-cleanup.js';
 import { maskRestoredNoEchoRecord, substituteMarkedNoEchoLeaves } from './replay-noecho.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { noteKnownCopy } from './revision-readers.js';
@@ -278,8 +278,7 @@ export async function replayFailedOperationsUnbound(
         }
 
         case 'orphan-failed-create-retain': {
-          // A replacement orphan's logical id holds the resource it was replacing: never orphan or
-          // drop that record.
+          // A replacement orphan's id holds what it replaced: never orphan or drop that record.
           const failedCreateRecord = failedOpOwnRecord(op, stateResources);
           const orphanProvisionedBy = effectiveProvisionedBy(failedCreateRecord, op.provisionedBy);
           createRollbackRoute = orphanProvisionedBy;
@@ -292,6 +291,7 @@ export async function replayFailedOperationsUnbound(
             op.physicalId
           );
           noteKnownCopy(options.revisionMoves, op.physicalId);
+          noteRetainedCreate(options.movedIdCleanups?.leftLiveReaders, op, failedCreateRecord);
           const orphanRecord = failedCreateRecord ?? keptKey;
           if (orphanRecord) {
             const orphaned = {
