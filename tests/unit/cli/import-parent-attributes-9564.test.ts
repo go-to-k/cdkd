@@ -88,7 +88,7 @@ describe('a Fn::GetAtt of a resource imported in this run (#9564)', () => {
     ],
     [
       'a masked attribute',
-      { resourceType: 'AWS::Kinesis::Stream', physicalId: 's', attributes: { Arn: '***' } },
+      { resourceType: 'AWS::Kinesis::Stream', physicalId: 's', attributes: { Arn: 'arn:aws:kinesis:us-east-1:***:stream/s' } },
       'Arn',
     ],
     [

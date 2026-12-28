@@ -1,6 +1,5 @@
 import { SDK_PHYSICAL_ID_CLASSES } from '../../../deployment/physical-id-classes.js';
-import { carriesSecretMask } from '../../../deployment/secret-redaction.js';
-import { isDynamicReferenceString } from '../../../deployment/secret-redaction/rules.js';
+import { recordedSecrecyOf } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 import { defineOwnKey } from '../../../utils/own-keys.js';
 import { isSecretValuedAttribute } from '../../../utils/stringify.js';
 import { getAttTarget } from './sibling-refs.js';
@@ -43,8 +42,7 @@ function attributeOf(
     return readOnlyAttribute &&
       typeof read === 'string' &&
       read !== '' &&
-      !carriesSecretMask(read) &&
-      !isDynamicReferenceString(read)
+      recordedSecrecyOf({ attributes }, { field: 'attributes', key: attribute }) === 'clear'
       ? read
       : undefined;
   }
