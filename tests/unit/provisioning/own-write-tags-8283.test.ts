@@ -140,7 +140,7 @@ describe('the removal note round trip (#8283)', () => {
     const provider = new EC2Provider();
     recordOwnWriteRemoval('AWS::EC2::VPC', 'vpc-2', 'Tags', 'stale');
     await provider.applyTagDiff('vpc-2', 'AWS::EC2::VPC', 'L', [], [tag('a')], (s) => s);
-    expect(takeOwnWriteRemovals('AWS::EC2::VPC', 'vpc-2')?.get('Tags')).toBeUndefined();
+    expect(takeOwnWriteRemovals('AWS::EC2::VPC', 'vpc-2')).toBeUndefined();
   });
 
   it('a security group re-read after a not-found error still leaves out the removed tag', async () => {

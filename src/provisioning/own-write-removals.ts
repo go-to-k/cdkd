@@ -14,15 +14,6 @@ export function recordOwnWriteRemoval(
   memberKey: string,
   identity: string
 ): void {
-  noteOwnWriteMember(resourceType, id, memberKey).add(identity);
-}
-
-/** Returns `memberKey`'s identities, noted even while there are none. */
-export function noteOwnWriteMember(
-  resourceType: string,
-  id: string,
-  memberKey: string
-): Set<string> {
   let byId = removals.get(resourceType);
   if (byId === undefined) {
     byId = new Map();
@@ -38,7 +29,7 @@ export function noteOwnWriteMember(
     entries = new Set();
     byMember.set(memberKey, entries);
   }
-  return entries;
+  entries.add(identity);
 }
 
 export function peekOwnWriteRemovals(
