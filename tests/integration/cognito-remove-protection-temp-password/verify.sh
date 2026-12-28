@@ -163,8 +163,8 @@ fi
 RDAYS="$(pool_field "${RID}" Policies.PasswordPolicy.TemporaryPasswordValidityDays)"
 RLEN="$(pool_field "${RID}" Policies.PasswordPolicy.MinimumLength)"
 RSYM="$(pool_field "${RID}" Policies.PasswordPolicy.RequireSymbols)"
-if [ "${RDAYS}" != "3" ] || [ "${RLEN}" != "12" ] || [ "${RSYM}" != "True" ]; then
-  echo "FAIL: after the rollback the pool has validity ${RDAYS} (expected 3) and length ${RLEN} (expected 12, kept), symbols ${RSYM} (expected True, kept)" >&2
+if [ "${RDAYS}" != "3" ] || [ "${RLEN}" != "8" ] || [ "${RSYM}" != "True" ]; then
+  echo "FAIL: after the rollback the pool has validity ${RDAYS} (expected 3) and length ${RLEN} (expected 8), symbols ${RSYM} (expected True)" >&2
   tail -40 "${ROLLBACK_LOG}" >&2
   exit 1
 fi
@@ -174,7 +174,7 @@ assert_gone "user pool ${RID} still exists after destroy" \
   aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${RID}"
 assert_gone "rollback stack state remains" aws s3api head-object --bucket "${STATE_BUCKET}" \
   --key "cdkd/${ROLLBACK_STACK}/${REGION}/state.json"
-echo "    OK: the rollback put the validity back and kept the password policy"
+echo "    OK: the rollback put the validity and the password policy back"
 
 echo "==> Phase 2: destroy --remove-protection with an out-of-band domain (delete refused terminally)"
 # Random rather than account-derived: the domain is publicly resolvable while it exists.
