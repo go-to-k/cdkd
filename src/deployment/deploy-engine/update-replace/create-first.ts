@@ -16,7 +16,10 @@ import {
   prepareCreateFirstFinalSnapshot,
   replaceDeleteFirstAndRecreate,
 } from '../replacement.js';
-import { applyDefaultNameForFallback } from '../../../provisioning/resource-name.js';
+import {
+  applyDefaultNameForFallback,
+  getCurrentStackInstanceId,
+} from '../../../provisioning/resource-name.js';
 import { generatedReplacementHolderAdvice, replacementNameOrigin } from '../name-collision.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import {
@@ -281,6 +284,17 @@ export async function replaceCreateFirst(
       mask: maskOldAndNew,
     });
     if (!holder.holds) {
+      // With an instance id the next generation's name is newer than any old copy.
+      const ownCopyAdvice =
+        nameChange?.generated === true && getCurrentStackInstanceId() !== undefined
+          ? undefined
+          : ownNameHolderAdvice(
+              engine.replacementRun.supersededHost,
+              stackName,
+              logicalId,
+              resourceType,
+              resolvedProps
+            );
       const flagClause =
         engine.options.replace === true
           ? ` --replace was NOT applied and nothing was deleted.`
@@ -300,19 +314,23 @@ export async function replaceCreateFirst(
                   `earlier attempt, or one made outside this stack), and deleting the ` +
                   `resource being replaced would destroy it and collide again.` +
                   flagClause +
-                  ` Remove or rename the resource holding that name if it is yours, ` +
-                  `then re-run the deploy.`
+                  (ownCopyAdvice !== undefined
+                    ? ` ${ownCopyAdvice}`
+                    : ` Remove or rename the resource holding that name if it is yours, ` +
+                      `then re-run the deploy.`)
                 : `so if another resource holds it (an orphan of an ` +
                   `earlier attempt, or one made outside this stack), deleting the ` +
                   `resource being replaced would destroy it and collide again.` +
                   flagClause +
-                  ` Remove or rename whatever holds that name if it is yours — if ` +
-                  `that is the resource being replaced itself, delete it by hand — ` +
-                  `then re-run the deploy.`) +
+                  (ownCopyAdvice !== undefined
+                    ? ` ${ownCopyAdvice}`
+                    : ` Remove or rename whatever holds that name if it is yours — if ` +
+                      `that is the resource being replaced itself, delete it by hand — ` +
+                      `then re-run the deploy.`)) +
               generatedReplacementHolderAdvice({
                 stackName,
                 logicalId,
-                change: nameChange,
+                change: ownCopyAdvice === undefined ? nameChange : undefined,
                 oldPhysicalId: currentResource.physicalId,
                 oldResourceType: currentResource.resourceType,
                 mask: maskOldAndNew,

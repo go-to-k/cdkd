@@ -522,7 +522,7 @@ depends on the stack:
 
 | Stack | Next deploy |
 | --- | --- |
-| First deployed by a cdkd with stack instance ids (state schema v13) | Creates a new resource under a new generated name, leaves the retained one alone, and warns. Adopt the retained one with `cdkd import` if you want it back. |
+| First deployed by a cdkd with stack instance ids (state schema v13) | Creates a new resource under a new generated name and leaves the retained one alone. The rollback printed the retained one's physical id; adopt it with `cdkd import` if you want it back. |
 | Recorded by an older cdkd (a legacy stack) | Takes the retained resource back under management, under its name. |
 
 On a legacy stack, the next deploy takes the resource back only when all of
