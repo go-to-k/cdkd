@@ -48,6 +48,7 @@ export const ENUM_CASE_PATHS: Readonly<Record<string, readonly (readonly string[
     ['Instances', 'TaskInstanceFleets', '*'],
   ].flatMap((fleet) => EMR_FLEET_ENUMS.map((member) => [...fleet, ...member])),
   'AWS::EMR::InstanceFleetConfig': EMR_FLEET_ENUMS,
+  'AWS::EMRServerless::Application': [['Type']],
   'AWS::SES::ConfigurationSetEventDestination': [['EventDestination', 'MatchingEventTypes', '*']],
 };
 
@@ -171,16 +172,19 @@ export type TextSpelling =
   | 'trailing-dot'
   | 'trailing-newline'
   | 'full-version'
-  | 'scalar-text';
+  | 'scalar-text'
+  | 'cost-expression';
 
 /**
  * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a `*` covers
  * the members of a map, or pairs the elements of a list by position. `full-version` is a version
- * sent by its leading numbers.
+ * sent by its leading numbers, `cost-expression` a Cost Explorer filter whose tag keys come back with
+ * their `user:` prefix.
  */
 export const TEXT_SPELLING_PATHS: Readonly<
   Record<string, readonly { readonly path: readonly string[]; readonly as: TextSpelling }[]>
 > = {
+  'AWS::CE::AnomalyMonitor': [{ path: ['MonitorSpecification'], as: 'cost-expression' }],
   'AWS::CloudFront::PublicKey': [
     { path: ['PublicKeyConfig', 'EncodedKey'], as: 'trailing-newline' },
   ],
@@ -516,7 +520,29 @@ function spelledAs(sent: string, read: string, as: TextSpelling): boolean {
       return /^\d+(\.\d+)*$/.test(sent) && read.startsWith(`${sent}.`);
     case 'scalar-text':
       return false;
+    case 'cost-expression': {
+      const own = parseJsonDocument(sent);
+      return (
+        isPlainObject(own) && sameFilledValue(asReadCostExpression(own), parseJsonDocument(read))
+      );
+    }
   }
+}
+
+/** A tag key without a prefix is a user-defined tag's, and a null member is left out. */
+function asReadCostExpression(sent: unknown): unknown {
+  if (Array.isArray(sent)) return sent.map(asReadCostExpression);
+  if (!isPlainObject(sent)) return sent;
+  const members = Object.entries(sent).filter(([, value]) => value !== null);
+  return Object.fromEntries(
+    members.map(([name, value]) => {
+      const read = asReadCostExpression(value);
+      if (name !== 'Tags' || !isPlainObject(read)) return [name, read];
+      const { Key: key } = read;
+      const bare = typeof key === 'string' && !/^(?:user|aws):/.test(key);
+      return [name, bare ? { ...read, Key: `user:${key}` } : read];
+    })
+  );
 }
 
 function alignText(

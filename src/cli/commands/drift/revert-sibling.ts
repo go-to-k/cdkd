@@ -50,10 +50,29 @@ function namesRecord(
 }
 
 function namesValue(value: unknown, needle: string, foldCase = false): boolean {
-  if (typeof value === 'string') return (foldCase ? value.toLowerCase() : value).includes(needle);
+  if (typeof value === 'string') return holdsId(foldCase ? value.toLowerCase() : value, needle);
   if (Array.isArray(value)) return value.some((v) => namesValue(v, needle, foldCase));
   if (typeof value === 'object' && value !== null) {
     return Object.values(value).some((v) => namesValue(v, needle, foldCase));
+  }
+  return false;
+}
+
+const NAME_CHARACTER = /[A-Za-z0-9_-]/;
+/** An encoded separator ends in a letter or digit, but a name can start right after it. */
+const ENDS_IN_ESCAPE = /(?:\\[bfnrtv]|\\u[0-9a-f]{4}|\\x[0-9a-f]{2}|%[0-9a-f]{2})$/i;
+
+/** Whether `id` stands on its own in `text`, not inside a longer name. */
+function holdsId(text: string, id: string): boolean {
+  for (let at = text.indexOf(id); at !== -1; at = text.indexOf(id, at + 1)) {
+    const end = at + id.length;
+    const startsApart =
+      !NAME_CHARACTER.test(id[0]!) ||
+      !NAME_CHARACTER.test(text[at - 1] ?? '') ||
+      ENDS_IN_ESCAPE.test(text.slice(Math.max(0, at - 6), at));
+    const endsApart =
+      !NAME_CHARACTER.test(id[id.length - 1]!) || !NAME_CHARACTER.test(text[end] ?? '');
+    if (startsApart && endsApart) return true;
   }
   return false;
 }
@@ -83,7 +102,7 @@ function holdsName(value: unknown, name: string): boolean {
     try {
       return holdsName(JSON.parse(value), name);
     } catch {
-      return value.includes(name);
+      return holdsId(value, name);
     }
   }
   if (Array.isArray(value)) return value.some((v) => holdsName(v, name));

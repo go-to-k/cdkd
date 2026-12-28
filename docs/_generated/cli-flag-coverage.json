@@ -4768,6 +4768,7 @@
     "--auto-rollback-configuration",
     "--auto-scaling-group-name",
     "--auto-scaling-group-names",
+    "--auto-stop-configuration",
     "--auto-terminate",
     "--auto-termination-policy",
     "--auto-verified-attributes",
