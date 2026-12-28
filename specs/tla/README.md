@@ -219,9 +219,11 @@ the model changed so that an invariant that held on main no longer does.
 | `moved-id-cleanup/M-prefix` | `ReaderCheck = FALSE` (main before #9470: only a record holding the id as its physical id keeps it) | NoReaderOnDeletedId | **violated: #9470**, pre-fix witness |
 | `moved-id-cleanup/M-left-prefix` | `LeftLive = FALSE` (a created reader the replay drops from state is not seen) | NoReaderOnDeletedId | **violated**, design witness |
 | `moved-id-cleanup/M-seg-prefix` | `AcrossSegments = FALSE` (a reader a newer segment dropped is not seen by A's segment) | NoReaderOnDeletedId | **violated**, design witness |
-| `retained-copies/R-9444` | every flag `TRUE` (main) | RetainedNamed, NoNeedlessEntry, Finishes | holds (CI) — #9444 fixed |
+| `retained-copies/R-9444` | `Later = FALSE`, every other flag `TRUE` (main) | RetainedNamed, NoNeedlessEntry, Finishes | holds (CI) — #9444 fixed |
 | `retained-copies/R-9444-prefix` | `Record = FALSE` (main before #9444: the segment pops whatever its replay left) | RetainedNamed | **violated: #9444**, pre-fix witness |
 | `retained-copies/R-9444-order-prefix` | `BeforePop = FALSE` (the copy is written after the pop, so a Ctrl-C between loses it) | RetainedNamed | **violated**, design witness |
+| `retained-copies/R-9594` | every flag `TRUE`: a later destroy or legacy re-adoption acts on its own copy's entry only (main) | RetainedNamed, NoNeedlessEntry, Finishes | holds (CI) — #9594 fixed |
+| `retained-copies/R-9594-prefix` | as R-9594 with `PerCopy = FALSE` (main before #9594: both act on every entry of the logical id) | RetainedNamed | **violated: #9594**, pre-fix witness |
 | `delete-in-flight/A`, `P` | `Kind` atomic (the provider and direct deletes) / predelete (Redshift, replication group), `Mode = "fixed"` (main) | SnapshotBehindOk, OwnRetryJoins | holds (CI) — #7933 fixed |
 | `delete-in-flight/A-prefix` | as A with `Mode = "failPrefix"` (main before #7933: every second-delete refusal failed) | OwnRetryJoins | **violated: #7933**, pre-fix witness |
 | `delete-in-flight/P-prefix` | as P with `Mode = "skipPrefix"` (main before #7933: a refused pre-delete snapshot was skipped as "likely already deleting") | SnapshotBehindOk | **violated: #7933**, pre-fix witness |

@@ -15533,7 +15533,8 @@
           "literal"
         ],
         "rollback-replacement-retain": [
-          "l1"
+          "l1",
+          "literal"
         ],
         "rollback-replay-cc-generated-name": [
           "l1"

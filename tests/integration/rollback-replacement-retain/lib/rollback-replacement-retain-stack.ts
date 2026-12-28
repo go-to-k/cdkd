@@ -7,6 +7,7 @@ import type { Construct } from 'constructs';
 /**
  * covers: AWS::SSM::Parameter
  * covers: AWS::Logs::LogGroup
+ * covers: AWS::SQS::Queue
  */
 export class RollbackReplacementRetainStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -52,6 +53,15 @@ export class RollbackReplacementRetainStack extends cdk.Stack {
     });
     retainLogGroup.cfnOptions.updateReplacePolicy = cdk.CfnDeletionPolicy.RETAIN;
 
+    // #9594: a generated name and both Retain policies, so a destroy lists the copy it keeps.
+    // FifoQueue is create-only: `fifo` replaces it.
+    const keptQueueMode = process.env['KEPT_QUEUE'];
+    const keptQueue =
+      keptQueueMode === 'standard' || keptQueueMode === 'fifo'
+        ? new sqs.CfnQueue(this, 'KeptQueue', keptQueueMode === 'fifo' ? { fifoQueue: true } : {})
+        : undefined;
+    keptQueue?.applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
+
     if (process.env['ROLLBACK_RETAIN_INTEG_FAIL'] === 'true') {
       const failing = new sqs.CfnQueue(this, 'FailQueue', {
         messageRetentionPeriod: 999999999,
@@ -60,6 +70,7 @@ export class RollbackReplacementRetainStack extends cdk.Stack {
       failing.addDependency(control);
       failing.addDependency(deletionPolicy);
       failing.addDependency(retainLogGroup);
+      if (keptQueue !== undefined) failing.addDependency(keptQueue);
     }
   }
 }

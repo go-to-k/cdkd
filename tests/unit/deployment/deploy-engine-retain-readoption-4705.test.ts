@@ -92,7 +92,7 @@ describe('a Retain removal on deploy records what it kept (CB-14a)', () => {
   }
 
   async function remove(
-    rows: Array<{ id: string; type: string; physicalId: string; policy: string; properties?: Record<string, unknown>; via?: string }>,
+    rows: Array<{ id: string; type: string; physicalId: string; policy: string; properties?: Record<string, unknown>; via?: string; masked?: boolean }>,
     /** The stack's instance id (go-to-k/cdkd#5064); absent = a legacy stack. */
     stackInstanceId?: string
   ): Promise<void> {
@@ -100,7 +100,7 @@ describe('a Retain removal on deploy records what it kept (CB-14a)', () => {
     const stateResources: Record<string, unknown> = Object.fromEntries(
       rows.map((r) => [
         r.id,
-        { physicalId: r.physicalId, resourceType: r.type, properties: r.properties ?? {}, attributes: {}, dependencies: [], deletionPolicy: r.policy, provisionedBy: r.via ?? 'sdk' },
+        { physicalId: r.physicalId, resourceType: r.type, properties: r.properties ?? {}, attributes: {}, dependencies: [], deletionPolicy: r.policy, provisionedBy: r.via ?? 'sdk', ...(r.masked && { noEchoLeaves: [] }) },
       ])
     );
     (e as unknown as { doDeploy: () => Promise<unknown> }).doDeploy = async () => {
@@ -160,6 +160,27 @@ describe('a Retain removal on deploy records what it kept (CB-14a)', () => {
       { logicalId: 'Earlier', resourceType: 'AWS::SQS::Queue', physicalId: 'q' },
       { logicalId: 'Role', resourceType: 'AWS::IAM::Role', physicalId: 'r' },
     ]);
+  });
+
+  it('records the parent of an equal-id type, so the entry of a same-id copy in another group stays (#9594)', async () => {
+    const SCHEDULE = 'AWS::Scheduler::Schedule';
+    const other = { logicalId: 'S', resourceType: SCHEDULE, physicalId: 'n', identity: { properties: { GroupName: 'a' } } };
+    stateBackend.loadRetainedRecord.mockResolvedValueOnce([other]);
+    await remove([{ id: 'S', type: SCHEDULE, physicalId: 'n', policy: 'Retain', properties: { GroupName: 'b' }, masked: true }], ID);
+    expect(saved.at(-1)).toEqual([
+      other,
+      { logicalId: 'S', resourceType: SCHEDULE, physicalId: 'n', identity: { properties: { GroupName: 'b' } } },
+    ]);
+  });
+
+  it('a record no v11+ deploy masked (no noEchoLeaves) may hold a NoEcho value in plaintext: its entry carries no identity (#9594)', async () => {
+    const INGRESS = 'AWS::EC2::SecurityGroupIngress';
+    await remove([{ id: 'I', type: INGRESS, physicalId: 'sgr-1', policy: 'Retain', properties: { CidrIp: '203.0.113.7/32' } }], ID);
+    expect(saved.at(-1)).toEqual([
+      { logicalId: 'Earlier', resourceType: 'AWS::SQS::Queue', physicalId: 'q' },
+      { logicalId: 'I', resourceType: INGRESS, physicalId: 'sgr-1' },
+    ]);
+    expect(JSON.stringify(saved)).not.toContain('203.0.113.7');
   });
 
   it('on a legacy stack, records no kept type a create cannot adopt: no record where #4705 wrote none', async () => {
