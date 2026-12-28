@@ -27,8 +27,9 @@ started: no branch exists yet and no file is held. If you want this issue, take 
 it and say so here; I will stand down."
 ```
 
-When the run ends before reaching one — or a lane never becomes RUNNABLE because
-an open PR holds the lines its fix needs (triage.md §2) — **stand it down**:
+When the run ends before reaching one — or before an open PR holding the lines a
+lane's fix needs (triage.md §2) merges, so the lane cannot rebase and merge
+(push its branch and name it) — **stand it down**:
 say it is unclaimed, carry the four classification fields, and **when the
 blocker is EXTERNAL name the query that clears it** via `--body-file` (a
 backticked query in `--body` executes) and, **while the run lives, ARM it**

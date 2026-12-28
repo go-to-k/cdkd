@@ -79,11 +79,12 @@ An open PR — a peer's or a fork's, never the standing release-please
 hunks, their neighbours and coupled code, cross-cutting files included; read
 `gh pr diff <N>` before waiting. A contributor's PR idle for weeks whose
 direction you would adopt is PROPOSED for takeover via `AskUserQuestion`, never
-left holding (#5252). Edit outside them, put new tests in new files,
-and stand down (claim.md) only when the fix needs those lines (#4516); when
-only PART of it does, ship the rest as part 1 (`Refs #<n>`), the held part once
-the holder leaves OPEN (#9354). A fix only READING a file the PR adds never
-waits: branch from its head, rebase once it merges, open the PR then (#8134).
+left holding (#5252). Edit outside them and put new tests in new files. A fix
+that NEEDS those lines still starts now: the overlap holds its merge, not its
+start — build and verify it from `origin/main`, then rebase once the holder
+leaves OPEN, re-run what the rebase stales (verify.md §8-b) and merge (#9444).
+A fix only READING a file the PR adds: branch from its head, rebase once it
+merges, open the PR then (#8134).
 The contested cross-cutting files:
 `src/deployment/{deploy-engine,intrinsic-function-resolver,retry,retryable-errors,rollback-executor}.ts` (and `src/deployment/{deploy-engine,intrinsic-resolver,retryable-errors,rollback-executor}/*.ts`),
 `src/analyzer/{dag-builder,template-parser}.ts`,
