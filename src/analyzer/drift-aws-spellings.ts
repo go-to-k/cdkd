@@ -521,11 +521,20 @@ function spelledAs(sent: string, read: string, as: TextSpelling): boolean {
     case 'scalar-text':
       return false;
     case 'cost-expression': {
-      const own = parseJsonDocument(sent);
+      const own = parseStringsOnlyJson(sent);
       return (
-        isPlainObject(own) && sameFilledValue(asReadCostExpression(own), parseJsonDocument(read))
+        isPlainObject(own) && sameFilledValue(asReadCostExpression(own), parseStringsOnlyJson(read))
       );
     }
+  }
+}
+
+/** A Cost Explorer filter holds no number, so a digit run in it is text that parsing keeps. */
+function parseStringsOnlyJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
   }
 }
 

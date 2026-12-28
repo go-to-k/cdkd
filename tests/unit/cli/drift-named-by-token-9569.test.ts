@@ -19,8 +19,8 @@ const IDS: ReadonlyArray<[string, { physicalId: string; attributes?: Record<stri
   ['the end of a URL', { physicalId: 'https://sqs.us-east-1.amazonaws.com/1/api' }, 'api'],
 ];
 const APART = ['', ' ', '"', '/', ':', '=', ',', '.', '|', '(', '\n'];
-const BEFORE_APART = [...APART, '\\n', '\\t', '\\u002F', '\\x2f', '%2F', '%3A', 'word%2f'];
-const AFTER_APART = [...APART, '\\n', '%2F', '*'];
+const BEFORE_APART = [...APART, '\\n', '\\t', '\\u002F', '\\x2f', '%2F', '%3A', 'word%2f', '%252F', '%25253a', '$252F'];
+const AFTER_APART = [...APART, '\\n', '%2F', '%252F', '*'];
 const JOINED = ['x', 'Z', '7', '-', '_'];
 
 const named = (record: (typeof IDS)[number][1], text: string, resourceType = 'AWS::Some::Thing'): boolean[] => {
@@ -66,6 +66,13 @@ describe('a record names a resource only by a whole id (#9569)', () => {
 
   it('finds a whole id after one inside a longer name', () => {
     expect(named({ physicalId: 'api' }, 'my-api-prod,api')).toEqual([true, true]);
+  });
+
+  it('takes no wildcard at the end of an ARN for a name', () => {
+    const Arn = 'arn:aws:logs:us-east-1:1:log-group:/app/x:*';
+    const group = { physicalId: '/app/x', attributes: { Arn } };
+    expect(named(group, '{"Resource":"*"}')).toEqual([false, false]);
+    expect(named(group, `{"Resource":"${Arn}"}`)).toEqual([true, true]);
   });
 
   it('folds the case of an IAM name only', () => {

@@ -23,7 +23,7 @@ import { buildRevertNewProperties } from '../../../src/cli/commands/drift.js';
  * baseline a revert can hold and every value changed outside: the revert always lands.
  */
 type Member = 'current' | 'deprecated';
-const pool = { mode: 'current' as Member, days: 7, minimum: 8, updates: 0 };
+const pool = { mode: 'current' as Member, days: 7, minimum: 8, adminOnly: false, updates: 0 };
 
 const refusal = () =>
   Object.assign(
@@ -44,12 +44,13 @@ function update(input: UpdateUserPoolCommandInput): void {
     pool.mode = 'current';
   }
   pool.days = deprecated ?? current ?? 7;
+  pool.adminOnly = input.AdminCreateUserConfig?.AllowAdminCreateUserOnly ?? false;
   pool.minimum = input.Policies?.PasswordPolicy?.MinimumLength ?? 8;
 }
 
 const read = () => ({
   Policies: { PasswordPolicy: { MinimumLength: pool.minimum, TemporaryPasswordValidityDays: pool.days } },
-  AdminCreateUserConfig: { AllowAdminCreateUserOnly: false, UnusedAccountValidityDays: pool.days },
+  AdminCreateUserConfig: { AllowAdminCreateUserOnly: pool.adminOnly, UnusedAccountValidityDays: pool.days },
 });
 
 beforeEach(() => {
@@ -86,19 +87,19 @@ const BASELINES: ReadonlyArray<[string, (days: number) => Record<string, unknown
   [
     'a snapshot of both members',
     (days) => ({
-      Policies: { PasswordPolicy: { MinimumLength: 8, TemporaryPasswordValidityDays: days } },
-      AdminCreateUserConfig: { AllowAdminCreateUserOnly: false, UnusedAccountValidityDays: days },
+      Policies: { PasswordPolicy: { MinimumLength: 12, TemporaryPasswordValidityDays: days } },
+      AdminCreateUserConfig: { AllowAdminCreateUserOnly: true, UnusedAccountValidityDays: days },
     }),
     [CURRENT, DEPRECATED],
   ],
   [
     'a template with the current member',
-    (days) => ({ Policies: { PasswordPolicy: { MinimumLength: 8, TemporaryPasswordValidityDays: days } } }),
+    (days) => ({ Policies: { PasswordPolicy: { MinimumLength: 12, TemporaryPasswordValidityDays: days } } }),
     [CURRENT],
   ],
   [
     'a template with the deprecated member',
-    (days) => ({ AdminCreateUserConfig: { AllowAdminCreateUserOnly: false, UnusedAccountValidityDays: days } }),
+    (days) => ({ AdminCreateUserConfig: { AllowAdminCreateUserOnly: true, UnusedAccountValidityDays: days } }),
     [DEPRECATED],
   ],
 ];
@@ -108,15 +109,15 @@ describe('reverting the temporary password validity of a user pool (#9568)', () 
     for (const mode of ['current', 'deprecated'] as const) {
       for (const [before, after] of [[3, 10], [10, 3], [7, 5], [5, 7]] as const) {
         it(`${label}, pool set by the ${mode} member, ${before} changed to ${after}`, async () => {
-          Object.assign(pool, { mode, days: after, minimum: 8 });
+          Object.assign(pool, { mode, days: after, minimum: 12, adminOnly: true });
           await revert(baseline(before), paths, paths.length === 1);
-          expect(pool.days).toBe(before);
+          expect(pool).toMatchObject({ days: before, minimum: 12, adminOnly: true });
           // The template of such a pool can only ever change the member it was set up with.
           expect(pool.mode).toBe(mode);
         });
       }
       it(`${label}, pool set by the ${mode} member: another change sends once`, async () => {
-        Object.assign(pool, { mode, days: 3, minimum: 12 });
+        Object.assign(pool, { mode, days: 3, minimum: 12, adminOnly: true });
         const own = baseline(3);
         const policies = { PasswordPolicy: { MinimumLength: 8, TemporaryPasswordValidityDays: 3 } };
         await revert({ ...own, Policies: policies }, ['Policies.PasswordPolicy.MinimumLength'], paths.length === 1);
@@ -124,6 +125,16 @@ describe('reverting the temporary password validity of a user pool (#9568)', () 
       });
     }
   }
+
+  it('rolls a pool back from the current member to a template with only the deprecated one', async () => {
+    Object.assign(pool, { mode: 'current', days: 10, minimum: 8, adminOnly: false });
+    const from = { Policies: { PasswordPolicy: { TemporaryPasswordValidityDays: 10 } } };
+    const to = { AdminCreateUserConfig: { UnusedAccountValidityDays: 3 } };
+    await new CognitoUserPoolProvider().update('Pool', 'us-east-1_a', 'AWS::Cognito::UserPool', to, from, {
+      replayingState: true,
+    });
+    expect(pool.days).toBe(3);
+  });
 
   it('relays any other refusal without a second try', async () => {
     Object.assign(pool, { mode: 'current', days: 10 });

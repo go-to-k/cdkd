@@ -45,12 +45,12 @@ describe('strings AWS stores in its own form', () => {
     'trailing-newline': { sent: 'KEY', read: 'KEY\n', others: ['KEY2\n', 'KEY\n\n', 'KEY '] },
     'full-version': { sent: '15', read: '15.17', others: ['16.1', '150.1', '1.5', '14'] },
     'cost-expression': {
-      sent: '{"And":[{"Tags":{"Key":"team","Values":["a"],"MatchOptions":null}},{"Tags":{"Key":"aws:x","Values":["b"]}}]}',
-      read: '{\n "And" : [ {"Tags":{"Key":"user:team","Values":["a"]}}, {"Tags":{"Key":"aws:x","Values":["b"]}} ]\n}',
+      sent: '{"And":[{"Tags":{"Key":"team","Values":["a-1e123-1234567890123456"],"MatchOptions":null}},{"Tags":{"Key":"aws:x","Values":["b"]}}]}',
+      read: '{\n "And" : [ {"Tags":{"Key":"user:team","Values":["a-1e123-1234567890123456"]}}, {"Tags":{"Key":"aws:x","Values":["b"]}} ]\n}',
       others: [
-        '{"And":[{"Tags":{"Key":"user:team","Values":["c"]}},{"Tags":{"Key":"aws:x","Values":["b"]}}]}',
-        '{"And":[{"Tags":{"Key":"aws:team","Values":["a"]}},{"Tags":{"Key":"aws:x","Values":["b"]}}]}',
-        '{"Tags":{"Key":"user:team","Values":["a"]}}',
+        '{"And":[{"Tags":{"Key":"user:team","Values":["a-1e123-1234567890123457"]}},{"Tags":{"Key":"aws:x","Values":["b"]}}]}',
+        '{"And":[{"Tags":{"Key":"aws:team","Values":["a-1e123-1234567890123456"]}},{"Tags":{"Key":"aws:x","Values":["b"]}}]}',
+        '{"Tags":{"Key":"user:team","Values":["a-1e123-1234567890123456"]}}',
         'not json',
       ],
     },

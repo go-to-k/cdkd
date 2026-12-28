@@ -19,14 +19,9 @@ export async function sendWithOnePasswordValidity(
     await send(params);
     return;
   } catch (error) {
-    if (
-      current === undefined ||
-      deprecated === undefined ||
-      !isUnusedAccountValidityRefusal(error)
-    ) {
-      throw error;
-    }
+    if (deprecated === undefined || !isUnusedAccountValidityRefusal(error)) throw error;
   }
+  if (current === undefined) return send(withValidity(params, deprecated, undefined));
   const days = current === liveValidityOf(live) ? deprecated : current;
   try {
     await send(withValidity(params, undefined, days));

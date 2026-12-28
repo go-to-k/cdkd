@@ -60,7 +60,7 @@ function namesValue(value: unknown, needle: string, foldCase = false): boolean {
 
 const NAME_CHARACTER = /[A-Za-z0-9_-]/;
 /** An encoded separator ends in a letter or digit, but a name can start right after it. */
-const ENDS_IN_ESCAPE = /(?:\\[bfnrtv]|\\u[0-9a-f]{4}|\\x[0-9a-f]{2}|%[0-9a-f]{2})$/i;
+const ENDS_IN_ESCAPE = /(?:\\[bfnrtv]|\\u[0-9a-f]{4}|\\x[0-9a-f]{2}|[%$](?:25)*[0-9a-f]{2})$/i;
 
 /** Whether `id` stands on its own in `text`, not inside a longer name. */
 function holdsId(text: string, id: string): boolean {
@@ -69,7 +69,7 @@ function holdsId(text: string, id: string): boolean {
     const startsApart =
       !NAME_CHARACTER.test(id[0]!) ||
       !NAME_CHARACTER.test(text[at - 1] ?? '') ||
-      ENDS_IN_ESCAPE.test(text.slice(Math.max(0, at - 6), at));
+      ENDS_IN_ESCAPE.test(text.slice(Math.max(0, at - 20), at));
     const endsApart =
       !NAME_CHARACTER.test(id[id.length - 1]!) || !NAME_CHARACTER.test(text[end] ?? '');
     if (startsApart && endsApart) return true;
@@ -130,7 +130,7 @@ function recordIds(
   const tails = ids
     .filter((id) => id.startsWith('arn:') || id.includes('://'))
     .map((id) => id.split(/[/:]/).pop() ?? '')
-    .filter((tail) => tail.length > 0);
+    .filter((tail) => /[A-Za-z0-9]/.test(tail));
   return [...new Set([...ids, ...tails])];
 }
 
