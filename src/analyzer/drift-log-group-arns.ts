@@ -52,7 +52,11 @@ export const LOG_GROUP_ARN_PATHS: Readonly<Record<string, readonly (readonly str
     ['LogConfiguration', 'CloudWatchLogsConfiguration', 'LogGroupArn'],
   ],
   'AWS::FSx::FileCache': [['LustreConfiguration', 'LogConfiguration', 'Destination']],
-  'AWS::FSx::FileSystem': [['LustreConfiguration', 'LogConfiguration', 'Destination']],
+  'AWS::FSx::FileSystem': [
+    ['LustreConfiguration', 'LogConfiguration', 'Destination'],
+    ['WindowsConfiguration', 'AuditLogConfiguration', 'AuditLogDestination'],
+    ['WindowsConfiguration', 'FsrmConfiguration', 'EventLogDestination'],
+  ],
   'AWS::GameLift::ContainerFleet': [
     ['LogConfiguration', 'LogDestination'],
     ['LogConfiguration', 'LogGroupArn'],

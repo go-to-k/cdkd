@@ -31,7 +31,11 @@ function takesLogGroupArn(type: string, path: readonly string[]): boolean {
 }
 
 /** Types that take one but have no registry schema in the generated table. */
-const NO_SCHEMA = ['AWS::FSx::FileSystem LustreConfiguration.LogConfiguration.Destination'];
+const NO_SCHEMA = [
+  'AWS::FSx::FileSystem LustreConfiguration.LogConfiguration.Destination',
+  'AWS::FSx::FileSystem WindowsConfiguration.AuditLogConfiguration.AuditLogDestination',
+  'AWS::FSx::FileSystem WindowsConfiguration.FsrmConfiguration.EventLogDestination',
+];
 
 const nest = (path: readonly string[], value: unknown): Bag =>
   path.reduceRight<unknown>(
