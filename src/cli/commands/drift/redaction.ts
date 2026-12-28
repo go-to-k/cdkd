@@ -289,6 +289,11 @@ function partitionMarkedMaskChanges(
           for (let i = 0; i < n; i++) if (leaf[i] !== coordinate[i]) return false;
           return true;
         }));
+    // Masks hide each text, not how many there are: an item or a key added below an entry is drift.
+    const hasShape =
+      segmented !== undefined &&
+      // A whole value masked as one text at the entry itself has no shape to compare.
+      isWithinMarked(isMaskLeaf(change.stateValue) ? segmented.slice(0, -1) : segmented);
     if (
       touchesMarked &&
       holdsMaskLeaf(change.stateValue) &&
@@ -300,7 +305,7 @@ function partitionMarkedMaskChanges(
         change.awsValue,
         SECRET_MASK,
         coordinate,
-        isMarked,
+        hasShape ? () => false : isMarked,
         isWithinMarked
       )
     ) {

@@ -546,6 +546,40 @@ describe('a property with a secret that AWS keeps after the template drops it (g
     await isOnlyMasked(current);
   });
 
+  const LISTED: Readonly<Record<string, readonly [unknown, (live: never) => unknown[]]>> = {
+    'a list in a map': [{ Audience: [`a ${PW}`, 'x'], Issuer: 'i' }, (live: Bag) => live['Audience'] as unknown[]],
+    'a list of objects in a map': [{ L: [{ V: PW }, { V: 'x' }], M: 'x' }, (live: Bag) => live['L'] as unknown[]],
+    'a list in an item': [{ L: [{ V: [PW, 'x'] }] }, (live: { L: { V: unknown[] }[] }) => live.L[0]!.V],
+    'the property itself, a list': [[`a ${PW}`, 'x'], (live: unknown[]) => live],
+  };
+  it.each(
+    Object.keys(LISTED).flatMap((shape) => (['more', 'less'] as const).map((edit) => [shape, edit] as const))
+  )('%s with one item %s is drift, and no secret is shown or lost', async (shape, edit) => {
+    const [value, listOf] = LISTED[shape]!;
+    const current = new UnsentSecretWorld(target[0]);
+    current.keepsRemoved = true;
+    await current.deploy(templateOf(target, value, '1'));
+    await current.deploy(dropped('2'));
+    await isOnlyMasked(current);
+    const list = listOf(current.live[key] as never);
+    if (edit === 'more') list.push(structuredClone(list[1]));
+    else list.pop();
+    const edited = structuredClone(current.live[key]);
+    const { drifted } = await reportOf(current);
+    expect(drifted).toHaveLength(1);
+    expect(exit.mock.calls.flat()).toEqual([1]);
+    for (const mode of ['--revert', '--accept']) {
+      await drift(current, mode, '--yes');
+      expect(current.live[key]).toEqual(edited);
+      expect(shownIn(current.saved)).toEqual([]);
+      expect(current.state.resources['R']!.observedMaskedLeaves).toEqual([[key]]);
+    }
+    exit.mockClear();
+    expect(await current.deploy(dropped('3'))).toBeUndefined();
+    expect(current.live[key]).toEqual(edited);
+    await isOnlyMasked(current);
+  });
+
   it('a masked member covers what is below it, and no other member', async () => {
     const current = new UnsentSecretWorld(target[0]);
     await current.deploy(dropped('1'));
