@@ -436,14 +436,22 @@ primary when a DB cluster joins it. Drift compares `SourceDBClusterIdentifier`
 only if the template sets it on the global cluster. Otherwise, a change of
 primary is not reported and `--revert` leaves the membership alone.
 
-An `AWS::RDS::DBInstance` that belongs to a DB cluster (`DBClusterIdentifier`)
-cannot change what the cluster manages: security groups, backup retention and
-window, deletion protection, IAM authentication, engine version, storage, port,
-network type, log exports, Database Insights mode and the managed master secret. AWS still reports the cluster's value of several
-of them on the instance. Drift compares them on the instance only if the
-template sets them there, and reports a change on the cluster, where `--revert`
-restores it. What an instance has of its own, such as
-its class, parameter group, promotion tier or monitoring, is compared as usual.
+An `AWS::RDS::DBInstance` in a DB cluster cannot change what the cluster manages:
+security groups, backup retention and window, deletion protection, IAM
+authentication, engine version, storage, port, network type, log exports,
+Database Insights mode and the managed master secret. AWS still reports the
+cluster's value of several of them on the instance. When the cluster is in the
+same stack, drift reports a change of one on the cluster, where `--revert`
+restores it, and leaves it out of the instance unless the template sets it there.
+If the cluster cannot be read, it is listed as not compared and the run exits 2.
+When the cluster is in another stack, or cdkd does not manage it, drift reports
+the change on the instance; RDS refuses to revert it there, so change it back on
+the cluster. The same applies when the cluster's record holds no baseline value for the
+setting. An instance that AWS reports outside any cluster, such as one restored
+from a snapshot, is compared as usual, even if its template names a cluster.
+What an instance can set for itself, such as its class, parameter group or
+promotion tier, is compared as usual too, and so is Enhanced Monitoring, which can
+also be managed on the cluster.
 
 An `AWS::CodeDeploy::DeploymentGroup`'s `Deployment` is compared only if the
 template sets it. AWS reports the group's last deployment there, so every

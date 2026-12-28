@@ -157,9 +157,17 @@ export const KEPT_REFUSALS_8593: Readonly<
     verdict: 'unsettled',
     why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
   },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster Domain': {
+    verdict: 'unsettled',
+    why: 'Measured on an Aurora PostgreSQL member only with an IAM role that does not exist: ModifyDBInstance refuses that and the cluster stays as it was, which does not show what a usable directory and role do.',
+  },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster DomainIAMRoleName': {
     verdict: 'unsettled',
     why: 'Measured on an Aurora PostgreSQL member only with a role that does not exist and no domain: ModifyDBInstance accepts that and the cluster stays as it was, which does not show what a real role does.',
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster EnableCloudwatchLogsExports': {
+    verdict: 'unsettled',
+    why: "Not measured on a member of a cluster that exports logs: whether an instance call moves the cluster's value is not established.",
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster Engine': {
     verdict: 'unsettled',
@@ -168,6 +176,10 @@ export const KEPT_REFUSALS_8593: Readonly<
   'AWS::RDS::DBInstance AWS::RDS::DBCluster EngineLifecycleSupport': {
     verdict: 'unsettled',
     why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster MasterUserSecret': {
+    verdict: 'unsettled',
+    why: "ModifyDBInstance refuses to manage the password on an Aurora PostgreSQL member, but the cluster's own revert can send a KMS key that RDS refuses to change on a managed secret, which fails its other keys in the same call.",
   },
   'AWS::RDS::DBInstance AWS::RDS::DBCluster MasterUsername': {
     verdict: 'unsettled',
@@ -180,6 +192,10 @@ export const KEPT_REFUSALS_8593: Readonly<
   'AWS::RDS::DBInstance AWS::RDS::DBCluster MonitoringRoleArn': {
     verdict: 'unsettled',
     why: "Not measured on a live member: whether an instance call moves the cluster's value is not established.",
+  },
+  'AWS::RDS::DBInstance AWS::RDS::DBCluster PerformanceInsightsRetentionPeriod': {
+    verdict: 'unsettled',
+    why: 'Measured on an Aurora PostgreSQL member only while its cluster does not manage Performance Insights: ModifyDBInstance accepts it and the cluster stays as it was, which does not show a cluster that does.',
   },
   'AWS::RDS::GlobalCluster AWS::RDS::DBCluster': {
     verdict: 'writer',

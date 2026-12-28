@@ -39,13 +39,17 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
   getAwsClients: () => ({ clientsForRegion: () => ({}) }),
 }));
 
-const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
+const mockGetState =
+  vi.fn<(stackName: string) => Promise<{ state: StackState; etag: string } | null>>();
+const stacks = vi.hoisted(() => ({ names: ['TestStack'] }));
 const saved = vi.hoisted(() => vi.fn());
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
     getState: mockGetState,
-    listStacks: vi.fn(async () => [{ stackName: 'TestStack', region: 'us-east-1' }]),
+    listStacks: vi.fn(async () =>
+      stacks.names.map((stackName) => ({ stackName, region: 'us-east-1' }))
+    ),
     verifyBucketExists: vi.fn(async () => undefined),
     saveState: (...args: unknown[]) => saved(...args),
   })),
@@ -95,12 +99,12 @@ vi.mock('@aws-sdk/client-sts', async (importOriginal) => ({
 }));
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
-import {
-  clearWriteOnlyDriftPathsCache,
-  undeclaredUncomparedDriftKeys,
-} from '../../../src/cli/commands/drift/baseline-keys.js';
+import { clearWriteOnlyDriftPathsCache } from '../../../src/cli/commands/drift/baseline-keys.js';
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
-import { clusterManagedMemberKeys } from '../../../src/provisioning/providers/rds/cluster-managed-member-keys.js';
+import {
+  CLUSTER_MANAGED_MEMBER_KEYS,
+  keysReportedOnCluster,
+} from '../../../src/provisioning/providers/rds/cluster-managed-member-keys.js';
 import { RDSProvider } from '../../../src/provisioning/providers/rds-provider.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
@@ -248,72 +252,109 @@ const MEMBER_DECLARED: Bag = {
 };
 const CLUSTER_DECLARED: Bag = { Engine: 'aurora-postgresql', MasterUsername: 'probeuser' };
 
-function record(options: {
-  member?: Bag;
-  cluster?: Bag;
-  clusterElsewhere?: boolean;
-  standalone?: boolean;
-}): void {
-  const { DBClusterIdentifier, ...standalone } = MEMBER_DECLARED;
-  const member = { ...(options.standalone ? standalone : MEMBER_DECLARED), ...options.member };
-  if (options.standalone) delete live.instance['DBClusterIdentifier'];
-  const resources: Record<string, ResourceState> = {
-    Writer: {
-      physicalId: 'i-1',
-      resourceType: 'AWS::RDS::DBInstance',
-      properties: member,
-      observedProperties: {
-        ...member,
-        DBInstanceIdentifier: 'i-1',
-        AssociatedRoles: [],
-        Tags: [],
-        ManageMasterUserPassword: true,
-        ...valuesOf([...ROWS, ...OWN_ROWS], 'member'),
-      },
-    } as unknown as ResourceState,
-  };
-  if (options.clusterElsewhere !== true && options.standalone !== true) {
-    const declared = { ...CLUSTER_DECLARED, ...options.cluster };
-    resources['Cluster'] = {
-      physicalId: 'c-1',
-      resourceType: 'AWS::RDS::DBCluster',
-      properties: declared,
-      observedProperties: {
-        ...declared,
-        DBClusterIdentifier: 'c-1',
-        AssociatedRoles: [],
-        Tags: [],
-        ManageMasterUserPassword: true,
-        ...valuesOf(ROWS, 'cluster'),
-      },
-    } as unknown as ResourceState;
-  }
-  state = {
+/** Where the cluster the member names is recorded. */
+type ClusterAt = 'same state' | 'another stack' | 'unmanaged';
+
+const clusterRecord = (cluster: Bag = {}): ResourceState => {
+  const declared = { ...CLUSTER_DECLARED, ...cluster };
+  return {
+    physicalId: 'c-1',
+    resourceType: 'AWS::RDS::DBCluster',
+    properties: declared,
+    observedProperties: {
+      ...declared,
+      DBClusterIdentifier: 'c-1',
+      AssociatedRoles: [],
+      Tags: [],
+      ManageMasterUserPassword: true,
+      ...valuesOf(ROWS, 'cluster'),
+    },
+  } as unknown as ResourceState;
+};
+const stackOf = (stackName: string, resources: Record<string, ResourceState>): StackState =>
+  ({
     version: 3,
-    stackName: 'TestStack',
+    stackName,
     region: 'us-east-1',
     resources,
     outputs: {},
     lastModified: 0,
-  } as unknown as StackState;
+  }) as unknown as StackState;
+let otherStack: StackState | undefined;
+
+function record(
+  options: {
+    member?: Bag;
+    cluster?: Bag;
+    at?: ClusterAt;
+    /** The template names no cluster and the instance is in none. */
+    standalone?: boolean;
+    /** The template names a cluster, but a restore made the instance standalone. */
+    restored?: boolean;
+    /** Recorded by a cdkd that read the log exports on a member. */
+    earlierBaseline?: boolean;
+  } = {}
+): void {
+  const { DBClusterIdentifier, ...standalone } = MEMBER_DECLARED;
+  const member = { ...(options.standalone ? standalone : MEMBER_DECLARED), ...options.member };
+  const observed: Bag = {
+    ...member,
+    DBInstanceIdentifier: 'i-1',
+    AssociatedRoles: [],
+    Tags: [],
+    ManageMasterUserPassword: true,
+    ...valuesOf([...ROWS, ...OWN_ROWS], 'member'),
+  };
+  if (options.standalone || options.restored) {
+    delete live.instance['DBClusterIdentifier'];
+    delete observed['DBClusterIdentifier'];
+  } else if (!options.earlierBaseline) delete observed['EnableCloudwatchLogsExports'];
+  const at = options.standalone ? 'unmanaged' : (options.at ?? 'same state');
+  state = stackOf('TestStack', {
+    Writer: {
+      physicalId: 'i-1',
+      resourceType: 'AWS::RDS::DBInstance',
+      properties: member,
+      observedProperties: observed,
+    } as unknown as ResourceState,
+    ...(at === 'same state' && { Cluster: clusterRecord(options.cluster) }),
+  });
+  otherStack =
+    at === 'another stack'
+      ? stackOf('OtherStack', { Cluster: clusterRecord(options.cluster) })
+      : undefined;
+  stacks.names = otherStack ? ['TestStack', 'OtherStack'] : ['TestStack'];
 }
 
 /** `<logical id>.<top-level key>` of everything `cdkd drift` reports. */
 async function drifted(): Promise<string[]> {
+  return (await reported()).drifted;
+}
+async function reported(): Promise<{ drifted: string[]; notCompared: string[] }> {
   const out = await runDrift(['--json']);
   const [report] = JSON.parse(out) as Array<{
+    notCompared?: Array<{ logicalId: string }>;
     drifted: Array<{ logicalId: string; changes: Array<{ path: string }> }>;
   }>;
-  return [
-    ...new Set(
-      report!.drifted.flatMap((d) => d.changes.map((c) => `${d.logicalId}.${c.path.split('.')[0]}`))
-    ),
-  ].sort();
+  return {
+    drifted: [
+      ...new Set(
+        report!.drifted.flatMap((d) =>
+          d.changes.map((c) => `${d.logicalId}.${c.path.split('.')[0]}`)
+        )
+      ),
+    ].sort(),
+    notCompared: (report!.notCompared ?? []).map((n) => n.logicalId),
+  };
 }
 
+let clusterReadFails = false;
+let memberReadFails = false;
 let exitSpy: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   logged.lines.length = 0;
+  clusterReadFails = false;
+  memberReadFails = false;
   const shared = Object.fromEntries(ROWS.map((r) => [r.field, liveValue(r, 'recorded')]));
   live.instance = {
     DBInstanceIdentifier: 'i-1',
@@ -343,13 +384,18 @@ beforeEach(() => {
   clearWriteOnlyDriftPathsCache();
   registry.provider = new RDSProvider();
   (registry.provider as unknown as { sleep: () => Promise<void> }).sleep = async () => {};
-  mockGetState.mockReset().mockImplementation(async () => ({ state, etag: '"etag-1"' }));
+  mockGetState.mockReset().mockImplementation(async (stackName) => {
+    const found = stackName === 'OtherStack' ? otherStack : state;
+    return found ? { state: found, etag: '"etag-1"' } : null;
+  });
   saved.mockReset().mockResolvedValue('"etag-2"');
   rdsSend.mockReset().mockImplementation(async (cmd: { constructor: { name: string }; input: Bag }) => {
     switch (cmd.constructor.name) {
       case 'DescribeDBInstancesCommand':
+        if (memberReadFails) throw new Error('read failed');
         return { DBInstances: [structuredClone({ ...live.instance })] };
       case 'DescribeDBClustersCommand':
+        if (clusterReadFails) throw new Error('read failed');
         return { DBClusters: [structuredClone(live.cluster)] };
       case 'ListTagsForResourceCommand':
         return { TagList: [] };
@@ -385,19 +431,20 @@ afterEach(() => {
 
 describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/cdkd#9605)', () => {
   it('has a row for every key left out of a member', () => {
-    expect(ROWS.map((r) => r.member).sort()).toEqual([...clusterManagedMemberKeys(MEMBER_DECLARED)].sort());
+    expect(ROWS.map((r) => r.member).sort()).toEqual([...CLUSTER_MANAGED_MEMBER_KEYS].sort());
   });
 
   it('starts drift-clean', async () => {
-    record({});
+    record();
     expect(await drifted()).toEqual([]);
   });
 
   describe.each(ROWS.map((r) => [r.member, r] as const))('%s', (_name, r) => {
-    const onCluster = r.cluster === undefined ? [] : [`Cluster.${r.cluster}`];
+    // An Aurora cluster's read has no storage size, so a change of one stays on the member.
+    const onCluster = [r.cluster === undefined ? `Writer.${r.member}` : `Cluster.${r.cluster}`];
 
     it('is reported once, on a cluster of the same stack that does not declare it', async () => {
-      record({});
+      record();
       editCluster(r);
       expect(await drifted()).toEqual(onCluster);
     });
@@ -408,51 +455,72 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
       expect(await drifted()).toEqual(onCluster);
     });
 
-    it('is not drift of a member whose cluster is in another stack', async () => {
-      record({ clusterElsewhere: true });
-      editCluster(r);
-      expect(await drifted()).toEqual([]);
-    });
+    // The member's own read leaves the log exports out, so no change of them can show there.
+    const onMember = r.notRead === true || r.repeated === false ? [] : [`Writer.${r.member}`];
+
+    it.each([['another stack'], ['unmanaged']] as const)(
+      'stays reported on a member whose cluster is in: %s',
+      async (at) => {
+        record({ at });
+        editCluster(r);
+        expect(await drifted()).toEqual(onMember);
+      }
+    );
 
     if (r.notRead !== true) {
-      it('is still compared where the member declares it', async () => {
-        record({ clusterElsewhere: true, member: { [r.member]: r.recorded } });
-        changeOnMember(r);
-        expect(await drifted()).toEqual([`Writer.${r.member}`]);
-      });
+      it.each([['same state'], ['another stack'], ['unmanaged']] as const)(
+        'is compared where the member declares it, cluster in: %s',
+        async (at) => {
+          record({ at, member: { [r.member]: r.recorded } });
+          changeOnMember(r);
+          expect(await drifted()).toEqual([`Writer.${r.member}`]);
+        }
+      );
     }
 
-    it('is still compared on an instance outside a cluster', async () => {
+    it.each([['same state'], ['another stack'], ['unmanaged']] as const)(
+      'is compared on a restored instance outside the cluster it declares, cluster in: %s',
+      async (at) => {
+        record({ restored: true, at });
+        changeOnMember(r);
+        expect(await drifted()).toEqual([`Writer.${r.member}`]);
+      }
+    );
+
+    it('is compared on an instance that declares no cluster', async () => {
       record({ standalone: true });
       changeOnMember(r);
       expect(await drifted()).toEqual([`Writer.${r.member}`]);
     });
 
-    it('is left out on the Cloud Control route too', async () => {
-      const compare = (properties: Bag) =>
+    it('follows the live membership on the Cloud Control route too', async () => {
+      const compare = (options: { live: Bag; cluster?: ResourceState }) =>
         computeDriftChanges({
           resource: {
             physicalId: 'i-1',
             resourceType: 'AWS::RDS::DBInstance',
             provisionedBy: 'cc-api',
-            properties,
-            observedProperties: { ...properties, [r.member]: r.recorded },
+            properties: MEMBER_DECLARED,
+            observedProperties: { ...options.live, [r.member]: r.recorded },
           } as unknown as ResourceState,
           logicalId: 'Writer',
           provider: {} as ResourceProvider,
-          comparisonBaseline: { ...properties, [r.member]: r.recorded },
-          aws: { ...properties, [r.member]: r.edited },
+          comparisonBaseline: { ...options.live, [r.member]: r.recorded },
+          aws: { ...options.live, [r.member]: r.edited },
           resolvePrincipalUniqueId: async () => undefined,
           readOnlyPathsLookup: Promise.resolve([]),
+          ownStackResources: options.cluster ? { Cluster: options.cluster } : {},
         });
-      expect(await compare(MEMBER_DECLARED)).toEqual([]);
-      const { DBClusterIdentifier: _cluster, ...standalone } = MEMBER_DECLARED;
-      expect(await compare(standalone)).not.toEqual([]);
+      const { DBClusterIdentifier: _cluster, ...outside } = MEMBER_DECLARED;
+      const declaring = clusterRecord(r.cluster ? {} : { [r.member]: r.recorded });
+      expect(await compare({ live: MEMBER_DECLARED, cluster: declaring })).toEqual([]);
+      expect(await compare({ live: MEMBER_DECLARED })).not.toEqual([]);
+      expect(await compare({ live: outside, cluster: declaring })).not.toEqual([]);
     });
   });
 
   it('--revert restores the cluster, sends the member nothing, and ends clean', async () => {
-    record({});
+    record();
     for (const key of ['VPCSecurityGroups', 'BackupRetentionPeriod', 'DeletionProtection']) {
       editCluster(ROWS.find((r) => r.member === key)!);
     }
@@ -468,8 +536,57 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
     expect(await drifted()).toEqual([]);
   });
 
+  const groups = ROWS.find((r) => r.member === 'VPCSecurityGroups')!;
+
+  it('finds the cluster without regard to case', async () => {
+    record();
+    state.resources['Cluster']!.physicalId = 'C-1';
+    editCluster(groups);
+    expect(await drifted()).toEqual(['Cluster.VpcSecurityGroupIds']);
+  });
+
+  it('marks the cluster not compared when its read fails, so the run is not clean', async () => {
+    record();
+    editCluster(groups);
+    clusterReadFails = true;
+    expect(await reported()).toEqual({ drifted: [], notCompared: ['Cluster'] });
+    expect(exitSpy).toHaveBeenCalledWith(2);
+  });
+
+  it('marks the member not compared when its own read fails', async () => {
+    record();
+    editCluster(groups);
+    memberReadFails = true;
+    expect(await reported()).toEqual({
+      drifted: ['Cluster.VpcSecurityGroupIds'],
+      notCompared: ['Writer'],
+    });
+  });
+
+  it.each<[string, (cluster: ResourceState) => void]>([
+    ['has no recorded baseline', (c) => delete c.observedProperties],
+    ['leaves the key out as filled by another writer', (c) => {
+      c.undeclaredWrittenKeys = ['VpcSecurityGroupIds'];
+    }],
+    ['has a baseline without the key', (c) => delete c.observedProperties!['VpcSecurityGroupIds']],
+    ['recorded the key empty', (c) => {
+      c.observedProperties!['VpcSecurityGroupIds'] = [];
+    }],
+  ])('keeps the change on the member when the cluster %s', async (_name, change) => {
+    record();
+    change(state.resources['Cluster']!);
+    editCluster(groups);
+    expect(await drifted()).toContain('Writer.VPCSecurityGroups');
+  });
+
+  it('leaves out the log exports an earlier baseline holds for the member', async () => {
+    record({ earlierBaseline: true });
+    editCluster(ROWS.find((r) => r.member === 'EnableCloudwatchLogsExports')!);
+    expect(await drifted()).toEqual(['Cluster.EnableCloudwatchLogsExports']);
+  });
+
   it('refuses the whole cluster revert when a key the instance writes changed too', async () => {
-    record({});
+    record();
     live.cluster['AutoMinorVersionUpgrade'] = true;
     (state.resources['Cluster']!.observedProperties as Bag)['AutoMinorVersionUpgrade'] = false;
     editCluster(ROWS.find((r) => r.member === 'DeletionProtection')!);
@@ -485,8 +602,7 @@ describe('what a member instance has of its own (go-to-k/cdkd#9605)', () => {
   it.each(OWN_ROWS.map((r) => [r.member, r] as const))(
     '%s is reported and reverted beside a changed cluster, without a cluster setting in the call',
     async (_name, r) => {
-      record({ clusterElsewhere: true });
-      for (const shared of ROWS) editCluster(shared);
+      record({ at: 'unmanaged' });
       live.instance[r.field] = r.edited;
       expect(await drifted()).toEqual([`Writer.${r.member}`]);
       await runDrift(['--revert', '--yes']);
@@ -511,15 +627,14 @@ describe('what a member instance has of its own (go-to-k/cdkd#9605)', () => {
     ]);
   });
 
-  it.each([
-    ['AWS::DocDB::DBInstance'],
-    ['AWS::Neptune::DBInstance'],
-    ['AWS::RDS::DBCluster'],
-  ])('leaves %s alone', (type) => {
-    expect(undeclaredUncomparedDriftKeys(type, MEMBER_DECLARED)).toEqual([]);
-  });
-
-  it.each([[undefined], [null], ['']])('reads a DBClusterIdentifier of %j as no cluster', (value) => {
-    expect(undeclaredUncomparedDriftKeys('AWS::RDS::DBInstance', { DBClusterIdentifier: value })).toEqual([]);
-  });
+  it.each([['AWS::DocDB::DBInstance'], ['AWS::Neptune::DBInstance'], ['AWS::RDS::DBCluster']])(
+    'leaves %s alone',
+    (resourceType) => {
+      const resources = { Cluster: clusterRecord() };
+      const keys = (type: string) =>
+        keysReportedOnCluster({ resourceType: type, properties: {} }, MEMBER_DECLARED, resources);
+      expect(keys(resourceType)).toEqual([]);
+      expect(keys('AWS::RDS::DBInstance')).not.toEqual([]);
+    }
+  );
 });

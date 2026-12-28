@@ -1,31 +1,76 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { UpdateContext } from '../../../types/resource.js';
+import type { ResourceState } from '../../../types/state.js';
+import { isReadableResourceEntry } from '../../../state/malformed-resources-bag.js';
+import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
+import { isCapturedEmpty } from '../../cc-unset-at-capture.js';
+import { undeclaredWrittenDriftKeys } from '../../undeclared-unset-recapture.js';
 
 /**
- * ModifyDBInstance refuses these on a cluster member, so a change read there is the cluster's. Add a
- * key only once that refusal is measured.
+ * Member key to cluster key. ModifyDBInstance refuses these on a cluster member, so a change read
+ * there is the cluster's. Add a key only once that refusal is measured.
  */
-const CLUSTER_MANAGED_MEMBER_KEYS = [
-  'AllocatedStorage',
-  'BackupRetentionPeriod',
-  'DatabaseInsightsMode',
-  'DeletionProtection',
-  'EnableCloudwatchLogsExports',
-  'EnableIAMDatabaseAuthentication',
-  'EngineVersion',
-  'Iops',
-  'MasterUserSecret',
-  'NetworkType',
-  'Port',
-  'PreferredBackupWindow',
-  'StorageType',
-  'VPCSecurityGroups',
-] as const;
+const CLUSTER_KEY_OF_MEMBER_KEY = {
+  AllocatedStorage: 'AllocatedStorage',
+  BackupRetentionPeriod: 'BackupRetentionPeriod',
+  DatabaseInsightsMode: 'DatabaseInsightsMode',
+  DeletionProtection: 'DeletionProtection',
+  EnableCloudwatchLogsExports: 'EnableCloudwatchLogsExports',
+  EnableIAMDatabaseAuthentication: 'EnableIAMDatabaseAuthentication',
+  EngineVersion: 'EngineVersion',
+  Iops: 'Iops',
+  MasterUserSecret: 'MasterUserSecret',
+  NetworkType: 'NetworkType',
+  Port: 'Port',
+  PreferredBackupWindow: 'PreferredBackupWindow',
+  StorageType: 'StorageType',
+  VPCSecurityGroups: 'VpcSecurityGroupIds',
+} as const;
 
-/** Empty unless `properties` declares the instance a cluster member. */
-export function clusterManagedMemberKeys(properties: Record<string, unknown>): readonly string[] {
-  const cluster = properties['DBClusterIdentifier'];
-  return cluster == null || cluster === '' ? [] : CLUSTER_MANAGED_MEMBER_KEYS;
+export const CLUSTER_MANAGED_MEMBER_KEYS: readonly string[] =
+  Object.keys(CLUSTER_KEY_OF_MEMBER_KEY);
+
+/** RDS ignores the case of an identifier. */
+function clusterOf(live: Record<string, unknown>): string | undefined {
+  const cluster = ownValue(live, 'DBClusterIdentifier');
+  return typeof cluster === 'string' && cluster !== '' ? cluster.toLowerCase() : undefined;
+}
+
+/** Drift compares an undeclared key only from a baseline that holds it. */
+function comparedOnCluster(cluster: ResourceState, key: string): boolean {
+  if (hasOwnKey(cluster.properties ?? {}, key)) return true;
+  return (
+    !isCapturedEmpty(ownValue(cluster.observedProperties ?? {}, key)) &&
+    !undeclaredWrittenDriftKeys(cluster).includes(key)
+  );
+}
+
+/**
+ * The undeclared settings of a cluster member that drift reports on its cluster instead. Decided by
+ * the live membership: a restore ignores a declared `DBClusterIdentifier`.
+ */
+export function keysReportedOnCluster(
+  member: Pick<ResourceState, 'resourceType' | 'properties'>,
+  live: Record<string, unknown>,
+  ownStackResources: Readonly<Record<string, ResourceState>> | undefined
+): string[] {
+  if (member.resourceType !== 'AWS::RDS::DBInstance') return [];
+  const identifier = clusterOf(live);
+  if (identifier === undefined) return [];
+  const cluster = Object.values(ownStackResources ?? {}).find(
+    (entry) =>
+      isReadableResourceEntry(entry) &&
+      entry.resourceType === 'AWS::RDS::DBCluster' &&
+      typeof entry.physicalId === 'string' &&
+      entry.physicalId.toLowerCase() === identifier
+  );
+  if (cluster === undefined) return [];
+  return Object.entries(CLUSTER_KEY_OF_MEMBER_KEY)
+    .filter(
+      ([key, clusterKey]) =>
+        !hasOwnKey(member.properties ?? {}, key) && comparedOnCluster(cluster, clusterKey)
+    )
+    .map(([key]) => key);
 }
 
 /** A revert's bag is the whole readback, so an unchanged one must be left out of the call. */
@@ -34,9 +79,11 @@ export function withoutUnchangedClusterKeys(
   previousProperties: Record<string, unknown>,
   context: UpdateContext | undefined
 ): Record<string, unknown> {
-  if (context?.desiredFromAwsReadback !== true) return properties;
+  if (context?.desiredFromAwsReadback !== true || clusterOf(previousProperties) === undefined) {
+    return properties;
+  }
   const out = { ...properties };
-  for (const key of clusterManagedMemberKeys(properties)) {
+  for (const key of CLUSTER_MANAGED_MEMBER_KEYS) {
     if (isDeepStrictEqual(properties[key], previousProperties[key])) delete out[key];
   }
   return out;

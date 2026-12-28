@@ -27,7 +27,6 @@ import {
   inlinePoliciesAreDeclared,
   stringListIsDeclared,
 } from '../../../provisioning/settle-own-write-members.js';
-import { clusterManagedMemberKeys } from '../../../provisioning/providers/rds/cluster-managed-member-keys.js';
 import { sgRulesAreDeclared } from '../../../provisioning/sg-own-write-rules.js';
 import {
   getSettledWriteOnlyPropertyPaths,
@@ -89,17 +88,14 @@ export function undeclaredEmptyComparedDriftKeys(resourceType: string): readonly
 }
 
 export function undeclaredUncomparedDriftKeys(resourceType: string, properties: unknown): string[] {
+  const keys = hasOwnKey(UNDECLARED_UNCOMPARED_KEYS, resourceType)
+    ? UNDECLARED_UNCOMPARED_KEYS[resourceType]!
+    : [];
+  if (keys.length === 0) return [];
   if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
     return [];
   }
-  const declared = properties as Record<string, unknown>;
-  const keys =
-    resourceType === 'AWS::RDS::DBInstance'
-      ? clusterManagedMemberKeys(declared)
-      : hasOwnKey(UNDECLARED_UNCOMPARED_KEYS, resourceType)
-        ? UNDECLARED_UNCOMPARED_KEYS[resourceType]!
-        : [];
-  return keys.filter((key) => !hasOwnKey(declared, key));
+  return keys.filter((key) => !hasOwnKey(properties as Record<string, unknown>, key));
 }
 
 /**
