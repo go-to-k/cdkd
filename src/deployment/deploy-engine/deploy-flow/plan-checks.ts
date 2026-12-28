@@ -756,6 +756,11 @@ async function importersOf(
   );
   const inRun = engine.options.inRunConsumers;
   const affectedNames = affected.map((a) => a.exportName);
+  if (engine.options.dryRun !== true) {
+    // Listed before the scan: a consumer that saves its import after the scan then reads them
+    // (go-to-k/cdkd#9308).
+    await engine.lockManager.listRetiringExports(stackName, engine.stackRegion, affectedNames);
+  }
   const unreadable: Array<{ stackName: string; region: string }> = [];
   const consumers = await scanActiveConsumers(
     stackName,
@@ -789,15 +794,7 @@ async function warnImportersOfMoved(
 ): Promise<void> {
   if (moved.length === 0) return;
   // The deploy is done: a scan that fails leaves the importers unknown, not the deploy failed.
-  const found = await (async () => {
-    // Listed before the scan, as `refuseInUseExports` does.
-    await engine.lockManager.listRetiringExports(
-      stackName,
-      engine.stackRegion,
-      moved.map((a) => a.exportName)
-    );
-    return importersOf(engine, stackName, moved);
-  })().catch(() => undefined);
+  const found = await importersOf(engine, stackName, moved).catch(() => undefined);
   if (found !== undefined && found.refused.length === 0 && found.unreadable.length === 0) return;
   const importers = [...new Set((found?.refused ?? []).map((c) => c.consumerStack))];
   const unknown = found === undefined || found.unreadable.length > 0;
@@ -822,15 +819,6 @@ export async function refuseInUseExports(
   }
 ): Promise<void> {
   if (affected.length === 0) return;
-  if (engine.options.dryRun !== true) {
-    // Listed before the scan: a consumer that saves its import after the scan then reads them
-    // (go-to-k/cdkd#9308).
-    await engine.lockManager.listRetiringExports(
-      stackName,
-      engine.stackRegion,
-      affected.map((a) => a.exportName)
-    );
-  }
   const { refused, unreadable } = await importersOf(engine, stackName, affected);
   // An unreadable record may hold an importer, so refuse rather than guess.
   if (refused.length > 0 || unreadable.length > 0) {
