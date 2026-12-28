@@ -393,7 +393,6 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
   it("an overwritten same-id reader whose delete fails keeps the copy", async () => {
     const world: World = { ...oneStepWorld(), failDelete: ['S:r-fwd'] };
     withS(world, 'r-fwd');
-    world.ops.splice(1, 0, world.ops.pop()!);
     await replay(world);
     expect(world.deleted).toContain('R:r-fwd');
     expect(world.deleted).not.toContain('X:x-new-2');
