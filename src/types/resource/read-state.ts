@@ -12,6 +12,21 @@ export class DriftReadRefusedError extends Error {
   override readonly name = 'DriftReadRefusedError';
 }
 
+/** AWS answered without properties the type requires, so the answer describes nothing. */
+export class IncompleteReadError extends Error {
+  override readonly name = 'IncompleteReadError';
+  readonly missingKeys: readonly string[];
+
+  constructor(resourceType: string, missingKeys: readonly string[]) {
+    super(
+      `AWS returned this ${resourceType} without ${missingKeys.join(', ')}, which the type requires, so ` +
+        `the read is incomplete. AWS answers this way while it modifies a resource: run the command ` +
+        `again when the modification has ended.`
+    );
+    this.missingKeys = missingKeys;
+  }
+}
+
 export type ResourceIdentityVerdict = 'same' | 'different' | 'unknown';
 
 export type SurvivorIdentityRead =

@@ -45,6 +45,18 @@ export class DriftRevertArraysStack extends cdk.Stack {
     cdk.Tags.of(queue).add('Tier', 'test');
     cdk.Tags.of(queue).add('Env', 'integ');
 
+    // EC2 returns the entries in its own order once one was removed and put back (#9607).
+    const prefixList = new ec2.CfnPrefixList(this, 'ArraysPrefixList', {
+      addressFamily: 'IPv4',
+      maxEntries: 5,
+      prefixListName: 'cdkd-drift-arrays-pl',
+      entries: [
+        { cidr: '10.10.0.0/16', description: 'integ-a' },
+        { cidr: '10.20.0.0/16', description: 'integ-b' },
+      ],
+    });
+    new cdk.CfnOutput(this, 'PrefixListId', { value: prefixList.attrPrefixListId });
+
     const managedPolicy = new iam.ManagedPolicy(this, 'ArraysPolicy', {
       statements: [
         new iam.PolicyStatement({

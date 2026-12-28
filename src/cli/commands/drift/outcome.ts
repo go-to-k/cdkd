@@ -23,6 +23,7 @@ export type NotComparedCause =
   | 'refused'
   | 'unresolvedToken'
   | 'readFailed'
+  | 'incompleteRead'
   | 'readAborted'
   | 'baselineRefused'
   | 'uncertifiedBaseline'
@@ -84,6 +85,7 @@ export type DriftOutcome =
       logicalId: string;
       resourceType: string;
       notComparedCause: NotComparedCause;
+      /** The keys behind `incompleteRead`. */
       unreadKeys?: readonly string[];
     }
   | { kind: 'unsupported'; logicalId: string; resourceType: string }

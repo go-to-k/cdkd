@@ -1,3 +1,4 @@
+import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { settleUnreadKeysAtCapture, unreadAtCaptureOf } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
@@ -253,7 +254,15 @@ export async function refreshObservedForStack(
     );
 
     const stackInstanceId = stackInstanceIdOf(state, displayStackName(stackName));
-    await withStackScope(nameScopeOf(stackName, stackInstanceId, state), async () => {
+    const inScope = (run: () => Promise<void>): Promise<void> =>
+      withStackScope(nameScopeOf(stackName, stackInstanceId, state), () =>
+        withJournaledBaselines(
+          state,
+          () => stateBackend.loadRollbackJournal(stackName, region),
+          run
+        )
+      );
+    await inScope(async () => {
       // Log-only needles: provider debug lines and AWS errors can name a secret-derived physical
       // id.
       const printingBagOf = secretNamePrintingBags(state.resources, undefined);
