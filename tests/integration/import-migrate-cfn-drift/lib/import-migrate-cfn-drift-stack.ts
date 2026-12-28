@@ -4,7 +4,10 @@ import * as codebuild from 'aws-cdk-lib/aws-codebuild';
 import * as cognito from 'aws-cdk-lib/aws-cognito';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as efs from 'aws-cdk-lib/aws-efs';
+import * as elbv2 from 'aws-cdk-lib/aws-elasticloadbalancingv2';
 import * as iam from 'aws-cdk-lib/aws-iam';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import * as eventsources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as sqs from 'aws-cdk-lib/aws-sqs';
 import type { Construct } from 'constructs';
@@ -27,6 +30,8 @@ class ChildStack extends cdk.NestedStack {
  * covers: AWS::Cognito::UserPool
  * covers: AWS::CodeBuild::Project
  * covers: AWS::EC2::VPNConnection
+ * covers: AWS::ElasticLoadBalancingV2::TargetGroup
+ * covers: AWS::Lambda::EventSourceMapping
  */
 export class ImportMigrateCfnDriftStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
@@ -76,6 +81,34 @@ export class ImportMigrateCfnDriftStack extends cdk.Stack {
         { tunnelInsideCidr: '169.254.9.0/30', ikeVersions: [{ value: 'ikev2' }] },
       ],
     });
+
+    // AWS reads the targets back sorted, each with the group's own port.
+    const vpc = new ec2.CfnVPC(this, 'Net', { cidrBlock: '10.0.0.0/24' });
+    const subnet = new ec2.CfnSubnet(this, 'NetSubnet', {
+      vpcId: vpc.ref,
+      cidrBlock: '10.0.0.0/24',
+    });
+    new elbv2.CfnTargetGroup(this, 'Targets', {
+      vpcId: vpc.ref,
+      targetType: 'ip',
+      protocol: 'HTTP',
+      port: 80,
+      targets: [{ id: '10.0.0.20', port: 80 }, { id: '10.0.0.10' }],
+    }).addDependency(subnet);
+
+    const handler = new lambda.Function(this, 'Worker', {
+      runtime: lambda.Runtime.NODEJS_22_X,
+      handler: 'index.handler',
+      code: lambda.Code.fromInline('exports.handler = async () => {};'),
+    });
+    const alias = new lambda.Alias(this, 'WorkerLive', {
+      aliasName: 'live',
+      version: handler.currentVersion,
+    });
+    handler.addEventSource(new eventsources.SqsEventSource(new sqs.Queue(this, 'JobQueue')));
+    alias.configureAsyncInvoke({ retryAttempts: 1 });
+    alias.grantInvoke(new iam.ServicePrincipal('events.amazonaws.com'));
+    alias.addEventSource(new eventsources.SqsEventSource(new sqs.Queue(this, 'LiveJobQueue')));
 
     const changed = this.node.tryGetContext('tagged') === 'changed';
     const pool = new cognito.UserPool(this, 'Pool', {

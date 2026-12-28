@@ -155,26 +155,38 @@ export async function updateFileSystem(
   log.debug(`Updating EFS FileSystem ${logicalId}: ${physicalId}`);
 
   try {
-    if (throughputModeChanged || provisionedChanged) {
-      await this.getClient().send(
-        new UpdateFileSystemCommand({
-          FileSystemId: physicalId,
-          ...(throughputModeChanged && { ThroughputMode: effectiveThroughputMode }),
-          ...(provisionedChanged && { ProvisionedThroughputInMibps: newProvisioned }),
-        })
-      );
-
-      await this.waitForFileSystemAvailable(physicalId, logicalId, resourceType, log);
-    }
-
-    if (lifecycleChanged) {
-      await this.applyLifecyclePolicies(
+    const applyLifecycle = (): Promise<void> =>
+      this.applyLifecyclePolicies(
         physicalId,
         properties['LifecyclePolicies'],
         log,
         previousProperties['LifecyclePolicies']
       );
+    // Only an elastic file system can hold a TransitionToArchive policy: one leaving goes before the
+    // mode changes, one arriving after.
+    const archiveLeaves =
+      lifecycleChanged &&
+      holdsArchiveTransition(previousProperties['LifecyclePolicies']) &&
+      !holdsArchiveTransition(properties['LifecyclePolicies']);
+    if (archiveLeaves) await applyLifecycle();
+    if (throughputModeChanged || provisionedChanged) {
+      try {
+        await this.getClient().send(
+          new UpdateFileSystemCommand({
+            FileSystemId: physicalId,
+            ...(throughputModeChanged && { ThroughputMode: effectiveThroughputMode }),
+            ...(provisionedChanged && { ProvisionedThroughputInMibps: newProvisioned }),
+          })
+        );
+      } catch (error) {
+        if (!isThroughputAlreadyHeld(error)) throw error;
+        log.debug(`EFS FileSystem ${physicalId} already has the requested throughput`);
+      }
+
+      await this.waitForFileSystemAvailable(physicalId, logicalId, resourceType, log);
     }
+
+    if (lifecycleChanged && !archiveLeaves) await applyLifecycle();
     if (backupChanged) {
       await this.applyBackupPolicy(physicalId, properties['BackupPolicy'], log);
     }
@@ -226,6 +238,22 @@ export async function updateFileSystem(
         )
     );
   }
+}
+
+/** EFS refuses the mode it already has, which a rollback of a refused mode change asks for. */
+function isThroughputAlreadyHeld(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.name === 'BadRequest' &&
+    /same as the current mode and value/i.test(error.message)
+  );
+}
+
+function holdsArchiveTransition(policies: unknown): boolean {
+  return (
+    Array.isArray(policies) &&
+    policies.some((policy: LifecyclePolicy | null) => policy?.TransitionToArchive != null)
+  );
 }
 
 export async function applyLifecyclePolicies(

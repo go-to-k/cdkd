@@ -289,7 +289,7 @@ DRIFT1="$(drift_verdict "${WORK}/drift1.json")"
 EXPECTED='nested:ChildQueue:VisibilityTimeout root:Logs:RetentionInDays root:Queue:VisibilityTimeout root:ReadPolicy:PolicyDocument'
 if [ "${DRIFT_RC}" -ne 1 ] || [ "${DRIFT1}" != "${EXPECTED}" ]; then
   tail -20 "${WORK}/drift1.err" >&2 || true
-  echo "[verify] FAIL: cdkd drift exited ${DRIFT_RC} with '${DRIFT1}'; expected exit 1 with '${EXPECTED}' (issues #8654, #9551, #9554, #9561)"
+  echo "[verify] FAIL: cdkd drift exited ${DRIFT_RC} with '${DRIFT1}'; expected exit 1 with '${EXPECTED}' (issues #8654, #9551, #9554, #9561, #9587)"
   exit 1
 fi
 echo "[verify] step 6 ok: ${DRIFT1}"
@@ -367,6 +367,12 @@ LEFT_VPN="$(aws ec2 describe-vpn-connections --region "${REGION}" \
   --query 'VpnConnections[].VpnConnectionId' --output text)"
 if [ -n "${LEFT_VPN}" ] && [ "${LEFT_VPN}" != "None" ]; then
   echo "[verify] FAIL: VPN connection ${LEFT_VPN} still exists"
+  exit 1
+fi
+LEFT_VPC="$(aws ec2 describe-vpcs --region "${REGION}" \
+  --filters "Name=tag:aws:cloudformation:stack-name,Values=${STACK}" --query 'Vpcs[].VpcId' --output text)"
+if [ -n "${LEFT_VPC}" ] && [ "${LEFT_VPC}" != "None" ]; then
+  echo "[verify] FAIL: VPC ${LEFT_VPC} still exists"
   exit 1
 fi
 LEFT_LOGS="$(aws logs describe-log-groups --log-group-name-prefix "${LOG_GROUP}" \
