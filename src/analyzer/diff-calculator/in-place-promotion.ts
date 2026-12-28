@@ -1,6 +1,11 @@
 import { visitComputedGetAtts } from '../getatt-attribute-names.js';
 import { subTarget } from '../../utils/sub-target.js';
-import { CC_IN_PLACE_UPDATE_DERIVED_ATTRS } from './in-place-cc-derived-attrs.generated.js';
+import {
+  AUDITED_OUTSIDE_SNAPSHOT,
+  CC_IN_PLACE_UPDATE_DERIVED_ATTRS,
+  UNMEASURED_IN_PLACE_ATTRS,
+} from './in-place-cc-derived-attrs.generated.js';
+import { READ_ONLY_PATHS_SNAPSHOT } from '../../provisioning/read-only-snapshot.generated.js';
 import { isPublicParameter, takenFnIfArms } from '../../deployment/recreate-target-readers.js';
 import type { CloudFormationTemplate } from '../../types/resource.js';
 import type { ResourceChange, PropertyChange } from '../../types/state.js';
@@ -253,9 +258,18 @@ export function inPlaceMoveVerdict(
       return 'changed';
     }
     if (prefixes?.some((prefix) => attr.startsWith(prefix)) === true) return 'changed';
-    if (afterUpdate.includes(attr)) deferred = true;
+    if (afterUpdate.includes(attr) || moveIsUnmeasured(type, attr)) deferred = true;
   }
   return deferred ? 'after-update' : 'unchanged';
+}
+
+/** No audit says whether an in-place update moves it, so the deploy has to look. */
+export function moveIsUnmeasured(type: string, attr: string): boolean {
+  if (attr === REF_READ) return false;
+  if (Object.hasOwn(UNMEASURED_IN_PLACE_ATTRS, type)) {
+    return UNMEASURED_IN_PLACE_ATTRS[type]!.includes(attr);
+  }
+  return !READ_ONLY_PATHS_SNAPSHOT.has(type) && !AUDITED_OUTSIDE_SNAPSHOT.has(type);
 }
 
 export function readsInPlaceMovedValue(

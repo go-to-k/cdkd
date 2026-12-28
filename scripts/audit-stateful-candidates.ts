@@ -761,6 +761,10 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     '(a) TagUpdateOnProvisionedProduct sets the update constraint for the portfolio product.',
   ],
   [
+    'AWS::ServiceCatalog::ServiceActionAssociation',
+    '(b) Associates ServiceActionId with ProvisioningArtifactId. AWS drops it with the artifact.',
+  ],
+  [
     'AWS::ServiceCatalog::StackSetConstraint',
     '(a) AccountList, RegionList, roles and StackInstanceControl declare the stack set constraint.',
   ],

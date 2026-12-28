@@ -258,7 +258,9 @@ attributes this covers are `OWNER_VERSION_ATTRS` in
 Which read-only attributes an in-place update moves is classified, not
 guessed. Every attribute of a type with an SDK provider has a hand verdict, and
 the attributes of a Cloud-Control-only type are settled by rule or held in a
-committed baseline. The
+committed baseline. A baseline attribute, and any attribute of a type cdkd does
+not know, counts as one that may move: its readers are promoted, and an export
+of it is compared after the update (issue #9627). The
 [in-place attribute coverage](_generated/in-place-attr-coverage.md) table lists
 each verdict, and CI's `audit:in-place-attr-coverage:check` fails on an
 attribute with none (issue #7001).

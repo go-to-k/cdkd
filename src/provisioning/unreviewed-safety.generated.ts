@@ -1078,7 +1078,6 @@ export const UNREVIEWED_STATEFUL_TYPES: ReadonlySet<string> = new Set([
   'AWS::ServerlessRepo::Application',
   'AWS::ServiceCatalog::AcceptedPortfolioShare',
   'AWS::ServiceCatalog::CloudFormationProvisionedProduct',
-  'AWS::ServiceCatalog::ServiceActionAssociation',
   'AWS::ServiceDiscovery::PrivateDnsNamespace',
   'AWS::ServiceDiscovery::PublicDnsNamespace',
   'AWS::ServiceDiscovery::Service',

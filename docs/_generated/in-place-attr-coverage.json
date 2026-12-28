@@ -4,24 +4,25 @@
     "sdkTypes": 137,
     "sdkPairs": 410,
     "sdkMoving": 93,
-    "ccTypes": 1628,
-    "ccPairs": 5863,
+    "ccTypes": 1643,
+    "ccPairs": 5941,
     "ccByRule": {
-      "no-in-place-update": 1005,
-      "creation-timestamp": 400,
-      "own-identity": 657,
-      "primary-identifier": 583,
+      "no-in-place-update": 1012,
+      "creation-timestamp": 406,
+      "own-identity": 661,
+      "primary-identifier": 571,
       "arn-template": 125,
-      "update-timestamp": 389,
+      "update-timestamp": 395,
       "creator": 26,
-      "owner-account": 31,
+      "owner-account": 32,
       "identifier-arn-member": 91,
-      "update-marker": 145,
+      "update-marker": 150,
       "parent-fixed": 2,
-      "operational-status": 677
+      "create-only-reference": 86,
+      "operational-status": 684
     },
-    "ccByHand": 120,
-    "ccBaseline": 1612
+    "ccByHand": 183,
+    "ccBaseline": 1517
   },
   "sdk": [
     {
@@ -2776,6 +2777,12 @@
       "reason": "`aps-workspaces.<region>.../workspaces/<id>/`"
     },
     {
+      "type": "AWS::AmazonMQ::Broker",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`broker:<create-only BrokerName>:<broker id>`; EngineVersion is a field"
+    },
+    {
       "type": "AWS::Amplify::Branch",
       "attribute": "Arn",
       "verdict": "never",
@@ -2800,6 +2807,18 @@
       "reason": "`/domainnames/<create-only DomainName>+<id>`; CertificateArn and Policy are fields"
     },
     {
+      "type": "AWS::AppRunner::Service",
+      "attribute": "ServiceArn",
+      "verdict": "never",
+      "reason": "`service/<create-only ServiceName>/<service id>`"
+    },
+    {
+      "type": "AWS::AppRunner::Service",
+      "attribute": "ServiceId",
+      "verdict": "never",
+      "reason": "minted at create"
+    },
+    {
       "type": "AWS::AppSync::Api",
       "attribute": "Dns",
       "verdict": "never",
@@ -2810,6 +2829,24 @@
       "attribute": "AppSyncDomainName",
       "verdict": "never",
       "reason": "the CloudFront host for the create-only DomainName"
+    },
+    {
+      "type": "AWS::AppSync::FunctionConfiguration",
+      "attribute": "FunctionArn",
+      "verdict": "never",
+      "reason": "`apis/<create-only ApiId>/functions/<function id>`"
+    },
+    {
+      "type": "AWS::AppSync::FunctionConfiguration",
+      "attribute": "FunctionId",
+      "verdict": "never",
+      "reason": "minted at create"
+    },
+    {
+      "type": "AWS::Backup::BackupPlan",
+      "attribute": "BackupPlanArn",
+      "verdict": "never",
+      "reason": "`backup-plan:<plan id>`, which a rename keeps"
     },
     {
       "type": "AWS::BackupExternal::Appliance",
@@ -2914,6 +2951,18 @@
       "reason": "measured (hunt r230121477): a Cloud Control update registered `:4` over `:3`, and CloudFormation moved a twin `:1` -> `:3`"
     },
     {
+      "type": "AWS::Bedrock::Agent",
+      "attribute": "AgentArn",
+      "verdict": "never",
+      "reason": "`agent/<agent id>`, which a rename keeps"
+    },
+    {
+      "type": "AWS::Bedrock::AgentAlias",
+      "attribute": "AgentAliasArn",
+      "verdict": "never",
+      "reason": "`agent-alias/<create-only AgentId>/<alias id>`"
+    },
+    {
       "type": "AWS::Chatbot::MicrosoftTeamsChannelConfiguration",
       "attribute": "Arn",
       "verdict": "never",
@@ -2938,10 +2987,40 @@
       "reason": "the organization of the type's owner; only PolicyDocument is in place"
     },
     {
+      "type": "AWS::CloudFront::Function",
+      "attribute": "FunctionMetadata.FunctionARN",
+      "verdict": "never",
+      "reason": "`function/<create-only Name>`"
+    },
+    {
       "type": "AWS::CloudFront::StreamingDistribution",
       "attribute": "DomainName",
       "verdict": "never",
       "reason": "the `d....cloudfront.net` host assigned at create"
+    },
+    {
+      "type": "AWS::CodeArtifact::Domain",
+      "attribute": "Name",
+      "verdict": "never",
+      "reason": "the create-only DomainName"
+    },
+    {
+      "type": "AWS::CodeArtifact::Repository",
+      "attribute": "Name",
+      "verdict": "never",
+      "reason": "the create-only RepositoryName"
+    },
+    {
+      "type": "AWS::CodeBuild::Fleet",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`fleet/<create-only Name>:<uuid>`"
+    },
+    {
+      "type": "AWS::CodePipeline::Pipeline",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`<create-only Name>`"
     },
     {
       "type": "AWS::CodeStarConnections::SyncConfiguration",
@@ -3111,6 +3190,12 @@
       "reason": "measured (cdkd-probe-7007-s4b): Name in place left it task/task-0be708b518a40c674"
     },
     {
+      "type": "AWS::DataZone::Domain",
+      "attribute": "RootDomainUnitId",
+      "verdict": "never",
+      "reason": "created with the domain"
+    },
+    {
       "type": "AWS::Deadline::Budget",
       "attribute": "BudgetId",
       "verdict": "never",
@@ -3147,6 +3232,42 @@
       "reason": "ReplaceRouteTableAssociation mints a new association id"
     },
     {
+      "type": "AWS::EC2::IPAM",
+      "attribute": "DefaultResourceDiscoveryAssociationId",
+      "verdict": "never",
+      "reason": "created with the IPAM"
+    },
+    {
+      "type": "AWS::EC2::IPAM",
+      "attribute": "DefaultResourceDiscoveryId",
+      "verdict": "never",
+      "reason": "created with the IPAM"
+    },
+    {
+      "type": "AWS::EC2::IPAM",
+      "attribute": "PrivateDefaultScopeId",
+      "verdict": "never",
+      "reason": "created with the IPAM"
+    },
+    {
+      "type": "AWS::EC2::IPAM",
+      "attribute": "PublicDefaultScopeId",
+      "verdict": "never",
+      "reason": "created with the IPAM"
+    },
+    {
+      "type": "AWS::EC2::IPAMPool",
+      "attribute": "IpamArn",
+      "verdict": "never",
+      "reason": "the IPAM of the create-only IpamScopeId"
+    },
+    {
+      "type": "AWS::EC2::IPAMPool",
+      "attribute": "IpamScopeType",
+      "verdict": "never",
+      "reason": "the type of the create-only IpamScopeId"
+    },
+    {
       "type": "AWS::EC2::LaunchTemplate",
       "attribute": "DefaultVersionNumber",
       "verdict": "any-update",
@@ -3159,10 +3280,34 @@
       "reason": "a LaunchTemplateData edit mints the next version"
     },
     {
+      "type": "AWS::EC2::NetworkInterface",
+      "attribute": "PrimaryPrivateIpAddress",
+      "verdict": "never",
+      "reason": "the primary address is create-only"
+    },
+    {
+      "type": "AWS::EC2::NetworkInterface",
+      "attribute": "VpcId",
+      "verdict": "never",
+      "reason": "the VPC of the create-only SubnetId"
+    },
+    {
       "type": "AWS::EC2::PrefixList",
       "attribute": "Arn",
       "verdict": "never",
       "reason": "measured (cdkd-probe-7007-s1): PrefixListName in place left it prefix-list/pl-0d520b78fc4478f52"
+    },
+    {
+      "type": "AWS::EC2::VerifiedAccessEndpoint",
+      "attribute": "DeviceValidationDomain",
+      "verdict": "never",
+      "reason": "assigned at create for the create-only ApplicationDomain"
+    },
+    {
+      "type": "AWS::EC2::VerifiedAccessEndpoint",
+      "attribute": "EndpointDomain",
+      "verdict": "never",
+      "reason": "assigned at create from the create-only EndpointDomainPrefix"
     },
     {
       "type": "AWS::EKS::Capability",
@@ -3171,10 +3316,70 @@
       "reason": "`capability/<cluster>/<create-only name>/<uuid>`; RoleArn is a field"
     },
     {
+      "type": "AWS::EKS::Cluster",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`cluster/<create-only Name>`; Version is the Kubernetes version"
+    },
+    {
+      "type": "AWS::EKS::Cluster",
+      "attribute": "ClusterSecurityGroupId",
+      "verdict": "never",
+      "reason": "the group EKS creates with the cluster"
+    },
+    {
+      "type": "AWS::EKS::Cluster",
+      "attribute": "Endpoint",
+      "verdict": "never",
+      "reason": "assigned at create; an access change keeps the name"
+    },
+    {
+      "type": "AWS::EKS::Cluster",
+      "attribute": "KubernetesNetworkConfig.ServiceIpv6Cidr",
+      "verdict": "never",
+      "reason": "assigned at create with the create-only IpFamily"
+    },
+    {
+      "type": "AWS::EKS::Cluster",
+      "attribute": "OpenIdConnectIssuerUrl",
+      "verdict": "never",
+      "reason": "the issuer of the cluster, assigned at create"
+    },
+    {
+      "type": "AWS::EKS::Nodegroup",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`nodegroup/<create-only cluster>/<create-only name>/<uuid>`; Version and ReleaseVersion are fields"
+    },
+    {
       "type": "AWS::ElastiCache::ServerlessCache",
       "attribute": "ARN",
       "verdict": "never",
       "reason": "`serverlesscache:<create-only name>`; FinalSnapshotName names the final snapshot"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancing::LoadBalancer",
+      "attribute": "CanonicalHostedZoneName",
+      "verdict": "never",
+      "reason": "the DNS name"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancing::LoadBalancer",
+      "attribute": "CanonicalHostedZoneNameID",
+      "verdict": "never",
+      "reason": "the hosted zone of the Region"
+    },
+    {
+      "type": "AWS::ElasticLoadBalancing::LoadBalancer",
+      "attribute": "DNSName",
+      "verdict": "never",
+      "reason": "assigned at create to the create-only LoadBalancerName"
+    },
+    {
+      "type": "AWS::Elasticsearch::Domain",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`domain/<create-only DomainName>`; ElasticsearchVersion is a field"
     },
     {
       "type": "AWS::EntityResolution::SchemaMapping",
@@ -3183,10 +3388,10 @@
       "reason": "set by a matching workflow that uses the mapping; an update of the mapping creates none"
     },
     {
-      "type": "AWS::EntityResolution::SchemaMapping",
-      "attribute": "SchemaArn",
+      "type": "AWS::Events::Connection",
+      "attribute": "ArnForPolicy",
       "verdict": "never",
-      "reason": "`schemamapping/<create-only SchemaName>`"
+      "reason": "`connection/<create-only Name>`"
     },
     {
       "type": "AWS::Events::Endpoint",
@@ -3205,6 +3410,30 @@
       "attribute": "ListId",
       "verdict": "never",
       "reason": "PutProtocolsList updates the list its ListId names; the name is a field"
+    },
+    {
+      "type": "AWS::FSx::Snapshot",
+      "attribute": "ResourceARN",
+      "verdict": "never",
+      "reason": "`snapshot/<volume id>/<snapshot id>`, both minted at create"
+    },
+    {
+      "type": "AWS::FSx::StorageVirtualMachine",
+      "attribute": "ResourceARN",
+      "verdict": "never",
+      "reason": "`storage-virtual-machine/<file system id>/<svm id>`, both minted at create"
+    },
+    {
+      "type": "AWS::FSx::Volume",
+      "attribute": "ResourceARN",
+      "verdict": "never",
+      "reason": "`volume/<file system id>/<volume id>`, both minted at create"
+    },
+    {
+      "type": "AWS::Glue::Schema",
+      "attribute": "InitialSchemaVersionId",
+      "verdict": "never",
+      "reason": "the version created with the schema"
     },
     {
       "type": "AWS::Glue::UserDefinedFunction",
@@ -3249,6 +3478,12 @@
       "reason": "measured (cdkd-probe-7007-s1): DeviceName in place left it stream/<create-only name>/1795710281819"
     },
     {
+      "type": "AWS::Lambda::Version",
+      "attribute": "Version",
+      "verdict": "never",
+      "reason": "the number of a published version, which is immutable"
+    },
+    {
       "type": "AWS::Lex::Bot",
       "attribute": "Arn",
       "verdict": "never",
@@ -3283,6 +3518,12 @@
       "attribute": "DataSource",
       "verdict": "never",
       "reason": "the data provider of the create-only Configuration style"
+    },
+    {
+      "type": "AWS::MWAA::Environment",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`environment/<create-only Name>`"
     },
     {
       "type": "AWS::MediaConnect::FlowOutput",
@@ -3363,10 +3604,46 @@
       "reason": "built from the collection id"
     },
     {
+      "type": "AWS::OpenSearchService::Domain",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`domain/<create-only DomainName>`; EngineVersion is a field"
+    },
+    {
+      "type": "AWS::OpenSearchService::Domain",
+      "attribute": "Id",
+      "verdict": "never",
+      "reason": "`<account>/<create-only DomainName>`"
+    },
+    {
+      "type": "AWS::Organizations::Account",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`account/<organization id>/<account id>`; a rename or a move keeps both"
+    },
+    {
+      "type": "AWS::Organizations::Organization",
+      "attribute": "RootId",
+      "verdict": "never",
+      "reason": "created with the organization"
+    },
+    {
+      "type": "AWS::Organizations::OrganizationalUnit",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`ou/<organization id>/<ou id>`; a rename keeps both"
+    },
+    {
       "type": "AWS::PCS::Cluster",
       "attribute": "Endpoints",
       "verdict": "never",
       "reason": "the cluster networking is create-only"
+    },
+    {
+      "type": "AWS::RDS::DBClusterEndpoint",
+      "attribute": "Endpoint",
+      "verdict": "never",
+      "reason": "built from the create-only endpoint and cluster identifiers"
     },
     {
       "type": "AWS::RDS::DBShardGroup",
@@ -3405,6 +3682,18 @@
       "reason": "replication statistics; an in-place filter change re-scopes them"
     },
     {
+      "type": "AWS::Redshift::Cluster",
+      "attribute": "ClusterNamespaceArn",
+      "verdict": "never",
+      "reason": "`namespace:<uuid>`, minted with the cluster"
+    },
+    {
+      "type": "AWS::Redshift::ClusterSubnetGroup",
+      "attribute": "ClusterSubnetGroupName",
+      "verdict": "never",
+      "reason": "the physical id, which an in-place update keeps"
+    },
+    {
       "type": "AWS::Redshift::Snapshot",
       "attribute": "ClusterVersion",
       "verdict": "never",
@@ -3415,6 +3704,42 @@
       "attribute": "EngineFullVersion",
       "verdict": "never",
       "reason": "the source engine version, captured when the snapshot was taken"
+    },
+    {
+      "type": "AWS::RedshiftServerless::Namespace",
+      "attribute": "Namespace.NamespaceArn",
+      "verdict": "never",
+      "reason": "`namespace/<uuid>`, minted at create"
+    },
+    {
+      "type": "AWS::RedshiftServerless::Namespace",
+      "attribute": "Namespace.NamespaceId",
+      "verdict": "never",
+      "reason": "minted at create"
+    },
+    {
+      "type": "AWS::RedshiftServerless::Namespace",
+      "attribute": "Namespace.NamespaceName",
+      "verdict": "never",
+      "reason": "the create-only NamespaceName"
+    },
+    {
+      "type": "AWS::RedshiftServerless::Workgroup",
+      "attribute": "Workgroup.WorkgroupArn",
+      "verdict": "never",
+      "reason": "`workgroup/<uuid>`, minted at create"
+    },
+    {
+      "type": "AWS::RedshiftServerless::Workgroup",
+      "attribute": "Workgroup.WorkgroupId",
+      "verdict": "never",
+      "reason": "minted at create"
+    },
+    {
+      "type": "AWS::RedshiftServerless::Workgroup",
+      "attribute": "Workgroup.WorkgroupName",
+      "verdict": "never",
+      "reason": "the create-only WorkgroupName"
     },
     {
       "type": "AWS::RoboMaker::RobotApplication",
@@ -3462,6 +3787,30 @@
       "reason": "built from the create-only ReadinessCheckName; ResourceSetName names a set"
     },
     {
+      "type": "AWS::S3::AccessPoint",
+      "attribute": "Alias",
+      "verdict": "never",
+      "reason": "assigned at create to the create-only Name"
+    },
+    {
+      "type": "AWS::S3::AccessPoint",
+      "attribute": "NetworkOrigin",
+      "verdict": "never",
+      "reason": "follows the create-only VpcConfiguration"
+    },
+    {
+      "type": "AWS::SageMaker::Domain",
+      "attribute": "HomeEfsFileSystemId",
+      "verdict": "never",
+      "reason": "the file system SageMaker creates with the domain"
+    },
+    {
+      "type": "AWS::SageMaker::MlflowTrackingServer",
+      "attribute": "TrackingServerArn",
+      "verdict": "never",
+      "reason": "`mlflow-tracking-server/<create-only TrackingServerName>`"
+    },
+    {
       "type": "AWS::SageMaker::Space",
       "attribute": "SpaceArn",
       "verdict": "never",
@@ -3472,6 +3821,43 @@
       "attribute": "Url",
       "verdict": "never",
       "reason": "built from the create-only domain and space name"
+    },
+    {
+      "type": "AWS::ServiceCatalog::CloudFormationProduct",
+      "attribute": "ProductName",
+      "verdict": "moved-by",
+      "properties": [
+        "Name"
+      ],
+      "reason": "the product name"
+    },
+    {
+      "type": "AWS::ServiceCatalog::CloudFormationProduct",
+      "attribute": "ProvisioningArtifactIds",
+      "verdict": "moved-by",
+      "properties": [
+        "ProvisioningArtifactParameters",
+        "ReplaceProvisioningArtifacts",
+        "SourceConnection"
+      ],
+      "reason": "an edited artifact is replaced under a new id (measured, #9627)"
+    },
+    {
+      "type": "AWS::ServiceCatalog::CloudFormationProduct",
+      "attribute": "ProvisioningArtifactNames",
+      "verdict": "moved-by",
+      "properties": [
+        "ProvisioningArtifactParameters",
+        "ReplaceProvisioningArtifacts",
+        "SourceConnection"
+      ],
+      "reason": "the names of the artifacts"
+    },
+    {
+      "type": "AWS::StepFunctions::StateMachineAlias",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "`stateMachine:<name>:<create-only alias Name>`; RoutingConfiguration names versions"
     },
     {
       "type": "AWS::StorageGateway::NFSFileShare",
@@ -3534,6 +3920,12 @@
       "reason": "echoes the create-only TargetConfiguration"
     },
     {
+      "type": "AWS::WAFv2::IPSet",
+      "attribute": "Arn",
+      "verdict": "never",
+      "reason": "built from the create-only Name and Scope and the id"
+    },
+    {
       "type": "AWS::WellArchitected::Workload",
       "attribute": "WorkloadId",
       "verdict": "never",
@@ -3573,6 +3965,7 @@
       "UpdatedAt"
     ],
     "AWS::APIPortal::Product": [
+      "Status",
       "UpdatedAt"
     ],
     "AWS::APIPortal::ProductApiPage": [
@@ -4189,6 +4582,16 @@
       "LastModifiedRegion",
       "LastModifiedTime"
     ],
+    "AWS::Connect::AnalyticsDashboard": [
+      "LastModifiedRegion",
+      "LastModifiedTime",
+      "LastModifiedUser"
+    ],
+    "AWS::Connect::AnalyticsWidget": [
+      "LastModifiedRegion",
+      "LastModifiedTime",
+      "LastModifiedUser"
+    ],
     "AWS::Connect::ContactFlowModule": [
       "Status"
     ],
@@ -4261,6 +4664,9 @@
       "LastUpdatedAt"
     ],
     "AWS::CustomerProfiles::Integration": [
+      "LastUpdatedAt"
+    ],
+    "AWS::CustomerProfiles::IntentDefinition": [
       "LastUpdatedAt"
     ],
     "AWS::CustomerProfiles::ObjectType": [
@@ -4884,6 +5290,20 @@
     "AWS::IoTFleetWise::Vehicle": [
       "LastModificationTime"
     ],
+    "AWS::IoTManagedIntegrations::AccountAssociation": [
+      "AssociationState"
+    ],
+    "AWS::IoTManagedIntegrations::ManagedThing": [
+      "ProvisioningStatus",
+      "UpdatedAt"
+    ],
+    "AWS::IoTManagedIntegrations::OtaTask": [
+      "LastUpdatedAt",
+      "Status"
+    ],
+    "AWS::IoTManagedIntegrations::ProvisioningProfile": [
+      "Status"
+    ],
     "AWS::IoTSecureTunneling::Tunnel": [
       "Status"
     ],
@@ -5486,6 +5906,9 @@
       "Status",
       "UpdatedAt"
     ],
+    "AWS::QuickSight::Account": [
+      "AccountSubscriptionStatus"
+    ],
     "AWS::QuickSight::ActionConnector": [
       "LastUpdatedTime",
       "Status"
@@ -5690,6 +6113,10 @@
     "AWS::ResilienceHubV2::Policy": [
       "UpdatedAt"
     ],
+    "AWS::ResilienceHubV2::ScoringConfiguration": [
+      "Status",
+      "UpdatedAt"
+    ],
     "AWS::ResilienceHubV2::Service": [
       "UpdatedAt"
     ],
@@ -5698,6 +6125,9 @@
     ],
     "AWS::ResilienceHubV2::System": [
       "UpdatedAt"
+    ],
+    "AWS::ResilienceHubV2::TestTemplate": [
+      "Version"
     ],
     "AWS::ResilienceHubV2::UserJourney": [
       "UpdatedAt"
@@ -6211,12 +6641,10 @@
       "QuarantinedBy",
       "RecordArn",
       "RecordId",
-      "RegistryArn",
       "SynchronizedSource"
     ],
     "AWS::AmazonMQ::Broker": [
       "AmqpEndpoints",
-      "Arn",
       "ConfigurationId",
       "ConsoleURLs",
       "IpAddresses",
@@ -6280,13 +6708,8 @@
     "AWS::AppConfig::Extension": [
       "Arn"
     ],
-    "AWS::AppConfig::ExtensionAssociation": [
-      "ExtensionArn",
-      "ResourceArn"
-    ],
     "AWS::AppFabric::AppAuthorization": [
       "AppAuthorizationIdentifier",
-      "AppBundleArn",
       "Persona"
     ],
     "AWS::AppFlow::ConnectorProfile": [
@@ -6316,8 +6739,6 @@
       "Uid"
     ],
     "AWS::AppRunner::Service": [
-      "ServiceArn",
-      "ServiceId",
       "ServiceUrl"
     ],
     "AWS::AppRunner::VpcIngressConnection": [
@@ -6336,14 +6757,8 @@
     "AWS::AppSync::DomainNameApiAssociation": [
       "ApiAssociationIdentifier"
     ],
-    "AWS::AppSync::FunctionConfiguration": [
-      "FunctionArn",
-      "FunctionId"
-    ],
     "AWS::AppSync::SourceApiAssociation": [
       "LastSuccessfulMergeDate",
-      "MergedApiArn",
-      "MergedApiId",
       "SourceApiArn",
       "SourceApiId"
     ],
@@ -6405,9 +6820,6 @@
     "AWS::BCMDataExports::Export": [
       "Export.ExportArn"
     ],
-    "AWS::Backup::BackupPlan": [
-      "BackupPlanArn"
-    ],
     "AWS::Backup::LogicallyAirGappedBackupVault": [
       "VaultType"
     ],
@@ -6433,17 +6845,14 @@
       "TotalCost"
     ],
     "AWS::Bedrock::Agent": [
-      "AgentArn",
       "PreparedAt",
       "RecommendedActions"
     ],
     "AWS::Bedrock::AgentAlias": [
-      "AgentAliasArn",
       "AgentAliasHistoryEvents"
     ],
     "AWS::Bedrock::AutomatedReasoningPolicy": [
-      "DefinitionHash",
-      "KmsKeyArn"
+      "DefinitionHash"
     ],
     "AWS::Bedrock::Blueprint": [
       "BlueprintStage"
@@ -6466,7 +6875,6 @@
       "Validations"
     ],
     "AWS::Bedrock::FlowAlias": [
-      "FlowId",
       "Id"
     ],
     "AWS::Bedrock::Guardrail": [
@@ -6491,12 +6899,10 @@
       "WorkloadIdentityDetails"
     ],
     "AWS::BedrockAgentCore::GatewayRule": [
-      "GatewayArn",
       "System"
     ],
     "AWS::BedrockAgentCore::GatewayTarget": [
       "AuthorizationData",
-      "GatewayArn",
       "LastSynchronizedAt",
       "PrivateEndpointManagedResources",
       "ProtocolType"
@@ -6506,9 +6912,6 @@
       "Environment.AgentCoreRuntimeEnvironment.AgentRuntimeId",
       "Environment.AgentCoreRuntimeEnvironment.AgentRuntimeName",
       "Memory.ManagedMemoryConfiguration.Arn"
-    ],
-    "AWS::BedrockAgentCore::HarnessEndpoint": [
-      "HarnessName"
     ],
     "AWS::BedrockAgentCore::OAuth2CredentialProvider": [
       "CallbackUrl",
@@ -6587,9 +6990,6 @@
       "ChannelFlowArn",
       "LastMessageTimestamp"
     ],
-    "AWS::Chime::ChannelFlow": [
-      "AppInstanceId"
-    ],
     "AWS::Chime::MediaInsightsPipelineConfiguration": [
       "MediaInsightsPipelineConfigurationArn",
       "MediaInsightsPipelineConfigurationId"
@@ -6603,7 +7003,6 @@
     "AWS::CleanRooms::AnalysisTemplate": [
       "CollaborationArn",
       "CollaborationIdentifier",
-      "MembershipArn",
       "Schema.ReferencedTables"
     ],
     "AWS::CleanRooms::ConfiguredTableAssociation": [
@@ -6613,30 +7012,25 @@
       "Arn",
       "CollaborationArn",
       "CollaborationIdentifier",
-      "InputReferenceProperties",
-      "MembershipArn"
+      "InputReferenceProperties"
     ],
     "AWS::CleanRooms::IdNamespaceAssociation": [
       "Arn",
       "CollaborationArn",
       "CollaborationIdentifier",
-      "InputReferenceProperties",
-      "MembershipArn"
+      "InputReferenceProperties"
     ],
     "AWS::CleanRooms::IntermediateTable": [
       "Arn",
       "CollaborationArn",
-      "CollaborationIdentifier",
-      "MembershipArn"
+      "CollaborationIdentifier"
     ],
     "AWS::CleanRooms::Membership": [
-      "CollaborationArn",
       "CollaborationCreatorAccountId"
     ],
     "AWS::CleanRooms::PrivacyBudgetTemplate": [
       "CollaborationArn",
-      "CollaborationIdentifier",
-      "MembershipArn"
+      "CollaborationIdentifier"
     ],
     "AWS::CloudExtensions::Profile": [
       "EntryCount",
@@ -6648,8 +7042,7 @@
       "EffectiveSettings",
       "ExtensionDisplayName",
       "Id",
-      "Inherited",
-      "ProfileName"
+      "Inherited"
     ],
     "AWS::CloudFormation::GeneratedTemplate": [
       "TotalWarnings"
@@ -6681,7 +7074,6 @@
       "DomainResults"
     ],
     "AWS::CloudFront::Function": [
-      "FunctionMetadata.FunctionARN",
       "Stage"
     ],
     "AWS::CloudFront::TrustStore": [
@@ -6733,17 +7125,7 @@
       "Type"
     ],
     "AWS::CodeArtifact::Domain": [
-      "Name",
       "Owner"
-    ],
-    "AWS::CodeArtifact::Repository": [
-      "Name"
-    ],
-    "AWS::CodeBuild::Fleet": [
-      "Arn"
-    ],
-    "AWS::CodePipeline::Pipeline": [
-      "Arn"
     ],
     "AWS::CodePipeline::Webhook": [
       "Url"
@@ -6785,8 +7167,21 @@
     "AWS::Connect::AgentStatus": [
       "AgentStatusArn"
     ],
+    "AWS::Connect::AnalyticsDashboard": [
+      "CreatedUser",
+      "DashboardArn",
+      "DashboardId"
+    ],
+    "AWS::Connect::AnalyticsWidget": [
+      "CreatedUser",
+      "WidgetId"
+    ],
     "AWS::Connect::ContactFlow": [
       "ContactFlowArn"
+    ],
+    "AWS::Connect::ContactFlowAlias": [
+      "AliasId",
+      "ContactFlowAliasArn"
     ],
     "AWS::Connect::ContactFlowModule": [
       "ContactFlowModuleArn"
@@ -6965,45 +7360,29 @@
     ],
     "AWS::DataZone::Connection": [
       "DomainUnitId",
-      "EnvironmentId",
       "EnvironmentUserRole",
-      "ProjectId",
       "Type"
     ],
     "AWS::DataZone::DataSource": [
-      "ConnectionId",
-      "EnvironmentId",
       "LastRunAssetCount",
-      "LastRunAt",
-      "ProjectId"
+      "LastRunAt"
     ],
     "AWS::DataZone::Domain": [
       "ManagedAccountId",
-      "PortalUrl",
-      "RootDomainUnitId"
+      "PortalUrl"
     ],
     "AWS::DataZone::DomainUnit": [
-      "Identifier",
-      "ParentDomainUnitId"
+      "Identifier"
     ],
     "AWS::DataZone::Environment": [
       "AwsAccountRegion",
-      "EnvironmentBlueprintId",
-      "EnvironmentProfileId",
-      "ProjectId",
       "Provider"
     ],
-    "AWS::DataZone::EnvironmentProfile": [
-      "EnvironmentBlueprintId",
-      "ProjectId"
-    ],
     "AWS::DataZone::FormType": [
-      "DomainId",
       "OwningProjectId"
     ],
     "AWS::DataZone::GroupProfile": [
-      "GroupName",
-      "RolePrincipalId"
+      "GroupName"
     ],
     "AWS::DataZone::ProjectMembership": [
       "MemberIdentifierType"
@@ -7097,21 +7476,11 @@
       "Public"
     ],
     "AWS::EC2::IPAM": [
-      "DefaultResourceDiscoveryAssociationId",
-      "DefaultResourceDiscoveryId",
-      "PrivateDefaultScopeId",
-      "PublicDefaultScopeId",
       "ResourceDiscoveryAssociationCount",
       "ScopeCount"
     ],
     "AWS::EC2::IPAMPool": [
-      "IpamArn",
-      "IpamScopeArn",
-      "IpamScopeType",
       "PoolDepth"
-    ],
-    "AWS::EC2::IPAMPrefixListResolver": [
-      "IpamArn"
     ],
     "AWS::EC2::IPAMPrefixListResolverTarget": [
       "IpamPrefixListResolverTargetArn"
@@ -7122,7 +7491,6 @@
       "OwnerId"
     ],
     "AWS::EC2::IPAMScope": [
-      "IpamArn",
       "IpamScopeType",
       "IsDefault",
       "PoolCount"
@@ -7141,10 +7509,8 @@
     ],
     "AWS::EC2::NetworkInterface": [
       "PrimaryIpv6Address",
-      "PrimaryPrivateIpAddress",
       "PublicIpDnsNameOptions",
-      "SecondaryPrivateIpAddresses",
-      "VpcId"
+      "SecondaryPrivateIpAddresses"
     ],
     "AWS::EC2::PrefixList": [
       "OwnerId"
@@ -7185,8 +7551,6 @@
       "PrivateDnsNameConfiguration.Value"
     ],
     "AWS::EC2::VerifiedAccessEndpoint": [
-      "DeviceValidationDomain",
-      "EndpointDomain",
       "VerifiedAccessInstanceId"
     ],
     "AWS::EC2::VerifiedAccessGroup": [
@@ -7196,6 +7560,9 @@
       "CidrEndpointsCustomSubDomainNameServers"
     ],
     "AWS::ECR::PublicPremiumRepository": [
+      "RepositoryUri"
+    ],
+    "AWS::ECR::PublicRepository": [
       "RepositoryUri"
     ],
     "AWS::ECS::Daemon": [
@@ -7234,20 +7601,12 @@
       "Configuration.ArgoCd.ServerUrl"
     ],
     "AWS::EKS::Cluster": [
-      "Arn",
       "CertificateAuthority.Active.ActivatedBy",
       "CertificateAuthority.Active.Id",
       "CertificateAuthority.Data",
       "CertificateAuthorityData",
-      "ClusterSecurityGroupId",
       "EncryptionConfigKeyArn",
-      "Endpoint",
-      "Id",
-      "KubernetesNetworkConfig.ServiceIpv6Cidr",
-      "OpenIdConnectIssuerUrl"
-    ],
-    "AWS::EKS::Nodegroup": [
-      "Arn"
+      "Id"
     ],
     "AWS::EKS::PodIdentityAssociation": [
       "AssociationArn",
@@ -7297,9 +7656,6 @@
       "EndpointURL"
     ],
     "AWS::ElasticLoadBalancing::LoadBalancer": [
-      "CanonicalHostedZoneName",
-      "CanonicalHostedZoneNameID",
-      "DNSName",
       "SourceSecurityGroup",
       "SourceSecurityGroup.GroupName",
       "SourceSecurityGroup.OwnerAlias"
@@ -7322,7 +7678,6 @@
       "NumberOfCaCertificates"
     ],
     "AWS::Elasticsearch::Domain": [
-      "Arn",
       "DomainEndpoint"
     ],
     "AWS::ElementalInference::Feed": [
@@ -7332,7 +7687,6 @@
       "ArnForPolicy"
     ],
     "AWS::Events::Connection": [
-      "ArnForPolicy",
       "AuthParameters.ConnectivityParameters.ResourceParameters.ResourceAssociationArn",
       "InvocationConnectivityParameters.ResourceParameters.ResourceAssociationArn",
       "SecretArn"
@@ -7384,22 +7738,15 @@
       "SnapmirrorRelationshipId",
       "UUID"
     ],
-    "AWS::FSx::Snapshot": [
-      "ResourceARN"
-    ],
     "AWS::FSx::SnapshotPolicy": [
       "Lifecycle",
       "Scope"
-    ],
-    "AWS::FSx::StorageVirtualMachine": [
-      "ResourceARN"
     ],
     "AWS::FSx::StorageVirtualMachinePeer": [
       "FileSystemId",
       "Lifecycle"
     ],
     "AWS::FSx::Volume": [
-      "ResourceARN",
       "UUID"
     ],
     "AWS::FinSpace::Environment": [
@@ -7450,9 +7797,6 @@
     "AWS::Glue::Partition": [
       "IdentifierPartitionInputValues"
     ],
-    "AWS::Glue::Schema": [
-      "InitialSchemaVersionId"
-    ],
     "AWS::Grafana::Workspace": [
       "Endpoint",
       "SsoClientId"
@@ -7495,11 +7839,24 @@
     "AWS::GuardDuty::PublishingDestination": [
       "PublishingFailureStartTimestamp"
     ],
+    "AWS::IAM::OIDCProvider": [
+      "IdentityStoreArn"
+    ],
+    "AWS::IAM::SAMLProvider": [
+      "IdentityStoreArn"
+    ],
     "AWS::IAM::ServiceLinkedRole": [
       "RoleName"
     ],
     "AWS::IAM::VirtualMFADevice": [
       "SerialNumber"
+    ],
+    "AWS::IAM::WorkloadIdentityProvider": [
+      "Verifiers",
+      "Verifiers.JWT.JwksUri",
+      "Verifiers.JWT.OidcDiscoveryUri",
+      "Verifiers.JWT.OidcIssuerUri",
+      "Verifiers.X509.BundleEndpointUrl"
     ],
     "AWS::IVS::Channel": [
       "IngestEndpoint",
@@ -7579,6 +7936,33 @@
     "AWS::IoTFleetWise::Vehicle": [
       "Arn"
     ],
+    "AWS::IoTManagedIntegrations::AccountAssociation": [
+      "AccountAssociationId"
+    ],
+    "AWS::IoTManagedIntegrations::CloudConnector": [
+      "Id",
+      "Type"
+    ],
+    "AWS::IoTManagedIntegrations::ManagedThing": [
+      "ActivatedAt",
+      "AdvertisedProductId",
+      "Arn",
+      "CertificatePem",
+      "ConnectorDeviceId",
+      "ConnectorPolicyId",
+      "DeviceSpecificKey",
+      "HubNetworkMode",
+      "Id",
+      "InternationalArticleNumber",
+      "MacAddress",
+      "ParentControllerId",
+      "UniversalProductCode"
+    ],
+    "AWS::IoTManagedIntegrations::OtaTask": [
+      "Arn",
+      "TaskId",
+      "TaskProcessingDetails"
+    ],
     "AWS::IoTSiteWise::Portal": [
       "PortalClientId",
       "PortalStartUrl"
@@ -7641,9 +8025,6 @@
       "Compatibility",
       "Platforms",
       "ResolvedUri"
-    ],
-    "AWS::Lambda::Version": [
-      "Version"
     ],
     "AWS::LaunchWizard::Deployment": [
       "DeletedAt",
@@ -7742,7 +8123,6 @@
       "LatestRevision.Revision"
     ],
     "AWS::MWAA::Environment": [
-      "Arn",
       "CeleryExecutorQueue",
       "DatabaseVpcEndpointService",
       "LoggingConfiguration.DagProcessingLogs.CloudWatchLogGroupArn",
@@ -7951,7 +8331,6 @@
     "AWS::NetworkManager::ConnectAttachment": [
       "AttachmentPolicyRuleNumber",
       "AttachmentType",
-      "CoreNetworkArn",
       "NatSystemRouteSupport",
       "ProposedNetworkFunctionGroupChange",
       "ResourceArn",
@@ -7972,7 +8351,6 @@
     "AWS::NetworkManager::DirectConnectGatewayAttachment": [
       "AttachmentPolicyRuleNumber",
       "AttachmentType",
-      "CoreNetworkArn",
       "NetworkFunctionGroupName",
       "ProposedNetworkFunctionGroupChange",
       "ProposedSegmentChange",
@@ -7982,7 +8360,6 @@
     "AWS::NetworkManager::SiteToSiteVpnAttachment": [
       "AttachmentPolicyRuleNumber",
       "AttachmentType",
-      "CoreNetworkArn",
       "EdgeLocation",
       "ProposedNetworkFunctionGroupChange",
       "ResourceArn",
@@ -8001,7 +8378,6 @@
     "AWS::NetworkManager::VpcAttachment": [
       "AttachmentPolicyRuleNumber",
       "AttachmentType",
-      "CoreNetworkArn",
       "EdgeLocation",
       "NatSystemRouteSupport",
       "NetworkFunctionGroupName",
@@ -8056,7 +8432,6 @@
       "OciResourceAnchorName",
       "OciUrl",
       "Ocid",
-      "OdbNetworkArn",
       "PeerDbIds",
       "PercentProgress",
       "PrivateEndpoint",
@@ -8148,8 +8523,6 @@
       "OciVcnUrl"
     ],
     "AWS::ODB::OdbPeeringConnection": [
-      "OdbNetworkArn",
-      "PeerNetworkArn",
       "PeerNetworkCidrs"
     ],
     "AWS::OSIS::Pipeline": [
@@ -8190,11 +8563,9 @@
     ],
     "AWS::OpenSearchService::Domain": [
       "AdvancedSecurityOptions.AnonymousAuthDisableDate",
-      "Arn",
       "DomainEndpoint",
       "DomainEndpointV2",
       "DomainEndpoints",
-      "Id",
       "IdentityCenterOptions.IdentityCenterApplicationARN",
       "IdentityCenterOptions.IdentityStoreId",
       "ServiceSoftwareOptions",
@@ -8217,7 +8588,6 @@
       "ServerName"
     ],
     "AWS::Organizations::Account": [
-      "Arn",
       "JoinedMethod",
       "JoinedTimestamp",
       "Paths"
@@ -8225,11 +8595,9 @@
     "AWS::Organizations::Organization": [
       "ManagementAccountArn",
       "ManagementAccountEmail",
-      "ManagementAccountId",
-      "RootId"
+      "ManagementAccountId"
     ],
     "AWS::Organizations::OrganizationalUnit": [
-      "Arn",
       "Path"
     ],
     "AWS::Organizations::Policy": [
@@ -8237,8 +8605,7 @@
       "AwsManaged"
     ],
     "AWS::Outposts::Outpost": [
-      "OwnerId",
-      "SiteArn"
+      "OwnerId"
     ],
     "AWS::PCS::ComputeNodeGroup": [
       "Arn",
@@ -8253,8 +8620,6 @@
     ],
     "AWS::Panorama::PackageVersion": [
       "IsLatestPatch",
-      "PackageArn",
-      "PackageName",
       "RegisteredTime"
     ],
     "AWS::PaymentCryptography::Key": [
@@ -8371,7 +8736,6 @@
     ],
     "AWS::RDS::DBClusterEndpoint": [
       "DBClusterEndpointResourceIdentifier",
-      "Endpoint",
       "EndpointType"
     ],
     "AWS::RDS::DBShardGroup": [
@@ -8410,15 +8774,11 @@
       "Identifier"
     ],
     "AWS::Redshift::Cluster": [
-      "ClusterNamespaceArn",
       "DeferMaintenanceIdentifier",
       "Endpoint.Address",
       "Endpoint.Port",
       "Id",
       "MasterPasswordSecretArn"
-    ],
-    "AWS::Redshift::ClusterSubnetGroup": [
-      "ClusterSubnetGroupName"
     ],
     "AWS::Redshift::EndpointAccess": [
       "Address",
@@ -8489,9 +8849,7 @@
       "Namespace.IamRoles",
       "Namespace.KmsKeyId",
       "Namespace.LogExports",
-      "Namespace.NamespaceArn",
-      "Namespace.NamespaceId",
-      "Namespace.NamespaceName"
+      "SystemTableIntegration.S3TableNamespace"
     ],
     "AWS::RedshiftServerless::Snapshot": [
       "Snapshot",
@@ -8519,16 +8877,16 @@
       "Workgroup.PubliclyAccessible",
       "Workgroup.SecurityGroupIds",
       "Workgroup.SubnetIds",
-      "Workgroup.TrackName",
-      "Workgroup.WorkgroupArn",
-      "Workgroup.WorkgroupId",
-      "Workgroup.WorkgroupName"
+      "Workgroup.TrackName"
     ],
     "AWS::RefactorSpaces::Route": [
       "PathResourceToId"
     ],
     "AWS::ResilienceHubV2::Policy": [
       "AssociatedServiceCount"
+    ],
+    "AWS::ResilienceHubV2::ScoringConfiguration": [
+      "Source"
     ],
     "AWS::ResilienceHubV2::Service": [
       "EffectivePolicyValues",
@@ -8564,9 +8922,6 @@
       "DnsName",
       "IPv4Addresses",
       "IPv6Addresses"
-    ],
-    "AWS::Route53GlobalResolver::HostedZoneAssociation": [
-      "HostedZoneName"
     ],
     "AWS::Route53Profiles::ProfileResourceAssociation": [
       "ResourceType"
@@ -8613,10 +8968,6 @@
     "AWS::S3::AccessGrantsLocation": [
       "AccessGrantsLocationArn"
     ],
-    "AWS::S3::AccessPoint": [
-      "Alias",
-      "NetworkOrigin"
-    ],
     "AWS::S3::StorageLens": [
       "StorageLensConfiguration.StorageLensArn"
     ],
@@ -8648,8 +8999,7 @@
     ],
     "AWS::S3Tables::TablePolicy": [
       "Namespace",
-      "TableBucketARN",
-      "TableName"
+      "TableBucketARN"
     ],
     "AWS::SES::EmailIdentity": [
       "DkimDNSTokenName1",
@@ -8696,14 +9046,10 @@
       "BuiltInLifecycleConfigArn"
     ],
     "AWS::SageMaker::Domain": [
-      "HomeEfsFileSystemId",
       "SecurityGroupIdForDomainBoundary",
       "SingleSignOnApplicationArn",
       "SingleSignOnManagedApplicationInstanceId",
       "Url"
-    ],
-    "AWS::SageMaker::EndpointPolicy": [
-      "EndpointName"
     ],
     "AWS::SageMaker::ExperimentTrialComponent": [
       "LineageGroupArn"
@@ -8713,7 +9059,6 @@
     ],
     "AWS::SageMaker::ImageVersion": [
       "ContainerImage",
-      "ImageArn",
       "ImageVersionArn",
       "Version"
     ],
@@ -8728,9 +9073,6 @@
       "EndpointMetadata",
       "EndpointMetadata.EndpointConfigName",
       "EndpointMetadata.EndpointName"
-    ],
-    "AWS::SageMaker::MlflowTrackingServer": [
-      "TrackingServerArn"
     ],
     "AWS::SageMaker::ModelCard": [
       "CreatedBy.DomainId",
@@ -8823,11 +9165,6 @@
     "AWS::ServerlessRepo::Application": [
       "IsVerifiedAuthor"
     ],
-    "AWS::ServiceCatalog::CloudFormationProduct": [
-      "ProductName",
-      "ProvisioningArtifactIds",
-      "ProvisioningArtifactNames"
-    ],
     "AWS::ServiceCatalog::CloudFormationProvisionedProduct": [
       "CloudformationStackArn",
       "Outputs",
@@ -8840,9 +9177,6 @@
       "ApplicationName",
       "ApplicationTagKey",
       "ApplicationTagValue"
-    ],
-    "AWS::StepFunctions::StateMachineAlias": [
-      "Arn"
     ],
     "AWS::StorageGateway::NFSFileShare": [
       "Path"
@@ -8931,36 +9265,13 @@
     "AWS::VerifiedPermissions::Policy": [
       "PolicyType"
     ],
-    "AWS::VpcLattice::AccessLogSubscription": [
-      "ResourceArn",
-      "ResourceId"
-    ],
-    "AWS::VpcLattice::Listener": [
-      "ServiceArn",
-      "ServiceId"
-    ],
     "AWS::VpcLattice::Service": [
       "DnsEntry.DomainName",
       "DnsEntry.HostedZoneId"
     ],
     "AWS::VpcLattice::ServiceNetworkServiceAssociation": [
       "DnsEntry.DomainName",
-      "DnsEntry.HostedZoneId",
-      "ServiceArn",
-      "ServiceId",
-      "ServiceName",
-      "ServiceNetworkArn",
-      "ServiceNetworkId",
-      "ServiceNetworkName"
-    ],
-    "AWS::VpcLattice::ServiceNetworkVpcAssociation": [
-      "ServiceNetworkArn",
-      "ServiceNetworkId",
-      "ServiceNetworkName",
-      "VpcId"
-    ],
-    "AWS::WAFv2::IPSet": [
-      "Arn"
+      "DnsEntry.HostedZoneId"
     ],
     "AWS::WAFv2::LoggingConfiguration": [
       "ManagedByFirewallManager"
@@ -8981,20 +9292,12 @@
     "AWS::Wickr::Network": [
       "Standing"
     ],
-    "AWS::Wisdom::AIAgent": [
-      "AssistantArn"
-    ],
-    "AWS::Wisdom::AIGuardrail": [
-      "AssistantArn"
-    ],
     "AWS::Wisdom::AIPrompt": [
-      "AIPromptArn",
-      "AssistantArn"
+      "AIPromptArn"
     ],
     "AWS::Wisdom::Content": [
       "ContentId",
       "ContentType",
-      "KnowledgeBaseArn",
       "LinkOutUri"
     ],
     "AWS::Wisdom::MessageTemplate": [
@@ -9064,5 +9367,47 @@
       "BrandingConfiguration.LogoMetadata",
       "BrandingConfiguration.WallpaperMetadata"
     ]
-  }
+  },
+  "registryOnly": {
+    "AWS::DLM::LifecyclePolicy": [
+      "PolicyDetails.CrossRegionCopyConfiguration",
+      "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval",
+      "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.Interval",
+      "PolicyDetails.CrossRegionCopyConfiguration.CopyInterval.IntervalUnit",
+      "PolicyDetails.CrossRegionCopyConfiguration.Destinations"
+    ],
+    "AWS::ElasticLoadBalancingV2::TargetGroup": [
+      "QuicCidEncryption.SecretArn",
+      "QuicCidEncryption.SecretStatus"
+    ]
+  },
+  "outsideSnapshot": [
+    "AWS::BedrockAgentCore::Browser",
+    "AWS::BedrockAgentCore::CodeInterpreter",
+    "AWS::IoTEvents::AlarmModel",
+    "AWS::IoTEvents::DetectorModel",
+    "AWS::IoTEvents::Input",
+    "AWS::IoTFleetHub::Application",
+    "AWS::LookoutMetrics::Alert",
+    "AWS::LookoutMetrics::AnomalyDetector",
+    "AWS::LookoutVision::Project",
+    "AWS::NimbleStudio::LaunchProfile",
+    "AWS::NimbleStudio::StreamingImage",
+    "AWS::NimbleStudio::StudioComponent",
+    "AWS::OpsWorks::App",
+    "AWS::OpsWorks::ElasticLoadBalancerAttachment",
+    "AWS::OpsWorks::Instance",
+    "AWS::OpsWorks::Layer",
+    "AWS::OpsWorks::Stack",
+    "AWS::OpsWorks::UserProfile",
+    "AWS::OpsWorks::Volume",
+    "AWS::OpsWorksCM::Server",
+    "AWS::Serverless::Api",
+    "AWS::Serverless::Application",
+    "AWS::Serverless::Function",
+    "AWS::Serverless::HttpApi",
+    "AWS::Serverless::LayerVersion",
+    "AWS::Serverless::SimpleTable",
+    "AWS::Serverless::StateMachine"
+  ]
 }

@@ -158,6 +158,12 @@ const STATE_MACHINE_REVISION_KEYS = new Set([
   'EncryptionConfiguration',
 ]);
 
+const PRODUCT_ARTIFACT_KEYS = new Set([
+  'ProvisioningArtifactParameters',
+  'ReplaceProvisioningArtifacts',
+  'SourceConnection',
+]);
+
 /**
  * Keep apart from the any-edit derived table: the export guard would refuse cross-stack exports on
  * unrelated updates.
@@ -165,6 +171,11 @@ const STATE_MACHINE_REVISION_KEYS = new Set([
 export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
   Record<string, Readonly<Record<string, ReadonlySet<string>>>>
 > = Object.freeze({
+  'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
+    ProvisioningArtifactIds: PRODUCT_ARTIFACT_KEYS,
+    ProvisioningArtifactNames: PRODUCT_ARTIFACT_KEYS,
+    ProductName: new Set(['Name']),
+  }),
   'AWS::RDS::DBCluster': Object.freeze({
     'MasterUserSecret.SecretArn': new Set(['ManageMasterUserPassword']),
     StorageThroughput: new Set(['StorageType', 'Iops', 'AllocatedStorage']),

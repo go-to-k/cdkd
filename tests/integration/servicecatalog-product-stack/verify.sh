@@ -31,6 +31,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 PRODUCT_NAME="${STACK}-prod"
 PORTFOLIO_NAME="${STACK}-pf"
+ACTION_NAME="${STACK}-action"
 
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
@@ -73,6 +74,11 @@ cleanup() {
         --output text 2>/dev/null); do
         [ "${id}" = "None" ] && continue
         delete_product "${id}"
+      done
+      for id in $(aws servicecatalog list-service-actions --region "${REGION}" \
+        --query "ServiceActionSummaries[?Name=='${ACTION_NAME}'].Id" --output text 2>/dev/null); do
+        [ "${id}" = "None" ] && continue
+        aws servicecatalog delete-service-action --id "${id}" --region "${REGION}" >/dev/null 2>&1 || true
       done
       for id in $(aws servicecatalog list-portfolios --region "${REGION}" \
         --query "PortfolioDetails[?DisplayName=='${PORTFOLIO_NAME}'].Id" --output text 2>/dev/null); do
@@ -164,6 +170,42 @@ assert_artifact_retention() { # usage: assert_artifact_retention <productId> <ar
   fi
 }
 
+assert_readers_follow() { # usage: assert_readers_follow <productId> <artifactId>
+  local param got actions
+  param="$(state_physical_id ArtifactReader)"
+  got="$(aws ssm get-parameter --name "${param}" --region "${REGION}" --query Parameter.Value --output text)"
+  if [ "${got}" != "$2" ]; then
+    echo "FAIL (#9627): the parameter reading ProvisioningArtifactIds holds '${got}', the product's artifact is '$2'" >&2
+    exit 1
+  fi
+  actions="$(aws servicecatalog list-service-actions-for-provisioning-artifact --product-id "$1" \
+    --provisioning-artifact-id "$2" --region "${REGION}" --query 'length(ServiceActionSummaries)' --output text)"
+  if [ "${actions}" != "1" ]; then
+    echo "FAIL (#9627): artifact $2 has ${actions} service actions, expected 1" >&2
+    exit 1
+  fi
+}
+
+echo "==> Phase 0: deploy with the first version named v0"
+env -u CDKD_TEST_UPDATE CDKD_TEST_FIRST_VERSION=v0 node "${LOCAL_DIST}" deploy "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+P0_ID="$(state_physical_id Product)"
+V0_ID="$(artifact_id "${P0_ID}" v0)"
+assert_readers_follow "${P0_ID}" "${V0_ID}"
+echo "    OK: the readers hold ${V0_ID}"
+
+echo "==> Phase 0b: renaming the version plans every reader of the artifact id (#9627)"
+RC=0
+DIFF="$(env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" diff "${STACK}" --fail-on destructive \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" 2>&1)" || RC=$?
+if [ "${RC}" != "1" ] || ! grep -q 'ArtifactReader' <<<"${DIFF}" ||
+  ! grep -q 'ActionAssociation.*may be replaced' <<<"${DIFF}"; then
+  echo "FAIL (#9627): diff --fail-on destructive exited ${RC} without both readers:" >&2
+  echo "${DIFF}" >&2
+  exit 1
+fi
+echo "    OK: diff lists the parameter and the replacement of the association"
+
 echo "==> Phase 1: deploy (product with version v1 from a ProductStack)"
 env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" deploy "${STACK}" \
   --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
@@ -193,6 +235,18 @@ if [ "${NAMES}" != "v1" ]; then
   exit 1
 fi
 V1_ID="$(artifact_id "${PRODUCT_ID}" v1)"
+if [ "${PRODUCT_ID}" != "${P0_ID}" ] || [ "${V1_ID}" = "${V0_ID}" ]; then
+  echo "FAIL: premise: a renamed version must replace the artifact of the same product (${P0_ID}/${V0_ID} -> ${PRODUCT_ID}/${V1_ID})" >&2
+  exit 1
+fi
+assert_readers_follow "${PRODUCT_ID}" "${V1_ID}"
+RC=0
+env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" diff "${STACK}" --fail \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" || RC=$?
+if [ "${RC}" != "0" ]; then
+  echo "FAIL (#9627): diff --fail exited ${RC} right after the deploy" >&2
+  exit 1
+fi
 assert_artifact_retention "${PRODUCT_ID}" "${V1_ID}" 3600
 echo "    OK: product ${PRODUCT_ID} has version v1 (${V1_ID}) loaded from the published ProductStack template"
 
@@ -217,6 +271,13 @@ if [ "$(artifact_id "${PRODUCT_ID}" v1)" != "${V1_ID}" ]; then
 fi
 V2_ID="$(artifact_id "${PRODUCT_ID}" v2)"
 assert_artifact_retention "${PRODUCT_ID}" "${V2_ID}" 7200
+PARAM_VALUE="$(aws ssm get-parameter --name "$(state_physical_id ArtifactReader)" --region "${REGION}" --query Parameter.Value --output text)"
+if [ "$(tr ',' '\n' <<<"${PARAM_VALUE}" | sort | xargs)" != "$(printf '%s\n' "${V1_ID}" "${V2_ID}" | sort | xargs)" ]; then
+  echo "FAIL (#9627): the parameter holds '${PARAM_VALUE}', expected ${V1_ID} and ${V2_ID}" >&2
+  exit 1
+fi
+ACTION_ID="$(state_physical_id Action)"
+PARAM_NAME="$(state_physical_id ArtifactReader)"
 echo "    OK: v2 (${V2_ID}) added from a newly published template; v1 kept"
 
 echo "==> Phase 3: destroy"
@@ -225,7 +286,9 @@ node "${LOCAL_DIST}" destroy "${STACK}" \
 
 assert_gone "product ${PRODUCT_ID} still exists after destroy" aws servicecatalog describe-product-as-admin --id "${PRODUCT_ID}" --region "${REGION}"
 assert_gone "portfolio ${PORTFOLIO_ID} still exists after destroy" aws servicecatalog describe-portfolio --id "${PORTFOLIO_ID}" --region "${REGION}"
-echo "    OK: the product and the portfolio are gone"
+assert_gone "service action ${ACTION_ID} still exists after destroy" aws servicecatalog describe-service-action --id "${ACTION_ID}" --region "${REGION}"
+assert_gone "parameter ${PARAM_NAME} still exists after destroy" aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
+echo "    OK: the product, the portfolio, the action and the parameter are gone"
 
 assert_gone "state file ${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    cdkd state removed"
