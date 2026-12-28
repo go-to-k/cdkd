@@ -18,6 +18,7 @@ import {
   customAcrLevels,
 } from './shared.js';
 import { sendWithSystemTags } from '../../system-tags.js';
+import { sendWithOnePasswordValidity } from './password-validity-send.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import type { UpdateContext, ResourceUpdateResult } from '../../../types/resource.js';
@@ -398,16 +399,23 @@ export async function update(
       ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
     };
 
+    const sendOnce = (params: UpdateUserPoolCommandInput): Promise<void> =>
+      sendUserPoolUpdate.call(this, params);
+    const sendUpdate = (params: UpdateUserPoolCommandInput): Promise<void> =>
+      stateBorneDesired
+        ? sendWithOnePasswordValidity(params, previousProperties, sendOnce)
+        : sendOnce(params);
+
     if (mfaFirstPrior) {
       await this.applyMfaConfig(physicalId, properties, mfaConfiguration, mfaOptions);
       try {
-        await sendUserPoolUpdate.call(this, updateParams);
+        await sendUpdate(updateParams);
       } catch (updateError) {
         await this.restoreMfaConfig(physicalId, mfaFirstPrior);
         throw updateError;
       }
     } else {
-      await sendUserPoolUpdate.call(this, updateParams);
+      await sendUpdate(updateParams);
     }
 
     await this.reconcileSchemaCustomAttributes(physicalId, schemaPlan.addedCustom);

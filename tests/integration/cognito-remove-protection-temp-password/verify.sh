@@ -121,6 +121,23 @@ check_settings "precondition"
 expect_field "precondition" 'AdminCreateUserConfig.UnusedAccountValidityDays' '3'
 echo "    OK: pool ${PID} is protected and reads back UnusedAccountValidityDays"
 
+echo "==> Phase 1b: drift --revert of a temporary-password validity changed out of band (#9568)"
+aws cognito-idp update-user-pool --region "${REGION}" --user-pool-id "${PID}" \
+  --policies 'PasswordPolicy={MinimumLength=8,RequireUppercase=true,RequireLowercase=true,RequireNumbers=true,RequireSymbols=true,TemporaryPasswordValidityDays=10}' \
+  --admin-create-user-config AllowAdminCreateUserOnly=true --auto-verified-attributes email \
+  --user-attribute-update-settings AttributesRequireVerificationBeforeUpdate=email \
+  --device-configuration ChallengeRequiredOnNewDevice=true,DeviceOnlyRememberedOnUserPrompt=true \
+  --deletion-protection ACTIVE
+expect_field "out-of-band change" 'AdminCreateUserConfig.UnusedAccountValidityDays' '10'
+if ! node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"; then
+  echo "FAIL: drift --revert could not put the user pool back (issue #9568)" >&2
+  exit 1
+fi
+check_settings "after drift --revert"
+expect_field "after drift --revert" 'Policies.PasswordPolicy.MinimumLength' '12'
+node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "    OK: --revert restored the validity and the password length, and drift reads clean"
+
 echo "==> Phase 2: destroy --remove-protection with an out-of-band domain (delete refused terminally)"
 # Random rather than account-derived: the domain is publicly resolvable while it exists.
 OOB_DOMAIN="cdkd-rptp-$(date +%s)-$(openssl rand -hex 4)"
@@ -167,4 +184,4 @@ echo "    OK: user pool gone"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
 echo ""
-echo "==> cognito-remove-protection-temp-password test passed (--remove-protection flips and restores the guard on a pool with a temporary-password validity)"
+echo "==> cognito-remove-protection-temp-password test passed (--remove-protection flips and restores the guard on a pool with a temporary-password validity, and drift --revert restores that validity)"
