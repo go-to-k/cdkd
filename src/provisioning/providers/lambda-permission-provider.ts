@@ -8,6 +8,7 @@ import {
 } from '@aws-sdk/client-lambda';
 import { getLogger } from '../../utils/logger.js';
 import { lambdaFunctionNameForMask } from '../../utils/lambda-function-name.js';
+import { inLambdaPolicyTurn, sendLambdaPolicyChange } from '../lambda-policy-turn.js';
 import { isDriftRevert, revertReplacementRefusal } from '../revert-no-replace.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { getAwsClients } from '../../utils/aws-clients.js';
@@ -218,7 +219,9 @@ export class LambdaPermissionProvider implements ResourceProvider {
         addParams.InvokedViaFunctionUrl = properties['InvokedViaFunctionUrl'] as boolean;
 
       const createClient = await this.createClient.get();
-      await createClient.send(new AddPermissionCommand(addParams));
+      await inLambdaPolicyTurn(this.lambdaClient, [functionName], () =>
+        sendLambdaPolicyChange(() => createClient.send(new AddPermissionCommand(addParams)))
+      );
 
       log.debug(`Successfully created Lambda permission ${logicalId}: ${statementId}`);
 
@@ -284,24 +287,31 @@ export class LambdaPermissionProvider implements ResourceProvider {
 
       const oldStatementId = physicalId.includes('|') ? physicalId.split('|').pop()! : physicalId;
 
-      try {
-        await this.lambdaClient.send(
-          new RemovePermissionCommand({
-            FunctionName: oldFunctionName,
-            StatementId: oldStatementId,
-          })
-        );
-      } catch (error) {
-        if (!(error instanceof ResourceNotFoundException)) {
-          throw error;
-        }
-        log.debug(`Old permission ${oldStatementId} not found, continuing with add`);
-      }
+      // One turn for both: invokes are refused between the remove and the add.
+      const createResult = await inLambdaPolicyTurn(
+        this.lambdaClient,
+        [oldFunctionName, (properties['FunctionName'] as string) || oldFunctionName],
+        async () => {
+          try {
+            await sendLambdaPolicyChange(() =>
+              this.lambdaClient.send(
+                new RemovePermissionCommand({
+                  FunctionName: oldFunctionName,
+                  StatementId: oldStatementId,
+                })
+              )
+            );
+          } catch (error) {
+            if (!(error instanceof ResourceNotFoundException)) {
+              throw error;
+            }
+            log.debug(`Old permission ${oldStatementId} not found, continuing with add`);
+          }
 
-      // Pass the masker only, never `replayingState`.
-      const createResult = await this.create(logicalId, resourceType, properties, {
-        maskSecrets: log.mask,
-      });
+          // Pass the masker only, never `replayingState`.
+          return this.create(logicalId, resourceType, properties, { maskSecrets: log.mask });
+        }
+      );
 
       return {
         physicalId: createResult.physicalId,
@@ -415,11 +425,15 @@ export class LambdaPermissionProvider implements ResourceProvider {
     }
 
     try {
-      await this.lambdaClient.send(
-        new RemovePermissionCommand({
-          FunctionName: functionName,
-          StatementId: statementId,
-        })
+      await inLambdaPolicyTurn(this.lambdaClient, [functionName], () =>
+        sendLambdaPolicyChange(() =>
+          this.lambdaClient.send(
+            new RemovePermissionCommand({
+              FunctionName: functionName,
+              StatementId: statementId,
+            })
+          )
+        )
       );
       this.logger.debug(`Successfully deleted Lambda permission ${logicalId}`);
     } catch (error) {

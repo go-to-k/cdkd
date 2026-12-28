@@ -23,6 +23,7 @@ import {
   type InterruptWatch,
   startInterruptWatch,
 } from '../interrupt-watch.js';
+import { KeyedLine, untilSettled } from '../keyed-line.js';
 import { ccPollCapMs } from '../slow-cc-operation-timeouts.js';
 import { withReadDeadline } from './companion-read-deadline.js';
 import { handlerVerdict, regionOrUndefined } from './handler-settle.js';
@@ -59,8 +60,8 @@ export interface CreateSlotDeps {
   debug: (message: string) => void;
 }
 
-/** Keyed by type and region; the value settles when the last create in line has ended. */
-const lines = new Map<string, Promise<void>>();
+/** Keyed by type and region. */
+const line = new KeyedLine();
 
 export async function withCreateSlot<T>(
   logicalId: string,
@@ -76,17 +77,7 @@ export async function withCreateSlot<T>(
   }
 
   const key = injectiveKey(resourceType, (await regionOrUndefined(deps.client)) ?? '');
-  const ahead = lines.get(key);
-  let leave!: () => void;
-  const mine = new Promise<void>((resolve) => {
-    leave = resolve;
-  });
-  // A waiter that gives up must not let the next one past the create still ahead of both.
-  const last = ahead === undefined ? mine : Promise.all([ahead, mine]).then(() => undefined);
-  lines.set(key, last);
-  void last.then(() => {
-    if (lines.get(key) === last) lines.delete(key);
-  });
+  const { ahead, leave } = line.join(new Set([key]));
 
   // A call that never answers would hold the others for good: their clocks are paused in line.
   const deadline = enclosingDeadlineSignal();
@@ -205,21 +196,6 @@ function stopCheck(logicalId: string, resourceType: string, watch: InterruptWatc
 
 function waitingTo(logicalId: string, resourceType: string): string {
   return safeMsg`Waiting to create ${logicalId} (${resourceType})`;
-}
-
-async function untilSettled(
-  ahead: Promise<void>,
-  throwIfStopped: () => void,
-  sleep: (ms: number) => Promise<void>
-): Promise<void> {
-  let settled = false;
-  const done = ahead.then(() => {
-    settled = true;
-  });
-  while (!settled) {
-    throwIfStopped();
-    await Promise.race([done, sleep(1_000)]);
-  }
 }
 
 /**

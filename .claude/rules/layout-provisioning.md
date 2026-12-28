@@ -26,15 +26,16 @@ Provider contract: [providers.md](providers.md). Deletes: [provider-delete-path.
 
 - **attribute-map.ts** - `definedAttributes(entries)` DROPS every `undefined` / `null`: **an attribute cdkd could not read back must be ABSENT** (a recorded `''` shadows the live-read arms); AWS's empty string is KEPT. LEAF (#3077).
 
-- **attribute-timestamp.ts** - `isoTimestampAttribute(date)`: ISO UTC text without `toISOString`'s `.000` (CFn shows whole-second APIs so), `undefined` for no / invalid date. LEAF (#6242).
+- **attribute-timestamp.ts** - `isoTimestampAttribute(date)`: ISO UTC without `.000`, as CFn; `undefined` if none / invalid. LEAF.
 
 - **auxiliary-failure.ts** - `markAuxiliaryFailure`: a failing AUXILIARY write in a provider's `create()` is anchored to an id no template spells, so the name-collision classifier never credits it ([name-collision-classification.md](name-collision-classification.md), #3826); `isAuxiliaryFailure` is what `withRetry` latches to carry the mark (#3972); `isAuxiliaryMarkOf(link, RETRY_AUXILIARY_OWNER)` tells its mark from a provider's (#3984). LEAF.
 
 - **created-resource-sink.ts** - `{report,retract}CreatedResource`: the `markCreatedBeforeFailure` proof in an engine-owned AsyncLocalStorage sink, surviving the deadline that drops a late marked error (#5511). `execute.ts` scopes one sink per CREATE / UPDATE and reads it on the failure save for that operation's own unmarked `ResourceTimeoutError` (`settleReportedCreates`, `deployment/deploy-engine/execute/helpers.ts`); one after that save is lost. A retraction falls back to the earlier report; cleared on state write (`clearCreatedReport`); keyed by id + type.
 - **cloud-control/managed-stack-settle.ts** - reads the service's stack after CREATE (EB, #8173): failed = FAILED create; unreadable = kept, warned.
 - **cloud-control/failed-create-recovery.ts** - CC CREATE FAILED, no id, AWS acted (#8179): adopts its own.
-- **cloud-control/create-slot.ts** - before a CC CREATE of a type AWS makes one at a time (PCS cluster, #9005): in-process line, then list; no re-send. Also spaces creates of a rate-limited type (HealthLake, #9027).
+- **cloud-control/create-slot.ts** - before a CC CREATE of a type AWS makes one at a time (PCS cluster, #9005): `keyed-line.ts`, then list; no re-send. Also spaces rate-limited creates (HealthLake).
 
+- **lambda-policy-turn.ts** - one policy change per Lambda at a time.
 - **licensed-name-holder.ts** / **surviving-holders.ts** / **inline-parent-{holders,child-delete}.ts** - Holder a create takes back (#6655) / a delete leaves (#7371) / in a parent's property (#8920).
 
 - **delete-started.ts** - `markDeleteStarted`: a `delete()` that changed the resource (detach, disable) before a refused terminal call marks the error, so a replacement's `replacedDeleteFailureVerdict` reads `'unconfirmed'` and a rollback never re-adopts the stripped survivor (#4946). Mark after a strip whose failure propagates. LEAF. **old-delete-first.ts**: a delete-first `update()` reports its old delete (#9437).

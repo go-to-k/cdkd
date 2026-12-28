@@ -302,8 +302,8 @@ BUG_CONFIGS="$BUG_CONFIGS pending-id-add/P-prefix:RecordIsLive"
 # endpoint-change/CdkdEndpointChange.tla (#9367).
 CI_CONFIGS="$CI_CONFIGS endpoint-change/E"
 BUG_CONFIGS="$BUG_CONFIGS endpoint-change/E-prefix:OthersRestored endpoint-change/E-wait-prefix:OthersRestored"
-# throttled-destroy/CdkdThrottledDestroy.tla (#9576).
-CI_CONFIGS="$CI_CONFIGS throttled-destroy/D"
+# throttled-destroy/CdkdThrottledDestroy.tla (#9576, #9612: L).
+CI_CONFIGS="$CI_CONFIGS throttled-destroy/D throttled-destroy/L"
 BUG_CONFIGS="$BUG_CONFIGS throttled-destroy/D-prefix:NoThrottledOut throttled-destroy/D-deaf:NoSendAfterInterrupt"
 # lattice-target-drain/CdkdLatticeDrain.tla (#9083).
 CI_CONFIGS="$CI_CONFIGS lattice-target-drain/D"
