@@ -648,7 +648,8 @@ export class EC2Provider implements ResourceProvider {
         input.logicalId,
         input.resourceType,
         input.knownPhysicalId,
-        input.properties ?? {}
+        input.properties ?? {},
+        input
       );
     }
 

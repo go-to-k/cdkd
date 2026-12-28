@@ -1,12 +1,14 @@
 # Integration test: `cdkd import --migrate-from-cloudformation`
 
 End-to-end verification of the one-shot CloudFormation → cdkd migration
-flow. Two stacks cover the two retire-template-size paths:
+flow. Two stacks cover the two retire-template-size paths, and a third the
+children whose parent is named by `Fn::GetAtt`:
 
 | Stack | Synthesized template | Retire path |
 |---|---|---|
 | `CdkdMigrateSmall` | small (≤ 51,200 bytes) | inline `TemplateBody` |
 | `CdkdMigrateLarge` | large (> 51,200 bytes — Lambda + 60 KB padded inline code) | upload to cdkd state bucket and submit via `TemplateURL` (the path added in PR #113) |
+| `CdkdMigrateGetAtt` | small, every child names its parent with `Fn::GetAtt` | inline `TemplateBody` |
 
 The migration flow is `cdk deploy` → `cdkd import` → `cdkd destroy`, so the
 fixture drives itself from `verify.sh`, which `/run-integ` dispatches in place
@@ -15,7 +17,7 @@ of its standard `cdkd deploy` → `cdkd destroy` flow.
 ## Prerequisites
 
 - AWS credentials with permission to deploy CloudFormation, S3, IAM,
-  Lambda, AppConfig, DynamoDB, EventBridge, Kinesis, and SSM in the target region (default `us-east-1`).
+  Lambda, AppConfig, CodeCommit, DynamoDB, EC2, EventBridge, Kinesis, Route 53, SQS, and SSM in the target region (default `us-east-1`).
 - cdkd state bucket bootstrapped (`cdkd bootstrap`). The script uses
   `STATE_BUCKET` when set (`/run-integ` passes a per-run bucket), else
   auto-detects `cdkd-state-{accountId}` and falls back to the legacy
@@ -26,12 +28,13 @@ of its standard `cdkd deploy` → `cdkd destroy` flow.
 ## Run
 
 ```bash
-# Both stacks in sequence (default):
+# All stacks in sequence (default):
 bash verify.sh
 
 # Only one path:
 bash verify.sh small   # inline TemplateBody
 bash verify.sh large   # >51,200B TemplateURL upload
+bash verify.sh getatt  # parents named by Fn::GetAtt
 ```
 
 The script:
@@ -45,10 +48,17 @@ The script:
    `s3://<bucket>/cdkd-migrate-tmp/` is empty (the large path uploads a
    transient template; the cleanup must run in `finally`).
    For the small stack, also asserts that a rule on a custom event bus, a
-   scaling policy that names its target, and a stream consumer are recorded.
+   scaling policy that names its target, a stream consumer, and two CodeCommit
+   repositories (one whose name the template gives only as an expression) are
+   recorded.
    Their CloudFormation physical ids are not the ids a plain lookup takes.
+   For the `Fn::GetAtt` stack, asserts that every resource is recorded, an
+   AppConfig environment, a queue policy, a network ACL entry, a route
+   propagation and a record set by their parents' ids, and that `cdkd diff` is
+   clean (issue #9564).
 6. Runs `cdkd destroy <stack> --force`.
-7. Asserts: cdkd state is empty and, for the small stack, that those three
+7. Asserts: cdkd state is empty, for the `Fn::GetAtt` stack that the children
+   and their parents are gone, and, for the small stack, that those
    are gone, that the
    `CdkdMigrateSmall-TestDocument-*` replacement the retirement's Retain update
    created is gone after the destroy, so this fails when state records the

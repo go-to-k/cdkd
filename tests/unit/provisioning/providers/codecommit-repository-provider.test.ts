@@ -1058,6 +1058,7 @@ describe('CodeCommitRepositoryProvider', () => {
       expect(cmd.input).toEqual({ repositoryName: 'my-repo' });
       expect(result).toEqual({
         physicalId: 'my-repo',
+        attributesFromAws: true,
         attributes: expect.objectContaining({ Arn: REPO_ARN, RepositoryId: REPO_ID }),
       });
     });
@@ -1089,6 +1090,108 @@ describe('CodeCommitRepositoryProvider', () => {
       const result = await provider.import(makeInput());
       expect(result).toBeNull();
       expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    describe("by CloudFormation's id, the repository id", () => {
+      const byCfnId = (properties: Record<string, unknown>, knownPhysicalId = REPO_ID) =>
+        provider.import({
+          ...makeInput({ knownPhysicalId, properties }),
+          knownPhysicalIdFromCloudFormation: true,
+        });
+      const sent = () =>
+        mockSend.mock.calls.map(([cmd]) => [cmd.constructor.name.replace('Command', ''), cmd.input]);
+
+      it('takes one read when the template gives the name', async () => {
+        mockSend.mockResolvedValueOnce({ repositoryMetadata: metadata() });
+        expect(await byCfnId({ RepositoryName: 'my-repo' })).toEqual({
+          physicalId: 'my-repo',
+          attributes: expect.objectContaining({ Arn: REPO_ARN, RepositoryId: REPO_ID }),
+        });
+        expect(sent()).toEqual([['GetRepository', { repositoryName: 'my-repo' }]]);
+      });
+
+      it('lists the repositories, page by page, when the name is not known', async () => {
+        mockSend
+          .mockResolvedValueOnce({
+            repositories: [{ repositoryName: 'a', repositoryId: 'other' }],
+            nextToken: 't',
+          })
+          .mockResolvedValueOnce({
+            repositories: [{ repositoryName: 'my-repo', repositoryId: REPO_ID }],
+            nextToken: 'u',
+          })
+          .mockResolvedValueOnce({ repositoryMetadata: metadata() });
+        const result = await byCfnId({ RepositoryName: { 'Fn::GetAtt': ['Q', 'QueueName'] } });
+        expect(result?.physicalId).toBe('my-repo');
+        expect(sent()).toEqual([
+          ['ListRepositories', {}],
+          ['ListRepositories', { nextToken: 't' }],
+          ['GetRepository', { repositoryName: 'my-repo' }],
+        ]);
+      });
+
+      it.each([
+        ['another repository holds the name', () => mockSend.mockResolvedValueOnce({
+          repositoryMetadata: metadata({ repositoryId: 'other' }),
+        })],
+        ['no repository has the name', () => mockSend.mockRejectedValueOnce(notFound())],
+      ])('finds the renamed repository when %s', async (_why, answerName) => {
+        answerName();
+        mockSend
+          .mockResolvedValueOnce({
+            repositories: [{ repositoryName: 'renamed', repositoryId: REPO_ID }],
+          })
+          .mockResolvedValueOnce({ repositoryMetadata: metadata({ repositoryName: 'renamed' }) });
+        const result = await byCfnId({ RepositoryName: 'my-repo' });
+        expect(result?.physicalId).toBe('renamed');
+      });
+
+      it('never adopts the repository that holds the name under another id', async () => {
+        mockSend
+          .mockResolvedValueOnce({ repositoryMetadata: metadata({ repositoryId: 'other' }) })
+          .mockResolvedValueOnce({
+            repositories: [{ repositoryName: 'my-repo', repositoryId: 'other' }],
+          });
+        expect(await byCfnId({ RepositoryName: 'my-repo' })).toBeNull();
+      });
+
+      it('does not adopt a repository that took the listed name before it was read', async () => {
+        mockSend
+          .mockResolvedValueOnce({
+            repositories: [{ repositoryName: 'my-repo', repositoryId: REPO_ID }],
+          })
+          .mockResolvedValueOnce({ repositoryMetadata: metadata({ repositoryId: 'other' }) });
+        expect(await byCfnId({})).toBeNull();
+      });
+
+      it.each(['{{resolve:ssm:/app/repo:1}}', 'app.git', 'a'.repeat(101)])(
+        'lists for a template name that is no repository name: %s',
+        async (name) => {
+          mockSend
+            .mockResolvedValueOnce({
+              repositories: [{ repositoryName: 'my-repo', repositoryId: REPO_ID }],
+            })
+            .mockResolvedValueOnce({ repositoryMetadata: metadata() });
+          expect((await byCfnId({ RepositoryName: name }))?.physicalId).toBe('my-repo');
+          expect(sent()).toEqual([
+            ['ListRepositories', {}],
+            ['GetRepository', { repositoryName: 'my-repo' }],
+          ]);
+        }
+      );
+
+      it('throws a failed read', async () => {
+        mockSend.mockRejectedValueOnce(new Error('throttled'));
+        await expect(byCfnId({ RepositoryName: 'my-repo' })).rejects.toThrow('throttled');
+        mockSend.mockRejectedValueOnce(new Error('denied'));
+        await expect(byCfnId({})).rejects.toThrow('denied');
+      });
+    });
+
+    it('reads a typed id as a name only', async () => {
+      mockSend.mockRejectedValueOnce(notFound());
+      expect(await provider.import(makeInput({ knownPhysicalId: REPO_ID }))).toBeNull();
+      expect(mockSend.mock.calls.map(([cmd]) => cmd.input)).toEqual([{ repositoryName: REPO_ID }]);
     });
   });
 

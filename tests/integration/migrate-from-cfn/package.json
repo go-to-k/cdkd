@@ -2,7 +2,7 @@
   "name": "cdkd-integ-migrate-from-cfn",
   "version": "1.0.0",
   "private": true,
-  "description": "End-to-end integ for `cdkd import --migrate-from-cloudformation`. Two stacks: small (inline TemplateBody path) and large (>51,200B TemplateURL upload path).",
+  "description": "End-to-end integ for `cdkd import --migrate-from-cloudformation`. Three stacks: small (inline TemplateBody path), large (>51,200B TemplateURL upload path) and parents named by Fn::GetAtt.",
   "scripts": {
     "build": "tsc",
     "watch": "tsc -w"

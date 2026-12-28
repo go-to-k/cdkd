@@ -23,7 +23,7 @@ A third run ([#9186](https://github.com/go-to-k/cdkd/issues/9186), 2026-12-25, u
 
 **Where the knowledge lives.** `src/analyzer/drift-aws-spellings.ts`, `src/analyzer/drift-array-element-members.ts`, `src/provisioning/positional-list-classification.ts` and `src/provisioning/never-read-properties.ts`. `src/analyzer/drift-verbatim-paths.ts` holds the policy texts. Add a row from a measurement, never from a guess. Each holds the exact value AWS fills in, except what AWS picks per resource: the members of `FILLED_ON_READ` with `ANY_VALUE`, such as the start time of a DLM schedule or the volumes of an EMR instance fleet. Those compare only against a snapshot. The measured values are in `tests/fixtures/drift-measured-pairs-8997.json`.
 
-## Measured: false drift found, now fixed (59 types)
+## Measured: false drift found, now fixed (61 types)
 
 - **Batch**: `JobDefinition`
 - **Bedrock**: `Flow`
@@ -48,7 +48,8 @@ A third run ([#9186](https://github.com/go-to-k/cdkd/issues/9186), 2026-12-25, u
 - **GuardDuty**: `Detector`
 - **IAM**: `VirtualMFADevice`
 - **ImageBuilder**: `DistributionConfiguration`, `ImageRecipe`
-- **Lambda**: `Url`
+- **ElasticLoadBalancingV2**: `TargetGroup`
+- **Lambda**: `EventSourceMapping`, `Url`
 - **Lightsail**: `Instance`
 - **Logs**: `ResourcePolicy`
 - **MediaPackage**: `PackagingConfiguration`
@@ -73,7 +74,7 @@ A third run ([#9186](https://github.com/go-to-k/cdkd/issues/9186), 2026-12-25, u
 
 `AWS::StepFunctions::StateMachine` is clean, except that a declared `DefinitionS3Location` is reported: no read returns it ([docs](../cli-drift.md)).
 
-## Measured: no drift (381 types)
+## Measured: no drift (379 types)
 
 - **AccessAnalyzer**: `Analyzer`, `ArchiveRule`
 - **Amplify**: `App`
@@ -121,7 +122,7 @@ A third run ([#9186](https://github.com/go-to-k/cdkd/issues/9186), 2026-12-25, u
 - **EMR**: `Cluster`, `InstanceGroupConfig`
 - **ElastiCache**: `ParameterGroup`, `ReplicationGroup`, `ServerlessCache`, `User`
 - **ElasticBeanstalk**: `Application`, `ApplicationVersion`
-- **ElasticLoadBalancingV2**: `Listener`, `ListenerRule`, `LoadBalancer`, `TargetGroup`
+- **ElasticLoadBalancingV2**: `Listener`, `ListenerRule`, `LoadBalancer`
 - **Elasticsearch**: `Domain`
 - **EventSchemas**: `Discoverer`, `Registry`, `Schema`
 - **Events**: `ApiDestination`, `Archive`, `Connection`, `EventBus`, `EventBusPolicy`, `Rule`
@@ -138,7 +139,7 @@ A third run ([#9186](https://github.com/go-to-k/cdkd/issues/9186), 2026-12-25, u
 - **KinesisFirehose**: `DeliveryStream`
 - **KinesisVideo**: `SignalingChannel`, `Stream`
 - **LakeFormation**: `Resource`
-- **Lambda**: `Alias`, `CapacityProvider`, `CodeSigningConfig`, `EventInvokeConfig`, `EventSourceMapping`, `Function`, `LayerVersion`, `Permission`, `Version`, `WebFunction`
+- **Lambda**: `Alias`, `CapacityProvider`, `CodeSigningConfig`, `EventInvokeConfig`, `Function`, `LayerVersion`, `Permission`, `Version`, `WebFunction`
 - **Lightsail**: `Alarm`, `Disk`
 - **Location**: `APIKey`, `GeofenceCollection`, `Tracker`, `TrackerConsumer`
 - **Logs**: `Delivery`, `DeliveryDestination`, `DeliverySource`, `Integration`, `LogAnomalyDetector`, `LogGroup`, `LogStream`, `MetricFilter`, `SubscriptionFilter`

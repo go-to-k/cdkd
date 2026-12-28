@@ -43,6 +43,8 @@ import type { CloudFormationTemplate } from '../../../types/resource.js';
 import { stackInstanceIdCarriedFrom, type StackState } from '../../../types/state.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { cfnStackNameOfArn, withMigratedStackId } from './migrated-stack-ids.js';
+import { deployedSideOf } from './deployed-side.js';
+import { dispatchInRefOrder } from './sibling-refs.js';
 import { importOne, refuseLostReplacedRows, warnMigrationOrphans } from './import-one.js';
 import { parameterIndependentVerdicts } from './nested-preflight.js';
 import {
@@ -61,7 +63,6 @@ import {
 } from './nested-outputs.js';
 import type { ExportIndexStore } from '../../../state/export-index-store.js';
 import {
-  deployedPropertiesOf,
   overlayDeployedProperties,
   migratedNestedStackTags,
   nestedChildStackTags,
@@ -79,7 +80,6 @@ import {
   recordImportOnRollbackJournal,
   withoutHeld,
 } from './stack-state.js';
-import type { ImportRow } from './types.js';
 import {
   planDeployedOnlyResources,
   settleDeployedOnly,
@@ -347,40 +347,49 @@ export async function importNestedStackChildrenRecursive(args: {
         childStateTemplate,
         childRegion
       );
-      const dispatched: ImportRow[] = [];
-      for (const { logicalId, resource } of [
+      const childEntries = [
         ...withDeployedDefinitions(childResources, childOverlay),
         ...childDeployedOnly.adoptable,
-      ]) {
-        if (resource.Type === NESTED_STACK_RESOURCE_TYPE && childTreeNode.nested.has(logicalId)) {
-          dispatched.push({
+      ];
+      const deployedSide = await deployedSideOf(childDeployedTemplate, childEntries, childRegion);
+      const dispatched = await dispatchInRefOrder(
+        childEntries,
+        childOverrides,
+        async ({ logicalId, resource }, refValues, imported) => {
+          if (resource.Type === NESTED_STACK_RESOURCE_TYPE && childTreeNode.nested.has(logicalId)) {
+            return {
+              logicalId,
+              resourceType: resource.Type,
+              outcome: 'imported',
+              physicalId: synthesizeNestedStackArn(
+                childRegion,
+                accountId,
+                childStackName,
+                logicalId
+              ),
+            };
+          }
+          const outcome = await importOne({
             logicalId,
-            resourceType: resource.Type,
-            outcome: 'imported',
-            physicalId: synthesizeNestedStackArn(childRegion, accountId, childStackName, logicalId),
+            resource,
+            stackName: childStackName,
+            region: childRegion,
+            providerRegistry,
+            override: childOverrides.get(logicalId),
+            overrides: refValues,
+            imported,
+            overrideFromCloudFormation: true,
+            deployed: deployedSide(logicalId),
+            overrideReadsSecret: childDeployedOnlyEntry.get(logicalId)?.idFromSecret === true,
+            conditions: childRouteConditions,
+            previous: childPrior?.state.resources?.[logicalId],
           });
-          continue;
-        }
-        const outcome = await importOne({
-          logicalId,
-          resource,
-          stackName: childStackName,
-          region: childRegion,
-          providerRegistry,
-          override: childOverrides.get(logicalId),
-          overrides: childOverrides,
-          overrideFromCloudFormation: true,
-          cloudFormationDeployedProperties: deployedPropertiesOf(childDeployedTemplate, logicalId),
-          overrideReadsSecret: childDeployedOnlyEntry.get(logicalId)?.idFromSecret === true,
-          conditions: childRouteConditions,
-          previous: childPrior?.state.resources?.[logicalId],
-        });
-        dispatched.push(
-          childDeployedOnlyEntry.has(logicalId)
+          return childDeployedOnlyEntry.has(logicalId)
             ? withRemovedFromCodeNote(outcome, childDeployedOnlyEntry.get(logicalId)!)
-            : outcome
-        );
-      }
+            : outcome;
+        },
+        deployedSide
+      );
       const settled = settleDeployedOnly(
         childDeployedOnly,
         withoutRowsHeldByTemplateRows(

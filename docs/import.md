@@ -347,9 +347,17 @@ each nested stack row as `unsupported`. See
 
 ### Edge cases
 
-- **A resource could not be imported.** cdkd warns before it retires the
-  CloudFormation stack. If you continue, that resource stays in AWS and
+- **A resource could not be imported.** For the root stack, cdkd warns before
+  it asks to retire the CloudFormation stack. If you continue, that resource stays in AWS and
   neither tool manages it. Import it first with `--resource`, or accept that.
+  A nested stack's resources are imported after that question, and the
+  retirement goes on when one of them fails. To see such a failure first, run
+  without `--yes` and answer no to the second prompt: cdkd writes the state of
+  every stack and keeps the CloudFormation stack. Then write the value the
+  error names in the CDK code, run `cdk deploy`, and migrate again with
+  `--force`, which is needed because state now exists. `--resource` cannot name
+  a resource of a nested stack, so once the stack is retired, move the resource
+  to the top-level stack and import it there.
 - **`--dry-run` together with the flag.** This combination is not supported,
   because the stack update and delete cannot be simulated. Use a plain
   `cdkd import --dry-run` for the preview.
@@ -502,9 +510,16 @@ same name must use `--resource`. cdkd cannot find resources by the
 `aws:cdk:path` tag, because AWS resources do not carry it: CloudFormation
 keeps the construct path in template metadata.
 
-A resource that names another by `Ref` is looked up after it. Once the other
-resource is imported, its `Ref` value replaces the reference, so a Route 53
-record finds the hosted zone imported in the same run.
+A resource that names another by `Ref` or `Fn::GetAtt` is looked up after it.
+Once the other resource is imported, its value replaces the reference, so a
+Route 53 record finds the hosted zone imported in the same run. For
+`Fn::GetAtt` this covers an attribute whose value is text and that is the
+resource's id, or that the import read and is read-only. Any other
+`Fn::GetAtt`, and one of a resource the run did not import, stays as written.
+So does one that would give an id you typed with `--resource`, when AWS also
+accepts other spellings of that id, such as the alias of a KMS key: type the
+key id. A resource that cannot be looked up without the value is not imported;
+the summary names it, for most types with the property that is unknown.
 
 [How the lookups can fall short](import-reference.md#how-the-lookups-can-fall-short)
 covers a missing permission and a name built from the account or region.
@@ -729,6 +744,7 @@ of the same name.
 | EC2 | `AWS::EC2::NetworkAclEntry`, `AWS::EC2::Route`, `AWS::EC2::SecurityGroupIngress`, `AWS::EC2::SubnetNetworkAclAssociation`, `AWS::EC2::SubnetRouteTableAssociation`, `AWS::EC2::TransitGatewayMeteringPolicy`, `AWS::EC2::VPCGatewayAttachment`, `AWS::EC2::VPNGatewayRoutePropagation` |
 | EFS | `AWS::EFS::MountTarget` |
 | ELB v2 | `AWS::ElasticLoadBalancingV2::Listener`, `AWS::ElasticLoadBalancingV2::ListenerCertificate` |
+| EMR | `AWS::EMR::InstanceFleetConfig`, `AWS::EMR::InstanceGroupConfig` |
 | EventBridge Scheduler | `AWS::Scheduler::Schedule` |
 | IAM | `AWS::IAM::AccessKey`, `AWS::IAM::Policy`, `AWS::IAM::UserToGroupAddition` |
 | Lake Formation | `AWS::LakeFormation::DataLakeSettings` |
@@ -745,7 +761,6 @@ The plan reports these types as `unsupported` and skips them.
 | Resource type | Why |
 | --- | --- |
 | `AWS::CloudFormation::Stack` | A plain import cannot adopt a nested stack. Use `--migrate-from-cloudformation`, which walks the tree. |
-| `AWS::EMR::InstanceGroupConfig`, `AWS::EMR::InstanceFleetConfig` | Each is part of a cluster and has no name of its own. |
 
 ## Related
 
