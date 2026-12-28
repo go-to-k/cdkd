@@ -192,8 +192,43 @@ if [ "$(reserved)" != "None" ]; then
 fi
 assert_drift "Phase 7d" 0 ""
 
-echo "==> Phase 8: destroy"
+echo "==> Phase 8: a plain variable beside a secret stays reported after a refresh (#9581)"
+ENV_FN="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -er '.resources.EnvFn.physicalId')"
+SECRET_ID="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -er '.resources.DbSecret.physicalId')"
+SECRET_VALUE="$(aws secretsmanager get-secret-value --region "${REGION}" --secret-id "${SECRET_ID}" \
+  --query SecretString --output text)"
+aws lambda get-function-configuration --region "${REGION}" --function-name "${ENV_FN}" \
+  --query Environment --output json | jq -c '.Variables.LOG_LEVEL = "debug"' >"${WORK_DIR}/env.json"
+aws lambda update-function-configuration --region "${REGION}" --function-name "${ENV_FN}" \
+  --environment "file://${WORK_DIR}/env.json" >/dev/null
+rm -f "${WORK_DIR}/env.json"
+aws lambda wait function-updated-v2 --region "${REGION}" --function-name "${ENV_FN}"
+assert_drift "Phase 8a" 1 "EnvFn.Environment.Variables.LOG_LEVEL"
+refresh "Phase 8b"
+assert_drift "Phase 8b" 1 "EnvFn.Environment.Variables.LOG_LEVEL"
+aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" "${WORK_DIR}/state8.json" >/dev/null
+if grep -qF "${SECRET_VALUE}" "${WORK_DIR}/state8.json"; then
+  echo "FAIL: Phase 8b: the state record holds the secret's value in plaintext" >&2
+  exit 1
+fi
+node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+LOG_LEVEL="$(aws lambda get-function-configuration --region "${REGION}" --function-name "${ENV_FN}" \
+  --query Environment.Variables.LOG_LEVEL --output text)"
+if [ "${LOG_LEVEL}" != "info" ]; then
+  echo "FAIL: Phase 8c: LOG_LEVEL is ${LOG_LEVEL} after --revert (want info)" >&2
+  exit 1
+fi
+assert_drift "Phase 8c" 0 ""
+
+echo "==> Phase 9: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+# A force-deleted secret is still described for a few seconds.
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  gone_probe aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ID}" && break
+  sleep 5
+done
+assert_gone "secret still exists after destroy" aws secretsmanager describe-secret --region "${REGION}" --secret-id "${SECRET_ID}"
+assert_gone "function ${ENV_FN} still exists after destroy" aws lambda get-function --region "${REGION}" --function-name "${ENV_FN}"
 assert_gone "function ${FN_NAME} still exists after destroy" aws lambda get-function --region "${REGION}" --function-name "${FN_NAME}"
 assert_gone "queue still exists after destroy" aws sqs get-queue-attributes --region "${REGION}" --queue-url "${QUEUE_URL}"
 assert_gone "log group ${LOG_GROUP} still exists after destroy" aws logs list-tags-for-resource --region "${REGION}" \
@@ -205,4 +240,4 @@ trap - EXIT INT TERM
 rm -rf "${WORK_DIR}"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${STATE_PREFIX}" "refresh-observed-declared-drift state teardown"
-echo "[verify] PASS — state refresh-observed keeps a declared property changed outside cdkd in the baseline on the SDK and Cloud Control routes, a recorded baseline included, and still takes AWS at an undeclared one (issue #9580), and reports a declared property set again after --accept took its removal (issue #9582), all 8 phases passed"
+echo "[verify] PASS — state refresh-observed keeps a declared property changed outside cdkd in the baseline on the SDK and Cloud Control routes, a recorded baseline included, and still takes AWS at an undeclared one (issue #9580), and reports a declared property set again after --accept took its removal (issue #9582), and keeps a plain variable beside a secret reported without storing the secret (issue #9581), all 9 phases passed"

@@ -19,6 +19,7 @@ import {
 } from '../analyzer/drift-verbatim-paths.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
 import { recordedSecrecyOf } from './secret-redaction/recorded-secrecy.js';
+import { isMemberLacking, seedPlainMembers } from './expected-baseline-members.js';
 import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import { acceptedCreateOnlyDropsOf } from '../types/state/helpers.js';
 import type { PropertyDrift } from '../analyzer/drift-calculator.js';
@@ -35,11 +36,13 @@ import { isDeepStrictEqual } from 'node:util';
 
 const TAGS = 'Tags';
 
-type UnseededReason = 'secret' | 'tags-shape' | 'unresolved';
+type UnseededReason = 'secret' | 'secret-beside' | 'tags-shape' | 'unresolved';
 
 export interface ExpectedBaseline {
   baseline: Record<string, unknown>;
   seeded: string[];
+  /** Of `seeded`, keys only plain members beside a secret were seeded in. */
+  memberSeeded?: string[];
   compared: boolean;
   unseeded: { key: string; reason: UnseededReason }[];
 }
@@ -156,6 +159,7 @@ export async function seedExpected(
   const skipped = keysNeverSeeded(record, read);
   const baseline = structuredClone(read);
   const seeded = new Set<string>();
+  const memberSeeded = new Set<string>();
   const unseeded: ExpectedBaseline['unseeded'] = [];
   for (const [key, keyChanges] of [...byKey].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (skipped.has(key)) continue;
@@ -163,7 +167,11 @@ export async function seedExpected(
       secretBearingKey(record, read, key) ||
       (prior !== undefined && secretBearingKey(record, prior, key))
     ) {
-      unseeded.push({ key, reason: 'secret' });
+      const members = seedPlainMembers(baseline, record, read, prior ?? declared, key, keyChanges);
+      if (members.wrote) [seeded, memberSeeded].forEach((set) => set.add(key));
+      if (members.skipped > 0) {
+        unseeded.push({ key, reason: members.wrote ? 'secret-beside' : 'secret' });
+      }
       continue;
     }
     if (prior !== undefined) {
@@ -184,6 +192,7 @@ export async function seedExpected(
   return {
     baseline: seeded.size > 0 ? baseline : read,
     seeded: [...seeded].sort(),
+    ...(memberSeeded.size > 0 && { memberSeeded: [...memberSeeded].sort() }),
     unseeded,
     compared: true,
   };
@@ -705,18 +714,6 @@ function topLevelKeyOf(path: string, ...bags: Record<string, unknown>[]): string
   }
   const head = revertPathSegments(path)[0];
   return typeof head === 'string' ? head : undefined;
-}
-
-/** AWS returned the object without the member, so it holds no secret there. */
-function isMemberLacking(read: unknown, leaf: unknown): boolean {
-  if (!Array.isArray(leaf) || leaf.length < 2) return false;
-  let at = read;
-  for (const [i, segment] of (leaf as unknown[]).entries()) {
-    if (typeof segment !== 'string' || !isPlainRecord(at)) return false;
-    if (!hasOwnKey(at, segment)) return i === leaf.length - 1;
-    at = at[segment];
-  }
-  return false;
 }
 
 export function secretBearingKey(

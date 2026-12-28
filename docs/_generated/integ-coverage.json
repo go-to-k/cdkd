@@ -16631,6 +16631,7 @@
         "nested-stack-transform",
         "orphan-replaced-resource",
         "output-never-resolved-diff",
+        "refresh-observed-declared-drift",
         "remote-nested-stack-refusal",
         "replacement-immutable-name",
         "resource-policy-fresh-principal",
@@ -16769,6 +16770,9 @@
         "output-never-resolved-diff": [
           "l2",
           "literal"
+        ],
+        "refresh-observed-declared-drift": [
+          "l2"
         ],
         "remote-nested-stack-refusal": [
           "l2"
