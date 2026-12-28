@@ -270,7 +270,7 @@ export function guardedPhysicalIdFallback(
             ? `the state record holds no value for it, and --strict-getatt `
             : `attributes are not enriched for this resource type, and --strict-getatt `) +
           `rejects the physical ID fallback ${quotedRender(logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' }), '"')} (which may not be the value ` +
-          `CloudFormation would return). ${ccReadUnanswered ? '' : 'Drop --strict-getatt to fall back with a warning. '}` +
+          `CloudFormation would return). ${ccReadUnanswered || isAttributeOutsideSchema(resourceType, attributeName) ? '' : 'Drop --strict-getatt to fall back with a warning. '}` +
           (recordMayBeStale
             ? staleRecordRemedy(resolver, healOutcome, context)
             : unenrichedRemedy(resolver, resourceType, attributeName, healOutcome, context))

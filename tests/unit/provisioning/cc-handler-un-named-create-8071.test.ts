@@ -102,6 +102,6 @@ describe('Cloud Control handlers that rename an un-named resource per invocation
     const unmeasured = entries.filter(([, row]) => row.verdict === 'unmeasured');
     const excluded = 'AWS::ODB::AutonomousDatabaseBackup.DisplayName';
     expect(ledger.rows[excluded]?.verdict).toBe('unmeasured');
-    expect(unmeasured.filter(([key]) => key !== excluded)).toHaveLength(140);
+    expect(unmeasured.filter(([key]) => key !== excluded)).toHaveLength(130);
   });
 });

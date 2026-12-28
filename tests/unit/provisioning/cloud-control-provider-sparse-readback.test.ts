@@ -227,8 +227,8 @@ describe('CloudControlProvider generic sparse-model read-back (issue #1105)', ()
           : await provider.update('MyThing', 'my-thing', 'AWS::Fake::Thing', { Name: 'my-thing', Description: 'new' }, { Name: 'my-thing', Description: 'old' });
 
       expect(result.physicalId).toBe('my-thing');
-      // The first one-second wait takes the interrupt; the wait after the second read sees it.
-      expect(getResourceCallCount()).toBe(operation === 'create' ? 2 : 3);
+      // The update reads once before it writes.
+      expect(getResourceCallCount()).toBe(operation === 'create' ? 1 : 2);
     }
   );
 
@@ -237,6 +237,9 @@ describe('CloudControlProvider generic sparse-model read-back (issue #1105)', ()
       identifier: 'my-thing',
       getResourceModel: Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' }),
     });
+
+    const sleep = vi.fn(() => Promise.resolve());
+    ccModelReadRetryDelays.sleep = sleep;
 
     const result = await withResourceDeadline(
       () => provider.create('MyThing', 'AWS::Fake::Thing', { Name: 'my-thing' }),
@@ -250,7 +253,42 @@ describe('CloudControlProvider generic sparse-model read-back (issue #1105)', ()
 
     expect(result.physicalId).toBe('my-thing');
     expect(getResourceCallCount()).toBe(1);
+    expect(sleep).not.toHaveBeenCalled();
   });
+
+  it('gives up a retried read that stalls before the resource deadline', async () => {
+    let reads = 0;
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }, options?: { abortSignal?: AbortSignal }) => {
+      switch (cmd.constructor.name) {
+        case 'CreateResourceCommand':
+          return Promise.resolve({ ProgressEvent: { RequestToken: 'token' } });
+        case 'GetResourceRequestStatusCommand':
+          return Promise.resolve({
+            ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'my-thing', RequestToken: 'token' },
+          });
+        default:
+          if (++reads === 1) {
+            return Promise.reject(Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' }));
+          }
+          return new Promise((_resolve, reject) => {
+            options?.abortSignal?.addEventListener('abort', () => reject(new Error('aborted')));
+          });
+      }
+    });
+
+    const result = await withResourceDeadline(
+      () => provider.create('MyThing', 'AWS::Fake::Thing', { Name: 'my-thing' }),
+      {
+        warnAfterMs: 15_050,
+        timeoutMs: 15_100,
+        onWarn: () => {},
+        onTimeout: () => new Error('timed out'),
+      }
+    );
+
+    expect(result.physicalId).toBe('my-thing');
+    expect(reads).toBe(2);
+  }, 20_000);
 
   it('does not read again when the backoff itself used up the reserve', async () => {
     wireCreateSuccess({

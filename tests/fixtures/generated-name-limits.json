@@ -550,6 +550,51 @@
       "nameProperty": "DaemonName",
       "apiMaxLength": 255,
       "apiSource": "CreateDaemon daemonName: up to 255 of [A-Za-z0-9_-] (go-to-k/cdkd#9115)"
+    },
+    "AWS::DMS::DataMigration": {
+      "nameProperty": "DataMigrationName",
+      "schemaMaxLength": 300,
+      "apiMaxLength": 255,
+      "apiSource": "CreateDataMigration DataMigrationName: a letter first (go-to-k/cdkd#9528)"
+    },
+    "AWS::ODB::CloudAutonomousVmCluster": {
+      "nameProperty": "DisplayName",
+      "schemaMaxLength": 255,
+      "apiMaxLength": 255,
+      "apiSource": "CreateCloudAutonomousVmCluster displayName: 1-255 (go-to-k/cdkd#9528)"
+    },
+    "AWS::ODB::CloudExadataInfrastructure": {
+      "nameProperty": "DisplayName",
+      "schemaMaxLength": 255,
+      "apiMaxLength": 255,
+      "apiSource": "CreateCloudExadataInfrastructure displayName: 1-255 (go-to-k/cdkd#9528)"
+    },
+    "AWS::ODB::CloudVmCluster": {
+      "nameProperty": "DisplayName",
+      "schemaMaxLength": 255,
+      "apiMaxLength": 255,
+      "apiSource": "CreateCloudVmCluster displayName: 1-255 (go-to-k/cdkd#9528)"
+    },
+    "AWS::ODB::OdbNetwork": {
+      "nameProperty": "DisplayName",
+      "schemaMaxLength": 255,
+      "apiMaxLength": 255,
+      "apiSource": "CreateOdbNetwork displayName: 1-255 (go-to-k/cdkd#9528)"
+    },
+    "AWS::PCS::Cluster": {
+      "nameProperty": "Name",
+      "apiMaxLength": 40,
+      "apiSource": "CreateCluster clusterName: 3-40 (go-to-k/cdkd#9528)"
+    },
+    "AWS::PCS::ComputeNodeGroup": {
+      "nameProperty": "Name",
+      "apiMaxLength": 25,
+      "apiSource": "CreateComputeNodeGroup computeNodeGroupName: 3-25 (go-to-k/cdkd#9528)"
+    },
+    "AWS::PCS::Queue": {
+      "nameProperty": "Name",
+      "apiMaxLength": 25,
+      "apiSource": "CreateQueue queueName: 3-25 (go-to-k/cdkd#9528)"
     }
   }
 }

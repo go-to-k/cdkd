@@ -106,7 +106,9 @@ in the pre-deploy state, same physical id, and the same `attributes` OBJECT. The
 gate runs on every ask, AHEAD of the memo, and again at the persist merge: the
 memo key survives an in-place UPDATE, so a read the diff pass took must reach
 neither a resolution made after the update nor the rewritten record.
-Once a provider has (re)written a record this run, a missing attribute is the
+The exception is a record written through Cloud Control this run: its attributes
+come from a read that can fail, so it is read again too (#9527). Otherwise, once a
+provider has (re)written a record this run, a missing attribute is the
 provider's answer, not staleness — this keeps a `--no-wait` `DBInstance` created
 THIS run on today's warn-and-fallback. The reference compare (rather than record
 identity) admits the metadata-only arm, which re-spreads a record without a

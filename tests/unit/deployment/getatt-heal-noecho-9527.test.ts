@@ -28,11 +28,13 @@ const OTHER_SECRET = 'Dm-4xT1-noecho-value-52';
 async function deployed(
   attributesOfTheWrite: Record<string, unknown>,
   readBack: Record<string, unknown> = { Name: SECRET },
-  readerProperties: Record<string, unknown> = { Name: { 'Fn::GetAtt': ['Rule', 'Name'] } }
+  readerProperties: Record<string, unknown> | null = { Name: { 'Fn::GetAtt': ['Rule', 'Name'] } },
+  previous: StackState | null = null
 ) {
   let state: StackState | undefined;
   const sent: Array<Record<string, unknown>> = [];
   const read = vi.fn(async () => ({ physicalId: 'rslvr-rr-1', attributes: readBack }));
+  const update = vi.fn();
   const provider = Object.setPrototypeOf(
     {
       create: vi.fn(async (id: string, _type: string, properties: Record<string, unknown>) => {
@@ -40,17 +42,21 @@ async function deployed(
         sent.push(structuredClone(properties));
         return { physicalId: 'reader', attributes: { Arn: 'reader-arn' } };
       }),
-      update: vi.fn(),
+      update,
       delete: vi.fn(),
       getAttribute: vi.fn(),
-      readCurrentState: vi.fn(async () => undefined),
+      readCurrentState: vi.fn(async (_pid: string, id: string) =>
+        id === 'Rule'
+          ? { Name: SECRET, RuleType: 'SYSTEM', DomainName: OTHER_SECRET }
+          : undefined
+      ),
       import: read,
     },
     CloudControlProvider.prototype
   ) as object;
   const engine = new DeployEngine(
     {
-      getState: vi.fn(async () => null),
+      getState: vi.fn(async () => (previous === null ? null : { state: previous, etag: 'e0' })),
       saveState: vi.fn(async (_n: string, _r: string, next: StackState) => {
         state = structuredClone(next);
         return 'etag';
@@ -95,13 +101,15 @@ async function deployed(
         Type: 'AWS::Route53Resolver::ResolverRule',
         Properties: { Name: { Ref: 'Password' }, RuleType: 'SYSTEM', DomainName: { Ref: 'Other' } },
       },
-      Reader: {
-        Type: 'AWS::Synthetics::Group',
-        Properties: readerProperties,
-      },
+      ...(readerProperties !== null && {
+        Reader: { Type: 'AWS::Synthetics::Group', Properties: readerProperties },
+      }),
     },
+    ...(readerProperties !== null && {
+      Outputs: { O: { Value: { 'Fn::GetAtt': ['Rule', 'Name'] } } },
+    }),
   } as CloudFormationTemplate);
-  return { state: state!, sent, read };
+  return { state: state!, sent, read, update };
 }
 
 describe('Fn::GetAtt of a NoEcho value a Cloud Control resource echoes', () => {
@@ -126,5 +134,16 @@ describe('Fn::GetAtt of a NoEcho value a Cloud Control resource echoes', () => {
 
     expect(result.read).toHaveBeenCalledTimes(1);
     expect(result.state.resources['Reader']!.properties).toEqual({ Name: '***', Tags: '***' });
+  });
+
+  it('stays masked when the record without it comes from an earlier deploy', async () => {
+    const first = await deployed({}, {}, null);
+    const second = await deployed({}, { Name: SECRET }, undefined, first.state);
+
+    expect(second.update).not.toHaveBeenCalled();
+    expect(second.read).toHaveBeenCalledTimes(1);
+    expect(second.sent).toEqual([{ Name: SECRET }]);
+    expect(JSON.stringify(second.state)).not.toContain(SECRET);
+    expect(second.state.outputs).toEqual({ O: '***' });
   });
 });

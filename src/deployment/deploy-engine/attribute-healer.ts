@@ -213,10 +213,8 @@ export class AttributeHealer {
     const outcome = await this.readOutcome(logicalId, resource, stackName);
     if (outcome.kind !== 'read') return outcome;
     const { attributes, withheldKeys, pendingKeys } = outcome;
-    // Before the value is served: the write registered only the attributes its own read returned.
-    if (!this.isLoaded(logicalId, resource)) {
-      this.deps.registerNoEchoRead?.(logicalId, resource, attributes, stackName);
-    }
+    // Before the value is served: the record's marks cover only the attributes it already held.
+    this.deps.registerNoEchoRead?.(logicalId, resource, attributes, stackName);
     if (Object.keys(attributes).length > 0) {
       this.healed.set(logicalId, {
         physicalId: resource.physicalId,

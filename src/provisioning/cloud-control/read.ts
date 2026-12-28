@@ -166,13 +166,15 @@ export async function readCcResourceModelOutcome(
   options: { retryThrottles?: boolean; reserveMs?: number } = {}
 ): Promise<CcModelReadOutcome> {
   try {
-    const send = (): Promise<GetResourceCommandOutput> =>
-      this.cloudControlClient.send(
-        new GetResourceCommand({
-          TypeName: resourceType,
-          Identifier: physicalId,
-        })
-      );
+    const send = (abortSignal?: AbortSignal): Promise<GetResourceCommandOutput> => {
+      const command = new GetResourceCommand({
+        TypeName: resourceType,
+        Identifier: physicalId,
+      });
+      return abortSignal === undefined
+        ? this.cloudControlClient.send(command)
+        : this.cloudControlClient.send(command, { abortSignal });
+    };
     const response =
       options.retryThrottles === true
         ? await sendRetryingThrottles(send, options.reserveMs)
@@ -211,14 +213,23 @@ export async function readCcResourceModelOutcome(
   }
 }
 
-async function sendRetryingThrottles<T>(send: () => Promise<T>, reserveMs = 0): Promise<T> {
+async function sendRetryingThrottles<T>(
+  send: (abortSignal?: AbortSignal) => Promise<T>,
+  reserveMs = 0
+): Promise<T> {
   const watch = startInterruptWatch('Cloud Control GetResource');
   let throttled: unknown;
   const sendWithinReserve = async (): Promise<T> => {
+    const retrying = throttled !== undefined;
+    if (retrying && watch.isInterrupted()) throw watch.onInterrupted();
     // The backoff itself may have used up the reserve.
-    if (throttled !== undefined && enclosingDeadlineRemainingMs() <= reserveMs) throw throttled;
+    const remainingMs = enclosingDeadlineRemainingMs();
+    if (retrying && remainingMs <= reserveMs) throw throttled;
     try {
-      return await send();
+      // A retry that stalls must end before the deadline does.
+      return retrying && reserveMs > 0 && Number.isFinite(remainingMs)
+        ? await send(AbortSignal.timeout(remainingMs - reserveMs / 2))
+        : await send();
     } catch (error) {
       throttled = error;
       throw error;

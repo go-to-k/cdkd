@@ -62,6 +62,12 @@ type Verdict =
 
 const REVIEWED: Record<string, Verdict> = {
   'AWS::AppSync::Resolver.DataSourceName': { notGenerated: 'references a data source' },
+  'AWS::CustomerProfiles::CalculatedAttributeDefinition.DisplayName': { notGenerated: 'a display label; an optional input' },
+  'AWS::CustomerProfiles::Integration.ObjectTypeName': { notGenerated: 'references an object type' },
+  'AWS::ODB::OdbPeeringConnection.DisplayName': { notGenerated: 'a display label; an optional input' },
+  'AWS::RDS::DBCluster.GlobalClusterIdentifier': { notGenerated: 'references a global cluster' },
+  'AWS::RolesAnywhere::Profile.AliasName': { notGenerated: 'an optional input' },
+  'AWS::RolesAnywhere::TrustAnchor.AliasName': { notGenerated: 'an optional input' },
   'AWS::DocDB::DBCluster.GlobalClusterIdentifier': { notGenerated: 'names a global cluster' },
   'AWS::OpenSearchServerless::Collection.CollectionGroupName': { notGenerated: 'references a collection group' },
   'AWS::ODB::AutonomousDatabaseBackup.DisplayName': { requiresSubscription: 'Oracle Database@AWS' },
@@ -201,7 +207,7 @@ const limits = JSON.parse(
 ) as { types: Record<string, { apiMaxLength: number }> };
 
 /** The baseline's exact size: lowered when a row is decided, never raised. */
-const BASELINE_CEILING = 981;
+const BASELINE_CEILING = 967;
 const baseline = readFileSync(
   new URL('../../fixtures/cc-handler-name-unreviewed-baseline.txt', import.meta.url),
   'utf8'

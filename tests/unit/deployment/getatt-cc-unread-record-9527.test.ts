@@ -97,11 +97,17 @@ describe('Fn::GetAtt over a Cloud Control record with no attributes (#9527)', ()
     const withheld = {
       import: vi.fn(async () => ({ physicalId: ARN, attributes: { RegistryName: '***' } })),
     };
-    for (const provider of [failing(), withheld]) {
+    const notReportedYet = { import: vi.fn(async () => null) };
+    for (const provider of [failing(), withheld, notReportedYet]) {
       const refusal = getAtt('RegistryName', record(), healerOver(provider));
       await expect(refusal).rejects.toBeInstanceOf(IntrinsicResolutionRefusalError);
       await expect(refusal).rejects.not.toThrow(/my-registry(?!")/);
     }
+  });
+
+  it('says to deploy again when AWS does not report a resource yet', async () => {
+    const provider = { import: vi.fn(async () => null) };
+    await expect(getAtt('RegistryName', record(), healerOver(provider))).rejects.toThrow(/deploy again/);
   });
 
   it('takes an empty Cloud Control answer as a failed read', async () => {
