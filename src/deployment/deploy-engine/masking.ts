@@ -50,6 +50,7 @@ import {
 import { declaresNoEcho } from '../noecho-declared.js';
 import { maskOutputsByPosition, type NoEchoDeps } from './noecho.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
+import { completeLiveRead } from '../complete-live-read.js';
 
 export { secretNameNeedlesOf };
 export {
@@ -334,6 +335,7 @@ export async function readReaderForFreshNoEchoCeiling(
     if (live === undefined || live === null || typeof live !== 'object') {
       return { failure: 'not-readable' };
     }
+    await completeLiveRead(provider, { ...currentResource, logicalId }, live, currentResource);
     return { live };
   } catch (error: unknown) {
     // `maskSecretsInError` does not mask `name`, so print only an identifier-shaped one.
