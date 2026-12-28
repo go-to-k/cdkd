@@ -194,7 +194,14 @@ describe('a copy a newer segment left in the record is no older op\u2019s (#9446
   ])("a nested child's plan does not mark what a newer parent run it already planned left (%s)", async (_what, saved) => {
     const segments = [
       { ...seg([create('x')]), runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false },
-      { ...seg([sameId('x')]), timestamp: 2, runId: 'r2', reason: 'nested-pending-parent', initialDeploy: false, ...saved },
+      {
+        ...seg([{ ...sameId('x'), previousState: { ...rec('x'), properties: { Dest: 'old' } } }]),
+        timestamp: 2,
+        runId: 'r2',
+        reason: 'nested-pending-parent',
+        initialDeploy: false,
+        ...saved,
+      },
     ];
     const backend = {
       getState: vi.fn(async () => ({
@@ -204,10 +211,10 @@ describe('a copy a newer segment left in the record is no older op\u2019s (#9446
     };
     const views = new Map();
     const shared = new Map<string, RevisionMoves>();
-    await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r2', false, views, shared);
+    const newer = (await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r2', false, views, shared)).join('\n');
+    expect(newer).toMatch(/reverse-replace R\b/);
     const older = (await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r1', false, views, shared)).join('\n');
-    expect(older).not.toContain('physical id changed');
-    expect(older).toContain('R');
+    expect(older).toMatch(/- delete +R\b/);
   });
 
   it('what a segment left, its unreplayed failed ops included, is taken once for the pop', () => {
@@ -321,8 +328,9 @@ describe('cdkd rollback marks what a popped segment left (#9446)', () => {
     const saver = recreatedCopiesSaver({ addRollbackJournalEvidence: vi.fn() }, 'S', 'us-east-1', { warn: vi.fn() });
     const moves: RevisionMoves = new Map();
     noteLeftCopies(moves, { R: ['b'] });
+    moves.set('R', new Map([['a', 'b']]));
     await saver.pop({ popRollbackJournalSegment: pop }, moves, seg([]), {});
-    expect(pop).toHaveBeenLastCalledWith('S', 'us-east-1', {}, new Set(), { R: ['b'] });
+    expect(pop).toHaveBeenLastCalledWith('S', 'us-east-1', { R: { a: 'b' } }, new Set(), { R: ['b'] });
     await saver.pop({ popRollbackJournalSegment: pop }, new Map(), seg([]), {});
     expect(pop).toHaveBeenLastCalledWith('S', 'us-east-1', {}, new Set());
   });
