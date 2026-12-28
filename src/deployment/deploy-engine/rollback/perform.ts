@@ -1,3 +1,4 @@
+import { createdItsChild } from '../../unfinished-nested-creates.js';
 import { warnOfFailedReadersBehind } from '../../rollback-executor/readers-behind.js';
 import {
   regeneratedRevision,
@@ -121,6 +122,7 @@ async function performRollbackBody(
   failedOperations.forEach((op, i) => {
     if (
       !isJournaledOrphan(op) &&
+      !createdItsChild(op) &&
       !(op.changeType === 'UPDATE' && replacementNeverSwapped(op, failedOperations)) &&
       !recreatesDeletedOld(op)
     ) {

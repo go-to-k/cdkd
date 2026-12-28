@@ -215,6 +215,8 @@ describe('the warnings of the deploy checks', () => {
       'outputs-failure.ts': 2,
       'parameters-conditions.ts': 3,
       'preview-record-heals.ts': 1,
+      // A nested stack a failed deploy left with no row: the deploy names it too, and goes on.
+      'preview-resent-updates.ts': 1,
       // A suspect still in AWS: the deploy keeps its record and checks it again, refusing nothing.
       'unsettled-suspects.ts': 1,
       'untrimmed-binding.ts': 1,

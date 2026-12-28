@@ -74,15 +74,19 @@ export function provenOrphanIdsInJournal(
   return ids;
 }
 
-/** A failed CREATE of the id that no later operation superseded: that run's leftovers are its own. */
-export function hasFailedCreateInJournal(
+/**
+ * Whether the journal shows that the leftovers of a nested stack are its row's own. A failed CREATE
+ * that names the child was journaled together with a state row, so a row missing since then was
+ * removed by a command. Only a cdkd before #9540 journaled one with no id.
+ */
+export function journalOwnsNestedChild(
   journal: RollbackJournal | null,
-  logicalId: string,
-  resourceType: string
+  logicalId: string
 ): boolean {
-  return unsupersededFailedOps(journal, logicalId, resourceType).some(
-    (op) => op.changeType === 'CREATE'
-  );
+  const last = unsupersededFailedOps(journal, logicalId, 'AWS::CloudFormation::Stack')
+    .filter((op) => op.changeType === 'CREATE')
+    .at(-1);
+  return last !== undefined && (!last.physicalId || last.physicalIdRecoveredFromError === true);
 }
 
 function unsupersededFailedOps(

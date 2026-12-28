@@ -220,6 +220,16 @@ async function executeDeploymentBody(
       }
     });
   };
+  engine.saveRecordNow = async (logicalId: string): Promise<void> => {
+    saveStateAfterResource(logicalId);
+    await saveChain;
+    if (!stateBehind) return;
+    const retry = saveChain.then(async () => {
+      if (stateBehind) await savePartialState(`${logicalId} (retry)`, { ownWriteRetry: true });
+    });
+    saveChain = retry.catch(() => undefined);
+    await retry;
+  };
   // Write-ahead: update the live record first and await the save; on failure the caller must send
   // nothing.
   engine.writeAheadRecord = async (logicalId: string, record: ResourceState): Promise<void> => {

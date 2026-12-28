@@ -133,6 +133,62 @@ plans them.
 - **A signal after the last stack was destroyed.** Nothing is left to re-run,
   so that run exits `0`.
 
+## A nested stack whose create did not finish
+
+A deploy can stop while it creates a nested stack: a resource in it fails under
+`--no-rollback`, you interrupt the deploy, or the process is killed. The parent
+then records the nested stack as not finished, and the next command treats it
+as a nested stack the parent has:
+
+| What runs next | What happens to the nested stack |
+| --- | --- |
+| `cdkd destroy`, `cdkd state destroy` | Deleted with the parent |
+| `cdkd deploy` of the same app | Continued from what it already holds |
+| `cdkd deploy` of an app without it | Deleted; `cdkd diff` lists the delete |
+| `cdkd rollback` | Left as it is; `--revert-failed` deletes it |
+| `cdkd drift` | The resources it recorded are checked under its own name; a warning says there may be more |
+| `cdkd export` | Refused until a deploy finishes it |
+
+`DeletionPolicy: Retain` on the nested stack keeps it in each of these cases.
+Its record stays under `<parent>~<child>`, and cdkd prints the
+`cdkd state destroy` command that deletes it. `RetainExceptOnCreate` keeps it
+the same way, as CloudFormation does when you delete the parent. Only a
+rollback of the create deletes it: the automatic one, or
+`cdkd rollback --revert-failed`.
+
+Under `Retain`, `--revert-failed` removes the nested stack from the parent and
+keeps its resources. A deploy of the same app then refuses to create it over
+them. Delete them with the printed `cdkd state destroy` command, or drop the
+record and keep them with `cdkd state orphan`, then deploy.
+
+### Records an earlier cdkd version wrote
+
+An earlier version did not record such a nested stack in the parent, so cdkd
+usually cannot prove that it may delete it, and no command on the parent does.
+These name it and print the `cdkd state destroy` command that deletes it:
+
+- `cdkd destroy` and `cdkd state destroy` of the parent
+- `cdkd deploy` and `cdkd diff` of an app that no longer declares it, unless the
+  earlier version was killed (`kill -9`)
+
+The exception is a nested stack that was created in full before a later step of
+its create failed. The rollback journal proves that, so `cdkd destroy` of the
+parent deletes it.
+
+A deploy of the same app continues what an earlier version left, except after a
+kill: then it refuses to take the nested stack over. Once a deploy continues the
+nested stack, it belongs to the parent again. If a later resource of that deploy
+fails, the automatic rollback deletes the nested stack, with what it held before
+the deploy. To keep it, run the deploy with `--no-rollback`.
+
+### After `cdkd orphan`
+
+A nested stack that `cdkd orphan` removed from the parent is yours: no command
+on the parent deletes it. `cdkd destroy` names it, with the
+`cdkd state destroy` command. A deploy of the same app refuses to create the
+nested stack over it, and prints the commands that delete it or drop its
+record.
+
 ## A damaged state record refuses the destroy
 
 cdkd refuses to destroy a stack whose state record has the wrong shape in a

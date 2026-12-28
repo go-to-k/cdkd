@@ -272,6 +272,9 @@ BUG_CONFIGS="$BUG_CONFIGS generated-name-order/N-prefix:RefusedCreateKeepsOld ge
 # create-intent/CdkdCreateIntent.tla (#9139).
 CI_CONFIGS="$CI_CONFIGS create-intent/I"
 BUG_CONFIGS="$BUG_CONFIGS create-intent/I-prefix:NoSilentLeak create-intent/I-cause-prefix:CauseNamed create-intent/I-warn-prefix:NoSilentLeak create-intent/I-rerun-prefix:NoSilentLeak"
+# unfinished-nested-create/CdkdUnfinishedNestedCreate.tla (#9540).
+CI_CONFIGS="$CI_CONFIGS unfinished-nested-create/NC"
+BUG_CONFIGS="$BUG_CONFIGS unfinished-nested-create/NC-prefix:NothingForgotten unfinished-nested-create/NC-late-prefix:NothingForgotten unfinished-nested-create/NC-save-prefix:NothingForgotten unfinished-nested-create/NC-drop-prefix:NothingForgotten unfinished-nested-create/NC-stop-prefix:KeptSurvives unfinished-nested-create/NC-named-prefix:KeptSurvives unfinished-nested-create/NC-orphan-prefix:KeptSurvives unfinished-nested-create/NC-undo-prefix:RollbackOwn unfinished-nested-create/NC-seen-prefix:KeptSurvives unfinished-nested-create/NC-guard-prefix:KeptSurvives unfinished-nested-create/NC-except-prefix:PolicyKept"
 # unfinished-child/CdkdUnfinishedChild.tla (#9311, #9501).
 CI_CONFIGS="$CI_CONFIGS unfinished-child/UC"
 BUG_CONFIGS="$BUG_CONFIGS unfinished-child/UC-prefix:SuccessIsDeployed unfinished-child/UC-left-prefix:SuccessIsDeployed unfinished-child/UC-plain-prefix:SuccessIsDeployed unfinished-child/UC-clean-prefix:RevertedIsFinished unfinished-child/UC-strip-prefix:KeepsLaterChange unfinished-child/UC-mark-prefix:SuccessIsDeployed"
@@ -408,6 +411,7 @@ module_for() {
     generated-name-order) echo CdkdGeneratedNameOrder.tla ;;
     create-intent) echo CdkdCreateIntent.tla ;;
     unfinished-child) echo CdkdUnfinishedChild.tla ;;
+    unfinished-nested-create) echo CdkdUnfinishedNestedCreate.tla ;;
     nested-tags-revert) echo CdkdNestedTagsRevert.tla ;;
     unsent-update) echo CdkdUnsentUpdate.tla ;;
     unread-removal) echo CdkdUnreadRemoval.tla ;;

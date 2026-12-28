@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
-import { FailingChildParentStack } from '../lib/nested-child-first-deploy-failure-stack.ts';
+import {
+  FailingChildParentStack,
+  UnfinishedChildParentStack,
+} from '../lib/nested-child-first-deploy-failure-stack.ts';
 
 const app = new cdk.App();
 const env = {
@@ -18,4 +21,8 @@ new FailingChildParentStack(app, 'CdkdIntegNestedChildFailEmpty', {
   description: 'cdkd nested child first-deploy failure integ (parent with only the row)',
   env,
   parentResource: false,
+});
+new UnfinishedChildParentStack(app, 'CdkdIntegNestedChildFailLeft', {
+  description: 'cdkd nested child whose create never finished integ',
+  env,
 });
