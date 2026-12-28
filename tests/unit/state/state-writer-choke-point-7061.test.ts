@@ -163,8 +163,13 @@ const SITES: Record<string, Site> = {
   ['src/cli/commands/rollback/replay.ts#saveState#next()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },
   ['src/cli/commands/rollback/replay.ts#runRollbackReplayScoped#<ref>']: {
     kind: 'carry',
-    why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp, and calls it before the first and after the last step (the failed-op passes share one option set with the completed replay, go-to-k/cdkd#7725), and from the marker save and the revert gate before a delete or a revert is sent',
-    count: 6,
+    why: 'hands the local `saveState` closure above (classified) to the replay as its afterOp, and calls it before the first and after the last step (the failed-op passes share one option set with the completed replay, go-to-k/cdkd#7725)',
+    count: 4,
+  },
+  ['src/cli/commands/rollback/replay.ts#saveLanded#<ref>']: {
+    kind: 'carry',
+    why: 'calls the local `saveState` closure above (classified) for the marker save, the revert gate and the settle before a pop',
+    count: 1,
   },
   ['src/cli/commands/rollback/replay.ts#set#ops']: { kind: 'carry', why: JOURNAL_EDIT, count: 1 },
   ['src/deployment/nested-child-state-saver.ts#save#built()']: { kind: 'scrubbed', via: REPLAY_VIA, count: 2 },

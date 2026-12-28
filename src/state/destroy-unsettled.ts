@@ -75,25 +75,83 @@ export function destroyUnsettledMarker(
   since: number,
   inFlight?: Iterable<string>,
   checkedAt?: number,
-  byDeploy = false
+  byDeploy = false,
+  markedAt: Readonly<Record<string, number>> = {}
 ): DestroyUnsettledMarker {
+  const ids = inFlight === undefined ? undefined : [...new Set(inFlight)].sort();
+  const stamps = stampMap(
+    (ids ?? []).flatMap((id) => (Object.hasOwn(markedAt, id) ? [[id, markedAt[id]!] as const] : []))
+  );
   return {
     since,
-    ...(inFlight !== undefined && { inFlight: [...new Set(inFlight)].sort() }),
+    ...(ids !== undefined && { inFlight: ids }),
     ...(checkedAt !== undefined && { checkedAt }),
     ...(byDeploy && { by: 'deploy' as const }),
+    ...(Object.keys(stamps).length > 0 && { markedAt: stamps }),
   };
 }
 
 type Marker = StackState['destroyUnsettled'];
 
+/** A stamp map with no prototype: an id such as `constructor` or `__proto__` is only its own entry. */
+export function stampMap(
+  entries: Iterable<readonly [string, number]> = []
+): Record<string, number> {
+  const map: Record<string, number> = Object.create(null) as Record<string, number>;
+  for (const [id, at] of entries) map[id] = at;
+  return map;
+}
+
 function hostOf(marker: Marker): Pick<StackState, 'destroyUnsettled'> {
   return marker === undefined ? {} : { destroyUnsettled: marker };
 }
 
+/** When a delete of each named suspect was last sent; a missing or malformed entry is unknown. */
+export function markedAtOf(marker: Marker): Record<string, number> {
+  const suspects = destroySuspectsOf(hostOf(marker));
+  const raw: unknown = (marker as { markedAt?: unknown } | null | undefined)?.markedAt;
+  if (suspects === undefined || suspects === 'all') return stampMap();
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return stampMap();
+  return stampMap(
+    Object.entries(raw).filter(
+      (entry): entry is [string, number] =>
+        suspects.has(entry[0]) && Number.isSafeInteger(entry[1]) && (entry[1] as number) >= 0
+    )
+  );
+}
+
+/** The marker names `logicalId` with a delete last sent no later than `at`. */
+export function markedNoLaterThan(marker: Marker, logicalId: string, at: number): boolean {
+  const stamps = markedAtOf(marker);
+  return Object.hasOwn(stamps, logicalId) && stamps[logicalId]! <= at;
+}
+
+/** `marker` without `ids`, stamps included; `undefined` once it names none. */
+export function markerWithout(marker: Marker, ids: Iterable<string>): Marker {
+  const suspects = destroySuspectsOf(hostOf(marker));
+  if (suspects === undefined || suspects === 'all') return marker;
+  const drop = new Set(ids);
+  if (![...suspects].some((id) => drop.has(id))) return marker;
+  const left = [...suspects].filter((id) => !drop.has(id));
+  if (left.length === 0) return undefined;
+  const { markedAt: _stamps, ...rest } = marker!;
+  const stamps = stampMap(Object.entries(markedAtOf(marker)).filter(([id]) => left.includes(id)));
+  return {
+    ...rest,
+    inFlight: left,
+    ...(Object.keys(stamps).length > 0 && { markedAt: stamps }),
+  };
+}
+
+function stamped(prior: Marker, sent: Iterable<string>, now: number): Record<string, number> {
+  const stamps = markedAtOf(prior);
+  for (const id of sent) stamps[id] = now;
+  return stamps;
+}
+
 /**
- * What a deploy saves before its first removal delete: the held suspects plus those removals.
- * `undefined`: the held marker already names every record.
+ * What a deploy saves before its first removal delete: the held suspects plus those removals, each
+ * removal stamped `now`. `undefined`: the held marker already names every record.
  */
 export function markerWithRemovals(
   prior: Marker,
@@ -102,17 +160,20 @@ export function markerWithRemovals(
 ): DestroyUnsettledMarker | undefined {
   const suspects = destroySuspectsOf(hostOf(prior));
   if (suspects === 'all') return undefined;
+  const sent = [...removals];
   return destroyUnsettledMarker(
     now,
-    [...(suspects ?? []), ...removals],
+    [...(suspects ?? []), ...sent],
     undefined,
-    suspects === undefined || unsettledByDeploy(hostOf(prior))
+    suspects === undefined || unsettledByDeploy(hostOf(prior)),
+    stamped(prior, sent, now)
   );
 }
 
 /**
  * What a removal pass leaves: the held suspects whose record it kept, and `mayBeDeleted` (deletes
- * still running, or abandoned while AWS may carry them out) whose record it kept.
+ * still running, or abandoned while AWS may carry them out) whose record it kept, stamped `now`:
+ * a held suspect it deleted again included.
  */
 export function markerAfterRemovals(
   prior: Marker,
@@ -124,13 +185,25 @@ export function markerAfterRemovals(
   if (suspects === 'all') return prior;
   const kept = (id: string): boolean => Object.hasOwn(resources, id);
   const left = [...(suspects ?? [])].filter(kept);
-  const pending = [...mayBeDeleted].filter((id) => kept(id) && !left.includes(id));
+  const sent = [...mayBeDeleted].filter(kept);
+  const pending = sent.filter((id) => !left.includes(id));
   if (left.length + pending.length === 0) return undefined;
-  if (pending.length === 0) return { ...prior!, inFlight: left.sort() };
+  const stamps = stamped(prior, sent, now);
+  if (pending.length === 0) {
+    const { markedAt: _stamps, ...rest } = prior!;
+    return destroyUnsettledMarker(
+      rest.since,
+      left,
+      rest.checkedAt,
+      unsettledByDeploy(hostOf(prior)),
+      stamps
+    );
+  }
   return destroyUnsettledMarker(
     now,
     [...left, ...pending],
     undefined,
-    suspects === undefined || unsettledByDeploy(hostOf(prior))
+    suspects === undefined || unsettledByDeploy(hostOf(prior)),
+    stamps
   );
 }

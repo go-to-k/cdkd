@@ -191,7 +191,7 @@ export async function replayFailedOperationsUnbound(
       refuseHeldBehindFailedOp(op, action, options.unrestoredReplacements, stackName, ctx);
       switch (action) {
         case 'skip-failed-noop':
-          skipFailedNoop(skipScope, op, options);
+          await skipFailedNoop(skipScope, op, options);
           break;
 
         case 'skip-failed-mismatch':

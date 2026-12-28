@@ -671,6 +671,17 @@ if [ "${JOURNAL_OP_2XQ}" != '{"gone":true,"sdk":false}' ]; then
   echo "FAIL: phase 2xq: the failed update is journaled ${JOURNAL_OP_2XQ}, expected the old subscription gone (#9437)" >&2
   exit 1
 fi
+# The deploy's destroyUnsettled marker names the record of the subscription it deleted (#9227).
+unsettled_names_sub() { # prints true / false; fails on an unreadable state
+  local body
+  body=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) || return 1
+  jq -r '(.destroyUnsettled.inFlight // []) | index("StandaloneSubscription") != null' <<<"${body}" || return 1
+}
+MARK_2XQ=$(unsettled_names_sub) || { echo "FAIL: phase 2xq premise: state.json unreadable" >&2; exit 1; }
+if [ "${MARK_2XQ}" != "true" ]; then
+  echo "FAIL: phase 2xq premise: destroyUnsettled does not name StandaloneSubscription before the rollback (#9227)" >&2
+  exit 1
+fi
 ROLLBACK_RC_2XQ=0
 ROLLBACK_LOG_2XQ="$(mktemp)"
 node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" \
@@ -683,6 +694,12 @@ if [ "${ROLLBACK_RC_2XQ}" -ne 0 ]; then
   exit 1
 fi
 assert_refused_recreate_restored "phase 2xq" "${ROLLBACK_TEXT_2XQ}"
+MARK_2XQ=$(unsettled_names_sub) || { echo "FAIL: phase 2xq: state.json unreadable" >&2; exit 1; }
+if [ "${MARK_2XQ}" != "false" ]; then
+  echo "FAIL: phase 2xq: destroyUnsettled still names the re-created StandaloneSubscription after cdkd rollback (#9464)" >&2
+  exit 1
+fi
+echo "    OK: phase 2xq: cdkd rollback settled the re-created subscription's destroyUnsettled mark (#9464)"
 SUB_ARN_1=$(sub_arn)
 
 echo "==> Phase 2c: FilterPolicy c on the message body added after 2b (diff reports the replacement)"

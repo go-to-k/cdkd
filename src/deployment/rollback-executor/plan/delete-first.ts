@@ -111,9 +111,10 @@ export function keptAfterHandled(
   result: FailedOpReplayResult,
   completedOpsRemain: boolean
 ): boolean {
+  if (result.remainingFailedOps.includes(op)) return false;
+  if ((result.settleAwaits ?? []).includes(op)) return true;
   return (
     seedsDeleteFirstGuard(op) &&
-    !result.remainingFailedOps.includes(op) &&
     (completedOpsRemain || (result.movedUpstreams ?? []).includes(op.logicalId))
   );
 }

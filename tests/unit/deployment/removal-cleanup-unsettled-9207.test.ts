@@ -360,10 +360,16 @@ describe("the next deploy's read of a deploy's marker (go-to-k/cdkd#9207)", () =
 
 describe('markerWithRemovals / markerAfterRemovals (go-to-k/cdkd#9207)', () => {
   it('adds the removals to no marker, a checked one, and leaves an all-suspect one', () => {
-    expect(markerWithRemovals(undefined, ['B', 'A'], 5)).toEqual({ since: 5, inFlight: ['A', 'B'], by: 'deploy' });
+    expect(markerWithRemovals(undefined, ['B', 'A'], 5)).toEqual({
+      since: 5,
+      inFlight: ['A', 'B'],
+      by: 'deploy',
+      markedAt: { A: 5, B: 5 },
+    });
     expect(markerWithRemovals({ since: 1, inFlight: ['A'], checkedAt: 2 }, ['B'], 5)).toEqual({
       since: 5,
       inFlight: ['A', 'B'],
+      markedAt: { B: 5 },
     });
     expect(markerWithRemovals({ since: 1 }, ['B'], 5)).toBeUndefined();
     expect(markerWithRemovals(null as never, ['B'], 5)).toBeUndefined();
@@ -376,10 +382,26 @@ describe('markerWithRemovals / markerAfterRemovals (go-to-k/cdkd#9207)', () => {
       since: 9,
       inFlight: ['C'],
       by: 'deploy',
+      markedAt: { C: 9 },
     });
     const prior = { since: 1, inFlight: ['A', 'B'], checkedAt: 2 };
     expect(markerAfterRemovals(prior, [], resources, 9)).toEqual({ since: 1, inFlight: ['A'], checkedAt: 2 });
-    expect(markerAfterRemovals(prior, ['C'], resources, 9)).toEqual({ since: 9, inFlight: ['A', 'C'] });
+    expect(markerAfterRemovals(prior, ['C'], resources, 9)).toEqual({
+      since: 9,
+      inFlight: ['A', 'C'],
+      markedAt: { C: 9 },
+    });
     expect(markerAfterRemovals({ since: 1 }, ['C'], resources, 9)).toEqual({ since: 1 });
+  });
+
+  // go-to-k/cdkd#9464: a rollback re-run settles only a delete sent before its segment.
+  it('stamps a suspect the pass deletes again, keeping the marker\'s since', () => {
+    const held = { since: 1, inFlight: ['A', 'B'], by: 'deploy' as const, markedAt: { A: 1, B: 1 } };
+    expect(markerAfterRemovals(held, ['A'], { A: {}, B: {} }, 9)).toEqual({
+      since: 1,
+      inFlight: ['A', 'B'],
+      by: 'deploy',
+      markedAt: { A: 9, B: 1 },
+    });
   });
 });
