@@ -74,6 +74,7 @@ vi.mock('../../../src/cli/commands/state.js', async () => {
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const STACK = 'S';
@@ -191,7 +192,7 @@ function wire(): void {
             region: REGION,
             segments: structuredClone(world.segments),
           }
-      ) as never
+      ) as unknown as RollbackJournal | null
     ),
     saveState: vi.fn(save),
     ...(confirmOwnWrite && {

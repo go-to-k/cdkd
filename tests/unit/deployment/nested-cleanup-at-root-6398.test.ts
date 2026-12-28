@@ -246,7 +246,6 @@ describe('a nested child cleanup phase runs at the root (go-to-k/cdkd#6398)', ()
         }
       ),
       loadRollbackJournal: vi.fn().mockResolvedValue(null),
-      saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
       deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),

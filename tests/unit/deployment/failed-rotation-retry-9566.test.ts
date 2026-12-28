@@ -14,6 +14,7 @@ import { revertNestedChildFromJournal } from '../../../src/deployment/nested-chi
 import { readAtKeyRegion } from '../_state-read-double.js';
 import { getLogger } from '../../../src/utils/logger.js';
 import { rollbackJournalFake } from '../_rollback-journal-fake.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 vi.mock('../../../src/utils/logger.js', () => {
   const fns = {
@@ -165,8 +166,7 @@ describe('the deploy after a failed access key rotation (go-to-k/cdkd#9566)', ()
     readOwnStateWrite: async () => ({ kind: 'foreign' }),
     ...rollbackJournalFake({
       setRollbackJournalFailedOperations: async () => undefined,
-      appendRollbackJournalSegment: async (...args: unknown[]) => {
-        const segment = args.find((x) => x !== null && typeof x === 'object');
+      appendRollbackJournalSegment: async (_stack, _region, segment) => {
         journal ??= { segments: [] };
         journal.segments.push(structuredClone(segment));
       },
@@ -177,7 +177,7 @@ describe('the deploy after a failed access key rotation (go-to-k/cdkd#9566)', ()
       loadRollbackJournal: async () =>
         journal === null
           ? null
-          : ({ journalVersion: 1, stackName: STACK, region: REGION, ...structuredClone(journal) } as never),
+          : ({ journalVersion: 1, stackName: STACK, region: REGION, ...structuredClone(journal) } as RollbackJournal),
       markRollbackJournalSuperseded: async () => undefined,
       popRollbackJournalSegment: async () => 0,
     }),

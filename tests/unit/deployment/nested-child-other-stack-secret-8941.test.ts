@@ -17,6 +17,7 @@ vi.mock('../../../src/utils/logger.js', () => {
 
 import { revertNestedChildFromJournal } from '../../../src/deployment/nested-child-journal.js';
 import { getLogger } from '../../../src/utils/logger.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const STACK = 'Parent~Child';
@@ -130,7 +131,7 @@ async function run(
                   initialDeploy: false,
                   operations,
                 })),
-            }) as never,
+            }) as RollbackJournal,
         }),
         loadCreateTokenLedger: async () => null,
         saveCreateTokenLedger: async () => {},

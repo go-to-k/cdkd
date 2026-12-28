@@ -69,6 +69,7 @@ import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { performRollback } from '../../../src/deployment/deploy-engine/rollback/perform.js';
 import { rollbackStepSaves } from '../../../src/deployment/deploy-engine/execute/rollback-step-save.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 import {
   revertNestedChildFromJournal,
   type SettledNestedRows,
@@ -403,7 +404,7 @@ const backendOf = (stackName: string, w: World) => ({
           ...(w.older ? [segmentOf({ ...w, ops: w.older }, stackName.includes('~'))] : []),
           segmentOf(w, stackName.includes('~'), 1),
         ],
-      }) as never,
+      }) as RollbackJournal,
     popRollbackJournalSegment: async () => {
       popped++;
       return 0;

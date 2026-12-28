@@ -84,6 +84,7 @@ import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { markedAtOf, markerAfterRemovals } from '../../../src/state/destroy-unsettled.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const STACK = 'S';
@@ -237,7 +238,7 @@ async function runOnce(disk: Disk, run: Run): Promise<void> {
       disk.segments.length === 0
         ? null
         : { journalVersion: 1, stackName: STACK, region: REGION, segments: structuredClone(disk.segments) }
-      ) as never
+      ) as unknown as RollbackJournal | null
     ),
     saveState: vi.fn(async (_s: string, _r: string, state: StackState) => {
       const kept = new Set(state.destroyUnsettled?.inFlight ?? []);

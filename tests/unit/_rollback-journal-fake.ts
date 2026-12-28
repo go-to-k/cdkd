@@ -34,10 +34,12 @@ const _everyMethodListed: Exclude<RollbackJournalMethod, (typeof JOURNAL_METHODS
 void _everyMethodListed;
 
 /**
- * A backend fake's journal methods. Every method of the real backend is present, so a fake that
- * spreads this in can never lack one, and each override is checked against the real signature
- * (arity, argument and result types), so a change to the backend fails `typecheck:test`.
- * A method the fake does not override throws when reached, exactly as an absent method would.
+ * A backend fake's journal methods: every method of the real backend's journal family is present.
+ * Checked: the method set (a fake that spreads this in cannot lack one, and the class gaining one
+ * fails `typecheck:test` until `JOURNAL_METHODS` lists it), and the argument and result types of
+ * each typed override. NOT checked: an override with fewer parameters than the real method, a
+ * `vi.fn()` member with no implementation, and any value cast with `as`. A method the fake does
+ * not override throws when reached, exactly as an absent method would.
  */
 export function rollbackJournalFake(overrides: Partial<RollbackJournalApi> = {}): RollbackJournalApi {
   const fake: Record<string, unknown> = {};

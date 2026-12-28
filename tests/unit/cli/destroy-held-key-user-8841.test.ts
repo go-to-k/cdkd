@@ -336,7 +336,6 @@ describe('a destroy over a superseded user owning a kept key', () => {
         getState: vi.fn(async () => ({ state: s, etag: 'e' })),
         listStacks: vi.fn().mockResolvedValue([]),
         loadRollbackJournal: vi.fn(async () => structuredClone(journal)),
-        saveRollbackJournal: vi.fn(async () => undefined),
         deleteRollbackJournal: vi.fn(async () => undefined),
         loadRetainedRecord: vi.fn(async () => null),
         saveRetainedResources: saveRetained,

@@ -79,6 +79,7 @@ import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import { classifyFailedOp } from '../../../src/deployment/rollback-executor/plan/failed-ops.js';
 import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 import {
   journalRecreateStamp,
   sameJournalSegment,
@@ -212,7 +213,7 @@ function wire(): void {
             region: REGION,
             segments: structuredClone(world.segments),
           }
-      ) as never
+      ) as unknown as RollbackJournal | null
     ),
     saveState: vi.fn(async (_stack: string, _region: string, state: StackState) => {
       if (refuseSave(state)) throw new Error('AccessDenied: cannot write the state');

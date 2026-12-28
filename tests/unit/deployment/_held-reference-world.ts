@@ -86,9 +86,9 @@ export class World {
       const journal = this.journals.get(name);
       return journal === undefined ? null : parseRollbackJournal(JSON.stringify(journal), name);
     },
-    appendRollbackJournalSegment: async (...args: unknown[]) => {
+    appendRollbackJournalSegment: async (...args: Parameters<S3StateBackend['appendRollbackJournalSegment']>) => {
       this.written.push(structuredClone(args.filter((a) => typeof a !== 'function')));
-      const [stackName, region, segment] = args as [string, string, RollbackJournalSegment];
+      const [stackName, region, segment] = args;
       const segments = this.journals.get(stackName)?.segments ?? [];
       this.journals.set(stackName, {
         journalVersion: ROLLBACK_JOURNAL_VERSION,
@@ -132,7 +132,6 @@ export class World {
     purgeRollbackJournalVersions: async () => undefined,
     rollbackJournalReadAbsent: () => false,
     warmConnections: async () => undefined,
-    saveRollbackJournal: async () => undefined,
   };
 
   async deploy(template: Bag, options: Bag = {}): Promise<unknown> {

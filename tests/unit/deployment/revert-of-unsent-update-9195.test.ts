@@ -211,7 +211,7 @@ async function failDeploy(
     deleteRollbackJournal: vi.fn(),
     popRollbackJournalSegment: vi.fn(async () => {
       segments = segments.slice(0, -1);
-      return undefined as never;
+      return segments.length;
     }),
     loadRollbackJournal: vi.fn().mockResolvedValue(null),
     purgeRollbackJournalVersions: vi.fn(),

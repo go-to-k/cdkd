@@ -92,7 +92,6 @@ function buildEngine(opts: {
     stackInstanceIdForFirstWrite: vi.fn().mockResolvedValue(INSTANCE_ID),
     listStacks: vi.fn(async () => []),
     loadRollbackJournal: vi.fn(async () => null),
-    saveRollbackJournal: vi.fn(async () => undefined),
     purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
     rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
     warmConnections: vi.fn().mockResolvedValue(undefined),

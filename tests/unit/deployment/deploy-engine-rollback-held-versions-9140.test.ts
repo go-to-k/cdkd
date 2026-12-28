@@ -256,7 +256,7 @@ describe('DeployEngine - a rolled-back launch template and its readers (#9140)',
         ...rollbackJournalFake({
           loadRollbackJournal: () => Promise.resolve(null),
           appendRollbackJournalSegment: () => Promise.resolve(),
-          popRollbackJournalSegment: () => Promise.resolve(undefined as never),
+          popRollbackJournalSegment: () => Promise.resolve(0),
           deleteRollbackJournal: () => Promise.resolve(true),
         }),
         rollbackJournalReadAbsent: () => false,

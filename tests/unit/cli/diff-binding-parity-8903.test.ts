@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
 
 const warns = vi.hoisted(() => [] as string[]);
 vi.mock('../../../src/utils/logger.js', () => {
@@ -211,7 +212,7 @@ registerAllProviders(registry, providerClasses);
 
 const backend = {
   getState: async () => null,
-  loadRollbackJournal: async () => null,
+  ...rollbackJournalFake({ loadRollbackJournal: async () => null }),
   peekStackInstanceSibling: async () => null,
   saveState: vi.fn(),
 } as unknown as S3StateBackend;

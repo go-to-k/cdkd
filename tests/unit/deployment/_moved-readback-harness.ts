@@ -227,7 +227,7 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
     },
     ...rollbackJournalFake({
       loadRollbackJournal: async () => null,
-      appendRollbackJournalSegment: journal as never,
+      appendRollbackJournalSegment: async (...args) => journal(...args),
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: async () => true,
     }),
@@ -236,7 +236,6 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
     rollbackJournalReadAbsent: () => false,
     stackInstanceIdForFirstWrite: async () => '00000000-0000-4000-8000-0000000000aa',
     warmConnections: async () => undefined,
-    saveRollbackJournal: journal,
   };
   h.deploy = async (properties, { capture = true, other = 'one', extra = {} } = {}) => {
     clearRecordedSecretExpressions();

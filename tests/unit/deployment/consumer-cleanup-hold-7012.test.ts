@@ -246,7 +246,6 @@ describe('a producer holds its cleanup phase for its in-run consumers (go-to-k/c
         }
       ),
       loadRollbackJournal: vi.fn().mockResolvedValue(null),
-      saveRollbackJournal: vi.fn().mockResolvedValue(undefined),
       deleteRollbackJournal: vi.fn().mockResolvedValue(undefined),
       purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
       rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),

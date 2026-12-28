@@ -35,6 +35,7 @@ import {
   type NestedRevertRun,
 } from '../../../src/deployment/nested-child-journal.js';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
+import type { RollbackJournal } from '../../../src/types/rollback-journal.js';
 
 const REGION = 'us-east-1';
 const PARENT = 'Parent';
@@ -99,7 +100,7 @@ function harness(
       { stackName: PARENT, region: REGION },
       { stackName: CHILD, region: REGION },
     ]),
-    loadRollbackJournal: vi.fn(async () => ({ segments: structuredClone(world.segments) }) as never),
+    loadRollbackJournal: vi.fn(async () => ({ segments: structuredClone(world.segments) }) as RollbackJournal),
     addRollbackJournalEvidence: vi.fn(async () => undefined),
     saveState: vi.fn(async (name: string, _region: string, state: StackState) => {
       if (refuseSave(state)) throw new Error('AccessDenied: cannot write the state');
