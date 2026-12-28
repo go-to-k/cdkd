@@ -12,11 +12,13 @@
   gets it.**
 - **After round two, name what the rounds share**, take the narrow fix,
   FILE the structural one, across PRs too (#3979); ask for it first.
-- **A cascade stops when the artifact CLAIMS LESS** — two rounds running with a
-  NEW blocker in one mechanism: stop patching, question its SHAPE, tally by
-  PART, offer (`AskUserQuestion`) its DELETION or a FAIL-CLOSED refusal
-  (#9417). Two rounds running finding NEW failure modes in code serving a
-  shape CFn refuses: refuse it pre-flight, unasked (#5614).
+- **A cascade changes how the design is CHECKED, not what it delivers** — two
+  rounds running with a NEW blocker in one mechanism: stop patching, question
+  its SHAPE, tally by PART, model each hazard in `specs/tla/` before
+  re-implementing. DELETION or a FAIL-CLOSED refusal is an `AskUserQuestion`
+  option beside the full fix (#9417), never picked for review cost (#9446). Two
+  rounds running finding NEW failure modes in code serving a shape CFn refuses:
+  refuse it pre-flight, unasked (#5614).
 
 ### 8-b. Integ ordering vs review rounds and rebases
 
