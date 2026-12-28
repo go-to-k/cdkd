@@ -202,13 +202,22 @@ export function predictHolds(args: {
       else if (hold === 'in-use' || action.startsWith('refuse-'))
         unrestored.set(op.logicalId, 'failed');
     }
-    if ((hold === undefined || hold === 'runtime') && WRITES.has(action)) wrote.value = true;
+    if (WRITES.has(action)) wrote.value = true;
     dropHeld();
   }
   return out;
 }
 
-const WRITES: ReadonlySet<RollbackPlanItem['action']> = new Set(['revert', 'reverse-replacement']);
+/**
+ * Steps that may write to AWS whatever their hold: their own write, or the readers outside the
+ * journal they re-point (replay-completed.ts `repointReaders` / `sweepReaders`), held ones too.
+ */
+const WRITES: ReadonlySet<RollbackPlanItem['action']> = new Set([
+  'revert',
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+  'skip-already-done',
+]);
 
 /** Whether a failed-op pass writes before the completed ops: a listed reader is then the run's. */
 export function writesUnknownIds(plan: readonly FailedOpPlanItem[]): boolean {

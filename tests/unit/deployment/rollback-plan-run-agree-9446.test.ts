@@ -978,14 +978,24 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(holds([reversal('R'), reversal('X')], view, listed).R).toBe('runtime');
     // A reversal decided at run time may write too.
     expect(holds([reversal('R'), reversal('X', { oldResourceMaySurvive: 'unconfirmed' })], view, listed).R).toBe('runtime');
-    // A step held or refused writes nothing.
-    const heldX = reversal('X');
+    // A re-adopt and a step already done re-point their readers too.
+    expect(holds([reversal('R'), reversal('X', { oldDeletedBeforeCreate: false, oldResourceRetained: true })], view, listed).R).toBe('runtime');
+    const done = op('X', 'UPDATE', 'x', { previousState: record('x', [], 'old') });
+    const doneView = { ...view, X: record('x', [], 'old') };
+    const doneHolds = holds([reversal('R'), done], doneView, listed);
+    expect(planRollback([done], doneView, new Set())[0]!.action).toBe('skip-already-done');
+    expect(doneHolds.R).toBe('runtime');
+    // A held reversal still re-points its readers (replay-completed.ts `repointReaders`).
     const xListed = [...listed, listedRow('P', record('p-old', ['X']))];
-    expect(holds([reversal('R'), heldX], { ...view, P: record('p') }, xListed)).toMatchObject({ X: 'held', R: 'held' });
+    expect(holds([reversal('R'), reversal('X')], { ...view, P: record('p') }, xListed)).toMatchObject({ X: 'held', R: 'runtime' });
     // A failed-op pass or an earlier segment that wrote, through the shared box.
     const plan = planRollback([reversal('R')], view, new Set());
     const out = predictHolds({ plan, view, listed: [...listed], journalOps: [], failedOps: [], orphanLogicalIds: new Set(), nested: false, wrote: { value: true } });
     expect(out.get(plan[0]!)).toBe('runtime');
+    // A created resource's delete writes nothing that a listed copy's id could meet.
+    const untouched = { value: false };
+    predictHolds({ plan: planRollback([op('C', 'CREATE', 'c')], { C: record('c') }, new Set()), view: { C: record('c') }, listed: [], journalOps: [], failedOps: [], orphanLogicalIds: new Set(), nested: false, wrote: untouched });
+    expect(untouched.value).toBe(false);
     const box = { value: false };
     predictHolds({ plan: planRollback([revertX], view, new Set()), view, listed: [], journalOps: [], failedOps: [], orphanLogicalIds: new Set(), nested: false, wrote: box });
     expect(box.value).toBe(true);
