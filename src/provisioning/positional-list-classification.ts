@@ -105,6 +105,13 @@ export const POSITIONAL_LIST_CLASSIFICATION: Readonly<
 export const UNMARKED_UNORDERED_LISTS: Readonly<
   Record<string, Readonly<Record<string, PositionalListRow>>>
 > = {
+  'AWS::EC2::PrefixList': {
+    'Entries[]': {
+      verdict: 'measured-unordered',
+      evidence:
+        'go-to-k/cdkd#9607 (us-east-1, 2026-12-28): recorded a, b; read b, a after a was removed and added back',
+    },
+  },
   'AWS::ElasticLoadBalancing::LoadBalancer': {
     'Listeners[]': {
       verdict: 'measured-unordered',

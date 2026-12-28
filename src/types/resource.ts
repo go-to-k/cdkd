@@ -32,7 +32,11 @@ export type {
   ReplaceChange,
 } from './resource/contexts.js';
 export { CFN_UPDATES_IN_PLACE } from './resource/contexts.js';
-export { RESOURCE_NOT_FOUND, DriftReadRefusedError } from './resource/read-state.js';
+export {
+  RESOURCE_NOT_FOUND,
+  DriftReadRefusedError,
+  IncompleteReadError,
+} from './resource/read-state.js';
 export type {
   ResourceNotFound,
   ResourceIdentityVerdict,

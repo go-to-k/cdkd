@@ -13,7 +13,8 @@ import {
   withoutUnreadWriteOnlyLeaves,
 } from '../cli/commands/drift/write-only-gaps.js';
 import { withoutServiceAddedEntries } from '../provisioning/cc-service-added-entries.js';
-import type { ResourceProvider } from '../types/resource.js';
+import { IncompleteReadError, type ResourceProvider } from '../types/resource.js';
+import { refuseIncompleteRead } from './complete-live-read.js';
 import { readSaysGone } from './deleted-outside-cdkd.js';
 import { DELETED_RESOURCE_REMEDY } from './deleted-resource-remedy.js';
 import { ProvisioningError } from '../utils/error-handler.js';
@@ -45,6 +46,8 @@ interface Identity {
   physicalId: string;
   resourceType: string;
   recordedProperties: Record<string, unknown>;
+  /** The drift baseline a Cloud Control read recorded. */
+  ccBaseline?: Readonly<Record<string, unknown>> | undefined;
 }
 
 export async function readLive(
@@ -85,6 +88,16 @@ export async function readLive(
   // none".
   if (Object.keys(live).length === 0 && provider instanceof CloudControlProvider) {
     return 'unreadable';
+  }
+  try {
+    await refuseIncompleteRead(provider, args, live, {
+      baseline: args.ccBaseline,
+      baselineFromCloudControl: true,
+      properties: recordedProperties,
+    });
+  } catch (error) {
+    if (error instanceof IncompleteReadError) return 'unreadable';
+    throw error;
   }
   return live as Record<string, unknown>;
 }
