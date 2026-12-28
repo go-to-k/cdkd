@@ -135,7 +135,9 @@ export function noteRevisionMove(
   moves: RevisionMoves,
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
-  forward?: ReadonlyMap<string, string>
+  forward?: ReadonlyMap<string, string>,
+  /** What the failed deploy left, whose single entries a reader may still hold. */
+  forwardRecord?: ResourceState
 ): void {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return;
   const before = revisionValues(op.resourceType, op.previousState);
@@ -149,8 +151,10 @@ export function noteRevisionMove(
     const fwd = forward?.get(attr);
     if (fwd !== undefined && fwd !== from && fwd !== to) pairs.set(fwd, to);
     const now = stateResources[op.logicalId];
-    for (const [old, next] of entryMoves(op.resourceType, attr, op.previousState, now)) {
-      pairs.set(old, next);
+    for (const record of [forwardRecord, op.previousState]) {
+      for (const [old, next] of entryMoves(op.resourceType, attr, record, now)) {
+        pairs.set(old, next);
+      }
     }
   }
   if (pairs.size > 0) moves.set(op.logicalId, pairs);

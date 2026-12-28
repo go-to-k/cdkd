@@ -23,6 +23,10 @@ export function markUnmeasuredMoves(
   }
 }
 
+export function hasUnmeasuredMove(change: ResourceChange): boolean {
+  return change.propertyChanges?.some((pc) => pc.unmeasuredMove !== undefined) === true;
+}
+
 /** The plan as the settled attributes alone make it. */
 export function withoutUnmeasuredMoves(
   changes: ReadonlyMap<string, ResourceChange>
@@ -30,7 +34,7 @@ export function withoutUnmeasuredMoves(
   const out = new Map<string, ResourceChange>();
   for (const [logicalId, change] of changes) {
     const rows = change.propertyChanges ?? [];
-    if (!rows.some((pc) => pc.unmeasuredMove !== undefined)) {
+    if (!hasUnmeasuredMove(change)) {
       out.set(logicalId, change);
       continue;
     }

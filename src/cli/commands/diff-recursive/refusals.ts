@@ -1,3 +1,4 @@
+import { withoutUnmeasuredMoves } from '../../../analyzer/diff-calculator/unmeasured-moves.js';
 import { TemplateParser } from '../../../analyzer/template-parser.js';
 import { childLostWithRecreatedParent } from '../../../deployment/child-of-recreated-parent.js';
 import { displayIdent } from '../../../utils/display-safe.js';
@@ -586,8 +587,10 @@ export async function deployRefusalWarnings(
     reasons.push(message);
     if (undecided.property(logicalId, property)) options.uncertain?.add(message);
   }
+  // The deploy leaves such a reader as it is instead of refusing it.
+  const settled = withoutUnmeasuredMoves(changes);
   const credentialFindings = await findCreateOnlyCredentialReads({
-    changes,
+    changes: settled,
     resources: stateResources,
     template: options.template,
     stackName: options.stackName,
@@ -624,7 +627,7 @@ export async function deployRefusalWarnings(
   }
   if (options.resolveForRedactedReads !== undefined) {
     const crossStackReads = await findMaskedCrossStackReads({
-      changes,
+      changes: settled,
       template: options.template,
       conditions: options.knownConditions,
       resolve: options.resolveForRedactedReads,

@@ -21,6 +21,7 @@ import {
   attributeMovedByChangedProperty,
   REF_READ,
   markNewValueKnownAfterDeploy,
+  MOVES_JUDGED_AFTER_UPDATE,
   refMovedByInPlaceUpdate,
   raiseSyntheticRow,
   siblingsOf,
@@ -80,7 +81,12 @@ export function promoteInPlaceAttributeDependents(
       inPlaceUpdateTypeByUpstream.get(upstreamId),
       attrs,
       changedPropsByUpstream.get(upstreamId),
-      (prop) => recordedAndDesiredOf(changes.get(upstreamId), prop, changes, replaces, conditions),
+      (prop) =>
+        recordedAndDesiredOf(changes.get(upstreamId), prop, changes, {
+          replaces,
+          conditions,
+          unmeasured,
+        }),
       () => recordedAttributesOf?.(upstreamId),
       unmeasured
     );
@@ -149,7 +155,10 @@ export function promoteInPlaceAttributeDependents(
         }
       }
       if (ownChange) {
-        if (matched) markNewValueKnownAfterDeploy(change, propKey, this.replacementRules);
+        // A later round then judges the row by its template, which a move test can need.
+        if (matched && markNewValueKnownAfterDeploy(change, propKey, this.replacementRules)) {
+          added ||= Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, change.resourceType);
+        }
         continue;
       }
       if (noEchoPromoted) matched = true;
@@ -265,7 +274,10 @@ export function inPlaceMoveVerdict(
     if (changed.has(attr)) return 'changed';
     if (derived?.has(attr) === true && !afterUpdate.includes(attr)) return 'changed';
     if (attributeMovedByChangedProperty(type, attr, changed, valuesOf, attributesOf?.())) {
-      return 'changed';
+      if (!Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, type)) return 'changed';
+      if (!MOVES_JUDGED_AFTER_UPDATE[type]!.has(attr)) return 'changed';
+      unmeasured = true;
+      continue;
     }
     if (prefixes?.some((prefix) => attr.startsWith(prefix)) === true) return 'changed';
     if (afterUpdate.includes(attr)) deferred = true;
@@ -313,7 +325,7 @@ export function readsInPlaceMovedValue(
         change.resourceType,
         attrs,
         edits.length > 0 ? new Set(edits) : undefined,
-        (prop) => recordedAndDesiredOf(change, prop, changes, undefined, conditions),
+        (prop) => recordedAndDesiredOf(change, prop, changes, { conditions }),
         () => recordedAttributesOf?.(upstreamId)
       )
     ) {
@@ -345,8 +357,16 @@ export function recordedAndDesiredOf(
   change: ResourceChange | undefined,
   prop: string,
   changes: ReadonlyMap<string, ResourceChange>,
-  replaces?: (logicalId: string) => boolean,
-  conditions?: Readonly<Record<string, boolean>>
+  {
+    replaces,
+    conditions,
+    unmeasured = true,
+  }: {
+    replaces?: ((logicalId: string) => boolean) | undefined;
+    conditions?: Readonly<Record<string, boolean>> | undefined;
+    /** Whether an attribute no audit settled counts as moving. */
+    unmeasured?: boolean;
+  } = {}
 ): { oldValue: unknown; newValue: unknown } | undefined {
   const pc = change?.propertyChanges?.find((c) => c.path === prop);
   if (!pc) {
@@ -375,7 +395,9 @@ export function recordedAndDesiredOf(
           source.resourceType,
           attrs,
           new Set(edits.map((edit) => edit.path)),
-          (key) => edits.find((edit) => edit.path === key)
+          (key) => edits.find((edit) => edit.path === key),
+          undefined,
+          unmeasured
         )
       ) {
         return { oldValue: pc.oldValue, newValue: raw };
@@ -385,6 +407,13 @@ export function recordedAndDesiredOf(
     if (pc.inPlacePropagated || pc.replacementPropagated) {
       return { oldValue: pc.oldValue, newValue: hasCount ? pc.oldValue : raw };
     }
+  }
+  // `newValue` was resolved against what this deploy is about to move.
+  if (
+    pc.newValueKnownAfterDeploy === true &&
+    Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, change?.resourceType ?? '')
+  ) {
+    return { oldValue: pc.oldValue, newValue: pc.newValueTemplate };
   }
   return { oldValue: pc.oldValue, newValue: pc.newValue };
 }

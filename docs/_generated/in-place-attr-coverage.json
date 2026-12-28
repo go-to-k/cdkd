@@ -3844,7 +3844,7 @@
         "ProvisioningArtifactParameters",
         "SourceConnection"
       ],
-      "reason": "the names of the artifacts"
+      "reason": "the names of the artifacts, read back in an order any update can change while ReplaceProvisioningArtifacts is true"
     },
     {
       "type": "AWS::StepFunctions::StateMachineAlias",

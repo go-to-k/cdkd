@@ -1006,7 +1006,7 @@ Source: `@aws-cdk/aws-service-spec` 0.1.242; create-only properties from the liv
 - `AWS::SageMaker::Space` `Url`: never — built from the create-only domain and space name
 - `AWS::ServiceCatalog::CloudFormationProduct` `ProductName`: moved by `Name` — the product name
 - `AWS::ServiceCatalog::CloudFormationProduct` `ProvisioningArtifactIds`: moved by `ProvisioningArtifactParameters`, `ReplaceProvisioningArtifacts`, `SourceConnection` — an artifact whose name or template changes gets a new id, and every artifact does on any update while ReplaceProvisioningArtifacts is true (measured, #9627)
-- `AWS::ServiceCatalog::CloudFormationProduct` `ProvisioningArtifactNames`: moved by `ProvisioningArtifactParameters`, `SourceConnection` — the names of the artifacts
+- `AWS::ServiceCatalog::CloudFormationProduct` `ProvisioningArtifactNames`: moved by `ProvisioningArtifactParameters`, `SourceConnection` — the names of the artifacts, read back in an order any update can change while ReplaceProvisioningArtifacts is true
 - `AWS::StepFunctions::StateMachineAlias` `Arn`: never — `stateMachine:<name>:<create-only alias Name>`; RoutingConfiguration names versions
 - `AWS::StorageGateway::NFSFileShare` `FileShareId`: never — the share id; UpdateNFSFileShare takes FileShareARN and FileShareName
 - `AWS::StorageGateway::SMBFileShare` `FileShareId`: never — the share id; UpdateSMBFileShare takes FileShareARN and FileShareName

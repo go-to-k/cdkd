@@ -24,8 +24,15 @@ import {
 } from '../../../src/analyzer/diff-calculator/in-place-promotion.js';
 import { REF_READ } from '../../../src/analyzer/diff-calculator/shared.js';
 import { findAffectedExports } from '../../../src/deployment/export-change-guard.js';
-import { withoutUnmeasuredMoves } from '../../../src/analyzer/diff-calculator/unmeasured-moves.js';
-import { noteRevisionMove } from '../../../src/deployment/rollback-executor/revision-readers.js';
+import {
+  markUnmeasuredMoves,
+  replacingByRow,
+  withoutUnmeasuredMoves,
+} from '../../../src/analyzer/diff-calculator/unmeasured-moves.js';
+import {
+  noteRevisionMove,
+  revisionMovesOfReRecords,
+} from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
@@ -228,8 +235,11 @@ describe('the reported stack (go-to-k/cdkd#9627)', () => {
     expect(changes.get('Aa')?.propertyChanges).toMatchObject([
       { path: 'ProvisioningArtifactId', inPlacePropagated: true, requiresReplacement: true },
     ]);
-    // Measured, so the export guard judges it too.
-    expect(withoutUnmeasuredMoves(changes)).toEqual(changes);
+    // The plan cannot tell which ids move, so the export guard compares them after the update.
+    expect(withoutUnmeasuredMoves(changes).get('Product')?.changeType ?? 'UPDATE').toBe('UPDATE');
+    expect(
+      [...withoutUnmeasuredMoves(changes).values()].filter((c) => c.changeType !== 'NO_CHANGE')
+    ).toHaveLength(1);
   });
 
   const PRODUCT = 'AWS::ServiceCatalog::CloudFormationProduct';
@@ -244,7 +254,7 @@ describe('the reported stack (go-to-k/cdkd#9627)', () => {
     ['the product description', { Description: 'a' }, { Description: 'b' }, false, false],
     ['an artifact description', [a('v1', 'u', 'x')], [a('v1', 'u', 'y')], false, false],
     ['an artifact name', [a('v1', 'u')], [a('v2', 'u')], true, true],
-    ['an artifact template', [a('v1', 'u')], [a('v1', 'w')], true, false],
+    ['an artifact template', [a('v1', 'u')], [a('v1', 'w')], true, true],
     ['an added artifact', [a('v1', 'u')], [a('v1', 'u'), a('v2', 'u')], true, true],
     ['an unnamed artifact', [a(undefined, 'u')], [a(undefined, 'w')], true, true],
     ['an unresolved list', [a('v1', 'u')], { Ref: 'P' }, true, true],
@@ -326,7 +336,12 @@ describe('the reported stack (go-to-k/cdkd#9627)', () => {
     ]);
   });
 
-  it('a rollback pairs nothing when the names do not line up with the ids', () => {
+  it.each([
+    ['no names on one side', undefined, 'pa-a|pa-b', 'v1|v2', 'pa-c|pa-d'],
+    ['the same name twice', 'v1|v1', 'pa-a|pa-b', 'v1|v1', 'pa-c|pa-d'],
+    ['more names than ids', 'v1|v2|v3', 'pa-a|pa-b', 'v1|v2|v3', 'pa-c|pa-d'],
+    ['two gone under other names', 'v1|v2', 'pa-a|pa-b', 'w1|w2', 'pa-c|pa-d'],
+  ])('a rollback pairs no single id with %s', (_label, n1, ids1, n2, ids2) => {
     const record = (names: string | undefined, ids: string) => ({
       physicalId: 'prod-1',
       resourceType: PRODUCT,
@@ -340,11 +355,147 @@ describe('the reported stack (go-to-k/cdkd#9627)', () => {
         logicalId: 'Pr',
         changeType: 'UPDATE',
         resourceType: PRODUCT,
-        previousState: record(undefined, 'pa-a|pa-b'),
+        previousState: record(n1, ids1),
       } as never,
-      { Pr: record('v1|v1', 'pa-c|pa-d') } as never
+      { Pr: record(n2, ids2) } as never
     );
-    expect([...moves.get('Pr')]).toEqual([['pa-a|pa-b', 'pa-c|pa-d']]);
+    expect([...moves.get('Pr')]).toEqual([[ids1, ids2]]);
+  });
+
+  it('a rollback also moves a reader that kept one id of the failed deploy', () => {
+    const record = (names: string, ids: string) => ({
+      physicalId: 'prod-1',
+      resourceType: PRODUCT,
+      properties: {},
+      attributes: { ProvisioningArtifactIds: ids, ProvisioningArtifactNames: names },
+    });
+    const moves = new Map();
+    noteRevisionMove(
+      moves,
+      {
+        logicalId: 'Pr',
+        changeType: 'UPDATE',
+        resourceType: PRODUCT,
+        previousState: record('v1|v2', 'pa-old1|pa-keep2'),
+      } as never,
+      { Pr: record('v1|v2', 'pa-back1|pa-keep2') } as never,
+      undefined,
+      record('w1|v2', 'pa-fwd1|pa-keep2') as never
+    );
+    expect(moves.get('Pr')?.get('pa-fwd1')).toBe('pa-back1');
+    expect(moves.get('Pr')?.get('pa-old1')).toBe('pa-back1');
+  });
+
+  it('a drift revert moves a reader of one artifact id too', () => {
+    const attributes = (names: string, ids: string) => ({
+      ProvisioningArtifactIds: ids,
+      ProvisioningArtifactNames: names,
+    });
+    const found = revisionMovesOfReRecords(
+      {
+        Pr: {
+          physicalId: 'prod-1',
+          resourceType: PRODUCT,
+          properties: {},
+          attributes: attributes('v1|v2', 'pa-old1|pa-keep2'),
+        } as never,
+      },
+      new Map([
+        ['Pr', { physicalId: 'prod-1', attributes: attributes('v2|v1', 'pa-keep2|pa-new1') }],
+      ]) as never
+    );
+    expect(found.get('Pr')?.get('pa-old1')).toBe('pa-new1');
+  });
+
+  it('a version name that only moves in this deploy moves the ids', async () => {
+    const properties = (display: string, name: unknown, Description: string) => ({
+      F: { DisplayName: display, ProviderName: 'p' },
+      Pr: { Name: 'n', Owner: 'o', ProvisioningArtifactParameters: [a(name as string, 'u', Description)] },
+    });
+    const old = properties('v1', 'v1', 'x');
+    const next = properties('v2', { 'Fn::GetAtt': ['F', 'PortfolioName'] }, 'y');
+    const PORTFOLIO = 'AWS::ServiceCatalog::Portfolio';
+    // The product comes first, so the reader is judged before the product's row is.
+    const changes = await new DiffCalculator().calculateDiff(
+      {
+        version: 1,
+        stackName: 's',
+        region: 'us-east-1',
+        outputs: {},
+        lastModified: 0,
+        resources: {
+          Reader: {
+            physicalId: 'r',
+            resourceType: 'AWS::SSM::Parameter',
+            properties: { Type: 'String', Value: 'pa-1' },
+            attributes: {},
+            dependencies: ['Pr'],
+          },
+          Pr: {
+            physicalId: 'prod-1',
+            resourceType: PRODUCT,
+            properties: old.Pr,
+            attributes: { ProvisioningArtifactIds: 'pa-1', ProvisioningArtifactNames: 'v1' },
+            dependencies: ['F'],
+          },
+          F: {
+            physicalId: 'port-1',
+            resourceType: PORTFOLIO,
+            properties: old.F,
+            attributes: { PortfolioName: 'v1' },
+            dependencies: [],
+          },
+        },
+      } as never,
+      {
+        Resources: {
+          Reader: {
+            Type: 'AWS::SSM::Parameter',
+            Properties: { Type: 'String', Value: { 'Fn::GetAtt': ['Pr', 'ProvisioningArtifactIds'] } },
+          },
+          Pr: { Type: PRODUCT, Properties: next.Pr },
+          F: { Type: PORTFOLIO, Properties: next.F },
+        },
+      } as unknown as CloudFormationTemplate,
+      async (value) =>
+        JSON.parse(
+          JSON.stringify(value)
+            .replaceAll('{"Fn::GetAtt":["F","PortfolioName"]}', '"v1"')
+            .replaceAll('{"Fn::GetAtt":["Pr","ProvisioningArtifactIds"]}', '"pa-1"')
+        )
+    );
+    expect(changes.get('Reader')?.changeType).toBe('UPDATE');
+  });
+
+  it('a reader with its own change keeps it, without the replacement only the move may bring', () => {
+    const row = (path: string, extra: object) => ({
+      path,
+      oldValue: 'a',
+      newValue: 'b',
+      requiresReplacement: true,
+      inPlacePropagated: true as const,
+      ...extra,
+    });
+    const own = row('Own', {});
+    const raised = row('Raised', { requiresReplacement: false });
+    const change: ResourceChange = {
+      logicalId: 'R',
+      resourceType: 'AWS::SQS::Queue',
+      changeType: 'UPDATE',
+      propertyChanges: [own, raised],
+    };
+    const changes = new Map([['R', change]]);
+    const before = replacingByRow(changes);
+    raised.requiresReplacement = true;
+    markUnmeasuredMoves(changes, before);
+    expect(
+      withoutUnmeasuredMoves(changes)
+        .get('R')
+        ?.propertyChanges?.map((pc) => [pc.path, pc.requiresReplacement])
+    ).toEqual([
+      ['Own', true],
+      ['Raised', false],
+    ]);
   });
 
   it.each(['nestedChildHeal', 'nestedStackTagsChanged'] as const)(

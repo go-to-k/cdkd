@@ -482,24 +482,29 @@ export function iamPathOfArn(arn: unknown): string | undefined {
   return rest.slice(0, last + 1);
 }
 
+/** Attributes whose tests say when they may move, not that they do: only the read after tells. */
+export const MOVES_JUDGED_AFTER_UPDATE: Readonly<Record<string, ReadonlySet<string>>> =
+  Object.freeze({
+    'AWS::ServiceCatalog::CloudFormationProduct': new Set([
+      'ProvisioningArtifactIds',
+      'ProvisioningArtifactNames',
+    ]),
+  });
+
 /** AWS matches a product's artifacts by name and template, so an edited description keeps the id. */
-function artifactMembersMove(
-  ...members: readonly string[]
-): (oldValue: unknown, newValue: unknown) => boolean {
+function artifactsMove(oldValue: unknown, newValue: unknown): boolean {
   const pick = (value: unknown): unknown[] | undefined => {
     if (!Array.isArray(value)) return undefined;
     const out = value.map((entry) => {
       const bag = bagOf(entry);
       // AWS names an unnamed artifact itself.
-      return bag && typeof bag['Name'] === 'string' ? members.map((m) => bag[m]) : undefined;
+      return bag && typeof bag['Name'] === 'string' ? [bag['Name'], bag['Info']] : undefined;
     });
     return out.includes(undefined) ? undefined : out;
   };
-  return (oldValue, newValue) => {
-    const before = pick(oldValue);
-    const after = pick(newValue);
-    return before === undefined || after === undefined || !isDeepStrictEqual(before, after);
-  };
+  const before = pick(oldValue);
+  const after = pick(newValue);
+  return before === undefined || after === undefined || !isDeepStrictEqual(before, after);
 }
 
 /** A removed or `false` flag keeps the ids; only a value known to be false proves it. */
@@ -513,7 +518,7 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_WHILE: Readonly<
 > = Object.freeze({
   'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
     ProvisioningArtifactIds: Object.freeze({ ReplaceProvisioningArtifacts: turnedOn }),
-    // New ids come back in another order, and the names follow it.
+    // A new id can come back in another place, and the names follow the ids.
     ProvisioningArtifactNames: Object.freeze({ ReplaceProvisioningArtifacts: turnedOn }),
   }),
 });
@@ -529,11 +534,11 @@ export const IN_PLACE_UPDATE_ATTR_MOVE_TESTS: Readonly<
 > = Object.freeze({
   'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
     ProvisioningArtifactIds: Object.freeze({
-      ProvisioningArtifactParameters: artifactMembersMove('Name', 'Info'),
+      ProvisioningArtifactParameters: artifactsMove,
       ReplaceProvisioningArtifacts: turnedOn,
     }),
     ProvisioningArtifactNames: Object.freeze({
-      ProvisioningArtifactParameters: artifactMembersMove('Name'),
+      ProvisioningArtifactParameters: artifactsMove,
     }),
   }),
   'AWS::DynamoDB::Table': Object.freeze({
@@ -705,11 +710,13 @@ export function raiseSyntheticRow(
   return true;
 }
 
+/** Whether it marked a row that no earlier round had. */
 export function markNewValueKnownAfterDeploy(
   change: ResourceChange,
   path: string,
   rules: ReplacementRulesRegistry
-): void {
+): boolean {
+  let marked = false;
   const replacedWhenEmptied = rules.rules.get(change.resourceType)?.replacedWhenEmptied?.has(path);
   for (const pc of change.propertyChanges ?? []) {
     if (
@@ -722,6 +729,7 @@ export function markNewValueKnownAfterDeploy(
     ) {
       continue;
     }
+    marked ||= pc.newValueKnownAfterDeploy !== true;
     pc.newValueKnownAfterDeploy = true;
     pc.newValueTemplate = change.desiredProperties?.[path];
     // The empty string may become text in this deploy, which the rule may keep in place.
@@ -729,4 +737,5 @@ export function markNewValueKnownAfterDeploy(
       pc.provisionalReplacement = true;
     }
   }
+  return marked;
 }

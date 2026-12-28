@@ -1,4 +1,7 @@
-import { refuseSecretsHeldForCustomResources } from '../../unsent-reference-heal.js';
+import {
+  customResourcesHeldSecrets,
+  refuseSecretsHeldForCustomResources,
+} from '../../unsent-reference-heal.js';
 import {
   mentionsDynamicReference,
   mentionsMask,
@@ -64,7 +67,10 @@ import {
   isCertainReplacement,
   isPlainTemplateDiffRow,
 } from '../../../analyzer/replacement-certainty.js';
-import { withoutUnmeasuredMoves } from '../../../analyzer/diff-calculator/unmeasured-moves.js';
+import {
+  hasUnmeasuredMove,
+  withoutUnmeasuredMoves,
+} from '../../../analyzer/diff-calculator/unmeasured-moves.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
 import {
   findRefusedInPlaceUpdates,
@@ -155,13 +161,13 @@ export async function refuseUnsafePlan(
       targetFlag: '--replace-resource',
     });
   }
-  await refuseSecretsHeldForCustomResources({
+  const heldSecretInput = {
     changes,
     template: effectiveTemplate,
     conditions,
     heldNoEcho: engine.noEchoRun.heldReferences.secure,
-    resolve: (value) => engine.resolver.resolve(value, diffResolverContext),
-  });
+    resolve: (value: unknown) => engine.resolver.resolve(value, diffResolverContext),
+  };
   const recreateTargets = recreateTargetIdsFor(engine.options.recreateTargets, stackName);
   const routedBySdk = replacementCreatesWithSdk((input) =>
     engine.providerRegistry.getProviderFor({ ...input, quiet: true })
@@ -169,30 +175,55 @@ export async function refuseUnsafePlan(
   // `--recreate-via-*` routes its targets itself.
   const createsWithSdk: ReplacementCreatesWithSdk = (logicalId, change, record) =>
     recreateTargets?.has(logicalId) !== true && routedBySdk(logicalId, change, record);
-  const credentialFindings = await findCreateOnlyCredentialReads({
-    changes,
-    resources: currentState.resources,
-    template: effectiveTemplate,
-    stackName,
-    createsWithSdk,
-    recreateTargets,
-    conditions,
-    parameters: parameterValues,
-    routesToSdk: (logicalId) => {
-      const change = changes.get(logicalId);
-      return (
-        change !== undefined &&
-        peekRoutingForLabel(
-          engine.providerRegistry,
-          engine.options,
-          change,
-          currentState.resources[logicalId],
-          stackName,
-          logicalId
-        ) === 'sdk'
-      );
-    },
-  });
+  const findCredentialReads = () =>
+    findCreateOnlyCredentialReads({
+      changes,
+      resources: currentState.resources,
+      template: effectiveTemplate,
+      stackName,
+      createsWithSdk,
+      recreateTargets,
+      conditions,
+      parameters: parameterValues,
+      routesToSdk: (logicalId) => {
+        const change = changes.get(logicalId);
+        return (
+          change !== undefined &&
+          peekRoutingForLabel(
+            engine.providerRegistry,
+            engine.options,
+            change,
+            currentState.resources[logicalId],
+            stackName,
+            logicalId
+          ) === 'sdk'
+        );
+      },
+    });
+  const findCrossStackReads = () =>
+    findMaskedCrossStackReads({
+      changes,
+      template: effectiveTemplate,
+      conditions,
+      recreateTargets,
+      resolve: (node, reads) =>
+        engine.resolver.resolve(node, {
+          ...diffResolverContext,
+          redactedAttributeReads: reads,
+          recordedSecretValues: new Map(),
+        }),
+    });
+  // A reader only an unmeasured attribute brings into the plan must not refuse the deploy.
+  if ([...changes.values()].some(hasUnmeasuredMove)) {
+    const credentials = await findCredentialReads();
+    leaveUnmeasuredReaders(engine, changes, [
+      ...(await customResourcesHeldSecrets(heldSecretInput)).map(({ logicalId }) => logicalId),
+      ...[...credentials.identity, ...credentials.unavailable].map(({ consumer }) => consumer),
+      ...(await findCrossStackReads()).map(({ consumer }) => consumer),
+    ]);
+  }
+  await refuseSecretsHeldForCustomResources(heldSecretInput);
+  const credentialFindings = await findCredentialReads();
   recordUnsentCredentialUpdates(engine, stackName, credentialFindings.unsentUpdates);
   if (credentialFindings.identity.length > 0) {
     throw markNonRetryable(
@@ -210,18 +241,7 @@ export async function refuseUnsafePlan(
       )
     );
   }
-  const crossStackReads = await findMaskedCrossStackReads({
-    changes,
-    template: effectiveTemplate,
-    conditions,
-    recreateTargets,
-    resolve: (node, reads) =>
-      engine.resolver.resolve(node, {
-        ...diffResolverContext,
-        redactedAttributeReads: reads,
-        recordedSecretValues: new Map(),
-      }),
-  });
+  const crossStackReads = await findCrossStackReads();
   if (crossStackReads.length > 0) {
     throw markNonRetryable(
       new CdkdError(renderMaskedCrossStackReads(crossStackReads), 'MASKED_CROSS_STACK_VALUE')
@@ -447,6 +467,26 @@ export async function refuseUnsafePlan(
   return { deferredExports, lateExports };
 }
 
+/** Plans `readers` as they are without the moves no audit settled, and says so. */
+function leaveUnmeasuredReaders(
+  engine: DeployEngine,
+  changes: Map<string, ResourceChange>,
+  readers: readonly string[]
+): void {
+  const settled = withoutUnmeasuredMoves(changes);
+  for (const id of new Set(readers)) {
+    const change = changes.get(id);
+    if (change === undefined || !hasUnmeasuredMove(change)) continue;
+    const from = (change.propertyChanges ?? [])
+      .filter((pc) => pc.unmeasuredMove !== undefined)
+      .map((pc) => pc.path);
+    changes.set(id, settled.get(id)!);
+    engine.logger.warn(
+      safeMsg`${id}: ${from.join(', ')} may read a new value in this deploy, but cdkd does not send it: the resource also reads a secret cdkd cannot send again. If the value moved, change the resource to read that secret another way, then deploy again.`
+    );
+  }
+}
+
 export function findStatefulTemplateReplacementRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   state: Pick<StackState, 'resources'>;
@@ -588,9 +628,7 @@ async function refuseInUseExportChanges(
     resolve: (value) => engine.resolver.resolve(value, diffResolverContext),
     replaces,
     legacyMaskedReads,
-    mayMove: (logicalId) =>
-      planned.get(logicalId)?.propertyChanges?.some((pc) => pc.unmeasuredMove !== undefined) ===
-      true,
+    mayMove: (logicalId) => planned.has(logicalId) && hasUnmeasuredMove(planned.get(logicalId)!),
   });
   const reversible = (plan: ReadonlyMap<string, ResourceChange>): boolean =>
     deferralIsReversible(plan, replaces, {
@@ -669,12 +707,11 @@ export async function refuseDeferredExportChanges(
 ): Promise<void> {
   if (deferred.length === 0) return;
   const changed = await findChangedDeferredExports(deferred, currentState, resolve, resources);
-  const moved = changed.filter((a) => a.warnOnly).map((a) => a.exportName);
-  if (moved.length > 0) {
-    engine.logger.warn(
-      safeMsg`The update changed the value of ${moved.length === 1 ? 'export' : 'exports'} ${moved.join(', ')}, which cdkd could not know before it. A stack that imports it keeps the old value until you deploy that stack again.`
-    );
-  }
+  await warnImportersOfMoved(
+    engine,
+    stackName,
+    changed.filter((a) => a.warnOnly)
+  );
   await refuseInUseExports(
     engine,
     stackName,
@@ -683,29 +720,18 @@ export async function refuseDeferredExportChanges(
   );
 }
 
-export async function refuseInUseExports(
+/** The stacks that import one of `affected` and that this run does not deploy after it. */
+async function importersOf(
   engine: DeployEngine,
   stackName: string,
-  affected: readonly AffectedExport[],
-  opts: {
-    ssmNameHeals?: readonly SlashedSsmNameHeal[];
-    effectiveTemplate?: CloudFormationTemplate;
-    afterProvisioning?: boolean;
-  }
-): Promise<void> {
-  if (affected.length === 0) return;
+  affected: readonly AffectedExport[]
+): Promise<{
+  refused: InUseExportChange[];
+  unreadable: Array<{ stackName: string; region: string }>;
+}> {
   const reasons = new Map(
     affected.map((a) => [a.exportName, a.reason === 'removed' ? 'removed' : 'changed'] as const)
   );
-  if (engine.options.dryRun !== true) {
-    // Listed before the scan: a consumer that saves its import after the scan then reads them
-    // (go-to-k/cdkd#9308).
-    await engine.lockManager.listRetiringExports(
-      stackName,
-      engine.stackRegion,
-      affected.map((a) => a.exportName)
-    );
-  }
   const inRun = engine.options.inRunConsumers;
   const affectedNames = affected.map((a) => a.exportName);
   const unreadable: Array<{ stackName: string; region: string }> = [];
@@ -730,11 +756,57 @@ export async function refuseInUseExports(
     if (inRun?.exempts(key, affectedNames) === true) continue;
     refused.push({ ...consumer, reason, ...(inRun?.has(key) === true && { unordered: true }) });
   }
+  return { refused, unreadable };
+}
+
+/** The value moved in a plan no rollback can undo: say which stacks still hold the old one. */
+async function warnImportersOfMoved(
+  engine: DeployEngine,
+  stackName: string,
+  moved: readonly AffectedExport[]
+): Promise<void> {
+  if (moved.length === 0) return;
+  // The deploy is done: a scan that fails leaves the importers unknown, not the deploy failed.
+  const found = await importersOf(engine, stackName, moved).catch(() => undefined);
+  if (found !== undefined && found.refused.length === 0 && found.unreadable.length === 0) return;
+  const importers = [...new Set((found?.refused ?? []).map((c) => c.consumerStack))];
+  const unknown = found === undefined || found.unreadable.length > 0;
+  const names = [...new Set((unknown ? moved : found.refused).map((entry) => entry.exportName))];
+  const holders = [
+    ...(importers.length > 0 ? [importers.join(', ')] : []),
+    ...(unknown ? ['any stack importing it whose state cdkd could not read'] : []),
+  ].join(' and ');
+  engine.logger.warn(
+    safeMsg`The update changed the value of ${names.length === 1 ? 'export' : 'exports'} ${names.join(', ')}, which cdkd could not know before it. The old value stays in ${holders} until you deploy it again.`
+  );
+}
+
+export async function refuseInUseExports(
+  engine: DeployEngine,
+  stackName: string,
+  affected: readonly AffectedExport[],
+  opts: {
+    ssmNameHeals?: readonly SlashedSsmNameHeal[];
+    effectiveTemplate?: CloudFormationTemplate;
+    afterProvisioning?: boolean;
+  }
+): Promise<void> {
+  if (affected.length === 0) return;
+  if (engine.options.dryRun !== true) {
+    // Listed before the scan: a consumer that saves its import after the scan then reads them
+    // (go-to-k/cdkd#9308).
+    await engine.lockManager.listRetiringExports(
+      stackName,
+      engine.stackRegion,
+      affected.map((a) => a.exportName)
+    );
+  }
+  const { refused, unreadable } = await importersOf(engine, stackName, affected);
   // An unreadable record may hold an importer, so refuse rather than guess.
   if (refused.length > 0 || unreadable.length > 0) {
     throw new ExportInUseError(stackName, engine.stackRegion, refused, {
       unreadable,
-      affectedExportNames: affectedNames,
+      affectedExportNames: affected.map((a) => a.exportName),
       nested: engine.options.parentStackInfo !== undefined,
       ...(opts.afterProvisioning === true && { afterProvisioning: true }),
       respelledSsmParameters:

@@ -30,7 +30,7 @@ vi.mock('../../../src/utils/aws-clients.js', () => ({
 }));
 
 import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
-import {
+import { MOVES_JUDGED_AFTER_UPDATE,
   HAND_IN_PLACE_UPDATE_REVISION_ATTRS,
   HAND_IN_PLACE_UPDATE_STATUS_ATTRS,
 } from '../../../src/analyzer/diff-calculator/shared.js';
@@ -414,7 +414,15 @@ describe('the export-change guard counts an export of a moving attribute as chan
     });
 
   it.each(movedByCases)('%s', async (_name, row, prop) => {
-    expect(await run(row, prop)).toEqual([{ exportName: EXPORT, reason: 'changed' }]);
+    // The plan cannot tell whether one of these moves, so it is compared after the update.
+    const afterUpdate =
+      Object.hasOwn(MOVES_JUDGED_AFTER_UPDATE, row.type) &&
+      MOVES_JUDGED_AFTER_UPDATE[row.type]!.has(row.attribute);
+    expect(await run(row, prop)).toEqual([
+      afterUpdate
+        ? expect.objectContaining({ exportName: EXPORT, reason: 'deferred', unmeasured: true })
+        : { exportName: EXPORT, reason: 'changed' },
+    ]);
     expect(await run(row, UNRELATED)).toEqual([]);
   });
 

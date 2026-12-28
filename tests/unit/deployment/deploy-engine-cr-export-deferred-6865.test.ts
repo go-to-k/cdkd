@@ -76,8 +76,21 @@ async function deploy(opts: {
   published?: string;
   /** A private-type resource with an edit, and a queue whose create-only name reads it. */
   withUnmeasuredReader?: boolean;
+  /** What the gateway's `Name` reads after its update; `q1` before it. */
+  gatewayName?: string;
+  /** The gateway reader's type; a queue by default. */
+  readerType?: string;
+  /** The updated resource's recorded `Value`; `v1` by default. */
+  recorded?: string;
+  /** The exported value; an attribute of the updated resource by default. */
+  exports?: unknown;
+  /** A parameter that reads the gateway's name and an access key's secret, which state masks. */
+  withSecretReader?: boolean;
 }): Promise<{
-  provider: { create: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn> };
+  provider: {
+    update: ReturnType<typeof vi.fn>;
+    create: ReturnType<typeof vi.fn>;
+    delete: ReturnType<typeof vi.fn> };
   updates: UpdateCall[];
   thrown: unknown;
   listStacks: ReturnType<typeof vi.fn>;
@@ -89,7 +102,10 @@ async function deploy(opts: {
   const updates: UpdateCall[] = [];
   const listRetiringExports = vi.fn().mockResolvedValue(undefined);
   const provider = {
-    create: vi.fn(async () => ({ physicalId: 'new-queue', attributes: {} })),
+    create: vi.fn(async () => ({
+      physicalId: 'new-queue',
+      attributes: { QueueName: opts.gatewayName ?? 'q2' },
+    })),
     update: vi.fn(
       async (
         _logicalId: string,
@@ -98,7 +114,7 @@ async function deploy(opts: {
         props: Record<string, unknown>,
         prev: Record<string, unknown>
       ) => {
-        if (props['Ts'] === undefined) return { physicalId: pid, attributes: { Name: 'q1' } };
+        if (props['Ts'] === undefined) return { physicalId: pid, attributes: { Name: opts.gatewayName ?? 'q1' } };
         updates.push({ ts: props['Ts'], previousTs: prev['Ts'] });
         // The handler: the deploy's update returns `opts.returns`; the
         // rollback's re-send of the old properties returns the old value.
@@ -127,7 +143,7 @@ async function deploy(opts: {
         physicalId: 'cr-1',
         resourceType: type,
         properties: { ServiceToken: TOKEN, Ts: '1' },
-        attributes: { Value: 'v1' },
+        attributes: { Value: opts.recorded ?? 'v1' },
         dependencies: [],
         provisionedBy: 'sdk',
       } as ResourceState,
@@ -142,7 +158,37 @@ async function deploy(opts: {
           dependencies: [],
           provisionedBy: 'sdk',
         } as ResourceState,
-        Q: { ...queue('q1'), dependencies: ['G'] },
+        Q:
+          opts.readerType === undefined
+            ? { ...queue('q1'), dependencies: ['G'] }
+            : {
+                ...queue('q1'),
+                resourceType: opts.readerType,
+                properties: { Name: 'q1' },
+                attributes: { Name: 'q1' },
+                dependencies: ['G'],
+              },
+      }),
+      ...(opts.withSecretReader === true && {
+        Key: {
+          physicalId: 'AKIAEXAMPLE',
+          resourceType: 'AWS::IAM::AccessKey',
+          properties: { UserName: 'u' },
+          attributes: { SecretAccessKey: '***' },
+          dependencies: [],
+          provisionedBy: 'sdk',
+        } as ResourceState,
+        Reader: {
+          physicalId: 'reader',
+          resourceType: 'AWS::Lambda::Function',
+          properties: {
+            FunctionName: 'reader',
+            Environment: { Variables: { NAME: 'q1', KEY: '***' } },
+          },
+          attributes: {},
+          dependencies: ['G', 'Key'],
+          provisionedBy: 'sdk',
+        } as ResourceState,
       }),
     },
     outputs: { Exported: published, [EXPORT]: published },
@@ -163,11 +209,31 @@ async function deploy(opts: {
       }),
       ...(opts.withUnmeasuredReader === true && {
         G: { Type: 'MyOrg::Net::Gateway', Properties: { Size: '2' } },
-        Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: { 'Fn::GetAtt': ['G', 'Name'] } } },
+        Q: {
+          Type: opts.readerType ?? 'AWS::SQS::Queue',
+          Properties: {
+            [opts.readerType === undefined ? 'QueueName' : 'Name']: { 'Fn::GetAtt': ['G', 'Name'] },
+          },
+        },
+      }),
+      ...(opts.withSecretReader === true && {
+        Key: { Type: 'AWS::IAM::AccessKey', Properties: { UserName: 'u' } },
+        Reader: {
+          Type: 'AWS::Lambda::Function',
+          Properties: {
+            FunctionName: 'reader',
+            Environment: {
+              Variables: {
+                NAME: { 'Fn::GetAtt': ['G', 'Name'] },
+                KEY: { 'Fn::GetAtt': ['Key', 'SecretAccessKey'] },
+              },
+            },
+          },
+        },
       }),
     },
     Outputs: {
-      Exported: { Value: { 'Fn::GetAtt': ['Cr', 'Value'] }, Export: { Name: EXPORT } },
+      Exported: { Value: opts.exports ?? { 'Fn::GetAtt': ['Cr', 'Value'] }, Export: { Name: EXPORT } },
     },
   } as unknown as CloudFormationTemplate;
   const listStacks = vi.fn().mockResolvedValue([
@@ -205,10 +271,18 @@ async function deploy(opts: {
         .fn()
         .mockReturnValue(
           opts.withUnmeasuredReader === true
-            ? [['Cr', 'G'], ['Q']]
+            ? [['Cr', 'G', ...(opts.withSecretReader === true ? ['Key'] : [])], ['Q', ...(opts.withSecretReader === true ? ['Reader'] : [])]]
             : [opts.withReplacement === true ? ['Cr', 'Q'] : ['Cr']]
         ),
-      getDirectDependencies: vi.fn().mockReturnValue([]),
+      getDirectDependencies: vi
+        .fn()
+        .mockImplementation((_dag: unknown, id: string) =>
+          id === 'Q' && opts.withUnmeasuredReader === true
+            ? ['G']
+            : id === 'Reader'
+              ? ['G', 'Key']
+              : []
+        ),
     } as never,
     new DiffCalculator(),
     {
@@ -330,9 +404,17 @@ describe('an attribute no audit settled, feeding an imported export (#9627)', ()
   it('warns, naming the export, when it moved in a plan that cannot be rolled back', async () => {
     const run = await deploy({ type, returns: 'v2', withDelete: true });
     expect(run.thrown).toBeUndefined();
-    expect(log.warn.mock.calls.flat().join('\n')).toContain(
-      `changed the value of export ${EXPORT}`
-    );
+    const said = log.warn.mock.calls.flat().join('\n');
+    expect(said).toContain(`changed the value of export ${EXPORT}`);
+    expect(said).toMatch(/The old value stays in \S+ until you deploy it again/);
+    expect(run.listRetiringExports).not.toHaveBeenCalled();
+  });
+
+  it('warns of nothing when no other stack imports the moved export', async () => {
+    const run = await deploy({ type, returns: 'v2', withDelete: true, consumerImports: false });
+    expect(run.thrown).toBeUndefined();
+    expect(run.listStacks).toHaveBeenCalled();
+    expect(log.warn.mock.calls.flat().join('\n')).not.toContain(EXPORT);
   });
 
   it('is not refused over a published value state holds only as a mask', async () => {
@@ -344,5 +426,65 @@ describe('an attribute no audit settled, feeding an imported export (#9627)', ()
     const run = await deploy({ returns: 'v1', withUnmeasuredReader: true });
     expect(run.thrown).toBeUndefined();
     expect(run.updates).toEqual([{ ts: '2', previousTs: '1' }]);
+  });
+
+  it('compares an export of a resource only such an attribute brings into the plan', async () => {
+    const run = await deploy({
+      type,
+      returns: 'v1',
+      withUnmeasuredReader: true,
+      readerType: 'MyOrg::Net::Route',
+      gatewayName: 'q9',
+      exports: { 'Fn::GetAtt': ['Q', 'Name'] },
+      published: 'q1',
+    });
+    expect(run.provider.update.mock.calls.map(([id]) => id)).toContain('Q');
+    expect(run.thrown).toBeInstanceOf(ExportInUseError);
+  });
+
+  it('refuses a replacement that turns up late, where the plan would only warn', async () => {
+    const run = await deploy({
+      type,
+      returns: 'v1',
+      withUnmeasuredReader: true,
+      gatewayName: 'q9',
+      exports: { 'Fn::GetAtt': ['Q', 'QueueName'] },
+      published: 'q1',
+    });
+    expect((run.thrown as Error | undefined)?.cause).toBeInstanceOf(ExportInUseError);
+    expect(run.provider.create).not.toHaveBeenCalled();
+  });
+
+  it('is not refused over a published value state masks in part', async () => {
+    const run = await deploy({
+      type,
+      returns: 'v1',
+      published: 'x-***',
+      recorded: '***',
+      exports: { 'Fn::Join': ['', ['x-', { 'Fn::GetAtt': ['Cr', 'Value'] }]] },
+    });
+    expect(run.thrown).toBeUndefined();
+  });
+
+  it('is refused beside a custom resource value that moved', async () => {
+    const run = await deploy({
+      returns: 'v2',
+      withUnmeasuredReader: true,
+      exports: { 'Fn::Join': ['-', [{ 'Fn::GetAtt': ['Cr', 'Value'] }, { 'Fn::GetAtt': ['G', 'Name'] }]] },
+      published: 'v1-q1',
+    });
+    expect(run.thrown).toBeInstanceOf(ExportInUseError);
+  });
+
+  it('leaves a reader that also needs a secret cdkd cannot send again, and says so', async () => {
+    const run = await deploy({
+      type,
+      returns: 'v1',
+      withUnmeasuredReader: true,
+      withSecretReader: true,
+    });
+    expect(run.thrown).toBeUndefined();
+    expect(run.provider.update.mock.calls.map(([id]) => id)).not.toContain('Reader');
+    expect(log.warn.mock.calls.flat().join('\n')).toContain('Reader: Environment may read a new');
   });
 });

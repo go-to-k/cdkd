@@ -1102,7 +1102,7 @@ const MEASURED_MOVES: Classification = {
     ),
     ProvisioningArtifactNames: movedBy(
       ['ProvisioningArtifactParameters', 'SourceConnection'],
-      'the names of the artifacts'
+      'the names of the artifacts, read back in an order any update can change while ReplaceProvisioningArtifacts is true'
     ),
     ProductName: movedBy(['Name'], 'the product name'),
   },

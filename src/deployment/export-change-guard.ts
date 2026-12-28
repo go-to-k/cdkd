@@ -412,7 +412,8 @@ function inPlaceUpdateMayMove(
     change.resourceType,
     reads,
     new Set((change.propertyChanges ?? []).map((pc) => pc.path)),
-    (prop) => recordedAndDesiredOf(change, prop, changes, replaces, conditions),
+    (prop) =>
+      recordedAndDesiredOf(change, prop, changes, { replaces, conditions, unmeasured: false }),
     () => recordedAttributes
   );
 }
