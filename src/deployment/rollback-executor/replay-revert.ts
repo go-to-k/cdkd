@@ -400,6 +400,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     }
   } else if (rollbackRetainsNewResource(current)) {
     s.moves?.noteKnown?.(current.physicalId);
+    s.movedIdCleanups?.leftLiveReaders.push({ logicalId: op.logicalId, record: current });
     await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
     getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
     const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);

@@ -365,6 +365,40 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
     expect(world.deleted).not.toContain('X:x-new-2');
   });
 
+  // Codex round 2, C2: a re-adopt whose new copy is kept by UpdateReplacePolicy: Retain leaves it
+  // live in AWS, reading X.
+  it("a re-adopt's Retain-kept new copy that reads the copy keeps it", async () => {
+    const world = oneStepWorld();
+    const ssm = 'AWS::SSM::Parameter';
+    world.state.S = { ...reader('s-new', 'x-new-2', ssm), updateReplacePolicy: 'Retain' };
+    world.ops.push({
+      logicalId: 'S',
+      changeType: 'UPDATE',
+      resourceType: ssm,
+      provisionedBy: 'sdk',
+      physicalId: 's-new',
+      properties: { Target: 'x-new-2' },
+      previousState: reader('s-old', 'x-old-1', ssm),
+      wasReplaced: true,
+      oldResourceRetained: true,
+    } as unknown as CompletedOperation);
+    await replay(world);
+    expect(world.state.S?.physicalId).toBe('s-old');
+    expect(world.deleted).toEqual(['R:r-fwd']);
+    expect(listed(world)).toContain('X:x-new-2');
+  });
+
+  // Codex round 2, C1: S's listed row is replaced by R's under the same physical id; R's delete
+  // lands, S's fails, so S's copy stays live, reading X.
+  it("an overwritten same-id reader whose delete fails keeps the copy", async () => {
+    const world: World = { ...oneStepWorld(), failDelete: ['S:r-fwd'] };
+    withS(world, 'r-fwd');
+    world.ops.splice(1, 0, world.ops.pop()!);
+    await replay(world);
+    expect(world.deleted).toContain('R:r-fwd');
+    expect(world.deleted).not.toContain('X:x-new-2');
+  });
+
   it("a record of another type that takes the created resource's id keeps it", async () => {
     const world = createdWorld();
     world.state.Y = reader('y-1', 'none', CR, []);
