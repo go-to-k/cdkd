@@ -275,10 +275,11 @@ A `Ref` to a `Number` parameter on a string member is sent as the parameter's
 text, as CloudFormation sends it: `007` stays `"007"`, `2.0` stays `"2.0"`,
 also through an `Fn::If`, when passed to a nested stack's parameters or to a
 custom resource, and as an `Fn::FindInMap` key (a custom resource and a mapping
-key get a `NoEcho` one as its number). This
-holds for a value you supply and for a `Default` written as a string; a
-numeric `"Default": 2.0` is already the number `2` once the template is parsed,
-so it is sent as `"2"`.
+key get a `NoEcho` one as its number). If a mapping key is reported as not
+found, spell it as the parameter is given (`007`, not `7`). This holds for a
+value you supply and for a `Default` written as a string; a numeric
+`"Default": 2.0` is already the number `2` once the template is parsed, so it is
+sent as `"2"`.
 
 ## "The following custom resources pass a secure dynamic reference"
 
