@@ -90,7 +90,7 @@ export async function readLive(
     return 'unreadable';
   }
   try {
-    await refuseIncompleteRead(provider, resourceType, live, {
+    await refuseIncompleteRead(provider, args, live, {
       baseline: args.ccBaseline,
       baselineFromCloudControl: true,
       properties: recordedProperties,

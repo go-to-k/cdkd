@@ -57,6 +57,8 @@ const read = (context?: ReadCurrentStateContext, properties: Record<string, unkn
 
 beforeEach(() => send.mockReset());
 
+const resource = (resourceType: string) => ({ logicalId: 'R', physicalId: 'p', resourceType });
+
 describe('which reads are incomplete', () => {
   const ECS = 'AWS::ECS::ClusterCapacityProviderAssociations';
   const ECR = 'AWS::ECR::SigningConfiguration';
@@ -103,20 +105,20 @@ describe('which reads are incomplete', () => {
     ['nothing but a write-only member', RULE, undefined, secretOnly, named, []],
   ])('%s', async (_name, type, baseline, properties, model, missing) => {
     expect(
-      await keysMissingFromIncompleteRead(type, model, { baseline, baselineFromCloudControl: true, properties })
+      await keysMissingFromIncompleteRead(resource(type), model, { baseline, baselineFromCloudControl: true, properties })
     ).toEqual(missing);
   });
 
   it('judges a partial answer only by a baseline Cloud Control made', async () => {
     const of = (baselineFromCloudControl: boolean) =>
-      keysMissingFromIncompleteRead(RG, partial, { baseline: FULL, baselineFromCloudControl });
+      keysMissingFromIncompleteRead(resource(RG), partial, { baseline: FULL, baselineFromCloudControl });
     expect(await of(true)).toEqual(DESCRIPTION);
     expect(await of(false)).toEqual([]);
   });
 
   it('a key a failed call left out is not missing', async () => {
     const evidence = { baseline: FULL, baselineFromCloudControl: true, unreadKeys: DESCRIPTION };
-    expect(await keysMissingFromIncompleteRead(RG, ID_ONLY, evidence)).toEqual([]);
+    expect(await keysMissingFromIncompleteRead(resource(RG), ID_ONLY, evidence)).toEqual([]);
   });
 
   it('every registry type: its identifier alone is incomplete exactly when it has another required, readable property', async () => {
@@ -139,8 +141,8 @@ describe('which reads are incomplete', () => {
         (key) => !ids.includes(key) && !writeOnly.has(key) && !neverRead.includes(key)
       );
       const evidence = { baseline, baselineFromCloudControl: true };
-      const got = await keysMissingFromIncompleteRead(type, model, evidence);
-      const whole = await keysMissingFromIncompleteRead(type, baseline, evidence);
+      const got = await keysMissingFromIncompleteRead(resource(type), model, evidence);
+      const whole = await keysMissingFromIncompleteRead(resource(type), baseline, evidence);
       if (expected.length > 0) incomplete++;
       if (JSON.stringify(got) !== JSON.stringify(expected) || whole.length > 0) wrong.push(type);
     }
@@ -205,7 +207,7 @@ describe('the other readers of a Cloud Control model', () => {
 
   it('the read before an update has no model, and refuses where the update needs one', async () => {
     answer(ID_ONLY);
-    noteLiveReadEvidence(log, { properties: DECLARED });
+    noteLiveReadEvidence(log, { logicalId: 'Cache', properties: DECLARED });
     const live = updateLiveModelOf(new CloudControlProvider(), ids, log);
     expect(await live.read()).toBeUndefined();
     await expect(live.readRequired('test it', true)).rejects.toThrow(
@@ -334,7 +336,7 @@ describe('the other readers of a Cloud Control model', () => {
     await expect(run()).resolves.toBeDefined();
   });
 
-  it('a deploy-start refresh is held to the baseline only the journal of an unfinished deploy holds', async () => {
+  it('a deploy-start refresh is held to the baseline only an earlier version of the state holds', async () => {
     const capture = new ObservedCapture({
       logger: log,
       options: { captureObservedState: true, dryRun: false },
@@ -352,12 +354,12 @@ describe('the other readers of a Cloud Control model', () => {
     capture.kickOffAutoRefreshObservedProperties(
       resources,
       { stackInstanceId: 'i', lastModified: 1, outputs: {} } as never,
-      [
-        {
-          timestamp: 1, runId: 'one', reason: 'no-rollback-failure', initialDeploy: false,
-          operations: [{ logicalId: 'Cache', changeType: 'UPDATE', resourceType: RG, physicalId: 'rg-1', previousState: cache({ attributes: {}, dependencies: [] }), properties: DECLARED }],
-        },
-      ] as never
+      undefined,
+      () =>
+        (async function* () {
+          yield { stackInstanceId: 'i', resources: { Cache: cache({ attributes: {}, dependencies: [] }) } };
+        })(),
+      { Resources: {} } as never
     );
     await capture.drainObservedCaptures(resources, {});
     expect(now.observedProperties).toBeUndefined();

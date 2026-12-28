@@ -1,3 +1,4 @@
+import { withEarlierBaselines } from '../../provisioning/last-good-baseline.js';
 import { settleUnreadKeysAtCapture } from '../../provisioning/unread-keys.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import {
@@ -245,6 +246,11 @@ export class ObservedCapture {
       this.ownWriteReads.set(logicalId, { task: promise, missed });
   }
 
+  /** Holds the baseline of a record an unfinished deploy left without one. */
+  journaledRecordOf(logicalId: string): ResourceState | undefined {
+    return this.journaled.get(logicalId)?.record;
+  }
+
   async drainObservedCaptures(
     stateResources: Record<string, ResourceState>,
     previous: Readonly<Record<string, ResourceState>>,
@@ -288,19 +294,24 @@ export class ObservedCapture {
       entries.map(async ([logicalId, task], i) => {
         const again = this.rereads.get(task);
         const { prior, journaled } = earlierOf(logicalId, task);
-        // The read itself did not know a baseline only the journal holds.
+        // The read itself knew the baselines of the record and the journal. The walk over the
+        // earlier versions waits for the reads, so only the drain knows what it found.
         const missIfIncomplete = async (): Promise<void> => {
           const read = resolved[i];
-          const earlier = prior?.observedProperties === undefined ? journaled?.record : undefined;
-          if (again === undefined || read === undefined || earlier === undefined) return;
           const target = stateResources[logicalId];
-          const missing = await keysMissingFromIncompleteRead(earlier.resourceType, read, {
-            baseline: earlier.observedProperties,
-            baselineFromCloudControl:
-              earlier.provisionedBy === 'cc-api' && target?.provisionedBy === 'cc-api',
-            unreadKeys: again.unread,
-          });
-          if (target?.provisionedBy !== 'cc-api' || missing.length === 0) return;
+          const older = versioned.get(logicalId)?.record;
+          if (again === undefined || read === undefined || older === undefined) return;
+          if (journaled === undefined || target?.provisionedBy !== 'cc-api') return;
+          const missing = await withEarlierBaselines(
+            () => older,
+            () =>
+              keysMissingFromIncompleteRead({ ...target, logicalId }, read, {
+                baseline: prior?.observedProperties,
+                baselineFromCloudControl: prior?.provisionedBy === 'cc-api',
+                unreadKeys: again.unread,
+              })
+          );
+          if (missing.length === 0) return;
           again.missed.value = true;
           resolved[i] = undefined;
         };
@@ -450,11 +461,11 @@ export class ObservedCapture {
   ): void {
     this.journaled = new Map();
     this.versioned = Promise.resolve(new Map());
-    if (this.deps.options.captureObservedState !== true) return;
-    if (this.deps.options.dryRun === true) return;
     const state = { ...recorded, resources: stateResources };
     const journal = journaledBaselines(state, journalSegments);
     this.journaled = journal.found;
+    if (this.deps.options.captureObservedState !== true) return;
+    if (this.deps.options.dryRun === true) return;
     let toRefresh = 0;
     let unfinished = 0;
     let refused = 0;

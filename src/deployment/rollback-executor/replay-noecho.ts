@@ -218,7 +218,7 @@ async function readLive(
     if (result === undefined || result === null || typeof result !== 'object') {
       return { failure: 'not-readable' };
     }
-    await completeLiveRead(provider, live.resourceType, result, live);
+    await completeLiveRead(provider, { ...live, logicalId }, result, live);
     return { live: underDeclaredKeys(live.resourceType, baseline.properties, result) };
   } catch (error) {
     // Never print the error: its message could echo the value.

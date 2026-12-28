@@ -143,7 +143,7 @@ async function readLive({
       { silent: true }
     );
     if (read === RESOURCE_NOT_FOUND) return undefined;
-    return await completeLiveRead(provider, resourceType, read, current);
+    return await completeLiveRead(provider, { ...current, logicalId }, read, current);
   } catch {
     return undefined;
   }

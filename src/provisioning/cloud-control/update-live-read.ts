@@ -24,7 +24,7 @@ import { readCcResourceModelOutcome, type CcModelReadOutcome } from './read.js';
 
 const refusedBeforeSendErrors = new WeakSet<object>();
 const liveModels = new WeakMap<object, UpdateLiveModel>();
-const liveReadEvidence = new WeakMap<object, IncompleteReadEvidence>();
+const liveReadEvidence = new WeakMap<object, IncompleteReadEvidence & { logicalId: string }>();
 const warnedKeys = new WeakMap<object, Set<string>>();
 
 /**
@@ -103,7 +103,10 @@ export function updateLiveModel(
 }
 
 /** What the record proves AWS returns, for each model read of the update that logs to `log`. */
-export function noteLiveReadEvidence(log: IdLogSink, evidence: IncompleteReadEvidence): void {
+export function noteLiveReadEvidence(
+  log: IdLogSink,
+  evidence: IncompleteReadEvidence & { logicalId: string }
+): void {
   liveReadEvidence.set(log, evidence);
 }
 

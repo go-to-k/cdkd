@@ -1,3 +1,4 @@
+import { withReplayedBaselines } from './journaled-baseline-scope.js';
 import { withRegeneratedSecrets } from './rollback-executor/regenerated-scope.js';
 import { replayProducerRegionEvidence } from './rollback-executor/replay-secrets.js';
 import { replayRollbackUnbound } from './rollback-executor/replay-completed.js';
@@ -82,7 +83,10 @@ export async function replayRollback(
             completedOps: args[0],
             ...args[3].ccCreateHistory,
           }),
-          () => replayRollbackUnbound(...args)
+          () =>
+            withReplayedBaselines(args[0], args[3].ccCreateHistory, () =>
+              replayRollbackUnbound(...args)
+            )
         )
     )
   );
@@ -95,75 +99,79 @@ export async function replayFailedOperations(
     withProducerRegions(
       () => replayProducerRegionEvidence(args[3]),
       () =>
-        withStackRecords(
-          replayStackRecordsView(args[1], undefined, args[0], args[3].ccCreateHistory),
-          async () => {
-            const [ops, stateResources, stackName, ctx, options = {}] = args;
-            const settleSchemas = async (result: FailedOpReplayResult): Promise<void> => {
-              const left = new Set([...result.remainingFailedOps, ...(result.skippedOps ?? [])]);
-              const revertedSchemas = ops.filter((op) => isSchemaUpdate(op) && !left.has(op));
-              const leave = options.leaveResolvers ?? new Set<string>();
-              // A held op is never re-created from the old record it was held off (#9401).
-              const held = new Set(result.heldOps ?? []);
-              const failedRecords = inPlaceResolverRecords([...left].filter((op) => !held.has(op)));
-              const settled = await recreateLostResolvers({
-                revertedSchemas,
-                leftAlone: new Set([
-                  ...leave,
-                  ...[...left].map((op) => op.logicalId).filter((id) => !failedRecords.has(id)),
-                ]),
-                previousRecords: new Map([...(options.resolverRecords ?? []), ...failedRecords]),
-                unrestoredSecrets: options.unrestoredSecrets,
-                leaveNestedStacks: options.leaveNestedStacks,
-                stateResources,
-                stackName,
-                ctx,
-                result,
-                options,
-              });
-              if (!settled) result.remainingFailedOps.push(...revertedSchemas);
-            };
-            if (options.movedIdCleanups !== undefined) {
-              const result = await replayFailedOperationsUnbound(...args);
-              await settleSchemas(result);
-              if (result.interrupted) {
-                await runMovedIdCleanups(options.movedIdCleanups, {
+        withReplayedBaselines(args[0], args[3].ccCreateHistory, () =>
+          withStackRecords(
+            replayStackRecordsView(args[1], undefined, args[0], args[3].ccCreateHistory),
+            async () => {
+              const [ops, stateResources, stackName, ctx, options = {}] = args;
+              const settleSchemas = async (result: FailedOpReplayResult): Promise<void> => {
+                const left = new Set([...result.remainingFailedOps, ...(result.skippedOps ?? [])]);
+                const revertedSchemas = ops.filter((op) => isSchemaUpdate(op) && !left.has(op));
+                const leave = options.leaveResolvers ?? new Set<string>();
+                // A held op is never re-created from the old record it was held off (#9401).
+                const held = new Set(result.heldOps ?? []);
+                const failedRecords = inPlaceResolverRecords(
+                  [...left].filter((op) => !held.has(op))
+                );
+                const settled = await recreateLostResolvers({
+                  revertedSchemas,
+                  leftAlone: new Set([
+                    ...leave,
+                    ...[...left].map((op) => op.logicalId).filter((id) => !failedRecords.has(id)),
+                  ]),
+                  previousRecords: new Map([...(options.resolverRecords ?? []), ...failedRecords]),
+                  unrestoredSecrets: options.unrestoredSecrets,
+                  leaveNestedStacks: options.leaveNestedStacks,
                   stateResources,
                   stackName,
                   ctx,
                   result,
-                  afterOp: options.afterOp,
-                  interrupted: true,
+                  options,
                 });
+                if (!settled) result.remainingFailedOps.push(...revertedSchemas);
+              };
+              if (options.movedIdCleanups !== undefined) {
+                const result = await replayFailedOperationsUnbound(...args);
+                await settleSchemas(result);
+                if (result.interrupted) {
+                  await runMovedIdCleanups(options.movedIdCleanups, {
+                    stateResources,
+                    stackName,
+                    ctx,
+                    result,
+                    afterOp: options.afterOp,
+                    interrupted: true,
+                  });
+                }
+                return result;
               }
+              const movedIdCleanups = newMovedIdCleanupQueue(options);
+              const envelope = options.emitEnvelope === true && ops.length > 0;
+              if (envelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
+              const result = await replayFailedOperationsUnbound(
+                ops,
+                stateResources,
+                stackName,
+                ctx,
+                {
+                  ...options,
+                  emitEnvelope: false,
+                  movedIdCleanups,
+                }
+              );
+              await settleSchemas(result);
+              await runMovedIdCleanups(movedIdCleanups, {
+                stateResources,
+                stackName,
+                ctx,
+                result,
+                afterOp: options.afterOp,
+                interrupted: result.interrupted || options.isInterrupted?.() === true,
+              });
+              if (envelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
               return result;
             }
-            const movedIdCleanups = newMovedIdCleanupQueue(options);
-            const envelope = options.emitEnvelope === true && ops.length > 0;
-            if (envelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_STARTED', stackName });
-            const result = await replayFailedOperationsUnbound(
-              ops,
-              stateResources,
-              stackName,
-              ctx,
-              {
-                ...options,
-                emitEnvelope: false,
-                movedIdCleanups,
-              }
-            );
-            await settleSchemas(result);
-            await runMovedIdCleanups(movedIdCleanups, {
-              stateResources,
-              stackName,
-              ctx,
-              result,
-              afterOp: options.afterOp,
-              interrupted: result.interrupted || options.isInterrupted?.() === true,
-            });
-            if (envelope) ctx.recordEvent?.({ eventType: 'ROLLBACK_FINISHED', stackName });
-            return result;
-          }
+          )
         )
     )
   );

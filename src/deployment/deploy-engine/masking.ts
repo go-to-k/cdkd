@@ -334,7 +334,7 @@ export async function readReaderForFreshNoEchoCeiling(
     if (live === undefined || live === null || typeof live !== 'object') {
       return { failure: 'not-readable' };
     }
-    await completeLiveRead(provider, currentResource.resourceType, live, currentResource);
+    await completeLiveRead(provider, { ...currentResource, logicalId }, live, currentResource);
     return { live };
   } catch (error: unknown) {
     // `maskSecretsInError` does not mask `name`, so print only an identifier-shaped one.

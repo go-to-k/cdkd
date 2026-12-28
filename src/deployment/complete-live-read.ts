@@ -1,5 +1,6 @@
 import { IncompleteReadError } from '../types/resource.js';
 import type { ResourceState } from '../types/state.js';
+import type { ReadResource } from '../provisioning/last-good-baseline.js';
 import { CloudControlProvider } from '../provisioning/cloud-control-provider.js';
 import {
   keysMissingFromIncompleteRead,
@@ -16,25 +17,25 @@ type ReadRecord = Partial<
  */
 export async function refuseIncompleteRead<T>(
   provider: object,
-  resourceType: string,
+  resource: ReadResource,
   read: T,
   evidence: IncompleteReadEvidence
 ): Promise<T> {
   if (!(provider instanceof CloudControlProvider)) return read;
   if (typeof read !== 'object' || read === null || Array.isArray(read)) return read;
   const model = read as Record<string, unknown>;
-  const missing = await keysMissingFromIncompleteRead(resourceType, model, evidence);
-  if (missing.length > 0) throw new IncompleteReadError(resourceType, missing);
+  const missing = await keysMissingFromIncompleteRead(resource, model, evidence);
+  if (missing.length > 0) throw new IncompleteReadError(resource.resourceType, missing);
   return read;
 }
 
 export function completeLiveRead<T>(
   provider: object,
-  resourceType: string,
+  resource: ReadResource,
   read: T,
   record: ReadRecord
 ): Promise<T> {
-  return refuseIncompleteRead(provider, resourceType, read, {
+  return refuseIncompleteRead(provider, resource, read, {
     baseline: record.observedProperties,
     baselineFromCloudControl: record.provisionedBy === 'cc-api',
     properties: record.properties,

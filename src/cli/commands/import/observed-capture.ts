@@ -1,3 +1,4 @@
+import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import {
   filledPropertiesNote,
@@ -57,15 +58,28 @@ export interface ObservedCaptureOptions {
   /** Records of the region's other stacks. */
   siblings?: ReadCurrentStateContext['siblings'];
   only?: ReadonlySet<string>;
+  loadJournal?: Parameters<typeof withJournaledBaselines>[1];
   /** Asked before the readback reaches the baseline or the recorded properties. */
   refuses?: (logicalId: string, readback: Record<string, unknown>) => boolean;
+}
+
+/** Holds each read to the baseline only the journal of an unfinished deploy may still have. */
+export function captureObservedForImportedResources(
+  ...args: Parameters<typeof captureObserved>
+): Promise<void> {
+  const [stackState, , , , , , existingState, options] = args;
+  return withJournaledBaselines(
+    existingState ?? stackState,
+    options?.loadJournal ?? (async () => null),
+    () => captureObserved(...args)
+  );
 }
 
 /**
  * Every captured bag must be redacted: readbacks hold decrypted secrets. Refused records must end
  * with no observedProperties.
  */
-export async function captureObservedForImportedResources(
+async function captureObserved(
   stackState: StackState,
   providerRegistry: ProviderRegistry,
   logger: ReturnType<typeof getLogger>,

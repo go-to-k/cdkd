@@ -1,3 +1,4 @@
+import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { settleUnreadKeysAtCapture, unreadAtCaptureOf } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
@@ -253,213 +254,216 @@ export async function refreshObservedForStack(
     );
 
     const stackInstanceId = stackInstanceIdOf(state, displayStackName(stackName));
-    await withStackScope(nameScopeOf(stackName, stackInstanceId, state), async () => {
-      // Log-only needles: provider debug lines and AWS errors can name a secret-derived physical
-      // id.
-      const printingBagOf = secretNamePrintingBags(state.resources, undefined);
-      const tasks = entries.map(([logicalId, resource]) =>
-        withPrintingSecrets(printingBagOf(logicalId), async () => {
-          // A refused record's properties may hold a wrong literal; capturing against them can
-          // persist a decrypted secret.
-          if (resource.observedBaselineRefused === true && logicalId !== acceptId) {
-            refusedBaseline++;
-            if (refusedBaselineRemedy(resource) !== undefined) refusedSticky++;
-            return;
-          }
-          if (providerRegistry.shouldSkipResource(resource.resourceType)) {
-            unsupported++;
-            return;
-          }
-          let provider;
-          let routedTo: typeof resource.provisionedBy;
-          try {
-            ({ provider, provisionedBy: routedTo } = providerRegistry.getProviderFor({
-              resourceType: resource.resourceType,
-              provisionedBy: resource.provisionedBy,
-            }));
-          } catch {
-            unsupported++;
-            return;
-          }
-          if (!provider.readCurrentState) {
-            unsupported++;
-            return;
-          }
-          try {
-            const { unreadAtCapture: _replaced, ...readContext } = buildReadCurrentStateContext(
-              state,
-              logicalId,
-              otherStacks.siblings
-            );
-            const readback = await provider.readCurrentState(
-              resource.physicalId,
-              logicalId,
-              resource.resourceType,
-              resource.properties ?? {},
-              readContext
-            );
-            if (readback === undefined) {
+    const loadJournal = () => stateBackend.loadRollbackJournal(stackName, region);
+    await withStackScope(nameScopeOf(stackName, stackInstanceId, state), () =>
+      withJournaledBaselines(state, loadJournal, async () => {
+        // Log-only needles: provider debug lines and AWS errors can name a secret-derived physical
+        // id.
+        const printingBagOf = secretNamePrintingBags(state.resources, undefined);
+        const tasks = entries.map(([logicalId, resource]) =>
+          withPrintingSecrets(printingBagOf(logicalId), async () => {
+            // A refused record's properties may hold a wrong literal; capturing against them can
+            // persist a decrypted secret.
+            if (resource.observedBaselineRefused === true && logicalId !== acceptId) {
+              refusedBaseline++;
+              if (refusedBaselineRemedy(resource) !== undefined) refusedSticky++;
+              return;
+            }
+            if (providerRegistry.shouldSkipResource(resource.resourceType)) {
               unsupported++;
               return;
             }
-            if (readback === RESOURCE_NOT_FOUND) {
-              // Keep the old baseline: a not-found answer may be eventual consistency.
-              notFound++;
+            let provider;
+            let routedTo: typeof resource.provisionedBy;
+            try {
+              ({ provider, provisionedBy: routedTo } = providerRegistry.getProviderFor({
+                resourceType: resource.resourceType,
+                provisionedBy: resource.provisionedBy,
+              }));
+            } catch {
+              unsupported++;
+              return;
+            }
+            if (!provider.readCurrentState) {
+              unsupported++;
+              return;
+            }
+            try {
+              const { unreadAtCapture: _replaced, ...readContext } = buildReadCurrentStateContext(
+                state,
+                logicalId,
+                otherStacks.siblings
+              );
+              const readback = await provider.readCurrentState(
+                resource.physicalId,
+                logicalId,
+                resource.resourceType,
+                resource.properties ?? {},
+                readContext
+              );
+              if (readback === undefined) {
+                unsupported++;
+                return;
+              }
+              if (readback === RESOURCE_NOT_FOUND) {
+                // Keep the old baseline: a not-found answer may be eventual consistency.
+                notFound++;
+                logger.warn(
+                  safeMsg`  ✗ ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
+                    safeMsg`(${displayIdent(resource.resourceType)}): ` +
+                    `not found in AWS — it was deleted outside cdkd; 'cdkd drift' reports it as deleted.`
+                );
+                return;
+              }
+              const read = withoutSiblingBusStatements(resource, readback, readContext);
+              const unreadable = unreadableStacksFor(otherStacks, resource.resourceType);
+              const unexplained = (bag: Record<string, unknown>, read?: true): boolean =>
+                hasUnexplainedMember(
+                  resource.resourceType,
+                  resource.physicalId,
+                  withoutRedactedSiblingMembers(
+                    resource.resourceType,
+                    resource.physicalId,
+                    bag,
+                    resource.properties,
+                    readContext.siblings,
+                    read && { previous: resource.observedProperties, context: readContext }
+                  ),
+                  resource.properties,
+                  readContext.siblings ?? {},
+                  { certain: true }
+                );
+              if (unreadable.length > 0 && unexplained(read, true)) {
+                const previous = resource.observedProperties;
+                const kept = previous !== undefined && !unexplained(previous);
+                if (!kept) failed++;
+                logger.warn(
+                  safeMsg`  ${kept ? '!' : '✗'} ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
+                    safeMsg`(${displayIdent(resource.resourceType)}): not refreshed${kept ? ', its earlier baseline was kept' : ''} — AWS holds a member this stack does not record, ` +
+                    safeMsg`and the state of ${unreadable.join(', ')} could not be read, so it may be a secret of that stack. ` +
+                    safeMsg`${unreadableStacksRemedy(stackName)}`
+                );
+                return;
+              }
+              // A refused record's properties are distrusted, so its baseline is AWS's read alone.
+              const observed =
+                logicalId === acceptId
+                  ? read
+                  : await keepingDeclaredDrift(
+                      logger,
+                      logicalId,
+                      resource,
+                      read,
+                      provider,
+                      readContext
+                    );
+              // The readback can hold decrypted secrets: never persist it unredacted. noEchoLeaves
+              // positions (*** in properties) are masked first.
+              const publicSsmProof = await publicSsmProver.proofBagFor(resource.properties ?? {});
+              // Restore recorded literals BEFORE echo masking, so a mask still wins.
+              const redacted = keepRecordedLiteralLeaves(
+                observed,
+                redactForState(
+                  maskObservedAtCoordinates(
+                    observed,
+                    resource.properties ?? {},
+                    [
+                      // Records naming no coordinate can still hold ***; mask those positions too.
+                      ...maskedLeafCoordinatesOf(resource.properties ?? {}),
+                      ...(noEchoLeavesOf(resource) ?? []),
+                    ],
+                    resource.resourceType
+                  ),
+                  {
+                    provenance: 'state-baseline',
+                    secrets: publicSsmProof,
+                    source: resource.properties ?? {},
+                  }
+                ),
+                resource.properties ?? {}
+              );
+              const echoes = maskOffTemplateEchoes({
+                bag: redacted,
+                readback: observed,
+                properties: resource.properties ?? {},
+                noEchoLeaves: resource.noEchoLeaves,
+                physicalId: resource.physicalId,
+                // Previously masked positions stay masked: no needle can find a removed secret
+                // again.
+                previous: leavesInOrderOf(redacted, resource),
+                publicTokens: new Set([region, stackName]),
+                provenPublic: (token) => provenPublicValue(publicSsmProof, token),
+                moved: {
+                  snapshot: resource.observedProperties,
+                  neverRead: neverReadPathsOf(provider, resource.resourceType, resource.properties),
+                  maskedLeaves: resource.observedMaskedLeaves,
+                },
+              });
+              if (echoes.kept.length > 0) {
+                logger.warn(
+                  safeMsg`  ! ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
+                    safeMsg`(${displayIdent(resource.resourceType)}): ${keptPropertiesNote(echoes.kept)}`
+                );
+              }
+              if (echoes.filled.length > 0) {
+                logger.warn(
+                  safeMsg`  ! ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
+                    safeMsg`(${displayIdent(resource.resourceType)}): ${filledPropertiesNote(echoes.filled)}`
+                );
+              }
+              const previous = resource.observedProperties;
+              resource.observedProperties = redactForState(echoes.bag, {
+                provenance: 'state-baseline',
+                secrets: publicSsmProof,
+                source: resource.properties ?? {},
+              });
+              if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
+              else delete resource.observedMaskedLeaves;
+              // Not every provider leaves a sibling's member out.
+              Object.assign(
+                resource,
+                recordWithoutRedactedSiblingMembers(resource, readContext.siblings ?? {}, {
+                  previous,
+                  context: readContext,
+                })
+              );
+              stampCcUnsetKeysAtCapture(resource, provider, routedTo);
+              settleUnreadKeysAtCapture(
+                resource,
+                readContext.unreadKeys ?? new Set(),
+                previous && { ...resource, observedProperties: previous }
+              );
+              // Clear BOTH fields, only after a capture: a marker without its reason is re-stamped
+              // by the next deploy.
+              if (logicalId === acceptId) {
+                delete resource.observedBaselineRefused;
+                delete resource.observedBaselineRefusalReason;
+              }
+              refreshed++;
+            } catch (err) {
+              failed++;
+              // A SyntaxError message can quote a body holding plaintext: print only the class, send
+              // the text to debug.
+              if (err instanceof SyntaxError) {
+                logger.debug(
+                  safeMsg`readCurrentState parse failure for ${displayIdent(logicalId)}: ${parseFailureDebugDetail(err)}`
+                );
+              }
+              const detail =
+                err instanceof SyntaxError
+                  ? 'SyntaxError (its text is withheld: a parse error quotes the body it read)'
+                  : describeAwsFailure(err).detail;
               logger.warn(
                 safeMsg`  ✗ ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
                   safeMsg`(${displayIdent(resource.resourceType)}): ` +
-                  `not found in AWS — it was deleted outside cdkd; 'cdkd drift' reports it as deleted.`
-              );
-              return;
-            }
-            const read = withoutSiblingBusStatements(resource, readback, readContext);
-            const unreadable = unreadableStacksFor(otherStacks, resource.resourceType);
-            const unexplained = (bag: Record<string, unknown>, read?: true): boolean =>
-              hasUnexplainedMember(
-                resource.resourceType,
-                resource.physicalId,
-                withoutRedactedSiblingMembers(
-                  resource.resourceType,
-                  resource.physicalId,
-                  bag,
-                  resource.properties,
-                  readContext.siblings,
-                  read && { previous: resource.observedProperties, context: readContext }
-                ),
-                resource.properties,
-                readContext.siblings ?? {},
-                { certain: true }
-              );
-            if (unreadable.length > 0 && unexplained(read, true)) {
-              const previous = resource.observedProperties;
-              const kept = previous !== undefined && !unexplained(previous);
-              if (!kept) failed++;
-              logger.warn(
-                safeMsg`  ${kept ? '!' : '✗'} ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
-                  safeMsg`(${displayIdent(resource.resourceType)}): not refreshed${kept ? ', its earlier baseline was kept' : ''} — AWS holds a member this stack does not record, ` +
-                  safeMsg`and the state of ${unreadable.join(', ')} could not be read, so it may be a secret of that stack. ` +
-                  safeMsg`${unreadableStacksRemedy(stackName)}`
-              );
-              return;
-            }
-            // A refused record's properties are distrusted, so its baseline is AWS's read alone.
-            const observed =
-              logicalId === acceptId
-                ? read
-                : await keepingDeclaredDrift(
-                    logger,
-                    logicalId,
-                    resource,
-                    read,
-                    provider,
-                    readContext
-                  );
-            // The readback can hold decrypted secrets: never persist it unredacted. noEchoLeaves
-            // positions (*** in properties) are masked first.
-            const publicSsmProof = await publicSsmProver.proofBagFor(resource.properties ?? {});
-            // Restore recorded literals BEFORE echo masking, so a mask still wins.
-            const redacted = keepRecordedLiteralLeaves(
-              observed,
-              redactForState(
-                maskObservedAtCoordinates(
-                  observed,
-                  resource.properties ?? {},
-                  [
-                    // Records naming no coordinate can still hold ***; mask those positions too.
-                    ...maskedLeafCoordinatesOf(resource.properties ?? {}),
-                    ...(noEchoLeavesOf(resource) ?? []),
-                  ],
-                  resource.resourceType
-                ),
-                {
-                  provenance: 'state-baseline',
-                  secrets: publicSsmProof,
-                  source: resource.properties ?? {},
-                }
-              ),
-              resource.properties ?? {}
-            );
-            const echoes = maskOffTemplateEchoes({
-              bag: redacted,
-              readback: observed,
-              properties: resource.properties ?? {},
-              noEchoLeaves: resource.noEchoLeaves,
-              physicalId: resource.physicalId,
-              // Previously masked positions stay masked: no needle can find a removed secret
-              // again.
-              previous: leavesInOrderOf(redacted, resource),
-              publicTokens: new Set([region, stackName]),
-              provenPublic: (token) => provenPublicValue(publicSsmProof, token),
-              moved: {
-                snapshot: resource.observedProperties,
-                neverRead: neverReadPathsOf(provider, resource.resourceType, resource.properties),
-                maskedLeaves: resource.observedMaskedLeaves,
-              },
-            });
-            if (echoes.kept.length > 0) {
-              logger.warn(
-                safeMsg`  ! ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
-                  safeMsg`(${displayIdent(resource.resourceType)}): ${keptPropertiesNote(echoes.kept)}`
+                  safeMsg`readCurrentState failed — ${detail}`
               );
             }
-            if (echoes.filled.length > 0) {
-              logger.warn(
-                safeMsg`  ! ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
-                  safeMsg`(${displayIdent(resource.resourceType)}): ${filledPropertiesNote(echoes.filled)}`
-              );
-            }
-            const previous = resource.observedProperties;
-            resource.observedProperties = redactForState(echoes.bag, {
-              provenance: 'state-baseline',
-              secrets: publicSsmProof,
-              source: resource.properties ?? {},
-            });
-            if (echoes.leaves.length > 0) resource.observedMaskedLeaves = echoes.leaves;
-            else delete resource.observedMaskedLeaves;
-            // Not every provider leaves a sibling's member out.
-            Object.assign(
-              resource,
-              recordWithoutRedactedSiblingMembers(resource, readContext.siblings ?? {}, {
-                previous,
-                context: readContext,
-              })
-            );
-            stampCcUnsetKeysAtCapture(resource, provider, routedTo);
-            settleUnreadKeysAtCapture(
-              resource,
-              readContext.unreadKeys ?? new Set(),
-              previous && { ...resource, observedProperties: previous }
-            );
-            // Clear BOTH fields, only after a capture: a marker without its reason is re-stamped
-            // by the next deploy.
-            if (logicalId === acceptId) {
-              delete resource.observedBaselineRefused;
-              delete resource.observedBaselineRefusalReason;
-            }
-            refreshed++;
-          } catch (err) {
-            failed++;
-            // A SyntaxError message can quote a body holding plaintext: print only the class, send
-            // the text to debug.
-            if (err instanceof SyntaxError) {
-              logger.debug(
-                safeMsg`readCurrentState parse failure for ${displayIdent(logicalId)}: ${parseFailureDebugDetail(err)}`
-              );
-            }
-            const detail =
-              err instanceof SyntaxError
-                ? 'SyntaxError (its text is withheld: a parse error quotes the body it read)'
-                : describeAwsFailure(err).detail;
-            logger.warn(
-              safeMsg`  ✗ ${displayStackName(stackName)}/${displayIdent(logicalId)} ` +
-                safeMsg`(${displayIdent(resource.resourceType)}): ` +
-                safeMsg`readCurrentState failed — ${detail}`
-            );
-          }
-        })
-      );
-      await Promise.all(tasks);
-    });
+          })
+        );
+        await Promise.all(tasks);
+      })
+    );
 
     if (accept !== undefined && refreshed === 0) {
       if (unsupported > 0) {

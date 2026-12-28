@@ -170,7 +170,7 @@ export async function readCcResourceModelOutcome(
   options: {
     retryThrottles?: boolean;
     reserveMs?: number;
-    evidence?: IncompleteReadEvidence | undefined;
+    evidence?: (IncompleteReadEvidence & { logicalId: string }) | undefined;
   } = {}
 ): Promise<CcModelReadOutcome> {
   try {
@@ -208,7 +208,11 @@ export async function readCcResourceModelOutcome(
     }
     const model = withCurrentVersionMembers(resourceType, parsed as Record<string, unknown>);
     if (options.evidence !== undefined) {
-      const missing = await keysMissingFromIncompleteRead(resourceType, model, options.evidence);
+      const missing = await keysMissingFromIncompleteRead(
+        { logicalId: options.evidence.logicalId, physicalId, resourceType },
+        model,
+        options.evidence
+      );
       if (missing.length > 0) {
         return {
           failure: `GetResource returned the identifier without ${missing.join(', ')}, as it does while AWS modifies the resource`,
@@ -418,12 +422,16 @@ export async function readCurrentState(
     );
     // Without a context the caller asks only whether the resource exists, which this does answer.
     if (context !== undefined) {
-      const missing = await keysMissingFromIncompleteRead(resourceType, answer, {
-        baseline: context.previousBaseline ?? context.driftBaseline,
-        baselineFromCloudControl: context.ccApiRead,
-        properties,
-        unreadKeys: context.unreadKeys,
-      });
+      const missing = await keysMissingFromIncompleteRead(
+        { logicalId, physicalId, resourceType },
+        answer,
+        {
+          baseline: context.previousBaseline ?? context.driftBaseline,
+          baselineFromCloudControl: context.ccApiRead,
+          properties,
+          unreadKeys: context.unreadKeys,
+        }
+      );
       if (missing.length > 0) throw new IncompleteReadError(resourceType, missing);
     }
     return answer;

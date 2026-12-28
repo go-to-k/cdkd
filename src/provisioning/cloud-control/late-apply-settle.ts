@@ -579,6 +579,7 @@ export async function confirmedUpdate(
   };
   let confirmed = false;
   const evidence = {
+    logicalId: ids.logicalId,
     baseline: ids.context?.observedBeforeUpdate,
     baselineFromCloudControl: true,
     // A property the update empties proves nothing: the read after it may lack it.
@@ -592,7 +593,8 @@ export async function confirmedUpdate(
     // A property such an answer leaves out is neither removed nor refused.
     const incomplete =
       answer !== undefined &&
-      (await keysMissingFromIncompleteRead(ids.resourceType, answer, evidence)).length > 0;
+      (await keysMissingFromIncompleteRead({ ...ids, physicalId: current }, answer, evidence))
+        .length > 0;
     const read = incomplete ? undefined : answer;
     const model =
       read &&

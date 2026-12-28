@@ -27,6 +27,7 @@ vi.mock('../../../src/utils/aws-clients.ts', () => ({
 }));
 
 const mockGetState = vi.fn<() => Promise<{ state: StackState; etag: string } | null>>();
+const mockLoadJournal = vi.fn<() => Promise<unknown>>(async () => null);
 const mockSaveState = vi.fn<(s: string, r: string, state: StackState) => Promise<string>>();
 vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
@@ -35,6 +36,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
     listStacks: vi.fn(async () => [{ stackName: 'TestStack', region: 'us-east-1' }]),
     verifyBucketExists: vi.fn(async () => undefined),
     saveState: mockSaveState,
+    loadRollbackJournal: mockLoadJournal,
   })),
 }));
 vi.mock('../../../src/state/lock-manager.js', () => ({
@@ -69,7 +71,8 @@ vi.mock('../../../src/provisioning/cloud-control-provider.js', () => ({
 
 import { createDriftCommand } from '../../../src/cli/commands/drift.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
-import { IncompleteReadError } from '../../../src/types/resource.js';
+import { keysMissingFromIncompleteRead } from '../../../src/provisioning/incomplete-cc-read.js';
+import { type ReadCurrentStateContext, IncompleteReadError } from '../../../src/types/resource.js';
 
 const base = { ReplicationGroupId: 'rg-1', ReplicationGroupDescription: 'd', Port: 6379 };
 const record = (): ResourceState =>
@@ -209,5 +212,86 @@ describe('a revert of a record with an unsettled property (go-to-k/cdkd#9606)', 
       Object.setPrototypeOf(provider, Object.prototype);
     }
     expect(provider.update).toHaveBeenCalledTimes(sends);
+  });
+});
+
+describe('a baseline only the journal of an unfinished deploy holds (go-to-k/cdkd#9606)', () => {
+  const PARTIAL = { ReplicationGroupId: 'rg-1', Port: 6379 };
+  const journal = () => ({
+    segments: [
+      {
+        timestamp: 1,
+        runId: 'one',
+        operations: [
+          { logicalId: 'M', changeType: 'UPDATE', resourceType: record().resourceType, physicalId: 'rg-1', previousState: record(), properties: record().properties },
+        ],
+      },
+    ],
+  });
+  /** Reads as the Cloud Control provider does. */
+  const answers = (answer: Record<string, unknown>) =>
+    provider.readCurrentState.mockImplementation(async (...args: unknown[]) => {
+      const [physicalId, logicalId, resourceType, properties, context] = args as [string, string, string, Record<string, unknown>, ReadCurrentStateContext | undefined];
+      if (context === undefined) return answer;
+      const missing = await keysMissingFromIncompleteRead({ logicalId, physicalId, resourceType }, answer, {
+        baseline: context.driftBaseline,
+        baselineFromCloudControl: context.ccApiRead,
+        properties,
+      });
+      if (missing.length > 0) throw new IncompleteReadError(resourceType, missing);
+      return answer;
+    });
+  const without = () => {
+    const now = state();
+    delete now.state.resources['M']!.observedProperties;
+    return now;
+  };
+  beforeEach(() => {
+    mockGetState.mockReset().mockImplementation(async () => without());
+    mockLoadJournal.mockReset().mockImplementation(async () => journal());
+  });
+
+  it('is what a partial answer is held to, by drift, --accept and --revert', async () => {
+    answers(PARTIAL);
+    expect(await runDrift(['--json'])).toContain('"incompleteRead"');
+    expect(mockLoadJournal).toHaveBeenCalledTimes(1);
+    await runDrift(['--accept', '--yes']);
+    await runDrift(['--revert', '--yes']);
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(provider.update).not.toHaveBeenCalled();
+  });
+
+  it('is not looked for when the read is whole, or the record has a baseline', async () => {
+    answers(base);
+    await runDrift(['--json']);
+    mockGetState.mockReset().mockImplementation(async () => state());
+    answers(PARTIAL);
+    await runDrift(['--json']);
+    expect(mockLoadJournal).not.toHaveBeenCalled();
+  });
+
+  it('a revert settles no unsettled property from a partial answer', async () => {
+    Object.setPrototypeOf(provider, CloudControlProvider.prototype);
+    mockGetState.mockReset().mockImplementation(async () => {
+      const now = without();
+      const held = now.state.resources['M']!;
+      held.properties['SnapshotRetentionLimit'] = 1;
+      held.unsettledProperties = ['SnapshotRetentionLimit'];
+      return now;
+    });
+    let answer: Record<string, unknown> = { ...PARTIAL, SnapshotRetentionLimit: 5 };
+    provider.readCurrentState.mockImplementation(async (...args: unknown[]) =>
+      args[4] === undefined ? answer : { ...base, SnapshotRetentionLimit: 5 }
+    );
+    provider.update.mockResolvedValue({ physicalId: 'rg-1', wasReplaced: false });
+    try {
+      await runDrift(['--revert', '--yes']);
+      expect(provider.update).not.toHaveBeenCalled();
+      answer = { ...base, SnapshotRetentionLimit: 5 };
+      await runDrift(['--revert', '--yes']);
+      expect(provider.update).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.setPrototypeOf(provider, Object.prototype);
+    }
   });
 });

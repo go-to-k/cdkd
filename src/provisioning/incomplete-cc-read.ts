@@ -6,11 +6,12 @@ import { getSettledWriteOnlyPropertyPaths } from './write-only-properties.js';
 import { neverReadKeysMissingFrom } from './never-read-properties.js';
 import { TOP_LEVEL_REQUIRED } from './top-level-required.generated.js';
 import { hasOwnKey } from '../utils/own-keys.js';
+import { lastGoodBaselineOf, type ReadResource } from './last-good-baseline.js';
 
 type Bag = Readonly<Record<string, unknown>>;
 
 export interface IncompleteReadEvidence {
-  /** The baseline an earlier read recorded. */
+  /** The record's own baseline. Without one, the check asks `lastGoodBaselineOf` itself. */
   baseline?: Bag | undefined;
   /** Whether Cloud Control made that baseline: another route can return keys this one never does. */
   baselineFromCloudControl?: boolean | undefined;
@@ -45,15 +46,17 @@ function holdsLeaf(value: unknown, paths: readonly (readonly string[])[]): boole
  * `ccReadModelOmittedKeys` explains neither: such a read teaches it wrong keys.
  */
 export async function keysMissingFromIncompleteRead(
-  resourceType: string,
+  resource: ReadResource,
   model: Bag,
   evidence: IncompleteReadEvidence
 ): Promise<string[]> {
+  const { resourceType } = resource;
   const required = TOP_LEVEL_REQUIRED.get(resourceType);
   if (required === undefined || required.every((key) => (at(model, key) ?? null) !== null)) {
     return [];
   }
-  const { baseline, properties } = evidence;
+  const { properties } = evidence;
+  const { baseline, fromCloudControl } = await lastGoodBaselineOf(resource, evidence);
   const writeOnly = getSettledWriteOnlyPropertyPaths(resourceType);
   const unread = new Set([
     ...neverReadKeysMissingFrom(resourceType, model),
@@ -70,7 +73,7 @@ export async function keysMissingFromIncompleteRead(
       (at(model, key) ?? null) === null && (readable(baseline, key) || readable(properties, key))
   );
   if (missing.length === 0) return [];
-  if (evidence.baselineFromCloudControl === true) {
+  if (fromCloudControl) {
     const recorded = missing.filter(
       (key) => readable(baseline, key) && typeof at(baseline, key) !== 'object'
     );

@@ -1,3 +1,4 @@
+import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
@@ -101,7 +102,7 @@ export async function runDriftForStack(
     stackInstanceIdOf(result.state, displayStackName(stackName)),
     result.state
   );
-  return await withStackScope(namingScope, async () => {
+  const detect = async (): Promise<StackDriftReport> => {
     const outcomes: DriftOutcome[] = [];
     const unfinishedCreates: string[] = [];
     const state: StackState = result.state;
@@ -514,5 +515,12 @@ export async function runDriftForStack(
       producerRegions,
       crossStackWriters: crossStack,
     };
-  });
+  };
+  return await withStackScope(namingScope, () =>
+    withJournaledBaselines(
+      result.state,
+      () => stateBackend.loadRollbackJournal(stackName, region),
+      detect
+    )
+  );
 }

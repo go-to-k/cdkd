@@ -1,0 +1,82 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vite-plus/test';
+
+/**
+ * go-to-k/cdkd#9606: whether a Cloud Control read is complete is judged by the last good baseline,
+ * which after an unfinished deploy only the journal holds. The check looks it up itself, in the
+ * scope its command installs, so each caller must run in one.
+ */
+
+const root = join(import.meta.dirname, '../../../src');
+const files = readdirSync(root, { recursive: true, encoding: 'utf8' })
+  .filter((file) => file.endsWith('.ts') && !file.startsWith('provisioning/providers/'))
+  .map((file) => ({ file, text: readFileSync(join(root, file), 'utf8') }));
+const matching = (pattern: RegExp): string[] =>
+  files.filter(({ text }) => pattern.test(text)).map(({ file }) => file).sort();
+
+const DEPLOY = 'deployment/deploy-engine/deploy-run.ts';
+const ROLLBACK = 'deployment/rollback-executor.ts';
+const DRIFT = 'cli/commands/drift/detect.ts';
+const REVERT = 'cli/commands/drift/revert.ts';
+const REFRESH = 'cli/commands/state/refresh-observed-stack.ts';
+const IMPORT = 'cli/commands/import/observed-capture.ts';
+const EVERY = [DEPLOY, ROLLBACK, DRIFT, REVERT, REFRESH, IMPORT];
+
+/** Each file that judges a read, and the scopes it runs in. */
+const JUDGES: Record<string, readonly string[]> = {
+  'deployment/complete-live-read.ts': EVERY,
+  'deployment/deploy-engine/masking.ts': [DEPLOY],
+  'deployment/deploy-engine/observed-capture.ts': [DEPLOY],
+  'deployment/rollback-executor/replay-cc-removal-keep.ts': [ROLLBACK],
+  'deployment/rollback-executor/replay-earlier-values.ts': [ROLLBACK],
+  'deployment/rollback-executor/replay-noecho.ts': [ROLLBACK],
+  'deployment/unsettled-convergence.ts': [DEPLOY, ROLLBACK, REVERT],
+  'provisioning/cloud-control/late-apply-settle.ts': [DEPLOY, ROLLBACK, REVERT],
+  'provisioning/cloud-control/read.ts': EVERY,
+  'provisioning/incomplete-cc-read.ts': EVERY,
+};
+
+/** Each other file that reads a resource: the read judges itself, or proves existence alone. */
+const READERS: Record<string, readonly string[] | 'existence'> = {
+  [DRIFT]: [DRIFT],
+  [IMPORT]: [IMPORT],
+  [REFRESH]: [REFRESH],
+  'deployment/deploy-engine/deploy-flow/destroy-unsettled.ts': 'existence',
+  'deployment/held-copy-gone.ts': 'existence',
+  // Never of a record Cloud Control made.
+  'deployment/read-only-attribute-healer.ts': 'existence',
+  'deployment/rollback-executor/replaced-survivor.ts': 'existence',
+  'deployment/rollback-executor/replay-lost-resolvers.ts': 'existence',
+  'deployment/rollback-executor/replay-observed-refresh.ts': [ROLLBACK],
+  'provisioning/cloud-control-provider.ts': EVERY,
+};
+
+describe('the baseline a Cloud Control read is held to', () => {
+  it('lists every file that judges a read', () => {
+    expect(
+      matching(/\b(?:keysMissingFromIncompleteRead|refuseIncompleteRead|completeLiveRead)(?:<T>)?\(/)
+    ).toEqual(Object.keys(JUDGES).sort());
+  });
+
+  it('lists every file that reads a resource', () => {
+    const readers = matching(/\breadCurrentState!?(?:\?\.)?\(/).filter((file) => !(file in JUDGES));
+    expect(readers).toEqual(Object.keys(READERS).sort());
+  });
+
+  it('is looked up by the check alone', () => {
+    expect(matching(/\blastGoodBaselineOf\(/)).toEqual([
+      'provisioning/incomplete-cc-read.ts',
+      'provisioning/last-good-baseline.ts',
+    ]);
+    expect(matching(/new IncompleteReadError\(/).filter((file) => !(file in JUDGES))).toEqual([]);
+  });
+
+  it('has a scope in every command that reads', () => {
+    const scoped = new Set(matching(/\bwith(?:Earlier|Journaled|Replayed)Baselines\(/));
+    const needed = [...Object.values(JUDGES), ...Object.values(READERS)].flatMap((scopes) =>
+      scopes === 'existence' ? [] : [...scopes]
+    );
+    expect([...new Set(needed)].filter((file) => !scoped.has(file))).toEqual([]);
+  });
+});

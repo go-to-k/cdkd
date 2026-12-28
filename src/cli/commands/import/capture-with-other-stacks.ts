@@ -56,6 +56,7 @@ export async function captureOptionsFor(
   const refused = new Set<string>();
   return {
     siblings: others.siblings,
+    loadJournal: () => stateBackend.loadRollbackJournal(stackName, region),
     refused,
     refuses: (logicalId, readback) => {
       const record = state.resources[logicalId]!;

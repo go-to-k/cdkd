@@ -1,3 +1,5 @@
+import { keysMissingFromIncompleteRead } from '../../../src/provisioning/incomplete-cc-read.js';
+import { IncompleteReadError, type ReadCurrentStateContext } from '../../../src/types/resource.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vite-plus/test';
 import type { ResourceState, StackState } from '../../../src/types/state.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
@@ -55,6 +57,7 @@ vi.mock('../../../src/utils/aws-clients.ts', () => ({
   getAwsClients: vi.fn(),
 }));
 
+const mockLoadJournal = vi.fn<() => Promise<unknown>>(async () => null);
 const mockGetState =
   vi.fn<
     (
@@ -79,6 +82,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
     getState: mockGetState,
+    loadRollbackJournal: mockLoadJournal,
     listStacks: mockListStacks,
     verifyBucketExists: mockVerifyBucketExists,
     saveState: mockSaveState,
@@ -292,6 +296,49 @@ describe('cdkd state refresh-observed', () => {
     mockRegistryGetProvider.mockReturnValue({ readCurrentState: vi.fn(async () => live) });
     await runRefresh(['TestStack']);
     expect(mockSaveState.mock.calls[0]?.[2].resources['Cache']?.observedProperties).toEqual(live);
+  });
+
+  it.each([
+    ['a partial answer', { ReplicationGroupId: 'rg', Port: 6379 }],
+    ['a whole answer', { ReplicationGroupId: 'rg', ReplicationGroupDescription: 'd', Port: 6379 }],
+  ])('holds %s to the baseline only the journal of an unfinished deploy has (go-to-k/cdkd#9606)', async (name, answer) => {
+    const whole = { ReplicationGroupId: 'rg', ReplicationGroupDescription: 'd', Port: 6379 };
+    const bare: ResourceState = {
+      ...makeResource({
+        physicalId: 'rg',
+        resourceType: 'AWS::ElastiCache::ReplicationGroup',
+        properties: { ReplicationGroupDescription: 'd', Port: 6379 },
+      }),
+      provisionedBy: 'cc-api',
+    };
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(makeState({ Cache: bare }));
+    mockLoadJournal.mockReset().mockResolvedValue({
+      segments: [
+        {
+          timestamp: 0,
+          operations: [
+            { logicalId: 'Cache', changeType: 'UPDATE', resourceType: bare.resourceType, physicalId: 'rg', previousState: { ...bare, observedProperties: whole }, properties: bare.properties },
+          ],
+        },
+      ],
+    });
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async (physicalId: string, logicalId: string, resourceType: string, properties: Record<string, unknown>, context: ReadCurrentStateContext) => {
+        const missing = await keysMissingFromIncompleteRead({ logicalId, physicalId, resourceType }, answer, {
+          baseline: context.driftBaseline,
+          baselineFromCloudControl: context.ccApiRead,
+          properties,
+        });
+        if (missing.length > 0) throw new IncompleteReadError(resourceType, missing);
+        return answer;
+      },
+    });
+    const partial = name === 'a partial answer';
+    await runRefresh(['TestStack']).catch(() => undefined);
+    expect(mockLoadJournal).toHaveBeenCalledTimes(partial ? 1 : 0);
+    const saved = mockSaveState.mock.calls[0]?.[2].resources['Cache']?.observedProperties;
+    expect(saved).toEqual(partial ? undefined : answer);
   });
 
   it('refuses when the lock is held (acquireLock resolves false)', async () => {
