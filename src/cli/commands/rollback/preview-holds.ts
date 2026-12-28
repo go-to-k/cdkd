@@ -21,6 +21,10 @@ import {
 } from '../../../deployment/rollback-executor/unrestored-replacements.js';
 import { listedCopyReaders } from '../../../deployment/rollback-executor/listed-copy-readers.js';
 import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
+import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
+
+/** Rows the run lists only once a live read proves the kept copy's identity. */
+const UNPROVEN_ROWS = new WeakSet<SupersededResourceRecord>();
 import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
 import type { RollbackPlanItem } from '../../../deployment/rollback-executor.js';
 
@@ -69,10 +73,13 @@ export function predictHolds(args: {
   const readersOf = (op: CompletedOperation): NewCopyReaders | 'runtime' => {
     const listedReaders = listedCopyReaders(op.logicalId, listed, view, restored);
     const rows = listed.filter((row) => listedReaders.includes(row.logicalId));
-    // A copy a moved-id cleanup deletes during the run reads the new copy only until then.
+    // A copy a moved-id cleanup deletes during the run reads the new copy only until then; one
+    // a reversal keeps is listed only once AWS proves its identity.
     if (
-      rows.some((row) =>
-        cleaned.some(([id, pid]) => row.logicalId === id && row.state.physicalId === pid)
+      rows.some(
+        (row) =>
+          UNPROVEN_ROWS.has(row) ||
+          cleaned.some(([id, pid]) => row.logicalId === id && row.state.physicalId === pid)
       )
     ) {
       return 'runtime';
@@ -152,7 +159,10 @@ export function predictHolds(args: {
     }
     if (hold !== undefined) out.set(item, hold);
     if (hold === 'kept-listed' && current !== undefined) {
-      listed.push({ logicalId: op.logicalId, supersededAt: 0, state: current });
+      const row = { logicalId: op.logicalId, supersededAt: 0, state: current };
+      // replaced-survivor.ts `keptCopyIdentity`: such a copy is listed only if AWS answers.
+      if (SURVIVOR_LIVE_READ_TYPES[current.resourceType] !== undefined) UNPROVEN_ROWS.add(row);
+      listed.push(row);
     }
     if (isReplacementOp(op)) {
       if (hold === 'runtime') runtimeIds.add(op.logicalId);

@@ -163,7 +163,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
               segment.runId,
               options.skipFinalSnapshot === true,
               childViews,
-              childMoves
+              childMoves,
+              undecided
             )) {
               logger.info(line);
             }
@@ -198,7 +199,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       view: planStateView,
       listed: listedRows,
       journalOps,
-      failedOps: failedToReplay,
+      // The run's delete-first guard reads every failed op, replayed or not.
+      failedOps: segment.failedOperations ?? [],
       orphanLogicalIds,
       orphanedReaders,
       nested: false,
@@ -220,7 +222,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           segment.runId,
           options.skipFinalSnapshot === true,
           childViews,
-          childMoves
+          childMoves,
+          undecided
         )) {
           logger.info(line);
         }
@@ -322,6 +325,9 @@ function markPlannedLeft(
   takeLeftCopies(moves, segment, view);
 }
 
+/** The children whose plan met a row decided at run time. */
+const CHILD_UNDECIDED = new WeakSet<RevisionMoves>();
+
 /** By child, the listed copies as its revert grows them across parent segments. */
 const CHILD_LISTED = new WeakMap<RevisionMoves, SupersededResourceRecord[]>();
 
@@ -354,7 +360,9 @@ export async function previewNestedChildRevert(
   skipFinalSnapshot: boolean,
   /** Each child's previewed records and moves, carried across parent segments as its revert does. */
   childViews: Map<string, Record<string, ResourceState>> = new Map(),
-  childMoves: Map<string, RevisionMoves> = new Map()
+  childMoves: Map<string, RevisionMoves> = new Map(),
+  /** A newer row of the plan is decided at run time: no refusal hides what follows. */
+  parentUndecided = false
 ): Promise<string[]> {
   const plain = isPasteableIdent(childStackName);
   const shown = plain
@@ -409,10 +417,14 @@ export async function previewNestedChildRevert(
         orphanLogicalIds: new Set(),
         moves: revisionMoves,
       });
+      const undecided = parentUndecided || CHILD_UNDECIDED.has(revisionMoves);
       if (newerHit !== undefined) {
         const refusal = newerReaderRefusal(newerHit, childStackName, true).message;
-        lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
-        break;
+        if (!undecided) {
+          lines.push(safeMsg`    REFUSED: ${asIsMessage(refusal)}`);
+          break;
+        }
+        lines.push(safeMsg`    May be REFUSED at run time: ${asIsMessage(refusal)}`);
       }
       const failedPlan = planFailedOps(failed.replay.get(segments[s]!) ?? [], view, revisionMoves);
       for (const item of failedPlan) {
@@ -430,7 +442,8 @@ export async function previewNestedChildRevert(
               runId,
               skipFinalSnapshot,
               childViews,
-              childMoves
+              childMoves,
+              undecided
             )
           ).map((line) => `    ${line}`)
         );
@@ -448,10 +461,11 @@ export async function previewNestedChildRevert(
         view,
         listed: childListed(childState.state.supersededResources, revisionMoves),
         journalOps: segments.flatMap((segment) => segment.operations),
-        failedOps: failed.replay.get(segments[s]!) ?? [],
+        failedOps: segments[s]!.failedOperations ?? [],
         orphanLogicalIds: new Set(),
         nested: true,
       });
+      if ([...held.values()].includes('runtime')) CHILD_UNDECIDED.add(revisionMoves);
       for (const item of childPlan) {
         const hold = held.get(item);
         lines.push(

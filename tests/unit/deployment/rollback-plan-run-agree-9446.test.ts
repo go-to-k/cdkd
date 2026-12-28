@@ -4,7 +4,10 @@
  * real plan over one segment and compares what each deletes.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
-import { printRollbackPlanSegments } from '../../../src/cli/commands/rollback/preview.js';
+import {
+  previewNestedChildRevert,
+  printRollbackPlanSegments,
+} from '../../../src/cli/commands/rollback/preview.js';
 import {
   replayRollback,
   type CompletedOperation,
@@ -237,6 +240,72 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(shown).not.toMatch(/^ +REFUSED:/m);
     expect(shown).toMatch(/May be REFUSED at run time/);
     expect(planDeletes(shown, 'T')).toBe(true);
+  });
+
+  it("a nested child's plan never hides an older delete behind a refusal after a row decided at run time", async () => {
+    const newer = [
+      op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' }),
+      op('D', 'UPDATE', 'd', { previousState: record('d', ['R'], 'old') }),
+    ];
+    const older = [op('R', 'CREATE', 'r0'), op('D', 'CREATE', 'd'), op('T', 'CREATE', 't')];
+    const segments = [older, newer].map((operations, i) => ({
+      timestamp: i + 1,
+      runId: 'r1',
+      reason: 'nested-pending-parent',
+      initialDeploy: false,
+      operations,
+    }));
+    const shown = (
+      await previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: { version: 10, stackName: 'P~C', region: 'us-east-1', outputs: {}, lastModified: 0, resources: { R: record('r'), D: record('d', ['R']), T: record('t') }, supersededResources: [listedRow('Q', record('q-old', ['R']))] },
+          })),
+          loadRollbackJournal: vi.fn().mockResolvedValue({ segments }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      )
+    ).join('\n');
+    expect(shown).toMatch(/decided at run time/);
+    expect(shown).not.toMatch(/^ +REFUSED:/m);
+    expect(planDeletes(shown, 'T')).toBe(true);
+  });
+
+  it('a kept copy the run lists only after an AWS identity read holds nothing in the plan', async () => {
+    const B = 'AWS::S3::Bucket';
+    const newer = [{ ...op('R', 'UPDATE', 'r', { previousState: { ...record('r0', [], 'old'), resourceType: B }, wasReplaced: true }), resourceType: B } as CompletedOperation];
+    const older = [op('A', 'CREATE', 'a')];
+    const state = { R: { ...record('r', ['A']), resourceType: B }, A: record('a') };
+    const shown = await plan([older, newer], state, [listedRow('Q', record('q-old', ['R']))]);
+    expect(shown).toMatch(/keep new listed/);
+    expect(shown).toMatch(/decided at run time[^\n]*delete +A\b/);
+  });
+
+  it("a failed op not replayed still blocks the reversal's delete-first, as in the run", async () => {
+    const failedX = { logicalId: 'X', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', replacedResourceDeleted: true, replacedPhysicalId: 'x-old', attemptedProperties: {} };
+    const ops = [
+      op('R', 'UPDATE', 'r', { previousState: { ...record('r0', [], 'old'), properties: { TopicName: 'r0', Tag: 'old', Target: 'x-old' } }, wasReplaced: true, oldDeletedBeforeCreate: true }),
+    ];
+    const info: string[] = [];
+    await printRollbackPlanSegments({
+      journal: { journalVersion: 1, stackName: 'S', region: 'us-east-1', segments: [{ timestamp: 1, operations: ops, failedOperations: [failedX], reason: 'no-rollback-failure', initialDeploy: false }] },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: {},
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { R: record('r') },
+      listedCopies: [listedRow('Q', record('q-old', ['R']))],
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: { stateBackend: {} },
+      stackName: 'S',
+      orphanLogicalIds: new Set(),
+    } as never);
+    // Blocked, the reversal goes create-first and keeps its new copy listed.
+    expect(info.join('\n')).toMatch(/keep new listed/);
+    expect(info.join('\n')).not.toMatch(/keep +R\b/);
   });
 
   it('with no reader both reverse and delete the new copy', async () => {
