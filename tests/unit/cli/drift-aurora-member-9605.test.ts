@@ -802,7 +802,7 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
 
   describe('AutoMinorVersionUpgrade, which a member writes on its cluster too', () => {
     const KEY = 'AutoMinorVersionUpgrade';
-    const MOVED = /! TestStack\/Cluster \(AWS::RDS::DBCluster\): now differs from cdkd state at AutoMinorVersionUpgrade.* Writer was reverted/;
+    const MOVED = /! TestStack\/Cluster \(AWS::RDS::DBCluster\): now differs from cdkd state at AutoMinorVersionUpgrade.* cdkd reverted Writer\./;
     const setUp = (clusterRecorded: boolean | undefined, liveCluster: boolean): void => {
       record();
       const observed = state.resources['Cluster']!.observedProperties as Bag;
@@ -824,6 +824,31 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
       expect(live.instance[KEY]).toBe(true);
       expect(MOVED.test(lines)).toBe(moved);
       expect(lines).not.toContain('not applied by AWS');
+    });
+
+    it.each([
+      ['was reverted', 'BackupRetentionPeriod', 5],
+      ['was refused', 'MonitoringInterval', 60],
+    ])('names the moved cluster whose other drifted key %s', async (_name, key, edited) => {
+      setUp(false, false);
+      const observed = state.resources['Cluster']!.observedProperties as Bag;
+      observed[key] ??= 0;
+      live.cluster[key] = observed[key];
+      live.instance[key] ??= observed[key];
+      live.cluster[key] = edited;
+      expect(await drifted()).toEqual([`Cluster.${key}`, `Writer.${KEY}`]);
+      const lines = await revert();
+      expect(lines).toMatch(MOVED);
+      expect(lines).not.toContain('please report it');
+    });
+
+    it('names a cluster two members moved once, with both', async () => {
+      setUp(false, false);
+      state.resources['Reader'] = structuredClone(state.resources['Writer']!);
+      const rows = (await revert()).split('\n').filter((line) => line.includes('now differs from cdkd state'));
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toContain('cdkd reverted Reader, Writer.');
+      expect(logged.lines.join('\n')).toContain('1 differ where nothing drifted before');
     });
 
     it('restores a cluster that drifted with it', async () => {

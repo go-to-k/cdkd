@@ -22,8 +22,10 @@ export interface RevertedResource {
   /** The sent bag holds resolved secrets: compare it, never print it. */
   differsFromSent: (live: Record<string, unknown>) => readonly string[];
   withheld?: ReadonlyArray<{ path: string; reason: string }>;
-  /** Not reverted itself: the revert of `logicalId` can move this one's `key`. */
-  movedBy?: { logicalId: string; key: string };
+  /** This revert can move `key` of another resource of the stack too. */
+  moves?: { logicalId: string; key: string };
+  /** The reverts of `logicalIds` can move this one's `key`. */
+  movedBy?: { logicalIds: readonly string[]; key: string };
 }
 
 /**
@@ -135,6 +137,8 @@ export async function verifyRevertedStack(
   delays: readonly number[] = REVERT_VERIFY_RETRY_DELAYS_MS,
   sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))
 ): Promise<RevertVerifyResult> {
+  const movedOnly = (r: RevertedResource): boolean =>
+    r.movedBy !== undefined && r.paths.length === 0;
   let pending = [...reverted];
   let stillDiffering = new Map<RevertedResource, string[]>();
   let unverified = 0;
@@ -146,9 +150,9 @@ export async function verifyRevertedStack(
     if (withheld.length === 0) {
       unverified++;
       logger.warn(
-        r.movedBy === undefined
-          ? safeMsg`  ? ${row}: reverted, but cdkd could not verify it: ${why}.`
-          : safeMsg`  ? ${row}: cdkd could not check whether the revert of ${r.movedBy.logicalId} changed it: ${why}.`
+        movedOnly(r)
+          ? safeMsg`  ? ${row}: cdkd could not check whether the revert of ${r.movedBy!.logicalIds.join(', ')} changed it: ${why}.`
+          : safeMsg`  ? ${row}: reverted, but cdkd could not verify it: ${why}.`
       );
       return;
     }
@@ -157,7 +161,7 @@ export async function verifyRevertedStack(
       safeMsg`  ✗ ${row}: not reverted at ${withheld.map((w) => reportPath(w.path)).join(', ')} — cdkd withheld it: ${reasonsOf(withheld)} cdkd could not verify the rest: ${why}.`
     );
   };
-  const introducedPaths = new Map<RevertedResource, string[]>();
+  const introducedPaths = new Map<RevertedResource, Array<{ path: string; moved: boolean }>>();
   for (let attempt = 0; attempt <= delays.length && pending.length > 0; attempt++) {
     if (attempt > 0) await sleep(delays[attempt - 1]!);
     const level = logger.getLevel();
@@ -199,11 +203,14 @@ export async function verifyRevertedStack(
           : outcome.changes
               .map((c) => c.path)
               .filter((p) => !before.some((target) => overlaps(p, target)))
-              .filter((p) => r.movedBy === undefined || overlaps(p, r.movedBy.key));
+              .filter((p) => !movedOnly(r) || overlaps(p, r.movedBy!.key));
       if (introduced.length > 0) {
         introducedPaths.set(
           r,
-          introduced.map((p) => reportPath(displayDriftPath(outcome, p)))
+          introduced.map((p) => ({
+            path: reportPath(displayDriftPath(outcome, p)),
+            moved: r.movedBy !== undefined && overlaps(p, r.movedBy.key),
+          }))
         );
       } else {
         introducedPaths.delete(r);
@@ -258,13 +265,17 @@ export async function verifyRevertedStack(
       safeMsg`  ✗ ${stackName}/${r.logicalId} (${r.resourceType}): not applied by AWS — AWS accepted the update without applying the reverted value; a re-read still differs from cdkd state at ${paths}.${alsoWithheld}`
     );
   }
-  for (const [r, paths] of introducedPaths) {
-    if (r.movedBy !== undefined) {
+  for (const [r, introduced] of introducedPaths) {
+    const pathsOf = (moved: boolean): string[] =>
+      introduced.filter((i) => i.moved === moved).map((i) => i.path);
+    const movedPaths = pathsOf(true);
+    if (movedPaths.length > 0) {
       logger.warn(
-        safeMsg`  ! ${stackName}/${r.logicalId} (${r.resourceType}): now differs from cdkd state at ${paths.join(', ')}, because AWS sets it from its members and ${r.movedBy.logicalId} was reverted. Give both the same value in the template and deploy.`
+        safeMsg`  ! ${stackName}/${r.logicalId} (${r.resourceType}): now differs from cdkd state at ${movedPaths.join(', ')}, because AWS sets it from its members and cdkd reverted ${r.movedBy!.logicalIds.join(', ')}. Give them the same value in the template and deploy.`
       );
-      continue;
     }
+    const paths = pathsOf(false);
+    if (paths.length === 0) continue;
     logger.warn(
       safeMsg`  ! ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but a re-read now differs from cdkd state at ${paths.join(', ')}, which did not drift before the revert. Unless it was changed outside cdkd meanwhile, the revert sent a value there that AWS stores differently (re-running --revert sends it again); please report it.`
     );

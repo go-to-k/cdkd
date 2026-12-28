@@ -459,6 +459,7 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       ...(args.nestedWithheld ?? []),
       ...keptForSiblings,
     ];
+    const cluster = clusterWrittenThrough(outcome, outcome.awsProperties, report.state.resources);
     tally.reverted.push({
       stackName: report.stackName,
       region: report.region,
@@ -490,24 +491,8 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
         ),
         ...keptForSiblings.map((kept) => kept.path),
       ],
+      ...(cluster && { moves: cluster }),
     });
-    const cluster = clusterWrittenThrough(outcome, outcome.awsProperties, report.state.resources);
-    // A cluster that already drifted there, or was not compared, has a row of its own.
-    if (
-      cluster !== undefined &&
-      report.outcomes.some((o) => o.logicalId === cluster.logicalId && o.kind === 'clean')
-    ) {
-      tally.reverted.push({
-        stackName: report.stackName,
-        region: report.region,
-        logicalId: cluster.logicalId,
-        resourceType: 'AWS::RDS::DBCluster',
-        paths: [],
-        driftedBefore: [],
-        differsFromSent: () => [],
-        movedBy: { logicalId: outcome.logicalId, key: cluster.key },
-      });
-    }
     recordReturnedIdentity(args, updateResult, 'reverted');
   } catch (err) {
     const kept = owedByFailure.keptOn(stateResource);
