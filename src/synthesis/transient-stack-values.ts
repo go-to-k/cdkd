@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { MacroExpansionError } from '../utils/error-handler.js';
 import { displayIdent } from '../utils/display-safe.js';
+import { defineOwnKey } from '../utils/own-keys.js';
 import { boundParameterText } from '../utils/parameter-types.js';
 import { MIN_NEEDLE_LENGTH } from '../deployment/secret-redaction/rules.js';
 
@@ -82,7 +83,7 @@ function split(text: string, matchers: readonly Matcher[]): Piece[] {
 
 function restoreString(text: string, matchers: readonly Matcher[]): unknown {
   const pieces = split(text, matchers);
-  if (pieces.length === 1 && typeof pieces[0] === 'string') return text;
+  if (pieces.every((p) => typeof p === 'string')) return text;
   if (pieces.length === 1) return { Ref: (pieces[0] as { ref: string }).ref };
   return {
     'Fn::Join': ['', pieces.map((p) => (typeof p === 'string' ? p : { Ref: p.ref }))],
@@ -169,7 +170,7 @@ function walk(node: unknown, matchers: readonly Matcher[], path: string): unknow
           `or a map key).`
       );
     }
-    out[key] = walk(record[key], matchers, `${path}.${key}`);
+    defineOwnKey(out, key, walk(record[key], matchers, `${path}.${key}`));
   }
   return out;
 }
@@ -195,7 +196,7 @@ export function restoreTransientValues<T>(
   const record = template as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) {
-    out[key] = key === 'Parameters' ? value : walk(value, matchers, key);
+    defineOwnKey(out, key, key === 'Parameters' ? value : walk(value, matchers, key));
   }
   for (const [key, value] of Object.entries(out)) {
     if (key === 'Parameters') continue;
