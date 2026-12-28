@@ -544,6 +544,9 @@ gates:
       - "src/deployment/deploy-engine/execute/unsettled-child.ts"
       - "src/deployment/unfinished-nested-children.ts"
       - "src/deployment/nested-child-failed-ops.ts"
+      # nested-tags-revert/CdkdNestedTagsRevert.tla (#9538).
+      - "src/deployment/nested-stack-tags.ts"
+      - "src/deployment/nested-pending-snapshot.ts"
       # unsent-update/CdkdUnsentUpdate.tla (#9195).
       - "src/deployment/deploy-engine/replacement/run-state.ts"
       # create-over-leftover/CdkdCreateOverLeftover.tla (#8968).

@@ -244,15 +244,6 @@ const CHECKS: Record<Driver, (c: Case) => Promise<void>> = {
   'cdkd rollback': (c) => rolledBack(c, false),
 };
 
-/**
- * Cells whose rollback does not yet agree with the child: what the next deploy sends instead of
- * the input's `sent`. A cell its issue's fix corrects fails until it is removed here.
- */
-const OPEN: Record<string, { issue: number; sent: string[] }> = {
-  'grandchild|the stack tags changed|automatic rollback': { issue: 9538, sent: [] },
-  'grandchild|the stack tags changed|cdkd rollback': { issue: 9538, sent: [] },
-};
-
 describe.each(Object.keys(DEPTHS))('a nested stack as a %s', (depth) => {
   describe.each(Object.keys(INPUTS))('%s', (name) => {
     it.each(DRIVERS)('%s', async (driver) => {
@@ -263,7 +254,7 @@ describe.each(Object.keys(DEPTHS))('a nested stack as a %s', (depth) => {
 
 /** A deploy fails after the child ran; the rollback puts the child back and leaves its work. */
 async function rolledBack(c: Case, automatic: boolean): Promise<void> {
-  const { w, template, stack, input, below, depth, name, driver } = c;
+  const { w, template, stack, input, below } = c;
   const before = structuredClone({ record: w.states.get(stack)!.resources, live: w.live.get('T') });
   const ids = physicalIds(w);
   w.failing.add('Boom');
@@ -296,8 +287,7 @@ async function rolledBack(c: Case, automatic: boolean): Promise<void> {
   expect(ids.deleted).toEqual(ids.created);
   if (!automatic) expect([...w.journals.keys()]).toEqual([]);
   expect(await deploy(w, template)).toBeUndefined();
-  const open = OPEN[`${depth}|${name}|${driver}`];
-  expect(sentIds(w), open && `#${open.issue}`).toEqual(open?.sent ?? input.sent);
+  expect(sentIds(w)).toEqual(input.sent);
 }
 
 /** The physical ids a deploy or rollback creates and deletes below the root, from now on. */

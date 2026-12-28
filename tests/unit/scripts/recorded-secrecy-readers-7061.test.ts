@@ -926,6 +926,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
     count: 1,
     why: "go-to-k/cdkd#9340: a masked record cannot show whether a secret moved; the verdict never holds the value",
   },
+  "src/deployment/deploy-engine/attribute-healer.ts#withoutUnredactableEchoes#valueMentionsDynamicReference(properties[property])": {
+    count: 1,
+    why: "go-to-k/cdkd#9527: a hit leaves the same-named attribute out of the saved record; it never unmasks or prints a value",
+  },
+  "src/deployment/deploy-engine/engine-deps.ts#rebaseline#carriesSecretMask(properties[name])": {
+    count: 1,
+    why: "go-to-k/cdkd#9527: a hit only marks the same-named attribute NoEcho; a value it misses is still searched for by the resource's own secrets",
+  },
   "src/deployment/deploy-engine/observed-capture-unapplied.ts#comparableRecordedValue#valueMentionsDynamicReference(value)": {
     count: 1,
     why: "go-to-k/cdkd#8610: a hit EXCLUDES the key from the unapplied-write comparison (the capture names nothing, drift adds no change), so the key keeps its pre-#8610 treatment; it never unmasks or prints a value",

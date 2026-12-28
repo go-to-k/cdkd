@@ -282,6 +282,8 @@ export async function reduceRollbackJournalToFailedOperations(
     };
     delete reduced.previousOutputs;
     delete reduced.previousCrossStackReads;
+    delete reduced.previousNestedStackTags;
+    delete reduced.previousConditionVerdicts;
     addSupersededIds(
       reduced,
       [...carried].filter((id) => !keptIds.has(id) || segment.supersededLogicalIds?.includes(id))

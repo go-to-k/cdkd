@@ -34,7 +34,7 @@ import { isThrottlingError } from '../../deployment/retryable-errors.js';
 import { InterruptedWaitError, startInterruptWatch } from '../interrupt-watch.js';
 import { recordDetectedCcInstanceVolumes } from '../providers/ec2/instance-volume-identity.js';
 import { overlayLiveDeleteOnTermination } from './ec2-instance-read.js';
-import { deadlineSleep } from '../../deployment/resource-deadline.js';
+import { deadlineSleep, enclosingDeadlineRemainingMs } from '../../deployment/resource-deadline.js';
 import { withCurrentVersionMembers } from './versioned-read-members.js';
 
 /** Never log the model body at warn: it can hold resolved secrets. Key names only. */
@@ -98,10 +98,21 @@ export async function mergeSparseModelReadback(
   if (!this.isSparseAttributeMap(attributes, physicalId)) {
     return attributes;
   }
-  const model = await this.readCcResourceModel(resourceType, physicalId, log);
-  if (!model) {
+  // The record keeps what this read returns, so a throttle must not leave it without attributes.
+  // The write already succeeded: an interrupt ends the retries, never the write's result.
+  const outcome = await readCcResourceModelOutcome
+    .call(this, resourceType, physicalId, log, {
+      retryThrottles: true,
+      reserveMs: AFTER_WRITE_RETRY_RESERVE_MS,
+    })
+    .catch((error: unknown) => {
+      if (error instanceof InterruptedWaitError) return undefined;
+      throw error;
+    });
+  if (outcome === undefined || !('model' in outcome)) {
     return attributes;
   }
+  const { model } = outcome;
   log.debug(
     `Merged CC GetResource read-back over sparse ${resourceType} attributes for ${physicalId}`
   );
@@ -139,6 +150,12 @@ export type CcModelReadOutcome =
 
 const MODEL_READ_MAX_THROTTLE_RETRIES = 4;
 
+/**
+ * Above the longest single backoff (8 s): a resource deadline that expires inside one would drop
+ * the id of a resource that was just created.
+ */
+const AFTER_WRITE_RETRY_RESERVE_MS = 15_000;
+
 export const ccModelReadRetryDelays: { sleep?: (ms: number) => Promise<void> } = {};
 
 export async function readCcResourceModelOutcome(
@@ -146,18 +163,22 @@ export async function readCcResourceModelOutcome(
   resourceType: string,
   physicalId: string,
   log: IdLogSink = this.logger,
-  options: { retryThrottles?: boolean } = {}
+  options: { retryThrottles?: boolean; reserveMs?: number } = {}
 ): Promise<CcModelReadOutcome> {
   try {
-    const send = (): Promise<GetResourceCommandOutput> =>
-      this.cloudControlClient.send(
-        new GetResourceCommand({
-          TypeName: resourceType,
-          Identifier: physicalId,
-        })
-      );
+    const send = (abortSignal?: AbortSignal): Promise<GetResourceCommandOutput> => {
+      const command = new GetResourceCommand({
+        TypeName: resourceType,
+        Identifier: physicalId,
+      });
+      return abortSignal === undefined
+        ? this.cloudControlClient.send(command)
+        : this.cloudControlClient.send(command, { abortSignal });
+    };
     const response =
-      options.retryThrottles === true ? await sendRetryingThrottles(send) : await send();
+      options.retryThrottles === true
+        ? await sendRetryingThrottles(send, options.reserveMs)
+        : await send();
     const raw = response.ResourceDescription?.Properties;
     if (typeof raw !== 'string' || raw.length === 0) {
       return { failure: 'GetResource returned no model', transient: false };
@@ -192,13 +213,34 @@ export async function readCcResourceModelOutcome(
   }
 }
 
-async function sendRetryingThrottles<T>(send: () => Promise<T>): Promise<T> {
+async function sendRetryingThrottles<T>(
+  send: (abortSignal?: AbortSignal) => Promise<T>,
+  reserveMs = 0
+): Promise<T> {
   const watch = startInterruptWatch('Cloud Control GetResource');
+  let throttled: unknown;
+  const sendWithinReserve = async (): Promise<T> => {
+    const retrying = throttled !== undefined;
+    if (retrying && watch.isInterrupted()) throw watch.onInterrupted();
+    // The backoff itself may have used up the reserve.
+    const remainingMs = enclosingDeadlineRemainingMs();
+    if (retrying && remainingMs <= reserveMs) throw throttled;
+    try {
+      // A retry that stalls must end before the deadline does.
+      return retrying && reserveMs > 0 && Number.isFinite(remainingMs)
+        ? await send(AbortSignal.timeout(remainingMs - reserveMs / 2))
+        : await send();
+    } catch (error) {
+      throttled = error;
+      throw error;
+    }
+  };
   try {
-    return await withRetry(send, 'GetResource', {
+    return await withRetry(sendWithinReserve, 'GetResource', {
       stopAtResourceDeadline: true,
       maxRetries: MODEL_READ_MAX_THROTTLE_RETRIES,
-      isRetryable: (_message, error) => isThrottlingError(error),
+      isRetryable: (_message, error) =>
+        isThrottlingError(error) && enclosingDeadlineRemainingMs() > reserveMs,
       isInterrupted: watch.isInterrupted,
       onInterrupted: watch.onInterrupted,
       ...(ccModelReadRetryDelays.sleep !== undefined && { sleep: ccModelReadRetryDelays.sleep }),

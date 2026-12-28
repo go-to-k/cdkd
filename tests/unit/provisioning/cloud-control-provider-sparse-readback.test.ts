@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vite-plus/test';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vite-plus/test';
 
 const mockCloudControlSend = vi.fn();
 const mockCloudControlConfigRegion = vi.fn();
@@ -40,6 +40,12 @@ vi.mock('../../../src/utils/logger.js', () => ({
 }));
 
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import { withResourceDeadline } from '../../../src/deployment/resource-deadline.js';
+import {
+  beginCommandInterruptScope,
+  endCommandInterruptScope,
+} from '../../../src/provisioning/interrupt-watch.js';
+import { ccModelReadRetryDelays } from '../../../src/provisioning/cloud-control/read.js';
 import { clearWriteOnlyPropertiesCache } from '../../../src/provisioning/write-only-properties.js';
 import { clearReadOnlyPropertiesCache } from '../../../src/provisioning/read-only-properties.js';
 
@@ -139,7 +145,187 @@ describe('CloudControlProvider generic sparse-model read-back (issue #1105)', ()
     mockCloudFormationSend.mockReset();
     clearWriteOnlyPropertiesCache();
     clearReadOnlyPropertiesCache();
+    ccModelReadRetryDelays.sleep = () => Promise.resolve();
     provider = new CloudControlProvider();
+  });
+
+  afterEach(() => {
+    delete ccModelReadRetryDelays.sleep;
+  });
+
+  it.each(['create', 'update'] as const)(
+    'reads again when the read-back after a %s is throttled (#9527)',
+    async (operation) => {
+      const wire = operation === 'create' ? wireCreateSuccess : wireUpdateSuccess;
+      wire({ identifier: 'my-thing', getResourceModel: { Name: 'my-thing', Status: 'READY' } });
+      const answer = mockCloudControlSend.getMockImplementation()!;
+      mockCloudFormationSend.mockResolvedValue({
+        Schema: JSON.stringify({ readOnlyProperties: ['/properties/Status'] }),
+      });
+      let throttles = operation === 'create' ? 2 : 0;
+      let updated = false;
+      mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'UpdateResourceCommand') {
+          updated = true;
+          throttles = 2;
+        }
+        if (
+          cmd.constructor.name === 'GetResourceCommand' &&
+          (operation === 'create' || updated) &&
+          throttles-- > 0
+        ) {
+          return Promise.reject(
+            Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+          );
+        }
+        return answer(cmd);
+      });
+
+      const result =
+        operation === 'create'
+          ? await provider.create('MyThing', 'AWS::Fake::Thing', { Name: 'my-thing' })
+          : await provider.update('MyThing', 'my-thing', 'AWS::Fake::Thing', { Name: 'my-thing', Description: 'new' }, { Name: 'my-thing', Description: 'old' });
+
+      expect(result.attributes?.['Status']).toBe('READY');
+    }
+  );
+
+  it.each(['create', 'update'] as const)(
+    'an interrupt while the read-back after a %s waits on a throttle keeps the result of the write',
+    async (operation) => {
+      const wire = operation === 'create' ? wireCreateSuccess : wireUpdateSuccess;
+      wire({ identifier: 'my-thing', getResourceModel: { Name: 'my-thing' } });
+      mockCloudFormationSend.mockResolvedValue({
+        Schema: JSON.stringify({ readOnlyProperties: ['/properties/Status'] }),
+      });
+      const answer = mockCloudControlSend.getMockImplementation()!;
+      let written = operation === 'create';
+      mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }) => {
+        if (cmd.constructor.name === 'UpdateResourceCommand') written = true;
+        if (cmd.constructor.name === 'GetResourceCommand' && written) {
+          return Promise.reject(
+            Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' })
+          );
+        }
+        return answer(cmd);
+      });
+      const other = (): void => {};
+      process.on('SIGINT', other);
+      beginCommandInterruptScope();
+      onTestFinished(() => {
+        process.removeListener('SIGINT', other);
+        endCommandInterruptScope();
+      });
+      ccModelReadRetryDelays.sleep = () => {
+        process.emit('SIGINT');
+        return Promise.resolve();
+      };
+
+      const result =
+        operation === 'create'
+          ? await provider.create('MyThing', 'AWS::Fake::Thing', { Name: 'my-thing' })
+          : await provider.update('MyThing', 'my-thing', 'AWS::Fake::Thing', { Name: 'my-thing', Description: 'new' }, { Name: 'my-thing', Description: 'old' });
+
+      expect(result.physicalId).toBe('my-thing');
+      // The update reads once before it writes.
+      expect(getResourceCallCount()).toBe(operation === 'create' ? 1 : 2);
+    }
+  );
+
+  it('does not retry a throttled read-back when the resource deadline is near', async () => {
+    wireCreateSuccess({
+      identifier: 'my-thing',
+      getResourceModel: Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' }),
+    });
+
+    const sleep = vi.fn(() => Promise.resolve());
+    ccModelReadRetryDelays.sleep = sleep;
+
+    const result = await withResourceDeadline(
+      () => provider.create('MyThing', 'AWS::Fake::Thing', { Name: 'my-thing' }),
+      {
+        warnAfterMs: 9_000,
+        timeoutMs: 10_000,
+        onWarn: () => {},
+        onTimeout: () => new Error('timed out'),
+      }
+    );
+
+    expect(result.physicalId).toBe('my-thing');
+    expect(getResourceCallCount()).toBe(1);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('gives up a retried read that stalls before the resource deadline', async () => {
+    // A real 60 s deadline; only the read's own cut-off fires, at once.
+    const cutOff = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(), 0);
+      return controller.signal;
+    });
+    onTestFinished(() => cutOff.mockRestore());
+    let reads = 0;
+    mockCloudControlSend.mockImplementation((cmd: { constructor: { name: string } }, options?: { abortSignal?: AbortSignal }) => {
+      switch (cmd.constructor.name) {
+        case 'CreateResourceCommand':
+          return Promise.resolve({ ProgressEvent: { RequestToken: 'token' } });
+        case 'GetResourceRequestStatusCommand':
+          return Promise.resolve({
+            ProgressEvent: { OperationStatus: 'SUCCESS', Identifier: 'my-thing', RequestToken: 'token' },
+          });
+        default:
+          if (++reads === 1) {
+            return Promise.reject(Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' }));
+          }
+          return new Promise((_resolve, reject) => {
+            options?.abortSignal?.addEventListener('abort', () => reject(new Error('aborted')));
+          });
+      }
+    });
+
+    const result = await withResourceDeadline(
+      () => provider.create('MyThing', 'AWS::Fake::Thing', { Name: 'my-thing' }),
+      {
+        warnAfterMs: 50_000,
+        timeoutMs: 60_000,
+        onWarn: () => {},
+        onTimeout: () => new Error('timed out'),
+      }
+    );
+
+    expect(result.physicalId).toBe('my-thing');
+    expect(reads).toBe(2);
+    expect(cutOff).toHaveBeenCalledTimes(1);
+    expect(cutOff.mock.calls[0]![0]).toBeGreaterThan(0);
+    expect(cutOff.mock.calls[0]![0]).toBeLessThan(60_000);
+  });
+
+  it('does not read again when the backoff itself used up the reserve', async () => {
+    wireCreateSuccess({
+      identifier: 'my-thing',
+      getResourceModel: Object.assign(new Error('Rate exceeded'), { name: 'ThrottlingException' }),
+    });
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    onTestFinished(() => clock.mockRestore());
+    // The wait starts with more than the reserve left and ends with less.
+    ccModelReadRetryDelays.sleep = () => {
+      clock.mockReturnValue(now + 12_000);
+      return Promise.resolve();
+    };
+
+    const result = await withResourceDeadline(
+      () => provider.create('MyThing', 'AWS::Fake::Thing', { Name: 'my-thing' }),
+      {
+        warnAfterMs: 19_000,
+        timeoutMs: 20_000,
+        onWarn: () => {},
+        onTimeout: () => new Error('timed out'),
+      }
+    );
+
+    expect(result.physicalId).toBe('my-thing');
+    expect(getResourceCallCount()).toBe(1);
   });
 
   it('issues one GetResource read-back and merges the model when the CREATE ResourceModel is absent', async () => {
@@ -217,8 +403,8 @@ describe('CloudControlProvider generic sparse-model read-back (issue #1105)', ()
 
     expect(result.physicalId).toBe('my-thing');
     expect(result.attributes).toEqual({});
-    // The read-back WAS attempted (and failed silently).
-    expect(getResourceCallCount()).toBe(1);
+    // The read-back WAS attempted, a throttle four more times, and failed silently.
+    expect(getResourceCallCount()).toBe(5);
   });
 
   it('refreshes attributes on a sparse UPDATE via the read-back', async () => {
