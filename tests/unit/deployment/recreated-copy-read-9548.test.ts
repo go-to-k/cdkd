@@ -15,6 +15,7 @@ import {
 } from '../../../src/deployment/rollback-executor/recreated-copy-read.js';
 import { RESOURCE_NOT_FOUND } from '../../../src/types/resource.js';
 import { parseRollbackJournal } from '../../../src/types/rollback-journal.js';
+import { boundPrintingBags } from '../../../src/deployment/resource-secrets-scope.js';
 import type { FailedOperation } from '../../../src/deployment/rollback-executor/types.js';
 import type { ResourceState } from '../../../src/types/state.js';
 
@@ -172,6 +173,26 @@ describe('readRecreatedCopy over its input space (#9548)', () => {
     await readRecreatedCopy(s, 20);
     expect(getProvider).toHaveBeenCalledWith(ROLE);
     expect(resourceIdentity).toHaveBeenCalledWith(ID, ROLE, { expectedRegion: 'us-east-1' });
+  });
+
+  it('reads inside the op\'s printing scopes', async () => {
+    const { s, resourceIdentity } = scopeFor({
+      type: ROLE,
+      prevIdentity: true,
+      saved: 'new',
+      record: 'same',
+      live: 'new',
+    });
+    const deployBag = new Map([['plain-secret', '{{resolve:ssm-secure:p}}']]);
+    s.ctx = { ...s.ctx, logOnlyNeedlesFor: () => deployBag as never };
+    let bound: readonly unknown[] = [];
+    resourceIdentity.mockImplementation(() => {
+      bound = boundPrintingBags();
+      return Promise.resolve(NEW);
+    });
+    expect(await readRecreatedCopy(s, 20)).toBe('restored');
+    expect(bound).toContain(s.secrets);
+    expect(bound).toContain(deployBag);
   });
 
   it('compares a timestamp identity as an instant', async () => {

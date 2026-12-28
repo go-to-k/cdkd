@@ -314,3 +314,42 @@ describe('a same-id copy a deadline-fired create reported is journaled as left (
 function failedOp9548(): FailedOperation {
   return failedOp();
 }
+
+describe('forwardCopyLeft: what a failed delete-first create journals about its own copy (#9548)', () => {
+  it('answers each failure shape', async () => {
+    const { forwardCopyLeft } = await import(
+      '../../../src/deployment/deploy-engine/execute/helpers.js'
+    );
+    const { ResourceTimeoutError } = await import('../../../src/utils/error-handler.js');
+    const { markReplayMayCollide } = await import('../../../src/deployment/retryable-errors.js');
+    const plain = new Error('Policy arn:aws:iam::aws:policy/Missing does not exist');
+    const cases: Array<[string, unknown, string | undefined, boolean | undefined]> = [
+      ['marked under the old id', plain, ID, true],
+      ['marked under another id', plain, 'other', false],
+      ['a plain refusal', plain, undefined, false],
+      ['its deadline fired', new ResourceTimeoutError('R', ROLE, REGION, 61_000, 'UPDATE', 60_000), undefined, undefined],
+      ['another resource deadline', new ResourceTimeoutError('Q', ROLE, REGION, 61_000, 'UPDATE', 60_000), undefined, false],
+      ['a replay that may collide', markReplayMayCollide(new Error('x')), undefined, undefined],
+      ['a client timeout', Object.assign(new Error('timed out'), { name: 'TimeoutError' }), undefined, undefined],
+      ['a 5xx', Object.assign(new Error('internal'), { $metadata: { httpStatusCode: 500 } }), undefined, undefined],
+      ['a socket reset', Object.assign(new Error('reset'), { code: 'ECONNRESET' }), undefined, undefined],
+    ];
+    for (const [name, error, marked, expected] of cases) {
+      expect({ name, left: forwardCopyLeft(error, 'R', marked, ID) }).toEqual({ name, left: expected });
+    }
+  });
+
+  it('a create-first replacement settle leaves the fact alone', async () => {
+    const { settleReportedCreates } = await import(
+      '../../../src/deployment/deploy-engine/execute/helpers.js'
+    );
+    const op = { ...failedOp(), oldDeletedBeforeCreate: false, forwardCopyLeft: false } as FailedOperation;
+    const engine = {
+      replacementRun: { oldDeletedBeforeCreate: new Set<string>() },
+    } as unknown as Parameters<typeof settleReportedCreates>[0];
+    await settleReportedCreates(engine, { Resources: {} } as never, [op], [
+      { sink: { report: { physicalId: ID } }, failedOp: op, replaced: record(OLD), refused: false } as never,
+    ]);
+    expect(op.forwardCopyLeft).toBe(false);
+  });
+});

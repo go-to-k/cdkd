@@ -20,11 +20,7 @@ import {
 import { isInterruptedWaitError } from '../../../provisioning/interrupt-watch.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
-import {
-  hasReplayMayCollide,
-  isAmbiguousOutcomeError,
-  markNonRetryable,
-} from '../../retryable-errors.js';
+import { markNonRetryable } from '../../retryable-errors.js';
 import { isReplacementNameRefusal } from '../name-collision.js';
 import { abandonedRequestOf } from '../../../provisioning/wait-abandoned.js';
 import {
@@ -45,6 +41,7 @@ import { maskForResource } from '../masking.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
 import {
   deadlineFiredFor,
+  forwardCopyLeft,
   journalOrphanIdentity,
   journaledOrphanPolicy,
   recordUnsettledMarks,
@@ -355,17 +352,13 @@ export async function provisionCreateUpdateNode(
         previousState?.attributes,
         madeIdentity
       );
-      // A rollback must not take an identity this copy leaves in the record for its own re-create's;
-      // where the create may have made one unmarked, the fact stays unknown.
-      if (markedCreatedId === deadRecord.physicalId) {
-        failedOp.forwardCopyLeft = true;
-      } else if (
-        !deadlineFiredFor(provisionError, logicalId) &&
-        !hasReplayMayCollide(provisionError) &&
-        !isAmbiguousOutcomeError(provisionError)
-      ) {
-        failedOp.forwardCopyLeft = false;
-      }
+      const left = forwardCopyLeft(
+        provisionError,
+        logicalId,
+        markedCreatedId,
+        deadRecord.physicalId
+      );
+      if (left !== undefined) failedOp.forwardCopyLeft = left;
       if (attributes !== deadRecord.attributes) {
         newResources[logicalId] = { ...deadRecord, ...(attributes && { attributes }) };
       }

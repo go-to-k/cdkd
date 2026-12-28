@@ -414,7 +414,7 @@ describe('a copy cdkd rollback re-created under its old id is created once (#951
     for (const point of points) {
       restore(point);
       world.collisions = 0;
-      for (let attempt = 0; attempt < 2 && world.segments.length > 0; attempt++) await run();
+      expect({ after: point.after, error: await run() }).toEqual({ after: point.after, error: undefined });
       expect({ after: point.after, collisions: world.collisions, marked: markNames('R') }).toEqual({
         after: point.after,
         collisions: 0,

@@ -7,6 +7,7 @@ import { dropFailedUpdateMacs } from '../noecho-macs.js';
 import type { FailedOperation } from '../../rollback-executor.js';
 import { CreatedResourceSink } from '../../../provisioning/created-resource-sink.js';
 import { ResourceTimeoutError } from '../../../utils/error-handler.js';
+import { hasReplayMayCollide, isAmbiguousOutcomeError } from '../../retryable-errors.js';
 import {
   orphanNeedsIdentity,
   readResourceIdentity,
@@ -69,6 +70,28 @@ export function dropUnsettledMarks(
       if (names.has(unsettledItemsTopKey(path))) items.delete(path);
     }
   }
+}
+
+/**
+ * Whether a failed delete-first create left its own copy under the old id: a rollback must not take
+ * the identity it leaves in the record for its re-create's. `undefined` where it may have made one
+ * unmarked.
+ */
+export function forwardCopyLeft(
+  error: unknown,
+  logicalId: string,
+  markedCreatedId: string | undefined,
+  oldPhysicalId: string
+): boolean | undefined {
+  if (markedCreatedId === oldPhysicalId) return true;
+  if (
+    deadlineFiredFor(error, logicalId) ||
+    hasReplayMayCollide(error) ||
+    isAmbiguousOutcomeError(error)
+  ) {
+    return undefined;
+  }
+  return false;
 }
 
 export function deadlineFiredFor(error: unknown, logicalId: string): boolean {

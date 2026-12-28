@@ -324,6 +324,8 @@ if [ "${ROLE_ID_5}" = "${ROLE_ID_4}" ]; then
   exit 1
 fi
 expect_eq "phase 3d premise: the journal stamps the re-create" "$(journal_stamp)" "${ROLE}"
+FWD_3D=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" - | jq -r '[.segments[-1].failedOperations[]? | select(.logicalId == "Role") | (.forwardCopyLeft | tostring)] | first // "no-op"')
+expect_eq "phase 3d premise: the journal says the failed create left no copy of its own" "${FWD_3D}" "false"
 expect_eq "phase 3d premise: state RoleId names the re-created copy" "$(state_field .attributes.RoleId)" "${ROLE_ID_5}"
 # Out of band: drop the stamp, as a kill after the step's save or a failed stamp write leaves it.
 J_BODY=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -)
