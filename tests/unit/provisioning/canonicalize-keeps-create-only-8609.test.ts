@@ -80,6 +80,7 @@ describe('the resolved create-only check compares canonical spellings (go-to-k/c
             propertyChanges: [],
           };
           await raiseResolvedCreateOnlyReplacements({
+            stackName: 'S',
             engine,
             logicalId: 'R',
             resourceType: type,

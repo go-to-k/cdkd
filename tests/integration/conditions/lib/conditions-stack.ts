@@ -112,6 +112,24 @@ export class ConditionsStack extends cdk.Stack {
       marker.cfnOptions.condition = condition;
     }
 
+    // A property built by Fn::Join / Fn::Sub from a Number parameter holds its given text (#9493).
+    const weightsParam = new cdk.CfnParameter(this, 'Weights', {
+      type: 'List<Number>',
+      default: '1.50,007',
+    });
+    const textArms: Array<[string, string]> = [
+      ['TextSub', cdk.Fn.sub('v${Ratio}')],
+      ['TextJoin', cdk.Fn.join('', ['n', paddedParam.valueAsString])],
+      ['TextList', cdk.Fn.join(',', weightsParam.valueAsList)],
+    ];
+    for (const [name, value] of textArms) {
+      new ssm.CfnParameter(this, `${name}Value`, {
+        name: `/cdkd-integ/${this.stackName}/${name}`,
+        type: 'String',
+        value,
+      });
+    }
+
     // An Fn::Select at a computed index picks a NoEcho Number's text, which equals its bare Ref.
     const padSlotParam = new cdk.CfnParameter(this, 'PadSlot', { type: 'String', default: '0' });
     const secretSelected = new cdk.CfnCondition(this, 'SecretSelected', {

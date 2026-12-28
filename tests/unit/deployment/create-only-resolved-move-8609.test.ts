@@ -115,6 +115,7 @@ async function decide(
     propertyChanges: [],
   };
   await raiseResolvedCreateOnlyReplacements({
+    stackName: 'S',
     engine: e,
     logicalId: 'R',
     resourceType: row.type,

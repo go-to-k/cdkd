@@ -7,6 +7,7 @@ import {
   UNTRIMMED_COMPARISON_FAILED,
 } from '../../../deployment/padded-comparison.js';
 import { logger } from './logger.js';
+import { givenNumberTexts } from '../../../deployment/scalar-spelling.js';
 
 /** The whitespace around each value an untrimmed binding gives, its own and a parent's pass. */
 export function macPaddingOf(
@@ -84,3 +85,22 @@ export function comparedAroundPadding(
     unavailable: () => logger.warn(UNTRIMMED_COMPARISON_FAILED),
   });
 }
+
+/** What `Fn::Join` / `Fn::Sub` write for a Number parameter; none as an earlier cdkd bound it. */
+export const givenTextsOf = (
+  template: CloudFormationTemplate,
+  merged: Record<string, unknown> | undefined,
+  values: Record<string, unknown> | undefined,
+  asEarlier: true | undefined,
+  held?: Parameters<typeof givenNumberTexts>[3]
+): { givenTexts?: ReadonlyMap<string, string | readonly string[]> } =>
+  asEarlier === true
+    ? {}
+    : {
+        givenTexts: givenNumberTexts(
+          template,
+          merged,
+          values as Readonly<Record<string, string>> | undefined,
+          held
+        ),
+      };

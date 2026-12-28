@@ -86,6 +86,7 @@ export async function runChildDeploy(
       passedHeldTexts: passedHeldTextsOf(inheritedSecrets),
       earlier: earlierOptionsOf(inheritedSecrets),
       untrimmed: untrimmedOptionsOf(inheritedSecrets),
+      numbersAsBound: undefined,
       inheritedProducerRegions: getCurrentProducerRegions(),
       stackTags,
       onApprovalSettled: getNestedApprovalRelease(),

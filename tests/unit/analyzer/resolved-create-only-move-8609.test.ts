@@ -127,6 +127,7 @@ describe('raiseResolvedCreateOnlyReplacements (go-to-k/cdkd#8609)', () => {
       approve,
       e,
       done: raiseResolvedCreateOnlyReplacements({
+        stackName: 'S',
         engine: e,
         logicalId: 'R',
         resourceType: 'AWS::SNS::Topic',

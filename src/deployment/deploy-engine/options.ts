@@ -93,6 +93,9 @@ export interface DeployEngineOptions {
   /** What an untrimmed parent would have handed this nested stack. Always overwritten for a child. */
   untrimmed?: import('./untrimmed-run.js').UntrimmedOptions | undefined;
 
+  /** Comparison runs only: `Fn::Join` / `Fn::Sub` write a Number parameter's number, not its text. */
+  numbersAsBound?: true | undefined;
+
   inheritedProducerRegions?: (() => ProducerRegionEvidence) | undefined;
 
   onCurrentStateLoaded?: (stackName: string, state: StackState | undefined) => Promise<void>;
