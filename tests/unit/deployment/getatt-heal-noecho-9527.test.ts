@@ -29,7 +29,8 @@ async function deployed(
   attributesOfTheWrite: Record<string, unknown>,
   readBack: Record<string, unknown> = { Name: SECRET },
   readerProperties: Record<string, unknown> | null = { Name: { 'Fn::GetAtt': ['Rule', 'Name'] } },
-  previous: StackState | null = null
+  previous: StackState | null = null,
+  { password = SECRET, domainName }: { password?: string; domainName?: string } = {}
 ) {
   let state: StackState | undefined;
   const sent: Array<Record<string, unknown>> = [];
@@ -47,7 +48,7 @@ async function deployed(
       getAttribute: vi.fn(),
       readCurrentState: vi.fn(async (_pid: string, id: string) =>
         id === 'Rule'
-          ? { Name: SECRET, RuleType: 'SYSTEM', DomainName: OTHER_SECRET }
+          ? { Name: password, RuleType: 'SYSTEM', DomainName: domainName ?? OTHER_SECRET }
           : undefined
       ),
       import: read,
@@ -93,13 +94,13 @@ async function deployed(
   );
   await engine.deploy('s', {
     Parameters: {
-      Password: { Type: 'String', NoEcho: true, Default: SECRET },
+      Password: { Type: 'String', NoEcho: true, Default: password },
       Other: { Type: 'String', NoEcho: true, Default: OTHER_SECRET },
     },
     Resources: {
       Rule: {
         Type: 'AWS::Route53Resolver::ResolverRule',
-        Properties: { Name: { Ref: 'Password' }, RuleType: 'SYSTEM', DomainName: { Ref: 'Other' } },
+        Properties: { Name: { Ref: 'Password' }, RuleType: 'SYSTEM', DomainName: domainName ?? { Ref: 'Other' } },
       },
       ...(readerProperties !== null && {
         Reader: { Type: 'AWS::Synthetics::Group', Properties: readerProperties },
@@ -145,5 +146,37 @@ describe('Fn::GetAtt of a NoEcho value a Cloud Control resource echoes', () => {
     expect(second.sent).toEqual([{ Name: SECRET }]);
     expect(JSON.stringify(second.state)).not.toContain(SECRET);
     expect(second.state.outputs).toEqual({ O: '***' });
+  });
+
+  it('serves a reader added after a deploy that only an Output healed', async () => {
+    const first = await deployed({}, {}, null);
+    const second = await deployed({}, { Name: SECRET }, undefined, first.state);
+    expect(second.state.resources['Rule']!.attributes ?? {}).not.toHaveProperty('Name');
+
+    const third = await deployed(
+      {},
+      { Name: SECRET },
+      { Name: { 'Fn::GetAtt': ['Rule', 'Name'] }, Tags: 'new' },
+      { ...second.state, resources: { Rule: second.state.resources['Rule']! } }
+    );
+    expect(third.sent).toEqual([{ Name: SECRET, Tags: 'new' }]);
+    expect(JSON.stringify(third.state)).not.toContain(SECRET);
+  });
+
+  it('masks a value too short to search for by the property it echoes', async () => {
+    const first = await deployed({}, {}, null, null, { password: 'qx7' });
+    const second = await deployed({}, { Name: 'qx7' }, undefined, first.state, { password: 'qx7' });
+
+    expect(second.sent).toEqual([{ Name: 'qx7' }]);
+    expect(JSON.stringify(second.state)).not.toContain('qx7');
+  });
+
+  it('leaves a value the template spells itself in the clear', async () => {
+    const spelled = { password: 'prod', domainName: 'prod.example.org' };
+    const reader = { Name: { 'Fn::GetAtt': ['Rule', 'DomainName'] } };
+    const first = await deployed({}, {}, null, null, spelled);
+    const second = await deployed({}, { DomainName: 'prod.example.org' }, reader, first.state, spelled);
+
+    expect(second.state.resources['Reader']!.properties).toEqual({ Name: 'prod.example.org' });
   });
 });

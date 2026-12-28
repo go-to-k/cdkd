@@ -21,6 +21,7 @@ import {
   hasMaskableValues,
   redactForState,
 } from '../secret-redaction.js';
+import { valueMentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { withPrintingSecrets } from '../resource-secrets-scope.js';
 import {
   type StaleAttributeHealOutcome,
@@ -34,13 +35,13 @@ export interface AttributeHealerDeps {
   logger: Pick<Logger, 'debug'>;
   baseline: Readonly<Record<string, ResourceState>>;
   resolvedSecretsOf: (logicalId: string) => RecordedSecretValues | undefined;
-  /** Marks the `NoEcho` attributes of a record this deploy wrote, as its write would have. */
+  /** Marks the `NoEcho` attributes a read returned; answers every marked name of the resource. */
   registerNoEchoRead?: (
     logicalId: string,
     resource: ResourceState,
     attributes: Record<string, unknown>,
     stackName: string
-  ) => void;
+  ) => ReadonlySet<string>;
   namingSecrets: () => StateNamingSecrets;
   pinnedToCcApi?: (stackName: string, logicalId: string) => boolean;
 }
@@ -214,18 +215,44 @@ export class AttributeHealer {
     if (outcome.kind !== 'read') return outcome;
     const { attributes, withheldKeys, pendingKeys } = outcome;
     // Before the value is served: the record's marks cover only the attributes it already held.
-    this.deps.registerNoEchoRead?.(logicalId, resource, attributes, stackName);
-    if (Object.keys(attributes).length > 0) {
+    const noEcho = this.deps.registerNoEchoRead?.(logicalId, resource, attributes, stackName);
+    const recorded = this.withoutSecretEchoes(logicalId, resource, attributes, noEcho);
+    if (Object.keys(recorded).length > 0) {
       this.healed.set(logicalId, {
         physicalId: resource.physicalId,
         resourceType: resource.resourceType,
         source: resource.attributes,
-        attributes: withoutPendingKeys(attributes, pendingKeys),
+        attributes: withoutPendingKeys(recorded, pendingKeys),
         ...(withheldKeys !== undefined && { withheldKeys }),
         ...(pendingKeys !== undefined && { pendingKeys }),
       });
     }
     return outcome;
+  }
+
+  /**
+   * Never recorded, so the next deploy reads them again: a recorded `***` would refuse a later
+   * reader, and a resource this deploy did not resolve has no secrets to redact by.
+   */
+  private withoutSecretEchoes(
+    logicalId: string,
+    resource: ResourceState,
+    attributes: Record<string, unknown>,
+    noEcho: ReadonlySet<string> | undefined
+  ): Record<string, unknown> {
+    const resolved = this.deps.resolvedSecretsOf(logicalId) !== undefined;
+    const properties = resource.properties ?? {};
+    return Object.fromEntries(
+      Object.entries(attributes).filter(([key]) => {
+        if (noEcho?.has(key) === true) return false;
+        const property = key.split('.')[0]!;
+        return (
+          resolved ||
+          !Object.hasOwn(properties, property) ||
+          !valueMentionsDynamicReference(properties[property])
+        );
+      })
+    );
   }
 
   private async readOutcome(

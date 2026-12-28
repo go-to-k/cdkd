@@ -170,6 +170,26 @@ describe('Fn::GetAtt over a Cloud Control record with no attributes (#9527)', ()
     await expect(getAtt('SchemaVersion', loaded, healer)).resolves.toBe('3');
   });
 
+  it('never records an attribute that echoes a property recorded as a secret reference', async () => {
+    const loaded = record({
+      resourceType: 'AWS::EventSchemas::Schema',
+      physicalId: PID,
+      properties: { Description: '{{resolve:secretsmanager:s:SecretString:pw}}', Type: 'OpenApi3' },
+    });
+    const provider = {
+      import: vi.fn(async () => ({
+        physicalId: PID,
+        attributes: { Description: 'plaintext', SchemaVersion: '1', Type: 'OpenApi3' },
+      })),
+    };
+    const healer = healerOver(provider, { X: loaded });
+    await getAtt('SchemaVersion', loaded, healer);
+    expect(healer.withHealedAttributes('X', loaded).attributes).toEqual({
+      SchemaVersion: '1',
+      Type: 'OpenApi3',
+    });
+  });
+
   it('leaves a record an SDK provider wrote in this deploy alone', async () => {
     const provider = failing();
     await expect(

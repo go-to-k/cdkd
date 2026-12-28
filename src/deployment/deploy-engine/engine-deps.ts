@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { DeployEngine } from '../deploy-engine.js';
 import { DeploymentEventsReader } from '../../state/deployment-events-store.js';
 import { loadRollbackRetainedCopies } from '../kept-in-history.js';
@@ -19,6 +20,7 @@ import {
   usedSecret,
   type MaskingDeps,
 } from './masking.js';
+import { carriesSecretMask } from '../secret-redaction.js';
 import { AttributeHealer } from './attribute-healer.js';
 import { DeferredReadinessRun } from '../deferred-readiness-run.js';
 import { DEFAULT_RESOURCE_TIMEOUT_MS } from './options.js';
@@ -76,24 +78,38 @@ export function rebaseline(
     resolvedSecretsOf: (logicalId) => this.secretsRun.perResourceSecrets.get(logicalId),
     registerNoEchoRead: (logicalId, resource, attributes, stackName) => {
       const secrets = this.secretsRun.perResourceSecrets.get(logicalId);
-      if (secrets === undefined) return;
-      // The read may leave out an attribute the write marked: add to its marks, never replace them.
+      if (secrets === undefined) return new Set();
+      const template = this.secretsRun.perResourceTemplateProps.get(logicalId) ?? {};
+      // A value the template spells itself is public, even when it contains a NoEcho value.
+      const unspelled = Object.entries(attributes).filter(
+        ([name, value]) =>
+          !(Object.hasOwn(template, name) && isDeepStrictEqual(template[name], value))
+      );
       const marks = this.noEchoRun.noEchoAttributeResources;
       const before = marks.get(logicalId);
       registerNoEchoAttributes(
         this.secretsRun,
         this.maskingDeps(),
         logicalId,
-        { attributes, physicalId: resource.physicalId },
+        { attributes: Object.fromEntries(unspelled), physicalId: resource.physicalId },
         secrets,
         resource.properties,
         stackName
       );
       const after = marks.get(logicalId);
-      if (before === true) marks.set(logicalId, true);
-      else if (before !== undefined && after !== undefined && after !== true) {
-        marks.set(logicalId, new Set([...before, ...after]));
+      if (before === true || after === true) {
+        marks.set(logicalId, true);
+        return new Set(Object.keys(attributes));
       }
+      // A loaded record holds `***` where its property was secret, so the value itself cannot match.
+      const properties = resource.properties ?? {};
+      const masked = unspelled
+        .map(([name]) => name)
+        .filter((name) => Object.hasOwn(properties, name) && carriesSecretMask(properties[name]));
+      // The read may leave out an attribute the write marked: add to its marks, never replace them.
+      const names = new Set([...(before ?? []), ...(after ?? []), ...masked]);
+      if (names.size > 0) marks.set(logicalId, names);
+      return names;
     },
     // Read lazily: bound and captured after this rebaseline.
     namingSecrets: () => stateNamingSecrets(this.secretsRun),
