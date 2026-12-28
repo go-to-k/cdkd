@@ -156,6 +156,23 @@ const planDeletes = (shown: string, logicalId: string): boolean =>
   new RegExp(`if not kept\\) delete +${logicalId}\\b`).test(shown) ||
   new RegExp(`reverse-replace ${logicalId}\\b[^\\n]*delete new`).test(shown);
 
+const byName = (
+  stacks: Record<string, { resources: Record<string, ResourceState>; segments: unknown[]; listed?: SupersededResourceRecord[] }>
+) => ({
+  getState: vi.fn(async (name: string) =>
+    stacks[name] === undefined
+      ? null
+      : {
+          state: {
+            version: 10, stackName: name, region: 'us-east-1', outputs: {}, lastModified: 0,
+            resources: stacks[name]!.resources,
+            ...(stacks[name]!.listed && { supersededResources: stacks[name]!.listed }),
+          },
+        }
+  ),
+  loadRollbackJournal: vi.fn(async (name: string) => (stacks[name] === undefined ? null : { segments: stacks[name]!.segments })),
+});
+
 describe('the plan and the run agree on a copy its readers still use (#9446)', () => {
   it('a created resource a kept one reads is kept too, by its current dependencies', async () => {
     const ops = [op('R', 'CREATE', 'r'), op('A', 'CREATE', 'a')];
@@ -502,22 +519,6 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
   // No record: the plan skips it (skip-failed-noop), yet a run past a row decided at run time may not.
   const failedRow = (id: string) =>
     ({ logicalId: id, changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', physicalId: `${id}-arn`, attemptedProperties: {}, previousState: { physicalId: `${id}-arn`, resourceType: 'AWS::CloudFormation::Stack', properties: {}, attributes: {}, dependencies: [] } }) as never;
-  const byName = (
-    stacks: Record<string, { resources: Record<string, ResourceState>; segments: unknown[]; listed?: SupersededResourceRecord[] }>
-  ) => ({
-    getState: vi.fn(async (name: string) =>
-      stacks[name] === undefined
-        ? null
-        : {
-            state: {
-              version: 10, stackName: name, region: 'us-east-1', outputs: {}, lastModified: 0,
-              resources: stacks[name]!.resources,
-              ...(stacks[name]!.listed && { supersededResources: stacks[name]!.listed }),
-            },
-          }
-    ),
-    loadRollbackJournal: vi.fn(async (name: string) => (stacks[name] === undefined ? null : { segments: stacks[name]!.segments })),
-  });
 
   it('failed ops past a row decided at run time name their worst case, and reach their children', async () => {
     const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
@@ -975,6 +976,8 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     const revertX = op('X', 'UPDATE', 'x', { previousState: record('x', [], 'old') });
     expect(holds([reversal('R'), revertX], view, listed).R).toBe('runtime');
     expect(holds([reversal('R'), reversal('X')], view, listed).R).toBe('runtime');
+    // A reversal decided at run time may write too.
+    expect(holds([reversal('R'), reversal('X', { oldResourceMaySurvive: 'unconfirmed' })], view, listed).R).toBe('runtime');
     // A step held or refused writes nothing.
     const heldX = reversal('X');
     const xListed = [...listed, listedRow('P', record('p-old', ['X']))];
@@ -986,6 +989,26 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     const box = { value: false };
     predictHolds({ plan: planRollback([revertX], view, new Set()), view, listed: [], journalOps: [], failedOps: [], orphanLogicalIds: new Set(), nested: false, wrote: box });
     expect(box.value).toBe(true);
+  });
+
+  it("a nested child's write in a newer parent run leaves its readers to the run in an older one", async () => {
+    const X = op('X', 'UPDATE', 'x', { previousState: record('x', [], 'old') });
+    const segment = (runId: string, timestamp: number, operations: CompletedOperation[]) => ({ timestamp, runId, operations, failedOperations: [], reason: 'no-rollback-failure', initialDeploy: false });
+    const backend = byName({
+      'P~C': {
+        resources: { R: record('r'), Q: record('q'), X: record('x') },
+        segments: [segment('r1', 1, [reversal('R')]), segment('r2', 2, [X])],
+        listed: [listedRow('Q', record('q-old', ['R']))],
+      },
+    }) as never;
+    const views = new Map();
+    const moves = new Map();
+    await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r2', false, views, moves);
+    const older = (await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false, views, moves)).join('\n');
+    expect(older).not.toMatch(/keep +R\b/);
+    // Without that newer write, the held reversal is planned as held.
+    const alone = (await previewNestedChildRevert(backend, 'P~C', 'us-east-1', 'r1', false)).join('\n');
+    expect(alone).toMatch(/keep +R\b/);
   });
 
   it('a failed-op pass writes when it reverts or re-creates', () => {
