@@ -2,7 +2,11 @@
  * Keep read tags cdkd did not write, or `drift --revert` may later delete them as out-of-band
  * adds.
  */
-import { recordOwnWriteRemoval, type OwnWriteRemovals } from './own-write-removals.js';
+import {
+  noteOwnWriteMember,
+  peekOwnWriteRemovals,
+  type OwnWriteRemovals,
+} from './own-write-removals.js';
 import { holdsSecretDerivedEntry } from './iam-policy-targets.js';
 import type { ReadCurrentStateContext } from '../types/resource.js';
 
@@ -26,11 +30,21 @@ export function noteTagsNotSent(
   declared: unknown,
   sent: ReadonlyMap<string, unknown>
 ): void {
+  const unsent = noteOwnWriteMember(resourceType, id, TAGS_NOT_SENT);
   for (const tag of Array.isArray(declared) ? (declared as (TagEntry | null)[]) : []) {
     const key = tag?.['Key'];
     if (typeof key !== 'string' || sent.has(key)) continue;
-    recordOwnWriteRemoval(resourceType, id, TAGS_NOT_SENT, key);
+    unsent.add(key);
   }
+}
+
+/**
+ * The declared tags the update just made did not send; undefined where its provider did not say.
+ * Call it before the capture, which takes the note.
+ */
+export function tagsNotSentBy(resourceType: string, id: string): ReadonlySet<string> | undefined {
+  const unsent = peekOwnWriteRemovals(resourceType, id)?.get(TAGS_NOT_SENT);
+  return unsent && new Set(unsent);
 }
 
 export function ownWriteTagNoteOf(

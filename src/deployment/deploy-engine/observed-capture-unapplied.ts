@@ -26,7 +26,7 @@ import { withoutDroppedTags } from '../dropped-tags.js';
 import { neverAppliesUpdate } from '../../provisioning/cloud-control/never-applied-updates.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
 import { sentDesiredOf, sentValueComparator, sentValueUnheld } from '../unsettled-convergence.js';
-import { touchedTagsOnly, withoutUntouchedListEntries } from './untouched-list-entries.js';
+import { sentTagsOnly, withoutUntouchedListEntries } from './untouched-list-entries.js';
 
 export function comparableRecordedValue(value: unknown): boolean {
   return (
@@ -110,6 +110,8 @@ interface SentReadback {
   prior: ResourceState | undefined;
   record: ResourceState;
   readback: Record<string, unknown>;
+  /** The provider's note of the declared tags this write did not send. */
+  tagsNotSent?: ReadonlySet<string> | undefined;
 }
 
 export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {
@@ -117,7 +119,7 @@ export async function unappliedSentKeys(args: SentReadback): Promise<string[]> {
 }
 
 async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
-  const { provider, prior, record, readback } = args;
+  const { provider, prior, record, readback, tagsNotSent } = args;
   const candidates = unappliedSentCandidates(prior, record, readback);
   const changed = changedComparableKeys(prior, record);
   const out: StillShownKeys = { proven: [], possible: [], unshown: [] };
@@ -137,7 +139,7 @@ async function stillShownKeys(args: SentReadback): Promise<StillShownKeys> {
     const liveStart = unsettledPropertiesOf(prior!);
     const shows = (key: string): boolean => {
       if (liveStart.has(key)) return !sentValueUnheld(cmp, key, current, sentCurrent, readback);
-      const only = touchedTagsOnly(key, previous, current);
+      const only = sentTagsOnly(key, previous, current, tagsNotSent);
       return !sentValueUnheld(
         cmp,
         key,
@@ -238,7 +240,8 @@ export async function markUnappliedSentKeys(
   record: ResourceState,
   prior: ResourceState | undefined,
   readback: Record<string, unknown>,
-  readContext?: () => ReadCurrentStateContext
+  readContext?: () => ReadCurrentStateContext,
+  tagsNotSent?: ReadonlySet<string>
 ): Promise<void> {
   const provider = route?.provider;
   if (prior === undefined) {
@@ -255,7 +258,13 @@ export async function markUnappliedSentKeys(
     const left = withoutDroppedTags(read, [prior.properties], record.properties);
     if (left !== read) record.observedProperties = markSameGenerationBag(left);
   }
-  const { proven, possible, unshown } = await stillShownKeys({ provider, prior, record, readback });
+  const { proven, possible, unshown } = await stillShownKeys({
+    provider,
+    prior,
+    record,
+    readback,
+    tagsNotSent,
+  });
   setSentUnshownKeys(record, unshown);
   const waits = process.env['CDKD_NO_WAIT'] !== 'true';
   const asked = waits ? [...proven, ...possible] : possible;

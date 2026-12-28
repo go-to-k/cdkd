@@ -127,25 +127,27 @@ export function withoutUntouchedListEntries(
 }
 
 /**
- * Narrows bags to `key`'s tags that the write from `previous` to `current` set or removed: it sends
- * no other, so what the read shows there is not about it.
+ * Narrows bags to `key`'s tags that the write from `previous` to `current` sent or removed. Only a
+ * provider's own note of the declared tags it did not send says which: some send every tag again.
  */
-export function touchedTagsOnly(
+export function sentTagsOnly(
   key: string,
   previous: Record<string, unknown>,
-  current: Record<string, unknown>
+  current: Record<string, unknown>,
+  notSent: ReadonlySet<string> | undefined
 ): (bag: Record<string, unknown>) => Record<string, unknown> {
   const [was, now] = [tagMap(previous[key]), tagMap(current[key])];
-  if (!isTagListKey(key) || was === undefined || now === undefined) return (bag) => bag;
-  const touched = (name: unknown): boolean =>
-    typeof name === 'string' &&
-    (was.get(name) !== now.get(name) || was.has(name) !== now.has(name));
+  if (notSent === undefined || !isTagListKey(key) || was === undefined || now === undefined) {
+    return (bag) => bag;
+  }
+  const isSent = (name: unknown): boolean =>
+    typeof name === 'string' && (was.has(name) || now.has(name)) && !notSent.has(name);
   return (bag) => {
     const tags = bag[key];
     if (typeof tags !== 'object' || tags === null) return bag;
     const kept = Array.isArray(tags)
-      ? tags.filter((tag) => touched((tag as { Key?: unknown } | null)?.Key))
-      : Object.fromEntries(Object.entries(tags).filter(([name]) => touched(name)));
+      ? tags.filter((tag) => isSent((tag as { Key?: unknown } | null)?.Key))
+      : Object.fromEntries(Object.entries(tags).filter(([name]) => isSent(name)));
     return { ...bag, [key]: kept };
   };
 }
