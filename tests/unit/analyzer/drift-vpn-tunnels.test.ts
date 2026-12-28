@@ -73,6 +73,13 @@ describe('the tunnels of a VPN connection against a template baseline', () => {
     }
   });
 
+  it('a tunnel without a CIDR declared before one that names its own', () => {
+    const declared = [{}, { TunnelInsideCidr: A }];
+    expect(drift(declared, [read(A), read(B)])).toEqual([]);
+    expect(drift(declared, [read(B), read(A)])).toEqual([]);
+    expect(drift(declared, [read(B), read(OTHER)])).not.toEqual([]);
+  });
+
   it('a log group read back without its closing `:*`, in either order', () => {
     const logs = (group: string) => ({
       LogOptions: { CloudwatchLogOptions: { ...LOGS, LogGroupArn: group } },
