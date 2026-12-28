@@ -87,6 +87,7 @@ import type { RecordedSecretValues } from '../secret-redaction.js';
 import { buildResolverContext, maskedInputSources } from './resolver-context.js';
 import { noEchoDeleteValuesFromResolved } from '../noecho-delete-reresolution.js';
 import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from './noecho-macs.js';
+import { collectingTagSends, type TagSend } from '../../provisioning/tag-sends.js';
 import { secretPropertiesOf } from '../secret-redaction/recorded-secrecy.js';
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
 import { retainedDeleteFirstRefusal } from './replacement/in-update-repoint.js';
@@ -381,6 +382,7 @@ export async function updateInPlace(
     customResourceStackId: currentResource.customResourceStackId,
     provisionedBy: updateDecision.provisionedBy,
   });
+  const tagSends: TagSend[] = [];
   try {
     result = await engine.withRetry(
       () => {
@@ -478,7 +480,9 @@ export async function updateInPlace(
           );
         return repoint.settling(
           withCurrentResourceSecrets(updateSecrets, () =>
-            withAcceptedWrites(accepted.note, () => undoSent(undo, send))
+            withAcceptedWrites(accepted.note, () =>
+              collectingTagSends(tagSends, () => undoSent(undo, send))
+            )
           )
         );
       },
@@ -859,7 +863,7 @@ export async function updateInPlace(
       },
       updateSecrets,
       undefined,
-      ownWriteSentOf(result, currentResource)
+      ownWriteSentOf(result, currentResource, tagSends)
     );
   }
 

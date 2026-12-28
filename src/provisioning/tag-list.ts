@@ -7,6 +7,7 @@ import { markNonRetryable } from '../deployment/retryable-errors.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { ProvisioningError } from '../utils/error-handler.js';
 import { holdsSecretDerivedEntry } from './iam-policy-targets.js';
+import { noteTagSend } from './tag-sends.js';
 
 export interface CfnTagEntry {
   Key: string;
@@ -132,7 +133,22 @@ function toTagMap(tags: CfnTagEntry[]): Map<string, string> {
   return m;
 }
 
+/**
+ * For an update that sends `set` and nothing else of `desired`: the plan is noted as what it sent.
+ * One that sends other tags too compares with `compareTagLists`.
+ */
 export function planTagDiff(
+  recorded: unknown,
+  desired: unknown,
+  options: TagReadOptions = {}
+): TagDiffPlan {
+  const plan = compareTagLists(recorded, desired, options);
+  const next = readTagList(desired, 'desired', options);
+  if (next.kind === 'tags') noteTagSend({ declared: toTagMap(next.tags), set: plan.set });
+  return plan;
+}
+
+export function compareTagLists(
   recorded: unknown,
   desired: unknown,
   options: TagReadOptions = {}

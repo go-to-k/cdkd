@@ -1,3 +1,4 @@
+import { noteTagSend } from '../../tag-sends.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { FirehoseProvider } from '../firehose-provider.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
@@ -544,6 +545,9 @@ export async function applyTagsDiff(
     if (JSON.stringify(before) === JSON.stringify(tag)) continue;
     tagsToUpsert.push(tag);
   }
+  const valuesOf = (tags: Iterable<CfnTag>): Map<string, string> =>
+    new Map([...tags].map((t) => [t.Key as string, String(t.Value ?? '')]));
+  noteTagSend({ declared: valuesOf(nextByKey.values()), set: valuesOf(tagsToUpsert) });
   if (tagsToUpsert.length > 0) {
     await this.getClient().send(
       new TagDeliveryStreamCommand({

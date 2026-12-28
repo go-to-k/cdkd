@@ -18,7 +18,7 @@ import {
   isDynamoDBTableArnIn,
   recordTagWrite,
 } from '../../tags-own-write-baseline.js';
-import { planTagDiff, tagPlanWarning } from '../../tag-list.js';
+import { compareTagLists, planTagDiff, tagPlanWarning } from '../../tag-list.js';
 import {
   coerceCfnBoolean,
   configBooleanRefusal,
@@ -840,7 +840,7 @@ export async function applyTagDiffOnClient(
     if (region !== undefined && REGION_SEGMENT.test(region)) {
       let recordedKeys: Set<string> | undefined;
       try {
-        recordedKeys = new Set([...planTagDiff(undefined, oldTagsRaw).set.keys()]);
+        recordedKeys = new Set([...compareTagLists(undefined, oldTagsRaw).set.keys()]);
       } catch {
         recordedKeys = undefined;
       }

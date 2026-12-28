@@ -1,3 +1,4 @@
+import { noteTagSend } from '../../tag-sends.js';
 import type { ASGProvider } from '../asg-provider.js';
 import {
   EnableMetricsCollectionCommand,
@@ -203,6 +204,9 @@ export async function applyTagsDiff(
     if (JSON.stringify(before) === JSON.stringify(tag)) continue;
     toUpsert.push(tag);
   }
+  const valuesOf = (tags: Iterable<CfnTag>): Map<string, string> =>
+    new Map([...tags].map((t) => [t.Key as string, String(t.Value ?? '')]));
+  noteTagSend({ declared: valuesOf(nextByKey.values()), set: valuesOf(toUpsert) });
   if (toUpsert.length > 0) {
     await this.getClient().send(
       new CreateOrUpdateTagsCommand({

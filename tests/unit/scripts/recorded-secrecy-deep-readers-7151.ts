@@ -44,6 +44,14 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: 'needs the KIND: a readable reference in `properties` where the snapshot is masked makes the change an uncertified baseline (exit 2), not a permanent mask; either way it is not compared, and nothing is printed or stored',
   },
+  'src/deployment/unsent-tags.ts#isSecret#mentionsMask(valueOf(tag))': {
+    count: 1,
+    why: 'a hidden tag is left as read, for the redaction that follows, so the kept value is never one (go-to-k/cdkd#9634)',
+  },
+  'src/deployment/unsent-tags.ts#isSecret#valueMentionsDynamicReference(valueOf(tag))': {
+    count: 1,
+    why: 'a tag spelled as a reference is left as read, for the redaction that follows (go-to-k/cdkd#9634)',
+  },
   'src/deployment/unsent-reference-heal.ts#laterEdit#mentionsMask(text)': {
     count: 1,
     why: 'only chooses the more careful sentence of a warning; no value is printed',
