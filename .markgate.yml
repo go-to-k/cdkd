@@ -290,6 +290,7 @@ gates:
       - "src/deployment/rollback-executor/in-update-repoint.ts"
       - "src/deployment/rollback-executor/replay-delete-marks.ts"
       - "src/deployment/rollback-executor/replay-failed-skips.ts"
+      - "src/deployment/rollback-executor/recreate-stamp.ts"
       - "src/deployment/rollback-executor/plan/delete-first.ts"
       - "src/state/destroy-unsettled.ts"
       - "src/deployment/rollback-executor/revert-write-marks.ts"

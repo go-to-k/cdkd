@@ -5,6 +5,7 @@
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { sameFilledValue } from './drift-filled-value.js';
 import { parseJsonDocument } from './drift-json-document.js';
+import { alignMapKeys } from './drift-map-keys.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { POLICY_TEXT_KEYS, samePolicyText } from './drift-verbatim-paths.js';
 
@@ -371,7 +372,10 @@ export function alignAwsSpellings(
   aws: Record<string, unknown>,
   ownArns: readonly string[] = []
 ): Record<string, unknown> {
-  let out = resourceType === FUNCTION_URL ? withQualifierApart(baseline, aws) : aws;
+  let out =
+    resourceType === FUNCTION_URL
+      ? withQualifierApart(baseline, aws)
+      : alignMapKeys(resourceType, baseline, aws);
   for (const [key, prefixes] of Object.entries(RESOURCE_NAME_KEYS[resourceType] ?? {})) {
     const sent = baseline[key];
     const read = out[key];

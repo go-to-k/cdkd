@@ -160,6 +160,7 @@ import {
   popCarryingMoves,
   laterFailedOpPasses,
   splitDeferredReaders,
+  stampRecreates,
   stripFailedOpsJournal,
   type FailedOpsJournal,
 } from './deferred-readers.js';
@@ -206,8 +207,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
   registerAllProviders(providerRegistry, providerClasses);
   providerRegistry.setCustomResourceResponseBucket(setup.bucket);
 
-  // Register signal handlers before acquiring the lock, so a signal during acquisition cannot
-  // strand it.
+  // Signal handlers go in before the lock, so a signal during acquisition cannot strand it.
   let interrupted = false;
   // Not routed through isInterrupted: stopping in-arm retries can leave neither old nor new
   // resource. The segment in flight must finish.
@@ -258,8 +258,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         logger,
         stateResources: stateData?.state.resources,
         otherCopies: stateData?.state,
-        // Read the id without minting, so a name the abandoned create generated still reads as a
-        // name.
+        // Read the id without minting: a name the abandoned create generated still reads as a name.
         stackInstanceId:
           stateData === null
             ? () => setup.stateBackend.readStackInstanceSibling(stackName, region)
@@ -740,6 +739,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                   const journal: FailedOpsJournal = {
                     segment,
                     writable: () => !declinedRewrite,
+                    saved: () => stateSaved && !displacedUnsaved,
                     set: (ops) =>
                       setup.stateBackend.setRollbackJournalFailedOperations(
                         stackName,
@@ -772,6 +772,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
                       rolledBackCreates.push(create),
                     inlinePolicyWriters,
                     revisionMoves,
+                    recordRecreate: stampRecreates(journal, setup.stateBackend),
                     ...resolversBeforeCompleted(completedOps, stateResources, orphanLogicalIds),
                   };
                   if (failedToReplay.length > 0) {

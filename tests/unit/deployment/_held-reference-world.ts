@@ -127,6 +127,57 @@ export class World {
     logged.printed.length = 0;
     logged.warn.length = 0;
     clearRecordedSecretExpressions();
+    const providerRegistry = this.providerRegistry();
+    const lockManager = {
+      listRetiringExports: async () => undefined,
+      acquireLockWithRetry: async () => true,
+      releaseLock: async () => undefined,
+      getLockInfo: async () => null,
+    };
+    const exportIndexStore = {
+      updateForStack: async () => undefined,
+      prefetch: async () => undefined,
+      lookup: async () => null,
+      patchEntry: async () => undefined,
+    };
+    const dagBuilder = new DagBuilder();
+    const diffCalculator = new DiffCalculator();
+    const all = { dryRun: false, concurrency: 1, captureObservedState: false, ...options };
+    const engine = new DeployEngine(
+      this.backend as never,
+      lockManager as never,
+      dagBuilder,
+      diffCalculator,
+      providerRegistry as never,
+      all as never,
+      REGION,
+      exportIndexStore as never
+    );
+    return withNestedStackContext(
+      {
+        stateBackend: this.backend,
+        lockManager,
+        providerRegistry,
+        parentStackName: 'R',
+        parentRegion: REGION,
+        accountId: '123456789012',
+        awsClients: {},
+        stateBucket: 'b',
+        exportIndexStore,
+        nestedTemplates: this.filesOf(template),
+        dagBuilder,
+        diffCalculator,
+        options: all,
+      } as never,
+      () => engine.deploy('R', structuredClone(template) as never)
+    ).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+  }
+
+  /** The real nested stack provider beside a leaf provider over `live`. */
+  providerRegistry() {
     const note = (op: string, id: string, props: Bag): void => {
       if (this.failing.delete(id)) throw Object.assign(new Error('refused'), { name: 'ValidationException' });
       this.sent.push({ op, id, props: structuredClone(props) });
@@ -180,7 +231,7 @@ export class World {
     };
     const nested = new NestedStackProvider();
     const pick = (type: string) => (type === 'AWS::CloudFormation::Stack' ? nested : leaf);
-    const providerRegistry = {
+    return {
       getProvider: pick,
       getProviderFor: ({ resourceType }: { resourceType: string }) => ({
         provider: pick(resourceType),
@@ -190,53 +241,8 @@ export class World {
       validateResourceTypes: () => undefined,
       validateResourceProperties: () => undefined,
       ccRouteUnavailableReason: () => undefined,
+      setCustomResourceResponseBucket: () => undefined,
     };
-    const lockManager = {
-      listRetiringExports: async () => undefined,
-      acquireLockWithRetry: async () => true,
-      releaseLock: async () => undefined,
-      getLockInfo: async () => null,
-    };
-    const exportIndexStore = {
-      updateForStack: async () => undefined,
-      prefetch: async () => undefined,
-      lookup: async () => null,
-      patchEntry: async () => undefined,
-    };
-    const dagBuilder = new DagBuilder();
-    const diffCalculator = new DiffCalculator();
-    const all = { dryRun: false, concurrency: 1, captureObservedState: false, ...options };
-    const engine = new DeployEngine(
-      this.backend as never,
-      lockManager as never,
-      dagBuilder,
-      diffCalculator,
-      providerRegistry as never,
-      all as never,
-      REGION,
-      exportIndexStore as never
-    );
-    return withNestedStackContext(
-      {
-        stateBackend: this.backend,
-        lockManager,
-        providerRegistry,
-        parentStackName: 'R',
-        parentRegion: REGION,
-        accountId: '123456789012',
-        awsClients: {},
-        stateBucket: 'b',
-        exportIndexStore,
-        nestedTemplates: this.filesOf(template),
-        dagBuilder,
-        diffCalculator,
-        options: all,
-      } as never,
-      () => engine.deploy('R', structuredClone(template) as never)
-    ).then(
-      () => undefined,
-      (error: unknown) => error
-    );
   }
 
   /** As an earlier cdkd left the record of `key`, which read `parameter`. */
@@ -307,10 +313,12 @@ export class World {
       refusals = false,
       parameters,
       stackTags,
+      recursive = true,
     }: {
       refusals?: boolean;
       parameters?: Record<string, string>;
       stackTags?: Record<string, string>;
+      recursive?: boolean;
     } = {}
   ) {
     logged.all.length = 0;
@@ -322,7 +330,7 @@ export class World {
       region: REGION,
       template: structuredClone(template) as never,
       nestedTemplates: this.filesOf(template),
-      recursive: true,
+      recursive,
       stateBackend: this.backend as never,
       diffCalculator: new DiffCalculator(),
       isNestedChild: false,
