@@ -134,7 +134,7 @@ export async function promptRecreateConfirm(input: {
       'same-stack resources reading it are updated to it, and those reading it through a ' +
       'create-only property (listed above) are replaced. ' +
       "Downstream consumers of any recreated resource's outputs (Fn::GetStackOutput / " +
-      'Fn::ImportValue) will need a re-deploy to see the new physical id.'
+      'Fn::ImportValue) see the new physical id once they are deployed after this stack.'
   );
 
   if (input.yes) return true;

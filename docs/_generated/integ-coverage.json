@@ -638,6 +638,7 @@
         "local-start-api-user-pool-authorizer",
         "local-start-api-websocket",
         "migrate-from-cfn",
+        "recreate-multi-stack",
         "recreate-target-readers",
         "redacted-delete-address",
         "secret-derived-immutable-names",
@@ -708,6 +709,10 @@
         ],
         "migrate-from-cfn": [
           "l2"
+        ],
+        "recreate-multi-stack": [
+          "l1",
+          "literal"
         ],
         "recreate-target-readers": [
           "l1",
@@ -15930,6 +15935,7 @@
         "profile-region-default",
         "rds-dbinstance-getatt-attributes",
         "rds-full-stack",
+        "recreate-multi-stack",
         "recreate-nested-logical-id-collision",
         "recreate-target-readers",
         "redshift-cluster-getatt",
@@ -16396,6 +16402,10 @@
         ],
         "rds-full-stack": [
           "l2"
+        ],
+        "recreate-multi-stack": [
+          "l1",
+          "literal"
         ],
         "recreate-nested-logical-id-collision": [
           "l1"
