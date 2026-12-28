@@ -1,5 +1,5 @@
 import { dispatchedIntrinsicKeyOf } from './secret-redaction/dispatched-intrinsic.js';
-import { updateReplacesForCertain } from '../analyzer/replacement-certainty.js';
+import { planReplacesForCertain } from './propagated-name-replacement.js';
 import { createOnlyCredentialAttributesOf } from '../provisioning/create-only-credential-attributes.js';
 import {
   cachedCreateOnlyPropertyPaths,
@@ -177,6 +177,7 @@ function producerHoldsOnlyMask(
   input: {
     changes: ReadonlyMap<string, ResourceChange>;
     resources: Readonly<Record<string, ResourceState>>;
+    template: CloudFormationTemplate;
     recreateTargets?: ReadonlySet<string> | undefined;
   }
 ): boolean {
@@ -185,10 +186,9 @@ function producerHoldsOnlyMask(
     : undefined;
   if (record === undefined) return false;
   if (createOnlyCredentialAttributesOf(record.resourceType).length === 0) return false;
-  const producerChange = input.changes.get(site.producer);
-  if (producerChange?.changeType === 'CREATE') return false;
+  if (input.changes.get(site.producer)?.changeType === 'CREATE') return false;
   if (input.recreateTargets?.has(site.producer) === true) return false;
-  if (updateReplacesForCertain(producerChange, record.resourceType)) return false;
+  if (planReplacesForCertain(site.producer, input)) return false;
   const recorded = record.attributes?.[site.attribute];
   return recorded === undefined || holdsMaskLeaf(recorded);
 }

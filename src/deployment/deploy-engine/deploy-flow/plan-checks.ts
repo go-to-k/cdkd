@@ -297,6 +297,7 @@ export async function refuseUnsafePlan(
     }).provisionedBy !== 'sdk';
   const ccRemovalRefusals = findCcTopLevelRemovalRefusals({
     changes,
+    template: effectiveTemplate,
     routesToCloudControl,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
@@ -312,6 +313,7 @@ export async function refuseUnsafePlan(
 
   const recordedRemovalRefusals = findCcWriteOnlyRemovalRefusals({
     changes,
+    template: effectiveTemplate,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
     routesToCloudControl,

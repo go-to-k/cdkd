@@ -99,7 +99,13 @@ export async function previewNodeRefusals(args: {
   const liveHeld =
     createRouteOf === undefined || node === undefined
       ? undefined
-      : await previewLiveHeldRemovals(changes, stateResources, createRouteOf, readModel);
+      : await previewLiveHeldRemovals(
+          changes,
+          stateResources,
+          createRouteOf,
+          readModel,
+          args.template
+        );
   const plan = previewTypeAndServiceTokenRefusals(
     changes,
     stateResources,

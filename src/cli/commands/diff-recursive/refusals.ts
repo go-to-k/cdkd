@@ -325,11 +325,13 @@ export async function previewLiveHeldRemovals(
   changes: Map<string, ResourceChange>,
   stateResources: Record<string, ResourceState>,
   createRouteOf: CreateRouteOf,
-  readModel: CcModelReader
+  readModel: CcModelReader,
+  template: CloudFormationTemplate
 ): Promise<ReadonlySet<string>> {
   const routesToCloudControl = recordedRoute(createRouteOf);
   const recorded = findCcWriteOnlyRemovalRefusals({
     changes,
+    template,
     stateResources,
     routesToCloudControl,
   });
@@ -365,15 +367,19 @@ export function previewTypeAndServiceTokenRefusals(
   );
   const routesToCloudControl = recordedRoute(createRouteOf);
   refused.push(
-    ...findCcTopLevelRemovalRefusals({ changes, stateResources, routesToCloudControl }).map(
-      (refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const
-    )
+    ...findCcTopLevelRemovalRefusals({
+      changes,
+      stateResources,
+      routesToCloudControl,
+      template: scope?.template,
+    }).map((refusal) => [refusal.logicalId, ccTopLevelRemovalBlockingReason(refusal)] as const)
   );
   const resentWarnings: string[] = [];
   if (createRouteOf !== undefined) {
     refused.push(
       ...findCcWriteOnlyRemovalRefusals({
         changes,
+        template: scope?.template,
         stateResources,
         routesToCloudControl,
         onUnprovenReadbackOmission: (row) =>

@@ -530,6 +530,15 @@ take the new secret and the old key is deleted, so everything using the old
 secret must switch to the new one. A reader in another stack gets the new
 value only when both stacks deploy in one run (`cdkd deploy --all`).
 
+Renaming the key's IAM user replaces the key too, so that deploy is not refused
+for the key's secret. cdkd relies on this only when the plan proves the new
+name: `UserName` changes from one fixed name to another, both of letters, digits
+and single hyphens, and the key reads the user with a plain `Ref`, as the CDK
+renders it. A name from a parameter or an intrinsic function, or a change of
+letter case alone, is still refused; change the key's `Serial` in the same
+deploy. Replacing the user itself needs
+[`--force-stateful-recreation`](cli-deploy-safety.md).
+
 If a deploy that rotates the key fails, the rollback cannot give a reader the
 old secret back. It keeps the new key and its readers as they are, and says so,
 in one of two ways:

@@ -1,11 +1,14 @@
-import { isCertainReplacement } from '../analyzer/replacement-certainty.js';
+import {
+  isCertainReplacement,
+  updateReplacesForCertain,
+} from '../analyzer/replacement-certainty.js';
 import {
   mentionsMask,
   mentionsMaskedIdSegment,
   valueMentionsDynamicReference,
 } from './secret-redaction/recorded-secrecy.js';
 import type { CloudFormationTemplate } from '../types/resource.js';
-import type { PropertyChange, ResourceChange, StackState } from '../types/state.js';
+import type { PropertyChange, ResourceChange, ResourceState, StackState } from '../types/state.js';
 
 /**
  * List only reads whose value is the name between fixed text, so a new name always gives a new
@@ -21,6 +24,7 @@ export const NAME_DERIVED_READS: Readonly<
   'AWS::ECR::Repository': { name: 'RepositoryName', ref: true, attributes: ['Arn'] },
   'AWS::Events::EventBus': { name: 'Name', ref: true, attributes: ['Arn', 'Name'] },
   'AWS::IAM::Role': { name: 'RoleName', ref: true, attributes: ['Arn'] },
+  'AWS::IAM::User': { name: 'UserName', ref: true, attributes: ['Arn'] },
   'AWS::Kinesis::Stream': { name: 'Name', ref: true, attributes: ['Arn'] },
   'AWS::Lambda::Function': { name: 'FunctionName', ref: true, attributes: ['Arn'] },
   'AWS::Logs::LogGroup': { name: 'LogGroupName', ref: true, attributes: ['Arn'] },
@@ -33,6 +37,26 @@ export const NAME_DERIVED_READS: Readonly<
     attributes: ['Arn', 'Name'],
   },
 };
+
+/** For plan refusals that a replacement lifts: when it is not proven, answer `false`. */
+export function planReplacesForCertain(
+  logicalId: string,
+  input: {
+    changes: ReadonlyMap<string, ResourceChange>;
+    resources: Readonly<Record<string, ResourceState>>;
+    template: CloudFormationTemplate | undefined;
+  }
+): boolean {
+  const { changes, resources, template } = input;
+  const change = changes.get(logicalId);
+  if (change?.changeType !== 'UPDATE') return false;
+  const record = Object.hasOwn(resources, logicalId) ? resources[logicalId] : undefined;
+  if (updateReplacesForCertain(change, record?.resourceType)) return true;
+  if (template === undefined) return false;
+  return (change.propertyChanges ?? []).some((pc) =>
+    isNameDerivedPropagatedReplacement(pc, logicalId, { changes, state: { resources }, template })
+  );
+}
 
 export function isNameDerivedPropagatedReplacement(
   pc: PropertyChange,
@@ -48,6 +72,7 @@ export function isNameDerivedPropagatedReplacement(
     !pc.requiresReplacement ||
     pc.inPlacePropagated === true ||
     pc.noEchoPromoted === true ||
+    pc.provisionalReplacement === true ||
     pc.nestedCreateOnlyCeiling === true
   ) {
     return false;
