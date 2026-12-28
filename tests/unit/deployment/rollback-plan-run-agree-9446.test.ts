@@ -1021,11 +1021,13 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(alone).toMatch(/keep +R\b/);
   });
 
-  it('a failed-op pass writes when it reverts or re-creates', () => {
+  it("a failed-op pass writes unless it only deletes or orphans failed creates: a skip sweeps what it moved", () => {
     const item = (action: string) => ({ action }) as never;
     expect(writesUnknownIds([item('revert-failed-update')])).toBe(true);
     expect(writesUnknownIds([item('recreate-failed-replaced-deleted')])).toBe(true);
-    expect(writesUnknownIds([item('delete-failed-create'), item('skip-failed-noop')])).toBe(false);
+    expect(writesUnknownIds([item('skip-failed-noop')])).toBe(true);
+    expect(writesUnknownIds([item('delete-failed-create'), item('delete-failed-create-with-final-snapshot')])).toBe(false);
+    expect(writesUnknownIds([item('orphan-failed-create-retain')])).toBe(false);
   });
 
   it('an --orphan reader refuses the reversal of the copy it reads (a transient holder)', () => {

@@ -202,27 +202,36 @@ export function predictHolds(args: {
       else if (hold === 'in-use' || action.startsWith('refuse-'))
         unrestored.set(op.logicalId, 'failed');
     }
-    if (WRITES.has(action)) wrote.value = true;
+    if (!NO_WRITE.has(action)) wrote.value = true;
     dropHeld();
   }
   return out;
 }
 
 /**
- * Steps that may write to AWS whatever their hold: their own write, or the readers outside the
- * journal they re-point (replay-completed.ts `repointReaders` / `sweepReaders`), held ones too.
+ * Steps that cannot write to AWS an id a listed copy may share: they delete, orphan, skip or refuse.
+ * Every other step may, whatever its hold: its own write, the readers outside the journal it
+ * re-points (replay-completed.ts `repointReaders` / `sweepReaders`), or the AppSync resolvers it
+ * re-creates (replay-lost-resolvers.ts).
  */
-const WRITES: ReadonlySet<RollbackPlanItem['action']> = new Set([
-  'revert',
-  'reverse-replacement',
-  'reverse-replacement-readopt',
-  'skip-already-done',
+const NO_WRITE: ReadonlySet<RollbackPlanItem['action']> = new Set([
+  'delete',
+  'delete-with-final-snapshot',
+  'orphan-retain',
+  'orphan-flag',
+  'skip-mismatch',
+  'skip-absent',
+  'refuse-replacement-routing',
+  'refuse-stale-update',
+  'unrecoverable-delete',
 ]);
 
-/** Whether a failed-op pass writes before the completed ops: a listed reader is then the run's. */
+/**
+ * Whether a failed-op pass may write before the completed ops: anything but a failed CREATE's delete
+ * or orphan, since a skip still sweeps the readers of what it moved (replay-failed-skips.ts).
+ */
 export function writesUnknownIds(plan: readonly FailedOpPlanItem[]): boolean {
   return plan.some(
-    (item) =>
-      item.action === 'revert-failed-update' || item.action === 'recreate-failed-replaced-deleted'
+    (item) => !item.action.startsWith('delete-failed-') && !item.action.startsWith('orphan-failed-')
   );
 }
