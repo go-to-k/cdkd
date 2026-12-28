@@ -104,6 +104,39 @@ describe('every Replicas member the schema declares (#9512)', () => {
     expect(await settled(sent, moved)).toBe(false);
   });
 
+  const switches: [string, (on: unknown) => unknown][] = [
+    ['DeletionProtectionEnabled', (on) => on],
+    ['ContributorInsightsSpecification', (on) => ({ Enabled: on })],
+    ['PointInTimeRecoverySpecification', (on) => ({ PointInTimeRecoveryEnabled: on })],
+  ];
+
+  it.each(switches)('%s: shown only when the read holds the sent state', async (member, of) => {
+    for (const sent of [true, false, 'false']) {
+      for (const live of [true, false]) {
+        const verdict = await settled(
+          { Region: 'us-east-1', [member]: of(sent) },
+          readOf({ Region: 'us-east-1', [member]: of(live) })
+        );
+        expect(verdict, `sent ${JSON.stringify(sent)}, read ${live}`).toBe(
+          String(sent) === String(live)
+        );
+      }
+    }
+    // Sent as nothing, a setting AWS still holds on is not shown.
+    const on = readOf({ Region: 'us-east-1', [member]: of(true) });
+    expect(await settled({ Region: 'us-east-1' }, on)).toBe(false);
+  });
+
+  it('recovery sent off with a period: shown when the read holds it off', async () => {
+    const sent = {
+      Region: 'us-east-1',
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: false, RecoveryPeriodInDays: 35 },
+    };
+    expect(await settled(sent, readOf({ Region: 'us-east-1' }))).toBe(true);
+    const on = { PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true, RecoveryPeriodInDays: 35 } };
+    expect(await settled(sent, readOf({ Region: 'us-east-1', ...on }))).toBe(false);
+  });
+
   it('a bare index entry the read omits: shown only beside nothing else', async () => {
     const sent = { Region: 'us-east-1', GlobalSecondaryIndexes: [{ IndexName: 'idx' }] };
     expect(await settled(sent, readOf({ Region: 'us-east-1' }))).toBe(true);

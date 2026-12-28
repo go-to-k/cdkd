@@ -1,3 +1,4 @@
+import { coerceCfnBoolean } from '../../config-shape.js';
 import { asRecord } from './capacity.js';
 import { isReplicaDriftDefault } from './replica-shape.js';
 
@@ -20,13 +21,13 @@ function withoutReadArtifacts(entry: unknown): unknown {
   const replica = asRecord(entry);
   if (replica === undefined) return entry;
   const out: Record<string, unknown> = { ...replica };
-  for (const member of Object.keys(out)) {
-    if (isReplicaDriftDefault(member, out[member])) delete out[member];
-  }
   const pitr = asRecord(out['PointInTimeRecoverySpecification']);
   if (pitr?.['RecoveryPeriodInDays'] === DEFAULT_RECOVERY_PERIOD_DAYS) {
     const { RecoveryPeriodInDays: _default, ...rest } = pitr;
     out['PointInTimeRecoverySpecification'] = rest;
+  }
+  for (const member of Object.keys(out)) {
+    if (isReplicaDriftDefault(member, withBooleans(out[member]))) delete out[member];
   }
   const indexes = out['GlobalSecondaryIndexes'];
   if (Array.isArray(indexes)) {
@@ -42,4 +43,13 @@ function withoutReadArtifacts(entry: unknown): unknown {
     else delete out['GlobalSecondaryIndexes'];
   }
   return out;
+}
+
+/** A String parameter sends a boolean as text, which AWS applies as the boolean. */
+function withBooleans(value: unknown): unknown {
+  const record = asRecord(value);
+  if (record === undefined) return coerceCfnBoolean(value) ?? value;
+  return Object.fromEntries(
+    Object.entries(record).map(([key, member]) => [key, coerceCfnBoolean(member) ?? member])
+  );
 }
