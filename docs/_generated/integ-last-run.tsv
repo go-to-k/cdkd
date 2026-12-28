@@ -656,7 +656,7 @@ rollback-minted-id-survivor	2026-12-23T19:40:43Z	PASS	65	verify.sh	PR 8892 at 54
 rollback-nested-cross-region-secret	2026-12-26T19:38:30Z	PASS	496	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 rollback-observed-baseline-refresh	2026-12-26T06:03:54Z	PASS	878	verify.sh	us-east-1, PR #9376; rc ok, orph clean
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
+rollback-recreated-connection-readers	2026-12-28T16:54:50Z	FAIL	195	verify.sh	PR 9598 at bb76641fc9: phase 4 rollback exited 2 (new connection kept: ConnReader moved off, still uses it); orph clean
 rollback-regenerated-secret	2026-12-28T07:40:01Z	PASS	356	verify.sh	#9556; rc ok, orph clean
 rollback-replacement-retain	2026-12-28T13:34:54Z	PASS	271	verify.sh	rc ok, orph clean
 rollback-replay-cc-generated-name	2026-12-23T20:15:04Z	PASS	171	verify.sh	PR 8892 at 547d562112: rc ok, orph clean

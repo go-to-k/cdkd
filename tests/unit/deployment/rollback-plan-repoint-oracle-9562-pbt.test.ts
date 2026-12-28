@@ -2,8 +2,8 @@
  * go-to-k/cdkd#9562 differential oracle: the real `cdkd rollback` command prints its plan and
  * then replays the journal (the nested-stack provider reverting each child from its own journal).
  * Over generated journals: (1) every Delete the run sends is named in the plan, (2) every
- * newer-reader refusal the run makes is shown as REFUSED or May be REFUSED in the same stack's block
- * of the same segment, and (3) printing the plan first leaves the run's deletes, refusals, updates
+ * refusal the run makes (a newer reader, a stale or unroutable op, a kept new copy in use, ...) is
+ * shown as REFUSED or May be REFUSED in the same stack's block of the same segment, and (3) printing the plan first leaves the run's deletes, refusals, updates
  * and creates as they are.
  */
 import { describe, it, expect, vi } from 'vite-plus/test';
@@ -16,8 +16,9 @@ const hooks = vi.hoisted(() => ({
   setup: undefined as unknown,
   /** Set while the plan prints: its own newer-reader checks are not the run's refusals. */
   inPlan: false,
-  refusals: [] as Array<{ stack: string; runId: string | undefined; reader: string; target: string }>,
+  refusals: [] as Array<{ stack: string; runId: string | undefined; code: string; detail: string }>,
   runOf: undefined as undefined | (() => { runId: string | undefined } | undefined),
+  stackOf: undefined as undefined | (() => { parentStackName: string } | undefined),
 }));
 
 const logger = vi.hoisted(() => {
@@ -88,9 +89,45 @@ vi.mock('../../../src/deployment/rollback-executor/newer-readers-preflight.js', 
     newerReaderRefusal: (...args: Parameters<typeof actual.newerReaderRefusal>) => {
       const [hit, stack] = args;
       if (!hooks.inPlan) {
-        hooks.refusals.push({ stack, runId: hooks.runOf?.()?.runId, reader: hit.reader, target: hit.target });
+        hooks.refusals.push({
+          stack,
+          runId: hooks.runOf?.()?.runId,
+          code: 'ROLLBACK_SEGMENT_READ_BY_NEWER',
+          detail: `${hit.reader}->${hit.target}`,
+        });
       }
       return actual.newerReaderRefusal(...args);
+    },
+  };
+});
+// Every other refusal: the fake AWS never fails, so each op the replay counts as failed is cdkd
+// refusing it (classify's refuse-* ops, a new copy still in use, a final snapshot it cannot take),
+// and that failure keeps its segment. A nested provider's own wrapper of a child's failure is not
+// counted: the child's refusal is, in the child's block.
+vi.mock('../../../src/deployment/rollback-executor/failed-line.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/rollback-executor/failed-line.js')>();
+  const note = (logicalId: string, error: unknown) => {
+    const run = hooks.runOf?.();
+    const message = error instanceof Error ? error.message : String(error);
+    if (hooks.inPlan || run === undefined || message.startsWith('Cannot revert nested stack ')) return;
+    const code = (error as { code?: unknown }).code;
+    hooks.refusals.push({
+      stack: hooks.stackOf?.()?.parentStackName ?? 'S',
+      runId: run.runId,
+      code: typeof code === 'string' ? code : 'UNCODED',
+      detail: logicalId,
+    });
+  };
+  return {
+    ...actual,
+    rollbackFailedLine: (...args: Parameters<typeof actual.rollbackFailedLine>) => {
+      note(args[1].logicalId, args[2]);
+      return actual.rollbackFailedLine(...args);
+    },
+    maskedFailureText: (...args: Parameters<typeof actual.maskedFailureText>) => {
+      const failed = /Rollback failed for (\S+) /.exec(args[0]);
+      if (failed) note(failed[1]!, args[1]);
+      return actual.maskedFailureText(...args);
     },
   };
 });
@@ -118,6 +155,7 @@ import { build, topSpec, type Built } from './_repoint-oracle-scenarios.js';
 import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
 import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
 import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
+import { getCurrentNestedStackContext } from '../../../src/provisioning/nested-stack-context.js';
 import {
   makeBucket,
   makeProvider,
@@ -140,6 +178,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
   hooks.provider = makeProvider(s.world, deleted, errors);
   hooks.refusals = [];
   hooks.runOf = getNestedRevertRun;
+  hooks.stackOf = getCurrentNestedStackContext;
   const nested = new NestedStackProvider();
   const nestedUpdate = nested.update.bind(nested);
   const nestedCalls: string[] = [];
@@ -184,7 +223,7 @@ async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
     ...nestedCalls,
   ];
   errors.push(...calls);
-  const refused = [...new Set(hooks.refusals.map((r) => `${r.stack}|${r.runId}|${r.reader}->${r.target}`))];
+  const refused = [...new Set(hooks.refusals.map((r) => `${r.stack}|${r.runId}|${r.code}|${r.detail}`))];
   return { deleted, refused, calls, plan: [...hooks.plan], errors };
 }
 
@@ -228,12 +267,17 @@ async function findings(s: Scenario): Promise<string[]> {
     if (named > 0 && ids.size > named) found.push(`uncounted-delete ${id}:${[...ids].join(',')} (plan names ${named})`);
   }
   for (const r of printed.refused) {
-    const [stack, runId, edge] = r.split('|') as [string, string, string];
-    const [reader, target] = edge.split('->') as [string, string];
-    if (!planNamesRefusal(printed.plan, { stack, runId, reader, target })) {
-      found.push(`unplanned-refusal ${edge} at ${stack}/${runId}`);
-    } else if (STRICT_READER && !planNamesRefusalReader(printed.plan, { stack, runId, reader, target })) {
-      found.push(`refusal-reader-differs ${edge} at ${stack}/${runId}`);
+    const [stack, runId, code, detail] = r.split('|') as [string, string, string, string];
+    const [reader, target = ''] = detail.split('->') as [string, string?];
+    const refusal = { stack, runId, code, reader, target };
+    if (!planNamesRefusal(printed.plan, refusal)) {
+      found.push(`unplanned-refusal ${detail} at ${stack}/${runId} ${code}`);
+    } else if (
+      STRICT_READER &&
+      code === 'ROLLBACK_SEGMENT_READ_BY_NEWER' &&
+      !planNamesRefusalReader(printed.plan, refusal)
+    ) {
+      found.push(`refusal-reader-differs ${detail} at ${stack}/${runId}`);
     }
   }
   const key = (o: Outcome) =>
@@ -299,7 +343,8 @@ function classOf(f: string): string {
   if (kind === 'plan-changes-run') return kind;
   const id = what!.split(/[:>-]/)[0]!;
   const depth = /^K*/.exec(id)![0].length;
-  return `${kind} depth=${depth} ${id.replace(/^K*/, '')}`;
+  const code = kind === 'unplanned-refusal' ? ` ${f.split(' ').at(-1)}` : '';
+  return `${kind} depth=${depth} ${id.replace(/^K*/, '')}${code}`;
 }
 
 /**
@@ -322,6 +367,14 @@ const SHAPES: Array<[string, string]> = [
   [
     'D3: the plan binds a child row it says may revert; the run keeps it, so an older grandchild segment is refused',
     '{"stack":{"nSeg":3,"held":false,"rows":[{"mode":"revert","reads":"X"},{"mode":"revert","reads":"X"},{"mode":"revert","reads":"none"}],"child":{"nSeg":3,"x":{"seg":1,"mode":"delete-first","recreateOld":false},"held":true,"rows":[{"mode":"skip","reads":"G"},{"mode":"skip","reads":"G"},{"mode":"skip","reads":"X"}],"child":{"nSeg":3,"a":{"seg":0},"b":{"seg":1,"dep":"A"},"held":false,"rows":[null,null,null]}}},"revertFailed":false}',
+  ],
+  [
+    "D4: with --revert-failed a newer failed op moves R to a fresh id; the older in-place UPDATE of R the run then refuses as stale is not REFUSED in the plan",
+    '{"stack":{"nSeg":2,"a":{"seg":1},"r":{"target":"A","custom":true,"place":"failed","seg":1,"moves":"fresh"},"ru":{"seg":0},"held":false,"rows":[null,null]},"revertFailed":true}',
+  ],
+  [
+    "D4 nested: the same stale refusal in a child whose newest segment is its own failed deploy's",
+    '{"stack":{"nSeg":2,"held":false,"rows":[{"mode":"revert","reads":"none"},{"mode":"revert","reads":"none"}],"child":{"nSeg":2,"a":{"seg":1},"r":{"target":"A","custom":true,"place":"failed","seg":1,"moves":"fresh"},"ru":{"seg":0},"held":false,"own":true,"rows":[null,null]}},"revertFailed":true}',
   ],
 ];
 
@@ -365,16 +418,16 @@ describe('minimize', () => {
       changed = false;
       const depth = stacks(spec).length;
       for (let d = 0; d < depth; d++) {
-        for (const key of ['child', 'x', 'g', 'a', 'b', 'r', 'o', 'f', 'prevDeps', 'held', 'rows', 'revertFailed']) {
+        for (const key of ['child', 'x', 'g', 'a', 'b', 'r', 'ru', 'o', 'f', 'prevDeps', 'held', 'own', 'rows', 'revertFailed']) {
           const cand = structuredClone(spec);
           const st = stacks(cand)[d];
           if (st === undefined) continue;
           if (key === 'revertFailed') {
             if (d > 0 || cand['revertFailed'] !== true) continue;
             cand['revertFailed'] = false;
-          } else if (key === 'held') {
-            if (st['held'] !== true) continue;
-            st['held'] = false;
+          } else if (key === 'held' || key === 'own') {
+            if (st[key] !== true) continue;
+            st[key] = false;
           } else if (key === 'rows') {
             const rows = st['rows'] as Array<unknown>;
             const i = rows.findIndex((r) => r !== null);
@@ -444,7 +497,7 @@ function dropSeg(st: Record<string, unknown>, k: number): void {
   }
   st['nSeg'] = (st['nSeg'] as number) - 1;
   (st['rows'] as unknown[]).splice(k, 1);
-  for (const key of ['x', 'g', 'a', 'b', 'r', 'f', 'prevDeps']) {
+  for (const key of ['x', 'g', 'a', 'b', 'r', 'ru', 'f', 'prevDeps']) {
     const v = st[key] as { seg: number } | undefined;
     if (v === undefined || v === null) continue;
     if (v.seg === k) delete st[key];

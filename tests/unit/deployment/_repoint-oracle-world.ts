@@ -55,7 +55,10 @@ export function planNamesDeleteOfKind(plan: string[], logicalId: string, kind: '
 export interface Outcome {
   /** `<logicalId>:<physicalId>` of every Delete sent, at any depth. */
   deleted: string[];
-  /** Every newer-reader refusal the run made, as `<stack>|<run>|<reader>-><target>`. */
+  /**
+   * Every refusal the run made, as `<stack>|<run>|<code>|<detail>`: a newer-reader refusal's detail
+   * is `<reader>-><target>`, any other's the first logical id its message names.
+   */
   refused: string[];
   /** Every Update and Create the run sent, as `<verb> <logicalId> <physicalId?>`. */
   calls: string[];
@@ -220,6 +223,8 @@ export function planDeleteCount(plan: string[], logicalId: string): number {
 export interface RunRefusal {
   stack: string;
   runId: string | undefined;
+  /** The refusal's error code (`ROLLBACK_SEGMENT_READ_BY_NEWER` for a newer-reader refusal). */
+  code: string;
   reader: string;
   target: string;
 }
@@ -253,17 +258,29 @@ export function planBlocks(plan: string[]): Array<{ stack: string; runId: string
   });
 }
 
+/** A refusal mention the plan can make: a `(REFUSED)` row, a `be REFUSED` clause, `REFUSED if ...`. */
+const PLAN_REFUSAL = /\(REFUSED\)|\bbe REFUSED\b|\bREFUSED (if|instead)\b/;
+const NEWER_READER = 'ROLLBACK_SEGMENT_READ_BY_NEWER';
+
 /**
- * Whether the plan shows a refusal in the same stack's block of the same segment: `REFUSED` or
- * `May be REFUSED`, whichever reader it names (the run's worst case may name another one).
+ * Whether the plan shows a refusal in the same stack's block of the same segment. A newer-reader
+ * refusal: a `REFUSED:` or `May be REFUSED at run time:` line, whichever reader it names (the run's
+ * worst case may name another one). Any other: a row of the refused op's logical id that says it is
+ * or may be REFUSED, or a `REFUSED:` line naming that id; the segment's newer-reader worst case is
+ * another check and does not stand for it.
  */
 export function planNamesRefusal(plan: string[], refusal: RunRefusal): boolean {
   const blocks = planBlocks(plan);
+  const id = escape(refusal.reader);
+  const row = new RegExp(`^\\s*- (?:\\([^)]*\\) )?(?:\\S+\\s+)?${id} \\(`);
+  const line = new RegExp(`^ *(REFUSED|May be REFUSED at run time):.*\\b${id}\\b`);
   return plan.some(
     (l, i) =>
       blocks[i]!.stack === refusal.stack &&
       blocks[i]!.runId === refusal.runId &&
-      /^ *(REFUSED|May be REFUSED at run time):/.test(l)
+      (refusal.code === NEWER_READER
+        ? /^ *(REFUSED|May be REFUSED at run time):/.test(l)
+        : (row.test(l) && PLAN_REFUSAL.test(l)) || line.test(l))
   );
 }
 

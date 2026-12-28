@@ -419,19 +419,21 @@ const NOT_UNDONE: ReadonlySet<string> = new Set([
  */
 function undecidedLabel(op: CompletedOperation | FailedOperation): string {
   const head = `  - (decided at run time) ${safe(op.logicalId)} (${safe(op.resourceType)}) —`;
+  // Any op may then meet a record an earlier row moved, and refuse (classify.ts `refuse-*`).
+  const tail = 'or be REFUSED, which keeps the journal), depending on what an earlier row leaves';
   if (op.changeType === 'CREATE') {
-    return `${head} may delete it (or orphan it, or keep it), depending on what an earlier row leaves`;
+    return `${head} may delete it (or orphan it, or keep it, ${tail}`;
   }
   if (isReplacementOp(op as CompletedOperation)) {
     return (
       `${head} may re-create or re-adopt its old resource and delete the new one (or keep or ` +
-      `retain it), depending on what an earlier row leaves`
+      `retain it, ${tail}`
     );
   }
   // replay-moved-id-cleanup.ts: a custom resource's revert may move its id and delete the old one.
   return isCustomResourceType(op.resourceType)
-    ? `${head} may revert it and delete a physical id it moves off (or skip it), depending on what an earlier row leaves`
-    : `${head} may revert it (or skip it), depending on what an earlier row leaves`;
+    ? `${head} may revert it and delete a physical id it moves off (or skip it, ${tail}`
+    : `${head} may revert it (or skip it, ${tail}`;
 }
 
 /**
