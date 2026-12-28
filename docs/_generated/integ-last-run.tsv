@@ -231,7 +231,6 @@ drift-json-string-content	2026-12-01T08:58:10Z	PASS	75	verify.sh	rc ok, orph cle
 drift-nested-unset-members	2026-12-25T07:29:50Z	PASS	496	verify.sh	PR 9292 at 8a1543902f; rc ok, orph clean
 drift-no-snapshot-spellings	2026-12-25T06:13:30Z	PASS	737	verify.sh	PR 9272 with 9261 merged: rc ok, orph clean
 drift-revert	2026-12-28T03:26:31Z	PASS	743	verify.sh	rc ok, orph clean
-drift-revert	2026-12-28T02:16:43Z	PASS	1008	verify.sh	PR #9542; rc ok, orph clean
 drift-revert-arrays	2026-12-23T20:59:44Z	PASS	311	verify.sh	PR #9061 at e39a460fa2; rc ok, orph clean
 drift-revert-autoscaling	2026-12-22T17:33:18Z	PASS	346	verify.sh	rc ok, orph clean
 drift-revert-batch-fargate	2026-11-29T11:09:54Z	PASS	157	verify.sh	rc ok, orph clean; #7208 full sweep
