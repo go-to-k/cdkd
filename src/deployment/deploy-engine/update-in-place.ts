@@ -87,6 +87,7 @@ import type { RecordedSecretValues } from '../secret-redaction.js';
 import { buildResolverContext, maskedInputSources } from './resolver-context.js';
 import { noEchoDeleteValuesFromResolved } from '../noecho-delete-reresolution.js';
 import { carriedNoEchoMacs, noEchoUpdateContext, noEchoPositionSources } from './noecho-macs.js';
+import { secretPropertiesOf } from '../secret-redaction/recorded-secrecy.js';
 import { deleteOldIdAfterDeploy } from './replacement/cleanup-old-id.js';
 import { retainedDeleteFirstRefusal } from './replacement/in-update-repoint.js';
 import { keyOrderFreeJson } from '../deploy-value-equality.js';
@@ -465,6 +466,7 @@ export async function updateInPlace(
               ...sinks,
               ...(unsettled.size > 0 && { unsettledProperties: unsettled, ...readdContext }),
               ...recordObservedContext(unsettled, currentResource),
+              recordSecretProperties: secretPropertiesOf(currentResource.properties),
               ...removedReferentsContext(engine.stackRecordsView, currentResource),
               ...(unsettledItems.size > 0 && { unsettledItems }),
               ...(unchangedWriteOnlySecrets !== undefined && {

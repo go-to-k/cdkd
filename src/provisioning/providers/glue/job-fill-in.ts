@@ -29,13 +29,15 @@ const settingsDiffer = (a: Bag, b: Bag): boolean =>
 
 /**
  * A rotated secret reaches the job with any update, and a read of a job that was not sent it could
- * store the old value. A rollback's bags are resolved: only the restored baseline can show it.
+ * store the old value. The bags can be resolved: the record and its baseline show where one was.
  */
 function maySettingsHoldSecret(previous: Bag, context: UpdateContext | undefined): boolean {
+  const recorded = context?.recordSecretProperties;
   const restored = context?.restoredObservedProperties;
   return (
-    (context?.replayingState === true && restored === undefined) ||
-    [previous, restored].some((bag) => holdsSecretDerivedEntry(settingsOf(bag)))
+    [...(recorded ?? [])].some((key) => key !== 'Tags') ||
+    [previous, restored].some((bag) => holdsSecretDerivedEntry(settingsOf(bag))) ||
+    (context?.replayingState === true && recorded === undefined && restored === undefined)
   );
 }
 

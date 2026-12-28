@@ -274,11 +274,31 @@ describe('a tag resolved from a secret, not changed', () => {
   });
 });
 
-describe('a tag the update did not send, with no earlier baseline for it', () => {
+describe('a declared tag whose removal was accepted', () => {
+  it.each(Object.keys(TYPES))('%s: is not in the baseline again once somebody adds it', async (type) => {
+    install(type);
+    const before = recordOf(type, TEMPLATE, BY_HAND['deleted']!);
+    live = BY_HAND['edited']!;
+    const now = await deploy(type, before, NEXT['changes another tag']!);
+    expect(now.observedProperties!['Tags']).not.toContainEqual(expect.objectContaining({ Key: 'team' }));
+    expect(await drift(type, now)).toEqual(['Tags']);
+
+    const read = (await providerOf(type).readCurrentState!(now.physicalId, ID, type, now.properties)) as Bag;
+    const desired = buildRevertNewProperties([{ path: 'Tags' }] as never, now.observedProperties!, read);
+    await providerOf(type).update(ID, now.physicalId, type, desired, read, { desiredFromAwsReadback: true });
+    expect(live).toEqual({ color: 'blue', gone: 'x' });
+  });
+
+  it('is recorded where it has the template value again', () => {
+    const note = { removedKeys: new Set<string>(), unsentKeys: new Set(['team']), earlier: [] };
+    expect(ownWriteTagCapture(list({ team: 'core' }), list({ team: 'core' }), note)).toEqual(list({ team: 'core' }));
+  });
+});
+
+describe('a tag the update did not send, with no earlier baseline', () => {
   it.each<[string, Bag, Tags, Tags]>([
     ['no snapshot: a changed value', {}, { team: 'handedit' }, { team: 'core' }],
     ['no snapshot: a deleted tag', {}, {}, { team: 'core' }],
-    ['a snapshot without it: a changed value', { earlier: [] }, { team: 'handedit' }, { team: 'core' }],
   ])('%s is recorded as the template has it', (_name, earlier, read, recorded) => {
     const note = { removedKeys: new Set<string>(), unsentKeys: new Set(['team']), ...earlier };
     expect(ownWriteTagCapture(list(read), list({ team: 'core' }), note)).toEqual(list(recorded));

@@ -16,6 +16,15 @@ vi.mock('../../../src/utils/logger.js', () => {
   return { getLogger: () => logger };
 });
 
+vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-secrets-manager')>()),
+  SecretsManagerClient: class {
+    config = { region: async () => 'us-east-1' };
+    send = async (): Promise<unknown> => ({ SecretString: 'secret-one' });
+    destroy(): void {}
+  },
+}));
+
 import { computeDriftChanges } from '../../../src/cli/commands/drift/compare-changes.js';
 import { buildRevertNewProperties } from '../../../src/cli/commands/drift/revert-payload.js';
 import { ObservedCapture } from '../../../src/deployment/deploy-engine/observed-capture.js';
@@ -356,8 +365,13 @@ describe('when UpdateJob is sent beside a tag change', () => {
 
   it.each<[string, Bag, number]>([
     ['a baseline that holds a secret', { restoredObservedProperties: args(REF) }, 1],
-    ['no baseline, which could', {}, 1],
     ['a baseline without one', { restoredObservedProperties: args('x') }, 0],
+    ['no baseline and no record, which could hold one', {}, 1],
+    ['no baseline, a record without one', { recordSecretProperties: new Set() }, 0],
+    ['no baseline, a record with one', { recordSecretProperties: new Set(['DefaultArguments']) }, 1],
+    ['a baseline without one, a record with one',
+      { restoredObservedProperties: args('x'), recordSecretProperties: new Set(['DefaultArguments']) }, 1],
+    ['no baseline, a record with one in a tag', { recordSecretProperties: new Set(['Tags']) }, 0],
   ])('a rollback of a tag to %s', async (_name, context, sent) => {
     create(base({ ...args('x'), ...OTHER_TAG }));
     await provider().update(ID, NAME, TYPE, base(args('x')), base({ ...args('x'), ...OTHER_TAG }), {
@@ -365,6 +379,29 @@ describe('when UpdateJob is sent beside a tag change', () => {
       ...context,
     });
     expect(updates).toHaveLength(sent);
+  });
+
+  it.each<[string, Bag, boolean]>([
+    ['no secret', {}, false],
+    ['a reference', args(REF), true],
+  ])('a rollback of a tag on a job with no baseline and %s', async (_name, settings, sent) => {
+    create(base({ ...settings, ...OTHER_TAG }));
+    job['Description'] = 'handedit';
+    const { observedProperties: _none, ...before } = await recordOf(base(settings));
+    const now = { ...before, properties: base({ ...settings, ...OTHER_TAG }) };
+    const p = provider();
+    await replayRollback(
+      [{
+        logicalId: ID, changeType: 'UPDATE', resourceType: TYPE, physicalId: NAME,
+        previousState: before, properties: now.properties, oldResourceRetained: false,
+      }] as never,
+      { [ID]: now }, 'S',
+      { region: 'us-east-1', logger, providerRegistry: { getProviderFor: () => ({ provider: p }) }, recordEvent: () => {} } as unknown as RollbackExecutorContext,
+      {}
+    );
+    expect(tags).toEqual(base()['Tags']);
+    expect(updates).toHaveLength(Number(sent));
+    expect(job['Description']).toBe(sent ? 'one' : 'handedit');
   });
 
   it('keeps what its deploy filled in when the rollback then sends only tags', async () => {

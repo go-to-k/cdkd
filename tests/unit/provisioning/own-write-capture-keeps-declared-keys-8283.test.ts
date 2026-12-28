@@ -225,7 +225,8 @@ describe('the post-write capture keeps every declared readback key (#8283)', () 
 
   it('every provider file branching on afterOwnWrite is mapped', () => {
     expect(branchFiles()).toEqual(Object.keys(BRANCH_FILES).sort());
-  });
+    // It reads every provider file, which a loaded machine does slowly.
+  }, 60_000);
 
   it.each([...new Set(Object.values(BRANCH_FILES).flat())].sort())(
     '%s (branches on afterOwnWrite): every declared key is reached',

@@ -58,13 +58,17 @@ const sameValue = (a: TagEntry | undefined, b: TagEntry | undefined): boolean =>
     ? a === b
     : String(a['Value'] ?? '') === String(b['Value'] ?? '');
 
-/** A tag the update did not send: AWS's where that is accepted or the template's, else a change. */
+/**
+ * A tag the update did not send: AWS's where that is accepted or the template's, else a change. A
+ * baseline without the tag accepted its removal, so it stays without it.
+ */
 function unsentTag(own: TagEntry, read: readonly TagEntry[], since: unknown): TagEntry | undefined {
   const live = entryOf(read, own['Key']);
   const earlier = entryOf(since, own['Key']);
-  if (sameValue(live, own) || (since !== undefined && sameValue(live, earlier))) return live;
+  if (sameValue(live, own)) return live;
+  if (since === undefined) return own;
   // A masked or unresolved value could never equal what AWS holds.
-  return earlier === undefined || holdsSecretDerivedEntry(earlier['Value']) ? own : earlier;
+  return holdsSecretDerivedEntry(earlier?.['Value']) ? own : earlier;
 }
 
 export function ownWriteTagCapture(
