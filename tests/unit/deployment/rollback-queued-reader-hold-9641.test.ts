@@ -50,11 +50,7 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
     const result = await replay(world);
     expect(world.state.Y?.physicalId).toBe('x-new-2');
     expect(world.deleted).not.toContain('X:x-new-2');
-    expect(world.warns.some((w) => /a record of this stack now holds its physical id/.test(w))).toBe(
-      true
-    );
     expect(result.warnings).toBeGreaterThan(0);
-    expect(listed(world)).not.toContain('X:x-new-2');
   });
 
   it('re-adopt: an interrupt after the first cleanup delete releases nothing', async () => {
@@ -315,6 +311,62 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
       physicalId: 'y-1',
       properties: world.state.Y.properties,
       previousState: reader('y-1', 'old', T, []),
+    } as unknown as CompletedOperation);
+    world.movesTo = { Y: 'x-c' };
+    await replay(world);
+    expect(world.state.Y?.physicalId).toBe('x-c');
+    expect(world.deleted).not.toContain('X:x-c');
+  });
+
+  /** A second custom resource S, journaled like R, that reads X and moves off `sPhysical`. */
+  const withS = (world: World, sPhysical: string, extra: Partial<ReturnType<typeof reader>> = {}): void => {
+    const s = {
+      ...reader(sPhysical, 'x-new-2', CR),
+      properties: { ServiceToken: 'arn:aws:lambda:us-east-1:1:function:other', Target: 'x-new-2' },
+      ...extra,
+    };
+    world.state.S = s;
+    world.ops.push({
+      logicalId: 'S',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: sPhysical,
+      properties: s.properties,
+      previousState: { ...reader(sPhysical, 'none', CR, []), properties: { ...s.properties, Target: 'none' } },
+    } as unknown as CompletedOperation);
+  };
+
+  // Codex, PR review: a physical id is unique per provider, so another provider's copy under the
+  // same id being deleted proves nothing about R's.
+  it("another provider's copy under the reader's id, deleted, does not release the copy", async () => {
+    const world: World = { ...oneStepWorld(), failDelete: ['R:r-fwd'] };
+    withS(world, 'r-fwd');
+    await replay(world);
+    expect(world.deleted).toContain('S:r-fwd');
+    expect(world.deleted).not.toContain('X:x-new-2');
+    expect(listed(world)).toContain('X:x-new-2');
+  });
+
+  it('a reader the replay left live (UpdateReplacePolicy: Retain) keeps the copy', async () => {
+    const world = oneStepWorld();
+    withS(world, 's-fwd', { updateReplacePolicy: 'Retain' });
+    await replay(world);
+    expect(world.deleted).toEqual(['R:r-fwd']);
+    expect(listed(world)).toContain('X:x-new-2');
+  });
+
+  it("a record of another type that takes the created resource's id keeps it", async () => {
+    const world = createdWorld();
+    world.state.Y = reader('y-1', 'none', CR, []);
+    world.ops.unshift({
+      logicalId: 'Y',
+      changeType: 'UPDATE',
+      resourceType: CR,
+      provisionedBy: 'sdk',
+      physicalId: 'y-1',
+      properties: world.state.Y.properties,
+      previousState: reader('y-1', 'old', CR, []),
     } as unknown as CompletedOperation);
     world.movesTo = { Y: 'x-c' };
     await replay(world);

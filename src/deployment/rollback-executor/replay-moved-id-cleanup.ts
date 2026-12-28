@@ -27,6 +27,7 @@ import { deleteWithRollbackRetry } from './replay-retry.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+import type { GoneCopy } from './replay-kept-release.js';
 
 interface MovedIdCleanup {
   readonly logicalId: string;
@@ -50,7 +51,7 @@ export interface MovedIdCleanupQueue {
   /** The entries the run's saves list for `state`'s resource, loaded ones included. */
   readonly supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
   /** The moved-off copies a delete the provider confirmed removed; a settled entry may be live. */
-  readonly deleted: ResourceState[];
+  readonly deleted: GoneCopy[];
 }
 
 export function newMovedIdCleanupQueue(hooks: {
@@ -465,7 +466,7 @@ export async function runMovedIdCleanups(
       if (superseded === undefined) untracked('its Delete did not complete');
     }
     if (deleted) {
-      queue.deleted.push(sent);
+      queue.deleted.push({ logicalId, state: sent });
       logger.info(mask(`  ✓ Rollback: ${safe(logicalId)}'s old physical id (${shown}) deleted`));
       await settle();
     }

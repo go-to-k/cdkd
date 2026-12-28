@@ -411,6 +411,7 @@ export async function replayRollbackUnbound(
             listed: listedRows(),
             stateResources,
             restored: restoredRecords,
+            leftLive: movedIdCleanups.leftLiveReaders,
             readers: () => newCopyReaders(target, true, false),
             releaseCreated: () => releaseCreated(target),
           });

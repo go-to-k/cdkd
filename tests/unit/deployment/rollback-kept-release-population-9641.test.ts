@@ -54,9 +54,9 @@ function build(c: Case): { world: World; r: string; rId: string; xId: string } {
   const r = c.kind === 'split' ? 'Reader' : 'R';
   const rId = c.kind === 'split' ? 'reader-old' : 'r-fwd';
   const xId = c.kind === 'created' ? 'x-c' : 'x-new-2';
-  const rOp = world.ops.findIndex((op) => op.logicalId === r);
   const setR = (state: ReturnType<typeof reader>): void => {
     world.state[r] = state;
+    const rOp = world.ops.findIndex((op) => op.logicalId === r);
     if (rOp >= 0) {
       world.ops[rOp] = { ...world.ops[rOp]!, properties: state.properties } as CompletedOperation;
     }

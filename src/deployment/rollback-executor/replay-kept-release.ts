@@ -2,6 +2,7 @@ import type { ResourceState, SupersededResourceRecord } from '../../types/state.
 import { namesSameResource } from '../superseded-resources.js';
 import { listedCopyReaders } from './listed-copy-readers.js';
 import type { NewCopyReaders } from './replay-scope.js';
+import type { LeftLiveReaders } from './replay-moved-id-cleanup.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { shownLogicalId } from './messages.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
@@ -35,20 +36,35 @@ function listedRowsReading(
   );
 }
 
-/** Whether a kept created resource's record moved off its id, or another record took that id. */
-function createdCopyMoved(
+/** A copy confirmed deleted, by its own logical id: a physical id is unique per provider only. */
+export interface GoneCopy {
+  readonly logicalId: string;
+  readonly state: ResourceState;
+}
+
+/**
+ * Whether another record of the stack names the copy's physical id, of any type (a custom
+ * resource's id is the handler's, not the type's), or a resource the replay left live reads it.
+ */
+function heldElsewhere(
   stateResources: Record<string, ResourceState>,
-  op: { logicalId: string; physicalId?: string | undefined },
+  leftLive: LeftLiveReaders,
+  logicalId: string,
   copy: ResourceState
 ): boolean {
   return (
-    stateResources[op.logicalId]?.physicalId !== op.physicalId ||
     Object.entries(stateResources).some(
       ([id, record]) =>
-        id !== op.logicalId &&
+        id !== logicalId &&
         typeof record === 'object' &&
         record !== null &&
-        namesSameResource(record, copy)
+        record.physicalId === copy.physicalId
+    ) ||
+    leftLive.some(
+      (left) =>
+        left.logicalId !== logicalId &&
+        Array.isArray(left.record.dependencies) &&
+        left.record.dependencies.includes(logicalId)
     )
   );
 }
@@ -61,6 +77,7 @@ export function keptRelease(
     listed: readonly SupersededResourceRecord[];
     stateResources: Record<string, ResourceState>;
     restored: ReadonlyMap<string, ResourceState>;
+    leftLive: LeftLiveReaders;
     /** Main's reader check for the copy, run now. */
     readers: () => Pick<NewCopyReaders, 'blocking' | 'settled'>;
     releaseCreated: () => Promise<boolean>;
@@ -70,6 +87,12 @@ export function keptRelease(
   const release = kept.release ?? (created ? deps.releaseCreated : undefined);
   if (release === undefined) return undefined;
   const unheld = (): boolean => {
+    if (created && deps.stateResources[target.logicalId]?.physicalId !== target.physicalId) {
+      return false;
+    }
+    if (heldElsewhere(deps.stateResources, deps.leftLive, target.logicalId, kept.copy)) {
+      return false;
+    }
     const now = deps.readers();
     return now.blocking.length === 0 && now.settled.length === 0;
   };
@@ -83,9 +106,7 @@ export function keptRelease(
       deps.stateResources,
       deps.restored
     ),
-    unheld: created
-      ? () => !createdCopyMoved(deps.stateResources, target, kept.copy) && unheld()
-      : unheld,
+    unheld,
   };
 }
 
@@ -98,7 +119,7 @@ export async function releaseKeptCopies(
   kept: KeptRelease[],
   scope: {
     /** Copies the cleanup confirmed deleted. */
-    readonly deleted: readonly ResourceState[];
+    readonly deleted: readonly GoneCopy[];
     readonly isInterrupted: () => boolean;
     readonly ctx: Pick<RollbackExecutorContext, 'logger'>;
     readonly result: RollbackReplayResult;
@@ -106,8 +127,9 @@ export async function releaseKeptCopies(
 ): Promise<void> {
   const gone = [...scope.deleted];
   const ready = (entry: KeptRelease): boolean =>
-    entry.listedReaders.every((row) => gone.some((g) => namesSameResource(g, row.state))) &&
-    entry.unheld();
+    entry.listedReaders.every((row) =>
+      gone.some((g) => g.logicalId === row.logicalId && namesSameResource(g.state, row.state))
+    ) && entry.unheld();
   for (let progress = true; progress;) {
     progress = false;
     for (const entry of [...kept]) {
@@ -124,7 +146,7 @@ export async function releaseKeptCopies(
       // The keep counted a warning; the release reports its own outcome.
       scope.result.warnings--;
       if (await entry.release()) {
-        gone.push(entry.copy);
+        gone.push({ logicalId: entry.logicalId, state: entry.copy });
         progress = true;
       }
     }
