@@ -1617,6 +1617,7 @@
         "neptune-fix-forward-orphan",
         "neptune-restore",
         "nested-approval-order",
+        "nested-child-first-deploy-failure",
         "nested-cleanup-at-root",
         "nested-old-copy-retry",
         "nested-required-preflight",
