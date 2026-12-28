@@ -347,7 +347,13 @@ export async function importImpl(
   if (explicit) {
     try {
       const resp = await this.getClient().send(new BatchGetProjectsCommand({ names: [explicit] }));
-      return resp.projects?.[0]?.name ? { physicalId: explicit, attributes: {} } : null;
+      const project = resp.projects?.[0];
+      if (!project?.name) return null;
+      // `cdkd drift` needs the ARN to tell the project's own account in `EncryptionKey`.
+      return {
+        physicalId: explicit,
+        attributes: project.arn === undefined ? {} : { Arn: project.arn },
+      };
     } catch (err) {
       if (err instanceof ResourceNotFoundException) return null;
       throw err;
