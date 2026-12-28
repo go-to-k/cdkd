@@ -43,7 +43,11 @@ import {
   resolversBeforeCompleted,
 } from '../../rollback-executor.js';
 import { RollbackInlinePolicyWriters } from '../../inline-policy-claims.js';
-import { segmentCleanupOptions } from '../../rollback-executor/replay-moved-id-cleanup.js';
+import {
+  leftLiveReadersOf,
+  leftLiveReadsOf,
+  segmentCleanupOptions,
+} from '../../rollback-executor/replay-moved-id-cleanup.js';
 import { dropHeldSuperseded } from '../../superseded-resources.js';
 import { withPrintingSecrets } from '../../resource-secrets-scope.js';
 import { handlerChanges } from '../../rollback-executor/failed-after-completed.js';
@@ -154,6 +158,7 @@ async function performRollbackBody(
         return supersededHost.supersededResources ?? [];
       },
       revisionMoves,
+      leftLiveReads: () => leftLiveReadsOf(leftLiveReadersOf(supersededHost), stateResources),
     });
   const step = hooks && {
     afterOp: hooks.afterOp,
@@ -196,7 +201,14 @@ async function performRollbackBody(
   // One cleanup queue for both replays; dropHeldSuperseded must run before the replay moves
   // records.
   dropHeldSuperseded(previousState, stateResources);
-  const cleanup = segmentCleanupOptions(true, supersededHost, previousState);
+  const cleanup = segmentCleanupOptions(true, supersededHost, previousState, {
+    failedOperations,
+    mayHold: (logicalId) =>
+      unsettledRevert !== undefined &&
+      (unsettledRevert.stillRunning(logicalId) !== undefined ||
+        unsettledRevert.acceptedWrite?.(logicalId) === true ||
+        unsettledRevert.runMarks(logicalId).names.size > 0),
+  });
   const resolvers = resolversBeforeCompleted(completedOperations, stateResources);
   // stateResources is the deploy's live bag, already a source; rows this rollback adds are not.
   recordStackAccessKeys(supersededHost);
@@ -266,6 +278,7 @@ async function performRollbackBody(
               inlinePolicyWriters,
               revisionMoves,
               listedCopies: cleanup.listedCopies,
+              leftLiveReaders: cleanup.leftLiveReaders,
               recordRecreate,
               ...resolvers,
               newCopyOf: failedFirst?.newCopyOf,
@@ -329,6 +342,7 @@ async function performRollbackBody(
                   inlinePolicyWriters,
                   revisionMoves,
                   listedCopies: cleanup.listedCopies,
+                  leftLiveReaders: cleanup.leftLiveReaders,
                   recordRecreate,
                   ...resolvers,
                   ...step,
