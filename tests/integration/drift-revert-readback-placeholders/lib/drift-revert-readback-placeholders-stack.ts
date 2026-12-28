@@ -67,7 +67,7 @@ export class DriftRevertReadbackPlaceholdersStack extends cdk.Stack {
     new iam.CfnUser(this, 'TaggedUser', { tags });
 
     // Updated through Cloud Control, whose patch holds every declared tag.
-    new xray.CfnGroup(this, 'TaggedGroup', { groupName: `${this.stackName}-group`, tags });
+    new xray.CfnGroup(this, 'TaggedGroup', { groupName: 'cdkd-drift-revert-tags', tags });
 
     // Its tags are inside `Replicas`.
     new dynamodb.TableV2(this, 'TaggedGlobalTable', {
