@@ -291,6 +291,23 @@ describe('DeployEngine — nested child journal lifecycle (#3754)', () => {
     expect(segment.previousCrossStackReads).toEqual({ imports, outputReads });
   });
 
+  it('the pending segment carries the PRE-deploy nested stack tags and condition verdicts (#9538)', async () => {
+    const nestedStackTags = { Grand: { team: 'a' } };
+    const conditionVerdicts = { On: { verdict: true, fingerprint: 'sha256:f' } };
+    const { engine, backend } = build({
+      nested: true,
+      changes: new Map([['Q', createChange('Q')]]),
+      resources: {},
+      extraState: { nestedStackTags, conditionVerdicts } as unknown as Partial<StackState>,
+    });
+
+    await engine.deploy(STACK, templateOf(['Q']));
+
+    const segment = backend.appendRollbackJournalSegment.mock.calls[0]![2] as RollbackJournalSegment;
+    expect(segment.previousNestedStackTags).toEqual(nestedStackTags);
+    expect(segment.previousConditionVerdicts).toEqual(conditionVerdicts);
+  });
+
   it('a NESTED engine with NO changes still appends an EMPTY pending segment', async () => {
     const { engine, backend } = build({
       nested: true,
