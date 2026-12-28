@@ -26,10 +26,24 @@ import {
   type RevisionMoves,
 } from '../../../deployment/rollback-executor/revision-readers.js';
 import { backendErrorText } from './render.js';
+import {
+  journalRecreateStamp,
+  sameJournalSegment,
+  stampsWritten,
+  stampUnwritten,
+  type RecordRecreate,
+  type RecreateStampTarget,
+} from '../../../deployment/rollback-executor/recreate-stamp.js';
 
 export interface FailedOpsJournal {
-  segment: { failedOperations?: FailedOperation[] | undefined };
+  segment: {
+    failedOperations?: FailedOperation[] | undefined;
+    timestamp?: number | undefined;
+    runId?: string | undefined;
+  };
   writable: () => boolean;
+  /** Whether the last state save landed; absent, nothing is stamped. */
+  saved?: () => boolean;
   set: (ops: FailedOperation[]) => Promise<void>;
   logger: Pick<ConsoleLogger, 'warn'>;
   stackName: string;
@@ -45,9 +59,11 @@ export async function stripFailedOpsJournal(
   remaining: FailedOperation[]
 ): Promise<void> {
   const { segment } = journal;
-  if (!journal.writable() || remaining.length === (segment.failedOperations ?? []).length) return;
+  const unchanged = remaining.length === (segment.failedOperations ?? []).length;
+  if (!journal.writable() || (unchanged && !stampUnwritten(remaining))) return;
   try {
     await journal.set(remaining);
+    stampsWritten(remaining);
     if (remaining.length === 0) delete segment.failedOperations;
     else segment.failedOperations = remaining;
   } catch (stripError) {
@@ -55,6 +71,17 @@ export async function stripFailedOpsJournal(
       safeMsg`Failed to strip replayed failed-ops from the journal: ${backendErrorText(stripError, journal.stackName, journal.region)}`
     );
   }
+}
+
+/** Stamps a re-create on the segment this journal rewrites. */
+export function stampRecreates(
+  journal: FailedOpsJournal,
+  backend: RecreateStampTarget['backend']
+): RecordRecreate {
+  return journalRecreateStamp(
+    { ...journal, backend, saved: journal.saved ?? (() => false) },
+    sameJournalSegment(journal.segment)
+  );
 }
 
 export function remainingAfterFailedReplay(
