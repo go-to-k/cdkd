@@ -33,6 +33,7 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import type { Construct } from 'constructs';
+import { addPolicies } from './policies.ts';
 
 const NAME = 'CdkdDriftNoSnapshotSpellings';
 const ZONE = 'cdkd-drift-no-snapshot.example.internal';
@@ -778,5 +779,7 @@ export class DriftNoSnapshotSpellingsStack extends cdk.Stack {
         ],
       },
     });
+
+    addPolicies(this, NAME);
   }
 }
