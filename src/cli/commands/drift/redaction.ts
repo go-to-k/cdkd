@@ -18,6 +18,7 @@ import {
 import { METHOD_RESPONSE_PATHS } from '../../../deployment/secret-redaction/identity-keys.js';
 import { canonicalJson } from '../../../deployment/secret-redaction/noecho-leaves.js';
 import { displaySafe } from '../../../utils/display-safe.js';
+import { hasOwnKey } from '../../../utils/own-keys.js';
 import {
   readbackIdentityKeyFor,
   isWhollyMask,
@@ -328,6 +329,29 @@ export function partitionHiddenDefinitionChanges(
     kept: changes.filter((change) => !isHidden(change)),
     hiddenPaths: changes.filter(isHidden).map(({ path }) => path),
   };
+}
+
+/** A mask of the baseline that no list explains: `replaceUnheldBaselineSecrets` was not certain there. */
+export function partitionUnlistedMaskChanges(
+  changes: PropertyDrift[],
+  record: ResourceState,
+  baseline: Record<string, unknown>
+): { kept: PropertyDrift[]; paths: string[] } {
+  const properties = record.properties ?? {};
+  const explained = [
+    ...(observedMaskedLeavesOf(record) ?? []),
+    ...(derivedSecretLeavesOf(record) ?? []),
+    ...(noEchoLeavesOf(record) ?? []),
+  ];
+  const unlisted = maskedLeafCoordinatesOf(record.observedProperties).filter((leaf) => {
+    const key = String(leaf[0]);
+    return (
+      (!hasOwnKey(properties, key) || valueMentionsDynamicReference(properties[key])) &&
+      !isMarkedCoordinate(leaf, explained) &&
+      !holdsMaskLeaf(valueAtCoordinate(properties, leaf))
+    );
+  });
+  return partitionMarkedMaskChanges(changes, unlisted, properties, baseline, true);
 }
 
 /** Must run before redactDriftChanges, which would make the masked-equality test meaningless. */

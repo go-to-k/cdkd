@@ -348,7 +348,7 @@ it('never takes an earlier value that shows what the read has masked', async () 
   const properties = { K: { A: `app ${PW}`, B: '***' } };
   const earlier = { properties, observedProperties: { K: { A: `app ${PW}`, B: older } } };
   expect(
-    withUnheldSecretsReplaced(read, properties, new Map(), { isFreshRead: true, earlier })
+    withUnheldSecretsReplaced(read, properties, new Map(), { earlier })
   ).toEqual(properties);
 });
 
@@ -361,14 +361,13 @@ it.each([
   ['the one item left', [`a ${PW}`, 'k'], [`a ${FIRST.pw}`, 'k'], [`a ${PW}`, 'k']],
 ])('judges each place of a list: %s', (_, declared, read, stored) => {
   expect(
-    withUnheldSecretsReplaced({ L: read }, { L: declared }, new Map(), { isFreshRead: true })
+    withUnheldSecretsReplaced({ L: read }, { L: declared }, new Map(), {})
   ).toEqual({ L: stored });
 });
 
 it('takes the earlier mask for a value set outside, and no earlier value for a whole mask', () => {
   const stored = (read: unknown, declared: unknown, was: unknown): unknown =>
     withUnheldSecretsReplaced({ K: read }, { K: declared }, new Map(), {
-      isFreshRead: true,
       earlier: { properties: { K: declared }, observedProperties: { K: was } },
     })['K'];
   expect(stored({ A: OUTSIDE_NO_ECHO }, { A: '***' }, { A: '***' })).toEqual({ A: '***' });
@@ -383,7 +382,7 @@ it('does not walk the baseline of a record without a secret', () => {
       return new Proxy({}, { ownKeys: () => expect.unreachable('the baseline was walked') });
     },
   };
-  const evidence = { isFreshRead: true, earlier: { ...record, properties: { V: 'x' } } };
+  const evidence = { earlier: { ...record, properties: { V: 'x' } } };
   replaceUnheldBaselineSecrets(record as never, { V: 'x' }, new Map(), evidence);
 });
 
@@ -397,7 +396,6 @@ it.each([
 ])('takes no other text for proven beside the new secret: %s', (_, declared, read, stored) => {
   const kept = (evidence: object): unknown =>
     withUnheldSecretsReplaced({ K: read }, { K: declared }, new Map(), {
-      isFreshRead: true,
       ...evidence,
     })['K'];
   expect(kept({})).toEqual(stored);
@@ -413,16 +411,15 @@ it('compares items without a prototype, and stores a mask where it cannot judge'
   const bare = (value: object): object => Object.assign(Object.create(null) as object, value);
   const properties = { K: [bare({ run: `app ${PW}@h` }), 'plain'] };
   const read = { K: ['plain', bare({ run: `app ${PW}@h` })] };
-  const judged = (held: Bag, isFreshRead: boolean): unknown =>
-    withUnheldSecretsReplaced(held, properties, new Map(), { isFreshRead })['K'];
-  expect(judged(read, true)).toBe(read.K);
+  const judged = (held: Bag): unknown =>
+    withUnheldSecretsReplaced(held, properties, new Map(), {})['K'];
+  expect(judged(read)).toBe(read.K);
   const unreadable = new Proxy([], {
     get: () => {
       throw new Error('unreadable');
     },
   });
-  expect(judged({ K: unreadable }, true)).toBe('***');
-  expect(judged({ K: unreadable }, false)).toBe(unreadable);
+  expect(judged({ K: unreadable })).toBe('***');
 });
 
 it('keeps no earlier value of an unsettled property, or of one the template changed', () => {
@@ -431,18 +428,16 @@ it('keeps no earlier value of an unsettled property, or of one the template chan
   const was = { A: PW, B: 'stale' };
   const stored = (evidence: object): unknown =>
     withUnheldSecretsReplaced({ K: read }, { K: declared }, new Map(), {
-      isFreshRead: true,
       earlier: { properties: { K: declared }, observedProperties: { K: was }, ...evidence },
     })['K'];
-  // The other value of the baseline is in neither: it can be an earlier secret too.
-  expect(stored({})).toEqual({ ...declared, B: '***' });
+  expect(stored({})).toEqual(was);
   expect(stored({ unsettledProperties: ['K'] })).toEqual(declared);
   expect(stored({ properties: { K: { ...declared, B: 'stale' } } })).toEqual(declared);
 });
 
 it('keeps the earlier baseline where the read lost an item with the secret', () => {
   const properties = { K: ['k', `a ${PW}`] };
-  const evidence = { isFreshRead: true, earlier: { properties, observedProperties: properties } };
+  const evidence = { earlier: { properties, observedProperties: properties } };
   const read = { K: ['k'] };
   expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual(properties);
 });
@@ -455,7 +450,7 @@ it('stores the read of a definition after the template changed what fills it', (
     observedProperties: { Definition: { token: `x-${PW}-y` } },
   };
   const read = { Definition: { token: 'x-public-y' } };
-  const evidence = { isFreshRead: true, earlier };
+  const evidence = { earlier };
   expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toBe(read);
 });
 
@@ -467,8 +462,7 @@ describe('a stored baseline that mixes an earlier value with the reference', () 
     'the old command last': [[now, 'ls'], [now, 'ls', old], [now, 'ls']],
     'an object item': [[{ run: now }], [{ run: old }, { run: now }], [{ run: now }]],
     'one text': [`a ${PW}`, `a ${PW} ${FIRST.pw}`, `a ${PW}`],
-    'a member the template lacks': [{ A: now }, { A: now, B: old }, { A: now }, { A: now, B: '***' }],
-    'a plain member': [{ A: now, B: 'x' }, { A: now, B: old }, { A: now, B: 'x' }],
+    'a member with the old value only': [{ A: now, B: 'x' }, { A: old, B: 'x' }, { A: now, B: 'x' }],
   };
   for (const reportsLeftOut of [true, false]) {
     it.each(Object.keys(MIXED))(
@@ -493,42 +487,38 @@ describe('a stored baseline that mixes an earlier value with the reference', () 
   it('masks it also while AWS still holds it in a list with the secret', () => {
     const properties = { K: [now] };
     const earlier = { properties, observedProperties: { K: [old, now] } };
-    const evidence = { isFreshRead: true, earlier };
+    const evidence = { earlier };
     const read = { K: [old, now] };
     expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual({
-      K: ['***', now],
+      K: '***',
     });
   });
 
   it('keeps the texts of AWS beside the secret that did not change', () => {
     const properties = { K: { A: now } };
     const K = { A: now, Added: 'by AWS', Items: ['a', 'b'] };
-    const evidence = { isFreshRead: true, earlier: { properties, observedProperties: { K } } };
+    const evidence = { earlier: { properties, observedProperties: { K } } };
     const read = { K: { ...K, A: old } };
     expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual({ K });
     // One AWS changed by itself looks like an edit that holds an earlier secret.
     const changed = { K: { ...K, Added: 'by AWS again' } };
-    expect(withUnheldSecretsReplaced(changed, properties, new Map(), evidence)).toEqual({
-      K: { ...K, Added: '***' },
-    });
+    expect(withUnheldSecretsReplaced(changed, properties, new Map(), evidence)).toEqual({ K });
   });
 });
 
 it('keeps the reference of a rendered definition, whose place the template does not say', () => {
   const properties = { DefinitionString: `{"token":"x-${PW}-y"}` };
   const Definition = { token: `x-${PW}-y` };
-  const evidence = { isFreshRead: true, earlier: { properties, observedProperties: { Definition } } };
+  const evidence = { earlier: { properties, observedProperties: { Definition } } };
   const read = { Definition: { token: `x-${FIRST.pw}-y` } };
   expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual({ Definition });
 });
 
-it('never brings back a text the read has masked, though AWS still holds it', () => {
+it('never brings back a text the read has masked', () => {
   const properties = { K: { A: PW } };
   const K = { A: PW, Echo: NO_ECHO };
   const evidence = {
-    isFreshRead: true,
     earlier: { properties, observedProperties: { K } },
-    live: { K: { A: FIRST.pw, Echo: NO_ECHO } },
   };
   const read = { K: { A: FIRST.pw, Echo: '***' } };
   expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual({
@@ -542,7 +532,7 @@ it('does not name a mask the template has there too', () => {
     observedProperties: { K: { A: FIRST.pw, B: OUTSIDE_NO_ECHO } } as Bag,
     observedMaskedLeaves: undefined,
   };
-  replaceUnheldBaselineSecrets(record, properties, new Map(), { isFreshRead: true });
+  replaceUnheldBaselineSecrets(record, properties, new Map(), {});
   expect(record).toEqual({ observedProperties: properties });
 });
 
@@ -553,12 +543,10 @@ it('reads masked leaves an older or edited state spells wrong', () => {
       observedMaskedLeaves: observedMaskedLeaves as unknown,
     };
     replaceUnheldBaselineSecrets(record, { K: { A: PW } }, new Map(), {
-      isFreshRead: true,
       earlier: { properties: {} },
     });
     expect(record).toEqual({
       observedProperties: { K: { A: PW, C: '***' } },
-      observedMaskedLeaves: [['K', 'C']],
     });
   }
 });
@@ -569,28 +557,82 @@ it('checks a long list in linear time', () => {
   const read = { K: [...items, { Name: 's', Value: 'old' }] };
   const start = performance.now();
   withUnheldSecretsReplaced(read, properties, new Map(), {
-    isFreshRead: true,
     earlier: { properties, observedProperties: { K: [...properties.K].reverse() } },
   });
   // Comparing each item with each other one takes minutes.
   expect(performance.now() - start).toBeLessThan(10_000);
 });
 
-it('names the masks it places that the read did not have', () => {
+it('does not list a mask it places, and keeps the entries the masks of the read or of the state had', () => {
   const declared = { A: PW, B: 'x' };
+  const properties = { K: declared, L: { A: PW }, M: { A: PW } };
   const record = {
-    observedProperties: { K: { A: 'old', B: 'x', C: 'n' } } as Bag,
-    observedMaskedLeaves: undefined as (string | number)[][] | undefined,
+    observedProperties: {
+      K: { A: 'old', B: 'x', C: 'n' },
+      L: { A: 'old', New: 'n' },
+      M: { A: PW, Echo: '***' },
+    } as Bag,
+    observedMaskedLeaves: [['M', 'Echo'], ['K', 'Gone']] as (string | number)[][] | undefined,
   };
-  replaceUnheldBaselineSecrets(record, { K: declared }, new Map(), {
-    isFreshRead: true,
+  replaceUnheldBaselineSecrets(record, properties, new Map(), {
     earlier: {
-      properties: { K: declared },
-      observedProperties: { K: { ...declared, C: '***' }, L: '***' },
+      properties: { K: declared, M: { A: PW } },
+      observedProperties: { K: { ...declared, C: '***' } },
+      observedMaskedLeaves: [['K', 'C']],
     },
   });
-  expect(record.observedProperties).toEqual({ K: { ...declared, C: '***' } });
-  expect(record.observedMaskedLeaves).toEqual([['K', 'C']]);
+  expect(record).toEqual({
+    observedProperties: {
+      K: { ...declared, C: '***' },
+      L: { A: PW, New: '***' },
+      M: { A: PW, Echo: '***' },
+    },
+    observedMaskedLeaves: [['M', 'Echo'], ['K', 'C']],
+  });
+});
+
+describe('an earlier baseline, by the shape an older cdkd or AWS left it in', () => {
+  const env = (...items: [string, unknown, object?][]): unknown[] =>
+    items.map(([Name, Value, more]) => ({ Name, Value, ...more }));
+  const declared = env(['A', PW], ['B', 'pub']);
+  const pair = [`a ${PW}`, 'ls'];
+  const KEPT: Readonly<Record<string, readonly [unknown, unknown]>> = {
+    'items in another order': [pair, ['ls', `a ${PW}`]],
+    'objects in another order': [declared, env(['B', 'pub'], ['A', PW])],
+    'a default AWS adds in an item': [declared, env(['A', PW, { Cpu: 0 }], ['B', 'pub'])],
+    'an accepted member of an item': [declared, env(['A', PW], ['B', 'accepted'])],
+    'a mask of a read in a list': [pair, [`a ${PW}`, '***']],
+    'white space AWS drops': [{ T: `a  ${PW}\n` }, { T: `a ${PW}` }],
+    'a member away from the secret': [{ T: PW, D: 'x' }, { T: PW, D: 'accepted', E: ['n'] }],
+    'a document of a masked text': ['***', { d: 'as-is', added: 'n', token: '***' }],
+    'a list without a secret': [{ T: PW, L: ['x'] }, { T: PW, L: ['y', 'z'] }],
+  };
+  const REPLACED: Readonly<Record<string, readonly [unknown, unknown, unknown]>> = {
+    'objects in another order, the old value': [declared, env(['B', 'pub'], ['A', 'old']), '***'],
+    'objects in place, the old value': [declared, env(['A', 'old'], ['B', 'pub']), '***'],
+    'a text item with another value': [pair, [`a ${PW}`, 'old'], '***'],
+    'an item more': [pair, [...pair, 'made'], '***'],
+    'an item less, the old value': [pair, ['a old'], '***'],
+    'a list in an item': [[{ run: pair }], [{ run: ['a old', 'ls'] }], '***'],
+    'a list in a member': [{ L: pair, D: 'x' }, { L: ['a old', 'ls'], D: 'y' }, { L: '***', D: 'y' }],
+    'the old value in a member': [{ T: `a ${PW}`, D: 'x' }, { T: 'a old', D: 'y' }, { T: `a ${PW}`, D: 'y' }],
+    'another text beside the reference': [{ T: `a ${PW}` }, { T: `a ${PW} old` }, { T: '***' }],
+    'a text of a masked one': [{ T: '***' }, { T: 'old' }, { T: '***' }],
+    'an object for a text': [{ T: PW }, { T: { x: 'old' } }, { T: PW }],
+    'a member of a YAML text without quotes, the old value': [`T: ${PW}\nD: x`, { T: 'old', D: 'y' }, { T: PW, D: 'y' }],
+    'a document as text, the old value': [`{"T":"${PW}","D":1}`, '{"T":"old","D":1}', `{"T":"${PW}","D":1}`],
+  };
+  const cases = [
+    ...Object.entries(KEPT).map(([name, [own, was]]) => [name, own, was, was] as const),
+    ...Object.entries(REPLACED).map(([name, row]) => [name, ...row] as const),
+  ];
+  it.each(cases)('%s', (_, own, was, stored) => {
+    // Nothing of this read is known, so the earlier value decides.
+    const K = Array.isArray(own) ? ['unknown'] : typeof own === 'object' ? { T: 'unknown' } : 'unknown';
+    const evidence = { earlier: { properties: { K: own }, observedProperties: { K: was } } };
+    const read = { K };
+    expect(withUnheldSecretsReplaced(read, { K: own }, new Map(), evidence)).toEqual({ K: stored });
+  });
 });
 
 it('takes a property for left out only where both templates declare it', () => {
@@ -619,27 +661,26 @@ it('keeps what AWS adds beside the secret of a resource a deploy replaced', asyn
 it('masks a list whose items it cannot tell apart, instead of claiming an order', () => {
   const read = { L: [`b ${FIRST.pw}`, `a ${FIRST.pw}`] };
   const properties = { L: [`a ${PW}`, `b ${PW}`] };
-  expect(withUnheldSecretsReplaced(read, properties, new Map(), { isFreshRead: true })).toEqual({
+  expect(withUnheldSecretsReplaced(read, properties, new Map(), {})).toEqual({
     L: ['***', '***'],
   });
-  // A stored baseline no read made: a mask there would be drift nobody can clear.
-  expect(withUnheldSecretsReplaced(read, properties, new Map(), { isFreshRead: false })).toEqual(
-    read
-  );
 });
 
 it('takes a plain ssm reference for a secret on a read, and keeps the value state holds there', () => {
   const properties = { V: 'x-{{resolve:ssm:/p}}' };
-  const replaced = (read: string, isFreshRead: boolean, was?: string): unknown =>
-    withUnheldSecretsReplaced({ V: read }, properties, new Map(), {
-      isFreshRead,
+  const replaced = (read: string, was?: string, secrets = new Map<string, string>()): unknown =>
+    withUnheldSecretsReplaced({ V: read }, properties, secrets, {
       ...(was !== undefined && { earlier: { properties, observedProperties: { V: was } } }),
     })['V'];
-  expect(replaced('x-outside', true)).toBe(properties.V);
-  expect(replaced('x-outside', true, properties.V)).toBe(properties.V);
-  expect(replaced('x-outside', true, 'x-accepted')).toBe('x-accepted');
-  expect(replaced('x-accepted', true, 'x-accepted')).toBe('x-accepted');
-  expect(replaced('x-accepted', false)).toBe('x-accepted');
+  expect(replaced('x-outside')).toBe(properties.V);
+  expect(replaced('x-outside', properties.V)).toBe(properties.V);
+  expect(replaced('x-outside', 'x-accepted')).toBe('x-accepted');
+  expect(replaced('x-accepted', 'x-accepted')).toBe('x-accepted');
+  // Once a run finds a SecureString there, the stored value is an earlier one of it.
+  const secrets = new Map([['now-secret', '{{resolve:ssm:/p}}']]);
+  recordResolvedPair(secrets, '{{resolve:ssm:/p}}', 'now-secret');
+  expect(replaced('x-old', 'x-old', secrets)).toBe(properties.V);
+  expect(replaced('x-old', '***', secrets)).toBe('***');
 });
 
 it('keeps what a service shows in place of the secret', () => {
@@ -649,7 +690,7 @@ it('keeps what a service shows in place of the secret', () => {
     Whole: [PW, 'x'],
     Two: { A: `a ${PW}`, B: `b ${PW}` },
   };
-  expect(withUnheldSecretsReplaced(read, properties, new Map(), { isFreshRead: true })).toEqual({
+  expect(withUnheldSecretsReplaced(read, properties, new Map(), {})).toEqual({
     ...read,
     Two: { A: 'a ***', B: `b ${PW}` },
   });
@@ -662,6 +703,8 @@ describe('a document declared as text that AWS returns parsed', () => {
     'JSON, by Fn::Join': { 'Fn::Join': ['', ['{"steps":["app ', PW, '@h"],"d":"as-is"}']] },
     'JSON, NoEcho': { 'Fn::Sub': '{"steps":["app ${Pw}@h"],"d":"as-is"}' },
     YAML: `steps:\n- run: ["app ${PW}@h"]\nd: as-is\n`,
+    'YAML, without quotes': `steps:\n- run: ${PW}\nd: as-is\n`,
+    'YAML, a secret as a key': `steps:\n- ${PW}: run\nd: as-is\n`,
     'YAML, a short secret': `steps:\n- run: ["pin:${PIN};"]\nd: as-is\n`,
     'YAML, in a comment': `# app ${PW}@h\nd: as-is\n`,
   };
@@ -729,22 +772,20 @@ describe('beside the secret', () => {
     expect(leaksIn(world)).toEqual([]);
   });
 
-  it('takes the reference there also when a deploy changes only another resource', async () => {
+  it('leaves the baseline in state alone when a deploy changes only another resource', async () => {
     const world = new UnsentSecretWorld(target[0]);
-    const template = templateOf(...target, FORMS[form], '1') as { Resources: Record<string, Bag> };
+    const template = templateOf(...target, [`a ${PW}`, 'ls'], '1') as { Resources: Record<string, Bag> };
     await world.deploy(template);
-    world.state.resources['R']!.observedProperties!['Content'] = {
-      A: 'plain',
-      B: `app ${OUTSIDE.pw}@h`,
-    };
-    world.saved.length = 0;
+    // As AWS returned it: another order, and an item more.
+    const stored = ['ls', `a ${PW}`, 'made'];
+    world.state.resources['R']!.observedProperties!['Content'] = stored;
     template.Resources['Later']!['Properties'] = { DisplayName: '2' };
     await world.deploy(template);
     expect(world.sent).toEqual([]);
-    expect(world.state.resources['R']!.observedProperties!['Content']).toEqual(FORMS[form]);
+    expect(world.state.resources['R']!.observedProperties!['Content']).toEqual(stored);
   });
 
-  it('takes the reference where an older cdkd stored the previous secret', async () => {
+  it('masks the list an older cdkd stored the previous secret in', async () => {
     const world = new UnsentSecretWorld(target[0]);
     const value = FORMS['embedded in a document with a list'];
     await world.deploy(templateOf(...target, value, '1'));
@@ -753,7 +794,7 @@ describe('beside the secret', () => {
     record.observedProperties!['Content'] = structuredClone(world.live['Content']);
     world.saved.length = 0;
     await world.deploy(templateOf(...target, value, '2'));
-    expect(world.state.resources['R']!.observedProperties!['Content']).toEqual(value);
+    expect(world.state.resources['R']!.observedProperties!['Content']).toEqual({ ...(value as Bag), steps: '***' });
     expect(leaksIn({ ...world, saved: world.saved.slice(-1) } as never)).toEqual([]);
   });
 });

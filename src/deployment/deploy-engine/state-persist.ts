@@ -220,19 +220,20 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       publicTokens
     );
     const noEchoScrubbed = { ...maskedRecord };
-    replaceUnheldBaselineSecrets(
-      noEchoScrubbed,
-      maskedRecord.properties,
-      secrets ?? new Map<string, string>(),
-      {
-        isFreshRead: sameGenerationClaimsOf(healed).observed === 'same-generation',
-        isCreated: this.secretsRun.createdIds.has(logicalId),
-        live: this.secretsRun.liveReads.get(logicalId),
-        earlier: priorRecordOf(this.secretsRun.priorRecords.get(logicalId), record).find(
-          (prior) => prior.provisionedBy === record.provisionedBy
-        ),
-      }
-    );
+    // Only what this run read: any other baseline is in state already.
+    if (sameGenerationClaimsOf(healed).observed === 'same-generation') {
+      replaceUnheldBaselineSecrets(
+        noEchoScrubbed,
+        maskedRecord.properties,
+        secrets ?? new Map<string, string>(),
+        {
+          isCreated: this.secretsRun.createdIds.has(logicalId),
+          earlier: priorRecordOf(this.secretsRun.priorRecords.get(logicalId), record).find(
+            (prior) => prior.provisionedBy === record.provisionedBy
+          ),
+        }
+      );
+    }
     resources[logicalId] = withReferenceProvenance(
       withConstructPath(
         withNoEchoValueMacs(

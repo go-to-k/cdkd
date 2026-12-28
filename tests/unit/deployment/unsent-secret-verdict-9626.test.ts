@@ -361,3 +361,105 @@ describe('a property the provider sends again whole', () => {
     }
   );
 });
+
+describe('a member beside the secret that the template does not set, or that `--accept` took', () => {
+  const value = { Env: { DB: PW }, Desc: 'd' };
+  const BESIDE: Readonly<Record<string, readonly [string, unknown]>> = {
+    'a member AWS fills in': ['Added', 'by AWS'],
+    'a list AWS fills in': ['Items', ['a', 'b']],
+    'an accepted value': ['Desc', 'accepted'],
+  };
+  const cells = Object.keys(BESIDE).flatMap((name) =>
+    [true, false].flatMap((reports) =>
+      ['unchanged', 'rotated'].map((rotation) => [name, reports, rotation] as const)
+    )
+  );
+  it.each(cells)('%s, edited by hand: drift says so after a tag-only deploy (left out: %s, secret %s)', async (name, reports, rotation) => {
+    const [member, held] = BESIDE[name]!;
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    current.reportsLeftOut = reports;
+    await current.deploy(templateOf(DOCUMENT, value, '1'));
+    for (const bag of [current.live, current.state.resources['R']!.observedProperties!]) {
+      (bag['Content'] as Bag)[member] = structuredClone(held);
+    }
+    expect(await verdictOf(current, 'Content')).toBe('clean');
+    if (rotation === 'rotated') Object.assign(secret, SECOND);
+    const untouched = await verdictOf(current, 'Content');
+    (current.live['Content'] as Bag)[member] = 'edited by hand';
+    expect(await verdictOf(current, 'Content')).toBe('drifted');
+    await current.deploy(templateOf(DOCUMENT, value, '2'));
+    expect(await verdictOf(current, 'Content')).toBe('drifted');
+    expect((current.state.resources['R']!.observedProperties!['Content'] as Bag)[member]).toEqual(held);
+    await drift(current, '--revert', '--yes');
+    expect((current.live['Content'] as Bag)[member]).toEqual(held);
+    expect(shownIn(current.saved)).toEqual([]);
+    expect(untouched).toBe(rotation === 'rotated' ? 'drifted' : 'clean');
+  });
+});
+
+describe('a mask cdkd placed for a value it was not certain of', () => {
+  const PLACED: Readonly<Record<string, readonly [unknown, Edit]>> = {
+    'a member the template lacks': [{ A: PW }, (v) => ({ ...v, More: 'n' })],
+    'a member below one': [{ A: { B: PW } }, (v) => ((v.A.More = 'n'), v)],
+    'a key with a dot': [{ A: PW }, (v) => ({ ...v, 'a.b': 'n' })],
+    'a list item': [{ L: [`a ${PW}`, 'ls'] }, (v) => (v.L.push('n'), v)],
+  };
+  it.each(Object.keys(PLACED))('is not compared, with an exit code that says so: %s', async (name) => {
+    const [value, edit] = PLACED[name]!;
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    current.reportsLeftOut = name !== 'a list item';
+    await current.deploy(templateOf(DOCUMENT, value, '1'));
+    current.live['Content'] = edit(current.live['Content']);
+    delete current.state.resources['R']!.observedProperties;
+    await current.deploy(templateOf(DOCUMENT, value, '2'));
+    const record = current.state.resources['R']!;
+    expect(JSON.stringify(record.observedProperties)).toContain('"***"');
+    expect(record.observedMaskedLeaves).toBeUndefined();
+    const report = await drift(current, '--json');
+    expect(report).toContain('uncertifiedBaseline');
+    expect(report).not.toContain('maskedEcho');
+    expect(exit.mock.calls.flat()).toEqual([2]);
+    expect(await verdictOf(current, 'Content')).toBe('not compared');
+    // A later save keeps the cause.
+    await current.deploy(templateOf(DOCUMENT, value, '3'));
+    expect(await drift(current, '--json')).toContain('uncertifiedBaseline');
+  });
+
+  it('a list an older cdkd left an old value in', async () => {
+    const value = [{ N: 'A', V: PW }, { N: 'B', V: 'pub' }];
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    await current.deploy(templateOf(DOCUMENT, value, '1'));
+    const swapped = [{ N: 'B', V: 'pub' }, { N: 'A', V: FIRST.pw }];
+    current.state.resources['R']!.observedProperties!['Content'] = swapped;
+    current.live['Content'] = structuredClone(swapped);
+    Object.assign(secret, SECOND);
+    current.saved.length = 0;
+    await current.deploy(templateOf(DOCUMENT, value, '2'));
+    expect(shownIn(current.saved.at(-1))).toEqual([]);
+    expect(current.state.resources['R']!.observedProperties!['Content']).toBe('***');
+    expect(await drift(current, '--json')).toContain('uncertifiedBaseline');
+    expect(exit.mock.calls.flat()).toEqual([2]);
+  });
+
+  it('a property AWS keeps after the template drops it', async () => {
+    const target = ['AWS::MWAA::Environment', 'AirflowConfigurationOptions'] as const;
+    const current = new UnsentSecretWorld(target[0]);
+    current.keepsRemoved = true;
+    await current.deploy(templateOf(target, { A: PW }, '1'));
+    Object.assign(secret, SECOND);
+    const { Resources } = templateOf(target, undefined, '2');
+    delete (Resources.R.Properties as Bag)[target[1]];
+    await current.deploy({ Resources });
+    const record = current.state.resources['R']!;
+    record.observedProperties![target[1]] = { A: '***' };
+    expect(await verdictOf(current, target[1])).toBe('not compared');
+    expect(exit.mock.calls.flat()).toEqual([2]);
+  });
+
+  it('is reported as drift where the template itself spells the mask', async () => {
+    const current = new UnsentSecretWorld(DOCUMENT[0]);
+    await current.deploy(templateOf(DOCUMENT, { A: PW, B: '***' }, '1'));
+    (current.live['Content'] as Bag)['B'] = 'edited';
+    expect(await verdictOf(current, 'Content')).toBe('drifted');
+  });
+});

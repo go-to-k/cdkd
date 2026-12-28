@@ -120,7 +120,6 @@ export interface ObservedCaptureDeps {
   /** Whether this deploy used any secret, asked once every resource is done. Unknown counts as yes. */
   usedSecret?: () => boolean;
   otherStacks?: OtherStackMembers | undefined;
-  noteLiveRead?: (logicalId: string, read: Record<string, unknown>) => void;
 }
 
 export class ObservedCapture {
@@ -387,7 +386,6 @@ export class ObservedCapture {
               dropped
             ));
         if ((refresh || prior !== undefined) && recapturedFrom === undefined) {
-          this.deps.noteLiveRead?.(logicalId, carried);
           await installExpectedBaseline(
             this.deps,
             logicalId,

@@ -727,7 +727,6 @@ export async function f(rec: any, provider: any, ok: boolean) {
         withPropertiesReplaced({ Auth: PLAIN }, new Map([['Auth', EXPR]])),
       withUnheldSecretsReplaced: () =>
         withUnheldSecretsReplaced({ Auth: 'outside' }, { Auth: EXPR }, secrets(), {
-          isFreshRead: true,
           // Poisoned by an older cdkd: never taken over.
           earlier: { properties: { Auth: EXPR }, observedProperties: { Auth: PLAIN } },
         }),
