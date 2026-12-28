@@ -249,7 +249,7 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
       registry(),
       undefined,
       identity,
-      { template, conditions: undefined, stillUnknown: ['Maybe'] }
+      { stackName: 'S', template, conditions: undefined, stillUnknown: ['Maybe'] }
     );
     expect(preview.blocking).toEqual([]);
     expect(preview.warnings).toEqual([
@@ -272,6 +272,7 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
   it('warns only when some value of an unsettled Fn::If condition lets the check accept the row', async () => {
     const unsettled = (template: CloudFormationTemplate) =>
       previewTemplatePreflightRefusals(template, {}, registry(), undefined, identity, {
+        stackName: 'S',
         template,
         conditions: undefined,
         stillUnknown: ['Maybe'],
@@ -324,6 +325,7 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
       },
     };
     const preview = await previewTemplatePreflightRefusals(template, {}, registry(), undefined, identity, {
+      stackName: 'S',
       template,
       conditions: undefined,
       stillUnknown: names,
@@ -371,6 +373,7 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
       },
     };
     const preview = await previewTemplatePreflightRefusals(template, {}, registry(), undefined, identity, {
+      stackName: 'S',
       template,
       conditions: undefined,
       stillUnknown: names,
@@ -397,6 +400,7 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
       ),
     };
     await previewTemplatePreflightRefusals(template, {}, registry(), undefined, identity, {
+      stackName: 'S',
       template,
       conditions: undefined,
       stillUnknown: ['M1', 'M2'],
@@ -446,6 +450,7 @@ describe('cdkd diff previews every refusal of the deploy template pre-flight (#8
       },
     };
     const preview = await previewTemplatePreflightRefusals(template, {}, new ProviderRegistry(), undefined, identity, {
+      stackName: 'S',
       template,
       conditions: undefined,
       stillUnknown: ['Maybe'],

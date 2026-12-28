@@ -58,6 +58,9 @@ export interface NestedStackProviderContext {
   };
 
   childUnaddressed?: NestedChildUnaddressedSlot | undefined;
+
+  /** Awaited before the child this context deploys changes anything. */
+  beforeFirstChange?: (() => Promise<void>) | undefined;
 }
 
 export interface NestedChildUnaddressed {

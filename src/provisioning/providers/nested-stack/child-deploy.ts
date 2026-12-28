@@ -76,6 +76,7 @@ export async function runChildDeploy(
       // same-named child parameters.
       parameters: childParameters,
       onDestructivePlan: undefined,
+      beforeFirstChange: parentCtx.beforeFirstChange,
       ...(inheritedSecrets && carriesInheritedRedaction(inheritedSecrets) && { inheritedSecrets }),
       // Always set, even without maskable secrets, so a grandchild never inherits its
       // grandparent's copies through the options spread.

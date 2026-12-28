@@ -1,3 +1,4 @@
+import { nameLeftoverChildren } from '../unfinished-nested-creates.js';
 import { unfinishedChildNote, unfinishedNestedChildren } from '../unfinished-nested-children.js';
 import { recordNestedStackTags } from '../nested-stack-tags.js';
 import { stampSupersededJournalSegments } from '../../types/state/superseded-journal-segments.js';
@@ -386,6 +387,15 @@ export async function doDeployWithPrefetch(
       currentState,
       effectiveTemplate
     );
+    await nameLeftoverChildren({
+      state: currentState,
+      stackName,
+      region: engine.stackRegion,
+      segments: engine.replacementRun.ccCreateSegments,
+      declared: effectiveTemplate,
+      backend: engine.stateBackend,
+      warn: (message) => engine.logger.warn(message),
+    });
     captureStoredNoEchoNamingValues(
       engine.secretsRun,
       engine.maskingDeps(),
@@ -549,6 +559,7 @@ export async function doDeployWithPrefetch(
     const hasChanges = engine.diffCalculator.hasChanges(changes);
 
     clock.lap('post-diff checks');
+    if (!engine.options.dryRun) await engine.options.beforeFirstChange?.();
     if (!hasChanges) {
       if (marksNestedCheck) currentState.nestedSsmNamesChecked = true;
       return await deployWithoutChanges(engine, {

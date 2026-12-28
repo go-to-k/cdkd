@@ -1,3 +1,4 @@
+import { isUnfinishedCreateRow } from '../../../state/nested-child-record.js';
 import { getLogger } from '../../../utils/logger.js';
 import { S3StateBackend } from '../../../state/s3-state-backend.js';
 import { NESTED_STACK_RESOURCE_TYPE } from '../retire-cfn-stack.js';
@@ -101,6 +102,7 @@ export async function runDriftForStack(
   );
   return await withStackScope(namingScope, async () => {
     const outcomes: DriftOutcome[] = [];
+    const unfinishedCreates: string[] = [];
     const state: StackState = result.state;
     const logger = getLogger();
 
@@ -249,6 +251,19 @@ export async function runDriftForStack(
         continue;
       }
 
+      if (isUnfinishedCreateRow(resource)) {
+        const childName = nestedChildStackName(stackName, logicalId);
+        const unfinished =
+          safeMsg`${logicalId}: the create of this nested stack never finished, ` +
+          (nestedChildRecord(childName, region) === 'missing'
+            ? 'and it has no state record, so nothing in it is checked. '
+            : 'so the resources its state records, checked under its own name, may not be all it holds. ') +
+          `A deploy has to finish it first.`;
+        logger.warn(unfinished);
+        unfinishedCreates.push(unfinished);
+        outcomes.push({ kind: 'unsupported', logicalId, resourceType: resource.resourceType });
+        continue;
+      }
       if (resource.resourceType === NESTED_STACK_RESOURCE_TYPE) {
         const child = nestedChildRecord(nestedChildStackName(stackName, logicalId), region);
         if (child === 'selected') {
@@ -469,7 +484,11 @@ export async function runDriftForStack(
     flushPolicyReads(Number.POSITIVE_INFINITY);
     restoreEntryOrder(outcomes, walkStart, entries);
 
-    const warnings = [...crossStackWarnings, ...warnIfPreV10BaselineGap(state, outcomes, logger)];
+    const warnings = [
+      ...crossStackWarnings,
+      ...unfinishedCreates,
+      ...warnIfPreV10BaselineGap(state, outcomes, logger),
+    ];
 
     return {
       stackName,

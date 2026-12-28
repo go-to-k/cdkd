@@ -15,7 +15,8 @@ import type { Construct } from 'constructs';
  * consumer rule whose address is the secret `CDKD_TEST_RULE_SECRET` names, and
  * `prod2` then changes the producer's group so its deploy captures it again.
  * go-to-k/cdkd#9522, #9523: the consumer's custom resource sets two attributes of a queue
- * in a stack holding no type a sibling resource writes into.
+ * in a stack holding no type a sibling resource writes into. go-to-k/cdkd#9569: another one
+ * lists queues by a longer name that starts with the plain queue's.
  */
 const modes = (): string[] => (process.env.CDKD_TEST_UPDATE ?? '').split(',');
 
@@ -45,6 +46,7 @@ export class DriftCrossStackWritersProdStack extends cdk.Stack {
 
 export class DriftCrossStackWritersQueueStack extends cdk.Stack {
   readonly queue: sqs.Queue;
+  readonly plainQueue: sqs.Queue;
 
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -52,11 +54,13 @@ export class DriftCrossStackWritersQueueStack extends cdk.Stack {
       visibilityTimeout: cdk.Duration.seconds(30),
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
+    this.plainQueue = new sqs.Queue(this, 'PlainQueue', { removalPolicy: cdk.RemovalPolicy.DESTROY });
   }
 }
 
 export interface ConsProps extends cdk.StackProps {
   sharedQueue: sqs.IQueue;
+  plainQueue: sqs.IQueue;
   role: iam.IRole;
   vpc: ec2.IVpc;
   appSg: ec2.ISecurityGroup;
@@ -109,6 +113,17 @@ export class DriftCrossStackWritersConsStack extends cdk.Stack {
       onCreate: setAttributes,
       onUpdate: setAttributes,
       policy: cr.AwsCustomResourcePolicy.fromSdkCalls({ resources: [props.sharedQueue.queueArn] }),
+      installLatestAwsSdk: false,
+    });
+    new cr.AwsCustomResource(this, 'ListArchives', {
+      onUpdate: {
+        service: 'SQS',
+        action: 'listQueues',
+        parameters: { QueueNamePrefix: `${props.plainQueue.queueName}-archive` },
+        physicalResourceId: cr.PhysicalResourceId.of('list-archives'),
+        outputPaths: ['NextToken'],
+      },
+      policy: cr.AwsCustomResourcePolicy.fromSdkCalls({ resources: ['*'] }),
       installLatestAwsSdk: false,
     });
     if (!v2) {

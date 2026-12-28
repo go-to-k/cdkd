@@ -1,3 +1,4 @@
+import { nameLeftoverChildren } from '../../../deployment/unfinished-nested-creates.js';
 import { planResentUpdates, updatesToResend } from '../../../deployment/resent-updates.js';
 import type { S3StateBackend } from '../../../state/s3-state-backend.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
@@ -8,7 +9,7 @@ import { logger } from './logger.js';
 
 /** Starts reading what earlier failed updates sent, and answers how to plan them as a deploy does. */
 export function previewResentUpdates(
-  stateBackend: Pick<S3StateBackend, 'loadRollbackJournal'>,
+  stateBackend: Pick<S3StateBackend, 'getState' | 'loadRollbackJournal'>,
   stackName: string,
   region: string,
   state: StackState
@@ -24,6 +25,17 @@ export function previewResentUpdates(
       return null;
     }
   );
-  return async (changes, template) =>
-    planResentUpdates(changes, template, updatesToResend(state, (await read)?.segments));
+  return async (changes, template) => {
+    const segments = (await read)?.segments;
+    planResentUpdates(changes, template, updatesToResend(state, segments));
+    await nameLeftoverChildren({
+      state,
+      stackName,
+      region,
+      segments,
+      declared: template,
+      backend: stateBackend,
+      warn: (message) => logger.warn(message),
+    });
+  };
 }

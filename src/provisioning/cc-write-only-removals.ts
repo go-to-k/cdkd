@@ -2,8 +2,12 @@
  * Cloud Control patches the read model, which never holds write-only properties, so removing one
  * sends the handler nothing.
  */
+import type { CloudFormationTemplate } from '../types/resource.js';
 import type { PropertyChange, ResourceChange, ResourceState } from '../types/state.js';
-import { updateReplacesForCertain } from '../analyzer/replacement-certainty.js';
+import {
+  planReplacesForCertain,
+  type ReplacementCreatesWithSdk,
+} from '../deployment/propagated-name-replacement.js';
 import { displayIdent, displayStackName, safeMsg } from '../utils/display-safe.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from './write-only-snapshot.generated.js';
 import { WRITE_ONLY_DELETE_PARAMETERS } from './cloud-control/write-only-delete-parameters.js';
@@ -684,6 +688,10 @@ export function decideCcWriteOnlyRemoval(
 export function findCcWriteOnlyRemovalRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   stateResources: Record<string, ResourceState>;
+  /** Without it, a replacement that only propagates from a renamed resource stays refused. */
+  template?: CloudFormationTemplate | undefined;
+  stackName?: string | undefined;
+  createsWithSdk?: ReplacementCreatesWithSdk | undefined;
   routesToCloudControl: (
     logicalId: string,
     change: ResourceChange,
@@ -698,7 +706,18 @@ export function findCcWriteOnlyRemovalRefusals(input: {
     if (change.changeType !== 'UPDATE') continue;
     if (!Object.hasOwn(input.stateResources, logicalId)) continue;
     const record = input.stateResources[logicalId];
-    if (record === undefined || updateReplacesForCertain(change, record.resourceType)) continue;
+    if (record === undefined) continue;
+    if (
+      planReplacesForCertain(logicalId, {
+        changes: input.changes,
+        resources: input.stateResources,
+        template: input.template,
+        stackName: input.stackName,
+        createsWithSdk: input.createsWithSdk,
+      })
+    ) {
+      continue;
+    }
     if (input.recreateTargetIds?.has(logicalId) === true) continue;
     const propertyChanges: readonly PropertyChange[] = change.propertyChanges ?? [];
     const candidates: CcWriteOnlyRemovalRefusal[] = [];

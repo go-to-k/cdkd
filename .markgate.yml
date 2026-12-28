@@ -538,6 +538,9 @@ gates:
       - "src/deployment/deploy-engine/unrecorded-creates.ts"
       - "src/cli/commands/destroy-runner/ledger-only-creates.ts"
       - "src/deployment/deploy-engine/name-collision.ts"
+      # unfinished-nested-create/CdkdUnfinishedNestedCreate.tla (#9540).
+      - "src/deployment/unfinished-nested-creates.ts"
+      - "src/cli/commands/orphan.ts"
       # unfinished-child/CdkdUnfinishedChild.tla (#9311, #9501).
       - "src/cli/commands/nested-child-record-mark.ts"
       - "src/state/nested-child-record.ts"

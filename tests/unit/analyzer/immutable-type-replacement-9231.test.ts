@@ -332,7 +332,7 @@ describe('the stateful guard at plan time (#9231)', () => {
       changes: await plan(next, 'cc-api', extra),
       state: { resources: stateOf().resources },
       template: templateOf(next, extra),
-      stackRegion: 'us-east-1',
+      stackName: 'S', stackRegion: 'us-east-1',
       replace: false,
     });
 
@@ -368,7 +368,7 @@ describe('the stateful guard at plan time (#9231)', () => {
         changes: new Map([['Config', change]]),
         state: { resources: stateOf().resources },
         template: templateOf(NEXT),
-        stackRegion: 'us-east-1',
+        stackName: 'S', stackRegion: 'us-east-1',
         replace: false,
       })
     ).toEqual([]);

@@ -231,6 +231,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'rename',
     why: '`cdkd refactor` / `state orphan` rename references in existing values.',
   },
+  'src/state/nested-child-record.ts#unfinishedCreateRow': {
+    sites: 1,
+    kind: 'copy',
+    why: 'Only the record-only `creating` mark: no property is recorded until the create finishes.',
+  },
   'src/state/nested-child-record.ts#withChildRecordChanged': {
     sites: 1,
     kind: 'copy',

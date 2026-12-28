@@ -1,3 +1,4 @@
+import { createdItsChild } from '../../unfinished-nested-creates.js';
 import { warnOfFailedReadersBehind } from '../../rollback-executor/readers-behind.js';
 import {
   regeneratedRevision,
@@ -121,6 +122,7 @@ async function performRollbackBody(
   failedOperations.forEach((op, i) => {
     if (
       !isJournaledOrphan(op) &&
+      !createdItsChild(op) &&
       !(op.changeType === 'UPDATE' && replacementNeverSwapped(op, failedOperations)) &&
       !recreatesDeletedOld(op)
     ) {
@@ -164,7 +166,7 @@ async function performRollbackBody(
     ]),
     liveRecordsInMemory: true as const,
     ownsEveryAttempt: (logicalId: string) => noEarlierAttempt(logicalId, deps.ccCreateSegments),
-    ...(hooks && { deleteMarks: hooks.deleteMarks, beforeRevert: hooks.beforeRevert }),
+    ...(hooks && { deleteMarks: hooks.deleteMarks, ...hooks.revertGate }),
     ccCreateHistory: {
       state: previousState,
       segments: deps.ccCreateSegments?.(),
@@ -469,6 +471,8 @@ async function performRollbackBody(
     },
     journaled
   );
+  // The caller's last save writes what this leaves.
+  steps?.reverts.settle(stateResources);
   const pendingOrphans = new Set(failed?.remainingFailedOps ?? []);
   const handled = new Set(orphanIndexes.filter((_, k) => !pendingOrphans.has(orphanOps[k]!)));
   for (const index of unsettled.handled) handled.add(index);

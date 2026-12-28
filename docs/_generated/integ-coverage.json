@@ -1884,6 +1884,7 @@
           "literal"
         ],
         "cognito-remove-protection-temp-password": [
+          "l1",
           "l2",
           "literal"
         ],
@@ -10100,6 +10101,7 @@
         "multi-resource",
         "multi-stack-deps",
         "nested-approval-order",
+        "nested-child-first-deploy-failure",
         "nested-old-copy-retry",
         "nested-stack",
         "no-wait-cr-nat-egress",
@@ -10664,6 +10666,9 @@
           "l2"
         ],
         "nested-approval-order": [
+          "l2"
+        ],
+        "nested-child-first-deploy-failure": [
           "l2"
         ],
         "nested-old-copy-retry": [
@@ -11640,6 +11645,7 @@
         "multi-asset",
         "multi-resource",
         "multi-stack-deps",
+        "nested-child-first-deploy-failure",
         "no-wait-cr-nat-egress",
         "no-wait-getatt-rds-endpoint",
         "nodejs-function",
@@ -12149,6 +12155,9 @@
           "l2"
         ],
         "multi-stack-deps": [
+          "l2"
+        ],
+        "nested-child-first-deploy-failure": [
           "l2"
         ],
         "no-wait-cr-nat-egress": [
@@ -14740,6 +14749,7 @@
         "cloudwatch-anomaly-detector",
         "cloudwatch-metric-stream-default-name",
         "codedeploy-lambda-deployment-group",
+        "cognito-remove-protection-temp-password",
         "cognito-schema-rollback",
         "composite-stack",
         "conditions-update-2",
@@ -14995,6 +15005,9 @@
         ],
         "codedeploy-lambda-deployment-group": [
           "l1"
+        ],
+        "cognito-remove-protection-temp-password": [
+          "literal"
         ],
         "cognito-schema-rollback": [
           "l1"

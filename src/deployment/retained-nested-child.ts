@@ -6,7 +6,13 @@ import { markNonRetryable } from './retryable-errors.js';
 import { moveRetainedEntries } from './retained-readoption.js';
 import { CdkdError } from '../utils/error-handler.js';
 import { displayStackName, safeMsg } from '../utils/display-safe.js';
-import { cdkdRemedy, proseQuoted } from '../utils/pasteable-command.js';
+import {
+  cdkdRemedy,
+  pasteableCommand,
+  proseQuoted,
+  withheldTargetClause,
+} from '../utils/pasteable-command.js';
+import { isUnfinishedCreateRow } from '../state/nested-child-record.js';
 import { getLogger } from '../utils/logger.js';
 import { removeStackRecord, type StackExportsRemover } from '../state/stack-record-removal.js';
 import type { ExportIndexStore } from '../state/export-index-store.js';
@@ -396,6 +402,33 @@ export async function detachKeptNestedChild(
   return target;
 }
 
+function destroyChildRemedy(child: string, region: string): ReturnType<typeof pasteableCommand> {
+  return pasteableCommand('cdkd state destroy', [
+    { value: child, hole: 'stack', opts: { plainIdent: true } },
+    { flag: '--stack-region', value: region, hole: 'region' },
+  ]);
+}
+
+/** Ends a message with the command, after why it cannot name the stack if it cannot. */
+export function destroyChildSentence(child: string, region: string): string {
+  const remedy = destroyChildRemedy(child, region);
+  const withheld = withheldTargetClause(
+    remedy,
+    'stack',
+    'cdkd state destroy',
+    "This nested stack's name"
+  ).trimStart();
+  return `${withheld && `${withheld} `}To delete its resources, run: ${remedy.command}`;
+}
+
+function keptUnfinishedChildWarning(child: string, region: string): string {
+  return (
+    safeMsg`Kept nested stack ${displayStackName(child)} where it is, as its DeletionPolicy retains it: ` +
+    `its create never finished, so it does not become a stack of its own. ` +
+    destroyChildSentence(child, region)
+  );
+}
+
 /** The Retain arms' hook: a no-op for any other type. */
 export async function keepRetainedNestedChild(
   resourceType: string,
@@ -408,6 +441,16 @@ export async function keepRetainedNestedChild(
       'Internal error: a nested stack row was kept outside a nested-stack scope, so its child ' +
         'records cannot be moved. The row was not dropped.'
     );
+  }
+  // Its records are not a finished stack's: the failed create's journal still belongs to them.
+  const parent = await ctx.stateBackend.getState(ctx.parentStackName, ctx.parentRegion);
+  const rows = parent?.state.resources;
+  if (isReadableBag(rows) && isUnfinishedCreateRow(rows![logicalId])) {
+    const child = `${ctx.parentStackName}~${logicalId}`;
+    if ((await ctx.stateBackend.getState(child, ctx.parentRegion)) !== null) {
+      getLogger().warn(keptUnfinishedChildWarning(child, ctx.parentRegion));
+    }
+    return;
   }
   await detachKeptNestedChild(
     ctx.stateBackend,

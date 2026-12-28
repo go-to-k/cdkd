@@ -18,6 +18,7 @@ import {
   customAcrLevels,
 } from './shared.js';
 import { sendWithSystemTags } from '../../system-tags.js';
+import { sendWithOnePasswordValidity } from './password-validity-send.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
 import type { UpdateContext, ResourceUpdateResult } from '../../../types/resource.js';
@@ -40,6 +41,7 @@ import {
   type LambdaConfigType,
   type VerifiedAttributeType,
   type UserPoolMfaType,
+  type UserPoolType,
   type AdminCreateUserConfigType,
   type AccountRecoverySettingType,
   type DeletionProtectionType,
@@ -398,16 +400,18 @@ export async function update(
       ...(context?.maskSecrets && { maskSecrets: context.maskSecrets }),
     };
 
+    const replacedByRevert = stateBorneDesired ? previousProperties : undefined;
+
     if (mfaFirstPrior) {
       await this.applyMfaConfig(physicalId, properties, mfaConfiguration, mfaOptions);
       try {
-        await sendUserPoolUpdate.call(this, updateParams);
+        await sendUserPoolUpdate.call(this, updateParams, replacedByRevert);
       } catch (updateError) {
         await this.restoreMfaConfig(physicalId, mfaFirstPrior);
         throw updateError;
       }
     } else {
-      await sendUserPoolUpdate.call(this, updateParams);
+      await sendUserPoolUpdate.call(this, updateParams, replacedByRevert);
     }
 
     await this.reconcileSchemaCustomAttributes(physicalId, schemaPlan.addedCustom);
@@ -487,8 +491,22 @@ export async function update(
 
 async function sendUserPoolUpdate(
   this: CognitoUserPoolProvider,
-  params: UpdateUserPoolCommandInput
+  params: UpdateUserPoolCommandInput,
+  replacedByRevert?: Record<string, unknown>
 ): Promise<void> {
+  const readLive = async (): Promise<UserPoolType> => {
+    const command = new DescribeUserPoolCommand({ UserPoolId: params.UserPoolId });
+    return (await this.getClient().send(command)).UserPool ?? {};
+  };
+  if (replacedByRevert) {
+    await sendWithOnePasswordValidity(
+      params,
+      replacedByRevert,
+      (one) => sendUserPoolUpdate.call(this, one),
+      async () => (await readLive()).Policies
+    );
+    return;
+  }
   await sendWithSystemTags(
     async (system) => {
       const UserPoolTags = { ...params.UserPoolTags, ...Object.fromEntries(system) };
@@ -496,12 +514,7 @@ async function sendUserPoolUpdate(
         new UpdateUserPoolCommand(system.length === 0 ? params : { ...params, UserPoolTags })
       );
     },
-    async () => {
-      const { UserPool: live } = await this.getClient().send(
-        new DescribeUserPoolCommand({ UserPoolId: params.UserPoolId })
-      );
-      return Object.entries(live?.UserPoolTags ?? {});
-    }
+    async () => Object.entries((await readLive()).UserPoolTags ?? {})
   );
 }
 

@@ -19,6 +19,7 @@ import { pasteableCommand, proseQuoted } from '../../../utils/pasteable-command.
 import {
   findUpdatePolicyReplacementRefusals,
   replacementCreateRoutesToCloudControl,
+  replacementCreatesWithSdk,
 } from '../update-policy.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { CdkdError } from '../../../utils/error-handler.js';
@@ -68,7 +69,10 @@ import {
   findRefusedInPlaceUpdates,
   IN_PLACE_UPDATE_REFUSED,
 } from '../../refused-in-place-updates.js';
-import { isNameDerivedPropagatedReplacement } from '../../propagated-name-replacement.js';
+import {
+  isNameDerivedPropagatedReplacement,
+  type ReplacementCreatesWithSdk,
+} from '../../propagated-name-replacement.js';
 import {
   findNestedStackTypeChanges,
   renderNestedStackTypeChangeRefusal,
@@ -158,10 +162,18 @@ export async function refuseUnsafePlan(
     resolve: (value) => engine.resolver.resolve(value, diffResolverContext),
   });
   const recreateTargets = recreateTargetIdsFor(engine.options.recreateTargets, stackName);
+  const routedBySdk = replacementCreatesWithSdk((input) =>
+    engine.providerRegistry.getProviderFor({ ...input, quiet: true })
+  );
+  // `--recreate-via-*` routes its targets itself.
+  const createsWithSdk: ReplacementCreatesWithSdk = (logicalId, change, record) =>
+    recreateTargets?.has(logicalId) !== true && routedBySdk(logicalId, change, record);
   const credentialFindings = await findCreateOnlyCredentialReads({
     changes,
     resources: currentState.resources,
     template: effectiveTemplate,
+    stackName,
+    createsWithSdk,
     recreateTargets,
     conditions,
     parameters: parameterValues,
@@ -297,6 +309,9 @@ export async function refuseUnsafePlan(
     }).provisionedBy !== 'sdk';
   const ccRemovalRefusals = findCcTopLevelRemovalRefusals({
     changes,
+    template: effectiveTemplate,
+    stackName,
+    createsWithSdk,
     routesToCloudControl,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
@@ -312,6 +327,9 @@ export async function refuseUnsafePlan(
 
   const recordedRemovalRefusals = findCcWriteOnlyRemovalRefusals({
     changes,
+    template: effectiveTemplate,
+    stackName,
+    createsWithSdk,
     stateResources: currentState.resources,
     recreateTargetIds: recreateTargetIdsFor(engine.options.recreateTargets, stackName),
     routesToCloudControl,
@@ -412,6 +430,8 @@ export async function refuseUnsafePlan(
       changes,
       state: currentState,
       template: effectiveTemplate,
+      stackName,
+      createsWithSdk,
       stackRegion: engine.stackRegion,
       replace: engine.options.replace === true,
       exempt: new Set([
@@ -430,6 +450,8 @@ export function findStatefulTemplateReplacementRefusals(input: {
   changes: ReadonlyMap<string, ResourceChange>;
   state: Pick<StackState, 'resources'>;
   template: CloudFormationTemplate;
+  stackName: string;
+  createsWithSdk?: ReplacementCreatesWithSdk | undefined;
   stackRegion: string;
   replace: boolean;
   exempt?: ReadonlySet<string>;

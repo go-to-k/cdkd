@@ -9,7 +9,8 @@ rules, or wrote back an older document of its policy.
 - Stack `CdkdDriftCrossStackWritersProd`: an IAM role, a one-AZ public VPC and
   a security group with one inline CIDR ingress rule.
 - Stack `CdkdDriftCrossStackWritersQueue`: an SQS queue alone, a stack
-  holding no type a sibling resource writes into (#9522).
+  holding no type a sibling resource writes into (#9522), and a plain queue
+  whose name the consumer holds only inside a longer one (#9569).
 - Stack `CdkdDriftCrossStackWritersCons`: an `AwsCustomResource` that sets the
   shared queue's `ReceiveMessageWaitTimeSeconds` and `RedriveAllowPolicy`, an SQS queue whose consume grant goes
   to the producer's role imported with `Role.fromRoleArn` (an
@@ -27,7 +28,8 @@ producer's group again.
 `verify.sh` deploys the stacks and requires the producer to read clean. It
 changes the shared queue's `VisibilityTimeout` out of band and requires
 `drift --revert` of the queue's stack to refuse the queue (exit 2), naming both
-attributes the custom resource set, and to leave AWS as it was (#9522, #9523). It
+attributes the custom resource set, and to leave AWS as it was (#9522, #9523),
+while the plain queue's out-of-band `RedriveAllowPolicy` is reset (#9569). It
 re-deploys the producer under `prod` (still clean), then the consumer under
 `prod,cons`, and requires the producer to stay clean although its baselines
 hold the consumer's old policy document and dropped rule. It then adds an

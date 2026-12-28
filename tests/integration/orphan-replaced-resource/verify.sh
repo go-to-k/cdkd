@@ -210,8 +210,10 @@ LEFT="$(old_copies)" # on its own line, so a failed read stops the test
 echo "==> Phase 6: a rollback, a later deploy and a destroy all leave the originals alone"
 CDKD_TEST_UPDATE="" run_cdkd rollback "${STACK}" --force
 expect_rc 2 "rollback past the orphaned resources"
-[ "$(fn_env TOPIC_ARN)" = "$(topic_arn "${TOPIC_A}")" ] ||
-  { echo "FAIL: the rollback did not put the function back on the original topic" >&2; exit 1; }
+# The rollback cannot restore the orphaned topic, so it leaves its reader as the deploy made it (#9429).
+expect_log "leaving $(logical_id Fn) as the deploy left it"
+[ "$(fn_env TOPIC_ARN)" = "$(topic_arn "${TOPIC_B}")" ] ||
+  { echo "FAIL: the rollback moved the function off the topic the deploy gave it" >&2; exit 1; }
 expect_originals_alive "after the rollback"
 
 CDKD_TEST_UPDATE="env,without" run_cdkd diff "${STACK}"
