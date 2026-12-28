@@ -27,12 +27,13 @@ vi.mock('../../../src/provisioning/register-providers.js', () => ({
   registerAllProviders: vi.fn(),
 }));
 
-import { resetDoubles } from './_held-reference-doubles.js';
+import { logged, resetDoubles } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
 import { World } from './_held-reference-world.js';
 import {
   nestedPendingSnapshot,
   nestedStackTagsMoved,
+  restoreConditionVerdicts,
   restoreNestedStackTags,
   UNKNOWN_NESTED_STACK_TAGS,
 } from '../../../src/deployment/nested-pending-snapshot.js';
@@ -191,6 +192,26 @@ describe('a rolled-back deploy that changed the stack tags (#9538)', () => {
     expect(w.states.get(stacks[0]!)!.nestedStackTags).toEqual({ D: { team: 'a' } });
   });
 
+  it('refuses before any step when the mark cannot be saved first', async () => {
+    const w = new World();
+    const { template, stacks } = build(w, 2);
+    await deployRun(w, template, { team: 'a' });
+    w.failing.add('Boom');
+    await deployRun(w, failing(template), { team: 'b' }, { noRollback: true });
+    const save = w.backend.saveState;
+    w.backend.saveState = async (name, region, state) => {
+      if (name === stacks[0]) throw new Error('the bucket refused the write');
+      return save(name, region, state);
+    };
+    w.sent = [];
+    await expect(cdkdRollback(w, registry)).rejects.toThrow('1 failed');
+    expect(logged.all.join('\n')).toContain(
+      'its record of the stack tags of its nested stacks could not be marked first, so no step ran.'
+    );
+    expect(w.sent.filter(({ id }) => id === 'T')).toEqual([]);
+    expect(liveTags(w)).toContain('"b"');
+  });
+
   it('keeps the record of a nested stack whose own deploy failed: it never recorded new tags', async () => {
     const w = new World();
     const { template, stacks } = build(w, 2);
@@ -210,7 +231,7 @@ describe('nestedPendingSnapshot / restoreNestedStackTags (#9538)', () => {
   const after = (
     snapshot: Parameters<typeof restoreNestedStackTags>[1],
     clean: boolean,
-    current: unknown = failed
+    current: unknown
   ): unknown => {
     const state = {
       ...(current !== undefined && { nestedStackTags: structuredClone(current) as never }),
@@ -223,6 +244,7 @@ describe('nestedPendingSnapshot / restoreNestedStackTags (#9538)', () => {
     return 'nestedStackTags' in state ? state.nestedStackTags : 'absent';
   };
   const a = { previousNestedStackTags: { D: { team: 'a' } } };
+  const v = (verdict: boolean, fingerprint: string) => ({ verdict, fingerprint });
 
   it.each<[string, Parameters<typeof restoreNestedStackTags>[1], boolean, unknown, unknown]>([
     ['no snapshot: the child never succeeded in this run', undefined, true, failed, failed],
@@ -236,6 +258,28 @@ describe('nestedPendingSnapshot / restoreNestedStackTags (#9538)', () => {
     ['a run that removed every tag, unclean revert', a, false, undefined, unknown],
   ])('%s', (_label, snapshot, clean, current, expected) => {
     expect(after(snapshot, clean, current)).toEqual(expected);
+  });
+
+  it.each<[string, Parameters<typeof restoreConditionVerdicts>[1], boolean, unknown]>([
+    ['no snapshot', undefined, true, { A: v(true, 'f2'), B: v(true, 'g') }],
+    ['an unclean revert', { previousConditionVerdicts: { A: v(false, 'f1') } }, false, { A: v(true, 'f2'), B: v(true, 'g') }],
+    ['an older snapshot without the field', {}, true, { A: v(true, 'f2'), B: v(true, 'g') }],
+    ['a clean revert: the earlier verdicts', { previousConditionVerdicts: { A: v(false, 'f1') } }, true, { A: v(false, 'f1') }],
+    ['a clean revert keeps a newer reading of the same fingerprint', { previousConditionVerdicts: { B: v(false, 'g') } }, true, { B: v(true, 'g') }],
+    ['a clean revert to none', { previousConditionVerdicts: {} }, true, 'absent'],
+  ])('condition verdicts: %s', (_label, snapshot, clean, expected) => {
+    const state = { conditionVerdicts: { A: v(true, 'f2'), B: v(true, 'g') } };
+    restoreConditionVerdicts(state, snapshot, clean);
+    expect('conditionVerdicts' in state ? state.conditionVerdicts : 'absent').toEqual(expected);
+  });
+
+  it('snapshots the condition verdicts, none as {}', () => {
+    const snap = (conditionVerdicts: unknown) =>
+      nestedPendingSnapshot({ outputs: {}, conditionVerdicts: conditionVerdicts as never }, () => false)
+        .previousConditionVerdicts;
+    expect(snap({ A: v(true, 'f') })).toEqual({ A: v(true, 'f') });
+    expect(snap(undefined)).toEqual({});
+    expect(snap({ A: { verdict: 'yes' } })).toEqual({});
   });
 
   it('leaves a child with no nested stack alone, also under an older snapshot', () => {
@@ -274,6 +318,7 @@ describe('nestedPendingSnapshot / restoreNestedStackTags (#9538)', () => {
           failedOperations: [orphan as never],
           previousOutputs: { outputs: {} },
           previousNestedStackTags: { D: { team: 'a' } },
+          previousConditionVerdicts: {},
         },
       ],
       [{ timestamp: 1, runId: 'r' }]
@@ -281,6 +326,7 @@ describe('nestedPendingSnapshot / restoreNestedStackTags (#9538)', () => {
     expect(segments).toHaveLength(1);
     expect(segments[0]).not.toHaveProperty('previousOutputs');
     expect(segments[0]).not.toHaveProperty('previousNestedStackTags');
+    expect(segments[0]).not.toHaveProperty('previousConditionVerdicts');
   });
 
   it('marks a key AWS refuses on a stack tag, so no deploy expects it', () => {

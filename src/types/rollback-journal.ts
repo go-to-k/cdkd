@@ -36,6 +36,8 @@ export interface RollbackJournalSegment {
   previousCrossStackReads?: Pick<StackState, 'imports' | 'outputReads'>;
   /** The child's `nestedStackTags` before the run; `{}` = none. Absent (older journal) = unknown. */
   previousNestedStackTags?: Record<string, Record<string, string>>;
+  /** The child's `conditionVerdicts` before the run; `{}` = none. Absent (older journal) = unknown. */
+  previousConditionVerdicts?: Record<string, { verdict: boolean; fingerprint: string }>;
   previousDependencies?: Record<string, string[]>;
   templateDependencies?: Record<string, string[]>;
   supersededLogicalIds?: string[];
@@ -696,6 +698,25 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
       refuseMalformed(
         shownStack,
         `segments[${s}].previousNestedStackTags must map logical ids to string maps when present.`
+      );
+    }
+    const verdicts: unknown = seg['previousConditionVerdicts'];
+    if (
+      verdicts !== undefined &&
+      (typeof verdicts !== 'object' ||
+        verdicts === null ||
+        Array.isArray(verdicts) ||
+        !Object.values(verdicts).every(
+          (entry: unknown) =>
+            typeof entry === 'object' &&
+            entry !== null &&
+            typeof (entry as Record<string, unknown>)['verdict'] === 'boolean' &&
+            typeof (entry as Record<string, unknown>)['fingerprint'] === 'string'
+        ))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].previousConditionVerdicts must map condition names to { verdict, fingerprint } when present.`
       );
     }
     const prevOut: unknown = seg['previousOutputs'];

@@ -2998,6 +2998,7 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
               previousOutputs: { outputs: { O: 'v' } },
               previousCrossStackReads: { imports: [] },
               previousNestedStackTags: { D: { team: 'a' } },
+              previousConditionVerdicts: {},
             },
           ],
         }),
@@ -3007,6 +3008,7 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
       expect(putBody().segments[0]).not.toHaveProperty('previousOutputs');
       expect(putBody().segments[0]).not.toHaveProperty('previousCrossStackReads');
       expect(putBody().segments[0]).not.toHaveProperty('previousNestedStackTags');
+      expect(putBody().segments[0]).not.toHaveProperty('previousConditionVerdicts');
       expect(putBody().segments[0]).not.toHaveProperty('supersededLogicalIds');
     });
 

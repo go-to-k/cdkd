@@ -538,7 +538,7 @@ fail_tagged() { # usage: fail_tagged <log name> <tag value> [flags]: fails after
   CHILD_VT=45 WITH_GRAND=true INJECT_FAIL=true ${CLI} deploy "${STACK}" \
     --state-bucket "${STATE_BUCKET}" -t "${TAG_KEY}=${value}" "$@" > "${log}" 2>&1 || rc=$?
   if [ "${rc}" -eq 0 ] || ! grep -q "Updating nested stack ${GRAND_STACK}" "${log}" \
-    || ! grep -q "FailingQueue" "${log}"; then
+    || ! grep -q "Failed to create SQS queue FailingQueue" "${log}"; then
     sed 's/^/  /' "${log}"
     echo "[verify] FAIL: premise: the deploy exited ${rc}, did not run the grandchild, or did not fail at FailingQueue"
     exit 1

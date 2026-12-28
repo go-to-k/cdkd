@@ -1,8 +1,14 @@
 import type { RollbackJournalSegment } from '../types/rollback-journal.js';
-import { importableOutputKeys, type ResourceState, type StackState } from '../types/state.js';
+import {
+  importableOutputKeys,
+  type RecordedConditionVerdict,
+  type ResourceState,
+  type StackState,
+} from '../types/state.js';
 import { NESTED_STACK_ROW_TYPE, sameTags } from '../provisioning/stack-tags.js';
 import { defineOwnKey, hasOwnKey } from '../utils/own-keys.js';
 import { recordedNestedStackTagsOf } from './nested-stack-tags.js';
+import { readRecordedConditionVerdicts } from './condition-verdicts.js';
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -12,7 +18,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 export function nestedPendingSnapshot(
   state: Pick<
     StackState,
-    'outputs' | 'exportNames' | 'imports' | 'outputReads' | 'nestedStackTags'
+    'outputs' | 'exportNames' | 'imports' | 'outputReads' | 'nestedStackTags' | 'conditionVerdicts'
   >,
   /**
    * Omit a refused export name (key and export), so a child revert cannot republish an alias
@@ -21,7 +27,10 @@ export function nestedPendingSnapshot(
   refusesExportName: (name: string) => boolean
 ): Pick<
   RollbackJournalSegment,
-  'previousOutputs' | 'previousCrossStackReads' | 'previousNestedStackTags'
+  | 'previousOutputs'
+  | 'previousCrossStackReads'
+  | 'previousNestedStackTags'
+  | 'previousConditionVerdicts'
 > {
   const outputs: Record<string, unknown> = {
     ...(isPlainRecord(state.outputs) ? state.outputs : {}),
@@ -42,8 +51,9 @@ export function nestedPendingSnapshot(
       ...(Array.isArray(state.imports) && { imports: [...state.imports] }),
       ...(Array.isArray(state.outputReads) && { outputReads: [...state.outputReads] }),
     },
-    // A malformed field is left out: the revert then drops the child's, which re-runs each row.
+    // A malformed field is left out: the revert then marks each row unknown, which runs it.
     ...(tags !== undefined && { previousNestedStackTags: structuredClone(tags) }),
+    previousConditionVerdicts: { ...readRecordedConditionVerdicts(state) },
   };
 }
 
@@ -94,9 +104,7 @@ export function nestedStackTagsMoved(
   const recorded = recordedNestedStackTagsOf({ nestedStackTags: current as never });
   if (before !== undefined) return !sameRecorded(before, recorded);
   return (
-    recorded === undefined ||
-    Object.keys(recorded).length > 0 ||
-    unknownRows(snapshot, current, resources).size > 0
+    Object.keys(recorded ?? {}).length > 0 || unknownRows(snapshot, current, resources).size > 0
   );
 }
 
@@ -123,4 +131,29 @@ export function restoreNestedStackTags(
   for (const row of rows) defineOwnKey(unknown, row, { ...UNKNOWN_NESTED_STACK_TAGS });
   if (rows.size > 0) state.nestedStackTags = unknown;
   else delete state.nestedStackTags;
+}
+
+/**
+ * A clean revert puts back the verdicts the child held before the run, keeping the run's newer
+ * reading of a condition whose fingerprint did not move. Any other revert keeps the run's.
+ */
+export function restoreConditionVerdicts(
+  state: Pick<StackState, 'conditionVerdicts'>,
+  snapshot: Pick<RollbackJournalSegment, 'previousConditionVerdicts'> | undefined,
+  revertedClean: boolean
+): void {
+  const before = snapshot?.previousConditionVerdicts;
+  if (!revertedClean || before === undefined) return;
+  const current = readRecordedConditionVerdicts(state);
+  const restored: Record<string, RecordedConditionVerdict> = {};
+  for (const [name, verdict] of Object.entries(before)) {
+    const newer = hasOwnKey(current, name) ? current[name] : undefined;
+    defineOwnKey(
+      restored,
+      name,
+      newer?.fingerprint === verdict.fingerprint ? { ...newer } : { ...verdict }
+    );
+  }
+  if (Object.keys(restored).length > 0) state.conditionVerdicts = restored;
+  else delete state.conditionVerdicts;
 }

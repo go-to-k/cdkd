@@ -32,6 +32,7 @@ export async function writeRollbackJournalSegment(
     | 'previousOutputs'
     | 'previousCrossStackReads'
     | 'previousNestedStackTags'
+    | 'previousConditionVerdicts'
     | 'previousDependencies'
     | 'templateDependencies'
   >,
@@ -74,6 +75,9 @@ export async function writeRollbackJournalSegment(
       }),
       ...(nestedPending?.previousNestedStackTags && {
         previousNestedStackTags: nestedPending.previousNestedStackTags,
+      }),
+      ...(nestedPending?.previousConditionVerdicts && {
+        previousConditionVerdicts: nestedPending.previousConditionVerdicts,
       }),
       ...(nestedPending?.previousDependencies && {
         previousDependencies: nestedPending.previousDependencies,

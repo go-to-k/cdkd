@@ -111,7 +111,11 @@ import {
   nestedChildFailedOps,
   rolledBackOnItsOwnHint,
 } from './nested-child-failed-ops.js';
-import { nestedStackTagsMoved, restoreNestedStackTags } from './nested-pending-snapshot.js';
+import {
+  nestedStackTagsMoved,
+  restoreConditionVerdicts,
+  restoreNestedStackTags,
+} from './nested-pending-snapshot.js';
 import { displacedKeyRecorder, keptAccessKeyWriter } from './retained-readoption.js';
 import { refuseKeyJournalParseFailure } from './unsettled-key-holds.js';
 import {
@@ -650,6 +654,7 @@ async function revertNestedChildScoped(args: {
     const nextState = (): StackState => {
       const state = next();
       restoreNestedStackTags(state, snapshot, base.nestedStackTags, revertedClean);
+      restoreConditionVerdicts(state, snapshot, revertedClean);
       if (!restoring) return state;
       if (restoredOutputs && !restoredOutputs.exportNames) delete state.exportNames;
       if (restoredOutputs) delete state.outputReferenceProvenance;

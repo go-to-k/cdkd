@@ -1137,6 +1137,18 @@ describe('parseRollbackJournal — the nested-child fields (issue #3754)', () =>
     }
   });
 
+  it('round-trips previousConditionVerdicts, and refuses anything but names to { verdict, fingerprint } (go-to-k/cdkd#9538)', () => {
+    const verdicts = { A: { verdict: true, fingerprint: 'sha256:x' } };
+    expect(
+      parseRollbackJournal(body({ previousConditionVerdicts: verdicts }), 'P~C').segments[0]
+    ).toMatchObject({ previousConditionVerdicts: verdicts });
+    for (const bad of ['x', null, [], { A: true }, { A: { verdict: 'yes', fingerprint: 'f' } }, { A: { verdict: true } }]) {
+      expect(() => parseRollbackJournal(body({ previousConditionVerdicts: bad }), 'P~C')).toThrow(
+        /segments\[0\]\.previousConditionVerdicts must map condition names to \{ verdict, fingerprint \} when present/
+      );
+    }
+  });
+
   it('round-trips previousCrossStackReads, and refuses a non-object or a non-array list', () => {
     const reads = { imports: [{ exportName: 'E' }], outputReads: [] };
     expect(
