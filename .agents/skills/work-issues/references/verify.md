@@ -33,7 +33,7 @@ run a NEW or edited arm EARLY, to GREEN, from a
 fix round waits on it (#2762). It and §8-d's probe set no marker and commit no
 ledger row (`/run-integ` step 11, #5795),
 and it is no §8-d proof (#4618).
-Sequence: reviewers → early run → EVERY finding, nits included → §8-d probe
+Sequence: reviewers → early run → EVERY finding → §8-d probe
 (§8-d says when it follows instead) → rebase (#5475) → FULL suite (rx pre-push, else
 the PR's CI), whose file-reading fences `--changed` skips (#7481) → integ → marker.
 An integ whose ledger row this PR commits need not wait for that CI: the row's
@@ -134,7 +134,8 @@ revert the fix, rebuild, run, confirm the arm goes RED
 (#6652); one at ANOTHER assertion proving the claim false (no unrelated
 limitation) means rewriting the claim to what fired (#8198). A red
 ELSEWHERE proves nothing: at the CREATE, a refusal of the shape under test
-means it is unreachable, so redo `triage.md`'s CFn premise (#5204), while a
+bars only THIS route — try another (`--replace`, step order) before
+calling it unreachable and redoing `triage.md`'s CFn premise (#5204), while a
 feature hitting an UNRELATED pre-fix limitation is dropped or worked around in
 the throwaway tree only, never the PR, and re-run (#5414), at most two such workarounds
 (#5528) — a third stops the probe for the parent; at an older step, harden it and
@@ -248,7 +249,9 @@ without it**; where one needs it (any `local-*`), verify registry reach FIRST: `
   round, more than it closed: cut it, record the residue (#8206). A right
   finding can carry a wrong FIX: check the
   PREMISE (the live `gh pr view --json body`, #6198), and record a
-  decline in the PR body.
+  decline in the PR body. A spec reviewer's partly-met Expected is such a
+  finding: meet it, or keep `Closes` only where `filing.md` lets the residue
+  be `next` and the body names its issue.
 
 ### 8-i. Fresh deploys, and who verifies what
 
