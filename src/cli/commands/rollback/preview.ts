@@ -219,15 +219,19 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       nested: false,
     });
     if ([...held.values()].includes('runtime')) undecided = true;
+    // Within the segment too: what follows a row decided at run time meets what it leaves.
+    let itemTail = tail;
     for (const item of plan) {
       const hold = held.get(item);
-      if (tail) logger.info(undecidedLabel(item.op));
+      if (itemTail) logger.info(undecidedLabel(item.op));
       else if (hold !== undefined && hold !== 'runtime' && hold !== 'kept-listed') {
         logger.info(heldLabel(item, hold));
         continue;
       } else logger.info(holdLabel(actionLabel(item, options.skipFinalSnapshot === true), hold));
+      const thisTail = itemTail;
+      if (hold === 'runtime') itemTail = true;
       // Only a reverted row replays its child; any other leaves the child's journal as it is.
-      if ((tail || item.action === 'revert') && revertedNestedRowIds([item.op]).length > 0) {
+      if ((thisTail || item.action === 'revert') && revertedNestedRowIds([item.op]).length > 0) {
         for (const line of await previewNestedChildRevert(
           setup.stateBackend,
           nestedChildStackName(stackName, item.op.logicalId),
@@ -502,11 +506,14 @@ export async function previewNestedChildRevert(
         nested: true,
       });
       if ([...held.values()].includes('runtime')) CHILD_UNDECIDED.add(revisionMoves);
+      let itemTail = undecided;
       for (const item of childPlan) {
         const hold = held.get(item);
+        const thisTail = itemTail;
+        if (hold === 'runtime') itemTail = true;
         lines.push(
           `    ${
-            undecided
+            thisTail
               ? undecidedLabel(item.op)
               : hold !== undefined && keeps(hold)
                 ? heldLabel(item, hold as 'held' | 'in-use')

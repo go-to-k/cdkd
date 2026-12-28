@@ -442,6 +442,34 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(shown).toMatch(/decided at run time\) X\b[^\n]*may delete/);
   });
 
+  it("what follows a row decided at run time in its own segment names its worst case", async () => {
+    const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
+    const shown = await plan([op('C', 'CREATE', 'c'), runtimeR], { R: record('r'), C: record('c') }, [listedRow('Q', record('q-old', ['R']))]);
+    expect(shown).toMatch(/decided at run time; if not kept\) reverse-replace R/);
+    expect(shown).toMatch(/decided at run time\) C\b[^\n]*may delete/);
+  });
+
+  it("in a nested child too, what follows a row decided at run time in its segment names its worst case", async () => {
+    const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
+    const shown = (
+      await previewNestedChildRevert(
+        {
+          getState: vi.fn(async () => ({
+            state: { version: 10, stackName: 'P~C', region: 'us-east-1', outputs: {}, lastModified: 0, resources: { R: record('r'), C: record('c') }, supersededResources: [listedRow('Q', record('q-old', ['R']))] },
+          })),
+          loadRollbackJournal: vi.fn().mockResolvedValue({
+            segments: [{ timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: [op('C', 'CREATE', 'c'), runtimeR] }],
+          }),
+        } as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      )
+    ).join('\n');
+    expect(shown).toMatch(/decided at run time\) C\b[^\n]*may delete/);
+  });
+
   it('with no reader both reverse and delete the new copy', async () => {
     const ops = [
       op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
