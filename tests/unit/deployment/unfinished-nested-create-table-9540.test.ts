@@ -1149,8 +1149,13 @@ describe('the commands a failed deploy offers', () => {
     expect(await world.backend.loadRollbackJournal(PARENT, REGION)).toBeNull();
   });
 
-  it('nor when it was interrupted with nothing to roll back', async () => {
-    await world.deployApp(without());
+  it.each([false, true])('interrupted with nothing more made, an older journal: %s', async (older) => {
+    if (older) {
+      world.refuse = '/a';
+      const failing = world.deployApp(app(1, undefined, 'ok'), { noRollback: true });
+      await expect(failing).rejects.toThrow();
+      world.refuse = undefined;
+    } else await world.deployApp(without());
     const builtin = process.listeners('SIGINT').length;
     const read = world.backend.getState.bind(world.backend);
     vi.spyOn(world.backend, 'getState').mockImplementation(async (name, region, options) => {
@@ -1160,8 +1165,8 @@ describe('the commands a failed deploy offers', () => {
     });
     printed.length = 0;
     await expect(world.deployApp(app(1, undefined, 'ok'))).rejects.toThrow();
-    expect(offered()).toContain('Resume or clean up with one of');
-    expect(offered()).not.toContain('cdkd rollback');
+    expect(offered()).toContain(older ? 'Resume, revert, or clean' : 'Resume or clean up with one of');
+    expect(offered().includes('cdkd rollback')).toBe(older);
   });
 
   it('a rollback when the journal could not be read', async () => {
