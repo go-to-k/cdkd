@@ -513,7 +513,11 @@ async function ownReadsVerdict(
     undefined,
     undefined,
     undefined,
-    { parameterText: numberParameterText(template, passed), conditions }
+    {
+      parameterText: numberParameterText(template, passed),
+      conditions,
+      given: context.givenNumberTexts,
+    }
   );
   const moved = [...changes.values()].some(({ changeType }) => changeType !== 'NO_CHANGE');
   return moved ? 'moved' : settled;

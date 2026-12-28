@@ -100,7 +100,7 @@ describe('each NoEcho reader honours the string form (go-to-k/cdkd#4824)', () =>
         t: CloudFormationTemplate,
         p: Record<string, unknown>,
         r: Parameters<typeof diffLogMasker>[5]
-      ) => diffLogMasker(real.secretsRun, real.maskingDeps(), d, t, p, r),
+      ) => diffLogMasker(real.secretsRun, real.maskingDeps(), d, t, p, r, new Map()),
     };
     for (const v of DECLARED) {
       const masker = engine.diffLogMasker(new Map(), template(v), { P: VALUE }, {});

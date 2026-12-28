@@ -6,6 +6,7 @@
 import { hasPlainPrototype, nullPrototypeRecord } from '../utils/own-keys.js';
 import {
   scalarChildNode,
+  scalarItemNode,
   schemaTypeOf,
   type ScalarNode,
   type ScalarNodeTree,
@@ -313,15 +314,15 @@ function typedScalarList(tree: ScalarNodeTree | undefined, segments: readonly st
   let node: ScalarNode = tree;
   for (const segment of segments) {
     if (segment === NESTED_ARRAY_SEGMENT) {
-      node = scalarChildNode(node, '[]');
+      node = scalarItemNode(node);
       if (node === undefined) return false;
       continue;
     }
     const direct = scalarChildNode(node, segment);
-    node = direct !== undefined ? direct : scalarChildNode(scalarChildNode(node, '[]'), segment);
+    node = direct !== undefined ? direct : scalarChildNode(scalarItemNode(node), segment);
     if (node === undefined) return false;
   }
-  return schemaTypeOf(scalarChildNode(node, '[]')) !== undefined;
+  return schemaTypeOf(scalarItemNode(node)) !== undefined;
 }
 
 function walkUnorderedAt(
