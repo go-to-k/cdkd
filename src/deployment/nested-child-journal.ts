@@ -1,8 +1,4 @@
-import {
-  loadNewerSegmentMoves,
-  recreatedCopiesSaver,
-  type RevisionMoves,
-} from './rollback-executor/revision-readers.js';
+import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
 import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
@@ -31,12 +27,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { S3StateBackend } from '../state/s3-state-backend.js';
 import type { LockManager } from '../state/lock-manager.js';
 import type { Logger } from '../types/config.js';
-import type {
-  ResourceState,
-  StackOrphanRecord,
-  StackState,
-  SupersededResourceRecord,
-} from '../types/state.js';
 import {
   recordsToReplay,
   supersededAfterRollback,
@@ -59,6 +49,10 @@ import {
   importableOutputs,
   orphansAfterRollback,
   stackInstanceIdCarriedFrom,
+  type ResourceState,
+  type StackOrphanRecord,
+  type StackState,
+  type SupersededResourceRecord,
 } from '../types/state.js';
 import {
   refuseMalformedOrphanRecords,
@@ -761,10 +755,10 @@ async function revertNestedChildScoped(args: {
       execCtx,
       revertGate(() => reverts, saveLanded, childStackName)
     );
-    const evidence = recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger);
+    const evidence = recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger, saver);
     const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
       reverts?.done(id);
-      if (!saver.declined() && !displacedUnsaved) await evidence.save();
+      if (!displacedUnsaved) await evidence.save();
       await save();
     });
     const noteFailures = trackNestedRevert(childStackName, region);
@@ -807,7 +801,7 @@ async function revertNestedChildScoped(args: {
     const saved = (): boolean => saver.persisted() && !displacedUnsaved;
     const stamps = { backend: ctx.stateBackend, stackName: childStackName, region, logger, saved };
     run.childMoves?.set(childStackName, revisionMoves);
-    loadNewerSegmentMoves(revisionMoves, journal?.segments ?? [], segments, stateResources);
+    evidence.loadNewer(revisionMoves, journal?.segments ?? [], segments, stateResources);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       evidence.replaying(revisionMoves, segment);
@@ -912,9 +906,7 @@ async function revertNestedChildScoped(args: {
       }
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
-      if (!saver.declined() && !(await evidence.markLeft(revisionMoves, segment, stateResources))) {
-        failures++;
-      }
+      if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
       if (failures > 0) break;
     }
     warnings += failedOps.left.length;

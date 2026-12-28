@@ -655,8 +655,17 @@ export function recreatedCopiesSaver(
   backend: RollbackEvidenceWriter,
   stackName: string,
   region: string,
-  logger: { warn(line: string): void }
+  logger: { warn(line: string): void },
+  /** A nested child's state saver: once it declines a save, nothing more is saved here either. */
+  state: { declined(): boolean } = { declined: () => false }
 ): {
+  /** `loadNewerSegmentMoves` for the segments about to replay. */
+  loadNewer(
+    moves: RevisionMoves,
+    all: readonly LoadedSegment[],
+    replayed: readonly LoadedSegment[],
+    records: Record<string, ResourceState>
+  ): void;
   replaying(
     moves: ReadonlyMap<string, ReadonlyMap<string, string>>,
     target: number | LoadedSegment
@@ -692,8 +701,10 @@ export function recreatedCopiesSaver(
       if (typeof target !== 'number') loadSegmentMoves(moves as RevisionMoves, target);
       at = { moves, segmentTimestamp: typeof target === 'number' ? target : target.timestamp };
     },
+    loadNewer: (moves, all, replayed, records) =>
+      loadNewerSegmentMoves(moves, all, replayed, records),
     save: async () => {
-      if (at === undefined) return;
+      if (at === undefined || state.declined()) return;
       const { moves, segmentTimestamp } = at;
       await saveRecreatedCopies(
         moves,
@@ -709,6 +720,7 @@ export function recreatedCopiesSaver(
       );
     },
     markLeft: async (moves, segment, records) => {
+      if (state.declined()) return true;
       const leftCopies = takeLeftCopies(moves, segment, records);
       try {
         await backend.addRollbackJournalEvidence(
