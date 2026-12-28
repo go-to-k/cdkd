@@ -356,16 +356,14 @@ describe('object-form policy list order (#7264)', () => {
     expect(JSON.stringify(changes[0]!.stateValue)).not.toContain('sns.amazonaws.com');
   });
 
-  it('keeps statement order, duplicates and a scalar against a list strict', () => {
+  it('keeps statement order and duplicates strict, and equates a scalar with its list (#9600)', () => {
     const a = stmt({ Sid: 'A' });
     const b = stmt({ Sid: 'B', Effect: 'Deny' });
     expect(groupDrift(policy(a, b), policy(b, a))).not.toEqual([]);
     expect(
       groupDrift(policy(stmt({ Action: ['x', 'x'] })), policy(stmt({ Action: ['x'] })))
     ).not.toEqual([]);
-    expect(groupDrift(policy(stmt({ Action: 'x' })), policy(stmt({ Action: ['x'] })))).not.toEqual(
-      []
-    );
+    expect(groupDrift(policy(stmt({ Action: 'x' })), policy(stmt({ Action: ['x'] })))).toEqual([]);
   });
 
   it('folds an undefined member as JSON does, and keeps an own __proto__ key compared', () => {

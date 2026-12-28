@@ -952,9 +952,13 @@ resource policies of `AWS::S3::BucketPolicy`, `AWS::SQS::QueuePolicy`,
 `AWS::SecretsManager::ResourcePolicy`, `AWS::ECR::Repository`,
 `AWS::EFS::FileSystem`, `AWS::Events::EventBus`, `AWS::EC2::VPCEndpoint`,
 `AWS::Logs::LogGroup`, `AWS::Logs::DeliveryDestination`,
-`AWS::OpenSearchService::Domain` and
-`AWS::DynamoDB::Table` (the table's and its stream's), each measured on a real readback. `AWS::ApiGateway::RestApi`
-is left out: API Gateway rewrites each `Resource` to a full ARN. The
+`AWS::OpenSearchService::Domain`, `AWS::S3::AccessPoint`,
+`AWS::S3Express::BucketPolicy`, `AWS::S3Tables::TableBucketPolicy`,
+`AWS::S3Vectors::VectorBucketPolicy`, `AWS::Backup::BackupVault`,
+`AWS::CodeArtifact::Domain`, `AWS::CodeArtifact::Repository`,
+`AWS::EventSchemas::RegistryPolicy`, `AWS::Kinesis::ResourcePolicy`,
+`AWS::VpcLattice::AuthPolicy`, `AWS::ApiGateway::RestApi` and
+`AWS::DynamoDB::Table` (the table's and its stream's), each measured on a real readback. The
 service adds no key of its own there (beyond the default of an omitted
 `Version`, and the file system ARN EFS adds as `Resource` to a statement
 without one, which `withoutEfsAddedResource` folds), so a key only AWS holds was added out of band. Detection walks the
@@ -968,9 +972,12 @@ respellings (#6852): a one-element `Action` / `Resource` / principal list and
 its scalar, a bare account id and its root ARN under `Principal.AWS` only,
 `Effect` case, and a `Condition` number or boolean and its exact `String()`.
 The fold decides equality only; a remaining difference is reported with the
-original values. Order, `Sid` and a `Condition` scalar against a one-element
-list (#6842) stay strict; the boundaries are in
-`docs/design/6852-drift-normalization-rules.md`. The same services (and the IAM
+original values. Order and `Sid` stay strict; the boundaries are in
+`docs/design/6852-drift-normalization-rules.md`. Outside the IAM types,
+`alignPolicySpellings` applies the same folds to a whole policy document
+in a property named as a policy, recognized by its shape, and there a one-element
+`Condition` list equals its value as well (#9600). The IAM types return a
+condition as sent, so that rewrite stays drift (#6842). The same services (and the IAM
 trust policy) write `Version: 2008-10-17`
 into a document that omits it, which is what an omitted `Version` means. On
 this baseline that live value is not compared against a template without one. A
