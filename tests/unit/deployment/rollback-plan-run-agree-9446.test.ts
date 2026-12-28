@@ -985,6 +985,11 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     const doneHolds = holds([reversal('R'), done], doneView, listed);
     expect(planRollback([done], doneView, new Set())[0]!.action).toBe('skip-already-done');
     expect(doneHolds.R).toBe('runtime');
+    // A policy restore may re-create an AppSync schema's lost resolvers (replay-lost-resolvers.ts).
+    const policies = op('X', 'UPDATE', 'x', { previousState: { ...record('x', [], 'old'), deletionPolicy: 'Retain' } });
+    const policiesView = { ...view, X: record('x', [], 'old') };
+    expect(planRollback([policies], policiesView, new Set())[0]!.action).toBe('restore-policies');
+    expect(holds([reversal('R'), policies], policiesView, listed).R).toBe('runtime');
     // A held reversal still re-points its readers (replay-completed.ts `repointReaders`).
     const xListed = [...listed, listedRow('P', record('p-old', ['X']))];
     expect(holds([reversal('R'), reversal('X')], { ...view, P: record('p') }, xListed)).toMatchObject({ X: 'held', R: 'runtime' });
