@@ -66,14 +66,14 @@ A split of a file THIS branch changes stales the marker and re-runs (#5873).
 ### 8-c. The live-test tiers
 
 Run `/verify-pr`, which adds a **live-test of the changed behavior** to
-`/check`; run `/check-docs` ONCE per PR, at the FINAL sha.
+`/check`.
 
 - **Deletion / DAG-order / state-cleanup change** → unmergeable until an
   integ's **destroy** step completes cleanly (`integ-destroy`); a CROSS-CUTTING
   change takes a BROAD-set fixture (multi-resource VPC / Lambda /
   Custom-Resource paths). A gate-only run's RED is a defect,
   never flake (#5699). Run it via **`/run-integ <name>`** (`/pick-integ`
-  picks) — never raw `cdkd deploy` / `cdkd destroy` or real-AWS work outside a fixture.
+  picks) — no real-AWS work outside a fixture.
 - **Non-deletion source change** → still live-test the fixed path end to end
   (deploy → the redeploy that reproduced it → destroy); a change on EVERY Cloud
   Control type's path adds a multi-type fixture such as
@@ -95,14 +95,14 @@ Run `/verify-pr`, which adds a **live-test of the changed behavior** to
   the rollback command (#7341). A mode behind an env flag `verify.sh` does not set itself
   (`grep -n 'CDKD_INTEG_[A-Z_]*:-' <fixture>/verify.sh`, `RUN_ID` aside) is its
   own run: a PR on its path runs the flag and the ledger NOTE names the mode
-  (#5577). A publish / upload path is SKIPPED when the destination already
+  (#5577). A publish / upload path is SKIPPED when the destination
   holds the object (the asset bucket persists across runs): take a fixture
   with a fresh destination and name the evidence the path ran (#6184).
 - **A change to what cdkd PRINTS or DECIDES** (a message's text or line split,
   a refuse / adopt outcome, a refusal now answering BEFORE another: `<old text>`
   is the pre-empted one's, #9353) → `grep -rlF --include='*.sh' --include='*.ts'
   --include='*.mjs' --exclude-dir=node_modules '<old text>' tests/integration`
-  (a top-level helper's hit means every fixture sourcing it); dropped AWS text (an id an SDK error echoes) has no
+  (a top-level helper's hit: every fixture sourcing it); dropped AWS text (an id an SDK error echoes) has no
   literal, so grep its error code and API call, in fixtures the PR never edits
   too (#5268). Run each fixture named before merge, whatever the tier (#5046).
   Before an AWS run, a fixture whose newest PASS in
@@ -119,7 +119,7 @@ Run `/verify-pr`, which adds a **live-test of the changed behavior** to
     never `git checkout -- <path>` / `git restore`. Drive the FAILURE
     direction too, and guard the fix's SHAPE with a test under
     `tests/unit/scripts/` or a case in the hook's `<name>.test.sh`.
-  - **It changes PROSE only** (a skill, a rule, a doc — including this file) →
+  - **It changes PROSE only** (a skill, a rule, a doc, this file too) →
     the CLAIMS are the artifact: resolve every gate, hook, skill, path, task
     and command it names against this repo, and RUN each command it sends.
 
@@ -147,11 +147,12 @@ so is the fixture's SDK-route assertion (`provisionedBy` not sdk) failing on
 the pre-fix run when cdkd's routing log line names the fix's property as the
 cause (#5992); a refusal on either route is #5204's. A
 GREEN pre-fix run BLOCKS the merge: rework the arm so the symptom reaches AWS
-(#4927). A TIMING symptom is made deterministic: a cdkd wait racing an AWS
-duration by a per-type `--resource-timeout '<Type>=<n>m'` (a global one
-shrinks its rival's too) plus a verdict it took effect (#5975);
-an interrupt by a custom resource ordered before another, flagging it
-waits on an SSM parameter `verify.sh` sets after sending it (#9621). An
+(#4927); a TIMING symptom (a cdkd wait racing an AWS-side duration) is made
+deterministic by shrinking that wait with a per-type `--resource-timeout
+'<Type>=<n>m'` on the fixture's command (a global one shrinks its rival's
+too), plus a verdict it took effect (#5975). For an interrupt, a custom
+resource ordered before the one under test flags it waits on an SSM parameter;
+`verify.sh` sees the flag, interrupts, then sets the parameter (#9621). An
 AWS-side window no flag shrinks goes to the maintainer via
 `AskUserQuestion` with the GREEN counts (#7731), offering a
 unit-test proof AND a probabilistic arm with its measured pre-fix red rate
@@ -226,7 +227,8 @@ aws s3api head-bucket --bucket "cdk-hnb659fds-assets-<acct>-<region>"   # bootst
 aws s3 ls "s3://cdkd-state-<acct>/cdkd-bootstrap/"                      # cdkd regions
 ```
 
-**Docker is an environment blocker: prefer a fixture that avoids it**; where one needs it (any `local-*`), verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
+**Docker is an environment blocker: prefer a fixture reaching the code
+without it**; where one needs it (any `local-*`), verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
 `[verify] SKIP` exits 0 and is NOT a pass.
 
 ### 8-g. Prose claims are verified to the bar code is
