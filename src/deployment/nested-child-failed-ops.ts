@@ -21,6 +21,8 @@ import type { FailedOperation, FailedOpReplayResult } from './rollback-executor/
 import {
   journalRecreateStamp,
   sameJournalSegment,
+  stampUnwritten,
+  writeUnwrittenStamps,
   type RecordRecreate,
   type RecreateStampTarget,
 } from './rollback-executor/recreate-stamp.js';
@@ -130,7 +132,10 @@ export function childJournalStamps(
  * same value on the next run; after it, nothing.
  */
 export async function dropHandledChildFailedOps(args: {
-  stateBackend: Pick<S3StateBackend, 'dropRollbackJournalFailedOperations'>;
+  stateBackend: Pick<
+    S3StateBackend,
+    'dropRollbackJournalFailedOperations' | 'rewriteRollbackJournalFailedOperations'
+  >;
   childStackName: string;
   region: string;
   segment: RollbackJournalSegment;
@@ -144,6 +149,23 @@ export async function dropHandledChildFailedOps(args: {
   const handled = ops.filter(
     (op) =>
       !result.remainingFailedOps.includes(op) && !keptAfterHandled(op, result, completedRemain)
+  );
+  // A kept op's stamp whose own write failed: only the journal tells a re-run the copy is restored.
+  await writeUnwrittenStamps(
+    { backend: args.stateBackend, stackName: childStackName, region, logger: args.logger },
+    sameJournalSegment(segment),
+    ops.filter((op) => !handled.includes(op))
+  );
+  // Still unstamped, an op kept only for the settle would be re-created by a re-run: it leaves.
+  const settleOnly = { ...result, settleAwaits: [] };
+  handled.push(
+    ...ops.filter(
+      (op) =>
+        !handled.includes(op) &&
+        stampUnwritten([op]) &&
+        !result.remainingFailedOps.includes(op) &&
+        !keptAfterHandled(op, settleOnly, completedRemain)
+    )
   );
   if (handled.length === 0) return;
   const gone = new Set(handled.flatMap((op) => entries.get(op) ?? []));

@@ -41,6 +41,7 @@ import { maskForResource } from '../masking.js';
 import { withNameGenerationReached } from '../../../state/name-generation.js';
 import {
   deadlineFiredFor,
+  forwardCopyLeft,
   journalOrphanIdentity,
   journaledOrphanPolicy,
   recordUnsettledMarks,
@@ -341,14 +342,23 @@ export async function provisionCreateUpdateNode(
       engine.replacementRun.oldDeletedBeforeCreate.has(logicalId) &&
       deadRecord !== undefined
     ) {
+      const madeIdentity =
+        markedCreatedId === deadRecord.physicalId
+          ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
+          : undefined;
       const attributes = replaceDeadIdentity(
         deadRecord.resourceType,
         deadRecord.attributes,
         previousState?.attributes,
-        markedCreatedId === deadRecord.physicalId
-          ? createdResourceIdentityBeforeFailure(provisionError, logicalId, change.resourceType)
-          : undefined
+        madeIdentity
       );
+      const left = forwardCopyLeft(
+        provisionError,
+        logicalId,
+        markedCreatedId,
+        deadRecord.physicalId
+      );
+      if (left !== undefined) failedOp.forwardCopyLeft = left;
       if (attributes !== deadRecord.attributes) {
         newResources[logicalId] = { ...deadRecord, ...(attributes && { attributes }) };
       }

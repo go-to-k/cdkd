@@ -402,6 +402,28 @@ describe('a copy cdkd rollback re-created under its old id is created once (#951
     expect(snapshots.filter((w) => w.after === 'strip')).toHaveLength(0);
   });
 
+  it('re-runs from every write after a lost stamp with no create and no mark left (#9548)', async () => {
+    install(false);
+    failNextRewrite = true;
+    expect(await run()).toBeUndefined();
+    expect(provider.create).toHaveBeenCalledTimes(1);
+    const created = snapshots.findIndex((w) => w.after === 'create');
+    const points = snapshots.slice(created + 2).filter((w) => w.segments.length > 0);
+    // The strip writes the stamp the lost write held, with the op kept for the settle.
+    expect(points.map((w) => w.after)).toContain('strip');
+    for (const point of points) {
+      restore(point);
+      world.collisions = 0;
+      expect({ after: point.after, error: await run() }).toEqual({ after: point.after, error: undefined });
+      expect({ after: point.after, collisions: world.collisions, marked: markNames('R') }).toEqual({
+        after: point.after,
+        collisions: 0,
+        marked: false,
+      });
+      expect(world.segments).toEqual([]);
+    }
+  });
+
   it('writes a stamp whose own write failed with the next rewrite of the segment', async () => {
     install(true);
     refuseCompletedDelete = true;
