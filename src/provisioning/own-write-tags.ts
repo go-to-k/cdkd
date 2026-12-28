@@ -20,6 +20,12 @@ export interface OwnWriteTagNote {
 
 const TAGS_NOT_SENT = 'Tags:not-sent';
 
+/** The id a type's tag calls name, which its notes are kept under. */
+export function tagNoteId(resourceType: string, physicalId: string): string {
+  // `<public ip>|<allocation id>`, or either alone.
+  return resourceType === 'AWS::EC2::EIP' ? physicalId.split('|').at(-1)! : physicalId;
+}
+
 /**
  * An update must name each declared tag it does not send, or the capture takes the template's value
  * as written. Call it after the removals, which can throw.
@@ -41,7 +47,11 @@ export function noteTagsNotSent(
  * The declared tags the update just made did not send; undefined where its provider named none.
  * Call it before the capture, which takes the note.
  */
-export function tagsNotSentBy(resourceType: string, id: string): ReadonlySet<string> | undefined {
+export function tagsNotSentBy(
+  resourceType: string,
+  physicalId: string
+): ReadonlySet<string> | undefined {
+  const id = tagNoteId(resourceType, physicalId);
   const unsent = peekOwnWriteRemovals(resourceType, id)?.get(TAGS_NOT_SENT);
   return unsent && new Set(unsent);
 }

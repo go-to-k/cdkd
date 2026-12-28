@@ -825,4 +825,8 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
     count: 1,
     why: "the text of a nested stack's template, not of a record: whether it reads a value from outside",
   },
+  'src/deployment/rollback-executor/replay-failed-undo.ts#undoScope#mentionsMask(journaled[key])': {
+    count: 1,
+    why: 'equal masks cannot show that the value stayed the same, so the refusal stands; a plaintext value is compared as it is',
+  },
 };

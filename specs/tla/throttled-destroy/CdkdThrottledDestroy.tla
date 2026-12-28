@@ -8,6 +8,8 @@
    Cited files (the tla-sync gate in .markgate.yml covers each):
      src/cli/commands/destroy-runner/delete-resource.ts
      src/cli/commands/destroy-runner/delete-retry.ts
+     src/provisioning/keyed-line.ts
+     src/provisioning/lambda-policy-turn.ts
 
    Code map:
      Round      one send of every pending delete; #isThrottleRefusal
@@ -16,6 +18,11 @@
    OwnBudget: a throttle has its own budget (main); FALSE counts it against
    the refusal retries (main before #9576).
    HearsInterrupt: the wait of a throttled delete ends on Ctrl-C (main).
+   InLine: only Quota deletes are sent a round and the rest wait their turn
+   (go-to-k/cdkd#9612, lambda-policy-turn.ts#inLambdaPolicyTurn).  Lambda takes
+   one policy change of a function at a time and reports the others as a
+   refusal, not a throttle, so OwnBudget is FALSE there: D-prefix is that
+   issue's pre-fix run too.  A round of L stands for one turn.
 
    One round stands for one backoff, and ThrottleRounds for the 10 min budget:
    it exceeds Resources / Quota, as 10 min at a few writes a second exceed any
@@ -25,7 +32,7 @@
    destroy-throttled-deletes-9576.test.ts). *)
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Resources, Quota, RefusalRetries, ThrottleRounds, OwnBudget, HearsInterrupt
+CONSTANTS Resources, Quota, RefusalRetries, ThrottleRounds, OwnBudget, HearsInterrupt, InLine
 
 VARIABLES state, throttles, refusals, refused, interrupted, sentAfterInterrupt
 
@@ -57,7 +64,7 @@ Round ==
   /\ \E admitted \in SUBSET Pending :
        /\ Cardinality(admitted) = IF Cardinality(Pending) < Quota THEN Cardinality(Pending) ELSE Quota
        /\ \E inUse \in SUBSET admitted :
-            LET t(r) == throttles[r] + (IF r \in Pending \ admitted THEN 1 ELSE 0)
+            LET t(r) == throttles[r] + (IF ~InLine /\ r \in Pending \ admitted THEN 1 ELSE 0)
                 f(r) == refusals[r] + (IF r \in inUse THEN 1 ELSE 0)
             IN /\ throttles' = [r \in Resources |-> t(r)]
                /\ refusals' = [r \in Resources |-> f(r)]

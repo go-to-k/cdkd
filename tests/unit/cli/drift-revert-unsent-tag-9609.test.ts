@@ -68,6 +68,8 @@ import { EC2Provider } from '../../../src/provisioning/providers/ec2-provider.js
 import { IAMUserGroupProvider } from '../../../src/provisioning/providers/iam-user-group-provider.js';
 import { sentUnshownKeysOf } from '../../../src/state/sent-unshown-keys.js';
 import { STATE_SCHEMA_VERSION_CURRENT, type ResourceState, type StackState } from '../../../src/types/state.js';
+import { TYPES } from '../_own-write-tag-types.js';
+import { OWN_WRITE_TAG_TYPES } from '../../../src/provisioning/providers/ec2/tags-errors.js';
 import type { ResourceProvider } from '../../../src/types/resource.js';
 
 type Bag = Record<string, unknown>;
@@ -77,6 +79,7 @@ const list = (tags: Tags): Bag[] => Object.entries(tags).map(([Key, Value]) => (
 const asIs = (tags: Tags): Tags => ({ ...tags });
 
 let live: Tags;
+let answerOf: (tags: Bag[]) => Bag;
 /** What a read shows until the test lets AWS catch up. */
 let lagging: Tags | undefined;
 
@@ -91,12 +94,7 @@ function answer(command: unknown): Promise<unknown> {
     const keys = ((input['Tags'] as Bag[] | undefined)?.map((t) => t['Key']) ?? input['TagKeys']) as string[];
     live = Object.fromEntries(Object.entries(live).filter(([key]) => !keys.includes(key)));
   }
-  if (name === 'DescribeInternetGatewaysCommand') {
-    return Promise.resolve({ InternetGateways: [{ InternetGatewayId: 'igw-1', Attachments: [], Tags: list(live) }] });
-  }
-  if (name === 'GetUserCommand') {
-    return Promise.resolve({ User: { UserName: 'user-1', Path: '/', Tags: list(live) } });
-  }
+  if (name.startsWith('Describe') || name === 'GetUserCommand') return Promise.resolve(answerOf(list(live)));
   return Promise.resolve({});
 }
 
@@ -119,11 +117,18 @@ interface Case {
   key: string;
   spell: (tags: Tags) => unknown;
   provider: () => ResourceProvider;
+  properties?: Bag;
+  answer?: (tags: Bag[]) => Bag;
 }
-const OWN_WRITE: Record<string, Case> = {
-  'AWS::EC2::InternetGateway': { id: 'igw-1', key: 'Tags', spell: list, provider: () => new EC2Provider() as never },
-  'AWS::IAM::User': { id: 'user-1', key: 'Tags', spell: list, provider: () => new IAMUserGroupProvider() as never },
-};
+const OWN_WRITE: Record<string, Case> = Object.fromEntries(
+  Object.entries(TYPES).map(([type, { id, properties, answer }]) => [
+    type,
+    {
+      id, key: 'Tags', spell: list, answer, ...(properties && { properties }),
+      provider: () => (type === 'AWS::IAM::User' ? new IAMUserGroupProvider() : new EC2Provider()) as never,
+    },
+  ])
+);
 const READ_BACK: Record<string, Case> = {
   'AWS::SNS::Topic': { id: 't', key: 'Tags', spell: list, provider: () => reader('Tags', list) },
   'AWS::SSM::Parameter': { id: 'p', key: 'Tags', spell: asIs, provider: () => reader('Tags', asIs) },
@@ -138,11 +143,12 @@ const NEXT: Tags = { color: 'blue', team: 'core' };
 async function deploy(type: string, of: Case, accepted: Tags): Promise<ResourceState> {
   const provider = of.provider();
   aws.send = answer;
-  const properties = { [of.key]: of.spell(NEXT) };
+  answerOf = of.answer ?? (() => ({}));
+  const properties = { ...of.properties, [of.key]: of.spell(NEXT) };
   const before: ResourceState = {
     physicalId: of.id,
     resourceType: type,
-    properties: { [of.key]: of.spell(TEMPLATE) },
+    properties: { ...of.properties, [of.key]: of.spell(TEMPLATE) },
     attributes: {},
     dependencies: [],
   };
@@ -195,6 +201,10 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+it('covers every type that notes its tags', () => {
+  expect(Object.keys(OWN_WRITE).sort()).toEqual([...OWN_WRITE_TAG_TYPES, 'AWS::IAM::User'].sort());
 });
 
 describe.each(Object.keys(OWN_WRITE))('%s: a tag the deploy did not send', (type) => {
