@@ -1,3 +1,5 @@
+import { engineUpgradeApplied, isMajorEngineChange } from '../db-transition.js';
+import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import { ModifyDBClusterCommand, type ModifyDBClusterCommandInput } from '@aws-sdk/client-rds';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import { modifyDbInstanceWhenAvailable } from '../db-instance-modify-retry.js';
@@ -377,6 +379,15 @@ export async function updateDBCluster(
       previousProperties,
       context
     );
+    // An unrecorded old version counts as major: leaving an unchanged list out is refused by nothing.
+    const majorUpgrade =
+      engineVersionChanged &&
+      (previousProperties['EngineVersion'] == null ||
+        isMajorEngineChange(
+          previousProperties['EngineVersion'],
+          properties['EngineVersion'],
+          properties['Engine']
+        ));
     const instanceParameterGroup = clusterInstanceParameterGroupToSend(
       properties,
       previousProperties,
@@ -443,7 +454,12 @@ export async function updateDBCluster(
           : undefined,
         1
       ),
-      ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
+      // AWS refuses a security group list, even an unchanged one, in a major version upgrade.
+      ...(vpcSgIds !== undefined &&
+        (!majorUpgrade ||
+          securityGroupListChanged(vpcSgIds, previousProperties['VpcSecurityGroupIds'])) && {
+          VpcSecurityGroupIds: vpcSgIds,
+        }),
       // Send only a changed password, or the declared one on a switch to password authentication:
       // any supplied password resets credentials.
       MasterUserPassword:
@@ -509,6 +525,26 @@ export async function updateDBCluster(
     // Port applies asynchronously: wait for it, then for members, or GetAtt reads the old port and
     // member modifies are refused.
     const noWait = process.env['CDKD_NO_WAIT'] === 'true';
+    if (!noWait && majorUpgrade) {
+      const upgraded = engineUpgradeApplied(logicalId, properties['EngineVersion']);
+      // Stop inside the deadline: an upgrade AWS accepted and still runs is no failure.
+      const until =
+        Date.now() +
+        Math.min(sdkWaitCapMs('AWS::RDS::DBCluster', 1_800_000), enclosingDeadlineRemainingMs()) -
+        30_000;
+      let late = false;
+      await this.waitForClusterState(
+        logicalId,
+        physicalId,
+        (cluster) => upgraded(cluster) || (late = Date.now() + 10_000 >= until),
+        'engine upgrade'
+      );
+      if (late) {
+        this.logger.warn(
+          safeMsg`DBCluster ${logicalId}: the engine upgrade had not finished when cdkd stopped waiting; AWS accepted it and goes on with it`
+        );
+      }
+    }
     const portChanged =
       portToSend !== undefined && portToSend !== numberOrUndefined(previousProperties['Port']);
     if (!noWait && portChanged) {

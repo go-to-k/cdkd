@@ -38,6 +38,13 @@ orphan check). The RESET rows without a live arm here (Stage `AutoDeploy`, Route
 `AuthorizationScopes`) are covered by the unit tests in
 `tests/unit/provisioning/apigatewayv2-provider-roundtrip.test.ts`.
 
+## Issue #9629 coverage (a route moves to another authorizer)
+
+`GET /switch` on the flat API moves from one JWT authorizer to another in phase
+2, so only `AuthorizerId` changes. Phase 2a switches it back by hand and
+`cdkd drift --revert` must restore it. AWS refuses the id without
+`AuthorizationType`.
+
 ## Issue #609 coverage (Stage / Route config properties)
 
 The fixture also carries a **WebSocket** API, because all five backfilled

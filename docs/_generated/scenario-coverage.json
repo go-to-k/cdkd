@@ -1389,6 +1389,11 @@
       "scenarios": []
     },
     {
+      "name": "db-cluster-major-upgrade",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "declared-default-in-place",
       "annotated": false,
       "scenarios": []
@@ -5733,6 +5738,7 @@
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
     "datasync-location-role",
+    "db-cluster-major-upgrade",
     "declared-default-in-place",
     "depends-on-flip",
     "deploy-first-force-quit",
