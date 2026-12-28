@@ -40,6 +40,7 @@ import {
 import { MERGE_SEMANTICS_KEYS } from '../unsettled-convergence.js';
 import { safe } from './messages.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
+import { completeLiveRead } from '../complete-live-read.js';
 import {
   mentionsMask,
   valueMentionsDynamicReference,
@@ -557,6 +558,7 @@ export async function readOnlyProofReadback(
       'kept-removal readback',
       { silent: true }
     );
+    await completeLiveRead(provider, { ...op, physicalId }, read, restored);
   } catch (error) {
     throw unreadReadOnlyBlockRefusal(
       op.logicalId,
@@ -664,6 +666,12 @@ export async function keepLiveCcRemovals(
         provider.readCurrentState?.(physicalId, logicalId, resourceType, restored.properties ?? {}),
       'kept-removal readback',
       { silent: true }
+    );
+    await completeLiveRead(
+      provider,
+      { logicalId, physicalId, resourceType },
+      read,
+      options.current ?? restored
     );
     gone = read === RESOURCE_NOT_FOUND;
     live = read === RESOURCE_NOT_FOUND || answeredNothing(read) ? undefined : read;

@@ -36,6 +36,8 @@ import {
 } from '../masked-property-fingerprints.js';
 import { createOnlyCredentialAttributesOf } from '../../provisioning/create-only-credential-attributes.js';
 import { withGuardReadRetry } from '../guard-read-retry.js';
+import { completeLiveRead } from '../complete-live-read.js';
+import type { ResourceProvider } from '../../types/resource.js';
 
 const SECRETS_MANAGER_SECRET_TYPE = 'AWS::SecretsManager::Secret';
 
@@ -175,12 +177,13 @@ async function readLive(
   logicalId: string,
   ctx: RollbackExecutorContext
 ): Promise<{ live: Record<string, unknown> } | FailedRead> {
+  let provider: ResourceProvider;
   let readCurrentState;
   try {
-    const { provider } = ctx.providerRegistry.getProviderFor({
+    ({ provider } = ctx.providerRegistry.getProviderFor({
       resourceType: live.resourceType,
       provisionedBy: live.provisionedBy,
-    });
+    }));
     readCurrentState = provider.readCurrentState?.bind(provider);
   } catch {
     return { failure: 'not-readable' };
@@ -215,6 +218,7 @@ async function readLive(
     if (result === undefined || result === null || typeof result !== 'object') {
       return { failure: 'not-readable' };
     }
+    await completeLiveRead(provider, { ...live, logicalId }, result, live);
     return { live: underDeclaredKeys(live.resourceType, baseline.properties, result) };
   } catch (error) {
     // Never print the error: its message could echo the value.

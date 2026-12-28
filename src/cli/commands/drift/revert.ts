@@ -1,3 +1,4 @@
+import { withJournaledBaselines } from '../../../deployment/journaled-baseline-scope.js';
 import { resourcesWithoutRedactedSiblingMembers } from '../../../deployment/sibling-redacted-baselines.js';
 import { maskedMemberPaths } from '../../../provisioning/cloud-control/read-masked-members.js';
 import { withOffTemplateEchoesMasked } from '../../../deployment/secret-redaction.js';
@@ -560,7 +561,11 @@ async function runRevert(
             )
         );
 
-        await runWithConcurrency(tasks, concurrency);
+        await withJournaledBaselines(
+          report.state,
+          () => stateBackend.loadRollbackJournal(report.stackName, report.region),
+          () => runWithConcurrency(tasks, concurrency)
+        );
 
         if (
           narrowedByLogicalId.size > 0 ||

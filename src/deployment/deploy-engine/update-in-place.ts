@@ -1,3 +1,5 @@
+import { updateCaptureContext } from './update-in-place/capture-context.js';
+import { ccBaselineOf } from '../complete-live-read.js';
 import { withLatestHeldBefore } from '../../provisioning/cloud-control/elb-classic-held-before.js';
 import { markRefusedBeforeApplying } from '../prior-attempt-scope.js';
 import { dropMarksOfMissingResource } from './execute/own-update-marks.js';
@@ -306,6 +308,7 @@ export async function updateInPlace(
     physicalId: currentResource.physicalId,
     resourceType,
     recordedProperties: currentResource.properties ?? {},
+    ccBaseline: ccBaselineOf(currentResource),
   };
   const previousSettled = await settleUnsettledPrevious({
     ...unsettledIdentity,
@@ -853,12 +856,9 @@ export async function updateInPlace(
       {
         ...updateCaptureSiblings,
         afterOwnWrite: true,
-        ...(currentResource.properties !== undefined &&
-          result.physicalId === currentResource.physicalId && {
-            previousProperties: currentResource.properties,
-          }),
-        ...(currentResource.observedProperties !== undefined && {
-          previousBaseline: currentResource.observedProperties,
+        ...updateCaptureContext(currentResource, {
+          physicalId: result.physicalId,
+          provisionedBy: resultProvisionedBy,
         }),
       },
       updateSecrets,
