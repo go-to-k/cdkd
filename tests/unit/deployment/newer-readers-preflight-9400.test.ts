@@ -479,7 +479,9 @@ describe("a nested child's plan reads the moves its revert would (#9400)", () =>
     const plan = async (carried: Record<string, unknown>) =>
       (await previewNestedChildRevert(backendWith(carried) as never, 'P~C', 'us-east-1', 'r1', false)).join('\n');
     const restoredMoves = { X: { 'x-old': 'x-moved' } };
-    expect(await plan({ restoredMoves, recreatedCopies: RECREATED_T })).not.toContain('REFUSED');
+    const shownNow1 = await plan({ restoredMoves, recreatedCopies: RECREATED_T });
+    expect(shownNow1).not.toMatch(/^ *REFUSED:/m);
+    expect(shownNow1).toMatch(/May be REFUSED at run time/);
     // Equal properties modulo a move are no evidence that a reversal re-created T (#9446).
     expect(await plan({ restoredMoves })).toContain('REFUSED');
     expect(await plan({})).toContain('REFUSED');
@@ -586,9 +588,13 @@ describe("a nested child's plan shares its moves across parent segments, as its 
       previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r1', false, new Map(), moves);
     const shared = new Map<string, RevisionMoves>();
     await previewNestedChildRevert(backend as never, 'P~C', 'us-east-1', 'r2', false, new Map(), shared);
-    expect((await plan(shared)).join('\n')).not.toContain('REFUSED');
+    const shownNow2 = (await plan(shared)).join('\n');
+    expect(shownNow2).not.toMatch(/^ *REFUSED:/m);
+    expect(shownNow2).toMatch(/May be REFUSED at run time/);
     // A newer parent run's child segment loads on its own too, as the revert's does (#9446).
-    expect((await plan()).join('\n')).not.toContain('REFUSED');
+    const shownNow3 = (await plan()).join('\n');
+    expect(shownNow3).not.toMatch(/^ *REFUSED:/m);
+    expect(shownNow3).toMatch(/May be REFUSED at run time/);
   });
 });
 
@@ -684,7 +690,9 @@ describe("the parent's plan hands each child's moves from one parent segment to 
       orphanLogicalIds: new Set(),
     } as never);
     expect(info.filter((line) => line.includes('replays its own journal'))).toHaveLength(2);
-    expect(info.join('\n')).not.toContain('REFUSED');
+    const shownNow4 = info.join('\n');
+    expect(shownNow4).not.toMatch(/^ *REFUSED:/m);
+    expect(shownNow4).toMatch(/May be REFUSED at run time/);
   });
 });
 

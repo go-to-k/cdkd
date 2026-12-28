@@ -1,0 +1,920 @@
+/**
+ * go-to-k/cdkd#9562: a reversal that re-creates a copy under a new physical id moves every reader
+ * of the copy it replaced, and a custom resource's update may then move its own id, whose Delete the
+ * run sends. Each case runs the real plan and the real replay and checks the plan names that delete.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+import { previewNestedChildRevert } from '../../../src/cli/commands/rollback/preview.js';
+import { rollbackJournalFake } from '../_rollback-journal-fake.js';
+import {
+  PLAIN_READER_TYPE,
+  namedMovedOff,
+  planText,
+  reader,
+  repointLine,
+  expectOnlyAdded,
+  replacedX,
+  runReplay,
+  unchangedReader,
+  upstream,
+  type Journal,
+} from './_repoint-plan-harness.js';
+import type {
+  CompletedOperation,
+  FailedOperation,
+} from '../../../src/deployment/rollback-executor/types.js';
+import type { ResourceState } from '../../../src/types/state.js';
+
+const MOVED_OFF = 'the one it moves off is deleted';
+
+describe('the plan shows the deletes a re-point sends (#9562)', () => {
+  it('a custom resource outside the journal: listed, with the delete of the id it moves off', async () => {
+    const journal: Journal = {
+      segments: [{ ops: [replacedX('x-old-1', 'x-new-2')] }],
+      state: { X: upstream('x-new-2', 'new'), Reader: reader('reader-old', 'x-old-1') },
+    };
+    const outcome = await runReplay(journal, {
+      recreatedId: 'x-fresh-3',
+      movesTo: { Reader: 'reader-new' },
+    });
+    expect(outcome.deleted).toEqual(expect.arrayContaining(['X:x-new-2', 'Reader:reader-old']));
+    const shown = await planText(journal);
+    expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    expect(repointLine(shown, 'Reader')).toContain('restores for X');
+  });
+
+  it('a journaled reader the deploy left unchanged is no longer "already reverted"', async () => {
+    const r = reader('reader-old', 'x-old-1');
+    const journal: Journal = {
+      segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), unchangedReader('Reader', r)] }],
+      state: { X: upstream('x-new-2', 'new'), Reader: r },
+    };
+    const outcome = await runReplay(journal, {
+      recreatedId: 'x-fresh-3',
+      movesTo: { Reader: 'reader-new' },
+    });
+    expect(outcome.deleted).toContain('Reader:reader-old');
+    const shown = await planText(journal);
+    expect(shown).not.toMatch(/skip +Reader\b[^\n]*already reverted/);
+    expect(namedMovedOff(shown, 'Reader')).toBe(true);
+  });
+
+  it("an older segment's journaled reader is classified against the newer reversal's move", async () => {
+    const r = reader('reader-old', 'x-old-1');
+    const journal: Journal = {
+      segments: [{ ops: [unchangedReader('Reader', r)] }, { ops: [replacedX('x-old-1', 'x-new-2')] }],
+      state: { X: upstream('x-new-2', 'new'), Reader: r },
+    };
+    const outcome = await runReplay(journal, {
+      recreatedId: 'x-fresh-3',
+      movesTo: { Reader: 'reader-new' },
+    });
+    expect(outcome.deleted).toContain('Reader:reader-old');
+    const shown = await planText(journal);
+    expect(shown).not.toMatch(/skip +Reader\b[^\n]*already reverted/);
+    expect(shown.split('\n').filter((l) => l.includes(MOVED_OFF) && l.includes(' Reader ')).length).toBeGreaterThan(0);
+  });
+
+  it("a failed replacement's re-create of the old copy it deleted re-points that copy's readers", async () => {
+    const failed: FailedOperation = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'x-old-1',
+      previousState: upstream('x-old-1', 'old'),
+      attemptedProperties: { Tag: 'new' },
+      oldDeletedBeforeCreate: true,
+    } as FailedOperation;
+    const journal: Journal = {
+      segments: [{ ops: [], failed: [failed] }],
+      state: { X: upstream('x-old-1', 'old'), Reader: reader('reader-old', 'x-old-1') },
+    };
+    const outcome = await runReplay(journal, {
+      recreatedId: 'x-fresh-3',
+      movesTo: { Reader: 'reader-new' },
+    });
+    expect(outcome.deleted).toContain('Reader:reader-old');
+    const shown = await planText(journal);
+    expect(namedMovedOff(shown, 'Reader')).toBe(true);
+  });
+
+  it('a reader that is not a custom resource is listed as an update, with no delete', async () => {
+    const journal: Journal = {
+      segments: [{ ops: [replacedX('x-old-1', 'x-new-2')] }],
+      state: {
+        X: upstream('x-new-2', 'new'),
+        Param: reader('param-1', 'x-old-1', PLAIN_READER_TYPE),
+      },
+    };
+    const outcome = await runReplay(journal, { recreatedId: 'x-fresh-3' });
+    expect(outcome.updated).toContain('Param');
+    const line = repointLine(await planText(journal), 'Param');
+    expect(line).toBeDefined();
+    expect(line).not.toContain(MOVED_OFF);
+  });
+
+  it('a resource recording no dependency on what moves is not listed', async () => {
+    const journal: Journal = {
+      segments: [{ ops: [replacedX('x-old-1', 'x-new-2')] }],
+      state: {
+        X: upstream('x-new-2', 'new'),
+        Other: { ...reader('other-1', 'x-old-1'), dependencies: [] },
+      },
+    };
+    const outcome = await runReplay(journal, { recreatedId: 'x-fresh-3', movesTo: { Other: 'o-2' } });
+    expect(outcome.updated).not.toContain('Other');
+    expect(repointLine(await planText(journal), 'Other')).toBeUndefined();
+  });
+
+  it('a re-create answering the old id again moves nothing; the plan still names the delete it may send', async () => {
+    const journal: Journal = {
+      segments: [{ ops: [replacedX('x-old-1', 'x-new-2')] }],
+      state: { X: upstream('x-new-2', 'new'), Reader: reader('reader-old', 'x-old-1') },
+    };
+    const outcome = await runReplay(journal, {
+      recreatedId: 'x-old-1',
+      movesTo: { Reader: 'reader-new' },
+    });
+    expect(outcome.deleted).not.toContain('Reader:reader-old');
+    expect(namedMovedOff(await planText(journal), 'Reader')).toBe(true);
+  });
+
+  it("a nested child's plan lists the readers its reversal re-points, as its revert replays them", async () => {
+    const r = reader('reader-old', 'x-old-1');
+    const journal: Journal = {
+      segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), unchangedReader('Reader', r)] }],
+      state: { X: upstream('x-new-2', 'new'), Reader: r, Outside: reader('outside-1', 'x-old-1') },
+    };
+    const outcome = await runReplay(journal, {
+      recreatedId: 'x-fresh-3',
+      movesTo: { Reader: 'reader-new', Outside: 'outside-2' },
+    });
+    expect(outcome.deleted).toEqual(
+      expect.arrayContaining(['Reader:reader-old', 'Outside:outside-1'])
+    );
+    const segments = journal.segments.map(({ ops }, i) => ({
+      timestamp: i + 1,
+      runId: 'r1',
+      operations: ops,
+      reason: 'nested-pending-parent',
+      initialDeploy: false,
+    }));
+    const lines = await previewNestedChildRevert(
+      {
+        getState: vi.fn(async () => ({
+          state: {
+            version: 10,
+            stackName: 'P~C',
+            region: 'us-east-1',
+            outputs: {},
+            lastModified: 0,
+            resources: structuredClone(journal.state),
+          },
+        })),
+        ...rollbackJournalFake({
+          loadRollbackJournal: vi.fn().mockResolvedValue({ segments }),
+        }),
+      } as never,
+      'P~C',
+      'us-east-1',
+      'r1',
+      false
+    );
+    const shown = lines.map((line) => line.replace(/^ {4}/, '')).join('\n');
+    expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    expect(namedMovedOff(shown, 'Outside')).toBe(true);
+  });
+
+  it("an in-place revert minting a new revision moves its journaled readers too", async () => {
+    const arn = (n: number) => `arn:aws:batch:us-east-1:1:job-definition/jd:${n}`;
+    const jobDef = (n: number): ResourceState => ({
+      physicalId: 'jd',
+      resourceType: 'AWS::Batch::JobDefinition',
+      properties: { Revision: n },
+      attributes: { JobDefinitionArn: arn(n) },
+      dependencies: [],
+      provisionedBy: 'sdk',
+    });
+    const r = { ...reader('reader-old', arn(1)), dependencies: ['G'] };
+    const revert = {
+      logicalId: 'G',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::Batch::JobDefinition',
+      provisionedBy: 'sdk',
+      physicalId: 'jd',
+      properties: { Revision: 2 },
+      previousState: jobDef(1),
+    } as unknown as CompletedOperation;
+    const journal: Journal = {
+      segments: [{ ops: [revert, unchangedReader('Reader', r)] }],
+      state: { G: jobDef(2), Reader: r },
+    };
+    const outcome = await runReplay(journal, {
+      recreatedId: 'unused',
+      movesTo: { Reader: 'reader-new' },
+      updateAttributes: { G: { JobDefinitionArn: arn(3) } },
+    });
+    expect(outcome.deleted).toContain('Reader:reader-old');
+    const shown = await planText(journal);
+    expect(shown).not.toMatch(/skip +Reader\b[^\n]*already reverted/);
+    expect(namedMovedOff(shown, 'Reader')).toBe(true);
+  });
+
+  it("a re-run over a failed replacement's already re-created old copy re-points its readers again", async () => {
+    const failed = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'x-old-1',
+      previousState: upstream('x-old-1', 'old'),
+      attemptedProperties: { Tag: 'new' },
+      oldDeletedBeforeCreate: true,
+    } as FailedOperation;
+    const journal: Journal = {
+      segments: [{ ops: [], failed: [failed] }],
+      state: { X: upstream('x-fresh-3', 'old'), Reader: reader('reader-old', 'x-old-1') },
+    };
+    const outcome = await runReplay(journal, {
+      recreatedId: 'unused',
+      movesTo: { Reader: 'reader-new' },
+    });
+    expect(outcome.deleted).toEqual(['Reader:reader-old']);
+    expect(namedMovedOff(await planText(journal), 'Reader')).toBe(true);
+  });
+
+  it("a newer reader's refusal of an older segment may not hold once a move may reach a reader", async () => {
+    const a = (tag: string): ResourceState => ({ ...upstream('a-1', tag), dependencies: [] });
+    const inPlaceA = {
+      logicalId: 'A',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'a-1',
+      properties: { Tag: 'new' },
+      previousState: a('old'),
+    } as unknown as CompletedOperation;
+    const t = { ...reader('t-1', 'x-old-1'), dependencies: ['X', 'A'] };
+    const journal: Journal = {
+      segments: [
+        { ops: [inPlaceA] },
+        { ops: [replacedX('x-old-1', 'x-new-2'), unchangedReader('T', t)] },
+      ],
+      state: { X: upstream('x-new-2', 'new'), A: a('new'), T: t },
+    };
+    const shown = await planText(journal);
+    expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
+    expect(shown).not.toMatch(/^ {4}REFUSED:/m);
+    expect(shown.slice(shown.indexOf('Segment 1/2'))).toMatch(/decided at run time\) A\b[^\n]*may revert it/);
+  });
+
+  it('a failed update that may have removed its own resource moves its readers', async () => {
+    const failedX = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'cc-api',
+      physicalId: 'x-old-1',
+      previousState: upstream('x-old-1', 'old'),
+      attemptedProperties: { Tag: 'new' },
+      ownUpdateMarked: true,
+    } as unknown as FailedOperation;
+    const journal: Journal = {
+      segments: [{ ops: [], failed: [failedX] }],
+      state: { X: upstream('x-old-1', 'old'), Reader: reader('reader-old', 'x-old-1') },
+      revertFailed: true,
+    };
+    expect(namedMovedOff(await planText(journal), 'Reader')).toBe(true);
+  });
+
+  it('a dependency a nested revert puts back counts', async () => {
+    const journal: Journal = {
+      segments: [
+        { ops: [replacedX('x-old-1', 'x-new-2')], previousDependencies: { Reader: ['X'] } },
+      ],
+      state: {
+        X: upstream('x-new-2', 'new'),
+        Reader: { ...reader('reader-old', 'x-old-1'), dependencies: [] },
+      },
+    };
+    expect(namedMovedOff(await planText(journal), 'Reader')).toBe(true);
+  });
+
+  it("a nested child's newer-reader refusal may not hold once a move may reach a reader", async () => {
+    const a = (tag: string): ResourceState => ({ ...upstream('a-1', tag), dependencies: [] });
+    const inPlaceA = {
+      logicalId: 'A',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'a-1',
+      properties: { Tag: 'new' },
+      previousState: a('old'),
+    } as unknown as CompletedOperation;
+    const t = { ...reader('t-1', 'x-old-1'), dependencies: ['X', 'A'] };
+    const segment = (timestamp: number, operations: CompletedOperation[]) => ({
+      timestamp,
+      runId: 'r1',
+      operations,
+      reason: 'nested-pending-parent',
+      initialDeploy: false,
+    });
+    const lines = await previewNestedChildRevert(
+      {
+        getState: vi.fn(async () => ({
+          state: {
+            version: 10,
+            stackName: 'P~C',
+            region: 'us-east-1',
+            outputs: {},
+            lastModified: 0,
+            resources: { X: upstream('x-new-2', 'new'), A: a('new'), T: t },
+          },
+        })),
+        ...rollbackJournalFake({
+          loadRollbackJournal: vi.fn().mockResolvedValue({
+            segments: [segment(1, [inPlaceA]), segment(2, [replacedX('x-old-1', 'x-new-2'), unchangedReader('T', t)])],
+          }),
+        }),
+      } as never,
+      'P~C',
+      'us-east-1',
+      'r1',
+      false
+    );
+    const shown = lines.join('\n');
+    expect(shown).toMatch(/May be REFUSED at run time: Not rolling back this journal segment: T,/);
+    expect(shown).toMatch(/decided at run time\) A\b[^\n]*may revert it/);
+  });
+
+  it('a policy-only row a move reaches no longer claims it sends nothing', async () => {
+    const r = { ...reader('reader-old', 'x-old-1'), deletionPolicy: 'Delete' } as ResourceState;
+    const policyOnly = {
+      ...unchangedReader('Reader', r),
+      previousState: { ...structuredClone(r), deletionPolicy: 'Retain' },
+    } as unknown as CompletedOperation;
+    const journal: Journal = {
+      segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), policyOnly] }],
+      state: { X: upstream('x-new-2', 'new'), Reader: r },
+    };
+    const shown = await planText(journal);
+    expect(shown).not.toMatch(/Reader \(Custom::Reader\) \[DeletionPolicy[^\n]*no AWS call/);
+    expect(namedMovedOff(shown, 'Reader')).toBe(true);
+  });
+
+  it("an older segment's op a move reaches, which a newer resource reads, may be refused", async () => {
+    const a = (tag: string): ResourceState => ({ ...upstream('a-1', tag), dependencies: ['X'], properties: { Tag: tag, Ref: 'x-old-1' } });
+    const inPlaceA = {
+      logicalId: 'A',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'a-1',
+      properties: { Tag: 'new', Ref: 'x-old-1' },
+      previousState: a('old'),
+    } as unknown as CompletedOperation;
+    const t = { ...upstream('t-1', 'new'), dependencies: ['A'] };
+    const journal: Journal = {
+      segments: [
+        { ops: [inPlaceA] },
+        { ops: [replacedX('x-old-1', 'x-new-2'), unchangedReader('T', t)] },
+      ],
+      state: { X: upstream('x-new-2', 'new'), A: a('new'), T: t },
+    };
+    const shown = await planText(journal);
+    expect(shown).toMatch(/May be REFUSED at run time/);
+    expect(shown.slice(shown.indexOf('Segment 1/2'))).toMatch(/decided at run time\) A\b/);
+  });
+
+  it('names a refusal a move may trip past a row decided at run time too', async () => {
+    const t = { ...reader('t-1', 'x-old-1'), dependencies: ['X', 'F'] };
+    const failedF = {
+      logicalId: 'F',
+      changeType: 'CREATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'sdk',
+      physicalId: 'f-1',
+      attemptedProperties: { Tag: 'new' },
+    } as FailedOperation;
+    const runtimeY = replacedX('y-old-1', 'y-new-2', { logicalId: 'Y', oldResourceMaySurvive: 'deferred' });
+    const journal: Journal = {
+      segments: [
+        { ops: [], failed: [failedF] },
+        { ops: [replacedX('x-old-1', 'x-new-2'), unchangedReader('T', t), runtimeY] },
+      ],
+      state: { X: upstream('x-new-2', 'new'), Y: upstream('y-new-2', 'new'), T: t, F: upstream('f-other', 'new') },
+      revertFailed: true,
+    };
+    const shown = await planText(journal);
+    expect(shown).toMatch(/May be REFUSED at run time: a resource this rollback may move/);
+    // The failed row's own label stays beside its worst case.
+    expect(shown).toMatch(/decided at run time\) F \(/);
+    expect(shown).toMatch(/^ {2}- (?!\()\S+ +F \(/m);
+  });
+
+  it('a moved replacement past a row decided at run time keeps its moved-id delete', async () => {
+    const r = reader('reader-old', 'x-old-1');
+    const stale = { ...unchangedReader('Reader', r), physicalId: 'reader-elsewhere' } as CompletedOperation;
+    const runtimeY = replacedX('y-old-1', 'y-new-2', { logicalId: 'Y', oldResourceMaySurvive: 'deferred' });
+    const journal: Journal = {
+      segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), stale, runtimeY] }],
+      state: { X: upstream('x-new-2', 'new'), Y: upstream('y-new-2', 'new'), Reader: r },
+    };
+    const shown = await planText(journal);
+    expect(shown).toMatch(/decided at run time\) Reader \(Custom::Reader\) — if what the rollback restores[^\n]*moves off/);
+    // A skip the move makes false is not shown beside its worst case; Y's own label is.
+    expect(shown).not.toMatch(/- skip +Reader\b/);
+    expect(shown).toMatch(/^ {2}- reverse-replace X\b/m);
+  });
+
+  it('a failed op journaled without its attempted properties is still seeded by its pass', async () => {
+    const failedX = {
+      logicalId: 'X',
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      provisionedBy: 'cc-api',
+      physicalId: 'x-old-1',
+      previousState: upstream('x-old-1', 'old'),
+      ownUpdateMarked: true,
+    } as unknown as FailedOperation;
+    const journal: Journal = {
+      segments: [{ ops: [], failed: [failedX] }],
+      state: { X: upstream('x-old-1', 'old'), Reader: reader('reader-old', 'x-old-1') },
+      revertFailed: true,
+    };
+    expect(namedMovedOff(await planText(journal), 'Reader')).toBe(true);
+  });
+
+  it("a failed custom resource's revert moving it back onto an older CREATE's id shows that delete", async () => {
+    const r0 = reader('r-0', 'old-target');
+    const create = { ...unchangedReader('R', r0), changeType: 'CREATE', previousState: undefined } as unknown as CompletedOperation;
+    const failedR = {
+      logicalId: 'R',
+      changeType: 'UPDATE',
+      resourceType: r0.resourceType,
+      provisionedBy: 'sdk',
+      physicalId: 'r-1',
+      previousState: structuredClone(r0),
+      attemptedProperties: { ...r0.properties, Target: 'new-target' },
+    } as FailedOperation;
+    const journal: Journal = {
+      segments: [{ ops: [create] }, { ops: [], failed: [failedR] }],
+      state: { R: { ...reader('r-1', 'new-target'), dependencies: [] } },
+      revertFailed: true,
+    };
+    const outcome = await runReplay(journal, { recreatedId: 'unused', movesTo: { R: 'r-0' } });
+    expect(outcome.deleted).toContain('R:r-0');
+    const older = (await planText(journal)).split('Segment 1/2')[1] ?? '';
+    expect(older).toMatch(/decided at run time\) R \([^\n]*may delete it/);
+  });
+
+  describe('a reversal the plan holds', () => {
+    // A listed copy reads H: its delete-first reversal is held (#9446), so it moves nothing.
+    const heldH = replacedX('h-old-1', 'h-new-2', { logicalId: 'H', oldDeletedBeforeCreate: true });
+    const listed = [{ logicalId: 'Q', supersededAt: 1, state: { ...upstream('q-old-1', 'old'), dependencies: ['H'] } }];
+
+    it('still moves its readers onto the live copy it keeps, so they are listed', async () => {
+      // replay-completed.ts: a held delete-first reversal still re-points its readers.
+      const journal: Journal = {
+        segments: [{ ops: [heldH] }],
+        state: { H: upstream('h-new-2', 'new'), Outside: { ...reader('outside-1', 'h-old-1'), dependencies: ['H'] } },
+        listed,
+      };
+      const outcome = await runReplay(journal, { recreatedId: 'unused', movesTo: { Outside: 'outside-2' } });
+      expect(outcome.deleted).toContain('Outside:outside-1');
+      const shown = await planText(journal);
+      expect(shown).toMatch(/keep +H\b/);
+      expect(namedMovedOff(shown, 'Outside')).toBe(true);
+    });
+
+    it('may move its readers after a row decided at run time', async () => {
+      const runtimeY = replacedX('y-old-1', 'y-new-2', { logicalId: 'Y', oldResourceMaySurvive: 'deferred' });
+      const journal: Journal = {
+        segments: [{ ops: [heldH, runtimeY] }],
+        state: {
+          H: upstream('h-new-2', 'new'),
+          Y: upstream('y-new-2', 'new'),
+          Outside: { ...reader('outside-1', 'h-old-1'), dependencies: ['H'] },
+        },
+        listed,
+      };
+      expect(namedMovedOff(await planText(journal), 'Outside')).toBe(true);
+    });
+  });
+
+  describe('after a row decided at run time, every replacement may reverse and move its readers', () => {
+    // Y's old copy may survive: the run reads AWS before it re-creates or re-adopts it.
+    const runtimeY = replacedX('y-old-1', 'y-new-2', { logicalId: 'Y', oldResourceMaySurvive: 'deferred' });
+    // X's record names neither its old nor its new copy, so the plan alone would skip it.
+    const strayX = upstream('x-stray-9', 'new');
+
+    it('in the same segment', async () => {
+      const journal: Journal = {
+        segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), runtimeY] }],
+        state: { X: strayX, Y: upstream('y-new-2', 'new'), Reader: reader('reader-old', 'x-old-1') },
+      };
+      const shown = await planText(journal);
+      expect(shown).toMatch(/decided at run time; if not kept\) reverse-replace Y\b/);
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    });
+
+    it('in an older segment, for an in-place revision too', async () => {
+      const arn = (n: number) => `arn:aws:batch:us-east-1:1:job-definition/jd:${n}`;
+      const jobDef = (n: number): ResourceState => ({
+        physicalId: 'jd',
+        resourceType: 'AWS::Batch::JobDefinition',
+        properties: { Revision: n },
+        attributes: { JobDefinitionArn: arn(n) },
+        dependencies: [],
+        provisionedBy: 'sdk',
+      });
+      const revert = {
+        logicalId: 'G',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::Batch::JobDefinition',
+        provisionedBy: 'sdk',
+        physicalId: 'jd',
+        properties: { Revision: 1 },
+        previousState: jobDef(1),
+      } as unknown as CompletedOperation;
+      const r = { ...reader('reader-old', arn(1)), dependencies: ['G'] };
+      const journal: Journal = {
+        segments: [
+          { ops: [revert, unchangedReader('Reader', r), replacedX('x-old-1', 'x-new-2')] },
+          { ops: [runtimeY] },
+        ],
+        state: {
+          X: strayX,
+          Y: upstream('y-new-2', 'new'),
+          G: jobDef(1),
+          Reader: r,
+          Outside: reader('outside-1', 'x-old-1'),
+        },
+      };
+      const shown = await planText(journal);
+      expect(namedMovedOff(shown, 'Outside')).toBe(true);
+      // Past the runtime row the row itself shows its worst case, the moved-off delete included.
+      expect(shown).toMatch(/decided at run time\) Reader \(Custom::Reader\) [^\n]*moves off/);
+    });
+  });
+
+  describe('shapes the cross-provider review found', () => {
+    const agree = async (journal: Journal, deletedId: string, world: Parameters<typeof runReplay>[1]) => {
+      const outcome = await runReplay(journal, world);
+      expect(outcome.deleted).toContain(deletedId);
+      await expectOnlyAdded(journal);
+      return planText(journal);
+    };
+
+    it("an old copy whose physical id spells the placeholder still moves its readers", async () => {
+      const journal: Journal = {
+        segments: [{ ops: [replacedX('cdkd-planned-copy:X', 'x-new-2')] }],
+        state: { X: upstream('x-new-2', 'new'), Reader: reader('reader-old', 'cdkd-planned-copy:X') },
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'x-fresh-3',
+        movesTo: { Reader: 'reader-new' },
+      });
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    });
+
+    it('a journaled reader whose own op is skipped as moved is swept after it', async () => {
+      const r = reader('reader-old', 'x-old-1');
+      const stale = { ...unchangedReader('Reader', r), physicalId: 'reader-elsewhere' } as CompletedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), stale] }],
+        state: { X: upstream('x-new-2', 'new'), Reader: r },
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'x-fresh-3',
+        movesTo: { Reader: 'reader-new' },
+      });
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    });
+
+    it("a reader holding another reversal's old id it does not depend on is moved by the one it does", async () => {
+      const r = reader('reader-old', 'x-old-1|y-old-1');
+      const journal: Journal = {
+        segments: [
+          {
+            // Newest first: X reverses, and the sweep moves Reader, before Y does.
+            ops: [
+              replacedX('y-old-1', 'y-new-2', { logicalId: 'Y' }),
+              replacedX('x-old-1', 'x-new-2'),
+            ],
+          },
+        ],
+        state: { X: upstream('x-new-2', 'new'), Y: upstream('y-new-2', 'new'), Reader: r },
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'x-fresh-3',
+        movesTo: { Reader: 'reader-new' },
+      });
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    });
+
+    it('a re-run over an in-place revert that already minted its revision moves its pending readers', async () => {
+      const arn = (n: number) => `arn:aws:batch:us-east-1:1:job-definition/jd:${n}`;
+      const jobDef = (n: number, at: number): ResourceState => ({
+        physicalId: 'jd',
+        resourceType: 'AWS::Batch::JobDefinition',
+        properties: { Revision: n },
+        attributes: { JobDefinitionArn: arn(at) },
+        dependencies: [],
+        provisionedBy: 'sdk',
+      });
+      const r = { ...reader('reader-old', arn(1)), dependencies: ['G'] };
+      const revert = {
+        logicalId: 'G',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::Batch::JobDefinition',
+        provisionedBy: 'sdk',
+        physicalId: 'jd',
+        properties: { Revision: 2 },
+        previousState: jobDef(1, 1),
+      } as unknown as CompletedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [revert, unchangedReader('Reader', r)] }],
+        state: { G: jobDef(1, 3), Reader: r },
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'unused',
+        movesTo: { Reader: 'reader-new' },
+      });
+      expect(shown).toMatch(/skip +G\b[^\n]*already reverted/);
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    });
+
+    it('a same-id delete-first replacement the move reaches may reverse, deleting its copy', async () => {
+      const param = reader('y-1', 'x-old-1', PLAIN_READER_TYPE);
+      const sameId = {
+        ...unchangedReader('Reader', param),
+        wasReplaced: true,
+        oldDeletedBeforeCreate: true,
+      } as unknown as CompletedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), sameId] }],
+        state: { X: upstream('x-new-2', 'new'), Reader: param },
+      };
+      const shown = await agree(journal, 'Reader:y-1', { recreatedId: 'x-fresh-3' });
+      expect(repointLine(shown, 'Reader')).toContain('delete the new one');
+    });
+
+    it('a revision a moved revert mints moves its own readers in turn', async () => {
+      const arn = (n: number) => `arn:aws:batch:us-east-1:1:job-definition/jd:${n}`;
+      const g: ResourceState = {
+        physicalId: 'jd',
+        resourceType: 'AWS::Batch::JobDefinition',
+        properties: { Image: 'x-old-1' },
+        attributes: { JobDefinitionArn: arn(1) },
+        dependencies: ['X'],
+        provisionedBy: 'sdk',
+      };
+      const r = { ...reader('reader-old', arn(1)), dependencies: ['G'] };
+      const journal: Journal = {
+        segments: [
+          {
+            ops: [
+              replacedX('x-old-1', 'x-new-2'),
+              { ...unchangedReader('G', g), resourceType: 'AWS::Batch::JobDefinition' } as CompletedOperation,
+              unchangedReader('Reader', r),
+            ],
+          },
+        ],
+        state: { X: upstream('x-new-2', 'new'), G: g, Reader: r },
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'x-fresh-3',
+        movesTo: { Reader: 'reader-new' },
+        updateAttributes: { G: { JobDefinitionArn: arn(2) } },
+      });
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    });
+
+    it("a re-run's failed re-create whose old record reads a newer reversal's copy moves its readers", async () => {
+      const prev: ResourceState = { ...upstream('x-old-1', 'old'), properties: { Tag: 'old', Ref: 'y-old-1' }, dependencies: ['Y'] };
+      const failedX = {
+        logicalId: 'X',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Topic',
+        provisionedBy: 'sdk',
+        physicalId: 'x-old-1',
+        previousState: prev,
+        attemptedProperties: { Tag: 'new' },
+        oldDeletedBeforeCreate: true,
+      } as FailedOperation;
+      // An earlier run re-created X on the copy Y's reversal now re-creates again (`Y-created`).
+      const journal: Journal = {
+        segments: [
+          { ops: [], failed: [failedX] },
+          { ops: [replacedX('y-old-1', 'y-new-2', { logicalId: 'Y' })] },
+        ],
+        state: {
+          X: { ...prev, physicalId: 'x-fresh-3', properties: { Tag: 'old', Ref: 'Y-created' } },
+          Y: upstream('y-new-2', 'new'),
+          Reader: reader('reader-old', 'x-old-1'),
+        },
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'unused',
+        movesTo: { Reader: 'reader-new' },
+      });
+      expect(namedMovedOff(shown.slice(shown.indexOf('Segment 1/2')), 'Reader')).toBe(true);
+    });
+
+    it('a replaced reader whose type changed is named with the custom type of either record', async () => {
+      const old = reader('reader-old', 'x-old-1');
+      const replaced = {
+        logicalId: 'Reader',
+        changeType: 'UPDATE',
+        resourceType: PLAIN_READER_TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'param-1',
+        properties: { Target: 'x-new-2' },
+        previousState: structuredClone(old),
+        wasReplaced: true,
+      } as unknown as CompletedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), replaced] }],
+        state: { X: upstream('x-new-2', 'new'), Reader: { ...reader('param-1', 'x-new-2', PLAIN_READER_TYPE) } },
+      };
+      const shown = await planText(journal);
+      expect(shown).toMatch(/\) Reader \([^\n]*delete the new one/);
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+      await expectOnlyAdded(journal);
+    });
+
+    it('a journaled reader whose old record alone depends on what moves is named', async () => {
+      const r = reader('reader-old', 'x-old-1');
+      const journal: Journal = {
+        segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), unchangedReader('Reader', r)] }],
+        state: { X: upstream('x-new-2', 'new'), Reader: { ...r, dependencies: [] } },
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'x-fresh-3',
+        movesTo: { Reader: 'reader-new' },
+      });
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    });
+
+    it("a nested stack row a move reaches previews its child's worst case", async () => {
+      const row = {
+        logicalId: 'Child',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::CloudFormation::Stack',
+        provisionedBy: 'sdk',
+        physicalId: 'child-arn',
+        properties: { Parameters: { Topic: 'x-old-1' } },
+        previousState: {
+          physicalId: 'child-arn',
+          resourceType: 'AWS::CloudFormation::Stack',
+          provisionedBy: 'sdk',
+          properties: { Parameters: { Topic: 'x-old-1' } },
+          attributes: {},
+          dependencies: ['X'],
+        },
+      } as unknown as CompletedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), row] }],
+        state: { X: upstream('x-new-2', 'new'), Child: structuredClone(row.previousState!) },
+      };
+      // The test backend holds no child, so the preview reports it could not read one: it ran.
+      expect(await planText(journal)).toMatch(/nested stack S~Child/);
+    });
+
+    describe('a resource whose only op in the segment failed is swept like any reader', () => {
+      const failedX = {
+        logicalId: 'X',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Topic',
+        provisionedBy: 'sdk',
+        physicalId: 'x-old-1',
+        previousState: upstream('x-old-1', 'old'),
+        attemptedProperties: { Tag: 'new' },
+        oldDeletedBeforeCreate: true,
+      } as FailedOperation;
+      const r = reader('reader-old', 'x-old-1');
+      const failedUpdate = {
+        logicalId: 'Reader',
+        changeType: 'UPDATE',
+        resourceType: r.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: 'reader-old',
+        previousState: structuredClone(r),
+        attemptedProperties: { ...r.properties, Extra: 'x' },
+      } as FailedOperation;
+      const failedDelete = {
+        logicalId: 'Reader',
+        changeType: 'DELETE',
+        resourceType: r.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: 'reader-old',
+        previousState: structuredClone(r),
+      } as FailedOperation;
+      it.each([
+        ['a left-as-is update, beside a failed re-create', [failedX, failedUpdate], [], false],
+        ['a failed delete, beside a failed re-create', [failedX, failedDelete], [], true],
+        ['a failed delete, beside a completed reversal', [failedDelete], [replacedX('x-old-1', 'x-new-2')], true],
+      ] as const)('%s', async (_what, failed, ops, revertFailed) => {
+        const journal: Journal = {
+          segments: [{ ops: [...ops], failed: [...failed] }],
+          state: {
+            X: ops.length > 0 ? upstream('x-new-2', 'new') : upstream('x-old-1', 'old'),
+            Reader: r,
+          },
+          revertFailed,
+        };
+        const shown = await agree(journal, 'Reader:reader-old', {
+          recreatedId: 'x-fresh-3',
+          movesTo: { Reader: 'reader-new' },
+        });
+        expect(namedMovedOff(shown, 'Reader')).toBe(true);
+        // Moved by the failed pass itself, its skip row would say nothing is sent: the re-point
+        // replaces it. A completed reversal moves it after that row, which the line then follows.
+        if (ops.length === 0) expect(shown).not.toMatch(/- skip +Reader\b/);
+      });
+
+      it('past a row decided at run time, the false skip is not shown either', async () => {
+        const runtimeY = replacedX('y-old-1', 'y-new-2', { logicalId: 'Y', oldResourceMaySurvive: 'deferred' });
+        const journal: Journal = {
+          segments: [{ ops: [], failed: [failedX, failedDelete] }, { ops: [runtimeY] }],
+          state: { X: upstream('x-old-1', 'old'), Y: upstream('y-new-2', 'new'), Reader: r },
+          revertFailed: true,
+        };
+        const shown = await planText(journal);
+        expect(shown).not.toMatch(/- skip +Reader\b/);
+        expect(shown).toMatch(/decided at run time\) Reader \(Custom::Reader\)[^\n]*moves off/);
+      });
+    });
+
+    it("a provider's own delete-first update whose removed copy was re-created moves its readers", async () => {
+      const failedX = {
+        logicalId: 'X',
+        changeType: 'UPDATE',
+        resourceType: 'AWS::SNS::Topic',
+        provisionedBy: 'sdk',
+        physicalId: 'x-old-1',
+        previousState: upstream('x-old-1', 'old'),
+        attemptedProperties: { Tag: 'new' },
+        replacementAttempt: 'old-delete-sent',
+      } as unknown as FailedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [], failed: [failedX] }],
+        state: { X: upstream('x-fresh-3', 'old'), Reader: reader('reader-old', 'x-old-1') },
+        revertFailed: true,
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'unused',
+        movesTo: { Reader: 'reader-new' },
+      });
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    });
+
+    it('a skipped replacement whose record is now a custom resource is named with the custom type', async () => {
+      const stale = {
+        logicalId: 'Reader',
+        changeType: 'UPDATE',
+        resourceType: PLAIN_READER_TYPE,
+        provisionedBy: 'sdk',
+        physicalId: 'param-new',
+        properties: { Target: 'x-new-2' },
+        previousState: reader('param-old', 'x-old-1', PLAIN_READER_TYPE),
+        wasReplaced: true,
+      } as unknown as CompletedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [replacedX('x-old-1', 'x-new-2'), stale] }],
+        state: { X: upstream('x-new-2', 'new'), Reader: reader('reader-old', 'x-old-1') },
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'x-fresh-3',
+        movesTo: { Reader: 'reader-new' },
+      });
+      expect(namedMovedOff(shown, 'Reader')).toBe(true);
+    });
+
+    it("an older segment's failed reader under --revert-failed is named in its own segment", async () => {
+      const r = reader('reader-old', 'x-old-1');
+      const failedReader = {
+        logicalId: 'Reader',
+        changeType: 'UPDATE',
+        resourceType: r.resourceType,
+        provisionedBy: 'sdk',
+        physicalId: 'reader-old',
+        previousState: structuredClone(r),
+        attemptedProperties: { ...r.properties, Extra: 'x' },
+      } as FailedOperation;
+      const journal: Journal = {
+        segments: [{ ops: [], failed: [failedReader] }, { ops: [replacedX('x-old-1', 'x-new-2')] }],
+        state: { X: upstream('x-new-2', 'new'), Reader: r },
+        revertFailed: true,
+      };
+      const shown = await agree(journal, 'Reader:reader-old', {
+        recreatedId: 'x-fresh-3',
+        movesTo: { Reader: 'reader-new' },
+      });
+      const older = shown.slice(shown.indexOf('Segment 1/2'));
+      expect(namedMovedOff(older, 'Reader')).toBe(true);
+    });
+  });
+});
