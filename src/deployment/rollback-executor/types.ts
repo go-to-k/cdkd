@@ -134,6 +134,11 @@ export interface FailedOperation {
    * alone cannot tell the copy from the deleted one. Written only after AWS returned the create.
    */
   recreatedPhysicalId?: string | undefined;
+  /**
+   * Whether the failed create left its own copy under `physicalId`, whose identity the record may
+   * hold. Absent: unknown, so no record identity proves a rollback's re-create.
+   */
+  forwardCopyLeft?: boolean | undefined;
   nameGeneration?: number | undefined;
   nameTakenAtCreate?: true | undefined;
   nameHeldBy?: string | undefined;
