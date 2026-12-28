@@ -71,6 +71,7 @@ import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
 import { getSettledWriteOnlyPropertyPaths } from '../../../provisioning/write-only-properties.js';
 import { withholdUnexplained } from './withheld-members.js';
 import { withKnownReferenceValues } from './known-references.js';
+import { alignMapKeys } from '../../../analyzer/drift-map-keys.js';
 
 interface CompareDriftReadbackArgs {
   region: string;
@@ -214,7 +215,12 @@ export async function compareDriftReadback(args: CompareDriftReadbackArgs): Prom
     ...(captured !== args.resource ? ['Tags'] : []),
   ]);
   const unreadBefore = unreadAtCaptureOf(resource);
-  const aws = withUnreadFromBaseline(awsRead, comparisonBaseline, unreadNow);
+  // `--revert` and `--accept` address the read by the keys of the resolved baseline.
+  const aws = alignMapKeys(
+    resource.resourceType,
+    comparisonBaseline,
+    withUnreadFromBaseline(awsRead, comparisonBaseline, unreadNow)
+  );
   const allCompared = await computeDriftChanges({
     resource,
     logicalId,

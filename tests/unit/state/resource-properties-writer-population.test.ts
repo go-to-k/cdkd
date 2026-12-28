@@ -71,6 +71,11 @@ const WRITERS: Readonly<Record<string, { sites: number; kind: Kind; why: string 
     kind: 'rename',
     why: '`cdkd orphan` rewrites references to the orphaned resource in existing values.',
   },
+  'src/cli/commands/drift/revert-deploy-sent.ts#deploySentKeys': {
+    sites: 1,
+    kind: 'transient',
+    why: "A comparison record under the read's map keys, never saved.",
+  },
   'src/cli/commands/drift/revert.ts#runRevert': {
     sites: 1,
     kind: 'sent',
