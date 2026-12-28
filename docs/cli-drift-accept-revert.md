@@ -336,8 +336,8 @@ a member the update leaves out, so removing it is not enough:
   HTTP API's CORS `MaxAge` goes to `0`, an Auto Scaling group's
   `SpotMaxPrice` to an empty value, and a cache policy's `Comment` to an empty
   value. A VPN connection's tunnel option goes to its default, on the tunnel
-  with the same `TunnelInsideCidr`. If AWS then reads that value back, drift
-  treats it as unset.
+  with the same inside CIDR. If AWS then reads that value back, drift treats it
+  as unset.
 - Where only its own API call clears it, the revert makes that call. For
   example, cdkd deletes an HTTP API route's settings and sends the recorded
   ones. The route uses the stage's default settings between the two calls.
