@@ -69,6 +69,9 @@ export const cleanupRetainedRefs = Symbol('cleanupRetainedRefs');
 const cleanupTargetArn = Symbol('cleanupTargetArn');
 const cleanupApiTarget = Symbol('cleanupApiTarget');
 
+/** Replaces `dependencies` in the cycle test alone; the rules still read `dependencies`. */
+export const orderingDependencies = Symbol('orderingDependencies');
+
 export interface CleanupTarget {
   readonly [cleanupTargetArn]?: string;
   readonly [cleanupApiTarget]?: string;
@@ -81,6 +84,7 @@ export interface DeleteOrderingResource extends CleanupTarget {
   properties?: Record<string, unknown>;
   observedProperties?: Record<string, unknown>;
   [cleanupRetainedRefs]?: ReadonlySet<string>;
+  [orderingDependencies]?: readonly string[];
   dependencies?: readonly string[];
 }
 
@@ -90,7 +94,7 @@ const IAM_ROLE_POLICY_TYPES: ReadonlySet<string> = new Set([
   'AWS::IAM::ManagedPolicy',
 ]);
 
-function isCustomResourceType(type: string): boolean {
+export function isCustomResourceType(type: string): boolean {
   return type === 'AWS::CloudFormation::CustomResource' || type.startsWith('Custom::');
 }
 
@@ -219,7 +223,9 @@ function cycleSafeEdgeAdder(
     const built: DeleteBefore = new Map();
     for (const [id, r] of Object.entries(context)) {
       if (typeof r !== 'object' || r === null) continue;
-      for (const dep of recordedDependencies(r)) addDeleteBefore(built, id, dep);
+      for (const dep of r[orderingDependencies] ?? recordedDependencies(r)) {
+        addDeleteBefore(built, id, dep);
+      }
     }
     for (const edge of existing) addDeleteBefore(built, edge.before, edge.after);
     return built;
@@ -744,7 +750,7 @@ function computeAccessKeyUserEdges(
   return adder.edges;
 }
 
-const HANDLER_TYPES: ReadonlySet<string> = new Set([
+export const HANDLER_TYPES: ReadonlySet<string> = new Set([
   'AWS::Lambda::Function',
   'AWS::Lambda::Alias',
   'AWS::Lambda::Version',
