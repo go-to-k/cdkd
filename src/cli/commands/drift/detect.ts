@@ -102,7 +102,15 @@ export async function runDriftForStack(
     stackInstanceIdOf(result.state, displayStackName(stackName)),
     result.state
   );
-  const detect = async (): Promise<StackDriftReport> => {
+  const inScope = (run: () => Promise<StackDriftReport>): Promise<StackDriftReport> =>
+    withStackScope(namingScope, () =>
+      withJournaledBaselines(
+        result.state,
+        () => stateBackend.loadRollbackJournal(stackName, region),
+        run
+      )
+    );
+  return await inScope(async () => {
     const outcomes: DriftOutcome[] = [];
     const unfinishedCreates: string[] = [];
     const state: StackState = result.state;
@@ -515,12 +523,5 @@ export async function runDriftForStack(
       producerRegions,
       crossStackWriters: crossStack,
     };
-  };
-  return await withStackScope(namingScope, () =>
-    withJournaledBaselines(
-      result.state,
-      () => stateBackend.loadRollbackJournal(stackName, region),
-      detect
-    )
-  );
+  });
 }

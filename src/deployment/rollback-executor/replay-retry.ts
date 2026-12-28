@@ -110,7 +110,6 @@ export async function updateWithRollbackRetry(
     physicalId: args[1],
     resourceType,
     recordedProperties: recordedPrevious,
-    ccBaseline: context?.observedBeforeUpdate,
     names: context?.unsettledProperties ?? new Set(),
     ...(forward !== undefined && { sent: [forward] }),
     ...(attempted && { owned: desired }),

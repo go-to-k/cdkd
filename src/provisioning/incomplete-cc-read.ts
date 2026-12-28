@@ -56,22 +56,21 @@ export async function keysMissingFromIncompleteRead(
     return [];
   }
   const { properties } = evidence;
-  const { baseline, fromCloudControl } = await lastGoodBaselineOf(resource, evidence);
   const writeOnly = getSettledWriteOnlyPropertyPaths(resourceType);
   const unread = new Set([
     ...neverReadKeysMissingFrom(resourceType, model),
     ...(evidence.unreadKeys ?? []),
   ]);
+  const absent = required.filter((key) => (at(model, key) ?? null) === null && !unread.has(key));
+  if (absent.length === 0) return [];
+  const { baseline, fromCloudControl } = await lastGoodBaselineOf(resource, evidence);
   const readable = (bag: Bag | undefined, key: string): boolean =>
     !unread.has(key) &&
     holdsLeaf(
       at(bag, key),
       writeOnly.filter((path) => path[0] === key).map((path) => path.slice(1))
     );
-  const missing = required.filter(
-    (key) =>
-      (at(model, key) ?? null) === null && (readable(baseline, key) || readable(properties, key))
-  );
+  const missing = absent.filter((key) => readable(baseline, key) || readable(properties, key));
   if (missing.length === 0) return [];
   if (fromCloudControl) {
     const recorded = missing.filter(

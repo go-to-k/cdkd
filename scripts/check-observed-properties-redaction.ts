@@ -327,7 +327,7 @@ export const BASELINE_WRITERS: readonly BaselineWriter[] = [
   },
   {
     file: 'src/cli/commands/import/observed-capture.ts',
-    fn: 'captureObserved',
+    fn: 'captureObservedForImportedResources',
     count: 1,
     kind: 'expected-seeded',
     reason: 'cdkd import: a migrated row against its deployed properties (#8654), a plain row against its reconciled ones, a kept record against its earlier baseline',

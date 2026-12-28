@@ -63,23 +63,11 @@ export interface ObservedCaptureOptions {
   refuses?: (logicalId: string, readback: Record<string, unknown>) => boolean;
 }
 
-/** Holds each read to the baseline only the journal of an unfinished deploy may still have. */
-export function captureObservedForImportedResources(
-  ...args: Parameters<typeof captureObserved>
-): Promise<void> {
-  const [stackState, , , , , , existingState, options] = args;
-  return withJournaledBaselines(
-    existingState ?? stackState,
-    options?.loadJournal ?? (async () => null),
-    () => captureObserved(...args)
-  );
-}
-
 /**
  * Every captured bag must be redacted: readbacks hold decrypted secrets. Refused records must end
  * with no observedProperties.
  */
-async function captureObserved(
+export async function captureObservedForImportedResources(
   stackState: StackState,
   providerRegistry: ProviderRegistry,
   logger: ReturnType<typeof getLogger>,
@@ -114,7 +102,13 @@ async function captureObserved(
   };
   const printingBagOf = secretNamePrintingBags(stackState.resources ?? {}, undefined);
 
-  await Promise.all(
+  const captureAll = (captures: () => Promise<void>[]): Promise<void[]> =>
+    withJournaledBaselines(
+      existingState ?? stackState,
+      options.loadJournal ?? (async () => null),
+      () => Promise.all(captures())
+    );
+  await captureAll(() =>
     entries.map(([logicalId, resource]) =>
       withPrintingSecrets(printingBagOf(logicalId), async () => {
         // Skip when properties may not spell the dynamic reference (plaintext leak); preserved

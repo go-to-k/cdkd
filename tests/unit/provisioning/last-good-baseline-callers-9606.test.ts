@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { keysMissingFromIncompleteRead } from '../../../src/provisioning/incomplete-cc-read.js';
 import {
   lastGoodBaselineOf,
   withEarlierBaselines,
@@ -107,6 +108,21 @@ describe('the lookup of the last good baseline', () => {
       () => withEarlierBaselines(() => inner, () => lastGoodBaselineOf(asked, {}))
     );
     expect(found).toEqual({ baseline: { From: from }, fromCloudControl: true });
+  });
+
+  it.each([
+    ['a key this resource never answers', ['ReplicationGroupDescription'], 0],
+    ['any other required key', [], 1],
+  ])('is asked for by the absence of %s: %j, %i time(s)', async (_name, unreadKeys, times) => {
+    const lookup = vi.fn(() => undefined);
+    await withEarlierBaselines(lookup, () =>
+      keysMissingFromIncompleteRead(
+        { ...asked, resourceType: 'AWS::ElastiCache::ReplicationGroup' },
+        { ReplicationGroupId: 'p', Port: 1 },
+        { unreadKeys: new Set(unreadKeys) }
+      )
+    );
+    expect(lookup).toHaveBeenCalledTimes(times);
   });
 
   it('prefers the baseline of the record', async () => {
