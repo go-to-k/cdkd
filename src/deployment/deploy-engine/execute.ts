@@ -8,6 +8,7 @@ import { writeRollbackJournalSegment } from './rollback.js';
 import { warnUnretriedReplacedDeletes } from './replacement.js';
 import { owedOldCopies, runCleanupPhase, runOrQueueCleanups } from './nested-cleanup.js';
 import {
+  type CleanupsBelow,
   NestedCleanupQueue,
   getNestedCleanupQueue,
   withNestedCleanupQueue,
@@ -638,7 +639,8 @@ async function executeDeploymentBody(
     const cleanup = (
       carried: readonly SupersededResourceRecord[],
       counts: ProvisionCounts,
-      queuedRemovals?: QueuedRemovalMode
+      queuedRemovals?: QueuedRemovalMode,
+      below?: CleanupsBelow
     ): Promise<void> =>
       runCleanupPhase(engine, {
         stackName,
@@ -649,26 +651,10 @@ async function executeDeploymentBody(
         resources: newResources,
         releasedSomething,
         ...(removals !== undefined && { removals: removals.pass(queuedRemovals) }),
+        below,
+        previous: currentState.resources,
       });
-    const queuedBelow = actualCounts.queuedRemovals ?? 0;
-    const queued = await runOrQueueCleanups(
-      engine,
-      stackName,
-      currentState,
-      nestedCleanups,
-      actualCounts,
-      (stillOwed, counts, queuedRemovals) =>
-        cleanup(carriedSuperseded.filter(stillOwed), counts, queuedRemovals),
-      removals,
-      newResources,
-      queuedBelow
-    );
-    if (queued) {
-      engine.logger.debug(safeMsg`Cleanup of ${stackName} waits for the stacks it serves`);
-      if (removals !== undefined && engine.options.parentStackInfo !== undefined) {
-        actualCounts.queuedRemovals = (actualCounts.queuedRemovals ?? 0) + removals.count;
-      }
-    } else {
+    const runOwn = async (below?: CleanupsBelow): Promise<void> => {
       try {
         try {
           if (marking !== undefined) {
@@ -680,7 +666,7 @@ async function executeDeploymentBody(
               stackName
             );
           }
-          await cleanup(carriedSuperseded, actualCounts);
+          await cleanup(carriedSuperseded, actualCounts, undefined, below);
           actualCounts.deleteSkipped += engine.replacementRun.refusedOldCopies;
         } finally {
           marking?.settle(currentState, newResources);
@@ -710,6 +696,25 @@ async function executeDeploymentBody(
           initialDeploy
         );
         throw cleanupError;
+      }
+    };
+    const queued = await runOrQueueCleanups(
+      engine,
+      stackName,
+      currentState,
+      nestedCleanups,
+      actualCounts,
+      (stillOwed, counts, queuedRemovals, below) =>
+        cleanup(carriedSuperseded.filter(stillOwed), counts, queuedRemovals, below),
+      removals,
+      newResources,
+      actualCounts.queuedRemovals ?? 0,
+      runOwn
+    );
+    if (queued) {
+      engine.logger.debug(safeMsg`Cleanup of ${stackName} waits for the stacks it serves`);
+      if (removals !== undefined && engine.options.parentStackInfo !== undefined) {
+        actualCounts.queuedRemovals = (actualCounts.queuedRemovals ?? 0) + removals.count;
       }
     }
   }
