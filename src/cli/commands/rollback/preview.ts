@@ -525,7 +525,12 @@ export async function previewNestedChildRevert(
           }`
         );
         // A reverted row replays its own child, as the top-level plan shows.
-        if ((thisTail || item.action === 'revert') && revertedNestedRowIds([item.op]).length > 0) {
+        const kept = !thisTail && keeps(hold);
+        if (
+          !kept &&
+          (thisTail || item.action === 'revert') &&
+          revertedNestedRowIds([item.op]).length > 0
+        ) {
           lines.push(
             ...(
               await previewNestedChildRevert(
