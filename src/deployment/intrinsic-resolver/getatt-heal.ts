@@ -68,7 +68,8 @@ export function staleRecordRemedy(
     case 'not-found':
       return (
         `${attempted}, but AWS reports no ` +
-        `resource behind the recorded physical id — it was probably deleted outside cdkd. ` +
+        `resource behind the recorded physical id. If this deploy created it, AWS may not report ` +
+        `it yet: deploy again. If not, it was probably deleted outside cdkd. ` +
         `Check it with ${proseQuoted(cdkdRemedy('cdkd drift'))}, then re-create it (change the resource so it is replaced) ` +
         `or remove it from state.`
       );

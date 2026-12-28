@@ -13,11 +13,6 @@
       "verdict": "notGenerated",
       "detail": "ARN of an existing resource, user supplied"
     },
-    "AWS::AccessAnalyzer::Analyzer.AnalyzerName": {
-      "verdict": "handlerNamed",
-      "detail": "PNJgJGEnRUOxdjPpltv1GrMQb-dlwlOxbe4iRT",
-      "region": "ap-southeast-2"
-    },
     "AWS::AgentRegistry::RegistryRecord.DisplayName": {
       "verdict": "notGenerated",
       "detail": "reference to another resource or optional label with no service-generated default"
@@ -754,14 +749,6 @@
     "AWS::CustomerProfiles::RecommenderFilter.RecommenderSchemaName": {
       "verdict": "notGenerated",
       "detail": "schema reference"
-    },
-    "AWS::DMS::DataMigration.DataMigrationIdentifier": {
-      "verdict": "unmeasured",
-      "detail": "needs migration project + instance profile (dms-vpc-role absent), serverless DMS cost"
-    },
-    "AWS::DMS::DataMigration.DataMigrationName": {
-      "verdict": "unmeasured",
-      "detail": "needs migration project + instance profile (dms-vpc-role absent), serverless DMS cost"
     },
     "AWS::DMS::DataProvider.DataProviderIdentifier": {
       "verdict": "createdUnnamed",
@@ -2307,54 +2294,6 @@
       "verdict": "unmeasured",
       "detail": "Creating a backup requires an Oracle Database@AWS subscription and an existing autonomous database (#8286)."
     },
-    "AWS::ODB::CloudAutonomousVmCluster.CloudExadataInfrastructureId": {
-      "verdict": "notGenerated",
-      "detail": "reference / user-supplied domain, not generated"
-    },
-    "AWS::ODB::CloudAutonomousVmCluster.DisplayName": {
-      "verdict": "unmeasured",
-      "detail": "Oracle Database@AWS onboarding + Exadata cost"
-    },
-    "AWS::ODB::CloudAutonomousVmCluster.OdbNetworkId": {
-      "verdict": "notGenerated",
-      "detail": "reference / user-supplied domain, not generated"
-    },
-    "AWS::ODB::CloudExadataInfrastructure.AvailabilityZoneId": {
-      "verdict": "notGenerated",
-      "detail": "reference / user-supplied domain, not generated"
-    },
-    "AWS::ODB::CloudExadataInfrastructure.DisplayName": {
-      "verdict": "unmeasured",
-      "detail": "Oracle Database@AWS onboarding + Exadata cost"
-    },
-    "AWS::ODB::CloudVmCluster.CloudExadataInfrastructureId": {
-      "verdict": "notGenerated",
-      "detail": "reference / user-supplied domain, not generated"
-    },
-    "AWS::ODB::CloudVmCluster.ClusterName": {
-      "verdict": "unmeasured",
-      "detail": "Oracle Database@AWS onboarding + Exadata cost"
-    },
-    "AWS::ODB::CloudVmCluster.DisplayName": {
-      "verdict": "unmeasured",
-      "detail": "Oracle Database@AWS onboarding + Exadata cost"
-    },
-    "AWS::ODB::CloudVmCluster.OdbNetworkId": {
-      "verdict": "notGenerated",
-      "detail": "reference / user-supplied domain, not generated"
-    },
-    "AWS::ODB::OdbNetwork.AvailabilityZoneId": {
-      "verdict": "notGenerated",
-      "detail": "reference / user-supplied domain, not generated"
-    },
-    "AWS::ODB::OdbNetwork.CustomDomainName": {
-      "verdict": "notGenerated",
-      "detail": "reference / user-supplied domain, not generated"
-    },
-    "AWS::ODB::OdbNetwork.DisplayName": {
-      "verdict": "unmeasured",
-      "detail": "Oracle Database@AWS onboarding + Exadata cost"
-    },
     "AWS::ODB::OdbPeeringConnection.DisplayName": {
       "verdict": "unmeasured",
       "detail": "Oracle Database@AWS onboarding + Exadata cost"
@@ -2413,26 +2352,6 @@
     "AWS::PCAConnectorSCEP::Connector.VpcEndpointId": {
       "verdict": "notGenerated",
       "detail": "reference to existing VPC endpoint"
-    },
-    "AWS::PCS::Cluster.Name": {
-      "verdict": "unmeasured",
-      "detail": "cluster creation >20 min and costly"
-    },
-    "AWS::PCS::ComputeNodeGroup.AmiId": {
-      "verdict": "notGenerated",
-      "detail": "reference to AMI"
-    },
-    "AWS::PCS::ComputeNodeGroup.Name": {
-      "verdict": "unmeasured",
-      "detail": "requires PCS cluster (blocked)"
-    },
-    "AWS::PCS::ComputeNodeGroup.SshKeyName": {
-      "verdict": "notGenerated",
-      "detail": "reference to existing key pair"
-    },
-    "AWS::PCS::Queue.Name": {
-      "verdict": "unmeasured",
-      "detail": "requires PCS cluster (blocked)"
     },
     "AWS::Panorama::ApplicationInstance.Name": {
       "verdict": "unmeasured",
@@ -2698,14 +2617,6 @@
       "verdict": "notGenerated",
       "detail": "reference to existing DB cluster"
     },
-    "AWS::RDS::Integration.IntegrationName": {
-      "verdict": "unmeasured",
-      "detail": "needs Aurora/RDS source plus Redshift target (cost, >20 min)"
-    },
-    "AWS::RDS::Integration.KMSKeyId": {
-      "verdict": "notGenerated",
-      "detail": "reference to existing KMS key"
-    },
     "AWS::RDS::OptionGroup.OptionGroupName": {
       "verdict": "handlerNamed",
       "detail": "rds-... (measured by go-to-k/cdkd#8086)",
@@ -2727,14 +2638,6 @@
     "AWS::Redshift::ClusterSecurityGroupIngress.EC2SecurityGroupOwnerId": {
       "verdict": "notGenerated",
       "detail": "reference to account id"
-    },
-    "AWS::Redshift::Integration.IntegrationName": {
-      "verdict": "unmeasured",
-      "detail": "needs Aurora/RDS source plus Redshift target cluster (slow, costly)"
-    },
-    "AWS::Redshift::Integration.KMSKeyId": {
-      "verdict": "notGenerated",
-      "detail": "reference to KMS key"
     },
     "AWS::Redshift::SnapshotCopyGrant.KmsKeyId": {
       "verdict": "notGenerated",

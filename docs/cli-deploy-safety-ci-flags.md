@@ -62,6 +62,7 @@ name:
 | Not a property of the type's schema (`PrimaryNetworkInterfaceId` on an instance) | Any value | The deploy fails, as CloudFormation fails it |
 | Defined by CloudFormation for the type, on a resource cdkd's SDK provider created, and not the resource's own identifier or ARN | Any value | The deploy fails |
 | A writable property the type does not list as an attribute (an instance's `ImageId`), on a resource cdkd's SDK provider created, when neither the record nor a read of the resource holds a value for it | Any value | The deploy fails |
+| A property of the type's schema other than the resource's own identifier, on a resource Cloud Control provisioned, when the record does not hold it and the read of the resource failed or its value had to be withheld | Any value | The deploy fails |
 | Anything else | Any value | A warning; the deploy continues |
 
 A failure names the resource and the attribute. The
@@ -74,8 +75,10 @@ ID was the wrong value for almost every such attribute. The few whose value
 really is the physical ID are still served: the resource's own identifier
 (such as a secret's `Id`), its own ARN when the physical ID is that ARN, and a
 few measured ones such as an EFS mount target's `Id`. A resource provisioned
-through Cloud Control keeps the warning, since cdkd records every attribute
-Cloud Control reports. The [SDK attribute coverage matrix](_generated/sdk-attr-coverage.md)
+through Cloud Control keeps the warning when cdkd read the resource and Cloud
+Control reports no such attribute. When that read failed, for example on
+throttling that outlasted cdkd's retries, the deploy fails instead: nothing
+shows what the value is. The [SDK attribute coverage matrix](_generated/sdk-attr-coverage.md)
 lists most of the attributes cdkd cannot answer yet.
 
 A name the type's schema does not declare fails on either route: a

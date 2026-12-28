@@ -277,7 +277,8 @@ export class DeployEngine {
    * baseline. A record is healed only while it is still the one this deploy
    * LOADED (same physical id, same `attributes` object): once a provider has
    * (re)written it this run, a missing attribute is the provider's answer, not
-   * staleness, and re-reading would cost an AWS call to learn nothing. See
+   * staleness, and re-reading would cost an AWS call to learn nothing. A Cloud
+   * Control record is the exception: its attributes come from a read that can fail. See
    * {@link AttributeHealer.isEligible}. Held by {@link attributeHealer}, so
    * the two cannot disagree; set through {@link rebaseline}.
    * @internal

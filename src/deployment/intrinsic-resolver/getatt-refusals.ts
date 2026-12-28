@@ -10,6 +10,8 @@ import type { ResourceState } from '../../types/state.js';
 import { StaleAttributeMissSignal } from '../stale-attribute-heal.js';
 import { noteAttributeSecrecy } from './getatt/secrecy.js';
 import { getPropertyCoverage } from '../../provisioning/property-coverage.js';
+import { PRIMARY_IDENTIFIER_SNAPSHOT } from '../../provisioning/primary-identifier-snapshot.generated.js';
+import { TOP_LEVEL_PROPERTIES } from '../../provisioning/top-level-required.generated.js';
 import { isUnexposedRecordedIdentity } from '../unexposed-identity-attribute.js';
 import {
   isAttributeOutsideSchema,
@@ -166,6 +168,11 @@ export const CFN_REJECTED_GETATT_ATTRIBUTES: ReadonlySet<string> = new Set([
   'AWS::CloudFormation::Stack.StackStatus',
 ]);
 
+function isCcIdentifier(resourceType: string, attribute: string): boolean {
+  const fields = PRIMARY_IDENTIFIER_SNAPSHOT.get(resourceType);
+  return fields?.length === 1 && fields[0] === `/properties/${attribute}`;
+}
+
 /**
  * Each equals `Ref` on real CloudFormation. An attribute CloudFormation rejects belongs in the
  * refusal set even if it matches `Ref` in cdkd.
@@ -238,6 +245,23 @@ export function guardedPhysicalIdFallback(
       )
     );
   }
+  const topAttribute = attributeName.split('.')[0] ?? attributeName;
+  // `Object.hasOwn`: `logicalId` is template text (`constructor`, `__proto__`).
+  const resources = context?.resources;
+  const record =
+    resources !== undefined && Object.hasOwn(resources, logicalId)
+      ? resources[logicalId]
+      : undefined;
+  // A read that answered without the attribute only warns below: the schema lists attributes some
+  // reads never return. One that failed or withheld it proves nothing about the physical id. The
+  // declared value is no answer either: it may be a secret, or spelled differently by AWS.
+  const readWithheld =
+    healOutcome?.kind === 'read' && healWithheld(resolver, healOutcome, attributeName);
+  const ccReadUnanswered =
+    record?.provisionedBy === 'cc-api' &&
+    (recordMayBeStale || readWithheld) &&
+    TOP_LEVEL_PROPERTIES.get(resourceType)?.includes(topAttribute) === true &&
+    !isCcIdentifier(resourceType, attributeName);
   if (resolver.strictGetAtt) {
     throw markNonRetryable(
       new IntrinsicResolutionRefusalError(
@@ -246,7 +270,7 @@ export function guardedPhysicalIdFallback(
             ? `the state record holds no value for it, and --strict-getatt `
             : `attributes are not enriched for this resource type, and --strict-getatt `) +
           `rejects the physical ID fallback ${quotedRender(logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' }), '"')} (which may not be the value ` +
-          `CloudFormation would return). Drop --strict-getatt to fall back with a warning. ` +
+          `CloudFormation would return). ${ccReadUnanswered || isAttributeOutsideSchema(resourceType, attributeName) ? '' : 'Drop --strict-getatt to fall back with a warning. '}` +
           (recordMayBeStale
             ? staleRecordRemedy(resolver, healOutcome, context)
             : unenrichedRemedy(resolver, resourceType, attributeName, healOutcome, context))
@@ -264,13 +288,6 @@ export function guardedPhysicalIdFallback(
       )
     );
   }
-  const topAttribute = attributeName.split('.')[0] ?? attributeName;
-  // `Object.hasOwn`: `logicalId` is template text (`constructor`, `__proto__`).
-  const resources = context?.resources;
-  const record =
-    resources !== undefined && Object.hasOwn(resources, logicalId)
-      ? resources[logicalId]
-      : undefined;
   const coverage = getPropertyCoverage(resourceType);
   if (
     record?.provisionedBy !== 'cc-api' &&
@@ -294,6 +311,17 @@ export function guardedPhysicalIdFallback(
           (recordMayBeStale
             ? staleRecordRemedy(resolver, healOutcome, context)
             : unenrichedRemedy(resolver, resourceType, attributeName, healOutcome, context))
+      )
+    );
+  }
+  if (ccReadUnanswered) {
+    throw markNonRetryable(
+      new IntrinsicResolutionRefusalError(
+        `Cannot resolve Fn::GetAtt [${displayMasked(resolver, logicalId, context)}, ${displayMasked(resolver, attributeName, context)}] for ${loggedType}: ` +
+          `the state record holds no value for it, and its physical ID ` +
+          `${quotedRender(logOperand(resolver, displayPhysicalId(resourceType, physicalId), context, { render: 'plain' }), '"')} is not the value CloudFormation returns, ` +
+          `so serving it would silently produce a wrong value. ` +
+          staleRecordRemedy(resolver, healOutcome, context)
       )
     );
   }
