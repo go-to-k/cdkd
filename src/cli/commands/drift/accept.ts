@@ -477,7 +477,10 @@ export async function runAccept(
         listAcceptedRemovals(acceptedRecord, existing.observedProperties);
         listAcceptedDeclaredRemovals(
           acceptedRecord,
-          existing.observedProperties ?? existing.properties
+          existing.observedProperties ?? existing.properties,
+          new Set(
+            recordedChanges.filter(isSaved).map((c) => String(segmentsOf(changeAddress(c))[0]))
+          )
         );
         stampAcceptedLateReadPaths(
           acceptedRecord,

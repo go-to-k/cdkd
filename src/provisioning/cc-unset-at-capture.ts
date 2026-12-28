@@ -116,10 +116,10 @@ function holdsDeclaredValue(
   live: unknown
 ): boolean {
   const text = JSON.stringify(declared) ?? '';
-  if (/\{\{resolve:|\*\*\*|"(Fn::[A-Za-z]+|Ref)":/.test(text)) return true;
+  if (/\{\{resolve:|"\*\*\*"|"(Fn::[A-Za-z]+|Ref)":/.test(text)) return true;
   const scalar = (value: unknown): boolean =>
     ['string', 'number', 'boolean'].includes(typeof value);
-  if (scalar(declared) && scalar(live)) return String(declared) === String(live);
+  if (scalar(declared) && scalar(live) && String(declared) === String(live)) return true;
   return (
     calculateResourceDrift({ [key]: declared }, { [key]: live }, { resourceType }).length === 0
   );
@@ -143,12 +143,14 @@ export function acceptedRemovalsOf(
 /** After `drift --accept` wrote the baseline: the declared keys it removed join the list. */
 export function listAcceptedDeclaredRemovals(
   record: Pick<ResourceState, 'observedProperties' | 'properties' | 'acceptedRemovedKeys'>,
-  previousBaseline: Readonly<Record<string, unknown>> | undefined
+  previousBaseline: Readonly<Record<string, unknown>> | undefined,
+  acceptedKeys: ReadonlySet<string>
 ): void {
   const now = record.observedProperties;
   if (now === undefined) return;
   const removed = Object.keys(previousBaseline ?? {}).filter(
     (key) =>
+      acceptedKeys.has(key) &&
       hasOwnKey(record.properties ?? {}, key) &&
       previousBaseline![key] !== undefined &&
       (!hasOwnKey(now, key) || ownValue(now as Record<string, unknown>, key) === undefined)

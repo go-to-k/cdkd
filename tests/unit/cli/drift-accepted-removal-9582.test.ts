@@ -33,7 +33,7 @@ function accepted(): ResourceState {
   stampCcUnsetKeysAtCapture(record);
   const previous = record.observedProperties!;
   record.observedProperties = { TopicName: 't' };
-  listAcceptedDeclaredRemovals(record, previous);
+  listAcceptedDeclaredRemovals(record, previous, new Set(['DisplayName']));
   return record;
 }
 
@@ -64,8 +64,19 @@ describe('a declared property set again after drift --accept took its removal (#
       TopicName: 't',
       DisplayName: 'declared',
       KmsMasterKeyId: 'alias/aws/sns',
-    });
+    }, new Set(['DisplayName', 'KmsMasterKeyId']));
     expect(record.acceptedRemovedKeys).toEqual(['DisplayName']);
+  });
+
+  it('records only a removal --accept took', () => {
+    const record: ResourceState = {
+      physicalId: 'p',
+      resourceType: TYPE,
+      properties: DECLARED,
+      observedProperties: { TopicName: 't' },
+    };
+    listAcceptedDeclaredRemovals(record, { TopicName: 't', DisplayName: 'declared' }, new Set());
+    expect(record.acceptedRemovedKeys).toBeUndefined();
   });
 
   it('records a removal --accept wrote as an own undefined', () => {
@@ -75,7 +86,7 @@ describe('a declared property set again after drift --accept took its removal (#
       properties: DECLARED,
       observedProperties: { TopicName: 't', DisplayName: undefined },
     };
-    listAcceptedDeclaredRemovals(record, { TopicName: 't', DisplayName: 'declared' });
+    listAcceptedDeclaredRemovals(record, { TopicName: 't', DisplayName: 'declared' }, new Set(['DisplayName']));
     expect(record.acceptedRemovedKeys).toEqual(['DisplayName']);
   });
 
@@ -97,13 +108,32 @@ describe('a declared property set again after drift --accept took its removal (#
     const tagged = accepted();
     tagged.properties = { ...DECLARED, DisplayName: '{{resolve:ssm:/p}}' };
     expect(await reportedPaths(tagged, { TopicName: 't', DisplayName: 'x' })).toEqual([]);
+    const masked = accepted();
+    masked.properties = { ...DECLARED, DisplayName: '***' };
+    expect(await reportedPaths(masked, { TopicName: 't', DisplayName: 'x' })).toEqual([]);
+    const decorated = accepted();
+    decorated.properties = { ...DECLARED, DisplayName: '*** banner ***' };
+    expect(await reportedPaths(decorated, { TopicName: 't', DisplayName: 'x' })).toEqual(['DisplayName']);
+  });
+
+  it('does not report a value AWS spells its own way', async () => {
+    const type = 'AWS::Batch::ComputeEnvironment';
+    const record: ResourceState = {
+      physicalId: 'ce',
+      resourceType: type,
+      properties: { Type: 'MANAGED', State: 'ENABLED' },
+      observedProperties: { Type: 'MANAGED' },
+      acceptedRemovedKeys: ['State'],
+    };
+    expect(unsetKeysForRead(type, record, { Type: 'MANAGED', State: 'enabled' }, { ccRead: true })).toEqual([]);
+    expect(unsetKeysForRead(type, record, { Type: 'MANAGED', State: 'DISABLED' }, { ccRead: true })).toEqual(['State']);
   });
 
   it('forgets the removal once the baseline holds the key again', async () => {
     const record = accepted();
     const previous = record.observedProperties!;
     record.observedProperties = { TopicName: 't', DisplayName: 'set-again' };
-    listAcceptedDeclaredRemovals(record, previous);
+    listAcceptedDeclaredRemovals(record, previous, new Set(['DisplayName']));
     expect(record.acceptedRemovedKeys).toBeUndefined();
   });
 
