@@ -94,7 +94,7 @@ echo "    OK: consumer parameter gone (was never created)"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 echo "    OK: state gone"
 
-echo "==> Deploy --strict-getatt on the warn-shape attribute (EXPECTED to fail)"
+echo "==> Deploy --strict-getatt on an attribute the schema lacks (EXPECTED to fail)"
 STRICT_RC=0
 STRICT_OUT="$(GUARD_PHASE=warn node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --strict-getatt --yes 2>&1)" || STRICT_RC=$?
 printf '%s\n' "${STRICT_OUT}"
@@ -119,25 +119,21 @@ if [ "${STRICT_DESTROY_RC}" -ne 0 ]; then
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1 || true
 fi
 
-echo "==> Deploy default mode on the warn-shape attribute (EXPECTED to succeed)"
+echo "==> Deploy default mode on an attribute the schema lacks (EXPECTED to fail, as in CloudFormation)"
 WARN_RC=0
 WARN_OUT="$(GUARD_PHASE=warn node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || WARN_RC=$?
 printf '%s\n' "${WARN_OUT}"
-if [ "${WARN_RC}" -ne 0 ]; then
-  echo "FAIL: default-mode deploy of the warn-shape attribute exited ${WARN_RC} (expected success)" >&2
+if [ "${WARN_RC}" -eq 0 ]; then
+  echo "FAIL: default-mode deploy of an attribute the schema lacks exited 0" >&2
   exit 1
 fi
-for needle in 'Unknown attribute BogusName' 'fell back to the physical ID' '--strict-getatt'; do
+for needle in 'Cannot resolve Fn::GetAtt' 'declares no property BogusName'; do
   if ! grep -qF -- "${needle}" <<<"${WARN_OUT}"; then
     echo "FAIL: default-mode deploy output lacks fragment: ${needle}" >&2
     exit 1
   fi
 done
-if ! grep -qE '[1-9][0-9]* attribute resolution\(s\) fell back to the physical ID' <<<"${WARN_OUT}"; then
-  echo "FAIL: deploy-summary fallback line missing its non-zero count" >&2
-  exit 1
-fi
-echo "    OK: default deploy succeeded with the warn + deploy-summary fallback line"
+echo "    OK: default deploy refused the attribute (rc=${WARN_RC})"
 
 echo "==> Destroy (phase 3)"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
@@ -297,4 +293,4 @@ assert_gone "state remains after the arn-resolves destroy" aws s3api head-object
 echo "    OK: phase 5-6 resources + state gone"
 
 echo ""
-echo "[verify] PASS — getatt-fallback-guard: ARN-shape hard-fail, --strict-getatt promotion, default-mode summary line, strict-output state persistence, and the issue-1824 positive Arn resolution (flat + hierarchical, create + update) all verified, cleanup clean"
+echo "[verify] PASS — getatt-fallback-guard: ARN-shape hard-fail, --strict-getatt promotion, default-mode refusal of an attribute the schema lacks, strict-output state persistence, and the issue-1824 positive Arn resolution (flat + hierarchical, create + update) all verified, cleanup clean"
