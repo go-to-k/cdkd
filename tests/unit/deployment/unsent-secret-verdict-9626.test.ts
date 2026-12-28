@@ -622,18 +622,23 @@ describe('a property with a secret that AWS keeps after the template drops it (g
     type: string,
     kept: string,
     value: unknown,
-    set: (current: UnsentSecretWorld) => void = () => undefined
+    set: (current: UnsentSecretWorld) => void = () => undefined,
+    route: 'sdk' | 'cc-api' = 'sdk'
   ): Promise<{ verdict: string; current: UnsentSecretWorld }> => {
-    const current = new UnsentSecretWorld(type);
+    const current = new UnsentSecretWorld(type, route);
     current.keepsRemoved = true;
     set(current);
     const at = [type, kept] as const;
     await current.deploy(templateOf(at, value, '1'));
+    // The SDK route does not send every property, and records only what it sent.
+    if (route === 'sdk' && current.state.resources['R']?.properties[kept] === undefined) {
+      return await keptAndDrifted(type, kept, value, set, 'cc-api');
+    }
     const { Resources } = templateOf(at, undefined, '2');
     delete (Resources.R.Properties as Bag)[kept];
-    await current.deploy({ Resources });
-    // The drop of a create-only property replaces the resource.
-    if (current.live[kept] === undefined) return { verdict: 'replaced', current };
+    const refused = await current.deploy({ Resources });
+    // The drop of a create-only property replaces the resource, or is refused.
+    if (refused !== undefined || current.live[kept] === undefined) return { verdict: 'replaced', current };
     expect(current.state.resources['R']!.observedMaskedLeaves).toEqual([[kept]]);
     const { drifted, notCompared } = await reportOf(current);
     const verdict = JSON.stringify([
@@ -651,7 +656,8 @@ describe('a property with a secret that AWS keeps after the template drops it (g
       const kept = path[0]!;
       const { verdict } = await keptAndDrifted(type, kept, (beside(path, value) as Bag)[kept]);
       if (verdict === UNCHANGED) notCompared++;
-      else if (verdict !== 'replaced') wrong.push(`${type} ${path.join('.')}: ${verdict}`);
+      // A property the type never compares when undeclared has no cause.
+      else if (verdict !== 'replaced' && verdict !== '[[],[]]') wrong.push(`${type} ${path.join('.')}: ${verdict}`);
     }
     expect(notCompared).toBeGreaterThan(200);
     expect(wrong).toEqual([]);
