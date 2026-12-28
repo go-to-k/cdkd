@@ -4640,6 +4640,11 @@
       "scenarios": []
     },
     {
+      "name": "vpc-ipv6-block-reader",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "vpc-lambda",
       "annotated": true,
       "scenarios": [
@@ -6080,6 +6085,7 @@
     "update-deleted-outside",
     "validate-command",
     "verified-access-endpoint-policy",
+    "vpc-ipv6-block-reader",
     "vpclattice-default-name",
     "vpclattice-rule-update",
     "vpclattice-vpc-association-sg",
