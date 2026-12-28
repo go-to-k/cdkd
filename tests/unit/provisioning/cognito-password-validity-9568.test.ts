@@ -43,9 +43,15 @@ function update(input: UpdateUserPoolCommandInput): void {
   } else if (current !== undefined) {
     pool.mode = 'current';
   }
+  const policy = input.Policies?.PasswordPolicy;
+  if (policy && policy.MinimumLength === undefined) {
+    throw Object.assign(new Error("Value '0' at 'policies.passwordPolicy.minimumLength'"), {
+      name: 'InvalidParameterException',
+    });
+  }
   pool.days = deprecated ?? current ?? 7;
   pool.adminOnly = input.AdminCreateUserConfig?.AllowAdminCreateUserOnly ?? false;
-  pool.minimum = input.Policies?.PasswordPolicy?.MinimumLength ?? 8;
+  pool.minimum = policy?.MinimumLength ?? pool.minimum;
 }
 
 const read = () => ({
@@ -127,13 +133,13 @@ describe('reverting the temporary password validity of a user pool (#9568)', () 
   }
 
   it('rolls a pool back from the current member to a template with only the deprecated one', async () => {
-    Object.assign(pool, { mode: 'current', days: 10, minimum: 8, adminOnly: false });
-    const from = { Policies: { PasswordPolicy: { TemporaryPasswordValidityDays: 10 } } };
+    Object.assign(pool, { mode: 'current', days: 10, minimum: 12, adminOnly: false });
+    const from = { Policies: { PasswordPolicy: { MinimumLength: 12, TemporaryPasswordValidityDays: 10 } } };
     const to = { AdminCreateUserConfig: { UnusedAccountValidityDays: 3 } };
     await new CognitoUserPoolProvider().update('Pool', 'us-east-1_a', 'AWS::Cognito::UserPool', to, from, {
       replayingState: true,
     });
-    expect(pool.days).toBe(3);
+    expect(pool).toMatchObject({ days: 3, minimum: 12 });
   });
 
   for (const tagsFirst of [true, false]) {

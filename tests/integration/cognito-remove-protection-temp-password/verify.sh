@@ -25,6 +25,7 @@ assert_gone() { # usage: assert_gone "<leak description>" aws <service> <read-ve
 cd "$(dirname "$0")"
 
 STACK="CdkdCognitoRemoveProtectionTempPasswordExample"
+ROLLBACK_STACK="${STACK}Rollback"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 POOL_NAME="${STACK}-pool"
@@ -81,6 +82,13 @@ cleanup() {
     aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1
     aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/${REGION}/lock.json" >/dev/null 2>&1
   fi
+  local rid
+  rid="$(aws cognito-idp list-user-pools --max-results 60 --region "${REGION}" \
+    --query "UserPools[?Name=='${ROLLBACK_STACK}-pool'].Id | [0]" --output text 2>/dev/null)"
+  [ -n "${rid}" ] && [ "${rid}" != "None" ] \
+    && aws cognito-idp delete-user-pool --region "${REGION}" --user-pool-id "${rid}" >/dev/null 2>&1
+  [ -f "${LOCAL_DIST}" ] && node "${LOCAL_DIST}" state destroy "${ROLLBACK_STACK}" --state-bucket "${STATE_BUCKET:-}" \
+    --region "${REGION}" --yes >/dev/null 2>&1
   set -eu
 }
 trap cleanup EXIT
@@ -137,6 +145,33 @@ check_settings "after drift --revert"
 expect_field "after drift --revert" 'Policies.PasswordPolicy.MinimumLength' '12'
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 echo "    OK: --revert restored the validity and the password length, and drift reads clean"
+
+echo "==> Phase 1c: a failed deploy rolls a pool back to a template with only UnusedAccountValidityDays (#9568)"
+node "${LOCAL_DIST}" deploy "${ROLLBACK_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
+RID="$(aws cognito-idp list-user-pools --max-results 60 --region "${REGION}" \
+  --query "UserPools[?Name=='${ROLLBACK_STACK}-pool'].Id | [0]" --output text)"
+[ "$(pool_field "${RID}" AdminCreateUserConfig.UnusedAccountValidityDays)" = "3" ] \
+  || { echo "FAIL: precondition -- the rollback pool does not start at 3 days" >&2; exit 1; }
+ROLLBACK_LOG="$(mktemp)"
+if CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${ROLLBACK_STACK}" --state-bucket "${STATE_BUCKET}" \
+    --region "${REGION}" --yes --verbose >"${ROLLBACK_LOG}" 2>&1; then
+  echo "FAIL: the deploy meant to fail succeeded" >&2
+  exit 1
+fi
+RDAYS="$(pool_field "${RID}" Policies.PasswordPolicy.TemporaryPasswordValidityDays)"
+RLEN="$(pool_field "${RID}" Policies.PasswordPolicy.MinimumLength)"
+if [ "${RDAYS}" != "3" ] || [ "${RLEN}" != "12" ]; then
+  echo "FAIL: after the rollback the pool has validity ${RDAYS} (expected 3) and length ${RLEN} (expected 12, kept)" >&2
+  tail -40 "${ROLLBACK_LOG}" >&2
+  exit 1
+fi
+rm -f "${ROLLBACK_LOG}"
+node "${LOCAL_DIST}" destroy "${ROLLBACK_STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
+assert_gone "user pool ${RID} still exists after destroy" \
+  aws cognito-idp describe-user-pool --region "${REGION}" --user-pool-id "${RID}"
+assert_gone "rollback stack state remains" aws s3api head-object --bucket "${STATE_BUCKET}" \
+  --key "cdkd/${ROLLBACK_STACK}/${REGION}/state.json"
+echo "    OK: the rollback put the validity back and kept the password policy"
 
 echo "==> Phase 2: destroy --remove-protection with an out-of-band domain (delete refused terminally)"
 # Random rather than account-derived: the domain is publicly resolvable while it exists.

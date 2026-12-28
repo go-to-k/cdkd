@@ -41,6 +41,7 @@ import {
   type LambdaConfigType,
   type VerifiedAttributeType,
   type UserPoolMfaType,
+  type UserPoolType,
   type AdminCreateUserConfigType,
   type AccountRecoverySettingType,
   type DeletionProtectionType,
@@ -493,9 +494,16 @@ async function sendUserPoolUpdate(
   params: UpdateUserPoolCommandInput,
   replacedByRevert?: Record<string, unknown>
 ): Promise<void> {
+  const readLive = async (): Promise<UserPoolType> => {
+    const command = new DescribeUserPoolCommand({ UserPoolId: params.UserPoolId });
+    return (await this.getClient().send(command)).UserPool ?? {};
+  };
   if (replacedByRevert) {
-    await sendWithOnePasswordValidity(params, replacedByRevert, (one) =>
-      sendUserPoolUpdate.call(this, one)
+    await sendWithOnePasswordValidity(
+      params,
+      replacedByRevert,
+      (one) => sendUserPoolUpdate.call(this, one),
+      async () => (await readLive()).Policies
     );
     return;
   }
@@ -506,12 +514,7 @@ async function sendUserPoolUpdate(
         new UpdateUserPoolCommand(system.length === 0 ? params : { ...params, UserPoolTags })
       );
     },
-    async () => {
-      const { UserPool: live } = await this.getClient().send(
-        new DescribeUserPoolCommand({ UserPoolId: params.UserPoolId })
-      );
-      return Object.entries(live?.UserPoolTags ?? {});
-    }
+    async () => Object.entries((await readLive()).UserPoolTags ?? {})
   );
 }
 

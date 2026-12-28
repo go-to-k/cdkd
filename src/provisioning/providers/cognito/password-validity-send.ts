@@ -1,4 +1,7 @@
-import type { UpdateUserPoolCommandInput } from '@aws-sdk/client-cognito-identity-provider';
+import type {
+  UpdateUserPoolCommandInput,
+  UserPoolPolicyType,
+} from '@aws-sdk/client-cognito-identity-provider';
 import { isUnusedAccountValidityRefusal } from './shared.js';
 
 type Bag = Record<string, unknown>;
@@ -11,7 +14,8 @@ type Bag = Record<string, unknown>;
 export async function sendWithOnePasswordValidity(
   params: UpdateUserPoolCommandInput,
   live: Bag,
-  send: (params: UpdateUserPoolCommandInput) => Promise<void>
+  send: (params: UpdateUserPoolCommandInput) => Promise<void>,
+  readPolicies: () => Promise<UserPoolPolicyType | undefined>
 ): Promise<void> {
   const current = params.Policies?.PasswordPolicy?.TemporaryPasswordValidityDays;
   const deprecated = params.AdminCreateUserConfig?.UnusedAccountValidityDays;
@@ -21,7 +25,13 @@ export async function sendWithOnePasswordValidity(
   } catch (error) {
     if (deprecated === undefined || !isUnusedAccountValidityRefusal(error)) throw error;
   }
-  if (current === undefined) return send(withValidity(params, deprecated, undefined));
+  if (current === undefined) {
+    // AWS keeps an omitted password policy, but refuses one that holds the validity alone.
+    if (params.Policies?.PasswordPolicy) return send(withValidity(params, deprecated, undefined));
+    const held = await readPolicies();
+    const Policies = { ...held, ...params.Policies, PasswordPolicy: held?.PasswordPolicy };
+    return send(withValidity({ ...params, Policies }, deprecated, undefined));
+  }
   const days = current === liveValidityOf(live) ? deprecated : current;
   try {
     await send(withValidity(params, undefined, days));
