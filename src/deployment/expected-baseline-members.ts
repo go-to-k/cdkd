@@ -23,6 +23,11 @@ function plainMember(bag: Bag, member: string): boolean {
   return recordedSecrecyOf({ properties: bag }, { field: 'properties', key: member }) === 'clear';
 }
 
+function sameMembers(a: Bag, b: Bag): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => hasOwnKey(b, key));
+}
+
 /** The plain object at `segments` in `bag`, through plain objects only. */
 function containerAt(bag: Bag, segments: readonly string[]): Bag | undefined {
   let node: unknown = bag;
@@ -120,7 +125,8 @@ export function seedPlainMembers(
       skipped++;
       continue;
     }
-    if (!hasOwnKey(from, member) && !hasOwnKey(live, member)) {
+    // A member set that changed may hide a secret moved onto another member: keep the read there.
+    if (!sameMembers(from, live)) {
       skipped++;
       continue;
     }
@@ -136,8 +142,7 @@ export function seedPlainMembers(
       skipped++;
       continue;
     }
-    if (hasOwnKey(from, member)) held[member] = from[member];
-    else delete held[member];
+    held[member] = from[member];
     wrote = true;
   }
   return { wrote, skipped };

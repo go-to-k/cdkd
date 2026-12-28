@@ -450,7 +450,7 @@ describe('A: the deploy-start refresh of a record with no baseline', () => {
 
   it.each([
     ['AWS lacks', { MODE: 'dev' }, { MODE: 'prod' }],
-    ['AWS holds', { MODE: 'dev', OLD: '***' }, { MODE: 'prod', OLD: '***' }],
+    ['AWS holds', { MODE: 'dev', OLD: '***' }, { MODE: 'dev', OLD: '***' }],
   ])('compares the siblings of a removed secret member %s', async (_n, Variables, want) => {
     const out = await baselineHoldingExpected({
       logicalId: ID,

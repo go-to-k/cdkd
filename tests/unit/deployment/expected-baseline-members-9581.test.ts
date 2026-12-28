@@ -42,12 +42,17 @@ describe('plain members beside a secret keep the recorded value (#9581)', () => 
     expect(baseline).toEqual(env({ DB_PASSWORD: PLAINTEXT, LOG_LEVEL: 'info' }));
   });
 
-  it('with an earlier baseline, from it, and a member added in AWS is left out', async () => {
+  it('with an earlier baseline, from it', async () => {
+    const kept = await baselineOf(record(DECLARED, { observedProperties: DECLARED }), READ);
+    expect(kept).toEqual(env({ DB_PASSWORD: PLAINTEXT, LOG_LEVEL: 'info' }));
+  });
+
+  it('keeps the read whole where AWS added or dropped a member, which may hide a moved secret', async () => {
     const baseline = await baselineOf(record(DECLARED, { observedProperties: DECLARED }), {
       ...READ,
       Environment: { Variables: { DB_PASSWORD: PLAINTEXT, LOG_LEVEL: 'debug', ADDED: 'x' } },
     });
-    expect(baseline).toEqual(env({ DB_PASSWORD: PLAINTEXT, LOG_LEVEL: 'info' }));
+    expect(baseline).toEqual(env({ DB_PASSWORD: PLAINTEXT, LOG_LEVEL: 'debug', ADDED: 'x' }));
   });
 
   it('takes the read at a member a masked coordinate covers', async () => {
@@ -78,18 +83,19 @@ describe('plain members beside a secret keep the recorded value (#9581)', () => 
   });
 
   it('never seeds a member holding a reference or a mask, even when a change names it', () => {
-    const baseline = structuredClone(READ);
+    const read = env({ DB_PASSWORD: PLAINTEXT, MASKED: 'x', LOG_LEVEL: 'debug' });
+    const baseline = structuredClone(read);
     const source = env({ DB_PASSWORD: REF, MASKED: '***', LOG_LEVEL: 'info' });
     const changes = ['DB_PASSWORD', 'MASKED', 'LOG_LEVEL'].map((m) => ({
       path: `Environment.Variables.${m}`,
       stateValue: undefined,
       awsValue: undefined,
     }));
-    expect(seedPlainMembers(baseline, record(DECLARED), READ, source, 'Environment', changes)).toEqual({
+    expect(seedPlainMembers(baseline, record(DECLARED), read, source, 'Environment', changes)).toEqual({
       wrote: true,
       skipped: 2,
     });
-    expect(baseline).toEqual(env({ DB_PASSWORD: PLAINTEXT, LOG_LEVEL: 'info' }));
+    expect(baseline).toEqual(env({ DB_PASSWORD: PLAINTEXT, MASKED: 'x', LOG_LEVEL: 'info' }));
   });
 
   it('still reports the key unseeded when a change beside the seeded member was skipped', async () => {
