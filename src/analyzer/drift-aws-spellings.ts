@@ -166,8 +166,8 @@ export type TextSpelling =
 
 /**
  * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a `*` covers
- * the members of a map, or pairs the elements of a list by position. `full-version` is a version sent by its leading numbers,
- * `log-group-arn` one sent with its closing `:*`.
+ * the members of a map, or pairs the elements of a list by position. `full-version` is a version
+ * sent by its leading numbers, `log-group-arn` one sent with its closing `:*`.
  */
 export const TEXT_SPELLING_PATHS: Readonly<
   Record<string, readonly { readonly path: readonly string[]; readonly as: TextSpelling }[]>

@@ -160,7 +160,9 @@ stage_mark() { # prints the Build action's STAGE_MARK value
 unshown_keys() { # prints the pipeline record's sentUnshownKeys as JSON
   local s
   s=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" -) || return 1
-  jq -c --arg id "${PIPELINE_ID}" '.resources[$id].sentUnshownKeys // []' <<<"${s}"
+  jq -ec --arg id "${PIPELINE_ID}" \
+    '.resources[$id] | select(.resourceType == "AWS::CodePipeline::Pipeline") | .sentUnshownKeys // []' \
+    <<<"${s}" || { echo "FAIL: no AWS::CodePipeline::Pipeline record ${PIPELINE_ID} in state" >&2; return 1; }
 }
 drift_rc() { # prints the exit code of cdkd drift with the given extra flags
   local rc=0
@@ -197,12 +199,11 @@ fi
 echo "    OK: the update reached AWS and counts as shown"
 
 echo "==> Phase 1c: change the stage out of band, then drift --revert (issue #9549)"
-PIPE_JSON=$(mktemp)
-aws codepipeline get-pipeline --name "${PIPELINE_NAME}" --region "${REGION}" --query pipeline --output json \
-  | jq '.stages[1].actions[0].configuration.EnvironmentVariables |= (fromjson
-      | map(if .name == "STAGE_MARK" then .value = "oob" else . end) | tojson)' >"${PIPE_JSON}"
-aws codepipeline update-pipeline --region "${REGION}" --pipeline "file://${PIPE_JSON}" >/dev/null
-rm -f "${PIPE_JSON}"
+PIPE_JSON=$(aws codepipeline get-pipeline --name "${PIPELINE_NAME}" --region "${REGION}" \
+  --query pipeline --output json)
+PIPE_INPUT=$(jq -c '{pipeline: (.stages[1].actions[0].configuration.EnvironmentVariables |= (fromjson
+  | map(if .name == "STAGE_MARK" then .value = "oob" else . end) | tojson))}' <<<"${PIPE_JSON}")
+aws codepipeline update-pipeline --region "${REGION}" --cli-input-json "${PIPE_INPUT}" >/dev/null
 MARK=$(stage_mark)
 if [ "${MARK}" != "oob" ]; then
   echo "FAIL: the out-of-band change did not land (STAGE_MARK '${MARK}')" >&2
