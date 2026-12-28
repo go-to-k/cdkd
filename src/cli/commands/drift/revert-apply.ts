@@ -490,17 +490,20 @@ async function applyRevertUpdateInScope(args: ApplyRevertUpdateArgs): Promise<vo
       ],
     });
     const cluster = clusterWrittenThrough(outcome, outcome.awsProperties, report.state.resources);
-    if (cluster !== undefined) {
-      const { logicalId, key, written } = cluster;
-      const before = report.outcomes.find((o) => o.logicalId === logicalId);
+    // A cluster that already drifted there, or was not compared, has a row of its own.
+    if (
+      cluster !== undefined &&
+      report.outcomes.some((o) => o.logicalId === cluster.logicalId && o.kind === 'clean')
+    ) {
       tally.reverted.push({
         stackName: report.stackName,
         region: report.region,
-        logicalId,
+        logicalId: cluster.logicalId,
         resourceType: 'AWS::RDS::DBCluster',
-        paths: [key],
-        driftedBefore: before?.kind === 'drifted' ? before.changes.map((c) => c.path) : [],
-        differsFromSent: (live) => (String(live[key]) === String(written) ? [] : [key]),
+        paths: [],
+        driftedBefore: [],
+        differsFromSent: () => [],
+        movedBy: { logicalId: outcome.logicalId, key: cluster.key },
       });
     }
     recordReturnedIdentity(args, updateResult, 'reverted');

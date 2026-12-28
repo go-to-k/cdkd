@@ -22,6 +22,8 @@ export interface RevertedResource {
   /** The sent bag holds resolved secrets: compare it, never print it. */
   differsFromSent: (live: Record<string, unknown>) => readonly string[];
   withheld?: ReadonlyArray<{ path: string; reason: string }>;
+  /** Not reverted itself: the revert of `logicalId` can move this one's `key`. */
+  movedBy?: { logicalId: string; key: string };
 }
 
 /**
@@ -143,7 +145,11 @@ export async function verifyRevertedStack(
     const withheld = r.withheld ?? [];
     if (withheld.length === 0) {
       unverified++;
-      logger.warn(safeMsg`  ? ${row}: reverted, but cdkd could not verify it: ${why}.`);
+      logger.warn(
+        r.movedBy === undefined
+          ? safeMsg`  ? ${row}: reverted, but cdkd could not verify it: ${why}.`
+          : safeMsg`  ? ${row}: cdkd could not check whether the revert of ${r.movedBy.logicalId} changed it: ${why}.`
+      );
       return;
     }
     withheldCount++;
@@ -192,7 +198,8 @@ export async function verifyRevertedStack(
           ? []
           : outcome.changes
               .map((c) => c.path)
-              .filter((p) => !before.some((target) => overlaps(p, target)));
+              .filter((p) => !before.some((target) => overlaps(p, target)))
+              .filter((p) => r.movedBy === undefined || overlaps(p, r.movedBy.key));
       if (introduced.length > 0) {
         introducedPaths.set(
           r,
@@ -252,6 +259,12 @@ export async function verifyRevertedStack(
     );
   }
   for (const [r, paths] of introducedPaths) {
+    if (r.movedBy !== undefined) {
+      logger.warn(
+        safeMsg`  ! ${stackName}/${r.logicalId} (${r.resourceType}): now differs from cdkd state at ${paths.join(', ')}, because AWS sets it from its members and ${r.movedBy.logicalId} was reverted. Give both the same value in the template and deploy.`
+      );
+      continue;
+    }
     logger.warn(
       safeMsg`  ! ${stackName}/${r.logicalId} (${r.resourceType}): reverted, but a re-read now differs from cdkd state at ${paths.join(', ')}, which did not drift before the revert. Unless it was changed outside cdkd meanwhile, the revert sent a value there that AWS stores differently (re-running --revert sends it again); please report it.`
     );

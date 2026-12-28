@@ -94,30 +94,19 @@ export function keysReportedOnCluster(
     .map(([key]) => key);
 }
 
-/** ModifyDBInstance sets this one on the cluster too. */
+/** RDS sets this one on a cluster once all its instances hold it. */
 const WRITTEN_THROUGH_KEY = 'AutoMinorVersionUpgrade';
 
-/** The cluster of the same stack that a revert of the member's `changes` writes as well. */
+/** The cluster of the same stack that a revert of the member's `changes` can move as well. */
 export function clusterWrittenThrough(
-  member: { resourceType: string; changes: readonly { path: string; stateValue: unknown }[] },
+  member: { resourceType: string; changes: readonly { path: string }[] },
   live: Record<string, unknown>,
   ownStackResources: OwnStackResources
-): { logicalId: string; key: string; written: unknown; differs: boolean } | undefined {
+): { logicalId: string; key: string } | undefined {
   if (member.resourceType !== 'AWS::RDS::DBInstance') return undefined;
-  const written = member.changes.find(({ path }) => path === WRITTEN_THROUGH_KEY)?.stateValue;
-  if (written == null) return undefined;
+  if (!member.changes.some(({ path }) => path === WRITTEN_THROUGH_KEY)) return undefined;
   const cluster = ownStackCluster(live, ownStackResources);
-  if (cluster === undefined) return undefined;
-  const { observedProperties, properties } = cluster.record;
-  const recorded =
-    ownValue(observedProperties ?? {}, WRITTEN_THROUGH_KEY) ??
-    ownValue(properties ?? {}, WRITTEN_THROUGH_KEY);
-  return {
-    logicalId: cluster.logicalId,
-    key: WRITTEN_THROUGH_KEY,
-    written,
-    differs: recorded != null && spelled(recorded) !== spelled(written),
-  };
+  return cluster && { logicalId: cluster.logicalId, key: WRITTEN_THROUGH_KEY };
 }
 
 /** A revert's bag is the whole readback, so an unchanged one must be left out of the call. */

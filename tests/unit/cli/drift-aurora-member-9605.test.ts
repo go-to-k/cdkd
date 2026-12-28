@@ -685,18 +685,20 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
     expect(logged.lines.join('\n')).toContain('could not read its DB cluster c-1');
   });
 
+  /** With the waits run through at once. */
+  const revert = async (): Promise<string> => {
+    vi.useFakeTimers();
+    try {
+      const run = runDrift(['--revert', '--yes']);
+      await vi.runAllTimersAsync();
+      await run;
+    } finally {
+      vi.useRealTimers();
+    }
+    return logged.lines.join('\n');
+  };
+
   describe('a value RDS shows some time after it accepted it, still `available`', () => {
-    const revert = async (): Promise<string> => {
-      vi.useFakeTimers();
-      try {
-        const run = runDrift(['--revert', '--yes']);
-        await vi.runAllTimersAsync();
-        await run;
-      } finally {
-        vi.useRealTimers();
-      }
-      return logged.lines.join('\n');
-    };
     const applied = OWN_ROWS.filter((r) => r.member !== 'AutoMinorVersionUpgrade');
 
     it.each(applied.map((r) => [r.member, r] as const))(
@@ -720,6 +722,70 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
       expect(readsLeft).toBeGreaterThan(800);
     });
 
+    describe('the wait in the update itself', () => {
+      const slept = vi.fn(async (): Promise<void> => {});
+      const revertUpdate = async (extra: { desired?: Bag; live?: Bag } = {}): Promise<unknown> => {
+        record();
+        Object.assign(live.instance, { DBInstanceStatus: 'available', PromotionTier: 5, ...extra.live });
+        (registry.provider as unknown as { sleep: () => Promise<void> }).sleep = slept;
+        return (registry.provider as ResourceProvider).update(
+          'Writer',
+          'i-1',
+          'AWS::RDS::DBInstance',
+          { ...MEMBER_DECLARED, PromotionTier: 1, ...extra.desired },
+          { ...MEMBER_DECLARED, PromotionTier: 5, ...extra.live },
+          { desiredFromAwsReadback: true }
+        );
+      };
+      beforeEach(() => {
+        slept.mockReset().mockResolvedValue(undefined);
+      });
+
+      it('does not wait for a drifted key the update never sends', async () => {
+        await revertUpdate({
+          desired: { AvailabilityZone: 'us-east-1a' },
+          live: { AvailabilityZone: 'us-east-1b' },
+        });
+        expect(sent('ModifyDBInstanceCommand')).toEqual([
+          expect.not.objectContaining({ AvailabilityZone: expect.anything() }),
+        ]);
+        expect(slept).not.toHaveBeenCalled();
+      });
+
+      it('goes on after a failed read, and sends the update once', async () => {
+        readsUntilShown = 10;
+        slept.mockImplementationOnce(async () => {
+          memberReadFails = true;
+        });
+        slept.mockImplementationOnce(async () => {
+          memberReadFails = false;
+        });
+        await revertUpdate();
+        expect(live.instance['PromotionTier']).toBe(1);
+        expect(sent('ModifyDBInstanceCommand')).toHaveLength(1);
+      });
+
+      it('leaves a terminal status to the check after the revert', async () => {
+        readsUntilShown = 1000;
+        slept.mockImplementationOnce(async () => {
+          live.instance['DBInstanceStatus'] = 'failed';
+        });
+        await expect(revertUpdate()).resolves.toMatchObject({ physicalId: 'i-1' });
+        expect(slept).toHaveBeenCalledTimes(1);
+      });
+
+      it('waits for the security groups, which the call names otherwise', async () => {
+        const r = ROWS.find(({ member }) => member === 'VPCSecurityGroups')!;
+        record({ standalone: true });
+        live.instance['DBInstanceStatus'] = 'available';
+        changeOnMember(r);
+        readsUntilShown = 30;
+        await revert();
+        expect(sent('ModifyDBInstanceCommand')[0]).toHaveProperty('VpcSecurityGroupIds');
+        expect(readsLeft).toBeLessThan(0);
+      });
+    });
+
     it('a deploy does not wait for it', async () => {
       record();
       live.instance['DBInstanceStatus'] = 'available';
@@ -736,53 +802,43 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
 
   describe('AutoMinorVersionUpgrade, which a member writes on its cluster too', () => {
     const KEY = 'AutoMinorVersionUpgrade';
-    const setUp = (options: { onCluster?: boolean; declaredOnly?: boolean; liveCluster: boolean }): void => {
-      record({ ...(options.declaredOnly && { cluster: { [KEY]: options.onCluster } }) });
-      const cluster = state.resources['Cluster']!;
-      delete cluster.observedProperties![KEY];
-      if (options.onCluster !== undefined && !options.declaredOnly) {
-        cluster.observedProperties![KEY] = options.onCluster;
-      }
+    const MOVED = /! TestStack\/Cluster \(AWS::RDS::DBCluster\): now differs from cdkd state at AutoMinorVersionUpgrade.* Writer was reverted/;
+    const setUp = (clusterRecorded: boolean | undefined, liveCluster: boolean): void => {
+      record();
+      const observed = state.resources['Cluster']!.observedProperties as Bag;
+      delete observed[KEY];
+      if (clusterRecorded !== undefined) observed[KEY] = clusterRecorded;
       live.instance[KEY] = false;
-      live.cluster[KEY] = options.liveCluster;
+      live.cluster[KEY] = liveCluster;
     };
 
-    it.each([['the baseline', false], ['only the declaration', true]] as const)(
-      'is refused on the member when %s of the cluster holds another value',
-      async (_name, declaredOnly) => {
-        setUp({ onCluster: false, declaredOnly, liveCluster: false });
-        expect(await drifted()).toEqual([`Writer.${KEY}`]);
-        await runDrift(['--revert', '--yes']);
-        expect(sent('ModifyDBInstanceCommand')).toEqual([]);
-        expect(live.cluster[KEY]).toBe(false);
-        expect(logged.lines.join('\n')).toContain('the cluster Cluster in this stack differs');
-      }
-    );
+    it.each<[string, recorded: boolean | undefined, stays: boolean | undefined, moved: boolean]>([
+      ['another member keeps it off there', false, false, false],
+      ['this was the last member with it off', false, undefined, true],
+      ['its record holds no value', undefined, undefined, false],
+    ])('is sent, and the cluster is named only if it moved: %s', async (_name, recorded, stays, moved) => {
+      setUp(recorded, false);
+      clusterAfterWriteThrough = stays;
+      const lines = await revert();
+      expect(sent('ModifyDBInstanceCommand')).toEqual([expect.objectContaining({ [KEY]: true })]);
+      expect(live.instance[KEY]).toBe(true);
+      expect(MOVED.test(lines)).toBe(moved);
+      expect(lines).not.toContain('not applied by AWS');
+    });
 
-    it.each([['the same value', true], ['no value', undefined]] as const)(
-      'is sent when the cluster records %s',
-      async (_name, onCluster) => {
-        setUp({ ...(onCluster !== undefined && { onCluster }), liveCluster: false });
-        await runDrift(['--revert', '--yes']);
-        expect(sent('ModifyDBInstanceCommand')).toEqual([expect.objectContaining({ [KEY]: true })]);
-        expect(await drifted()).toEqual([]);
-      }
-    );
+    it('restores a cluster that drifted with it', async () => {
+      setUp(true, false);
+      const lines = await revert();
+      expect(await drifted()).toEqual([]);
+      expect(lines).not.toMatch(MOVED);
+    });
 
-    it('checks the row of the cluster after the revert', async () => {
-      setUp({ onCluster: true, liveCluster: true });
+    it('does not hold back what else drifted on the instance', async () => {
+      setUp(false, false);
       clusterAfterWriteThrough = false;
-      vi.useFakeTimers();
-      try {
-        const run = runDrift(['--revert', '--yes']);
-        await vi.runAllTimersAsync();
-        await run;
-      } finally {
-        vi.useRealTimers();
-      }
-      expect(logged.lines.join('\n')).toMatch(
-        /✗ TestStack\/Cluster \(AWS::RDS::DBCluster\): not applied by AWS .*AutoMinorVersionUpgrade/
-      );
+      live.instance['PromotionTier'] = 5;
+      await revert();
+      expect(live.instance['PromotionTier']).toBe(1);
     });
   });
 

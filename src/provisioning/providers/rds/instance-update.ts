@@ -3,6 +3,7 @@ import {
   ModifyDBInstanceCommand,
   PromoteReadReplicaCommand,
   type DBInstance,
+  type ModifyDBInstanceCommandInput,
 } from '@aws-sdk/client-rds';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
@@ -561,60 +562,57 @@ export async function updateDBInstance(
       context
     );
     let modified: DBInstance | undefined;
+    let modifyInput: ModifyDBInstanceCommandInput | undefined;
     await modifyDbInstanceWhenAvailable({
       send: async () => {
-        const response = await this.getClient().send(
-          new ModifyDBInstanceCommand({
-            DBInstanceIdentifier: physicalId,
-            DBInstanceClass: properties['DBInstanceClass'] as string | undefined,
-            PubliclyAccessible: properties['PubliclyAccessible'] as boolean | undefined,
-            ApplyImmediately: true,
-            ...backfillMembers,
-            DeletionProtection: sendable['DeletionProtection'] as boolean | undefined,
-            ...(previousProperties['Engine'] !== properties['Engine'] &&
-              dbInstanceEngineChangeIsInPlace(
-                previousProperties['Engine'],
-                properties['Engine']
-              ) && {
-                Engine: properties['Engine'] as string,
-              }),
-            ...(sendable['Port'] !== undefined && {
-              DBPortNumber: Number(sendable['Port']),
+        modifyInput = {
+          DBInstanceIdentifier: physicalId,
+          DBInstanceClass: properties['DBInstanceClass'] as string | undefined,
+          PubliclyAccessible: properties['PubliclyAccessible'] as boolean | undefined,
+          ApplyImmediately: true,
+          ...backfillMembers,
+          DeletionProtection: sendable['DeletionProtection'] as boolean | undefined,
+          ...(previousProperties['Engine'] !== properties['Engine'] &&
+            dbInstanceEngineChangeIsInPlace(previousProperties['Engine'], properties['Engine']) && {
+              Engine: properties['Engine'] as string,
             }),
-            ...(instancePassword !== undefined && { MasterUserPassword: instancePassword }),
-            ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
-            // KmsKeyId (storage encryption) is immutable and not sent here.
-            ...((sendCredentialSettings || passwordCompanion?.kind === 'managed') &&
-              masterUserSecret?.KmsKeyId !== undefined && {
-                MasterUserSecretKmsKeyId: masterUserSecret.KmsKeyId,
-              }),
-            ...(sendManagedPasswordSetting &&
-              properties['ManageMasterUserPassword'] !== undefined && {
-                ManageMasterUserPassword: properties['ManageMasterUserPassword'] as boolean,
-              }),
-            ...(manageMasterUserPasswordOff && { ManageMasterUserPassword: false }),
-            ...(properties['MonitoringRoleArn'] !== undefined && {
-              MonitoringRoleArn: properties['MonitoringRoleArn'] as string,
+          ...(sendable['Port'] !== undefined && {
+            DBPortNumber: Number(sendable['Port']),
+          }),
+          ...(instancePassword !== undefined && { MasterUserPassword: instancePassword }),
+          ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
+          // KmsKeyId (storage encryption) is immutable and not sent here.
+          ...((sendCredentialSettings || passwordCompanion?.kind === 'managed') &&
+            masterUserSecret?.KmsKeyId !== undefined && {
+              MasterUserSecretKmsKeyId: masterUserSecret.KmsKeyId,
             }),
-            ...(properties['MonitoringInterval'] != null && {
-              MonitoringInterval: Number(properties['MonitoringInterval']),
+          ...(sendManagedPasswordSetting &&
+            properties['ManageMasterUserPassword'] !== undefined && {
+              ManageMasterUserPassword: properties['ManageMasterUserPassword'] as boolean,
             }),
-            EnableIAMDatabaseAuthentication: sendable['EnableIAMDatabaseAuthentication'] as
-              | boolean
-              | undefined,
-            ...(logExportConfig !== undefined && {
-              CloudwatchLogsExportConfiguration: logExportConfig,
-            }),
-            ...processorMembers,
-            ...(volumeChanges !== undefined && { AdditionalStorageVolumes: volumeChanges }),
-            ...(lifecycleSupport.value !== undefined && {
-              EngineLifecycleSupport: lifecycleSupport.value,
-            }),
-            ...(authenticationType !== undefined && {
-              MasterUserAuthenticationType: authenticationType,
-            }),
-          })
-        );
+          ...(manageMasterUserPasswordOff && { ManageMasterUserPassword: false }),
+          ...(properties['MonitoringRoleArn'] !== undefined && {
+            MonitoringRoleArn: properties['MonitoringRoleArn'] as string,
+          }),
+          ...(properties['MonitoringInterval'] != null && {
+            MonitoringInterval: Number(properties['MonitoringInterval']),
+          }),
+          EnableIAMDatabaseAuthentication: sendable['EnableIAMDatabaseAuthentication'] as
+            | boolean
+            | undefined,
+          ...(logExportConfig !== undefined && {
+            CloudwatchLogsExportConfiguration: logExportConfig,
+          }),
+          ...processorMembers,
+          ...(volumeChanges !== undefined && { AdditionalStorageVolumes: volumeChanges }),
+          ...(lifecycleSupport.value !== undefined && {
+            EngineLifecycleSupport: lifecycleSupport.value,
+          }),
+          ...(authenticationType !== undefined && {
+            MasterUserAuthenticationType: authenticationType,
+          }),
+        };
+        const response = await this.getClient().send(new ModifyDBInstanceCommand(modifyInput));
         modified = response.DBInstance;
         return response;
       },
@@ -762,6 +760,7 @@ export async function updateDBInstance(
       this,
       logicalId,
       physicalId,
+      modifyInput,
       applied ?? properties,
       previousProperties,
       // A new CA certificate may stay out of use until a reboot.

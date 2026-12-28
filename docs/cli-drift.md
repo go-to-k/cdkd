@@ -455,10 +455,10 @@ setting. An instance that AWS reports outside any cluster, such as one restored
 from a snapshot, is compared as usual, even if its template names a cluster.
 What an instance can set for itself, such as its class, parameter group or
 promotion tier, is compared as usual too, and so is Enhanced Monitoring, which can
-also be managed on the cluster. Reverting `AutoMinorVersionUpgrade` on an instance
-changes the cluster's value with it, so `--revert` leaves the cluster's own to you,
-and refuses to revert the instance when the cluster in the same stack is recorded
-with another value.
+also be managed on the cluster. RDS shows `AutoMinorVersionUpgrade` on a cluster as on only when all its
+instances have it on. `--revert` therefore leaves the cluster's own value to you.
+It reverts an instance's, and says so if that changed the cluster of the same stack
+away from its recorded value.
 
 An `AWS::CodeDeploy::DeploymentGroup`'s `Deployment` is compared only if the
 template sets it. AWS reports the group's last deployment there, so every

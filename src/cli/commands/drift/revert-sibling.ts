@@ -7,7 +7,6 @@ import { isDeepStrictEqual } from 'node:util';
 import { UNREVIEWED_SIBLING_WRITERS } from '../../../provisioning/unreviewed-sibling-writers.generated.js';
 import { hasOwnKey, ownValue } from '../../../utils/own-keys.js';
 import { isCapturedEmpty } from '../../../provisioning/cc-unset-at-capture.js';
-import { clusterWrittenThrough } from '../../../provisioning/providers/rds/cluster-managed-member-keys.js';
 import { SG_LIST_KEY } from '../../../provisioning/sg-sibling-rules.js';
 import { undeclaredIngressIsAttributable } from '../../../provisioning/sg-undeclared-ingress.js';
 import { buildReadCurrentStateContext } from '../../../deployment/read-current-state-context.js';
@@ -394,20 +393,6 @@ export function busStatementRevertRefusal(
     'statement here has no Sid, or differs from the one recorded under the same Sid, or is ' +
     'a Deny on a bus with no recorded statement, or the bus is managed that way. ' +
     'Correct it with `aws events put-permission` or `remove-permission`, or use --accept to keep it.'
-  );
-}
-
-/** Restoring the member must not move a cluster whose record holds another value. */
-export function clusterWriteThroughRefusal(
-  outcome: Pick<DriftedOutcome, 'resourceType' | 'changes' | 'awsProperties'>,
-  report: Pick<StackDriftReport, 'state'>
-): string | undefined {
-  const cluster = clusterWrittenThrough(outcome, outcome.awsProperties, report.state.resources);
-  if (cluster?.differs !== true) return undefined;
-  return (
-    safeMsg`RDS sets ${cluster.key} of a member on its DB cluster too, and the recorded value of ` +
-    safeMsg`the cluster ${cluster.logicalId} in this stack differs from this one. Give both the ` +
-    `same value in the template and deploy, or use --accept to keep the live value.`
   );
 }
 
