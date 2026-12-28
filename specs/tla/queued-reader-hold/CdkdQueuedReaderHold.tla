@@ -30,16 +30,19 @@
 
      ConfirmedDelete  every listed copy that read it at its keep was deleted by
                       the cleanup (or by an earlier release), confirmed by the
-                      provider, not merely gone from the listing: a record
+                      provider for that copy's own logical id (a physical id is
+                      unique per provider only), not merely gone from the
+                      listing: a record
                       that took R's id makes the cleanup settle R's entry
                       without a delete (replay-moved-id-cleanup.ts
                       `queue.deleted`).
-     FreshCheck       main's full reader check, run again now: a kept C that
-                      reads X's new copy still holds it (`keptCreatesOf`).
-     RecheckHolder    a record of the stack that took the copy's physical id
-                      keeps it (superseded-resources.ts `supersededHolderOf` in
-                      finish.ts and replay-revert.ts, the created path's
-                      replay-kept-release.ts `createdCopyMoved`).
+     FreshCheck       main's full reader check, run again now, plus the
+                      resources the replay left live that read it: a kept C
+                      that reads X's new copy still holds it (`keptCreatesOf`).
+     RecheckHolder    a record of the stack, of any type, that took the copy's
+                      physical id keeps it (replay-kept-release.ts
+                      `heldElsewhere`, then superseded-resources.ts
+                      `supersededHolderOf` in finish.ts and replay-revert.ts).
      RecheckInterrupt the interrupt is read before each release, not once at
                       the cleanup's start; a release it stops reports it.
 
