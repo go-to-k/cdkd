@@ -658,7 +658,7 @@ rollback-observed-baseline-refresh	2026-12-26T06:03:54Z	PASS	878	verify.sh	us-ea
 rollback-orphan-reader-keep	2026-12-23T20:00:48Z	PASS	110	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-recreated-connection-readers	2026-12-23T20:04:41Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-regenerated-secret	2026-12-28T07:40:01Z	PASS	356	verify.sh	#9556; rc ok, orph clean
-rollback-replacement-retain	2026-12-28T12:17:44Z	PASS	208	verify.sh	PR 9596 at 061ee5e64, rc ok, orph clean
+rollback-replacement-retain	2026-12-28T13:34:54Z	PASS	271	verify.sh	rc ok, orph clean
 rollback-replay-cc-generated-name	2026-12-23T20:15:04Z	PASS	171	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-replay-effective-props	2026-12-24T06:37:30Z	PASS	280	verify.sh	#9068: rc ok, orph clean
 rollback-same-id-recreate	2026-12-24T19:24:44Z	PASS	205	verify.sh	#9195: rc ok, orph clean
