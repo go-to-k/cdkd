@@ -323,7 +323,10 @@ describe('what reaches the service', () => {
     const maskSecrets = (text: string) => text.replaceAll('hunter22', reference);
     const context = { maskSecrets, changedProperties: new Set(['Tags']) };
     const same = { ...bags({ a: reference }, { a: 'hunter22' }), patch: [TAGS, input], context };
-    expect(await run(PROVIDER, same)).toMatchObject({ sent: true });
+    expect(await run(PROVIDER, same)).toMatchObject({
+      sent: true,
+      leftOut: ['ProviderConfigurationInput'],
+    });
     expect(JSON.stringify(calls)).not.toContain('hunter22');
     expect(calls.map((c) => c.command)).toEqual(['TagResourceCommand']);
   });

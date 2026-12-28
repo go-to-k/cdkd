@@ -26,6 +26,7 @@ export class UnsentSecretWorld {
   };
   /** What AWS holds. */
   live: Bag = {};
+  private created = 0;
   /** The keys each update sent. */
   readonly sent: string[][] = [];
   readonly saved: StackState[] = [];
@@ -36,6 +37,8 @@ export class UnsentSecretWorld {
   keepsRemoved = false;
   /** Whether the provider compares the record with the values, as most do: a secret is sent again. */
   comparesValues = false;
+  /** Whether the provider says what an update left out: most types say nothing. */
+  reportsLeftOut = true;
   /** How AWS returns what it holds. */
   render: (live: Bag) => Bag = (live) => live;
 
@@ -46,8 +49,9 @@ export class UnsentSecretWorld {
 
   readonly provider = {
     create: async (_id: string, type: string, props: Bag) => {
-      if (type === this.type) this.live = structuredClone(props);
-      return { physicalId: `${type}-id`, attributes: {} };
+      if (type !== this.type) return { physicalId: `${type}-id`, attributes: {} };
+      this.live = structuredClone(props);
+      return { physicalId: `${type}-id-${++this.created}`, attributes: {} };
     },
     update: async (
       _id: string,
@@ -76,7 +80,7 @@ export class UnsentSecretWorld {
       return {
         physicalId,
         wasReplaced: false,
-        ...(!this.comparesValues && {
+        ...(!this.comparesValues && this.reportsLeftOut && {
           leftOutProperties: Object.keys(props).filter((key) => !keys.includes(key)),
         }),
       };

@@ -4,11 +4,9 @@ import { mentionsMask, opensDynamicReferenceTo } from '../recorded-secrecy.js';
 import { provenPublicValue } from '../mask-only.js';
 import { secretReferenceTest, type SecretReferenceTest } from '../off-template-echo/pairing.js';
 import { canonicalJson, valueAtCoordinate } from '../noecho-leaves.js';
-import {
-  deepEqualJsonValue,
-  dynamicReferenceTokens,
-  subtreeHasDynamicReference,
-} from '../redact-path.js';
+import { parsedJson } from '../rendered-definition/marked-text.js';
+import { parsedYaml } from '../yaml-text.js';
+import { deepEqualJsonValue, dynamicReferenceTokens } from '../redact-path.js';
 
 type Bag = Record<string, unknown>;
 
@@ -63,8 +61,8 @@ export function replaceUnheldBaselineSecrets(
 interface SecretJudge {
   readonly secrets: RecordedSecretValues;
   readonly isSecret: SecretReferenceTest;
-  /** Whether no value of before a rotation can be here: an item more is one AWS added. */
-  readonly isJudged?: boolean;
+  /** Whether a mask of the earlier baseline stands for what only that read was not certain of. */
+  readonly opensMasks?: boolean;
 }
 
 type Path = readonly (string | number)[];
@@ -78,44 +76,27 @@ const hasSecretText = (value: unknown): boolean =>
     : value !== null && typeof value === 'object' && Object.values(value).some(hasSecretText);
 
 /**
- * A read that lacks a secret the record places there holds another value: the one before a
- * rotation, or one set outside cdkd. No needle finds it, so it is never stored: the earlier
- * baseline stands there, else the reference, else a mask. `read` and `properties` are redacted.
+ * In a property with a secret, a read can hold the secret of before a rotation, or one set outside
+ * cdkd, and no needle finds either. So a text is stored only where this run sent the property and
+ * the read holds each secret, or where the text is the template's or the earlier baseline's. Else
+ * the earlier baseline stands there, the reference, or a mask. `read` and `properties` are redacted.
  */
 export function withUnheldSecretsReplaced(
   read: Bag,
   properties: unknown,
   secrets: RecordedSecretValues,
-  { isFreshRead, isCreated = false, earlier }: UnheldSecretEvidence
+  evidence: UnheldSecretEvidence
 ): Bag {
   if (!isPlainObject(properties)) return read;
-  const onRead: SecretJudge = {
-    secrets,
-    isSecret: secretReferenceTest((token) => provenPublicValue(secrets, token)),
-    isJudged: isCreated,
-  };
-  // A plain `ssm` reference can name a public parameter: a value state holds there stays.
-  const onStored: SecretJudge = {
-    secrets,
-    isSecret: (token) => !opensDynamicReferenceTo(token, 'ssm'),
-    isJudged: true,
-  };
   let out: Bag | undefined;
   for (const [key, held] of Object.entries(read)) {
-    if (held === SECRET_MASK) continue;
-    const source = at(properties, key);
-    const was = earlierValueOf(earlier, properties, key, onStored);
-    const isJudged = !isFreshRead || deepEqualJsonValue(held, at(earlier?.observedProperties, key));
-    const judge = isJudged ? onStored : onRead;
-    const placed = withSecretsPlaced(held, source, judge);
-    const isLost =
-      placed !== held ||
-      (!holdsDeclaredSecrets(held, source, judge) && lacksSecretOf(held, was, source, judge));
-    if (!isLost) continue;
-    let next = placed;
-    if (was !== undefined && !unmasks(was, held)) next = structuredClone(was);
-    // A mask in a stored baseline that no read made is drift nobody can clear.
-    else if (!isFreshRead && maskPaths(placed).length > maskPaths(held).length) next = held;
+    let next: unknown;
+    try {
+      next = settledValue(held, key, properties, secrets, evidence);
+    } catch {
+      // AWS has the update already: the deploy goes on without a baseline there.
+      next = evidence.isFreshRead ? SECRET_MASK : held;
+    }
     if (next === held) continue;
     out ??= { ...read };
     Object.defineProperty(out, key, {
@@ -128,30 +109,62 @@ export function withUnheldSecretsReplaced(
   return out ?? read;
 }
 
-/** Only where the template still says the same: the update did not send another value there. */
-function earlierValueOf(
-  earlier: EarlierRecord | undefined,
-  properties: Bag,
+function settledValue(
+  held: unknown,
   key: string,
-  judge: SecretJudge
+  properties: Bag,
+  secrets: RecordedSecretValues,
+  { isFreshRead, isCreated = false, earlier }: UnheldSecretEvidence
 ): unknown {
-  const was = at(earlier?.observedProperties, key);
-  if (earlier === undefined || was === undefined) return undefined;
-  const { unsettledProperties: unsettled } = earlier;
-  if (Array.isArray(unsettled) && unsettled.includes(key)) return undefined;
-  const decides = Object.hasOwn(properties, key)
-    ? [key]
-    : [
-        key,
-        ...Object.keys(properties).filter((name) => subtreeHasDynamicReference(properties[name])),
-      ];
-  if (
-    !decides.every((name) => deepEqualJsonValue(at(earlier.properties, name), properties[name]))
-  ) {
-    return undefined;
+  // A plain `ssm` reference can name a public parameter: a value state holds there stays.
+  const onStored: SecretJudge = {
+    secrets,
+    isSecret: (token) => !opensDynamicReferenceTo(token, 'ssm'),
+  };
+  const source = at(properties, key);
+  const before = at(earlier?.properties, key);
+  // The secret can come from another property, as in a definition with its substitutions.
+  const isDerived = ![source, before].some(hasSecretText);
+  const onRead: SecretJudge = {
+    secrets,
+    isSecret: secretReferenceTest((token) => provenPublicValue(secrets, token)),
+    opensMasks: isDerived,
+  };
+  const judge = isFreshRead ? onRead : onStored;
+  const stored = at(earlier?.observedProperties, key);
+  if (held === SECRET_MASK) return held;
+  if (![source, before, stored].some((value) => hasMask(value) || holdsSecret(value, judge))) {
+    return held;
+  }
+  if (!isFreshRead || isCreated) {
+    const placed = withKnownOnly(held, source, undefined, judge, true);
+    // A mask in a stored baseline that no read made is drift nobody can clear.
+    return !isFreshRead && maskPaths(placed).length > maskPaths(held).length ? held : placed;
   }
   // An older cdkd can have stored the other value there already.
-  return withSecretsPlaced(was, at(properties, key), judge) === was ? was : undefined;
+  const was =
+    withKnownOnly(stored, before ?? source, undefined, onStored, true) === stored
+      ? stored
+      : undefined;
+  const isSent = earlier !== undefined && isChanged(key, earlier.properties, properties, isDerived);
+  if (isSent && holdsSecretsOf(held, source ?? before, judge)) return held;
+  if (isKnown(held, [source, was], judge) && (isSent || !lacksTokensOf(held, was, judge))) {
+    return held;
+  }
+  const unsettled = earlier?.unsettledProperties;
+  const isUnsettled = Array.isArray(unsettled) && unsettled.includes(key);
+  return isSent || isUnsettled || was === undefined || unmasks(was, held)
+    ? withKnownOnly(held, source, was, judge, false)
+    : structuredClone(was);
+}
+
+function isChanged(key: string, before: unknown, properties: Bag, isDerived: boolean): boolean {
+  const names = [before, properties].flatMap((bag) =>
+    isPlainObject(bag) ? Object.keys(bag).filter((name) => hasSecretText(bag[name])) : []
+  );
+  return [key, ...(isDerived ? names : [])].some(
+    (name) => !deepEqualJsonValue(at(before, name), at(properties, name))
+  );
 }
 
 /** By plaintext, as two spellings of one secret are redacted to one of them. */
@@ -176,122 +189,90 @@ function lacksTokensOf(held: unknown, from: unknown, judge: SecretJudge): boolea
   return [...tokenCounts(from, judge)].some(([id, count]) => (found.get(id) ?? 0) < count);
 }
 
-/**
- * `held` itself where each secret of `source` stands in its place. The name of a member is a
- * certain place, and takes the reference; an item of a list is not, and takes a mask.
- */
-function withSecretsPlaced(held: unknown, source: unknown, judge: SecretJudge): unknown {
-  if (held === undefined || held === null || held === SECRET_MASK) return held;
-  if (tokenCounts(source, judge).size === 0) return held;
-  if (Array.isArray(held) && Array.isArray(source)) return withItemsPlaced(held, source, judge);
-  if (isPlainObject(held) && isPlainObject(source)) {
-    const placed = Object.entries(held).map(([key, value]) => [
-      key,
-      Object.hasOwn(source, key) ? withSecretsPlaced(value, source[key], judge) : value,
-    ]);
-    return placed.some(([key, value]) => value !== held[key as string])
-      ? Object.fromEntries(placed)
-      : held;
-  }
-  if (typeof source === 'string') {
-    // A text AWS returns parsed: the document pass judged each secret of it.
-    if (typeof held === 'object' || isStarred(held, source)) return held;
-    return lacksTokensOf(held, source, judge) ? source : held;
-  }
-  return lacksTokensOf(held, source, judge) ? SECRET_MASK : held;
-}
+const holdsSecret = (value: unknown, judge: SecretJudge): boolean =>
+  tokenCounts(value, judge).size > 0;
 
-function withItemsPlaced(
-  held: readonly unknown[],
-  source: readonly unknown[],
-  judge: SecretJudge
-): unknown {
-  const holds = (item: unknown, declared: unknown): boolean =>
-    withSecretsPlaced(item, declared, judge) === item;
-  const isSecret = (declared: unknown): boolean => tokenCounts(declared, judge).size > 0;
-  if (held.length === source.length) {
-    const lost = source.filter((declared, i) => !holds(held[i], declared));
-    if (lost.length === 0) return held;
-    const open = source.filter(
-      (declared, i) => !holds(held[i], declared) || !isSameItem(held[i], declared)
-    );
-    // With every other item in its own place, the one left stands in its own place too.
-    const isOneLeft = open.length === 1;
-    if (isOneLeft || source.every((declared, i) => isSameItem(held[i], declared))) {
-      return held.map((item, i) =>
-        !isOneLeft && typeof source[i] === 'string' && lost.includes(source[i])
-          ? SECRET_MASK
-          : withSecretsPlaced(item, source[i], judge)
-      );
-    }
-  }
-  const secrets = source.filter(isSecret);
-  const free = [...held];
-  const isHeld = secrets.every((declared) => {
-    const i = free.findIndex((item) => isSameItem(item, declared) && holds(item, declared));
-    if (i >= 0) free.splice(i, 1);
-    return i >= 0;
-  });
-  const items = held.map((item) => {
-    if (item === SECRET_MASK || source.some((declared) => deepEqualJsonValue(item, declared))) {
-      return item;
-    }
-    const like = secrets.filter((declared) => isSameItem(item, declared));
-    if (isHeld && (like.length === 0 || judge.isJudged)) return item;
-    return like.some((declared) => holds(item, declared)) ? item : SECRET_MASK;
-  });
-  return items.some((item, i) => item !== held[i]) ? items : held;
-}
+const holdsSecretsOf = (held: unknown, source: unknown, judge: SecretJudge): boolean =>
+  !lacksTokensOf(held, source, judge) && maskPaths(held).length >= maskPaths(source).length;
 
-/** Whether `held` can be the declared item, by all it says beside its secrets. */
-function isSameItem(held: unknown, declared: unknown): boolean {
-  if (held === undefined || held === null) return true;
-  if (held === SECRET_MASK) return hasSecretText(declared);
-  if (typeof declared === 'string' && typeof held !== 'object') {
-    return dynamicReferenceTokens(declared).length === 0
-      ? String(held) === declared
-      : fitsAround(String(held), declared);
+/** Whether each text of `held` is one of `from`, under the same member or in the same list. */
+function isKnown(held: unknown, from: readonly unknown[], judge: SecretJudge): boolean {
+  if (held === undefined || held === null || held === SECRET_MASK) return true;
+  if (judge.opensMasks === true && from.includes(SECRET_MASK)) return true;
+  if (Array.isArray(held)) {
+    const items = from.map(parsed).filter(Array.isArray).flat();
+    return held.every((item) => isKnown(item, items, judge));
   }
-  if (Array.isArray(held) && Array.isArray(declared)) {
-    return subtreeHasDynamicReference(declared) || deepEqualJsonValue(held, declared);
-  }
-  if (isPlainObject(held) && isPlainObject(declared)) {
-    return Object.keys(declared).every(
-      (key) => !Object.hasOwn(held, key) || isSameItem(held[key], declared[key])
+  if (isPlainObject(held)) {
+    const bags = from.map(parsed).filter(isPlainObject);
+    return Object.entries(held).every(([key, value]) =>
+      isKnown(
+        value,
+        bags.filter((bag) => Object.hasOwn(bag, key)).map((bag) => bag[key]),
+        judge
+      )
     );
   }
-  return typeof held !== 'object' && String(held) === String(declared);
-}
-
-/** Such a read is as the template says, also where the earlier baseline took an edit. */
-function holdsDeclaredSecrets(held: unknown, source: unknown, judge: SecretJudge): boolean {
-  return (
-    hasSecretText(source) &&
-    !lacksTokensOf(held, source, judge) &&
-    maskPaths(held).length >= maskPaths(source).length
+  const text = spelled(held, judge);
+  return from.some((value) =>
+    value !== null && typeof value === 'object'
+      ? typeof parsed(held) === 'object' && isKnown(parsed(held), [value], judge)
+      : text === spelled(value, judge) || isStarred(held, value)
   );
 }
 
-/** Whether a secret the earlier baseline holds is gone from its place, or its place is. */
-function lacksSecretOf(held: unknown, was: unknown, source: unknown, judge: SecretJudge): boolean {
-  if (!hasSecretText(was)) return false;
-  if (typeof was === 'string') {
-    if (lacksTokensOf(held, was, judge)) return !isStarred(held, was);
-    // Only a value the template masks too: a mask that stands for what is uncertain can go.
-    return hasMask(was) && !hasMask(held) && hasMask(source);
+/** A document can be declared as text and returned parsed, or the other way round. */
+function parsed(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const document = parsedJson(value) ?? parsedYaml(value);
+  return document !== null && typeof document === 'object' ? document : value;
+}
+
+/** One spelling for each secret, and the value for each public reference. */
+function spelled(value: unknown, { secrets }: SecretJudge): string {
+  const text = String(value);
+  return dynamicReferenceTokens(text).reduce((out, token) => {
+    const plaintext = resolvedPlaintextOf(secrets, token);
+    const first = plaintext === undefined ? undefined : secrets.get(plaintext);
+    return out.replace(token, () => provenPublicValue(secrets, token) ?? first ?? token);
+  }, text);
+}
+
+/**
+ * `held` with the reference or a mask for each text that is not known. `isTrusted` is for a value
+ * that can hold nothing of before a rotation beside its secrets: only a lost secret is replaced.
+ */
+function withKnownOnly(
+  held: unknown,
+  source: unknown,
+  was: unknown,
+  judge: SecretJudge,
+  isTrusted: boolean
+): unknown {
+  if (isKnown(held, [source, was], judge)) return held;
+  const declared = parsed(source);
+  const earlier = parsed(was);
+  if (isPlainObject(held)) {
+    const entries = Object.entries(held).map(([key, value]) => [
+      key,
+      withKnownOnly(value, at(declared, key), at(earlier, key), judge, isTrusted),
+    ]);
+    return entries.some(([key, value]) => value !== held[key as string])
+      ? Object.fromEntries(entries)
+      : held;
   }
-  if (Array.isArray(was) && Array.isArray(held) && was.length !== held.length) return true;
-  if (held === SECRET_MASK) return tokenCounts(was, judge).size > 0;
-  if (typeof held !== 'object' || held === null || was === null || typeof was !== 'object') {
-    return held !== undefined && held !== null;
+  if (isTrusted && !lacksTokensOf(held, source, judge)) return held;
+  if (!Array.isArray(held)) {
+    return typeof source === 'string' && holdsSecret(source, judge) ? source : SECRET_MASK;
   }
-  const hasOther =
-    !Array.isArray(held) && Object.keys(held).some((key) => !Object.hasOwn(was, key));
-  return Object.entries(was).some(([key, value]) => {
-    if (!Object.hasOwn(held, key)) return hasOther && hasSecretText(value);
-    // The text of a document has no members: its masks are looked for in all of it.
-    const declared = source !== null && typeof source === 'object' ? (source as Bag)[key] : source;
-    return lacksSecretOf((held as Bag)[key], value, declared, judge);
+  const own = Array.isArray(declared) ? (declared as unknown[]) : [];
+  const old = Array.isArray(earlier) ? (earlier as unknown[]) : [];
+  const moved = held.filter((item, i) => !isKnown(item, [own[i], old[i]], judge));
+  // With every other item in its own place, the one left stands in its own place too.
+  const isOneLeft = moved.length === 1 && held.length === own.length;
+  return held.map((item, i) => {
+    if (isKnown(item, [...own, ...old], judge)) return item as unknown;
+    return isOneLeft ? withKnownOnly(item, own[i], old[i], judge, isTrusted) : SECRET_MASK;
   });
 }
 
@@ -325,25 +306,4 @@ function isStarred(held: unknown, source: unknown): boolean {
     source
   );
   return held.replace(/\*{3,}/g, () => '***') === withoutSecrets;
-}
-
-/** Whether `text` holds what `source` spells around its references. */
-function fitsAround(text: string, source: string): boolean {
-  let rest = source;
-  const pieces = dynamicReferenceTokens(source).map((token) => {
-    const end = rest.indexOf(token);
-    const piece = rest.slice(0, end);
-    rest = rest.slice(end + token.length);
-    return piece;
-  });
-  const [first = '', ...between] = pieces;
-  if (text.length < first.length + rest.length) return false;
-  if (!text.startsWith(first) || !text.endsWith(rest)) return false;
-  let middle = text.slice(first.length, text.length - rest.length);
-  for (const piece of between) {
-    const start = middle.indexOf(piece);
-    if (start < 0) return false;
-    middle = middle.slice(start + piece.length);
-  }
-  return true;
 }

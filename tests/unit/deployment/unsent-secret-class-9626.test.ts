@@ -42,47 +42,50 @@ import {
   replaceUnheldBaselineSecrets,
   withUnheldSecretsReplaced,
 } from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
+import { withLeftOutKeys } from '../../../src/deployment/unsent-baseline.js';
 import { type Bag, UnsentSecretWorld } from './_unsent-secret-harness-9626.js';
 
 const SRC = join(import.meta.dirname, '../../../src/provisioning');
 
-/** By each file that reads `changedProperties`: a type it updates, and a property holding text. */
-const READERS: Readonly<Record<string, readonly [string, string] | 'names no property'>> = {
-  'cloud-control/redshift-system-tables.ts': ['AWS::Redshift::Cluster', 'Description'],
-  'cloud-control/service-tag-types.ts': ['AWS::MWAA::Environment', 'AirflowConfigurationOptions'],
-  'providers/apigateway-provider.ts': ['AWS::ApiGateway::RestApi', 'Body'],
-  'providers/apigateway/core.ts': ['AWS::ApiGateway::RestApi', 'Body'],
-  'providers/apigateway/rest-api.ts': ['AWS::ApiGateway::RestApi', 'Description'],
-  'providers/appsync/create-update.ts': ['AWS::AppSync::GraphQLApi', 'Name'],
-  'providers/docdb/shared.ts': ['AWS::DocDB::DBCluster', 'MasterUserPassword'],
-  'providers/ec2/instance-delete-on-termination.ts': ['AWS::EC2::Instance', 'BlockDeviceMappings'],
-  'providers/ec2/instance-update.ts': ['AWS::EC2::Instance', 'UserData'],
-  'providers/elbv2-listener-rule-emulator-provider.ts': [
-    'AWS::ElasticLoadBalancingV2::ListenerRule',
-    'Actions',
-  ],
-  'providers/firehose/shared.ts': [
-    'AWS::KinesisFirehose::DeliveryStream',
-    'HttpEndpointDestinationConfiguration',
-  ],
-  'providers/firehose/update.ts': [
-    'AWS::KinesisFirehose::DeliveryStream',
-    'RedshiftDestinationConfiguration',
-  ],
-  'providers/iam-user-group-provider.ts': ['AWS::IAM::User', 'LoginProfile'],
-  'providers/iam-user-group/core.ts': ['AWS::IAM::User', 'LoginProfile'],
-  'providers/iam-user-group/user-update.ts': ['AWS::IAM::User', 'Policies'],
-  'providers/rds/instance-members.ts': ['AWS::RDS::DBInstance', 'ProcessorFeatures'],
-  'providers/rds/instance-restore.ts': ['AWS::RDS::DBInstance', 'MasterUserPassword'],
-  'providers/rds/instance-update.ts': ['AWS::RDS::DBInstance', 'MasterUserPassword'],
-  'providers/rds/master-credentials.ts': ['AWS::RDS::DBCluster', 'MasterUserPassword'],
-  'providers/servicediscovery-provider.ts': ['AWS::ServiceDiscovery::Service', 'Description'],
-  'providers/servicediscovery/dispatch.ts': ['AWS::ServiceDiscovery::Service', 'Description'],
-  'providers/servicediscovery/service.ts': ['AWS::ServiceDiscovery::Service', 'Description'],
-  'providers/servicediscovery/shared.ts': ['AWS::ServiceDiscovery::Service', 'DnsConfig'],
-  'providers/ssm-document-provider.ts': ['AWS::SSM::Document', 'Content'],
+/**
+ * What such a file does about a property it leaves out: `reports` it as `leftOutProperties`, or a
+ * reason why there is nothing to report. `on main` is for a type that stays as it was: a change made
+ * outside cdkd to a text beside the secret can still become the baseline there.
+ */
+type Answer = 'reports' | `reported by ${string}` | 'never read back' | 'decides no write' | 'on main';
+
+/** By each file that reads `changedProperties`: a type it updates, a property holding text, and
+ * what it answers for one it leaves out. */
+const READERS: Readonly<Record<string, readonly [string, string, Answer] | 'names no property'>> = {
+  'cloud-control/redshift-system-tables.ts': ['AWS::Redshift::Cluster', 'Description', 'decides no write'],
+  'cloud-control/service-tag-types.ts': ['AWS::MWAA::Environment', 'AirflowConfigurationOptions', 'reported by cloud-control/update.ts'],
+  'providers/apigateway-provider.ts': ['AWS::ApiGateway::RestApi', 'Body', 'never read back'],
+  'providers/apigateway/core.ts': ['AWS::ApiGateway::RestApi', 'Body', 'never read back'],
+  'providers/apigateway/rest-api.ts': ['AWS::ApiGateway::RestApi', 'Description', 'never read back'],
+  'providers/appsync/create-update.ts': ['AWS::AppSync::GraphQLApi', 'Name', 'reports'],
+  'providers/docdb/shared.ts': ['AWS::DocDB::DBCluster', 'MasterUserPassword', 'never read back'],
+  'providers/ec2/instance-delete-on-termination.ts': ['AWS::EC2::Instance', 'BlockDeviceMappings', 'decides no write'],
+  'providers/ec2/instance-update.ts': ['AWS::EC2::Instance', 'UserData', 'reports'],
+  'providers/elbv2-listener-rule-emulator-provider.ts': ['AWS::ElasticLoadBalancingV2::ListenerRule', 'Actions', 'reports'],
+  'providers/firehose/shared.ts': ['AWS::KinesisFirehose::DeliveryStream', 'HttpEndpointDestinationConfiguration', 'decides no write'],
+  'providers/firehose/update.ts': ['AWS::KinesisFirehose::DeliveryStream', 'RedshiftDestinationConfiguration', 'decides no write'],
+  'providers/iam-user-group-provider.ts': ['AWS::IAM::User', 'LoginProfile', 'never read back'],
+  'providers/iam-user-group/core.ts': ['AWS::IAM::User', 'LoginProfile', 'never read back'],
+  'providers/iam-user-group/user-update.ts': ['AWS::IAM::User', 'Policies', 'never read back'],
+  'providers/rds/instance-members.ts': ['AWS::RDS::DBInstance', 'ProcessorFeatures', 'on main'],
+  'providers/rds/instance-restore.ts': ['AWS::RDS::DBInstance', 'MasterUserPassword', 'on main'],
+  'providers/rds/instance-update.ts': ['AWS::RDS::DBInstance', 'MasterUserPassword', 'on main'],
+  'providers/rds/master-credentials.ts': ['AWS::RDS::DBCluster', 'MasterUserPassword', 'never read back'],
+  'providers/servicediscovery-provider.ts': ['AWS::ServiceDiscovery::Service', 'Description', 'reported by providers/servicediscovery/service.ts'],
+  'providers/servicediscovery/dispatch.ts': ['AWS::ServiceDiscovery::Service', 'Description', 'reported by providers/servicediscovery/service.ts'],
+  'providers/servicediscovery/service.ts': ['AWS::ServiceDiscovery::Service', 'Description', 'reports'],
+  'providers/servicediscovery/shared.ts': ['AWS::ServiceDiscovery::Service', 'DnsConfig', 'reported by providers/servicediscovery/service.ts'],
+  'providers/ssm-document-provider.ts': ['AWS::SSM::Document', 'Content', 'reports'],
   'changed-properties-consumers.ts': 'names no property',
 };
+
+const reportsLeftOut = (path: string): boolean =>
+  /\bleftOutProperties\b/.test(readFileSync(join(SRC, path), 'utf-8'));
 
 const readers = (readdirSync(SRC, { recursive: true }) as string[])
   .filter((path) => path.endsWith('.ts'))
@@ -93,7 +96,7 @@ const TARGETS = [
   ...new Map(
     Object.values(READERS)
       .filter((reader) => typeof reader !== 'string')
-      .map((reader) => [reader.join('.'), reader])
+      .map(([type, key]) => [`${type}.${key}`, [type, key] as const])
   ).values(),
 ];
 
@@ -237,6 +240,16 @@ it('lists every file under src/provisioning that reads changedProperties', () =>
   expect([...readers].sort()).toEqual(Object.keys(READERS).sort());
 });
 
+it('says for each of them how a property it leaves out is known', () => {
+  for (const [path, reader] of Object.entries(READERS)) {
+    const answer = typeof reader === 'string' ? reader : reader[2];
+    expect(reportsLeftOut(path), path).toBe(answer === 'reports');
+    if (answer.startsWith('reported by ')) {
+      expect(reportsLeftOut(answer.replace('reported by ', '')), path).toBe(true);
+    }
+  }
+});
+
 describe('every type a provider may leave a property of unsent', () => {
   for (const target of TARGETS) {
     it.each(Object.keys(FORMS))(`${target.join('.')}: %s`, async (form) => {
@@ -372,6 +385,118 @@ it('does not walk the baseline of a record without a secret', () => {
   };
   const evidence = { isFreshRead: true, earlier: { ...record, properties: { V: 'x' } } };
   replaceUnheldBaselineSecrets(record as never, { V: 'x' }, new Map(), evidence);
+});
+
+it.each([
+  ['an outside text beside the new value', `a ${PW}`, `a ${PW} ${FIRST.pw}`, `a ${PW}`],
+  ['the old value in another item', [`a ${PW}`, 'k'], [`a ${PW}`, `b ${FIRST.pw}`], [`a ${PW}`, '***']],
+  ['a member beside it', { A: PW, B: 'x' }, { A: PW, B: `b ${FIRST.pw}` }, { A: PW, B: '***' }],
+  ['a member more', { A: PW }, { A: PW, C: FIRST.pw }, { A: PW, C: '***' }],
+  ['another object in a list', [{ r: PW }, 'k'], ['k', { r: PW }], ['k', { r: PW }]],
+  ['a number returned as text', { A: PW, N: 5 }, { A: PW, N: '5' }, { A: PW, N: '5' }],
+])('takes no other text for proven beside the new secret: %s', (_, declared, read, stored) => {
+  const kept = (evidence: object): unknown =>
+    withUnheldSecretsReplaced({ K: read }, { K: declared }, new Map(), {
+      isFreshRead: true,
+      ...evidence,
+    })['K'];
+  expect(kept({})).toEqual(stored);
+  const same = stored === read || JSON.stringify(stored) === JSON.stringify(read);
+  const earlier = { properties: { K: declared }, observedProperties: { K: declared } };
+  expect(kept({ earlier })).toEqual(same ? read : declared);
+  // What this run sent holds nothing of before it.
+  expect(kept({ earlier: { ...earlier, properties: { K: 'other' } } })).toEqual(read);
+  expect(kept({ isCreated: true })).toEqual(read);
+});
+
+it('compares items without a prototype, and stores a mask where it cannot judge', () => {
+  const bare = (value: object): object => Object.assign(Object.create(null) as object, value);
+  const properties = { K: [bare({ run: `app ${PW}@h` }), 'plain'] };
+  const read = { K: ['plain', bare({ run: `app ${PW}@h` })] };
+  const judged = (held: Bag, isFreshRead: boolean): unknown =>
+    withUnheldSecretsReplaced(held, properties, new Map(), { isFreshRead })['K'];
+  expect(judged(read, true)).toBe(read.K);
+  const unreadable = new Proxy([], {
+    get: () => {
+      throw new Error('unreadable');
+    },
+  });
+  expect(judged({ K: unreadable }, true)).toBe('***');
+  expect(judged({ K: unreadable }, false)).toBe(unreadable);
+});
+
+it('keeps no earlier value of an unsettled property, or of one the template changed', () => {
+  const declared = { A: PW, B: 'x' };
+  const read = { A: 'old', B: 'x' };
+  const was = { A: PW, B: 'stale' };
+  const stored = (evidence: object): unknown =>
+    withUnheldSecretsReplaced({ K: read }, { K: declared }, new Map(), {
+      isFreshRead: true,
+      earlier: { properties: { K: declared }, observedProperties: { K: was }, ...evidence },
+    })['K'];
+  expect(stored({})).toEqual(was);
+  expect(stored({ unsettledProperties: ['K'] })).toEqual(declared);
+  expect(stored({ properties: { K: { ...declared, B: 'stale' } } })).toEqual(declared);
+});
+
+it('keeps the earlier baseline where the read lost an item with the secret', () => {
+  const properties = { K: ['k', `a ${PW}`] };
+  const evidence = { isFreshRead: true, earlier: { properties, observedProperties: properties } };
+  const read = { K: ['k'] };
+  expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toEqual(properties);
+});
+
+it('stores the read of a definition after the template changed what fills it', () => {
+  const Definition = { token: 'x-${T}-y' };
+  const properties = { Definition, Substitutions: { T: 'public' } };
+  const earlier = {
+    properties: { Definition, Substitutions: { T: PW } },
+    observedProperties: { Definition: { token: `x-${PW}-y` } },
+  };
+  const read = { Definition: { token: 'x-public-y' } };
+  const evidence = { isFreshRead: true, earlier };
+  expect(withUnheldSecretsReplaced(read, properties, new Map(), evidence)).toBe(read);
+});
+
+it('names the masks it takes from the earlier baseline', () => {
+  const declared = { A: PW, B: 'x' };
+  const record = {
+    observedProperties: { K: { A: 'old', B: 'x', C: 'n' } } as Bag,
+    observedMaskedLeaves: undefined as (string | number)[][] | undefined,
+  };
+  replaceUnheldBaselineSecrets(record, { K: declared }, new Map(), {
+    isFreshRead: true,
+    earlier: {
+      properties: { K: declared },
+      observedProperties: { K: { ...declared, C: '***' }, L: '***' },
+      observedMaskedLeaves: [['K', 'C'], ['L']],
+    },
+  });
+  expect(record.observedProperties).toEqual({ K: { ...declared, C: '***' } });
+  expect(record.observedMaskedLeaves).toEqual([['K', 'C']]);
+});
+
+it('takes a property for left out only where both templates declare it', () => {
+  const leftOut = ['A', 'B', 'C'];
+  expect([...withLeftOutKeys(new Set(), leftOut, { A: 1, B: 1 }, { A: 1, C: 1 })]).toEqual(['A']);
+});
+
+it('keeps what AWS adds beside the secret of a resource a deploy replaced', async () => {
+  const world = new UnsentSecretWorld('AWS::SSM::Document');
+  world.render = (live) => ({ ...live, Content: { ...(live['Content'] as Bag), Added: live['Name'], Hash: 'h' } });
+  const template = (name: string): unknown => ({
+    Resources: {
+      R: { Type: world.type, Properties: { Name: name, Content: { A: `a ${PW}` } } },
+    },
+  });
+  await world.deploy(template('one'));
+  expect(await world.deploy(template('two'))).toBeUndefined();
+  expect(world.sent).toEqual([]);
+  expect(world.state.resources['R']!.observedProperties!['Content']).toEqual({
+    A: `a ${PW}`,
+    Added: 'two',
+    Hash: 'h',
+  });
 });
 
 it('masks a list whose items it cannot tell apart, instead of claiming an order', () => {

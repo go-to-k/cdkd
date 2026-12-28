@@ -274,11 +274,7 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     read
   );
   const kept = new Set<string>();
-  // The comparison passes over a text with a reference, so there the template decides too.
-  const referenced = [...keys].filter(
-    (key) => !reported.has(key) && subtreeHasDynamicReference(unsent[key])
-  );
-  if (reported.size > 0 || referenced.length > 0) {
+  if (reported.size > 0) {
     const skipped = keysNeverSeeded(record, read);
     const differing = groupByKey(
       await compare({ ...args, record }, declared, true),
@@ -304,9 +300,6 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     };
     for (const [key, changes] of reported) {
       if (!skipped.has(key) && !holdsDeclared(key, changes)) kept.add(key);
-    }
-    for (const key of referenced) {
-      if (!skipped.has(key) && (isUnresolved(key) || differing.has(key))) kept.add(key);
     }
   }
   const baseline = kept.size > 0 ? { ...read } : read;

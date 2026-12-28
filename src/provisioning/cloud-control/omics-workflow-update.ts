@@ -45,6 +45,8 @@ export interface ServiceStepResult {
   readonly sent: boolean;
   readonly unsettled?: readonly string[];
   readonly written?: readonly string[];
+  /** What stood in the patch only as a reference beside its value, and was not sent. */
+  readonly leftOut?: readonly string[];
   /**
    * What Cloud Control applies first, and the step that follows it. The step answers undefined when
    * it had nothing to send.

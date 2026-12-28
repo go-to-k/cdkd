@@ -157,7 +157,7 @@ describe('ServiceDiscoveryProvider — update', () => {
       // returns silently rather than firing a destructive empty
       // UpdateService (which AWS interprets as "delete this config").
       const result = await provider.update('MyId', 'phys-id', resourceType, {}, {});
-      expect(result).toEqual({ physicalId: 'phys-id', wasReplaced: false });
+      expect(result).toMatchObject({ physicalId: 'phys-id', wasReplaced: false });
       expect(mockSend).not.toHaveBeenCalled();
     }
   );
@@ -293,6 +293,12 @@ describe('ServiceDiscoveryProvider — Service property removal follows CloudFor
         changedProperties: new Set([key]),
       });
     expect((await update('Tags')).leftOutProperties).toContain('Description');
+    expect(updateCall()).toBeUndefined();
+    // With nothing to send at all, too.
+    const same = await provider.update('Svc', 'srv-1', TYPE, FULL, { ...FULL, Description: '***' }, {
+      changedProperties: new Set(),
+    });
+    expect(same.leftOutProperties).toContain('Description');
     expect(updateCall()).toBeUndefined();
     // Every one of them is sent with a change of any.
     expect((await update('Description')).leftOutProperties).toBeUndefined();
@@ -672,7 +678,7 @@ describe('ServiceDiscoveryProvider — unapplied DnsConfig members are named (#5
   it('a failed read-back keeps the warning, and the update still succeeds', async () => {
     live = new Error('throttled');
     const result = await provider.update('Svc', 'srv-1', TYPE, dns({ RoutingPolicy: 'WEIGHTED' }), structuredClone(BASE));
-    expect(result).toEqual({ physicalId: 'srv-1', wasReplaced: false });
+    expect(result).toMatchObject({ physicalId: 'srv-1', wasReplaced: false });
     expect(warnings()).toHaveLength(1);
     expect(warnings()[0]).toContain('DnsConfig.RoutingPolicy changed');
   });

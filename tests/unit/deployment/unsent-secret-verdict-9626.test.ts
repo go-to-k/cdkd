@@ -56,7 +56,12 @@ vi.mock('../../../src/state/s3-state-backend.js', async (importOriginal) => ({
       state: structuredClone((world.current as UnsentSecretWorld).state),
       etag: 'e',
     }),
-    saveState: async () => 'e',
+    saveState: async (_stack: string, _region: string, state: UnsentSecretWorld['state']) => {
+      const current = world.current as UnsentSecretWorld;
+      current.state = structuredClone(state);
+      current.saved.push(current.state);
+      return 'e';
+    },
   })),
 }));
 vi.mock('../../../src/state/lock-manager.js', async (importOriginal) => ({
@@ -136,6 +141,16 @@ const SHAPES: Readonly<Record<string, { value: unknown; edits: Record<string, Ed
       'one item removed': (v) => (v.run.pop(), v),
     },
   },
+  'a list of texts and objects': {
+    value: { steps: [{ run: `app ${PW}@h` }, 'plain'] },
+    edits: {
+      'the items swapped': (v) => (v.steps.reverse(), v),
+      'an item more': (v) => (v.steps.push('more'), v),
+      'the old secret in another item': (v) => (
+        (v.steps = [{ run: `app ${secret.pw}@h` }, `app ${FIRST.pw}@h`]), v
+      ),
+    },
+  },
   variables: {
     value: { Variables: { DB: PW, PIN: `p${PIN}`, MODE: 'a' } },
     edits: {
@@ -157,7 +172,10 @@ const SHAPES: Readonly<Record<string, { value: unknown; edits: Record<string, Ed
   },
   'one text': {
     value: `a ${PW} b`,
-    edits: { 'text beside it': (v) => v.replace('a ', 'c ') },
+    edits: {
+      'text beside it': (v) => v.replace('a ', 'c '),
+      'the old secret beside the new one': () => `a ${secret.pw} b ${FIRST.pw}`,
+    },
   },
 };
 
@@ -208,11 +226,13 @@ const resolved = (value: unknown): unknown =>
 async function tagUpdate(
   [shape, edit, rotation]: (typeof CELLS)[number],
   hasBaseline: boolean,
-  target: readonly [string, string] = DOCUMENT
+  target: readonly [string, string] = DOCUMENT,
+  reportsLeftOut = true
 ) {
   const { value, edits } = SHAPES[shape]!;
   const current = new UnsentSecretWorld(target[0]);
   current.comparesValues = target !== DOCUMENT;
+  current.reportsLeftOut = reportsLeftOut;
   expect(await current.deploy(templateOf(target, value, '1'))).toBeUndefined();
   if (rotation === 'rotated') Object.assign(secret, SECOND);
   if (edit !== 'none') current.live[target[1]] = edits[edit]!(current.live[target[1]]);
@@ -221,6 +241,9 @@ async function tagUpdate(
   expect(await current.deploy(templateOf(target, value, '2'))).toBeUndefined();
   return { current, value, key: target[1], before, after: await verdictOf(current, target[1]) };
 }
+
+const textsOf = (value: unknown): unknown[] =>
+  value !== null && typeof value === 'object' ? Object.values(value).flatMap(textsOf) : [value];
 
 const shownIn = (value: unknown): string[] =>
   [FIRST, SECOND]
@@ -237,6 +260,8 @@ describe('a property the update left out, with an earlier baseline', () => {
     if (after !== 'drifted') return;
     await drift(current, '--revert', '--yes');
     expect(current.live[key]).toEqual(resolved(value));
+    expect(shownIn(current.saved)).toEqual([]);
+    expect(await verdictOf(current, key)).toBe('clean');
   });
 });
 
@@ -253,6 +278,21 @@ describe('a property the update left out, without an earlier baseline', () => {
     const now = current.live[key];
     if (JSON.stringify(now) !== JSON.stringify(held)) expect(now).toEqual(resolved(value));
   });
+});
+
+describe('a property the update left out, where the provider does not say so', () => {
+  for (const hasBaseline of [true, false]) {
+    it.each(CELLS)(`${hasBaseline ? 'an' : 'no'} earlier baseline: %s, changed outside: %s, the secret %s`, async (...cell) => {
+      const { current, value, key, before, after } = await tagUpdate(cell, hasBaseline, DOCUMENT, false);
+      expect(current.sent).toEqual([['Tags']]);
+      expect(shownIn(current.saved)).toEqual([]);
+      if (cell[1] === 'none' && hasBaseline) expect(after).toBe(before);
+      // What was not compared stays: no text comes back that neither AWS nor the template has.
+      const known = [...textsOf(current.live[key]), ...textsOf(resolved(value))];
+      await drift(current, '--revert', '--yes');
+      expect(textsOf(current.live[key]).filter((text) => !known.includes(text))).toEqual([]);
+    });
+  }
 });
 
 describe('a property the update left out, and a rollback of that update', () => {

@@ -129,18 +129,25 @@ async function restore(
   arm: 'completed' | 'failed',
   previous: ResourceState,
   stub: Stub,
-  extra: Partial<RollbackExecutorContext> = {}
+  extra: Partial<RollbackExecutorContext> = {},
+  beside: { attempted?: object; recorded?: object; observed?: object } = {}
 ): Promise<ResourceState | undefined> {
+  const attempted = { ...V2, ...beside.attempted };
   const state: Record<string, ResourceState> = {
     // The failed deploy's record, which the replay holds until it restores.
-    Bkt: res(V2, { BucketName: 'bkt-6526' }, { attributes: { Arn: 'arn-v2' } }),
+    Bkt: res({ ...V2, ...beside.recorded }, { BucketName: 'bkt-6526', ...beside.observed }, { attributes: { Arn: 'arn-v2' } }),
     // A sibling, so the readback's state-built context has one to carry.
     Queue: { ...res({}, undefined), physicalId: 'q-url', resourceType: 'AWS::SQS::Queue' },
   };
   const result =
     arm === 'completed'
-      ? await replayRollback([completed(previous)], state, 'S', ctxWith(stub, extra))
-      : await replayFailedOperations([failed(previous)], state, 'S', ctxWith(stub, extra));
+      ? await replayRollback([{ ...completed(previous), properties: attempted }], state, 'S', ctxWith(stub, extra))
+      : await replayFailedOperations(
+          [{ ...failed(previous), attemptedProperties: attempted }],
+          state,
+          'S',
+          ctxWith(stub, extra)
+        );
   expect(result.failures).toBe(0);
   expect(stub.update).toHaveBeenCalledTimes(1);
   return state['Bkt'];
@@ -197,6 +204,21 @@ describe.each(['completed', 'failed'] as const)(
       expect(isSameGenerationBag(record?.observedProperties)).toBe(false);
       expect(record?.observedProperties).toEqual({ ...RESTORED_LIVE, AnalyticsRole: SECRET_EXPR });
       expect(JSON.stringify(record)).not.toContain(SECRET);
+    });
+
+    it('keeps the earlier baseline of what the revert says it left out (go-to-k/cdkd#9626)', async () => {
+      const Doc = ['a', SECRET_EXPR];
+      const readCurrentState = vi.fn().mockResolvedValue({ ...RESTORED_LIVE, Doc: [SECRET, 'a'] });
+      const docAfter = async (leftOut: object) => {
+        const update = vi.fn().mockResolvedValue({ physicalId: 'bkt-6526', ...leftOut });
+        const previous = res({ ...V1, Doc }, { ...V1_OBSERVED, Doc });
+        // In the deploy that failed, the operation still holds the value.
+        const beside = { attempted: { Doc: ['a', SECRET] }, recorded: { Doc }, observed: { Doc } };
+        const record = await restore(arm, previous, { update, readCurrentState }, {}, beside);
+        return record?.observedProperties?.['Doc'];
+      };
+      expect(await docAfter({ leftOutProperties: ['Doc'] })).toEqual(Doc);
+      expect(await docAfter({})).toEqual([SECRET_EXPR, 'a']);
     });
 
     it('positions a readback at a reference leaf as the reference, with no secret in the map', async () => {

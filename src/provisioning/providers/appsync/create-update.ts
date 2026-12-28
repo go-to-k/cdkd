@@ -425,6 +425,9 @@ export async function updateGraphQLApi(
   return {
     physicalId,
     wasReplaced: false,
+    // The name AWS has is sent back where it does not compare with the recorded reference.
+    ...(!hasNameDiff &&
+      properties['Name'] !== previousProperties['Name'] && { leftOutProperties: ['Name'] }),
     ...(envRecord
       ? { effectiveProperties: this.withEnvironmentVariablesRecord(sent, envRecord) }
       : sent !== properties && { effectiveProperties: sent }),
