@@ -32,6 +32,13 @@ export function recordOwnWriteRemoval(
   entries.add(identity);
 }
 
+export function peekOwnWriteRemovals(
+  resourceType: string,
+  id: string
+): OwnWriteRemovals | undefined {
+  return removals.get(resourceType)?.get(id);
+}
+
 /** The capture must take these before its first await, or a concurrent rollback's notes mix in. */
 export function takeOwnWriteRemovals(
   resourceType: string,

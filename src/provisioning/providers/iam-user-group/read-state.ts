@@ -37,7 +37,7 @@ import { readPrincipalLists } from '../../iam-policy-targets.js';
 import { takeOwnWriteRemovals } from '../../own-write-removals.js';
 import { sentUndeclaredResetFlag } from './login-profile-restore.js';
 import { normalizeAwsTagsToCfn } from '../../import-helpers.js';
-import { ownWriteTagCapture } from '../../own-write-tags.js';
+import { ownWriteTagCapture, ownWriteTagNoteOf } from '../../own-write-tags.js';
 import { coerceCfnBoolean, coerceCfnInteger } from '../../config-shape.js';
 
 export async function isSameResource(
@@ -243,7 +243,7 @@ export async function readUserCurrentState(
   const tags = ownWriteTagCapture(
     normalizeAwsTagsToCfn(user.Tags),
     properties?.['Tags'],
-    ownWrite ? { removedKeys: removed?.get('Tags') ?? new Set() } : undefined
+    ownWrite ? ownWriteTagNoteOf(removed, context) : undefined
   );
   if (tags !== undefined) result['Tags'] = tags;
   if (properties?.['LoginProfile'] != null) {
