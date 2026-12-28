@@ -77,8 +77,6 @@ export function rebaseline(
     // Read lazily: secretsRun is replaced per deploy.
     resolvedSecretsOf: (logicalId) => this.secretsRun.perResourceSecrets.get(logicalId),
     registerNoEchoRead: (logicalId, resource, attributes, stackName) => {
-      const secrets = this.secretsRun.perResourceSecrets.get(logicalId);
-      if (secrets === undefined) return new Set();
       const template = this.secretsRun.perResourceTemplateProps.get(logicalId) ?? {};
       // A value the template spells itself is public, even when it contains a NoEcho value.
       const unspelled = Object.entries(attributes).filter(
@@ -87,19 +85,22 @@ export function rebaseline(
       );
       const marks = this.noEchoRun.noEchoAttributeResources;
       const before = marks.get(logicalId);
-      registerNoEchoAttributes(
-        this.secretsRun,
-        this.maskingDeps(),
-        logicalId,
-        { attributes: Object.fromEntries(unspelled), physicalId: resource.physicalId },
-        secrets,
-        resource.properties,
-        stackName
-      );
+      const secrets = this.secretsRun.perResourceSecrets.get(logicalId);
+      if (secrets !== undefined) {
+        registerNoEchoAttributes(
+          this.secretsRun,
+          this.maskingDeps(),
+          logicalId,
+          { attributes: Object.fromEntries(unspelled), physicalId: resource.physicalId },
+          secrets,
+          resource.properties,
+          stackName
+        );
+      }
       const after = marks.get(logicalId);
       if (before === true || after === true) {
         marks.set(logicalId, true);
-        return new Set(Object.keys(attributes));
+        return;
       }
       // A loaded record holds `***` where its property was secret, so the value itself cannot match.
       const properties = resource.properties ?? {};
@@ -109,7 +110,6 @@ export function rebaseline(
       // The read may leave out an attribute the write marked: add to its marks, never replace them.
       const names = new Set([...(before ?? []), ...(after ?? []), ...masked]);
       if (names.size > 0) marks.set(logicalId, names);
-      return names;
     },
     // Read lazily: bound and captured after this rebaseline.
     namingSecrets: () => stateNamingSecrets(this.secretsRun),

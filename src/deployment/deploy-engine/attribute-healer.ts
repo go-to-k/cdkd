@@ -35,13 +35,13 @@ export interface AttributeHealerDeps {
   logger: Pick<Logger, 'debug'>;
   baseline: Readonly<Record<string, ResourceState>>;
   resolvedSecretsOf: (logicalId: string) => RecordedSecretValues | undefined;
-  /** Marks the `NoEcho` attributes a read returned; answers every marked name of the resource. */
+  /** Marks the `NoEcho` attributes a read returned, as a write of the resource would have. */
   registerNoEchoRead?: (
     logicalId: string,
     resource: ResourceState,
     attributes: Record<string, unknown>,
     stackName: string
-  ) => ReadonlySet<string>;
+  ) => void;
   namingSecrets: () => StateNamingSecrets;
   pinnedToCcApi?: (stackName: string, logicalId: string) => boolean;
 }
@@ -113,12 +113,31 @@ export class AttributeHealer {
     const key = injectiveKey(logicalId, resource.physicalId);
     const inFlight = this.heals.get(key);
     // A record this deploy wrote again is not the one an earlier heal answered for.
-    if (inFlight !== undefined && inFlight.source === resource.attributes) return inFlight.outcome;
+    if (inFlight !== undefined && inFlight.source === resource.attributes) {
+      return this.withNoEchoMarked(logicalId, resource, stackName, inFlight.outcome);
+    }
     const heal = this.read(logicalId, resource, stackName).catch(
       (error: unknown): StaleAttributeHealOutcome => ({ kind: 'failed', error })
     );
     this.heals.set(key, { source: resource.attributes, outcome: heal });
-    return heal;
+    return this.withNoEchoMarked(logicalId, resource, stackName, heal);
+  }
+
+  /**
+   * On every call, not once per read: the diff reads before the resource's own secrets are
+   * resolved, and the same answer is served again after.
+   */
+  private async withNoEchoMarked(
+    logicalId: string,
+    resource: ResourceState,
+    stackName: string,
+    heal: Promise<StaleAttributeHealOutcome>
+  ): Promise<StaleAttributeHealOutcome> {
+    const outcome = await heal;
+    if (outcome.kind === 'read') {
+      this.deps.registerNoEchoRead?.(logicalId, resource, outcome.attributes, stackName);
+    }
+    return outcome;
   }
 
   /**
@@ -214,15 +233,12 @@ export class AttributeHealer {
     const outcome = await this.readOutcome(logicalId, resource, stackName);
     if (outcome.kind !== 'read') return outcome;
     const { attributes, withheldKeys, pendingKeys } = outcome;
-    // Before the value is served: the record's marks cover only the attributes it already held.
-    const noEcho = this.deps.registerNoEchoRead?.(logicalId, resource, attributes, stackName);
-    const recorded = this.withoutSecretEchoes(logicalId, resource, attributes, noEcho);
-    if (Object.keys(recorded).length > 0) {
+    if (Object.keys(attributes).length > 0) {
       this.healed.set(logicalId, {
         physicalId: resource.physicalId,
         resourceType: resource.resourceType,
         source: resource.attributes,
-        attributes: withoutPendingKeys(recorded, pendingKeys),
+        attributes: withoutPendingKeys(attributes, pendingKeys),
         ...(withheldKeys !== undefined && { withheldKeys }),
         ...(pendingKeys !== undefined && { pendingKeys }),
       });
@@ -231,25 +247,21 @@ export class AttributeHealer {
   }
 
   /**
-   * Never recorded, so the next deploy reads them again: a recorded `***` would refuse a later
-   * reader, and a resource this deploy did not resolve has no secrets to redact by.
+   * A resource this deploy did not resolve has no secrets to redact by, so an attribute echoing a
+   * property recorded as a `{{resolve:...}}` reference would be saved in the clear.
    */
-  private withoutSecretEchoes(
+  private withoutUnredactableEchoes(
     logicalId: string,
-    resource: ResourceState,
-    attributes: Record<string, unknown>,
-    noEcho: ReadonlySet<string> | undefined
+    record: ResourceState,
+    attributes: Record<string, unknown>
   ): Record<string, unknown> {
-    const resolved = this.deps.resolvedSecretsOf(logicalId) !== undefined;
-    const properties = resource.properties ?? {};
+    if (this.deps.resolvedSecretsOf(logicalId) !== undefined) return attributes;
+    const properties = record.properties ?? {};
     return Object.fromEntries(
       Object.entries(attributes).filter(([key]) => {
-        if (noEcho?.has(key) === true) return false;
         const property = key.split('.')[0]!;
-        return (
-          resolved ||
-          !Object.hasOwn(properties, property) ||
-          !valueMentionsDynamicReference(properties[property])
+        return !(
+          Object.hasOwn(properties, property) && valueMentionsDynamicReference(properties[property])
         );
       })
     );
@@ -313,7 +325,7 @@ export class AttributeHealer {
     const pending = new Set(healed.pendingKeys ?? []);
     const merged = mergeHealedAttributes(
       record.attributes,
-      healed.attributes,
+      this.withoutUnredactableEchoes(logicalId, record, healed.attributes),
       (key, value, healedValue) =>
         isStalePlaceholderArnAttribute(record.resourceType, key, value) ||
         isLegacyAnomalyDetectorIdAttribute(record.resourceType, key, value, record.physicalId) ||

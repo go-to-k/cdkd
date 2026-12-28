@@ -21,6 +21,7 @@ import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
 import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { StackState } from '../../../src/types/state.js';
+import { getLogger } from '../../../src/utils/logger.js';
 
 const SECRET = 'Pw-zq8K-noecho-value-77';
 const OTHER_SECRET = 'Dm-4xT1-noecho-value-52';
@@ -35,7 +36,11 @@ async function deployed(
   let state: StackState | undefined;
   const sent: Array<Record<string, unknown>> = [];
   const read = vi.fn(async () => ({ physicalId: 'rslvr-rr-1', attributes: readBack }));
-  const update = vi.fn();
+  const update = vi.fn(async (..._args: unknown[]) => ({
+    physicalId: 'reader',
+    wasReplaced: false,
+    attributes: { Arn: 'reader-arn' },
+  }));
   const provider = Object.setPrototypeOf(
     {
       create: vi.fn(async (id: string, _type: string, properties: Record<string, unknown>) => {
@@ -148,20 +153,53 @@ describe('Fn::GetAtt of a NoEcho value a Cloud Control resource echoes', () => {
     expect(second.state.outputs).toEqual({ O: '***' });
   });
 
-  it('serves a reader added after a deploy that only an Output healed', async () => {
-    const first = await deployed({}, {}, null);
-    const second = await deployed({}, { Name: SECRET }, undefined, first.state);
-    expect(second.state.resources['Rule']!.attributes ?? {}).not.toHaveProperty('Name');
+  const reader = { Tags: { 'Fn::GetAtt': ['Rule', 'Name'] } };
 
-    const third = await deployed(
-      {},
-      { Name: SECRET },
-      { Name: { 'Fn::GetAtt': ['Rule', 'Name'] }, Tags: 'new' },
-      { ...second.state, resources: { Rule: second.state.resources['Rule']! } }
-    );
-    expect(third.sent).toEqual([{ Name: SECRET, Tags: 'new' }]);
-    expect(JSON.stringify(third.state)).not.toContain(SECRET);
+  it('is recorded as a write records it, and the next deploys stay masked', async () => {
+    const first = await deployed({}, {}, null);
+    const second = await deployed({}, { Name: SECRET }, reader, first.state);
+    expect(second.state.resources['Rule']).toMatchObject({
+      attributes: { Name: '***' },
+      noEchoAttributeNames: ['Name'],
+    });
+
+    // The next deploys do what they do after a write that returned the value itself.
+    let healed = second;
+    let written = await deployed({ Name: SECRET }, {}, reader);
+    for (let deploys = 0; deploys < 2; deploys++) {
+      healed = await deployed({}, { Name: SECRET }, reader, healed.state);
+      written = await deployed({}, { Name: SECRET }, reader, written.state);
+      expect(healed.read).toHaveBeenCalledTimes(written.read.mock.calls.length);
+      expect(healed.update).toHaveBeenCalledTimes(written.update.mock.calls.length);
+      expect(healed.state.outputs).toEqual(written.state.outputs);
+      expect(healed.state.resources['Reader']!.properties).toEqual({ Tags: '***' });
+      expect(JSON.stringify(healed.state)).not.toContain(SECRET);
+    }
   });
+
+  it.each(['Name', 'ResolverEndpointId'])(
+    'stays masked when the diff of an existing reader reads it first, as %s',
+    async (attribute) => {
+    const reader = { Tags: { 'Fn::GetAtt': ['Rule', attribute] } };
+    const first = await deployed({}, {}, null);
+    const earlier = await deployed({ [attribute]: SECRET }, {}, reader);
+    const { Rule } = first.state.resources;
+    const { Reader } = earlier.state.resources;
+    // What a cdkd that served the physical id instead of the value recorded.
+    const previous = {
+      ...first.state,
+      resources: { Rule: Rule!, Reader: { ...Reader!, properties: { Tags: 'rslvr-rr-1' } } },
+    };
+    vi.mocked(getLogger().debug).mockClear();
+    const second = await deployed({}, { [attribute]: SECRET }, reader, previous);
+
+    expect(second.read).toHaveBeenCalledTimes(1);
+    expect(second.update).toHaveBeenCalledTimes(1);
+    expect(second.update.mock.calls[0]).toContainEqual({ Tags: SECRET });
+    expect(JSON.stringify(second.state)).not.toContain(SECRET);
+    expect(JSON.stringify(vi.mocked(getLogger().debug).mock.calls)).not.toContain(SECRET);
+  }
+  );
 
   it('masks a value too short to search for by the property it echoes', async () => {
     const first = await deployed({}, {}, null, null, { password: 'qx7' });
@@ -173,9 +211,9 @@ describe('Fn::GetAtt of a NoEcho value a Cloud Control resource echoes', () => {
 
   it('leaves a value the template spells itself in the clear', async () => {
     const spelled = { password: 'prod', domainName: 'prod.example.org' };
-    const reader = { Name: { 'Fn::GetAtt': ['Rule', 'DomainName'] } };
+    const domainReader = { Name: { 'Fn::GetAtt': ['Rule', 'DomainName'] } };
     const first = await deployed({}, {}, null, null, spelled);
-    const second = await deployed({}, { DomainName: 'prod.example.org' }, reader, first.state, spelled);
+    const second = await deployed({}, { DomainName: 'prod.example.org' }, domainReader, first.state, spelled);
 
     expect(second.state.resources['Reader']!.properties).toEqual({ Name: 'prod.example.org' });
   });
