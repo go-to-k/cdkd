@@ -5,6 +5,7 @@
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { sameFilledValue } from './drift-filled-value.js';
 import { parseJsonDocument } from './drift-json-document.js';
+import { LOG_GROUP_ARN_PATHS, sameLogGroupArn } from './drift-log-group-arns.js';
 import { alignMapKeys } from './drift-map-keys.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { POLICY_TEXT_KEYS, samePolicyText } from './drift-verbatim-paths.js';
@@ -119,6 +120,14 @@ export const ZERO_OMITTED_PATHS: Readonly<Record<string, readonly (readonly stri
 };
 
 /**
+ * Settings sent as off that AWS answers as never set. Add a row only from a measurement; a baseline
+ * that turns one on keeps it compared.
+ */
+export const OFF_OMITTED: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  'AWS::EFS::FileSystem': { BackupPolicy: { Status: 'DISABLED' } },
+};
+
+/**
  * Properties that name another resource, where AWS reads back the ARN for a name or the name for an
  * ARN, with what precedes the name in the ARN's resource part. Add a row only from a measurement:
  * in free-form data a name and an ARN are two values.
@@ -162,13 +171,12 @@ export type TextSpelling =
   | 'trailing-dot'
   | 'trailing-newline'
   | 'full-version'
-  | 'log-group-arn'
   | 'scalar-text';
 
 /**
  * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a `*` covers
  * the members of a map, or pairs the elements of a list by position. `full-version` is a version
- * sent by its leading numbers, `log-group-arn` one sent with its closing `:*`.
+ * sent by its leading numbers.
  */
 export const TEXT_SPELLING_PATHS: Readonly<
   Record<string, readonly { readonly path: readonly string[]; readonly as: TextSpelling }[]>
@@ -191,9 +199,6 @@ export const TEXT_SPELLING_PATHS: Readonly<
   'AWS::RDS::DBProxy': [{ path: ['DBProxyName'], as: 'lower-case' }],
   'AWS::RDS::DBProxyEndpoint': [{ path: ['DBProxyName'], as: 'lower-case' }],
   'AWS::Route53::HostedZone': [{ path: ['Name'], as: 'trailing-dot' }],
-  'AWS::Route53Resolver::ResolverQueryLoggingConfig': [
-    { path: ['DestinationArn'], as: 'log-group-arn' },
-  ],
   'AWS::Route53Resolver::ResolverRule': [{ path: ['DomainName'], as: 'trailing-dot' }],
 };
 
@@ -387,6 +392,9 @@ export function alignAwsSpellings(
   for (const path of ENUM_CASE_PATHS[resourceType] ?? []) {
     out = alignSpelling(baseline, out, path, sameEnum) as Record<string, unknown>;
   }
+  for (const path of LOG_GROUP_ARN_PATHS[resourceType] ?? []) {
+    out = alignSpelling(baseline, out, path, sameLogGroupArn) as Record<string, unknown>;
+  }
   for (const { path, prefix } of ARN_LIST_READ_AS_NAMES[resourceType] ?? []) {
     out = alignSpelling(baseline, out, path, (sent, read) => {
       const arn = parseArn(sent.replace(/:\*$/, ''));
@@ -398,6 +406,10 @@ export function alignAwsSpellings(
   }
   for (const path of ZERO_OMITTED_PATHS[resourceType] ?? []) {
     out = withOmitted(baseline, out, path, isZero) as Record<string, unknown>;
+  }
+  for (const [key, off] of Object.entries(OFF_OMITTED[resourceType] ?? {})) {
+    const isOff = (value: unknown): boolean => sameFilledValue(value, off);
+    out = withOmitted(baseline, out, [key], isOff) as Record<string, unknown>;
   }
   for (const { path, as } of TEXT_SPELLING_PATHS[resourceType] ?? []) {
     out = alignText(baseline, out, path, as) as Record<string, unknown>;
@@ -502,8 +514,6 @@ function spelledAs(sent: string, read: string, as: TextSpelling): boolean {
       return read === `${sent}\n`;
     case 'full-version':
       return /^\d+(\.\d+)*$/.test(sent) && read.startsWith(`${sent}.`);
-    case 'log-group-arn':
-      return sent.includes(':log-group:') && sent === `${read}:*`;
     case 'scalar-text':
       return false;
   }

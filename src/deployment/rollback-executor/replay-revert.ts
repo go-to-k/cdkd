@@ -97,6 +97,7 @@ import { withForwardRemovals } from './forward-removals.js';
 import { namesToConfirm } from '../confirmed-lists.js';
 import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
+import { noteDeletedCopy } from './delete-first-readers.js';
 
 /**
  * No `reason` for a deferred delete that was never sent: a reason on the event marks a survivor
@@ -386,6 +387,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       throw error;
     }
     repoint?.settle();
+    noteDeletedCopy(stateResources, op.logicalId, 'readopt');
   }
   stateResources[op.logicalId] = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);

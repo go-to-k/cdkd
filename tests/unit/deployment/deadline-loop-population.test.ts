@@ -281,6 +281,7 @@ const RESTORE_NOT_KEPT_GOING: Record<string, { count: number; reason: string }> 
   'src/provisioning/providers/servicediscovery/service.ts': { count: 1, reason: "retries the delete after the instances drain" },
   'src/provisioning/providers/stepfunctions/update.ts': { count: 1, reason: "resends the update without refused restored configs" },
   'src/provisioning/surviving-holders.ts': { count: 2, reason: "writes another holder's value in place of a delete; nothing undone" },
+  'src/provisioning/system-tags.ts': { count: 1, reason: "resends the refused update with the live aws: tags; nothing undone" },
 };
 
 const LOOP_HEAD = /^[ \t]*(for\s*\(|while\s*\(|do\s*\{)/gm;

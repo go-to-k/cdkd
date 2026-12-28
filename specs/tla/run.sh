@@ -42,6 +42,9 @@ journal/P1:NoUntrackedOrphan dag/S7:NoLostResource rollback-order/I3:NoRefusal"
 # #9465: a delete-first reversal over an in-place reader whose revert failed (O3-9401 holds the fix).
 CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9465-pdf"
 BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9465-prefix:NoStrandedReader rollback-order/O3-9465-order-prefix:NoStrandedReader"
+# #9531: the split re-create of a reversal whose new copy no entry can list, over a failed reader.
+CI_CONFIGS="$CI_CONFIGS rollback-order/O3-9531"
+BUG_CONFIGS="$BUG_CONFIGS rollback-order/O3-9531-prefix:NoStrandedReader"
 # cognito-removals/CdkdCognitoRemovals.tla (#8325 and #8326).
 CI_CONFIGS="$CI_CONFIGS cognito-removals/C"
 BUG_CONFIGS="$BUG_CONFIGS cognito-removals/C-prefix:NoStaleText cognito-removals/W-prefix:VerificationParity"
