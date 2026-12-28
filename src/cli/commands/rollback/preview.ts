@@ -18,6 +18,10 @@ import {
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
 import { isReplacementOp, orphanReaders } from '../../../deployment/rollback-executor/plan.js';
 import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
+import {
+  dropHeldSuperseded,
+  supersededResourcesOf,
+} from '../../../deployment/superseded-resources.js';
 import type {
   CompletedOperation,
   FailedOperation,
@@ -102,7 +106,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   const orphanedReaders = orphanReaders(journal.segments, planStateView, orphanLogicalIds);
   const journalOps = journal.segments.flatMap((segment) => segment.operations);
   // The run's listed copies, which a reversal that keeps its new copy adds to.
-  const listedRows = [...(ctx.listedCopies ?? [])];
+  // As `recordsToReplay` before the run's first step: a copy a record holds is no longer listed.
+  const listedRows = rowsAtStart(ctx.listedCopies, planStateView);
   // Set once a row the run decides at run time is planned: older segments then show every delete.
   let undecided = false;
   for (let s = journal.segments.length - 1; s >= 0; s--) {
@@ -372,11 +377,21 @@ const CHILD_LISTED = new WeakMap<RevisionMoves, SupersededResourceRecord[]>();
 
 function childListed(
   rows: readonly SupersededResourceRecord[] | undefined,
-  moves: RevisionMoves
+  moves: RevisionMoves,
+  records: Record<string, ResourceState>
 ): SupersededResourceRecord[] {
   let listed = CHILD_LISTED.get(moves);
-  if (listed === undefined) CHILD_LISTED.set(moves, (listed = [...(rows ?? [])]));
+  if (listed === undefined) CHILD_LISTED.set(moves, (listed = rowsAtStart(rows, records)));
   return listed;
+}
+
+function rowsAtStart(
+  rows: readonly SupersededResourceRecord[] | undefined,
+  records: Record<string, ResourceState>
+): SupersededResourceRecord[] {
+  const host = { supersededResources: [...(rows ?? [])] };
+  dropHeldSuperseded(host, records);
+  return supersededResourcesOf(host);
 }
 
 /** By child, the segments this preview already planned (by timestamp). */
@@ -503,7 +518,11 @@ export async function previewNestedChildRevert(
       const held = predictHolds({
         plan: childPlan,
         view,
-        listed: childListed(childState.state.supersededResources, revisionMoves),
+        listed: childListed(
+          childState.state.supersededResources,
+          revisionMoves,
+          childState.state.resources
+        ),
         journalOps: segments.flatMap((segment) => segment.operations),
         failedOps: segments[s]!.failedOperations ?? [],
         orphanLogicalIds: new Set(),

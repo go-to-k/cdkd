@@ -16,7 +16,11 @@ import {
 import type { RevisionMoves } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { planRollback } from '../../../src/deployment/rollback-executor/plan.js';
 import { predictHolds } from '../../../src/cli/commands/rollback/preview-holds.js';
-import { dropHeldSuperseded, supersededResourcesOf } from '../../../src/deployment/superseded-resources.js';
+import {
+  dropHeldSuperseded,
+  namesSameResource,
+  supersededResourcesOf,
+} from '../../../src/deployment/superseded-resources.js';
 import type { ResourceState, SupersededResourceRecord } from '../../../src/types/state.js';
 
 const TYPE = 'AWS::SNS::Topic';
@@ -127,12 +131,12 @@ async function run(
       revisionMoves: moves,
       listedCopies: () => rows,
       onSuperseded: (entry: SupersededResourceRecord) => rows.push(entry),
+      // As the driver's settle: every listed row naming the same resource goes.
       onSupersededSettled: (entry: SupersededResourceRecord) => {
-        const at = rows.findIndex(
-          (row) => row.logicalId === entry.logicalId && row.state.physicalId === entry.state.physicalId
-        );
-        if (at >= 0) rows.splice(at, 1);
-        return at >= 0;
+        const kept = rows.filter((row) => !namesSameResource(row.state, entry.state));
+        const settled = kept.length < rows.length;
+        rows.splice(0, rows.length, ...kept);
+        return settled;
       },
       // As `cdkd rollback`'s step save does (`supersededAfterRollback`).
       afterOp: () => {
@@ -493,9 +497,19 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
   // No record: the plan skips it (skip-failed-noop), yet a run past a row decided at run time may not.
   const failedRow = (id: string) =>
     ({ logicalId: id, changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', physicalId: `${id}-arn`, attemptedProperties: {}, previousState: { physicalId: `${id}-arn`, resourceType: 'AWS::CloudFormation::Stack', properties: {}, attributes: {}, dependencies: [] } }) as never;
-  const byName = (stacks: Record<string, { resources: Record<string, ResourceState>; segments: unknown[] }>) => ({
+  const byName = (
+    stacks: Record<string, { resources: Record<string, ResourceState>; segments: unknown[]; listed?: SupersededResourceRecord[] }>
+  ) => ({
     getState: vi.fn(async (name: string) =>
-      stacks[name] === undefined ? null : { state: { version: 10, stackName: name, region: 'us-east-1', outputs: {}, lastModified: 0, resources: stacks[name]!.resources } }
+      stacks[name] === undefined
+        ? null
+        : {
+            state: {
+              version: 10, stackName: name, region: 'us-east-1', outputs: {}, lastModified: 0,
+              resources: stacks[name]!.resources,
+              ...(stacks[name]!.listed && { supersededResources: stacks[name]!.listed }),
+            },
+          }
     ),
     loadRollbackJournal: vi.fn(async (name: string) => (stacks[name] === undefined ? null : { segments: stacks[name]!.segments })),
   });
@@ -706,6 +720,50 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const shown = await plan(ops, state, listed);
     const deleted = await run(ops, state, listed);
     expect(deleted).toContain('r');
+    expect(planDeletes(shown, 'R')).toBe(true);
+  });
+
+  it("a listed copy a record holds when the run starts reads nothing, even after a failed op's pass deletes that record", async () => {
+    const failedQ = { logicalId: 'Q', changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: 'q-old', attemptedProperties: { TopicName: 'q-old' } };
+    const R = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true });
+    const segment = { timestamp: 1, runId: 'r1', operations: [R], failedOperations: [failedQ], reason: 'no-rollback-failure', initialDeploy: false };
+    const info: string[] = [];
+    await printRollbackPlanSegments({
+      journal: { journalVersion: 1, stackName: 'S', region: 'us-east-1', segments: [segment] },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: { revertFailed: true },
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { R: record('r'), Q: record('q-old') },
+      listedCopies: [listedRow('Q', record('q-old', ['R']))],
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: { stateBackend: {} },
+      stackName: 'S',
+      orphanLogicalIds: new Set(),
+    } as never);
+    expect(planDeletes(info.join('\n'), 'R')).toBe(true);
+    // The nested child's plan reads its own record the same way.
+    const child = (
+      await previewNestedChildRevert(
+        byName({
+          'P~C': { resources: { R: record('r'), Q: record('q-old') }, segments: [segment], listed: [listedRow('Q', record('q-old', ['R']))] },
+        }) as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      )
+    ).join('\n');
+    expect(child).not.toMatch(/keep +R\b/);
+    expect(child).toMatch(/reverse-replace R\b[^\n]*delete new/);
+  });
+
+  it("a custom resource's revert may land on a listed copy's id, which the run then drops: the plan keeps nothing for it", async () => {
+    const X = { ...op('X', 'UPDATE', 'x', { previousState: { ...record('x', [], 'old'), resourceType: 'Custom::Q' } }), resourceType: 'Custom::Q' } as CompletedOperation;
+    const R = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true });
+    const shown = await plan([R, X], { R: record('r'), X: { ...record('x'), resourceType: 'Custom::Q' } }, [
+      listedRow('Q', { ...record('q-old', ['R']), resourceType: 'Custom::Q' }),
+    ]);
     expect(planDeletes(shown, 'R')).toBe(true);
   });
 

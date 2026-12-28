@@ -26,6 +26,7 @@ import {
 } from '../../../deployment/superseded-resources.js';
 import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
 import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
+import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
 
 import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
 import type { RollbackPlanItem } from '../../../deployment/rollback-executor.js';
@@ -193,6 +194,18 @@ export function predictHolds(args: {
       else if (hold === 'held' || SKIPS.has(action)) unrestored.set(op.logicalId, 'left');
       else if (hold === 'in-use' || action.startsWith('refuse-'))
         unrestored.set(op.logicalId, 'failed');
+    }
+    // A custom resource's revert may answer another id, a listed copy's among them; the run's next
+    // step save then drops that row. Unknown here: no listed copy of its type reads anything after.
+    if (action === 'revert' && isCustomResourceType(op.resourceType) && hold === undefined) {
+      listed.splice(
+        0,
+        listed.length,
+        ...listed.filter(
+          (row) =>
+            row.heldForCredentialReaders !== undefined || row.state.resourceType !== op.resourceType
+        )
+      );
     }
     dropHeld();
   }
