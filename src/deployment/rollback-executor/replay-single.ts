@@ -30,7 +30,7 @@ import { replayReadopt, replayRevert } from './replay-revert.js';
 import { replayReverseReplacement } from './replay-reverse-replacement.js';
 import { refusedAsInvalidRequest } from './replay-completed-settle.js';
 import { noteRevertFailure, noteUnrestorableCredential } from './invalid-refusals.js';
-import { warnReaderOfDeletedFirstCopy } from './delete-first-readers.js';
+import { warnReaderOfDeletedCopy } from './delete-first-readers.js';
 import {
   isUnrestorableCredentialRefusal,
   unrestorableCredentialProducers,
@@ -233,7 +233,7 @@ export async function replaySingle(
       noteUnrestorableCredential(stackName, ctx.region, op.logicalId);
     }
     logger.warn(rollbackFailedLine('', op, rollbackError, mask, ctx));
-    warnReaderOfDeletedFirstCopy(op, stateResources, logger, ctx, stackName);
+    warnReaderOfDeletedCopy(op.logicalId, stateResources, logger, ctx, stackName);
     logger.warn('  Continuing with remaining rollback operations...');
     result.failures++;
     const failedRoute = scope.createRollbackRoute ?? op.provisionedBy;

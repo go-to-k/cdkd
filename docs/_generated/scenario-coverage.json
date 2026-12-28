@@ -4020,6 +4020,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-split-inline-policy-failed-reader",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-sqs-cooldown",
       "annotated": true,
       "scenarios": [
@@ -6029,6 +6034,7 @@
     "rollback-regenerated-secret",
     "rollback-replay-cc-generated-name",
     "rollback-skip-delete-first",
+    "rollback-split-inline-policy-failed-reader",
     "rollback-stacked-renames",
     "rollback-type-change-same-id",
     "route53resolver-rule",
