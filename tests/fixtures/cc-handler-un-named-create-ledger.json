@@ -13,11 +13,6 @@
       "verdict": "notGenerated",
       "detail": "ARN of an existing resource, user supplied"
     },
-    "AWS::AccessAnalyzer::Analyzer.AnalyzerName": {
-      "verdict": "handlerNamed",
-      "detail": "PNJgJGEnRUOxdjPpltv1GrMQb-dlwlOxbe4iRT",
-      "region": "ap-southeast-2"
-    },
     "AWS::AgentRegistry::RegistryRecord.DisplayName": {
       "verdict": "notGenerated",
       "detail": "reference to another resource or optional label with no service-generated default"
@@ -2698,14 +2693,6 @@
       "verdict": "notGenerated",
       "detail": "reference to existing DB cluster"
     },
-    "AWS::RDS::Integration.IntegrationName": {
-      "verdict": "unmeasured",
-      "detail": "needs Aurora/RDS source plus Redshift target (cost, >20 min)"
-    },
-    "AWS::RDS::Integration.KMSKeyId": {
-      "verdict": "notGenerated",
-      "detail": "reference to existing KMS key"
-    },
     "AWS::RDS::OptionGroup.OptionGroupName": {
       "verdict": "handlerNamed",
       "detail": "rds-... (measured by go-to-k/cdkd#8086)",
@@ -2727,14 +2714,6 @@
     "AWS::Redshift::ClusterSecurityGroupIngress.EC2SecurityGroupOwnerId": {
       "verdict": "notGenerated",
       "detail": "reference to account id"
-    },
-    "AWS::Redshift::Integration.IntegrationName": {
-      "verdict": "unmeasured",
-      "detail": "needs Aurora/RDS source plus Redshift target cluster (slow, costly)"
-    },
-    "AWS::Redshift::Integration.KMSKeyId": {
-      "verdict": "notGenerated",
-      "detail": "reference to KMS key"
     },
     "AWS::Redshift::SnapshotCopyGrant.KmsKeyId": {
       "verdict": "notGenerated",

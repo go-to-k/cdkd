@@ -34,6 +34,13 @@ export interface AttributeHealerDeps {
   logger: Pick<Logger, 'debug'>;
   baseline: Readonly<Record<string, ResourceState>>;
   resolvedSecretsOf: (logicalId: string) => RecordedSecretValues | undefined;
+  /** Marks the `NoEcho` attributes of a record this deploy wrote, as its write would have. */
+  registerNoEchoRead?: (
+    logicalId: string,
+    resource: ResourceState,
+    attributes: Record<string, unknown>,
+    stackName: string
+  ) => void;
   namingSecrets: () => StateNamingSecrets;
   pinnedToCcApi?: (stackName: string, logicalId: string) => boolean;
 }
@@ -43,7 +50,13 @@ export class AttributeHealer {
    * Holds the promise for single-flight; entries are never deleted, so one read per record per
    * deploy.
    */
-  private readonly heals = new Map<string, Promise<StaleAttributeHealOutcome>>();
+  private readonly heals = new Map<
+    string,
+    {
+      readonly source: ResourceState['attributes'];
+      readonly outcome: Promise<StaleAttributeHealOutcome>;
+    }
+  >();
 
   /**
    * Merged at `redactStateForPersist`, which every save passes, so heals survive any saving path
@@ -54,6 +67,7 @@ export class AttributeHealer {
     {
       physicalId: string;
       resourceType: string;
+      source: ResourceState['attributes'];
       attributes: Record<string, unknown>;
       withheldKeys?: readonly string[];
       pendingKeys?: readonly string[];
@@ -97,11 +111,12 @@ export class AttributeHealer {
     // Encoded so a NUL or separator in an id cannot make two records share a memo key.
     const key = injectiveKey(logicalId, resource.physicalId);
     const inFlight = this.heals.get(key);
-    if (inFlight) return inFlight;
+    // A record this deploy wrote again is not the one an earlier heal answered for.
+    if (inFlight !== undefined && inFlight.source === resource.attributes) return inFlight.outcome;
     const heal = this.read(logicalId, resource, stackName).catch(
       (error: unknown): StaleAttributeHealOutcome => ({ kind: 'failed', error })
     );
-    this.heals.set(key, heal);
+    this.heals.set(key, { source: resource.attributes, outcome: heal });
     return heal;
   }
 
@@ -109,14 +124,24 @@ export class AttributeHealer {
    * Compares `attributes` by reference: a metadata-only update re-spreads the record but keeps
    * that object.
    */
-  isEligible(logicalId: string, resource: ResourceState): boolean {
+  private isLoaded(logicalId: string, resource: ResourceState): boolean {
     const { baseline } = this.deps;
     const loaded = Object.hasOwn(baseline, logicalId) ? baseline[logicalId] : undefined;
     return (
       loaded !== undefined &&
       loaded.physicalId === resource.physicalId &&
-      loaded.attributes === resource.attributes &&
-      !isHealExcludedType(resource.resourceType)
+      loaded.attributes === resource.attributes
+    );
+  }
+
+  /**
+   * A Cloud Control write records its attributes from a read of its own, which can fail, so a
+   * record this deploy wrote may lack them too.
+   */
+  isEligible(logicalId: string, resource: ResourceState): boolean {
+    return (
+      !isHealExcludedType(resource.resourceType) &&
+      (resource.provisionedBy === 'cc-api' || this.isLoaded(logicalId, resource))
     );
   }
 
@@ -188,10 +213,15 @@ export class AttributeHealer {
     const outcome = await this.readOutcome(logicalId, resource, stackName);
     if (outcome.kind !== 'read') return outcome;
     const { attributes, withheldKeys, pendingKeys } = outcome;
+    // Before the value is served: the write registered only the attributes its own read returned.
+    if (!this.isLoaded(logicalId, resource)) {
+      this.deps.registerNoEchoRead?.(logicalId, resource, attributes, stackName);
+    }
     if (Object.keys(attributes).length > 0) {
       this.healed.set(logicalId, {
         physicalId: resource.physicalId,
         resourceType: resource.resourceType,
+        source: resource.attributes,
         attributes: withoutPendingKeys(attributes, pendingKeys),
         ...(withheldKeys !== undefined && { withheldKeys }),
         ...(pendingKeys !== undefined && { pendingKeys }),
@@ -249,6 +279,7 @@ export class AttributeHealer {
       healed === undefined ||
       healed.physicalId !== record.physicalId ||
       healed.resourceType !== record.resourceType ||
+      healed.source !== record.attributes ||
       !this.isEligible(logicalId, record)
     ) {
       return record;

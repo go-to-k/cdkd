@@ -8,7 +8,7 @@ import {
   looksLikeCdkdGeneratedName,
   withStackScope,
 } from '../../../src/provisioning/resource-name.js';
-import { CC_HANDLER_LETTER_FIRST_TYPES } from './cc-handler-name-first-letter-8086.fixture.js';
+import { API_ONLY_LETTER_FIRST_ROWS, CC_HANDLER_LETTER_FIRST_TYPES } from './cc-handler-name-first-letter-8086.fixture.js';
 
 /**
  * go-to-k/cdkd#8086 (the class of #8063): a Cloud Control handler names an
@@ -61,6 +61,9 @@ type Verdict =
   | { handlerNamedAnyFirst: string };
 
 const REVIEWED: Record<string, Verdict> = {
+  'AWS::AppSync::Resolver.DataSourceName': { notGenerated: 'references a data source' },
+  'AWS::DocDB::DBCluster.GlobalClusterIdentifier': { notGenerated: 'names a global cluster' },
+  'AWS::OpenSearchServerless::Collection.CollectionGroupName': { notGenerated: 'references a collection group' },
   'AWS::ODB::AutonomousDatabaseBackup.DisplayName': { requiresSubscription: 'Oracle Database@AWS' },
   'AWS::RDS::DBParameterGroup.DBParameterGroupName': { handlerLetterPrefix: 'rds-' },
   'AWS::RDS::DBClusterParameterGroup.DBClusterParameterGroupName': { handlerLetterPrefix: 'rds-' },
@@ -198,7 +201,7 @@ const limits = JSON.parse(
 ) as { types: Record<string, { apiMaxLength: number }> };
 
 /** The baseline's exact size: lowered when a row is decided, never raised. */
-const BASELINE_CEILING = 987;
+const BASELINE_CEILING = 981;
 const baseline = readFileSync(
   new URL('../../fixtures/cc-handler-name-unreviewed-baseline.txt', import.meta.url),
   'utf8'
@@ -233,6 +236,18 @@ describe('Cloud Control handler names that may start with a digit (#8086)', () =
       .filter((r) => !namedByCdkd(r.type, r.property) && REVIEWED[r.key] === undefined)
       .map((r) => r.key);
     expect(undecided).toEqual([]);
+  });
+
+  it('decides every row whose API alone requires a letter first (#9528)', () => {
+    const keys = new Set(rows.map((r) => r.key));
+    for (const key of API_ONLY_LETTER_FIRST_ROWS) {
+      expect(keys.has(key), key).toBe(true);
+      const dot = key.lastIndexOf('.');
+      expect(
+        namedByCdkd(key.slice(0, dot), key.slice(dot + 1)) || REVIEWED[key] !== undefined,
+        key
+      ).toBe(true);
+    }
   });
 
   it('holds every other undecided row in the frozen baseline, which only shrinks', () => {

@@ -7,7 +7,6 @@
 AWS::APIPortal::Portal.RumAppMonitorName
 AWS::APIPortal::ProductApiPage.ManagedApiId
 AWS::ARCZonalShift::ZonalAutoshiftConfiguration.ResourceIdentifier
-AWS::AccessAnalyzer::Analyzer.AnalyzerName
 AWS::AgentRegistry::RegistryRecord.DisplayName
 AWS::AgentRegistry::RegistryRecord.RegistryId
 AWS::Amplify::Branch.PullRequestEnvironmentName
@@ -72,7 +71,6 @@ AWS::AppStream::Stack.DisplayName
 AWS::AppStream::Stack.Name
 AWS::AppStream::User.FirstName
 AWS::AppStream::User.LastName
-AWS::AppSync::Resolver.DataSourceName
 AWS::AppSync::SourceApiAssociation.MergedApiIdentifier
 AWS::AppSync::SourceApiAssociation.SourceApiIdentifier
 AWS::ApplicationAutoScaling::ScalingPolicy.ResourceId
@@ -252,7 +250,6 @@ AWS::DirectoryService::MicrosoftAD.ShortName
 AWS::DirectoryService::SimpleAD.ShortName
 AWS::DocDB::DBCluster.DBClusterParameterGroupName
 AWS::DocDB::DBCluster.DBSubnetGroupName
-AWS::DocDB::DBCluster.GlobalClusterIdentifier
 AWS::DocDB::DBCluster.KmsKeyId
 AWS::DocDB::DBCluster.MasterUserSecretKmsKeyId
 AWS::DocDB::DBCluster.SnapshotIdentifier
@@ -658,7 +655,6 @@ AWS::Omics::Workflow.Name
 AWS::Omics::Workflow.WorkflowBucketOwnerId
 AWS::Omics::WorkflowVersion.WorkflowBucketOwnerId
 AWS::OpenSearchMemory::Space.ExtractionModelId
-AWS::OpenSearchServerless::Collection.CollectionGroupName
 AWS::Organizations::Account.RoleName
 AWS::PCAConnectorSCEP::Connector.VpcEndpointId
 AWS::PCS::Cluster.Name
@@ -755,7 +751,6 @@ AWS::RDS::DBSecurityGroupIngress.EC2SecurityGroupId
 AWS::RDS::DBSecurityGroupIngress.EC2SecurityGroupName
 AWS::RDS::DBSecurityGroupIngress.EC2SecurityGroupOwnerId
 AWS::RDS::GlobalCluster.SourceDBClusterIdentifier
-AWS::RDS::Integration.IntegrationName
 AWS::RDS::Integration.KMSKeyId
 AWS::RTBFabric::ResponderGateway.DomainName
 AWS::Redshift::Cluster.ClusterParameterGroupName
@@ -770,7 +765,6 @@ AWS::Redshift::Cluster.SnapshotCopyGrantName
 AWS::Redshift::Cluster.SnapshotIdentifier
 AWS::Redshift::ClusterSecurityGroupIngress.EC2SecurityGroupName
 AWS::Redshift::ClusterSecurityGroupIngress.EC2SecurityGroupOwnerId
-AWS::Redshift::Integration.IntegrationName
 AWS::Redshift::Integration.KMSKeyId
 AWS::Redshift::SnapshotCopyGrant.KmsKeyId
 AWS::RedshiftServerless::Namespace.AdminPasswordSecretKmsKeyId

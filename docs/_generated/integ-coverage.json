@@ -15565,6 +15565,7 @@
         "batch-jobdefinition-ref",
         "bench-sdk",
         "cc-api-lookup",
+        "cc-getatt-readback",
         "cc-refused-update-shapes",
         "cc-to-sdk-reroute-common-types",
         "cdk-cross-account-lookup-role",
@@ -15757,6 +15758,9 @@
         "cc-api-lookup": [
           "l2",
           "literal"
+        ],
+        "cc-getatt-readback": [
+          "l2"
         ],
         "cc-refused-update-shapes": [
           "l1"

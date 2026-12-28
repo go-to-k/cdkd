@@ -268,11 +268,15 @@ export async function constructAttributeForAppTypes(
   }
 
   if (resourceType === 'AWS::AppSync::GraphQLApi') {
+    // The SDK route records the api id, Cloud Control the ARN.
+    const isArn = physicalId.startsWith('arn:');
     switch (attributeName) {
       case 'Arn':
-        return `arn:${partition}:appsync:${region}:${accountId}:apis/${physicalId}`;
+        return isArn
+          ? physicalId
+          : `arn:${partition}:appsync:${region}:${accountId}:apis/${physicalId}`;
       case 'ApiId':
-        return physicalId;
+        return isArn ? physicalId.slice(physicalId.lastIndexOf('/') + 1) : physicalId;
       case 'GraphQLEndpointArn':
       case 'RealtimeUrl': {
         // GraphQLEndpointArn and RealtimeUrl use the endpoint id (first label of the GraphQL

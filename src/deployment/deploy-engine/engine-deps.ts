@@ -12,6 +12,7 @@ import { ObservedCapture } from './observed-capture.js';
 import { OtherStackMembers } from '../other-stack-members.js';
 import {
   maskForResource,
+  registerNoEchoAttributes,
   printingSecretsFor,
   readReaderForFreshNoEchoCeiling,
   stateNamingSecrets,
@@ -73,6 +74,27 @@ export function rebaseline(
     baseline: resources,
     // Read lazily: secretsRun is replaced per deploy.
     resolvedSecretsOf: (logicalId) => this.secretsRun.perResourceSecrets.get(logicalId),
+    registerNoEchoRead: (logicalId, resource, attributes, stackName) => {
+      const secrets = this.secretsRun.perResourceSecrets.get(logicalId);
+      if (secrets === undefined) return;
+      // The read may leave out an attribute the write marked: add to its marks, never replace them.
+      const marks = this.noEchoRun.noEchoAttributeResources;
+      const before = marks.get(logicalId);
+      registerNoEchoAttributes(
+        this.secretsRun,
+        this.maskingDeps(),
+        logicalId,
+        { attributes, physicalId: resource.physicalId },
+        secrets,
+        resource.properties,
+        stackName
+      );
+      const after = marks.get(logicalId);
+      if (before === true) marks.set(logicalId, true);
+      else if (before !== undefined && after !== undefined && after !== true) {
+        marks.set(logicalId, new Set([...before, ...after]));
+      }
+    },
     // Read lazily: bound and captured after this rebaseline.
     namingSecrets: () => stateNamingSecrets(this.secretsRun),
     pinnedToCcApi: (stackName, logicalId) => isPinnedToCcApi(this.options, stackName, logicalId),

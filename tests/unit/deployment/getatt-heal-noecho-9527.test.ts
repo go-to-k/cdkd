@@ -1,0 +1,130 @@
+/**
+ * go-to-k/cdkd#9527: an attribute read again within a deploy is as secret as one the write itself
+ * returned, so a `NoEcho` value it echoes never reaches its reader's record.
+ */
+import { describe, expect, it, vi } from 'vite-plus/test';
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const fns = { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => fns };
+  return { getLogger: () => fns };
+});
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({ sts: { send: async () => ({ Account: '123456789012' }) } }),
+}));
+vi.mock('../../../src/deployment/noecho-mac-key.js', async (importOriginal) => ({
+  ...((await importOriginal()) as object),
+  ensureNoEchoMacKeyForDeploy: async () => ({ status: 'failed' as const }),
+}));
+
+import { DiffCalculator } from '../../../src/analyzer/diff-calculator.js';
+import { DeployEngine } from '../../../src/deployment/deploy-engine.js';
+import { CloudControlProvider } from '../../../src/provisioning/cloud-control-provider.js';
+import type { CloudFormationTemplate } from '../../../src/types/resource.js';
+import type { StackState } from '../../../src/types/state.js';
+
+const SECRET = 'Pw-zq8K-noecho-value-77';
+const OTHER_SECRET = 'Dm-4xT1-noecho-value-52';
+
+async function deployed(
+  attributesOfTheWrite: Record<string, unknown>,
+  readBack: Record<string, unknown> = { Name: SECRET },
+  readerProperties: Record<string, unknown> = { Name: { 'Fn::GetAtt': ['Rule', 'Name'] } }
+) {
+  let state: StackState | undefined;
+  const sent: Array<Record<string, unknown>> = [];
+  const read = vi.fn(async () => ({ physicalId: 'rslvr-rr-1', attributes: readBack }));
+  const provider = Object.setPrototypeOf(
+    {
+      create: vi.fn(async (id: string, _type: string, properties: Record<string, unknown>) => {
+        if (id === 'Rule') return { physicalId: 'rslvr-rr-1', attributes: attributesOfTheWrite };
+        sent.push(structuredClone(properties));
+        return { physicalId: 'reader', attributes: { Arn: 'reader-arn' } };
+      }),
+      update: vi.fn(),
+      delete: vi.fn(),
+      getAttribute: vi.fn(),
+      readCurrentState: vi.fn(async () => undefined),
+      import: read,
+    },
+    CloudControlProvider.prototype
+  ) as object;
+  const engine = new DeployEngine(
+    {
+      getState: vi.fn(async () => null),
+      saveState: vi.fn(async (_n: string, _r: string, next: StackState) => {
+        state = structuredClone(next);
+        return 'etag';
+      }),
+      loadRollbackJournal: vi.fn().mockResolvedValue(null),
+      purgeRollbackJournalVersions: vi.fn().mockResolvedValue(undefined),
+      rollbackJournalReadAbsent: vi.fn().mockReturnValue(false),
+      stackInstanceIdForFirstWrite: vi.fn().mockResolvedValue(undefined),
+      warmConnections: vi.fn().mockResolvedValue(undefined),
+      appendRollbackJournalSegment: vi.fn(),
+      popRollbackJournalSegment: vi.fn(),
+      deleteRollbackJournal: vi.fn(),
+    } as never,
+    {
+      acquireLockWithRetry: vi.fn().mockResolvedValue(true),
+      releaseLock: vi.fn(),
+      listRetiringExports: vi.fn(async () => undefined),
+    } as never,
+    {
+      buildGraph: vi.fn().mockReturnValue({}),
+      getExecutionLevels: vi.fn().mockReturnValue([['Rule'], ['Reader']]),
+      getDirectDependencies: vi.fn((_g: unknown, id: string) => (id === 'Reader' ? ['Rule'] : [])),
+    } as never,
+    new DiffCalculator(),
+    {
+      getProvider: vi.fn().mockReturnValue(provider),
+      getProviderFor: vi.fn().mockReturnValue({ provider, provisionedBy: 'cc-api' }),
+      getRegisteredTypes: vi.fn().mockReturnValue([]),
+      validateResourceTypes: vi.fn(),
+      validateResourceProperties: vi.fn(),
+    } as never,
+    { captureObservedState: false },
+    'us-east-1'
+  );
+  await engine.deploy('s', {
+    Parameters: {
+      Password: { Type: 'String', NoEcho: true, Default: SECRET },
+      Other: { Type: 'String', NoEcho: true, Default: OTHER_SECRET },
+    },
+    Resources: {
+      Rule: {
+        Type: 'AWS::Route53Resolver::ResolverRule',
+        Properties: { Name: { Ref: 'Password' }, RuleType: 'SYSTEM', DomainName: { Ref: 'Other' } },
+      },
+      Reader: {
+        Type: 'AWS::Synthetics::Group',
+        Properties: readerProperties,
+      },
+    },
+  } as CloudFormationTemplate);
+  return { state: state!, sent, read };
+}
+
+describe('Fn::GetAtt of a NoEcho value a Cloud Control resource echoes', () => {
+  it.each([
+    ['the write returned it', { Name: SECRET }, 0],
+    ['the write returned nothing and it is read again', {}, 1],
+  ])('is sent whole and recorded masked when %s', async (_label, attributes, reads) => {
+    const result = await deployed(attributes);
+
+    expect(result.read).toHaveBeenCalledTimes(reads);
+    expect(result.sent).toEqual([{ Name: SECRET }]);
+    expect(JSON.stringify(result.state)).not.toContain(SECRET);
+    expect(result.state.resources['Reader']!.properties).toEqual({ Name: '***' });
+  });
+
+  it('stays masked when a later read of another attribute leaves it out', async () => {
+    const result = await deployed(
+      { Name: SECRET },
+      { DomainName: OTHER_SECRET },
+      { Tags: { 'Fn::GetAtt': ['Rule', 'DomainName'] }, Name: { 'Fn::GetAtt': ['Rule', 'Name'] } }
+    );
+
+    expect(result.read).toHaveBeenCalledTimes(1);
+    expect(result.state.resources['Reader']!.properties).toEqual({ Name: '***', Tags: '***' });
+  });
+});

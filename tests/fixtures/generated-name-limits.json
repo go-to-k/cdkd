@@ -392,6 +392,24 @@
       "apiMaxLength": 255,
       "apiSource": "measured: 255 accepted, 256 refused (2026-12-12) (go-to-k/cdkd#8086)"
     },
+    "AWS::AccessAnalyzer::Analyzer": {
+      "nameProperty": "AnalyzerName",
+      "schemaMaxLength": 1024,
+      "apiMaxLength": 255,
+      "apiSource": "CreateAnalyzer analyzerName: 1-255 (go-to-k/cdkd#9528)"
+    },
+    "AWS::RDS::Integration": {
+      "nameProperty": "IntegrationName",
+      "schemaMaxLength": 64,
+      "apiMaxLength": 63,
+      "apiSource": "CreateIntegration IntegrationName: 1-63 (go-to-k/cdkd#9528)"
+    },
+    "AWS::Redshift::Integration": {
+      "nameProperty": "IntegrationName",
+      "schemaMaxLength": 64,
+      "apiMaxLength": 63,
+      "apiSource": "CreateIntegration IntegrationName: 1-63 (go-to-k/cdkd#9528)"
+    },
     "AWS::DMS::EventSubscription": {
       "nameProperty": "SubscriptionName",
       "apiMaxLength": 255,
