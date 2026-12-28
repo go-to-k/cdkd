@@ -51,6 +51,7 @@ export const SCANNED_FILES: readonly string[] = [
   'src/deployment/intrinsic-resolver/previewed-ssm.ts',
   'src/deployment/intrinsic-resolver/string-functions.ts',
   'src/deployment/intrinsic-resolver/sub.ts',
+  'src/deployment/intrinsic-resolver/number-text.ts',
   'src/deployment/intrinsic-resolver/functions.ts',
   'src/deployment/intrinsic-resolver/functions/conditions.ts',
   'src/deployment/intrinsic-resolver/functions/find-in-map.ts',

@@ -5,6 +5,7 @@
 import { hasPlainPrototype } from '../utils/own-keys.js';
 import { sameFilledValue } from './drift-filled-value.js';
 import { parseJsonDocument } from './drift-json-document.js';
+import { alignMapKeys } from './drift-map-keys.js';
 import { sameScalarText } from './drift-scalar-text.js';
 import { POLICY_TEXT_KEYS, samePolicyText } from './drift-verbatim-paths.js';
 
@@ -165,9 +166,9 @@ export type TextSpelling =
   | 'scalar-text';
 
 /**
- * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a trailing
- * `*` covers the members of a map. `full-version` is a version sent by its leading numbers,
- * `log-group-arn` one sent with its closing `:*`.
+ * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a `*` covers
+ * the members of a map, or pairs the elements of a list by position. `full-version` is a version
+ * sent by its leading numbers, `log-group-arn` one sent with its closing `:*`.
  */
 export const TEXT_SPELLING_PATHS: Readonly<
   Record<string, readonly { readonly path: readonly string[]; readonly as: TextSpelling }[]>
@@ -178,6 +179,9 @@ export const TEXT_SPELLING_PATHS: Readonly<
   'AWS::ElastiCache::CacheCluster': [
     { path: ['CacheSubnetGroupName'], as: 'lower-case' },
     { path: ['EngineVersion'], as: 'full-version' },
+  ],
+  'AWS::CodePipeline::Pipeline': [
+    { path: ['Stages', '*', 'Actions', '*', 'Configuration', '*'], as: 'scalar-text' },
   ],
   'AWS::ElastiCache::SubnetGroup': [{ path: ['CacheSubnetGroupName'], as: 'lower-case' }],
   'AWS::Neptune::DBClusterParameterGroup': [{ path: ['Parameters', '*'], as: 'scalar-text' }],
@@ -368,7 +372,10 @@ export function alignAwsSpellings(
   aws: Record<string, unknown>,
   ownArns: readonly string[] = []
 ): Record<string, unknown> {
-  let out = resourceType === FUNCTION_URL ? withQualifierApart(baseline, aws) : aws;
+  let out =
+    resourceType === FUNCTION_URL
+      ? withQualifierApart(baseline, aws)
+      : alignMapKeys(resourceType, baseline, aws);
   for (const [key, prefixes] of Object.entries(RESOURCE_NAME_KEYS[resourceType] ?? {})) {
     const sent = baseline[key];
     const read = out[key];
@@ -515,6 +522,11 @@ function alignText(
         ? spelledAs(baseline, aws, as)
         : as === 'scalar-text' && sameScalarText(baseline, aws);
     return same ? baseline : aws;
+  }
+  if (segment === '*' && Array.isArray(baseline) && Array.isArray(aws)) {
+    return aws.map((item: unknown, i) =>
+      i < baseline.length ? alignText(baseline[i], item, rest, as) : item
+    );
   }
   if (!isPlainObject(baseline) || !isPlainObject(aws)) return aws;
   let out = aws;

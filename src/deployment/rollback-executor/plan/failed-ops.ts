@@ -27,6 +27,7 @@ import { deepEqual, isReplacementOp, isTypeChangeOp } from './classify.js';
 import { withMovedDependencyValues, type RevisionMoves } from '../revision-readers.js';
 import { seedsDeleteFirstGuard } from './delete-first.js';
 import { withGuardReadRetry } from '../../guard-read-retry.js';
+import { recreatedUnderOwnId } from '../recreate-stamp.js';
 
 export function failedCreateRecordedNoPhysicalId(op: FailedOperation): boolean {
   return op.changeType === 'CREATE' && !op.physicalId;
@@ -112,6 +113,7 @@ export function classifyFailedOp(
     return 'skip-failed-noop';
   }
   if (recreatesDeletedOld(op)) {
+    if (recreatedUnderOwnId(op, current)) return 'skip-failed-noop';
     if (current.physicalId === op.physicalId) return 'recreate-failed-replaced-deleted';
     // Record moved off the old copy: never force-revert (would update the live copy and record the
     // deleted id over it).

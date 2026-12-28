@@ -148,6 +148,8 @@ const DIFF_RECURSIVE_ORDER = [
   'allow-change.ts',
   'naming-judges.ts',
   'masked-for-display.ts',
+  'input-sources.ts',
+  'resolve-recording.ts',
   'compute-stack-diff.ts',
   'producer-states-from.ts',
   'secret-readers.ts',

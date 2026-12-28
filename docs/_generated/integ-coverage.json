@@ -1797,6 +1797,7 @@
         "cc-to-sdk-reroute-common-types-2",
         "cc-write-only-create-only",
         "cognito",
+        "cognito-client-replace",
         "cognito-custom-attribute-add",
         "cognito-domain-replace-revert",
         "cognito-identity-pool",
@@ -1848,6 +1849,9 @@
         ],
         "cognito": [
           "l1",
+          "l2"
+        ],
+        "cognito-client-replace": [
           "l2"
         ],
         "cognito-custom-attribute-add": [
@@ -9955,6 +9959,7 @@
         "ci-cd",
         "cloudtrail-trail",
         "cloudwatch-metric-stream-default-name",
+        "cognito-client-replace",
         "composite-stack",
         "create-only-resolved-move",
         "create-only-tags",
@@ -10258,6 +10263,9 @@
           "l2"
         ],
         "cloudwatch-metric-stream-default-name": [
+          "l2"
+        ],
+        "cognito-client-replace": [
           "l2"
         ],
         "composite-stack": [
@@ -16971,6 +16979,8 @@
     "AWS::Bedrock::DataAutomationLibrary",
     "AWS::Bedrock::DataAutomationProject",
     "AWS::Bedrock::Flow",
+    "AWS::Bedrock::Guardrail",
+    "AWS::Bedrock::GuardrailVersion",
     "AWS::BedrockAgentCore::Gateway",
     "AWS::BedrockAgentCore::GatewayTarget",
     "AWS::BedrockAgentCore::Harness",
