@@ -148,6 +148,7 @@ export async function provisionCreateUpdateNode(
       }
       return engine.interrupted ? (engine.interruptCause ?? 'user') : undefined;
     },
+    oldDeleted: () => engine.replacementRun.oldDeletedBeforeCreate.has(logicalId),
   };
   run.inFlightCreatedSinks.set(logicalId, createdSink);
   markRotationsThisOpReads(run, logicalId);

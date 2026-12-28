@@ -1,3 +1,4 @@
+import { withEarlierBaselines } from '../../provisioning/last-good-baseline.js';
 import type { DeployEngine } from '../deploy-engine.js';
 import { withStackScopeBeforeStateRead } from '../../provisioning/resource-name.js';
 import {
@@ -79,12 +80,9 @@ export async function doDeploy(
       ? undefined
       : prepareStackTags(template, stackTags, (line) => this.logger.warn(line));
   try {
-    return await doDeployWithPrefetch(
-      this,
-      stackName,
-      template,
-      createOnlyPrefetch,
-      settleStackTags
+    return await withEarlierBaselines(
+      ({ logicalId }) => this.observedCapture.journaledRecordOf(logicalId),
+      () => doDeployWithPrefetch(this, stackName, template, createOnlyPrefetch, settleStackTags)
     );
   } finally {
     createOnlyPrefetch.cancel();

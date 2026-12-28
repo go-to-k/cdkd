@@ -63,6 +63,7 @@ vi.mock('../../../src/state/s3-state-backend.js', () => ({
   S3StateBackend: vi.fn(() => ({
     destroyClient: vi.fn(),
     getState: mockGetState,
+    loadRollbackJournal: async () => null,
     listStacks: mockListStacks,
     verifyBucketExists: mockVerifyBucketExists,
     saveState: mockSaveState,
@@ -376,6 +377,7 @@ describe('a secret that left its key in AWS', () => {
         'us-east-1',
         {
           getState: async () => ({ state: next, etag: 'e' }),
+          loadRollbackJournal: async () => null,
           saveState: async (_stack: string, _region: string, own: StackState) => {
             saved = own;
             return 'e';

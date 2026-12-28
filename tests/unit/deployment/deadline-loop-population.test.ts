@@ -104,6 +104,10 @@ const RAW_TIMERS: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "releases a create's place in line where no deadline does; waits for and sends nothing",
   },
+  'src/provisioning/lambda-policy-turn.ts': {
+    count: 1,
+    reason: "releases a policy change's place in line; waits for and sends nothing",
+  },
   'src/provisioning/cloud-control/companion-read-deadline.ts': {
     count: 1,
     reason: 'a timer raced against a running read; sends nothing',
@@ -231,6 +235,10 @@ const UNCHECKED_WRITES: Record<string, { count: number; reason: string }> = {
   'src/deployment/deploy-engine/create-over-leftover.ts': {
     count: 1,
     reason: 'the resend after sleepWithinDeadline, which ends the loop at the deadline',
+  },
+  'src/provisioning/lambda-policy-turn.ts': {
+    count: 1,
+    reason: "the resend after deadlineRetrySleep, which ends the loop at the deadline; the first send may be an update's add after its remove, which must still run",
   },
   'src/deployment/retry.ts': {
     count: 1,

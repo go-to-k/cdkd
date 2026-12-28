@@ -85,6 +85,8 @@ export const ROUTES = {
 export interface MovedHarness {
   states: Map<string, StackState>;
   journal: unknown[];
+  /** The journal an unfinished deploy left. */
+  segments?: unknown[];
   /** What the service holds for `R`, as it reads it back. */
   live: { definition?: string; model?: Bag };
   sent: unknown[];
@@ -226,7 +228,10 @@ export async function movedReadbackHarness(route: Route): Promise<MovedHarness> 
       return 'etag';
     },
     ...rollbackJournalFake({
-      loadRollbackJournal: async () => null,
+      loadRollbackJournal: async () =>
+        h.segments === undefined
+          ? null
+          : ({ journalVersion: 1, stackName: STACK, region: 'us-east-1', segments: h.segments } as never),
       appendRollbackJournalSegment: async (...args) => journal(...args),
       popRollbackJournalSegment: vi.fn(),
       deleteRollbackJournal: async () => true,
