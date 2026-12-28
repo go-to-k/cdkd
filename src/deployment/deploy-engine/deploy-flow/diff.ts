@@ -260,6 +260,7 @@ export async function calculateDeployDiff(
           engine.options.parameters,
           engine.comparesOnly === true || engine.asEarlier !== undefined
         ),
+        given: diffResolverContext.givenNumberTexts,
         ...(engine.noEchoRun.noEchoConditions !== undefined && {
           conditions: engine.noEchoRun.noEchoConditions,
         }),

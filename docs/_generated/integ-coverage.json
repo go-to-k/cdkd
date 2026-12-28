@@ -17005,6 +17005,7 @@
         "rendered-definition-secrets",
         "replacement-immutable-name",
         "rollback-launch-template-version",
+        "schema-scalar-coerce",
         "secret-substring-literal",
         "stepfunctions",
         "stepfunctions-logging",
@@ -17034,6 +17035,9 @@
         "rollback-launch-template-version": [
           "l1",
           "literal"
+        ],
+        "schema-scalar-coerce": [
+          "l1"
         ],
         "secret-substring-literal": [
           "l1",

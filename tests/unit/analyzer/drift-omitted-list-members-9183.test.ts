@@ -35,6 +35,7 @@ const sdkTypes = new Set(
 
 type Tree = string | { [key: string]: Tree };
 
+// Members below a map are left out: none is measured yet, and the baseline does not count them.
 const treeOf = (type: string): Tree =>
   namedSchemaTreeAboveMaps(JSON.parse(PROPERTY_SCALAR_TYPES.get(type)!) as { [key: string]: Tree });
 

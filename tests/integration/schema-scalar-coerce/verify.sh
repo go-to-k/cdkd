@@ -42,6 +42,8 @@ cleanup() {
   aws logs delete-metric-filter --log-group-name "${LOG_GROUP}" --filter-name "${FILTER}" --region "${REGION}" >/dev/null 2>&1 || true
   aws logs delete-log-group --log-group-name "${LOG_GROUP}" --region "${REGION}" >/dev/null 2>&1 || true
   aws lambda delete-function --function-name "${MAP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
+  MACHINE_ARN="$(aws stepfunctions list-state-machines --region "${REGION}" --query "stateMachines[?name=='${MAP_NAME}'].stateMachineArn | [0]" --output text 2>/dev/null)"
+  [ -n "${MACHINE_ARN}" ] && [ "${MACHINE_ARN}" != "None" ] && aws stepfunctions delete-state-machine --state-machine-arn "${MACHINE_ARN}" --region "${REGION}" >/dev/null 2>&1
   aws glue delete-job --job-name "${MAP_NAME}" --region "${REGION}" >/dev/null 2>&1 || true
   aws iam delete-role --role-name "${MAP_NAME}" >/dev/null 2>&1 || true
   QURL="$(aws sqs get-queue-url --queue-name "${QUEUE}" --region "${REGION}" --query QueueUrl --output text 2>/dev/null)"
@@ -157,11 +159,11 @@ if grep -qF -- "UPDATE: MistypedRule (" <<<"${OUT}"; then
 fi
 echo "    OK: sent and recorded as the number 0, on Cloud Control; the unchanged rule planned no UPDATE"
 
-echo "==> Arm (d): Number parameters and mistyped literals in a Lambda environment map and a Glue job's arguments (go-to-k/cdkd#9604)"
+echo "==> Arm (d): Number parameters and mistyped literals in a Lambda environment map, a Glue job's arguments and a definition's substitutions (go-to-k/cdkd#9604)"
 if OUT="$(deploy_arms sdk,cc,map)"; then RC=0; else RC=$?; fi
 printf '%s\n' "${OUT}" | tail -20
 if [ "${RC}" -ne 0 ]; then
-  echo "FAIL: arm (d): the deploy of a number in an environment variable failed (rc=${RC}); before go-to-k/cdkd#9604 Lambda refused it with SerializationException" >&2
+  echo "FAIL: arm (d): the deploy failed (rc=${RC}); before go-to-k/cdkd#9604 Lambda (an environment variable) and Glue (DefaultArguments) refused a number with SerializationException" >&2
   exit 1
 fi
 ENV_LIVE="$(aws lambda get-function-configuration --function-name "${MAP_NAME}" --region "${REGION}" \
@@ -176,6 +178,14 @@ ARGS_LIVE="$(aws glue get-job --job-name "${MAP_NAME}" --region "${REGION}" \
 ARGS_WANT='{"--flag": "true", "--num": "7", "--param": "5"}'
 if [ "${ARGS_LIVE}" != "${ARGS_WANT}" ]; then
   echo "FAIL: arm (d): Glue holds DefaultArguments ${ARGS_LIVE}, expected ${ARGS_WANT}" >&2
+  exit 1
+fi
+MACHINE_ARN="$(aws stepfunctions list-state-machines --region "${REGION}" \
+  --query "stateMachines[?name=='${MAP_NAME}'].stateMachineArn | [0]" --output text)"
+RESULT_LIVE="$(aws stepfunctions describe-state-machine --state-machine-arn "${MACHINE_ARN}" --region "${REGION}" \
+  --query definition --output text | python3 -c 'import json, sys; print(json.load(sys.stdin)["States"]["P"]["Result"])')"
+if [ "${RESULT_LIVE}" != '1.50|0120|7|true' ]; then
+  echo "FAIL: arm (d): the live definition holds '${RESULT_LIVE}', expected '1.50|0120|7|true'" >&2
   exit 1
 fi
 for pair in 'LEVEL="5"' 'RATIO="1.50"' 'LITERAL="7"' 'FLAG="true"'; do
@@ -251,6 +261,19 @@ if grep -qxF -- "${LOG_GROUP}" <<<"$(tr '\t' '\n' <<<"${GROUPS_LEFT}")"; then
   exit 1
 fi
 assert_gone "function still exists after destroy" aws lambda get-function --function-name "${MAP_NAME}" --region "${REGION}"
+# A deleted state machine may read as DELETING for a while; a listing drops it.
+MACHINES_LEFT="$(aws stepfunctions list-state-machines --region "${REGION}" \
+  --query "stateMachines[?name=='${MAP_NAME}'].stateMachineArn" --output text)"
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+  [ -z "${MACHINES_LEFT}" ] && break
+  sleep 10
+  MACHINES_LEFT="$(aws stepfunctions list-state-machines --region "${REGION}" \
+    --query "stateMachines[?name=='${MAP_NAME}'].stateMachineArn" --output text)"
+done
+if [ -n "${MACHINES_LEFT}" ]; then
+  echo "FAIL: state machine ${MAP_NAME} still exists after destroy" >&2
+  exit 1
+fi
 assert_gone "Glue job still exists after destroy" aws glue get-job --job-name "${MAP_NAME}" --region "${REGION}"
 assert_gone "role still exists after destroy" aws iam get-role --role-name "${MAP_NAME}"
 assert_gone "state remains" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"

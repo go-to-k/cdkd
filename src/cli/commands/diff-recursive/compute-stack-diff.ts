@@ -325,7 +325,13 @@ async function stackDiffOf(
   const scalarConversion = diffScalarConversion(
     [diffSecrets, inheritedSecrets, splitPieces, derivedNames],
     template,
-    { parameters, conditions, unknown: stillUnknown, asGiven: asEarlier !== undefined }
+    {
+      parameters,
+      conditions,
+      unknown: stillUnknown,
+      asGiven: asEarlier !== undefined,
+      given: givenTexts,
+    }
   );
   recordNoEchoParameterNeedles(
     template,

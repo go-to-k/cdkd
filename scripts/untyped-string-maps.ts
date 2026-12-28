@@ -28,4 +28,9 @@ export const UNTYPED_STRING_MAPS: Readonly<Record<string, readonly string[]>> = 
   ],
   'AWS::Glue::Trigger': ['Actions[].Arguments', 'Tags'],
   'AWS::Glue::Workflow': ['DefaultRunProperties', 'Tags'],
+  // Cloud Control takes text there, which is what a CDK app sends.
+  'AWS::RDS::DBClusterParameterGroup': ['Parameters'],
+  'AWS::RDS::DBParameterGroup': ['Parameters'],
+  // The provider writes each value into the definition's text.
+  'AWS::StepFunctions::StateMachine': ['DefinitionSubstitutions'],
 };

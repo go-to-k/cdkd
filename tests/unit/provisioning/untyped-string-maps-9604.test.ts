@@ -93,7 +93,6 @@ const NOT_STRING_MAPS: Readonly<Record<string, Readonly<Record<string, string>>>
   'AWS::SSM::Document': { Content: DOCUMENT },
   'AWS::StepFunctions::StateMachine': {
     Definition: DOCUMENT,
-    DefinitionSubstitutions: 'the provider writes the values into the definition',
   },
 };
 const WAF_MARKERS =
@@ -102,10 +101,18 @@ const WAF_MARKERS =
 const reasonNot = (type: string, path: string): string | undefined =>
   type === 'AWS::WAFv2::WebACL' && WAF_MARKERS.test(path) ? MARKER : NOT_STRING_MAPS[type]?.[path];
 
+/** Listed for another reason than an SDK map of strings, which the table's comments give. */
+const NOT_BY_SDK_TYPE = [
+  'AWS::RDS::DBClusterParameterGroup Parameters',
+  'AWS::RDS::DBParameterGroup Parameters',
+  'AWS::StepFunctions::StateMachine DefinitionSubstitutions',
+];
+
 const population = Object.entries(openObjects)
   .filter(
     ([type]) =>
-      registry.getRegisteredTypes().includes(type) && registry.getProviderType(type) === 'sdk'
+      type.startsWith('AWS::RDS::DB') ||
+      (registry.getRegisteredTypes().includes(type) && registry.getProviderType(type) === 'sdk')
   )
   .flatMap(([type, paths]) => paths.map((path) => ({ type, path })));
 
@@ -205,7 +212,9 @@ describe('objects the registry schema leaves untyped, of the types an SDK provid
       Object.entries(paths).map(([path, strings]) => [`${type} ${path}`, strings] as const)
     );
     expect(typed.filter(([row, strings]) => listed.has(row) !== strings)).toEqual([]);
-    expect([...listed].filter((row) => !typed.some(([known]) => known === row))).toEqual([]);
+    expect([...listed].filter((row) => !typed.some(([known]) => known === row)).sort()).toEqual(
+      NOT_BY_SDK_TYPE
+    );
   });
 
   it.each(rowsOf(UNTYPED_STRING_MAPS))('%s is sent as text', async (row) => {
@@ -217,11 +226,15 @@ describe('objects the registry schema leaves untyped, of the types an SDK provid
         .reduceRight<unknown>((inner, key) => (key === '[]' ? [inner] : { [key]: inner }), {
           '--n': value,
         }) as Record<string, unknown>;
-    for (const [value, sent] of [[7, '7'], [true, 'true'], ['1.50', '1.50']] as const) {
+    for (const [value, sent] of [[7, '7'], [1.5, '1.5'], [true, 'true'], ['1.50', '1.50']] as const) {
       expect((await convertScalars(type, bag(value))).properties).toEqual(bag(sent));
     }
-    const numberParameters = { template: bag({ Ref: 'N' }), text: new Map([['N', '1.50']]) };
-    expect((await convertScalars(type, bag(1.5), { numberParameters })).properties).toEqual(bag('1.50'));
+    for (const given of ['1.50', '0120']) {
+      const numberParameters = { template: bag({ Ref: 'N' }), text: new Map([['N', given]]) };
+      expect(
+        (await convertScalars(type, bag(Number(given)), { numberParameters })).properties
+      ).toEqual(bag(given));
+    }
   });
 
   it('keep the types of a document', async () => {

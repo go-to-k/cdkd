@@ -239,6 +239,48 @@ function sourceAt(
   return member === NO_VALUE ? undefined : member;
 }
 
+/**
+ * `value` with each number a public Number / List<Number> parameter's `Ref` served as its given
+ * text, for a bag no schema types.
+ */
+export function withGivenNumberTexts(
+  value: unknown,
+  source: unknown,
+  given: ReadonlyMap<string, string | readonly string[]>,
+  conditions?: Readonly<Record<string, boolean>>
+): unknown {
+  const ref = numberParameterRefOf(source, conditions);
+  if (ref !== undefined) {
+    const text = given.get(ref);
+    if (typeof value === 'number') {
+      return typeof text === 'string' && Number(text) === value ? text : value;
+    }
+    return Array.isArray(value) &&
+      Array.isArray(text) &&
+      text.length === value.length &&
+      value.every((item, i) => typeof item === 'number' && Number(text[i]) === item)
+      ? [...(text as readonly string[])]
+      : value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item, i) =>
+      withGivenNumberTexts(item, sourceAt(source, i, conditions, value.length), given, conditions)
+    );
+  }
+  if (typeof value !== 'object' || value === null) return value;
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, member] of Object.entries(value)) {
+    Object.defineProperty(out, key, {
+      value: withGivenNumberTexts(member, sourceAt(source, key, conditions), given, conditions),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
 const joinPath = (path: string, key: string): string => (path ? `${path}.${key}` : key);
 
 /**

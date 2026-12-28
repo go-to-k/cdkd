@@ -230,6 +230,7 @@ export async function resolveImportedProperties(
           numberParameters: {
             template: unresolvedProperties,
             text: numberText,
+            given: baseContext.givenNumberTexts,
             conditions,
             childSecrets: {
               bag: recordedSecretValues,

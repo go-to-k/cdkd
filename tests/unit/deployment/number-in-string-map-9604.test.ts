@@ -107,7 +107,7 @@ describe('a Number parameter in an environment variable beside NoEcho ones', () 
         deleteRollbackJournal: async () => {},
         purgeRollbackJournalVersions: async () => {},
         rollbackJournalReadAbsent: () => false,
-        stackInstanceIdForFirstWrite: async () => undefined,
+        stackInstanceIdForFirstWrite: async () => '0b6d3c1e-6f0a-4c55-9a51-2f3f6f6f9604',
         warmConnections: async () => {},
       }) as never,
       { acquireLockWithRetry: async () => true, releaseLock: async () => {} } as never,
@@ -234,6 +234,103 @@ describe('a Number parameter in an environment variable beside NoEcho ones', () 
     template.Parameters!['Password'] = { Type: 'String', NoEcho: true, Default: '7' };
     await deploy(template);
     expect(variables(create.mock.calls[0]![2])).toMatchObject({ LEVEL: '1.70', DB: '7' });
+    await deploy(template);
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  const ref = { Ref: 'N' };
+  /** Each place where cdkd writes a Number parameter as text, or reads one as a mapping's key. */
+  const TEXT_PLACES: ReadonlyArray<
+    readonly [place: string, type: string, properties: Bag, sent: (text: string) => Bag]
+  > = [
+    ['a string property', 'AWS::SSM::Parameter', { Value: ref }, (t) => ({ Value: t })],
+    [
+      'a branch of Fn::If',
+      'AWS::SSM::Parameter',
+      { Value: { 'Fn::If': ['On', ref, 'x'] } },
+      (t) => ({ Value: t }),
+    ],
+    ['Fn::Sub', 'AWS::SSM::Parameter', { Value: { 'Fn::Sub': 'v${N}' } }, (t) => ({ Value: `v${t}` })],
+    [
+      'Fn::Join',
+      'AWS::SSM::Parameter',
+      { Value: { 'Fn::Join': ['-', ['v', ref]] } },
+      (t) => ({ Value: `v-${t}` }),
+    ],
+    [
+      "a mapping's key",
+      'AWS::SSM::Parameter',
+      { Value: { 'Fn::FindInMap': ['M', ref, 'K'] } },
+      (t) => ({ Value: `key ${t}` }),
+    ],
+    [
+      'the substitutions of a state machine',
+      'AWS::StepFunctions::StateMachine',
+      { DefinitionString: '"${a}"', DefinitionSubstitutions: { a: ref, n: 7, f: true } },
+      (t) => ({ DefinitionString: '"${a}"', DefinitionSubstitutions: { a: t, n: '7', f: 'true' } }),
+    ],
+    [
+      'a custom resource, whose literals its provider writes as text',
+      'Custom::Thing',
+      { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h', A: ref, B: [{ C: ref }], L: 7 },
+      (t) => ({
+        ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h',
+        A: t,
+        B: [{ C: t }],
+        L: 7,
+      }),
+    ],
+    [
+      'a parameter group',
+      'AWS::RDS::DBParameterGroup',
+      { Parameters: { max_connections: ref, port: 300 } },
+      (t) => ({ Parameters: { max_connections: t, port: '300' } }),
+    ],
+    [
+      'a text inside an API body, whose numbers stay numbers',
+      'AWS::ApiGateway::RestApi',
+      { Body: { title: { 'Fn::Sub': 'v${N}' }, count: ref } },
+      (t) => ({ Body: { title: `v${t}`, count: Number(t) } }),
+    ],
+    [
+      "a nested stack's parameters",
+      'AWS::CloudFormation::Stack',
+      { Parameters: { P: ref } },
+      (t) => ({ Parameters: { P: t } }),
+    ],
+  ];
+
+  it.each(TEXT_PLACES.flatMap((row) => ['1.50', '0120'].map((text) => [...row, text] as const)))(
+    'writes into %s (%s) the text a Number was given',
+    async (_place, type, properties, sent, text) => {
+      const template = {
+        Parameters: { N: { Type: 'Number', Default: text } },
+        Conditions: { On: { 'Fn::Equals': ['a', 'a'] } },
+        Mappings: { M: { '1.50': { K: 'key 1.50' }, '0120': { K: 'key 0120' } } },
+        Resources: { R: { Type: type, Properties: properties } },
+      } as unknown as CloudFormationTemplate;
+      await deploy(template);
+      expect(create.mock.calls[0]![2]).toEqual(sent(text));
+      readCurrentState.mockResolvedValue(undefined);
+      await deploy(template);
+      expect(update).not.toHaveBeenCalled();
+      expect(create).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it('hands a custom resource the number of a NoEcho one, which its Delete resolves again', async () => {
+    const template = {
+      Parameters: { N: { Type: 'Number', NoEcho: true, Default: '0123456' } },
+      Resources: {
+        R: {
+          Type: 'Custom::Thing',
+          Properties: { ServiceToken: 'arn:aws:lambda:us-east-1:123456789012:function:h', A: ref },
+        },
+      },
+    } as unknown as CloudFormationTemplate;
+    await deploy(template);
+    expect(create.mock.calls[0]![2]).toMatchObject({ A: 123456 });
+    expect(saved!.resources['R']!.properties).toMatchObject({ A: '***' });
     await deploy(template);
     expect(update).not.toHaveBeenCalled();
   });

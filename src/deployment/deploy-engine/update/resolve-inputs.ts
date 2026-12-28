@@ -116,7 +116,7 @@ export async function resolveUpdateInputs(
       resourceType,
       properties,
       context.recordedSecretValues,
-      { template, desiredProps }
+      { template, desiredProps, given: context.givenNumberTexts }
     );
   const current = (await engine.resolver.resolve(desiredProps, context)) as Record<string, unknown>;
   const held = await holdVersions(

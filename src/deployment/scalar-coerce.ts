@@ -3,6 +3,7 @@ import { boundParameterText } from '../utils/parameter-types.js';
 import { assertNoUnmeasuredProtection } from '../provisioning/unmeasured-protection.js';
 import type { RecordedSecretValues } from './secret-redaction.js';
 import { hasMaskableValues, recordLogOnlyValue } from './secret-redaction.js';
+import { isCustomResourceType } from '../provisioning/custom-resource-secure-references.js';
 import { possiblyMaskedKeys } from './masked-property-fingerprints.js';
 import { derivedSecretTextOf } from './secret-redaction/consumed-references.js';
 import { nestedRowParametersByName } from './secret-redaction/nested-row-parameters.js';
@@ -10,6 +11,7 @@ import {
   coerceSchemaScalars,
   numberParameterRefOf,
   numberParameterTextOf,
+  withGivenNumberTexts,
   type ScalarCoercionResult,
 } from '../provisioning/schema-scalar-coerce.js';
 
@@ -43,6 +45,16 @@ export async function convertScalars(
     }),
     ...(scope.numberParameters !== undefined && { numberParameters: scope.numberParameters }),
   });
+  const { given, template, conditions } = scope.numberParameters ?? {};
+  if (given !== undefined && given.size > 0 && isCustomResourceType(resourceType)) {
+    return {
+      ...result,
+      properties: withGivenNumberTexts(result.properties, template, given, conditions) as Record<
+        string,
+        unknown
+      >,
+    };
+  }
   return resourceType === NESTED_STACK_TYPE
     ? withNestedStackParameterText(result, scope.numberParameters)
     : result;
@@ -134,6 +146,8 @@ export interface ScalarConversionScope {
     readonly text: ReadonlyMap<string, string>;
     readonly conditions?: Readonly<Record<string, boolean>>;
     readonly childSecrets?: NestedChildSecrets;
+    /** `givenNumberTexts`: what a custom resource is handed. None is a secret's. */
+    readonly given?: ReadonlyMap<string, string | readonly string[]> | undefined;
   };
 }
 
@@ -222,6 +236,7 @@ export interface DiffScalarConversion {
   readonly secretCorpora?: ReadonlyArray<RecordedSecretValues | undefined>;
   readonly parameterText?: ReadonlyMap<string, string>;
   readonly conditions?: Readonly<Record<string, boolean>>;
+  readonly given?: ReadonlyMap<string, string | readonly string[]> | undefined;
 }
 
 export function diffScalarConversion(
@@ -232,6 +247,7 @@ export function diffScalarConversion(
     conditions: Readonly<Record<string, boolean>> | undefined;
     unknown: readonly string[];
     asGiven?: boolean;
+    given?: DiffScalarConversion['given'];
   }
 ): DiffScalarConversion {
   const known =
@@ -243,5 +259,6 @@ export function diffScalarConversion(
     secretCorpora,
     parameterText: numberParameterText(template, bound.parameters, bound.asGiven),
     ...(known && { conditions: known }),
+    given: bound.given,
   };
 }

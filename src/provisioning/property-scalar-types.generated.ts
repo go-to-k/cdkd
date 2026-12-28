@@ -5538,7 +5538,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::RDS::DBClusterParameterGroup',
-    '{"DBClusterParameterGroupName":"s","Description":"s","Family":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"DBClusterParameterGroupName":"s","Description":"s","Family":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Parameters":{"{}":"s"}}',
   ],
   [
     'AWS::RDS::DBInstance',
@@ -5546,7 +5546,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::RDS::DBParameterGroup',
-    '{"DBParameterGroupArn":"s","DBParameterGroupName":"s","Description":"s","Family":"s","Tags":{"[]":{"Key":"s","Value":"s"}}}',
+    '{"DBParameterGroupArn":"s","DBParameterGroupName":"s","Description":"s","Family":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"Parameters":{"{}":"s"}}',
   ],
   [
     'AWS::RDS::DBProxy',
@@ -6814,7 +6814,7 @@ export const PROPERTY_SCALAR_TYPES: ReadonlyMap<string, string> = new Map<string
   ],
   [
     'AWS::StepFunctions::StateMachine',
-    '{"Arn":"s","DefinitionS3Location":{"Bucket":"s","Key":"s","Version":"s"},"DefinitionString":"s","EncryptionConfiguration":{"KmsDataKeyReusePeriodSeconds":"i","KmsKeyId":"s","Type":"s"},"LoggingConfiguration":{"Destinations":{"[]":{"CloudWatchLogsLogGroup":{"LogGroupArn":"s"}}},"IncludeExecutionData":"b","Level":"s"},"Name":"s","RoleArn":"s","StateMachineName":"s","StateMachineRevisionId":"s","StateMachineType":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"TracingConfiguration":{"Enabled":"b"}}',
+    '{"Arn":"s","DefinitionS3Location":{"Bucket":"s","Key":"s","Version":"s"},"DefinitionString":"s","EncryptionConfiguration":{"KmsDataKeyReusePeriodSeconds":"i","KmsKeyId":"s","Type":"s"},"LoggingConfiguration":{"Destinations":{"[]":{"CloudWatchLogsLogGroup":{"LogGroupArn":"s"}}},"IncludeExecutionData":"b","Level":"s"},"Name":"s","RoleArn":"s","StateMachineName":"s","StateMachineRevisionId":"s","StateMachineType":"s","Tags":{"[]":{"Key":"s","Value":"s"}},"TracingConfiguration":{"Enabled":"b"},"DefinitionSubstitutions":{"{}":"s"}}',
   ],
   [
     'AWS::StepFunctions::StateMachineAlias',
