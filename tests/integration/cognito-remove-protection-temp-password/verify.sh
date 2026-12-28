@@ -160,8 +160,9 @@ if CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" deploy "${ROLLBACK_STACK}" --state
 fi
 RDAYS="$(pool_field "${RID}" Policies.PasswordPolicy.TemporaryPasswordValidityDays)"
 RLEN="$(pool_field "${RID}" Policies.PasswordPolicy.MinimumLength)"
-if [ "${RDAYS}" != "3" ] || [ "${RLEN}" != "12" ]; then
-  echo "FAIL: after the rollback the pool has validity ${RDAYS} (expected 3) and length ${RLEN} (expected 12, kept)" >&2
+RSYM="$(pool_field "${RID}" Policies.PasswordPolicy.RequireSymbols)"
+if [ "${RDAYS}" != "3" ] || [ "${RLEN}" != "12" ] || [ "${RSYM}" != "True" ]; then
+  echo "FAIL: after the rollback the pool has validity ${RDAYS} (expected 3) and length ${RLEN} (expected 12, kept), symbols ${RSYM} (expected True, kept)" >&2
   tail -40 "${ROLLBACK_LOG}" >&2
   exit 1
 fi
