@@ -3,6 +3,7 @@ import {
   ModifyDBInstanceCommand,
   PromoteReadReplicaCommand,
   type DBInstance,
+  type ModifyDBInstanceCommandInput,
 } from '@aws-sdk/client-rds';
 import { enclosingDeadlineRemainingMs } from '../../../deployment/resource-deadline.js';
 import { deployReplaceCommand } from '../../../utils/pasteable-command.js';
@@ -73,6 +74,7 @@ import {
   unconfirmedCreateTimeKeys,
 } from './instance-restore.js';
 import { POINT_IN_TIME_KEYS, declaresPointInTimeRestore } from './instance-pitr.js';
+import { waitForRevertReadback } from './instance-revert-wait.js';
 import {
   blockingMovedChanges,
   movedAttributeChanges,
@@ -82,6 +84,10 @@ import {
   withCertificateRotationInPlace,
   withoutUnappliedMovedAttributes,
 } from './instance-moved-attributes.js';
+import {
+  refuseClusterManagedRevert,
+  withoutUnchangedClusterKeys,
+} from './cluster-managed-member-keys.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 
 export async function updateDBInstance(
@@ -95,6 +101,15 @@ export async function updateDBInstance(
 ): Promise<ResourceUpdateResult> {
   this.logger.debug(`Updating DBInstance ${logicalId}: ${physicalId}`);
   refuseMalformedDesiredTags(properties['Tags'], resourceType, logicalId, physicalId);
+  await refuseClusterManagedRevert.call(
+    this,
+    properties,
+    previousProperties,
+    resourceType,
+    logicalId,
+    physicalId,
+    context
+  );
   const roles = this.desiredAssociatedRoles(properties, resourceType, logicalId, physicalId, false);
   const logExportConfig = logExportsDelta(
     desiredLogExports(properties, resourceType, logicalId, physicalId),
@@ -132,12 +147,13 @@ export async function updateDBInstance(
     context
   );
   // Keep outside the try: its ProvisioningError must not be re-wrapped.
+  const sendable = withoutUnchangedClusterKeys(properties, previousProperties, context);
   const vpcSgIds = await this.securityGroupsToSend(
     'DBInstance',
     logicalId,
     physicalId,
     resourceType,
-    properties,
+    sendable,
     previousProperties,
     context
   );
@@ -546,60 +562,57 @@ export async function updateDBInstance(
       context
     );
     let modified: DBInstance | undefined;
+    let modifyInput: ModifyDBInstanceCommandInput | undefined;
     await modifyDbInstanceWhenAvailable({
       send: async () => {
-        const response = await this.getClient().send(
-          new ModifyDBInstanceCommand({
-            DBInstanceIdentifier: physicalId,
-            DBInstanceClass: properties['DBInstanceClass'] as string | undefined,
-            PubliclyAccessible: properties['PubliclyAccessible'] as boolean | undefined,
-            ApplyImmediately: true,
-            ...backfillMembers,
-            DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
-            ...(previousProperties['Engine'] !== properties['Engine'] &&
-              dbInstanceEngineChangeIsInPlace(
-                previousProperties['Engine'],
-                properties['Engine']
-              ) && {
-                Engine: properties['Engine'] as string,
-              }),
-            ...(properties['Port'] !== undefined && {
-              DBPortNumber: Number(properties['Port']),
+        modifyInput = {
+          DBInstanceIdentifier: physicalId,
+          DBInstanceClass: properties['DBInstanceClass'] as string | undefined,
+          PubliclyAccessible: properties['PubliclyAccessible'] as boolean | undefined,
+          ApplyImmediately: true,
+          ...backfillMembers,
+          DeletionProtection: sendable['DeletionProtection'] as boolean | undefined,
+          ...(previousProperties['Engine'] !== properties['Engine'] &&
+            dbInstanceEngineChangeIsInPlace(previousProperties['Engine'], properties['Engine']) && {
+              Engine: properties['Engine'] as string,
             }),
-            ...(instancePassword !== undefined && { MasterUserPassword: instancePassword }),
-            ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
-            // KmsKeyId (storage encryption) is immutable and not sent here.
-            ...((sendCredentialSettings || passwordCompanion?.kind === 'managed') &&
-              masterUserSecret?.KmsKeyId !== undefined && {
-                MasterUserSecretKmsKeyId: masterUserSecret.KmsKeyId,
-              }),
-            ...(sendManagedPasswordSetting &&
-              properties['ManageMasterUserPassword'] !== undefined && {
-                ManageMasterUserPassword: properties['ManageMasterUserPassword'] as boolean,
-              }),
-            ...(manageMasterUserPasswordOff && { ManageMasterUserPassword: false }),
-            ...(properties['MonitoringRoleArn'] !== undefined && {
-              MonitoringRoleArn: properties['MonitoringRoleArn'] as string,
+          ...(sendable['Port'] !== undefined && {
+            DBPortNumber: Number(sendable['Port']),
+          }),
+          ...(instancePassword !== undefined && { MasterUserPassword: instancePassword }),
+          ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
+          // KmsKeyId (storage encryption) is immutable and not sent here.
+          ...((sendCredentialSettings || passwordCompanion?.kind === 'managed') &&
+            masterUserSecret?.KmsKeyId !== undefined && {
+              MasterUserSecretKmsKeyId: masterUserSecret.KmsKeyId,
             }),
-            ...(properties['MonitoringInterval'] != null && {
-              MonitoringInterval: Number(properties['MonitoringInterval']),
+          ...(sendManagedPasswordSetting &&
+            properties['ManageMasterUserPassword'] !== undefined && {
+              ManageMasterUserPassword: properties['ManageMasterUserPassword'] as boolean,
             }),
-            EnableIAMDatabaseAuthentication: properties['EnableIAMDatabaseAuthentication'] as
-              | boolean
-              | undefined,
-            ...(logExportConfig !== undefined && {
-              CloudwatchLogsExportConfiguration: logExportConfig,
-            }),
-            ...processorMembers,
-            ...(volumeChanges !== undefined && { AdditionalStorageVolumes: volumeChanges }),
-            ...(lifecycleSupport.value !== undefined && {
-              EngineLifecycleSupport: lifecycleSupport.value,
-            }),
-            ...(authenticationType !== undefined && {
-              MasterUserAuthenticationType: authenticationType,
-            }),
-          })
-        );
+          ...(manageMasterUserPasswordOff && { ManageMasterUserPassword: false }),
+          ...(properties['MonitoringRoleArn'] !== undefined && {
+            MonitoringRoleArn: properties['MonitoringRoleArn'] as string,
+          }),
+          ...(properties['MonitoringInterval'] != null && {
+            MonitoringInterval: Number(properties['MonitoringInterval']),
+          }),
+          EnableIAMDatabaseAuthentication: sendable['EnableIAMDatabaseAuthentication'] as
+            | boolean
+            | undefined,
+          ...(logExportConfig !== undefined && {
+            CloudwatchLogsExportConfiguration: logExportConfig,
+          }),
+          ...processorMembers,
+          ...(volumeChanges !== undefined && { AdditionalStorageVolumes: volumeChanges }),
+          ...(lifecycleSupport.value !== undefined && {
+            EngineLifecycleSupport: lifecycleSupport.value,
+          }),
+          ...(authenticationType !== undefined && {
+            MasterUserAuthenticationType: authenticationType,
+          }),
+        };
+        const response = await this.getClient().send(new ModifyDBInstanceCommand(modifyInput));
         modified = response.DBInstance;
         return response;
       },
@@ -739,6 +752,22 @@ export async function updateDBInstance(
       );
     }
 
+    const applied =
+      replication.kept === true
+        ? withKeptBackupReplication(effectiveProperties ?? properties, previousProperties)
+        : effectiveProperties;
+    await waitForRevertReadback.call(
+      this,
+      logicalId,
+      physicalId,
+      modifyInput,
+      applied ?? properties,
+      previousProperties,
+      // A new CA certificate may stay out of use until a reboot.
+      moved === undefined || waitsForMovedChanges(moved) ? [] : ['CACertificateIdentifier'],
+      context
+    );
+
     return {
       physicalId,
       wasReplaced: false,
@@ -746,14 +775,7 @@ export async function updateDBInstance(
         dbInstanceAttributes(described, { settled: !noWait }),
         unapplied
       ),
-      ...(replication.kept === true
-        ? {
-            effectiveProperties: withKeptBackupReplication(
-              effectiveProperties ?? properties,
-              previousProperties
-            ),
-          }
-        : effectiveProperties !== undefined && { effectiveProperties }),
+      ...(applied !== undefined && { effectiveProperties: applied }),
     };
   } catch (error) {
     // Rethrow unwrapped so the deploy engine's `--replace` fallback sees the type.

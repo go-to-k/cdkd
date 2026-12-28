@@ -4954,6 +4954,7 @@
         "propagation-races-2",
         "rds-aurora",
         "rds-cluster-az-removal",
+        "rds-cluster-endpoint-member-removal",
         "rds-dbinstance-additional-storage-volumes",
         "rds-dbinstance-backfill",
         "rds-dbinstance-backup-replication",
@@ -5202,6 +5203,9 @@
           "l2"
         ],
         "rds-cluster-az-removal": [
+          "l2"
+        ],
+        "rds-cluster-endpoint-member-removal": [
           "l2"
         ],
         "rds-dbinstance-additional-storage-volumes": [
@@ -14326,6 +14330,7 @@
         "rollback-deferred-old-gone",
         "rollback-delete-first-failed-reader",
         "rollback-stacked-renames",
+        "rollback-stacked-updates",
         "secret-derived-immutable-names",
         "sns-event-source",
         "sns-inline-subscription",
@@ -14384,6 +14389,9 @@
           "literal"
         ],
         "rollback-stacked-renames": [
+          "l1"
+        ],
+        "rollback-stacked-updates": [
           "l1"
         ],
         "secret-derived-immutable-names": [
@@ -14494,6 +14502,7 @@
         "rollback-inplace-revert-order",
         "rollback-leftover-settings",
         "rollback-stacked-renames",
+        "rollback-stacked-updates",
         "s3-lifecycle",
         "scheduled-task",
         "schema-v10-to-v11-migration",
@@ -14762,6 +14771,9 @@
           "l1"
         ],
         "rollback-stacked-renames": [
+          "l1"
+        ],
+        "rollback-stacked-updates": [
           "l1"
         ],
         "s3-lifecycle": [
@@ -15082,6 +15094,7 @@
         "rollback-same-id-recreate",
         "rollback-sqs-cooldown",
         "rollback-stacked-renames",
+        "rollback-stacked-updates",
         "route53",
         "s3-analytics-inventory",
         "s3-event-notification",
@@ -15664,6 +15677,9 @@
           "l1"
         ],
         "rollback-stacked-renames": [
+          "l1"
+        ],
+        "rollback-stacked-updates": [
           "l1"
         ],
         "route53": [

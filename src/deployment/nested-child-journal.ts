@@ -1,5 +1,8 @@
+import type { RestoredRecords } from '../types/rollback-journal.js';
 import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
 import { withLeftLiveReads } from './rollback-executor/left-live-reads.js';
+import { newerIdsLeftBy, newerIdsOf, NOTHING_NEWER, stillRestored } from '../state/newer-ids.js';
+import { restoredByReplay } from './rollback-executor/restored-records.js';
 import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
@@ -325,19 +328,27 @@ async function readOwnRecord(
   return undefined;
 }
 
-/** Every id a deploy newer than `segment` wrote, whether or not its segment is still journaled. */
+/**
+ * Every id a deploy newer than `segment` wrote, whether or not its segment is still journaled, bar
+ * those a rollback proved put back. `restoredBy`: the ones this run's replay of a newer segment did.
+ */
 export function newerJournalIds(
   all: readonly RollbackJournalSegment[],
-  segment: RollbackJournalSegment
+  segment: RollbackJournalSegment,
+  records: Readonly<Record<string, ResourceState>>,
+  restoredBy: (newer: RollbackJournalSegment) => RestoredRecords | undefined = () => undefined
 ): Set<string> {
   const at = all.indexOf(segment);
-  return new Set([
-    ...(segment.supersededLogicalIds ?? []),
-    ...(at < 0 ? [] : all.slice(at + 1)).flatMap((newer) => [
-      ...newer.operations.map((op) => op.logicalId),
-      ...(newer.supersededLogicalIds ?? []),
-    ]),
-  ]);
+  let left = NOTHING_NEWER;
+  for (const newer of at < 0 ? [] : all.slice(at + 1).reverse()) {
+    left = newerIdsLeftBy(
+      newer,
+      newerIdsOf(newer, left, records),
+      left,
+      restoredBy(newer) ?? stillRestored(newer.ownRestoredRecords, records)
+    );
+  }
+  return newerIdsOf(segment, left, records);
 }
 
 /**
@@ -731,10 +742,13 @@ async function revertNestedChildScoped(args: {
     run.childMoves?.set(childStackName, revisionMoves);
     evidence.loadNewer(revisionMoves, journal?.segments ?? [], segments, stateResources);
     noteSavedReads(supersededHost, journal?.segments ?? []);
+    const restoredNow = new Map<RollbackJournalSegment, RestoredRecords>();
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       evidence.replaying(revisionMoves, segment);
-      const newerIds = newerJournalIds(journal?.segments ?? [], segment);
+      const newerIds = newerJournalIds(journal?.segments ?? [], segment, stateResources, (newer) =>
+        restoredNow.get(newer)
+      );
       noteSegmentCarry(segment, stateResources);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
@@ -841,6 +855,7 @@ async function revertNestedChildScoped(args: {
       }
       // An older segment must not act on a state a failed newer one left (#9435).
       if (result.failures > 0) break;
+      restoredNow.set(segment, restoredByReplay(segment, stateResources));
       if (!(await keepRetained(segment))) failures++;
       else if (!(await evidence.markLeft(revisionMoves, segment, stateResources))) failures++;
       if (failures > 0) break;

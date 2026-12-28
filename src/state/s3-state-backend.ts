@@ -1,5 +1,5 @@
 import { S3Client, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import type { StackState } from '../types/state.js';
+import type { ResourceState, StackState } from '../types/state.js';
 import type { StateBackendConfig } from '../types/config.js';
 import type {
   ImportedResourceMark,
@@ -7,6 +7,7 @@ import type {
   RollbackJournalSegment,
   RestoredMoves,
   HeldCopies,
+  RestoredRecords,
 } from '../types/rollback-journal.js';
 import type { CreateTokenLedgerDoc } from './create-token-ledger.js';
 import { bodyVerdict, type BodyVerdict } from './kept-access-keys.js';
@@ -766,9 +767,10 @@ export class S3StateBackend {
     stackName: string,
     region: string,
     segment: RollbackJournalSegment,
-    settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean
+    settled?: (op: FailedOperation, segment: RollbackJournalSegment) => boolean,
+    saved?: () => Readonly<Record<string, ResourceState>>
   ): Promise<void> {
-    return appendRollbackJournalSegment.call(this, stackName, region, segment, settled);
+    return appendRollbackJournalSegment.call(this, stackName, region, segment, settled, saved);
   }
 
   setRollbackJournalFailedOperations(
@@ -843,17 +845,11 @@ export class S3StateBackend {
     stack: string,
     region: string,
     moves?: RestoredMoves,
-    regeneratedSecrets?: Iterable<string>,
-    heldCopies?: HeldCopies
+    secrets?: Iterable<string>,
+    held?: HeldCopies,
+    restored?: RestoredRecords
   ): Promise<number> {
-    return popRollbackJournalSegment.call(
-      this,
-      stack,
-      region,
-      moves,
-      regeneratedSecrets,
-      heldCopies
-    );
+    return popRollbackJournalSegment.call(this, stack, region, moves, secrets, held, restored);
   }
 
   markRollbackJournalSuperseded(

@@ -155,6 +155,10 @@ const REVIEWED: Readonly<Record<string, readonly [number, string]>> = {
     1,
     'swallows a not-found answer only',
   ],
+  'providers/rds/instance-revert-wait.ts waitForRevertReadback': [
+    1,
+    'only ends the wait after a revert; the check after the revert reads and compares again',
+  ],
   'providers/route53/read-state.ts readHostedZone': [
     2,
     'swallows a not-found answer only',

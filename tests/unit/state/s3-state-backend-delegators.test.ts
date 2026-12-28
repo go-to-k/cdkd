@@ -84,13 +84,13 @@ const MODULES: Record<string, Record<string, unknown>> = {
  */
 const JOURNAL_ARITY: { [K in RollbackJournalMethod]: Parameters<S3StateBackend[K]>['length'] } = {
   loadRollbackJournal: 2,
-  appendRollbackJournalSegment: 4,
+  appendRollbackJournalSegment: 5,
   setRollbackJournalFailedOperations: 5,
   dropRollbackJournalFailedOperations: 4,
   rewriteRollbackJournalFailedOperations: 3,
   rewriteRollbackJournalOperations: 3,
   reduceRollbackJournalToFailedOperations: 5,
-  popRollbackJournalSegment: 5,
+  popRollbackJournalSegment: 6,
   addRollbackJournalEvidence: 4,
   markRollbackJournalSuperseded: 3,
   markRollbackJournalImported: 4,
