@@ -8,7 +8,10 @@ rules, or wrote back an older document of its policy.
 
 - Stack `CdkdDriftCrossStackWritersProd`: an IAM role, a one-AZ public VPC and
   a security group with one inline CIDR ingress rule.
-- Stack `CdkdDriftCrossStackWritersCons`: an SQS queue whose consume grant goes
+- Stack `CdkdDriftCrossStackWritersQueue`: an SQS queue alone, a stack
+  holding no type a sibling resource writes into (#9522).
+- Stack `CdkdDriftCrossStackWritersCons`: an `AwsCustomResource` that sets the
+  shared queue's `ReceiveMessageWaitTimeSeconds` and `RedriveAllowPolicy`, an SQS queue whose consume grant goes
   to the producer's role imported with `Role.fromRoleArn` (an
   `AWS::IAM::Policy` here), an `AWS::IAM::ManagedPolicy` attached to that role,
   a client security group, and two `AWS::EC2::SecurityGroupIngress` rules on
@@ -21,7 +24,10 @@ rule; `secret` adds a consumer rule on the producer's group whose address comes
 from a Secrets Manager secret the script creates; `prod2` changes the
 producer's group again.
 
-`verify.sh` deploys both stacks and requires the producer to read clean. It
+`verify.sh` deploys the stacks and requires the producer to read clean. It
+changes the shared queue's `VisibilityTimeout` out of band and requires
+`drift --revert` of the queue's stack to refuse the queue (exit 2), naming both
+attributes the custom resource set, and to leave AWS as it was (#9522, #9523). It
 re-deploys the producer under `prod` (still clean), then the consumer under
 `prod,cons`, and requires the producer to stay clean although its baselines
 hold the consumer's old policy document and dropped rule. It then adds an
@@ -34,5 +40,5 @@ group (`prod2`): the producer's state and output must not hold the address
 (#8941; the script never prints it), its new baseline must leave the rule out,
 and `drift` must read clean. No object version of either
 stack's state or journals may hold the address, before and after the destroy.
-It destroys both stacks, checks that the role, the group and both state records
+It destroys the stacks, checks that the role, the group, the queue and every state record
 are gone, and purges the object versions.
