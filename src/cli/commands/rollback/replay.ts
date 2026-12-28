@@ -608,7 +608,8 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
       },
       stackName
     );
-    ctx.beforeRevert = revertGate(() => reverts, saveLanded, stackName);
+    const gate = revertGate(() => reverts, saveLanded, stackName);
+    Object.assign(ctx, gate);
     const saveAfterStep = settlingAfterOp(ctx.deleteMarks, async (logicalId) => {
       reverts?.done(logicalId);
       await saveState();

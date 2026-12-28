@@ -1,7 +1,8 @@
 /**
  * An in-place revert's record keeps the failed deploy's values until the step's save. Until then
  * every save of the rollback names the keys the revert sends as `unsettledProperties`, so a kill
- * inside the revert makes the next deploy send them again instead of trusting the record.
+ * inside the revert makes the next deploy send them again instead of trusting the record. A step
+ * that ended without reaching its send drops the names: the record still says what AWS holds.
  */
 import { withUnsettledProperties } from '../../state/unsettled-properties.js';
 import type { ResourceState } from '../../types/state.js';
@@ -13,6 +14,9 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 export class RevertWriteMarks {
   private readonly pending = new Map<string, Set<string>>();
   private readonly addressed = new Map<string, string>();
+  private readonly sent = new Set<string>();
+  private readonly withheld = new Set<string>();
+  private readonly written = new Set<string>();
 
   /** Read before the replay changes `resources`. */
   constructor(ops: readonly CompletedOperation[], resources: Record<string, ResourceState>) {
@@ -43,6 +47,23 @@ export class RevertWriteMarks {
     return this.pending.has(logicalId);
   }
 
+  /** A send is next, so the saves name the keys again; true when they had stopped to. */
+  rename(logicalId: string): boolean {
+    return this.withheld.delete(logicalId);
+  }
+
+  /** Never undone: a later step of the same resource cannot prove this send did nothing. */
+  noteSent(logicalId: string): void {
+    this.sent.add(logicalId);
+  }
+
+  /** The step sent nothing. True when a written body may still name its keys. */
+  unsent(logicalId: string): boolean {
+    if (!this.pending.has(logicalId) || this.sent.has(logicalId)) return false;
+    this.withheld.add(logicalId);
+    return this.written.delete(logicalId);
+  }
+
   /** The step rewrote the record, or left it as the revert found it. */
   done(logicalId: string): void {
     this.pending.delete(logicalId);
@@ -53,9 +74,11 @@ export class RevertWriteMarks {
     if (this.pending.size === 0) return resources;
     const out = { ...resources };
     for (const [logicalId, names] of this.pending) {
+      if (this.withheld.has(logicalId)) continue;
       const record = Object.hasOwn(out, logicalId) ? out[logicalId] : undefined;
       // A record moved to a copy a replacing revert created names a resource holding these values.
       if (record === undefined || record.physicalId !== this.addressed.get(logicalId)) continue;
+      this.written.add(logicalId);
       out[logicalId] = withUnsettledProperties(record, names);
     }
     return out;

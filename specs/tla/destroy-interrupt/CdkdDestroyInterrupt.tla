@@ -23,6 +23,7 @@
      src/deployment/deploy-engine/replacement/delete-marker.ts
      src/deployment/deploy-engine/execute/provision-node.ts
      src/deployment/rollback-executor/replay-delete-marks.ts
+     src/deployment/rollback-executor/replay-single.ts
      src/deployment/rollback-executor/revert-write-marks.ts
      src/deployment/deploy-engine/rollback/step-saves.ts
      src/deployment/deploy-engine/rollback/perform.ts
@@ -94,10 +95,16 @@
                    marked arms); the in-memory record leaves.
      RevertB(r)    the revert's update sent; AWS holds the old values; the
                    in-memory record is rebuilt from them.
+     RefuseB(r)    the revert ends before its send (a pre-send check, a held
+                   revert, --orphan, a skip): AWS and the record keep the new
+                   values (replay-single.ts#replaySingle's `revertUnsent`).
+     FailB(r)      the revert was sent and failed or timed out: AWS holds either
+                   values, and the record keeps the new ones.
      SaveB(r)      the step's save (`afterOp`, rollback-step-save.ts#rollbackStepSaves):
                    the record as rebuilt, its mark and its unsettled keys
-                   dropped in one body.
-     FinishB       the save after the rollback, when every step ran.
+                   dropped in one body. A refused revert's save drops its unsettled
+                   keys (replay-delete-marks.ts#revertGate); a failed one's keep them.
+     FinishB       the save after the rollback, when every step ended.
      Kill          as above; nothing more is written.
      Deploy        a record AWS reports gone is dropped and created; a record
                    whose values differ from the template, or that names a key
@@ -149,7 +156,9 @@
    delete. For Op = "rollback", "none" is main before #9242 (one save after the
    whole rollback); "stepOnly" saves after each step but marks nothing, which a
    kill between a send and its save defeats; "noOverlay" marks each delete but
-   names no revert's keys unsettled, which a kill inside a revert defeats.
+   names no revert's keys unsettled, which a kill inside a revert defeats;
+   "staleMark" is main before #9566 (a refused revert's keys stay unsettled);
+   "dropSent" drops a sent and failed revert's keys too, which leaves a record AWS may not match.
    For Op = "cli", "none" is main before #9464 (no settle); "popUnsaved" pops
    after a settle save that did not land; "strip" drops the re-created op from
    the journal before the settle, so a re-run has nothing left to settle;
@@ -175,9 +184,9 @@ Res == 1..N
 \* Op = "cli": done[r] re-created in AWS, saved[r] the record names it;
 \* journaled: failed ops left in the segment; noted: ids the run will settle.
 VARIABLES aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew,
-          done, saved, val, recVal, unsettled,
+          done, saved, val, recVal, unsettled, outcome,
           journaled, segment, noted, runs, failedRun, stamp, sinceAfter
-rbVars == <<done, saved, val, recVal, unsettled>>
+rbVars == <<done, saved, val, recVal, unsettled, outcome>>
 cliVars == <<journaled, segment, noted, runs, failedRun, stamp, sinceAfter>>
 vars == <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew, rbVars, cliVars>>
 
@@ -185,6 +194,9 @@ CliRuns == 3
 
 Del == {r \in Res : r % 2 = 1}
 Rev == Res \ Del
+
+\* The rollback modes that mark each delete and name each revert's keys unsettled.
+Marks == Mode \in {"fixed", "staleMark", "dropSent"}
 
 Init ==
   /\ aws = [r \in Res |-> IF Op = "cli" THEN "gone" ELSE "live"]
@@ -211,6 +223,7 @@ Init ==
   /\ val = [r \in Res |-> "new"]
   /\ recVal = [r \in Res |-> "new"]
   /\ unsettled = {}
+  /\ outcome = [r \in Res |-> "none"]
 
 MarkAll ==
   /\ phase = "start"
@@ -325,13 +338,13 @@ FinishR ==
 BeginB ==
   /\ phase = "rbStart"
   /\ phase' = "rollingBack"
-  /\ unsettled' = IF Mode = "fixed" THEN Rev ELSE {}
+  /\ unsettled' = IF Marks THEN Rev ELSE {}
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, copy, recNew>>
-  /\ UNCHANGED <<done, saved, val, recVal>>
+  /\ UNCHANGED <<done, saved, val, recVal, outcome>>
   /\ UNCHANGED cliVars
 
 MarkB(r) ==
-  /\ phase = "rollingBack" /\ Mode \in {"fixed", "noOverlay"}
+  /\ phase = "rollingBack" /\ (Marks \/ Mode = "noOverlay")
   /\ r \in Del /\ ~done[r] /\ r \notin suspect
   /\ marked' = TRUE
   /\ suspect' = suspect \cup {r}
@@ -341,11 +354,11 @@ MarkB(r) ==
 SendB(r) ==
   /\ phase = "rollingBack"
   /\ r \in Del /\ ~done[r]
-  /\ Mode \in {"fixed", "noOverlay"} => r \in suspect
+  /\ (Marks \/ Mode = "noOverlay") => r \in suspect
   /\ aws' = [aws EXCEPT ![r] = "gone"]
   /\ done' = [done EXCEPT ![r] = TRUE]
   /\ UNCHANGED <<rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
-  /\ UNCHANGED <<saved, val, recVal, unsettled>>
+  /\ UNCHANGED <<saved, val, recVal, unsettled, outcome>>
   /\ UNCHANGED cliVars
 
 RevertB(r) ==
@@ -353,20 +366,45 @@ RevertB(r) ==
   /\ r \in Rev /\ ~done[r]
   /\ val' = [val EXCEPT ![r] = "old"]
   /\ done' = [done EXCEPT ![r] = TRUE]
+  /\ outcome' = [outcome EXCEPT ![r] = "reverted"]
   /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
   /\ UNCHANGED <<saved, recVal, unsettled>>
   /\ UNCHANGED cliVars
 
+RefuseB(r) ==
+  /\ phase = "rollingBack"
+  /\ r \in Rev /\ ~done[r]
+  /\ done' = [done EXCEPT ![r] = TRUE]
+  /\ outcome' = [outcome EXCEPT ![r] = "refused"]
+  /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
+  /\ UNCHANGED <<saved, val, recVal, unsettled>>
+  /\ UNCHANGED cliVars
+
+FailB(r) ==
+  /\ phase = "rollingBack"
+  /\ r \in Rev /\ ~done[r]
+  /\ \E v \in {"new", "old"} : val' = [val EXCEPT ![r] = v]
+  /\ done' = [done EXCEPT ![r] = TRUE]
+  /\ outcome' = [outcome EXCEPT ![r] = "failed"]
+  /\ UNCHANGED <<aws, rec, inFlight, notGone, marked, suspect, phase, copy, recNew>>
+  /\ UNCHANGED <<saved, recVal, unsettled>>
+  /\ UNCHANGED cliVars
+
+\* The marks a save still writes for a step that has ended.
+KeptMark(r) ==
+  \/ outcome[r] = "failed" /\ Mode # "dropSent"
+  \/ outcome[r] = "refused" /\ Mode = "staleMark"
+
 SaveB(r) ==
-  /\ phase = "rollingBack" /\ Mode \in {"fixed", "stepOnly", "noOverlay"}
-  /\ done[r] /\ ~saved[r]
+  /\ phase = "rollingBack" /\ (Marks \/ Mode \in {"stepOnly", "noOverlay"})
+  /\ done[r] /\ ~saved[r] /\ ~KeptMark(r)
   /\ saved' = [saved EXCEPT ![r] = TRUE]
   /\ rec' = IF r \in Del THEN [rec EXCEPT ![r] = FALSE] ELSE rec
-  /\ recVal' = IF r \in Rev THEN [recVal EXCEPT ![r] = "old"] ELSE recVal
+  /\ recVal' = IF outcome[r] = "reverted" THEN [recVal EXCEPT ![r] = "old"] ELSE recVal
   /\ suspect' = suspect \ {r}
   /\ marked' = (suspect \ {r} # {})
   /\ unsettled' = unsettled \ {r}
-  /\ UNCHANGED <<aws, inFlight, notGone, phase, copy, recNew, done, val>>
+  /\ UNCHANGED <<aws, inFlight, notGone, phase, copy, recNew, done, val, outcome>>
   /\ UNCHANGED cliVars
 
 FinishB ==
@@ -374,12 +412,12 @@ FinishB ==
   /\ \A r \in Res : done[r]
   /\ phase' = "stopped"
   /\ rec' = [r \in Res |-> r \notin Del]
-  /\ recVal' = [r \in Res |-> IF r \in Rev THEN "old" ELSE recVal[r]]
+  /\ recVal' = [r \in Res |-> IF outcome[r] = "reverted" THEN "old" ELSE recVal[r]]
   /\ saved' = [r \in Res |-> TRUE]
   /\ marked' = FALSE
   /\ suspect' = {}
-  /\ unsettled' = {}
-  /\ UNCHANGED <<aws, inFlight, notGone, copy, recNew, done, val>>
+  /\ unsettled' = {r \in unsettled : KeptMark(r)}
+  /\ UNCHANGED <<aws, inFlight, notGone, copy, recNew, done, val, outcome>>
   /\ UNCHANGED cliVars
 
 \* The template reverts any replacement; a record naming the successor is
@@ -403,14 +441,14 @@ Deploy ==
   /\ phase' = "deployed"
   /\ copy' = [r \in Res |-> FALSE]
   /\ recNew' = [r \in Res |-> FALSE]
-  /\ UNCHANGED <<done, saved, recVal, unsettled>>
+  /\ UNCHANGED <<done, saved, recVal, unsettled, outcome>>
   /\ UNCHANGED cliVars
 
 Done ==
   /\ phase = "deployed"
   /\ UNCHANGED vars
 
-cliRest == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled>>
+cliRest == <<rec, inFlight, notGone, copy, recNew, val, recVal, unsettled, outcome>>
 
 \* Whether a re-run notes a restored copy: the failed deploy's own mark (none written after its
 \* segment) and a copy AWS reads present; a copy still deleting reads present too, as readSuspect
@@ -538,7 +576,7 @@ Next ==
   \/ \E r \in Res : Send(r) \/ Settle(r) \/ Abandon(r)
   \/ \E r \in Res : MarkR(r) \/ SendR(r) \/ CreateR(r) \/ SaveR(r)
   \/ BeginB \/ FinishB
-  \/ \E r \in Res : MarkB(r) \/ SendB(r) \/ RevertB(r) \/ SaveB(r)
+  \/ \E r \in Res : MarkB(r) \/ SendB(r) \/ RevertB(r) \/ RefuseB(r) \/ FailB(r) \/ SaveB(r)
 
 Spec == Init /\ [][Next]_vars
 
@@ -558,6 +596,7 @@ TypeOK ==
   /\ val \in [Res -> {"new", "old"}]
   /\ recVal \in [Res -> {"new", "old"}]
   /\ unsettled \subseteq Res
+  /\ outcome \in [Res -> {"none", "reverted", "refused", "failed"}]
   /\ journaled \subseteq Res
   /\ segment \in BOOLEAN
   /\ noted \subseteq Res
@@ -576,6 +615,12 @@ GoneRecordSuspect ==
 \* the template's values.
 DeployConverges ==
   phase = "deployed" => \A r \in Res : rec[r] => (aws[r] = "live" /\ val[r] = "new")
+
+\* A revert refused before its send leaves no key unsettled once its save landed: the next deploy
+\* would send a value the state may hold only masked.
+RefusedUnmarked ==
+  \A r \in Rev : (outcome[r] = "refused" /\ saved[r]) => r \notin unsettled
+
 \* Op = "cli": once the segment is popped, the marker names no record that
 \* names a resource the rollback re-created.
 NoStaleSuspect ==

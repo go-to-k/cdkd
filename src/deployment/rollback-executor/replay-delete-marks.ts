@@ -97,28 +97,41 @@ export async function markedReplayDelete<T>(
   }
 }
 
-/**
- * Before an in-place revert's update is sent: resolves once a saved body names its keys
- * unsettled (`reverts`' overlay); a failed save throws and the caller sends nothing.
- */
+export interface RevertGate {
+  /**
+   * Before an in-place revert's update is sent: resolves once a saved body names its keys
+   * unsettled (`reverts`' overlay); a failed save throws and the caller sends nothing.
+   */
+  beforeRevert(logicalId: string): Promise<void>;
+  /** The step ended without `beforeRevert` letting a send through, so its keys are not unsettled. */
+  revertUnsent(logicalId: string): Promise<void>;
+}
+
 export function revertGate(
   reverts: () => RevertWriteMarks | undefined,
   save: () => Promise<boolean>,
   stackName: string
-): (logicalId: string) => Promise<void> {
+): RevertGate {
   let saved: RevertWriteMarks | undefined;
-  return async (logicalId) => {
-    const marks = reverts();
-    if (marks === undefined || !marks.has(logicalId) || saved === marks) return;
-    if (!(await save())) {
-      throw markNonRetryable(
-        new CdkdError(
-          safeMsg`Could not record in the state of ${stackName} that the rollback reverts ${logicalId}, so its update was not sent. State keeps its record.`,
-          'ROLLBACK_REVERT_MARK_UNSAVED'
-        )
-      );
-    }
-    saved = marks;
+  return {
+    beforeRevert: async (logicalId) => {
+      const marks = reverts();
+      if (marks === undefined || !marks.has(logicalId)) return;
+      const renamed = marks.rename(logicalId);
+      if ((renamed || saved !== marks) && !(await save())) {
+        throw markNonRetryable(
+          new CdkdError(
+            safeMsg`Could not record in the state of ${stackName} that the rollback reverts ${logicalId}, so its update was not sent. State keeps its record.`,
+            'ROLLBACK_REVERT_MARK_UNSAVED'
+          )
+        );
+      }
+      saved = marks;
+      marks.noteSent(logicalId);
+    },
+    revertUnsent: async (logicalId) => {
+      if (reverts()?.unsent(logicalId) === true) await save();
+    },
   };
 }
 

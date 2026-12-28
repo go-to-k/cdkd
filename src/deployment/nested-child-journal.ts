@@ -770,13 +770,13 @@ async function revertNestedChildScoped(args: {
       },
       childStackName
     );
-    execCtx.beforeRevert = revertGate(
-      () => reverts,
-      async () => {
-        await save();
-        return !displacedUnsaved && saver.persisted();
-      },
-      childStackName
+    const saveLanded = async (): Promise<boolean> => {
+      await save();
+      return !displacedUnsaved && saver.persisted();
+    };
+    Object.assign(
+      execCtx,
+      revertGate(() => reverts, saveLanded, childStackName)
     );
     const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
       reverts?.done(id);

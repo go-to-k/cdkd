@@ -37,6 +37,18 @@ import {
   unrestorableCredentialRefusal,
 } from './unrestorable-credential.js';
 
+/** The reversals of a replacement also send deletes and creates, so they are left out. */
+const SENDS_ONLY_PAST_REVERT_GATE: ReadonlySet<string> = new Set([
+  'revert',
+  'restore-policies',
+  'orphan-flag',
+  'skip-already-done',
+  'skip-mismatch',
+  'skip-absent',
+  'refuse-stale-update',
+  'refuse-replacement-routing',
+]);
+
 export async function replaySingle(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
@@ -254,5 +266,13 @@ export async function replaySingle(
       op,
       action === 'skip-already-done' || ownRecord(stateResources, op.logicalId) !== recordBefore
     );
+    // An interrupt keeps the marks: the replay stopped, whatever this step knows.
+    if (
+      op.changeType === 'UPDATE' &&
+      SENDS_ONLY_PAST_REVERT_GATE.has(action) &&
+      isInterrupted?.() !== true
+    ) {
+      await ctx.revertUnsent?.(op.logicalId);
+    }
   }
 }
