@@ -40,13 +40,19 @@ const JOINED_LIST_NAMES: Readonly<Record<string, Readonly<Record<string, string>
   },
 };
 
-/** One id became several: a reader holding it may have taken that entry, not the whole list. */
-export function growsFromOneEntry(resourceType: string, attr: string, from: string, to: string) {
+/** The list only gained entries: a reader holding the old text may have taken just those. */
+export function onlyGainsEntries(
+  resourceType: string,
+  attr: string,
+  from: string,
+  to: string
+): boolean {
+  if (!Object.hasOwn(JOINED_LIST_NAMES, resourceType)) return false;
+  if (!Object.hasOwn(JOINED_LIST_NAMES[resourceType]!, attr)) return false;
+  const [before, after] = [from.split('|'), to.split('|')];
   return (
-    Object.hasOwn(JOINED_LIST_NAMES, resourceType) &&
-    Object.hasOwn(JOINED_LIST_NAMES[resourceType]!, attr) &&
-    !from.includes('|') &&
-    to.includes('|')
+    after.length > before.length &&
+    (before.length === 1 || before.every((id) => after.includes(id)))
   );
 }
 

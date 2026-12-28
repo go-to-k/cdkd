@@ -484,30 +484,31 @@ export function iamPathOfArn(arn: unknown): string | undefined {
 
 type ValuesOf = (prop: string) => { oldValue: unknown; newValue: unknown } | undefined;
 
-/** A product's artifacts as `members` of each, or undefined when one is not known. */
-function artifacts(value: unknown, members: readonly string[]): string[] | undefined {
+/** A product's artifacts as AWS tells them apart, or undefined when one is not known. */
+function artifacts(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out = value.map((entry) => {
     const bag = bagOf(entry);
     // AWS names an unnamed artifact itself.
     if (!bag || typeof bag['Name'] !== 'string' || containsIntrinsic(bag)) return undefined;
-    return JSON.stringify(members.map((member) => bag[member]));
+    return JSON.stringify([bag['Name'], bag['Info']]);
   });
   return out.includes(undefined) ? undefined : (out as string[]);
 }
 
 /** AWS matches a product's artifacts by name and template, so an edited description keeps the id. */
 function artifactsMove(oldValue: unknown, newValue: unknown): boolean {
-  const [before, after] = [oldValue, newValue].map((v) => artifacts(v, ['Name', 'Info']));
+  const [before, after] = [oldValue, newValue].map((v) => artifacts(v));
   return before === undefined || after === undefined || !isDeepStrictEqual(before, after);
 }
 
-function artifactSetChanges(valuesOf: ValuesOf, members: readonly string[]): boolean {
+/** A reader can take one entry, so an artifact that stays leaves its move open. */
+function noArtifactStays(valuesOf: ValuesOf): boolean {
   const values = valuesOf('ProvisioningArtifactParameters');
-  const [before, after] = [values?.oldValue, values?.newValue].map((v) =>
-    artifacts(v, members)?.sort()
+  const [before, after] = [values?.oldValue, values?.newValue].map((v) => artifacts(v));
+  return (
+    before !== undefined && after !== undefined && !before.some((entry) => after.includes(entry))
   );
-  return before !== undefined && after !== undefined && !isDeepStrictEqual(before, after);
 }
 
 /**
@@ -520,8 +521,9 @@ export const MOVES_JUDGED_AFTER_UPDATE: Readonly<
   'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
     ProvisioningArtifactIds: (valuesOf: ValuesOf) =>
       /^true$/i.test(String(valuesOf('ReplaceProvisioningArtifacts')?.newValue)) ||
-      artifactSetChanges(valuesOf, ['Name', 'Info']),
-    ProvisioningArtifactNames: (valuesOf: ValuesOf) => artifactSetChanges(valuesOf, ['Name']),
+      noArtifactStays(valuesOf),
+    // A reader can take a part of a name that stays, and an old name breaks nothing.
+    ProvisioningArtifactNames: () => false,
   }),
 });
 
