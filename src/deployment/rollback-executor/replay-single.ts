@@ -37,6 +37,20 @@ import {
   unrestorableCredentialRefusal,
 } from './unrestorable-credential.js';
 
+/** Their sends report themselves (`beforeRevert`, `noteSending`), or they send nothing. */
+const REPORTS_ITS_SENDS: ReadonlySet<string> = new Set([
+  'revert',
+  'reverse-replacement',
+  'reverse-replacement-readopt',
+  'restore-policies',
+  'orphan-flag',
+  'skip-already-done',
+  'skip-mismatch',
+  'skip-absent',
+  'refuse-stale-update',
+  'refuse-replacement-routing',
+]);
+
 export async function replaySingle(
   op: CompletedOperation,
   stateResources: Record<string, ResourceState>,
@@ -117,6 +131,7 @@ export async function replaySingle(
       heldUnsent = held !== undefined;
       if (held !== undefined) throw held;
     }
+    if (!REPORTS_ITS_SENDS.has(action)) ctx.noteSending?.(op.logicalId);
     switch (action) {
       case 'unrecoverable-delete': {
         logger.warn(

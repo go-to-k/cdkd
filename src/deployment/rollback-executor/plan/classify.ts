@@ -212,15 +212,22 @@ export function isReplacementOp(op: CompletedOperation): boolean {
     op.previousState?.physicalId !== undefined &&
     ((op.previousState.physicalId !== op.physicalId && op.wasReplaced !== false) ||
       sameIdRecreated(op) ||
-      isTypeChangeOp(op) ||
-      equalIdNamesDifferentResources({
-        resourceType: op.resourceType,
-        physicalId: op.physicalId,
-        oldProperties: op.previousState.properties,
-        newProperties: op.properties,
-        oldLayer: op.previousState.provisionedBy,
-        newLayer: op.provisionedBy,
-      }))
+      oldAndNewCopyDiffer(op))
+  );
+}
+
+/** Whatever their physical ids say: the op's two copies are of two types, or under two parents. */
+export function oldAndNewCopyDiffer(op: CompletedOperation): boolean {
+  return (
+    isTypeChangeOp(op) ||
+    equalIdNamesDifferentResources({
+      resourceType: op.resourceType,
+      physicalId: op.physicalId,
+      oldProperties: op.previousState?.properties,
+      newProperties: op.properties,
+      oldLayer: op.previousState?.provisionedBy,
+      newLayer: op.provisionedBy,
+    })
   );
 }
 

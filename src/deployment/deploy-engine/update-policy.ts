@@ -1,3 +1,4 @@
+import type { ReplacementCreatesWithSdk } from '../propagated-name-replacement.js';
 import { valueMentionsDynamicReference } from '../secret-redaction/recorded-secrecy.js';
 import { safeMsg } from '../../utils/display-safe.js';
 import { CdkdError } from '../../utils/error-handler.js';
@@ -319,4 +320,11 @@ export function replacementCreateRoutesToCloudControl(
       previousProperties: recordProperties,
     }).provisionedBy !== 'sdk'
   );
+}
+
+export function replacementCreatesWithSdk(
+  getProviderFor: CreateRouteOf
+): ReplacementCreatesWithSdk {
+  return (_logicalId, change, record) =>
+    !replacementCreateRoutesToCloudControl(getProviderFor, change, record.properties);
 }

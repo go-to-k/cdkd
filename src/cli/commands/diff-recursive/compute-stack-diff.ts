@@ -72,12 +72,7 @@ import {
 import { settleEarlierInputs } from '../../../deployment/earlier-masked-inputs.js';
 import type { BoundForChildren, StackDiffResult, ComputeStackDiffOptions } from './types.js';
 import { currentLogLineMasker } from '../../../utils/log-line-masker.js';
-import {
-  type ConditionScope,
-  conditionSettledIn,
-  deployRefusalWarnings,
-  partitionByCondition,
-} from './refusals.js';
+import { conditionSettledIn, deployRefusalWarnings, partitionByCondition } from './refusals.js';
 import { deployRunsPreflight, previewNodeRefusals, underNodeCondition } from './node-refusals.js';
 import {
   standInTokensOf,
@@ -428,7 +423,7 @@ async function stackDiffOf(
   });
   const crossStackReads = new Map<string, CrossStackRead>();
   const resolveFn = resolveRecordingInto(diffSecrets, undefined, crossStackReads);
-  const conditionScope: ConditionScope = { template: effectiveTemplate, conditions, stillUnknown };
+  const conditionScope = { stackName, template: effectiveTemplate, conditions, stillUnknown };
   const orphanSplice = await previewOrphanSplice({
     currentState,
     options,
@@ -757,7 +752,6 @@ async function stackDiffOf(
     changes,
     stateResources: stateForDiff.resources,
     stackHasInstanceId: stateForDiff.stackInstanceId !== undefined,
-    template: effectiveTemplate,
     knownConditions: settledConditions,
     maskForLog,
     scope: { ...conditionScope, stillUnknown: [...undecidedConditions] },
@@ -780,6 +774,7 @@ async function stackDiffOf(
     }),
     createRouteOf: options.createRouteOf,
     template: effectiveTemplate,
+    stackName,
     ccRouteUnavailableReason,
     conditionSettled: conditionSettledIn(conditions, stillUnknown),
     scalarConversion,

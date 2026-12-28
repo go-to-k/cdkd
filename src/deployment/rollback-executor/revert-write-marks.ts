@@ -1,11 +1,13 @@
 /**
- * An in-place revert's record keeps the failed deploy's values until the step's save. Until then
- * every save of the rollback names the keys the revert sends as `unsettledProperties`, so a kill
- * inside the revert makes the next deploy send them again instead of trusting the record.
+ * An in-place revert's record keeps the failed deploy's values until the step's save. While the
+ * segment replays, every save names the keys its reverts send as `unsettledProperties`, so a kill
+ * inside a revert makes the next deploy send them again instead of trusting the record. Once the
+ * replay has returned nothing is in flight: `settle` puts the names of what was sent and not
+ * finished on the record itself, which later segments and saves carry, and drops the rest.
  */
 import { withUnsettledProperties } from '../../state/unsettled-properties.js';
 import type { ResourceState } from '../../types/state.js';
-import { deepEqual } from './plan/classify.js';
+import { deepEqual, isReplacementOp, oldAndNewCopyDiffer } from './plan/classify.js';
 import type { CompletedOperation } from './types.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
@@ -13,6 +15,8 @@ const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
 export class RevertWriteMarks {
   private readonly pending = new Map<string, Set<string>>();
   private readonly addressed = new Map<string, string>();
+  private readonly sent = new Set<string>();
+  private readonly written = new Set<string>();
 
   /** Read before the replay changes `resources`. */
   constructor(ops: readonly CompletedOperation[], resources: Record<string, ResourceState>) {
@@ -22,6 +26,9 @@ export class RevertWriteMarks {
       const previous = op.previousState;
       if (record === undefined || previous === undefined) continue;
       if (record.physicalId !== previous.physicalId) continue;
+      // One id can name two resources: no reversal writes the old one's values to the new one.
+      const twoCopies = record.resourceType !== previous.resourceType || oldAndNewCopyDiffer(op);
+      if (isReplacementOp(op) && twoCopies) continue;
       const now = record.properties ?? {};
       const before = previous.properties ?? {};
       const names = [...new Set([...Object.keys(now), ...Object.keys(before)])].filter(
@@ -43,6 +50,26 @@ export class RevertWriteMarks {
     return this.pending.has(logicalId);
   }
 
+  noteSent(logicalId: string): void {
+    this.sent.add(logicalId);
+  }
+
+  /** Only after the replay returned. True when the bodies on disk do not say so yet. */
+  settle(resources: Record<string, ResourceState>): boolean {
+    const written = new Set(this.written);
+    const marked = this.overlay(resources);
+    let unsaved = false;
+    for (const logicalId of this.pending.keys()) {
+      const record = marked[logicalId];
+      if (record === undefined || record === resources[logicalId]) continue;
+      const sent = this.sent.has(logicalId);
+      if (sent) resources[logicalId] = record;
+      if (sent !== written.has(logicalId)) unsaved = true;
+    }
+    this.pending.clear();
+    return unsaved;
+  }
+
   /** The step rewrote the record, or left it as the revert found it. */
   done(logicalId: string): void {
     this.pending.delete(logicalId);
@@ -56,6 +83,7 @@ export class RevertWriteMarks {
       const record = Object.hasOwn(out, logicalId) ? out[logicalId] : undefined;
       // A record moved to a copy a replacing revert created names a resource holding these values.
       if (record === undefined || record.physicalId !== this.addressed.get(logicalId)) continue;
+      this.written.add(logicalId);
       out[logicalId] = withUnsettledProperties(record, names);
     }
     return out;

@@ -328,8 +328,9 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       [s.secrets, ctx.logOnlyNeedlesFor?.(op.logicalId)],
       current
     );
-    const sendReadoptDelete = () =>
-      withReplayDeletePrinting(s, () =>
+    const sendReadoptDelete = () => {
+      ctx.noteSending?.(op.logicalId);
+      return withReplayDeletePrinting(s, () =>
         newDeleteProvider.delete(
           op.logicalId,
           current.physicalId,
@@ -352,6 +353,7 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
           }
         )
       );
+    };
     const repoint = await repointBeforeNewCopyDelete(s, current, prev, {
       inlinePolicyClaimed: readoptClaimed,
       finalSnapshotIdentifier,

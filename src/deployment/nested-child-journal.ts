@@ -623,6 +623,7 @@ async function revertNestedChildScoped(args: {
     let restoring = false;
     let revertedClean = false;
     let reverts: RevertWriteMarks | undefined;
+    let marksStale = false;
     // The marker comes from `base` at each save: a copy taken here would write back a dropped one.
     const {
       skippedOutputs: _dropped,
@@ -748,13 +749,13 @@ async function revertNestedChildScoped(args: {
       },
       childStackName
     );
-    execCtx.beforeRevert = revertGate(
-      () => reverts,
-      async () => {
-        await save();
-        return !displacedUnsaved && saver.persisted();
-      },
-      childStackName
+    const saveLanded = async (): Promise<boolean> => {
+      await save();
+      return !displacedUnsaved && saver.persisted();
+    };
+    Object.assign(
+      execCtx,
+      revertGate(() => reverts, saveLanded, childStackName)
     );
     const saveAfterStep = settlingAfterOp(execCtx.deleteMarks, async (id) => {
       reverts?.done(id);
@@ -807,7 +808,6 @@ async function revertNestedChildScoped(args: {
       noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
-      reverts = new RevertWriteMarks(split.replay, stateResources);
       const newerHit = newerReaderHit({
         operations: split.replay,
         failedOperations: failedOps.replay.get(segment) ?? [],
@@ -821,6 +821,7 @@ async function revertNestedChildScoped(args: {
         failures++;
         break;
       }
+      reverts = new RevertWriteMarks(split.replay, stateResources);
       const result = await withNestedStackContext(childCtx, () =>
         withSkipPrefix(skipPrefix, () =>
           withStackScope(childNamingScope, () =>
@@ -891,6 +892,7 @@ async function revertNestedChildScoped(args: {
           )
         )
       );
+      marksStale = reverts.settle(stateResources) || marksStale;
       failures += result.failures;
       warnings += result.warnings + split.displaced.length;
       recordDisplacedSkips(execCtx.recordEvent, childStackName, split.displaced);
@@ -938,6 +940,9 @@ async function revertNestedChildScoped(args: {
     saver.throwIfDeclined();
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
+    }
+    if (marksStale && !saver.persisted()) {
+      refuse('its state, naming properties it did not send as unsettled, was not saved again.');
     }
     if (recreatedSettled && !saver.persisted()) {
       refuse('its state, naming the resources it re-created as live, was not saved.');

@@ -115,7 +115,7 @@ recorded:
 | The step | The next deploy |
 | --- | --- |
 | A delete the kill interrupted | Checks the resource as above and re-creates it when AWS reports it gone. |
-| A revert of an in-place update | Its record names the keys the revert sends until the step's save, so the deploy sends them again. A revert whose keys cannot be saved is not sent. |
+| A revert of an in-place update | Its record names the keys the revert sends until the step's save, so the deploy sends them again. A revert whose keys cannot be saved is not sent. Once the rollback has ended, or stopped at a first Ctrl-C, a revert that sent nothing (refused before the send, held, left by `--orphan`, not reached) names no keys. |
 | A finished step | Reads its record as the rollback left it, so a deleted resource is created and a reverted one is updated to the template. |
 
 A rollback writes the state once more before its first in-place revert and
