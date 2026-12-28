@@ -209,8 +209,6 @@ export async function replayDelete(s: ReplayOpScope): Promise<void> {
       ...(deleteProvisionedBy && { provisionedBy: deleteProvisionedBy }),
       reason: `Kept: ${settled.length === 1 ? 'a resource' : 'resources'} ${why} still ${settled.length === 1 ? 'uses' : 'use'} it, so the rollback did not delete it.`,
     });
-    const kept = stateResources[op.logicalId];
-    if (kept !== undefined) readers.onKept?.({ copy: kept });
     return;
   }
   s.createRollbackRoute = deleteProvisionedBy;

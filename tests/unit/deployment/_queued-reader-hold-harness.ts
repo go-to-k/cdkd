@@ -1,4 +1,4 @@
-/** The #9641 worlds: a copy kept for readers the moved-id cleanup deletes, replayed for real. */
+/** The #9641 worlds: a copy read by a copy the moved-id cleanup deletes, replayed for real. */
 import { vi } from 'vite-plus/test';
 import { ProvisioningError } from '../../../src/utils/error-handler.js';
 import {
@@ -61,9 +61,14 @@ export interface World {
   interruptAfterFirstDelete?: boolean;
   /** Ctrl-C lands once this `<logicalId>:<physicalId>` delete returned. */
   interruptOnDelete?: string;
+  /** Ctrl-C lands once this logical id's update returned. */
+  interruptOnUpdate?: string;
+  updated?: string[];
   /** Deletes of these `<logicalId>:<physicalId>` fail. */
   failDelete?: string[];
   interruptFired?: boolean;
+  /** How many deletes had returned when the Ctrl-C landed. */
+  deletedAtInterrupt?: number;
   /** Deletes and warnings in the order they happened. */
   timeline?: string[];
   failUpdate?: string[];
@@ -92,6 +97,7 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
       if (world.failUpdate?.includes(logicalId) === true) {
         throw awsFailure('ValidationException', resourceType, logicalId, physicalId);
       }
+      (world.updated ??= []).push(logicalId);
       if (resourceType !== CR && world.movesTo?.[logicalId] === undefined) {
         return { physicalId, wasReplaced: false, attributes: {} };
       }
@@ -140,8 +146,13 @@ export async function replay(world: World): Promise<RollbackReplayResult> {
       const fires =
         (world.interruptAfterFirstDelete === true && world.deleted.length > 0) ||
         (world.interruptOnDelete !== undefined && world.deleted.includes(world.interruptOnDelete)) ||
+        (world.interruptOnUpdate !== undefined &&
+          world.updated?.includes(world.interruptOnUpdate) === true) ||
         (world.interruptAtCleanup === true && new Error().stack?.includes('runCleanups') === true);
-      if (fires) world.interruptFired = true;
+      if (fires) {
+        world.interruptFired = true;
+        world.deletedAtInterrupt = world.deleted.length;
+      }
       return fires;
     },
     listedCopies: () => rows,
@@ -254,9 +265,6 @@ export function cascadeWorld(): World {
 
 export const listed = (world: World): string[] =>
   world.rows.map((r) => `${r.logicalId}:${r.state.physicalId}`).sort();
-
-export const released = (world: World): string[] =>
-  world.timeline?.filter((e) => e.startsWith('deleted ')).map((e) => e.slice(8)) ?? [];
 
 /** R -> C -> X: R's moved-off copy reads only a created C, which reads X's new copy. */
 export function chainWorld(): World {

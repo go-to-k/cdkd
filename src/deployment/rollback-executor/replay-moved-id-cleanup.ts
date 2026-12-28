@@ -27,7 +27,6 @@ import { deleteWithRollbackRetry } from './replay-retry.js';
 import type { MaskerFn } from '../../provisioning/masked-retry-logger.js';
 import type { RollbackExecutorContext, RollbackReplayResult } from './types.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
-import type { GoneCopy } from './replay-kept-release.js';
 
 interface MovedIdCleanup {
   readonly logicalId: string;
@@ -44,16 +43,14 @@ export type LeftLiveReaders = Array<{ readonly logicalId: string; readonly recor
 
 export interface MovedIdCleanupQueue {
   readonly pending: MovedIdCleanup[];
+  /** Moved-off copies whose delete this queue sent and AWS did not complete. */
+  readonly undeleted: ResourceState[];
   readonly leftLiveReaders: LeftLiveReaders;
   readonly listedCopies: (() => readonly SupersededResourceRecord[]) | undefined;
   readonly onSuperseded: ((entry: SupersededResourceRecord) => void) | undefined;
   readonly onSupersededSettled: ((entry: SupersededResourceRecord) => unknown) | undefined;
   /** The entries the run's saves list for `state`'s resource, loaded ones included. */
   readonly supersededNaming?: ((state: ResourceState) => SupersededResourceRecord[]) | undefined;
-  /** The moved-off copies a delete the provider confirmed removed; a settled entry may be live. */
-  readonly deleted: GoneCopy[];
-  /** The moved-off copies the cleanup did not delete, listed or not: each may still be live. */
-  readonly undeleted: LeftLiveReaders;
 }
 
 export function newMovedIdCleanupQueue(hooks: {
@@ -65,13 +62,12 @@ export function newMovedIdCleanupQueue(hooks: {
 }): MovedIdCleanupQueue {
   return {
     pending: [],
+    undeleted: [],
     leftLiveReaders: hooks.leftLiveReaders ?? [],
     listedCopies: hooks.listedCopies,
     onSuperseded: hooks.onSuperseded,
     onSupersededSettled: hooks.onSupersededSettled,
     supersededNaming: hooks.supersededNaming,
-    deleted: [],
-    undeleted: [],
   };
 }
 
@@ -79,8 +75,8 @@ export function newMovedIdCleanupQueue(hooks: {
 const leftLiveByHost = new WeakMap<object, LeftLiveReaders>();
 
 /**
- * One queue per segment: an id a --revert-failed update moved off is deleted only after completed
- * ops revert too.
+ * One queue per segment: an id a --revert-failed update moved off is deleted only once no completed
+ * op still to revert can read it.
  */
 export function segmentCleanupOptions(
   shared: boolean,
@@ -157,6 +153,24 @@ function leavesByPath(
   return Object.entries(value).flatMap(([key, v]) => leavesByPath(v, [...path, key]));
 }
 
+function movedIdNeedles(
+  logicalId: string,
+  moved: Pick<ResourceState, 'physicalId' | 'attributes'>,
+  stateResources: Record<string, ResourceState>
+): string[] {
+  const reverted = new Map(
+    leavesByPath(
+      Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
+    )
+  );
+  return [
+    moved.physicalId,
+    ...leavesByPath(moved.attributes)
+      .filter(([path, value]) => reverted.get(path) !== value)
+      .map(([, value]) => value),
+  ].filter((needle) => typeof needle === 'string' && needle.trim() !== '');
+}
+
 /**
  * The logical ids whose live resource may still read the id `logicalId` moved off (`moved`): a
  * record in state, a listed copy, or a resource the replay left in AWS and dropped from state,
@@ -169,17 +183,7 @@ export function movedIdReaders(
   listed: readonly SupersededResourceRecord[],
   leftLive: LeftLiveReaders
 ): string[] {
-  const reverted = new Map(
-    leavesByPath(
-      Object.hasOwn(stateResources, logicalId) ? stateResources[logicalId]?.attributes : undefined
-    )
-  );
-  const needles = [
-    moved.physicalId,
-    ...leavesByPath(moved.attributes)
-      .filter(([path, value]) => reverted.get(path) !== value)
-      .map(([, value]) => value),
-  ].filter((needle) => typeof needle === 'string' && needle.trim() !== '');
+  const needles = movedIdNeedles(logicalId, moved, stateResources);
   if (needles.length === 0) return [];
   const readers = [
     ...Object.entries(stateResources).map(([id, record]) => ({ id, record })),
@@ -290,20 +294,89 @@ export async function queueMovedIdCleanup(
   );
 }
 
+interface CleanupScope {
+  stateResources: Record<string, ResourceState>;
+  stackName: string;
+  ctx: RollbackExecutorContext;
+  result: RollbackReplayResult;
+  afterOp: ((logicalId: string) => Promise<void> | void) | undefined;
+}
+
 export async function runMovedIdCleanups(
   queue: MovedIdCleanupQueue,
-  scope: {
-    stateResources: Record<string, ResourceState>;
-    stackName: string;
-    ctx: RollbackExecutorContext;
-    result: RollbackReplayResult;
-    afterOp: ((logicalId: string) => Promise<void> | void) | undefined;
-    interrupted: boolean;
+  scope: CleanupScope & { interrupted: boolean }
+): Promise<void> {
+  await runCleanupEntries(dependentsFirst(queue.pending.splice(0)), queue, scope);
+}
+
+/** A record the replay has yet to write, or to replay from: its current or its old version. */
+export type UnreplayedRecord = { readonly logicalId: string; readonly record: unknown };
+
+// Ahead of the end only what the end would send too: no holder, no reader, no pending dependent,
+// and no record still to be replayed that holds or reads the id.
+function sendableNow(
+  entry: MovedIdCleanup,
+  queue: MovedIdCleanupQueue,
+  scope: CleanupScope,
+  unreplayed: readonly UnreplayedRecord[]
+): boolean {
+  const { logicalId, sent } = entry;
+  const { stateResources, ctx } = scope;
+  const holds = (record: unknown): boolean =>
+    typeof record === 'object' &&
+    record !== null &&
+    (record as Partial<ResourceState>).physicalId === sent.physicalId;
+  if (
+    queue.pending.some(
+      (other) =>
+        other !== entry &&
+        ((Array.isArray(other.sent.dependencies) && other.sent.dependencies.includes(logicalId)) ||
+          namesSameResource(other.sent, sent))
+    )
+  ) {
+    return false;
   }
+  // Settling this entry drops every listed row naming the same resource, an undeleted one's too.
+  if (queue.undeleted.some((copy) => namesSameResource(copy, sent))) return false;
+  if (Object.values(stateResources).some(holds)) return false;
+  const listed = queue.listedCopies?.() ?? ctx.supersededResources ?? [];
+  if (movedIdReaders(logicalId, sent, stateResources, listed, queue.leftLiveReaders).length > 0) {
+    return false;
+  }
+  const needles = movedIdNeedles(logicalId, sent, stateResources);
+  return !unreplayed.some(
+    ({ logicalId: id, record }) =>
+      holds(record) || (id !== logicalId && readsMovedId(record, logicalId, needles))
+  );
+}
+
+/**
+ * Sends each queued delete that is sendable now, one at a time, so a later step's reader check
+ * no longer counts a moved-off copy this replay deleted.
+ */
+export async function runReadyMovedIdCleanups(
+  queue: MovedIdCleanupQueue,
+  scope: CleanupScope & {
+    isInterrupted: () => boolean;
+    unreplayed: readonly UnreplayedRecord[];
+  }
+): Promise<void> {
+  for (;;) {
+    if (scope.isInterrupted()) return;
+    const entry = queue.pending.find((e) => sendableNow(e, queue, scope, scope.unreplayed));
+    if (entry === undefined) return;
+    queue.pending.splice(queue.pending.indexOf(entry), 1);
+    await runCleanupEntries([entry], queue, { ...scope, interrupted: false });
+  }
+}
+
+async function runCleanupEntries(
+  entries: readonly MovedIdCleanup[],
+  queue: MovedIdCleanupQueue,
+  scope: CleanupScope & { interrupted: boolean }
 ): Promise<void> {
   const { stateResources, stackName, ctx, result, afterOp } = scope;
   const { logger } = ctx;
-  const entries = dependentsFirst(queue.pending.splice(0));
   for (const entry of entries) {
     const { logicalId, sent, mask, superseded } = entry;
     const shown = displaySafe(mask(String(displayPhysicalId(sent.resourceType, sent.physicalId))));
@@ -323,7 +396,6 @@ export async function runMovedIdCleanups(
       });
     };
     if (scope.interrupted) {
-      queue.undeleted.push({ logicalId, record: sent });
       logger.warn(
         mask(
           `  Rollback: the physical id ${safe(logicalId)} moved off (${shown}) was not sent its ` +
@@ -357,7 +429,6 @@ export async function runMovedIdCleanups(
         typeof record === 'object' && record !== null && record.physicalId === sent.physicalId
     )?.[0];
     if (holder !== undefined) {
-      queue.undeleted.push({ logicalId, record: sent });
       logger.warn(
         mask(
           `  Rollback: the physical id ${safe(logicalId)} moved off (${shown}) is not sent a ` +
@@ -377,7 +448,6 @@ export async function runMovedIdCleanups(
       queue.leftLiveReaders
     );
     if (readers.length > 0) {
-      queue.undeleted.push({ logicalId, record: sent });
       const named = readers.map((id) => safe(id)).join(', ');
       logger.warn(
         mask(
@@ -469,11 +539,10 @@ export async function runMovedIdCleanups(
         )
       );
       result.warnings++;
-      queue.undeleted.push({ logicalId, record: sent });
+      queue.undeleted.push(sent);
       if (superseded === undefined) untracked('its Delete did not complete');
     }
     if (deleted) {
-      queue.deleted.push({ logicalId, state: sent });
       logger.info(mask(`  ✓ Rollback: ${safe(logicalId)}'s old physical id (${shown}) deleted`));
       await settle();
     }

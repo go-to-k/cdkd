@@ -25,7 +25,6 @@ import { stillNamingNewCopy } from './delete-first-readers.js';
 import { reversalVerdict } from './plan/new-copy-readers.js';
 import type { OpMasker } from './names.js';
 import type { MovedIdCleanupQueue } from './replay-moved-id-cleanup.js';
-import type { KeptCopy } from './replay-kept-release.js';
 import type { ReplayResolvers } from './replay-secrets.js';
 import type {
   CompletedOperation,
@@ -80,8 +79,6 @@ export interface NewCopyReaders {
   readonly recordSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
   /** What a kept credential copy's entry must carry. */
   readonly credentialHold?: (() => HeldCredentialReaders | undefined) | undefined;
-  /** Told of each copy kept for these readers, once the keep is saved. */
-  readonly onKept?: ((kept: KeptCopy) => void) | undefined;
 }
 
 export function settledReadersWhy(readers: NewCopyReaders): string {
@@ -159,8 +156,7 @@ export function settledReadersWhy(readers: NewCopyReaders): string {
  */
 export interface ReplayDeferral {
   defer(
-    /** True once the new copy is confirmed gone. */
-    finish: () => Promise<boolean>,
+    finish: () => Promise<void>,
     keep?: (reason: string, held?: HeldCredentialReaders) => Promise<void>
   ): void;
   onSuperseded?: ((entry: SupersededResourceRecord) => void) | undefined;
@@ -276,20 +272,4 @@ export function refuseRemovingOrphanReadersCopy(
       'ROLLBACK_NEW_COPY_IN_USE'
     )
   );
-}
-
-/** Why a new copy stays: the readers that keep it, or the revert that did not run. */
-export function newCopyKeepReason(readers: NewCopyReaders): string {
-  const orphaned = readers.settledOrphaned ?? [];
-  const kept = [
-    ...(readers.settledStarted ?? []),
-    ...(readers.settledHeldKeys ?? []),
-    ...(readers.settledListed ?? []),
-    ...(readers.settledKept ?? []),
-  ];
-  return orphaned.length > 0
-    ? safeMsg`${orphaned.map(shownLogicalId).join(', ')}, left at the failed deploy's configuration by --orphan, still ${orphaned.length === 1 ? 'uses' : 'use'} it`
-    : kept.length > 0
-      ? safeMsg`${readers.settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${readers.settled.length === 1 ? 'uses' : 'use'} it`
-      : 'a resource that references it did not revert';
 }
