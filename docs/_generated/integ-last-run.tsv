@@ -520,7 +520,7 @@ logs-resource-policy-drift-order	2026-11-29T08:14:03Z	PASS	572	verify.sh	#7264 s
 lost-child-after-failed-deploy	2026-12-01T16:27:26Z	PASS	90	verify.sh	rc ok, orph clean (#7523, own bucket)
 macro-expansion	2026-12-28T07:20:58Z	PASS	105	verify.sh	#9574 rc ok, orph clean
 microservices	2026-12-28T06:40:40Z	PASS	70	standard	PR 9546: rc ok, orph clean
-migrate-from-cfn	2026-12-28T02:25:32Z	PASS	436	verify.sh	PR 9533 at 1c1551e4cc: own state bucket, 35 deleted, orph clean
+migrate-from-cfn	2026-12-28T13:30:07Z	PASS	757	verify.sh	rc ok, orph clean
 monitoring	2026-11-29T01:27:38Z	PASS	40	verify.sh	rc ok, orph clean; at f8cf77d5c (#7208 destroy DAG)
 multi-asset	2026-12-24T02:03:55Z	PASS	80	verify.sh	#9072 us-east-1; rc 0, orph clean
 multi-region-same-stack	2026-11-29T13:01:45Z	PASS	22	standard	rc ok, orph clean; #7208 full sweep
