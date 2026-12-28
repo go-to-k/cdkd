@@ -20,6 +20,7 @@ import {
 import type { DriftedOutcome } from './outcome.js';
 import { isPlainRecord } from './revert-merge.js';
 import { deepEqualUnordered } from './revert-payload.js';
+import { withDeclaredTunnelKeys } from './revert-vpn-tunnel-keys.js';
 
 export function revertWriteOnlyResendNames(
   resourceType: string,
@@ -91,7 +92,8 @@ export function withDeclaredWriteOnlyValues(
   resolvedProperties: Record<string, unknown> | undefined,
   names: readonly string[],
   paths: ReadonlyArray<readonly string[]>,
-  scalarTypes?: ScalarTypeTree
+  scalarTypes?: ScalarTypeTree,
+  resourceType = ''
 ): DeclaredWriteOnlyResult {
   const skipped: string[] = [];
   const wholesale: string[] = [];
@@ -104,8 +106,11 @@ export function withDeclaredWriteOnlyValues(
     const declared = resolvedProperties[name];
     if (declared === undefined || declared === null) continue;
     let next: unknown;
+    const tunnels = withDeclaredTunnelKeys(resourceType, name, send[name], declared);
     if (!hasOwnKey(send, name)) {
       next = declared;
+    } else if (tunnels !== undefined) {
+      next = tunnels;
     } else {
       const own = paths.filter((p) => p[0] === name).map((p) => p.slice(1));
       let value: unknown = send[name];
