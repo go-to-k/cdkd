@@ -138,17 +138,24 @@ describe('a resumed replay knows the new copy an earlier run deleted (#9452)', (
         },
       });
       expect(state['T']?.physicalId).toBe('t-old');
-      expect(stamps).toHaveLength(1);
-      expect(stamps[0]![0]).toBe(op);
+      expect(stamps.every(([stamped]) => stamped === op)).toBe(true);
       expect(classifyRollbackOp(op, state, new Set())).toBe('skip-already-done');
 
       const resumedSet = replacementNewCopies([op], state, new Set());
       expect(resumedSet.has('T')).toBe(firstSet.has('T'));
-      expect(stamps[0]![1].newCopy).toBe(firstSet.has('T') ? 'deleted' : 'retained');
-      expect(stamps[0]![1]).toMatchObject({ newCopyId: 't-new', oldCopy: readopt ? 'readopted' : 'recreated' });
+      const last = stamps.at(-1)![1];
+      expect(last.newCopy).toBe(firstSet.has('T') ? 'deleted' : 'retained');
+      expect(last).toMatchObject({ newCopyId: 't-new', oldCopy: readopt ? 'readopted' : 'recreated' });
       // The stamp says what the reversal did, read off the provider, not off the rule that set it.
       const deletedNew = provider.delete.mock.calls.some((call) => (call as unknown[])[1] === 't-new');
-      expect(stamps[0]![1].newCopy).toBe(deletedNew ? 'deleted' : 'retained');
+      expect(last.newCopy).toBe(deletedNew ? 'deleted' : 'retained');
+      // A delete sent after the re-create's save is stamped again once it lands (#9579).
+      const deletedAfter = deletedNew && !deleteFirst && !readopt;
+      expect(last.newCopyDeleted).toBe(
+        !deletedNew ? undefined : deleteFirst ? 'first' : readopt ? 'readopt' : 'after'
+      );
+      expect(stamps).toHaveLength(deletedAfter ? 2 : 1);
+      if (deletedAfter) expect(stamps[0]![1].newCopyDeleted).toBeUndefined();
       if (firstSet.has('T')) {
         const [first, resumed] = [firstSet.get('T')!, resumedSet.get('T')!];
         expect([resumed.physicalId, resumed.resourceType]).toEqual([first.physicalId, first.resourceType]);
@@ -271,7 +278,10 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
         return true;
       },
     });
-    expect(stamped).toEqual([fact({ newCopyId: 't-moved' })]);
+    expect(stamped).toEqual([
+      fact({ newCopyId: 't-moved' }),
+      fact({ newCopyId: 't-moved', newCopyDeleted: 'after' }),
+    ]);
     const bare: ReversalFact[] = [];
     await replayRollback([op], { T: rec('t-moved', { properties: { Side: 'b' } }) }, 'S', context().ctx, {
       revisionMoves: new Map([['X', new Map([['t-new', 't-moved']])]]),
@@ -345,7 +355,7 @@ describe('a resumed replay reads the stamp for what the reversal did (#9452)', (
     });
     expect(saves[0]).toBe('t-new');
     expect(state['T']?.physicalId).toBe('t-old');
-    expect(stamped).toEqual([fact()]);
+    expect(stamped).toEqual([fact(), fact({ newCopyDeleted: 'after' })]);
   });
 
   it('notes for the settle only an old copy the reversal re-created, never one it re-adopted', async () => {

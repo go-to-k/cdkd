@@ -54,7 +54,7 @@ import {
   replayRollback,
   type RollbackExecutorContext,
 } from './rollback-executor.js';
-import { noteRegeneratedSecrets } from './rollback-executor/regenerated-scope.js';
+import { noteSegmentCarry } from './rollback-executor/segment-carry.js';
 import { makeForeignHolderScan } from './rollback-executor/journaled-orphans.js';
 import { snapshotSegmentSurvivors } from './rollback-executor/replaced-survivor.js';
 import { RollbackInlinePolicyWriters } from './inline-policy-claims.js';
@@ -720,7 +720,7 @@ async function revertNestedChildScoped(args: {
       const segment = segments[s]!;
       evidence.replaying(revisionMoves, segment);
       const newerIds = newerJournalIds(journal?.segments ?? [], segment);
-      noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
+      noteSegmentCarry(segment, stateResources);
       const skipPrefix = segment.skipPrefix ?? getCurrentSkipPrefix();
       const split = splitImportedOps(segment.operations, segment);
       const newerHit = newerReaderHit({

@@ -2,11 +2,11 @@ import { orphanedReplacements } from '../../../deployment/rollback-executor/unre
 import { failedChildHoldsOperations } from '../../../deployment/unfinished-nested-children.js';
 import { warnOfFailedReadersBehind } from '../../../deployment/rollback-executor/readers-behind.js';
 import {
-  noteRegeneratedSecrets,
   regeneratedRevision,
   regeneratedSecretsSoFar,
   withRegeneratedSecrets,
 } from '../../../deployment/rollback-executor/regenerated-scope.js';
+import { noteSegmentCarry } from '../../../deployment/rollback-executor/segment-carry.js';
 import { holdStartedRotations } from '../../../deployment/rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from '../../../deployment/pending-key-holds.js';
 import { refuseKeyJournalParseFailure } from '../../../deployment/unsettled-key-holds.js';
@@ -658,7 +658,7 @@ async function runRollbackReplayScoped(ctx: RollbackReplayContext): Promise<void
         const segment = journal.segments[journal.segments.length - 1]!;
         const newerIds = new Set([...poppedIds, ...(segment.supersededLogicalIds ?? [])]);
         evidence.replaying(revisionMoves, segment);
-        noteRegeneratedSecrets(segment.regeneratedSecrets ?? []);
+        noteSegmentCarry(segment, stateResources);
         const completedSplit = splitImportedOps(segment.operations, segment, orphanLogicalIds);
         const completedOps = completedSplit.replay;
         reverts = new RevertWriteMarks(completedOps, stateResources);

@@ -165,6 +165,12 @@ export function carrySupersededIds(
     ...removed.operations.map((op) => op.logicalId),
     ...(removed.supersededLogicalIds ?? []),
   ]);
+  const deleted = { ...older.deletedNewCopies, ...removed.deletedNewCopies };
+  for (const op of removed.operations) {
+    const when = op.reversal?.newCopy === 'deleted' ? op.reversal.newCopyDeleted : undefined;
+    if (when !== undefined) deleted[op.logicalId] = when;
+  }
+  if (Object.keys(deleted).length > 0) older.deletedNewCopies = deleted;
 }
 
 export function addSupersededIds(segment: RollbackJournalSegment, ids: readonly string[]): void {

@@ -69,6 +69,11 @@ export interface RollbackJournalSegment {
    * name an older version. Saved like `restoredMoves`.
    */
   regeneratedSecrets?: string[];
+  /**
+   * Per logical id, how a removed newer segment's reversal let its new copy go: a re-run warns of
+   * a reader left on it from here once that segment is gone. Saved like `restoredMoves`.
+   */
+  deletedNewCopies?: Record<string, 'first' | 'after' | 'readopt' | 'gone'>;
   importedResources?: ImportedResourceMark[];
 }
 
@@ -188,7 +193,10 @@ function isReversalFact(value: unknown): boolean {
     (r['newCopy'] === 'deleted' || r['newCopy'] === 'retained') &&
     (r['newCopyId'] === undefined ||
       (typeof r['newCopyId'] === 'string' && r['newCopyId'] !== '')) &&
-    (r['oldCopy'] === 'recreated' || r['oldCopy'] === 'readopted')
+    (r['oldCopy'] === 'recreated' || r['oldCopy'] === 'readopted') &&
+    (r['newCopyDeleted'] === undefined ||
+      (r['newCopy'] === 'deleted' &&
+        (['first', 'after', 'readopt', 'gone'] as unknown[]).includes(r['newCopyDeleted'])))
   );
 }
 
@@ -297,7 +305,7 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
     fail(
       'reversal',
       reversal,
-      "an object with newCopy 'deleted' or 'retained', oldCopy 'recreated' or 'readopted' and any newCopyId non-empty when present"
+      "an object with newCopy 'deleted' or 'retained', oldCopy 'recreated' or 'readopted', any newCopyId non-empty and any newCopyDeleted 'first', 'after', 'readopt' or 'gone' beside newCopy 'deleted'"
     );
   }
   const attempt = o['replacementAttempt'];
@@ -621,6 +629,23 @@ function parseRollbackJournalBody(bodyString: string, stackName: string): Rollba
       refuseMalformed(
         shownStack,
         `segments[${s}].regeneratedSecrets must be an array of strings when present.`
+      );
+    }
+    const deletedNew = seg['deletedNewCopies'];
+    if (
+      deletedNew !== undefined &&
+      (deletedNew === null ||
+        typeof deletedNew !== 'object' ||
+        Array.isArray(deletedNew) ||
+        !Object.entries(deletedNew).every(
+          ([logicalId, when]: [string, unknown]) =>
+            safeMoveKey(logicalId) &&
+            (['first', 'after', 'readopt', 'gone'] as unknown[]).includes(when)
+        ))
+    ) {
+      refuseMalformed(
+        shownStack,
+        `segments[${s}].deletedNewCopies must map logical ids to 'first', 'after', 'readopt' or 'gone' when present.`
       );
     }
     for (const field of ['restoredMoves', 'recreatedCopies'] as const) {

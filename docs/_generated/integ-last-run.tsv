@@ -182,7 +182,7 @@ custom-resource-masked-service-token	2026-11-30T13:40:38Z	PASS	206	verify.sh	rc 
 custom-resource-noecho-answer	2026-12-26T18:48:50Z	PASS	65	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-noecho-nested	2026-12-28T01:43:06Z	PASS	2042	verify.sh	PR 9508 at e85ec00184: rc ok, orph clean
 custom-resource-payload-types	2026-11-29T13:44:22Z	PASS	92	verify.sh	rc ok, orph clean; #7208 full sweep
-custom-resource-physid-replace	2026-12-27T16:36:16Z	PASS	296	verify.sh	PR 9513; rc ok, orph clean
+custom-resource-physid-replace	2026-12-28T12:10:54Z	PASS	365	verify.sh	PR 9589 at 6ad606f52d (eu-central-1): rc ok, orph clean
 custom-resource-provider	2026-12-26T18:48:50Z	PASS	282	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-resolved-secret	2026-12-26T18:48:50Z	PASS	505	verify.sh	PR 9430; rc ok, orph clean
 custom-resource-service-token-change	2026-11-29T12:29:11Z	PASS	147	verify.sh	rc ok, orph clean; #7208 full sweep
@@ -622,7 +622,7 @@ remove-protection-compensation	2026-12-28T08:28:52Z	PASS	297	verify.sh	PR 9578 a
 remove-protection-journaled-orphan	2026-12-24T21:33:15Z	PASS	672	verify.sh	rc ok, orph clean, own prefix
 rename-refactor	2026-12-13T17:48:50Z	PASS	120	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
-replace-delete-first-failed-rollback	2026-12-28T09:34:33Z	PASS	440	verify.sh	PR 9567 at 91e942c9a7 (us-east-1): rc ok, phase 3c ok, orph clean
+replace-delete-first-failed-rollback	2026-12-28T12:10:54Z	PASS	541	verify.sh	PR 9589 at 6ad606f52d (eu-west-1): rc ok, orph clean
 replace-predelete-snapshot-failed-rollback	2026-12-23T17:37:57Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean
 replace-snapshot-failed-rollback	2026-12-23T18:07:41Z	PASS	1736	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -643,7 +643,7 @@ rollback-attribute-only-revert	2026-12-24T03:25:32Z	PASS	75	verify.sh	#9067: rc 
 rollback-command	2026-12-28T07:40:01Z	PASS	1098	verify.sh	#9556; rc ok, orph clean
 rollback-cross-region-secret	2026-12-26T19:38:30Z	PASS	300	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
 rollback-deferred-old-gone	2026-12-28T10:54:32Z	PASS	973	verify.sh	PR 9544 at 23f0e42e0; rc ok, orph clean
-rollback-delete-first-failed-reader	2026-12-28T07:40:01Z	PASS	191	verify.sh	#9556; rc ok, orph clean
+rollback-delete-first-failed-reader	2026-12-28T12:10:54Z	PASS	80	verify.sh	PR 9589 at 6ad606f52d (ap-northeast-1): rc ok, orph clean
 rollback-deletion-policy-snapshot	2026-12-23T19:03:44Z	PASS	456	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-explicit-name-rewrite	2026-12-23T19:08:47Z	PASS	250	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-failure-injection	2026-12-24T04:04:00Z	PASS	366	verify.sh	#9067: rc ok, orph clean
@@ -663,9 +663,10 @@ rollback-replay-cc-generated-name	2026-12-23T20:15:04Z	PASS	171	verify.sh	PR 889
 rollback-replay-effective-props	2026-12-24T06:37:30Z	PASS	280	verify.sh	#9068: rc ok, orph clean
 rollback-same-id-recreate	2026-12-24T19:24:44Z	PASS	205	verify.sh	#9195: rc ok, orph clean
 rollback-skip-delete-first	2026-12-23T20:31:44Z	PASS	335	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
-rollback-split-inline-policy-failed-reader	2026-12-28T05:35:32Z	PASS	397	verify.sh	rc ok, orph clean
+rollback-split-inline-policy-failed-reader	2026-12-28T12:10:54Z	PASS	365	verify.sh	PR 9589 at 6ad606f52d (us-west-2): rc ok, orph clean
 rollback-sqs-cooldown	2026-12-23T20:35:37Z	PASS	176	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-stacked-renames	2026-12-23T20:39:45Z	PASS	190	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
+rollback-type-change-listed-reader	2026-12-28T12:10:54Z	PASS	190	verify.sh	PR 9589 at 6ad606f52d (us-east-1): rc ok, orph clean
 rollback-type-change-same-id	2026-12-23T20:42:20Z	PASS	106	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 route53	2026-12-27T04:44:55Z	PASS	1236	verify.sh	PR 9453 at 3d977038a
 route53-drift-import	2026-12-22T22:18:58Z	PASS	142	verify.sh	PR #8936 (#8931) 2120a96d5 us-east-1; rc ok, orph clean

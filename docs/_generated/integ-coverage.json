@@ -10142,6 +10142,7 @@
         "rollback-orphan-reader-keep",
         "rollback-replay-cc-generated-name",
         "rollback-split-inline-policy-failed-reader",
+        "rollback-type-change-listed-reader",
         "rollback-type-change-same-id",
         "s3-cloudfront",
         "s3-replication-and-filter",
@@ -10793,6 +10794,10 @@
         ],
         "rollback-split-inline-policy-failed-reader": [
           "l2",
+          "literal"
+        ],
+        "rollback-type-change-listed-reader": [
+          "l1",
           "literal"
         ],
         "rollback-type-change-same-id": [
@@ -11677,6 +11682,7 @@
         "rollback-observed-baseline-refresh",
         "rollback-regenerated-secret",
         "rollback-split-inline-policy-failed-reader",
+        "rollback-type-change-listed-reader",
         "s3-asset-deploy",
         "s3-event-notification",
         "scheduled-task",
@@ -12251,6 +12257,10 @@
           "l2"
         ],
         "rollback-split-inline-policy-failed-reader": [
+          "l2",
+          "literal"
+        ],
+        "rollback-type-change-listed-reader": [
           "l2",
           "literal"
         ],

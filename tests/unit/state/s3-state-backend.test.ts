@@ -2873,6 +2873,43 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     }
   );
 
+  // go-to-k/cdkd#9579: a re-run of the older segment still knows the new copies the popped one let go.
+  it('popRollbackJournalSegment carries the new copies the popped segment deleted onto the older one', async () => {
+    const reversed = (logicalId: string, reversal: Record<string, unknown>) => ({
+      logicalId,
+      changeType: 'UPDATE',
+      resourceType: 'AWS::SNS::Topic',
+      physicalId: `${logicalId.toLowerCase()}-new`,
+      reversal: { newCopyId: `${logicalId.toLowerCase()}-new`, oldCopy: 'recreated', ...reversal },
+    });
+    const two = {
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [
+        { ...segment('interrupted'), deletedNewCopies: { Z: 'first' } },
+        {
+          ...segment('no-rollback-failure'),
+          deletedNewCopies: { Y: 'readopt' },
+          operations: [
+            reversed('A', { newCopy: 'deleted', newCopyDeleted: 'after' }),
+            reversed('B', { newCopy: 'deleted' }),
+            reversed('C', { newCopy: 'retained' }),
+          ],
+        },
+      ],
+    };
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(two) }); // load
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.popRollbackJournalSegment('S', 'us-east-1');
+    const puts = s3Client.send.mock.calls
+      .map((c: unknown[]) => c[0])
+      .filter((cmd: unknown) => cmd instanceof PutObjectCommand) as PutObjectCommand[];
+    expect(puts).toHaveLength(1);
+    const raw = puts[0]!.input.Body as string;
+    expect(JSON.parse(raw).segments[0].deletedNewCopies).toEqual({ Z: 'first', Y: 'readopt', A: 'after' });
+  });
+
   // A `__proto__` id (an IAM role may carry that name) would make the journal unreadable.
   it('popRollbackJournalSegment drops moves the parser would refuse', async () => {
     const two = {

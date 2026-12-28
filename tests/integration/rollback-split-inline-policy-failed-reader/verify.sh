@@ -5,7 +5,8 @@
 # steps: it re-creates the old policy before a reader whose revert needs it, and deletes the new
 # one after. No `supersededResources` entry can list an inline policy, so when that reader's revert
 # fails the delete still runs, and the rollback must warn that the reader may name the deleted copy.
-# A re-run then reverts the reader.
+# A re-run with the revert still failing warns again from the journal (#9579). A re-run then
+# reverts the reader.
 
 set -euo pipefail
 
@@ -38,6 +39,7 @@ cd "$(dirname "$0")"
 STACK="CdkdRollbackSplitInlineReader"
 REGION="${AWS_REGION:-us-east-1}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 # Must match lib/rollback-split-inline-policy-failed-reader-stack.ts.
 POLICY_ID="Policy"
 READER_ID="Reader"
@@ -282,6 +284,51 @@ if ! grep -qF "${WARN_LINE}" <<<"${RB1_TXT}"; then
 fi
 echo "    OK: ${POLICY_1} re-created, ${POLICY_2} deleted, and the rollback warned that ${READER_ID} may name it"
 
+# Prints the Policy op's reversal stamp as newCopy/newCopyDeleted, or "absent"; fails on an unreadable journal.
+journal_reversal() {
+  local body
+  body=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -) || return 1
+  jq -r --arg id "${POLICY_ID}" '[.segments[].operations[]? | select(.logicalId == $id) | (.reversal // null | if . == null then "absent" else "\(.newCopy)/\(.newCopyDeleted // "none")" end)] | first // "no-op"' <<<"${body}" || return 1
+}
+REV_3=$(journal_reversal) || { echo "FAIL: phase 3: rollback-journal.json unreadable" >&2; exit 1; }
+if [ "${REV_3}" != "deleted/after" ]; then
+  echo "FAIL (#9579): the journaled ${POLICY_ID} op records its reversal as '${REV_3}', expected deleted/after (the landed delete)" >&2
+  exit 1
+fi
+echo "    OK: the journal records that ${POLICY_ID}'s new copy was deleted after the re-create"
+
+echo "==> Phase 3b: re-run cdkd rollback with ${READER_ID}'s revert still failing (#9579)"
+set +e
+RB1B_OUT=$(node "${LOCAL_DIST}" rollback "${STACK}" \
+  --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" \
+  --force 2>&1)
+RB1B_RC=$?
+set -e
+printf '%s\n' "${RB1B_OUT}"
+RB1B_TXT=$(printf '%s' "${RB1B_OUT}" | strip_ansi)
+if [ "${RB1B_RC}" -eq 0 ] || ! grep -qF "cdkd-integ deliberate Reader update failure" <<<"${RB1B_TXT}"; then
+  echo "FAIL: PREMISE not met — the re-run did not fail on ${READER_ID}'s blocked revert (rc ${RB1B_RC})" >&2
+  exit 1
+fi
+if grep -qF "old ${POLICY_ID} re-created" <<<"${RB1B_TXT}"; then
+  echo "FAIL: PREMISE not met — the re-run reversed ${POLICY_ID} again instead of reading it as done" >&2
+  exit 1
+fi
+if ! grep -qF "${WARN_LINE}" <<<"${RB1B_TXT}"; then
+  if grep -qF "may still name a copy of ${POLICY_ID}" <<<"${RB1B_TXT}"; then
+    echo "FAIL: the re-run's warning for ${READER_ID} is worded differently than this fixture expects" >&2
+  else
+    echo "FAIL (#9579): the re-run forgot that the first run deleted ${POLICY_ID}'s new copy, and did not warn that ${READER_ID} may name it" >&2
+  fi
+  exit 1
+fi
+if [ "$(inline_policies)" != "${POLICY_1}" ] || [ "$(reader_value)" != "c" ]; then
+  echo "FAIL: the re-run changed ${HOLDER_ROLE}'s policies ('$(inline_policies)') or ${READER_ID} ('$(reader_value)')" >&2
+  exit 1
+fi
+echo "    OK: the re-run read the journal and warned again that ${READER_ID} may name the deleted copy"
+
 echo "==> Phase 4: re-run cdkd rollback: ${READER_ID} reverts"
 aws ssm delete-parameter --name "${ROOT}/block-reader" --region "${REGION}" >/dev/null
 set +e
@@ -364,4 +411,4 @@ if [ -n "${LEFT_GROUPS}" ]; then
 fi
 
 echo ""
-echo "[verify] PASS — rollback-split-inline-policy-failed-reader (#9531: cdkd rollback re-creates a renamed inline policy ahead of a reader whose revert needs it, deletes the new one after, warns that the failed reader may still name it, and a re-run reverts the reader)"
+echo "[verify] PASS — rollback-split-inline-policy-failed-reader (#9531: cdkd rollback re-creates a renamed inline policy ahead of a reader whose revert needs it, deletes the new one after, warns that the failed reader may still name it, warns again from the journal on a re-run whose revert still fails (#9579), and a re-run reverts the reader)"

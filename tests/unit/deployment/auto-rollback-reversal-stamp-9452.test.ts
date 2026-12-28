@@ -135,7 +135,30 @@ describe('the automatic rollback stamps a finished reversal in its journal (#945
     await performRollback(engine().rollbackDeps(), [held], state, 'MyStack', previousState(), [], [], undefined, true, steps(state));
     expect(state.T.physicalId).toBe('t-old');
     expect(segments.map((s) => s.operations[0]?.reversal?.newCopy)).toEqual([undefined, undefined, 'deleted']);
-    expect(held.reversal).toEqual({ newCopy: 'deleted', newCopyId: 't-new', oldCopy: 'recreated' });
+    expect(held.reversal).toEqual({
+      newCopy: 'deleted',
+      newCopyId: 't-new',
+      oldCopy: 'recreated',
+      newCopyDeleted: 'after',
+    });
+  });
+
+  it('records the landed delete although the save after it did not land (#9579)', async () => {
+    const held = completedOp();
+    const state = { T: record('t-new') };
+    const step = steps(state);
+    // Every save after the delete is sent fails.
+    const deleted = (): boolean => vi.mocked(provider.delete).mock.calls.length > 0;
+    let failedAfter = 0;
+    step.save = vi.fn(async () => {
+      if (!deleted()) return true;
+      failedAfter++;
+      return false;
+    });
+    await performRollback(engine().rollbackDeps(), [held], state, 'MyStack', previousState(), [], [], undefined, true, step);
+    expect(deleted()).toBe(true);
+    expect(failedAfter).toBeGreaterThan(0);
+    expect(segments[2]!.operations[0]?.reversal).toMatchObject({ newCopy: 'deleted', newCopyDeleted: 'after' });
   });
 
   for (const [name, landed, withSteps, journaled] of [

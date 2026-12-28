@@ -304,11 +304,16 @@ describe('a re-run settles what a completed reversal of an earlier run re-create
     provider.readCurrentState.mockResolvedValue({ Protocol: 'sqs' });
   });
 
-  it('stamps the reversal once its step save landed, with one journal write', async () => {
+  it('stamps the reversal once its step save landed, and once more when its delete lands (#9579)', async () => {
     stampWrites = 0;
     await interruptedSettle();
-    expect(journaledOp()['reversal']).toEqual({ newCopy: 'deleted', newCopyId: 'x-new', oldCopy: 'recreated' });
-    expect(stampWrites).toBe(1);
+    expect(journaledOp()['reversal']).toEqual({
+      newCopy: 'deleted',
+      newCopyId: 'x-new',
+      oldCopy: 'recreated',
+      newCopyDeleted: 'after',
+    });
+    expect(stampWrites).toBe(2);
   });
 
   it('a re-run notes the restored copy again and pops the segment with the mark settled', async () => {
@@ -372,7 +377,7 @@ describe('a re-run settles what a completed reversal of an earlier run re-create
     expect(await run()).toBeInstanceOf(Error);
     expect(world.segments.map((s) => (s['operations'] as Array<Record<string, unknown>>)[0]!['reversal'])).toEqual([
       undefined,
-      { newCopy: 'deleted', newCopyId: 'x-new', oldCopy: 'recreated' },
+      { newCopy: 'deleted', newCopyId: 'x-new', oldCopy: 'recreated', newCopyDeleted: 'after' },
     ]);
   });
 
