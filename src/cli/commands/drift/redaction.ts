@@ -340,12 +340,20 @@ export function partitionPlacedMaskChanges(
   baseline: Record<string, unknown>
 ): { kept: PropertyDrift[]; paths: string[] } {
   const properties = record.properties ?? {};
-  const placed = maskedLeafCoordinatesOf(record.observedProperties).filter(
-    (leaf) =>
-      valueMentionsDynamicReference(properties[String(leaf[0])]) &&
-      !holdsMaskLeaf(valueAtCoordinate(properties, leaf))
+  const placed = maskedLeafCoordinatesOf(record.observedProperties).filter((leaf) =>
+    valueMentionsDynamicReference(properties[String(leaf[0])])
   );
-  return partitionMarkedMaskChanges(changes, placed, properties, baseline, true);
+  // With a mask of the template at or below it, what the one of the baseline stands for is unclear.
+  const isUnclear = ({ path }: PropertyDrift): boolean =>
+    holdsMaskLeaf(valueAtCoordinate(properties, path.split('.')));
+  const { kept, paths } = partitionMarkedMaskChanges(
+    changes.filter((change) => !isUnclear(change)),
+    placed,
+    properties,
+    baseline,
+    true
+  );
+  return { kept: changes.filter((change) => isUnclear(change) || kept.includes(change)), paths };
 }
 
 /** Must run before redactDriftChanges, which would make the masked-equality test meaningless. */
