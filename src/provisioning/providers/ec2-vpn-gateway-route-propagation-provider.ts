@@ -439,6 +439,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
         noun: 'VPN gateway',
         property: 'VpnGatewayId',
         shape: 'a gateway id (vgw-...)',
+        lookedUpBy: ['VpnGatewayId', 'RouteTableIds'],
       });
     }
     if (routeTableIds === undefined || routeTableIds.some(isRedactedRecordedValue)) {
@@ -446,6 +447,7 @@ export class EC2VPNGatewayRoutePropagationProvider implements ResourceProvider {
         noun: 'route table',
         property: 'RouteTableIds',
         shape: 'a list of route table ids (rtb-...)',
+        lookedUpBy: ['VpnGatewayId', 'RouteTableIds'],
       });
     }
     if (routeTableIds.length === 0) return null;

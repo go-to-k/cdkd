@@ -19,7 +19,7 @@ import { secretNamePrintingBag } from '../../../deployment/secret-name-needles.j
 import { withPrintingSecrets } from '../../../deployment/resource-secrets-scope.js';
 import { importRouteFor } from '../../../provisioning/provider-registry/import-route.js';
 import { getPrimaryIdentifierFields } from '../../../provisioning/cc-import-identifier.js';
-import { refuseIdOfAnotherAddress } from './address-in-id.js';
+import { refuseIdOfAnotherAddress, withTakenBranches } from './address-in-id.js';
 import { substituteOverrideRefs } from './overrides.js';
 import { substituteParentAttributes } from './parent-attributes.js';
 import { resolvePseudoParameterIntrinsics } from './pseudo-parameters.js';
@@ -45,7 +45,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
     override,
     overrides,
     overrideFromCloudFormation,
-    cloudFormationDeployedProperties,
+    deployed,
   } = task;
 
   if (!providerRegistry.hasProvider(resource.Type)) {
@@ -82,17 +82,28 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       region
     );
     const imported = task.imported ?? new Map<string, ImportRow>();
-    const withParents = async (bag: unknown): Promise<Record<string, unknown>> =>
-      (await substituteParentAttributes(
-        substituteOverrideRefs(bag, overrides),
-        imported
-      )) as Record<string, unknown>;
-    const properties = await withParents(pseudoResolved);
+    const withParents = async (
+      bag: unknown,
+      ids: Map<string, string>,
+      parents: ReadonlyMap<string, ImportRow>
+    ): Promise<Record<string, unknown>> =>
+      (await substituteParentAttributes(substituteOverrideRefs(bag, ids), parents)) as Record<
+        string,
+        unknown
+      >;
+    const properties = await withParents(pseudoResolved, overrides, imported);
+    const inDeployed = <V>(all: ReadonlyMap<string, V>): Map<string, V> =>
+      new Map([...all].filter(([id]) => deployed?.siblings.has(id)));
     const deployedResolved =
-      cloudFormationDeployedProperties === undefined
+      deployed === undefined
         ? undefined
         : await withParents(
-            await resolvePseudoParameterIntrinsics(cloudFormationDeployedProperties, region)
+            await resolvePseudoParameterIntrinsics(
+              withTakenBranches(deployed.properties, deployed.conditions),
+              region
+            ),
+            inDeployed(overrides),
+            inDeployed(imported)
           );
     // Record the route's layer: a Cloud Control-only type recorded `sdk` slips past
     // --recreate-via-cc-api's refusal.
@@ -196,6 +207,7 @@ export async function importOne(task: ImportTask): Promise<ImportRow> {
       ...shownPhysicalId(result.physicalId, printingBagWith(result.physicalId)),
       ...(task.overrideReadsSecret === true && { idFromSecret: true }),
       ...(override !== undefined && overrideFromCloudFormation !== true && { idFromUser: true }),
+      ...(result.attributesFromAws === true && { attributesFromAws: true }),
       ...(result.attributes !== undefined && { attributes: result.attributes }),
       provisionedBy: route.provisionedBy,
     };

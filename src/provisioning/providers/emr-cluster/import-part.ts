@@ -6,6 +6,7 @@ import {
 } from '../../../types/resource.js';
 import { logicalIdShown } from '../../composite-id.js';
 import {
+  importAloneAdvice,
   isPlainImportValue,
   refusalTypeShown,
   remedyLogicalId,
@@ -37,6 +38,7 @@ export async function importClusterPart(
       noun: 'cluster',
       property: clusterProperty,
       shape: 'a cluster id (j-...)',
+      lookedUpBy: [clusterProperty, roleProperty],
     });
   }
   const live = await part.read(id);
@@ -54,9 +56,7 @@ export async function importClusterPart(
   if (typeof declared !== 'string') {
     throw new Error(
       `Cannot import ${subject}: ${roleProperty} is not known during import, and cdkd destroy goes ` +
-        `by it. Write its literal value in the template and import only this resource, without ` +
-        `--migrate-from-cloudformation (--resource ${remedyLogicalId(input.logicalId)}=` +
-        `${commandHole('physicalId')}).`
+        `by it. ${importAloneAdvice(input, { literals: [roleProperty, clusterProperty] })}`
     );
   }
   if (declared !== actual) {

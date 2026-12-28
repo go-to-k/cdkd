@@ -418,6 +418,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
         noun: 'listener',
         property: 'ListenerArn',
         shape: 'a listener ARN',
+        lookedUpBy: ['ListenerArn', 'Certificates'],
       });
     }
     if (wanted === undefined || wanted.some(isRedactedRecordedValue)) {
@@ -425,6 +426,7 @@ export class ELBv2ListenerCertificateProvider implements ResourceProvider {
         noun: 'certificate',
         property: 'Certificates',
         shape: 'a list of certificate ARNs',
+        lookedUpBy: ['ListenerArn', 'Certificates'],
       });
     }
     if (wanted.length === 0) return null;

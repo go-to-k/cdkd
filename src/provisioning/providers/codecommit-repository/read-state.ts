@@ -95,7 +95,11 @@ export async function importImpl(
   if (name === undefined) return null;
   const metadata = await repositoryNamed.call(this, name);
   if (metadata?.repositoryName) {
-    return { physicalId: name, attributes: this.toAttributes(metadata) };
+    return {
+      physicalId: name,
+      attributes: this.toAttributes(metadata),
+      attributesFromAws: true,
+    };
   }
   return null;
 }

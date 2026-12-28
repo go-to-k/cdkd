@@ -41,7 +41,7 @@ describe.each([
     });
     expect(row.outcome).toBe('failed');
     expect(row.reason).toContain(`${property} ${JSON.stringify(value)} is not known as`);
-    expect(row.reason).toContain(`write the literal value of ${property} in the template`);
+    expect(row.reason).toContain(`The reference in ${property} can go back`);
     expect(send).not.toHaveBeenCalled();
   });
 

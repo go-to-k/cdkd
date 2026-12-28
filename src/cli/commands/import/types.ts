@@ -1,5 +1,6 @@
 import { ProviderRegistry } from '../../../provisioning/provider-registry.js';
 import type { SiblingLookup } from './address-in-id.js';
+import type { DeployedSide } from './deployed-side.js';
 import type { TemplateResource } from '../../../types/resource.js';
 
 export interface ImportOptions {
@@ -50,6 +51,7 @@ export interface ImportRow {
   idFromSecret?: true;
   /** The id was typed with --resource, so it can be another spelling of the one AWS gives. */
   idFromUser?: true;
+  attributesFromAws?: true;
   note?: string;
   /**
    * Left out of --record-resource-mapping: --resource-mapping refuses a logical id the synthesized
@@ -76,7 +78,7 @@ export interface ImportTask {
   imported?: ReadonlyMap<string, ImportRow>;
   overrideFromCloudFormation?: boolean;
   siblings?: SiblingLookup;
-  cloudFormationDeployedProperties?: Record<string, unknown> | undefined;
+  deployed?: DeployedSide | undefined;
   /** `override` may spell a secret: mask it in provider lines and AWS error text. */
   overrideReadsSecret?: boolean;
   conditions?: Readonly<Record<string, boolean>> | undefined;

@@ -44,10 +44,9 @@ function attributeOf(
   const identifier = identifiers.get(resourceType);
   const isIdentifier = identifier?.length === 1 && identifier[0] === `/properties/${attribute}`;
   // An SDK provider can return the typed id as the attribute without reading it.
+  const fromAws = row.provisionedBy === 'cc-api' || row.attributesFromAws === true;
   const typed =
-    row.idFromUser === true &&
-    !(row.provisionedBy === 'cc-api' && read !== undefined) &&
-    !ONE_SPELLING.test(physicalId);
+    row.idFromUser === true && !(fromAws && read !== undefined) && !ONE_SPELLING.test(physicalId);
   if (typed && (read === undefined || read === physicalId)) return undefined;
   if (read !== undefined) {
     // A writable property can echo a value the template keeps secret.

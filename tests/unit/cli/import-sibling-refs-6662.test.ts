@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { describe, it, expect } from 'vite-plus/test';
 import {
   adoptedRefValue,
@@ -36,6 +37,59 @@ describe('inRefOrder', () => {
   it('terminates on a cycle', () => {
     const order = inRefOrder([res('A', { X: { Ref: 'B' } }), res('B', { X: { Ref: 'A' } })]);
     expect(order.map((r) => r.logicalId).sort()).toEqual(['A', 'B']);
+  });
+});
+
+describe('inRefOrder with the deployed template', () => {
+  const refs = (ids: readonly string[]) => ({ X: ids.map((Ref) => ({ Ref })) });
+
+  it('drops a deployed reference that closes a cycle with the synthesized ones', () => {
+    const order = inRefOrder(
+      [res('Queue', refs(['Other'])), res('Policy', refs(['Queue'])), res('Other')],
+      (id) => (id === 'Other' ? refs(['Policy']) : {})
+    ).map((r) => r.logicalId);
+    expect(order).toEqual(['Other', 'Queue', 'Policy']);
+  });
+
+  it('respects every synthesized reference, and every deployed one that fits', () => {
+    const ids = ['A', 'B', 'C', 'D', 'E', 'F'];
+    // Edges that follow a permutation make an acyclic graph.
+    const graph = fc
+      .tuple(fc.shuffledSubarray(ids, { minLength: 6 }), fc.array(fc.tuple(fc.nat(5), fc.nat(5))))
+      .map(([order, pairs]) =>
+        Object.fromEntries(
+          order.map((id, i) => [id, pairs.filter(([a, b]) => a === i && b < i).map(([, b]) => order[b]!)])
+        )
+      );
+    fc.assert(
+      fc.property(graph, graph, fc.shuffledSubarray(ids, { minLength: 6 }), (synth, deployed, listed) => {
+        const at = (deployedOf: Record<string, string[]>): string[] =>
+          inRefOrder(
+            listed.map((id) => res(id, refs(synth[id]!))),
+            (id) => refs(deployedOf[id]!)
+          ).map((r) => r.logicalId);
+        const order = at(deployed);
+        expect([...order].sort()).toEqual(ids);
+        for (const id of ids) {
+          for (const parent of synth[id]!) {
+            expect(order.indexOf(parent)).toBeLessThan(order.indexOf(id));
+          }
+        }
+        // The same graph on both sides, or none deployed, leaves nothing out.
+        for (const agreeing of [at(synth), at(Object.fromEntries(ids.map((id) => [id, []])))]) {
+          expect(agreeing).toEqual(at({ ...synth }));
+        }
+        const alone = inRefOrder(
+          listed.map((id) => res(id)),
+          (id) => refs(deployed[id]!)
+        ).map((r) => r.logicalId);
+        for (const id of ids) {
+          for (const parent of deployed[id]!) {
+            expect(alone.indexOf(parent)).toBeLessThan(alone.indexOf(id));
+          }
+        }
+      })
+    );
   });
 });
 

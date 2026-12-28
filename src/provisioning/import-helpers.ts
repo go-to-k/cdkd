@@ -66,21 +66,48 @@ export function unknownValueShown(value: unknown): string {
   return isPlainImportJson(value) ? JSON.stringify(value) : VALUE_NOT_SHOWN;
 }
 
+/**
+ * How to import one resource whose lookup needs values the import does not know. The migration
+ * records the deployed template, and only a top-level stack takes `--resource`.
+ */
+export function importAloneAdvice(
+  input: ResourceImportInput,
+  needs: { literals: readonly string[]; idShape?: string; idIsEnough?: true }
+): string {
+  const { literals, idShape = 'physicalId', idIsEnough } = needs;
+  const write = `Write the literal value of ${literals.join(' and ')} in the template`;
+  if (input.stackName.includes('~')) {
+    return (
+      `${write}. While the CloudFormation stack still exists, run 'cdk deploy' and then the ` +
+      `migration again. Once it is retired, move the resource to the top-level stack too, because ` +
+      `--resource cannot name one in a nested stack, and import it there: --resource ` +
+      `${commandHole('newLogicalId')}=${commandHole(idShape)}, without --migrate-from-cloudformation.`
+    );
+  }
+  return (
+    `${idIsEnough ? 'Import' : `${write} and import`} only this resource, without ` +
+    `--migrate-from-cloudformation: --resource ${remedyLogicalId(input.logicalId)}=` +
+    `${commandHole(idShape)}.`
+  );
+}
+
 /** For a type AWS finds only through another resource, whose id the import does not know. */
 export function unknownParentError(
   input: ResourceImportInput,
-  parent: { noun: string; property: string; shape: string }
+  parent: { noun: string; property: string; shape: string; lookedUpBy: readonly string[] }
 ): Error {
-  const { noun, property, shape } = parent;
+  const { noun, property, shape, lookedUpBy } = parent;
+  const sameRun = input.stackName.includes('~')
+    ? ''
+    : `If the ${noun} is in this stack, import it in the same run ` +
+      `(--resource ${commandHole('parentLogicalId')}=${commandHole('parentId')}, with --force when ` +
+      `it is in state already). Otherwise: `;
   return new Error(
     `Cannot look up ${refusalTypeShown(input.resourceType)} ${logicalIdShown(input.logicalId)}: ` +
       `AWS finds it only through its ${noun}, and ${property} ` +
       `${unknownValueShown(input.properties[property])} is not known as ` +
-      `${shape} during import. If the ${noun} is in this stack, import it in the same run ` +
-      `(--resource ${commandHole('parentLogicalId')}=${commandHole('parentId')}). Otherwise write ` +
-      `the literal value of ${property} in the template and import only this resource, without ` +
-      `--migrate-from-cloudformation (--resource ${remedyLogicalId(input.logicalId)}=` +
-      `${commandHole('physicalId')}); the reference can go back after the import.`
+      `${shape} during import. ${sameRun}${importAloneAdvice(input, { literals: lookedUpBy })} ` +
+      `The reference in ${property} can go back after the import.`
   );
 }
 

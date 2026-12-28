@@ -19,8 +19,7 @@ import {
   packCompositeId,
 } from '../../composite-id.js';
 import { definedAttributes } from '../../attribute-map.js';
-import { refusalTypeShown, remedyLogicalId, unknownValueShown } from '../../import-helpers.js';
-import { commandHole } from '../../../utils/pasteable-command.js';
+import { importAloneAdvice, refusalTypeShown, unknownValueShown } from '../../import-helpers.js';
 import type { ResourceImportInput, ResourceImportResult } from '../../../types/resource.js';
 import { describedInstanceAttributes } from './instance-support.js';
 import { natGatewayAttributes } from './nat-support.js';
@@ -42,9 +41,12 @@ function declaredAclEntry(input: ResourceImportInput): {
       `Cannot look up ${refusalTypeShown(input.resourceType)} ${logicalIdShown(input.logicalId)}: ` +
         `AWS finds it by its network ACL, rule number and direction, and ${property} ` +
         `${unknownValueShown(properties[property])} is not known as ` +
-        `${shape} during import. Import only this resource, without ` +
-        `--migrate-from-cloudformation: --resource ${remedyLogicalId(input.logicalId)}=` +
-        `${commandHole('networkAclId|ruleNumber|egress')}.`
+        `${shape} during import. ` +
+        importAloneAdvice(input, {
+          literals: ['NetworkAclId', 'RuleNumber', 'Egress'],
+          idShape: 'networkAclId|ruleNumber|egress',
+          idIsEnough: true,
+        })
     );
   };
   const { NetworkAclId: networkAclId, RuleNumber: rule, Egress: egress } = properties;

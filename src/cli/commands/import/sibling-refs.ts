@@ -41,24 +41,40 @@ function refTargets(value: unknown, out: Set<string>): void {
 /** The properties CloudFormation deployed: an import can read a reference only they have. */
 export type DeployedPropertiesLookup = (logicalId: string) => Record<string, unknown> | undefined;
 
+/** A reference only the deployed template has counts unless it closes a cycle. */
 export function inRefOrder<T extends { logicalId: string; resource: TemplateResource }>(
   resources: readonly T[],
   deployedOf: DeployedPropertiesLookup = () => undefined
 ): T[] {
   const byId = new Map(resources.map((r) => [r.logicalId, r]));
-  const ordered: T[] = [];
-  const state = new Map<string, 'visiting' | 'done'>();
-  const visit = (entry: T): void => {
-    if (state.has(entry.logicalId)) return;
-    state.set(entry.logicalId, 'visiting');
-    const targets = new Set<string>();
-    refTargets(entry.resource.Properties, targets);
-    refTargets(deployedOf(entry.logicalId), targets);
-    for (const id of targets) {
-      const target = byId.get(id);
-      if (target && id !== entry.logicalId) visit(target);
+  const targetsOf = (logicalId: string, properties: unknown): Set<string> => {
+    const found = new Set<string>();
+    refTargets(properties, found);
+    return new Set([...found].filter((id) => id !== logicalId && byId.has(id)));
+  };
+  const parents = new Map(
+    resources.map((r) => [r.logicalId, targetsOf(r.logicalId, r.resource.Properties)])
+  );
+  const reaches = (from: string, to: string): boolean => {
+    const seen = new Set([from]);
+    for (const id of seen) {
+      if (id === to) return true;
+      for (const next of parents.get(id)!) seen.add(next);
     }
-    state.set(entry.logicalId, 'done');
+    return false;
+  };
+  for (const { logicalId } of resources) {
+    const own = parents.get(logicalId)!;
+    for (const id of targetsOf(logicalId, deployedOf(logicalId))) {
+      if (!own.has(id) && !reaches(id, logicalId)) own.add(id);
+    }
+  }
+  const ordered: T[] = [];
+  const visited = new Set<string>();
+  const visit = (entry: T): void => {
+    if (visited.has(entry.logicalId)) return;
+    visited.add(entry.logicalId);
+    for (const id of parents.get(entry.logicalId)!) visit(byId.get(id)!);
     ordered.push(entry);
   };
   for (const entry of resources) visit(entry);

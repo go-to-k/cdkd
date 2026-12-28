@@ -1058,6 +1058,7 @@ describe('CodeCommitRepositoryProvider', () => {
       expect(cmd.input).toEqual({ repositoryName: 'my-repo' });
       expect(result).toEqual({
         physicalId: 'my-repo',
+        attributesFromAws: true,
         attributes: expect.objectContaining({ Arn: REPO_ARN, RepositoryId: REPO_ID }),
       });
     });

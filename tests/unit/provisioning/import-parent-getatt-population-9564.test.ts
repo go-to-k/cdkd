@@ -1,5 +1,6 @@
 import { S3Client } from '@aws-sdk/client-s3';
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
+import { deployedSideOf } from '../../../src/cli/commands/import/deployed-side.js';
 import { importOne } from '../../../src/cli/commands/import/import-one.js';
 import { dispatchInRefOrder } from '../../../src/cli/commands/import/sibling-refs.js';
 import type { ImportRow } from '../../../src/cli/commands/import/types.js';
@@ -495,6 +496,12 @@ const cases = Object.entries(CHILDREN).flatMap(([type, rows]) =>
   rows.map((row) => ({ type, ...row }))
 );
 
+const deployedSide = (properties: Input = {}) => ({
+  properties,
+  siblings: new Set(['Parent', 'A', 'B']),
+  conditions: undefined,
+});
+
 describe('a child whose parent is named by an attribute of a resource in the same import', () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -554,7 +561,7 @@ describe('a child whose parent is named by an attribute of a resource in the sam
           overrides,
           imported,
           overrideFromCloudFormation: true,
-          cloudFormationDeployedProperties: resource.Properties,
+          deployed: deployedSide(resource.Properties),
         });
       }
     );
@@ -610,7 +617,7 @@ describe('a child whose parent is named by an attribute of a resource in the sam
       override: 'S-Entry-1',
       overrides: new Map(),
       ...(fromCloudFormation && { overrideFromCloudFormation: true }),
-      ...(deployed && { cloudFormationDeployedProperties: { NetworkAclId: 'acl-0a1', ...deployed } }),
+      ...(deployed && { deployed: deployedSide({ NetworkAclId: 'acl-0a1', ...deployed }) }),
     });
   };
   const either = { 'Fn::If': ['C', true, false] };
@@ -619,6 +626,10 @@ describe('a child whose parent is named by an attribute of a resource in the sam
     const synthesized = { RuleNumber: 100, Egress: either };
     const row = await importEntry(true, synthesized, { RuleNumber: 100, Egress: true });
     expect(row).toMatchObject({ outcome: 'imported', physicalId: 'acl-0a1|100|true' });
+    const absent = { RuleNumber: 100, Egress: { Ref: 'AWS::NoValue' } };
+    expect(await importEntry(true, synthesized, absent)).toMatchObject({
+      physicalId: 'acl-0a1|100|false',
+    });
     expect(await importEntry(true, { RuleNumber: 100 })).toMatchObject({
       physicalId: 'acl-0a1|100|false',
     });
@@ -670,6 +681,75 @@ describe('a child whose parent is named by an attribute of a resource in the sam
     expect(await given('0a-key', true)).toBe('0a-key');
   });
 
+  it('gives a child the repository name GetRepository answered for the typed one', async () => {
+    vi.spyOn(smithyClient, 'send').mockImplementation(async (command) =>
+      command.constructor.name === 'GetRepositoryCommand'
+        ? { repositoryMetadata: { repositoryName: 'orders', repositoryId: 'id' } }
+        : { repositories: [{ repositoryName: 'orders', repositoryArn: arn('ecr', 'repository/orders') }] }
+    );
+    const rows = await dispatchInRefOrder(
+      [
+        {
+          logicalId: 'Images',
+          resource: {
+            Type: 'AWS::ECR::Repository',
+            Properties: { RepositoryName: { 'Fn::GetAtt': ['Repo', 'Name'] } },
+          },
+        },
+        { logicalId: 'Repo', resource: { Type: 'AWS::CodeCommit::Repository', Properties: {} } },
+      ],
+      new Map([['Repo', 'orders']]),
+      ({ logicalId, resource }, overrides, imported) =>
+        importOne({
+          logicalId,
+          resource,
+          stackName: 'S',
+          region: 'us-east-1',
+          providerRegistry: registry,
+          override: overrides.get(logicalId),
+          overrides,
+          imported,
+        })
+    );
+    expect(rows[0]).toMatchObject({ outcome: 'imported', physicalId: 'orders' });
+  });
+
+  it.each([
+    ['a parameter in the deployed template', { Type: 'String' }, undefined],
+    ['a resource of another type there', undefined, { Type: 'AWS::EC2::VPC' }],
+    ['the same resource there', undefined, { Type: 'AWS::EC2::NetworkAcl' }],
+  ])('reads a deployed reference to %s by the deployed template', async (_what, parameter, resource) => {
+    const Properties = { NetworkAclId: { Ref: 'Parent' }, RuleNumber: 100 };
+    const lookup = await deployedSideOf(
+      {
+        ...(parameter && { Parameters: { Parent: parameter } }),
+        Resources: { Entry: { Type: 'AWS::EC2::NetworkAclEntry', Properties }, ...(resource && { Parent: resource }) },
+      } as never,
+      [{ logicalId: 'Parent', resource: { Type: 'AWS::EC2::NetworkAcl', Properties: {} } }],
+      'us-east-1'
+    );
+    vi.spyOn(smithyClient, 'send').mockImplementation(async () => ({
+      NetworkAcls: [{ NetworkAclId: 'acl-0b2', Entries: [{ RuleNumber: 100, Egress: false }] }],
+    }));
+    const row = await importOne({
+      logicalId: 'Entry',
+      resource: { Type: 'AWS::EC2::NetworkAclEntry', Properties: { ...Properties, NetworkAclId: 'acl-0a1' } },
+      stackName: 'S',
+      region: 'us-east-1',
+      providerRegistry: registry,
+      override: 'S-Entry-1',
+      overrides: new Map([['Parent', 'acl-0b2']]),
+      overrideFromCloudFormation: true,
+      deployed: lookup('Entry'),
+    });
+    if (resource?.Type === 'AWS::EC2::NetworkAcl') {
+      expect(row).toMatchObject({ outcome: 'imported', physicalId: 'acl-0b2|100|false' });
+    } else {
+      expect(row.outcome).toBe('failed');
+      expect(row.reason).toContain('NetworkAclId {"Ref":"Parent"} is not known as');
+    }
+  });
+
   it('records every topic CloudFormation deployed a policy to, one only its template names too', async () => {
     const topics: Record<string, string> = { A: arn('sns', 'a'), B: arn('sns', 'b') };
     vi.spyOn(smithyClient, 'send').mockImplementation(async () => ({ Attributes: {} }));
@@ -697,7 +777,7 @@ describe('a child whose parent is named by an attribute of a resource in the sam
           overrides,
           imported,
           overrideFromCloudFormation: true,
-          cloudFormationDeployedProperties: deployedOf(logicalId),
+          deployed: deployedSide(deployedOf(logicalId)),
         }),
       deployedOf
     );

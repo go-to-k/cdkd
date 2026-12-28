@@ -350,6 +350,10 @@ each nested stack row as `unsupported`. See
 - **A resource could not be imported.** cdkd warns before it retires the
   CloudFormation stack. If you continue, that resource stays in AWS and
   neither tool manages it. Import it first with `--resource`, or accept that.
+  `--resource` cannot name a resource of a nested stack: decline, write the
+  value the error names in the CDK code, run `cdk deploy`, and migrate again.
+  Once the stack is retired, move the resource to the top-level stack and
+  import it there.
 - **`--dry-run` together with the flag.** This combination is not supported,
   because the stack update and delete cannot be simulated. Use a plain
   `cdkd import --dry-run` for the preview.

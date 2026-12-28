@@ -125,7 +125,7 @@ describe.each([
       overrideFromCloudFormation: true,
     });
     expect(row.outcome).toBe('failed');
-    expect(row.reason).toContain(`write the literal value of ${cluster} in the template`);
+    expect(row.reason).toContain(`The reference in ${cluster} can go back after the import`);
     expect(row.reason).not.toContain('no matching AWS resource');
   });
 

@@ -44,6 +44,7 @@ import {
 } from './capture-with-other-stacks.js';
 import { captureObservedForImportedResources } from './observed-capture.js';
 import { writeRecordedMapping } from './overrides.js';
+import { deployedSideOf } from './deployed-side.js';
 import { dispatchInRefOrder } from './sibling-refs.js';
 import { resolveImportedProperties } from './resolve-properties.js';
 import { recordImportedOutputs } from './outputs.js';
@@ -68,7 +69,6 @@ import {
   registerStackRecords,
 } from './deployed-only-cross-stack.js';
 import {
-  deployedPropertiesOf,
   overlayDeployedProperties,
   migratedNestedStackTags,
   readDeployedStackTags,
@@ -281,6 +281,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
   };
 
   const routeConditions = await parameterIndependentVerdicts(stateTemplate, targetRegion);
+  const deployedSide = await deployedSideOf(deployedTemplate, dispatchResources, targetRegion);
   const collectRows = (): Promise<ImportRow[]> =>
     dispatchInRefOrder(
       dispatchResources,
@@ -337,9 +338,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
             }
             return entry && { resourceType: entry.resource.Type, physicalId };
           },
-          ...(deployedTemplate !== undefined && {
-            cloudFormationDeployedProperties: deployedPropertiesOf(deployedTemplate, logicalId),
-          }),
+          deployed: deployedSide(logicalId),
           overrideReadsSecret: deployedOnlyResource.get(logicalId)?.idFromSecret === true,
           conditions: routeConditions,
           previous: existingState?.resources?.[logicalId],
@@ -347,7 +346,7 @@ export async function runLockedImport(ctx: LockedImportContext): Promise<void> {
         const removed = deployedOnlyResource.get(logicalId);
         return removed !== undefined ? withRemovedFromCodeNote(row, removed) : row;
       },
-      (logicalId) => deployedPropertiesOf(deployedTemplate, logicalId)
+      (logicalId) => deployedSide(logicalId)?.properties
     );
   await refuseImportPropertyViolations(
     dispatchResources.filter((r) => !selectiveMode || overrides.has(r.logicalId)),

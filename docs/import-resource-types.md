@@ -259,8 +259,8 @@ These types take the plain physical id: `AWS::SNS::Subscription`,
   imported in the same run; both `Ref` and `Fn::GetAtt` of its `Id` work. A
   cluster id that comes from another stack (`Fn::ImportValue`) or from a
   parameter is not known during the import, so the import of that resource
-  fails: write the id in the template for the import, and restore the
-  reference after it. The fleet type or group role (`TASK`, `CORE`,
+  fails: write the id and the role in the template for the import, and restore
+  the reference to the cluster after it. The fleet type or group role (`TASK`, `CORE`,
   `MASTER`) must be a literal and the live one, because `cdkd destroy` goes by
   the recorded one. A role from a parameter or a condition fails the import.
 - **`AWS::CodeCommit::Repository`**: CloudFormation's id is the repository id
