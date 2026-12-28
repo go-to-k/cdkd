@@ -147,9 +147,6 @@ export async function applyTagDiff(
   const tagsToAdd = [...wholeTagsToSet(plan, newTagsRaw)].map(([Key, Value]) => ({ Key, Value }));
   const tagsToRemove = plan.remove.map((Key) => ({ Key }));
 
-  if (tagsToAdd.length === 0 && OWN_WRITE_TAG_TYPES.has(resourceType)) {
-    noteTagsNotSent(resourceType, resourceId);
-  }
   if (tagsToRemove.length > 0) {
     try {
       await this.ec2Client.send(
@@ -168,6 +165,9 @@ export async function applyTagDiff(
       const tagHead = `Failed to remove tags from ${resourceId}: `;
       this.logger.warn(`${tagHead}${this.warnFailureText(tagHead, error, mask)}`);
     }
+  }
+  if (tagsToAdd.length === 0 && OWN_WRITE_TAG_TYPES.has(resourceType)) {
+    noteTagsNotSent(resourceType, resourceId, newTagsRaw);
   }
   if (tagsToAdd.length > 0) {
     try {

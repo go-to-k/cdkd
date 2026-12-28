@@ -321,12 +321,12 @@ export async function applyUserTagDiff(
   const tagsToAdd = [...wholeTagsToSet(plan, newTagsRaw)].map(([Key, Value]) => ({ Key, Value }));
   const tagsToRemove = plan.remove;
 
-  if (tagsToAdd.length === 0) noteTagsNotSent(USER_TYPE, userName);
   if (tagsToRemove.length > 0) {
     await this.iamClient.send(new UntagUserCommand({ UserName: userName, TagKeys: tagsToRemove }));
     for (const key of tagsToRemove) recordOwnWriteRemoval(USER_TYPE, userName, 'Tags', key);
     log.debug(`Removed ${tagsToRemove.length} tag(s) from IAM user ${v(userName)}`);
   }
+  if (tagsToAdd.length === 0) noteTagsNotSent(USER_TYPE, userName, newTagsRaw);
   if (tagsToAdd.length > 0) {
     await this.iamClient.send(new TagUserCommand({ UserName: userName, Tags: tagsToAdd }));
     log.debug(`Added/updated ${tagsToAdd.length} tag(s) on IAM user ${v(userName)}`);

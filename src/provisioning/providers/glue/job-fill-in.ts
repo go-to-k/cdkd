@@ -66,7 +66,7 @@ export function jobGetMirroredMembers(
   ]);
 }
 
-const isUnset = (value: unknown): boolean => value === '' || value === 0;
+const isUnset = (value: unknown): boolean => value === undefined || value === '' || value === 0;
 
 /**
  * A revert's `UpdateJob` fills these in too, and no new baseline is read after it. Only the spelling

@@ -156,11 +156,11 @@ describe('EC2Provider Tags (go-to-k/cdkd#3994)', () => {
       }
     );
 
-    it('diffs a valid pair into exact Create / Delete calls', async () => {
+    it('sends the whole desired list, and deletes what it dropped', async () => {
       await provider.update('R', physicalId, type, { Tags: DESIRED }, { Tags: RECORDED });
       expect(tagCalls()).toEqual([
         ['DeleteTagsCommand', { Resources: [target], Tags: [{ Key: 'drop' }] }],
-        ['CreateTagsCommand', { Resources: [target], Tags: [{ Key: 'add', Value: '' }] }],
+        ['CreateTagsCommand', { Resources: [target], Tags: DESIRED }],
       ]);
       expect(warn).not.toHaveBeenCalled();
     });

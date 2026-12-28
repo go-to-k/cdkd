@@ -131,11 +131,11 @@ describe('IAMUserGroupProvider User Tags (go-to-k/cdkd#3994)', () => {
     }
   );
 
-  it('diffs a valid pair into exact Tag / Untag calls', async () => {
+  it('sends the whole desired list, and untags what it dropped', async () => {
     await provider.update('U', USER, TYPE, { Tags: DESIRED }, { Tags: RECORDED });
     expect(tagCalls()).toEqual([
       ['UntagUserCommand', { UserName: USER, TagKeys: ['drop'] }],
-      ['TagUserCommand', { UserName: USER, Tags: [{ Key: 'add', Value: '' }] }],
+      ['TagUserCommand', { UserName: USER, Tags: DESIRED }],
     ]);
     expect(warn).not.toHaveBeenCalled();
   });

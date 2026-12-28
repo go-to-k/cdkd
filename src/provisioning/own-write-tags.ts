@@ -14,8 +14,12 @@ export interface OwnWriteTagNote {
 
 const TAGS_NOT_SENT = 'Tags:not-sent';
 
-/** An update that sets no tag must say so, or the capture takes the template's tags as written. */
-export function noteTagsNotSent(resourceType: string, id: string): void {
+/**
+ * An update that sets no tag must say so, or the capture takes the template's tags as written. Call
+ * it after the removals, which can throw.
+ */
+export function noteTagsNotSent(resourceType: string, id: string, declared: unknown): void {
+  if (!Array.isArray(declared) || declared.length === 0) return;
   recordOwnWriteRemoval(resourceType, id, TAGS_NOT_SENT, '');
 }
 

@@ -299,6 +299,7 @@ describe('what AWS derived from the same capacity', () => {
     ['a capacity of the recorded workers', G1X, { ...G1X, MaxCapacity: 4 }, { ...G1X, MaxCapacity: 3 }, true],
     ['a capacity the template declares', { MaxCapacity: 4 }, { ...G1X, MaxCapacity: 4 }, { ...G1X, MaxCapacity: 3 }, false],
     ['a capacity beside other workers', G1X, { ...G1X, MaxCapacity: 4 }, { ...G1X, NumberOfWorkers: 2, MaxCapacity: 2 }, false],
+    ['a capacity beside workers no side reads', {}, { MaxCapacity: 4 }, { MaxCapacity: 3 }, false],
     ['a capacity without workers', {}, { ...NONE, MaxCapacity: 4 }, { ...NONE, MaxCapacity: 3 }, false],
   ])('%s', async (_name, declared, baseline, aws, taken) => {
     const pair = await provider().canonicalizeDriftPair!(TYPE, baseline, aws, declared);
