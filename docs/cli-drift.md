@@ -98,7 +98,7 @@ A snapshot taken after AWS was already changed out of band keeps that change
 visible. When cdkd records a snapshot for a property it did not just write
 (a deploy that updates other properties of the resource, the next deploy after
 a failed or interrupted one left a resource without a snapshot, `cdkd import`,
-a rollback, for the properties it did not send or that AWS reported done but
+`cdkd state refresh-observed`, a rollback, for the properties it did not send or that AWS reported done but
 did not apply), each property your app declares where AWS differs from what
 cdkd recorded keeps cdkd's value in the snapshot, so drift reports it and
 `--revert` restores it. That includes a member only AWS holds in a map or a list
@@ -151,13 +151,11 @@ is not reported, and neither is one in a list that holds a masked or unresolved
 name, which takes what AWS holds. The `Roles`, `Users` and `Groups` your
 template sets on a managed policy work the same way. IAM names and policy ARNs
 are compared ignoring case, as AWS does. A member a newer cdkd starts to read inside a block you declare
-looks the same as one added by hand, so it stays reported until `--accept` or
-`cdkd state refresh-observed`.
+looks the same as one added by hand, so it stays reported until `--accept`.
 
 If a comparison fails and cdkd has no earlier value to
-keep, it warns with the resource's name.
-[`cdkd state refresh-observed`](cli-state-writing.md#cdkd-state-refresh-observed)
-and `--accept` are the exceptions: they take what AWS holds. A value recorded
+keep, it warns with the resource's name. `--accept` is the exception: it takes
+what AWS holds. A value recorded
 that way after a failed deploy stays recorded when you then run `cdkd rollback`.
 
 Some resources have no snapshot, for example one deployed with
@@ -242,7 +240,8 @@ either, such as the `Comment` of a record set or the `Tags` of a virtual MFA
 device. If AWS does return a value there, it is compared.
 
 Two more are reported because the read cannot show whether the value is yours.
-`cdkd state refresh-observed` clears them; an ordinary deploy does not:
+`cdkd drift --accept` clears them; `cdkd state refresh-observed` and an ordinary
+deploy do not:
 
 - a state machine whose template names its definition by `DefinitionS3Location`
 - a KMS alias whose template names a multi-Region key by ARN: every Region's

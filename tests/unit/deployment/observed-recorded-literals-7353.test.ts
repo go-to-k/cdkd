@@ -251,7 +251,19 @@ describe('state-sourced observed writers keep a recorded literal (go-to-k/cdkd#7
   describe('cdkd state refresh-observed', () => {
     for (const c of ALL) {
       it(c.title, async () => {
-        const out = await refreshObserved(recordOf(c), c.readback);
+        // Without a baseline a declared list AWS added to or reordered keeps the declared value
+        // (#9580), so those shapes refresh a record whose earlier baseline already held AWS's list.
+        const baseline =
+          c.shape.name === 'scalar'
+            ? {}
+            : {
+                observedProperties: {
+                  MasterUsername: USERNAME,
+                  [c.shape.key]: c.shape.readback(c.literal),
+                  OptionGroupName: `default:${USERNAME}-16`,
+                },
+              };
+        const out = await refreshObserved(recordOf(c, baseline), c.readback);
         expectInvariant(c, out.observedProperties);
       });
     }

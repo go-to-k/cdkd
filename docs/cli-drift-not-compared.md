@@ -189,8 +189,8 @@ it might repeat what is a secret now. That does not apply when the template
 declared that text then and still does, or when AWS still returns the same
 value. A value that a killed deploy sent and did not save is not known to cdkd. Nor, when the earlier
 versions cannot be read, is one that a deploy killed after a failed one sent.
-`cdkd state refresh-observed` records the baseline too, but takes what AWS holds
-now as correct.
+`cdkd state refresh-observed` records the baseline too, keeping cdkd's value at a
+property your template declares that AWS holds differently.
 
 ### `baselineRefused`: an import recorded no snapshot
 

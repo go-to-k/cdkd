@@ -1,5 +1,5 @@
 import { neverReadPathsOf } from '../../../provisioning/never-read-paths.js';
-import { settleUnreadKeysAtCapture } from '../../../provisioning/unread-keys.js';
+import { settleUnreadKeysAtCapture, unreadAtCaptureOf } from '../../../provisioning/unread-keys.js';
 import { withoutSiblingBusStatements } from '../../../provisioning/event-bus-statements.js';
 import {
   type CrossStackWriterLoader,
@@ -54,7 +54,18 @@ import {
 } from '../state-refresh-observed.js';
 import { stackInstanceIdOf } from '../../../state/stack-instance-id.js';
 import { resolvedStackNameOf, stateRecordReader } from '../../../state/nested-stack-name.js';
-import { RESOURCE_NOT_FOUND } from '../../../types/resource.js';
+import {
+  RESOURCE_NOT_FOUND,
+  type ReadCurrentStateContext,
+  type ResourceProvider,
+} from '../../../types/resource.js';
+import type { ResourceState } from '../../../types/state.js';
+import {
+  type ExpectedBaseline,
+  baselineHoldingExpected,
+} from '../../../deployment/expected-baseline.js';
+import { isWithinVersion } from '../../../deployment/unsent-baseline.js';
+import { warnUncompared } from '../../../deployment/deploy-engine/observed-capture-expected.js';
 import { formatStackRefSafe } from './refs.js';
 import { stampCcUnsetKeysAtCapture } from '../../../provisioning/cc-unset-at-capture.js';
 
@@ -301,7 +312,7 @@ export async function refreshObservedForStack(
               );
               return;
             }
-            const observed = withoutSiblingBusStatements(resource, readback, readContext);
+            const read = withoutSiblingBusStatements(resource, readback, readContext);
             const unreadable = unreadableStacksFor(otherStacks, resource.resourceType);
             const unexplained = (bag: Record<string, unknown>, read?: true): boolean =>
               hasUnexplainedMember(
@@ -319,7 +330,7 @@ export async function refreshObservedForStack(
                 readContext.siblings ?? {},
                 { certain: true }
               );
-            if (unreadable.length > 0 && unexplained(observed, true)) {
+            if (unreadable.length > 0 && unexplained(read, true)) {
               const previous = resource.observedProperties;
               const kept = previous !== undefined && !unexplained(previous);
               if (!kept) failed++;
@@ -331,6 +342,18 @@ export async function refreshObservedForStack(
               );
               return;
             }
+            // A refused record's properties are distrusted, so its baseline is AWS's read alone.
+            const observed =
+              logicalId === acceptId
+                ? read
+                : await keepingDeclaredDrift(
+                    logger,
+                    logicalId,
+                    resource,
+                    read,
+                    provider,
+                    readContext
+                  );
             // The readback can hold decrypted secrets: never persist it unredacted. noEchoLeaves
             // positions (*** in properties) are masked first.
             const publicSsmProof = await publicSsmProver.proofBagFor(resource.properties ?? {});
@@ -475,4 +498,53 @@ export async function refreshObservedForStack(
       logger.warn(safeMsg`Failed to release lock for ${ref}: ${describeAwsFailure(err).detail}`);
     });
   }
+}
+
+/** A declared property AWS holds differently keeps the recorded value, so drift still reports it. */
+async function keepingDeclaredDrift(
+  logger: ReturnType<typeof getLogger>,
+  logicalId: string,
+  resource: ResourceState,
+  read: Record<string, unknown>,
+  provider: ResourceProvider,
+  readContext: ReadCurrentStateContext
+): Promise<Record<string, unknown>> {
+  const declared = resource.properties ?? {};
+  const prior = resource.observedProperties;
+  const unread = new Set(unreadAtCaptureOf(resource));
+  // AWS moves an engine within the version the template names on its own.
+  const keys = Object.keys(declared).filter(
+    (key) => key !== 'EngineVersion' || !isWithinVersion(read[key], declared[key])
+  );
+  const seed = (
+    bag: Record<string, unknown>,
+    seeded: string[],
+    against: 'drift-baseline' | 'template'
+  ): Promise<ExpectedBaseline> =>
+    baselineHoldingExpected({
+      logicalId,
+      record: resource,
+      read: bag,
+      provider,
+      readContext,
+      against,
+      keys: new Set(
+        keys.filter((key) => (against === 'template') === (prior === undefined || unread.has(key)))
+      ),
+    }).then((next) => ({ ...next, seeded: [...seeded, ...next.seeded].sort() }));
+  // A key the earlier read failed on has no recorded value to keep; one --accept removed does.
+  let expected = await seed(read, [], 'template');
+  if (prior !== undefined) {
+    const kept = await seed(expected.baseline, expected.seeded, 'drift-baseline');
+    expected = { ...kept, compared: kept.compared && expected.compared };
+  }
+  if (expected.seeded.length > 0) {
+    logger.debug(
+      safeMsg`${displayIdent(logicalId)}: AWS differs from the record at ${displayIdent(expected.seeded.join(', '))}; the drift baseline keeps the recorded value there, so 'cdkd drift' reports it.`
+    );
+  }
+  if (!expected.compared && prior === undefined) {
+    warnUncompared(logger, logicalId, resource.resourceType);
+  }
+  return expected.baseline;
 }
