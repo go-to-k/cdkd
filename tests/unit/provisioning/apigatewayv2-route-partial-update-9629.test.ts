@@ -70,6 +70,13 @@ describe('UpdateRoute never carries AuthorizerId without AuthorizationType (#962
     }
   });
 
+  it('reads the live type when neither the template nor the record has one', async () => {
+    const { AuthorizationType: _dropped, ...rest } = BASE;
+    mockSend.mockResolvedValue({ AuthorizationType: 'JWT' });
+    const input = await sent({ ...rest, AuthorizerId: 'auth-b' }, rest);
+    expect(input).toMatchObject({ AuthorizerId: 'auth-b', AuthorizationType: 'JWT' });
+  });
+
   it('sends the recorded type when the template drops it in the same update', async () => {
     const { AuthorizationType: _dropped, ...rest } = BASE;
     const input = await sent({ ...rest, AuthorizerId: 'auth-b' }, BASE);

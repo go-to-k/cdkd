@@ -1,4 +1,5 @@
 import type { NeptuneProvider } from '../neptune-provider.js';
+import { engineUpgradeApplied, replayStaysOnNewMajor } from '../db-transition.js';
 import { sdkWaitCapMs } from '../../resource-timeout-registry.js';
 import {
   ModifyDBClusterCommand,
@@ -88,9 +89,13 @@ export async function updateDBCluster(
     // such flag, so the new version implies it.
     const unrecorded = (key: string): boolean =>
       properties[key] != null && previousProperties[key] == null;
-    // Neptune has no downgrade, so a rollback replay sends no version (as DocumentDB and RDS).
+    // Neptune has no downgrade: send the version only when it changed (AWS may run a newer one than
+    // the record after an auto upgrade or a rollback), and never on a rollback replay.
     const engineVersion =
-      context?.replayingState === true ? undefined : properties['EngineVersion'];
+      context?.replayingState === true ||
+      previousProperties['EngineVersion'] === properties['EngineVersion']
+        ? undefined
+        : (properties['EngineVersion'] as string | undefined);
     const live =
       unrecorded('EngineVersion') ||
       unrecorded('NetworkType') ||
@@ -117,9 +122,7 @@ export async function updateDBCluster(
     );
     const modifyInput: ModifyDBClusterCommandInput = {
       DBClusterIdentifier: physicalId,
-      ...(engineVersion !== undefined && {
-        EngineVersion: send('EngineVersion') as string | undefined,
-      }),
+      ...(engineVersion != null && { EngineVersion: engineVersion }),
       DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
       BackupRetentionPeriod:
         properties['BackupRetentionPeriod'] != null
@@ -127,7 +130,11 @@ export async function updateDBCluster(
           : undefined,
       PreferredBackupWindow: send('PreferredBackupWindow') as string | undefined,
       PreferredMaintenanceWindow: send('PreferredMaintenanceWindow') as string | undefined,
-      DBClusterParameterGroupName: properties['DBClusterParameterGroupName'] as string | undefined,
+      ...(!replayStaysOnNewMajor(properties, previousProperties, context) && {
+        DBClusterParameterGroupName: properties['DBClusterParameterGroupName'] as
+          | string
+          | undefined,
+      }),
       EnableIAMDatabaseAuthentication: properties['IamAuthEnabled'] as boolean | undefined,
       // AWS refuses a security group list, even an unchanged one, in a major version upgrade.
       ...(vpcSgIds !== undefined &&
@@ -177,6 +184,17 @@ export async function updateDBCluster(
     this.logger.debug(`Successfully updated Neptune DBCluster ${logicalId}`);
     const described = await this.describeDBCluster(physicalId);
 
+    // Before the log exports: AWS applies nothing else while it upgrades.
+    if (majorUpgrade && process.env['CDKD_NO_WAIT'] !== 'true') {
+      const upgraded = engineUpgradeApplied(logicalId, engineVersion);
+      await this.waitForApplied(
+        logicalId,
+        'EngineVersion',
+        async () => upgraded(await this.describeDBCluster(physicalId)),
+        sdkWaitCapMs('AWS::Neptune::DBCluster', CLUSTER_AVAILABLE_MAX_WAIT_MS)
+      );
+    }
+
     if (logExportConfig !== undefined && process.env['CDKD_NO_WAIT'] !== 'true') {
       const { EnableLogTypes: enabled = [], DisableLogTypes: disabled = [] } = logExportConfig;
       await this.waitForApplied(logicalId, 'EnableCloudwatchLogsExports', async () => {
@@ -186,18 +204,6 @@ export async function updateDBCluster(
           !disabled.some((type) => live?.includes(type))
         );
       });
-    }
-
-    if (majorUpgrade && process.env['CDKD_NO_WAIT'] !== 'true') {
-      await this.waitForApplied(
-        logicalId,
-        'EngineVersion',
-        async () => {
-          const cluster = await this.describeDBCluster(physicalId);
-          return cluster?.EngineVersion === engineVersion && cluster?.Status === 'available';
-        },
-        sdkWaitCapMs('AWS::Neptune::DBCluster', CLUSTER_AVAILABLE_MAX_WAIT_MS)
-      );
     }
 
     if (networkChange && process.env['CDKD_NO_WAIT'] !== 'true') {

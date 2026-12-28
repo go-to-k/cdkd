@@ -13,16 +13,20 @@ For every SDK provider class declaring `update()`, walks from `update()` through
 ## Summary
 
 - Provider classes with `update()`: **114**
-- Wrapped: **105**
+- Wrapped: **104**
 - No AWS call in update(): **9**
-- **Unwrapped-send gaps (blocks CI): 0**
+- **Unwrapped-send gaps (blocks CI): 1**
 - **Unguarded wraps (blocks CI): 0**
 - Allow-listed known gaps (does NOT block CI): **0**
 - **Unresolved callees (verdict not trustworthy, blocks CI): 0**
 
-## Gaps
+## Unwrapped-send gaps — BLOCKS CI
 
-None. Every provider `update()` either makes no AWS call or wraps every reachable `send` in a `ProvisioningError`, with typed errors passed through.
+Wrap the AWS call so an SDK failure surfaces as `ProvisioningError` (`resourceType` / `logicalId` / `physicalId` / `cause`), matching the same provider's `create()`. Remember the typed pass-through.
+
+| Provider class | File | Methods with an unwrapped `send` |
+| --- | --- | --- |
+| `ApiGatewayV2Provider` | `apigatewayv2-provider.ts` | `updateRoute` |
 
 ## Full classification
 
@@ -34,7 +38,7 @@ None. Every provider `update()` either makes no AWS call or wraps every reachabl
 | `AgentCoreEvaluatorProvider` | `agentcore-evaluator-provider.ts` | wrapped |
 | `AgentCoreRuntimeProvider` | `agentcore-runtime-provider.ts` | wrapped |
 | `ApiGatewayProvider` | `apigateway-provider.ts` | wrapped |
-| `ApiGatewayV2Provider` | `apigatewayv2-provider.ts` | wrapped |
+| `ApiGatewayV2Provider` | `apigatewayv2-provider.ts` | gap |
 | `AppConfigEnvironmentProvider` | `appconfig-environment-provider.ts` | wrapped |
 | `AppSyncProvider` | `appsync-provider.ts` | wrapped |
 | `ASGProvider` | `asg-provider.ts` | wrapped |

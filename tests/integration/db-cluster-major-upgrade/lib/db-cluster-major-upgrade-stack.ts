@@ -3,6 +3,7 @@ import type { Construct } from 'constructs';
 import * as docdb from 'aws-cdk-lib/aws-docdb';
 import * as ec2 from 'aws-cdk-lib/aws-ec2';
 import * as neptune from 'aws-cdk-lib/aws-neptune';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
 
 /**
  * Both clusters declare a security group, which AWS refuses beside a major upgrade, even an
@@ -16,6 +17,9 @@ export class DbClusterMajorUpgradeStack extends cdk.Stack {
 
     const upgraded = process.env['CDKD_TEST_UPGRADED'] === 'true';
 
+    // The deploy fails after both upgrades: they stay, and everything else is rolled back.
+    const failing = process.env['CDKD_TEST_FAIL'] === 'true';
+
     const vpc = new ec2.Vpc(this, 'Vpc', {
       maxAzs: 2,
       natGateways: 0,
@@ -25,7 +29,25 @@ export class DbClusterMajorUpgradeStack extends cdk.Stack {
       ],
     });
 
-    new docdb.DatabaseCluster(this, 'Cluster', {
+    // One parameter group per engine family: AWS refuses the old one on an upgraded cluster.
+    const documents = ['docdb4.0', 'docdb5.0'].map(
+      (family, i) =>
+        new docdb.ClusterParameterGroup(this, `DocumentsParams${i}`, {
+          family,
+          parameters: { ttl_monitor: 'enabled' },
+        })
+    );
+    const graphs = ['neptune1.4', 'neptune1.5'].map(
+      (family, i) =>
+        new neptune.CfnDBClusterParameterGroup(this, `GraphParams${i}`, {
+          family,
+          description: 'cdkd integ db-cluster-major-upgrade',
+          parameters: { neptune_query_timeout: '120000' },
+        })
+    );
+    const current = upgraded ? 1 : 0;
+
+    const documentCluster = new docdb.DatabaseCluster(this, 'Cluster', {
       dbClusterName: `${this.stackName.toLowerCase()}-docdb`,
       vpc,
       vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_ISOLATED },
@@ -33,6 +55,8 @@ export class DbClusterMajorUpgradeStack extends cdk.Stack {
       instanceType: ec2.InstanceType.of(ec2.InstanceClass.T3, ec2.InstanceSize.MEDIUM),
       instances: 1,
       engineVersion: upgraded ? '5.0.0' : '4.0.0',
+      parameterGroup: documents[current]!,
+      backup: { retention: cdk.Duration.days(upgraded ? 2 : 1) },
       removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
@@ -46,6 +70,8 @@ export class DbClusterMajorUpgradeStack extends cdk.Stack {
       dbSubnetGroupName: subnetGroup.ref,
       vpcSecurityGroupIds: [securityGroup.securityGroupId],
       engineVersion: upgraded ? '1.5.0.0' : '1.4.7.0',
+      dbClusterParameterGroupName: graphs[current]!.ref,
+      backupRetentionPeriod: upgraded ? 2 : 1,
       deletionProtection: false,
     });
     graph.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
@@ -54,5 +80,10 @@ export class DbClusterMajorUpgradeStack extends cdk.Stack {
       dbInstanceClass: 'db.t4g.medium',
     });
     writer.applyRemovalPolicy(cdk.RemovalPolicy.DESTROY);
+
+    if (failing) {
+      const refused = new sqs.CfnQueue(this, 'Refused', { messageRetentionPeriod: 5 });
+      refused.node.addDependency(documentCluster, graph, writer);
+    }
   }
 }

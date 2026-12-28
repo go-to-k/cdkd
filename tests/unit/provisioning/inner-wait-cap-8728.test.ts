@@ -182,6 +182,7 @@ const CLASSIFIED: Readonly<Record<string, readonly [number, string]>> = {
   'src/provisioning/providers/neptune/waits.ts': [1, 'the default 300 s settle wait after a modify; a major upgrade passes sdkWaitCapMs'],
   'src/provisioning/providers/pipes/create.ts': [1, 'the cleanup of a failed create (60 s)'],
   'src/provisioning/providers/rds/cluster-delete.ts': [2, 'the --remove-protection flip retry while the database is busy, bounded by the remaining deadline'],
+  'src/provisioning/providers/rds/cluster-update.ts': [1, 'the unbounded cap of the engine-upgrade wait, through sdkWaitCapMs'],
   'src/provisioning/providers/rds/instance-delete.ts': [2, 'the --remove-protection flip retry while the database is busy, bounded by the remaining deadline'],
   'src/provisioning/providers/route53/hosted-zone-delete.ts': [1, "the environment override's parse; the wait reads it through sdkWaitCapMs (#8742)"],
   'src/provisioning/providers/s3-bucket/adopt.ts': [1, 'one identity read, bounded by its own timeout'],

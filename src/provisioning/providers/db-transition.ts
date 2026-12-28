@@ -1,7 +1,8 @@
 import { coerceCfnBoolean } from '../config-shape.js';
-import type { ReadCurrentStateContext } from '../../types/resource.js';
+import type { ReadCurrentStateContext, UpdateContext } from '../../types/resource.js';
+import { safeMsg } from '../../utils/display-safe.js';
 import { keyOrderFreeJson } from '../../deployment/deploy-value-equality.js';
-import { isProceedDbStatus } from './deletion-protection-compensation.js';
+import { isProceedDbStatus, isTerminalDbWaitStatus } from './deletion-protection-compensation.js';
 
 export function holdsPendingValue(value: unknown): boolean {
   if (value === undefined || value === null) return false;
@@ -86,8 +87,75 @@ export function dropsManagedPassword(
   );
 }
 
-export function isMajorEngineChange(previous: unknown, desired: unknown): boolean {
+export function isMajorEngineChange(
+  previous: unknown,
+  desired: unknown,
+  engine?: unknown
+): boolean {
   if (typeof previous !== 'string' || typeof desired !== 'string') return false;
-  const major = (version: string): string => version.split('.').slice(0, 2).join('.');
+  // PostgreSQL numbers its major versions with one part since 10.
+  const onePart = (version: string): boolean =>
+    typeof engine === 'string' && engine.includes('postgres') && parseInt(version, 10) >= 10;
+  const major = (version: string): string =>
+    version
+      .split('.')
+      .slice(0, onePart(version) ? 1 : 2)
+      .join('.');
   return major(previous) !== major(desired);
+}
+
+/**
+ * A rollback leaves an upgraded cluster on the new major version, where AWS refuses the old engine
+ * family's parameter group: the replay must not send it, or nothing else is restored either.
+ */
+export function replayStaysOnNewMajor(
+  properties: Record<string, unknown>,
+  previousProperties: Record<string, unknown>,
+  context: UpdateContext | undefined
+): boolean {
+  return (
+    context?.replayingState === true &&
+    isMajorEngineChange(
+      previousProperties['EngineVersion'],
+      properties['EngineVersion'],
+      properties['Engine']
+    )
+  );
+}
+
+/** Reads of `available` on another version that settle that AWS gave the upgrade up. */
+const ROLLED_BACK_READS = 6;
+
+/**
+ * AWS can accept an upgrade, fail it, and bring the cluster back `available` on the old version.
+ * Returns the applied check of an upgrade's wait, which throws then.
+ */
+export function engineUpgradeApplied(
+  logicalId: string,
+  version: unknown
+): (
+  cluster: { Status?: string | undefined; EngineVersion?: string | undefined } | undefined
+) => boolean {
+  // AWS picks the minor version when the template names only the major one.
+  const reached = (live: string | undefined): boolean =>
+    live === version || live?.startsWith(`${String(version)}.`) === true;
+  let started = false;
+  let back = 0;
+  return (cluster) => {
+    const available = cluster?.Status === 'available';
+    if (available && reached(cluster?.EngineVersion)) return true;
+    if (isTerminalDbWaitStatus(cluster?.Status)) {
+      throw new Error(
+        safeMsg`${logicalId} entered status ${cluster?.Status ?? ''} during its upgrade to EngineVersion ${String(version)}`
+      );
+    }
+    if (cluster?.Status === 'upgrading') started = true;
+    back = started && available ? back + 1 : 0;
+    if (back >= ROLLED_BACK_READS) {
+      throw new Error(
+        safeMsg`AWS did not complete the upgrade of ${logicalId} to EngineVersion ${String(version)}: the cluster is available again on ${cluster?.EngineVersion ?? 'its old version'}. Its events in the AWS console name the reason.`
+      );
+    }
+    return false;
+  };
 }

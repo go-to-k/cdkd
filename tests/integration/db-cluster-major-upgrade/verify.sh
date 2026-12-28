@@ -35,12 +35,17 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 
 # AWS takes a manual `preupgrade-*` snapshot before a major upgrade, and no destroy deletes it.
 delete_preupgrade_snapshots() { # usage: delete_preupgrade_snapshots <cluster id>
-  local snap
-  for snap in $(aws rds describe-db-cluster-snapshots --region "${REGION}" --snapshot-type manual \
-    --query "DBClusterSnapshots[?starts_with(DBClusterSnapshotIdentifier, 'preupgrade-$1-')].DBClusterSnapshotIdentifier" --output text); do
+  local snap snaps
+  if ! snaps="$(aws rds describe-db-cluster-snapshots --region "${REGION}" --snapshot-type manual \
+    --query "DBClusterSnapshots[?starts_with(DBClusterSnapshotIdentifier, 'preupgrade-$1-')].DBClusterSnapshotIdentifier" --output text)"; then
+    echo "    WARN: could not list the snapshots of $1; check for a leftover preupgrade-* by hand" >&2
+    return 0
+  fi
+  for snap in ${snaps}; do
     aws rds wait db-cluster-snapshot-available --region "${REGION}" --db-cluster-snapshot-identifier "${snap}"
     aws rds delete-db-cluster-snapshot --region "${REGION}" --db-cluster-snapshot-identifier "${snap}" >/dev/null \
-      && echo "    deleted snapshot ${snap}"
+      && echo "    deleted snapshot ${snap}" \
+      || echo "    WARN: snapshot ${snap} was not deleted; delete it by hand" >&2
   done
 }
 
@@ -125,23 +130,39 @@ for type in AWS::DocDB::DBCluster AWS::Neptune::DBCluster; do
   expect_eq "phase 1: ${type} declares its security group" "$(recorded "${type}" '.properties.VpcSecurityGroupIds | length')" "1"
 done
 
-echo "==> Phase 2: raise both to a new major version in place (issue #9635)"
+echo "==> Phase 2: a deploy that fails after both upgrades rolls the rest back"
+rc=0
+CDKD_TEST_UPGRADED=true CDKD_TEST_FAIL=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes || rc=$?
+[ "${rc}" -ne 0 ] || { echo "FAIL: phase 2: the deploy with a refused queue succeeded" >&2; exit 1; }
+for service in docdb neptune; do
+  if [ "${service}" = docdb ]; then id="${DOCDB_ID}"; version=5.0.0; else id="${NEPTUNE_ID}"; version=1.5.0.0; fi
+  # A backup setting is applied a moment after the call returns.
+  for _ in $(seq 1 30); do
+    live="$(live_cluster "${service}" "${id}")"
+    [ "$(jq -r '.BackupRetentionPeriod' <<<"${live}")" = 1 ] && break
+    sleep 10
+  done
+  expect_eq "phase 2: ${service} stays on the new version" "$(jq -r '.EngineVersion' <<<"${live}")" "${version}"
+  expect_eq "phase 2: ${service} backup retention rolled back" "$(jq -r '.BackupRetentionPeriod' <<<"${live}")" "1"
+done
+
+echo "==> Phase 3: the same upgrade without the failure (issue #9635)"
 CDKD_TEST_UPGRADED=true node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes
 # No poll here: the deploy itself waits for the upgrades.
 DOCDB_2="$(live_cluster docdb "${DOCDB_ID}")"
 NEPTUNE_2="$(live_cluster neptune "${NEPTUNE_ID}")"
-expect_eq "phase 2: DocumentDB EngineVersion" "$(jq -r '.EngineVersion' <<<"${DOCDB_2}")" "5.0.0"
-expect_eq "phase 2: Neptune EngineVersion" "$(jq -r '.EngineVersion' <<<"${NEPTUNE_2}")" "1.5.0.0"
-expect_eq "phase 2: DocumentDB DbClusterResourceId kept" "$(jq -r '.DbClusterResourceId' <<<"${DOCDB_2}")" "$(jq -r '.DbClusterResourceId' <<<"${DOCDB_1}")"
-expect_eq "phase 2: Neptune DbClusterResourceId kept" "$(jq -r '.DbClusterResourceId' <<<"${NEPTUNE_2}")" "$(jq -r '.DbClusterResourceId' <<<"${NEPTUNE_1}")"
-expect_eq "phase 2: DocumentDB security groups kept" "$(groups_of "${DOCDB_2}")" "$(groups_of "${DOCDB_1}")"
-expect_eq "phase 2: Neptune security groups kept" "$(groups_of "${NEPTUNE_2}")" "$(groups_of "${NEPTUNE_1}")"
+expect_eq "phase 3: DocumentDB EngineVersion" "$(jq -r '.EngineVersion' <<<"${DOCDB_2}")" "5.0.0"
+expect_eq "phase 3: Neptune EngineVersion" "$(jq -r '.EngineVersion' <<<"${NEPTUNE_2}")" "1.5.0.0"
+expect_eq "phase 3: DocumentDB DbClusterResourceId kept" "$(jq -r '.DbClusterResourceId' <<<"${DOCDB_2}")" "$(jq -r '.DbClusterResourceId' <<<"${DOCDB_1}")"
+expect_eq "phase 3: Neptune DbClusterResourceId kept" "$(jq -r '.DbClusterResourceId' <<<"${NEPTUNE_2}")" "$(jq -r '.DbClusterResourceId' <<<"${NEPTUNE_1}")"
+expect_eq "phase 3: DocumentDB security groups kept" "$(groups_of "${DOCDB_2}")" "$(groups_of "${DOCDB_1}")"
+expect_eq "phase 3: Neptune security groups kept" "$(groups_of "${NEPTUNE_2}")" "$(groups_of "${NEPTUNE_1}")"
 
-echo "==> Phase 2a: no drift, nothing left to deploy"
+echo "==> Phase 3a: no drift, nothing left to deploy"
 node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 CDKD_TEST_UPGRADED=true node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
 
-echo "==> Phase 3: destroy"
+echo "==> Phase 4: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 
 assert_gone "DocumentDB cluster ${DOCDB_ID} still exists after destroy" aws docdb describe-db-clusters --region "${REGION}" --db-cluster-identifier "${DOCDB_ID}"

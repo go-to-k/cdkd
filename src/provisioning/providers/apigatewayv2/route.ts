@@ -267,7 +267,10 @@ export async function updateRoute(
     changed = true;
     // AWS refuses `AuthorizerId` without `AuthorizationType`, even an unchanged one.
     const authorizationType =
-      properties['AuthorizationType'] ?? previousProperties['AuthorizationType'];
+      properties['AuthorizationType'] ??
+      previousProperties['AuthorizationType'] ??
+      (await this.getClient().send(new GetRouteCommand({ ApiId: apiId, RouteId: physicalId })))
+        .AuthorizationType;
     if (authorizationType != null) {
       input.AuthorizationType = authorizationType as AuthorizationType;
     }

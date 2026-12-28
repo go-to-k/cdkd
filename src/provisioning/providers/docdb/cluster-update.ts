@@ -19,7 +19,11 @@ import {
   isModifyNotAvailableRefusal,
   modifyDbInstanceWhenAvailable,
 } from '../db-instance-modify-retry.js';
-import { isMajorEngineChange } from '../db-transition.js';
+import {
+  engineUpgradeApplied,
+  isMajorEngineChange,
+  replayStaysOnNewMajor,
+} from '../db-transition.js';
 import { describeAwsFailure } from '../../../utils/aws-failure-text.js';
 import { safeMsg } from '../../../utils/display-safe.js';
 import { ProvisioningError } from '../../../utils/error-handler.js';
@@ -200,7 +204,11 @@ export async function updateDBCluster(
           : undefined,
       PreferredBackupWindow: properties['PreferredBackupWindow'] as string | undefined,
       PreferredMaintenanceWindow: properties['PreferredMaintenanceWindow'] as string | undefined,
-      DBClusterParameterGroupName: properties['DBClusterParameterGroupName'] as string | undefined,
+      ...(!replayStaysOnNewMajor(properties, previousProperties, context) && {
+        DBClusterParameterGroupName: properties['DBClusterParameterGroupName'] as
+          | string
+          | undefined,
+      }),
       ...(sendVpcSgIds && { VpcSecurityGroupIds: vpcSgIds }),
       MasterUserPassword: credentials.password,
       Port: portToSend,
@@ -268,10 +276,7 @@ export async function updateDBCluster(
         });
       }
       if (majorUpgrade) {
-        applied.set(
-          'EngineVersion',
-          (cluster) => cluster?.EngineVersion === engineVersion && cluster?.Status === 'available'
-        );
+        applied.set('EngineVersion', engineUpgradeApplied(logicalId, engineVersion));
       }
       if (networkChange) {
         applied.set('NetworkType', (cluster) => cluster?.NetworkType === networkType);

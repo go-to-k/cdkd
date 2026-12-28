@@ -14914,6 +14914,7 @@
         "cross-stack-replace-consumer-rollback",
         "cross-stack-secret-import",
         "data-pipeline",
+        "db-cluster-major-upgrade",
         "declared-default-in-place",
         "depends-on-flip",
         "deploy-first-force-quit",
@@ -15200,6 +15201,9 @@
         ],
         "data-pipeline": [
           "l2"
+        ],
+        "db-cluster-major-upgrade": [
+          "l1"
         ],
         "declared-default-in-place": [
           "l1"
