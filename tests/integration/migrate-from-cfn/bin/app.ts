@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
+import { MigrateGetAttStack } from '../lib/migrate-get-att-stack.ts';
 import { MigrateSmallStack } from '../lib/migrate-small-stack.ts';
 import { MigrateLargeStack } from '../lib/migrate-large-stack.ts';
 
@@ -13,4 +14,8 @@ new MigrateSmallStack(app, 'CdkdMigrateSmall', {
 
 new MigrateLargeStack(app, 'CdkdMigrateLarge', {
   description: 'cdkd integ: --migrate-from-cloudformation large (>51,200B TemplateURL) path',
+});
+
+new MigrateGetAttStack(app, 'CdkdMigrateGetAtt', {
+  description: 'cdkd integ: --migrate-from-cloudformation with parents named by Fn::GetAtt',
 });

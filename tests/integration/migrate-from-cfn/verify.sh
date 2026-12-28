@@ -7,7 +7,7 @@ REGION="${AWS_REGION:-us-east-1}"
 TEST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${TEST_DIR}/../../.." && pwd)"
 CDKD="node ${REPO_ROOT}/dist/cli.js"
-WHICH="${1:-both}"
+WHICH="${1:-all}"
 
 ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
 STATE_BUCKET_NEW="cdkd-state-${ACCOUNT_ID}"
@@ -365,6 +365,7 @@ assert_cfn_id_forms_migrated() {
   POLICY_ID="$(recorded_id AWS::ApplicationAutoScaling::ScalingPolicy)"
   CONSUMER_ARN="$(recorded_id AWS::Kinesis::StreamConsumer)"
   MIGRATED_BUS="$(recorded_id AWS::Events::EventBus)"
+  MIGRATED_REPOS="$(jq -r '.state.resources[] | select(.resourceType == "AWS::CodeCommit::Repository") | .physicalId' <<<"${state}")"
   if [[ "${CFN_RULE_ID}" != *"|"* || "${CFN_POLICY_ID}" != arn:* || "${CFN_CONSUMER_ID}" != arn:* ||
     "${RULE_ARN}" != arn:*":rule/${CFN_RULE_ID/|//}" ||
     "${POLICY_ID}" != "${CFN_POLICY_ID}|dynamodb:table:ReadCapacityUnits" ||
@@ -377,7 +378,20 @@ assert_cfn_id_forms_migrated() {
   aws events describe-rule --region "${REGION}" --name "${RULE_ARN##*/}" \
     --event-bus-name "${MIGRATED_BUS##*/}" >/dev/null
   aws kinesis describe-stream-consumer --region "${REGION}" --consumer-arn "${CONSUMER_ARN}" >/dev/null
-  echo "  ok: the rule, the scaling policy and the stream consumer are recorded"
+  local repo id ids=""
+  for repo in ${MIGRATED_REPOS}; do
+    id="$(aws codecommit get-repository --region "${REGION}" --repository-name "${repo}" \
+      --query repositoryMetadata.repositoryId --output text)" || return 1
+    ids="${ids}${id}"$'\n'
+  done
+  ids="$(sed '/^$/d' <<<"${ids}" | sort)"
+  if [[ "$(grep -cE '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' <<<"${CFN_REPO_IDS}")" != 2 ||
+    "${ids}" != "${CFN_REPO_IDS}" ]]; then
+    echo "ASSERTION FAILED: [${stack}] recorded repositories '${MIGRATED_REPOS}' have ids '${ids}'," >&2
+    echo "  CloudFormation had: '${CFN_REPO_IDS}'" >&2
+    exit 1
+  fi
+  echo "  ok: the rule, the scaling policy, the stream consumer and the repositories are recorded"
 }
 
 assert_cfn_id_forms_gone() {
@@ -386,6 +400,11 @@ assert_cfn_id_forms_gone() {
     --event-bus-name "${MIGRATED_BUS##*/}"
   assert_gone "stream consumer ${CONSUMER_ARN} outlived the destroy" \
     aws kinesis describe-stream-consumer --region "${REGION}" --consumer-arn "${CONSUMER_ARN}"
+  local repo
+  for repo in ${MIGRATED_REPOS}; do
+    assert_gone "repository ${repo} outlived the destroy" \
+      aws codecommit get-repository --region "${REGION}" --repository-name "${repo}"
+  done
   local left arn="${POLICY_ID%|*}"
   left="$(aws application-autoscaling describe-scaling-policies --region "${REGION}" \
     --service-namespace dynamodb \
@@ -394,7 +413,93 @@ assert_cfn_id_forms_gone() {
     echo "FAIL: scaling policy ${arn} outlived the destroy (count: ${left})" >&2
     exit 1
   fi
-  echo "  ok: the rule, the scaling policy and the stream consumer are deleted"
+  echo "  ok: the rule, the scaling policy, the stream consumer and the repositories are deleted"
+}
+
+GET_ATT_STACK="CdkdMigrateGetAtt"
+
+cfn_resource_id() { # usage: cfn_resource_id <stack> <logical id>
+  aws cloudformation describe-stack-resource --stack-name "$1" --logical-resource-id "$2" \
+    --region "${REGION}" --query StackResourceDetail.PhysicalResourceId --output text
+}
+
+capture_get_att_ids() {
+  local stack="$1" env_id
+  GA_APP="$(cfn_resource_id "${stack}" Application)"
+  env_id="$(cfn_resource_id "${stack}" Environment)"
+  GA_QUEUE="$(cfn_resource_id "${stack}" Queue)"
+  GA_ACL="$(cfn_resource_id "${stack}" Acl)"
+  GA_GATEWAY="$(cfn_resource_id "${stack}" Gateway)"
+  GA_ROUTE_TABLE="$(cfn_resource_id "${stack}" RouteTable)"
+  GA_PROPAGATION="$(cfn_resource_id "${stack}" Propagation)"
+  GA_VPC="$(cfn_resource_id "${stack}" Vpc)"
+  GA_ZONE="$(cfn_resource_id "${stack}" Zone)"
+  GA_RECORD="$(cfn_resource_id "${stack}" Record)"
+  GA_ENV="${env_id}"
+  GA_TOTAL="$(aws cloudformation describe-stack-resources --stack-name "${stack}" \
+    --region "${REGION}" --output json \
+    | jq '[.StackResources[] | select(.ResourceType != "AWS::CDK::Metadata")] | length')"
+}
+
+assert_get_att_children_migrated() {
+  local stack="$1" state id want got
+  log "[${stack}] children whose parent is named by Fn::GetAtt (issue #9564)"
+  state="$(AWS_REGION="${REGION}" ${CDKD} state show "${stack}" --state-bucket "${STATE_BUCKET}" --json)"
+  got="$(jq '[.state.resources[] | select(.resourceType != "AWS::CDK::Metadata")] | length' <<<"${state}")"
+  if [[ "${got}" != "${GA_TOTAL}" ]]; then
+    echo "ASSERTION FAILED: [${stack}] ${got} of ${GA_TOTAL} resources were imported" >&2
+    exit 1
+  fi
+  while read -r id want; do
+    got="$(jq -r --arg id "${id}" '.state.resources[$id].physicalId // "missing"' <<<"${state}")"
+    if [[ "${got}" != "${want}" ]]; then
+      echo "ASSERTION FAILED: [${stack}] ${id} is recorded as '${got}', expected '${want}'" >&2
+      exit 1
+    fi
+  done <<IDS
+Environment ${GA_APP}|${GA_ENV}
+QueuePolicy ${GA_QUEUE}
+AclEntry ${GA_ACL}|100|true
+Propagation ${GA_PROPAGATION}
+IDS
+  got="$(jq -r '.state.resources.Record.physicalId // "missing"' <<<"${state}")"
+  if [[ "${got}" != "${GA_ZONE}|${GA_RECORD}"*"|A" ]]; then
+    echo "ASSERTION FAILED: [${stack}] Record is recorded as '${got}', expected zone ${GA_ZONE}" >&2
+    exit 1
+  fi
+  echo "  ok: all ${GA_TOTAL} resources are recorded, the children by their parents' ids"
+  if ! AWS_REGION="${REGION}" ${CDKD} diff "${stack}" --state-bucket "${STATE_BUCKET}" --fail; then
+    echo "ASSERTION FAILED: [${stack}] cdkd diff is not clean after the migration" >&2
+    exit 1
+  fi
+  echo "  ok: cdkd diff is clean"
+}
+
+assert_get_att_children_gone() {
+  local state
+  assert_gone "AppConfig environment ${GA_ENV} outlived the destroy" \
+    aws appconfig get-environment --region "${REGION}" --application-id "${GA_APP}" --environment-id "${GA_ENV}"
+  assert_gone "AppConfig application ${GA_APP} outlived the destroy" \
+    aws appconfig get-application --region "${REGION}" --application-id "${GA_APP}"
+  assert_gone "queue ${GA_QUEUE} (and its policy) outlived the destroy" \
+    aws sqs get-queue-attributes --region "${REGION}" --queue-url "${GA_QUEUE}" --attribute-names Policy
+  assert_gone "network ACL ${GA_ACL} (and its entry) outlived the destroy" \
+    aws ec2 describe-network-acls --region "${REGION}" --network-acl-ids "${GA_ACL}"
+  assert_gone "route table ${GA_ROUTE_TABLE} (and its propagation) outlived the destroy" \
+    aws ec2 describe-route-tables --region "${REGION}" --route-table-ids "${GA_ROUTE_TABLE}"
+  assert_gone "VPC ${GA_VPC} outlived the destroy" \
+    aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${GA_VPC}"
+  assert_gone "hosted zone ${GA_ZONE} (and its record) outlived the destroy" \
+    aws route53 get-hosted-zone --id "${GA_ZONE}"
+  # EC2 keeps listing a deleted gateway for a while, in the state `deleted`.
+  state="$(aws ec2 describe-vpn-gateways --region "${REGION}" \
+    --filters "Name=vpn-gateway-id,Values=${GA_GATEWAY}" \
+    --query 'VpnGateways[0].State' --output text)" || return 1
+  if [[ "${state}" != deleted && "${state}" != None ]]; then
+    echo "FAIL: VPN gateway ${GA_GATEWAY} outlived the destroy (state: ${state})" >&2
+    exit 1
+  fi
+  echo "  ok: the children named by Fn::GetAtt and their parents are deleted"
 }
 
 run_one() {
@@ -452,6 +557,13 @@ run_one() {
     CFN_RULE_ID="$(cfn_physical_id "${stack}" AWS::Events::Rule)"
     CFN_POLICY_ID="$(cfn_physical_id "${stack}" AWS::ApplicationAutoScaling::ScalingPolicy)"
     CFN_CONSUMER_ID="$(cfn_physical_id "${stack}" AWS::Kinesis::StreamConsumer)"
+    CFN_REPO_IDS="$(aws cloudformation describe-stack-resources --stack-name "${stack}" --region "${REGION}" \
+      --query "StackResources[?ResourceType=='AWS::CodeCommit::Repository'].PhysicalResourceId" \
+      --output text | tr '\t' '\n' | sort)" || return 1
+  fi
+
+  if [[ "${stack}" == "${GET_ATT_STACK}" ]]; then
+    capture_get_att_ids "${stack}"
   fi
 
   log "[${stack}] cdkd import --migrate-from-cloudformation"
@@ -495,6 +607,10 @@ run_one() {
     assert_cfn_id_forms_migrated "${stack}"
   fi
 
+  if [[ "${stack}" == "${GET_ATT_STACK}" ]]; then
+    assert_get_att_children_migrated "${stack}"
+  fi
+
   log "[${stack}] cdkd destroy"
   AWS_REGION="${REGION}" ${CDKD} destroy "${stack}" --state-bucket "${STATE_BUCKET}" --force
 
@@ -505,6 +621,9 @@ run_one() {
   log "[${stack}] post-destroy assertions"
   assert_state_absent "${stack}"
   assert_state_history_survives "${stack}"
+  if [[ "${stack}" == "${GET_ATT_STACK}" ]]; then
+    assert_get_att_children_gone
+  fi
   if [[ "${stack}" == "CdkdMigrateSmall" ]]; then
     assert_cfn_id_forms_gone
     if ! docs_after_destroy="$(list_test_documents_settled no-new "${docs_after_deploy}")"; then
@@ -528,12 +647,14 @@ export PATH="${TEST_DIR}/node_modules/.bin:${PATH}"
 case "${WHICH}" in
   small) run_one CdkdMigrateSmall ;;
   large) run_one CdkdMigrateLarge ;;
-  both)
+  getatt) run_one "${GET_ATT_STACK}" ;;
+  all)
     run_one CdkdMigrateSmall
     run_one CdkdMigrateLarge
+    run_one "${GET_ATT_STACK}"
     ;;
   *)
-    echo "Usage: $0 [small|large|both]" >&2
+    echo "Usage: $0 [small|large|getatt|all]" >&2
     exit 2
     ;;
 esac

@@ -4,10 +4,14 @@ import {
   ListInstanceFleetsCommand,
   type InstanceFleet,
 } from '@aws-sdk/client-emr';
-import { RESOURCE_NOT_FOUND, type ResourceNotFound } from '../../../types/resource.js';
+import {
+  RESOURCE_NOT_FOUND,
+  type ResourceImportInput,
+  type ResourceImportResult,
+  type ResourceNotFound,
+} from '../../../types/resource.js';
 import { fleetSubSpecsOf } from '../emr-cluster/readback.js';
-
-const CLUSTER_ID = /^j-[A-Z0-9]+$/;
+import { CLUSTER_ID, importClusterPart } from '../emr-cluster/import-part.js';
 
 /** `InvalidRequestException` is drift-unknown, not gone: EMR uses it for more than an unknown id. */
 export async function readCurrentState(
@@ -54,4 +58,17 @@ export async function readCurrentState(
     out['ResizeSpecifications'] = sub['ResizeSpecifications'];
   }
   return out;
+}
+
+export async function importImpl(
+  this: EMRInstanceFleetConfigProvider,
+  input: ResourceImportInput
+): Promise<ResourceImportResult | null> {
+  return importClusterPart(input, {
+    noun: 'fleet',
+    clusterProperty: 'ClusterId',
+    roleProperty: 'InstanceFleetType',
+    idAttribute: 'InstanceFleetId',
+    read: (id) => this.readCurrentState(id, input.logicalId, input.resourceType, input.properties),
+  });
 }

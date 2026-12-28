@@ -1,4 +1,5 @@
 import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
+import { conditionsReadingOnly } from '../../../utils/condition-reads.js';
 import { migrationNoEchoSources, readsMigrationNoEchoSource } from './deployed-properties.js';
 import type { CloudFormationTemplate } from '../../../types/resource.js';
 
@@ -13,48 +14,25 @@ export function recordImportConditionVerdicts(
   conditionVerdicts.set(stackState, conditions);
 }
 
-/**
- * Drop conditions reading parameters, AWS::StackName or AWS::StackId: the deploy may decide them
- * differently from the import.
- */
+/** The others can have another value at the deploy than at the import. */
+const FIXED_PSEUDO_PARAMETERS: ReadonlySet<string> = new Set([
+  'AWS::AccountId',
+  'AWS::NoValue',
+  'AWS::Partition',
+  'AWS::Region',
+  'AWS::URLSuffix',
+]);
+
+/** Drop conditions that can read anything else: the deploy may decide them differently. */
 export function verdictsIndependentOfParameters(
   template: CloudFormationTemplate,
   verdicts: Readonly<Record<string, boolean>> | undefined
 ): Record<string, boolean> | undefined {
   if (verdicts === undefined) return undefined;
-  const parameters = new Set([
-    ...Object.keys(ownObject(template, 'Parameters') ?? {}),
-    'AWS::StackName',
-    'AWS::StackId',
-  ]);
-  const definitions = ownObject(template, 'Conditions') ?? {};
-  const known = new Map<string, boolean>();
-  const readsParameter = (name: string, visiting: Set<string>): boolean => {
-    const cached = known.get(name);
-    if (cached !== undefined) return cached;
-    if (visiting.has(name)) return false;
-    visiting.add(name);
-    const walk = (node: unknown, depth: number): boolean => {
-      if (depth > 256) return true;
-      if (node === null || typeof node !== 'object') return false;
-      if (Array.isArray(node)) return node.some((item) => walk(item, depth + 1));
-      const record = node as Record<string, unknown>;
-      const ref = record['Ref'];
-      if (typeof ref === 'string' && parameters.has(ref)) return true;
-      const condition = record['Condition'];
-      if (typeof condition === 'string' && readsParameter(condition, visiting)) return true;
-      return Object.values(record).some((value) => walk(value, depth + 1));
-    };
-    const reads = walk(Object.hasOwn(definitions, name) ? definitions[name] : undefined, 0);
-    visiting.delete(name);
-    known.set(name, reads);
-    return reads;
-  };
-  const kept: Record<string, boolean> = {};
-  for (const [name, verdict] of Object.entries(verdicts)) {
-    if (!readsParameter(name, new Set())) kept[name] = verdict;
-  }
-  return kept;
+  const fixed = conditionsReadingOnly(ownObject(template, 'Conditions') ?? {}, (name) =>
+    FIXED_PSEUDO_PARAMETERS.has(name)
+  );
+  return Object.fromEntries(Object.entries(verdicts).filter(([name]) => fixed.has(name)));
 }
 
 export function importConditionVerdictsOf(
