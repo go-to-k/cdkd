@@ -149,6 +149,10 @@ function consumerTemplate(route: Route, decoy?: string): CloudFormationTemplate 
   } as CloudFormationTemplate;
 }
 
+/** A time may spell the digits of a secret by chance. */
+const withoutTimes = (key: string, value: unknown): unknown =>
+  key === 'lastModified' || key === 'timestamp' ? undefined : value;
+
 describe('an in-run recovered NoEcho export is masked by the read position (go-to-k/cdkd#9447)', () => {
   let provider: Record<string, ReturnType<typeof vi.fn>>;
   let stateBackend: Record<string, ReturnType<typeof vi.fn>>;
@@ -294,7 +298,7 @@ describe('an in-run recovered NoEcho export is masked by the read position (go-t
     expect(saved.resources['Joined']!.properties['Value']).toBe('***');
     expect(saved.resources['Whole']!.properties['Value']).toBe('***');
     expect(saved.outputs['Again']).toBe('***');
-    expect(JSON.stringify(saves)).not.toContain('97531');
+    expect(JSON.stringify(saves, withoutTimes)).not.toContain('97531');
     expect(logLines.filter((line) => line.includes('97531'))).toEqual([]);
   });
 
