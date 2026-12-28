@@ -669,6 +669,7 @@ rollback-skip-delete-first	2026-12-23T20:31:44Z	PASS	335	verify.sh	PR 8892 at 54
 rollback-split-inline-policy-failed-reader	2026-12-28T13:15:50Z	PASS	381	verify.sh	rc ok, orph clean, post-rebase #9589
 rollback-sqs-cooldown	2026-12-23T20:35:37Z	PASS	176	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-stacked-renames	2026-12-23T20:39:45Z	PASS	190	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
+rollback-stacked-updates	2026-12-28T16:34:01Z	PASS	256	verify.sh	PR for #9601 at 82ac8c33fc: rc ok, orph clean
 rollback-type-change-listed-reader	2026-12-28T13:15:50Z	PASS	190	verify.sh	rc ok, orph clean, post-rebase #9589
 rollback-type-change-same-id	2026-12-23T20:42:20Z	PASS	106	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 route53	2026-12-27T04:44:55Z	PASS	1236	verify.sh	PR 9453 at 3d977038a

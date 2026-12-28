@@ -1,3 +1,5 @@
+import type { JournalPopper, JournalSegmentKey, RollbackEvidenceWriter } from './evidence-types.js';
+import { leftArguments, restoredByReplay } from './restored-records.js';
 import type { ResourceState, StackState } from '../../types/state.js';
 import {
   safeMoveKey,
@@ -469,6 +471,7 @@ type LoadedSegment = Pick<
   | 'recreatedCopies'
   | 'heldCopies'
   | 'leftCopies'
+  | 'ownRestoredRecords'
   | 'runId'
 >;
 
@@ -634,25 +637,6 @@ export function recreatedCopiesUnsavedLine(errorText: string): string {
   return safeMsg`Could not save to the rollback journal which copies this rollback re-created: ${asIsMessage(errorText)}. If the rollback stops before it finishes, a re-run cannot tell that it re-created them, and skips them with a warning.`;
 }
 
-export interface RollbackEvidenceWriter {
-  addRollbackJournalEvidence(
-    stackName: string,
-    region: string,
-    evidence: {
-      recreatedCopies?: Record<string, Record<string, string>>;
-      heldCopies?: HeldCopies;
-      leftCopies?: HeldCopies;
-    },
-    segment?: JournalSegmentKey
-  ): Promise<void>;
-}
-
-/** A journal segment by its timestamp, and its run where it has one. */
-export interface JournalSegmentKey {
-  timestamp: number;
-  runId?: string;
-}
-
 /**
  * Each driver's step save calls `save()` before its state save. `replaying` names the segment the
  * evidence goes on, by timestamp; given the segment itself (a journal driver's), it loads it too.
@@ -725,12 +709,19 @@ export function recreatedCopiesSaver(
       const leftCopies = takeLeftCopies(moves, segment, records);
       // An absent `leftCopies` says the segment never ran here: `{}` is written to say it did.
       const saved = segment.leftCopies;
-      if (saved !== undefined && sameHeldCopies(leftCopies, saved)) return true;
+      const restored = restoredByReplay(segment, records);
+      if (
+        saved !== undefined &&
+        sameHeldCopies(leftCopies, saved) &&
+        deepEqual(restored, segment.ownRestoredRecords ?? {})
+      ) {
+        return true;
+      }
       try {
         await backend.addRollbackJournalEvidence(
           stackName,
           region,
-          { leftCopies },
+          { leftCopies, ...(Object.keys(restored).length > 0 && { restored }) },
           segmentKey(segment)
         );
         return true;
@@ -746,20 +737,10 @@ export function recreatedCopiesSaver(
         region,
         movesRecord(moves),
         regeneratedSecretsSoFar(),
-        ...(Object.keys(left).length > 0 ? [left] : [])
+        ...leftArguments(left, restoredByReplay(segment, records))
       );
     },
   };
-}
-
-export interface JournalPopper {
-  popRollbackJournalSegment(
-    stack: string,
-    region: string,
-    moves?: Record<string, Record<string, string>>,
-    regeneratedSecrets?: Iterable<string>,
-    heldCopies?: HeldCopies
-  ): Promise<number>;
 }
 
 /** A self-link is no evidence, and the journal's parser refuses an unsafe key. */

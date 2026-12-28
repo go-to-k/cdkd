@@ -101,6 +101,8 @@ interface World {
   orphan?: string[];
   /** The operations of an older segment, replayed after `ops`. */
   older?: CompletedOperation[];
+  /** Ids an even newer deploy wrote, whose segment is gone. */
+  superseded?: string[];
 }
 const op = (logicalId: string, previousState: ResourceState, physicalId?: string) =>
   ({
@@ -401,7 +403,14 @@ const backendOf = (stackName: string, w: World) => ({
         stackName,
         region: REGION,
         segments: [
-          ...(w.older ? [segmentOf({ ...w, ops: w.older }, stackName.includes('~'))] : []),
+          ...(w.older
+            ? [
+                {
+                  ...segmentOf({ ...w, ops: w.older }, stackName.includes('~')),
+                  ...(w.superseded && { supersededLogicalIds: w.superseded }),
+                },
+              ]
+            : []),
           segmentOf(w, stackName.includes('~'), 1),
         ],
       }) as RollbackJournal,
@@ -708,8 +717,12 @@ describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () =
             });
             const reads = older === 'a refusal for a newer reader';
             w.resources['X'] = rec('x-1', { Tag: 'v2' });
-            w.resources['Z'] = rec('z-1', { Tag: 'v2' }, reads ? { dependencies: ['X'] } : {});
-            w.ops.push(op('Z', rec('z-1', { Tag: 'v1' }, reads ? { dependencies: ['X'] } : {})));
+            w.resources['Z'] = rec('z-1', { Tag: 'v2' });
+            w.ops.push(op('Z', rec('z-1', { Tag: 'v1' })));
+            if (reads) {
+              w.resources['R'] = rec('r-1', { Tag: 'v2' }, { dependencies: ['X'] });
+              w.superseded = ['R'];
+            }
             w.older =
               older === 'a revert of U itself'
                 ? [{ ...op('U', rec('u-1', { Tag: 'v0' })), properties: { Tag: 'v1' } }]

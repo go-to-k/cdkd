@@ -14326,6 +14326,7 @@
         "rollback-deferred-old-gone",
         "rollback-delete-first-failed-reader",
         "rollback-stacked-renames",
+        "rollback-stacked-updates",
         "secret-derived-immutable-names",
         "sns-event-source",
         "sns-inline-subscription",
@@ -14384,6 +14385,9 @@
           "literal"
         ],
         "rollback-stacked-renames": [
+          "l1"
+        ],
+        "rollback-stacked-updates": [
           "l1"
         ],
         "secret-derived-immutable-names": [
@@ -14494,6 +14498,7 @@
         "rollback-inplace-revert-order",
         "rollback-leftover-settings",
         "rollback-stacked-renames",
+        "rollback-stacked-updates",
         "s3-lifecycle",
         "scheduled-task",
         "schema-v10-to-v11-migration",
@@ -14762,6 +14767,9 @@
           "l1"
         ],
         "rollback-stacked-renames": [
+          "l1"
+        ],
+        "rollback-stacked-updates": [
           "l1"
         ],
         "s3-lifecycle": [
@@ -15082,6 +15090,7 @@
         "rollback-same-id-recreate",
         "rollback-sqs-cooldown",
         "rollback-stacked-renames",
+        "rollback-stacked-updates",
         "route53",
         "s3-analytics-inventory",
         "s3-event-notification",
@@ -15664,6 +15673,9 @@
           "l1"
         ],
         "rollback-stacked-renames": [
+          "l1"
+        ],
+        "rollback-stacked-updates": [
           "l1"
         ],
         "route53": [
