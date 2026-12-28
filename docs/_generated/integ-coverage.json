@@ -1975,6 +1975,7 @@
       "integs": [
         "cc-docdb-rotation",
         "cc-final-snapshot-handlers",
+        "db-cluster-major-upgrade",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -1989,6 +1990,10 @@
         ],
         "cc-final-snapshot-handlers": [
           "l1",
+          "literal"
+        ],
+        "db-cluster-major-upgrade": [
+          "l2",
           "literal"
         ],
         "docdb-fix-forward-orphan": [
@@ -2020,12 +2025,17 @@
     {
       "resourceType": "AWS::DocDB::DBInstance",
       "integs": [
+        "db-cluster-major-upgrade",
         "docdb-fix-forward-orphan",
         "docdb-neptune",
         "getatt-rds-docdb-attributes",
         "lambda-esm-documentdb"
       ],
       "signals": {
+        "db-cluster-major-upgrade": [
+          "l2",
+          "literal"
+        ],
         "docdb-fix-forward-orphan": [
           "l1"
         ],
@@ -2046,6 +2056,7 @@
       "integs": [
         "cc-docdb-rotation",
         "cc-final-snapshot-handlers",
+        "db-cluster-major-upgrade",
         "docdb-fix-forward-orphan",
         "docdb-global-cluster",
         "docdb-neptune",
@@ -2059,6 +2070,10 @@
         ],
         "cc-final-snapshot-handlers": [
           "l1",
+          "literal"
+        ],
+        "db-cluster-major-upgrade": [
+          "l2",
           "literal"
         ],
         "docdb-fix-forward-orphan": [
@@ -2572,6 +2587,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -2766,6 +2782,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -3149,6 +3168,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -3335,6 +3355,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -3770,6 +3793,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -3952,6 +3976,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -4319,6 +4346,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -4508,6 +4536,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -4878,6 +4909,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "cc-update-read-back-defaults",
         "codebuild-project",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diff-cross-stack-ssm",
@@ -5015,6 +5047,9 @@
         ],
         "codebuild-project": [
           "l1"
+        ],
+        "db-cluster-major-upgrade": [
+          "l2"
         ],
         "deletion-ordering-complex": [
           "l2"
@@ -5384,6 +5419,7 @@
         "codebuild-project",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "destroy-network-gaps",
@@ -5626,6 +5662,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -6114,6 +6153,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "diagnose-failed-deploy",
@@ -6293,6 +6333,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -6675,6 +6718,7 @@
         "codebuild-project",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "declared-default-in-place",
         "deletion-ordering-complex",
         "destroy-interrupt",
@@ -6952,6 +6996,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "declared-default-in-place": [
@@ -7533,6 +7580,7 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "create-only-resolved-move",
         "creation-policy-cfn-init",
+        "db-cluster-major-upgrade",
         "deletion-ordering-complex",
         "destroy-interrupt",
         "destroy-network-gaps",
@@ -7723,6 +7771,9 @@
           "l2"
         ],
         "creation-policy-cfn-init": [
+          "l2"
+        ],
+        "db-cluster-major-upgrade": [
           "l2"
         ],
         "deletion-ordering-complex": [
@@ -13075,6 +13126,7 @@
       "resourceType": "AWS::Neptune::DBCluster",
       "integs": [
         "cc-final-snapshot-handlers",
+        "db-cluster-major-upgrade",
         "docdb-neptune",
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
@@ -13082,6 +13134,10 @@
       ],
       "signals": {
         "cc-final-snapshot-handlers": [
+          "l1",
+          "literal"
+        ],
+        "db-cluster-major-upgrade": [
           "l1",
           "literal"
         ],
@@ -13104,11 +13160,16 @@
     {
       "resourceType": "AWS::Neptune::DBInstance",
       "integs": [
+        "db-cluster-major-upgrade",
         "docdb-neptune",
         "neptune-fix-forward-orphan",
         "neptune-restore"
       ],
       "signals": {
+        "db-cluster-major-upgrade": [
+          "l1",
+          "literal"
+        ],
         "docdb-neptune": [
           "l1"
         ],
@@ -13124,6 +13185,7 @@
       "resourceType": "AWS::Neptune::DBSubnetGroup",
       "integs": [
         "cc-final-snapshot-handlers",
+        "db-cluster-major-upgrade",
         "docdb-neptune",
         "neptune-cluster-port",
         "neptune-fix-forward-orphan",
@@ -13132,6 +13194,10 @@
       "signals": {
         "cc-final-snapshot-handlers": [
           "l1"
+        ],
+        "db-cluster-major-upgrade": [
+          "l1",
+          "literal"
         ],
         "docdb-neptune": [
           "l1"
@@ -14881,6 +14947,7 @@
         "cross-stack-replace-consumer-rollback",
         "cross-stack-secret-import",
         "data-pipeline",
+        "db-cluster-major-upgrade",
         "declared-default-in-place",
         "depends-on-flip",
         "deploy-first-force-quit",
@@ -15167,6 +15234,9 @@
         ],
         "data-pipeline": [
           "l2"
+        ],
+        "db-cluster-major-upgrade": [
+          "l1"
         ],
         "declared-default-in-place": [
           "l1"

@@ -6,6 +6,7 @@ import { ProvisioningError } from '../../../utils/error-handler.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import { definedAttributes, stringifyIfAssigned } from '../../attribute-map.js';
 import { safeMsg } from '../../../utils/display-safe.js';
+import { isMajorEngineChange } from '../db-transition.js';
 
 /** The dotted keys stay for existing records and readers; `Fn::GetAtt` uses the plain names. */
 export function clusterAttributes(
@@ -115,14 +116,9 @@ function cfnCapacity(value: unknown): number | undefined {
   return Number.isFinite(capacity) ? capacity : undefined;
 }
 
-export function isMajorEngineChange(previous: unknown, desired: unknown): boolean {
-  if (typeof previous !== 'string' || typeof desired !== 'string') return false;
-  const major = (version: string): string => version.split('.').slice(0, 2).join('.');
-  return major(previous) !== major(desired);
-}
-
 /** AWS answers an idle resource with `{}` or with an empty `PendingCloudwatchLogsExports` inside. */
 export { holdsPendingValue, isUnmovingDbStatus } from '../db-transition.js';
+export { isMajorEngineChange };
 
 export const SETTLE_MAX_WAIT_MS = 300_000;
 

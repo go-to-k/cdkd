@@ -1196,7 +1196,7 @@ if [ "${ENGINE_5639_RECORD}" != "sdk absent absent" ]; then
 fi
 echo "    OK: phase 2: dropping BacktrackWindow kept 7200 s, dropping EnableLocalWriteForwarding turned forwarding off (#5639)"
 
-# cdkd does not wait for an engine upgrade. RDS gives the writer the new parameter group only if
+# The deploy waited for the cluster's upgrade; its writer can settle later. RDS gives the writer the new parameter group only if
 # the modify call carried it.
 UPGRADE_2=""
 for _ in $(seq 1 120); do

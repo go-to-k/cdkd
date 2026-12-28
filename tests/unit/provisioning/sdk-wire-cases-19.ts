@@ -229,6 +229,7 @@ function armCluster(_physicalId: string, bag: Bag): void {
   let groups = (bag['VpcSecurityGroupIds'] as string[] | undefined) ?? [];
   let port = bag['Port'] as number | undefined;
   let logs = liveLogs(bag);
+  let version = bag['EngineVersion'] as string | undefined;
   let httpEndpoint = bag['EnableHttpEndpoint'] === true;
   let forwarding = bag['EnableLocalWriteForwarding'] === true;
   // go-to-k/cdkd#5639: a Multi-AZ DB cluster's class and storage, as the last
@@ -269,6 +270,7 @@ function armCluster(_physicalId: string, bag: Bag): void {
       if (sentGroups !== undefined) groups = sentGroups;
       const sentPort = input['Port'] as number | undefined;
       if (sentPort !== undefined) port = sentPort;
+      version = (input['EngineVersion'] as string | undefined) ?? version;
       logs = applyLogDelta(logs, input);
       const sentForwarding = input['EnableLocalWriteForwarding'] as boolean | undefined;
       if (sentForwarding !== undefined) forwarding = sentForwarding;
@@ -288,6 +290,7 @@ function armCluster(_physicalId: string, bag: Bag): void {
           DBSubnetGroup: SUBNET_GROUP,
           DBClusterMembers: [],
           ...(port !== undefined && { Port: port }),
+          ...(version !== undefined && { EngineVersion: version }),
           VpcSecurityGroups: groups.map((id) => ({ VpcSecurityGroupId: id, Status: 'active' })),
           EnabledCloudwatchLogsExports: logs,
           HttpEndpointEnabled: httpEndpoint,
