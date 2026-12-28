@@ -1034,6 +1034,15 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(asked({ ...record('r0', [], 'old'), properties: { TopicName: '{{resolve:ssm:/n}}', Other: 'r0' } })).toBe('runtime');
     // Only the type's name key counts, not another property that happens to end the id.
     expect(asked({ ...generated, physicalId: 'arn:topic:1', properties: { Version: '1' } })).toBe('runtime');
+    const typed = (type: string, properties: Record<string, unknown>) => {
+      const old: ResourceState = { ...record('r0', [], 'old'), resourceType: type, properties };
+      const R = { ...op('R', 'UPDATE', 'r', { previousState: old, wasReplaced: true }), resourceType: type } as CompletedOperation;
+      return holds([R], { R: { ...record('r'), resourceType: type }, Q: record('q') }, [listedRow('Q', record('q-old', ['R']))]).R;
+    };
+    // An id AWS mints is new even when the name key equals the old one.
+    expect(typed('AWS::EC2::SecurityGroup', { GroupName: 'r0' })).toBe('runtime');
+    // A name-class type with no name key carries nothing the plan can read.
+    expect(typed('AWS::EC2::NetworkAclEntry', { TopicName: 'r0' })).toBe('runtime');
     // A name the provider rewrites is derived again, so it counts as unknown.
     const role = (id: string, tag: string): ResourceState => ({ ...record(id, [], tag), resourceType: 'AWS::IAM::Role', properties: { RoleName: id } });
     const R = { ...op('R', 'UPDATE', 'r', { previousState: role('r0', 'old'), wasReplaced: true }), resourceType: 'AWS::IAM::Role' } as CompletedOperation;
