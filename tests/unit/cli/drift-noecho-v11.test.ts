@@ -164,6 +164,10 @@ interface DriftJson {
   notCompared: Array<{ logicalId: string; cause: string; referencesUnresolved: boolean }>;
 }
 
+/** A time may spell the digits of a secret by chance. */
+const withoutTimes = (key: string, value: unknown): unknown =>
+  key === 'lastModified' || key === 'timestamp' ? undefined : value;
+
 describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4043)', () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;
 
@@ -395,7 +399,7 @@ describe('cdkd drift — a NoEcho parameter position (schema v11, go-to-k/cdkd#4
     expect(update).toHaveBeenCalledTimes(1);
     // The re-recorded attributes equal the record (`***` kept), so nothing is
     // re-saved for them; any save that happens holds the mask, never 5432.
-    expect(JSON.stringify(mockSaveState.mock.calls)).not.toContain('5432');
+    expect(JSON.stringify(mockSaveState.mock.calls, withoutTimes)).not.toContain('5432');
     for (const call of mockSaveState.mock.calls) {
       expect((call[2] as StackState).resources['Token']!.attributes?.['Value']).toBe(SECRET_MASK);
     }
