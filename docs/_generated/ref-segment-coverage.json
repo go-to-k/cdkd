@@ -2,10 +2,10 @@
   "schemaVersion": 1,
   "summary": {
     "types": 368,
-    "mapped": 68,
+    "mapped": 69,
     "compound": 201,
     "no-ref": 41,
-    "not-a-segment": 7,
+    "not-a-segment": 6,
     "physical-id": 9,
     "cfn-generated": 7,
     "unverified": 35,
@@ -524,8 +524,8 @@
         "ScalingPlanVersion",
         "ScalingPlanName"
       ],
-      "status": "not-a-segment",
-      "detail": "docs Return values: Ref returns the scaling plan ARN"
+      "status": "mapped",
+      "detail": "REF_RETURNS_ARN_FROM_STATE"
     },
     {
       "resourceType": "AWS::Backup::RestoreTestingSelection",

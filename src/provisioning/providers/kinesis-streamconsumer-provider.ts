@@ -7,6 +7,7 @@ import {
   TagResourceCommand,
   UntagResourceCommand,
   ResourceNotFoundException,
+  type ConsumerDescription,
 } from '@aws-sdk/client-kinesis';
 import { halfTimeoutWaitCapMs, sdkWaitPolls } from '../resource-timeout-registry.js';
 import { getLogger } from '../../utils/logger.js';
@@ -31,6 +32,8 @@ import type {
   ResourceCreateResult,
   ResourceUpdateResult,
   UpdateContext,
+  ResourceImportInput,
+  ResourceImportResult,
   ResourceNotFound,
 } from '../../types/resource.js';
 import { RESOURCE_NOT_FOUND } from '../../types/resource.js';
@@ -334,14 +337,7 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
       );
       const desc = resp.ConsumerDescription;
       if (desc) {
-        attrs = {
-          ConsumerARN: desc.ConsumerARN,
-          ConsumerName: desc.ConsumerName,
-          ConsumerStatus: desc.ConsumerStatus,
-          ConsumerCreationTimestamp: desc.ConsumerCreationTimestamp?.toISOString() ?? undefined,
-          Id: desc.ConsumerARN,
-          StreamARN: desc.StreamARN,
-        };
+        attrs = consumerAttributes(desc);
       }
     } catch (err) {
       this.logger.debug(
@@ -493,6 +489,28 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
     return result;
   }
 
+  async import(input: ResourceImportInput): Promise<ResourceImportResult | null> {
+    const { ConsumerName: consumerName, StreamARN: streamArn } = input.properties;
+    const known = input.knownPhysicalId;
+    if (known === undefined && !(isNonEmptyString(consumerName) && isNonEmptyString(streamArn)))
+      return null;
+    try {
+      const resp = await this.getClient().send(
+        new DescribeStreamConsumerCommand(
+          known !== undefined
+            ? { ConsumerARN: known }
+            : { ConsumerName: consumerName as string, StreamARN: streamArn as string }
+        )
+      );
+      const desc = resp.ConsumerDescription;
+      if (!desc?.ConsumerARN || desc.ConsumerStatus === 'DELETING') return null;
+      return { physicalId: desc.ConsumerARN, attributes: consumerAttributes(desc) };
+    } catch (err) {
+      if (err instanceof ResourceNotFoundException) return null;
+      throw err;
+    }
+  }
+
   private async applyTagDiff(
     consumerArn: string,
     resourceType: string,
@@ -550,6 +568,21 @@ export class KinesisStreamConsumerProvider implements ResourceProvider {
       `Consumer ${consumerArn} did not reach ACTIVE status within ${maxAttempts} seconds`
     );
   }
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value !== '';
+}
+
+function consumerAttributes(desc: ConsumerDescription): Record<string, unknown> {
+  return {
+    ConsumerARN: desc.ConsumerARN,
+    ConsumerName: desc.ConsumerName,
+    ConsumerStatus: desc.ConsumerStatus,
+    ConsumerCreationTimestamp: desc.ConsumerCreationTimestamp?.toISOString() ?? undefined,
+    Id: desc.ConsumerARN,
+    StreamARN: desc.StreamARN,
+  };
 }
 
 function tagListToMap(tags: CfnTagEntry[]): Record<string, string> | undefined {

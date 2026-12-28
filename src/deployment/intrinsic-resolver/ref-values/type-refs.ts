@@ -158,6 +158,7 @@ export const REF_RETURNS_ARN_FROM_STATE = new Map<string, readonly string[]>([
   ['AWS::AppSync::GraphQLApi', ['Arn']],
   ['AWS::S3Vectors::VectorBucket', ['VectorBucketArn']],
   ['AWS::Batch::JobDefinition', ['JobDefinitionArn']],
+  ['AWS::AutoScalingPlans::ScalingPlan', ['ScalingPlanArn']],
 ]);
 
 /** Every entry must also be in REF_RETURNS_ARN_FROM_STATE. */
@@ -165,6 +166,7 @@ export const REF_ARN_ATTRIBUTE_HEALED: ReadonlyMap<string, string> = new Map([
   ['AWS::AppSync::GraphQLApi', 'Arn'],
   ['AWS::S3Vectors::VectorBucket', 'VectorBucketArn'],
   ['AWS::Batch::JobDefinition', 'JobDefinitionArn'],
+  ['AWS::AutoScalingPlans::ScalingPlan', 'ScalingPlanArn'],
 ]);
 
 /** A masked value counts as recorded, so the masked-read refusal handles it. */

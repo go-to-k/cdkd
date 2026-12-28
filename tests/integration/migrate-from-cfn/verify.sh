@@ -349,6 +349,54 @@ assert_appconfig_environment_migrated() {
   echo "  ok: cdkd drift lists ${env_lid} as clean"
 }
 
+cfn_physical_id() { # usage: cfn_physical_id <stack> <type>
+  aws cloudformation describe-stack-resources --stack-name "$1" --region "${REGION}" \
+    --query "StackResources[?ResourceType=='$2'].PhysicalResourceId | [0]" --output text
+}
+
+assert_cfn_id_forms_migrated() {
+  local stack="$1" state
+  log "[${stack}] resources whose CloudFormation id is not their lookup id"
+  state="$(AWS_REGION="${REGION}" ${CDKD} state show "${stack}" --state-bucket "${STATE_BUCKET}" --json)"
+  recorded_id() {
+    jq -r --arg t "$1" '[.state.resources[] | select(.resourceType == $t) | .physicalId] | join(",")' <<<"${state}"
+  }
+  RULE_ARN="$(recorded_id AWS::Events::Rule)"
+  POLICY_ID="$(recorded_id AWS::ApplicationAutoScaling::ScalingPolicy)"
+  CONSUMER_ARN="$(recorded_id AWS::Kinesis::StreamConsumer)"
+  MIGRATED_BUS="$(recorded_id AWS::Events::EventBus)"
+  if [[ "${CFN_RULE_ID}" != *"|"* || "${CFN_POLICY_ID}" != arn:* || "${CFN_CONSUMER_ID}" != arn:* ||
+    "${RULE_ARN}" != arn:*":rule/${CFN_RULE_ID/|//}" ||
+    "${POLICY_ID}" != "${CFN_POLICY_ID}|dynamodb:table:ReadCapacityUnits" ||
+    "${CONSUMER_ARN}" != "${CFN_CONSUMER_ID}" ]]; then
+    echo "ASSERTION FAILED: [${stack}] unexpected recorded ids: rule '${RULE_ARN}'," >&2
+    echo "  scaling policy '${POLICY_ID}', stream consumer '${CONSUMER_ARN}'" >&2
+    echo "  CloudFormation had: '${CFN_RULE_ID}', '${CFN_POLICY_ID}', '${CFN_CONSUMER_ID}'" >&2
+    exit 1
+  fi
+  aws events describe-rule --region "${REGION}" --name "${RULE_ARN##*/}" \
+    --event-bus-name "${MIGRATED_BUS##*/}" >/dev/null
+  aws kinesis describe-stream-consumer --region "${REGION}" --consumer-arn "${CONSUMER_ARN}" >/dev/null
+  echo "  ok: the rule, the scaling policy and the stream consumer are recorded"
+}
+
+assert_cfn_id_forms_gone() {
+  assert_gone "rule ${RULE_ARN} outlived the destroy" \
+    aws events describe-rule --region "${REGION}" --name "${RULE_ARN##*/}" \
+    --event-bus-name "${MIGRATED_BUS##*/}"
+  assert_gone "stream consumer ${CONSUMER_ARN} outlived the destroy" \
+    aws kinesis describe-stream-consumer --region "${REGION}" --consumer-arn "${CONSUMER_ARN}"
+  local left arn="${POLICY_ID%|*}"
+  left="$(aws application-autoscaling describe-scaling-policies --region "${REGION}" \
+    --service-namespace dynamodb \
+    --query "length(ScalingPolicies[?PolicyARN=='${arn}'])" --output json)"
+  if [[ "${left}" != 0 ]]; then
+    echo "FAIL: scaling policy ${arn} outlived the destroy (count: ${left})" >&2
+    exit 1
+  fi
+  echo "  ok: the rule, the scaling policy and the stream consumer are deleted"
+}
+
 run_one() {
   local stack="$1"
   preflight_clean "${stack}"
@@ -400,6 +448,12 @@ run_one() {
     echo "  CloudFormation PhysicalResourceId of the AppConfig Environment: ${appconfig_env_cfn_id}"
   fi
 
+  if [[ "${stack}" == "CdkdMigrateSmall" ]]; then
+    CFN_RULE_ID="$(cfn_physical_id "${stack}" AWS::Events::Rule)"
+    CFN_POLICY_ID="$(cfn_physical_id "${stack}" AWS::ApplicationAutoScaling::ScalingPolicy)"
+    CFN_CONSUMER_ID="$(cfn_physical_id "${stack}" AWS::Kinesis::StreamConsumer)"
+  fi
+
   log "[${stack}] cdkd import --migrate-from-cloudformation"
   AWS_REGION="${REGION}" ${CDKD} import "${stack}" --state-bucket "${STATE_BUCKET}" --migrate-from-cloudformation --yes
   if [[ "${stack}" == "CdkdMigrateSmall" ]]; then
@@ -438,6 +492,7 @@ run_one() {
 
   if [[ "${stack}" == "CdkdMigrateSmall" ]]; then
     assert_appconfig_environment_migrated "${stack}" "${appconfig_env_cfn_id}"
+    assert_cfn_id_forms_migrated "${stack}"
   fi
 
   log "[${stack}] cdkd destroy"
@@ -451,6 +506,7 @@ run_one() {
   assert_state_absent "${stack}"
   assert_state_history_survives "${stack}"
   if [[ "${stack}" == "CdkdMigrateSmall" ]]; then
+    assert_cfn_id_forms_gone
     if ! docs_after_destroy="$(list_test_documents_settled no-new "${docs_after_deploy}")"; then
       echo "ASSERTION FAILED: [${stack}] could not list SSM Documents after the destroy." >&2
       exit 1

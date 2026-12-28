@@ -4830,6 +4830,7 @@
     "--consistent-read",
     "--consumable-resource",
     "--consumable-resource-name",
+    "--consumer-arn",
     "--consumer-name",
     "--container-host",
     "--container-instances",

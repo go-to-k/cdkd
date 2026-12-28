@@ -411,13 +411,18 @@ export class EventBridgeRuleProvider implements ResourceProvider {
     const eventBusName = input.properties['EventBusName'] as string | undefined;
     if (input.knownPhysicalId) {
       try {
-        const ruleName = this.extractRuleNameFromArn(input.knownPhysicalId);
-        // Take the bus from an ARN override: the template property may still be an unresolved
-        // intrinsic.
-        const arnBusParam = this.busParamFromArn(input.knownPhysicalId);
+        // CloudFormation's id of a rule on a custom bus is `<bus>|<rule>`.
+        const [, idBus, idRule] = /^(.+)\|([^|:/]+)$/.exec(input.knownPhysicalId) ?? [];
+        const ruleName = idRule ?? this.extractRuleNameFromArn(input.knownPhysicalId);
+        // Take the bus from the id when it names one: the template property may still be an
+        // unresolved intrinsic.
+        const idBusParam =
+          idBus !== undefined
+            ? { EventBusName: idBus }
+            : this.busParamFromArn(input.knownPhysicalId);
         const busParam =
-          'EventBusName' in arnBusParam
-            ? arnBusParam
+          'EventBusName' in idBusParam
+            ? idBusParam
             : typeof eventBusName === 'string' && eventBusName
               ? { EventBusName: eventBusName }
               : {};

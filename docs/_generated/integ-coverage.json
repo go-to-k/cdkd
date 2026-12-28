@@ -2182,6 +2182,7 @@
         "local-invoke-aws-emulator-mixed-cfn",
         "local-invoke-from-cfn-stack",
         "local-run-task-from-state",
+        "migrate-from-cfn",
         "multi-resource",
         "multi-stack-deps",
         "orphan-replaced-resource",
@@ -2310,6 +2311,9 @@
           "l2"
         ],
         "local-run-task-from-state": [
+          "l2"
+        ],
+        "migrate-from-cfn": [
           "l2"
         ],
         "multi-resource": [
@@ -9080,6 +9084,7 @@
         "import-rule-event-bus",
         "local-aws-emulator",
         "logs-delivery",
+        "migrate-from-cfn",
         "recreate-renamed-logs-delivery",
         "resource-policy-fresh-principal",
         "sdk-ccapi-crossref"
@@ -9139,6 +9144,10 @@
         "logs-delivery": [
           "l2"
         ],
+        "migrate-from-cfn": [
+          "l2",
+          "literal"
+        ],
         "recreate-renamed-logs-delivery": [
           "l2"
         ],
@@ -9164,6 +9173,7 @@
         "getatt-asg-arn-rule-name",
         "iam-propagation-stress",
         "import-rule-event-bus",
+        "migrate-from-cfn",
         "nested-stack-secret",
         "partial-create-handback",
         "perf-cross-backend-check",
@@ -9212,6 +9222,10 @@
         ],
         "import-rule-event-bus": [
           "l1",
+          "literal"
+        ],
+        "migrate-from-cfn": [
+          "l2",
           "literal"
         ],
         "nested-stack-secret": [
@@ -11195,6 +11209,7 @@
         "kinesis-esm-filter",
         "kinesis-stream-mode-switch",
         "log-pipeline",
+        "migrate-from-cfn",
         "replacement-immutable-name",
         "rollback-command",
         "secret-derived-immutable-names",
@@ -11259,6 +11274,9 @@
         "log-pipeline": [
           "l2"
         ],
+        "migrate-from-cfn": [
+          "l2"
+        ],
         "replacement-immutable-name": [
           "l2",
           "literal"
@@ -11288,9 +11306,14 @@
     {
       "resourceType": "AWS::Kinesis::StreamConsumer",
       "integs": [
+        "migrate-from-cfn",
         "stream-delete-redeploy"
       ],
       "signals": {
+        "migrate-from-cfn": [
+          "l1",
+          "literal"
+        ],
         "stream-delete-redeploy": [
           "l1",
           "literal"

@@ -94,12 +94,42 @@ function primaryIdentifierFields(primary: unknown): readonly string[] | undefine
   return fields;
 }
 
+/**
+ * Identifier fields a template can leave out, read from what CloudFormation hands over instead.
+ * `properties` has its `Ref`s replaced with CloudFormation physical ids.
+ */
+const FIELDS_FROM_CLOUDFORMATION: ReadonlyMap<
+  string,
+  (physicalId: string, properties: Record<string, unknown>) => Record<string, string | undefined>
+> = new Map<
+  string,
+  (physicalId: string, properties: Record<string, unknown>) => Record<string, string | undefined>
+>([
+  [
+    'AWS::ApplicationAutoScaling::ScalingPolicy',
+    (_physicalId, { ScalingTargetId: target }) => ({
+      // `<resource id>|<scalable dimension>|<service namespace>`
+      ScalableDimension:
+        typeof target === 'string' ? /^[^|]+\|([^|]+)\|[^|]+$/.exec(target)?.[1] : undefined,
+    }),
+  ],
+  [
+    'AWS::AutoScalingPlans::ScalingPlan',
+    (physicalId) => {
+      const parts = /:scalingPlanName\/([^:/|]+):scalingPlanVersion\/(\d+)$/.exec(physicalId);
+      return { ScalingPlanName: parts?.[1], ScalingPlanVersion: parts?.[2] };
+    },
+  ],
+]);
+
 export interface CcImportIdentifierInput {
   resourceType: string;
   logicalId: string;
   physicalId: string;
   properties: Record<string, unknown>;
   fields: readonly string[] | undefined;
+  /** An id the user typed can name a resource of another Region or account. */
+  fromCloudFormation?: boolean | undefined;
 }
 
 export function toCloudControlIdentifier(input: CcImportIdentifierInput): string {
@@ -137,8 +167,11 @@ export function toCloudControlIdentifier(input: CcImportIdentifierInput): string
     );
   }
 
+  const handedOver = input.fromCloudFormation
+    ? FIELDS_FROM_CLOUDFORMATION.get(resourceType)?.(physicalId, properties)
+    : undefined;
   const values = fields.map((field) => {
-    const value = Object.hasOwn(properties, field) ? properties[field] : undefined;
+    const value = Object.hasOwn(properties, field) ? properties[field] : handedOver?.[field];
     if (typeof value === 'number' || typeof value === 'boolean') return String(value);
     return typeof value === 'string' && value.trim() !== '' ? value : undefined;
   });
