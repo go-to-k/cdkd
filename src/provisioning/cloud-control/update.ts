@@ -104,6 +104,8 @@ import { classicElbPoliciesHeld, confirmedUpdate } from './late-apply-settle.js'
 import { CLASSIC_ELB_RESOURCE_TYPE } from './elb-classic-policy-detach.js';
 import { awaitRefusalEdgeTarget } from '../deferred-refusal-edges.js';
 import { cfnIgnoredKeysOf, cfnIgnoredKeysWarning, withoutKeys } from './cfn-ignored-keys.js';
+import { sendWithoutMootRemovals } from '../cc-moot-removals.js';
+import { sendOneConfigurationAtATime } from './lone-configuration-resend.js';
 import { resendWhileSecretNameHeld, withDataSyncSecretMove } from './datasync-secret-move.js';
 import { ccKeptRemovalKeysToOmit } from '../cc-top-level-removals.js';
 import { dropUnsentReadds } from '../cc-kept-removal-revert.js';
@@ -384,8 +386,7 @@ export async function applyUpdateInIdLogScope(
         writeOnlyKeysSent(writeOnlyProperties, readable, cleanProperties, cleanPreviousProperties)
       );
       const previousWithoutWriteOnly = { ...cleanPreviousProperties };
-      // A write-only secret ref never compares equal, so the engine names those whose secret
-      // version is unchanged.
+      // A write-only secret ref never compares equal: the engine names those left unchanged.
       const unchangedSecret = context?.unchangedWriteOnlySecretProperties;
       for (const propertyName of writeOnlyProperties) {
         const previous = cleanPreviousProperties[propertyName];
@@ -719,56 +720,71 @@ export async function applyUpdateInIdLogScope(
           }
         }
         const rest = segment?.rest;
-        const event = await sendWithEmptyKeyRetry({
-          patch: rest?.patch ?? patch,
-          desired: cleanProperties,
-          resourceType,
-          desiredIsReadBack: context?.desiredFromAwsReadback === true,
-          retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
-          declaredMembers: context?.declaredMembers,
-          readLiveModel,
-          provenOmitted: context?.readModelOmittedKeys,
-          // Must stay innermost, so its one re-send precedes the retries above.
-          send: absentDeclaredKeyResender({
+        const sendOps = (ops: readonly JsonPatchOp[]) =>
+          sendWithEmptyKeyRetry({
+            patch: ops,
             desired: cleanProperties,
-            previous: cleanPreviousProperties,
-            writeOnly: resentWriteOnly,
-            schema: async () => {
-              const [createOnly, readOnly] = await Promise.all([
-                getCreateOnlyPropertyPaths(resourceType),
-                getReadOnlyPropertyPaths(resourceType),
-              ]);
-              return readOnly === undefined
-                ? undefined
-                : { createOnly, readOnly: readOnly.map((path) => path.split('.')) };
-            },
+            resourceType,
+            desiredIsReadBack: context?.desiredFromAwsReadback === true,
+            retryNamedUndeclaredMembers: context?.desiredFromAwsReadback !== true,
+            declaredMembers: context?.declaredMembers,
             readLiveModel,
-            onResend: (keys) => idLog.debug(absentDeclaredKeyResendLine(logicalId, keys)),
-            // The id log is created once per update() call, so a confirmation re-run shares the
-            // one re-send budget.
-            budget: absentKeyBudgetOf(idLog),
-            ...(context?.desiredFromAwsReadback === true ? {} : { resourceType }),
-            send: (ops) => {
-              if (!preSendTaken) [preSendTaken, preSendLive] = [true, live.peek?.()];
-              updateSent = true;
-              live.invalidate();
-              const submitRecorded = (patch: readonly JsonPatchOp[]) => {
-                stopInterruptedResend(idLog);
-                sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(patch));
-                return submit(patch);
-              };
-              return resendWhileSecretNameHeld(resourceType, ops, submitRecorded, {
-                owner: idLog,
-                logicalId,
-                sleep: (ms) => this.sleep(ms),
-                info: (message) => idLog.info(message),
-                warn: (message) => idLog.warn(message),
-                declaresKmsKey: cleanProperties['CmkSecretConfig'] !== undefined,
-              });
-            },
-          }),
-          ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog), idLog),
-        }).catch(async (error: unknown) => {
+            provenOmitted: context?.readModelOmittedKeys,
+            // Must stay innermost, so its one re-send precedes the retries above.
+            send: absentDeclaredKeyResender({
+              desired: cleanProperties,
+              previous: cleanPreviousProperties,
+              writeOnly: resentWriteOnly,
+              schema: async () => {
+                const [createOnly, readOnly] = await Promise.all([
+                  getCreateOnlyPropertyPaths(resourceType),
+                  getReadOnlyPropertyPaths(resourceType),
+                ]);
+                return readOnly === undefined
+                  ? undefined
+                  : { createOnly, readOnly: readOnly.map((path) => path.split('.')) };
+              },
+              readLiveModel,
+              onResend: (keys) => idLog.debug(absentDeclaredKeyResendLine(logicalId, keys)),
+              // One id log per update(), so a confirmation re-run shares the one re-send budget.
+              budget: absentKeyBudgetOf(idLog),
+              attempts: context,
+              ...(context?.desiredFromAwsReadback === true ? {} : { resourceType }),
+              send: (ops) => {
+                if (!preSendTaken) [preSendTaken, preSendLive] = [true, live.peek?.()];
+                updateSent = true;
+                live.invalidate();
+                const submitRecorded = (patch: readonly JsonPatchOp[]) => {
+                  stopInterruptedResend(idLog);
+                  sent.splice(0, sent.length, ...patchWrittenTopLevelKeys(patch));
+                  return submit(patch);
+                };
+                const submitHeld = (patch: readonly JsonPatchOp[]) =>
+                  resendWhileSecretNameHeld(resourceType, patch, submitRecorded, {
+                    owner: idLog,
+                    logicalId,
+                    sleep: (ms) => this.sleep(ms),
+                    info: (message) => idLog.info(message),
+                    warn: (message) => idLog.warn(message),
+                    declaresKmsKey: cleanProperties['CmkSecretConfig'] !== undefined,
+                  });
+                return sendOneConfigurationAtATime({
+                  ...{ resourceType, patch: ops, send: submitHeld, context, sentKeys: sent },
+                  desired: cleanProperties,
+                  previous: cleanPreviousProperties,
+                  debug: (line) => idLog.debug(`${logicalId}: ${line}`),
+                });
+              },
+            }),
+            ...retryDebugLogs(logicalId, idLog.debug.bind(idLog), idLog.warn.bind(idLog), idLog),
+          });
+        const event = await sendWithoutMootRemovals(
+          rest?.patch ?? patch,
+          sendOps,
+          readLiveModel,
+          () => void (sent.length = 0),
+          (line) => idLog.debug(`${logicalId}: ${line}`)
+        ).catch(async (error: unknown) => {
           segment = await applyRefusedUpdate(resourceType, error, stepInput);
           if (!segment) throw noteRefusal(idLog, explainRefusedUpdate(resourceType, error));
           if (segment.sent) idLog.debug(`${logicalId}: Cloud Control refused its own read model; updated through the service's API`); // prettier-ignore

@@ -3919,6 +3919,7 @@
         "ecs-cluster-capacity-settings",
         "ecs-gateway-role-propagation",
         "efs-lambda",
+        "eks-service-omissions",
         "elasticache-replicationgroup-getatt",
         "elasticache-snapshot-arns",
         "elasticsearch-domain-removal-replace",
