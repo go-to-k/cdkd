@@ -26,12 +26,7 @@ import type {
   CompletedOperation,
   FailedOperation,
 } from '../../../deployment/rollback-executor/types.js';
-import {
-  dropRowsAnUnknownIdMayHold,
-  idUnknown,
-  predictHolds,
-  type PlannedHold,
-} from './preview-holds.js';
+import { predictHolds, writesUnknownIds, type PlannedHold } from './preview-holds.js';
 import {
   planRollback,
   planFailedOps,
@@ -115,6 +110,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   const listedRows = rowsAtStart(ctx.listedCopies, planStateView);
   // Set once a row the run decides at run time is planned: older segments then show every delete.
   let undecided = false;
+  const wrote = { value: false };
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
     // A newer row decided at run time decides what this segment's ops meet: show their worst case.
@@ -195,7 +191,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           }
         }
         applyFailedPlanToPreview(failedPlan, planStateView, options.skipFinalSnapshot === true);
-        dropRowsAfterUnknownIds(failedPlan, listedRows);
+        if (writesUnknownIds(failedPlan)) wrote.value = true;
         failedPlanFails = failedPlan.some((item) =>
           plannedFailure(item, options.skipFinalSnapshot === true, item.op.attemptedProperties)
         );
@@ -229,6 +225,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       orphanLogicalIds,
       orphanedReaders,
       nested: false,
+      wrote,
     });
     if ([...held.values()].includes('runtime')) undecided = true;
     // Within the segment too: what follows a row decided at run time meets what it leaves.
@@ -377,6 +374,8 @@ function markPlannedLeft(
 
 /** The children whose plan met a row decided at run time. */
 const CHILD_UNDECIDED = new WeakSet<RevisionMoves>();
+/** By child, whether its revert has written yet (preview-holds.ts `wrote`). */
+const CHILD_WROTE = new WeakMap<RevisionMoves, { value: boolean }>();
 
 /** By child, the listed copies as its revert grows them across parent segments. */
 const CHILD_LISTED = new WeakMap<RevisionMoves, SupersededResourceRecord[]>();
@@ -389,20 +388,6 @@ function childListed(
   let listed = CHILD_LISTED.get(moves);
   if (listed === undefined) CHILD_LISTED.set(moves, (listed = rowsAtStart(rows, records)));
   return listed;
-}
-
-function dropRowsAfterUnknownIds(
-  plan: readonly FailedOpPlanItem[],
-  listed: SupersededResourceRecord[]
-): void {
-  const writes = plan.some(
-    (item) =>
-      (item.action === 'revert-failed-update' &&
-        idUnknown(item.op.resourceType, item.op.previousState)) ||
-      (item.action === 'recreate-failed-replaced-deleted' &&
-        idUnknown(item.op.previousState?.resourceType, item.op.previousState))
-  );
-  if (writes) dropRowsAnUnknownIdMayHold(listed);
 }
 
 function rowsAtStart(
@@ -528,10 +513,9 @@ export async function previewNestedChildRevert(
         );
       }
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
-      dropRowsAfterUnknownIds(
-        failedPlan,
-        childListed(childState.state.supersededResources, revisionMoves, childState.state.resources)
-      );
+      const childWrote = CHILD_WROTE.get(revisionMoves) ?? { value: false };
+      CHILD_WROTE.set(revisionMoves, childWrote);
+      if (writesUnknownIds(failedPlan)) childWrote.value = true;
       const childPlan = planRollback(
         childOps.replay.map((op) => withRevisionReaderProperties(op, revisionMoves)),
         view,
@@ -551,6 +535,7 @@ export async function previewNestedChildRevert(
         failedOps: segments[s]!.failedOperations ?? [],
         orphanLogicalIds: new Set(),
         nested: true,
+        wrote: childWrote,
       });
       if ([...held.values()].includes('runtime')) CHILD_UNDECIDED.add(revisionMoves);
       let itemTail = undecided;

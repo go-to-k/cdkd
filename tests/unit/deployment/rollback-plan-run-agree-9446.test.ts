@@ -15,7 +15,7 @@ import {
 } from '../../../src/deployment/rollback-executor.js';
 import type { RevisionMoves } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import { planRollback } from '../../../src/deployment/rollback-executor/plan.js';
-import { predictHolds } from '../../../src/cli/commands/rollback/preview-holds.js';
+import { predictHolds, writesUnknownIds } from '../../../src/cli/commands/rollback/preview-holds.js';
 import {
   dropHeldSuperseded,
   namesSameResource,
@@ -184,9 +184,9 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
   });
 
   it.each([
-    ['create-first', { oldDeletedBeforeCreate: false }],
-    ['re-adopting', { oldResourceRetained: true }],
-  ])('a %s reversal keeps its new copy listed, and the plan says so', async (_what, extra) => {
+    ['create-first', { oldDeletedBeforeCreate: false }, true],
+    ['re-adopting', { oldResourceRetained: true }, false],
+  ])('a %s reversal keeps its new copy listed, and the plan says so or leaves it to the run', async (_what, extra, recreates) => {
     const ops = [
       op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, ...extra }),
     ];
@@ -195,8 +195,10 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const shown = await plan(ops, state, listed);
     const deleted = await run(ops, state, listed);
     expect(deleted).not.toContain('r');
-    expect(shown).toMatch(/keep new listed for the next deploy/);
-    expect(planDeletes(shown, 'R')).toBe(false);
+    // The run asks again after a re-create, whose id may hold the reader; a re-adopt creates nothing.
+    expect(/decided at run time/.test(shown)).toBe(recreates);
+    expect(/keep new listed for the next deploy/.test(shown)).toBe(!recreates);
+    expect(planDeletes(shown, 'R')).toBe(recreates);
   });
 
   it("a listed reader a moved-id cleanup deletes is decided at run time: the plan shows the delete", async () => {
@@ -251,7 +253,9 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const shown = await plan([older, newer], state, listed);
     const deleted = await run([older, newer], state, listed);
     expect(deleted.includes('x')).toBe(!keptX);
-    expect(planDeletes(shown, 'X')).toBe(!keptX);
+    // Never hidden; a listing reversal is decided at run time, so the plan shows the worst case.
+    expect(planDeletes(shown, 'X')).toBe(true);
+    expect(/decided at run time/.test(shown)).toBe(keptX);
   });
 
   it('a row the run decides at run time never hides an older delete behind a refusal', async () => {
@@ -306,7 +310,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const older = [op('A', 'CREATE', 'a')];
     const state = { R: { ...record('r', ['A']), resourceType: B }, A: record('a') };
     const shown = await plan([older, newer], state, [listedRow('Q', record('q-old', ['R']))]);
-    expect(shown).toMatch(/keep new listed/);
+    expect(shown).toMatch(/decided at run time/);
     expect(planDeletes(shown, 'A')).toBe(true);
     expect(shown).toMatch(/decided at run time[^\n]*\bA\b/);
   });
@@ -330,16 +334,17 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
       stackName: 'S',
       orphanLogicalIds: new Set(),
     } as never);
-    // Blocked, the reversal goes create-first and keeps its new copy listed.
-    expect(info.join('\n')).toMatch(/keep new listed/);
+    // Blocked, the reversal goes create-first, which the run decides after its re-create.
+    expect(info.join('\n')).toMatch(/decided at run time/);
     expect(info.join('\n')).not.toMatch(/keep +R\b/);
   });
 
   it.each([
-    ['a held reversal keeps what its new copy reads, as a kept create does', { oldDeletedBeforeCreate: true }, {}, false],
-    ['a create-first reversal lists its new copy, which then keeps what it reads', {}, {}, false],
-    ['a re-adopt whose new copy is retained lists nothing, so what it reads goes', { oldResourceRetained: true }, { updateReplacePolicy: 'Retain' as const }, true],
-  ])('%s, in one segment', async (_what, extra, policy, deletesA) => {
+    ['a held reversal keeps what its new copy reads, as a kept create does', { oldDeletedBeforeCreate: true }, {}, false, false],
+    // Decided at run time: the plan shows the worst case.
+    ['a create-first reversal lists its new copy, which then keeps what it reads', {}, {}, false, true],
+    ['a re-adopt whose new copy is retained lists nothing, so what it reads goes', { oldResourceRetained: true }, { updateReplacePolicy: 'Retain' as const }, true, true],
+  ])('%s, in one segment', async (_what, extra, policy, deletesA, shownA) => {
     const ops = [
       op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, ...extra }),
       op('A', 'CREATE', 'a'),
@@ -349,7 +354,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const shown = await plan(ops, state, listed);
     const deleted = await run(ops, state, listed);
     expect(deleted.includes('a')).toBe(deletesA);
-    expect(planDeletes(shown, 'A')).toBe(deletesA);
+    expect(planDeletes(shown, 'A')).toBe(shownA);
   });
 
   it("an older op shows the delete it sends whichever way a row decided at run time goes", async () => {
@@ -871,7 +876,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(child).not.toMatch(/keep +R\b/);
   });
 
-  it("a reversal's re-create landing on a listed reader's id holds that reader, so both delete the new copy", async () => {
+  it("a reversal's re-create landing on a listed reader's id holds that reader: the run deletes the new copy, and the plan shows it", async () => {
     // R's old copy is named q-old, the id of Q's listed copy of another type: once re-created, R's
     // record holds that row (supersededHolderOf), and the run asks R's readers again.
     const R = op('R', 'UPDATE', 'r', { previousState: record('q-old', [], 'old'), wasReplaced: true });
@@ -881,10 +886,6 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const deleted = await run([R], state, listed);
     expect(deleted).toContain('r');
     expect(planDeletes(shown, 'R')).toBe(true);
-    // A known id elsewhere keeps the reader, in both.
-    const other = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true });
-    expect(await run([other], state, listed)).not.toContain('r');
-    expect(planDeletes(await plan([other], state, listed), 'R')).toBe(false);
   });
 
   it('a name resolving a dynamic reference may land on any listed id, so the plan keeps nothing after it', async () => {
@@ -958,59 +959,6 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(holds([user], view, [row]).U).toBe('runtime');
   });
 
-  it("a custom resource's revert drops listed rows of any type, since a record of its id holds any, but never a row held for credential readers", () => {
-    const X = { ...op('X', 'UPDATE', 'x', { previousState: { ...record('x', [], 'old'), resourceType: 'Custom::Q' } }), resourceType: 'Custom::Q' } as CompletedOperation;
-    const view = { R: record('r'), Q: record('q'), X: { ...record('x'), resourceType: 'Custom::Q' } };
-    const other = listedRow('Q', record('q-old', ['R']));
-    expect(holds([reversal('R')], view, [other]).R).toBe('held');
-    expect(holds([reversal('R'), X], view, [other]).R).toBe('reverse-replacement');
-    // A row held for credential readers keeps an IAM user's reversal for the run to decide.
-    const user = { ...reversal('U'), resourceType: 'AWS::IAM::User' } as CompletedOperation;
-    const credential = { ...listedRow('Q', { ...record('q-old'), resourceType: 'Custom::Q' }), heldForCredentialReaders: { readers: [] } } as never;
-    expect(holds([user, X], { ...view, U: { ...record('u'), resourceType: 'AWS::IAM::User' } }, [credential]).U).toBe('runtime');
-  });
-
-  it("a custom resource's reversal drops the rows of its old type whether it proceeds or is decided at run time", () => {
-    const old = { ...record('x0', [], 'old'), resourceType: 'Custom::Q' };
-    const view = { R: record('r'), Q: record('q'), X: record('x'), K: record('k') };
-    const row = listedRow('Q', { ...record('q-old', ['R']), resourceType: 'Custom::Q' });
-    const reader = listedRow('K', record('k-old', ['X']));
-    const cases = {
-      proceeds: op('X', 'UPDATE', 'x', { previousState: old, wasReplaced: true }),
-      keptListed: op('X', 'UPDATE', 'x', { previousState: old, wasReplaced: true }),
-      runtime: op('X', 'UPDATE', 'x', { previousState: old, wasReplaced: true, oldResourceMaySurvive: 'unconfirmed' }),
-    };
-    const seen = Object.fromEntries(
-      Object.entries(cases).map(([name, x]) => {
-        const out = holds([reversal('R'), x], view, name === 'keptListed' ? [row, reader] : [row]);
-        return [name, [out.X, out.R]];
-      })
-    );
-    expect(seen).toEqual({
-      proceeds: ['reverse-replacement', 'reverse-replacement'],
-      // Its own re-create may hold the reader, so the run asks again.
-      keptListed: ['runtime', 'reverse-replacement'],
-      runtime: ['runtime', 'reverse-replacement'],
-    });
-    // The run reads the old type from the journal's stamp first (classify.ts `resolveReplacementOldType`).
-    const stamped = { ...op('X', 'UPDATE', 'x', { previousState: { ...old, resourceType: undefined }, wasReplaced: true }), previousResourceType: 'Custom::Q' } as CompletedOperation;
-    expect(holds([reversal('R'), stamped], view, [row]).R).toBe('reverse-replacement');
-    // Without the custom resource's step the row holds R.
-    expect(holds([reversal('R')], view, [row]).R).toBe('held');
-  });
-
-  it("a reversal asked again after its re-create is decided at run time when a reader it then has is", () => {
-    // K's listed copy shares R's new id, so R's new record holds it until the re-create puts R's old
-    // record back; then K reads R, and a moved-id cleanup deletes K's copy during the run.
-    const R = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true });
-    const view = { R: record('r'), Q: record('q'), K: { ...record('k'), resourceType: 'Custom::K' } };
-    const listed = [listedRow('Q', record('q-old', ['R'])), listedRow('K', { ...record('r', ['R']), resourceType: 'Custom::K' })];
-    const cleanup = { ...op('K', 'UPDATE', 'k', { previousState: { ...record('r', [], 'old'), resourceType: 'Custom::K' }, wasReplaced: true, oldPhysicalIdLeftForCleanup: true }), resourceType: 'Custom::K' } as CompletedOperation;
-    expect(holds([R], view, listed, { journalOps: [R, cleanup] }).R).toBe('runtime');
-    // Without the cleanup the second ask keeps the copy listed.
-    expect(holds([R], view, listed, { journalOps: [R] }).R).toBe('kept-listed');
-  });
-
   it('a reversal re-creating a resource whose id AWS mints is decided at run time: its new id may hold a reader', () => {
     const td = (id: string, tag = 'new'): ResourceState => ({ ...record(id, [], tag), resourceType: 'AWS::ECS::TaskDefinition' });
     const R = { ...op('R', 'UPDATE', 'td:2', { previousState: td('td:1', 'old'), wasReplaced: true }), resourceType: 'AWS::ECS::TaskDefinition' } as CompletedOperation;
@@ -1018,45 +966,33 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     expect(holds([R], { R: td('td:2'), Q: record('q') }, listed).R).toBe('runtime');
   });
 
-  it('a re-created id is known only when the old record carries it; a generated name is generated again', () => {
-    const asked = (old: ResourceState) => {
-      const R = op('R', 'UPDATE', 'r', { previousState: old, wasReplaced: true });
-      return holds([R], { R: record('r'), Q: record('q') }, [listedRow('Q', record('q-old', ['R']))]).R;
-    };
-    const generated = { ...record('S-R-1a2b', [], 'old'), properties: { Tag: 'old' } };
-    expect(asked(generated)).toBe('runtime');
-    expect(asked({ ...record('r0', [], 'old'), physicalId: 'arn:topic:r0' })).toBe('kept-listed');
-    expect(asked({ ...record('r0', [], 'old'), physicalId: 'groups/r0' })).toBe('kept-listed');
-    expect(asked(record('r0', [], 'old'))).toBe('kept-listed');
-    // The name ends the id; inside it is another id.
-    expect(asked({ ...record('r0', [], 'old'), physicalId: 'arn:r0:other' })).toBe('runtime');
-    // A dynamic-reference name never carries the id, whatever another property holds.
-    expect(asked({ ...record('r0', [], 'old'), properties: { TopicName: '{{resolve:ssm:/n}}', Other: 'r0' } })).toBe('runtime');
-    // Only the type's name key counts, not another property that happens to end the id.
-    expect(asked({ ...generated, physicalId: 'arn:topic:1', properties: { Version: '1' } })).toBe('runtime');
-    const typed = (type: string, properties: Record<string, unknown>, id = 'r0') => {
-      const old: ResourceState = { ...record(id, [], 'old'), resourceType: type, properties };
-      const R = { ...op('R', 'UPDATE', 'r', { previousState: old, wasReplaced: true }), resourceType: type } as CompletedOperation;
-      return holds([R], { R: { ...record('r'), resourceType: type }, Q: record('q') }, [listedRow('Q', record('q-old', ['R']))]).R;
-    };
-    // An id AWS mints is new even when the name key equals the old one.
-    expect(typed('AWS::EC2::SecurityGroup', { GroupName: 'r0' })).toBe('runtime');
-    // The name carries the id, but its scope resolves a dynamic reference and may move it.
-    expect(typed('AWS::Events::Rule', { Name: 'r0', EventBusName: 'bus' }, 'arn:events:rule/bus/r0')).toBe('kept-listed');
-    expect(typed('AWS::Events::Rule', { Name: 'r0', EventBusName: '{{resolve:ssm:/bus}}' }, 'arn:events:rule/bus/r0')).toBe('runtime');
-    // Each scope must show in the id: an ECS service's short ARN leaves its cluster out, and the
-    // re-create answers the long one.
-    expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'default' }, 'arn:ecs:service/r0')).toBe('runtime');
-    expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'arn:ecs:cluster/default' }, 'arn:ecs:service/default/r0')).toBe('kept-listed');
-    expect(typed('AWS::ECS::Service', { ServiceName: 'r0' }, 'arn:ecs:service/default/r0')).toBe('runtime');
-    expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'def' }, 'arn:ecs:service/default/r0')).toBe('runtime');
-    expect(typed('AWS::ECS::Service', { ServiceName: 'r0', Cluster: 'cluster/' }, 'arn:ecs::service/r0')).toBe('runtime');
-    // A name-class type with no name key carries nothing the plan can read.
-    expect(typed('AWS::EC2::NetworkAclEntry', { TopicName: 'r0' })).toBe('runtime');
-    // A name the provider rewrites is derived again, so it counts as unknown.
-    const role = (id: string, tag: string): ResourceState => ({ ...record(id, [], tag), resourceType: 'AWS::IAM::Role', properties: { RoleName: id } });
-    const R = { ...op('R', 'UPDATE', 'r', { previousState: role('r0', 'old'), wasReplaced: true }), resourceType: 'AWS::IAM::Role' } as CompletedOperation;
-    expect(holds([R], { R: role('r', 'new'), Q: record('q') }, [listedRow('Q', record('q-old', ['R']))]).R).toBe('runtime');
+  it("from the run's first write, a listed reader is the run's to decide: its id may hold the reader", () => {
+    const listed = [listedRow('Q', record('q-old', ['R']))];
+    const view = { R: record('r'), Q: record('q'), X: record('x') };
+    // No write before: the held reversal is planned as held.
+    expect(holds([reversal('R')], view, listed).R).toBe('held');
+    // An in-place revert or a reversal before it writes.
+    const revertX = op('X', 'UPDATE', 'x', { previousState: record('x', [], 'old') });
+    expect(holds([reversal('R'), revertX], view, listed).R).toBe('runtime');
+    expect(holds([reversal('R'), reversal('X')], view, listed).R).toBe('runtime');
+    // A step held or refused writes nothing.
+    const heldX = reversal('X');
+    const xListed = [...listed, listedRow('P', record('p-old', ['X']))];
+    expect(holds([reversal('R'), heldX], { ...view, P: record('p') }, xListed)).toMatchObject({ X: 'held', R: 'held' });
+    // A failed-op pass or an earlier segment that wrote, through the shared box.
+    const plan = planRollback([reversal('R')], view, new Set());
+    const out = predictHolds({ plan, view, listed: [...listed], journalOps: [], failedOps: [], orphanLogicalIds: new Set(), nested: false, wrote: { value: true } });
+    expect(out.get(plan[0]!)).toBe('runtime');
+    const box = { value: false };
+    predictHolds({ plan: planRollback([revertX], view, new Set()), view, listed: [], journalOps: [], failedOps: [], orphanLogicalIds: new Set(), nested: false, wrote: box });
+    expect(box.value).toBe(true);
+  });
+
+  it('a failed-op pass writes when it reverts or re-creates', () => {
+    const item = (action: string) => ({ action }) as never;
+    expect(writesUnknownIds([item('revert-failed-update')])).toBe(true);
+    expect(writesUnknownIds([item('recreate-failed-replaced-deleted')])).toBe(true);
+    expect(writesUnknownIds([item('delete-failed-create'), item('skip-failed-noop')])).toBe(false);
   });
 
   it('an --orphan reader refuses the reversal of the copy it reads (a transient holder)', () => {

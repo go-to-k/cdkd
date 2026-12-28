@@ -136,8 +136,11 @@ In order, the command does the following:
 3. **Prints the plan.** The journal holds one segment for each failed deploy
    attempt. The plan has one block per segment, newest first. A resource a
    copy listed for the next deploy still uses shows as `keep`, the same
-   decision the rollback makes. Where the rollback decides that only when it
-   meets the resource (for example, it reads AWS first), the row says
+   decision the rollback makes, until the rollback first writes to AWS.
+
+   Some rows the rollback decides only when it meets the resource: it reads
+   AWS first, or a write answered an id the plan cannot know (a re-created
+   resource's new id may be a listed copy's). Such a row says
    `decided at run time` and shows the delete it sends if it does not keep it.
    Every op after it, in older segments and in the nested stacks they revert,
    is then shown as `decided at run time` with the most it may do (a delete,

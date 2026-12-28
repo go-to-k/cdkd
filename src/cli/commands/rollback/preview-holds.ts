@@ -13,7 +13,6 @@ import {
   isReplacementOp,
   movedIdLeftForCleanup,
   orphanedReaderRefs,
-  resolveReplacementOldType,
 } from '../../../deployment/rollback-executor/plan.js';
 import {
   heldBehind,
@@ -27,13 +26,9 @@ import {
 } from '../../../deployment/superseded-resources.js';
 import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
 import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
-import { SDK_PHYSICAL_ID_CLASSES } from '../../../deployment/physical-id-classes.js';
-import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
-import { nameKeyFor } from '../../../deployment/replacement-name-holder/holder-probe.js';
-import { SENT_NAME_REWRITTEN } from '../../../deployment/replacement-name-holder/name-keys.js';
 
 import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
-import type { RollbackPlanItem } from '../../../deployment/rollback-executor.js';
+import type { FailedOpPlanItem, RollbackPlanItem } from '../../../deployment/rollback-executor.js';
 
 /** Rows the run lists only once a live read proves the kept copy's identity. */
 const UNPROVEN_ROWS = new WeakSet<SupersededResourceRecord>();
@@ -64,6 +59,8 @@ export function predictHolds(args: {
   /** This run's `--orphan` readers across segments (`orphanReaders`). */
   orphanedReaders?: ReadonlyMap<string, ReadonlySet<string>>;
   nested: boolean;
+  /** Whether a write of this run came before (a failed-op pass, an earlier segment); set here. */
+  wrote?: { value: boolean };
 }): Map<RollbackPlanItem, PlannedHold> {
   const { plan, listed, orphanLogicalIds, nested } = args;
   // The records as the run leaves them step by step: a restore takes the old record back, a
@@ -77,25 +74,10 @@ export function predictHolds(args: {
     listed.splice(0, listed.length, ...supersededResourcesOf(host));
   };
   dropHeld();
-  // The run asks a reversal's readers again after its re-create, whose record may hold one
-  // (replay-reverse-replacement/finish.ts), and a split reversal's at its later delete step.
-  const askedAfterRecreate = (
-    op: CompletedOperation,
-    item: RollbackPlanItem,
-    current: ResourceState,
-    deletedFirst: boolean
-  ): PlannedHold | undefined => {
-    if (item.deletesNewLater === true) return 'runtime';
-    if (op.previousState === undefined || idUnknown(oldTypeOf(op), op.previousState)) {
-      return 'runtime';
-    }
-    // The step leaves this record in the view whatever the answer.
-    view[op.logicalId] = op.previousState;
-    const readers = readersOf(op);
-    if (readers === 'runtime') return 'runtime';
-    const verdict = reversalVerdict(readers, current, deletedFirst);
-    return verdict.kind === 'proceed' && !verdict.keptListed ? undefined : 'kept-listed';
-  };
+  // A write may answer an id no record shows (a re-create, a provider's own replacement inside an
+  // update, an id format AWS changed), and a record of that id holds a listed copy of any type
+  // (superseded-resources.ts `supersededHolderOf`): from the first one, listed readers are the run's.
+  const wrote = args.wrote ?? { value: false };
   const ops = plan.map((item) => item.op);
   const restored = restoredRecordsOf(ops);
   const blockers = deleteFirstBlockers(ops, args.failedOps);
@@ -113,6 +95,7 @@ export function predictHolds(args: {
   const readersOf = (op: CompletedOperation): NewCopyReaders | 'runtime' => {
     const listedReaders = listedCopyReaders(op.logicalId, listed, view, restored);
     const rows = listed.filter((row) => listedReaders.includes(row.logicalId));
+    if (wrote.value && rows.length > 0) return 'runtime';
     // A copy a moved-id cleanup deletes during the run reads the new copy only until then; one
     // a reversal keeps is listed only once AWS proves its identity.
     if (
@@ -177,7 +160,8 @@ export function predictHolds(args: {
           hold =
             verdict.kind === 'proceed'
               ? verdict.keptListed
-                ? askedAfterRecreate(op, item, current, order.deletedFirst)
+                ? // The run asks again after its re-create (replay-reverse-replacement/finish.ts).
+                  'runtime'
                 : undefined
               : verdict.kind;
         }
@@ -218,84 +202,18 @@ export function predictHolds(args: {
       else if (hold === 'in-use' || action.startsWith('refuse-'))
         unrestored.set(op.logicalId, 'failed');
     }
-    const writes = hold === undefined || hold === 'runtime';
-    if (
-      writes &&
-      ((action === 'revert' && idUnknown(op.resourceType, op.previousState)) ||
-        (action.startsWith('reverse-replacement') && idUnknown(oldTypeOf(op), op.previousState)))
-    ) {
-      dropRowsAnUnknownIdMayHold(listed);
-    }
+    if ((hold === undefined || hold === 'runtime') && WRITES.has(action)) wrote.value = true;
     dropHeld();
   }
   return out;
 }
 
-/** Types whose id a write derives from the recorded properties, so it is the old record's. */
-const PROPERTY_DERIVED_IDS: ReadonlySet<string> = new Set(
-  SDK_PHYSICAL_ID_CLASSES.filter(
-    ([, idClass]) => idClass === 'name' || idClass === 'composite'
-  ).map(([type]) => type)
-);
+const WRITES: ReadonlySet<RollbackPlanItem['action']> = new Set(['revert', 'reverse-replacement']);
 
-/**
- * A write whose id the plan cannot know: one AWS mints or cdkd generates (a name the record's name
- * key does not carry is generated again, under the run's stack and logical id), one a provider
- * rewrites, a custom resource's (any id), a type not classified, or a name or scope a dynamic
- * reference resolves. An in-place revert counts: some providers' `update()` replaces the resource
- * (IAM role, ACM certificate, EC2 route, ...).
- */
-export function idUnknown(type: string | undefined, record: ResourceState | undefined): boolean {
-  if (record === undefined || type === undefined || !PROPERTY_DERIVED_IDS.has(type)) return true;
-  if (Object.hasOwn(SENT_NAME_REWRITTEN, type)) return true;
-  if (valueMentionsDynamicReference(record.properties)) return true;
-  const key = nameKeyFor(type);
-  const id = record.physicalId;
-  if (key === undefined || typeof id !== 'string' || id === '') return true;
-  const read = (path: readonly string[]): unknown => {
-    let value: unknown = record.properties;
-    for (const step of path) {
-      value =
-        typeof value === 'object' && value !== null
-          ? (value as Record<string, unknown>)[step]
-          : undefined;
-    }
-    return value;
-  };
-  // A scope the id leaves out (an ECS service's short ARN) comes back in the id AWS returns now.
-  const segments = id.split(/[:/]/);
-  const scoped = (key.scope ?? []).every((path) => {
-    const value = read(path);
-    const tail = typeof value === 'string' ? value.split(/[:/]/).pop() : undefined;
-    return tail !== undefined && tail !== '' && segments.includes(tail);
-  });
-  return (
-    !scoped ||
-    !key.name.some((path) => {
-      const value = read(path);
-      return (
-        typeof value === 'string' &&
-        value !== '' &&
-        (id === value || id.endsWith(`:${value}`) || id.endsWith(`/${value}`))
-      );
-    })
+/** Whether a failed-op pass writes before the completed ops: a listed reader is then the run's. */
+export function writesUnknownIds(plan: readonly FailedOpPlanItem[]): boolean {
+  return plan.some(
+    (item) =>
+      item.action === 'revert-failed-update' || item.action === 'recreate-failed-replaced-deleted'
   );
-}
-
-/**
- * Such a write may land on a listed copy's id, and a record of that id holds the row
- * (superseded-resources.ts `supersededHolderOf`, any type): no row reads anything after, bar one
- * held for credential readers, which no record holds.
- */
-export function dropRowsAnUnknownIdMayHold(listed: SupersededResourceRecord[]): void {
-  listed.splice(
-    0,
-    listed.length,
-    ...listed.filter((row) => row.heldForCredentialReaders !== undefined)
-  );
-}
-
-function oldTypeOf(op: CompletedOperation): string | undefined {
-  const resolved = resolveReplacementOldType(op);
-  return resolved.ok ? resolved.oldType : undefined;
 }

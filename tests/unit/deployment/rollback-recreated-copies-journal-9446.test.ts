@@ -685,11 +685,10 @@ describe('what a planned segment leaves binds the older ones, as the run\'s pop 
     expect(await topLevel([older([op('R', 'CREATE', 'r0')]), newer([key])], { R: keyRecord }, listed)).toMatch(/reverse-replace R\b/);
     // A kept created resource holds no restore that depends on it: only a held reversal does.
     const createC = op('C', 'CREATE', 'c');
-    // D's id is its recorded name, so its revert lands on no listed copy (preview-holds.ts `idUnknown`).
-    const named = (state: ResourceState): ResourceState => ({ ...state, resourceType: 'AWS::SNS::Topic', properties: { ...state.properties, TopicName: state.physicalId } });
-    const dOnC = { ...op('D', 'UPDATE', 'd', { previousState: named(record('d', ['C'], 'old')) }), resourceType: 'AWS::SNS::Topic' } as CompletedOperation;
-    const keptC = await topLevel([newer([createC, dOnC])], { C: record('c'), D: named(record('d', ['C'])) }, [{ logicalId: 'Q', state: record('q-old', ['C']) }]);
-    expect(keptC).toMatch(/keep +C\b/);
+    const dOnC = op('D', 'UPDATE', 'd', { previousState: record('d', ['C'], 'old') });
+    const keptC = await topLevel([newer([createC, dOnC])], { C: record('c'), D: record('d', ['C']) }, [{ logicalId: 'Q', state: record('q-old', ['C']) }]);
+    // D's revert writes first, so C's listed reader is the run's to decide; D itself is not held.
+    expect(keptC).toMatch(/decided at run time/);
     expect(keptC).not.toMatch(/keep +D\b/);
     // Q's own revert in the same segment takes its old record back: no listed copy reads R.
     const qRevert = op('Q', 'UPDATE', 'q', { previousState: record('q-old', ['R'], 'old'), wasReplaced: true });

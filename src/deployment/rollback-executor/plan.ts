@@ -82,13 +82,7 @@ export function planRollback(
       : journaled.map((op) => withRecreatedId(op, stateResources, moves));
   const listed = new Set<CompletedOperation>();
   const ordered: CompletedOperation[] = [];
-  const steps = replaySteps(operations, stateResources, orphanLogicalIds, undefined, moves);
-  // A split reversal (replay-order.ts joins an unsplit one into one step) deletes its new copy at
-  // a later step, asking its readers again there.
-  const deletesNewLater = new Set(
-    steps.filter((step) => step.part === 'recreate').map((step) => step.op)
-  );
-  for (const step of steps) {
+  for (const step of replaySteps(operations, stateResources, orphanLogicalIds, undefined, moves)) {
     if (listed.has(step.op)) continue;
     listed.add(step.op);
     ordered.push(step.op);
@@ -117,7 +111,6 @@ export function planRollback(
           keyStaysForReaders: [...new Set(refusedReaders.get(op.logicalId))].sort(),
         }),
       }),
-      ...(deletesNewLater.has(op) && { deletesNewLater: true }),
       op,
       action,
       replacement: isReplacementOp(op),
