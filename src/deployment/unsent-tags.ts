@@ -37,9 +37,6 @@ const plain = (value: unknown): string =>
 const isSecret = (tag: Tag | undefined): boolean =>
   tag !== undefined && (mentionsMask(valueOf(tag)) || valueMentionsDynamicReference(valueOf(tag)));
 
-const masked = (tag: Tag): Tag =>
-  'entry' in tag ? { entry: { ...tag.entry, Value: SECRET_MASK } } : { value: SECRET_MASK };
-
 function tagsOf(bag: Readonly<Bag> | undefined, key: string): Map<string, Tag> | undefined {
   const value = bag !== undefined && hasOwnKey(bag, key) ? bag[key] : undefined;
   const names = isIntrinsic(value) ? undefined : tagMap(value);
@@ -157,26 +154,55 @@ function withUnsentTagsOfOne(baseline: Bag, args: OneListArgs): Bag {
   const lists = [declared, was, ...starts].map((tags) => [...tags!.values()]);
   const isBesideSecret = lists.some((tags) => tags.some(isSecret));
   // Beside a secret, an earlier text that nothing shows any more can be its value of before a rotation.
-  const kept = (then: Tag | undefined, now: Tag | undefined, own?: Tag): Tag | undefined =>
-    then && isBesideSecret && ![now, own].some((tag) => tag && sameTag(then, tag, false))
-      ? masked(then)
-      : then;
+  const isStale = (then: Tag | undefined, now: Tag | undefined, own?: Tag): boolean =>
+    then !== undefined &&
+    isBesideSecret &&
+    ![now, own].some((tag) => tag !== undefined && sameTag(then, tag, false));
   const wanted = new Map<string, Tag | undefined>();
   for (const name of new Set([...declared.keys(), ...live.keys(), ...was.keys()])) {
     if (isSent(name) || (isServiceManagedTagKey(name) && !declared.has(name))) continue;
     const [own, now, then] = [declared.get(name), live.get(name), was.get(name)];
     // An unresolved value could never equal what AWS holds.
     if (isSecret(own)) continue;
-    const isKnown = earlier !== undefined && !isSecret(then);
+    const isKnown = earlier !== undefined && !isSecret(then) && !isStale(then, now, own);
     if (own !== undefined) {
       const holdsOwn = now !== undefined && sameTag(own, now, false);
-      wanted.set(name, holdsOwn ? now : isKnown ? kept(then, now, own) : own);
+      wanted.set(name, holdsOwn ? now : isKnown ? then : own);
     } else if (isKnown && (now !== undefined || removed?.has(name) === false)) {
       // With no tag plan, one AWS lacks can be gone because the write replaced every tag.
-      wanted.set(name, kept(then, now));
+      wanted.set(name, then);
     }
   }
   return withTags(baseline, key, wanted, [read[key], earlier?.[key], args.after?.[key]], declared);
+}
+
+/**
+ * `earlier` with a mask at each undeclared tag of a map that a write of it changed, where a secret is
+ * beside it and AWS holds another text now: the earlier one can be a secret of before a rotation.
+ */
+export function withStaleTagsMasked(
+  earlier: Readonly<Bag>,
+  {
+    resourceType,
+    read,
+    before,
+    after,
+  }: Pick<UnsentTagsArgs, 'resourceType' | 'read' | 'before' | 'after'>
+): Bag {
+  let out: Bag = { ...earlier };
+  for (const key of changedTagKeys(resourceType, before, after)) {
+    if (!isTagListKey(key) || Array.isArray(earlier[key])) continue;
+    const [was, declared, live] = [earlier, after, read].map((bag) => tagsOf(bag, key));
+    if (!was || !declared || ![was, declared].some((tags) => [...tags.values()].some(isSecret))) {
+      continue;
+    }
+    const stale = [...was].filter(
+      ([name, then]) => !declared.has(name) && !sameTag(then, live?.get(name), false)
+    );
+    const masks = stale.map(([name]): [string, Tag] => [name, { value: SECRET_MASK }]);
+    out = withTags(out, key, new Map(masks), [earlier[key]]);
+  }
+  return out;
 }
 
 /**

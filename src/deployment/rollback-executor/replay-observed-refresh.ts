@@ -75,7 +75,12 @@ import { OWN_WRITE_REREAD_DELAYS_MS } from '../../provisioning/settle-after-own-
 import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
-import { changedTagKeys, withNewerUnsentTags, hasReadTags } from '../unsent-tags.js';
+import {
+  changedTagKeys,
+  hasReadTags,
+  withNewerUnsentTags,
+  withStaleTagsMasked,
+} from '../unsent-tags.js';
 import {
   createSecretMasker,
   recordNoEchoAttributeValues,
@@ -432,7 +437,17 @@ export async function withRefreshedObservedBaseline(
   const stamped = { ...afterPutBack(refreshed, putBack) };
   replaceUnheldBaselineSecrets(stamped, restored.properties, refresh.secrets, {
     isCreated: !inPlace,
-    ...(inPlace && { earlier: record }),
+    ...(inPlace && {
+      earlier: {
+        ...record,
+        observedProperties: withStaleTagsMasked(record.observedProperties ?? {}, {
+          resourceType: refresh.op.resourceType,
+          read: held,
+          before: revertedBags(refresh).filter((bag) => bag !== undefined),
+          after: record.properties,
+        }),
+      },
+    }),
   });
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);

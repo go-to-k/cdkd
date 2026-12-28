@@ -52,6 +52,8 @@ export class TagWorld extends UnsentSecretWorld {
   readonly plans: unknown[] = [];
   /** Whether the template has a secret in a tag. */
   hasSecret = true;
+  /** What that tag holds in its place. */
+  token = 'plain';
   /** Whether the template lists its tags the other way round. */
   isReversed = false;
   /** Whether AWS answers them in the opposite order. */
@@ -106,7 +108,7 @@ export class TagWorld extends UnsentSecretWorld {
   /** Without a color the template has no such tag. */
   template(color: string | undefined): unknown {
     const { type, key, hold } = this.shape;
-    const own = { ...(color !== undefined && { color }), team: 'core', token: this.hasSecret ? `a ${PW}` : 'plain' };
+    const own = { ...(color !== undefined && { color }), team: 'core', token: this.hasSecret ? `a ${PW}` : this.token };
     const tags = this.isReversed ? reversed(own) : own;
     return {
       Resources: {

@@ -1,4 +1,4 @@
-import { isTagListKey } from '../../../cli/commands/drift/revert-merge.js';
+import { isTagListKey } from '../../../utils/tag-list-key.js';
 import { type RecordedSecretValues, SECRET_MASK, resolvedPlaintextOf } from '../pairs.js';
 import { isPlainObject } from '../rules.js';
 import { mentionsMask, opensDynamicReferenceTo } from '../recorded-secrecy.js';

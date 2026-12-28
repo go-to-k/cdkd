@@ -223,6 +223,44 @@ describe.each(CELLS)('$shape, $order, $route, a tag $change, read before the rot
   });
 });
 
+describe('an accepted value beside a secret, or beside a text with a mask in it', () => {
+  const BESIDE = {
+    'a secret': {},
+    'a secret, rotated': { isRotated: true },
+    'a public text': { token: 'logs-***' },
+  };
+  const VPC = { ...SHAPES['a list']!, type: 'AWS::EC2::VPC' };
+  const ROWS = Object.entries({ ...SHAPES, 'the list of a VPC': VPC }).flatMap(([name, shape]) =>
+    Object.entries(BESIDE).flatMap(([beside, how]) =>
+      ['edited', 'removed'].flatMap((hand) =>
+        (Object.keys(ROUTES) as Route[]).map((route) => ({ name, shape, beside, how, hand, route }))
+      )
+    )
+  );
+
+  it.each(ROWS)('$name, beside $beside, $hand by hand, $route', async ({ shape, how, hand, route }) => {
+    const { isRotated, token }: { isRotated?: boolean; token?: string } = how;
+    const make = async (): Promise<TagWorld> => {
+      secret.pw = FIRST;
+      const world = Object.assign(new TagWorld(shape), { ...(token !== undefined && { token }) });
+      expect(await world.deploy(world.template('red'))).toBeUndefined();
+      world.edit((live) => void (live['team'] = 'accepted'));
+      // `--accept` takes no list with a secret in it; `state refresh-observed` stores one like this.
+      world.baseline[shape.key] = shape.hold({ ...world.stored, team: 'accepted' });
+      expect(await verdictOf(world, shape.key)).toBe('clean');
+      world.edit(HANDS[hand]!);
+      if (isRotated) secret.pw = SECOND;
+      await ROUTES[route](world, 'blue');
+      return world;
+    };
+    const world = await make();
+    expect(world.stored['team']).toBe('core');
+    expect(await verdictOf(world, shape.key)).toBe('drifted');
+    expect(hasNoSecret(world)).toBe(true);
+    expect(await isCleared(make, shape.key)).toBe(true);
+  });
+});
+
 /** `u` is no tag of the template: AWS, or someone, copied the secret into it. */
 describe.each(Object.keys(SHAPES))('%s: a stored tag that holds the secret of before the rotation', (shape) => {
   const { key } = SHAPES[shape]!;
@@ -247,11 +285,18 @@ describe.each(Object.keys(SHAPES))('%s: a stored tag that holds the secret of be
         const world = await holding(tag);
         world.edit(HAND_EDITS[hand]!(tag));
         const held = structuredClone(world.liveTags[tag]);
+        // A rollback sends no such property as the template has it, and masks what it cannot place.
+        const isMasked = route === 'a rollback' && tag === 'u' && held !== undefined;
         const color = route === 'a rollback' ? 'red' : 'blue';
         await ROUTES[route](world, 'blue');
-        const stored = { color, team: 'core', token: `a ${PW}`, [tag]: '***' };
+        // The template's value of a tag it has, else what AWS holds.
+        const stored = {
+          ...{ color, team: 'core', token: `a ${PW}` },
+          ...(tag !== 'team' && held !== undefined && { [tag]: isMasked ? '***' : held }),
+        };
         expect(world.stored).toEqual(stored);
-        expect(await verdictOf(world, key)).toBe(held === undefined ? 'drifted' : 'not compared');
+        const settled = isMasked ? 'not compared' : 'clean';
+        expect(await verdictOf(world, key)).toBe(tag === 'team' ? 'drifted' : settled);
         // What a deploy that fails journals is the record as it was, whatever that holds.
         if (route === 'a deploy') expect(world.journaled).toEqual([]);
 
@@ -260,15 +305,13 @@ describe.each(Object.keys(SHAPES))('%s: a stored tag that holds the secret of be
         await drift(world, '--revert', '--yes');
         const sent = JSON.stringify(world.plans);
         for (const text of ['***', FIRST]) expect(sent).not.toContain(text);
-        expect(world.liveTags[tag]).toEqual(held);
+        expect(world.liveTags[tag]).toEqual(tag === 'team' ? 'core' : held);
         expect(world.stored).toEqual(stored);
-
-        // The next change of a tag compares it with the template again.
+        // No revert sends a list of replicas with a mask in it, so the edited color stays.
+        const isHeldBack = isMasked && shape === 'the list of a replica';
+        expect(await verdictOf(world, key)).toBe(isHeldBack ? 'drifted' : settled);
         expect(await world.deploy(world.template('last'))).toBeUndefined();
-        expect(await verdictOf(world, key)).toBe(tag === 'team' ? 'drifted' : 'clean');
-        if (tag === 'team') await drift(world, '--revert', '--yes');
         expect(await verdictOf(world, key)).toBe('clean');
-        expect(world.liveTags['team']).toBe('core');
         expect(JSON.stringify(world.state)).not.toContain(FIRST);
       });
 
