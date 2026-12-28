@@ -40,7 +40,8 @@ export function withoutUnmeasuredMoves(
     const only =
       propertyChanges.length === 0 &&
       (change.attributeChanges?.length ?? 0) === 0 &&
-      change.nestedChildHeal !== true;
+      change.nestedChildHeal !== true &&
+      change.nestedStackTagsChanged !== true;
     out.set(logicalId, { ...change, propertyChanges, ...(only && { changeType: 'NO_CHANGE' }) });
   }
   return out;

@@ -250,6 +250,7 @@ describe('the reported stack (go-to-k/cdkd#9627)', () => {
     ['an unresolved list', [a('v1', 'u')], { Ref: 'P' }, true, true],
     ['the flag set', flag(false), flag(true), true, true],
     ['the flag cleared', flag(true), flag(false), false, false],
+    ['the flag cleared in another spelling', flag(true), flag('False'), false, false],
     ['the flag removed', flag(true), {}, false, false],
     [
       'the product description while the flag is set',
@@ -345,4 +346,28 @@ describe('the reported stack (go-to-k/cdkd#9627)', () => {
     );
     expect([...moves.get('Pr')]).toEqual([['pa-a|pa-b', 'pa-c|pa-d']]);
   });
+
+  it.each(['nestedChildHeal', 'nestedStackTagsChanged'] as const)(
+    'the settled plan keeps a row that runs for %s alone',
+    (flag) => {
+      const row: ResourceChange = {
+        logicalId: 'Child',
+        resourceType: 'AWS::CloudFormation::Stack',
+        changeType: 'UPDATE',
+        propertyChanges: [
+          {
+            path: 'Parameters',
+            oldValue: 'a',
+            newValue: 'b',
+            requiresReplacement: false,
+            unmeasuredMove: 'row',
+          },
+        ],
+      };
+      const typeWithout = (change: ResourceChange) =>
+        withoutUnmeasuredMoves(new Map([['Child', change]])).get('Child')?.changeType;
+      expect(typeWithout(row)).toBe('NO_CHANGE');
+      expect(typeWithout({ ...row, [flag]: true })).toBe('UPDATE');
+    }
+  );
 });

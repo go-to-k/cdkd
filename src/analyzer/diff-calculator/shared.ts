@@ -504,7 +504,7 @@ function artifactMembersMove(
 
 /** A removed or `false` flag keeps the ids; only a value known to be false proves it. */
 function turnedOn(_oldValue: unknown, newValue: unknown): boolean {
-  return !(newValue === undefined || newValue === null || String(newValue) === 'false');
+  return !(newValue === undefined || newValue === null || /^false$/i.test(String(newValue)));
 }
 
 /** Attributes any in-place update moves while a property holds a value the test accepts. */

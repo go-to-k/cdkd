@@ -135,6 +135,12 @@ export const SITES: Site[] = [
   },
   {
     role: 'flag-gate',
+    files: ['src/analyzer/diff-calculator/unmeasured-moves.ts'],
+    anchor: 'export function withoutUnmeasuredMoves(',
+    why: 'the export guard keeps a row that runs for its flags alone as an UPDATE',
+  },
+  {
+    role: 'flag-gate',
     files: ['src/cli/commands/diff-recursive/node-refusals.ts'],
     anchor: 'export function childRowRunsEngine(',
     why: "cdkd diff previews a child's refusals only where the deploy runs its engine",
