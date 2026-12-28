@@ -104,6 +104,7 @@ import {
   readCurrentState,
 } from './dynamodb-globaltable/read.js';
 import { unsettledInTransition } from './dynamodb-globaltable/unsettled-transition.js';
+import { canonicalizeReplicasForUnsettled } from './dynamodb-globaltable/replica-settled.js';
 import {
   readReplicaSubSpecs,
   readReplicaPolicies,
@@ -644,6 +645,15 @@ export class DynamoDBGlobalTableProvider implements ResourceProvider {
 
   unsettledInTransition(...args: Parameters<typeof unsettledInTransition>) {
     return unsettledInTransition.call(this, ...args);
+  }
+
+  canonicalizeUnsettledProperties(
+    resourceType: string,
+    properties: Record<string, unknown>
+  ): Record<string, unknown> {
+    return resourceType === 'AWS::DynamoDB::GlobalTable'
+      ? canonicalizeReplicasForUnsettled(properties)
+      : properties;
   }
 
   getDriftLateReadPaths(): string[] {

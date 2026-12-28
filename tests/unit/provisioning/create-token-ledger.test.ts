@@ -172,7 +172,7 @@ describe('reserveStackCreateToken', () => {
         noEchoDeleteValues: async () => undefined,
       });
       await queueMovedIdCleanup(
-        { onSuperseded: vi.fn() } as never,
+        { onSuperseded: vi.fn(), leftLiveReaders: [] } as never,
         { ctx: { logger: quiet } as never, result: { warnings: 0 }, mask: (t: string) => t, stateResources: {} },
         { logicalId: 'Fs' },
         { ...efs, updateReplacePolicy: 'Retain' },

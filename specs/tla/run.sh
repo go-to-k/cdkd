@@ -65,6 +65,9 @@ CI_CONFIGS="$CI_CONFIGS stale-update/S-9435"
 BUG_CONFIGS="$BUG_CONFIGS stale-update/S-9435-prefix:NoUntrackedCopy stale-update/S-9435-moved-prefix:NoUntrackedCopy stale-update/S-9435-evidence-prefix:RevertsOwnCopy stale-update/S-9435-props-prefix:RevertsOwnCopy stale-update/S-9435-held-prefix:RevertsOwnCopy stale-update/S-9435-restore-prefix:RevertsOwnCopy stale-update/S-9435-promote-prefix:RevertsOwnCopy stale-update/S-9435-stop-prefix:NoOlderAfterRefusal stale-update/S-9435-movedrevert-prefix:RevertsMovedCopy"
 CI_CONFIGS="$CI_CONFIGS kept-creates/K kept-creates/K-chain"
 BUG_CONFIGS="$BUG_CONFIGS kept-creates/K-prefix:NoDeleteReadByNewer kept-creates/K-chain-prefix:NoDeleteReadByNewer"
+# moved-id-cleanup/CdkdMovedIdCleanup.tla (#9470).
+CI_CONFIGS="$CI_CONFIGS moved-id-cleanup/M"
+BUG_CONFIGS="$BUG_CONFIGS moved-id-cleanup/M-prefix:NoReaderOnDeletedId moved-id-cleanup/M-left-prefix:NoReaderOnDeletedId moved-id-cleanup/M-seg-prefix:NoReaderOnDeletedId"
 BUG_CONFIGS="$BUG_CONFIGS create-settle/S-prefix:NoPropagationFailureSurfaced"
 BUG_CONFIGS="$BUG_CONFIGS delete-in-flight/A-prefix:OwnRetryJoins delete-in-flight/P-prefix:SnapshotBehindOk delete-in-flight/N-prefix:OwnRetryJoins delete-in-flight/N-message:WaitsOnADelete"
 CI_CONFIGS="$CI_CONFIGS esm-residue/E esm-residue/E-cc"
@@ -385,6 +388,7 @@ module_for() {
     deadline-retry) echo CdkdDeadlineRetry.tla ;;
     superseded-entries) echo CdkdSupersededEntries.tla ;;
     kept-creates) echo CdkdKeptCreates.tla ;;
+    moved-id-cleanup) echo CdkdMovedIdCleanup.tla ;;
     capture-baseline) echo CdkdCaptureBaseline.tla ;;
     create-over-leftover) echo CdkdCreateOverLeftover.tla ;;
     created-replay) echo CdkdCreatedReplay.tla ;;

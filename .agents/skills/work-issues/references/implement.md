@@ -89,8 +89,8 @@ done                                                               # RIGHT
   keyed on this instance's shape leaves the third open; a name or doc wording
   that decides coverage is a hand list, so its check fails on every NEW
   input until reviewed. The PR owes three things, named in its body, item 3
-  as a `Class-closure-test: <path>` line (CI-checked on a
-  `recurrence of #N`); only item 3 may move, to a same-run PR
+  as its own `Class-closure-test: <path>` line, never inside a numbered
+  item; only item 3 may move, to a same-run PR
   (`Class-closure-test: none — <that PR>`), never `next` reason (b) (#8215):
   1. **The mechanism changed**, so the class cannot occur: decide on the
      property that separates the cases (provenance, not value), not on a

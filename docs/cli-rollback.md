@@ -247,9 +247,9 @@ The plan says which of these will happen before you confirm.
 
 - **`Retain`.** cdkd notes the kept resource in the state record. A later
   deploy adopts it again only on a stack first deployed before generated names
-  carried a suffix; on any other stack it warns and creates a new resource
-  under a new name, and [`cdkd import`](import.md) adopts the kept one. The
-  plan labels it `orphan`.
+  carried a suffix; on any other stack it creates a new resource under a new
+  name beside it, and [`cdkd import`](import.md) adopts the kept one. The
+  plan labels it `orphan`, and the rollback prints its physical id.
 - **`Snapshot`.** `--skip-final-snapshot` deletes without the snapshot. How
   each type is snapshotted is the same as for a destroy; see
   [final snapshots](cli-destroy-guards.md#deletionpolicy-snapshot-final-snapshots-on-delete-skip-final-snapshot).

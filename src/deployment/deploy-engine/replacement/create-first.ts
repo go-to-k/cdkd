@@ -20,6 +20,7 @@ import {
 import { withCurrentResourceSecrets } from '../../resource-secrets-scope.js';
 import { withReplacementHolder } from '../../stack-records-scope.js';
 import { generatedReplacementHolderAdvice } from '../name-collision.js';
+import { getCurrentStackInstanceId } from '../../../provisioning/resource-name.js';
 import { isNameCollisionErrorFrom, markNonRetryable } from '../../retryable-errors.js';
 import {
   type RecordedSecretValues,
@@ -137,6 +138,17 @@ export async function createFirstThenDeleteOld(
         safeMsg`${maskName(logicalId)}: the create-first attempt collided: ${asIsMessage(createAwsMsg)}`
       );
     }
+    // With an instance id the next generation's name is newer than any old copy.
+    const ownCopyAdvice =
+      input.change?.generated === true && getCurrentStackInstanceId() !== undefined
+        ? undefined
+        : ownNameHolderAdvice(
+            deps.ownStateRecords?.(),
+            input.stackName,
+            logicalId,
+            resourceType,
+            input.resolvedProps
+          );
     // Non-retryable: the message quotes the collision text, which the recreate retry classifier
     // would retry.
     throw refusedBeforeApplyingUnlessReplayed(
@@ -150,19 +162,13 @@ export async function createFirstThenDeleteOld(
               `requested name: ${renderReplacementNameChange(input.change, input.createProps, input.oldResourceType)}. The old resource was not deleted` +
               (retainOld ? ` (UpdateReplacePolicy: Retain keeps the old resource in place)` : '') +
               `. ` +
-              (ownNameHolderAdvice(
-                deps.ownStateRecords?.(),
-                input.stackName,
-                logicalId,
-                resourceType,
-                input.resolvedProps
-              ) ??
+              (ownCopyAdvice ??
                 `Choose a name no other resource holds, or delete the resource holding it if it ` +
                   `is yours.`) +
               generatedReplacementHolderAdvice({
                 stackName: input.stackName,
                 logicalId,
-                change: input.change,
+                change: ownCopyAdvice === undefined ? input.change : undefined,
                 oldPhysicalId: currentResource.physicalId,
                 oldResourceType: currentResource.resourceType,
                 mask: maskName,
