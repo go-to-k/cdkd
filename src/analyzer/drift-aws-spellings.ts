@@ -165,8 +165,8 @@ export type TextSpelling =
   | 'scalar-text';
 
 /**
- * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a trailing
- * `*` covers the members of a map. `full-version` is a version sent by its leading numbers,
+ * Strings AWS stores in a normal form of its own. Add a row only from a measurement; a `*` covers
+ * the members of a map, or pairs the elements of a list by position. `full-version` is a version sent by its leading numbers,
  * `log-group-arn` one sent with its closing `:*`.
  */
 export const TEXT_SPELLING_PATHS: Readonly<
@@ -178,6 +178,9 @@ export const TEXT_SPELLING_PATHS: Readonly<
   'AWS::ElastiCache::CacheCluster': [
     { path: ['CacheSubnetGroupName'], as: 'lower-case' },
     { path: ['EngineVersion'], as: 'full-version' },
+  ],
+  'AWS::CodePipeline::Pipeline': [
+    { path: ['Stages', '*', 'Actions', '*', 'Configuration', '*'], as: 'scalar-text' },
   ],
   'AWS::ElastiCache::SubnetGroup': [{ path: ['CacheSubnetGroupName'], as: 'lower-case' }],
   'AWS::Neptune::DBClusterParameterGroup': [{ path: ['Parameters', '*'], as: 'scalar-text' }],
@@ -515,6 +518,11 @@ function alignText(
         ? spelledAs(baseline, aws, as)
         : as === 'scalar-text' && sameScalarText(baseline, aws);
     return same ? baseline : aws;
+  }
+  if (segment === '*' && Array.isArray(baseline) && Array.isArray(aws)) {
+    return aws.map((item: unknown, i) =>
+      i < baseline.length ? alignText(baseline[i], item, rest, as) : item
+    );
   }
   if (!isPlainObject(baseline) || !isPlainObject(aws)) return aws;
   let out = aws;
