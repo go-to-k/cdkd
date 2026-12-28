@@ -630,6 +630,7 @@
         "drift-sdk-unset-keys",
         "export",
         "export-common-shapes",
+        "import-migrate-cfn-drift",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -680,6 +681,9 @@
         "export-common-shapes": [
           "l2",
           "literal"
+        ],
+        "import-migrate-cfn-drift": [
+          "l1"
         ],
         "local-aws-emulator": [
           "l2",
@@ -905,6 +909,7 @@
         "drift-revert",
         "export",
         "export-common-shapes",
+        "import-migrate-cfn-drift",
         "local-aws-emulator",
         "local-invoke-stage",
         "local-start-api",
@@ -940,6 +945,10 @@
         ],
         "export-common-shapes": [
           "l2",
+          "literal"
+        ],
+        "import-migrate-cfn-drift": [
+          "l1",
           "literal"
         ],
         "local-aws-emulator": [
@@ -1732,6 +1741,7 @@
         "codebuild-webhook",
         "drift-no-snapshot-spellings",
         "force-delete-options",
+        "import-migrate-cfn-drift",
         "secrets-array-nested"
       ],
       "signals": {
@@ -1752,6 +1762,10 @@
           "l1"
         ],
         "force-delete-options": [
+          "l2",
+          "literal"
+        ],
+        "import-migrate-cfn-drift": [
           "l2",
           "literal"
         ],
@@ -1811,6 +1825,7 @@
         "drift-unread-properties",
         "export-common-shapes",
         "import-attribute-readback-final",
+        "import-migrate-cfn-drift",
         "local-start-alb-cognito-from-state",
         "local-start-api-user-pool-authorizer",
         "propagation-races-2",
@@ -1896,6 +1911,10 @@
         ],
         "import-attribute-readback-final": [
           "l1"
+        ],
+        "import-migrate-cfn-drift": [
+          "l2",
+          "literal"
         ],
         "local-start-alb-cognito-from-state": [
           "l2",
@@ -8560,6 +8579,7 @@
         "efs-replication",
         "efs-standalone",
         "import-attribute-readback-network",
+        "import-migrate-cfn-drift",
         "resource-policy-fresh-principal",
         "sdk-to-cc-autoroute",
         "stack-copy-create-tokens"
@@ -8597,6 +8617,10 @@
         ],
         "import-attribute-readback-network": [
           "l1"
+        ],
+        "import-migrate-cfn-drift": [
+          "l1",
+          "literal"
         ],
         "resource-policy-fresh-principal": [
           "l1"
@@ -17056,6 +17080,7 @@
     "AWS::DocDB::EventSubscription",
     "AWS::DocDB::GlobalCluster",
     "AWS::EC2::CapacityReservation",
+    "AWS::EC2::CustomerGateway",
     "AWS::EC2::DHCPOptions",
     "AWS::EC2::EIPAssociation",
     "AWS::EC2::EgressOnlyInternetGateway",
@@ -17080,6 +17105,7 @@
     "AWS::EC2::VPCDHCPOptionsAssociation",
     "AWS::EC2::VPCEndpointService",
     "AWS::EC2::VPCPeeringConnection",
+    "AWS::EC2::VPNConnection",
     "AWS::EC2::VPNGateway",
     "AWS::EC2::VerifiedAccessEndpoint",
     "AWS::EC2::VerifiedAccessGroup",
