@@ -2,6 +2,7 @@
  * Drifted top-level keys where AWS holds what the last deploy left (sent or removed) while the
  * baseline keeps the read taken before AWS applied it: reverting them would undo the deploy.
  */
+import { alignMapKeys } from '../../../analyzer/drift-map-keys.js';
 import type { PropertyDrift } from '../../../analyzer/drift-calculator.js';
 import type { ResourceProvider } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -132,11 +133,20 @@ export function sentUnshownDriftKeys(record: ResourceState, outcome: DriftedOutc
  * masked or secret-referencing value.
  */
 export async function deploySentKeys(
-  record: ResourceState,
+  recorded: ResourceState,
   outcome: DriftedOutcome,
   provider: ResourceProvider
 ): Promise<string[]> {
-  if (record.observedProperties === undefined) return [];
+  if (recorded.observedProperties === undefined) return [];
+  // `outcome` is addressed by the keys its read holds.
+  const record = {
+    ...recorded,
+    properties: alignMapKeys(
+      recorded.resourceType,
+      outcome.awsProperties,
+      recorded.properties ?? {}
+    ),
+  };
   const secretPaths = new Set<string>();
   collectDynamicReferencePaths(record.properties ?? {}, secretPaths);
   collectSecretMaskPaths(record.properties ?? {}, secretPaths);

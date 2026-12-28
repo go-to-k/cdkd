@@ -25,7 +25,7 @@ const { types: CREATE_ONLY } = JSON.parse(
   readFileSync(new URL('../../fixtures/cfn-registry-create-only-paths.json', import.meta.url), 'utf8')
 ) as { types: Record<string, string[][]> };
 
-/** The verdicts #8530, #9080 and #9334 moved out of the baseline. */
+/** Verdicts #8530, #9080, #9334 and #9537 moved out of the baseline. */
 const RECLASSIFIED = [
   'AWS::Lambda::EventSourceMapping',
   'AWS::AutoScaling::WarmPool',
@@ -50,6 +50,15 @@ const RECLASSIFIED = [
   'AWS::S3Files::FileSystemPolicy',
   'AWS::S3Outposts::BucketPolicy',
   'AWS::S3Vectors::VectorBucketPolicy',
+  'AWS::ElastiCache::ParameterGroup',
+  'AWS::Cognito::UserPoolClient',
+  'AWS::Bedrock::GuardrailVersion',
+  'AWS::Bedrock::PromptVersion',
+  'AWS::EC2::LaunchTemplate',
+  'AWS::Events::Connection',
+  'AWS::SSM::Document',
+  'AWS::IoT::RoleAlias',
+  'AWS::Glue::Classifier',
 ];
 
 /** Does the property-replacement guard refuse replacing `type` on `path`? */
@@ -107,6 +116,22 @@ describe('a reviewed stateless type is replaced without the flag (go-to-k/cdkd#8
 
   it('replaces an S3 access point whose Name changed (go-to-k/cdkd#9334)', () => {
     expect(refuses('AWS::S3::AccessPoint', 'Name')).toBe(false);
+  });
+
+  it.each([
+    ['AWS::ElastiCache::ParameterGroup', 'CacheParameterGroupFamily'],
+    ['AWS::Cognito::UserPoolClient', 'GenerateSecret'],
+    ['AWS::Bedrock::GuardrailVersion', 'Description'],
+  ])('replaces %s whose %s changed (go-to-k/cdkd#9537)', (type, path) => {
+    expect(refuses(type, path)).toBe(false);
+  });
+
+  it.each([
+    ['AWS::SES::ConfigurationSet', 'Name'],
+    ['AWS::Lambda::Version', 'FunctionName'],
+    ['AWS::WAFv2::IPSet', 'Name'],
+  ])('still refuses %s, whose delete can lose what the template lacks', (type, path) => {
+    expect(refuses(type, path)).toBe(true);
   });
 
   it('carries every reclassified type as a NOT_GUARDED verdict', () => {
