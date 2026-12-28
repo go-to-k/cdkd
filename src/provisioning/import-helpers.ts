@@ -61,17 +61,21 @@ export function isPlainImportJson(value: unknown): boolean {
   );
 }
 
+/** A property the import cannot resolve, as its error quotes it. */
+export function unknownValueShown(value: unknown): string {
+  return isPlainImportJson(value) ? JSON.stringify(value) : VALUE_NOT_SHOWN;
+}
+
 /** For a type AWS finds only through another resource, whose id the import does not know. */
 export function unknownParentError(
   input: ResourceImportInput,
   parent: { noun: string; property: string; shape: string }
 ): Error {
   const { noun, property, shape } = parent;
-  const value = input.properties[property];
   return new Error(
     `Cannot look up ${refusalTypeShown(input.resourceType)} ${logicalIdShown(input.logicalId)}: ` +
       `AWS finds it only through its ${noun}, and ${property} ` +
-      `${isPlainImportJson(value) ? JSON.stringify(value) : VALUE_NOT_SHOWN} is not known as ` +
+      `${unknownValueShown(input.properties[property])} is not known as ` +
       `${shape} during import. If the ${noun} is in this stack, import it in the same run ` +
       `(--resource ${commandHole('parentLogicalId')}=${commandHole('parentId')}). Otherwise write ` +
       `the literal value of ${property} in the template and import only this resource, without ` +

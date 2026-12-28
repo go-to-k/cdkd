@@ -19,12 +19,7 @@ import {
   packCompositeId,
 } from '../../composite-id.js';
 import { definedAttributes } from '../../attribute-map.js';
-import {
-  isPlainImportJson,
-  refusalTypeShown,
-  remedyLogicalId,
-  VALUE_NOT_SHOWN,
-} from '../../import-helpers.js';
+import { refusalTypeShown, remedyLogicalId, unknownValueShown } from '../../import-helpers.js';
 import { commandHole } from '../../../utils/pasteable-command.js';
 import type { ResourceImportInput, ResourceImportResult } from '../../../types/resource.js';
 import { describedInstanceAttributes } from './instance-support.js';
@@ -42,12 +37,11 @@ function declaredAclEntry(input: ResourceImportInput): {
   const deployed = input.cloudFormationDeployedProperties;
   const properties =
     input.knownPhysicalIdFromCloudFormation && deployed ? deployed : input.properties;
-  const unknown = (property: string, shape: string): Error => {
-    const value = properties[property];
+  const aclEntryFieldError = (property: string, shape: string): Error => {
     return new Error(
       `Cannot look up ${refusalTypeShown(input.resourceType)} ${logicalIdShown(input.logicalId)}: ` +
         `AWS finds it by its network ACL, rule number and direction, and ${property} ` +
-        `${isPlainImportJson(value) ? JSON.stringify(value) : VALUE_NOT_SHOWN} is not known as ` +
+        `${unknownValueShown(properties[property])} is not known as ` +
         `${shape} during import. Import only this resource, without ` +
         `--migrate-from-cloudformation: --resource ${remedyLogicalId(input.logicalId)}=` +
         `${commandHole('networkAclId|ruleNumber|egress')}.`
@@ -55,12 +49,13 @@ function declaredAclEntry(input: ResourceImportInput): {
   };
   const { NetworkAclId: networkAclId, RuleNumber: rule, Egress: egress } = properties;
   if (typeof networkAclId !== 'string' || !/^acl-[0-9a-f]+$/.test(networkAclId)) {
-    throw unknown('NetworkAclId', 'a network ACL id (acl-...)');
+    throw aclEntryFieldError('NetworkAclId', 'a network ACL id (acl-...)');
   }
   const ruleNumber = typeof rule === 'string' || typeof rule === 'number' ? Number(rule) : NaN;
-  if (rule === '' || !Number.isInteger(ruleNumber)) throw unknown('RuleNumber', 'a number');
+  if (rule === '' || !Number.isInteger(ruleNumber))
+    throw aclEntryFieldError('RuleNumber', 'a number');
   const direction = egress === undefined ? false : coerceCfnBoolean(egress);
-  if (typeof direction !== 'boolean') throw unknown('Egress', 'true or false');
+  if (typeof direction !== 'boolean') throw aclEntryFieldError('Egress', 'true or false');
   return { networkAclId, ruleNumber, egress: direction };
 }
 
