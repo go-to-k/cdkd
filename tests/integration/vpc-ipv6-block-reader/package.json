@@ -1,0 +1,20 @@
+{
+  "name": "cdkd-integ-vpc-ipv6-block-reader",
+  "version": "1.0.0",
+  "private": true,
+  "description": "cdkd integ: resources reading a VPC's IPv6 block wait for the VPCCidrBlock that supplies it",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc -w"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "aws-cdk": "^2.1112.0",
+    "typescript": "^5.0.0"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.278.0",
+    "constructs": "^10.0.0"
+  },
+  "type": "module"
+}

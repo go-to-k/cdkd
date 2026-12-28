@@ -1,5 +1,6 @@
 import { literalUsersOfAccessKey } from '../../analyzer/access-key-user-edge.js';
 import { DagBuilder } from '../../analyzer/dag-builder.js';
+import { movedAttrReaderEdges } from '../../analyzer/moved-attr-reader-edges.js';
 import { TemplateParser } from '../../analyzer/template-parser.js';
 import { findUnrewrittenAssetReferences } from '../../assets/asset-redirect.js';
 import {
@@ -54,35 +55,61 @@ export function extractAllDependencies(
   const resource = parser.getResource(template, logicalId);
   if (!resource) return undefined;
   const deps = parser.resourceDependencies(template, resource);
-  for (const userId of acceptedAccessKeyUsers(template, logicalId)) {
-    if (!deps.includes(userId)) deps.push(userId);
+  for (const id of acceptedImplicitDependencies(template, logicalId, parser)) {
+    if (!deps.includes(id)) deps.push(id);
   }
   return deps.length > 0 ? deps : undefined;
 }
 
-const keyUserGraphs = new WeakMap<
+const moversByReader = new WeakMap<CloudFormationTemplate, Map<string, string[]>>();
+
+function moversReadBy(
+  template: CloudFormationTemplate,
+  logicalId: string,
+  parser: TemplateParser
+): string[] {
+  let byReader = moversByReader.get(template);
+  if (byReader === undefined) {
+    byReader = new Map();
+    for (const { moverId, readerId } of movedAttrReaderEdges(template, parser)) {
+      byReader.set(readerId, [...(byReader.get(readerId) ?? []), moverId]);
+    }
+    moversByReader.set(template, byReader);
+  }
+  return byReader.get(logicalId) ?? [];
+}
+
+const implicitEdgeGraphs = new WeakMap<
   CloudFormationTemplate,
   ReturnType<DagBuilder['buildGraph']> | null
 >();
 
 /**
- * The literal-name users the creation DAG actually ordered the key after: an edge it skipped as a
- * cycle must never be recorded, or the delete graph closes that cycle. The graph takes every
- * optional reference, so an edge recorded here is one every deploy DAG accepts.
+ * An access key's literal-name users and a moved attribute's suppliers, as far as the creation DAG
+ * ordered the resource after them. An edge it skipped as a cycle must never be recorded, or the
+ * delete graph closes that cycle; the graph takes every optional reference, so an edge recorded
+ * here is one every deploy DAG accepts.
  */
-function acceptedAccessKeyUsers(template: CloudFormationTemplate, logicalId: string): string[] {
-  const literal = literalUsersOfAccessKey(template, logicalId);
-  if (literal.length === 0) return [];
-  let graph = keyUserGraphs.get(template);
+function acceptedImplicitDependencies(
+  template: CloudFormationTemplate,
+  logicalId: string,
+  parser: TemplateParser
+): string[] {
+  const wanted = [
+    ...literalUsersOfAccessKey(template, logicalId),
+    ...moversReadBy(template, logicalId, parser),
+  ];
+  if (wanted.length === 0) return [];
+  let graph = implicitEdgeGraphs.get(template);
   if (graph === undefined) {
     try {
       graph = new DagBuilder({ updatePolicyReferences: true, quiet: true }).buildGraph(template);
     } catch {
       graph = null;
     }
-    keyUserGraphs.set(template, graph);
+    implicitEdgeGraphs.set(template, graph);
   }
-  return graph === null ? [] : literal.filter((userId) => graph.hasEdge(userId, logicalId));
+  return graph === null ? [] : wanted.filter((id) => graph.hasEdge(id, logicalId));
 }
 
 /**
