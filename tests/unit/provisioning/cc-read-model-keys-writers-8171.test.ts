@@ -39,6 +39,8 @@ const DECISIONS: Readonly<Record<string, string>> = {
   'src/cli/commands/scrub/unpositioned.ts': 'masks values of the same bag; keys unchanged',
   'src/deployment/deploy-engine/noecho.ts': 'masks values of the same bag; keys unchanged',
   'src/deployment/secret-redaction/off-template-echo.ts': 'redacts the same bag; keys unchanged',
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts':
+    'hides an earlier secret in the same bag at persist (go-to-k/cdkd#9626); keys unchanged',
   'src/deployment/secret-redaction/redact-state/scrub-record.ts':
     'redacts the same bag at persist; keys unchanged',
   'src/deployment/sibling-redacted-baselines.ts':

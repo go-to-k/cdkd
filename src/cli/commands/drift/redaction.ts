@@ -330,6 +330,32 @@ export function partitionHiddenDefinitionChanges(
   };
 }
 
+/**
+ * After the causes that a list of the record explains: what is left is a mask that
+ * `replaceUnheldBaselineSecrets` placed where it was not certain.
+ */
+export function partitionPlacedMaskChanges(
+  changes: PropertyDrift[],
+  record: ResourceState,
+  baseline: Record<string, unknown>
+): { kept: PropertyDrift[]; paths: string[] } {
+  const properties = record.properties ?? {};
+  const placed = maskedLeafCoordinatesOf(record.observedProperties).filter((leaf) =>
+    valueMentionsDynamicReference(properties[String(leaf[0])])
+  );
+  // With a mask of the template at or below it, what the one of the baseline stands for is unclear.
+  const isUnclear = ({ path, keys }: PropertyDrift): boolean =>
+    holdsMaskLeaf(valueAtCoordinate(properties, keys ?? path.split('.')));
+  const { kept, paths } = partitionMarkedMaskChanges(
+    changes.filter((change) => !isUnclear(change)),
+    placed,
+    properties,
+    baseline,
+    true
+  );
+  return { kept: changes.filter((change) => isUnclear(change) || kept.includes(change)), paths };
+}
+
 /** Must run before redactDriftChanges, which would make the masked-equality test meaningless. */
 export function partitionUncertifiedBaselineChanges(
   changes: PropertyDrift[],

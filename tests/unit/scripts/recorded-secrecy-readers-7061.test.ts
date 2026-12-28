@@ -922,6 +922,10 @@ const INVERSE = 'skips what already IS the mask and masks the rest: a wider `mas
 // Provenance would CHANGE (not just widen) these verdicts, or no record is in hand; moving one
 // needs its own decision.
 const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>> = {
+  "src/deployment/secret-redaction/redact-state/unheld-secrets.ts#replaceUnheldBaselineSecrets#mentionsMask(valueAtCoordinate(observed, path))": {
+    count: 1,
+    why: "go-to-k/cdkd#9626: keeps a place in the list of masked ones only while it still holds a mask; it never unmasks or prints a value",
+  },
   "src/analyzer/moved-grants.ts#comparedWith#mentionsMask(recorded)": {
     count: 1,
     why: "go-to-k/cdkd#9340: a masked record cannot show whether a secret moved; the verdict never holds the value",
@@ -981,6 +985,14 @@ const READS_RECORD_TEXT: Readonly<Record<string, { count: number; why: string }>
   'src/deployment/secret-redaction/create-only-credential-copies.ts#walk#holdsMaskLeaf(attr)': {
     count: 1,
     why: 'go-to-k/cdkd#8832: collects a create-only credential still held in plaintext (a legacy record) as a needle to mask; an already-masked attribute is no needle',
+  },
+  'src/cli/commands/drift/redaction.ts#partitionPlacedMaskChanges#valueMentionsDynamicReference(properties[String(leaf[0])])': {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: only names why a masked position was not compared; both answers exit non-zero and no value is printed',
+  },
+  "src/cli/commands/drift/redaction.ts#isUnclear#holdsMaskLeaf(valueAtCoordinate(properties, keys ?? path.split('.')))": {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: a wrong yes only leaves the position reported as drift, with its value masked',
   },
   'src/cli/commands/drift/redaction.ts#withReadBackSpelling#valueMentionsDynamicReference(record.properties?.[key])': {
     count: 1,

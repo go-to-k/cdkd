@@ -187,7 +187,7 @@ describe('a tag accepted between a deploy and its rollback', () => {
 });
 
 describe('the tag that holds the secret itself', () => {
-  it('is left as read where only the baseline is masked', () => {
+  it('takes the template value where only the baseline is masked', () => {
     const read = { Tags: list({ color: 'blue', secret: 'hand' }) };
     const bag = (color: string, secret: string): Bag => ({ Tags: list({ color, secret }) });
     expect(
@@ -195,7 +195,7 @@ describe('the tag that holds the secret itself', () => {
         resourceType: TYPE, key: 'Tags', read, before: [bag('red', 'plain')], after: bag('blue', 'plain'),
         earlier: bag('red', '***'),
       })
-    ).toEqual(read);
+    ).toEqual(bag('blue', 'plain'));
   });
 
   it('a list masked as a whole says nothing about which tags were there', () => {
@@ -207,6 +207,16 @@ describe('the tag that holds the secret itself', () => {
         resourceType: TYPE, key: 'Tags', read, before: [bag('red')], after: bag('blue'), earlier: { Tags: masked },
       })
     ).toEqual(read);
+  });
+
+  it.each(['***', [{ Key: 'color', Value: 'red' }, '***']])('tags stored as %j are unknown, not absent', (Tags) => {
+    const read = { Tags: list({ color: 'blue', access: 'hand', owner: 'automation' }) };
+    const bag = (color: string): Bag => ({ Tags: list({ color, access: 'a' }) });
+    expect(
+      withUnsentTags(read, {
+        resourceType: TYPE, key: 'Tags', read, before: [bag('red')], after: bag('blue'), earlier: { Tags },
+      })
+    ).toEqual({ Tags: list({ color: 'blue', access: 'a', owner: 'automation' }) });
   });
 
   it.each([SECRET, '***'])('is left as read where the baseline holds %s', (stored) => {

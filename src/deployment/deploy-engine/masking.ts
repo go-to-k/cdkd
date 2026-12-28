@@ -77,6 +77,8 @@ export class SecretsRunState {
    */
   previousGenerationIds = new Set<string>();
   priorRecords = new Map<string, ResourceState>();
+  /** Ids whose resource this run made, so that its read holds this run's secrets. */
+  createdIds = new Set<string>();
 
   /**
    * Cannot be derived from `state.resources`: an orphan being recorded is not there, and its

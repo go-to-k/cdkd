@@ -451,6 +451,11 @@ export class EmulatorListenerRuleProvider implements ResourceProvider {
         wasReplaced: false,
         attributes: { RuleArn: physicalId, IsDefault: false },
         ...(effectiveProperties !== undefined && { effectiveProperties }),
+        leftOutProperties: [
+          ...(sendActions ? [] : ['Actions']),
+          ...(sendConditions ? [] : ['Conditions']),
+          ...(sendTransforms ? [] : ['Transforms']),
+        ],
       };
     } catch (error) {
       throw this.wrapCallError('update', context, error, logicalId, physicalId);

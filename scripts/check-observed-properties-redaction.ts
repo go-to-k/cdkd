@@ -31,6 +31,10 @@ export const CARRIERS: Readonly<Record<string, { arg: number; why: string }>> = 
     arg: 0,
     why: 'returns its first argument with some properties as the record holds them already, or with a masked list text in clear that `publicTextsMaskedIn` proved public: the template declares it in clear at that place, or each secret of the list stands elsewhere and no pass or record names the text; the critic cannot follow its rebuild through `Object.fromEntries`',
   },
+  withUnheldSecretsReplaced: {
+    arg: 0,
+    why: 'returns its first argument with some properties as the earlier record holds them already, or with references or masks in place of secrets',
+  },
   withDocumentsMasked: { arg: 0, why: 'masks the documents of its first argument, or spells a secret in one as the stored properties do' },
   maskReadbackAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },
   maskObservedAtCoordinates: { arg: 0, why: 'masks the NoEcho coordinates of its first argument' },

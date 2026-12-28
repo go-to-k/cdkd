@@ -14,7 +14,7 @@ import { markSameGenerationBag } from '../secret-redaction.js';
 import { withKeptSiblings } from '../outside-members.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
-import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
+import { keysReadDifferently, unsentKeys, withLeftOutKeys } from '../unsent-baseline.js';
 import type { TagSend } from '../../provisioning/tag-sends.js';
 import { changedTagKeys, hasReadTags, withUnsentTags } from '../unsent-tags.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
@@ -33,7 +33,8 @@ export async function installExpectedBaseline(
   settle?: SettleBaseline,
   keptInAws: readonly ResourceState[] = [],
   journaled?: JournaledBaseline,
-  tagSends?: readonly TagSend[]
+  tagSends?: readonly TagSend[],
+  leftOut?: readonly string[]
 ): Promise<void> {
   let provider: ResourceProvider | undefined;
   try {
@@ -119,7 +120,8 @@ export async function installExpectedBaseline(
       into.memberSeeded = (into.memberSeeded ?? []).filter((name) => name !== key);
     }
   };
-  const unsentNow = prior && unsentSince(prior);
+  const unsentNow =
+    prior && withLeftOutKeys(unsentSince(prior), leftOut, prior.properties, target.properties);
   let expected: ExpectedBaseline;
   if (journaled === undefined || prior?.observedProperties !== undefined) {
     expected = await install(read, prior, unsentNow, true);

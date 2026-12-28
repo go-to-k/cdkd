@@ -826,6 +826,7 @@ export async function replayFailedOperationsUnbound(
                     op: undoneOp,
                     sent: own && { from: current.properties, names: own.names },
                     tagSends,
+                    leftOut: revertFailedResult?.leftOutProperties,
                     desiredProps: reverted.template,
                     sentBeside: reverted.beside,
                     restored: prev,

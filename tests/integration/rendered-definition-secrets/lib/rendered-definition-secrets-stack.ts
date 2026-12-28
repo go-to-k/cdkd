@@ -44,6 +44,7 @@ export class RenderedDefinitionSecretsStack extends cdk.Stack {
       documentType: 'Command',
       documentFormat: 'YAML',
       content: {},
+      tags: [{ key: 'cdkd-integ-rds', value: process.env.CDKD_TEST_DOC_TAG ?? 'v1' }],
     });
     doc.addPropertyOverride(
       'Content',

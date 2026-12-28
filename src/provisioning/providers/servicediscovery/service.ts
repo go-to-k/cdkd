@@ -299,7 +299,7 @@ export async function updateService(
   if (!hasServiceChange && !hasAttrUpsert && !hasAttrRemove && !hasTagChange) {
     this.logger.debug(`No mutable diff for ServiceDiscovery Service ${logicalId}, skipping update`);
     await this.warnUnappliedDnsConfigMembers(logicalId, physicalId, properties, unapplied);
-    return { physicalId, wasReplaced: false };
+    return { physicalId, wasReplaced: false, leftOutProperties: SERVICE_CHANGE_KEYS };
   }
 
   let serviceChangeRefused = false;
@@ -422,7 +422,13 @@ export async function updateService(
         ),
       };
     }
-    return { physicalId, wasReplaced: false };
+    return {
+      physicalId,
+      wasReplaced: false,
+      ...(!hasServiceChange && {
+        leftOutProperties: SERVICE_CHANGE_KEYS,
+      }),
+    };
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;

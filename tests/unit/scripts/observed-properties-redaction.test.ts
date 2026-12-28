@@ -37,6 +37,7 @@ import { withDocumentsMasked } from '../../../src/deployment/secret-redaction/of
 import { placedLeaf } from '../../../src/deployment/secret-redaction/rendered-definition/places.js';
 import { redactAtProvenance } from '../../../src/deployment/secret-redaction/context.js';
 import { redactSecretsForState } from '../../../src/deployment/secret-redaction/redact-state.js';
+import { withUnheldSecretsReplaced } from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..', '..');
 
@@ -738,6 +739,11 @@ function withUnsentTags(baseline: any, args: any) { return { ...baseline, Tags: 
         ),
       withPropertiesReplaced: () =>
         withPropertiesReplaced({ Auth: PLAIN }, new Map([['Auth', EXPR]])),
+      withUnheldSecretsReplaced: () =>
+        withUnheldSecretsReplaced({ Auth: 'outside' }, { Auth: EXPR }, secrets(), {
+          // Poisoned by an older cdkd: never taken over.
+          earlier: { properties: { Auth: EXPR }, observedProperties: { Auth: PLAIN } },
+        }),
       withDocumentsMasked: () =>
         withDocumentsMasked(
           { Doc: { a: `x-${PLAIN}`, b: 1 } },

@@ -85,6 +85,7 @@ import {
   type PriorSecretRecord,
   type RecordedSecretValues,
 } from '../secret-redaction.js';
+import { replaceUnheldBaselineSecrets } from '../secret-redaction/redact-state/unheld-secrets.js';
 
 export interface ObservedBaselineRefresh {
   provider: ResourceProvider;
@@ -104,6 +105,8 @@ export interface ObservedBaselineRefresh {
     | undefined;
   /** The tag plans of the revert. */
   tagSends?: readonly TagSend[] | undefined;
+  /** What the revert says it left as AWS held it. */
+  leftOut?: readonly string[] | undefined;
   desiredProps: Record<string, unknown> | undefined;
   restored: ResourceState;
   stateResources: Record<string, ResourceState>;
@@ -393,6 +396,7 @@ export async function withRefreshedObservedBaseline(
     reverted: inPlace ? [...revertedBags(refresh), ...(prior?.later ?? [])] : [],
     sent: refresh.sent?.names,
     tagSends: refresh.tagSends,
+    leftOut: inPlace && prior === undefined ? refresh.leftOut : undefined,
     converged: unsettledPropertiesOf(forward),
     read: held,
     otherRoute: isOtherRoute(record, refresh, prior),
@@ -426,6 +430,10 @@ export async function withRefreshedObservedBaseline(
     forwardGenerationsOf(record, refresh)
   );
   const stamped = { ...afterPutBack(refreshed, putBack) };
+  replaceUnheldBaselineSecrets(stamped, restored.properties, refresh.secrets, {
+    isCreated: !inPlace,
+    ...(inPlace && { earlier: record }),
+  });
   stampCcUnsetKeysAtCapture(stamped, refresh.provider, refresh.routedTo);
   stampUndeclaredWrittenKeys(stamped, writtenKeys);
   settleUnreadKeysAtCapture(stamped, unreadKeys, inPlace ? record : undefined);

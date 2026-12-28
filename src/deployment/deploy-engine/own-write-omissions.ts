@@ -10,6 +10,7 @@ export interface OwnWriteSent {
   readonly previousOmitted?: readonly string[] | undefined;
   readonly inPlace?: true;
   readonly tagSends?: readonly TagSend[] | undefined;
+  readonly leftOut?: readonly string[] | undefined;
 }
 
 export function readModelOmittedKeys(
@@ -24,7 +25,11 @@ export function readModelOmittedKeys(
 }
 
 export function ownWriteSentOf(
-  result: { readonly sentTopLevelKeys?: readonly string[]; readonly wasReplaced?: boolean },
+  result: {
+    readonly sentTopLevelKeys?: readonly string[];
+    readonly leftOutProperties?: readonly string[];
+    readonly wasReplaced?: boolean;
+  },
   record?: Pick<ResourceState, 'ccReadModelOmittedKeys'>,
   tagSends?: readonly TagSend[]
 ): OwnWriteSent | undefined {
@@ -37,5 +42,6 @@ export function ownWriteSentOf(
     previousOmitted: record.ccReadModelOmittedKeys,
     inPlace: true,
     ...(tagSends !== undefined && { tagSends }),
+    leftOut: result.leftOutProperties,
   };
 }

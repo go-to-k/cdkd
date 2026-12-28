@@ -139,10 +139,13 @@ export function withUnsentTags(baseline: Bag, args: UnsentTagsArgs): Bag {
 }
 
 function withUnsentTagsOfOne(baseline: Bag, args: OneListArgs): Bag {
-  const { key, read, earlier } = args;
-  const [declared, live, was] = [args.after, read, earlier].map((bag) => tagsOf(bag, key));
+  const { key, read } = args;
+  const [declared, live, stored] = [args.after, read, args.earlier].map((bag) => tagsOf(bag, key));
+  // A list with a mask in it says neither which tags it had nor what they held.
+  const earlier = stored === undefined ? undefined : args.earlier;
+  const was = stored ?? new Map<string, Tag>();
   const starts = args.before.map((bag) => tagsOf(bag, key));
-  if (!declared || !live || !was || starts.includes(undefined)) return baseline;
+  if (!declared || !live || starts.includes(undefined)) return baseline;
   const isSent = (name: string): boolean => isSentFrom(starts, declared, name);
   // An answer without any tag that lacks one just sent does not show tags at all.
   if (!hasOwnKey(read, key) && [...declared.keys()].some(isSent)) return baseline;
@@ -151,12 +154,13 @@ function withUnsentTagsOfOne(baseline: Bag, args: OneListArgs): Bag {
   for (const name of new Set([...declared.keys(), ...live.keys(), ...was.keys()])) {
     if (isSent(name) || (isServiceManagedTagKey(name) && !declared.has(name))) continue;
     const [own, now, then] = [declared.get(name), live.get(name), was.get(name)];
-    // A masked or unresolved value could never equal what AWS holds.
-    if (isSecret(own) || isSecret(then)) continue;
+    // An unresolved value could never equal what AWS holds.
+    if (isSecret(own)) continue;
+    const isKnown = earlier !== undefined && !isSecret(then);
     if (own !== undefined) {
       const holdsOwn = now !== undefined && sameTag(own, now, false);
-      wanted.set(name, holdsOwn ? now : earlier === undefined ? own : then);
-    } else if (earlier !== undefined && (now !== undefined || removed?.has(name) === false)) {
+      wanted.set(name, holdsOwn ? now : isKnown ? then : own);
+    } else if (isKnown && (now !== undefined || removed?.has(name) === false)) {
       // With no tag plan, one AWS lacks can be gone because the write replaced every tag.
       wanted.set(name, then);
     }
