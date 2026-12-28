@@ -31,7 +31,10 @@ const plain = fc.oneof(
   fc.string({ maxLength: 12 })
 );
 const scalar = fc.oneof(plain, fc.integer({ min: -999, max: 999 }), fc.boolean(), fc.constant(null));
-const key = fc.constantFrom('A', 'Value', 'Ref', 'Fn::Join', 'Fn::Split', 'Fn::Equals', 'Fn::Sub');
+const key = fc.oneof(
+  fc.constantFrom('', '__proto__', 'Ref', 'Fn::Join', 'Fn::Split', 'Fn::Equals', 'Fn::Sub'),
+  fc.string({ maxLength: 12 })
+);
 const node = fc.letrec<{ node: unknown }>((tie) => ({
   node: fc.oneof(
     { maxDepth: 5, withCrossShrink: true },
@@ -57,9 +60,16 @@ describe('restoreTransientValues leaves what the expansion did not write', () =>
   it('returns a template without a transient value unchanged', () => {
     fc.assert(
       fc.property(fc.dictionary(section, node, { noNullPrototype: true }), (template) => {
-        expect(restoreTransientValues(template, NAME, VALUES)).toEqual(template);
+        const before = JSON.stringify(template);
+        expect(JSON.stringify(restoreTransientValues(template, NAME, VALUES))).toBe(before);
       }),
-      { numRuns: 1000 }
+      {
+        numRuns: 1000,
+        examples: [
+          [{ Outputs: { O: { Value: { 'Fn::Join': ['', ['a', { Ref: 'Q' }]] } } } }],
+          [JSON.parse('{"Resources":{"R":{"__proto__":{"a":""}}}}') as Record<string, unknown>],
+        ],
+      }
     );
   });
 

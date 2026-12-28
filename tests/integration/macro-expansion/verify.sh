@@ -86,7 +86,7 @@ STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 STATE_JSON="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)"
 FN_NAME="$(echo "${STATE_JSON}" | jq -r '.resources | to_entries[] | select(.key == "HelloFunction") | .value.physicalId')"
 if [ -z "${FN_NAME}" ] || [ "${FN_NAME}" = "null" ]; then
-  echo "[verify] FAIL: no AWS::Lambda::Function entry in cdkd state. Available types:"
+  echo "[verify] FAIL: no HelloFunction entry in cdkd state. Available types:"
   echo "${STATE_JSON}" | jq -r '.resources | to_entries[] | .value.resourceType' | sort -u
   exit 1
 fi
@@ -120,6 +120,16 @@ if [ "${JOINED_OUTPUT}" != "queue/${QUEUE_NAME}" ]; then
   exit 1
 fi
 echo "[verify]   ✓ parameter and output hold the joined text"
+
+JOINED_FN="$(jq -r '.resources[] | select(.resourceType == "AWS::Lambda::Function") | .physicalId' <<<"${STATE_JSON}" | grep -vxF "${FN_NAME}")"
+JOINED_ROLE="$(aws lambda get-function-configuration --function-name "${JOINED_FN}" --region "${REGION}" --query Role --output text)"
+JOINED_ROLE="${JOINED_ROLE##*/}"
+JOINED_POLICY="$(aws iam list-attached-role-policies --role-name "${JOINED_ROLE}" --query 'AttachedPolicies[].PolicyArn' --output text)"
+if [ "${JOINED_POLICY}" != "arn:${PARTITION}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole" ]; then
+  echo "[verify] FAIL: role ${JOINED_ROLE} has the managed policies '${JOINED_POLICY}'"
+  exit 1
+fi
+echo "[verify]   ✓ L2 function's role holds its managed policy"
 
 echo "[verify] step 5b: cdkd diff expands the selected macro stack (issue #1150 regression)"
 DIFF_LOG="$(mktemp -t cdkd-macro-diff.XXXXXX.log)"
@@ -165,12 +175,21 @@ echo "[verify]   ✓ destroy skipped macro expansion"
 
 echo "[verify] step 7: assert function is gone on AWS"
 assert_gone "function ${FN_NAME} still exists post-destroy" aws lambda get-function --function-name "${FN_NAME}" --region "${REGION}"
-echo "[verify]   ✓ function deleted"
+assert_gone "function ${JOINED_FN} still exists post-destroy" aws lambda get-function --function-name "${JOINED_FN}" --region "${REGION}"
+assert_gone "role ${JOINED_ROLE} still exists post-destroy" aws iam get-role --role-name "${JOINED_ROLE}"
+echo "[verify]   ✓ functions and role deleted"
 
 assert_gone "parameter ${PARAM_NAME} still exists post-destroy" aws ssm get-parameter --name "${PARAM_NAME}" --region "${REGION}"
 assert_gone "parameter ${JOINED_NAME} still exists post-destroy" aws ssm get-parameter --name "${JOINED_NAME}" --region "${REGION}"
 echo "[verify]   ✓ parameters deleted"
-assert_gone "queue ${QUEUE_URL} still exists post-destroy" aws sqs get-queue-attributes --queue-url "${QUEUE_URL}" --region "${REGION}"
+# SQS can answer for a deleted queue for up to 60s.
+for _ in $(seq 1 10); do
+  if gone_probe aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"; then
+    break
+  fi
+  sleep 10
+done
+assert_gone "queue ${QUEUE_NAME} still exists post-destroy" aws sqs get-queue-url --queue-name "${QUEUE_NAME}" --region "${REGION}"
 echo "[verify]   ✓ queue deleted"
 
 echo "[verify] step 7b: assert cdkd state is empty for ${STACK}"

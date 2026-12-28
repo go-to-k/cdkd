@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { MacroExpansionError } from '../utils/error-handler.js';
 import { displayIdent } from '../utils/display-safe.js';
+import { defineOwnKey } from '../utils/own-keys.js';
 import { boundParameterText } from '../utils/parameter-types.js';
 import { MIN_NEEDLE_LENGTH } from '../deployment/secret-redaction/rules.js';
 
@@ -169,7 +170,7 @@ function walk(node: unknown, matchers: readonly Matcher[], path: string): unknow
           `or a map key).`
       );
     }
-    out[key] = walk(record[key], matchers, `${path}.${key}`);
+    defineOwnKey(out, key, walk(record[key], matchers, `${path}.${key}`));
   }
   return out;
 }
@@ -195,7 +196,7 @@ export function restoreTransientValues<T>(
   const record = template as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(record)) {
-    out[key] = key === 'Parameters' ? value : walk(value, matchers, key);
+    defineOwnKey(out, key, key === 'Parameters' ? value : walk(value, matchers, key));
   }
   for (const [key, value] of Object.entries(out)) {
     if (key === 'Parameters') continue;
