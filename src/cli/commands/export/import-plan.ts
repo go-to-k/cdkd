@@ -122,7 +122,7 @@ export async function buildImportPlan(
           resourceType,
           reason:
             `the create of this nested stack never finished, so its state may lack resources. ` +
-            `Re-run cdkd deploy to finish it, then export.`,
+            `Re-deploy the parent stack to finish it, then export.`,
         });
         continue;
       }

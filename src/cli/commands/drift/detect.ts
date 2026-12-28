@@ -246,7 +246,7 @@ export async function runDriftForStack(
       if (isUnfinishedCreateRow(resource)) {
         const unfinished =
           safeMsg`${logicalId}: the create of this nested stack never finished, so what it holds is not ` +
-          `known to be complete. Run cdkd deploy to finish it.`;
+          `known to be complete, and it was not checked. A deploy has to finish it first.`;
         logger.warn(unfinished);
         unfinishedCreates.push(unfinished);
         outcomes.push({ kind: 'unsupported', logicalId, resourceType: resource.resourceType });
