@@ -470,6 +470,80 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(shown).toMatch(/decided at run time\) C\b[^\n]*may delete/);
   });
 
+  const failedCreate = (id: string) =>
+    ({ logicalId: id, changeType: 'CREATE', resourceType: TYPE, provisionedBy: 'sdk', physicalId: id.toLowerCase(), attemptedProperties: { TopicName: id.toLowerCase() } }) as never;
+  // No record: the plan skips it (skip-failed-noop), yet a run past a row decided at run time may not.
+  const failedRow = (id: string) =>
+    ({ logicalId: id, changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', physicalId: `${id}-arn`, attemptedProperties: {}, previousState: { physicalId: `${id}-arn`, resourceType: 'AWS::CloudFormation::Stack', properties: {}, attributes: {}, dependencies: [] } }) as never;
+  const byName = (stacks: Record<string, { resources: Record<string, ResourceState>; segments: unknown[] }>) => ({
+    getState: vi.fn(async (name: string) =>
+      stacks[name] === undefined ? null : { state: { version: 10, stackName: name, region: 'us-east-1', outputs: {}, lastModified: 0, resources: stacks[name]!.resources } }
+    ),
+    loadRollbackJournal: vi.fn(async (name: string) => (stacks[name] === undefined ? null : { segments: stacks[name]!.segments })),
+  });
+
+  it('failed ops past a row decided at run time name their worst case, and reach their children', async () => {
+    const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
+    const info: string[] = [];
+    await printRollbackPlanSegments({
+      journal: {
+        journalVersion: 1,
+        stackName: 'P',
+        region: 'us-east-1',
+        segments: [
+          { timestamp: 1, runId: 'r1', operations: [], failedOperations: [failedCreate('F'), failedRow('Child')], reason: 'no-rollback-failure', initialDeploy: false },
+          { timestamp: 2, runId: 'r2', operations: [runtimeR], reason: 'no-rollback-failure', initialDeploy: false },
+        ],
+      },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: { revertFailed: true },
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { R: record('r'), F: record('f') },
+      listedCopies: [listedRow('Q', record('q-old', ['R']))],
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: {
+        stateBackend: byName({
+          'P~Child': {
+            resources: { X: record('x') },
+            segments: [{ timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: [op('X', 'CREATE', 'x')] }],
+          },
+        }),
+      },
+      stackName: 'P',
+      orphanLogicalIds: new Set(),
+    } as never);
+    const shown = info.join('\n');
+    expect(shown).toMatch(/decided at run time\) F\b[^\n]*may delete/);
+    expect(shown).toMatch(/decided at run time\) X\b[^\n]*may delete/);
+  });
+
+  it("a nested child's failed ops past a row decided at run time name their worst case, and reach their children", async () => {
+    const shown = (
+      await previewNestedChildRevert(
+        byName({
+          'P~C': {
+            resources: { F: record('f') },
+            segments: [{ timestamp: 1, runId: 'r1', reason: 'no-rollback-failure', initialDeploy: false, operations: [], failedOperations: [failedCreate('F'), failedRow('G')] }],
+          },
+          'P~C~G': {
+            resources: { Y: record('y') },
+            segments: [{ timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: [op('Y', 'CREATE', 'y')] }],
+          },
+        }) as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false,
+        new Map(),
+        new Map(),
+        true
+      )
+    ).join('\n');
+    expect(shown).toMatch(/decided at run time\) F\b[^\n]*may delete/);
+    expect(shown).toMatch(/decided at run time\) Y\b[^\n]*may delete/);
+  });
+
   it('with no reader both reverse and delete the new copy', async () => {
     const ops = [
       op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
