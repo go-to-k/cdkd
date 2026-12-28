@@ -35,7 +35,7 @@ LOCAL_DIST="${PWD}/../../../dist/cli.js"
 WORK_DIR=""
 
 # Each is changed out of band in Phase 3, and nothing else may drift there.
-CHANGED="Addresses AliasBuild BackupPlan Bucket Build EventDestination Job KeyAlias Parameters PatchBaseline ResourceServer ServerlessApp TargetGroup User WebAcl"
+CHANGED="Addresses AliasBuild BackupPlan Bucket Build EventDestination Job KeyAlias Parameters PatchBaseline PolicyVault ResourceServer ServerlessApp TargetGroup User WebAcl"
 
 run_drift() { # usage: run_drift <json file>
   local rc
@@ -117,7 +117,7 @@ fi
 echo "==> Phase 2: drift on an untouched stack reports nothing"
 assert_clean "Phase 2" "${WORK_DIR}/drift2.json"
 
-echo "==> Phase 3: change fifteen resources out of band; drift names exactly those"
+echo "==> Phase 3: change sixteen resources out of band; drift names exactly those"
 BUCKET="$(physical_id Bucket)"
 KEY_ARN="$(jq -er '.resources.Bucket.properties.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.KMSMasterKeyID' "${WORK_DIR}/state.json")"
 aws s3api put-bucket-encryption --region "${REGION}" --bucket "${BUCKET}" \
@@ -190,6 +190,13 @@ APP_ID="$(physical_id ServerlessApp)"
 aws emr-serverless update-application --region "${REGION}" --application-id "${APP_ID}" \
   --auto-stop-configuration enabled=true,idleTimeoutMinutes=20 >/dev/null
 
+# One more action, and a key the template lacks, in a policy AWS spells its own way.
+POLICY_VAULT="$(physical_id PolicyVault)"
+aws backup get-backup-vault-access-policy --region "${REGION}" --backup-vault-name "${POLICY_VAULT}" \
+  --query Policy --output text >"${WORK_DIR}/vault.json"
+aws backup put-backup-vault-access-policy --region "${REGION}" --backup-vault-name "${POLICY_VAULT}" \
+  --policy "$(jq -c '.Statement |= ([.] | flatten) | .Statement[0] += {Sid: "addedByHand", Action: ["backup:CopyIntoBackupVault", "backup:DeleteRecoveryPoint"]}' "${WORK_DIR}/vault.json")"
+
 RC="$(run_drift "${WORK_DIR}/drift3.json")"
 DRIFTED="$(jq -r '[.[] | .drifted[]? | .logicalId] | sort | join(" ")' "${WORK_DIR}/drift3.json")"
 if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
@@ -197,9 +204,13 @@ if [ "${RC}" != "1" ] || [ "${DRIFTED}" != "${CHANGED}" ]; then
   cat "${WORK_DIR}/drift3.json.err" >&2
   exit 1
 fi
-echo "    drift exit 1, exactly the fifteen changed resources"
+if ! jq -e '[.[].drifted[]? | select(.logicalId == "PolicyVault")] | tostring | contains("addedByHand")' "${WORK_DIR}/drift3.json" >/dev/null; then
+  echo "FAIL: Phase 3: drift does not show the Sid put in the vault's policy by hand" >&2
+  exit 1
+fi
+echo "    drift exit 1, exactly the sixteen changed resources"
 
-echo "==> Phase 4: --revert puts all fifteen back"
+echo "==> Phase 4: --revert puts all sixteen back"
 node "${LOCAL_DIST}" drift "${STACK}" --revert --yes --state-bucket "${STATE_BUCKET}" --region "${REGION}"
 WINDOW="$(aws backup get-backup-plan --region "${REGION}" --backup-plan-id "${PLAN_ID}" \
   --query "BackupPlan.Rules[?RuleName=='defaults'].StartWindowMinutes | [0]" --output text)"

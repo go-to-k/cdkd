@@ -96,11 +96,15 @@ describe.each(SHAPES)('M1 one-element list vs scalar (%s)', (_label, shape) => {
       )
     ).toBe(true);
   });
-  it('keeps a Condition value one-element list vs scalar strict (#6842)', () => {
+  it('equates a Condition value where the service unwraps it, not on an IAM type (#6842, #9600)', () => {
     const cond = (v: unknown) => ({ ...base, Condition: { StringEquals: { 'aws:x': v } } });
-    expect(differsBothWays(BUCKET_POLICY, policy(shape(cond('a'))), policy(shape(cond(['a']))))).toBe(
+    expect(sameBothWays(BUCKET_POLICY, policy(shape(cond('a'))), policy(shape(cond(['a']))))).toBe(
       true
     );
+    expect(differsBothWays(BUCKET_POLICY, policy(shape(cond('a'))), policy(shape(cond(['b']))))).toBe(
+      true
+    );
+    expect(differsBothWays(ROLE, trust(shape(cond('a'))), trust(shape(cond(['a']))))).toBe(true);
   });
 });
 
@@ -181,6 +185,7 @@ describe.each(SHAPES)('M4 Condition number / boolean vs its String() form (%s)',
     [0, '0'],
     [[1.2, false], ['1.2', 'false']],
     [[1.2, 2], ['2', '1.2']],
+    [1.2, ['1.2']],
   ])('equates %j with %j', (a, b) => {
     expect(sameBothWays(BUCKET_POLICY, cond(a), cond(b))).toBe(true);
   });
@@ -190,7 +195,7 @@ describe.each(SHAPES)('M4 Condition number / boolean vs its String() form (%s)',
     [false, 'False'],
     [false, '0'],
     [1, 'true'],
-    [1.2, ['1.2']],
+    [1.2, ['1.3']],
     [[1.2, 2], ['2', '1.3']],
   ])('reports %j vs %j', (a, b) => {
     expect(differsBothWays(BUCKET_POLICY, cond(a), cond(b))).toBe(true);
@@ -289,16 +294,18 @@ describe('preserved as sent: kept strict (measured 2026-11-23)', () => {
   });
 });
 
-describe('scope: policy statements of verbatim-echo keys only', () => {
-  it('does not fold outside a verbatim-echo property', () => {
-    const other = (v: unknown) => ({ Other: { Statement: { ...base, Action: v } } });
-    expect(differsBothWays(BUCKET_POLICY, other('a:A'), other(['a:A']))).toBe(true);
+describe('scope: policy documents', () => {
+  it('folds a policy under any property named as one, of any type, and not on an IAM type (#9600)', () => {
+    const other = (v: unknown) => ({ OtherPolicy: { Statement: { ...base, Action: v } } });
+    expect(sameBothWays(BUCKET_POLICY, other('a:A'), other(['a:A']))).toBe(true);
+    expect(sameBothWays('AWS::Lambda::Function', other('a:A'), other(['a:A']))).toBe(true);
+    expect(differsBothWays(ROLE, other('a:A'), other(['a:A']))).toBe(true);
+    const freeForm = (v: unknown) => ({ Other: other(v).OtherPolicy });
+    expect(differsBothWays(BUCKET_POLICY, freeForm('a:A'), freeForm(['a:A']))).toBe(true);
   });
-  it('does not fold on a type without verbatim-echo keys', () => {
-    const t = 'AWS::Lambda::Function';
-    expect(differsBothWays(t, policy({ ...base, Action: 'a:A' }), policy({ ...base, Action: ['a:A'] }))).toBe(
-      true
-    );
+  it('does not fold a block that is not a policy document', () => {
+    const rule = (v: unknown) => ({ Other: { Statement: { Action: v } } });
+    expect(differsBothWays('AWS::WAFv2::WebACL', rule('a:A'), rule(['a:A']))).toBe(true);
   });
   it('does not fold beside Statement in the document', () => {
     const doc = (id: unknown) => ({ PolicyDocument: { Id: id, Statement: [base] } });

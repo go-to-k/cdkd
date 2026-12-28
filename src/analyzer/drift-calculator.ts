@@ -24,6 +24,7 @@ import { alignRespelledDocuments } from './drift-respelled-documents.js';
 import { canonicalPolicyDocument, isPolicyDocument } from './drift-unordered-policy-normalize.js';
 import {
   NOT_A_POLICY_PATH,
+  alignPolicySpellings,
   canonicalPolicyFoldForm,
   policyFoldLeafEqual,
   isOmittedVersionDefault,
@@ -95,6 +96,7 @@ export function calculateResourceDrift(
       stripArrayElementMembers(awsProperties, options.resourceType, options.declaredProperties)
     );
     awsProperties = withoutVpnTunnelDefaults(options.resourceType, stateProperties, awsProperties);
+    awsProperties = alignPolicySpellings(options.resourceType, stateProperties, awsProperties);
   }
   stateProperties = canonicalizeUnorderedArraysAtPaths(
     canonicalizeIdArraysDeep(
