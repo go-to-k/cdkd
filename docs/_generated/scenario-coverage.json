@@ -1389,6 +1389,11 @@
       "scenarios": []
     },
     {
+      "name": "db-cluster-major-upgrade",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "declared-default-in-place",
       "annotated": false,
       "scenarios": []
@@ -3664,6 +3669,11 @@
       "scenarios": []
     },
     {
+      "name": "recreate-multi-stack",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "recreate-nested-logical-id-collision",
       "annotated": false,
       "scenarios": []
@@ -5723,6 +5733,7 @@
     "custom-resource-physid-replace",
     "custom-resource-service-token-change",
     "datasync-location-role",
+    "db-cluster-major-upgrade",
     "declared-default-in-place",
     "depends-on-flip",
     "deploy-first-force-quit",
@@ -5998,6 +6009,7 @@
     "rds-multiaz-cluster",
     "rds-option-group-revert",
     "recreate-mixed-direction",
+    "recreate-multi-stack",
     "recreate-nested-logical-id-collision",
     "recreate-parent-child-permission",
     "recreate-renamed-logs-delivery",

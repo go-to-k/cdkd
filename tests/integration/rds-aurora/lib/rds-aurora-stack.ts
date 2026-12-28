@@ -301,6 +301,8 @@ export class RdsAuroraStack extends cdk.Stack {
         ? 'default.aurora-postgresql17'
         : 'default.aurora-postgresql16',
       dbInstanceParameterGroupName: isUpdate ? upgradeParams17.ref : upgradeParams16.ref,
+      // Unchanged on purpose: RDS refuses any security group list in a major upgrade (#9635).
+      vpcSecurityGroupIds: [securityGroup.securityGroupId],
       masterUsername: 'postgres',
       masterUserPassword: cluster.secret!.secretValueFromJson('password').unsafeUnwrap(),
       backupRetentionPeriod: 1,

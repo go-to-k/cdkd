@@ -9,8 +9,10 @@ const DEPLOY_TS = join(here, '../../../src/cli/commands/deploy/stack-deploy.ts')
 describe('deploy.ts binds the recreate target set to the stack it deploys (#2567)', () => {
   const source = readFileSync(DEPLOY_TS, 'utf8');
 
+  const plan = readFileSync(join(dirname(DEPLOY_TS), 'recreate-plan.ts'), 'utf8');
+
   const assignments = [
-    ...source.matchAll(/recreateTargets\s*=\s*\{\s*(?:\/\/[^\n]*\n\s*)*stackName:\s*([^,\n]+),/g),
+    ...plan.matchAll(/const targets: RecreateTargetSet = \{\s*stackName:\s*([^,\n]+),/g),
   ];
 
   const deployCalls = [...source.matchAll(/\bstackDeployEngine\.deploy\(\s*([^,)]+)\s*,/g)];
@@ -18,7 +20,7 @@ describe('deploy.ts binds the recreate target set to the stack it deploys (#2567
   it('finds exactly one of each site — the floor that keeps the rest non-vacuous', () => {
     expect(
       assignments.length,
-      'expected exactly one `recreateTargets = { stackName: ... }` assignment in deploy.ts'
+      'expected exactly one `const targets: RecreateTargetSet = { stackName: ... }` in recreate-plan.ts'
     ).toBe(1);
     expect(
       deployCalls.length,
@@ -34,6 +36,13 @@ describe('deploy.ts binds the recreate target set to the stack it deploys (#2567
       'the recreate target set names a different stack than the engine deploys — ' +
         'both --recreate-via-* flags would be silently inert (issue #2567)'
     ).toBe(deployed);
+  });
+
+  it("takes the set planned for the stack it deploys", () => {
+    expect(source).toMatch(
+      /await plannedRecreate\?\.recheck\(\);\s*const recreateTargets = plannedRecreate\?\.targets;/
+    );
+    expect(source).toContain('const plannedRecreate = ctx.recreateTargets.get(stackInfo);');
   });
 
   it('threads the object into the engine options — the second inert spelling', () => {

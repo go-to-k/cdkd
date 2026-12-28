@@ -224,7 +224,8 @@ ID, the type and a direction tag such as `[SDK → CC]`, then asks:
 Continue? (y/N):
 ```
 
-One prompt covers the whole stack and both flags. With `--yes` (or `-y`) cdkd
+One prompt covers a whole stack and both flags, and every stack's prompt comes
+before the first stack starts. With `--yes` (or `-y`) cdkd
 logs the plan once as a warning and proceeds. Without a terminal and without
 `--yes`, cdkd rejects the run with an error, because nobody can answer.
 
@@ -299,12 +300,45 @@ the deploy fails between the parent and a child.
 
 Another stack that reads the recreated resource's outputs, through
 `Fn::GetStackOutput` or `Fn::ImportValue`, sees the new physical ID only after
-that stack is deployed again. Recreate from leaf stacks to root.
+that stack is deployed again. Name both stacks in one deploy, and the consumer
+is deployed right after the recreate:
 
-When cdkd plans the recreate it looks through the state bucket for such
-consumer stacks and names the ones it finds in a warning. If it cannot read
+```bash
+cdkd deploy Producer Consumer --recreate-via-cc-api ProducerApi --yes
+```
+
+This needs a dependency between the two stacks that cdkd can see, which a
+literal producer name or `addDependency` gives. When the recreate changes an
+export that another stack imports, a deploy of the producer alone is refused.
+
+When cdkd plans the recreate it looks through the state bucket for consumer
+stacks that this deploy does not run after the producer, and names the ones it
+finds in a warning. If it cannot read
 the bucket it prints a general caution instead, so an empty list does not
 prove there are none.
+
+## Several stacks in one deploy
+
+Each stack recreates only the named resources its own template declares, and
+the others deploy as usual. This includes the stacks cdkd adds because a
+selected stack depends on them.
+
+| Named ID | Result |
+| --- | --- |
+| Declared by one stack of the deploy | Recreated there |
+| Declared by several stacks you named | Recreated in each of them |
+| Declared by a stack you named and by a dependency cdkd added | Refused before any stack changes; pass `-e`, or name both stacks |
+| Declared by no stack of the deploy | Refused before any stack changes |
+
+cdkd checks the targets of every stack, and asks about them, before the first
+stack starts. A refusal there, or an answer of no, stops the whole deploy with
+nothing changed.
+
+cdkd checks a stack's targets once more when that stack's turn comes. It refuses
+the recreate if another deploy replaced a target since you confirmed. Without
+`--force-stateful-recreation`, it also refuses if a target gained data, or if
+cdkd can no longer read whether it did. This stack is then left as it was, and the stacks before it stay
+deployed, as after any other failure of a later stack.
 
 ## Nested stacks
 
