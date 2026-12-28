@@ -112,7 +112,10 @@ describe('raiseResolvedCreateOnlyReplacements (go-to-k/cdkd#8609)', () => {
     ({
       diffCalculator: new DiffCalculator(),
       logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-      replacementRun: { replacedFromInPlaceRow: new Set<string>() },
+      replacementRun: {
+        replacedFromInPlaceRow: new Set<string>(),
+        numberSpellings: { respellings: new Map(), readers: new Set() },
+      },
     }) as never;
   const run = (propertyChanges: PropertyChange[], approve = vi.fn().mockResolvedValue(true)) => {
     const change: ResourceChange = {

@@ -93,7 +93,10 @@ function engine() {
     engine: {
       diffCalculator: calc,
       logger: { warn, info: vi.fn(), debug: vi.fn() },
-      replacementRun: { replacedFromInPlaceRow: new Set<string>() },
+      replacementRun: {
+        replacedFromInPlaceRow: new Set<string>(),
+        numberSpellings: { respellings: new Map(), readers: new Set() },
+      },
       // No SDK provider canonicalizes these types here: the bags compare as resolved.
       providerRegistry: { hasProvider: () => false },
     } as never,

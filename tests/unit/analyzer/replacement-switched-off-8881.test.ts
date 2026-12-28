@@ -191,7 +191,10 @@ describe('switching an encryption setting off replaces the domain (go-to-k/cdkd#
         engine: {
           diffCalculator: new DiffCalculator(),
           logger: { warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
-          replacementRun: { replacedFromInPlaceRow: new Set<string>() },
+          replacementRun: {
+        replacedFromInPlaceRow: new Set<string>(),
+        numberSpellings: { respellings: new Map(), readers: new Set() },
+      },
         } as never,
         logicalId: 'R',
         resourceType: type,
