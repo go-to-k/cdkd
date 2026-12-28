@@ -1,5 +1,5 @@
 import type { CloudFormationTemplate, CreateContext } from '../types/resource.js';
-import type { RollbackJournalSegment } from '../types/rollback-journal.js';
+import type { RollbackJournal, RollbackJournalSegment } from '../types/rollback-journal.js';
 import type { ResourceState, StackState } from '../types/state.js';
 import { isUnfinishedCreateRow, unfinishedCreateRow } from '../state/nested-child-record.js';
 import { recordHoldsNothing } from '../state/record-holds-nothing.js';
@@ -9,6 +9,7 @@ import type { FailedOperation } from './rollback-executor.js';
 import { extractAllDependencies, extractTemplateAttributes } from './deploy-engine/record-shape.js';
 import { journaledOrphanPolicy } from './deploy-engine/execute/helpers.js';
 import { nestedChildStackName } from './nested-child-journal.js';
+import { journalOwnsNestedChild } from './prior-attempt-scope.js';
 import { destroyChildSentence } from './retained-nested-child.js';
 
 const NESTED_STACK_TYPE = 'AWS::CloudFormation::Stack';
@@ -170,6 +171,20 @@ function failedCreatesWithoutRow(
     .filter((op) => op.resourceType === NESTED_STACK_TYPE && op.changeType === 'CREATE')
     .map((op) => op.logicalId);
   return [...new Set(ids)].filter((id) => !Object.hasOwn(resources ?? {}, id));
+}
+
+/** The nested stacks below `stackName` that its journal gives to a create of their row. */
+export async function leftoversTakenBy(
+  backend: Reader,
+  stackName: string,
+  region: string,
+  journal: RollbackJournal
+): Promise<string[]> {
+  const ids = failedCreatesWithoutRow({ resources: {} }, journal.segments).filter((id) =>
+    journalOwnsNestedChild(journal, id)
+  );
+  const found = await Promise.all(ids.map((id) => leftoversAt(backend, stackName, id, region, 0)));
+  return found.flat();
 }
 
 async function leftoversAt(

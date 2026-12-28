@@ -355,6 +355,7 @@ the model changed so that an invariant that held on main no longer does.
 | `unfinished-nested-create/NC-named-prefix` | `NamedOwns = TRUE`, `OrphanDisowns = FALSE`: after `cdkd orphan`, the failed create's journal gives the child to the next create | KeptSurvives | **violated**, design witness |
 | `unfinished-nested-create/NC-orphan-prefix` | `OrphanDisowns = FALSE`: `cdkd orphan` leaves an earlier cdkd's journaled create in force | KeptSurvives | **violated**, design witness |
 | `unfinished-nested-create/NC-undo-prefix` | `OnlyEmpty = FALSE`: the rollback of a failed outputs read deletes a child that held resources before the deploy | RollbackOwn | **violated**, design witness |
+| `unfinished-nested-create/NC-seen-prefix` | `JournalSeen = FALSE`: the refusal reads the child's record, not its journal | KeptSurvives | **violated**, design witness |
 | `unfinished-nested-create/NC-guard-prefix` | `RowAfterGuard = FALSE`: the row is saved before the refusal | KeptSurvives | **violated**, design witness |
 | `unfinished-nested-create/NC-except-prefix` | `KeepExcept = FALSE`: a destroy deletes an unfinished create under RetainExceptOnCreate, which CloudFormation keeps | PolicyKept | **violated**, design witness |
 | `unsent-update/U` | `MarkUnsent`, `FirstOnly`, `ProveDelete` TRUE (main) | RecordTruthful, RevertRestores, NeverSilent | holds (CI) — #9195 fixed |

@@ -125,11 +125,15 @@ async function retireOne(
     logger
   );
   if (journaledOrphans.count > 0 || journaledOrphans.unreadable === true) {
-    return keptNote('its rollback journal records resources a failed deploy created.');
+    return keptNote(
+      'its rollback journal records resources a failed deploy created.',
+      ` ${destroyChildSentence(childName, region)}`
+    );
   }
   if ((journaledOrphans.pendingRequests ?? 0) > 0) {
     return keptNote(
-      'its rollback journal tracks a Cloud Control request that may still be running.'
+      'its rollback journal tracks a Cloud Control request that may still be running.',
+      ` ${destroyChildSentence(childName, region)}`
     );
   }
   const result: DestroyRunnerResult = {

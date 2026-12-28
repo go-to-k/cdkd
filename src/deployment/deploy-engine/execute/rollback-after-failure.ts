@@ -58,21 +58,26 @@ import { pendingHoldRows } from '../../pending-key-holds.js';
 import { savePendingHolds } from './pre-rollback-state.js';
 import { withoutUnheldVersions } from '../../same-content-versions.js';
 
-export function interruptedRemedy(parentStack: string | undefined, stackName: string): string {
-  if (parentStack === undefined) return partialStateRemedy(stackName);
+export function interruptedRemedy(
+  parentStack: string | undefined,
+  stackName: string,
+  journaled = true
+): string {
+  if (parentStack === undefined) return partialStateRemedy(stackName, journaled);
   return (
     'This is a nested stack: recover it through its top-level stack. ' +
-    partialStateRemedy(parentStack.split('~')[0]!)
+    partialStateRemedy(parentStack.split('~')[0]!, journaled)
   );
 }
 
-function partialStateRemedy(stackName: string): string {
+/** `journaled` false: `cdkd rollback` would find nothing to roll back. */
+function partialStateRemedy(stackName: string, journaled: boolean): string {
   const stack = { value: stackName, hole: 'stack' } as const;
   const matched = { ...stack, opts: { patternMatched: true } } as const;
   return (
-    'Resume, revert, or clean up with one of:\n' +
+    `${journaled ? 'Resume, revert,' : 'Resume'} or clean up with one of:\n` +
     `  ${pasteableCommand('cdkd deploy', [matched]).command}\n` +
-    `  ${pasteableCommand('cdkd rollback', [stack]).command}\n` +
+    (journaled ? `  ${pasteableCommand('cdkd rollback', [stack]).command}\n` : '') +
     `  ${pasteableCommand('cdkd destroy', [matched]).command}`
   );
 }
@@ -116,6 +121,7 @@ export async function rollbackFailedDeploy(
   forgetRevertRefusals(stackName, engine.stackRegion);
   let autoRollbackJournaled = false;
   let replayedClean = false;
+  const journaledBefore = (engine.journalSegmentsAtStart?.length ?? 0) > 0;
   let rollbackOrphans: StackOrphanRecord[] = [];
   let rollbackCreates: RolledBackCreate[] = [];
   let rollbackSuperseded: SupersededResourceRecord[] = [];
@@ -169,7 +175,7 @@ export async function rollbackFailedDeploy(
     isInterruptedWaitError(error) ||
     engine.interruptCause === 'user'
   ) {
-    await writeRollbackJournalSegment(
+    const wrote = await writeRollbackJournalSegment(
       engine.rollbackDeps(),
       stackName,
       completedOperations,
@@ -181,14 +187,18 @@ export async function rollbackFailedDeploy(
       // asIsMessage keeps cdkd's own line breaks; the stack name is already gated by
       // pasteableCommand.
       safeMsg`Partial state saved (${Object.keys(newResources).length} resources). ${asIsMessage(
-        interruptedRemedy(engine.rollbackDeps().options.parentStackInfo?.parentStack, stackName)
+        interruptedRemedy(
+          engine.rollbackDeps().options.parentStackInfo?.parentStack,
+          stackName,
+          wrote || journaledBefore
+        )
       )}`
     );
     throw error;
   }
 
   if (engine.options.noRollback) {
-    await writeRollbackJournalSegment(
+    const wrote = await writeRollbackJournalSegment(
       engine.rollbackDeps(),
       stackName,
       completedOperations,
@@ -200,7 +210,7 @@ export async function rollbackFailedDeploy(
     engine.logger.warn('Deployment failed. --no-rollback is set, skipping rollback.');
     engine.logger.warn(
       safeMsg`Partial state has been saved. ${asIsMessage(
-        recoveryHint(engine.rollbackDeps(), partialStateRemedy(stackName))
+        recoveryHint(engine.rollbackDeps(), partialStateRemedy(stackName, wrote || journaledBefore))
       )}`
     );
   } else {

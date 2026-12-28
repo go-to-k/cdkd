@@ -176,7 +176,10 @@ its create failed. The rollback journal proves that, so `cdkd destroy` of the
 parent deletes it.
 
 A deploy of the same app continues what an earlier version left, except after a
-kill: then it refuses to take the nested stack over.
+kill: then it refuses to take the nested stack over. Once a deploy continues the
+nested stack, it belongs to the parent again. If a later resource of that deploy
+fails, the automatic rollback deletes the nested stack, with what it held before
+the deploy. To keep it, run the deploy with `--no-rollback`.
 
 ### After `cdkd orphan`
 

@@ -29,6 +29,11 @@
                  with no id, as only a cdkd before #9540 did. One that names
                  the child was journaled with a row, so a command removed the
                  row; NamedOwns = TRUE took it for proof too.
+                 inRecord = FALSE: only the child's own journal names what it
+                 holds (a create that failed after AWS made the resource, or a
+                 pending Cloud Control request), so its record is empty.
+                 JournalSeen (kept-child-create.ts, childJournalHolds): the
+                 refusal reads that journal too; FALSE: the record only.
      SaveFails   no save of the row landed, not even the retry
                  (execute.ts, saveRecordNow): the child stops before its
                  first change. SaveProven = FALSE: it goes on.
@@ -72,15 +77,15 @@
 EXTENDS FiniteSets
 
 CONSTANTS Row, RowAfterGuard, SaveProven, DropAfterEnd, StopSkips, KeepExcept,
-          NamedOwns, OnlyEmpty, OrphanDisowns
+          NamedOwns, OnlyEmpty, OrphanDisowns, JournalSeen
 
 ASSUME Row \in {"none", "late", "first"}
 ASSUME {RowAfterGuard, SaveProven, DropAfterEnd, StopSkips, KeepExcept,
-        NamedOwns, OnlyEmpty, OrphanDisowns} \subseteq BOOLEAN
+        NamedOwns, OnlyEmpty, OrphanDisowns, JournalSeen} \subseteq BOOLEAN
 
-VARIABLES pc, policy, kept, made, row, journal, aws, held
+VARIABLES pc, policy, kept, made, row, journal, aws, held, inRecord
 
-vars == <<pc, policy, kept, made, row, journal, aws, held>>
+vars == <<pc, policy, kept, made, row, journal, aws, held, inRecord>>
 
 Policies == {"Delete", "Retain", "RetainExceptOnCreate"}
 
@@ -96,6 +101,7 @@ Init ==
   /\ pc = "start"
   /\ policy \in Policies
   /\ made = FALSE /\ row = "none" /\ held = FALSE
+  /\ inRecord \in BOOLEAN
   /\ \/ kept = FALSE /\ aws = {} /\ journal = "none"
      \/ kept = TRUE /\ aws = {"kept"} /\ journal = "none"
      \/ kept = FALSE /\ aws = {"old"} /\ journal = "bare"
@@ -104,7 +110,7 @@ RowNow == IF Row = "first" THEN "creating" ELSE "none"
 
 Owns == journal = "bare" \/ (NamedOwns /\ journal = "named")
 
-Refused == aws # {} /\ ~Owns
+Refused == aws # {} /\ ~Owns /\ (inRecord \/ JournalSeen)
 
 \* With no id when there is no row to name it.
 Failed(r) == IF r = "none" THEN journal ELSE "named"
@@ -203,10 +209,12 @@ RevertFailed ==
   /\ row' = "none"
   /\ UNCHANGED <<policy, kept, made, journal, held>>
 
-Next ==
+Step ==
   \/ Begin \/ SaveFails \/ LateRow \/ Make \/ Finish \/ Fail \/ Timeout
   \/ OutputsFail \/ ChildRunsOn \/ StopEarly \/ Kill \/ Again \/ Orphan \/ Destroy
   \/ RevertFailed
+
+Next == Step /\ UNCHANGED inRecord
 
 Spec == Init /\ [][Next]_vars
 

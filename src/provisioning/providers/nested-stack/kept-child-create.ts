@@ -12,9 +12,12 @@ import { CdkdError } from '../../../utils/error-handler.js';
 import { displayIdent, displayStackName, safeMsg } from '../../../utils/display-safe.js';
 import { pasteableCommand } from '../../../utils/pasteable-command.js';
 import { refuseDetachingSource } from '../../../deployment/retained-nested-child.js';
+import { loadJournaledOrphans } from '../../../deployment/rollback-executor/journaled-orphans.js';
+import { leftoversTakenBy } from '../../../deployment/unfinished-nested-creates.js';
+import { getLogger } from '../../../utils/logger.js';
 
 type GuardedChildContext = NestedStackProviderContext & {
-  /** Whether the child engine's first reads found no resource; false until it has made both. */
+  /** Whether the child's record and journal named no resource at the start; false until read. */
   childHeldNothing: () => boolean;
 };
 
@@ -34,16 +37,29 @@ export function withKeptChildGuard(
   const backend = ctx.stateBackend;
   let checked = false;
   let emptyRecord = false;
-  let emptyJournal: boolean | undefined;
+  let emptyJournal = false;
   let started: Promise<void> | undefined;
+  // One read for the guard and the child engine, which starts its own first in either order.
+  let journalAtStart: Promise<RollbackJournal | null> | undefined;
+  let journalTaken = op !== 'create';
+  const readJournalAtStart = (): Promise<RollbackJournal | null> => {
+    journalAtStart ??= backend.loadRollbackJournal(childStackName, ctx.parentRegion);
+    journalAtStart.catch(() => undefined);
+    return journalAtStart;
+  };
   const getState: S3StateBackend['getState'] = async (stackName, region, options) => {
     const read = await backend.getState(stackName, region, options);
     if (!checked && stackName === childStackName && region === ctx.parentRegion) {
       checked = true;
       // A child deploy's save rebuilds the record without the move's mark: only the move writes it.
       refuseDetachingSource(childStackName, read?.state);
-      if (op === 'create') await refuseKeptChildRecord(ctx, logicalId, childStackName, read?.state);
-      emptyRecord = read === null || recordHoldsNothing(read.state);
+      if (op === 'create') {
+        // Unreadable, it is the child engine's to report.
+        const journal = await readJournalAtStart().catch(() => undefined);
+        await refuseKeptChildRecord(ctx, logicalId, childStackName, read?.state, journal ?? null);
+        emptyRecord = read === null || recordHoldsNothing(read.state);
+        emptyJournal = journal !== undefined && journalNamesNothing(journal);
+      }
       // After the refusals: a refused create leaves no row.
       started = onCreateStarted?.();
       // Awaited before the child's first change; a child that fails sooner never awaits it.
@@ -52,11 +68,11 @@ export function withKeptChildGuard(
     return read;
   };
   const loadRollbackJournal: S3StateBackend['loadRollbackJournal'] = async (stackName, region) => {
-    const journal = await backend.loadRollbackJournal(stackName, region);
-    if (stackName === childStackName && region === ctx.parentRegion) {
-      emptyJournal ??= journalNamesNothing(journal);
+    if (journalTaken || stackName !== childStackName || region !== ctx.parentRegion) {
+      return backend.loadRollbackJournal(stackName, region);
     }
-    return journal;
+    journalTaken = true;
+    return readJournalAtStart();
   };
   const stateBackend = new Proxy(backend, {
     get(target, key) {
@@ -72,7 +88,7 @@ export function withKeptChildGuard(
     ...ctx,
     stateBackend,
     beforeFirstChange: async () => started,
-    childHeldNothing: () => emptyRecord && emptyJournal === true,
+    childHeldNothing: () => emptyRecord && emptyJournal,
   };
 }
 
@@ -91,6 +107,33 @@ function journalNamesNothing(journal: RollbackJournal | null): boolean {
 }
 
 /**
+ * Whether the journal of a child with an empty record still names a resource that a deploy of the
+ * child would take over: a proven or pending create, or a grandchild an earlier cdkd left. A failed
+ * create with only an id had a row, which a rollback or a command has since removed.
+ */
+async function childJournalHolds(
+  backend: NestedStackProviderContext['stateBackend'],
+  childStackName: string,
+  region: string,
+  journal: RollbackJournal | null
+): Promise<boolean> {
+  if (journal === null || journal.segments.length === 0) return false;
+  const { segments, pendingRequests = 0 } = await loadJournaledOrphans(
+    // A copy, as the pass marks what a later operation superseded.
+    { loadRollbackJournal: () => Promise.resolve(structuredClone(journal)) },
+    childStackName,
+    region,
+    undefined,
+    getLogger()
+  );
+  const proven = segments.some(({ ops }) =>
+    ops.some((o) => o.physicalIdRecoveredFromError === true)
+  );
+  if (proven || pendingRequests > 0) return true;
+  return (await leftoversTakenBy(backend, childStackName, region, journal)).length > 0;
+}
+
+/**
  * A nested CREATE over a child record that holds resources takes them over, and a later rollback or
  * destroy deletes them: only the parent's journal can show that they are this row's.
  */
@@ -98,10 +141,18 @@ export async function refuseKeptChildRecord(
   ctx: Pick<NestedStackProviderContext, 'stateBackend' | 'parentStackName' | 'parentRegion'>,
   logicalId: string,
   childStackName: string,
-  child: StackState | undefined
+  child: StackState | undefined,
+  childJournal: RollbackJournal | null = null
 ): Promise<void> {
-  if (!child || recordHoldsNothing(child)) return;
+  if (!child) return;
   const region = ctx.parentRegion;
+  const inRecord = !recordHoldsNothing(child);
+  if (
+    !inRecord &&
+    !(await childJournalHolds(ctx.stateBackend, childStackName, region, childJournal))
+  ) {
+    return;
+  }
   let journal: RollbackJournal | null = null;
   let journalUnread = false;
   try {
@@ -117,7 +168,8 @@ export async function refuseKeptChildRecord(
   throw markRefusedBeforeApplying(
     markNonRetryable(
       new CdkdError(
-        safeMsg`Cannot create nested stack ${displayIdent(logicalId)}: the state record of ` +
+        safeMsg`Cannot create nested stack ${displayIdent(logicalId)}: the ` +
+          `${inRecord ? 'state record' : 'rollback journal'} of ` +
           safeMsg`${displayStackName(childStackName)} already holds resources, and ` +
           `nothing ${journalUnread ? '(the rollback journal could not be read) ' : ''}shows that ` +
           `they are this row's to change. A DeletionPolicy: Retain row, a \`cdkd orphan\` of the ` +
