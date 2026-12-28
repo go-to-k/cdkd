@@ -14,6 +14,7 @@ import { hasOwnKey } from '../utils/own-keys.js';
 import type { ResourceProvider } from '../types/resource.js';
 import { withMirroredMembers } from './mirrored-members.js';
 import { maskedLeafCoordinatesOf } from './secret-redaction.js';
+import { subtreeHasDynamicReference } from './secret-redaction/redact-path.js';
 import {
   type ExpectedBaseline,
   type ExpectedBaselineArgs,
@@ -66,6 +67,22 @@ export function unsentKeys(
     (key) => !hasOwnKey(before, key)
   );
   return new Set([...unsent, ...undeclared]);
+}
+
+/**
+ * `unsent` with what the write itself left out: a key with a secret is recorded by its reference
+ * and sent by its value, so the two never compare as the same.
+ */
+export function withLeftOutKeys(
+  unsent: ReadonlySet<string>,
+  leftOut: readonly string[] | undefined,
+  before: Bag | undefined,
+  after: Bag | undefined
+): Set<string> {
+  const declared = (leftOut ?? []).filter(
+    (key) => hasOwnKey(before ?? {}, key) && hasOwnKey(after ?? {}, key)
+  );
+  return new Set([...unsent, ...declared]);
 }
 
 /** Those of `keys` where the read is not the earlier baseline as it stands. */
@@ -257,7 +274,11 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     read
   );
   const kept = new Set<string>();
-  if (reported.size > 0) {
+  // The comparison passes over a text with a reference, so there the template decides too.
+  const referenced = [...keys].filter(
+    (key) => !reported.has(key) && subtreeHasDynamicReference(unsent[key])
+  );
+  if (reported.size > 0 || referenced.length > 0) {
     const skipped = keysNeverSeeded(record, read);
     const differing = groupByKey(
       await compare({ ...args, record }, declared, true),
@@ -265,9 +286,10 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
       declared,
       read
     );
+    // A rollback has the reference where a deploy has its value: nothing to compare with.
+    const isUnresolved = (key: string): boolean => subtreeHasDynamicReference(declared[key]);
     const holdsDeclared = (key: string, changes: readonly PropertyDrift[]): boolean => {
-      if (secretBearingKey(record, read, key) || secretBearingKey(record, unsent, key))
-        return false;
+      if (isUnresolved(key)) return false;
       if (key === 'EngineVersion' && isWithinVersion(read[key], declared[key])) return true;
       const against = differing.get(key);
       if (
@@ -282,6 +304,9 @@ export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
     };
     for (const [key, changes] of reported) {
       if (!skipped.has(key) && !holdsDeclared(key, changes)) kept.add(key);
+    }
+    for (const key of referenced) {
+      if (!skipped.has(key) && (isUnresolved(key) || differing.has(key))) kept.add(key);
     }
   }
   const baseline = kept.size > 0 ? { ...read } : read;

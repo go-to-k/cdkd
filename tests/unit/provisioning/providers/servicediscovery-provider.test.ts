@@ -288,10 +288,14 @@ describe('ServiceDiscoveryProvider — Service property removal follows CloudFor
   });
 
   it('the engine naming only a DnsConfig it reports unchanged does not refuse a stale record', async () => {
-    await provider.update('Svc', 'srv-1', TYPE, desired(['DnsConfig'], { Tags: [{ Key: 'k', Value: 'v' }] }), FULL, {
-      changedProperties: new Set(['Tags']),
-    });
+    const update = (key: string) =>
+      provider.update('Svc', 'srv-1', TYPE, desired(['DnsConfig'], { Tags: [{ Key: 'k', Value: 'v' }] }), FULL, {
+        changedProperties: new Set([key]),
+      });
+    expect((await update('Tags')).leftOutProperties).toContain('Description');
     expect(updateCall()).toBeUndefined();
+    // Every one of them is sent with a change of any.
+    expect((await update('Description')).leftOutProperties).toBeUndefined();
   });
 
   // The state record is REDACTED while the desired bag is resolved, so a

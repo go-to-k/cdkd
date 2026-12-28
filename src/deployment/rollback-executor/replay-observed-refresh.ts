@@ -101,6 +101,8 @@ export interface ObservedBaselineRefresh {
   sent?:
     | { readonly from: Record<string, unknown>; readonly names: ReadonlySet<string> }
     | undefined;
+  /** What the revert says it left as AWS held it. */
+  leftOut?: readonly string[] | undefined;
   desiredProps: Record<string, unknown> | undefined;
   restored: ResourceState;
   stateResources: Record<string, ResourceState>;
@@ -389,6 +391,7 @@ export async function withRefreshedObservedBaseline(
     proof: restored.observedProperties,
     reverted: inPlace ? [...revertedBags(refresh), ...(prior?.later ?? [])] : [],
     sent: refresh.sent?.names,
+    leftOut: inPlace && prior === undefined ? refresh.leftOut : undefined,
     converged: unsettledPropertiesOf(forward),
     read: held,
     otherRoute: isOtherRoute(record, refresh, prior),

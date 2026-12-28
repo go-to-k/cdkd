@@ -20,6 +20,14 @@
  * entry that matches nothing.
  */
 export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; why: string }>> = {
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts#hasSecretText#mentionsMask(value)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: whether a value has a place of a secret to look at; a wrong yes only looks at more',
+  },
+  'src/deployment/secret-redaction/redact-state/unheld-secrets.ts#maskPaths#mentionsMask(value)': {
+    count: 1,
+    why: 'go-to-k/cdkd#9626: the places of the masks in two redacted bags, compared so that a value less masked than the read is never taken',
+  },
   'src/deployment/secret-redaction/moved-secret.ts#locateInList#mentionsMask(declared)': {
     count: 1,
     why: 'a document declared as one text with a mask in it has a secret that no value tells (go-to-k/cdkd#9355); a wrong yes withholds more',
@@ -816,5 +824,9 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   "src/deployment/nested-outside-reads.ts#holdsMovableReference#countDynamicReferenceOpenings(text, 'ssm-secure')": {
     count: 1,
     why: "the text of a nested stack's template, not of a record: whether it reads a value from outside",
+  },
+  'src/deployment/rollback-executor/replay-failed-undo.ts#undoScope#mentionsMask(journaled[key])': {
+    count: 1,
+    why: 'equal masks cannot show that the value stayed the same, so the refusal stands; a plaintext value is compared as it is',
   },
 };

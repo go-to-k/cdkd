@@ -38,7 +38,10 @@ vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => ({
 }));
 
 import { recordResolvedPair, redactForState } from '../../../src/deployment/secret-redaction.js';
-import { withUnheldSecretsReplaced } from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
+import {
+  replaceUnheldBaselineSecrets,
+  withUnheldSecretsReplaced,
+} from '../../../src/deployment/secret-redaction/redact-state/unheld-secrets.js';
 import { type Bag, UnsentSecretWorld } from './_unsent-secret-harness-9626.js';
 
 const SRC = join(import.meta.dirname, '../../../src/provisioning');
@@ -296,6 +299,79 @@ describe('a read stored without a deploy', () => {
       }
     });
   }
+});
+
+it('never takes an earlier value that shows what the read has masked', async () => {
+  const value = { A: `app ${PW}@h`, B: { 'Fn::Sub': 'n ${Pw}' }, C: 'plain' };
+  const older = 'older-noecho-value-6';
+  for (const edit of [{}, { C: 'changed' }]) {
+    Object.assign(secret, FIRST);
+    const world = new UnsentSecretWorld('AWS::SSM::Document');
+    const target: Target = ['AWS::SSM::Document', 'Content'];
+    await world.deploy(templateOf(...target, value, '1'));
+    Object.assign(secret, SECOND);
+    Object.assign(world.live['Content'] as Bag, edit);
+    const observed = world.state.resources['R']!.observedProperties!['Content'] as Bag;
+    observed['B'] = `n ${older}`;
+    world.saved.length = 0;
+    expect(await world.deploy(templateOf(...target, value, '2'))).toBeUndefined();
+    expect(leaksIn(world)).toEqual([]);
+    expect(JSON.stringify(world.saved.at(-1))).not.toContain(older);
+  }
+  // The same in a member only AWS has.
+  const world = new UnsentSecretWorld('AWS::SSM::Document');
+  const target: Target = ['AWS::SSM::Document', 'Content'];
+  Object.assign(secret, FIRST);
+  await world.deploy(templateOf(...target, value, '1'));
+  Object.assign(secret, SECOND);
+  Object.assign(world.live['Content'] as Bag, { Echo: NO_ECHO });
+  Object.assign(world.state.resources['R']!.observedProperties!['Content'] as Bag, { Echo: older });
+  world.saved.length = 0;
+  expect(await world.deploy(templateOf(...target, value, '2'))).toBeUndefined();
+  expect(leaksIn(world)).toEqual([]);
+  expect(JSON.stringify(world.saved.at(-1))).not.toContain(older);
+
+  const read = { K: { A: `app ${FIRST.pw}`, B: '***' } };
+  const properties = { K: { A: `app ${PW}`, B: '***' } };
+  const earlier = { properties, observedProperties: { K: { A: `app ${PW}`, B: older } } };
+  expect(
+    withUnheldSecretsReplaced(read, properties, new Map(), { isFreshRead: true, earlier })
+  ).toEqual(properties);
+});
+
+it.each([
+  ['a whole reference, moved', [PW, 'k'], ['k', FIRST.pw], ['k', '***']],
+  ['a reference in a text, moved', [`a ${PW}`, 'a k'], ['a k', `a ${FIRST.pw}`], ['a k', '***']],
+  ['a new value after the old', [`a ${PW}`], [`a ${FIRST.pw}`, `a ${PW}`], ['***', `a ${PW}`]],
+  ['a new value before the old', [`a ${PW}`], [`a ${PW}`, `a ${FIRST.pw}`], [`a ${PW}`, '***']],
+  ['the new value in another place', [`a ${PW}`, 'k'], [`a ${FIRST.pw}`, `a ${PW}`], ['***', `a ${PW}`]],
+  ['the one item left', [`a ${PW}`, 'k'], [`a ${FIRST.pw}`, 'k'], [`a ${PW}`, 'k']],
+])('judges each place of a list: %s', (_, declared, read, stored) => {
+  expect(
+    withUnheldSecretsReplaced({ L: read }, { L: declared }, new Map(), { isFreshRead: true })
+  ).toEqual({ L: stored });
+});
+
+it('takes the earlier mask for a value set outside, and no earlier value for a whole mask', () => {
+  const stored = (read: unknown, declared: unknown, was: unknown): unknown =>
+    withUnheldSecretsReplaced({ K: read }, { K: declared }, new Map(), {
+      isFreshRead: true,
+      earlier: { properties: { K: declared }, observedProperties: { K: was } },
+    })['K'];
+  expect(stored({ A: OUTSIDE_NO_ECHO }, { A: '***' }, { A: '***' })).toEqual({ A: '***' });
+  // A mask only the baseline has stands for what was not certain, and can go.
+  expect(stored({ A: 'x' }, { A: 'x' }, { A: '***' })).toEqual({ A: 'x' });
+  expect(stored('***', { A: PW, B: 'x' }, { A: PW, B: 'y' })).toBe('***');
+});
+
+it('does not walk the baseline of a record without a secret', () => {
+  const record = {
+    get observedProperties(): Bag {
+      return new Proxy({}, { ownKeys: () => expect.unreachable('the baseline was walked') });
+    },
+  };
+  const evidence = { isFreshRead: true, earlier: { ...record, properties: { V: 'x' } } };
+  replaceUnheldBaselineSecrets(record as never, { V: 'x' }, new Map(), evidence);
 });
 
 it('masks a list whose items it cannot tell apart, instead of claiming an order', () => {

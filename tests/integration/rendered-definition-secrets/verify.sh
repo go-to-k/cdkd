@@ -415,6 +415,22 @@ tag_deploy "${ASSEMBLY}" v1
 assert_no_version_holds_a_secret "Phase 2e"
 drift
 assert_eq "Phase 2e drift exit code with the secrets put back" "0" "${DRIFT_RC}"
+# With no rotation, a tag-only deploy must not hide an edit beside the secret.
+DEFAULT_BEFORE="$(aws ssm describe-document --name "${DOC_NAME}" --region "${REGION}" --query Document.DefaultVersion --output text)"
+EDITED="$(document_content | sed 's/^description: as-is$/description: edited by hand/')"
+assert_holds "Phase 2e edited content of Doc" "${EDITED}" "edited by hand"
+aws ssm update-document --name "${DOC_NAME}" --document-version '$LATEST' --document-format YAML \
+  --content "${EDITED}" --region "${REGION}" >/dev/null
+VERSION_BEFORE="$(latest_document_version)"
+set_default_document_version "${VERSION_BEFORE}" "edited by hand"
+tag_deploy "${RETAGGED_ASSEMBLY}" v2
+drift --json
+assert_eq "Phase 2e drift exit code after the edit and a tag-only deploy" "1" "${DRIFT_RC}"
+assert_drifted "Phase 2e the edit" Doc Content.description
+set_default_document_version "${DEFAULT_BEFORE}" "as-is"
+tag_deploy "${ASSEMBLY}" v1
+drift
+assert_eq "Phase 2e drift exit code with the edit undone" "0" "${DRIFT_RC}"
 
 echo "==> [${SECONDS}s] Phase 3: after a rotation drift shows neither the old nor the new value"
 set_secrets "${NEW_PIN}" "cdkdinteg-${NEW_PIECE}"

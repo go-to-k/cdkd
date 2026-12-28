@@ -643,7 +643,8 @@ by design.
   the record places a reference and a deploy's or a rollback's read back lacks
   its secret (the value of before a rotation, or one set outside cdkd), the read
   is not stored: the earlier `observedProperties` value of that property is
-  kept, else the reference text or `***` stands there. A value
+  kept, else the reference text stands there, or `***` where a list does not tell
+  which item it was. A value
   that is exactly the template's own plain string is stored as written, even
   when a secret's text occurs inside it (the generated username `postgres` in
   `Engine: aurora-postgresql`) or IS it (`Engine: postgres`): nothing was

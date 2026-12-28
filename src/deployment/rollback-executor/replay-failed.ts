@@ -4,7 +4,7 @@ import { deleteMinTimeoutMs, withOwnDeleteDeadline } from '../own-delete-deadlin
 import { undoSent } from '../refused-undo.js';
 import {
   excludedAsEarlier,
-  keysUndoneAsSent,
+  undoScope,
   leftUnsettledLine,
   nameBothSides,
   revertStartLine,
@@ -735,7 +735,6 @@ export async function replayFailedOperationsUnbound(
             false
           );
           const owed = owedMarks();
-          const undone = keysUndoneAsSent(op, sentOwn, attemptedProps, resolvedProps);
           let replacing = false;
           let keptRecord: Promise<ResourceState> | undefined;
           const inUpdate = replayInUpdateRepoint({ logicalId: op.logicalId, stateResources, current, restored: () => keptRecord ?? prev, finish: (record) => withNameGenerationReached(record, op.logicalId, op.nameGeneration), ctx, hooks: options.movedIdCleanups, afterOp: options.afterOp, secrets, stackName, inlinePolicyClaimed: revertFailedClaimed, onReplace: () => (replacing = true) }); // prettier-ignore
@@ -744,13 +743,12 @@ export async function replayFailedOperationsUnbound(
               undoSent(
                 {
                   provider,
-                  logicalId: op.logicalId,
+                  ...{ logicalId: op.logicalId, resourceType: op.resourceType },
                   physicalId: current.physicalId,
-                  resourceType: op.resourceType,
                   recordedProperties: current.properties ?? {},
                   previous: attemptedProps ?? {},
                   desired,
-                  keys: undone,
+                  ...undoScope(op, current, sentOwn, attemptedProps, resolvedProps),
                   mayResend: () => !replacing && options.isInterrupted?.() !== true,
                   warn: (message) => logger.warn(mask(message)),
                 },
@@ -837,6 +835,7 @@ export async function replayFailedOperationsUnbound(
                     providerRegistry: ctx.providerRegistry,
                     op: undoneOp,
                     sent: own && { from: current.properties, names: own.names },
+                    leftOut: revertFailedResult?.leftOutProperties,
                     desiredProps: reverted.template,
                     sentBeside: reverted.beside,
                     restored: prev,

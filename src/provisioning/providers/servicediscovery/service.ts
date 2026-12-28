@@ -422,7 +422,13 @@ export async function updateService(
         ),
       };
     }
-    return { physicalId, wasReplaced: false };
+    return {
+      physicalId,
+      wasReplaced: false,
+      ...(!hasServiceChange && {
+        leftOutProperties: ['Description', 'DnsConfig', 'HealthCheckConfig'],
+      }),
+    };
   } catch (error) {
     if (error instanceof ProvisioningError) throw error;
     const cause = error instanceof Error ? error : undefined;

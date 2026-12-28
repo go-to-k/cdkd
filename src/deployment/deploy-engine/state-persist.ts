@@ -226,6 +226,7 @@ export function redactStateForPersist(this: DeployEngine, state: StackState): St
       secrets ?? new Map<string, string>(),
       {
         isFreshRead: sameGenerationClaimsOf(healed).observed === 'same-generation',
+        isCreated: this.secretsRun.createdIds.has(logicalId),
         earlier: priorRecordOf(this.secretsRun.priorRecords.get(logicalId), record).find(
           (prior) => prior.provisionedBy === record.provisionedBy
         ),

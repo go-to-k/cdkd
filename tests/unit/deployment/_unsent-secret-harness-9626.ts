@@ -34,6 +34,8 @@ export class UnsentSecretWorld {
   failsLater = false;
   /** Whether AWS keeps a property the template drops. */
   keepsRemoved = false;
+  /** Whether the provider compares the record with the values, as most do: a secret is sent again. */
+  comparesValues = false;
   /** How AWS returns what it holds. */
   render: (live: Bag) => Bag = (live) => live;
 
@@ -42,7 +44,7 @@ export class UnsentSecretWorld {
     readonly provisionedBy: 'sdk' | 'cc-api' = 'sdk'
   ) {}
 
-  private readonly provider = {
+  readonly provider = {
     create: async (_id: string, type: string, props: Bag) => {
       if (type === this.type) this.live = structuredClone(props);
       return { physicalId: `${type}-id`, attributes: {} };
@@ -63,7 +65,7 @@ export class UnsentSecretWorld {
       }
       const keys = [...new Set([...Object.keys(props), ...Object.keys(previous)])].filter(
         (key) =>
-          context?.changedProperties?.has(key) ??
+          (this.comparesValues ? undefined : context?.changedProperties?.has(key)) ??
           JSON.stringify(props[key]) !== JSON.stringify(previous[key])
       );
       this.sent.push(keys.sort());
@@ -71,7 +73,13 @@ export class UnsentSecretWorld {
         if (key in props) this.live[key] = structuredClone(props[key]);
         else if (!this.keepsRemoved) delete this.live[key];
       }
-      return { physicalId, wasReplaced: false };
+      return {
+        physicalId,
+        wasReplaced: false,
+        ...(!this.comparesValues && {
+          leftOutProperties: Object.keys(props).filter((key) => !keys.includes(key)),
+        }),
+      };
     },
     delete: async () => undefined,
     getAttribute: async () => undefined,
