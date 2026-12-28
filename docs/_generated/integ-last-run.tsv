@@ -621,7 +621,7 @@ remove-protection-compensation	2026-12-22T11:38:32Z	PASS	246	verify.sh	#8872 5b7
 remove-protection-journaled-orphan	2026-12-24T21:33:15Z	PASS	672	verify.sh	rc ok, orph clean, own prefix
 rename-refactor	2026-12-13T17:48:50Z	PASS	120	verify.sh	rc ok, orph clean, #8228 @8385ea4f4 with main 49a3472dc, verified merge 950be19a2
 renamed-named-table-create-advice	2026-11-30T10:30:07Z	PASS	70	verify.sh	rc ok, orph clean, own bucket
-replace-delete-first-failed-rollback	2026-12-28T08:24:38Z	PASS	401	verify.sh	PR 9567 at ad2a24ef4e (us-east-1): rc ok, phase 3c ok, orph clean
+replace-delete-first-failed-rollback	2026-12-28T09:34:33Z	PASS	440	verify.sh	PR 9567 at 91e942c9a7 (us-east-1): rc ok, phase 3c ok, orph clean
 replace-predelete-snapshot-failed-rollback	2026-12-23T17:37:57Z	PASS	180	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 replace-resource-flag	2026-12-24T16:24:22Z	PASS	110	verify.sh	PR #9168; rc ok, orph clean
 replace-snapshot-failed-rollback	2026-12-23T18:07:41Z	PASS	1736	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
@@ -641,10 +641,8 @@ role-arn-default-region	2026-11-30T10:44:18Z	PASS	75	verify.sh	rc ok, orph clean
 rollback-attribute-only-revert	2026-12-24T03:25:32Z	PASS	75	verify.sh	#9067: rc ok, orph clean
 rollback-command	2026-12-28T07:40:01Z	PASS	1098	verify.sh	#9556; rc ok, orph clean
 rollback-cross-region-secret	2026-12-26T19:38:30Z	PASS	300	verify.sh	PR 9428 at d78aa1d48: rc ok, orph clean
-rollback-deferred-old-gone	2026-12-27T08:23:03Z	PASS	593	verify.sh	PR 9417 at 9c28952561
+rollback-deferred-old-gone	2026-12-28T09:34:33Z	PASS	1023	verify.sh	PR 9567 at 91e942c9a7 (eu-west-1): rc ok, orph clean
 rollback-delete-first-failed-reader	2026-12-28T07:40:01Z	PASS	191	verify.sh	#9556; rc ok, orph clean
-rollback-deferred-old-gone	2026-12-28T08:24:38Z	PASS	1012	verify.sh	PR 9567 at ad2a24ef4e (eu-west-1): rc ok, orph clean
-rollback-delete-first-failed-reader	2026-12-28T02:02:32Z	PASS	165	verify.sh	rc ok, orph clean; pre-fix probe red at #9465 assertion
 rollback-deletion-policy-snapshot	2026-12-23T19:03:44Z	PASS	456	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-explicit-name-rewrite	2026-12-23T19:08:47Z	PASS	250	verify.sh	PR 8892 at 547d562112: rc ok, orph clean
 rollback-failure-injection	2026-12-24T04:04:00Z	PASS	366	verify.sh	#9067: rc ok, orph clean
@@ -739,7 +737,7 @@ sns-sqs-event	2026-12-25T21:18:58Z	PASS	361	verify.sh	us-east-1, PR 9347 pre-reb
 sns-sqs-policy-rename	2026-11-30T15:36:39Z	PASS	145	verify.sh	us-east-1; #7394 PR #7417
 sns-subscription-filter	2026-12-22T21:30:34Z	PASS	331	verify.sh	us-east-1, own bucket; 1d(a)/(b) premises updated for #7383; orph clean
 sns-subscription-replay-policy	2026-12-22T20:41:35Z	PASS	77	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
-sns-subscription-update	2026-12-28T08:24:38Z	PASS	236	verify.sh	PR 9567 at ad2a24ef4e (us-west-2): rc ok, orph clean
+sns-subscription-update	2026-12-28T09:34:33Z	PASS	240	verify.sh	PR 9567 at 91e942c9a7 (us-west-2): rc ok, orph clean
 sns-topic-attr-removal	2026-12-22T20:52:14Z	PASS	128	verify.sh	PR #8929 (#8920) f76492bcf us-east-1; rc ok, orph clean
 sqs-cloudwatch	2026-11-29T12:58:27Z	PASS	52	standard	rc ok, orph clean; #7208 full sweep
 sqs-esm-max-concurrency	2026-12-09T19:44:25Z	PASS	200	verify.sh	sha 205d6a078, rc ok, orph clean (#7959)
