@@ -30,6 +30,7 @@ import type {
   StackState,
   SupersededResourceRecord,
 } from '../../../src/types/state.js';
+import type { ReversalFact } from '../../../src/deployment/rollback-executor/reversal-stamp.js';
 
 export const TYPE = 'AWS::SNS::Topic';
 /** A custom resource holding a NoEcho value: its delete needs that value, so no entry lists it. */
@@ -216,6 +217,12 @@ export interface Scenario {
   newCopyGoneOnDelete?: boolean;
   /** The rollback is interrupted right after A's first re-create. */
   interruptAfterRecreate?: boolean;
+  /** `T`'s new copy carries `UpdateReplacePolicy: Retain`, so its reversal keeps it. */
+  retainTarget?: boolean;
+  /** Another logical id of another type records `T`'s new physical id (a holder of the copy). */
+  foreignTwinOfTarget?: boolean;
+  /** Stamps each finished reversal on its op, as the journal does, and returns the stamps. */
+  stampReversals?: boolean;
 }
 
 /**
@@ -469,6 +476,8 @@ export async function runScenario(sc: Scenario) {
   }
 
   if (sc.targetReadsNothing === true) state['T'] = { ...state['T']!, dependencies: [] };
+  if (sc.foreignTwinOfTarget === true) state['X'] = { ...rec(T_NEW), resourceType: 'AWS::SQS::Queue' };
+  if (sc.retainTarget === true) state['T'] = { ...state['T']!, updateReplacePolicy: 'Retain' };
   const newestExtra: CompletedOperation[] = [];
   if (sc.chainReader !== undefined) {
     state['T'] = { ...state['T']!, dependencies: ['R'] };
@@ -635,9 +644,19 @@ export async function runScenario(sc: Scenario) {
     (step) => `${step.op.logicalId}:${step.part}`
   );
   const parts = steps.filter((s) => s.startsWith('T:')).map((s) => s.slice(2));
+  const stamps: Array<[string, ReversalFact]> = [];
+  const moves: Map<string, ReadonlyMap<string, string>> = sc.revisionMoves ?? new Map();
   const replayOps = (segmentOps: CompletedOperation[], orphanLogicalIds?: Set<string>) =>
     replayRollback(segmentOps, state, 'S', ctx, {
-      ...(sc.revisionMoves !== undefined && { revisionMoves: sc.revisionMoves }),
+      // A multi-segment scenario keeps each segment's replay on moves of its own.
+      ...((sc.revisionMoves !== undefined || sc.segments === undefined) && { revisionMoves: moves as never }),
+      ...(sc.stampReversals === true && {
+        recordReversal: async (op: CompletedOperation, fact: ReversalFact) => {
+          stamps.push([op.logicalId, fact]);
+          op.reversal = fact;
+          return true;
+        },
+      }),
       afterOp: settlingAfterOp(marks, save),
       ...(sc.interruptAfterRecreate === true && {
         isInterrupted: () => provider.create.mock.calls.some((c) => c[0] === 'A'),
@@ -781,6 +800,12 @@ export async function runScenario(sc: Scenario) {
     steps,
     newerSeen,
     refusal,
+    ops,
+    stamps,
+    /** The run's revision moves, whose re-created copies a journal driver saves for a re-run. */
+    moves,
+    /** The physical ids every delete call named, landed or not. */
+    deleteSent: provider.delete.mock.calls.map((c) => String(c[1])),
     /** The logical ids every create, delete and update call named. */
     touched: [
       ...provider.create.mock.calls,

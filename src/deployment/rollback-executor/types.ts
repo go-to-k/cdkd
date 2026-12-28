@@ -79,16 +79,19 @@ export interface CompletedOperation {
   newCredentialOutputReads?: string[] | undefined;
   /**
    * A rollback reversed this replacement and a step save holding the restored record landed.
-   * `newCopy` is what its policy has it do with the new copy (a delete that then fails or is held
-   * still reads `deleted`), `newCopyId` that copy's id when addressable, `oldCopy` whether it
-   * re-created or re-adopted the old one. ADDITIVE, no `journalVersion` bump: absent is an older
-   * journal or an unstamped reversal, which a re-run cannot tell from a deploy whose save never landed.
+   * `newCopy` is `retained` once the reversal left the new copy live (its policy, a re-create
+   * returning it, or a reader still using it), else `deleted`, a delete that fails included;
+   * `newCopyDeleted` only once that delete landed or found the copy gone. `newCopyId` is that
+   * copy's id when addressable, `oldCopy` whether it re-created or re-adopted the old one.
+   * ADDITIVE, no `journalVersion` bump: absent is an older journal or an unstamped reversal,
+   * which a re-run cannot tell from a deploy whose save never landed.
    */
   reversal?:
     | {
         newCopy: 'deleted' | 'retained';
         newCopyId?: string | undefined;
         oldCopy: 'recreated' | 'readopted';
+        newCopyDeleted?: 'first' | 'after' | 'readopt' | 'gone' | undefined;
       }
     | undefined;
 }

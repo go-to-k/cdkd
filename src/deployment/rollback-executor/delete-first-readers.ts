@@ -9,27 +9,68 @@ import { canRecordSuperseded } from '../superseded-resources.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { rerunRollbackPhrase, shownLogicalId } from './messages.js';
 import type { ReplayOpScope } from './replay-scope.js';
-import type { RollbackExecutorContext } from './types.js';
+import type { CompletedOperation, RollbackExecutorContext } from './types.js';
+import { classifyRollbackOp, isReplacementOp, type ReplayMoves } from './plan/classify.js';
+import { noteNewCopyDeleted, type NewCopyDeleted } from './reversal-stamp.js';
 
 /**
  * How a reversal let its new copy go: deleted before re-creating the old one, sent its delete after
  * re-creating or re-adopting it, or found it already gone.
  */
-export type DeletedCopyWhen = 'first' | 'after' | 'readopt' | 'gone';
+export type DeletedCopyWhen = NewCopyDeleted;
 
-/** Per state bag: the logical ids whose new copy a reversal deleted in this process. */
+/**
+ * Per state bag: the logical ids whose new copy a reversal deleted, in this process or, by its
+ * journaled stamp, in an earlier run.
+ */
 const deletedCopies = new WeakMap<Record<string, ResourceState>, Map<string, DeletedCopyWhen>>();
 /** Per state bag: the reader-and-copy pairs already warned of, so a later step repeats none. */
 const warnedPairs = new WeakMap<Record<string, ResourceState>, Set<string>>();
 
+/** Also notes it on the op, for the reversal's stamp. */
 export function noteDeletedCopy(
   stateResources: Record<string, ResourceState>,
-  logicalId: string,
+  op: CompletedOperation,
   when: DeletedCopyWhen
 ): void {
+  noteNewCopyDeleted(op, when);
   const ids = deletedCopies.get(stateResources) ?? new Map<string, DeletedCopyWhen>();
-  ids.set(logicalId, when);
+  ids.set(op.logicalId, when);
   deletedCopies.set(stateResources, ids);
+}
+
+/** Notes the new copies a removed newer segment's reversals let go, carried onto this segment. */
+export function noteCarriedDeletedCopies(
+  stateResources: Record<string, ResourceState>,
+  carried: Readonly<Record<string, DeletedCopyWhen>> | undefined
+): void {
+  if (carried === undefined) return;
+  const ids = deletedCopies.get(stateResources) ?? new Map<string, DeletedCopyWhen>();
+  for (const [logicalId, when] of Object.entries(carried)) ids.set(logicalId, when);
+  deletedCopies.set(stateResources, ids);
+}
+
+/**
+ * Notes each new copy an earlier run's reversal deleted, from its stamp: the in-process note died
+ * with that run. Only a delete the stamp records as landed or gone counts.
+ */
+export function noteJournaledDeletedCopies(
+  operations: readonly CompletedOperation[],
+  stateResources: Record<string, ResourceState>,
+  orphanLogicalIds: Set<string>,
+  moves?: ReplayMoves
+): void {
+  for (const op of operations) {
+    const when = op.reversal?.newCopy === 'deleted' ? op.reversal.newCopyDeleted : undefined;
+    if (when === undefined || !isReplacementOp(op) || orphanLogicalIds.has(op.logicalId)) continue;
+    if (!Object.hasOwn(stateResources, op.logicalId)) continue;
+    if (classifyRollbackOp(op, stateResources, orphanLogicalIds, moves) !== 'skip-already-done') {
+      continue;
+    }
+    const ids = deletedCopies.get(stateResources) ?? new Map<string, DeletedCopyWhen>();
+    ids.set(op.logicalId, when);
+    deletedCopies.set(stateResources, ids);
+  }
 }
 
 /**

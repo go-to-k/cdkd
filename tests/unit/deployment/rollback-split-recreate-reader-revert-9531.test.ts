@@ -11,6 +11,13 @@ import {
   warnReaderOfDeletedCopy,
 } from '../../../src/deployment/rollback-executor/delete-first-readers.js';
 import type { ResourceState } from '../../../src/types/state.js';
+import type { CompletedOperation } from '../../../src/deployment/rollback-executor/types.js';
+
+const opOf = (logicalId: string): CompletedOperation => ({
+  logicalId,
+  changeType: 'UPDATE',
+  resourceType: 'AWS::SNS::Topic',
+});
 
 vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
@@ -187,7 +194,7 @@ describe('the warning for a reader left on a deleted copy (#9531)', () => {
 
   it('names only a deploy for a reader whose revert AWS refuses for good', () => {
     const state = bag();
-    noteDeletedCopy(state, 'A', 'after');
+    noteDeletedCopy(state, opOf('A'), 'after');
     const warn = vi.fn();
     expect(warnReaderOfDeletedCopy('T', state, { warn }, ctx, 'S', true)).toBe(true);
     expect(warn).toHaveBeenCalledWith(
@@ -197,10 +204,10 @@ describe('the warning for a reader left on a deleted copy (#9531)', () => {
 
   it('warns once per reader and copy, naming only the copies not yet warned of', () => {
     const state = bag();
-    noteDeletedCopy(state, 'B', 'first');
+    noteDeletedCopy(state, opOf('B'), 'first');
     const warn = vi.fn();
     expect(warnReaderOfDeletedCopy('T', state, { warn }, ctx, 'S')).toBe(true);
-    noteDeletedCopy(state, 'A', 'after');
+    noteDeletedCopy(state, opOf('A'), 'after');
     expect(warnReaderOfDeletedCopy('T', state, { warn }, ctx, 'S')).toBe(true);
     expect(warnReaderOfDeletedCopy('T', state, { warn }, ctx, 'S')).toBe(false);
     expect(warn.mock.calls.map((c) => String(c[0]).split(':')[1])).toEqual([
@@ -211,7 +218,7 @@ describe('the warning for a reader left on a deleted copy (#9531)', () => {
 
   it('says the rollback found a copy already gone rather than that it deleted it', () => {
     const state = bag();
-    noteDeletedCopy(state, 'A', 'gone');
+    noteDeletedCopy(state, opOf('A'), 'gone');
     const warn = vi.fn();
     warnReaderOfDeletedCopy('T', state, { warn }, ctx, 'S');
     expect(String(warn.mock.calls[0]?.[0])).toContain(
@@ -221,8 +228,8 @@ describe('the warning for a reader left on a deleted copy (#9531)', () => {
 
   it('names mixed reversals together', () => {
     const state = bag();
-    noteDeletedCopy(state, 'A', 'readopt');
-    noteDeletedCopy(state, 'B', 'first');
+    noteDeletedCopy(state, opOf('A'), 'readopt');
+    noteDeletedCopy(state, opOf('B'), 'first');
     const warn = vi.fn();
     warnReaderOfDeletedCopy('T', state, { warn }, ctx, 'S');
     expect(String(warn.mock.calls[0]?.[0])).toContain(
