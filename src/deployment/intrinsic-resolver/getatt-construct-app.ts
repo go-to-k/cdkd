@@ -276,7 +276,7 @@ export async function constructAttributeForAppTypes(
           ? physicalId
           : `arn:${partition}:appsync:${region}:${accountId}:apis/${physicalId}`;
       case 'ApiId':
-        return isArn ? physicalId.slice(physicalId.lastIndexOf('/') + 1) : physicalId;
+        return physicalId.split('/').at(-1);
       case 'GraphQLEndpointArn':
       case 'RealtimeUrl': {
         // GraphQLEndpointArn and RealtimeUrl use the endpoint id (first label of the GraphQL
