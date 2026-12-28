@@ -89,6 +89,15 @@ describe('a declared property set again after drift --accept took its removal (#
     expect(await reportedPaths(accepted(), { TopicName: 't' })).toEqual([]);
   });
 
+  it('does not report the declared value in another spelling, nor one it cannot read', async () => {
+    const spelled = accepted();
+    spelled.properties = { ...DECLARED, DisplayName: 5 };
+    expect(await reportedPaths(spelled, { TopicName: 't', DisplayName: '5' })).toEqual([]);
+    const tagged = accepted();
+    tagged.properties = { ...DECLARED, DisplayName: '{{resolve:ssm:/p}}' };
+    expect(await reportedPaths(tagged, { TopicName: 't', DisplayName: 'x' })).toEqual([]);
+  });
+
   it('forgets the removal once the baseline holds the key again', async () => {
     const record = accepted();
     const previous = record.observedProperties!;
