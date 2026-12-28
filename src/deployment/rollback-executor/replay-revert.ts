@@ -50,6 +50,7 @@ import {
   ownRemedyError,
   refusalPhysicalId,
   describedPhysicalIdPointer,
+  maskedRollbackEventError,
 } from './messages.js';
 import { refusedHolders, refusedReadersWayOut } from './invalid-refusals.js';
 import { markNonRetryable } from '../retryable-errors.js';
@@ -98,6 +99,8 @@ import { namesToConfirm } from '../confirmed-lists.js';
 import { restoredBaseline, withUnprovenUnsettled } from '../unsettled-convergence.js';
 import { keepRetainedAccessKeys } from '../stack-access-keys.js';
 import { noteDeletedCopy } from './delete-first-readers.js';
+import { maskedFailureText } from './failed-line.js';
+import { supersededHolderOf } from '../superseded-resources.js';
 import { noteNewCopyKept } from './reversal-stamp.js';
 
 /**
@@ -253,55 +256,48 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
       )
     );
   }
-  if (keepAsSuperseded && readers !== undefined) {
-    noteNewCopyKept(op);
-    // A new copy the re-adopt keeps live is no re-create's (#9435).
-    s.moves?.noteKnown?.(current.physicalId);
-    const { verifiable, recorded } = await keptCopyIdentity(
-      ctx,
-      current.resourceType ?? op.resourceType,
-      current.physicalId
-    );
-    const held = verifiable ? recordKeep(readers, op.logicalId, current, recorded) : undefined;
-    logger.warn(
-      safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
-        safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
-        safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
-        safeMsg`${asIsMessage(keepRemedy(held, verifiable, current))}`
-    );
-    if (!verifiable) {
-      survivorReason =
-        `The new resource (${displayPhysicalId(current.resourceType, current.physicalId)}) was kept: ` +
-        `${UNVERIFIED_COPY_REMEDY}.`;
-    }
-    result.warnings++;
-  } else if (rollbackRetainsNewResource(current)) {
-    s.moves?.noteKnown?.(current.physicalId);
-    await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
-    getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
-    const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);
-    if (heldLine !== undefined) {
-      logger.warn(mask(heldLine));
-      result.warnings++;
-    } else {
-      // `UpdateReplacePolicy: Retain` on the NEW copy governs this delete: CloudFormation reports
-      // DELETE_SKIPPED and orphans it.
-      const survivorMessages = retainedSurvivorMessages(
-        op.logicalId,
-        op.resourceType,
-        survivorId === undefined
-          ? 'no recorded id'
-          : String(displayPhysicalId(current.resourceType, survivorId)),
-        `State is restored to the old resource (${displayPhysicalId(prev.resourceType, prev.physicalId)}).`,
-        mask
+  /** A kept new copy's delete after the steps: a record that took its physical id keeps it. */
+  const releaseKeptNewCopy = async (): Promise<boolean> => {
+    const entry = { logicalId: op.logicalId, supersededAt: 0, state: current };
+    const shown = mask(String(displayPhysicalId(current.resourceType, current.physicalId)));
+    if (supersededHolderOf(entry, stateResources) !== undefined) {
+      logger.warn(
+        safeMsg`  Rollback: not deleting the new ${shownLogicalId(op.logicalId)} (${shown}): a record of this stack now holds its ` +
+          safeMsg`physical id. Check it with ${cdkdRemedy('cdkd drift')}.`
       );
-      logger.warn(survivorMessages.warn);
-      survivorReason = survivorMessages.reason;
       result.warnings++;
+      return false;
     }
-  } else {
-    // Resolve inside this arm: `getProviderFor` throws for unroutable types, and the retain arm
-    // needs no provider.
+    try {
+      await deleteNewCopy(false);
+    } catch (error) {
+      logger.warn(
+        maskedFailureText(
+          `  Rollback failed for ${shownLogicalId(op.logicalId)} (UPDATE): `,
+          error,
+          mask
+        )
+      );
+      result.failures++;
+      ctx.recordEvent?.({
+        eventType: 'ROLLBACK_RESOURCE_FAILED',
+        stackName,
+        operation: op.changeType,
+        logicalId: op.logicalId,
+        resourceType: op.resourceType,
+        ...(op.provisionedBy && { provisionedBy: op.provisionedBy }),
+        error: maskedRollbackEventError(error, mask),
+      });
+      return false;
+    }
+    logger.info(safeMsg`  Rollback: deleted the new ${shownLogicalId(op.logicalId)} (${shown})`);
+    s.movedIdCleanups?.onSupersededSettled?.(entry);
+    await afterOp?.(op.logicalId);
+    return true;
+  };
+  /** Throws when the delete did not land; `repointFirst` saves the record on the old copy first. */
+  const deleteNewCopy = async (repointFirst: boolean): Promise<void> => {
+    // Resolve on call: `getProviderFor` throws for unroutable types, and the retain arm needs none.
     const { provider: newDeleteProvider, provisionedBy: newDeleteVia } =
       ctx.providerRegistry.getProviderFor({
         resourceType: op.resourceType,
@@ -349,10 +345,12 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
         )
       );
     };
-    const repoint = await repointBeforeNewCopyDelete(s, current, prev, {
-      inlinePolicyClaimed: readoptClaimed,
-      finalSnapshotIdentifier,
-    });
+    const repoint = repointFirst
+      ? await repointBeforeNewCopyDelete(s, current, prev, {
+          inlinePolicyClaimed: readoptClaimed,
+          finalSnapshotIdentifier,
+        })
+      : undefined;
     try {
       // Without a re-point save that throws, the marker save is the one that must land first.
       const readoptDelete = await markedReplayDelete(
@@ -383,6 +381,58 @@ export async function replayReadopt(s: ReplayOpScope, survivor?: ReadoptSurvivor
     }
     repoint?.settle();
     noteDeletedCopy(stateResources, op, 'readopt');
+  };
+  if (keepAsSuperseded && readers !== undefined) {
+    noteNewCopyKept(op);
+    // A new copy the re-adopt keeps live is no re-create's (#9435).
+    s.moves?.noteKnown?.(current.physicalId);
+    const { verifiable, recorded } = await keptCopyIdentity(
+      ctx,
+      current.resourceType ?? op.resourceType,
+      current.physicalId
+    );
+    const held = verifiable ? recordKeep(readers, op.logicalId, current, recorded) : undefined;
+    logger.warn(
+      safeMsg`  Rollback: re-adopting the ${oldKind} old ${shownLogicalId(op.logicalId)} and keeping its new resource ` +
+        safeMsg`(${mask(String(displayPhysicalId(current.resourceType, current.physicalId)))}): ` +
+        safeMsg`${settled.map(shownLogicalId).join(', ')}, ${settledReadersWhy(readers)}, still ${settled.length === 1 ? 'uses' : 'use'} it. ` +
+        safeMsg`${asIsMessage(keepRemedy(held, verifiable, current))}`
+    );
+    if (!verifiable) {
+      survivorReason =
+        `The new resource (${displayPhysicalId(current.resourceType, current.physicalId)}) was kept: ` +
+        `${UNVERIFIED_COPY_REMEDY}.`;
+    }
+    result.warnings++;
+    if (verifiable && held === undefined) {
+      readers.onKept?.({ copy: current, release: releaseKeptNewCopy });
+    }
+  } else if (rollbackRetainsNewResource(current)) {
+    s.moves?.noteKnown?.(current.physicalId);
+    await keepRetainedAccessKeys(op.resourceType, op.logicalId, survivorId, current.physicalId);
+    getStackRecords()?.ccCreateKeys?.retain(op.logicalId, current);
+    const heldLine = await holdRetainedNewKey(ctx, retainedReaders, op.logicalId, current);
+    if (heldLine !== undefined) {
+      logger.warn(mask(heldLine));
+      result.warnings++;
+    } else {
+      // `UpdateReplacePolicy: Retain` on the NEW copy governs this delete: CloudFormation reports
+      // DELETE_SKIPPED and orphans it.
+      const survivorMessages = retainedSurvivorMessages(
+        op.logicalId,
+        op.resourceType,
+        survivorId === undefined
+          ? 'no recorded id'
+          : String(displayPhysicalId(current.resourceType, survivorId)),
+        `State is restored to the old resource (${displayPhysicalId(prev.resourceType, prev.physicalId)}).`,
+        mask
+      );
+      logger.warn(survivorMessages.warn);
+      survivorReason = survivorMessages.reason;
+      result.warnings++;
+    }
+  } else {
+    await deleteNewCopy(true);
   }
   stateResources[op.logicalId] = withNameGenerationReached(prev, op.logicalId, op.nameGeneration);
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);

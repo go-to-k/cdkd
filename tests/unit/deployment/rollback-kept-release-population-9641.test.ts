@@ -28,7 +28,7 @@ vi.mock('../../../src/deployment/rollback-executor/replay-kept-release.js', asyn
   };
 });
 
-type Kind = 'split' | 'one-step' | 'created';
+type Kind = 'split' | 'one-step' | 'readopt' | 'created';
 /** What R's moved-off copy reads: X's copy, a created C reading X, both, or nothing. */
 type Shape = 'R-X' | 'R-C-X' | 'R-CX' | 'none';
 type Interrupt = 'none' | 'at-cleanup' | 'after-first-delete';
@@ -47,7 +47,10 @@ const SSM = 'AWS::SSM::Parameter';
 
 function build(c: Case): { world: World; r: string; rId: string; xId: string } {
   const world =
-    c.kind === 'split' ? splitWorld() : c.kind === 'one-step' ? oneStepWorld() : createdWorld();
+    c.kind === 'split' ? splitWorld() : c.kind === 'created' ? createdWorld() : oneStepWorld();
+  if (c.kind === 'readopt') {
+    world.ops[0] = { ...world.ops[0]!, oldResourceRetained: true } as CompletedOperation;
+  }
   const r = c.kind === 'split' ? 'Reader' : 'R';
   const rId = c.kind === 'split' ? 'reader-old' : 'r-fwd';
   const xId = c.kind === 'created' ? 'x-c' : 'x-new-2';
@@ -100,7 +103,7 @@ function build(c: Case): { world: World; r: string; rId: string; xId: string } {
 }
 
 const cases: Case[] = [];
-for (const kind of ['split', 'one-step', 'created'] as const) {
+for (const kind of ['split', 'one-step', 'readopt', 'created'] as const) {
   for (const shape of ['R-X', 'R-C-X', 'R-CX', 'none'] as const) {
     // A reader outside the journal moves only when it reads the re-created X.
     if (kind === 'split' && (shape === 'R-C-X' || shape === 'none')) continue;

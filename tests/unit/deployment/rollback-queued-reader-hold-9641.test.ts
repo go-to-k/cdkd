@@ -9,6 +9,61 @@ import {
 } from './_queued-reader-hold-harness.js';
 
 describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
+  /** As oneStepWorld, with the old copy kept by the deploy: the reversal re-adopts it. */
+  const readoptWorld = (): World => {
+    const world = oneStepWorld();
+    world.ops[0] = { ...world.ops[0]!, oldResourceRetained: true } as CompletedOperation;
+    return world;
+  };
+
+  it('re-adopt: the kept new copy is deleted once the cleanup deleted its reader', async () => {
+    const world = readoptWorld();
+    const result = await replay(world);
+    expect(world.deleted).toEqual(['R:r-fwd', 'X:x-new-2']);
+    expect(world.state.X?.physicalId).toBe('x-old-1');
+    expect(listed(world)).toEqual([]);
+    expect(result.warnings).toBe(0);
+    expect(result.failures).toBe(0);
+  });
+
+  it('re-adopt: a cleanup that fails keeps the new copy listed, as main does', async () => {
+    const world: World = { ...readoptWorld(), failCleanup: true };
+    const result = await replay(world);
+    expect(world.deleted).toEqual([]);
+    expect(listed(world)).toEqual(['R:r-fwd', 'X:x-new-2']);
+    expect(result.warnings).toBeGreaterThan(0);
+  });
+
+  it("re-adopt: a record that takes the new copy's id after the keep keeps it", async () => {
+    const world = readoptWorld();
+    world.state.Y = topic('y-1', 'none');
+    world.ops.unshift({
+      logicalId: 'Y',
+      changeType: 'UPDATE',
+      resourceType: T,
+      provisionedBy: 'sdk',
+      physicalId: 'y-1',
+      properties: { Tag: 'none' },
+      previousState: topic('y-1', 'old'),
+    } as unknown as CompletedOperation);
+    world.movesTo = { Y: 'x-new-2' };
+    const result = await replay(world);
+    expect(world.state.Y?.physicalId).toBe('x-new-2');
+    expect(world.deleted).not.toContain('X:x-new-2');
+    expect(world.warns.some((w) => /a record of this stack now holds its physical id/.test(w))).toBe(
+      true
+    );
+    expect(result.warnings).toBeGreaterThan(0);
+  });
+
+  it('re-adopt: an interrupt after the first cleanup delete releases nothing', async () => {
+    const world: World = { ...readoptWorld(), interruptAfterFirstDelete: true };
+    const result = await replay(world);
+    expect(world.deleted).toEqual(['R:r-fwd']);
+    expect(result.interrupted).toBe(true);
+    expect(listed(world)).toEqual(['X:x-new-2']);
+  });
+
   it.each([
     ['split reversal', splitWorld, ['Reader:reader-old', 'X:x-new-2']],
     ['one-step reversal', oneStepWorld, ['R:r-fwd', 'X:x-new-2']],
