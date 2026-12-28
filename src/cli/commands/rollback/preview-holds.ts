@@ -29,6 +29,193 @@ import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/
 
 import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
 import type { FailedOpPlanItem, RollbackPlanItem } from '../../../deployment/rollback-executor.js';
+import { recreatesDeletedOld } from '../../../deployment/rollback-executor/plan/failed-ops.js';
+import {
+  mayMoveReaders,
+  movedReaders,
+} from '../../../deployment/rollback-executor/plan/reader-repoints.js';
+import {
+  withRevisionReaderProperties,
+  type RevisionMoves,
+} from '../../../deployment/rollback-executor/revision-readers.js';
+
+/** Whether carried moves change what the op's replay sends. */
+function plannedMoveReaches(
+  op: CompletedOperation | FailedOperation,
+  moves: RevisionMoves
+): boolean {
+  if (moves.size === 0 || op.changeType === 'CREATE') return false;
+  return withRevisionReaderProperties(op as CompletedOperation, moves) !== op;
+}
+import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
+
+export interface PlannedReader {
+  logicalId: string;
+  resourceType: string;
+  upstreams: string[];
+  /** Its own op is a replacement, which its moved replay may reverse. */
+  replacement?: true;
+  /** A custom resource, by either of its records: its update may move its physical id. */
+  custom?: true;
+}
+
+/**
+ * The resources a stack's run may update to read a copy or revision it restores (replay-completed.ts
+ * `repointReaders` / `sweepReaders`, `withRevisionReaderProperties`), across its segments. The plan
+ * cannot know the id AWS answers, so every resource a step that may move one reaches by recorded
+ * dependencies counts. It only ADDS lines: no verdict, hold or record of the plan reads it.
+ */
+export class PlannedRepoints {
+  /** By logical id, what a move of this or a newer segment may reach, as the run carries moves. */
+  private readonly moving = new Map<string, string[]>();
+  private readonly listed = new Set<string>();
+  /** Custom resources a step may move off their own id, with or without readers. */
+  readonly selfMoved = new Set<string>();
+  private readonly journalOps: readonly (CompletedOperation | FailedOperation)[];
+  private readonly restored = new Map<string, string[]>();
+  /** The moves the plan holds (loaded from the journal, carried across segments). */
+  private readonly moves: RevisionMoves;
+
+  constructor(
+    segments: readonly {
+      operations: readonly CompletedOperation[];
+      failedOperations?: readonly FailedOperation[];
+      previousDependencies?: Record<string, string[]>;
+    }[],
+    moves: RevisionMoves = new Map()
+  ) {
+    this.moves = moves;
+    this.journalOps = segments.flatMap((s) => [...s.operations, ...(s.failedOperations ?? [])]);
+    for (const segment of segments) {
+      for (const [id, deps] of Object.entries(segment.previousDependencies ?? {})) {
+        this.restored.set(id, [...new Set([...(this.restored.get(id) ?? []), ...deps])]);
+      }
+    }
+  }
+
+  /** A new segment's sweep re-points its readers again. */
+  nextSegment(): void {
+    this.listed.clear();
+  }
+
+  /**
+   * Notes what these ops' steps may move; returns what they reach, by logical id. `kept`: ops the
+   * run's own verdict holds on the deploy's copy, which re-create nothing.
+   */
+  note(
+    ops: readonly (CompletedOperation | FailedOperation)[],
+    view: Record<string, ResourceState>,
+    kept: ReadonlySet<CompletedOperation | FailedOperation> = new Set(),
+    failed = false
+  ): Map<string, string[]> {
+    // A move the journal carries from an earlier run (loadSegmentMoves) moves what it reaches too.
+    const seeds = ops
+      .filter(
+        (op) =>
+          !kept.has(op) && (mayMoveReaders(op, view, failed) || plannedMoveReaches(op, this.moves))
+      )
+      .map((op) => op.logicalId);
+    const reached = movedReaders(seeds, view, this.journalOps, this.restored);
+    // A custom resource's write may answer another physical id, which an older op of the same id
+    // then meets: it moves the rest of the run even with no reader.
+    for (const op of ops) {
+      if (!seeds.includes(op.logicalId)) continue;
+      const types = [op.resourceType, op.previousState?.resourceType ?? ''];
+      if (types.some(isCustomResourceType) && !reached.has(op.logicalId)) {
+        this.moving.set(op.logicalId, [op.logicalId]);
+        this.selfMoved.add(op.logicalId);
+      }
+    }
+    for (const [id, upstreams] of reached) {
+      this.moving.set(id, [...new Set([...(this.moving.get(id) ?? []), ...upstreams])].sort());
+    }
+    return reached;
+  }
+
+  /**
+   * Whether a move may change the newer-reader check (newer-readers-preflight.ts), which asks
+   * whether a newer resource depends on what this segment changes.
+   */
+  mayDecideNewerCheck(
+    newerIds: ReadonlySet<string>,
+    segmentOps: readonly (CompletedOperation | FailedOperation)[]
+  ): boolean {
+    // Fail-closed: once any step may move a value, or this segment's own steps may, the check reads
+    // records the plan only guesses (a moved reader's revert, a restored dependency), so any newer
+    // resource may trip it.
+    if (newerIds.size === 0) return false;
+    // The check runs before this segment replays, over what newer segments left: a newer move, a
+    // carried one, or a newer update whose answer the plan cannot pin (another physical id, a
+    // revision) may change it.
+    if (this.moving.size > 0) return true;
+    if (segmentOps.some((op) => plannedMoveReaches(op, this.moves))) return true;
+    // A nested revert puts recorded dependencies back once its replay is clean
+    // (nested-child-journal.ts), which the plan's records never take.
+    if (this.restored.size > 0) return true;
+    // A replacement's reversal the check already models (newer-readers-preflight.ts); what it
+    // cannot is a newer step whose answer may move an id or revision (`mayMoveReaders`).
+    return this.journalOps.some(
+      (op) =>
+        newerIds.has(op.logicalId) &&
+        !isReplacementOp(op as CompletedOperation) &&
+        mayMoveReaders(op, {}, 'attemptedProperties' in op)
+    );
+  }
+
+  /**
+   * A journaled op a move may reach: its replay may then send what its row does not say. `current`:
+   * its record, which the run may update instead (a skipped replacement's reader sweep).
+   */
+  reaches(
+    op: CompletedOperation | FailedOperation,
+    current?: ResourceState
+  ): PlannedReader | undefined {
+    const upstreams = this.moving.get(op.logicalId);
+    if (upstreams === undefined || this.listed.has(op.logicalId)) return undefined;
+    this.listed.add(op.logicalId);
+    const replacement =
+      op.changeType === 'UPDATE' &&
+      (isReplacementOp(op as CompletedOperation) || recreatesDeletedOld(op as FailedOperation));
+    return {
+      logicalId: op.logicalId,
+      resourceType: op.resourceType,
+      upstreams,
+      ...(replacement && { replacement: true as const }),
+      ...((isCustomResourceType(op.resourceType) ||
+        isCustomResourceType(op.previousState?.resourceType ?? '') ||
+        isCustomResourceType(current?.resourceType ?? '')) && { custom: true as const }),
+    };
+  }
+
+  /** The resources outside `classified` that `reached` names, each once per segment. */
+  readers(
+    reached: ReadonlyMap<string, string[]>,
+    view: Record<string, ResourceState>,
+    classified: ReadonlySet<string>
+  ): PlannedReader[] {
+    const out: PlannedReader[] = [];
+    for (const [id, upstreams] of [...reached].sort(([a], [b]) => a.localeCompare(b))) {
+      if (classified.has(id) || this.listed.has(id) || !Object.hasOwn(view, id)) continue;
+      this.listed.add(id);
+      const type = view[id]!.resourceType;
+      out.push({
+        logicalId: id,
+        resourceType: type,
+        upstreams,
+        ...(isCustomResourceType(type) && { custom: true as const }),
+      });
+    }
+    return out;
+  }
+}
+
+/** Rows whose label a re-point replaces: a skip claims nothing is sent, which the move breaks. */
+export function repointReplacesLabel(action: string): boolean {
+  // `restore-policies` claims no AWS call, which a moved replay would send.
+  return (
+    action === 'skip-already-done' || action === 'skip-failed-noop' || action === 'restore-policies'
+  );
+}
 
 /** Rows the run lists only once a live read proves the kept copy's identity. */
 const UNPROVEN_ROWS = new WeakSet<SupersededResourceRecord>();

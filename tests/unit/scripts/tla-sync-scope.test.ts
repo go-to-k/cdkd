@@ -141,6 +141,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'remnant-settle/CdkdRemnantSettle.tla',
       'replacement-holder/CdkdReplacementHolder.tla',
       'replica-scaling/CdkdReplicaScaling.tla',
+      'repoint-plan/CdkdRepointPlan.tla',
       'retained-copies/CdkdRetainedCopies.tla',
       'retained-reference/CdkdRetainedReference.tla',
       'reverted-version/CdkdRevertedVersion.tla',

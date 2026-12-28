@@ -147,6 +147,26 @@ In order, the command does the following:
    a re-create and a delete, or a revert, which for a custom resource may
    delete the id it moves off), and `May be REFUSED at run time` marks where
    the newer-resource check may stop a segment.
+
+   A re-created resource may come back under a new physical id or ARN, and
+   the rollback then updates every resource that reads the one it replaced,
+   journaled or not. A reverted resource that mints a new revision moves the
+   journaled readers whose operations replay after it. A reader moved this
+   way may move its own readers in turn. The plan cannot tell whether an id
+   changes, so it lists every resource that records a dependency on such a
+   step, directly or through another, as `decided at run time`, at its own
+   row or after the row that may move it. It names what its rollback may
+   then send: for a custom resource, the delete of the physical id the update
+   moves it off, and for a replaced resource, a reversal that deletes its new
+   copy.
+
+   A delete-first reversal the rollback keeps for a listed copy still
+   moves its readers onto the copy it keeps. Because the plan cannot pin such
+   a move, every op after the first one that may move a resource, in this and
+   every older segment and in the nested stacks they revert, shows the most it
+   may do beside what the plan knows of it. Where a newer step may move a value,
+   or a nested stack's revert puts back recorded dependencies, an older
+   segment's newer-resource check shows `May be REFUSED at run time`.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after
    each operation and removes a segment from the journal once the segment

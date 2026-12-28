@@ -40,6 +40,8 @@ wait_gone() { # usage: wait_gone "<leak description>" aws <service> <read-verb> 
 cd "$(dirname "$0")"
 # shellcheck source=../s3-versions.sh
 . ../s3-versions.sh
+# shellcheck source=../cr-log-groups.sh
+. ../cr-log-groups.sh
 
 STACK="CdkdRollbackRecreatedConnectionReadersExample"
 REGION="${AWS_REGION:-us-east-1}"
@@ -50,6 +52,7 @@ PREFIX="$(s3_stack_prefix "${STACK}" "${REGION}")"
 CONN_ID="ConnConnectionAFDA4369"
 DEST_ID="DestApiDestinationED9D3D65"
 SECRET_ID="Password67973E0B"
+READER_ID="ConnReader"
 NAMED_CONN="${STACK}-conn"
 FAILING_QUEUE_NAME="${STACK}-failing-queue"
 LOG_DIR=""
@@ -95,6 +98,7 @@ cleanup() {
       s3_purge_prefix_versions "${STATE_BUCKET}" "${PREFIX}" noncurrent || true
     fi
   fi
+  sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
   rm -f "${LOG_DIR:-/nonexistent}"/*.log 2>/dev/null
   rmdir "${LOG_DIR:-/nonexistent}" 2>/dev/null
   set -eu
@@ -161,7 +165,15 @@ if [ "${DEST_ARN}" != "${OLD_ARN}" ]; then
   echo "FAIL: Phase 1: the destination does not read the connection's ARN" >&2
   exit 1
 fi
-echo "    ok: Phase 1: connection ${OLD_NAME}, destination reads its ARN"
+OLD_READER="$(state_field "${READER_ID}" '.physicalId')"
+case "${OLD_READER}" in
+  conn-reader-?*) ;;
+  *)
+    echo "FAIL: Phase 1: premise: ${READER_ID}'s physical id '${OLD_READER}' is not the handler's" >&2
+    exit 1
+    ;;
+esac
+echo "    ok: Phase 1: connection ${OLD_NAME}, destination reads its ARN, ${READER_ID} is ${OLD_READER}"
 
 echo "==> Phase 2: deploy CONN_NAME + INJECT_FAIL --no-rollback --force-stateful-recreation (expect FAILURE)"
 set +e
@@ -190,7 +202,12 @@ if ! journal_present; then
   echo "FAIL: Phase 2: no rollback journal after the failed deploy" >&2
   exit 1
 fi
-echo "    ok: Phase 2: replaced by ${NAMED_CONN}, old copy kept, journal present"
+# The reader waits on the failing queue, so the failed deploy never reaches it.
+if [ "$(state_field "${READER_ID}" '.properties.Target')" != "${OLD_ARN}" ]; then
+  echo "FAIL: Phase 2: premise: ${READER_ID} no longer reads the old connection's ARN" >&2
+  exit 1
+fi
+echo "    ok: Phase 2: replaced by ${NAMED_CONN}, old copy kept, journal present, ${READER_ID} not reached"
 
 echo "==> Phase 3: delete the old connection out of band"
 aws events delete-connection --name "${OLD_NAME}" >/dev/null
@@ -230,13 +247,40 @@ if [ "${STATE_DEST_ARN}" != "${RE_ARN}" ]; then
   echo "FAIL: Phase 4: state does not record the destination on the re-created ARN" >&2
   exit 1
 fi
+# #9562: the plan names the reader the re-created connection moves and the id its update moves off.
+READER_LINE="  - (decided at run time) ${READER_ID} (AWS::CloudFormation::CustomResource) — may be updated to read what the rollback restores for ${CONN_ID}"
+if ! grep -qF -- "${READER_LINE}" "${LOG_DIR}/p4-rollback.log"; then
+  if grep -qF -- "- skip     ${READER_ID}" "${LOG_DIR}/p4-rollback.log" || ! grep -qF -- "Segment 1/1" "${LOG_DIR}/p4-rollback.log"; then
+    echo "FAIL: Phase 4: the plan does not list ${READER_ID}, which the rollback re-points (or its wording drifted)" >&2
+  else
+    echo "FAIL: Phase 4: the plan's line for ${READER_ID} drifted from: ${READER_LINE}" >&2
+  fi
+  exit 1
+fi
+if ! grep -F -- "${READER_LINE}" "${LOG_DIR}/p4-rollback.log" | grep -qF -- "the one it moves off is deleted"; then
+  echo "FAIL: Phase 4: the plan's line for ${READER_ID} does not name the delete of the id it moves off" >&2
+  exit 1
+fi
+if [ "$(state_field "${READER_ID}" '.properties.Target')" != "${RE_ARN}" ]; then
+  echo "FAIL: Phase 4: premise: ${READER_ID} was not re-pointed at the re-created connection's ARN" >&2
+  exit 1
+fi
+NEW_READER="$(state_field "${READER_ID}" '.physicalId')"
+if [ "${NEW_READER}" = "${OLD_READER}" ]; then
+  echo "FAIL: Phase 4: premise: the re-point did not move ${READER_ID} off ${OLD_READER}" >&2
+  exit 1
+fi
+if ! grep -qF -- "Rollback: ${READER_ID}'s old physical id (${OLD_READER}) deleted" "${LOG_DIR}/p4-rollback.log"; then
+  echo "FAIL: Phase 4: premise: the rollback did not delete ${OLD_READER}, the id ${READER_ID} moved off" >&2
+  exit 1
+fi
 wait_gone "the replacement connection ${NAMED_CONN} was not deleted by the rollback" \
   aws events describe-connection --name "${NAMED_CONN}"
 if journal_present; then
   echo "FAIL: Phase 4: rollback journal still present after a successful rollback" >&2
   exit 1
 fi
-echo "    ok: Phase 4: re-created as ${RE_NAME}, destination and state on its ARN, ${NAMED_CONN} deleted, journal gone"
+echo "    ok: Phase 4: re-created as ${RE_NAME}, destination and state on its ARN, ${NAMED_CONN} deleted, journal gone, ${READER_ID} planned, re-pointed and moved to ${NEW_READER}"
 
 echo "==> Phase 5: cdkd drift is clean"
 cdkd drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
@@ -254,6 +298,7 @@ assert_gone "FailingQueue ${FAILING_QUEUE_NAME} exists (its CreateQueue should h
   aws sqs get-queue-url --queue-name "${FAILING_QUEUE_NAME}"
 assert_gone "state ${STATE_KEY} leaked" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
 
+sweep_stack_lambda_log_groups "${STACK}" "${REGION}"
 trap - EXIT INT TERM
 rm -f "${LOG_DIR}"/*.log
 rmdir "${LOG_DIR}"

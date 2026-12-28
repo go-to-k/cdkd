@@ -1,0 +1,453 @@
+/**
+ * go-to-k/cdkd#9562 differential oracle: the real `cdkd rollback` command prints its plan and
+ * then replays the journal (the nested-stack provider reverting each child from its own journal).
+ * Over generated journals: (1) every Delete the run sends is named in the plan, (2) every
+ * newer-reader refusal the run makes is shown as REFUSED or May be REFUSED in the same stack's block
+ * of the same segment, and (3) printing the plan first leaves the run's deletes, refusals, updates
+ * and creates as they are.
+ */
+import { describe, it, expect, vi } from 'vite-plus/test';
+
+const hooks = vi.hoisted(() => ({
+  printPlan: true,
+  plan: [] as string[],
+  provider: undefined as unknown,
+  nested: undefined as unknown,
+  setup: undefined as unknown,
+  /** Set while the plan prints: its own newer-reader checks are not the run's refusals. */
+  inPlan: false,
+  refusals: [] as Array<{ stack: string; runId: string | undefined; reader: string; target: string }>,
+  runOf: undefined as undefined | (() => { runId: string | undefined } | undefined),
+}));
+
+const logger = vi.hoisted(() => {
+  const l: Record<string, unknown> = {};
+  Object.assign(l, {
+    debug: () => undefined,
+    info: () => undefined,
+    warn: () => undefined,
+    error: () => undefined,
+    setLevel: () => undefined,
+    child: () => l,
+  });
+  return l;
+});
+vi.mock('../../../src/utils/logger.js', () => ({ getLogger: () => logger }));
+vi.mock('../../../src/provisioning/register-providers.js', () => ({
+  loadProviderClasses: async () => ({}),
+  registerAllProviders: () => undefined,
+}));
+vi.mock('../../../src/provisioning/provider-registry.js', () => ({
+  ProviderRegistry: vi.fn(() => {
+    const pick = (resourceType: string) =>
+      resourceType === 'AWS::CloudFormation::Stack' ? hooks.nested : hooks.provider;
+    return {
+      getProviderFor: (input: { resourceType: string }) => ({
+        provider: pick(input.resourceType),
+        provisionedBy: 'sdk',
+      }),
+      getProvider: (resourceType: string) => pick(resourceType),
+      getCloudControlProvider: () => hooks.provider,
+      setCustomResourceResponseBucket: () => undefined,
+    };
+  }),
+}));
+vi.mock('../../../src/cli/commands/deployment-events-run.js', () => ({
+  startRunRecorder: () => ({ record: () => undefined, finalize: async () => undefined }),
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => {
+  const clients = (): Record<string, unknown> => ({
+    sts: { send: async () => ({ Account: '123456789012' }) },
+    credentialConfig: {},
+    withRegion: () => clients(),
+    destroy: () => undefined,
+  });
+  return {
+    AwsClients: vi.fn(() => clients()),
+    setAwsClients: () => undefined,
+    runWithStackAwsClients: (_c: unknown, fn: () => unknown) => fn(),
+    getAwsClients: () => clients(),
+  };
+});
+vi.mock('../../../src/deployment/retry.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/deployment/retry.js')>();
+  return { ...actual, withRetry: (fn: () => Promise<unknown>) => fn() };
+});
+vi.mock('../../../src/cli/commands/state.js', async () => {
+  const actual = await vi.importActual<typeof import('../../../src/cli/commands/state.js')>(
+    '../../../src/cli/commands/state.js'
+  );
+  return { ...actual, setupStateBackend: async () => hooks.setup };
+});
+// Each refusal the run makes, with the stack it refuses and the run of the segment it replays.
+vi.mock('../../../src/deployment/rollback-executor/newer-readers-preflight.js', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../../src/deployment/rollback-executor/newer-readers-preflight.js')>();
+  return {
+    ...actual,
+    newerReaderRefusal: (...args: Parameters<typeof actual.newerReaderRefusal>) => {
+      const [hit, stack] = args;
+      if (!hooks.inPlan) {
+        hooks.refusals.push({ stack, runId: hooks.runOf?.()?.runId, reader: hit.reader, target: hit.target });
+      }
+      return actual.newerReaderRefusal(...args);
+    },
+  };
+});
+vi.mock('../../../src/cli/commands/rollback/preview.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../src/cli/commands/rollback/preview.js')>();
+  return {
+    ...actual,
+    printRollbackPlanSegments: async (ctx: Parameters<typeof actual.printRollbackPlanSegments>[0]) => {
+      if (!hooks.printPlan) return;
+      const planLogger = Object.create(ctx.logger as object) as typeof ctx.logger;
+      (planLogger as { info: (m: unknown) => void }).info = (m: unknown) =>
+        hooks.plan.push(...String(m).split('\n'));
+      hooks.inPlan = true;
+      try {
+        await actual.printRollbackPlanSegments({ ...ctx, logger: planLogger });
+      } finally {
+        hooks.inPlan = false;
+      }
+    },
+  };
+});
+
+import fc from 'fast-check';
+import { build, topSpec, type Built } from './_repoint-oracle-scenarios.js';
+import { rollbackCommand } from '../../../src/cli/commands/rollback.js';
+import { NestedStackProvider } from '../../../src/provisioning/providers/nested-stack-provider.js';
+import { getNestedRevertRun } from '../../../src/deployment/nested-child-journal.js';
+import {
+  makeBucket,
+  makeProvider,
+  deleteKinds,
+  planDeleteCount,
+  planNamesDeleteOfKind,
+  planNamesDelete,
+  planNamesRefusal,
+  planNamesRefusalReader,
+  type Outcome,
+} from './_repoint-oracle-world.js';
+
+type Scenario = Built;
+
+async function runCommand(s: Scenario, printPlan: boolean): Promise<Outcome> {
+  const deleted: string[] = [];
+  const errors: string[] = [];
+  hooks.printPlan = printPlan;
+  hooks.plan = [];
+  hooks.provider = makeProvider(s.world, deleted, errors);
+  hooks.refusals = [];
+  hooks.runOf = getNestedRevertRun;
+  const nested = new NestedStackProvider();
+  const nestedUpdate = nested.update.bind(nested);
+  const nestedCalls: string[] = [];
+  nested.update = (...args: Parameters<typeof nested.update>) => {
+    nestedCalls.push(`UPDATE ${args[0]} ${args[1]}`);
+    return nestedUpdate(...args);
+  };
+  hooks.nested = nested;
+  const { backend } = makeBucket(s.states, s.journals);
+  hooks.setup = {
+    stateBackend: backend,
+    lockManager: {
+      acquireLockWithRetry: async () => true,
+      releaseLock: async () => undefined,
+      getLockInfo: async () => null,
+    },
+    awsClients: {},
+    region: 'us-east-1',
+    bucket: 'b',
+    prefix: 'cdkd',
+    exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) },
+    dispose: () => undefined,
+  };
+  logger['error'] = (m: unknown) => errors.push(String(m));
+  logger['warn'] = (m: unknown) => errors.push(`WARN ${String(m)}`);
+  logger['info'] = (m: unknown) => errors.push(`INFO ${String(m)}`);
+  try {
+    await rollbackCommand('S', {
+      yes: true,
+      stateBucket: 'b',
+      region: 'us-east-1',
+      statePrefix: 'cdkd',
+      ...(s.revertFailed && { revertFailed: true }),
+    } as unknown as Parameters<typeof rollbackCommand>[1]);
+  } catch (error) {
+    errors.push(String((error as Error).message));
+  }
+  const p = hooks.provider as ReturnType<typeof makeProvider>;
+  const calls = [
+    ...p.update.mock.calls.map((c) => `UPDATE ${c[0]} ${c[1]}`),
+    ...p.create.mock.calls.map((c) => `CREATE ${c[0]}`),
+    ...nestedCalls,
+  ];
+  errors.push(...calls);
+  const refused = [...new Set(hooks.refusals.map((r) => `${r.stack}|${r.runId}|${r.reader}->${r.target}`))];
+  return { deleted, refused, calls, plan: [...hooks.plan], errors };
+}
+
+/**
+ * `ORACLE_STRICT_READER=1`: the plan's refusal line must also name the reader the run refused on.
+ * Off by default: a worst case may name another reader of the same segment (seeds 2, 3, 5).
+ */
+const STRICT_READER = process.env['ORACLE_STRICT_READER'] === '1';
+
+/** Survey-mode counts: how many scenarios reached each outcome. */
+const stats = { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0 };
+
+/** What the oracle finds wrong with one scenario: empty when the plan and the run agree. */
+async function findings(s: Scenario): Promise<string[]> {
+  const printed = await runCommand(s, true);
+  const bare = await runCommand(s, false);
+  stats.runs++;
+  if (printed.deleted.length > 0) stats.deleting++;
+  if (printed.refused.length > 0) stats.refusing++;
+  if (printed.deleted.some((d) => d.startsWith('K'))) stats.nestedDeletes++;
+  const found: string[] = [];
+  for (const d of printed.deleted) {
+    const id = d.slice(0, d.indexOf(':'));
+    if (!planNamesDelete(printed.plan, id)) found.push(`unplanned-delete ${d}`);
+  }
+  const kinds = deleteKinds(printed.errors);
+  for (const d of printed.deleted) {
+    const id = d.slice(0, d.indexOf(':'));
+    const kind = kinds.get(d) ?? 'other';
+    if (planNamesDelete(printed.plan, id) && !planNamesDeleteOfKind(printed.plan, id, kind)) {
+      found.push(`unplanned-${kind}-delete ${d}`);
+    }
+  }
+  const byId = new Map<string, Set<string>>();
+  for (const d of printed.deleted) {
+    const at = d.indexOf(':');
+    byId.set(d.slice(0, at), (byId.get(d.slice(0, at)) ?? new Set()).add(d.slice(at + 1)));
+  }
+  for (const [id, ids] of byId) {
+    const named = planDeleteCount(printed.plan, id);
+    if (named > 0 && ids.size > named) found.push(`uncounted-delete ${id}:${[...ids].join(',')} (plan names ${named})`);
+  }
+  for (const r of printed.refused) {
+    const [stack, runId, edge] = r.split('|') as [string, string, string];
+    const [reader, target] = edge.split('->') as [string, string];
+    if (!planNamesRefusal(printed.plan, { stack, runId, reader, target })) {
+      found.push(`unplanned-refusal ${edge} at ${stack}/${runId}`);
+    } else if (STRICT_READER && !planNamesRefusalReader(printed.plan, { stack, runId, reader, target })) {
+      found.push(`refusal-reader-differs ${edge} at ${stack}/${runId}`);
+    }
+  }
+  const key = (o: Outcome) =>
+    JSON.stringify({
+      deleted: [...o.deleted].sort(),
+      refused: [...o.refused].sort(),
+      calls: [...o.calls].sort(),
+    });
+  if (key(printed) !== key(bare)) found.push(`plan-changes-run ${key(bare)} -> ${key(printed)}`);
+  return found;
+}
+
+const SEED = Number(process.env['ORACLE_SEED'] ?? 9562);
+// ~4 ms a scenario (two command runs): 1000 stay well under the 30 s budget.
+const RUNS = Number(process.env['ORACLE_RUNS'] ?? 1000);
+const DEPTH = Number(process.env['ORACLE_DEPTH'] ?? 2);
+const OUT = process.env['ORACLE_OUT'];
+/** Fail only on findings whose class matches: shrinks one class's counterexample. */
+const CLASS = new RegExp(process.env['ORACLE_CLASS'] ?? '');
+
+describe('the rollback plan names every delete and refusal its run makes (#9562)', () => {
+  it(
+    'over generated journals, top-level and nested',
+    async () => {
+      if (OUT !== undefined) {
+        // Survey mode: classify every failing scenario instead of stopping at the first.
+        const { writeFileSync } = await import('node:fs');
+        const samples = fc.sample(topSpec(DEPTH), { seed: SEED, numRuns: RUNS });
+        const classes = new Map<string, { first: number; count: number; spec: unknown; found: string[] }>();
+        for (const [i, spec] of samples.entries()) {
+          const found = await findings(build(spec));
+          for (const f of new Set(found.map(classOf))) {
+            const c = classes.get(f) ?? { first: i + 1, count: 0, spec, found };
+            c.count++;
+            classes.set(f, c);
+          }
+        }
+        writeFileSync(OUT, JSON.stringify({ stats, classes: Object.fromEntries(classes) }, null, 1));
+        return;
+      }
+      Object.assign(stats, { runs: 0, deleting: 0, refusing: 0, nestedDeletes: 0 });
+      await fc.assert(
+        fc.asyncProperty(topSpec(DEPTH), async (spec) => {
+          const s = build(spec);
+          const found = (await findings(s)).filter((f) => CLASS.test(classOf(f)));
+          expect(found, JSON.stringify(spec)).toEqual([]);
+        }),
+        { seed: SEED, numRuns: RUNS }
+      );
+      // Not vacuous: about half the rates a survey at seed 9562 saw (883, 112, 517 of 1000).
+      expect(stats.runs).toBe(RUNS);
+      expect(stats.deleting).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.44));
+      expect(stats.refusing).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.056));
+      if (DEPTH > 0) expect(stats.nestedDeletes).toBeGreaterThanOrEqual(Math.floor(RUNS * 0.25));
+    },
+    600_000
+  );
+});
+
+/** A finding's class: its kind and the depth it is at. */
+function classOf(f: string): string {
+  const [kind, what] = f.split(' ');
+  if (kind === 'plan-changes-run') return kind;
+  const id = what!.split(/[:>-]/)[0]!;
+  const depth = /^K*/.exec(id)![0].length;
+  return `${kind} depth=${depth} ${id.replace(/^K*/, '')}`;
+}
+
+/**
+ * The shrunk counterexamples of each class found on 408ff4852 (seed 9562), and the hand-built D1.
+ * `PROBE_SPEC=<file> PROBE_OUT=<file>` dumps one spec's plan, run log and journals instead.
+ */
+const SHAPES: Array<[string, string]> = [
+  [
+    'D1: a revision moves a newer parent row the plan skips; the older child it then shows REFUSED is reverted',
+    '{"stack":{"nSeg":2,"held":false,"g":{"seg":1,"already":false},"rows":[{"mode":"revert","reads":"none"},{"mode":"skip","reads":"G"}],"child":{"nSeg":2,"held":false,"rows":[null,null],"x":{"seg":0,"mode":"create-first","recreateOld":false},"b":{"seg":1,"dep":"X"},"o":{"target":"X"}}},"revertFailed":false}',
+  ],
+  [
+    "D1 at depth 2: the newer child's revert the plan previews apart changes a grandchild row the plan then skips",
+    '{"stack":{"nSeg":2,"g":{"seg":1,"already":false},"held":false,"rows":[{"mode":"revert","reads":"G"},{"mode":"skip","reads":"G"}],"child":{"nSeg":2,"held":false,"rows":[{"mode":"skip","reads":"G"},{"mode":"revert","reads":"X"}],"child":{"nSeg":2,"b":{"seg":0,"dep":"A"},"held":false,"rows":[null,null]}}},"revertFailed":false}',
+  ],
+  [
+    "D2: a re-point moves R back onto an older CREATE's recorded id, which that CREATE's rollback then deletes",
+    '{"stack":{"nSeg":2,"x":{"seg":1,"mode":"create-first","recreateOld":false},"r":{"target":"X","custom":true,"place":"created-other","seg":0,"moves":"created"},"held":false,"rows":[null,null]},"revertFailed":false}',
+  ],
+  [
+    'D3: the plan binds a child row it says may revert; the run keeps it, so an older grandchild segment is refused',
+    '{"stack":{"nSeg":3,"held":false,"rows":[{"mode":"revert","reads":"X"},{"mode":"revert","reads":"X"},{"mode":"revert","reads":"none"}],"child":{"nSeg":3,"x":{"seg":1,"mode":"delete-first","recreateOld":false},"held":true,"rows":[{"mode":"skip","reads":"G"},{"mode":"skip","reads":"G"},{"mode":"skip","reads":"X"}],"child":{"nSeg":3,"a":{"seg":0},"b":{"seg":1,"dep":"A"},"held":false,"rows":[null,null,null]}}},"revertFailed":false}',
+  ],
+];
+
+describe('the shapes the oracle found (#9562)', () => {
+  it.each(SHAPES)('%s', async (_what, json) => {
+    const file = process.env['PROBE_SPEC'];
+    const fs = await import('node:fs');
+    const s = build(JSON.parse(file ? fs.readFileSync(file, 'utf8') : json));
+    if (process.env['PROBE_OUT'] !== undefined) {
+      fs.writeFileSync(process.env['PROBE_OUT'], JSON.stringify({ out: await runCommand(s, true), s }, null, 1));
+      return;
+    }
+    expect(await findings(s)).toEqual([]);
+  });
+});
+
+describe('minimize', () => {
+  it.skipIf(process.env['MIN_SPEC'] === undefined)('greedily drops parts of a failing spec', async () => {
+    const fs = await import('node:fs');
+    const cls = new RegExp(process.env['MIN_CLASS'] ?? '');
+    let spec = JSON.parse(fs.readFileSync(process.env['MIN_SPEC']!, 'utf8')) as Record<string, unknown>;
+    const fails = async (sp: unknown) => {
+      try {
+        return (await findings(build(sp as never))).some((f) => cls.test(classOf(f)));
+      } catch {
+        return false;
+      }
+    };
+    expect(await fails(spec)).toBe(true);
+    const stacks = (sp: Record<string, unknown>): Array<Record<string, unknown>> => {
+      const out: Array<Record<string, unknown>> = [];
+      let s = sp['stack'] as Record<string, unknown> | undefined;
+      while (s) {
+        out.push(s);
+        s = s['child'] as Record<string, unknown> | undefined;
+      }
+      return out;
+    };
+    let changed = true;
+    while (changed) {
+      changed = false;
+      const depth = stacks(spec).length;
+      for (let d = 0; d < depth; d++) {
+        for (const key of ['child', 'x', 'g', 'a', 'b', 'r', 'o', 'f', 'prevDeps', 'held', 'rows', 'revertFailed']) {
+          const cand = structuredClone(spec);
+          const st = stacks(cand)[d];
+          if (st === undefined) continue;
+          if (key === 'revertFailed') {
+            if (d > 0 || cand['revertFailed'] !== true) continue;
+            cand['revertFailed'] = false;
+          } else if (key === 'held') {
+            if (st['held'] !== true) continue;
+            st['held'] = false;
+          } else if (key === 'rows') {
+            const rows = st['rows'] as Array<unknown>;
+            const i = rows.findIndex((r) => r !== null);
+            if (i < 0) continue;
+            // Drop one row and the child's matching segment.
+            let done = false;
+            for (let j = 0; j < rows.length && !done; j++) {
+              if (rows[j] === null) continue;
+              const c2 = structuredClone(spec);
+              const s2 = stacks(c2)[d]!;
+              const r2 = s2['rows'] as Array<unknown>;
+              const k = r2.slice(0, j).filter((r) => r !== null).length;
+              r2[j] = null;
+              const child = s2['child'] as Record<string, unknown> | undefined;
+              if (child) {
+                if ((child['nSeg'] as number) <= 1) delete s2['child'];
+                else {
+                  // The child's segment goes; its own rows' grandchild segments with it.
+                  (child['rows'] as unknown[])[k] ??= null;
+                  dropSeg(child, k);
+                }
+              }
+              if (await fails(c2)) {
+                spec = c2;
+                changed = true;
+                done = true;
+              }
+            }
+            continue;
+          } else {
+            if (st[key] === undefined || st[key] === null) continue;
+            delete st[key];
+            if (key === 'child') st['rows'] = (st['rows'] as unknown[]).map(() => null);
+          }
+          if (await fails(cand)) {
+            spec = cand;
+            changed = true;
+          }
+        }
+        // Drop a segment of a top stack that no row maps.
+        const st = stacks(spec)[d]!;
+        if (d === 0 && (st['nSeg'] as number) > 1) {
+          for (let k = (st['nSeg'] as number) - 1; k >= 0; k--) {
+            if ((st['rows'] as unknown[])[k] !== null) continue;
+            const cand = structuredClone(spec);
+            dropSeg(stacks(cand)[0]!, k);
+            if (await fails(cand)) {
+              spec = cand;
+              changed = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+    fs.writeFileSync(process.env['MIN_OUT']!, JSON.stringify(spec));
+  }, 600_000);
+});
+
+/** Removes segment `k` of a stack spec, renumbering what sits in later segments. */
+function dropSeg(st: Record<string, unknown>, k: number): void {
+  const rows = st['rows'] as unknown[];
+  const child = st['child'] as Record<string, unknown> | undefined;
+  if (rows[k] !== null && child !== undefined) {
+    if ((child['nSeg'] as number) <= 1) delete st['child'];
+    else dropSeg(child, rows.slice(0, k).filter((r) => r !== null).length);
+  }
+  st['nSeg'] = (st['nSeg'] as number) - 1;
+  (st['rows'] as unknown[]).splice(k, 1);
+  for (const key of ['x', 'g', 'a', 'b', 'r', 'f', 'prevDeps']) {
+    const v = st[key] as { seg: number } | undefined;
+    if (v === undefined || v === null) continue;
+    if (v.seg === k) delete st[key];
+    else if (v.seg > k) v.seg--;
+  }
+}

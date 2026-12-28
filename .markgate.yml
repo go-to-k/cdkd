@@ -297,6 +297,7 @@ gates:
       - "src/deployment/rollback-executor/reversal-stamp.ts"
       - "src/deployment/rollback-executor/retained-copies.ts"
       - "src/deployment/rollback-executor/plan/delete-first.ts"
+      - "src/deployment/rollback-executor/plan/reader-repoints.ts"
       - "src/state/destroy-unsettled.ts"
       - "src/deployment/rollback-executor/revert-write-marks.ts"
       - "src/deployment/deploy-engine/rollback/step-saves.ts"
