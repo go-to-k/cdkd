@@ -1125,17 +1125,19 @@ describe('getCreateOnlyPropertyPaths under --aws-emulator (#6249)', () => {
 
   it('keeps the Grant warning for any other failure under the emulator', async () => {
     setAwsEndpointOverrideSource(() => ({ endpoint: 'https://127.0.0.1:9497' }));
-    mockCloudFormationSend.mockRejectedValueOnce(new Error('AccessDenied'));
+    mockCloudFormationSend.mockRejectedValueOnce(
+      Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' })
+    );
     await getCreateOnlyPropertyPaths('AWS::SQS::Queue');
     expect(mockLoggerWarn).toHaveBeenCalledTimes(1);
     expect(String(mockLoggerWarn.mock.calls[0]![0])).toContain('Grant cloudformation:DescribeType');
   });
 
-  it('keeps the Grant warning for TypeNotFoundException against real AWS', async () => {
+  it('warns without the Grant remedy for TypeNotFoundException against real AWS', async () => {
     mockCloudFormationSend.mockRejectedValueOnce(typeNotFound('AWS::SQS::Queue'));
     await getCreateOnlyPropertyPaths('AWS::SQS::Queue');
     expect(mockLoggerWarn).toHaveBeenCalledTimes(1);
-    expect(String(mockLoggerWarn.mock.calls[0]![0])).toContain('Grant cloudformation:DescribeType');
+    expect(String(mockLoggerWarn.mock.calls[0]![0])).not.toContain('Grant');
     expect(mockLoggerInfo).not.toHaveBeenCalled();
   });
 });

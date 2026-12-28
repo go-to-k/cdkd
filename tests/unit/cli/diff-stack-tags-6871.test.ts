@@ -81,7 +81,8 @@ const queueRecord = (tags: unknown) => ({
 async function tree(
   states: Record<string, StackState>,
   stackTags: Record<string, string> | undefined,
-  rowTags?: unknown
+  rowTags?: unknown,
+  extra: CloudFormationTemplate['Resources'] = {}
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'cdkd-6871-'));
   try {
@@ -97,6 +98,7 @@ async function tree(
           Metadata: { 'aws:asset:path': 'child.json' },
           Properties: { ...(rowTags !== undefined && { Tags: rowTags }) },
         },
+        ...extra,
       },
     };
     return await buildDiffTree({
@@ -166,6 +168,26 @@ describe('cdkd diff previews stack tags as the deploy applies them (go-to-k/cdkd
     expect(result.changes.get('Q')?.changeType).toBe('NO_CHANGE');
     expect(result.changes.get('Child')?.changeType).toBe('NO_CHANGE');
     expect(result.children[0]?.changes.get('Q')?.changeType).toBe('NO_CHANGE');
+  });
+
+  it('previews no removal of the stack tags a record holds when the lookup fails (go-to-k/cdkd#9603)', async () => {
+    const held = (type: string, key: string) => ({
+      physicalId: 'x',
+      resourceType: type,
+      properties: { Name: 'n', [key]: [{ Key: 'team', Value: 'platform' }] },
+    });
+    const states = {
+      S: state('S', {
+        Zone: held('AWS::Route53::HostedZone', 'HostedZoneTags'),
+        New: held('AWS::NotInTheSnapshot::Thing', 'ThingTags'),
+      }),
+    };
+    const result = await tree(states, { team: 'platform' }, undefined, {
+      Zone: { Type: 'AWS::Route53::HostedZone', Properties: { Name: 'n' } },
+      New: { Type: 'AWS::NotInTheSnapshot::Thing', Properties: { Name: 'n' } },
+    });
+    expect(result.changes.get('Zone')?.changeType).toBe('NO_CHANGE');
+    expect(result.changes.get('New')?.changeType).toBe('NO_CHANGE');
   });
 
   it('CONTROL: without stack tags nothing changes and no nested row runs', async () => {

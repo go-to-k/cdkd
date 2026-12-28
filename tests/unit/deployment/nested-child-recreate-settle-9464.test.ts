@@ -73,6 +73,7 @@ const deleteFirstOp = {
 };
 
 const create = vi.fn();
+let failStampWrites = 0;
 const del = vi.fn();
 const update = vi.fn();
 const read = vi.fn();
@@ -124,6 +125,10 @@ function harness(
     ),
     rewriteRollbackJournalFailedOperations: vi.fn(
       async (_s: string, _r: string, rewrite: (op: never, of: RollbackJournalSegment) => unknown) => {
+        if (failStampWrites > 0) {
+          failStampWrites--;
+          throw new Error('SlowDown');
+        }
         for (const segment of world.segments) {
           segment.failedOperations = (segment.failedOperations ?? []).map(
             (op) => structuredClone(rewrite(op as never, segment)) as never
@@ -224,6 +229,7 @@ function world(
 }
 
 beforeEach(() => {
+  failStampWrites = 0;
   create.mockReset();
   del.mockReset();
   update.mockReset();
@@ -321,6 +327,34 @@ describe("a nested child's revert settles the marker of a resource it re-created
       expect(w.child.destroyUnsettled?.inFlight ?? []).not.toContain('R');
     });
   }
+
+  it('a re-run after a stamp write that failed creates a copy restored under its old id only once (#9548)', async () => {
+    const w = world({
+      resources: { R: rec('r-old'), C: rec('c-1') },
+      operations: [
+        { logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, physicalId: 'c-1' },
+      ],
+    });
+    create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
+    del.mockRejectedValue(awsFailure('ValidationError', 'the delete was refused', 400, 'C', 'c-1'));
+    failStampWrites = 1;
+    expect(await harness(w, () => false)()).toBeInstanceOf(Error);
+    // The drop after the failed revert writes the stamp the first write lost.
+    expect(w.segments[0]?.failedOperations?.map((op) => op.recreatedPhysicalId)).toEqual(['r-old']);
+    del.mockResolvedValue(undefined);
+    expect(await harness(w, () => false)()).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops an op kept only for the settle whose stamp no write could land (#9548)', async () => {
+    const w = world();
+    create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
+    failStampWrites = 2;
+    await harness(w, () => false)();
+    expect(w.dropped).toEqual(['R']);
+    expect(await harness(w, () => false)()).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
 
   it("stamps only the replayed segment's op, not an older segment's op of the resource (#9514)", async () => {
     const w = world();
