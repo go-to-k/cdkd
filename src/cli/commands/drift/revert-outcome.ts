@@ -419,7 +419,11 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
         if (!Object.hasOwn(desiredProperties, key)) desiredProperties[key] = value;
       }
     }
-    if (stateResource.observedProperties !== undefined) {
+    // The comparison reports an undeclared tunnel option against a template baseline too.
+    if (
+      stateResource.observedProperties !== undefined ||
+      outcome.resourceType === 'AWS::EC2::VPNConnection'
+    ) {
       const nested = withNestedUnsetCleared(
         provisionedBy === 'cc-api' ? 'cc-api' : 'sdk',
         outcome.resourceType,
@@ -562,7 +566,8 @@ export async function revertDriftedOutcome(args: RevertDriftedOutcomeArgs): Prom
       resolvedDeclared,
       provisionedBy === 'cc-api' ? args.writeOnlyResend : [],
       [...getSettledWriteOnlyPropertyPaths(outcome.resourceType), ...masked],
-      await scalarTypeTreeFor(outcome.resourceType)
+      await scalarTypeTreeFor(outcome.resourceType),
+      outcome.resourceType
     );
     const placeholders = maskedPlaceholderPaths(outcome.resourceType, writeOnly.properties);
     if (masked.length > 0 && placeholders.length > 0) {
