@@ -30,6 +30,7 @@ import {
 } from '../../../provisioning/final-snapshot.js';
 import type { RetainedResource } from '../../../state/s3-state-backend.js';
 import { keptForRetainedRecord } from '../../../deployment/retained-readoption.js';
+import { keptRecordRow } from '../../../deployment/retained-copy-identity.js';
 import {
   resolvedPerTypeResourceTimeoutMs,
   resolvedResourceTimeoutMs,
@@ -197,11 +198,7 @@ export async function deleteStackResource(
     );
     result.retainedCount++;
     if (keptForRetainedRecord(resource)) {
-      retainedForReadoption.push({
-        logicalId,
-        resourceType: resource.resourceType,
-        physicalId: resource.physicalId,
-      });
+      retainedForReadoption.push(keptRecordRow(logicalId, resource));
       startRetainedEarlierRead();
     }
     recordDestroyEvent(ctx.eventRecorder, {

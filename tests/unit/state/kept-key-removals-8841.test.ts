@@ -345,14 +345,14 @@ describe('saveRetainedResources never drops an access key entry it was not told 
     expect(w.retained()!.map((e) => e['physicalId'])).toEqual(['q', 'AKIAKEPTEXAMPLE', 'r']);
   });
 
-  it('a bulk save replacing a logical id keeps its access key, as main kept other types', async () => {
+  it('a bulk save keeping another copy of a logical id keeps the earlier entries (#9594)', async () => {
     const w = world();
     w.seed(RETAINED, { retainedVersion: 1, resources: [{ logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK1EXAMPLE' }, { logicalId: 'B', resourceType: 'AWS::S3::Bucket', physicalId: 'old' }] });
     await recordRetainedForReadoption(w.backend, STACK, REGION, [
       { logicalId: 'Key', resourceType: KEY, physicalId: 'AKIAK2EXAMPLE' },
       { logicalId: 'B', resourceType: 'AWS::S3::Bucket', physicalId: 'new' },
     ], quiet);
-    expect(w.retained()!.map((e) => e['physicalId']).sort()).toEqual(['AKIAK1EXAMPLE', 'AKIAK2EXAMPLE', 'new']);
+    expect(w.retained()!.map((e) => e['physicalId']).sort()).toEqual(['AKIAK1EXAMPLE', 'AKIAK2EXAMPLE', 'new', 'old']);
   });
 
   it('carries a key entry the parser cannot name verbatim', async () => {
