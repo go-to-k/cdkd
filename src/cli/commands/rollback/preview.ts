@@ -167,11 +167,8 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           })
         );
         for (const item of failedPlan) {
-          logger.info(
-            tail
-              ? undecidedLabel(item.op)
-              : failedActionLabel(item, options.skipFinalSnapshot === true, failedPlan)
-          );
+          if (tail) logger.info(undecidedLabel(item.op));
+          else logger.info(failedActionLabel(item, options.skipFinalSnapshot === true, failedPlan));
           if (
             (tail || !item.action.startsWith('skip-')) &&
             revertedNestedRowIds([item.op]).length > 0

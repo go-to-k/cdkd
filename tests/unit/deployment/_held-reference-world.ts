@@ -30,6 +30,7 @@ import {
   type RollbackJournalSegment,
 } from '../../../src/types/rollback-journal.js';
 import type { StackState } from '../../../src/types/state.js';
+import type { S3StateBackend } from '../../../src/state/s3-state-backend.js';
 import { noteAcceptedCall } from '../../../src/utils/accepted-writes.js';
 import { aws, KEY_ARN, logged } from './_held-reference-doubles.js';
 import type { Bag } from './_held-reference-harness.js';
@@ -111,18 +112,16 @@ export class World {
       });
     },
     deleteRollbackJournal: async (name: string) => void this.journals.delete(name),
-    addRollbackJournalEvidence: async (
-      name: string,
-      _region: string,
-      evidence: Pick<RollbackJournalSegment, 'recreatedCopies' | 'heldCopies' | 'leftCopies'>,
-      timestamp?: number
-    ) => {
+    // Typed against the real writer, so a change of its signature fails here, not at run time.
+    addRollbackJournalEvidence: (async (name, _region, evidence, at) => {
       const segments = this.journals.get(name)?.segments ?? [];
       const segment =
-        timestamp === undefined ? segments.at(-1) : segments.find((s) => s.timestamp === timestamp);
+        at === undefined
+          ? segments.at(-1)
+          : segments.findLast((s) => s.timestamp === at.timestamp && s.runId === at.runId);
       if (segment === undefined) throw new Error(`no rollback journal segment of ${name}`);
       Object.assign(segment, structuredClone(evidence));
-    },
+    }) satisfies S3StateBackend['addRollbackJournalEvidence'],
     popRollbackJournalSegment: async (name: string) => {
       const journal = this.journals.get(name);
       journal?.segments.pop();
