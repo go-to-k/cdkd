@@ -612,6 +612,15 @@ describe('a hand edit of an Aurora cluster beside its member instance (go-to-k/c
     );
   });
 
+  it('--revert sends nothing when the cluster that may set the retention cannot be read', async () => {
+    record({ at: 'unmanaged' });
+    live.instance['PerformanceInsightsRetentionPeriod'] = 31;
+    clusterReadFails = true;
+    await runDrift(['--revert', '--yes']);
+    expect(sent('ModifyDBInstanceCommand')).toEqual([]);
+    expect(logged.lines.join('\n')).toContain('could not read its DB cluster c-1');
+  });
+
   it.each([
     ['the same', true, true],
     ['different', true, false],

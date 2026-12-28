@@ -66,7 +66,10 @@ const PINNED: Readonly<Record<string, { count: number; why: string }>> = {
     why: 'reads ANOTHER stack\'s map to load its writers (the source of the other-stack population)',
   },
   'src/cli/commands/drift/compare.ts#warnIfPreV10BaselineGap#state.resources': { count: 1, why: NOT_A_WRITER_QUESTION },
-  'src/cli/commands/drift/detect.ts#runDriftForStack#state.resources': { count: 4, why: NOT_A_WRITER_QUESTION },
+  'src/cli/commands/drift/detect.ts#runDriftForStack#state.resources': {
+    count: 5,
+    why: `${NOT_A_WRITER_QUESTION}; an RDS member's cluster is looked up in its own stack on purpose, since only that stack's drift reports it`,
+  },
   'src/cli/commands/drift/revert-apply.ts#applyRevertUpdate#args.report.state.resources': {
     count: 1,
     why: 'the stack-records scope a provider update consults for this stack\'s own live records',

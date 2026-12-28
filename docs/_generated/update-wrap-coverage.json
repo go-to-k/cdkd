@@ -1,9 +1,9 @@
 {
   "summary": {
     "classifiedCount": 114,
-    "wrapped": 104,
+    "wrapped": 105,
     "noAws": 9,
-    "gap": 1,
+    "gap": 0,
     "unguardedWrap": 0,
     "allowListed": 0,
     "unresolvedCallee": 0
@@ -724,10 +724,8 @@
     {
       "file": "rds-provider.ts",
       "className": "RDSProvider",
-      "bucket": "gap",
-      "unwrappedSendMethods": [
-        "describeDBCluster"
-      ],
+      "bucket": "wrapped",
+      "unwrappedSendMethods": [],
       "unguardedWrapMethods": [],
       "unresolvedCallees": []
     },

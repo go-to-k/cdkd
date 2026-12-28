@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import type { DBCluster } from '@aws-sdk/client-rds';
 import { markNonRetryable } from '../../../deployment/retryable-errors.js';
 import type { UpdateContext } from '../../../types/resource.js';
 import type { ResourceState } from '../../../types/state.js';
@@ -123,8 +124,24 @@ export async function refuseClusterManagedRevert(
   );
   const retention = 'PerformanceInsightsRetentionPeriod';
   if (changed.includes(retention)) {
-    // Without a retention on the cluster, the instance sets its own. An unread cluster is RDS's call.
-    const live = await this.describeDBCluster(cluster).catch(() => undefined);
+    // Without a retention on the cluster, the instance sets its own.
+    let live: DBCluster | undefined;
+    try {
+      live = await this.describeDBCluster(cluster);
+    } catch (error) {
+      throw this.wrapCaughtError(
+        context.maskSecrets,
+        error,
+        (text) =>
+          new ProvisioningError(
+            safeMsg`${resourceType} ${logicalId}: could not read its DB cluster ${cluster}, which may manage ${retention}, so nothing was sent: ${text}`,
+            resourceType,
+            logicalId,
+            physicalId,
+            error instanceof Error ? error : undefined
+          )
+      );
+    }
     if (live?.PerformanceInsightsRetentionPeriod === undefined) {
       changed = changed.filter((key) => key !== retention);
     }
