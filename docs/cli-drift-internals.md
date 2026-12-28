@@ -884,6 +884,15 @@ changed a member that was left out, or the read fails, the resource counts as
 failed and the error names the member. The other reverted values are applied by
 then. Run `cdkd drift` to see what is left.
 
+A service can also read back a list entry or an object that lacks a member its
+resource schema requires, and Cloud Control then refuses every update
+([#9628](https://github.com/go-to-k/cdkd/issues/9628)). cdkd sends the revert
+once more with the template's value of that top-level property, as a deploy does.
+This runs only when the recorded baseline holds everything the template declares
+there, and never for a value the record keeps as a mask or a dynamic reference.
+Afterwards cdkd reads the resource again, and counts it as failed if AWS no
+longer holds the baseline there.
+
 ### Tags a revert preserves
 
 A drifted **top-level tag list** keeps any AWS-SERVICE-authored entry instead

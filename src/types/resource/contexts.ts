@@ -96,6 +96,9 @@ export interface UpdateContext extends SecretMaskingContext {
   /** On a drift revert, whose desired bag is a read-back: what the record's template declares. */
   declaredMembers?: DeclaredMembers | undefined;
 
+  /** The values behind `declaredMembers`. They can be masks or unresolved references: check both. */
+  declaredBag?: Readonly<Record<string, unknown>> | undefined;
+
   revertRecordedImageId?: string | undefined;
 
   /**
