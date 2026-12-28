@@ -5322,6 +5322,7 @@
     "--permanent",
     "--permissions-boundary",
     "--permissions-config",
+    "--pipeline",
     "--plaintext",
     "--platform",
     "--point-in-time-recovery-specification",
