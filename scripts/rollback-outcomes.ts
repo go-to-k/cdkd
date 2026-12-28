@@ -22,6 +22,8 @@ export const RESULT_FIELDS: Record<keyof FailedOpReplayResult | keyof PerformRol
     "each replayed replacement orphan's verdict: a re-create replayed in a later pass (inside the completed replay) reads it, so it waits for or skips a new copy still holding the name",
   movedUpstreams:
     'failed-op re-creates of a deleted old copy that moved its id: the reader sweep re-points their readers; `cdkd rollback` keeps each such op on a kept segment so a re-run rebuilds the move',
+  settleAwaits:
+    "failed-op re-creates whose record the `destroyUnsettled` marker still names: `cdkd rollback` and a nested child's revert keep each such op on the segment until the save dropping it from the marker lands, so a re-run settles it while its `markedAt` predates the segment",
   remainingFailedOps:
     'failed ops still pending: a failure or interrupt keeps them on the segment; after a clean automatic rollback the ones AWS still holds are re-written as a failed-only segment; a clean `cdkd rollback` pops them with the segment',
   leftInPlace: 'proven-orphan deletes that left part of what they wrote: handled, counted in warnings',

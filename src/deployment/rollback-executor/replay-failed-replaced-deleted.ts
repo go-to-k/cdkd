@@ -56,6 +56,7 @@ import {
   type RevisionMoves,
 } from './revision-readers.js';
 import { deleteMarkedRecreate } from './replay-reverse-replacement/failures.js';
+import { noteRecreatedRecord } from './replay-delete-marks.js';
 import { effectiveDeletionPolicy } from '../../provisioning/final-snapshot.js';
 
 export interface ReplacedDeletedScope {
@@ -354,6 +355,12 @@ export async function recreateFailedReplacedDeleted(
   }
   // Must run before the save that follows, so readers move onto the re-created id.
   noteRecreatedOldMove(s);
+  // A re-run cannot tell a copy restored under its old id from the deleted one.
+  noteRecreatedRecord(
+    ctx.deleteMarks,
+    op.logicalId,
+    createResult.physicalId !== op.physicalId ? { op, result: s.result } : undefined
+  );
   getStackRecords()?.ccCreateKeys?.record(op.logicalId, stateResources[op.logicalId]);
   await s.options.afterOp?.(op.logicalId);
   ctx.recordEvent?.({
