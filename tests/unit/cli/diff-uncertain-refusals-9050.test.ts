@@ -211,7 +211,8 @@ describe('the warnings of the deploy checks', () => {
       'allow-change.ts': 2,
       'build-tree.ts': 1,
       'compute-stack-diff.ts': 3,
-      'load-state.ts': 1,
+      // The second names a nested stack the deploy leaves in place; it refuses nothing (#9540).
+      'load-state.ts': 2,
       'outputs-failure.ts': 2,
       'parameters-conditions.ts': 3,
       'preview-record-heals.ts': 1,

@@ -225,8 +225,8 @@ async function destroy(synth: App | undefined): Promise<void> {
   if (result.errorCount > 0 || !result.stateDeleted) throw new Error('destroy incomplete');
 }
 
-async function diffRows({ parent, nested }: App): Promise<string> {
-  const node = await buildDiffTree({
+const diffTree = ({ parent, nested }: App) =>
+  buildDiffTree({
     stackName: PARENT,
     displayName: PARENT,
     region: REGION,
@@ -237,6 +237,9 @@ async function diffRows({ parent, nested }: App): Promise<string> {
     diffCalculator: new DiffCalculator(),
     isNestedChild: false,
   } as never);
+
+async function diffRows(shape: App): Promise<string> {
+  const node = await diffTree(shape);
   return [...node.changes.values()]
     .filter((c) => c.changeType !== 'NO_CHANGE')
     .map((c) => `${c.changeType} ${c.logicalId}`)
@@ -485,6 +488,14 @@ describe('what an unfinished row must not do', () => {
     expect(world.writes.length).toBe(writes);
     expect(rowOf(PARENT, 'Child')).toBe('finished');
     expect(await diffRows(same)).toBe('');
+  });
+
+  it('a diff without it lists every resource the child holds as a delete', async () => {
+    await end('killed', 1, undefined);
+    const { children } = await diffTree(without());
+    expect(children.map((c) => c.stackName)).toEqual([`${PARENT}~Child`]);
+    const inside = [...children[0]!.changes.values()].map((c) => `${c.changeType} ${c.logicalId}`);
+    expect(inside).toEqual(['DELETE A']);
   });
 
   describe('its readers', () => {

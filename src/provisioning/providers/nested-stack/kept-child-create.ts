@@ -90,7 +90,8 @@ export async function refuseKeptChildRecord(
         safeMsg`Cannot create nested stack ${displayIdent(logicalId)}: the state record of ` +
           safeMsg`${displayStackName(childStackName)} already holds resources, and no failed ` +
           `create of this row ${journalUnread ? '(its rollback journal could not be read) ' : ''}` +
-          `made them. A DeletionPolicy: Retain row, or an earlier cdkd, kept them there; this ` +
+          `made them. A DeletionPolicy: Retain row, or an earlier cdkd (one killed while it ` +
+          `created this nested stack, for example), left them there; this ` +
           `create would take them over and a rollback would delete them. Nothing was created. ` +
           `Choose one, then re-run:\n` +
           `  keep them in AWS and forget the record: ${orphan}\n` +
