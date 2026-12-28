@@ -3895,6 +3895,11 @@
       "scenarios": []
     },
     {
+      "name": "rollback-delete-first-failed-reader",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "rollback-deletion-policy-snapshot",
       "annotated": true,
       "scenarios": [
@@ -6007,6 +6012,7 @@
     "rollback-attribute-only-revert",
     "rollback-command",
     "rollback-deferred-old-gone",
+    "rollback-delete-first-failed-reader",
     "rollback-inplace-revert-order",
     "rollback-invalid-refusal",
     "rollback-launch-template-version",

@@ -16,6 +16,7 @@
      src/deployment/rollback-executor/replay-revert.ts
      src/deployment/rollback-executor/unrestored-replacements.ts
      src/deployment/rollback-executor/replay-scope.ts
+     src/deployment/rollback-executor/delete-first-readers.ts
      src/deployment/deploy-engine/dependencies.ts
      src/deployment/deploy-engine/create.ts
      src/deployment/deploy-engine/execute.ts
@@ -183,6 +184,14 @@
    naming an old copy that was never restored (NoDanglingWrite).  The fix holds
    it (unrestored-replacements.ts#heldBehind, replay-completed.ts
    `unrestoredCopies`): it sends nothing, and its own reversal counts as not run.
+   FOUND, FIXED by #9465 (Fix9465 and Fix9465Order; O3-9401.cfg and O3-9465-pdf.cfg
+   check NoStrandedReader, with fix-off copies O3-9465-prefix.cfg (both off) and
+   O3-9465-order-prefix.cfg (the order off)): a delete-first reversal counted only readers
+   holding a copy of their own, so it deleted its new copy under an in-place
+   reader whose revert had already failed.  The fix refuses that reversal
+   (delete-first-readers.ts#refuseRemovingFailedReadersCopy) and orders it
+   after each dependent's step moving off its new copy (replay-order.ts#orderReplaySteps),
+   unless that step's write needs the re-create.
    With OutsideFail the replay also goes on past a failure, as the code does:
    a grant refusal fails the write, and a delete whose new copy a held or kept
    copy still reads keeps it (a split one) or is refused (the rest), so the
@@ -246,6 +255,12 @@ OutsideFailOn == TRUE
 \* #9401 fix: a write of an old record depending on such a replacement is held.
 Fix9401 == TRUE
 Fix9401Off == FALSE
+\* #9465 fix: a delete-first reversal counts a reader whose in-place revert did not run, and
+\* (Fix9465Order) runs after each dependent's step moving off its new copy.
+Fix9465 == TRUE
+Fix9465Off == FALSE
+Fix9465Order == TRUE
+Fix9465OrderOff == FALSE
 
 \* ---------------------------------------------------------------- helpers
 SetOf(s) == {s[i] : i \in DOMAIN s}
@@ -542,7 +557,12 @@ UEdges(ns) ==
                /\ (IsDelete(ns[q[1]]) \/ ns[q[1]].a = "dfReverse") /\ ns[q[2]].a = "dfReverse"
                /\ ns[q[2]].r # ns[q[1]].r
                /\ ns[q[2]].r \in Nearest(ns[q[1]].r, CurDepsF, SetOf(done))}
-  IN <<Intrinsic, T1, T2, T3>>
+      \* #9465: ... then after each dependent's step moving off its new copy, a revert too.
+      T4 == {q \in (1..K) \X (1..K) :
+               /\ Fix9465Order /\ IsLeaveNew(ns[q[1]]) /\ ns[q[2]].a = "dfReverse"
+               /\ ns[q[2]].r # ns[q[1]].r
+               /\ ns[q[2]].r \in Nearest(ns[q[1]].r, CurDepsF, SetOf(done))}
+  IN <<Intrinsic, T1, T2, T3, T4>>
 \* Each edge unless it closes a cycle, class by class; within a class the
 \* edges along the base order first (replay-order.ts `flush`), each ascending.
 RECURSIVE AddEach(_, _, _)
@@ -560,12 +580,12 @@ RKahn(ns, G, rem, out) ==
   ELSE LET ready == {i \in rem : ~\E j \in rem : <<i, j>> \in G} IN
        IF ready = {} THEN ns
        ELSE RKahn(ns, G, rem \ {Max(ready)}, <<ns[Max(ready)]>> \o out)
-UnifiedPlan ==
-  LET ns == UNodes
-      K == Len(ns)
-      Es == UEdges(ns)
-      G == AddEdges(AddEdges(AddEdges(AddEdges({}, Es[1], K), Es[2], K), Es[3], K), Es[4], K)
-  IN RKahn(ns, G, 1..K, <<>>)
+UGraph ==
+  LET K == Len(UNodes)
+      Es == UEdges(UNodes)
+  IN AddEdges(AddEdges(AddEdges(AddEdges(AddEdges({}, Es[1], K), Es[2], K), Es[3], K), Es[4], K),
+              Es[5], K)
+UnifiedPlan == RKahn(UNodes, UGraph, 1..Len(UNodes), <<>>)
 
 Plan == IF Fix7556 THEN UnifiedPlan ELSE PlanBefore7556
 
@@ -665,8 +685,17 @@ Readers(r, lv) == {x \in Res \ {r} : "new" \in lv[x] /\ r \in RefNew(x)}
 Gone(r, lv) == \E d \in RefOld(r) : kind[d] \in NewId /\ "old" \notin lv[d]
 GrantOk(r, lv) == \A d \in needs[r] : "old" \in lv[d]
 SentOn(a) == IF a.a = "dfReverse" THEN [live EXCEPT ![a.r] = {}] ELSE live
+\* Before #9465 a delete-first reversal counted only readers holding a copy of their own
+\* (replay-scope.ts#refuseRemovingOrphanReadersCopy `failedCopies`), never an in-place revert.
+Counted(a) == IF a.a = "dfReverse" /\ ~Fix9465 THEN {x \in Res : kind[x] # "inplace"} ELSE Res
 \* A delete of a new copy that a copy left on it (not run, or kept) still reads.
-KeptBy(a) == a.a \in Deletes /\ LET rs == Readers(a.r, live) IN rs # {} /\ rs \subseteq unrun \cup kept
+\* Since #9465 a delete-first reversal refuses on ANY such reader
+\* (delete-first-readers.ts#refuseRemovingFailedReadersCopy).
+KeptBy(a) ==
+  /\ a.a \in Deletes
+  /\ LET rs == Readers(a.r, live) \cap Counted(a) IN
+     IF a.a = "dfReverse" /\ Fix9465 THEN rs \cap (unrun \cup kept) # {}
+     ELSE rs # {} /\ rs \subseteq unrun \cup kept
 \* OutsideFail: steps the code takes in place of Step's.
 Around(a) ==
   /\ OutsideFail
@@ -761,6 +790,20 @@ Restored == (phase = "end" /\ refused = NoAct /\ unrun = {} /\ kept = {})
               => \A r \in Res : live[r] = Pre(r)
 \* #9401: no write names a replaced resource's old copy while it is gone.
 NoDanglingWrite == ~dangling
+\* #9465: no reader left on its new copy (its step did not run) names a delete-first
+\* reversal's deleted new copy -- unless the plan must run the reader after that reversal
+\* (its write needs the re-create; accepted: delete-first-readers.ts#warnReaderOfDeletedFirstCopy).
+NodeAt(a) == CHOOSE i \in 1..Len(UNodes) : UNodes[i] = a
+\* x's steps run after r's delete-first reversal only where the plan's edges force them there.
+ForcedAfter(x, r) ==
+  \E i \in 1..Len(UNodes) :
+    UNodes[i].r = x /\ Reaches(UGraph, NodeAt(Act("dfReverse", r)), i, Len(UNodes))
+NoStrandedReader ==
+  (phase = "end" /\ refused = NoAct /\ Fix7556) =>
+    \A x, r \in Res :
+      ~(/\ x \in unrun /\ "new" \in live[x] /\ r \in RefNew(x)
+        /\ JournaledDF(r) /\ r \notin unrun /\ "new" \notin live[r]
+        /\ ~ForcedAfter(x, r))
 \* ... and every op whose steps all ran ends at its pre-deploy state.
 RestoredOutsideUnrun ==
   (phase = "end" /\ refused = NoAct) => \A r \in Res \ (unrun \cup kept) : live[r] = Pre(r)
