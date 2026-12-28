@@ -3,6 +3,7 @@ import { isPlainObject } from '../rules.js';
 import { mentionsMask, opensDynamicReferenceTo } from '../recorded-secrecy.js';
 import { isRecordedSecretExpression, provenPublicValue } from '../mask-only.js';
 import { secretReferenceTest, type SecretReferenceTest } from '../off-template-echo/pairing.js';
+import { RENDERED_DEFINITION_KEYS } from '../redact-path/definition.js';
 import { observedMaskedLeavesOf } from '../off-template-echo.js';
 import { canonicalJson, valueAtCoordinate } from '../noecho-leaves.js';
 import { parsedJson } from '../rendered-definition/marked-text.js';
@@ -44,10 +45,14 @@ export function replaceUnheldBaselineSecrets(
   record.observedProperties = withUnheldSecretsReplaced(read, properties, secrets, evidence);
   const observed = record.observedProperties;
   if (observed === read) return;
-  // A mask placed here is not listed: only an echo of a secret AWS adds may pass a drift run.
-  const listed = [record, evidence.earlier ?? {}].flatMap(
-    (from) => observedMaskedLeavesOf(from) ?? []
-  );
+  // The list is for what AWS holds in a property the template does not set, and passes a drift run.
+  // Any other mask placed here stays off it, so that drift says cdkd was not certain.
+  const isUnset = ([key]: Path): boolean =>
+    !RENDERED_DEFINITION_KEYS.has(String(key)) && at(properties, String(key)) === undefined;
+  const listed = [
+    ...[record, evidence.earlier ?? {}].flatMap((from) => observedMaskedLeavesOf(from) ?? []),
+    ...maskPaths(observed).filter(isUnset),
+  ];
   const leaves = new Map(
     listed
       .filter((path) => mentionsMask(valueAtCoordinate(observed, path)))

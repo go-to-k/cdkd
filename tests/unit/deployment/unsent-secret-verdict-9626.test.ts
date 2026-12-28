@@ -441,20 +441,6 @@ describe('a mask cdkd placed for a value it was not certain of', () => {
     expect(exit.mock.calls.flat()).toEqual([2]);
   });
 
-  it('a property AWS keeps after the template drops it', async () => {
-    const target = ['AWS::MWAA::Environment', 'AirflowConfigurationOptions'] as const;
-    const current = new UnsentSecretWorld(target[0]);
-    current.keepsRemoved = true;
-    await current.deploy(templateOf(target, { A: PW }, '1'));
-    Object.assign(secret, SECOND);
-    const { Resources } = templateOf(target, undefined, '2');
-    delete (Resources.R.Properties as Bag)[target[1]];
-    await current.deploy({ Resources });
-    const record = current.state.resources['R']!;
-    record.observedProperties![target[1]] = { A: '***' };
-    expect(await verdictOf(current, target[1])).toBe('not compared');
-    expect(exit.mock.calls.flat()).toEqual([2]);
-  });
 
   it('is reported as drift where the template itself spells the mask', async () => {
     const current = new UnsentSecretWorld(DOCUMENT[0]);

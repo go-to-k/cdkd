@@ -18,7 +18,6 @@ import {
 import { METHOD_RESPONSE_PATHS } from '../../../deployment/secret-redaction/identity-keys.js';
 import { canonicalJson } from '../../../deployment/secret-redaction/noecho-leaves.js';
 import { displaySafe } from '../../../utils/display-safe.js';
-import { hasOwnKey } from '../../../utils/own-keys.js';
 import {
   readbackIdentityKeyFor,
   isWhollyMask,
@@ -341,13 +340,11 @@ export function partitionPlacedMaskChanges(
   baseline: Record<string, unknown>
 ): { kept: PropertyDrift[]; paths: string[] } {
   const properties = record.properties ?? {};
-  const placed = maskedLeafCoordinatesOf(record.observedProperties).filter((leaf) => {
-    const key = String(leaf[0]);
-    return (
-      (!hasOwnKey(properties, key) || valueMentionsDynamicReference(properties[key])) &&
+  const placed = maskedLeafCoordinatesOf(record.observedProperties).filter(
+    (leaf) =>
+      valueMentionsDynamicReference(properties[String(leaf[0])]) &&
       !holdsMaskLeaf(valueAtCoordinate(properties, leaf))
-    );
-  });
+  );
   return partitionMarkedMaskChanges(changes, placed, properties, baseline, true);
 }
 

@@ -592,6 +592,26 @@ it('does not list a mask it places, and keeps the entries the masks of the read 
   });
 });
 
+it('lists a mask it places in a property the template does not set, but not in a definition', () => {
+  const listed = (key: string, properties: Bag): unknown => {
+    const record = {
+      observedProperties: { [key]: { A: '***', B: 'new' } } as Bag,
+      observedMaskedLeaves: [[key, 'A']] as (string | number)[][] | undefined,
+    };
+    replaceUnheldBaselineSecrets(record, properties, new Map(), {
+      earlier: {
+        properties,
+        observedProperties: { [key]: { A: '***' } },
+        unsettledProperties: [key],
+      },
+    });
+    expect(record.observedProperties[key]).toEqual({ A: '***', B: '***' });
+    return record.observedMaskedLeaves;
+  };
+  expect(listed('Echo', { V: PW })).toEqual([['Echo', 'A'], ['Echo', 'B']]);
+  expect(listed('Definition', { DefinitionString: PW })).toEqual([['Definition', 'A']]);
+});
+
 describe('an earlier baseline, by the shape an older cdkd or AWS left it in', () => {
   const env = (...items: [string, unknown, object?][]): unknown[] =>
     items.map(([Name, Value, more]) => ({ Name, Value, ...more }));
