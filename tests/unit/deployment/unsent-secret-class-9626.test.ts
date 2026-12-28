@@ -50,10 +50,11 @@ const SRC = join(import.meta.dirname, '../../../src/provisioning');
 
 /**
  * What such a file does about a property it leaves out: `reports` it as `leftOutProperties`, or a
- * reason why there is nothing to report. `on main` is for a type that stays as it was: a change made
- * outside cdkd to a text beside the secret can still become the baseline there.
+ * reason why there is nothing to report (`always sent`: wherever a secret is). `on main` is for a type
+ * that stays as it was: a change made outside cdkd to a text beside the secret can still become the
+ * baseline there.
  */
-type Answer = 'reports' | `reported by ${string}` | 'never read back' | 'decides no write' | 'on main';
+type Answer = 'reports' | `reported by ${string}` | 'never read back' | 'always sent' | 'decides no write' | 'on main';
 
 /** By each file that reads `changedProperties`: a type it updates, a property holding text, and
  * what it answers for one it leaves out. */
@@ -70,6 +71,7 @@ const READERS: Readonly<Record<string, readonly [string, string, Answer] | 'name
   'providers/elbv2-listener-rule-emulator-provider.ts': ['AWS::ElasticLoadBalancingV2::ListenerRule', 'Actions', 'reports'],
   'providers/firehose/shared.ts': ['AWS::KinesisFirehose::DeliveryStream', 'HttpEndpointDestinationConfiguration', 'decides no write'],
   'providers/firehose/update.ts': ['AWS::KinesisFirehose::DeliveryStream', 'RedshiftDestinationConfiguration', 'decides no write'],
+  'providers/glue/job-fill-in.ts': ['AWS::Glue::Job', 'DefaultArguments', 'always sent'],
   'providers/iam-user-group-provider.ts': ['AWS::IAM::User', 'LoginProfile', 'never read back'],
   'providers/iam-user-group/core.ts': ['AWS::IAM::User', 'LoginProfile', 'never read back'],
   'providers/iam-user-group/user-update.ts': ['AWS::IAM::User', 'LoginProfile', 'never read back'],
