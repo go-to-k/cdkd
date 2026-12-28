@@ -82,6 +82,7 @@ import {
   withCertificateRotationInPlace,
   withoutUnappliedMovedAttributes,
 } from './instance-moved-attributes.js';
+import { withoutUnchangedClusterKeys } from './cluster-managed-member-keys.js';
 import { deferReadiness } from '../../deferred-readiness.js';
 
 export async function updateDBInstance(
@@ -132,12 +133,13 @@ export async function updateDBInstance(
     context
   );
   // Keep outside the try: its ProvisioningError must not be re-wrapped.
+  const sendable = withoutUnchangedClusterKeys(properties, previousProperties, context);
   const vpcSgIds = await this.securityGroupsToSend(
     'DBInstance',
     logicalId,
     physicalId,
     resourceType,
-    properties,
+    sendable,
     previousProperties,
     context
   );
@@ -555,7 +557,7 @@ export async function updateDBInstance(
             PubliclyAccessible: properties['PubliclyAccessible'] as boolean | undefined,
             ApplyImmediately: true,
             ...backfillMembers,
-            DeletionProtection: properties['DeletionProtection'] as boolean | undefined,
+            DeletionProtection: sendable['DeletionProtection'] as boolean | undefined,
             ...(previousProperties['Engine'] !== properties['Engine'] &&
               dbInstanceEngineChangeIsInPlace(
                 previousProperties['Engine'],
@@ -563,8 +565,8 @@ export async function updateDBInstance(
               ) && {
                 Engine: properties['Engine'] as string,
               }),
-            ...(properties['Port'] !== undefined && {
-              DBPortNumber: Number(properties['Port']),
+            ...(sendable['Port'] !== undefined && {
+              DBPortNumber: Number(sendable['Port']),
             }),
             ...(instancePassword !== undefined && { MasterUserPassword: instancePassword }),
             ...(vpcSgIds !== undefined && { VpcSecurityGroupIds: vpcSgIds }),
@@ -584,7 +586,7 @@ export async function updateDBInstance(
             ...(properties['MonitoringInterval'] != null && {
               MonitoringInterval: Number(properties['MonitoringInterval']),
             }),
-            EnableIAMDatabaseAuthentication: properties['EnableIAMDatabaseAuthentication'] as
+            EnableIAMDatabaseAuthentication: sendable['EnableIAMDatabaseAuthentication'] as
               | boolean
               | undefined,
             ...(logExportConfig !== undefined && {

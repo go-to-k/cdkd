@@ -432,6 +432,12 @@ export const REVIEWED_NONE_PAIRS_8593: readonly (readonly [
   ],
   [
     'AWS::RDS::DBInstance',
+    'AWS::RDS::DBCluster',
+    'AllocatedStorage / BackupRetentionPeriod / DeletionProtection / Domain / EnableCloudwatchLogsExports / EnableIAMDatabaseAuthentication / EngineVersion / Iops / MasterUserPassword / NetworkType / Port / PreferredBackupWindow / StorageType',
+    "Measured on an Aurora PostgreSQL member: ModifyDBInstance refuses each of these and leaves the cluster's description as it was; an instance of a Multi-AZ DB cluster can only be rebooted. The pair's other keys stay refused in KEPT_REFUSALS_8593.",
+  ],
+  [
+    'AWS::RDS::DBInstance',
     'AWS::RDS::DBSnapshot',
     'DBInstanceIdentifier',
     "CreateDBInstance/ModifyDBInstance never modify an existing snapshot, whose DBInstanceIdentifier is the source fixed at CreateDBSnapshot (a rename is a replacement); no SDK provider for DBSnapshot; Cloud Control: DescribeDBSnapshots reports the snapshot's own source id.",

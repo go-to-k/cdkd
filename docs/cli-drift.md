@@ -436,6 +436,14 @@ primary when a DB cluster joins it. Drift compares `SourceDBClusterIdentifier`
 only if the template sets it on the global cluster. Otherwise, a change of
 primary is not reported and `--revert` leaves the membership alone.
 
+An `AWS::RDS::DBInstance` that belongs to a DB cluster (`DBClusterIdentifier`)
+repeats the cluster's settings in what AWS reports: its security groups, backup
+retention and window, deletion protection, IAM authentication, engine version,
+storage, port, network type and log exports. Drift compares those on the
+instance only if the template sets them there, and reports a change on the
+cluster, where `--revert` restores it. What an instance has of its own, such as
+its class, parameter group, promotion tier or monitoring, is compared as usual.
+
 An `AWS::CodeDeploy::DeploymentGroup`'s `Deployment` is compared only if the
 template sets it. AWS reports the group's last deployment there, so every
 CodeDeploy deployment, including the one `--update-policy` starts for a Lambda
