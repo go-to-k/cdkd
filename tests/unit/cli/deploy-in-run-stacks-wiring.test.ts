@@ -30,8 +30,12 @@ describe('cdkd deploy hands every stack of the run to each engine (go-to-k/cdkd#
       /dependencyStacks: \(stack, inferred, pool\) =>\s*dependenciesInPool\(stack, inferred, pool, allStacks, leftOutStacks\),\s*inferredCrossStackDeps,/
     );
     expect(handler).toMatch(
-      /inRunConsumers: deployRunConsumers\(\{\s*targetStacks,\s*allStacks,\s*inferred: inferredCrossStackDeps,\s*leftOut: leftOutStacks,\s*keyOf: \(s\) =>\s*inRunStackKey\(s\.stackName, stackRegions\.get\(s\) \?\? deployStackRegion\(s, baseRegion\)\),\s*\}\),/
+      /const inRunConsumers = deployRunConsumers\(\{\s*targetStacks,\s*allStacks,\s*inferred: inferredCrossStackDeps,\s*leftOut: leftOutStacks,\s*keyOf: \(s\) => inRunStackKey\(s\.stackName, regionOf\(s\)\),\s*\}\);/
     );
+    expect(handler).toMatch(
+      /const regionOf = [^=]*=>\s*stackRegions\.get\(s\) \?\? deployStackRegion\(s, baseRegion\);/
+    );
+    expect(handler.match(/^\s*inRunConsumers,$/gm)).toHaveLength(2);
     expect(handler).toMatch(/addStacksToWorkGraph\(\{\s*targetStacks,/);
     expect(stackDeploy).toMatch(/^\s*inRunConsumers: ctx\.inRunConsumers\(stackInfo\),$/m);
   });

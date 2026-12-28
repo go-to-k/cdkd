@@ -34,6 +34,7 @@ not a property-based test.)
 | `late-supplier/` | `tests/unit/analyzer/moved-attr-reader-edges-9507-pbt.test.ts` | (in the test) | — | — |
 | `unfinished-nested-create/` | `tests/unit/deployment/unfinished-nested-create-table-9540.test.ts` (exhaustive) | `tests/unit/deployment/_nested-failure-world.ts` | — | — |
 | `in-run-consumer-order/` | `tests/unit/cli/deploy-in-run-consumer-ordering-9250.test.ts` (exhaustive), `tests/unit/cli/deploy-consumer-cleanup-hold-7012.test.ts` (the hold) | (in the test) | — | — |
+| `nested-cleanup-order/` | `tests/unit/deployment/nested-cleanup-order-9633.test.ts` (generated) | `tests/unit/deployment/_removal-cleanup-harness.ts` | — | — |
 
 Notes on the map:
 - `journal-mbt.test.ts` also feeds trace validation: it records each replay's

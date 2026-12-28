@@ -4,16 +4,19 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const source = readFileSync(join(here, '../../../src/cli/commands/deploy/stack-deploy.ts'), 'utf8');
+const source = readFileSync(join(here, '../../../src/cli/commands/deploy/recreate-plan.ts'), 'utf8');
 
 describe('deploy.ts names the replaced readers of a recreate target in its prompt (go-to-k/cdkd#4383)', () => {
-  const errorsAt = source.indexOf("throw new CdkdError(errorBlock, 'RECREATE_TARGETS_INVALID');");
-  const findAt = source.indexOf('await findReplacedReadersOfRecreateTargets({', errorsAt);
-  const promptAt = source.indexOf('await promptRecreateConfirm({', findAt);
+  // The driver runs every stack's validation first, then each stack's confirmation.
+  const errorsAt = source.indexOf('await judge(stackInfo)');
+  const confirmAt = source.indexOf('confirmStack(input, stackInfo, state, validation)');
+  const findAt = source.indexOf('await findReplacedReadersOfRecreateTargets({');
+  const promptAt = source.indexOf('promptRecreateConfirm({', findAt);
 
   it('reads them after the target validation and before the prompt', () => {
-    expect(errorsAt, 'the recreate-target refusal was renamed').toBeGreaterThan(-1);
-    expect(findAt, 'the finder no longer follows it').toBeGreaterThan(errorsAt);
+    expect(errorsAt, 'the per-stack validation was renamed').toBeGreaterThan(-1);
+    expect(confirmAt, 'the confirmation no longer follows it').toBeGreaterThan(errorsAt);
+    expect(findAt, 'the finder was renamed').toBeGreaterThan(-1);
     expect(promptAt, 'the prompt no longer follows the finder').toBeGreaterThan(findAt);
   });
 

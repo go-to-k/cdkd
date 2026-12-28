@@ -2950,6 +2950,51 @@ describe('S3StateBackend rollback journal (issue #1183)', () => {
     expect(JSON.parse(put.input.Body as string).segments[0].leftCopies).toEqual({});
   });
 
+  it("addRollbackJournalEvidence unions a segment's leftLiveReads, and the pop carries them (#9515)", async () => {
+    const reads = (readers: string[]) => [{ logicalId: 'Res', physicalId: 'name-2', readers }];
+    s3Client.send.mockResolvedValueOnce({
+      Body: rawBody({
+        journalVersion: 1,
+        stackName: 'S',
+        region: 'us-east-1',
+        segments: [
+          { ...segment('interrupted'), timestamp: 4, leftLiveReads: reads(['O']) },
+          { ...segment('interrupted'), timestamp: 5, leftLiveReads: reads(['N']) },
+        ],
+      }),
+    });
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.addRollbackJournalEvidence('S', 'us-east-1', { leftLiveReads: reads(['M']) }, { timestamp: 5 });
+    const puts = (): string[] =>
+      s3Client.send.mock.calls
+        .map((c: unknown[]) => c[0])
+        .filter((cmd: unknown) => cmd instanceof PutObjectCommand)
+        .map((cmd: unknown) => (cmd as PutObjectCommand).input.Body as string);
+    const added = puts()[0]!;
+    expect(JSON.parse(added).segments[1].leftLiveReads).toEqual(reads(['M', 'N']));
+    expect(parseRollbackJournal(added, 'S').segments[1]?.leftLiveReads).toEqual(reads(['M', 'N']));
+    s3Client.send.mockResolvedValueOnce({ Body: rawBody(JSON.parse(added)) }); // load
+    s3Client.send.mockResolvedValueOnce({}); // put
+    await backend.popRollbackJournalSegment('S', 'us-east-1');
+    const popped = JSON.parse(puts()[1]!);
+    expect(popped.segments).toHaveLength(1);
+    expect(popped.segments[0].leftLiveReads).toEqual(reads(['M', 'N', 'O']));
+  });
+
+  it.each([
+    ['not an array', { leftLiveReads: {} }],
+    ['an empty physical id', { leftLiveReads: [{ logicalId: 'R', physicalId: '', readers: ['N'] }] }],
+    ['a reader that is no string', { leftLiveReads: [{ logicalId: 'R', physicalId: 'p', readers: [1] }] }],
+  ])('parseRollbackJournal refuses leftLiveReads that is %s (#9515)', (_what, extra) => {
+    const text = JSON.stringify({
+      journalVersion: 1,
+      stackName: 'S',
+      region: 'us-east-1',
+      segments: [{ ...segment('interrupted'), ...extra }],
+    });
+    expect(() => parseRollbackJournal(text, 'S')).toThrow(/leftLiveReads/);
+  });
+
   it('addRollbackJournalEvidence refuses a journal without the segment, so the caller warns', async () => {
     s3Client.send.mockResolvedValueOnce({ Body: rawBody({ journalVersion: 1, stackName: 'S', region: 'us-east-1', segments: [{ ...segment('interrupted'), timestamp: 5 }] }) });
     await expect(

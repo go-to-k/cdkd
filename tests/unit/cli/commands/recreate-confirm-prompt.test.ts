@@ -495,9 +495,9 @@ describe('promptRecreateConfirm (#649)', () => {
 // mock in this file and would surface only against real AWS.
 describe('deploy.ts tells the prompt whether the probe ran (source-level pin)', () => {
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..');
-  // The per-stack deploy, split out of `deploy.ts` (go-to-k/cdkd#5835).
+  // The recreate plan of the deploy command.
   const src = readFileSync(
-    join(repoRoot, 'src', 'cli', 'commands', 'deploy', 'stack-deploy.ts'),
+    join(repoRoot, 'src', 'cli', 'commands', 'deploy', 'recreate-plan.ts'),
     'utf8'
   );
   // Live lines only: a commented-out spelling must fail this pin, not satisfy
@@ -513,7 +513,7 @@ describe('deploy.ts tells the prompt whether the probe ran (source-level pin)', 
     // Bound the window to the call itself, so a matching spelling elsewhere in
     // this 1000-line command cannot satisfy the pin.
     const call = liveLines.slice(callIdx, callIdx + 500);
-    expect(call).toContain('forceStatefulRecreation: options.forceStatefulRecreation');
+    expect(call).toContain('forceStatefulRecreation: input.options.forceStatefulRecreation');
     // The discriminating half: a literal would still satisfy a bare
     // "the key is present" check, and `false` is the value that hides a
     // never-expiring log group's **DATA LOSS** line.

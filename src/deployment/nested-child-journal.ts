@@ -1,4 +1,5 @@
 import { recreatedCopiesSaver, type RevisionMoves } from './rollback-executor/revision-readers.js';
+import { withLeftLiveReads } from './rollback-executor/left-live-reads.js';
 import { newerReaderHit, newerReaderRefusal } from './rollback-executor/newer-readers-preflight.js';
 import { holdStartedRotations } from './rollback-executor/started-credential-readers.js';
 import { RollbackKeyHolds } from './pending-key-holds.js';
@@ -32,7 +33,10 @@ import {
   withoutSuperseded,
 } from './superseded-resources.js';
 import { withoutUnheldVersions } from './same-content-versions.js';
-import { segmentCleanupOptions } from './rollback-executor/replay-moved-id-cleanup.js';
+import {
+  noteSavedReads,
+  segmentCleanupOptions,
+} from './rollback-executor/replay-moved-id-cleanup.js';
 import { splitImportedOps, type RollbackJournalSegment } from '../types/rollback-journal.js';
 import {
   STATE_SCHEMA_VERSION_CURRENT,
@@ -582,11 +586,21 @@ async function revertNestedChildScoped(args: {
     });
     const keepDisplacedKeys = displacedKeyRecorder(childStackName, logger);
     let displacedUnsaved = false;
-    const evidence = recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger, saver);
+    const evidence = withLeftLiveReads(
+      recreatedCopiesSaver(ctx.stateBackend, childStackName, region, logger, saver),
+      ctx.stateBackend,
+      { stackName: childStackName, region, logger, host: supersededHost, stateResources },
+      () => saver.declined(),
+      () => (readsUnsaved = true)
+    );
+    let readsUnsaved = false;
     const save = async (): Promise<void> => {
       displacedUnsaved = !(await keepDisplacedKeys(base, mintedOrphans));
       if (displacedUnsaved) return;
+      readsUnsaved = false;
       await evidence.save();
+      // The state save may drop the record that is the only other note of what was left live.
+      if ((displacedUnsaved = readsUnsaved)) return;
       await saver.save();
     };
 
@@ -716,6 +730,7 @@ async function revertNestedChildScoped(args: {
     );
     run.childMoves?.set(childStackName, revisionMoves);
     evidence.loadNewer(revisionMoves, journal?.segments ?? [], segments, stateResources);
+    noteSavedReads(supersededHost, journal?.segments ?? []);
     for (let s = segments.length - 1; s >= 0; s--) {
       const segment = segments[s]!;
       evidence.replaying(revisionMoves, segment);
@@ -755,7 +770,8 @@ async function revertNestedChildScoped(args: {
                     ...segmentCleanupOptions(
                       failed !== undefined && split.replay.length > 0,
                       supersededHost,
-                      base
+                      base,
+                      segment
                     ),
                   };
                   const below =
@@ -772,7 +788,12 @@ async function revertNestedChildScoped(args: {
                         )
                     ));
                   if (below && !saver.persisted()) await save();
-                  if (below && saver.persisted() && !displacedUnsaved) {
+                  if (
+                    below &&
+                    saver.persisted() &&
+                    !displacedUnsaved &&
+                    (await evidence.saveReads())
+                  ) {
                     await dropHandledChildFailedOps({
                       stateBackend: ctx.stateBackend,
                       childStackName,
@@ -856,6 +877,11 @@ async function revertNestedChildScoped(args: {
     const recreatedSettled = restoring && execCtx.deleteMarks?.dropRecreated?.() === true;
     await save();
     saver.throwIfDeclined();
+    if (readsUnsaved) {
+      refuse(
+        'what its revert left in AWS reading an id a custom resource moved off could not be saved to the rollback journal, so its state was not saved.'
+      );
+    }
     if (displacedUnsaved) {
       refuse('a kept access key could not be recorded, so its state was not saved.');
     }
