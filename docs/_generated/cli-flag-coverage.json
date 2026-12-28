@@ -1103,6 +1103,7 @@
         "rollback-orphan-reader-keep",
         "rollback-recreated-connection-readers",
         "rollback-regenerated-secret",
+        "rollback-replacement-retain",
         "rollback-replay-cc-generated-name",
         "rollback-replay-effective-props",
         "rollback-same-id-recreate",
