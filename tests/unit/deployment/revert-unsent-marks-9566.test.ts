@@ -160,8 +160,9 @@ const masked = (properties: Record<string, unknown>): Partial<ResourceState> => 
 
 const SAME_ID = { oldDeletedBeforeCreate: true, wasReplaced: true };
 
-const failCreate = (): void => {
-  fake.provider.create.mockImplementation(async () => {
+const failSend = (call: 'create' | 'delete'): void => {
+  fake.provider[call].mockImplementation(async (id: string) => {
+    if (id === 'U') uSent++;
     throw Object.assign(new Error('socket hang up'), { name: 'TimeoutError' });
   });
 };
@@ -275,12 +276,27 @@ const ENDINGS: Record<string, Ending> = {
       Object.assign(w.ops[0]!, SAME_ID);
       return w;
     },
-    arrange: () => {
-      fake.provider.delete.mockImplementation(async (id: string) => {
-        if (id === 'U') uSent++;
-        throw Object.assign(new Error('socket hang up'), { name: 'TimeoutError' });
-      });
+    arrange: () => failSend('delete'),
+  },
+  'a same-id re-adopt whose delete timed out': {
+    expected: 'kept',
+    says: /Rollback failed for U \(UPDATE\): .*socket hang up/,
+    build: () => {
+      const w = world();
+      Object.assign(w.ops[0]!, SAME_ID, { oldResourceRetained: true });
+      return w;
     },
+    arrange: () => failSend('delete'),
+  },
+  'a same-id replacement that keeps the new copy, whose re-create timed out': {
+    expected: 'kept',
+    says: /Rollback failed for U \(UPDATE\): .*socket hang up/,
+    build: () => {
+      const w = world({}, { updateReplacePolicy: 'Retain' });
+      Object.assign(w.ops[0]!, SAME_ID);
+      return w;
+    },
+    arrange: () => failSend('create'),
   },
   'a type change under one name whose old copy was not re-created': {
     expected: 'never',
@@ -293,7 +309,7 @@ const ENDINGS: Record<string, Ending> = {
       w.ops[0]!.resourceType = 'AWS::Lambda::Function';
       return w;
     },
-    arrange: failCreate,
+    arrange: () => failSend('create'),
   },
   'one id under two parents whose old copy was not re-created': {
     expected: 'never',
@@ -308,7 +324,7 @@ const ENDINGS: Record<string, Ending> = {
       w.ops[0]!.properties = now;
       return w;
     },
-    arrange: failCreate,
+    arrange: () => failSend('create'),
   },
   'a re-adopt of another type whose save before the delete failed': {
     expected: 'never',
@@ -581,7 +597,7 @@ describe('the unsettled keys a rollback leaves behind (go-to-k/cdkd#9566)', () =
             expect(record.properties['Tag'], 'the record keeps what AWS holds').toBe('v2');
           }
           if (expected === 'never') {
-            expect(uSent).toBe(0);
+            expect(uSent).toBe(name.startsWith('a re-adopt') ? 0 : 1);
             const own = earlierMark ? ['Tag'] : [];
             for (const state of saved) {
               expect(state.resources['U']!.unsettledProperties ?? []).toEqual(own);
