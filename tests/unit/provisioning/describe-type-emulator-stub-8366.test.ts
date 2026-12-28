@@ -382,19 +382,19 @@ describe('every DescribeType reader answers a stub as a registry miss (go-to-k/c
 describe('stack tags under the emulator (go-to-k/cdkd#8366)', () => {
   it('names the emulator, not a missing permission, for a type the snapshot cannot answer', async () => {
     setAwsEndpointOverrideSource(EMULATOR);
-    mockCloudFormationSend.mockResolvedValue({ Schema: stubSchema('AWS::Events::Connection', false) });
-    const target = await getStackTagTarget('AWS::Events::Connection');
-    expect(target).toEqual({
-      kind: 'unknown',
-      reason: "AWS Emulator's CloudFormation registry has no full schema for it",
-    });
+    mockCloudFormationSend.mockResolvedValue({ Schema: stubSchema('AWS::Not::InTheSnapshot', false) });
+    const target = await getStackTagTarget('AWS::Not::InTheSnapshot');
+    expect(target).toMatchObject({ kind: 'unknown', unread: true });
+    const { reason } = target as { reason: string };
+    expect(reason).toContain("AWS Emulator's CloudFormation registry");
+    expect(reason).not.toContain('Grant');
   });
 
   it('keeps the Grant remedy against real AWS', async () => {
     mockCloudFormationSend.mockRejectedValue(
       Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' })
     );
-    const target = await getStackTagTarget('AWS::Events::Connection');
+    const target = await getStackTagTarget('AWS::Not::InTheSnapshot');
     expect(JSON.stringify(target)).toContain('Grant cloudformation:DescribeType');
   });
 });

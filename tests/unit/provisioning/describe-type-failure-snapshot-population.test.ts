@@ -45,6 +45,7 @@ import {
   applyStackTagsToTemplate,
   clearStackTagTargetCache,
   getStackTagTarget,
+  prepareStackTags,
 } from '../../../src/provisioning/stack-tag-targets.js';
 import {
   cachedTypeSchemaInfo,
@@ -59,7 +60,6 @@ import { CREATE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/create-onl
 import { READ_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/read-only-snapshot.generated.js';
 import { readOnlyPathsFromSegments } from '../../../src/provisioning/read-only-paths.js';
 import { WRITE_ONLY_PATHS_SNAPSHOT } from '../../../src/provisioning/write-only-snapshot.generated.js';
-import { PROPERTY_SHAPES } from '../../../src/provisioning/property-shape.generated.js';
 import { PROPERTY_COVERAGE_BY_TYPE } from '../../../src/provisioning/property-coverage.generated.js';
 import type { AwsClients } from '../../../src/utils/aws-clients.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
@@ -91,10 +91,10 @@ const primaryIdentifierFromSnapshot = (type: string): unknown => ({
   fields: snapshotFields(type),
   importSupport: 'unknown',
 });
-const sqsTagsShape = (): unknown =>
-  (JSON.parse(PROPERTY_SHAPES.get(SQS)!) as Record<string, unknown>)['Tags'];
+// Every type is walked by stack-tag-fallback-class-9603.test.ts.
+const HOSTED_ZONE = 'AWS::Route53::HostedZone';
 const tagTemplate = (): CloudFormationTemplate => ({
-  Resources: { Queue: { Type: SQS, Properties: {} } },
+  Resources: { Zone: { Type: HOSTED_ZONE, Properties: {} } },
 });
 
 /** `<file under src>#<export>` -> how its failed lookup answers. */
@@ -180,15 +180,22 @@ const RESOLVERS: Record<string, Row> = {
   },
   'provisioning/stack-tag-targets.ts#getStackTagTarget': {
     kind: 'snapshot',
-    call: async () => getStackTagTarget(SQS),
-    expected: () => ({ kind: 'apply', property: 'Tags', shape: sqsTagsShape() }),
+    call: async () => getStackTagTarget(HOSTED_ZONE),
+    expected: () => ({ kind: 'apply', property: 'HostedZoneTags', shape: 'array' }),
+  },
+  'provisioning/stack-tag-targets.ts#prepareStackTags': {
+    kind: 'snapshot',
+    call: async () =>
+      (await prepareStackTags(tagTemplate(), { team: 'a' }, () => {})({})).Resources['Zone']!
+        .Properties?.['HostedZoneTags'],
+    expected: () => [{ Key: 'team', Value: 'a' }],
   },
   'provisioning/stack-tag-targets.ts#applyStackTagsToTemplate': {
     kind: 'snapshot',
     call: async () =>
-      (await applyStackTagsToTemplate(tagTemplate(), { team: 'a' }, () => {})).Resources['Queue']!
-        .Properties?.['Tags'],
-    expected: () => (sqsTagsShape() === 'array' ? [{ Key: 'team', Value: 'a' }] : { team: 'a' }),
+      (await applyStackTagsToTemplate(tagTemplate(), { team: 'a' }, () => {})).Resources['Zone']!
+        .Properties?.['HostedZoneTags'],
+    expected: () => [{ Key: 'team', Value: 'a' }],
   },
   'cli/commands/export/type-schema.ts#fetchPrimaryIdentifier': {
     kind: 'snapshot',
@@ -417,6 +424,5 @@ describe('DescribeType-backed resolvers answer a failed lookup from the committe
     expect(WRITE_ONLY_PATHS_SNAPSHOT.get(CONNECTION)?.length).toBeGreaterThan(0);
     expect(PRIMARY_IDENTIFIER_SNAPSHOT.get(PRIMARY_ID_TYPE)?.length).toBeGreaterThan(1);
     expect(PROPERTY_COVERAGE_BY_TYPE.has(PRIMARY_ID_TYPE)).toBe(false);
-    expect(PROPERTY_SHAPES.get(SQS)).toBeDefined();
   });
 });

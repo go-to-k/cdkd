@@ -99,9 +99,11 @@ The tags are part of what cdkd records for each resource, so
 does, and [`cdkd diff`](cli-diff.md) shows them.
 
 cdkd reads each resource type's tagging rules from its CloudFormation registry
-schema, which needs `cloudformation:DescribeType`. Without that permission it
-falls back to its bundled schema data where it has the type, and otherwise
-leaves that type's resources untagged with a warning. A resource whose tag
+schema, which needs `cloudformation:DescribeType`. Without that permission, or
+when AWS throttles the lookup, it uses the rules in its bundled copy of the
+registry, which covers every public `AWS::` type. For a type the copy lacks, a
+resource whose cdkd state already holds stack tags keeps getting them, and any
+other resource of the type is left untagged with a warning. A resource whose tag
 property is an intrinsic function (an `Fn::If`, say), or holds a tag whose key
 is not a literal, is left as the template declares it, with a warning. A stack
 with no tags makes no extra calls.

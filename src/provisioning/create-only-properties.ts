@@ -5,6 +5,7 @@ import {
   reportAwsEmulatorRegistryMiss,
   scheduleDescribeType,
 } from './describe-type.js';
+import { describeTypeRemedy } from './describe-type-remedy.js';
 import { BackgroundTaskCancelledError, type ScheduledTask } from '../utils/concurrency-limiter.js';
 import { parseCreateOnlyPropertyPointers } from './create-only-paths.js';
 import { CREATE_ONLY_PATHS_SNAPSHOT } from './create-only-snapshot.generated.js';
@@ -179,8 +180,8 @@ function fallBackToSnapshot(
       `Failed to resolve create-only properties for ${resourceType} via ` +
         `cloudformation:DescribeType (${message}). Falling back to cdkd's bundled schema ` +
         `snapshot for this resource — it can lag AWS's current schema, so a property AWS ` +
-        `has since made updatable may be classified as a replacement. Grant ` +
-        `cloudformation:DescribeType to use the live schema.`
+        `has since made updatable may be classified as a replacement. ` +
+        `${describeTypeRemedy(error, 'to use the live schema')}.`
     );
     return withSpecReplacementPaths(resourceType, snapshot);
   }
@@ -188,8 +189,8 @@ function fallBackToSnapshot(
     `Failed to resolve create-only properties for ${resourceType} via ` +
       `cloudformation:DescribeType (${message}). Falling back to the registry-only ` +
       `replacement classification for this resource — an immutable-property change ` +
-      `may be mis-classified as an in-place update. Grant cloudformation:DescribeType ` +
-      `to enable schema-driven replacement detection.`
+      `may be mis-classified as an in-place update. ` +
+      `${describeTypeRemedy(error, 'to enable schema-driven replacement detection')}.`
   );
   return withSpecReplacementPaths(resourceType, []);
 }

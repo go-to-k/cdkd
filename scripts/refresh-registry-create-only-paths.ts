@@ -21,6 +21,7 @@ import {
   readSchemaBundle,
 } from './refresh-cfn-schemas.mjs';
 import { extractClosedObjectMembers } from '../src/provisioning/closed-object-members.ts';
+import { stackTagTargetFromSchema } from '../src/provisioning/stack-tag-schema.ts';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const SNAPSHOT_PATH = resolve(repoRoot, 'tests/fixtures/cfn-registry-create-only-paths.json');
@@ -67,6 +68,10 @@ export const PRIMARY_IDENTIFIERS_SNAPSHOT_PATH = resolve(
 export const HANDLER_TIMEOUTS_SNAPSHOT_PATH = resolve(
   repoRoot,
   'tests/fixtures/cfn-registry-handler-timeouts.json'
+);
+export const TAG_SCHEMAS_SNAPSHOT_PATH = resolve(
+  repoRoot,
+  'tests/fixtures/cfn-registry-tag-schemas.json'
 );
 export const CONDITIONAL_CREATE_ONLY_SNAPSHOT_PATH = resolve(
   repoRoot,
@@ -368,6 +373,78 @@ export function buildHandlerTimeoutsSnapshot(
   ]);
 }
 
+/** The parts of a schema stackTagTargetFromSchema reads, with every `$ref` inlined. */
+export function extractTagSchema(schemaJson: string): Record<string, unknown> {
+  type Json = Record<string, unknown>;
+  const isObject = (v: unknown): v is Json =>
+    typeof v === 'object' && v !== null && !Array.isArray(v);
+  const schema = JSON.parse(schemaJson) as Json;
+  const definitions = isObject(schema['definitions']) ? schema['definitions'] : {};
+  const deref = (node: unknown): unknown => {
+    const name =
+      isObject(node) && typeof node['$ref'] === 'string'
+        ? /^#\/definitions\/([^/]+)$/.exec(node['$ref'])?.[1]
+        : undefined;
+    return name === undefined ? node : definitions[name];
+  };
+  const slim = (node: unknown): unknown => {
+    if (!isObject(node)) return node;
+    const members = isObject(node['properties']) ? Object.keys(node['properties']).sort() : [];
+    return {
+      ...(node['type'] !== undefined && { type: node['type'] }),
+      ...(members.length > 0 && {
+        properties: Object.fromEntries(members.map((member) => [member, {}])),
+      }),
+      ...(node['items'] !== undefined && { items: slim(deref(node['items'])) }),
+      ...(node['required'] !== undefined && { required: node['required'] }),
+    };
+  };
+  const tagging = schema['tagging'];
+  const pointer = (isObject(tagging) ? tagging['tagProperty'] : undefined) ?? '/properties/Tags';
+  const property =
+    typeof pointer === 'string' ? /^\/properties\/([^/]+)$/.exec(pointer)?.[1] : undefined;
+  const properties = isObject(schema['properties']) ? schema['properties'] : {};
+  const createOnly = schema['createOnlyProperties'];
+  const slice: Json = {
+    ...(tagging !== undefined && {
+      tagging: isObject(tagging)
+        ? Object.fromEntries(
+            ['taggable', 'tagUpdatable', 'tagProperty']
+              .filter((key) => tagging[key] !== undefined)
+              .map((key) => [key, tagging[key]])
+          )
+        : tagging,
+    }),
+    ...(Array.isArray(createOnly) &&
+      createOnly.includes(pointer) && { createOnlyProperties: [pointer] }),
+    ...(property !== undefined &&
+      Object.hasOwn(properties, property) && {
+        properties: { [property]: slim(deref(properties[property])) },
+      }),
+  };
+  const type = schema['typeName'] as string;
+  const [full, sliced] = [schema, slice].map((s) =>
+    JSON.stringify(stackTagTargetFromSchema(type, s))
+  );
+  if (full !== sliced) {
+    throw new Error(`${type}: its tag slice answers ${sliced}, its schema ${full}`);
+  }
+  return slice;
+}
+
+export function buildTagSchemasSnapshot(
+  entries: ReadonlyMap<string, string>,
+  fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
+): RegistryCapture<Record<string, unknown>> {
+  return buildCapture(entries, fallbacks, extractTagSchema, [
+    'Every resource type in the public CloudFormation registry schema bundle (us-east-1, then',
+    `${FALLBACK_REGIONS.join(', ')} for a type it lacks) with the parts of its schema that decide`,
+    'how it takes stack tags (its `tagging` block and tag property, `$ref`s inlined). Rendered by',
+    'scripts/gen-stack-tag-targets.ts into src/provisioning/stack-tag-snapshot.generated.ts.',
+    'Refresh: `vp run gen:cfn-registry-create-only-paths` (network).',
+  ]);
+}
+
 export function buildPropertyShapesSnapshot(
   entries: ReadonlyMap<string, string>,
   fallbacks: ReadonlyArray<readonly [region: string, entries: ReadonlyMap<string, string>]> = []
@@ -456,6 +533,7 @@ async function main(): Promise<void> {
     [TOP_LEVEL_DEPRECATED_SNAPSHOT_PATH, buildTopLevelDeprecatedSnapshot(entries, fallbacks)],
     [PRIMARY_IDENTIFIERS_SNAPSHOT_PATH, buildPrimaryIdentifiersSnapshot(entries, fallbacks)],
     [HANDLER_TIMEOUTS_SNAPSHOT_PATH, buildHandlerTimeoutsSnapshot(entries, fallbacks)],
+    [TAG_SCHEMAS_SNAPSHOT_PATH, buildTagSchemasSnapshot(entries, fallbacks)],
   ];
   for (const [path, capture] of captures) {
     const tmp = `${path}.tmp`;
@@ -464,7 +542,7 @@ async function main(): Promise<void> {
   }
   process.stderr.write(
     `registry-create-only-paths: wrote ${Object.keys(snapshot.types).length} types ` +
-      `(create-only, conditional create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default, top-level deprecated, primary-identifier and handler-timeout captures)\n`
+      `(create-only, conditional create-only, read-only, top-level required and properties, nested required, unreached nested required, closed-object, property-shape, top-level default, top-level deprecated, primary-identifier, handler-timeout and tag-schema captures)\n`
   );
 }
 

@@ -80,6 +80,8 @@ const applyStackTagsSpy = vi.hoisted(() =>
 );
 vi.mock('../../../src/provisioning/stack-tag-targets.js', () => ({
   applyStackTagsToTemplate: applyStackTagsSpy,
+  prepareStackTags: (template: unknown, stackTags?: unknown) => () =>
+    applyStackTagsSpy(template, stackTags),
 }));
 
 import { createDiffCommand } from '../../../src/cli/commands/diff.js';
