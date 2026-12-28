@@ -28,6 +28,7 @@ import {
 import { startedCredentialReaders } from '../../../deployment/credential-rotation-marks.js';
 import { SURVIVOR_LIVE_READ_TYPES } from '../../../deployment/rollback-executor/replaced-survivor.js';
 import { isCustomResourceType } from '../../../deployment/export-change-guard.js';
+import { SDK_PHYSICAL_ID_CLASSES } from '../../../deployment/physical-id-classes.js';
 import { valueMentionsDynamicReference } from '../../../deployment/secret-redaction/recorded-secrecy.js';
 
 import type { FailedOperation } from '../../../deployment/rollback-executor/types.js';
@@ -84,13 +85,12 @@ export function predictHolds(args: {
     deletedFirst: boolean
   ): PlannedHold | undefined => {
     if (item.deletesNewLater === true) return 'runtime';
-    if (op.previousState === undefined) return 'kept-listed';
-    if (idUnknown(oldTypeOf(op), op.previousState.properties)) return 'runtime';
-    const before = view[op.logicalId];
+    if (op.previousState === undefined || idUnknown(oldTypeOf(op), op.previousState.properties)) {
+      return 'runtime';
+    }
+    // The step leaves this record in the view whatever the answer.
     view[op.logicalId] = op.previousState;
     const readers = readersOf(op);
-    if (before === undefined) delete view[op.logicalId];
-    else view[op.logicalId] = before;
     if (readers === 'runtime') return 'runtime';
     const verdict = reversalVerdict(readers, current, deletedFirst);
     return verdict.kind === 'proceed' && !verdict.keptListed ? undefined : 'kept-listed';
@@ -231,13 +231,23 @@ export function predictHolds(args: {
   return out;
 }
 
+/** Types whose id a write derives from the recorded properties, so it is the old record's. */
+const PROPERTY_DERIVED_IDS: ReadonlySet<string> = new Set(
+  SDK_PHYSICAL_ID_CLASSES.filter(
+    ([, idClass]) => idClass === 'name' || idClass === 'composite'
+  ).map(([type]) => type)
+);
+
 /**
- * A write whose id the plan cannot know: a custom resource answers any id, and a name may resolve a
- * dynamic reference.
+ * A write whose id the plan cannot know: one AWS mints or cdkd generates, a custom resource's (any
+ * id), a type not classified, or a name resolving a dynamic reference.
  */
 export function idUnknown(type: string | undefined, properties: unknown): boolean {
   return (
-    (type !== undefined && isCustomResourceType(type)) || valueMentionsDynamicReference(properties)
+    type === undefined ||
+    !PROPERTY_DERIVED_IDS.has(type) ||
+    isCustomResourceType(type) ||
+    valueMentionsDynamicReference(properties)
   );
 }
 
