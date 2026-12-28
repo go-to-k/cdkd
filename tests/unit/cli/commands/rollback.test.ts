@@ -360,7 +360,9 @@ const EXPECTED_STACK_NAME_RENDERS = 5;
 // type.
 // 55 -> 57 (go-to-k/cdkd#9446): the plan's held-reversal label renders the op's logical id and
 // type.
-const EXPECTED_SAFE_REFERENCES = 57;
+// 57 -> 59 (go-to-k/cdkd#9446): the plan's run-time-decided label renders the op's logical id and
+// type.
+const EXPECTED_SAFE_REFERENCES = 59;
 
 /**
  * Bare `safeRoleArn` references -- 1 declaration plus the role-ARN renders of

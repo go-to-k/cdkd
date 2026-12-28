@@ -139,10 +139,10 @@ In order, the command does the following:
    decision the rollback makes. Where the rollback decides that only when it
    meets the resource (for example, it reads AWS first), the row says
    `decided at run time` and shows the delete it sends if it does not keep it.
-   Older segments, a nested stack's included, then show every delete they may
-   send: an `or, if a row decided at run time is kept:` line where the other
-   outcome changes an action, and `May be REFUSED at run time` where the
-   newer-resource check may stop them.
+   Every op after it, in older segments and in the nested stacks they revert,
+   is then shown as `decided at run time` with the most it may do (a delete,
+   or a re-create and a delete), and `May be REFUSED at run time` marks where
+   the newer-resource check may stop a segment.
 4. **Asks for confirmation.** `--force` or `-y` skips the prompt.
 5. **Undoes the segments**, newest first. cdkd saves the state record after
    each operation and removes a segment from the journal once the segment

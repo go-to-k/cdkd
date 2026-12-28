@@ -130,6 +130,8 @@ async function run(
 /** Whether the plan shows the run's deletes: a delete line, or a reversal that deletes its new copy. */
 const planDeletes = (shown: string, logicalId: string): boolean =>
   new RegExp(`- delete +${logicalId}\\b`).test(shown) ||
+  new RegExp(`decided at run time\\) ${logicalId}\\b[^\\n]*may (delete|re-create)`).test(shown) ||
+  new RegExp(`if not kept\\) delete +${logicalId}\\b`).test(shown) ||
   new RegExp(`reverse-replace ${logicalId}\\b[^\\n]*delete new`).test(shown);
 
 describe('the plan and the run agree on a copy its readers still use (#9446)', () => {
@@ -283,7 +285,8 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const state = { R: { ...record('r', ['A']), resourceType: B }, A: record('a') };
     const shown = await plan([older, newer], state, [listedRow('Q', record('q-old', ['R']))]);
     expect(shown).toMatch(/keep new listed/);
-    expect(shown).toMatch(/decided at run time[^\n]*delete +A\b/);
+    expect(planDeletes(shown, 'A')).toBe(true);
+    expect(shown).toMatch(/decided at run time[^\n]*\bA\b/);
   });
 
   it("a failed op not replayed still blocks the reversal's delete-first, as in the run", async () => {
@@ -341,7 +344,7 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     const listed = [listedRow('Q', { ...record('q-old', ['D']), resourceType: 'Custom::Q' })];
     const shown = await plan([older, newer], state, listed);
     expect(shown).toMatch(/decided at run time/);
-    expect(shown).toMatch(/delete +D\b/);
+    expect(planDeletes(shown, 'D')).toBe(true);
   });
 
   it("a nested child's plan shows the kept branch of a row decided at run time too", async () => {
@@ -379,7 +382,64 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
       )
     ).join('\n');
     expect(shown).toMatch(/decided at run time/);
-    expect(shown).toMatch(/delete +D\b/);
+    expect(planDeletes(shown, 'D')).toBe(true);
+  });
+
+  it('every older op past a row decided at run time names the most it may do', async () => {
+    const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
+    const middle = [
+      op('D', 'UPDATE', 'd', { previousState: { ...record('d0', ['R'], 'old'), deletionPolicy: 'Retain', updateReplacePolicy: 'Retain' }, wasReplaced: true }),
+    ];
+    const oldest = [op('D', 'CREATE', 'd0'), op('T', 'CREATE', 't')];
+    const state = { R: record('r'), D: { ...record('d', ['R']), deletionPolicy: 'Delete' as const }, T: record('t') };
+    const shown = await plan([oldest, middle, [runtimeR]], state, [listedRow('Q', record('q-old', ['R']))]);
+    expect(shown).not.toMatch(/^ +REFUSED:/m);
+    expect(planDeletes(shown, 'D')).toBe(true);
+    expect(planDeletes(shown, 'T')).toBe(true);
+    expect(shown).toMatch(/decided at run time\) D\b[^\n]*re-create or re-adopt/);
+  });
+
+  it.each([
+    ['a reverted row', 'y'],
+    ['a row the plan would skip', 'x'],
+  ])("%s past a row decided at run time plans its child's ops by their worst case too", async (_what, current) => {
+    const runtimeR = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true, oldResourceMaySurvive: 'unconfirmed' });
+    const row = {
+      logicalId: 'Child', changeType: 'UPDATE', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', physicalId: 'child-arn',
+      properties: { TemplateURL: 'y' },
+      previousState: { physicalId: 'child-arn', resourceType: 'AWS::CloudFormation::Stack', provisionedBy: 'sdk', properties: { TemplateURL: 'x' }, attributes: {}, dependencies: [] },
+    } as unknown as CompletedOperation;
+    const info: string[] = [];
+    await printRollbackPlanSegments({
+      journal: {
+        journalVersion: 1,
+        stackName: 'P',
+        region: 'us-east-1',
+        segments: [
+          { timestamp: 1, runId: 'r1', operations: [row], reason: 'no-rollback-failure', initialDeploy: false },
+          { timestamp: 2, runId: 'r2', operations: [runtimeR], reason: 'no-rollback-failure', initialDeploy: false },
+        ],
+      },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: {},
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { R: record('r'), Child: { ...row.previousState!, properties: { TemplateURL: current } } },
+      listedCopies: [listedRow('Q', record('q-old', ['R']))],
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: {
+        stateBackend: {
+          getState: vi.fn(async () => ({ state: { version: 10, stackName: 'P~Child', region: 'us-east-1', outputs: {}, lastModified: 0, resources: { X: record('x') } } })),
+          loadRollbackJournal: vi.fn().mockResolvedValue({
+            segments: [{ timestamp: 1, runId: 'r1', reason: 'nested-pending-parent', initialDeploy: false, operations: [op('X', 'CREATE', 'x')] }],
+          }),
+        },
+      },
+      stackName: 'P',
+      orphanLogicalIds: new Set(),
+    } as never);
+    const shown = info.join('\n');
+    expect(shown).toMatch(/decided at run time\) X\b[^\n]*may delete/);
   });
 
   it('with no reader both reverse and delete the new copy', async () => {

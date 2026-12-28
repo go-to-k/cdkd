@@ -16,7 +16,11 @@ import {
   revertedNestedRowIds,
 } from '../../../deployment/nested-child-journal.js';
 import { isNestedRecordName } from '../../../state/nested-stack-name.js';
-import { orphanReaders } from '../../../deployment/rollback-executor/plan.js';
+import { isReplacementOp, orphanReaders } from '../../../deployment/rollback-executor/plan.js';
+import type {
+  CompletedOperation,
+  FailedOperation,
+} from '../../../deployment/rollback-executor/types.js';
 import { predictHolds, type PlannedHold } from './preview-holds.js';
 import {
   planRollback,
@@ -100,10 +104,10 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
   const listedRows = [...(ctx.listedCopies ?? [])];
   // Set once a row the run decides at run time is planned: older segments then show every delete.
   let undecided = false;
-  // The view where every such row is kept, planned beside the main one from then on.
-  let keptView: Record<string, ResourceState> | undefined;
   for (let s = journal.segments.length - 1; s >= 0; s--) {
     const segment = journal.segments[s]!;
+    // A newer row decided at run time decides what this segment's ops meet: show their worst case.
+    const tail = undecided;
     logger.info(
       `\n  Segment ${s + 1}/${journal.segments.length} (${safe(segment.reason)}${segment.runId ? `, run ${safe(segment.runId)}` : ''}):`
     );
@@ -156,8 +160,15 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           })
         );
         for (const item of failedPlan) {
-          logger.info(failedActionLabel(item, options.skipFinalSnapshot === true, failedPlan));
-          if (!item.action.startsWith('skip-') && revertedNestedRowIds([item.op]).length > 0) {
+          logger.info(
+            tail
+              ? undecidedLabel(item.op)
+              : failedActionLabel(item, options.skipFinalSnapshot === true, failedPlan)
+          );
+          if (
+            (tail || !item.action.startsWith('skip-')) &&
+            revertedNestedRowIds([item.op]).length > 0
+          ) {
             for (const line of await previewNestedChildRevert(
               setup.stateBackend,
               nestedChildStackName(stackName, item.op.logicalId),
@@ -190,12 +201,12 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       }
     }
     // Classified against the moved values the replay substitutes (replay-completed.ts).
-    const planOps = completedOps.replay.map((op) => withRevisionReaderProperties(op, moves));
-    const plan = planRollback(planOps, planStateView, orphanLogicalIds, replayMovesOf(moves));
-    const keptPlan =
-      keptView === undefined
-        ? undefined
-        : planRollback(planOps, keptView, orphanLogicalIds, replayMovesOf(moves));
+    const plan = planRollback(
+      completedOps.replay.map((op) => withRevisionReaderProperties(op, moves)),
+      planStateView,
+      orphanLogicalIds,
+      replayMovesOf(moves)
+    );
     const held = predictHolds({
       plan,
       view: planStateView,
@@ -207,24 +218,16 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       orphanedReaders,
       nested: false,
     });
-    const runtimeHere = [...held.values()].includes('runtime');
-    if (runtimeHere) undecided = true;
-    if (runtimeHere && keptView === undefined) keptView = structuredClone(planStateView);
+    if ([...held.values()].includes('runtime')) undecided = true;
     for (const item of plan) {
       const hold = held.get(item);
-      if (hold !== undefined && hold !== 'runtime' && hold !== 'kept-listed') {
+      if (tail) logger.info(undecidedLabel(item.op));
+      else if (hold !== undefined && hold !== 'runtime' && hold !== 'kept-listed') {
         logger.info(heldLabel(item, hold));
         continue;
-      }
-      logger.info(holdLabel(actionLabel(item, options.skipFinalSnapshot === true), hold));
-      const alt = keptPlan?.find((other) => other.op === item.op);
-      if (alt !== undefined && alt.action !== item.action) {
-        logger.info(
-          `    or, if a row decided at run time is kept:${actionLabel(alt, options.skipFinalSnapshot === true).slice(1)}`
-        );
-      }
+      } else logger.info(holdLabel(actionLabel(item, options.skipFinalSnapshot === true), hold));
       // Only a reverted row replays its child; any other leaves the child's journal as it is.
-      if (item.action === 'revert' && revertedNestedRowIds([item.op]).length > 0) {
+      if ((tail || item.action === 'revert') && revertedNestedRowIds([item.op]).length > 0) {
         for (const line of await previewNestedChildRevert(
           setup.stateBackend,
           nestedChildStackName(stackName, item.op.logicalId),
@@ -244,19 +247,6 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
       planStateView,
       options.skipFinalSnapshot === true
     );
-    if (keptView !== undefined) {
-      const kept = keptPlan ?? plan;
-      const keptOps = new Set(
-        plan
-          .filter((item) => keeps(held.get(item)) || held.get(item) === 'runtime')
-          .map((i) => i.op)
-      );
-      applyPlanToPreview(
-        kept.filter((item) => !keptOps.has(item.op)),
-        keptView,
-        options.skipFinalSnapshot === true
-      );
-    }
     // A segment the run fails is never popped: what it leaves binds no older one.
     if (
       !failedPlanFails &&
@@ -298,6 +288,24 @@ const NOT_UNDONE: ReadonlySet<string> = new Set([
   'refuse-stale-update',
   'refuse-replacement-routing',
 ]);
+/**
+ * An op after a row the run decides at run time: what it meets depends on that row, so the plan
+ * names the most it may do, never less.
+ */
+function undecidedLabel(op: CompletedOperation | FailedOperation): string {
+  const head = `  - (decided at run time) ${safe(op.logicalId)} (${safe(op.resourceType)}) —`;
+  if (op.changeType === 'CREATE') {
+    return `${head} may delete it (or orphan it, or keep it), depending on what an earlier row leaves`;
+  }
+  if (isReplacementOp(op as CompletedOperation)) {
+    return (
+      `${head} may re-create or re-adopt its old resource and delete the new one (or keep or ` +
+      `retain it), depending on what an earlier row leaves`
+    );
+  }
+  return `${head} may revert it (or skip it), depending on what an earlier row leaves`;
+}
+
 /** A hold that leaves the record on the deploy's copy. */
 function keeps(hold: PlannedHold | undefined): boolean {
   return hold === 'held' || hold === 'in-use';
@@ -350,8 +358,6 @@ function markPlannedLeft(
 
 /** The children whose plan met a row decided at run time. */
 const CHILD_UNDECIDED = new WeakSet<RevisionMoves>();
-/** By child, its records where every such row is kept. */
-const CHILD_KEPT_VIEW = new WeakMap<RevisionMoves, Record<string, ResourceState>>();
 
 /** By child, the listed copies as its revert grows them across parent segments. */
 const CHILD_LISTED = new WeakMap<RevisionMoves, SupersededResourceRecord[]>();
@@ -453,8 +459,13 @@ export async function previewNestedChildRevert(
       }
       const failedPlan = planFailedOps(failed.replay.get(segments[s]!) ?? [], view, revisionMoves);
       for (const item of failedPlan) {
-        lines.push(`    ${failedActionLabel(item, skipFinalSnapshot, failedPlan)}`);
-        if (item.action.startsWith('skip-') || revertedNestedRowIds([item.op]).length === 0) {
+        lines.push(
+          `    ${undecided ? undecidedLabel(item.op) : failedActionLabel(item, skipFinalSnapshot, failedPlan)}`
+        );
+        if (
+          (!undecided && item.action.startsWith('skip-')) ||
+          revertedNestedRowIds([item.op]).length === 0
+        ) {
           continue;
         }
         const below = nestedChildStackName(childStackName, item.op.logicalId);
@@ -474,32 +485,13 @@ export async function previewNestedChildRevert(
         );
       }
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
-      const childPlanOps = childOps.replay.map((op) =>
-        withRevisionReaderProperties(op, revisionMoves)
-      );
       const childPlan = planRollback(
-        childPlanOps,
+        childOps.replay.map((op) => withRevisionReaderProperties(op, revisionMoves)),
         view,
         new Set<string>(),
         replayMovesOf(revisionMoves),
         { outputsPublished: true }
       );
-      if (undecided && !CHILD_KEPT_VIEW.has(revisionMoves)) {
-        CHILD_KEPT_VIEW.set(revisionMoves, structuredClone(view));
-      }
-      const childKeptView = CHILD_KEPT_VIEW.get(revisionMoves);
-      const childKeptPlan =
-        childKeptView === undefined
-          ? undefined
-          : planRollback(
-              childPlanOps,
-              childKeptView,
-              new Set<string>(),
-              replayMovesOf(revisionMoves),
-              {
-                outputsPublished: true,
-              }
-            );
       const held = predictHolds({
         plan: childPlan,
         view,
@@ -509,45 +501,24 @@ export async function previewNestedChildRevert(
         orphanLogicalIds: new Set(),
         nested: true,
       });
-      if ([...held.values()].includes('runtime')) {
-        CHILD_UNDECIDED.add(revisionMoves);
-        // The branch where the row is kept, planned beside the main one from here on.
-        if (childKeptView === undefined) CHILD_KEPT_VIEW.set(revisionMoves, structuredClone(view));
-      }
+      if ([...held.values()].includes('runtime')) CHILD_UNDECIDED.add(revisionMoves);
       for (const item of childPlan) {
         const hold = held.get(item);
         lines.push(
           `    ${
-            hold !== undefined && keeps(hold)
-              ? heldLabel(item, hold as 'held' | 'in-use')
-              : holdLabel(actionLabel(item, skipFinalSnapshot, true), hold)
+            undecided
+              ? undecidedLabel(item.op)
+              : hold !== undefined && keeps(hold)
+                ? heldLabel(item, hold as 'held' | 'in-use')
+                : holdLabel(actionLabel(item, skipFinalSnapshot, true), hold)
           }`
         );
-        const alt = childKeptPlan?.find((other) => other.op === item.op);
-        if (alt !== undefined && alt.action !== item.action) {
-          lines.push(
-            `      or, if a row decided at run time is kept:${actionLabel(alt, skipFinalSnapshot, true).slice(1)}`
-          );
-        }
       }
       applyPlanToPreview(
         childPlan.filter((item) => !keeps(held.get(item))),
         view,
         skipFinalSnapshot
       );
-      const keptBranch = CHILD_KEPT_VIEW.get(revisionMoves);
-      if (keptBranch !== undefined) {
-        const keptOps = new Set(
-          childPlan
-            .filter((item) => keeps(held.get(item)) || held.get(item) === 'runtime')
-            .map((item) => item.op)
-        );
-        applyPlanToPreview(
-          (childKeptPlan ?? childPlan).filter((item) => !keptOps.has(item.op)),
-          keptBranch,
-          skipFinalSnapshot
-        );
-      }
       const fails =
         failedPlan.some((item) =>
           plannedFailure(item, skipFinalSnapshot, item.op.attemptedProperties)
