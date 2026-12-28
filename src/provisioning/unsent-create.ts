@@ -1,7 +1,7 @@
 import { hasUnansweredCreate } from '../deployment/create-token-scope.js';
 import { getPriorAttempts, markRefusedBeforeApplying } from '../deployment/prior-attempt-scope.js';
 import { markNonRetryable } from '../deployment/retryable-errors/marks.js';
-import { deployStopCause } from './deferred-readiness.js';
+import { createRestoresDeleted, deployStopCause } from './deferred-readiness.js';
 import { InterruptedWaitError, type InterruptWatch } from './interrupt-watch.js';
 
 export function mayHaveLanded(logicalId: string): boolean {
@@ -27,11 +27,11 @@ export function createStopCheck(
   };
 }
 
-/** For a create that has not waited: a Ctrl-C lets it go, as it does any call about to be sent. */
-export function throwIfSiblingFailed(logicalId: string, resourceType: string, what: string): void {
-  if (deployStopCause(logicalId, resourceType) === 'sibling-failure') {
-    throw stoppedError(logicalId, what, 'sibling-failure');
-  }
+/** For a create about to be sent. A rollback's re-create runs outside the deploy, and goes. */
+export function throwIfDeployStopped(logicalId: string, resourceType: string, what: string): void {
+  const cause = deployStopCause(logicalId, resourceType);
+  if (cause === undefined || createRestoresDeleted(logicalId, resourceType)) return;
+  throw stoppedError(logicalId, what, cause);
 }
 
 function stoppedError(logicalId: string, what: string, cause: 'user' | 'sibling-failure'): Error {

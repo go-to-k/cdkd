@@ -60,6 +60,8 @@ const IDS = ['P0', 'P1', 'P2'];
 /** The principal names the resource: a StatementId is generated. */
 const sent: string[] = [];
 let answers: Record<string, () => Promise<unknown>>;
+const throttled = (): Promise<never> =>
+  Promise.reject(Object.assign(new Error('Rate exceeded'), { name: 'TooManyRequestsException' }));
 const after = (ms: number): Promise<object> =>
   new Promise((resolve) => setTimeout(() => resolve({}), ms));
 
@@ -246,14 +248,24 @@ describe('a deploy that stops while permission creates wait in line (#9612)', ()
   });
 
   it("a retry that comes back after a sibling's failure, with nobody ahead, sends nothing", async () => {
-    answers['P0'] = () =>
-      Promise.reject(
-        Object.assign(new Error('Rate exceeded'), { name: 'TooManyRequestsException' })
-      );
+    answers['P0'] = throttled;
     const { deploy, journaled } = setup(['Bad', 'P0'], `fn${run}`);
     await failed(deploy);
     expect(sent).toEqual(['P0']);
     expect(journaled().map((op) => op.logicalId)).toEqual(['Bad']);
+  });
+
+  it('a retry that comes back after a Ctrl-C, with nobody ahead, sends nothing', async () => {
+    answers['P0'] = throttled;
+    const { deploy, append } = setup(['P0'], `fn${run}`);
+    await failed(deploy, async () => {
+      await until(() => sent.length === 1);
+      await vi.advanceTimersByTimeAsync(300);
+      process.emit('SIGINT');
+    });
+    expect(sent).toEqual(['P0']);
+    // Nothing was applied, so there is no journal to write.
+    expect(append).not.toHaveBeenCalled();
   });
 
   it("one refused only after the SDK's own replay is journaled when a sibling fails", async () => {
@@ -352,6 +364,14 @@ describe('Ctrl-C once a re-create has started to delete its old statement (#9612
     const { deploy } = setup(['P0'], `fn${run}`, ['P0']);
     await settled(deploy, () => interruptWhen(duringDelete));
     expect(sent).toEqual(['old-P0', 'P0', 'P0', 'P0']);
+  });
+
+  it('interrupted while it waits to retry a throttled create, it is sent again', async () => {
+    let refusals = 1;
+    answers['P0'] = () => (refusals-- > 0 ? throttled() : after(1_000));
+    const { deploy } = setup(['P0'], `fn${run}`, ['P0']);
+    await settled(deploy, () => interruptWhen(() => sent.length === 2));
+    expect(sent).toEqual(['old-P0', 'P0', 'P0']);
   });
 
   it('refused every time, it ends after a bounded number of sends', async () => {

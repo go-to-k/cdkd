@@ -21,7 +21,7 @@ import { regionOrUndefined } from './cloud-control/handler-settle.js';
 import { createRestoresDeleted } from './deferred-readiness.js';
 import { type InterruptWatch, startInterruptWatch } from './interrupt-watch.js';
 import { KeyedLine, untilSettled } from './keyed-line.js';
-import { createStopCheck, throwIfSiblingFailed } from './unsent-create.js';
+import { createStopCheck, throwIfDeployStopped } from './unsent-create.js';
 
 /** A call that never answers must not hold the others: their own clocks are paused in line. */
 export const POLICY_TURN_HOLD_MS = 30_000;
@@ -75,9 +75,9 @@ export async function inLambdaPolicyTurn<T>(
     return await holding.run(keys, () =>
       run((send) =>
         sendPolicyChange(send, change, throwIfStopped, () => {
-          // A retry of the whole create can come back after the failure, with nobody ahead.
+          // A retry of the whole create can come back after the stop, with nobody ahead.
           if (change.createOf !== undefined) {
-            throwIfSiblingFailed(change.logicalId, change.createOf, waitingTo(change));
+            throwIfDeployStopped(change.logicalId, change.createOf, waitingTo(change));
           }
         })
       )
