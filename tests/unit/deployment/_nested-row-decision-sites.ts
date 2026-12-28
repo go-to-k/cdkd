@@ -229,6 +229,10 @@ export const SITES: Site[] = [
         'src/deployment/nested-child-journal.ts',
         "op.resourceType === NESTED_STACK_TYPE && op.changeType === 'UPDATE'",
       ],
+      [
+        'src/deployment/prior-attempt-scope.ts',
+        "unsupersededFailedOps(journal, logicalId, 'AWS::CloudFormation::Stack')",
+      ],
       ['src/deployment/rollback-executor/replay-lost-resolvers.ts', 'resourceType === NESTED_STACK)'],
       [
         'src/deployment/rollback-executor/revert-write-marks.ts',
@@ -266,6 +270,10 @@ export const SITES: Site[] = [
       [
         'src/deployment/deploy-engine/execute/nested-approval-hold.ts',
         "(change.changeType === 'CREATE' || change.changeType === 'UPDATE')",
+      ],
+      [
+        'src/deployment/deploy-engine/execute/force-quit-flush.ts',
+        "change.resourceType === 'AWS::CloudFormation::Stack' &&",
       ],
       [
         'src/deployment/deploy-engine/provision.ts',
