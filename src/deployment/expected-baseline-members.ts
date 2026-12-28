@@ -92,7 +92,8 @@ export function seedPlainMembers(
   changes: readonly PropertyDrift[]
 ): { wrote: boolean; skipped: number } {
   const none = { wrote: false, skipped: changes.length };
-  if (key === 'Tags' || verbatimEchoDriftKeys(record.resourceType).includes(key)) return none;
+  const verbatim = verbatimEchoDriftKeys(record.resourceType).map((path) => path.split('.')[0]);
+  if (key === 'Tags' || verbatim.includes(key)) return none;
   for (const fingerprints of [
     record.maskedPropertyFingerprints,
     record.maskedPropertyInputFingerprints,
