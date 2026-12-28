@@ -212,6 +212,8 @@ export interface Scenario {
   renamedReaderLast?: boolean;
   /** T's in-place revert restores a record reading A (the `lost-copy` skip reads nothing). */
   targetOldReadsA?: boolean;
+  /** A's new copy is gone when its delete is sent: the delete throws an error carrying `goneForTest`. */
+  newCopyGoneOnDelete?: boolean;
   /** The rollback is interrupted right after A's first re-create. */
   interruptAfterRecreate?: boolean;
 }
@@ -554,6 +556,10 @@ export async function runScenario(sc: Scenario) {
       return { physicalId: id, attributes: {} };
     }),
     delete: vi.fn(async (logicalId: string, physicalId: string) => {
+      if (sc.newCopyGoneOnDelete === true && physicalId === 'a-new') {
+        live.delete(physicalId);
+        throw markNonRetryable(Object.assign(new Error('the copy is gone'), { goneForTest: true }));
+      }
       if (failFor.has(physicalId)) {
         failNextSave = undoSaveFails;
         throw markNonRetryable(
