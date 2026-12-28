@@ -54,7 +54,7 @@ export const READS_RECORD_TEXT_DEEP: Readonly<Record<string, { count: number; wh
   },
   'src/deployment/unsent-tags.ts#isSecret#mentionsMask(valueOf(tag))': {
     count: 1,
-    why: 'a hidden tag is left as read, for the redaction that follows, so the kept value is never one (go-to-k/cdkd#9634)',
+    why: 'a hidden tag is unknown: the template value stands for it, or the read, for the redaction that follows (go-to-k/cdkd#9634)',
   },
   'src/deployment/unsent-tags.ts#isSecret#valueMentionsDynamicReference(valueOf(tag))': {
     count: 1,

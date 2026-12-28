@@ -520,7 +520,7 @@ function maskPaths(value: unknown, path: Path = []): Path[] {
 /** An older cdkd can have stored in clear what the read has masked. */
 function unmasks(was: unknown, held: unknown, name?: string): boolean {
   if (typeof held === 'string') {
-    return mentionsMask(held) && was !== undefined && !hasSecretText(was);
+    return hasMask(held) && was !== undefined && !hasSecretText(was);
   }
   if (!isNested(held)) return false;
   const [before, tags] = [tagsIn(was, name), tagsIn(held, name)];
