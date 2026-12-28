@@ -26,7 +26,7 @@ import {
   subnetPrivateDnsOptionsRefusal,
 } from './subnet-support.js';
 import type { EC2Provider } from '../ec2-provider.js';
-import { ownWriteTagNoteOf, type OwnWriteTagNote } from '../../own-write-tags.js';
+import { ownWriteTagNoteOf, tagNoteId, type OwnWriteTagNote } from '../../own-write-tags.js';
 import { takeOwnWriteRemovals, type OwnWriteRemovals } from '../../own-write-removals.js';
 import { OWN_WRITE_TAG_TYPES } from './tags-errors.js';
 import {
@@ -215,7 +215,7 @@ export async function readCurrentState(
 ): Promise<Record<string, unknown> | ResourceNotFound | undefined> {
   const attempts = context?.afterOwnWrite === true ? OWN_WRITE_READ_ATTEMPTS : 1;
   // Take the removal notes before the first await and hold them across re-reads.
-  const tagNote = ownWriteTagNote.call(this, resourceType, physicalId, context);
+  const tagNote = ownWriteTagNote(resourceType, physicalId, context);
   const sgNotes =
     context?.afterOwnWrite === true && resourceType === 'AWS::EC2::SecurityGroup'
       ? { removed: takeOwnWriteRemovals(resourceType, physicalId) }
@@ -236,7 +236,6 @@ export async function readCurrentState(
 }
 
 function ownWriteTagNote(
-  this: EC2Provider,
   resourceType: string,
   physicalId: string,
   context: ReadCurrentStateContext | undefined
@@ -248,11 +247,8 @@ function ownWriteTagNote(
   ) {
     return undefined;
   }
-  const id =
-    resourceType === 'AWS::EC2::EIP'
-      ? (this.parseEipPhysicalId(physicalId).allocationId ?? physicalId)
-      : physicalId;
-  return ownWriteTagNoteOf(takeOwnWriteRemovals(resourceType, id), context);
+  const noted = takeOwnWriteRemovals(resourceType, tagNoteId(resourceType, physicalId));
+  return ownWriteTagNoteOf(noted, context);
 }
 
 export async function readCurrentStateOnce(
