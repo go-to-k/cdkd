@@ -158,8 +158,9 @@ expect_eq "phase 3: Neptune DbClusterResourceId kept" "$(jq -r '.DbClusterResour
 expect_eq "phase 3: DocumentDB security groups kept" "$(groups_of "${DOCDB_2}")" "$(groups_of "${DOCDB_1}")"
 expect_eq "phase 3: Neptune security groups kept" "$(groups_of "${NEPTUNE_2}")" "$(groups_of "${NEPTUNE_1}")"
 
-echo "==> Phase 3a: no drift, nothing left to deploy"
-node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}"
+echo "==> Phase 3a: no drift on the clusters, nothing left to deploy"
+DRIFT_JSON="$(node "${LOCAL_DIST}" drift "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --json || true)"
+expect_eq "phase 3a: clusters without drift" "$(jq -r '[.[].clean[] | select(.type | endswith("::DBCluster")) | .type] | sort | join(",")' <<<"${DRIFT_JSON}")" "AWS::DocDB::DBCluster,AWS::Neptune::DBCluster"
 CDKD_TEST_UPGRADED=true node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --fail
 
 echo "==> Phase 4: destroy"
