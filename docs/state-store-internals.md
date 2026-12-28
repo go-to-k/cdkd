@@ -76,7 +76,10 @@ without one reads all of them:
   they still exist (`RemovalPolicy.RETAIN`): kept by `cdkd destroy`, or by a
   deploy that removed them from the template. On a stack without a
   `stackInstanceId`, a later deploy that creates them again takes them back,
-  and drops them from that list once its record names them. On a stack with
+  and drops them from that list once its record names them. Each entry names
+  one copy: a later keep or take-back of another copy of the same logical id
+  (another id, or, for a type whose equal ids name resources under different
+  parents, another parent) leaves it (#9594). On a stack with
   one, a re-added logical id takes the generation after the one it retired at
   (`retiredNameGenerations`), so its name differs and the list licenses
   nothing; a destroy ends the lifetime, so the redeploy's generated names

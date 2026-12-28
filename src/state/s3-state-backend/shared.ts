@@ -71,6 +71,12 @@ export const STACK_INSTANCE_OBJECT_DESCRIPTION =
 export const STATE_RECORD_OBJECT_DESCRIPTION =
   "the stack's state record, which carries every resource's recorded properties and attributes";
 
+/** What tells apart two copies one physical id can name (`deployment/retained-copy-identity.ts`). */
+export interface RetainedCopyIdentity {
+  properties: Record<string, unknown>;
+  provisionedBy?: 'sdk' | 'cc-api';
+}
+
 export interface RetainedResource {
   logicalId: string;
   resourceType: string;
@@ -79,6 +85,20 @@ export interface RetainedResource {
   keptAt?: number;
   /** An access key kept for readers when its stack's record went (an export). */
   heldForCredentialReaders?: true;
+  /** Only on a type whose equal ids can name two copies; an entry without it is never proven one. */
+  identity?: RetainedCopyIdentity;
+}
+
+function parseCopyIdentity(value: unknown): RetainedCopyIdentity | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { properties, provisionedBy } = value as Record<string, unknown>;
+  if (properties === null || typeof properties !== 'object' || Array.isArray(properties)) {
+    return undefined;
+  }
+  return {
+    properties: properties as Record<string, unknown>,
+    ...((provisionedBy === 'sdk' || provisionedBy === 'cc-api') && { provisionedBy }),
+  };
 }
 
 export function parseRetainedResources(body: string): RetainedResource[] | undefined {
@@ -100,12 +120,14 @@ export function parseRetainedResources(body: string): RetainedResource[] | undef
       typeof e.physicalId === 'string' &&
       e.physicalId !== ''
     ) {
+      const identity = parseCopyIdentity(e.identity);
       out.push({
         logicalId: e.logicalId,
         resourceType: e.resourceType,
         physicalId: e.physicalId,
         ...(typeof e.keptAt === 'number' && Number.isFinite(e.keptAt) && { keptAt: e.keptAt }),
         ...(e.heldForCredentialReaders === true && { heldForCredentialReaders: true as const }),
+        ...(identity !== undefined && { identity }),
       });
     }
   }

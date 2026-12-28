@@ -71,10 +71,11 @@ deploy_failing() { # usage: deploy_failing <mode> [args...]
   local rc=0 needle='Failed to update IAM role Role: NoSuchEntity'
   [ "$1" = rules ] && needle='Failed to update SecurityGroup Group: InvalidParameterValue'
   [ "$1" = masked ] && needle='Failed to update IAM role Masked:'
+  [ "$1" = refused ] && needle='InvalidRouteTableId.NotFound|Failed to update Kinesis'
   [ "$1" = handler ] && needle='cdkd-9329 handler v2 always fails'
   deploy "$@" >"${LOG}" 2>&1 || rc=$?
   cat "${LOG}"
-  if [ "${rc}" = "0" ] || ! grep -q "${needle}" "${LOG}"; then
+  if [ "${rc}" = "0" ] || ! grep -qE "${needle}" "${LOG}"; then
     echo "FAIL: the update did not fail on '${needle}' (rc=${rc}); the arm was not exercised" >&2
     exit 1
   fi
@@ -222,11 +223,42 @@ deploy base >"${LOG}" 2>&1
 grep -q 'No changes detected' "${LOG}" || { cat "${LOG}"; echo "FAIL: a second deploy of the same template still found changes" >&2; exit 1; }
 expect_masked "after one more deploy" "${OLD_TEXT}"
 
-echo "==> Phase 9: destroy"
+echo "==> Phase 9: AWS takes none of an update, nor its undo: rollback --revert-failed finishes"
+physical_id() { # usage: physical_id <logical id>
+  aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/state.json" - | jq -er --arg id "$1" '.resources[$id].physicalId'
+}
+expect_untouched() { # usage: expect_untouched <when>
+  local tables encryption
+  tables="$(aws ec2 describe-vpc-endpoints --region "${REGION}" --vpc-endpoint-ids "${ENDPOINT}" --query 'VpcEndpoints[0].RouteTableIds' --output text)" || return 1
+  encryption="$(aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM}" --query StreamDescriptionSummary.EncryptionType --output text)" || return 1
+  if [ "${tables}" != "${TABLE_A}" ] || [ "${encryption}" != NONE ]; then
+    echo "FAIL: $1, the endpoint is on [${tables}] (want ${TABLE_A}) and the stream's encryption is ${encryption} (want NONE)" >&2
+    exit 1
+  fi
+  echo "    $1: route table ${tables}, encryption ${encryption}"
+}
+ENDPOINT="$(physical_id Endpoint)" STREAM="$(physical_id Stream)" TABLE_A="$(physical_id TableA)"
+expect_untouched "before"
+deploy_failing refused --no-rollback
+expect_untouched "after the failed deploy"
+JOURNALED="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_PREFIX}/rollback-journal.json" - | jq -r '[.segments[-1].failedOperations[] | select(.logicalId == "Endpoint" or .logicalId == "Stream") | select(.acceptedWrite != true) | .logicalId] | sort | join(" ")')"
+echo "    journaled as refused: ${JOURNALED}"
+[ "${JOURNALED}" = "Endpoint Stream" ] || { echo "FAIL: premise: want both refused updates journaled" >&2; exit 1; }
+UNDONE="$(node "${LOCAL_DIST}" rollback "${STACK}" --revert-failed --state-bucket "${STATE_BUCKET}" --region "${REGION}" --yes 2>&1)" || { echo "${UNDONE}"; echo "FAIL: rollback --revert-failed failed" >&2; exit 1; }
+echo "${UNDONE}"
+for id in Endpoint Stream; do
+  grep -q "${id} (.*so there was nothing to undo there" <<<"${UNDONE}" || { echo "FAIL: the rollback did not say that AWS refused the undo of ${id}" >&2; exit 1; }
+done
+expect_untouched "after rollback --revert-failed"
+assert_gone "the rollback journal is still there" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/rollback-journal.json"
+deploy base
+
+echo "==> Phase 10: destroy"
 node "${LOCAL_DIST}" destroy "${STACK}" --state-bucket "${STATE_BUCKET}" --region "${REGION}" --force
 assert_gone "the role is still there after destroy" aws iam get-role --role-name "${ROLE}"
 assert_gone "the second role is still there after destroy" aws iam get-role --role-name "${MASKED}"
 assert_gone "the security group is still there after destroy" aws ec2 describe-security-groups --region "${REGION}" --group-ids "${GROUP}"
+assert_gone "the stream is still there after destroy" aws kinesis describe-stream-summary --region "${REGION}" --stream-name "${STREAM}"
 assert_gone "the custom resource's parameter is still there after destroy" aws ssm get-parameter --region "${REGION}" --name "${PARAMETER}"
 assert_gone "the state is still there after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_PREFIX}/state.json"
 s3_purge_prefix_versions "${STATE_BUCKET}" "${STATE_PREFIX}/" all || true
