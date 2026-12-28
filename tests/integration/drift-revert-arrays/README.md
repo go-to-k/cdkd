@@ -34,8 +34,10 @@ fixture targets exactly those shapes.
    `Resource[]` (ARN arrays) + six tags, a VPC (no NAT) +
    SecurityGroup with four CIDR ingress rules + six tags, and a standalone
    ELBv2 TargetGroup (`targetType: 'ip'`, no load balancer) with three
-   registered IP targets, and a disabled EventBridge schedule Rule with two
-   targets (the queue and the topic).
+   registered IP targets, a disabled EventBridge schedule Rule with two
+   targets (the queue and the topic), and a prefix list with two entries.
+   Step 6a2 removes an entry by hand and expects `--revert` to end clean in
+   whatever order EC2 returns the entries (go-to-k/cdkd#9607).
 2. **No-false-positive on a clean deploy** — `cdkd drift` immediately
    after deploy must report **exit 0** even though AWS reorders the tag
    lists / ARN arrays / target lists on readback.

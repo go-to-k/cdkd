@@ -937,7 +937,7 @@ export const CFN_VERDICTS: readonly CfnVerdict[] = [
     file: 'src/deployment/refused-in-place-update-rows.ts',
     subject: 'AWS::Glue::Database: DatabaseInput.Name changed',
     kind: 'plan-time',
-    measuredOn: '2026-09-25',
+    measuredOn: '2026-12-28',
     evidence: '#3750',
     remeasure: 'an UPDATE renaming the database; expect UPDATE_FAILED with "Database <new name> not found"',
   },
