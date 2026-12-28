@@ -264,13 +264,22 @@ describe('nestedPendingSnapshot / restoreNestedStackTags (#9538)', () => {
     ['no snapshot', undefined, true, { A: v(true, 'f2'), B: v(true, 'g') }],
     ['an unclean revert', { previousConditionVerdicts: { A: v(false, 'f1') } }, false, { A: v(true, 'f2'), B: v(true, 'g') }],
     ['an older snapshot without the field', {}, true, { A: v(true, 'f2'), B: v(true, 'g') }],
-    ['a clean revert: the earlier verdicts', { previousConditionVerdicts: { A: v(false, 'f1') } }, true, { A: v(false, 'f1') }],
-    ['a clean revert keeps a newer reading of the same fingerprint', { previousConditionVerdicts: { B: v(false, 'g') } }, true, { B: v(true, 'g') }],
-    ['a clean revert to none', { previousConditionVerdicts: {} }, true, 'absent'],
+    ['a clean revert: the earlier verdict of a moved fingerprint, and a condition the run added', { previousConditionVerdicts: { A: v(false, 'f1') } }, true, { A: v(false, 'f1'), B: v(true, 'g') }],
+    ['a clean revert keeps a newer reading of the same fingerprint', { previousConditionVerdicts: { B: v(false, 'g') } }, true, { A: v(true, 'f2'), B: v(true, 'g') }],
+    ['a clean revert from none keeps the run\'s', { previousConditionVerdicts: {} }, true, { A: v(true, 'f2'), B: v(true, 'g') }],
   ])('condition verdicts: %s', (_label, snapshot, clean, expected) => {
     const state = { conditionVerdicts: { A: v(true, 'f2'), B: v(true, 'g') } };
     restoreConditionVerdicts(state, snapshot, clean);
     expect('conditionVerdicts' in state ? state.conditionVerdicts : 'absent').toEqual(expected);
+  });
+
+  it('puts back a verdict the run dropped, and leaves a record with none without the field', () => {
+    const dropped: { conditionVerdicts?: Record<string, ReturnType<typeof v>> } = {};
+    restoreConditionVerdicts(dropped, { previousConditionVerdicts: { A: v(true, 'f') } }, true);
+    expect(dropped.conditionVerdicts).toEqual({ A: v(true, 'f') });
+    const none: { conditionVerdicts?: Record<string, ReturnType<typeof v>> } = {};
+    restoreConditionVerdicts(none, { previousConditionVerdicts: {} }, true);
+    expect(none).not.toHaveProperty('conditionVerdicts');
   });
 
   it('snapshots the condition verdicts, none as {}', () => {

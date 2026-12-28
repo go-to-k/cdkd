@@ -134,8 +134,9 @@ export function restoreNestedStackTags(
 }
 
 /**
- * A clean revert puts back the verdicts the child held before the run, keeping the run's newer
- * reading of a condition whose fingerprint did not move. Any other revert keeps the run's.
+ * A clean revert puts back each verdict the child held before the run whose fingerprint the run
+ * moved; a verdict is true of its fingerprint, so the run's others, newer readings or new
+ * conditions, stay. Any other revert keeps the run's.
  */
 export function restoreConditionVerdicts(
   state: Pick<StackState, 'conditionVerdicts'>,
@@ -146,13 +147,11 @@ export function restoreConditionVerdicts(
   if (!revertedClean || before === undefined) return;
   const current = readRecordedConditionVerdicts(state);
   const restored: Record<string, RecordedConditionVerdict> = {};
+  for (const [name, verdict] of Object.entries(current))
+    defineOwnKey(restored, name, { ...verdict });
   for (const [name, verdict] of Object.entries(before)) {
     const newer = hasOwnKey(current, name) ? current[name] : undefined;
-    defineOwnKey(
-      restored,
-      name,
-      newer?.fingerprint === verdict.fingerprint ? { ...newer } : { ...verdict }
-    );
+    if (newer?.fingerprint !== verdict.fingerprint) defineOwnKey(restored, name, { ...verdict });
   }
   if (Object.keys(restored).length > 0) state.conditionVerdicts = restored;
   else delete state.conditionVerdicts;
