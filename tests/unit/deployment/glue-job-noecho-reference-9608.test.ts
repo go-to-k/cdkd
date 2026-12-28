@@ -96,13 +96,18 @@ function glue(): GlueJobProvider {
   return provider;
 }
 
+/** A masked `Name`, which only a replacement changes, makes the engine read the job and settle the rest. */
+let name: unknown;
 const template = (text: string, color: string): Bag => ({
-  Parameters: { P: { Type: 'String', NoEcho: true, Default: text } },
+  Parameters: {
+    P: { Type: 'String', NoEcho: true, Default: text },
+    N: { Type: 'String', NoEcho: true, Default: 'job-1' },
+  },
   Resources: {
     Job: {
       Type: 'AWS::Glue::Job',
       Properties: {
-        Name: 'job-1',
+        Name: name,
         Role: 'arn:aws:iam::123456789012:role/r',
         Command: { Name: 'glueetl', ScriptLocation: 's3://b/x.py', PythonVersion: '3' },
         GlueVersion: '5.0',
@@ -129,12 +134,18 @@ beforeEach(() => {
   updates = 0;
 });
 
-describe.each([true, false])('a tag-only deploy after the secret rotated, KMS usable: %s', (usable) => {
+describe.each([
+  { usable: true, named: 'job-1' },
+  { usable: false, named: 'job-1' },
+  { usable: true, named: { Ref: 'N' } },
+  { usable: false, named: { Ref: 'N' } },
+])('a tag-only deploy after the secret rotated, KMS usable: $usable, name $named', ({ usable, named }) => {
   it.each([
     ['the reference', SECRET],
     ['a text around the reference', `pre-${SECRET}-post`],
   ])('the NoEcho parameter holds %s', async (_name, text) => {
     kms.usable = usable;
+    name = named;
     aws.value = OLD;
     const first = await deploy(text, 'red');
     expect(job['DefaultArguments']).toEqual({ '--password': text.replace(SECRET, OLD) });
