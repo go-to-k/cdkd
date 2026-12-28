@@ -1892,6 +1892,35 @@ describe('cdkd state refresh-observed — a declared property changed outside cd
     });
   });
 
+  it('keeps a plain member beside a secret, and stores no plaintext (#9581)', async () => {
+    const ref = '{{resolve:secretsmanager:arn:aws:secretsmanager:us-east-1:123456789012:secret:db-AbCdEf:SecretString:password::}}';
+    const plaintext = 'pw-9581-plaintext-value';
+    mockListStacks.mockResolvedValueOnce([{ stackName: 'TestStack', region: 'us-east-1' }]);
+    mockGetState.mockResolvedValueOnce(
+      makeState({
+        Fn: makeResource({
+          physicalId: 'fn',
+          resourceType: 'AWS::Lambda::Function',
+          properties: { FunctionName: 'fn', Environment: { Variables: { DB_PASSWORD: ref, LOG_LEVEL: 'info' } } },
+        }),
+      })
+    );
+    mockRegistryGetProvider.mockReturnValue({
+      readCurrentState: async () => ({
+        FunctionName: 'fn',
+        Environment: { Variables: { DB_PASSWORD: plaintext, LOG_LEVEL: 'debug' } },
+      }),
+    });
+    const { error } = await runRefresh(['TestStack']);
+    expect(error).toBeUndefined();
+    const saved = mockSaveState.mock.calls[0]?.[2] as StackState;
+    const observed = saved.resources['Fn']?.observedProperties as {
+      Environment: { Variables: Record<string, unknown> };
+    };
+    expect(observed.Environment.Variables['LOG_LEVEL']).toBe('info');
+    expect(JSON.stringify(saved)).not.toContain(plaintext);
+  });
+
   it('takes AWS whole when nothing declared differs', async () => {
     const read = { ...declared, Name: 'dest' };
     const saved = await refreshWith(

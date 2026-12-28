@@ -19,6 +19,7 @@ import {
 } from '../analyzer/drift-verbatim-paths.js';
 import { getReadOnlyPropertyPathsWithoutLookup } from '../provisioning/read-only-properties.js';
 import { recordedSecrecyOf } from './secret-redaction/recorded-secrecy.js';
+import { isMemberLacking, seedPlainMembers } from './expected-baseline-members.js';
 import { unsettledPropertiesOf } from '../state/unsettled-properties.js';
 import { acceptedCreateOnlyDropsOf } from '../types/state/helpers.js';
 import type { PropertyDrift } from '../analyzer/drift-calculator.js';
@@ -163,7 +164,9 @@ export async function seedExpected(
       secretBearingKey(record, read, key) ||
       (prior !== undefined && secretBearingKey(record, prior, key))
     ) {
-      unseeded.push({ key, reason: 'secret' });
+      if (seedPlainMembers(baseline, record, read, prior ?? declared, key, keyChanges)) {
+        seeded.add(key);
+      } else unseeded.push({ key, reason: 'secret' });
       continue;
     }
     if (prior !== undefined) {
@@ -705,18 +708,6 @@ function topLevelKeyOf(path: string, ...bags: Record<string, unknown>[]): string
   }
   const head = revertPathSegments(path)[0];
   return typeof head === 'string' ? head : undefined;
-}
-
-/** AWS returned the object without the member, so it holds no secret there. */
-function isMemberLacking(read: unknown, leaf: unknown): boolean {
-  if (!Array.isArray(leaf) || leaf.length < 2) return false;
-  let at = read;
-  for (const [i, segment] of (leaf as unknown[]).entries()) {
-    if (typeof segment !== 'string' || !isPlainRecord(at)) return false;
-    if (!hasOwnKey(at, segment)) return i === leaf.length - 1;
-    at = at[segment];
-  }
-  return false;
 }
 
 export function secretBearingKey(
