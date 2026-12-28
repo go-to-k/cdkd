@@ -118,6 +118,7 @@ describe('tla-sync gate scope covers every file the TLA+ models cite', () => {
       'late-default/CdkdLateDefault.tla',
       'late-fill/CdkdLateFill.tla',
       'late-role-refusal/CdkdLateRoleRefusal.tla',
+      'late-supplier/CdkdLateSupplier.tla',
       'lattice-target-drain/CdkdLatticeDrain.tla',
       'ledger-entry/CdkdLedgerEntry.tla',
       'local-creds-guard/CdkdLocalCredsGuard.tla',
