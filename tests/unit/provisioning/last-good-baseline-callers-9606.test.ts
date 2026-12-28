@@ -1,6 +1,10 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vite-plus/test';
+import {
+  lastGoodBaselineOf,
+  withEarlierBaselines,
+} from '../../../src/provisioning/last-good-baseline.js';
 
 /**
  * go-to-k/cdkd#9606: whether a Cloud Control read is complete is judged by the last good baseline,
@@ -78,5 +82,38 @@ describe('the baseline a Cloud Control read is held to', () => {
       scopes === 'existence' ? [] : [...scopes]
     );
     expect([...new Set(needed)].filter((file) => !scoped.has(file))).toEqual([]);
+  });
+});
+
+describe('the lookup of the last good baseline', () => {
+  const asked = { logicalId: 'R', physicalId: 'p', resourceType: 'T' };
+  const held = (over: object = {}) => ({
+    physicalId: 'p',
+    resourceType: 'T',
+    provisionedBy: 'cc-api' as const,
+    observedProperties: { From: 'outer' },
+    ...over,
+  });
+
+  it.each([
+    ['nothing', undefined, 'outer'],
+    ['a record of its own', held({ observedProperties: { From: 'inner' } }), 'inner'],
+    ['a record without a baseline', held({ observedProperties: undefined }), 'outer'],
+    ['the record of another resource', held({ physicalId: 'q', observedProperties: { From: 'other' } }), 'outer'],
+    ['the record of another type', held({ resourceType: 'U', observedProperties: { From: 'other' } }), 'outer'],
+  ])('an inner scope that knows %s', async (_name, inner, from) => {
+    const found = await withEarlierBaselines(
+      () => held(),
+      () => withEarlierBaselines(() => inner, () => lastGoodBaselineOf(asked, {}))
+    );
+    expect(found).toEqual({ baseline: { From: from }, fromCloudControl: true });
+  });
+
+  it('prefers the baseline of the record', async () => {
+    const own = { baseline: { From: 'record' }, baselineFromCloudControl: false };
+    expect(await withEarlierBaselines(() => held(), () => lastGoodBaselineOf(asked, own))).toEqual({
+      baseline: { From: 'record' },
+      fromCloudControl: false,
+    });
   });
 });
