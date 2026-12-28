@@ -4351,6 +4351,7 @@
         "emr-instance-configs",
         "emr-instance-fleets",
         "export",
+        "failed-update-accepted-write",
         "fsx-lustre",
         "fsx-ontap",
         "fsx-openzfs",
@@ -4623,6 +4624,9 @@
           "l2"
         ],
         "export": [
+          "l1"
+        ],
+        "failed-update-accepted-write": [
           "l1"
         ],
         "fsx-lustre": [
@@ -7468,7 +7472,8 @@
         "cc-to-sdk-reroute-vpc-endpoint",
         "drift-unread-properties",
         "drift-verbatim-readback",
-        "ec2-vpc-endpoint"
+        "ec2-vpc-endpoint",
+        "failed-update-accepted-write"
       ],
       "signals": {
         "cc-to-sdk-reroute-vpc-endpoint": [
@@ -7485,6 +7490,9 @@
         "ec2-vpc-endpoint": [
           "l1",
           "literal"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ]
       }
     },
@@ -11312,6 +11320,7 @@
         "drift-revert-firehose",
         "dynamodb-globaltable-replica-settings",
         "dynamodb-ondemand",
+        "failed-update-accepted-write",
         "firehose-kinesis-source-replace",
         "getatt-cache-kinesis-lambda-ec2",
         "globaltable-replicas-sent-shown",
@@ -11359,6 +11368,9 @@
         ],
         "dynamodb-ondemand": [
           "l2"
+        ],
+        "failed-update-accepted-write": [
+          "l1"
         ],
         "firehose-kinesis-source-replace": [
           "l2"
