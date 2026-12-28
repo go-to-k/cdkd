@@ -218,6 +218,9 @@ drift either, with or without a snapshot:
 - a name AWS stores in lower case (an ElastiCache subnet group, an RDS proxy)
   or a DNS name it ends with a dot (a hosted zone, a Resolver rule), and an IPv6
   address a WAF IP set returns written out in full
+- a number or boolean you set in a map AWS stores as text, such as
+  `PollForSourceChanges: false` in a CodePipeline action's `Configuration`
+  read back as `"false"`, or a Neptune parameter group's `Parameters`
 - a version you set by its leading numbers, such as an RDS `EngineVersion` of
   `15` read back as `15.17`; `15.4` read back as `15.17` is reported
 - the tags of a Glue resource, which you set as a map and AWS returns as a list
