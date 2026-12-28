@@ -29,6 +29,7 @@ import { isWithinVersion, keepUnsent } from './unsent-baseline.js';
 import { withoutSiblingBusStatements } from '../provisioning/event-bus-statements.js';
 import { withoutAddedIdMembers, withoutOutsideMembers } from './outside-members.js';
 import { sentAsReadLater } from '../provisioning/cloud-control/kms-key-spelling.js';
+import { alignMapKeys } from '../analyzer/drift-map-keys.js';
 import { hasOwnKey } from '../utils/own-keys.js';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -120,9 +121,13 @@ function uncompared({ read, unsent, keys }: ExpectedBaselineArgs): ExpectedBasel
 export async function seedExpected(
   args: ExpectedBaselineArgs & { provider: ResourceProvider }
 ): Promise<ExpectedBaseline> {
-  const { record, read } = args;
+  const { record } = args;
   const prior = args.against === 'template' ? undefined : record.observedProperties;
   const claimed = args.claimed ?? record.properties ?? {};
+  // A change is addressed by the compared side's keys, so it is seeded into a read holding them.
+  const aligned = (answer: Record<string, unknown>): Record<string, unknown> =>
+    alignMapKeys(record.resourceType, prior ?? claimed, answer);
+  const read = aligned(args.read);
   const declaredFor = (answer: Record<string, unknown>): Record<string, unknown> =>
     sentAsReadLater(record.resourceType, record.physicalId, claimed, answer);
   const declared = declaredFor(read);
@@ -130,7 +135,7 @@ export async function seedExpected(
   const changes = await compare(args, expected, prior === undefined);
   const byKey = groupByKey(changes, args.keys, expected, read);
   if (byKey.size > 0 && args.proof !== undefined && prior === undefined) {
-    const proof = args.proof;
+    const proof = aligned(args.proof);
     const claim = declaredFor(proof);
     const proofChanges = groupByKey(
       await compare(args, claim, true, proof),

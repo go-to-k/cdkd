@@ -140,8 +140,7 @@ describe('batch 14 refusals that a sibling lifts (go-to-k/cdkd#8040)', () => {
       }).length;
     expect(find(undefined, false)).toBe(1);
     expect(find(undefined, true)).toBe(0);
-    // cdkd replaces it only with the flag the refusal names.
-    expect(isStatefulRecreateTargetForReplace('AWS::Neptune::EventSubscription', {}, undefined)).toBeTruthy();
+    expect(isStatefulRecreateTargetForReplace('AWS::Neptune::EventSubscription', {}, undefined)).toBeNull();
     // Not measured, so AWS decides.
     expect(refused('AWS::Neptune::EventSubscription', 'SourceIds', {}, { SourceType: ['db-cluster', 'db-instance'] })).toBe(false);
     expect(find([], false)).toBe(0);

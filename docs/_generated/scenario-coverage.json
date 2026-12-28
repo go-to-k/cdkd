@@ -1148,6 +1148,11 @@
       "scenarios": []
     },
     {
+      "name": "cognito-client-replace",
+      "annotated": false,
+      "scenarios": []
+    },
+    {
       "name": "cognito-custom-attribute-add",
       "annotated": false,
       "scenarios": []
@@ -5667,6 +5672,7 @@
     "codebuild-project",
     "codebuild-webhook",
     "codedeploy-lambda-deployment-group",
+    "cognito-client-replace",
     "cognito-custom-attribute-add",
     "cognito-domain-replace-revert",
     "cognito-identity-pool",

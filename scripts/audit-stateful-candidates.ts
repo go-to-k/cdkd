@@ -1533,6 +1533,426 @@ export const NOT_GUARDED: ReadonlyMap<string, string> = new Map([
     'AWS::ACMPCA::Permission',
     '(a) Actions and Principal declare one permission on CertificateAuthorityArn.',
   ],
+  [
+    'AWS::ElastiCache::ParameterGroup',
+    '(a) CacheParameterGroupFamily and Properties are the whole group. A new family comes with a major engine version.',
+  ],
+  [
+    'AWS::ElastiCache::SubnetGroup',
+    '(b) SubnetIds names separate subnets. The group stores nothing.',
+  ],
+  [
+    'AWS::ElastiCache::User',
+    '(a) AccessString, Passwords and AuthenticationMode define the login.',
+  ],
+  [
+    'AWS::ElastiCache::UserGroup',
+    '(b) UserIds names separate users. The group stores nothing.',
+  ],
+  [
+    'AWS::MemoryDB::ACL',
+    '(b) UserNames names separate users. The list stores nothing.',
+  ],
+  [
+    'AWS::MemoryDB::ParameterGroup',
+    '(a) Family and Parameters are the whole group.',
+  ],
+  [
+    'AWS::MemoryDB::SubnetGroup',
+    '(b) SubnetIds names separate subnets. The group stores nothing.',
+  ],
+  [
+    'AWS::MemoryDB::User',
+    '(a) AccessString and AuthenticationMode define the login.',
+  ],
+  [
+    'AWS::DAX::ParameterGroup',
+    '(a) ParameterNameValues is the whole group.',
+  ],
+  [
+    'AWS::DAX::SubnetGroup',
+    '(b) SubnetIds names separate subnets. The group stores nothing.',
+  ],
+  [
+    'AWS::Neptune::DBClusterParameterGroup',
+    '(a) Family and Parameters are the whole group.',
+  ],
+  [
+    'AWS::Neptune::DBParameterGroup',
+    '(a) Family and Parameters are the whole group.',
+  ],
+  [
+    'AWS::Neptune::DBSubnetGroup',
+    '(b) SubnetIds names separate subnets. The group stores nothing.',
+  ],
+  [
+    'AWS::Neptune::EventSubscription',
+    '(b) SnsTopicArn and SourceIds connect a separate topic to separate databases.',
+  ],
+  [
+    'AWS::DocDB::EventSubscription',
+    '(b) SnsTopicArn and SourceIds connect a separate topic to separate databases.',
+  ],
+  [
+    'AWS::RDS::EventSubscription',
+    '(b) SnsTopicArn and SourceIds connect a separate topic to separate databases.',
+  ],
+  [
+    'AWS::Redshift::ClusterParameterGroup',
+    '(a) ParameterGroupFamily and Parameters are the whole group.',
+  ],
+  [
+    'AWS::Redshift::EventSubscription',
+    '(b) SnsTopicArn and SourceIds connect a separate topic to separate clusters.',
+  ],
+  [
+    'AWS::Redshift::ScheduledAction',
+    '(a) Schedule and TargetAction define an action on a separate cluster.',
+  ],
+  [
+    'AWS::DMS::EventSubscription',
+    '(b) SnsTopicArn and SourceIds connect a separate topic to separate sources.',
+  ],
+  [
+    'AWS::DMS::ReplicationSubnetGroup',
+    '(b) SubnetIds names separate subnets. The group stores nothing.',
+  ],
+  [
+    'AWS::MSK::BatchScramSecret',
+    '(b) SecretArnList attaches separate secrets to ClusterArn.',
+  ],
+  [
+    'AWS::Cognito::UserPoolClient',
+    '(a) Token, OAuth and authentication-flow settings define the client. Users stay in the pool; a replacement mints a new client id and secret, and signed-in users sign in again.',
+  ],
+  [
+    'AWS::Cognito::UserPoolRiskConfigurationAttachment',
+    '(a) The risk configurations are all in the template. Users stay in the pool.',
+  ],
+  [
+    'AWS::Cognito::LogDeliveryConfiguration',
+    '(b) LogConfigurations sends the pool\'s logs to separate destinations.',
+  ],
+  [
+    'AWS::Cognito::IdentityPoolPrincipalTag',
+    '(a) PrincipalTags maps token claims to tags on a separate identity pool.',
+  ],
+  [
+    'AWS::Bedrock::GuardrailVersion',
+    '(a) A numbered snapshot of GuardrailIdentifier. Replacing it is how a new version is published; the guardrail survives.',
+  ],
+  [
+    'AWS::Bedrock::PromptVersion',
+    '(a) A numbered snapshot of PromptArn. Replacing it is how a new version is published; the prompt survives.',
+  ],
+  [
+    'AWS::Bedrock::ApplicationInferenceProfile',
+    '(b) ModelSource points to a model or a system profile. Usage is in CloudWatch and billing.',
+  ],
+  [
+    'AWS::Lex::ResourcePolicy',
+    '(a) Policy is attached to a separate bot or alias.',
+  ],
+  [
+    'AWS::EC2::LaunchTemplate',
+    '(a) LaunchTemplateData defines what is launched. Running instances survive; versions made outside the stack go, in CloudFormation too.',
+  ],
+  [
+    'AWS::EC2::VPCPeeringConnection',
+    '(b) Connects VpcId to PeerVpcId. Both outlive the connection.',
+  ],
+  [
+    'AWS::EC2::VPCEndpointConnectionNotification',
+    '(b) Sends ConnectionEvents of a separate endpoint to ConnectionNotificationArn.',
+  ],
+  [
+    'AWS::EC2::InstanceConnectEndpoint',
+    '(b) An entry point in SubnetId to separate instances.',
+  ],
+  [
+    'AWS::EC2::NetworkInsightsPath',
+    '(a) Source, Destination and Protocol define the path to analyze.',
+  ],
+  [
+    'AWS::EC2::SubnetCidrReservation',
+    '(a) Cidr and ReservationType define the reservation on a separate subnet.',
+  ],
+  [
+    'AWS::Events::Connection',
+    '(a) AuthorizationType and AuthParameters supply the whole credential.',
+  ],
+  [
+    'AWS::Events::Endpoint',
+    '(b) EventBuses and RoutingConfig route to separate buses.',
+  ],
+  [
+    'AWS::SES::Template',
+    '(a) Template holds the complete subject, HTML and text content.',
+  ],
+  [
+    'AWS::SES::CustomVerificationEmailTemplate',
+    '(a) TemplateSubject and TemplateContent hold the complete content.',
+  ],
+  [
+    'AWS::SSM::Document',
+    '(a) Content holds the document. Versions and sharing set outside the stack go, in CloudFormation too.',
+  ],
+  [
+    'AWS::SSM::MaintenanceWindowTarget',
+    '(b) Targets registers separate instances with WindowId.',
+  ],
+  [
+    'AWS::SSM::MaintenanceWindowTask',
+    '(a) TaskArn and TaskInvocationParameters define the task of a separate window.',
+  ],
+  [
+    'AWS::SSM::PatchBaseline',
+    '(a) ApprovalRules and the patch lists are the whole baseline. Patch groups are names registered with it.',
+  ],
+  [
+    'AWS::SSM::ResourceDataSync',
+    '(b) Copies inventory to a separate bucket, named by S3Destination.',
+  ],
+  [
+    'AWS::IoT::Authorizer',
+    '(b) AuthorizerFunctionArn points to a separate function.',
+  ],
+  [
+    'AWS::IoT::CustomMetric',
+    '(a) MetricType defines the metric. Devices report its values elsewhere.',
+  ],
+  [
+    'AWS::IoT::Dimension',
+    '(a) Type and StringValues define the dimension.',
+  ],
+  [
+    'AWS::IoT::FleetMetric',
+    '(a) QueryString and AggregationField define the metric. Its values are in CloudWatch.',
+  ],
+  [
+    'AWS::IoT::JobTemplate',
+    '(a) Document or DocumentSource defines the job. Jobs already created survive.',
+  ],
+  [
+    'AWS::IoT::MitigationAction',
+    '(a) ActionParams defines the action an audit finding can start.',
+  ],
+  [
+    'AWS::IoT::RoleAlias',
+    '(b) RoleArn points to a separate role devices assume.',
+  ],
+  [
+    'AWS::IoT::ScheduledAudit',
+    '(a) Frequency and TargetCheckNames define the schedule.',
+  ],
+  [
+    'AWS::IoT::TopicRule',
+    '(a) TopicRulePayload defines the query and its actions on separate targets.',
+  ],
+  [
+    'AWS::Glue::Classifier',
+    '(a) The classifier settings are all in the template.',
+  ],
+  [
+    'AWS::Glue::UsageProfile',
+    '(a) Configuration holds the job and session limits.',
+  ],
+  [
+    'AWS::Logs::AccountPolicy',
+    '(a) PolicyDocument is the whole policy. Log groups survive.',
+  ],
+  [
+    'AWS::CloudWatch::MetricStream',
+    '(b) Sends metrics to a separate stream, named by FirehoseArn.',
+  ],
+  [
+    'AWS::Route53::QueryLoggingConfig',
+    '(b) CloudWatchLogsLogGroupArn connects a hosted zone to a separate log group.',
+  ],
+  [
+    'AWS::Route53Resolver::ResolverQueryLoggingConfig',
+    '(b) DestinationArn names a separate log destination.',
+  ],
+  [
+    'AWS::Route53Resolver::ResolverConfig',
+    '(a) AutodefinedReverseFlag is the setting of a separate VPC.',
+  ],
+  [
+    'AWS::Route53Resolver::ResolverDNSSECConfig',
+    '(b) ResourceId turns validation on for a separate VPC.',
+  ],
+  [
+    'AWS::Route53Resolver::FirewallConfig',
+    '(a) FirewallFailOpen is the setting of a separate VPC.',
+  ],
+  [
+    'AWS::ApiGateway::BasePathMappingV2',
+    '(b) BasePath and DomainNameArn route to a separate RestApiId and Stage.',
+  ],
+  [
+    'AWS::ApiGateway::DomainNameV2',
+    '(b) CertificateArn references a separate certificate. The mappings are separate resources.',
+  ],
+  [
+    'AWS::ApiGateway::DomainNameAccessAssociation',
+    '(b) Connects AccessAssociationSource to a separate DomainNameArn.',
+  ],
+  [
+    'AWS::ApiGateway::DocumentationPart',
+    '(a) Properties holds the complete text for Location.',
+  ],
+  [
+    'AWS::ApiGatewayV2::IntegrationResponse',
+    '(a) The response templates and parameters are all in the template.',
+  ],
+  [
+    'AWS::ApiGatewayV2::Model',
+    '(a) Schema and ContentType fully describe the model on ApiId.',
+  ],
+  [
+    'AWS::ApiGatewayV2::RoutingRule',
+    '(a) Conditions, Actions and Priority define the rule on a separate domain name.',
+  ],
+  [
+    'AWS::WAFv2::RegexPatternSet',
+    '(a) RegularExpressionList is the whole set.',
+  ],
+  [
+    'AWS::WAFv2::LoggingConfiguration',
+    '(b) LogDestinationConfigs connects a separate web ACL to separate destinations.',
+  ],
+  [
+    'AWS::NetworkFirewall::FirewallPolicy',
+    '(b) FirewallPolicy references separate rule groups.',
+  ],
+  [
+    'AWS::NetworkFirewall::RuleGroup',
+    '(a) RuleGroup and Capacity are the whole group.',
+  ],
+  [
+    'AWS::NetworkFirewall::LoggingConfiguration',
+    '(b) LoggingConfiguration sends a separate firewall\'s logs to separate destinations.',
+  ],
+  [
+    'AWS::AppRunner::AutoScalingConfiguration',
+    '(a) MaxConcurrency, MinSize and MaxSize are the whole configuration.',
+  ],
+  [
+    'AWS::AppRunner::ObservabilityConfiguration',
+    '(a) TraceConfiguration is the whole configuration.',
+  ],
+  [
+    'AWS::AppRunner::VpcConnector',
+    '(b) Subnets and SecurityGroups name separate resources.',
+  ],
+  [
+    'AWS::AppRunner::VpcIngressConnection',
+    '(b) Connects a separate service, ServiceArn, to a separate endpoint.',
+  ],
+  [
+    'AWS::Athena::NamedQuery',
+    '(a) QueryString is the whole query. Results are in a separate bucket.',
+  ],
+  [
+    'AWS::Athena::PreparedStatement',
+    '(a) QueryStatement is the whole statement.',
+  ],
+  [
+    'AWS::EMR::SecurityConfiguration',
+    '(a) SecurityConfiguration is the whole configuration. Clusters are separate resources.',
+  ],
+  [
+    'AWS::ImageBuilder::Component',
+    '(a) Data or Uri supplies the whole component version.',
+  ],
+  [
+    'AWS::ImageBuilder::ContainerRecipe',
+    '(a) Components and the Dockerfile template are the whole recipe version.',
+  ],
+  [
+    'AWS::ImageBuilder::ImageRecipe',
+    '(a) Components and ParentImage are the whole recipe version.',
+  ],
+  [
+    'AWS::ImageBuilder::DistributionConfiguration',
+    '(a) Distributions is the whole configuration.',
+  ],
+  [
+    'AWS::ImageBuilder::InfrastructureConfiguration',
+    '(a) InstanceTypes and network settings are the whole configuration.',
+  ],
+  [
+    'AWS::ImageBuilder::Workflow',
+    '(a) Data or Uri supplies the whole workflow version.',
+  ],
+  [
+    'AWS::KinesisAnalyticsV2::ApplicationCloudWatchLoggingOption',
+    '(b) Connects ApplicationName to a separate log stream.',
+  ],
+  [
+    'AWS::LakeFormation::DataCellsFilter',
+    '(a) RowFilter and the column lists define the filter on a separate table.',
+  ],
+  [
+    'AWS::SageMaker::EndpointConfig',
+    '(a) ProductionVariants points to separate models. A change to it is always a new configuration.',
+  ],
+  [
+    'AWS::SageMaker::Model',
+    '(b) The containers point to artifacts in a separate bucket and images in a separate repository.',
+  ],
+  [
+    'AWS::SageMaker::NotebookInstanceLifecycleConfig',
+    '(a) OnCreate and OnStart hold the scripts.',
+  ],
+  [
+    'AWS::SageMaker::StudioLifecycleConfig',
+    '(a) StudioLifecycleConfigContent holds the script.',
+  ],
+  [
+    'AWS::SageMaker::AppImageConfig',
+    '(a) The kernel and file system settings are all in the template.',
+  ],
+  [
+    'AWS::VpcLattice::AccessLogSubscription',
+    '(b) DestinationArn connects a separate service to a separate destination.',
+  ],
+  [
+    'AWS::VpcLattice::Rule',
+    '(a) Match, Action and Priority define the rule of a separate listener.',
+  ],
+  [
+    'AWS::VerifiedPermissions::Policy',
+    '(a) Definition is the whole policy in a separate store.',
+  ],
+  [
+    'AWS::OpenSearchServerless::AccessPolicy',
+    '(a) Policy is the whole policy. Collections survive.',
+  ],
+  [
+    'AWS::OpenSearchServerless::LifecyclePolicy',
+    '(a) Policy is the whole policy. Collections survive.',
+  ],
+  [
+    'AWS::OpenSearchServerless::SecurityPolicy',
+    '(a) Policy is the whole policy. Collections survive.',
+  ],
+  [
+    'AWS::XRay::SamplingRule',
+    '(a) SamplingRule holds the whole rule. Traces survive.',
+  ],
+  [
+    'AWS::FIS::ExperimentTemplate',
+    '(a) Actions, Targets and StopConditions define the experiment.',
+  ],
+  [
+    'AWS::ElasticBeanstalk::ApplicationVersion',
+    '(b) SourceBundle points to code in a separate bucket.',
+  ],
+  [
+    'AWS::ECS::PrimaryTaskSet',
+    '(b) Selects TaskSetId as the primary of a separate service.',
+  ],
 ]);
 
 export const FLOORS = {
@@ -1923,7 +2343,7 @@ const TOP_LEVEL_CAPTURE = resolve(REPO_ROOT, 'tests/fixtures/cfn-registry-top-le
 export const UNREVIEWED_BASELINE = resolve(REPO_ROOT, 'scripts/stateful-unreviewed-baseline.txt');
 
 /** Ratchet ceiling: lower it when a baseline line leaves; never add a new type to the baseline. */
-export const MAX_UNREVIEWED_BASELINE = 1279;
+export const MAX_UNREVIEWED_BASELINE = 1174;
 
 export const MIN_REGISTRY_POPULATION = 1700;
 

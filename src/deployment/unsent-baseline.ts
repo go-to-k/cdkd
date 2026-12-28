@@ -2,6 +2,7 @@
  * What an in-place write did not send keeps the earlier baseline where drift would report a
  * difference: the read right after the write may hold a change made outside cdkd.
  */
+import { alignMapKeys } from '../analyzer/drift-map-keys.js';
 import { undeclaredEmptyComparedDriftKeys } from '../cli/commands/drift/baseline-keys.js';
 import { isServiceManagedTagKey, isTagListKey } from '../cli/commands/drift/revert-merge.js';
 import { elbv2AttributeKeys } from '../provisioning/elbv2-attributes-patch.js';
@@ -214,10 +215,16 @@ export const isWithinVersion = (live: unknown, declared: unknown): boolean =>
 type UnsentArgs = ExpectedBaselineArgs & { provider: ResourceProvider; unsent: Bag };
 
 /** `record` carries the earlier baseline's markers, with the template's properties. */
-export async function keepUnsent(args: UnsentArgs): Promise<ExpectedBaseline> {
+export async function keepUnsent(given: UnsentArgs): Promise<ExpectedBaseline> {
+  const { resourceType } = given.record;
+  const declared = given.record.properties ?? {};
+  // A member is looked up in the template by the changed path, so both bags take its keys.
+  const args = {
+    ...given,
+    read: alignMapKeys(resourceType, declared, given.read),
+    unsent: alignMapKeys(resourceType, declared, given.unsent),
+  };
   const { read } = args;
-  const { resourceType } = args.record;
-  const declared = args.record.properties ?? {};
   const earlier = withMembersRevertKeeps(resourceType, args.unsent, read);
   const mirrored =
     (await args.provider.getMirroredMembers?.(resourceType, declared, args.sentFrom ?? [], read)) ??
