@@ -26,7 +26,6 @@ import { NO_NUMBER_SPELLINGS, type NumberSpellings } from '../../number-spelling
  * deploy() replaces this object rather than clearing it, so a reused engine never sees old
  * verdicts.
  */
-
 export class ReplacementRunState {
   ccCreateSegments: readonly RollbackJournalSegment[] | null | undefined;
   /** This stack's and its parents' Number respellings, and the parameters that carry them. */
