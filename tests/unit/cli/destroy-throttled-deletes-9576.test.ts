@@ -130,7 +130,10 @@ async function destroy(
     stateBucket: 'test-bucket',
     exportIndexStore: { removeStack: async () => ({ ok: true, heldIn: [] }) } as never,
     skipConfirmation: true,
-    ...(options.timeoutMs !== undefined && { resourceTimeoutMs: options.timeoutMs }),
+    ...(options.timeoutMs !== undefined && {
+      resourceTimeoutMs: options.timeoutMs,
+      resourceWarnAfterMs: options.timeoutMs / 2,
+    }),
     ...(options.removeProtection === true && { removeProtection: true }),
   });
   let settledAt: number | undefined;
@@ -220,7 +223,16 @@ describe('a destroy waits out throttled deletes (go-to-k/cdkd#9576)', () => {
     const { result, elapsedMs, saveState } = await destroy(1, send, { timeoutMs: 60_000 });
     expect(result.errorCount).toBe(1);
     expect(JSON.stringify(saveState.mock.calls.at(-1))).not.toContain('destroyUnsettled');
+    expect(send.mock.calls.length).toBeGreaterThan(2);
     expect(elapsedMs).toBeLessThanOrEqual(62_000);
+  });
+
+  it('a Cloud Control handler throttle stopped by the deadline may still be running', async () => {
+    const send = vi.fn(async () => {
+      throw new CloudControlOperationFailedError('m', 'AWS::X::Y', 'R0', 'R0', 'Throttling', 'DELETE');
+    });
+    const { saveState } = await destroy(1, send, { timeoutMs: 60_000 });
+    expect(JSON.stringify(saveState.mock.calls.at(-1))).toContain('destroyUnsettled');
   });
 
   it('keeps 3 retries for a refusal that is not a throttle, throttles between them aside', async () => {

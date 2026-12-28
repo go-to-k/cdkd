@@ -47,6 +47,7 @@ import {
 } from '../../../deployment/resource-deadline.js';
 import { recordedReferenceRegions } from '../../../deployment/reference-provenance-record.js';
 import {
+  isCcHandlerThrottlingError,
   isRetryableDeleteFailure,
   retryClassificationText,
 } from '../../../deployment/retryable-errors.js';
@@ -445,12 +446,14 @@ export async function deleteStackResource(
             // A promised attempt puts back the guard `--remove-protection` turned off, if refused.
             const owed = sent.asked() && ctx.removeProtection === true;
             const verdict = sent.judge(retryError);
+            // A throttle inside a Cloud Control handler may have acted on part of the delete.
+            const mayStillRun = !verdict.stillThere || isCcHandlerThrottlingError(retryError);
             if (verdict.final) {
               refusedInAws = verdict.stillThere;
               if (verdict.outOfTime) {
                 // Mark not-gone: a deadline stop must never read as "already deleted", whatever
                 // the message names.
-                if (!verdict.stillThere) lastDeleteError = markNotGone(retryError);
+                if (mayStillRun) lastDeleteError = markNotGone(retryError);
                 logger.warn(
                   safeMsg`  ${logicalId}: not retrying its delete - the next attempt would start after its --resource-timeout`
                 );
@@ -467,7 +470,7 @@ export async function deleteStackResource(
               await sleepUntil(verdict.endMs);
             }
             if (!owed && (enclosingDeadlineExpired() || (stopsOnInterrupt && lock.interrupted))) {
-              if (!verdict.stillThere && enclosingDeadlineExpired())
+              if (mayStillRun && enclosingDeadlineExpired())
                 lastDeleteError = markNotGone(retryError);
               refusedInAws = verdict.stillThere;
               break;
