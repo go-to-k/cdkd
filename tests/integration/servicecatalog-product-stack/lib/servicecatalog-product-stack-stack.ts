@@ -25,10 +25,16 @@ export class ServicecatalogProductStackStack extends cdk.Stack {
     const update = process.env.CDKD_TEST_UPDATE === 'true';
 
     const portfolio = new servicecatalog.Portfolio(this, 'Portfolio', {
-      displayName: `${this.stackName}-pf`,
+      displayName: `${this.stackName}-pf${update ? '2' : ''}`,
       providerName: 'cdkd-integ',
     });
-    (portfolio.node.defaultChild as cdk.CfnResource).overrideLogicalId('Portfolio');
+    const cfnPortfolio = portfolio.node.defaultChild as cdk.CfnResource;
+    cfnPortfolio.overrideLogicalId('Portfolio');
+    // An attribute the in-place audit has not settled.
+    new ssm.CfnParameter(this, 'NameReader', {
+      type: 'String',
+      value: cfnPortfolio.getAtt('PortfolioName').toString(),
+    }).overrideLogicalId('NameReader');
 
     const versions: servicecatalog.CloudFormationProductVersion[] = [
       {
@@ -81,7 +87,7 @@ export class ServicecatalogProductStackStack extends cdk.Stack {
     if (!update) {
       new servicecatalog.CfnServiceActionAssociation(this, 'ActionAssociation', {
         productId: product.productId,
-        provisioningArtifactId: cdk.Fn.select(0, cdk.Fn.split(',', artifactIds)),
+        provisioningArtifactId: cdk.Fn.select(0, cdk.Fn.split('|', artifactIds)),
         serviceActionId: action.ref,
       });
     }

@@ -172,16 +172,16 @@ assert_artifact_retention() { # usage: assert_artifact_retention <productId> <ar
 
 assert_readers_follow() { # usage: assert_readers_follow <productId> <artifactId>
   local param got actions
-  param="$(state_physical_id ArtifactReader)"
-  got="$(aws ssm get-parameter --name "${param}" --region "${REGION}" --query Parameter.Value --output text)"
+  param="$(state_physical_id ArtifactReader)" || return 1
+  got="$(aws ssm get-parameter --name "${param}" --region "${REGION}" --query Parameter.Value --output text)" || return 1
   if [ "${got}" != "$2" ]; then
     echo "FAIL (#9627): the parameter reading ProvisioningArtifactIds holds '${got}', the product's artifact is '$2'" >&2
     exit 1
   fi
   actions="$(aws servicecatalog list-service-actions-for-provisioning-artifact --product-id "$1" \
-    --provisioning-artifact-id "$2" --region "${REGION}" --query 'length(ServiceActionSummaries)' --output text)"
-  if [ "${actions}" != "1" ]; then
-    echo "FAIL (#9627): artifact $2 has ${actions} service actions, expected 1" >&2
+    --provisioning-artifact-id "$2" --region "${REGION}" --query 'ServiceActionSummaries[].Name' --output text)" || return 1
+  if [ "${actions}" != "${ACTION_NAME}" ]; then
+    echo "FAIL (#9627): artifact $2 has the service actions '${actions}', expected ${ACTION_NAME}" >&2
     exit 1
   fi
 }
@@ -272,8 +272,20 @@ fi
 V2_ID="$(artifact_id "${PRODUCT_ID}" v2)"
 assert_artifact_retention "${PRODUCT_ID}" "${V2_ID}" 7200
 PARAM_VALUE="$(aws ssm get-parameter --name "$(state_physical_id ArtifactReader)" --region "${REGION}" --query Parameter.Value --output text)"
-if [ "$(tr ',' '\n' <<<"${PARAM_VALUE}" | sort | xargs)" != "$(printf '%s\n' "${V1_ID}" "${V2_ID}" | sort | xargs)" ]; then
+if [ "$(tr '|' '\n' <<<"${PARAM_VALUE}" | sort | xargs)" != "$(printf '%s\n' "${V1_ID}" "${V2_ID}" | sort | xargs)" ]; then
   echo "FAIL (#9627): the parameter holds '${PARAM_VALUE}', expected ${V1_ID} and ${V2_ID}" >&2
+  exit 1
+fi
+PF_VALUE="$(aws ssm get-parameter --name "$(state_physical_id NameReader)" --region "${REGION}" --query Parameter.Value --output text)"
+if [ "${PF_VALUE}" != "${PORTFOLIO_NAME}2" ]; then
+  echo "FAIL (#9627): the reader of an unmeasured attribute holds '${PF_VALUE}', expected ${PORTFOLIO_NAME}2" >&2
+  exit 1
+fi
+RC=0
+CDKD_TEST_UPDATE=true node "${LOCAL_DIST}" diff "${STACK}" --fail \
+  --state-bucket "${STATE_BUCKET}" --region "${REGION}" || RC=$?
+if [ "${RC}" != "0" ]; then
+  echo "FAIL (#9627): diff --fail exited ${RC} right after the update" >&2
   exit 1
 fi
 ACTION_ID="$(state_physical_id Action)"

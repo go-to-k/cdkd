@@ -21,8 +21,8 @@
       "create-only-reference": 86,
       "operational-status": 684
     },
-    "ccByHand": 183,
-    "ccBaseline": 1517
+    "ccByHand": 182,
+    "ccBaseline": 1518
   },
   "sdk": [
     {
@@ -3005,6 +3005,12 @@
       "reason": "the create-only DomainName"
     },
     {
+      "type": "AWS::CodeArtifact::Domain",
+      "attribute": "Owner",
+      "verdict": "never",
+      "reason": "the account the domain is created in"
+    },
+    {
       "type": "AWS::CodeArtifact::Repository",
       "attribute": "Name",
       "verdict": "never",
@@ -3302,12 +3308,6 @@
       "attribute": "DeviceValidationDomain",
       "verdict": "never",
       "reason": "assigned at create for the create-only ApplicationDomain"
-    },
-    {
-      "type": "AWS::EC2::VerifiedAccessEndpoint",
-      "attribute": "EndpointDomain",
-      "verdict": "never",
-      "reason": "assigned at create from the create-only EndpointDomainPrefix"
     },
     {
       "type": "AWS::EKS::Capability",
@@ -3799,12 +3799,6 @@
       "reason": "follows the create-only VpcConfiguration"
     },
     {
-      "type": "AWS::SageMaker::Domain",
-      "attribute": "HomeEfsFileSystemId",
-      "verdict": "never",
-      "reason": "the file system SageMaker creates with the domain"
-    },
-    {
       "type": "AWS::SageMaker::MlflowTrackingServer",
       "attribute": "TrackingServerArn",
       "verdict": "never",
@@ -3840,7 +3834,7 @@
         "ReplaceProvisioningArtifacts",
         "SourceConnection"
       ],
-      "reason": "an edited artifact is replaced under a new id (measured, #9627)"
+      "reason": "an artifact whose name or template changes gets a new id, and every artifact does on any update while ReplaceProvisioningArtifacts is true (measured, #9627)"
     },
     {
       "type": "AWS::ServiceCatalog::CloudFormationProduct",
@@ -3848,7 +3842,6 @@
       "verdict": "moved-by",
       "properties": [
         "ProvisioningArtifactParameters",
-        "ReplaceProvisioningArtifacts",
         "SourceConnection"
       ],
       "reason": "the names of the artifacts"
@@ -7124,9 +7117,6 @@
     "AWS::CloudWatch::View": [
       "Type"
     ],
-    "AWS::CodeArtifact::Domain": [
-      "Owner"
-    ],
     "AWS::CodePipeline::Webhook": [
       "Url"
     ],
@@ -7551,6 +7541,7 @@
       "PrivateDnsNameConfiguration.Value"
     ],
     "AWS::EC2::VerifiedAccessEndpoint": [
+      "EndpointDomain",
       "VerifiedAccessInstanceId"
     ],
     "AWS::EC2::VerifiedAccessGroup": [
@@ -9046,6 +9037,7 @@
       "BuiltInLifecycleConfigArn"
     ],
     "AWS::SageMaker::Domain": [
+      "HomeEfsFileSystemId",
       "SecurityGroupIdForDomainBoundary",
       "SingleSignOnApplicationArn",
       "SingleSignOnManagedApplicationInstanceId",
@@ -9381,33 +9373,355 @@
       "QuicCidEncryption.SecretStatus"
     ]
   },
-  "outsideSnapshot": [
-    "AWS::BedrockAgentCore::Browser",
-    "AWS::BedrockAgentCore::CodeInterpreter",
-    "AWS::IoTEvents::AlarmModel",
-    "AWS::IoTEvents::DetectorModel",
-    "AWS::IoTEvents::Input",
-    "AWS::IoTFleetHub::Application",
-    "AWS::LookoutMetrics::Alert",
-    "AWS::LookoutMetrics::AnomalyDetector",
-    "AWS::LookoutVision::Project",
-    "AWS::NimbleStudio::LaunchProfile",
-    "AWS::NimbleStudio::StreamingImage",
-    "AWS::NimbleStudio::StudioComponent",
-    "AWS::OpsWorks::App",
-    "AWS::OpsWorks::ElasticLoadBalancerAttachment",
-    "AWS::OpsWorks::Instance",
-    "AWS::OpsWorks::Layer",
-    "AWS::OpsWorks::Stack",
-    "AWS::OpsWorks::UserProfile",
-    "AWS::OpsWorks::Volume",
-    "AWS::OpsWorksCM::Server",
-    "AWS::Serverless::Api",
-    "AWS::Serverless::Application",
-    "AWS::Serverless::Function",
-    "AWS::Serverless::HttpApi",
-    "AWS::Serverless::LayerVersion",
-    "AWS::Serverless::SimpleTable",
-    "AWS::Serverless::StateMachine"
-  ]
+  "fixedOutsidePaths": {
+    "AWS::Amplify::Branch": [
+      "BranchName"
+    ],
+    "AWS::Amplify::Domain": [
+      "AutoSubDomainCreationPatterns",
+      "AutoSubDomainIAMRole",
+      "DomainName",
+      "EnableAutoSubDomain"
+    ],
+    "AWS::AppMesh::GatewayRoute": [
+      "GatewayRouteName",
+      "MeshName",
+      "MeshOwner",
+      "VirtualGatewayName"
+    ],
+    "AWS::AppMesh::Mesh": [
+      "MeshName"
+    ],
+    "AWS::AppMesh::Route": [
+      "MeshName",
+      "MeshOwner",
+      "RouteName",
+      "VirtualRouterName"
+    ],
+    "AWS::AppMesh::VirtualGateway": [
+      "MeshName",
+      "MeshOwner",
+      "VirtualGatewayName"
+    ],
+    "AWS::AppMesh::VirtualNode": [
+      "MeshName",
+      "MeshOwner",
+      "VirtualNodeName"
+    ],
+    "AWS::AppMesh::VirtualRouter": [
+      "MeshName",
+      "MeshOwner",
+      "VirtualRouterName"
+    ],
+    "AWS::AppMesh::VirtualService": [
+      "MeshName",
+      "MeshOwner",
+      "VirtualServiceName"
+    ],
+    "AWS::AppSync::DataSource": [
+      "Name"
+    ],
+    "AWS::AppSync::DomainName": [
+      "DomainName"
+    ],
+    "AWS::AppSync::FunctionConfiguration": [
+      "DataSourceName",
+      "Name"
+    ],
+    "AWS::AppSync::Resolver": [
+      "FieldName",
+      "TypeName"
+    ],
+    "AWS::Backup::BackupSelection": [
+      "BackupPlanId"
+    ],
+    "AWS::Backup::BackupVault": [
+      "BackupVaultName"
+    ],
+    "AWS::BedrockAgentCore::Browser": [
+      "BrowserArn",
+      "BrowserId",
+      "Name"
+    ],
+    "AWS::BedrockAgentCore::CodeInterpreter": [
+      "CodeInterpreterArn",
+      "CodeInterpreterId"
+    ],
+    "AWS::CleanRooms::AnalysisTemplate": [
+      "Schema"
+    ],
+    "AWS::Cloud9::EnvironmentEC2": [
+      "Name"
+    ],
+    "AWS::CloudWatch::AnomalyDetector": [
+      "Id"
+    ],
+    "AWS::CloudWatch::InsightRule": [
+      "RuleName"
+    ],
+    "AWS::CodeArtifact::Repository": [
+      "DomainName"
+    ],
+    "AWS::DataPipeline::Pipeline": [
+      "Id"
+    ],
+    "AWS::DirectoryService::SimpleAD": [
+      "Id"
+    ],
+    "AWS::DocDB::DBCluster": [
+      "Port",
+      "Id"
+    ],
+    "AWS::EC2::CapacityReservation": [
+      "AvailabilityZone",
+      "InstanceType",
+      "Tenancy"
+    ],
+    "AWS::EC2::Instance": [
+      "AvailabilityZone"
+    ],
+    "AWS::EC2::SecurityGroup": [
+      "VpcId"
+    ],
+    "AWS::EC2::Subnet": [
+      "AvailabilityZone",
+      "AvailabilityZoneId",
+      "CidrBlock",
+      "OutpostArn",
+      "VpcId"
+    ],
+    "AWS::EC2::TransitGatewayMulticastGroupMember": [
+      "SourceType"
+    ],
+    "AWS::EC2::TransitGatewayMulticastGroupSource": [
+      "MemberType"
+    ],
+    "AWS::EC2::VPC": [
+      "CidrBlock"
+    ],
+    "AWS::EFS::MountTarget": [
+      "IpAddress"
+    ],
+    "AWS::EKS::Nodegroup": [
+      "ClusterName",
+      "NodegroupName"
+    ],
+    "AWS::ElasticLoadBalancingV2::LoadBalancer": [
+      "SecurityGroups"
+    ],
+    "AWS::EventSchemas::Discoverer": [
+      "CrossAccount"
+    ],
+    "AWS::EventSchemas::Registry": [
+      "RegistryName"
+    ],
+    "AWS::EventSchemas::Schema": [
+      "SchemaName"
+    ],
+    "AWS::Events::EventBus": [
+      "Name",
+      "Policy"
+    ],
+    "AWS::GameLift::GameSessionQueue": [
+      "Name"
+    ],
+    "AWS::GameLift::MatchmakingConfiguration": [
+      "Name"
+    ],
+    "AWS::GameLift::MatchmakingRuleSet": [
+      "Name"
+    ],
+    "AWS::Grafana::Workspace": [
+      "GrafanaVersion"
+    ],
+    "AWS::Greengrass::ConnectorDefinition": [
+      "Name"
+    ],
+    "AWS::Greengrass::CoreDefinition": [
+      "Name"
+    ],
+    "AWS::Greengrass::DeviceDefinition": [
+      "Name"
+    ],
+    "AWS::Greengrass::FunctionDefinition": [
+      "Name"
+    ],
+    "AWS::Greengrass::Group": [
+      "Name",
+      "RoleArn"
+    ],
+    "AWS::Greengrass::LoggerDefinition": [
+      "Name"
+    ],
+    "AWS::Greengrass::ResourceDefinition": [
+      "Name"
+    ],
+    "AWS::Greengrass::SubscriptionDefinition": [
+      "Name"
+    ],
+    "AWS::ImageBuilder::Component": [
+      "Name"
+    ],
+    "AWS::ImageBuilder::ContainerRecipe": [
+      "Name"
+    ],
+    "AWS::ImageBuilder::DistributionConfiguration": [
+      "Name"
+    ],
+    "AWS::ImageBuilder::ImagePipeline": [
+      "Name"
+    ],
+    "AWS::ImageBuilder::ImageRecipe": [
+      "Name"
+    ],
+    "AWS::ImageBuilder::InfrastructureConfiguration": [
+      "Name"
+    ],
+    "AWS::IoTFleetHub::Application": [
+      "ApplicationUrl"
+    ],
+    "AWS::IoTWireless::ServiceProfile": [
+      "LoRaWANResponse"
+    ],
+    "AWS::Kinesis::StreamConsumer": [
+      "ConsumerName",
+      "StreamARN"
+    ],
+    "AWS::Location::Map": [
+      "DataSource"
+    ],
+    "AWS::LookoutMetrics::Alert": [
+      "Arn"
+    ],
+    "AWS::LookoutVision::Project": [
+      "Arn"
+    ],
+    "AWS::ManagedBlockchain::Member": [
+      "NetworkId"
+    ],
+    "AWS::ManagedBlockchain::Node": [
+      "MemberId",
+      "NetworkId"
+    ],
+    "AWS::MediaConvert::JobTemplate": [
+      "Name"
+    ],
+    "AWS::MediaConvert::Preset": [
+      "Name"
+    ],
+    "AWS::MediaConvert::Queue": [
+      "Name"
+    ],
+    "AWS::MediaLive::Input": [
+      "Destinations",
+      "Sources"
+    ],
+    "AWS::OpsWorks::Instance": [
+      "AvailabilityZone"
+    ],
+    "AWS::OpsWorks::UserProfile": [
+      "SshUsername"
+    ],
+    "AWS::OpsWorksCM::Server": [
+      "Arn"
+    ],
+    "AWS::QuickSight::Analysis": [
+      "Errors",
+      "Sheets"
+    ],
+    "AWS::RDS::DBInstance": [
+      "DBSystemId"
+    ],
+    "AWS::RDS::DBParameterGroup": [
+      "DBParameterGroupName"
+    ],
+    "AWS::RedshiftServerless::Namespace": [
+      "Namespace.NamespaceArn",
+      "Namespace.NamespaceId",
+      "Namespace.NamespaceName"
+    ],
+    "AWS::RedshiftServerless::Workgroup": [
+      "Workgroup"
+    ],
+    "AWS::RoboMaker::RobotApplication": [
+      "CurrentRevisionId"
+    ],
+    "AWS::RoboMaker::SimulationApplication": [
+      "CurrentRevisionId"
+    ],
+    "AWS::Route53Resolver::ResolverEndpoint": [
+      "Direction",
+      "Name",
+      "OutpostArn",
+      "PreferredInstanceType",
+      "ResolverEndpointType"
+    ],
+    "AWS::Route53Resolver::ResolverRule": [
+      "DomainName",
+      "Name",
+      "ResolverEndpointId",
+      "TargetIps"
+    ],
+    "AWS::Route53Resolver::ResolverRuleAssociation": [
+      "Name",
+      "ResolverRuleId",
+      "VPCId"
+    ],
+    "AWS::S3::AccessPoint": [
+      "Name"
+    ],
+    "AWS::SES::ReceiptRule": [
+      "Id"
+    ],
+    "AWS::SNS::Topic": [
+      "TopicName"
+    ],
+    "AWS::SQS::Queue": [
+      "QueueName"
+    ],
+    "AWS::SSM::Parameter": [
+      "Type",
+      "Value"
+    ],
+    "AWS::SSM::ResourceDataSync": [
+      "SyncName"
+    ],
+    "AWS::SageMaker::CodeRepository": [
+      "CodeRepositoryName"
+    ],
+    "AWS::SageMaker::Endpoint": [
+      "EndpointName"
+    ],
+    "AWS::SageMaker::EndpointConfig": [
+      "EndpointConfigName"
+    ],
+    "AWS::SageMaker::Model": [
+      "ModelName"
+    ],
+    "AWS::SageMaker::NotebookInstance": [
+      "NotebookInstanceName"
+    ],
+    "AWS::SageMaker::NotebookInstanceLifecycleConfig": [
+      "NotebookInstanceLifecycleConfigName"
+    ],
+    "AWS::SageMaker::Workteam": [
+      "WorkteamName"
+    ],
+    "AWS::ServiceCatalogAppRegistry::AttributeGroupAssociation": [
+      "Id"
+    ],
+    "AWS::ServiceCatalogAppRegistry::ResourceAssociation": [
+      "Id"
+    ],
+    "AWS::ServiceDiscovery::Service": [
+      "Name"
+    ],
+    "AWS::StepFunctions::Activity": [
+      "Name"
+    ],
+    "AWS::Transfer::User": [
+      "ServerId",
+      "UserName"
+    ]
+  }
 }

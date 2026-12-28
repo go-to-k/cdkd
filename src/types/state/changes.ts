@@ -82,6 +82,12 @@ export interface PropertyChange {
   inPlacePropagated?: boolean;
 
   /**
+   * What only an attribute no audit settled brings: the whole row, or just its
+   * requiresReplacement. The export guard judges the plan without it.
+   */
+  unmeasuredMove?: 'row' | 'ceiling';
+
+  /**
    * --require-approval and the destructive report must not count these; the engine never replaces
    * on this alone.
    */

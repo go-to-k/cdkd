@@ -1124,6 +1124,11 @@ in the plan checks, after the diff and before any provider call, in two halves:
    runs its own DELETE phase there, so a refusal after either would leave the
    rollback re-creating a deleted resource (a stateful one empty). Otherwise
    the export stays `changed` and is refused before anything is touched.
+   The plan here is the one `withoutUnmeasuredMoves` returns: what only an
+   attribute no audit settled brings is left out, so it refuses nothing. An
+   export reading such an attribute is deferred too, with `unmeasured`; where
+   the whole plan is not reversible it only warns when the value moved
+   ([#9627](https://github.com/go-to-k/cdkd/issues/9627)).
 2. Only when that list is non-empty does it call `scanActiveConsumers`, the
    same O(N) scan destroy uses. A consumer this `cdkd deploy` also deploys is
    exempt only when `DeployEngineOptions.inRunConsumers` says so: the work

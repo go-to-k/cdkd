@@ -64,6 +64,7 @@ import {
   isCertainReplacement,
   isPlainTemplateDiffRow,
 } from '../../../analyzer/replacement-certainty.js';
+import { withoutUnmeasuredMoves } from '../../../analyzer/diff-calculator/unmeasured-moves.js';
 import { refuseStatefulPropertyReplacement } from '../update-replace/preflight.js';
 import {
   findRefusedInPlaceUpdates,
@@ -542,7 +543,7 @@ async function refuseInUseExportChanges(
     currentState,
     effectiveTemplate,
     conditions,
-    changes,
+    changes: planned,
     diffResolverContext,
   }: {
     stackName: string;
@@ -555,6 +556,9 @@ async function refuseInUseExportChanges(
     diffResolverContext: ResolverContext;
   }
 ): Promise<{ deferred: AffectedExport[]; late: LateExportWatch }> {
+  // An update nobody expects to move an export must not be refused for one that only might
+  // (go-to-k/cdkd#7001).
+  const changes = withoutUnmeasuredMoves(planned);
   const replaces = (logicalId: string): boolean => {
     const change = changes.get(logicalId);
     const record = currentState.resources[logicalId];
@@ -584,17 +588,28 @@ async function refuseInUseExportChanges(
     resolve: (value) => engine.resolver.resolve(value, diffResolverContext),
     replaces,
     legacyMaskedReads,
+    mayMove: (logicalId) =>
+      planned.get(logicalId)?.propertyChanges?.some((pc) => pc.unmeasuredMove !== undefined) ===
+      true,
   });
-  const deferrable = deferralIsReversible(changes, replaces, {
-    replaceFlag: engine.options.replace === true || engine.options.forceStatefulRecreation === true,
-  });
-  const deferred = deferrable ? found.filter((a) => a.reason === 'deferred') : [];
+  const reversible = (plan: ReadonlyMap<string, ResourceChange>): boolean =>
+    deferralIsReversible(plan, replaces, {
+      replaceFlag:
+        engine.options.replace === true || engine.options.forceStatefulRecreation === true,
+    });
+  const deferrable = reversible(changes);
+  const unmeasured = found.filter((a) => a.unmeasured === true);
+  const warnOnly = unmeasured.length > 0 && !reversible(planned);
+  const deferred = [
+    ...(deferrable ? found.filter((a) => a.reason === 'deferred' && !a.unmeasured) : []),
+    ...unmeasured.map((a): AffectedExport => (warnOnly ? { ...a, warnOnly: true } : a)),
+  ];
   try {
     await refuseInUseExports(
       engine,
       stackName,
       found
-        .filter((a) => a.reason !== 'deferred' || !deferrable)
+        .filter((a) => a.reason !== 'deferred' || (!deferrable && !a.unmeasured))
         .map((a) =>
           a.reason === 'deferred' ? { exportName: a.exportName, reason: 'changed' } : a
         ),
@@ -654,7 +669,18 @@ export async function refuseDeferredExportChanges(
 ): Promise<void> {
   if (deferred.length === 0) return;
   const changed = await findChangedDeferredExports(deferred, currentState, resolve, resources);
-  await refuseInUseExports(engine, stackName, changed, { afterProvisioning: true });
+  const moved = changed.filter((a) => a.warnOnly).map((a) => a.exportName);
+  if (moved.length > 0) {
+    engine.logger.warn(
+      safeMsg`The update changed the value of ${moved.length === 1 ? 'export' : 'exports'} ${moved.join(', ')}, which cdkd could not know before it. A stack that imports it keeps the old value until you deploy that stack again.`
+    );
+  }
+  await refuseInUseExports(
+    engine,
+    stackName,
+    changed.filter((a) => !a.warnOnly),
+    { afterProvisioning: true }
+  );
 }
 
 export async function refuseInUseExports(

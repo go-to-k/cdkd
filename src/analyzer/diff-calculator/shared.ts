@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { PropertyChange, ResourceChange } from '../../types/state.js';
 import type { ReplacementRulesRegistry, ReplacementSiblings } from '../replacement-rules.js';
 import { isIntrinsicShaped } from '../../provisioning/create-only-properties.js';
@@ -173,7 +174,7 @@ export const IN_PLACE_UPDATE_ATTRS_MOVED_BY: Readonly<
 > = Object.freeze({
   'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
     ProvisioningArtifactIds: PRODUCT_ARTIFACT_KEYS,
-    ProvisioningArtifactNames: PRODUCT_ARTIFACT_KEYS,
+    ProvisioningArtifactNames: new Set(['ProvisioningArtifactParameters', 'SourceConnection']),
     ProductName: new Set(['Name']),
   }),
   'AWS::RDS::DBCluster': Object.freeze({
@@ -481,6 +482,42 @@ export function iamPathOfArn(arn: unknown): string | undefined {
   return rest.slice(0, last + 1);
 }
 
+/** AWS matches a product's artifacts by name and template, so an edited description keeps the id. */
+function artifactMembersMove(
+  ...members: readonly string[]
+): (oldValue: unknown, newValue: unknown) => boolean {
+  const pick = (value: unknown): unknown[] | undefined => {
+    if (!Array.isArray(value)) return undefined;
+    const out = value.map((entry) => {
+      const bag = bagOf(entry);
+      // AWS names an unnamed artifact itself.
+      return bag && typeof bag['Name'] === 'string' ? members.map((m) => bag[m]) : undefined;
+    });
+    return out.includes(undefined) ? undefined : out;
+  };
+  return (oldValue, newValue) => {
+    const before = pick(oldValue);
+    const after = pick(newValue);
+    return before === undefined || after === undefined || !isDeepStrictEqual(before, after);
+  };
+}
+
+/** A removed or `false` flag keeps the ids; only a value known to be false proves it. */
+function turnedOn(_oldValue: unknown, newValue: unknown): boolean {
+  return !(newValue === undefined || newValue === null || String(newValue) === 'false');
+}
+
+/** Attributes any in-place update moves while a property holds a value the test accepts. */
+export const IN_PLACE_UPDATE_ATTRS_MOVED_WHILE: Readonly<
+  Record<string, Readonly<Record<string, Readonly<Record<string, AttrMoveTest>>>>>
+> = Object.freeze({
+  'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
+    ProvisioningArtifactIds: Object.freeze({ ReplaceProvisioningArtifacts: turnedOn }),
+    // New ids come back in another order, and the names follow it.
+    ProvisioningArtifactNames: Object.freeze({ ReplaceProvisioningArtifacts: turnedOn }),
+  }),
+});
+
 export type AttrMoveTest = (
   oldValue: unknown,
   newValue: unknown,
@@ -490,6 +527,15 @@ export type AttrMoveTest = (
 export const IN_PLACE_UPDATE_ATTR_MOVE_TESTS: Readonly<
   Record<string, Readonly<Record<string, Readonly<Record<string, AttrMoveTest>>>>>
 > = Object.freeze({
+  'AWS::ServiceCatalog::CloudFormationProduct': Object.freeze({
+    ProvisioningArtifactIds: Object.freeze({
+      ProvisioningArtifactParameters: artifactMembersMove('Name', 'Info'),
+      ReplaceProvisioningArtifacts: turnedOn,
+    }),
+    ProvisioningArtifactNames: Object.freeze({
+      ProvisioningArtifactParameters: artifactMembersMove('Name'),
+    }),
+  }),
   'AWS::DynamoDB::Table': Object.freeze({
     StreamArn: Object.freeze({ StreamSpecification: streamSpecificationMovesStreamArn }),
   }),
@@ -544,6 +590,15 @@ export function attributeMovedByChangedProperty(
   valuesOf?: (prop: string) => { oldValue: unknown; newValue: unknown } | undefined,
   recordedAttributes?: Readonly<Record<string, unknown>>
 ): boolean {
+  const whiles = Object.hasOwn(IN_PLACE_UPDATE_ATTRS_MOVED_WHILE, type)
+    ? IN_PLACE_UPDATE_ATTRS_MOVED_WHILE[type]!
+    : {};
+  if (changed.size > 0 && Object.hasOwn(whiles, attr)) {
+    for (const [prop, test] of Object.entries(whiles[attr]!)) {
+      const values = valuesOf?.(prop);
+      if (values !== undefined && test(values.oldValue, values.newValue)) return true;
+    }
+  }
   if (!Object.hasOwn(IN_PLACE_UPDATE_ATTRS_MOVED_BY, type)) return false;
   const byAttr = IN_PLACE_UPDATE_ATTRS_MOVED_BY[type]!;
   if (!Object.hasOwn(byAttr, attr)) return false;

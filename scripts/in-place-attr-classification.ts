@@ -973,7 +973,6 @@ const FIXED_AT_CREATE: Classification = {
     IpamScopeType: never('the type of the create-only IpamScopeId'),
   },
   'AWS::EC2::VerifiedAccessEndpoint': {
-    EndpointDomain: never('assigned at create from the create-only EndpointDomainPrefix'),
     DeviceValidationDomain: never('assigned at create for the create-only ApplicationDomain'),
   },
   'AWS::OpenSearchService::Domain': {
@@ -1047,6 +1046,7 @@ const FIXED_AT_CREATE: Classification = {
   },
   'AWS::CodeArtifact::Domain': {
     Name: never('the create-only DomainName'),
+    Owner: never('the account the domain is created in'),
   },
   'AWS::CodeArtifact::Repository': {
     Name: never('the create-only RepositoryName'),
@@ -1062,9 +1062,6 @@ const FIXED_AT_CREATE: Classification = {
   },
   'AWS::Organizations::Account': {
     Arn: never('`account/<organization id>/<account id>`; a rename or a move keeps both'),
-  },
-  'AWS::SageMaker::Domain': {
-    HomeEfsFileSystemId: never('the file system SageMaker creates with the domain'),
   },
   'AWS::SageMaker::MlflowTrackingServer': {
     TrackingServerArn: never('`mlflow-tracking-server/<create-only TrackingServerName>`'),
@@ -1101,10 +1098,10 @@ const MEASURED_MOVES: Classification = {
   'AWS::ServiceCatalog::CloudFormationProduct': {
     ProvisioningArtifactIds: movedBy(
       ['ProvisioningArtifactParameters', 'ReplaceProvisioningArtifacts', 'SourceConnection'],
-      'an edited artifact is replaced under a new id (measured, #9627)'
+      'an artifact whose name or template changes gets a new id, and every artifact does on any update while ReplaceProvisioningArtifacts is true (measured, #9627)'
     ),
     ProvisioningArtifactNames: movedBy(
-      ['ProvisioningArtifactParameters', 'ReplaceProvisioningArtifacts', 'SourceConnection'],
+      ['ProvisioningArtifactParameters', 'SourceConnection'],
       'the names of the artifacts'
     ),
     ProductName: movedBy(['Name'], 'the product name'),

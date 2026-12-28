@@ -153,6 +153,12 @@ rolled back, which re-runs the handler with the previous properties. Under
 `--no-rollback` the update stays; `cdkd rollback` reverts it. `--dry-run` runs no handler, so it
 cannot report this case.
 
+An export of an attribute cdkd has no record of being fixed or moving, such as
+one of a private registry type, is never refused up front. Its value is compared
+after the update. A changed value fails the deploy in the same way, or, when the
+deploy also deletes or replaces something, is reported as a warning naming the
+export: deploy the importing stack again to pass the new value on.
+
 Without the refusal, the consumer would keep a value naming a resource the
 deploy had deleted. `cdkd drift` cannot see that, because the consumer still
 matches its own state.

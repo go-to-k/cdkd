@@ -70,6 +70,12 @@ async function deploy(opts: {
   withReplacement?: boolean;
   replace?: boolean;
   forceStatefulRecreation?: boolean;
+  /** The updated resource's type; a custom resource by default. */
+  type?: string;
+  /** What the export publishes and the record holds. */
+  published?: string;
+  /** A private-type resource with an edit, and a queue whose create-only name reads it. */
+  withUnmeasuredReader?: boolean;
 }): Promise<{
   provider: { create: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn> };
   updates: UpdateCall[];
@@ -78,6 +84,8 @@ async function deploy(opts: {
   listRetiringExports: ReturnType<typeof vi.fn>;
   journalReasons: unknown[];
 }> {
+  const type = opts.type ?? CR;
+  const published = opts.published ?? 'v1';
   const updates: UpdateCall[] = [];
   const listRetiringExports = vi.fn().mockResolvedValue(undefined);
   const provider = {
@@ -90,6 +98,7 @@ async function deploy(opts: {
         props: Record<string, unknown>,
         prev: Record<string, unknown>
       ) => {
+        if (props['Ts'] === undefined) return { physicalId: pid, attributes: { Name: 'q1' } };
         updates.push({ ts: props['Ts'], previousTs: prev['Ts'] });
         // The handler: the deploy's update returns `opts.returns`; the
         // rollback's re-send of the old properties returns the old value.
@@ -116,7 +125,7 @@ async function deploy(opts: {
     resources: {
       Cr: {
         physicalId: 'cr-1',
-        resourceType: CR,
+        resourceType: type,
         properties: { ServiceToken: TOKEN, Ts: '1' },
         attributes: { Value: 'v1' },
         dependencies: [],
@@ -124,8 +133,19 @@ async function deploy(opts: {
       } as ResourceState,
       ...(opts.withDelete === true && { Gone: queue('gone-q') }),
       ...(opts.withReplacement === true && { Q: queue('q1') }),
+      ...(opts.withUnmeasuredReader === true && {
+        G: {
+          physicalId: 'gw-1',
+          resourceType: 'MyOrg::Net::Gateway',
+          properties: { Size: '1' },
+          attributes: { Name: 'q1' },
+          dependencies: [],
+          provisionedBy: 'sdk',
+        } as ResourceState,
+        Q: { ...queue('q1'), dependencies: ['G'] },
+      }),
     },
-    outputs: { Exported: 'v1', [EXPORT]: 'v1' },
+    outputs: { Exported: published, [EXPORT]: published },
     exportNames: [EXPORT],
     lastModified: 0,
   } as StackState;
@@ -137,9 +157,13 @@ async function deploy(opts: {
   };
   const template = {
     Resources: {
-      Cr: { Type: CR, Properties: { ServiceToken: TOKEN, Ts: '2' } },
+      Cr: { Type: type, Properties: { ServiceToken: TOKEN, Ts: '2' } },
       ...(opts.withReplacement === true && {
         Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: 'q2' } },
+      }),
+      ...(opts.withUnmeasuredReader === true && {
+        G: { Type: 'MyOrg::Net::Gateway', Properties: { Size: '2' } },
+        Q: { Type: 'AWS::SQS::Queue', Properties: { QueueName: { 'Fn::GetAtt': ['G', 'Name'] } } },
       }),
     },
     Outputs: {
@@ -179,7 +203,11 @@ async function deploy(opts: {
       buildGraph: vi.fn().mockReturnValue({}),
       getExecutionLevels: vi
         .fn()
-        .mockReturnValue([opts.withReplacement === true ? ['Cr', 'Q'] : ['Cr']]),
+        .mockReturnValue(
+          opts.withUnmeasuredReader === true
+            ? [['Cr', 'G'], ['Q']]
+            : [opts.withReplacement === true ? ['Cr', 'Q'] : ['Cr']]
+        ),
       getDirectDependencies: vi.fn().mockReturnValue([]),
     } as never,
     new DiffCalculator(),
@@ -266,5 +294,55 @@ describe('a custom resource feeding an imported export (#6865)', () => {
       run.listStacks.mock.invocationCallOrder[0]!
     );
     expect(run.listStacks).toHaveBeenCalled();
+  });
+});
+
+describe('an attribute no audit settled, feeding an imported export (#9627)', () => {
+  const type = 'MyOrg::Net::Gateway';
+  const alsoIrreversible = [
+    ['a DELETE', { withDelete: true }],
+    ['a replacement', { withReplacement: true }],
+    ['--replace', { replace: true }],
+    ['a reader the update may replace', { withUnmeasuredReader: true }],
+  ] as const;
+
+  it('deploys when the value did not move', async () => {
+    const run = await deploy({ type, returns: 'v1' });
+    expect(run.thrown).toBeUndefined();
+    expect(run.updates).toHaveLength(1);
+    expect(run.listStacks).not.toHaveBeenCalled();
+  });
+
+  it('fails after the update and rolls back when it moved', async () => {
+    const run = await deploy({ type, returns: 'v2' });
+    expect(run.thrown).toBeInstanceOf(ExportInUseError);
+    expect(run.updates).toHaveLength(2);
+  });
+
+  it.each(alsoIrreversible)('is not refused when the plan also has %s', async (_label, extra) => {
+    const run = await deploy({ type, returns: 'v1', ...extra });
+    expect(run.thrown).toBeUndefined();
+    expect(run.updates).toHaveLength(1);
+    expect(run.listRetiringExports).not.toHaveBeenCalled();
+    expect(log.warn.mock.calls.flat().join('\n')).not.toContain(EXPORT);
+  });
+
+  it('warns, naming the export, when it moved in a plan that cannot be rolled back', async () => {
+    const run = await deploy({ type, returns: 'v2', withDelete: true });
+    expect(run.thrown).toBeUndefined();
+    expect(log.warn.mock.calls.flat().join('\n')).toContain(
+      `changed the value of export ${EXPORT}`
+    );
+  });
+
+  it('is not refused over a published value state holds only as a mask', async () => {
+    const run = await deploy({ type, returns: 'v1', published: '***' });
+    expect(run.thrown).toBeUndefined();
+  });
+
+  it('leaves a custom resource export deferred beside a reader only it may replace', async () => {
+    const run = await deploy({ returns: 'v1', withUnmeasuredReader: true });
+    expect(run.thrown).toBeUndefined();
+    expect(run.updates).toEqual([{ ts: '2', previousTs: '1' }]);
   });
 });

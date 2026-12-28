@@ -55,6 +55,42 @@ function revisionValues(
   return out;
 }
 
+/** Attributes AWS returns as one `|`-joined list, with the one naming each entry in its order. */
+const JOINED_LIST_NAMES: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  'AWS::ServiceCatalog::CloudFormationProduct': {
+    ProvisioningArtifactIds: 'ProvisioningArtifactNames',
+  },
+};
+
+/** The moves of the single entries, for a reader that took one with `Fn::Select`. */
+function entryMoves(
+  resourceType: string,
+  attr: string,
+  from: RecordedSecrecySource | undefined,
+  to: RecordedSecrecySource | undefined
+): Array<readonly [string, string]> {
+  if (!Object.hasOwn(JOINED_LIST_NAMES, resourceType)) return [];
+  const names = JOINED_LIST_NAMES[resourceType]![attr];
+  if (names === undefined) return [];
+  const entries = (record: RecordedSecrecySource | undefined): Map<string, string> => {
+    const bag = record?.attributes as Record<string, unknown> | undefined;
+    const [ids, labels] = [bag?.[attr], bag?.[names]].map((v) =>
+      typeof v === 'string' ? v.split('|') : []
+    );
+    const paired = new Map(labels!.map((label, i) => [label, ids![i]!] as const));
+    return labels!.length === ids!.length && paired.size === ids!.length ? paired : new Map();
+  };
+  const [before, after] = [entries(from), entries(to)];
+  const kept = new Set(after.values());
+  const known = new Set(before.values());
+  const gone = [...before].filter(([, id]) => !kept.has(id));
+  const fresh = [...after].filter(([, id]) => !known.has(id));
+  return gone.flatMap(([name, id]) => {
+    const next = after.get(name) ?? (gone.length === 1 && fresh.length === 1 ? fresh[0]![1] : '');
+    return next === '' ? [] : [[id, next] as const];
+  });
+}
+
 function oldRevisionValues(op: CompletedOperation): string[] {
   if (op.changeType !== 'UPDATE' || op.previousState === undefined) return [];
   return [...revisionValues(op.resourceType, op.previousState).values()];
@@ -177,6 +213,10 @@ export function noteRevisionMove(
     pairs.set(from, to);
     const fwd = forward?.get(attr);
     if (fwd !== undefined && fwd !== from && fwd !== to) pairs.set(fwd, to);
+    const now = stateResources[op.logicalId];
+    for (const [old, next] of entryMoves(op.resourceType, attr, op.previousState, now)) {
+      pairs.set(old, next);
+    }
   }
   if (pairs.size > 0) moves.set(op.logicalId, pairs);
 }
@@ -340,7 +380,11 @@ export function revisionMovesOfReRecords(
     const pairs = new Map<string, string>();
     for (const [attr, old] of from) {
       const next = to.get(attr);
-      if (next !== undefined && next !== old) pairs.set(old, next);
+      if (next === undefined || next === old) continue;
+      pairs.set(old, next);
+      for (const [entry, moved] of entryMoves(record.resourceType, attr, record, identity)) {
+        pairs.set(entry, moved);
+      }
     }
     if (pairs.size > 0) moves.set(logicalId, pairs);
   }

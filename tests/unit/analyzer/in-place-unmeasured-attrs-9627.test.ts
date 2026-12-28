@@ -24,6 +24,8 @@ import {
 } from '../../../src/analyzer/diff-calculator/in-place-promotion.js';
 import { REF_READ } from '../../../src/analyzer/diff-calculator/shared.js';
 import { findAffectedExports } from '../../../src/deployment/export-change-guard.js';
+import { withoutUnmeasuredMoves } from '../../../src/analyzer/diff-calculator/unmeasured-moves.js';
+import { noteRevisionMove } from '../../../src/deployment/rollback-executor/revision-readers.js';
 import type { CloudFormationTemplate } from '../../../src/types/resource.js';
 import type { ResourceChange, StackState } from '../../../src/types/state.js';
 
@@ -63,6 +65,9 @@ describe('an attribute counts as fixed only where the audit says why (go-to-k/cd
     let moving = 0;
     for (const t of inputs.types) {
       const extra = inputs.registryOnly[t.type] ?? [];
+      for (const attribute of t.propertyAttributes ?? []) {
+        if (verdictOf(t.type, attribute) !== 'unchanged') wrong.push(`${t.type}.${attribute}: property`);
+      }
       for (const attribute of [...t.attributes, ...extra]) {
         const held = extra.includes(attribute) ? undefined : heldStill(t.type, attribute);
         if (held === undefined) moving++;
@@ -80,13 +85,21 @@ describe('an attribute counts as fixed only where the audit says why (go-to-k/cd
   it.each(['AWS::NewService::NewThing', 'MyOrg::Net::Gateway', 'MyOrg::Net::Gateway::MODULE'])(
     'a type no audit knows may move any attribute, never its Ref: %s',
     (type) => {
-      expect(verdictOf(type, 'Endpoint')).toBe('after-update');
+      expect(verdictOf(type, 'Endpoint')).toBe('unmeasured');
       expect(verdictOf(type, REF_READ)).toBe('unchanged');
     }
   );
 
   it('a type name that is an Object.prototype key is no table hit', () => {
-    expect(verdictOf('constructor', 'Endpoint')).toBe('after-update');
+    expect(verdictOf('constructor', 'Endpoint')).toBe('unmeasured');
+  });
+
+  it('an attribute or a member newer than the audit may move', () => {
+    expect(verdictOf('AWS::EC2::NetworkInterface', 'BrandNewAttr')).toBe('unmeasured');
+    expect(verdictOf('AWS::SQS::Queue', 'BrandNewAttr')).toBe('unmeasured');
+    expect(
+      verdictOf('AWS::ServiceCatalog::CloudFormationProvisionedProduct', 'Outputs.FunctionArn')
+    ).not.toBe('unchanged');
   });
 
   const cases = Object.entries(UNMEASURED_IN_PLACE_ATTRS).map(
@@ -132,8 +145,17 @@ describe('an attribute counts as fixed only where the audit says why (go-to-k/cd
       const changes = await new DiffCalculator().calculateDiff(state, template, resolve);
       expect(changes.get('Reader')).toMatchObject({
         changeType: 'UPDATE',
-        propertyChanges: [{ path: 'Value', inPlacePropagated: true, requiresReplacement: false }],
+        propertyChanges: [
+          {
+            path: 'Value',
+            inPlacePropagated: true,
+            requiresReplacement: false,
+            unmeasuredMove: 'row',
+          },
+        ],
       });
+      // The export guard judges the plan main would have made.
+      expect(withoutUnmeasuredMoves(changes).get('Reader')?.changeType).toBe('NO_CHANGE');
       expect(readsInPlaceMovedValue(value, new Map([['Up', upstream(type)]]))).toBe(true);
       // `deferred`: judged by the value after the update, never refused at plan time.
       expect(
@@ -145,7 +167,7 @@ describe('an attribute counts as fixed only where the audit says why (go-to-k/cd
           resolve: () => Promise.resolve('recorded'),
           replaces: () => false,
         })
-      ).toMatchObject([{ exportName: 'S:Out', reason: 'deferred' }]);
+      ).toMatchObject([{ exportName: 'S:Out', reason: 'deferred', unmeasured: true }]);
     }
   );
 });
@@ -153,7 +175,7 @@ describe('an attribute counts as fixed only where the audit says why (go-to-k/cd
 describe('the reported stack (go-to-k/cdkd#9627)', () => {
   it('an edited product artifact plans its reader and the replacement of its association', async () => {
     const id = {
-      'Fn::Select': [0, { 'Fn::Split': [',', { 'Fn::GetAtt': ['Pr', 'ProvisioningArtifactIds'] }] }],
+      'Fn::Select': [0, { 'Fn::Split': ['|', { 'Fn::GetAtt': ['Pr', 'ProvisioningArtifactIds'] }] }],
     };
     const artifact = (Name: string) => ({
       Name: 'p',
@@ -206,5 +228,121 @@ describe('the reported stack (go-to-k/cdkd#9627)', () => {
     expect(changes.get('Aa')?.propertyChanges).toMatchObject([
       { path: 'ProvisioningArtifactId', inPlacePropagated: true, requiresReplacement: true },
     ]);
+    // Measured, so the export guard judges it too.
+    expect(withoutUnmeasuredMoves(changes)).toEqual(changes);
+  });
+
+  const PRODUCT = 'AWS::ServiceCatalog::CloudFormationProduct';
+  const a = (Name: string | undefined, url: string, Description?: string) => ({
+    ...(Name !== undefined && { Name }),
+    ...(Description !== undefined && { Description }),
+    Info: { LoadTemplateFromURL: url },
+  });
+  const flag = (value: unknown) => ({ ReplaceProvisioningArtifacts: value });
+  // [label, recorded, desired, ids move, names move], as measured with CloudFormation.
+  it.each([
+    ['the product description', { Description: 'a' }, { Description: 'b' }, false, false],
+    ['an artifact description', [a('v1', 'u', 'x')], [a('v1', 'u', 'y')], false, false],
+    ['an artifact name', [a('v1', 'u')], [a('v2', 'u')], true, true],
+    ['an artifact template', [a('v1', 'u')], [a('v1', 'w')], true, false],
+    ['an added artifact', [a('v1', 'u')], [a('v1', 'u'), a('v2', 'u')], true, true],
+    ['an unnamed artifact', [a(undefined, 'u')], [a(undefined, 'w')], true, true],
+    ['an unresolved list', [a('v1', 'u')], { Ref: 'P' }, true, true],
+    ['the flag set', flag(false), flag(true), true, true],
+    ['the flag cleared', flag(true), flag(false), false, false],
+    ['the flag removed', flag(true), {}, false, false],
+    [
+      'the product description while the flag is set',
+      { Description: 'a', ...flag(true) },
+      { Description: 'b', ...flag(true) },
+      true,
+      true,
+    ],
+    [
+      'the product description under a flag only the deploy knows',
+      { Description: 'a', ...flag(true) },
+      { Description: 'b', ...flag({ Ref: 'P' }) },
+      true,
+      true,
+    ],
+  ] as const)('%s', (_label, recorded, desired, ids, names) => {
+    const listed = (v: unknown): Record<string, unknown> =>
+      Array.isArray(v) || (v as object).hasOwnProperty('Ref')
+        ? { ProvisioningArtifactParameters: v }
+        : (v as Record<string, unknown>);
+    const [currentProperties, desiredProperties] = [listed(recorded), listed(desired)];
+    const change: ResourceChange = {
+      logicalId: 'Pr',
+      resourceType: PRODUCT,
+      changeType: 'UPDATE',
+      currentProperties,
+      desiredProperties,
+      propertyChanges: [
+        ...new Set([...Object.keys(currentProperties), ...Object.keys(desiredProperties)]),
+      ]
+        .filter(
+          (k) => JSON.stringify(currentProperties[k]) !== JSON.stringify(desiredProperties[k])
+        )
+        .map((path) => ({
+          path,
+          oldValue: currentProperties[path],
+          newValue: desiredProperties[path],
+          requiresReplacement: false,
+        })),
+    };
+    const moves = (attribute: string): boolean =>
+      readsInPlaceMovedValue({ 'Fn::GetAtt': ['Pr', attribute] }, new Map([['Pr', change]]));
+    expect([moves('ProvisioningArtifactIds'), moves('ProvisioningArtifactNames')]).toEqual([
+      ids,
+      names,
+    ]);
+  });
+
+  it.each([
+    ['by name, whatever the order', 'v1|v2', 'pa-old1|pa-keep2', 'v2|v1', 'pa-keep2|pa-new1'],
+    ['by the only one gone', 'v1|v2', 'pa-old1|pa-keep2', 'v2|v0', 'pa-keep2|pa-new1'],
+  ])('a rollback moves a reader of one artifact id: %s', (_label, n1, ids1, n2, ids2) => {
+    const record = (names: string, ids: string) => ({
+      physicalId: 'prod-1',
+      resourceType: PRODUCT,
+      properties: {},
+      attributes: { ProvisioningArtifactIds: ids, ProvisioningArtifactNames: names },
+    });
+    const moves = new Map();
+    noteRevisionMove(
+      moves,
+      {
+        logicalId: 'Pr',
+        changeType: 'UPDATE',
+        resourceType: PRODUCT,
+        previousState: record(n1, ids1),
+      } as never,
+      { Pr: record(n2, ids2) } as never
+    );
+    expect([...moves.get('Pr')]).toEqual([
+      [ids1, ids2],
+      ['pa-old1', 'pa-new1'],
+    ]);
+  });
+
+  it('a rollback pairs nothing when the names do not line up with the ids', () => {
+    const record = (names: string | undefined, ids: string) => ({
+      physicalId: 'prod-1',
+      resourceType: PRODUCT,
+      properties: {},
+      attributes: { ProvisioningArtifactIds: ids, ProvisioningArtifactNames: names },
+    });
+    const moves = new Map();
+    noteRevisionMove(
+      moves,
+      {
+        logicalId: 'Pr',
+        changeType: 'UPDATE',
+        resourceType: PRODUCT,
+        previousState: record(undefined, 'pa-a|pa-b'),
+      } as never,
+      { Pr: record('v1|v1', 'pa-c|pa-d') } as never
+    );
+    expect([...moves.get('Pr')]).toEqual([['pa-a|pa-b', 'pa-c|pa-d']]);
   });
 });

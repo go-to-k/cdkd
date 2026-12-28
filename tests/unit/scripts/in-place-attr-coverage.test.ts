@@ -893,7 +893,7 @@ describe('buildReport findings (#7001)', () => {
       registered: new Set(['AWS::S::Sdk']),
       classification,
       baseline,
-      specVersion: 'test', registryOnly: {}, outsideSnapshot: [],
+      specVersion: 'test', registryOnly: {}, readOnlyPaths: new Map(),
     }).findings;
 
   it('names an unclassified SDK pair and a stale classification key; a Family.* key covers members', () => {
@@ -927,7 +927,7 @@ describe('buildReport findings (#7001)', () => {
         registered: new Set(),
         classification: { 'AWS::C::Stamped': { CreatedAt: verdict } },
         baseline: {},
-        specVersion: 'test', registryOnly: {}, outsideSnapshot: [],
+        specVersion: 'test', registryOnly: {}, readOnlyPaths: new Map(),
       }).findings.unclassifiedCc;
     expect(classifyByRule(t, 'CreatedAt.Seconds')).toBe('parent-fixed');
     expect(run({ kind: 'any-update', reason: 'r' })).toEqual(['AWS::C::Stamped.CreatedAt.Seconds']);
