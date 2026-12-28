@@ -433,8 +433,8 @@ export const REVIEWED_NONE_PAIRS_8593: readonly (readonly [
   [
     'AWS::RDS::DBInstance',
     'AWS::RDS::DBCluster',
-    'AllocatedStorage / BackupRetentionPeriod / DeletionProtection / Domain / EnableCloudwatchLogsExports / EnableIAMDatabaseAuthentication / EngineVersion / Iops / MasterUserPassword / NetworkType / Port / PreferredBackupWindow / StorageType',
-    "Measured on an Aurora PostgreSQL member: ModifyDBInstance refuses each of these and leaves the cluster's description as it was; an instance of a Multi-AZ DB cluster can only be rebooted. The pair's other keys stay refused in KEPT_REFUSALS_8593.",
+    'AllocatedStorage / BackupRetentionPeriod / CopyTagsToSnapshot / DatabaseInsightsMode / DeletionProtection / Domain / EnableCloudwatchLogsExports / EnableIAMDatabaseAuthentication / EngineVersion / Iops / ManageMasterUserPassword / MasterUserAuthenticationType / MasterUserPassword / MasterUserSecret / NetworkType / PerformanceInsightsRetentionPeriod / Port / PreferredBackupWindow / PreferredMaintenanceWindow / StorageType',
+    "Measured on an Aurora PostgreSQL member: ModifyDBInstance refuses these, except CopyTagsToSnapshot, PerformanceInsightsRetentionPeriod and PreferredMaintenanceWindow, which it accepts for the instance alone; the cluster's description stays as it was after each; an instance of a Multi-AZ DB cluster can only be rebooted. The pair's other keys stay refused in KEPT_REFUSALS_8593.",
   ],
   [
     'AWS::RDS::DBInstance',

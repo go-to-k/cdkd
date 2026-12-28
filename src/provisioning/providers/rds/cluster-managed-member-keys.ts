@@ -8,11 +8,13 @@ import type { UpdateContext } from '../../../types/resource.js';
 const CLUSTER_MANAGED_MEMBER_KEYS = [
   'AllocatedStorage',
   'BackupRetentionPeriod',
+  'DatabaseInsightsMode',
   'DeletionProtection',
   'EnableCloudwatchLogsExports',
   'EnableIAMDatabaseAuthentication',
   'EngineVersion',
   'Iops',
+  'MasterUserSecret',
   'NetworkType',
   'Port',
   'PreferredBackupWindow',

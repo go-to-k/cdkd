@@ -439,7 +439,7 @@ primary is not reported and `--revert` leaves the membership alone.
 An `AWS::RDS::DBInstance` that belongs to a DB cluster (`DBClusterIdentifier`)
 cannot change what the cluster manages: security groups, backup retention and
 window, deletion protection, IAM authentication, engine version, storage, port,
-network type and log exports. AWS still reports the cluster's value of several
+network type, log exports, Database Insights mode and the managed master secret. AWS still reports the cluster's value of several
 of them on the instance. Drift compares them on the instance only if the
 template sets them there, and reports a change on the cluster, where `--revert`
 restores it. What an instance has of its own, such as

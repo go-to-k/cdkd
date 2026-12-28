@@ -132,6 +132,7 @@ const row = (
 
 const ROWS: readonly Row[] = [
   row('BackupRetentionPeriod', 1, 5),
+  row('DatabaseInsightsMode', 'standard', 'advanced'),
   row('DeletionProtection', false, true, { repeated: false }),
   row('EnableIAMDatabaseAuthentication', false, true, { field: 'IAMDatabaseAuthenticationEnabled' }),
   row('EngineVersion', '16.11', '16.13'),
@@ -145,6 +146,7 @@ const ROWS: readonly Row[] = [
     recordedLive: sg('sg-1'),
     editedLive: sg('sg-2'),
   }),
+  row('MasterUserSecret', { KmsKeyId: 'k-1' }, { KmsKeyId: 'k-2' }),
   row('AllocatedStorage', 1, 2, { cluster: undefined }),
   row('Iops', 1000, 2000, { cluster: undefined }),
   row('EnableCloudwatchLogsExports', ['postgresql'], ['instance'], {
@@ -185,11 +187,15 @@ const REFUSED_INPUTS = [
   'BackupRetentionPeriod',
   'CloudwatchLogsExportConfiguration',
   'DBPortNumber',
+  'DatabaseInsightsMode',
   'DeletionProtection',
   'EnableIAMDatabaseAuthentication',
   'EngineVersion',
   'Iops',
+  'ManageMasterUserPassword',
+  'MasterUserAuthenticationType',
   'MasterUserPassword',
+  'MasterUserSecretKmsKeyId',
   'NetworkType',
   'PreferredBackupWindow',
   'StorageType',
