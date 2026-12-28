@@ -1,10 +1,9 @@
 /**
  * go-to-k/cdkd#7209: the root runs its descendants' queued cleanup passes up
- * to `--concurrency` at once. A pass starts only once every queued pass of
- * its descendants finished (a grandchild before its parent child), siblings
- * run side by side, and two passes of the same stack never overlap. With a
- * concurrency of 1 the queue runs one pass at a time in queue order, as
- * before.
+ * to `--concurrency` at once. A pass runs its descendants' passes itself
+ * (go-to-k/cdkd#9633), siblings run side by side, and two passes of the same
+ * stack never overlap. With a concurrency of 1 the queue runs one pass at a
+ * time.
  */
 
 import { describe, it, expect, vi } from 'vite-plus/test';
@@ -39,8 +38,14 @@ function harness() {
     queue.enqueue({
       stackName,
       ...(options.producer && { producer: true as const }),
-      run: () =>
-        new Promise<NestedCleanupOutcome>((resolve, reject) => {
+      // As a real pass whose own nodes use nothing of its nested stacks: theirs run first.
+      run: async ({ below, interrupted }) => {
+        await Promise.all((below?.rows ?? []).map((row) => below!.run(row)));
+        if (interrupted()) {
+          abandoned.push([stackName, 'interrupted']);
+          return { updatePartial: 0 };
+        }
+        return new Promise<NestedCleanupOutcome>((resolve, reject) => {
           events.push(`start ${stackName}`);
           running++;
           peak = Math.max(peak, running);
@@ -56,7 +61,8 @@ function harness() {
               reject(error);
             },
           });
-        }),
+        });
+      },
       abandon: (why) => abandoned.push([stackName, why]),
       fail: () => {
         if (options.failThrows !== undefined) throw options.failThrows;
@@ -75,15 +81,15 @@ function harness() {
     started: () => events.filter((e) => e.startsWith('start ')).map((e) => e.slice(6)),
     /** Lets every started pass reach its gate. */
     settle: async (): Promise<void> => {
-      for (let i = 0; i < 20; i++) await Promise.resolve();
+      for (let i = 0; i < 60; i++) await Promise.resolve();
     },
     open: async (stackName: string): Promise<void> => {
       gates.get(stackName)!.open();
-      for (let i = 0; i < 20; i++) await Promise.resolve();
+      for (let i = 0; i < 60; i++) await Promise.resolve();
     },
     fail: async (stackName: string, error: Error): Promise<void> => {
       gates.get(stackName)!.fail(error);
-      for (let i = 0; i < 20; i++) await Promise.resolve();
+      for (let i = 0; i < 60; i++) await Promise.resolve();
     },
   };
 }
@@ -120,7 +126,7 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
     await h.settle();
 
     // R~A waits for both grandchildren; its sibling R~B does not.
-    expect(h.started()).toEqual(['R~A~G1', 'R~A~G2', 'R~B']);
+    expect(h.started()).toEqual(['R~B', 'R~A~G1', 'R~A~G2']);
     await h.open('R~A~G1');
     expect(h.started()).not.toContain('R~A');
     await h.open('R~B');
@@ -212,7 +218,7 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
     expect(h.peak()).toBe(2);
   });
 
-  it('without a concurrency it runs one pass at a time, in queue order', async () => {
+  it('without a concurrency it runs one pass at a time', async () => {
     const h = harness();
     h.add('R~A~G');
     h.add('R~B');
@@ -221,10 +227,10 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
     const done = h.queue.runAll({ interrupted: () => false }, h.logger);
     await h.settle();
 
-    expect(h.started()).toEqual(['R~A~G']);
-    await h.open('R~A~G');
-    expect(h.started()).toEqual(['R~A~G', 'R~B']);
+    expect(h.started()).toEqual(['R~B']);
     await h.open('R~B');
+    expect(h.started()).toEqual(['R~B', 'R~A~G']);
+    await h.open('R~A~G');
     await h.open('R~A');
     await done;
     expect(h.peak()).toBe(1);
@@ -243,7 +249,7 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
     await h.open('R~A');
     const outcome = await done;
 
-    expect(h.started()).toEqual(['R~A~G', 'R~B', 'R~A']);
+    expect(h.started()).toEqual(['R~B', 'R~A~G', 'R~A']);
     expect(h.logger.warn).toHaveBeenCalledTimes(1);
     expect(String(h.logger.warn.mock.calls[0]![0])).toContain(
       'The cleanup of nested stack R~A~G failed: boom'
@@ -267,7 +273,7 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
 
     const done = h.queue.runAll({ interrupted: () => interrupted }, h.logger, 2);
     await h.settle();
-    expect(h.started()).toEqual(['R~A~G', 'R~B']);
+    expect(h.started()).toEqual(['R~B', 'R~A~G']);
 
     interrupted = true;
     await h.open('R~A~G');
@@ -275,8 +281,8 @@ describe('the root runs queued cleanup passes concurrently, children first (go-t
     await h.open('R~B');
     await done;
 
-    expect(h.started()).toEqual(['R~A~G', 'R~B']);
-    expect(h.abandoned).toEqual([
+    expect(h.started()).toEqual(['R~B', 'R~A~G']);
+    expect([...h.abandoned].sort()).toEqual([
       ['R~A', 'interrupted'],
       ['R~C', 'interrupted'],
     ]);
