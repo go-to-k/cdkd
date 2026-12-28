@@ -33,10 +33,13 @@ export AWS_MAX_ATTEMPTS=10
 # under test, so every cdkd run drops them with `env -u`.
 
 STACK="CdkdThrottleWideDagExample"
+RECORDS_STACK="CdkdThrottleWideRecordsExample"
 REGION="${AWS_REGION:-us-east-1}"
 CONCURRENCY="${CDKD_CONCURRENCY:-40}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
+RECORDS_STATE_KEY="cdkd/${RECORDS_STACK}/${REGION}/state.json"
+RECORDS_LOCK_KEY="cdkd/${RECORDS_STACK}/${REGION}/lock.json"
 
 # Resource counts must match lib/throttle-wide-dag-stack.ts.
 PARAM_COUNT=80
@@ -45,7 +48,9 @@ ROLE_COUNT=10
 TOPIC_COUNT=10
 ALARM_COUNT=300
 RECORD_COUNT=300
-TOTAL=$((PARAM_COUNT + ROLE_COUNT + TOPIC_COUNT + ALARM_COUNT + RECORD_COUNT + 1))
+WIDE_TOTAL=$((PARAM_COUNT + ROLE_COUNT + TOPIC_COUNT + ALARM_COUNT))
+RECORDS_TOTAL=$((RECORD_COUNT + 1))
+TOTAL=$((WIDE_TOTAL + RECORDS_TOTAL))
 
 ROLE_PREFIX="${STACK}-role-"
 TOPIC_PREFIX="${STACK}-topic-"
@@ -97,7 +102,7 @@ cleanup() {
   echo "==> Cleanup: dropping any leftover state + AWS resources"
   set +eu
   if [ -x "${LOCAL_DIST}" ]; then
-    env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
+    env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" state destroy "${STACK}" "${RECORDS_STACK}" --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes >/dev/null 2>&1
   fi
   for i in $(seq 0 $((ROLE_COUNT - 1))); do
     aws iam delete-role --role-name "${ROLE_PREFIX}${i}" --region "${REGION}" >/dev/null 2>&1 || true
@@ -128,8 +133,9 @@ cleanup() {
     aws route53 delete-hosted-zone --id "${ZONE}" >/dev/null 2>&1
   done
   if [ -n "${STATE_BUCKET:-}" ]; then
-    aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
-    aws s3 rm "s3://${STATE_BUCKET}/${LOCK_KEY}" >/dev/null 2>&1 || true
+    for KEY in "${STATE_KEY}" "${LOCK_KEY}" "${RECORDS_STATE_KEY}" "${RECORDS_LOCK_KEY}"; do
+      aws s3 rm "s3://${STATE_BUCKET}/${KEY}" >/dev/null 2>&1 || true
+    done
   fi
   rm -f "${DEPLOY_LOG}" "${DESTROY_LOG}" 2>/dev/null || true
   set -eu
@@ -159,7 +165,7 @@ cleanup
 
 echo "==> Phase 1: deploy ${TOTAL} resources with --concurrency ${CONCURRENCY}"
 set +e
-env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" deploy "${STACK}" \
+env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" deploy "${STACK}" "${RECORDS_STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --concurrency "${CONCURRENCY}" \
@@ -192,17 +198,21 @@ if [ "${DEPLOY_RC}" -ne 0 ]; then
 fi
 echo "    OK: deploy exited 0 (any throttle in the burst was retried, not fatal)"
 
-STATE=$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - 2>/dev/null)
-if [ -z "${STATE}" ]; then
-  echo "FAIL: no state file at s3://${STATE_BUCKET}/${STATE_KEY} after deploy" >&2
-  exit 1
-fi
-
-STATE_RESOURCE_COUNT=$(echo "${STATE}" | jq '.resources | length')
-if [ "${STATE_RESOURCE_COUNT}" -ne "${TOTAL}" ]; then
-  echo "FAIL: cdkd state records ${STATE_RESOURCE_COUNT} resources, expected ${TOTAL}" >&2
-  exit 1
-fi
+assert_state_count() { # usage: assert_state_count <state key> <expected resources>
+  local state count
+  state=$(aws s3 cp "s3://${STATE_BUCKET}/$1" - 2>/dev/null) || state=""
+  if [ -z "${state}" ]; then
+    echo "FAIL: no state file at s3://${STATE_BUCKET}/$1 after deploy" >&2
+    exit 1
+  fi
+  count=$(jq '.resources | length' <<<"${state}")
+  if [ "${count}" -ne "$2" ]; then
+    echo "FAIL: $1 records ${count} resources, expected $2" >&2
+    exit 1
+  fi
+}
+assert_state_count "${STATE_KEY}" "${WIDE_TOTAL}"
+assert_state_count "${RECORDS_STATE_KEY}" "${RECORDS_TOTAL}"
 echo "    OK: cdkd state records all ${TOTAL} resources"
 
 # Use get-parameter: DescribeParameters has a very low throttle limit and fails right after the
@@ -280,7 +290,7 @@ echo "    OK: all ${RECORD_COUNT} record sets reached AWS"
 # `cdkd destroy` does not accept --concurrency.
 echo "==> Phase 2: destroy ${TOTAL} resources"
 set +e
-env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" destroy "${STACK}" \
+env -u AWS_RETRY_MODE -u AWS_MAX_ATTEMPTS node "${LOCAL_DIST}" destroy "${STACK}" "${RECORDS_STACK}" \
   --state-bucket "${STATE_BUCKET}" \
   --region "${REGION}" \
   --verbose \
@@ -358,8 +368,10 @@ if [ -n "${ZONE_LEFT}" ]; then
 fi
 echo "    OK: 0 hosted zone orphans"
 
-assert_gone "state file s3://${STATE_BUCKET}/${STATE_KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"
-echo "    OK: state file is gone"
+for KEY in "${STATE_KEY}" "${RECORDS_STATE_KEY}"; do
+  assert_gone "state file s3://${STATE_BUCKET}/${KEY} still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" --key "${KEY}"
+done
+echo "    OK: both state files are gone"
 
 echo ""
 echo "==> throttle-wide-dag test passed: ${TOTAL} resources deployed under --concurrency ${CONCURRENCY} (throttles retried, not fatal), DAG chain ordered, clean destroy with 0 orphans"

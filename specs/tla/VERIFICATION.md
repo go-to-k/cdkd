@@ -25,6 +25,7 @@ not a property-based test.)
 | `replacement-holder/` | `tests/unit/deployment/replacement-holder-8236-pbt.test.ts` | (in the test) | — | — |
 | `generated-name-order/` | `tests/unit/deployment/generated-name-order-9017-pbt.test.ts` | (in the test) | — | — |
 | `destroy-holdback/` | `tests/unit/cli/destroy-holdback-pbt.test.ts` | (in the test) | — | — |
+| `throttled-destroy/` | `tests/unit/cli/destroy-throttled-deletes-9576.test.ts` | (in the test) | — | — |
 | `destroy-consumer-recheck/` | `tests/unit/cli/destroy-consumer-recheck-9169.test.ts` (exhaustive) | (in the test) | — | — |
 | `recorded-cycle/` | `tests/unit/analyzer/recorded-dependency-cycles-9519.test.ts` (generated) | (in the test) | — | — |
 | `create-slot/` | `tests/unit/provisioning/create-slot-9005-pbt.test.ts` | (in the test) | — | — |

@@ -15,7 +15,6 @@ export class ThrottleWideDagStack extends cdk.Stack {
     const ROLE_COUNT = 10;
     const TOPIC_COUNT = 10;
     const ALARM_COUNT = 300;
-    const RECORD_COUNT = 300;
 
     const chain: ssm.CfnParameter[] = [];
     for (let i = 0; i < CHAIN_DEPTH; i++) {
@@ -76,6 +75,15 @@ export class ThrottleWideDagStack extends cdk.Stack {
         treatMissingData: 'notBreaching',
       });
     }
+  }
+}
+
+/** Its own stack: CDK refuses a stack of more than 500 resources. */
+export class ThrottleWideRecordsStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+
+    const RECORD_COUNT = 300;
 
     const zone = new route53.PublicHostedZone(this, 'WideZone', {
       zoneName: 'cdkd-throttle-wide-dag.integ-cdkd.net',

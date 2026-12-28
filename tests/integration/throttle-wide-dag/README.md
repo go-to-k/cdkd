@@ -23,7 +23,10 @@ resource is a control-plane-only create.
 
 ## Fixture
 
-`CdkdThrottleWideDagExample` (`lib/throttle-wide-dag-stack.ts`) — ~700 resources:
+Two stacks in `lib/throttle-wide-dag-stack.ts`, deployed and destroyed by one
+command each (CDK refuses more than 500 resources in one stack):
+`CdkdThrottleWideDagExample` with 400 resources, and
+`CdkdThrottleWideRecordsExample` with the hosted zone and its 300 record sets.
 
 | Type | Count | Role |
 | --- | --- | --- |
@@ -60,7 +63,7 @@ maximise throttle pressure).
      classifier did NOT retry it -> a **real finding**; the throttle error is
      printed.
 3. Asserts all resources reached AWS:
-   - cdkd state records exactly 701 resources.
+   - cdkd state records exactly 400 + 301 resources.
    - 80 SSM parameters under `/CdkdThrottleWideDagExample/` (paginated count).
    - The deepest chain parameter (`/.../chain/9`) holds a `child-of-...`
      `Fn::Sub` value -> the executor serialized the chain in DAG order.
@@ -69,7 +72,7 @@ maximise throttle pressure).
    (the destroy path must absorb ~700 deletes without throttle-failing).
 5. Asserts **0 orphans**: 0 SSM parameters / 0 IAM roles / 0 SNS topics /
    0 CloudWatch alarms / 0 hosted zones remain,
-   and the cdkd state file is gone.
+   and both cdkd state files are gone.
 
 `verify.sh` is BSD-portable (no `grep -P`, no `date -d`), captures the real
 deploy/destroy exit codes, and ends with an explicit PASS line.
