@@ -30,6 +30,7 @@ export async function importImpl(
     physicalId: input.knownPhysicalId,
     properties: input.properties,
     fields: await getPrimaryIdentifierFields(input.resourceType),
+    fromCloudFormation: input.knownPhysicalIdFromCloudFormation,
   });
 
   try {

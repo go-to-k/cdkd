@@ -25,10 +25,12 @@ cd "$(dirname "$0")"
 . ../s3-versions.sh
 PROD="CdkdDriftCrossStackWritersProd"
 CONS="CdkdDriftCrossStackWritersCons"
+QUEUE="CdkdDriftCrossStackWritersQueue"
 REGION="${AWS_REGION:-us-east-1}"
 LOCAL_DIST="${PWD}/../../../dist/cli.js"
 PROD_PREFIX="$(s3_stack_prefix "${PROD}" "${REGION}")"
 CONS_PREFIX="$(s3_stack_prefix "${CONS}" "${REGION}")"
+QUEUE_PREFIX="$(s3_stack_prefix "${QUEUE}" "${REGION}")"
 ROGUE_POLICY="cdkd-integ-8605-rogue"
 RULE_SECRET=""
 RULE_CIDR=""
@@ -42,9 +44,9 @@ cleanup() {
       if [ -n "${ROLE:-}" ]; then
         aws iam delete-role-policy --role-name "${ROLE}" --policy-name "${ROGUE_POLICY}" >/dev/null 2>&1
       fi
-      CDKD_TEST_UPDATE=prod,cons,secret,prod2 node "${LOCAL_DIST}" destroy "${CONS}" "${PROD}" \
+      CDKD_TEST_UPDATE=prod,cons,secret,prod2 node "${LOCAL_DIST}" destroy "${CONS}" "${PROD}" "${QUEUE}" \
         --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --force
-      for s in "${CONS}" "${PROD}"; do
+      for s in "${CONS}" "${PROD}" "${QUEUE}"; do
         node "${LOCAL_DIST}" state destroy "${s}" \
           --state-bucket "${STATE_BUCKET:-}" --region "${REGION}" --yes
         s3_purge_prefix_versions "${STATE_BUCKET}" "$(s3_stack_prefix "${s}" "${REGION}")" noncurrent || true
@@ -157,6 +159,26 @@ inline_policies | tr , '\n' | grep -qxF "${CONS_POLICY}" || { echo "FAIL: the co
 attached_names | grep -qF "${CONS_MANAGED}" || { echo "FAIL: the consumer's managed policy is not attached" >&2; exit 1; }
 expect_drift "${PROD}" "|0" "producer clean right after the consumer's first deploy"
 
+echo "==> The consumer's custom resource set two queue attributes; --revert of the queue's stack keeps them (#9522, #9523)"
+QURL=$(physical_id "${QUEUE}" SharedQueue/Resource)
+queue_attrs() {
+  aws sqs get-queue-attributes --region "${REGION}" --queue-url "${QURL}" --attribute-names All --output json \
+    | jq -r '.Attributes | [.VisibilityTimeout, .ReceiveMessageWaitTimeSeconds, (.RedriveAllowPolicy // "none")] | join("|")'
+}
+WRITTEN='10|{"redrivePermission":"denyAll"}'
+[ "$(queue_attrs)" = "30|${WRITTEN}" ] || { echo "FAIL: the custom resource did not set the queue attributes: $(queue_attrs)" >&2; exit 1; }
+aws sqs set-queue-attributes --region "${REGION}" --queue-url "${QURL}" --attributes VisibilityTimeout=45
+[ "$(queue_attrs)" = "45|${WRITTEN}" ] || { echo "FAIL: the out-of-band change did not land: $(queue_attrs)" >&2; exit 1; }
+REVERT_RC=0
+REVERT_OUT=$(cdkd drift "${QUEUE}" --revert --yes 2>&1) || REVERT_RC=$?
+printf '%s\n' "${REVERT_OUT}"
+[ "${REVERT_RC}" = 2 ] || { echo "FAIL: drift --revert of the queue exited ${REVERT_RC}, expected 2 (refused)" >&2; exit 1; }
+grep -qF 'may manage ReceiveMessageWaitTimeSeconds, RedriveAllowPolicy, which' <<<"${REVERT_OUT}" ||
+  { echo "FAIL: the refusal does not name both attributes the custom resource wrote" >&2; exit 1; }
+[ "$(queue_attrs)" = "45|${WRITTEN}" ] ||
+  { echo "FAIL: after the refused --revert the queue holds $(queue_attrs), expected 45|${WRITTEN}" >&2; exit 1; }
+echo "    OK: --revert refused the queue and left both attributes the consumer's custom resource wrote"
+
 echo "==> Re-deploy the producer (its baselines now hold the consumer's members), then change the consumer"
 CDKD_TEST_UPDATE=prod cdkd deploy "${PROD}" --yes
 expect_drift "${PROD}" "|0" "producer clean after its baselines absorbed the consumer's members"
@@ -214,11 +236,12 @@ assert_versions_hold_no_value "the producer's state and journals before the dest
 assert_versions_hold_no_value "the consumer's state and journals before the destroy" "${CONS_PREFIX}"
 
 echo "==> Destroy both stacks and verify the role, group and state are gone"
-CDKD_TEST_UPDATE=prod,cons,secret,prod2 cdkd destroy "${CONS}" "${PROD}" --force
+CDKD_TEST_UPDATE=prod,cons,secret,prod2 cdkd destroy "${CONS}" "${PROD}" "${QUEUE}" --force
+assert_gone "queue ${QURL} still exists" aws sqs get-queue-attributes --region "${REGION}" --queue-url "${QURL}"
 assert_gone "role ${ROLE} still exists" aws iam get-role --role-name "${ROLE}"
 assert_gone "group ${SG} still exists" aws ec2 describe-security-groups --region "${REGION}" --group-ids "${SG}"
 assert_gone "VPC ${VPC} still exists" aws ec2 describe-vpcs --region "${REGION}" --vpc-ids "${VPC}"
-for s in "${CONS}" "${PROD}"; do
+for s in "${CONS}" "${PROD}" "${QUEUE}"; do
   assert_gone "state of ${s} still exists" aws s3api head-object --bucket "${STATE_BUCKET}" --key "cdkd/${s}/${REGION}/state.json"
 done
 assert_versions_hold_no_value "the producer's state and journals after the destroy" "${PROD_PREFIX}"
@@ -228,6 +251,8 @@ CLEANED_UP=1
 trap - EXIT INT TERM
 s3_purge_prefix_versions "${STATE_BUCKET}" "${PROD_PREFIX}" all || true
 s3_purge_prefix_versions "${STATE_BUCKET}" "${CONS_PREFIX}" all || true
+s3_purge_prefix_versions "${STATE_BUCKET}" "${QUEUE_PREFIX}" all || true
 s3_assert_versions_swept "${STATE_BUCKET}" "${PROD_PREFIX}" "producer state teardown"
 s3_assert_versions_swept "${STATE_BUCKET}" "${CONS_PREFIX}" "consumer state teardown"
-echo "[verify] PASS: another stack's IAM policy, managed policy attachment and security-group rules were neither reported nor removed by the producer's drift --revert, and its secret rule address was not stored by the producer's deploy (#8941), clean destroy (#8605)"
+s3_assert_versions_swept "${STATE_BUCKET}" "${QUEUE_PREFIX}" "queue state teardown"
+echo "[verify] PASS: another stack's IAM policy, managed policy attachment and security-group rules were neither reported nor removed by the producer's drift --revert, and its secret rule address was not stored by the producer's deploy (#8941), a queue attribute another stack's custom resource set was not reverted (#9522, #9523), clean destroy (#8605)"

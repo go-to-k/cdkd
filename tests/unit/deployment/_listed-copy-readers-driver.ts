@@ -200,6 +200,14 @@ export interface Scenario {
   nestedChildStack?: string;
   /** With the `loaded` source: L's listed copy depends on A too. */
   listedReadsA?: boolean;
+  /** T's in-place revert fails for good: AWS refuses its update (`invalid`: as an invalid request). */
+  targetRevertFails?: boolean | 'invalid';
+  /** T's in-place revert (the `restored` skip, or `olderTargetUpdate`) restores a record reading nothing. */
+  targetOldReadsNothing?: boolean;
+  /** A's first re-create collides on its name (a create-first reversal's delete-new-first catch). */
+  recreateCollides?: boolean;
+  /** With `renamed`: no other revert names A, so its re-create and new-copy delete run as one step. */
+  renamedOneStep?: boolean;
 }
 
 /**
@@ -337,7 +345,7 @@ export async function runScenario(sc: Scenario) {
     };
     live.add('a-new');
     if (how !== 'delete-first') live.add('a-old');
-    if (how === 'renamed') {
+    if (how === 'renamed' && sc.renamedOneStep !== true) {
       // A revert naming A keeps its re-create apart from its new copy's delete.
       ops.unshift({
         logicalId: 'RA',
@@ -480,6 +488,9 @@ export async function runScenario(sc: Scenario) {
   if (sc.targetSkip !== undefined) {
     const at = ops.findIndex((op) => op.logicalId === 'T');
     ops[at] = skippedTarget(sc.targetSkip);
+    if (sc.targetOldReadsNothing === true && ops[at]!.previousState !== undefined) {
+      ops[at] = { ...ops[at]!, previousState: { ...ops[at]!.previousState!, dependencies: [] } };
+    }
     if (sc.targetSkip === 'unaddressable') state['T'] = { ...state['T']!, physicalId: '' };
     if (sc.targetSkip === 'gone') delete state['T'];
     if (sc.targetSkip === 'lost-copy') {
@@ -511,8 +522,22 @@ export async function runScenario(sc: Scenario) {
     'S'
   );
   const deleted: string[] = [];
+  let collide = sc.recreateCollides === true;
   const provider = {
     create: vi.fn(async (logicalId: string) => {
+      if (collide && logicalId === 'A') {
+        collide = false;
+        throw new ProvisioningError(
+          'Failed to create A: Topic already exists',
+          TYPE,
+          'A',
+          undefined,
+          Object.assign(new Error('Topic already exists'), {
+            name: 'ResourceAlreadyExistsException',
+            $metadata: { httpStatusCode: 400 },
+          })
+        );
+      }
       const id = recreated(`${logicalId.toLowerCase()}-old`);
       live.add(id);
       return { physicalId: id, attributes: {} };
@@ -528,6 +553,22 @@ export async function runScenario(sc: Scenario) {
       live.delete(physicalId);
     }),
     update: vi.fn(async (logicalId: string, physicalId: string) => {
+      if (sc.targetRevertFails === 'invalid' && logicalId === 'T') {
+        throw new ProvisioningError(
+          'Failed to update T',
+          TYPE,
+          'T',
+          physicalId,
+          Object.assign(new Error('Invalid request: the update failed'), {
+            name: 'InvalidRequestException',
+          })
+        );
+      }
+      if (sc.targetRevertFails === true && logicalId === 'T') {
+        throw markNonRetryable(
+          new ProvisioningError('ValidationError: the update failed', TYPE, 'T', physicalId)
+        );
+      }
       if (sc.targetSkip === 'lost-copy' && logicalId === 'T') {
         throw new ProvisioningError(
           'Failed to update T',
@@ -602,7 +643,10 @@ export async function runScenario(sc: Scenario) {
         resourceType: TYPE,
         provisionedBy: 'sdk',
         physicalId: T_NEW,
-        previousState: { ...rec(T_NEW, ['A']), properties: { DisplayName: 't-older' } },
+        previousState: {
+          ...rec(T_NEW, sc.targetOldReadsNothing === true ? [] : ['A']),
+          properties: { DisplayName: 't-older' },
+        },
       });
     }
     if (sc.olderTargetSame !== undefined) {

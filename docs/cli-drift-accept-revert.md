@@ -363,15 +363,16 @@ Changing only an unrelated cluster setting can still be reverted.
 A custom resource can write any property of a resource it depends on, such as
 an `AwsCustomResource` that turns on a bucket's website or tags a queue. While
 a custom resource of the stack depends on a resource, a drifted property of it
-that your template does not declare and that cdkd recorded unset or empty is
-not reverted either: the custom resource may own the value. Drift still
-reports it. For the ingress rules of a security group that declares none, the
+that your template does not declare is not reverted either when cdkd recorded
+it unset or empty, or when the custom resource's own properties name it (an
+`AwsCustomResource` call that sets the property): the custom resource may own
+the value. Drift still reports it. For the ingress rules of a security group that declares none, the
 same holds for a custom resource of any readable stack that names the group by
 id or name or holds a secret reference, and for a rule cdkd recorded. The same holds for a custom resource of another stack in the same
 state bucket and region whose properties contain the resource's physical id
-or an ARN it recorded,
-when drift read that stack (see
-[writers in other stacks](cli-drift.md#writers-in-other-stacks)). CDK's helper custom resources that write no property of the
+or an ARN it recorded; `--revert` reads the other stacks of the region for
+this check, and while one of them cannot be read it leaves such a property
+that cdkd recorded unset or empty. CDK's helper custom resources that write no property of the
 resource (`autoDeleteObjects`, `autoDeleteImages`, `BucketDeployment`,
 `logRetention`, bucket notifications) do not count.
 

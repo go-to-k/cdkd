@@ -58,6 +58,23 @@ function namesValue(value: unknown, needle: string, foldCase = false): boolean {
   return false;
 }
 
+/** An SDK call spells a parameter in either case, so the key matches as a word, ignoring case. */
+function namesKey(value: unknown, key: string): boolean {
+  const word = new RegExp(
+    `(?<![A-Za-z0-9])${key.replace(/[^A-Za-z0-9]/g, '\\$&')}(?![A-Za-z0-9])`,
+    'i'
+  );
+  const walk = (v: unknown): boolean => {
+    if (typeof v === 'string') return word.test(v);
+    if (Array.isArray(v)) return v.some(walk);
+    if (typeof v === 'object' && v !== null) {
+      return Object.entries(v).some(([k, inner]) => word.test(k) || walk(inner));
+    }
+    return false;
+  };
+  return walk(value);
+}
+
 /** Whether a value, or one inside its JSON text, is `name`. */
 function holdsName(value: unknown, name: string): boolean {
   if (typeof value === 'string') {
@@ -224,12 +241,12 @@ export function customWriterRevertRefusal(
     (record.resourceType === SG_TYPE && key === SG_LIST_KEY.ingress) ||
     (record.resourceType === 'AWS::Events::EventBus' && key === BUS_POLICY_KEY) ||
     (record.resourceType === ANALYZER_TYPE && key === ARCHIVE_RULES_KEY);
-  const keys = [...new Set(outcome.changes.map((c) => c.path.split('.', 1)[0]!))].filter(
-    (key) =>
-      !hasOwnKey(declared, key) &&
-      (!hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)) || isByMember(key))
+  const undeclared = [...new Set(outcome.changes.map((c) => c.path.split('.', 1)[0]!))].filter(
+    (key) => !hasOwnKey(declared, key)
   );
-  if (keys.length === 0) return undefined;
+  if (undeclared.length === 0) return undefined;
+  const recordedUnset = (key: string): boolean =>
+    !hasOwnKey(baseline, key) || isCapturedEmpty(ownValue(baseline, key)) || isByMember(key);
   const ids = recordIds(record);
   // A group of the default VPC is addressed by its name too.
   const groupName = ownValue(baseline, 'GroupName');
@@ -240,35 +257,61 @@ export function customWriterRevertRefusal(
   const isWriterType = (type: string): boolean =>
     (type.startsWith('Custom::') || type === 'AWS::CloudFormation::CustomResource') &&
     !NON_WRITING_CUSTOM_RESOURCES.has(type);
-  const writer = Object.values(resources).find(
+  const byMember = undeclared.some(isByMember);
+  const ownWriters = Object.values(resources).filter(
     (r) =>
       isWriterType(r.resourceType) &&
       ((Array.isArray(r.dependencies) && r.dependencies.includes(outcome.logicalId)) ||
-        (keys.some(isByMember) && mayNameIt(r.properties)))
+        (byMember && mayNameIt(r.properties)))
   );
-  const crossWriter =
-    writer === undefined
-      ? Object.values(report.crossStackWriters?.siblings ?? {}).find(
-          (r) =>
-            isWriterType(r.resourceType) &&
-            (keys.some(isByMember)
-              ? mayNameIt(r.properties)
-              : holdsRedaction(r.properties) ||
-                namesRecord(r.properties, ids, record?.resourceType))
-        )
-      : undefined;
-  if (writer === undefined && crossWriter === undefined) return undefined;
-  if (writer === undefined) {
+  const crossWriters = Object.values({
+    ...report.crossStackWriters?.siblings,
+    ...report.crossStackWriters?.customResourceWriters,
+  }).filter(
+    (r) =>
+      isWriterType(r.resourceType) &&
+      (byMember
+        ? mayNameIt(r.properties)
+        : holdsRedaction(r.properties) || namesRecord(r.properties, ids, record?.resourceType))
+  );
+  // A key recorded at an AWS default is the custom resource's only when its call names the key.
+  const ownerOf = (
+    writers: readonly WriterRecordLike[],
+    key: string
+  ): WriterRecordLike | undefined =>
+    recordedUnset(key) ? writers[0] : writers.find((r) => namesKey(r.properties, key));
+  const ownKeys = undeclared.filter((key) => ownerOf(ownWriters, key) !== undefined);
+  const crossKeys = undeclared.filter((key) => ownerOf(crossWriters, key) !== undefined);
+  const crossOnly = crossKeys.filter((key) => !ownKeys.includes(key)).sort();
+  const unreadable = report.crossStackWriters?.customResourceWritersUnreadable ?? [];
+  if (ownKeys.length + crossOnly.length === 0) {
+    if (unreadable.length === 0 || !undeclared.some(recordedUnset)) return undefined;
     return (
-      `custom resource ${crossWriter!.resourceType} in another stack names this resource and may manage ` +
-      `${keys.sort().join(', ')}, which the template does not declare. ` +
-      'Check ownership and reconcile the live value manually, or use --accept to keep it.'
+      `the state of ${unreadable.length} other stack(s) could not be read, and a custom resource ` +
+      `there may manage ${undeclared.filter(recordedUnset).sort().join(', ')}, which the template ` +
+      'does not declare. Re-run when every stack can be read (any cdkd write to a legacy record ' +
+      'with no region migrates it), or use --accept to keep the live value.'
     );
   }
-  const link = keys.some(isByMember) ? 'depends on or names' : 'depends on';
+  const typesOf = (writers: readonly WriterRecordLike[], owned: readonly string[]): string =>
+    [...new Set(owned.map((key) => ownerOf(writers, key)!.resourceType))].sort().join(', ');
+  const link = ownKeys.some(isByMember) ? 'depends on or names' : 'depends on';
+  const parts = [
+    ...(ownKeys.length > 0
+      ? [
+          `custom resource ${typesOf(ownWriters, ownKeys)} in this stack ${link} this resource ` +
+            `and may manage ${[...ownKeys].sort().join(', ')}`,
+        ]
+      : []),
+    ...(crossOnly.length > 0
+      ? [
+          `custom resource ${typesOf(crossWriters, crossOnly)} in another stack names this ` +
+            `resource and may manage ${crossOnly.join(', ')}`,
+        ]
+      : []),
+  ];
   return (
-    `custom resource ${writer.resourceType} in this stack ${link} this resource and may manage ` +
-    `${keys.sort().join(', ')}, which the template does not declare. ` +
+    `${parts.join('; ')}, which the template does not declare. ` +
     'Check ownership and reconcile the live value manually, or use --accept to keep it.'
   );
 }
