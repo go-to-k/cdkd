@@ -156,6 +156,21 @@ describe('a Number parameter in an environment variable beside NoEcho ones', () 
     expect([...lines, JSON.stringify(saved)].filter((text) => text?.includes('123456'))).toEqual([]);
   });
 
+  it.each([4711, '4711'])('hides the attribute that echoes a NoEcho number as %j', async (echo) => {
+    create.mockResolvedValue({ physicalId: '/app/p', attributes: { Value: echo } });
+    await deploy({
+      Parameters: { Pin: { Type: 'Number', NoEcho: true, Default: 4711 } },
+      Resources: {
+        Param: {
+          Type: 'AWS::SSM::Parameter',
+          Properties: { Name: '/app/p', Type: 'String', Value: { Ref: 'Pin' } },
+        },
+      },
+    } as unknown as CloudFormationTemplate);
+    expect((create.mock.calls[0]![2] as Bag)['Value']).toBe('4711');
+    expect(JSON.stringify(saved)).not.toContain('4711');
+  });
+
   it('plans nothing over a record an older cdkd wrote with the literals as numbers and booleans', async () => {
     await deploy(templateOf('123456'));
     const recorded = variables(saved!.resources['Fn']!.properties);

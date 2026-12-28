@@ -742,7 +742,8 @@ export async function noEchoAttributeOverridesFor(
       const matches =
         (typeof value === 'string' &&
           fresh.some((needle) => value === needle || value.includes(needle))) ||
-        (value !== undefined && positioned.has(keyOrderFreeJson(value)));
+        (value !== undefined && positioned.has(keyOrderFreeJson(value))) ||
+        (typeof value === 'number' && positioned.has(keyOrderFreeJson(String(value))));
       if (matches) served[attribute] = value;
     }
     if (Object.keys(served).length > 0) overrides.set(logicalId, served);

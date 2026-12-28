@@ -377,6 +377,14 @@ export function valueAtCoordinate(bag: unknown, coordinate: NoEchoCoordinate): u
   return readAt(bag, coordinate).value;
 }
 
+/** One value, or one scalar's text: a property is sent as `"42"` where an attribute returns `42`. */
+export function spellsSameValue(property: unknown, attribute: unknown): boolean {
+  const isScalar = (value: unknown): boolean =>
+    typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
+  if (isScalar(property) && isScalar(attribute)) return String(property) === String(attribute);
+  return JSON.stringify(property) === JSON.stringify(attribute);
+}
+
 export function isWhollyMask(value: unknown): boolean {
   if (value === SECRET_MASK) return true;
   if (Array.isArray(value)) return value.length > 0 && value.every(isWhollyMask);

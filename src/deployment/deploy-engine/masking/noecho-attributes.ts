@@ -103,7 +103,10 @@ function echoedNoEchoAttributes(
       if (fresh.includes(value)) return true;
       if (!value.startsWith('arn:') && fresh.some((needle) => value.includes(needle))) return true;
     }
-    if (positioned.get(name)?.has(keyOrderFreeJson(value)) === true) return true;
+    const spelled = typeof value === 'object' ? value : String(value);
+    if ([value, spelled].some((v) => positioned.get(name)?.has(keyOrderFreeJson(v)) === true)) {
+      return true;
+    }
     return wholeEcho?.(name, value) === true;
   };
   const wholeEcho = wholeNoEchoEchoTest(

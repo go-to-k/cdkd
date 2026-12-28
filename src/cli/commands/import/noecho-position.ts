@@ -10,6 +10,7 @@ import {
   noEchoCoordinatesOf,
   readsNoEchoSource,
   type NoEchoPositionSources,
+  spellsSameValue,
   valueAtCoordinate,
   type NoEchoCoordinate,
 } from '../../../deployment/secret-redaction.js';
@@ -85,8 +86,7 @@ export function positionImportedNoEcho(
         const echoes = leaves.some(
           (coordinate) =>
             coordinate[0] === name &&
-            JSON.stringify(valueAtCoordinate(input.resolved, coordinate)) ===
-              JSON.stringify(attribute)
+            spellsSameValue(valueAtCoordinate(input.resolved, coordinate), attribute)
         );
         if (!echoes) continue;
         let names = declared.get(id);
