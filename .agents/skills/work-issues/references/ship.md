@@ -43,7 +43,7 @@ step 4** — its isolation rules are not per-lane:
   `verify.sh` allow one (pins: `grep -nE '^REGION="us-east-1"|"us-east-1" *\]'
   verify.sh`, an `if [ ... = "us-east-1" ]` branch is none; a pinned fixture keeps it and
   step 4's live-peer wait). A peer session shows no lock between its runs nor
-  from another host (#5104 is why readers fail closed); a hard-coded global
+  from another host (#5104); a hard-coded global
   name (an IAM role) collides in any region (step 4's probe);
 - cap fixtures in flight per region at what the account's VPC / EIP / NAT
   quotas carry, else spread across regions;
@@ -86,8 +86,8 @@ batches), each run's fixture,
 `pid=<N>` (bare digits), log, state
 prefix appended as a line to `<scratch>/integ-<PR>.live` at launch. BEFORE
 dispatching, the PARENT greps every `<scratch>/integ-*.live` and every runner
-brief still out for the fixture (a lock exists only once a deploy starts: two
-runners got `route53` at once, #7683 batch 9), runs `/run-integ` step 4's live-lock check and lists
+brief still out for the fixture (a lock exists only once a deploy starts,
+#7683), runs `/run-integ` step 4's live-lock check and lists
 open PRs touching each fixture: a held one gets a lock watcher, not a runner
 (#5190). An open peer PR changing `src/` the lane's new arm RELIES ON or exercises
 merges first, and the lane rebases before its integ (#6673). The PARENT Monitors those PIDs (`timeout_ms` 1800000,
@@ -243,10 +243,9 @@ gh pr merge <n> -R <owner>/<repo> --squash --delete-branch
   `gh pr checks` says `no checks reported`.
 - **A body edit RE-RUNS four required checks** (`on: edited`): merge only at `gh pr view <N> --json mergeStateStatus` = `CLEAN` (else
   "base branch policy prohibits the merge"); `gh run rerun` what it or a quick
-  second push CANCELLED, as it blocks even after re-runs pass (#3664). A run
-  with `ci-ok` absent stops short of `CLEAN` too: rerun, else repush. A job
-  whose log ends in a timeout or hang, no test failed (a shard, a checkout), is
-  `gh run rerun <id> --failed` ONCE; a repeat is a hang to find.
+  second push CANCELLED (it blocks even after re-runs pass, #3664) and a run
+  lacking `ci-ok` (else repush); `--failed`, ONCE, a job dead in a timeout or
+  hang with no failed test (a repeat is a hang to find).
 - **`gh pr merge`'s output is not the verdict — `gh pr view <N> --json state`
   = `MERGED` is**, read in its OWN call before anything presuming the merge:
   in the PR's worktree

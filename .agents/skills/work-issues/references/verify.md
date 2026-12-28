@@ -147,13 +147,12 @@ so is the fixture's SDK-route assertion (`provisionedBy` not sdk) failing on
 the pre-fix run when cdkd's routing log line names the fix's property as the
 cause (#5992); a refusal on either route is #5204's. A
 GREEN pre-fix run BLOCKS the merge: rework the arm so the symptom reaches AWS
-(#4927); a TIMING symptom (a cdkd wait racing an AWS-side duration) is made
-deterministic by shrinking that wait with a per-type `--resource-timeout
-'<Type>=<n>m'` on the fixture's command (a global value shrinks the competing
-resource's too), plus a verdict that the shrink took
-effect (#5975). An interrupt never races cdkd: a custom resource's
-handler, with a resource ordered after it, marks that it is waiting and blocks
-on an SSM parameter; `verify.sh` sees the mark, signals, then sets it (#9621). An AWS-side window no flag shrinks goes to the maintainer via
+(#4927). A TIMING symptom is made deterministic: a cdkd wait racing an AWS
+duration by a per-type `--resource-timeout '<Type>=<n>m'` (a global one
+shrinks its rival's too) plus a verdict it took effect (#5975);
+an interrupt by a custom resource ordered before another, flagging it
+waits on an SSM parameter `verify.sh` sets after sending it (#9621). An
+AWS-side window no flag shrinks goes to the maintainer via
 `AskUserQuestion` with the GREEN counts (#7731), offering a
 unit-test proof AND a probabilistic arm with its measured pre-fix red rate
 up front (#7793). A NEEDLE (hint, retry regex,
@@ -182,8 +181,7 @@ done; git -C "$P" status --short'   # must list every ` M` src/ file of the diff
 git -C <MAIN_CHECKOUT> worktree remove --force <MAIN_CHECKOUT>/.claude/worktrees/probe-<PR>
 ```
 
-Run it UNNARROWED on the FINAL diff: a lane's file list is a hint, stale after a
-fix round. For §8-c's hook / CI
+Run it UNNARROWED on the FINAL diff: a lane's file list goes stale. For §8-c's hook / CI
 BEFORE tree, replace `src/` with the changed command's own paths. A file NEW in
 the PR stays, unimported by pre-fix code; one the fix DELETED or moved is
 restored by hand. The pre-fix run can mint resources the fixture's sweep cannot
@@ -215,8 +213,8 @@ predicate a poller waits on**: a line written only at the END
 (`grep -q "^suite_rc="` — unanchored, `test_rc=` matches `typecheck_test_rc=`)
 plus `kill -0 <YOUR run's PID>`, never `pgrep -f <name>` (it matches pollers
 and peers too); over a state prefix, read
-only `state.json` / `lock.json` (`deployments/` is always there). "Completed,
-exit 0" is the rc of what you BACKGROUNDED, so run the long job as that call's
+only `state.json` / `lock.json` (`deployments/` is always there). "exit 0" is
+the rc of what you BACKGROUNDED: run the long job as that call's
 SOLE command.
 
 ### 8-f. Fixture environment prechecks
@@ -228,8 +226,7 @@ aws s3api head-bucket --bucket "cdk-hnb659fds-assets-<acct>-<region>"   # bootst
 aws s3 ls "s3://cdkd-state-<acct>/cdkd-bootstrap/"                      # cdkd regions
 ```
 
-**Docker is an environment blocker: prefer a fixture reaching the code
-without it**; where one needs it (any `local-*`), verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
+**Docker is an environment blocker: prefer a fixture that avoids it**; where one needs it (any `local-*`), verify registry reach FIRST: `docker pull hello-world` under a 120s cap. A
 `[verify] SKIP` exits 0 and is NOT a pass.
 
 ### 8-g. Prose claims are verified to the bar code is
@@ -239,7 +236,7 @@ without it**; where one needs it (any `local-*`), verify registry reach FIRST: `
   `git grep`), and fix the prose.
 - **A COUNT is never repaired by recounting** — delete it (preferred), fence it
   with a floor AND a cap from a test that reads the code, or attribute it as a
-  dated measurement. A correction is itself a claim: RUN it, and re-derive
+  dated measurement. A correction is a claim too: RUN it; re-derive
   every `file:line` a fix round invalidated.
 
 ### 8-h. Reviewer findings are inputs, not verdicts
