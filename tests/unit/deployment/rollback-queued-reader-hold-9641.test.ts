@@ -255,9 +255,11 @@ describe('a copy kept for readers the moved-id cleanup deletes (#9641)', () => {
       resourceType: CR,
       properties: world.state.C.properties,
     } as CompletedOperation;
-    await replay(world);
+    const result = await replay(world);
     expect(world.deleted).toEqual(['R:r-fwd', 'C:c-1']);
     expect(world.state.C?.physicalId).toBe('C-moved');
     expect(listed(world)).toEqual(['X:x-new-2']);
+    // Both keeps still count, as on main.
+    expect(result.warnings).toBe(2);
   });
 });
