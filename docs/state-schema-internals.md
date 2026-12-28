@@ -289,7 +289,12 @@ orphaned segments, a successful deploy whose journal delete failed, or one that
 keeps only the resources a failed CREATE made that it could not delete) leaves the
 ids of its completed ops on the nearest older
 segment (`supersededLogicalIds`, additive, no `journalVersion` bump), so the
-attempt a reverted adoption consumed does not count again. `cdkd import` writes the
+attempt a reverted adoption consumed does not count again. A rollback also saves
+on the segment it replays the old-to-new ids of the copies it re-created
+(`recreatedCopies`, before each state save) and the copies its ops left in the
+record (`leftCopies`); removing the segment carries both onto the older one, the latter
+as `heldCopies`, which no older op treats as its own copy (#9446; all additive, no
+`journalVersion` bump). `cdkd import` writes the
 journal too: before its state write, it records each resource it adopts, as its
 logical id, physical id and type, on every segment holding an op of that logical id
 (`importedResources`, additive, no `journalVersion` bump), and supersedes each
