@@ -1,0 +1,177 @@
+/**
+ * go-to-k/cdkd#9634: the tag beside one that holds a secret. The baseline keeps the earlier value of a
+ * tag the write did not send, and neither a deploy nor a rollback stores the secret.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
+
+vi.mock('../../../src/utils/logger.js', () => {
+  const logger = { setLevel: vi.fn(), debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn(), child: () => logger };
+  return { getLogger: () => logger };
+});
+const PLAIN = vi.hoisted(() => 'plain-secret-value');
+const aws = vi.hoisted(() => ({
+  config: { region: () => Promise.resolve('us-east-1') },
+  sm: async (): Promise<unknown> => ({
+    SecretString: JSON.stringify({ long: 'plain-secret-value' }),
+    VersionId: '11111111-2222-3333-4444-555555555555',
+  }),
+}));
+vi.mock('../../../src/utils/aws-clients.js', () => ({
+  getAwsClients: () => ({
+    sts: { send: vi.fn().mockResolvedValue({ Account: '123456789012' }) },
+    secretsManager: { send: aws.sm, config: aws.config },
+  }),
+}));
+vi.mock('@aws-sdk/client-cloudformation', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  CloudFormationClient: class {
+    send = () => Promise.reject(new Error('DescribeType unavailable in this test'));
+  },
+}));
+vi.mock('@aws-sdk/client-secrets-manager', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  SecretsManagerClient: class {
+    config = aws.config;
+    send = aws.sm;
+    destroy(): void {}
+  },
+}));
+vi.mock('@aws-sdk/client-kms', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  KMSClient: class {
+    send = () => Promise.reject(Object.assign(new Error('no'), { name: 'AccessDeniedException' }));
+    destroy(): void {}
+  },
+}));
+vi.mock('../../../src/provisioning/create-only-properties.js', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  getCreateOnlyPropertyPaths: async () => [['QueueName']],
+}));
+
+import { replayRollback, type RollbackExecutorContext } from '../../../src/deployment/rollback-executor.js';
+import { clearRecordedSecretExpressions } from '../../../src/deployment/secret-redaction.js';
+import type { ResourceState, StackState } from '../../../src/types/state.js';
+import { deployOnce, SECRET, type Bag } from './_held-reference-harness.js';
+
+type Tags = Record<string, string>;
+const TYPE = 'AWS::SQS::Queue';
+const list = (tags: Tags): Bag[] => Object.entries(tags).map(([Key, Value]) => ({ Key, Value }));
+const mapOf = (value: unknown): Tags =>
+  Object.fromEntries(((value ?? []) as Bag[]).map((tag) => [tag['Key'], tag['Value']])) as Tags;
+
+let live: Tags;
+/** Sends the difference between the two sides, and reads what AWS holds. */
+const provider = {
+  create: async (_id: string, _type: string, props: Bag) => {
+    live = mapOf(props['Tags']);
+    return { physicalId: 'q-1', attributes: {} };
+  },
+  update: async (_id: string, physicalId: string, _type: string, to: Bag, from: Bag) => {
+    const [next, was] = [mapOf(to['Tags']), mapOf(from['Tags'])];
+    for (const name of Object.keys(was)) if (!(name in next)) delete live[name];
+    for (const [name, value] of Object.entries(next)) if (was[name] !== value) live[name] = value;
+    return { physicalId, wasReplaced: false, attributes: {} };
+  },
+  readCurrentState: async () => ({ QueueName: 'q', Tags: list(live) }),
+};
+
+const SECRETS: Record<string, unknown> = {
+  'a reference': SECRET,
+  'a text around a reference': `pre-${SECRET}`,
+  'a NoEcho parameter': { Ref: 'P' },
+};
+const template = (color: string, secret: unknown): Bag => ({
+  Parameters: { P: { Type: 'String', NoEcho: true, Default: PLAIN } },
+  Resources: {
+    Queue: {
+      Type: TYPE,
+      Properties: {
+        QueueName: 'q',
+        Tags: [
+          { Key: 'color', Value: color },
+          { Key: 'team', Value: 'core' },
+          { Key: 'secret', Value: secret },
+        ],
+      },
+    },
+  },
+});
+async function deploy(color: string, secret: unknown, from?: StackState) {
+  clearRecordedSecretExpressions();
+  const run = await deployOnce({
+    template: template(color, secret),
+    ...(from !== undefined && { resources: from.resources, outputs: from.outputs }),
+    options: { captureObservedState: true },
+    provider,
+  });
+  expect(run.thrown).toBeUndefined();
+  expect(JSON.stringify([run.saved, run.journal])).not.toContain(PLAIN);
+  return run;
+}
+const tagsIn = (record: ResourceState): Tags => mapOf(record.observedProperties!['Tags']);
+
+async function rollBack(previousState: ResourceState, state: { Queue: ResourceState }): Promise<void> {
+  const result = await replayRollback(
+    [{
+      logicalId: 'Queue', changeType: 'UPDATE', resourceType: TYPE, physicalId: 'q-1',
+      previousState, properties: state.Queue.properties, oldResourceRetained: false,
+    }] as never,
+    state, 's',
+    {
+      region: 'us-east-1',
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      providerRegistry: { getProviderFor: () => ({ provider, provisionedBy: 'sdk' }) },
+      recordEvent: () => {},
+    } as unknown as RollbackExecutorContext,
+    {}
+  );
+  expect(result.failures).toBe(0);
+}
+
+const HAND: Record<string, (tags: Tags) => void> = {
+  'edited': (tags) => (tags['team'] = 'hand'),
+  'removed': (tags) => delete tags['team'],
+  'left alone': () => {},
+};
+beforeEach(() => {
+  live = {};
+});
+
+describe.each(Object.keys(SECRETS))('beside a tag that holds %s', (held) => {
+  const secret = SECRETS[held];
+  it.each(Object.keys(HAND))('a tag %s by hand', async (hand) => {
+    const first = await deploy('red', secret);
+    const stored = tagsIn(first.after.resources['Queue']!);
+    HAND[hand]!(live);
+    const second = await deploy('blue', secret, first.after);
+    const record = second.after.resources['Queue']!;
+    expect(live['color']).toBe('blue');
+    expect(tagsIn(record)).toEqual({ ...stored, color: 'blue' });
+    expect(tagsIn(record)['team']).toBe('core');
+
+    if (typeof secret !== 'string') return;
+    const state = { Queue: record };
+    await rollBack(first.after.resources['Queue']!, state);
+    expect(live['color']).toBe('red');
+    expect(tagsIn(state.Queue)).toEqual(stored);
+    expect(JSON.stringify(state)).not.toContain(PLAIN);
+  });
+});
+
+describe('a tag accepted between a deploy and its rollback', () => {
+  it.each([
+    ['still held', 'accepted', 'accepted'],
+    ['changed again', 'again', 'accepted'],
+  ])('%s: the accepted value is the baseline', async (_name, held, recorded) => {
+    const first = await deploy('red', 'plain');
+    const second = await deploy('blue', 'plain', first.after);
+    const state = { Queue: second.after.resources['Queue']! };
+    state.Queue.observedProperties = {
+      ...state.Queue.observedProperties, Tags: list({ color: 'blue', team: 'accepted', secret: 'plain' }),
+    };
+    live['team'] = held;
+    await rollBack(first.after.resources['Queue']!, state);
+    expect(live).toEqual({ color: 'red', team: held, secret: 'plain' });
+    expect(tagsIn(state.Queue)).toEqual({ color: 'red', team: recorded, secret: 'plain' });
+  });
+});

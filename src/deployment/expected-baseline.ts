@@ -291,7 +291,7 @@ function intrinsicPathsOf(value: unknown): readonly string[] {
 
 const holdsIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value).length > 0;
 
-const isIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value)[0] === 'value';
+export const isIntrinsic = (value: unknown): boolean => intrinsicPathsOf(value)[0] === 'value';
 
 /** A WAF rule has a `Statement` too, without an `Effect`. */
 function isPolicyDocument(value: unknown): boolean {

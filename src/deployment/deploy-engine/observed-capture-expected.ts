@@ -7,6 +7,7 @@ import {
   type ExpectedBaseline,
   type SettleBaseline,
   baselineHoldingExpected,
+  keysNeverSeeded,
 } from '../expected-baseline.js';
 import { buildReadCurrentStateContext } from '../read-current-state-context.js';
 import { markSameGenerationBag } from '../secret-redaction.js';
@@ -14,6 +15,8 @@ import { withKeptSiblings } from '../outside-members.js';
 import { displaySafe, safeMsg } from '../../utils/display-safe.js';
 import { withoutRedactedSiblingMembers } from '../../provisioning/sibling-owned-members/redacted-siblings.js';
 import { keysReadDifferently, unsentKeys } from '../unsent-baseline.js';
+import { isTagListKey } from '../../cli/commands/drift/revert-merge.js';
+import { changedTagKeys, withUnsentTags } from '../unsent-tags.js';
 import { unsettledPropertiesOf } from '../../state/unsettled-properties.js';
 import { deepEqualJsonValue } from '../secret-redaction/redact-path/json-equality.js';
 
@@ -81,10 +84,38 @@ export async function installExpectedBaseline(
       }),
     });
   };
+  /** The tags no write since `since` sent, in a property one of them changed. */
+  const installTags = (
+    into: ExpectedBaseline,
+    since: ResourceState | undefined,
+    before: readonly (Record<string, unknown> | undefined)[],
+    earlier: Record<string, unknown> | undefined
+  ): void => {
+    const bags = before.filter((bag) => bag !== undefined);
+    if (since === undefined || bags.length === 0) return;
+    const skipped = keysNeverSeeded(target, read);
+    for (const key of changedTagKeys(bags, target.properties)) {
+      if (skipped.has(key)) continue;
+      const isComparable =
+        since.provisionedBy === target.provisionedBy && !unsettledPropertiesOf(since).has(key);
+      const next = withUnsentTags(into.baseline, {
+        key,
+        read,
+        before: bags,
+        after: target.properties,
+        earlier: isComparable ? earlier : undefined,
+      });
+      if (next === into.baseline) continue;
+      into.baseline = next;
+      into.seeded = [...new Set([...into.seeded, key])].sort();
+      into.memberSeeded = (into.memberSeeded ?? []).filter((name) => name !== key);
+    }
+  };
   const unsentNow = prior && unsentSince(prior);
   let expected: ExpectedBaseline;
   if (journaled === undefined || prior?.observedProperties !== undefined) {
     expected = await install(read, prior, unsentNow, true);
+    installTags(expected, prior, [prior?.properties], prior?.observedProperties);
   } else {
     const compared = unsentNow ?? new Set(Object.keys({ ...target.properties, ...read }));
     const unsentByAll = new Set(
@@ -105,6 +136,11 @@ export async function installExpectedBaseline(
     expected.seeded = [...claimed.seeded, ...expected.seeded].sort();
     expected.memberSeeded = [...(claimed.memberSeeded ?? []), ...(expected.memberSeeded ?? [])];
     expected.compared &&= claimed.compared;
+    installTags(expected, prior, [prior?.properties], undefined);
+    const { record, later, mayRepeat } = journaled;
+    if (!mayRepeat.some(isTagListKey)) {
+      installTags(expected, record, [prior?.properties, record.properties, ...later], record.observedProperties); // prettier-ignore
+    }
   }
   const baseline = expected.baseline;
   const seeded = expected.seeded.length > 0;

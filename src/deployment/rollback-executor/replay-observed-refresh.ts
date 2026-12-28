@@ -74,6 +74,7 @@ import { baselineAfterRevert } from './replay-revert-unapplied.js';
 import { OWN_WRITE_REREAD_DELAYS_MS } from '../../provisioning/settle-after-own-write.js';
 import { deadlineSleep } from '../resource-deadline.js';
 import { withCurrentResourceSecrets } from '../resource-secrets-scope.js';
+import { changedTagKeys, withNewerUnsentTags } from '../unsent-tags.js';
 import {
   createSecretMasker,
   recordNoEchoAttributeValues,
@@ -805,7 +806,19 @@ async function withNewestSnapshot(
     if (Object.hasOwn(now, key)) observed[key] = now[key];
     else delete observed[key];
   }
-  const newest = { ...record, observedProperties: observed };
+  const after = record.properties;
+  const newest = {
+    ...record,
+    observedProperties:
+      before === undefined
+        ? observed
+        : changedTagKeys(bags, after)
+            .filter((key) => !refresh.sent?.names.has(key))
+            .reduce(
+              (bag, key) => withNewerUnsentTags(bag, now, { key, before: bags, after }),
+              observed
+            ),
+  };
   listAcceptedRemovals(newest, before);
   return newest;
 }
