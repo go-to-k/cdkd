@@ -18,6 +18,12 @@ import {
   readsRegeneratingSecret,
 } from './rollback-executor/regenerated-secrets.js';
 import type { FailedOperation, FailedOpReplayResult } from './rollback-executor/types.js';
+import {
+  journalRecreateStamp,
+  sameJournalSegment,
+  type RecordRecreate,
+  type RecreateStampTarget,
+} from './rollback-executor/recreate-stamp.js';
 
 export interface NestedChildFailedOps {
   /** What the child's revert replays before a segment's completed operations. */
@@ -92,6 +98,17 @@ export function childFailedOpLeftWarning(op: FailedOperation, childStackName: st
       [{ value: childStackName, hole: 'nested stack' }],
       ['--revert-failed']
     ).command
+  );
+}
+
+/** A stamped op's journal text joins its entries, so the drop of the handled op still finds it. */
+export function childRecreateStamp(
+  target: RecreateStampTarget,
+  segment: RollbackJournalSegment,
+  entries: NestedChildFailedOps['entries']
+): RecordRecreate {
+  return journalRecreateStamp(target, sameJournalSegment(segment), (op) =>
+    entries.get(op)?.push(JSON.stringify(op))
   );
 }
 

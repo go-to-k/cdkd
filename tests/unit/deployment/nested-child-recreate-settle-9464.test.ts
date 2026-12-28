@@ -117,6 +117,16 @@ function harness(
         return 1;
       }
     ),
+    rewriteRollbackJournalFailedOperations: vi.fn(
+      async (_s: string, _r: string, rewrite: (op: never, of: RollbackJournalSegment) => unknown) => {
+        for (const segment of world.segments) {
+          segment.failedOperations = (segment.failedOperations ?? []).map(
+            (op) => structuredClone(rewrite(op as never, segment)) as never
+          );
+        }
+        return 1;
+      }
+    ),
     loadCreateTokenLedger: vi.fn().mockResolvedValue(null),
     saveCreateTokenLedger: vi.fn().mockResolvedValue(undefined),
   };
@@ -271,6 +281,77 @@ describe("a nested child's revert settles the marker of a resource it re-created
     expect(w.child.resources['R']?.physicalId).toBe('r-new');
     expect(w.child).not.toHaveProperty('destroyUnsettled');
   });
+  for (const [how, refuse] of [
+    ["another op's revert failed", false],
+    ['the settle was not saved', true],
+  ] as const) {
+    it(`a re-run after ${how} creates a copy restored under its old id only once (#9514)`, async () => {
+      const w = world({
+        resources: { R: rec('r-old'), C: rec('c-1') },
+        operations: [
+          { logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, physicalId: 'c-1' },
+        ],
+      });
+      create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
+      if (!refuse) {
+        del.mockRejectedValue(awsFailure('ValidationError', 'the delete was refused', 400, 'C', 'c-1'));
+      }
+      expect(await harness(w, refuse ? (state) => state.destroyUnsettled === undefined : () => false)()).toBeInstanceOf(Error);
+      expect(w.segments[0]?.failedOperations?.map((op) => op.recreatedPhysicalId)).toEqual(['r-old']);
+      expect(w.dropped).toEqual([]);
+      del.mockResolvedValue(undefined);
+      expect(await harness(w, () => false)()).toBeUndefined();
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(w.child.resources['R']?.physicalId).toBe('r-old');
+      expect(w.child.destroyUnsettled?.inFlight ?? []).not.toContain('R');
+    });
+  }
+
+  it("stamps only the replayed segment's op, not an older segment's op of the resource (#9514)", async () => {
+    const w = world();
+    w.segments.unshift({
+      ...(w.segments[0] as object),
+      timestamp: 0,
+      failedOperations: [structuredClone(deleteFirstOp)],
+    } as unknown as RollbackJournalSegment);
+    create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
+    await harness(w, (state) => state.destroyUnsettled === undefined)();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(w.segments.map((seg) => seg.failedOperations?.map((op) => op.recreatedPhysicalId))).toEqual([
+      [undefined],
+      ['r-old'],
+    ]);
+  });
+
+  it('stamps nothing while the child save naming the re-created copy has not landed (#9514)', async () => {
+    const w = world({
+      resources: { R: rec('r-old'), C: rec('c-1') },
+      operations: [
+        { logicalId: 'C', changeType: 'CREATE', resourceType: TYPE, physicalId: 'c-1' },
+      ],
+    });
+    create.mockResolvedValue({ physicalId: 'r-old', attributes: { Arn: 'arn:new' } });
+    del.mockRejectedValue(awsFailure('ValidationError', 'the delete was refused', 400, 'C', 'c-1'));
+    await harness(
+      w,
+      (state) =>
+        (state.resources['R']?.attributes as Record<string, unknown> | undefined)?.['Arn'] ===
+        'arn:new'
+    )();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(w.segments[0]?.failedOperations?.map((op) => op.recreatedPhysicalId)).toEqual([
+      undefined,
+    ]);
+  });
+
+  it('drops a stamped op it handled from the child journal (#9514)', async () => {
+    const w = world({ resources: { R: rec('r-old'), Q: rec('q-1') }, inFlight: ['Q'] });
+    create.mockResolvedValue({ physicalId: 'r-old', attributes: {} });
+    expect(await harness(w, () => false)()).toBeUndefined();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(w.dropped).toEqual(['R']);
+  });
+
   it("settles a provider's own delete-first update the child's revert re-created on its gone read", async () => {
     const w = world({
       failedOperations: [

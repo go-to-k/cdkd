@@ -33,6 +33,9 @@ export AWS_REGION="${REGION}"
 STATE_KEY="cdkd/${STACK}/${REGION}/state.json"
 LOCK_KEY="cdkd/${STACK}/${REGION}/lock.json"
 ROLE="cdkd-integ-rdffr-role"
+STOP_ROLE="cdkd-integ-rdffr-stop-role"
+STOP_PROFILE="cdkd-integ-rdffr-stop-profile"
+JOURNAL_KEY="cdkd/${STACK}/${REGION}/rollback-journal.json"
 FAIL_PATH="/cdkd-7340/"
 BASE_DESCRIPTION="cdkd #7340 baseline role"
 
@@ -55,6 +58,10 @@ cleanup() {
   node "${LOCAL_DIST}" state destroy "${STACK}" --state-bucket "${STATE_BUCKET:-}" \
     --region "${REGION}" --yes >/dev/null 2>&1 || true
   aws iam delete-role --role-name "${ROLE}" >/dev/null 2>&1 || true
+  aws iam remove-role-from-instance-profile --instance-profile-name "${STOP_PROFILE}" \
+    --role-name "${STOP_ROLE}" >/dev/null 2>&1 || true
+  aws iam delete-instance-profile --instance-profile-name "${STOP_PROFILE}" >/dev/null 2>&1 || true
+  aws iam delete-role --role-name "${STOP_ROLE}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${STATE_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/${LOCK_KEY}" >/dev/null 2>&1 || true
   aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
@@ -66,6 +73,14 @@ cleanup() {
 # it.
 if ! gone_probe aws iam get-role --role-name "${ROLE}"; then
   echo "[verify] FAIL: role ${ROLE} already exists before the run — nothing was touched; remove it if it is a leftover (or wait for a concurrent run to finish)" >&2
+  exit 1
+fi
+if ! gone_probe aws iam get-role --role-name "${STOP_ROLE}"; then
+  echo "[verify] FAIL: role ${STOP_ROLE} already exists before the run — nothing was touched; remove it if it is a leftover (or wait for a concurrent run to finish)" >&2
+  exit 1
+fi
+if ! gone_probe aws iam get-instance-profile --instance-profile-name "${STOP_PROFILE}"; then
+  echo "[verify] FAIL: instance profile ${STOP_PROFILE} already exists before the run — nothing was touched; remove it if it is a leftover (or wait for a concurrent run to finish)" >&2
   exit 1
 fi
 if ! gone_probe aws s3api head-object --bucket "${STATE_BUCKET}" --key "${STATE_KEY}"; then
@@ -203,6 +218,76 @@ fi
 ROLE_ID_3="$(assert_baseline_role "after cdkd rollback" "${ROLE_ID_2}")"
 echo "[verify] phase 3 ok: cdkd rollback re-created ${ROLE} (${ROLE_ID_3})"
 
+echo "[verify] phase 3b: a cdkd rollback that stops after re-creating ${ROLE} under its old name, then again (#9514)"
+set +e
+c_out=$(CDKD_TEST_UPDATE=fail,stop node "${LOCAL_DIST}" deploy "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --yes --replace --no-rollback </dev/null 2>&1)
+c_rc=$?
+set -e
+c_out="$(printf '%s' "${c_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${c_out}" | sed 's/^/  /'
+assert_forward_premise "${c_out}" "${c_rc}" "the failing --replace --no-rollback deploy with StopRole"
+assert_gone "${ROLE} survived the --no-rollback delete-first deploy with StopRole" \
+  aws iam get-role --role-name "${ROLE}"
+expect_eq "StopRole created before the failure" "$(aws iam get-role --role-name "${STOP_ROLE}" --query Role.RoleName --output text)" "${STOP_ROLE}"
+# A profile no record names holds StopRole, so the rollback's delete of it is refused.
+aws iam create-instance-profile --instance-profile-name "${STOP_PROFILE}" >/dev/null
+aws iam add-role-to-instance-profile --instance-profile-name "${STOP_PROFILE}" --role-name "${STOP_ROLE}"
+set +e
+rc1_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null 2>&1)
+rc1_rc=$?
+set -e
+rc1_plain="$(printf '%s' "${rc1_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${rc1_plain}" | sed 's/^/  /'
+if [ "${rc1_rc}" -eq 0 ]; then
+  echo "[verify] FAIL: phase 3b premise: the first cdkd rollback exited 0, though StopRole's delete should be refused" >&2
+  exit 1
+fi
+if ! grep -qF -- "Rollback: re-creating Role (AWS::IAM::Role): its replacement deleted the old resource" <<<"${rc1_plain}"; then
+  echo "[verify] FAIL: phase 3b premise: the first cdkd rollback did not re-create Role before stopping (wording drifted, or the order changed)" >&2
+  exit 1
+fi
+ROLE_ID_4="$(role_field RoleId)"
+if [ "${ROLE_ID_4}" = "${ROLE_ID_3}" ]; then
+  echo "[verify] FAIL: phase 3b premise: ${ROLE} keeps RoleId ${ROLE_ID_3}; it was never deleted and re-created" >&2
+  exit 1
+fi
+expect_eq "phase 3b: state physicalId after the stopped rollback" "$(state_field .physicalId)" "${ROLE}"
+journal_stamp() { # prints the Role op's recreatedPhysicalId, or "absent"; fails on an unreadable journal
+  local body
+  body=$(aws s3 cp "s3://${STATE_BUCKET}/${JOURNAL_KEY}" -) || return 1
+  jq -r '[.segments[-1].failedOperations[]? | select(.logicalId == "Role") | (.recreatedPhysicalId // "absent")] | first // "no-op"' <<<"${body}" || return 1
+}
+STAMP_3B=$(journal_stamp) || { echo "[verify] FAIL: phase 3b: rollback-journal.json unreadable" >&2; exit 1; }
+expect_eq "phase 3b: the journaled Role op names the copy re-created under its old name" "${STAMP_3B}" "${ROLE}"
+expect_eq "phase 3b: state RoleId attribute after the stopped rollback" "$(state_field .attributes.RoleId)" "${ROLE_ID_4}"
+aws iam remove-role-from-instance-profile --instance-profile-name "${STOP_PROFILE}" --role-name "${STOP_ROLE}"
+aws iam delete-instance-profile --instance-profile-name "${STOP_PROFILE}"
+set +e
+rc2_out=$(node "${LOCAL_DIST}" rollback "${STACK}" --state-bucket "${STATE_BUCKET}" \
+  --region "${REGION}" --force </dev/null 2>&1)
+rc2_rc=$?
+set -e
+rc2_plain="$(printf '%s' "${rc2_out}" | sed 's/\x1b\[[0-9;]*m//g')"
+echo "${rc2_plain}" | sed 's/^/  /'
+if [ "${rc2_rc}" -ne 0 ]; then
+  echo "[verify] FAIL: phase 3b: the second cdkd rollback exited ${rc2_rc}; a copy restored under its old name must not be created again (#9514)" >&2
+  exit 1
+fi
+if grep -qF -- "Rollback: re-creating Role (AWS::IAM::Role)" <<<"${rc2_plain}"; then
+  echo "[verify] FAIL: phase 3b: the second cdkd rollback re-created Role again (#9514)" >&2
+  exit 1
+fi
+expect_eq "phase 3b: Role kept the copy the first rollback made" "$(role_field RoleId)" "${ROLE_ID_4}"
+expect_eq "phase 3b: state RoleId attribute after the second rollback" "$(state_field .attributes.RoleId)" "${ROLE_ID_4}"
+assert_gone "StopRole ${STOP_ROLE} survived the second cdkd rollback" aws iam get-role --role-name "${STOP_ROLE}"
+assert_gone "rollback-journal.json survived the second cdkd rollback" \
+  aws s3api head-object --bucket "${STATE_BUCKET}" --key "${JOURNAL_KEY}"
+MARK_3B="$(aws s3 cp "s3://${STATE_BUCKET}/${STATE_KEY}" - | jq -r '(.destroyUnsettled.inFlight // []) | index("Role") != null')"
+expect_eq "phase 3b: destroyUnsettled names Role after the second rollback" "${MARK_3B}" "false"
+echo "[verify] phase 3b ok: the second cdkd rollback kept ${ROLE} (${ROLE_ID_4}) and created nothing again"
+
 echo "[verify] phase 4: cdkd diff --fail on the baseline template"
 set +e
 diff_out=$(env -u CDKD_TEST_UPDATE node "${LOCAL_DIST}" diff "${STACK}" --state-bucket "${STATE_BUCKET}" \
@@ -224,4 +309,4 @@ assert_gone "state file ${STATE_KEY} still exists after destroy" \
 aws s3 rm "s3://${STATE_BUCKET}/cdkd/${STACK}/" --recursive >/dev/null 2>&1 || true
 
 trap - EXIT INT TERM
-echo "[verify] PASS — a failed --replace delete-first replacement of a custom-named IAM role was re-created by the automatic rollback and by cdkd rollback"
+echo "[verify] PASS — a failed --replace delete-first replacement of a custom-named IAM role was re-created by the automatic rollback and by cdkd rollback, once across a stopped rollback and its re-run"

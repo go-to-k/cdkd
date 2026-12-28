@@ -249,6 +249,10 @@ function refuseMalformedOperation(shownStack: string, where: string, op: unknown
   ) {
     fail('oldDeletedBeforeCreate', o['oldDeletedBeforeCreate'], 'a boolean when present');
   }
+  const recreated: unknown = o['recreatedPhysicalId'];
+  if (recreated !== undefined && !(typeof recreated === 'string' && recreated !== '')) {
+    fail('recreatedPhysicalId', recreated, 'a non-empty string when present');
+  }
   if (o['cfnUpdatesInPlace'] !== undefined && o['cfnUpdatesInPlace'] !== true) {
     fail('cfnUpdatesInPlace', o['cfnUpdatesInPlace'], 'true when present');
   }
