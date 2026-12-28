@@ -1,4 +1,5 @@
 import { holdsUnfinishedCreateMark } from '../state/nested-child-record.js';
+import { isDeepStrictEqual } from 'node:util';
 import { holdsMaskLeaf, mentionsDynamicReference } from './secret-redaction/recorded-secrecy.js';
 import * as fs from 'node:fs';
 import type { CloudFormationTemplate } from '../types/resource.js';
@@ -39,6 +40,7 @@ import { carriesResolvedSecret } from '../provisioning/custom-resource-secure-re
 import { getLogger } from '../utils/logger.js';
 import { safeMsg } from '../utils/display-safe.js';
 import { isNoEchoDeclared } from './noecho-declared.js';
+import { givenNumberTexts } from './scalar-spelling.js';
 
 export interface NoEchoDeleteValues {
   /** Plaintext: in memory only, never persisted; mask all printed or thrown text with maskSecrets. */
@@ -325,6 +327,15 @@ export class TemplateNoEchoReresolver {
           template: this.options.template,
           resources: {},
           parameters: bound,
+          givenNumberTexts: givenNumberTexts(
+            this.options.template,
+            bound,
+            this.options.parameters,
+            {
+              names: this.options.inheritedNoEchoParameters,
+              secrets: this.options.inheritedSecrets,
+            }
+          ),
           stackName: this.options.stackName,
           resolvedStackName: () => this.options.resolvedStackName?.(),
           recordedSecretValues: secrets,
@@ -447,16 +458,25 @@ export class TemplateNoEchoReresolver {
         const values = reads.some((name) => holdsSecureReference(held.get(name)))
           ? undefined
           : await this.publicValuesOf(reads, held);
-        value = await this.resolver.resolve(structuredClone(node), {
-          template: this.options.template,
-          resources: {},
-          parameters: { ...parameters, ...values },
-          stackName: this.options.stackName,
-          resolvedStackName: () => this.options.resolvedStackName?.(),
-          recordedSecretValues: bag,
-          // A handler is given the text it was given before, never the secret.
-          ...(values === undefined && { skipDynamicReferences: true, keepHeldText: true }),
+        const texts = givenNumberTexts(this.options.template, parameters, this.options.parameters, {
+          names: this.options.inheritedNoEchoParameters,
+          secrets: this.options.inheritedSecrets,
         });
+        const resolveWith = (numberTexts?: typeof texts): Promise<unknown> =>
+          this.resolver.resolve(structuredClone(node), {
+            template: this.options.template,
+            resources: {},
+            parameters: { ...parameters, ...values },
+            ...(numberTexts && { givenNumberTexts: numberTexts }),
+            stackName: this.options.stackName,
+            resolvedStackName: () => this.options.resolvedStackName?.(),
+            recordedSecretValues: bag,
+            // A handler is given the text it was given before, never the secret.
+            ...(values === undefined && { skipDynamicReferences: true, keepHeldText: true }),
+          });
+        value = await resolveWith(texts);
+        // An earlier cdkd sent a Number as its number: which one the create sent is unknown.
+        if (texts.size > 0 && !isDeepStrictEqual(value, await resolveWith())) continue;
       } catch {
         this.logger.debug(
           safeMsg`Could not re-resolve a NoEcho coordinate of ${logicalId} from today's template.`

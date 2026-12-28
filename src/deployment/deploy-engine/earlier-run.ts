@@ -118,6 +118,7 @@ async function bindEarlierRun(
     }),
     earlier: undefined,
     untrimmed: undefined,
+    numbersAsBound: true,
     passedHeldTexts: undefined,
     passedParameterTexts: undefined,
   } as DeployEngineOptions;

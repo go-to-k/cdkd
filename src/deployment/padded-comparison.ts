@@ -118,6 +118,15 @@ export function sameAroundPadding(
     `[${[...new Set(padding)].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')}]+`,
     'g'
   );
+  const text = (value: unknown): string =>
+    JSON.stringify(value, (_key, leaf: unknown) =>
+      typeof leaf === 'string' ? plainTextOf(leaf).replace(ignored, '') : leaf
+    ) ?? '';
+  return text(a) === text(b);
+}
+
+/** A text with each base64 run decoded, as often as it was encoded: what it carries. */
+export function plainTextOf(leaf: string, levels = 4): string {
   const decoded = (run: string): string => {
     for (let at = 0; at < 4 && at < run.length; at++) {
       const part = run.slice(at);
@@ -130,21 +139,13 @@ export function sameAroundPadding(
     }
     return run;
   };
-  // An encoded text can be encoded again.
-  const plainOf = (leaf: string): string => {
-    let out = leaf;
-    for (let depth = 0; depth < 4; depth++) {
-      const next = out.replace(/[A-Za-z0-9+/]{2,}={0,2}/g, decoded);
-      if (next === out) break;
-      out = next;
-    }
-    return out;
-  };
-  const text = (value: unknown): string =>
-    JSON.stringify(value, (_key, leaf: unknown) =>
-      typeof leaf === 'string' ? plainOf(leaf).replace(ignored, '') : leaf
-    ) ?? '';
-  return text(a) === text(b);
+  let out = leaf;
+  for (let depth = 0; depth < levels; depth++) {
+    const next = out.replace(/[A-Za-z0-9+/]{2,}={0,2}/g, decoded);
+    if (next === out) break;
+    out = next;
+  }
+  return out;
 }
 
 export const UNTRIMMED_COMPARISON_FAILED =

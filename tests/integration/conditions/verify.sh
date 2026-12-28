@@ -116,6 +116,19 @@ for name in PaddedJoined PaddedMapped PaddedIndexed SecretJoined SecretMapped Se
 done
 echo "    OK: Number parameter text, NoEcho too, compared through Join / FindInMap / an Fn::Select index"
 
+echo "==> Step 3c2 (LOAD-BEARING, #9493): a property Fn::Join / Fn::Sub build from a Number parameter holds its given text"
+for pair in "TextSub=v1.50" "TextJoin=n007" "TextList=1.50,007"; do
+  name="${pair%%=*}"
+  want="${pair#*=}"
+  got=$(aws ssm get-parameter --region "${REGION}" --name "/cdkd-integ/${STACK}/${name}" \
+    --query Parameter.Value --output text) || { echo "FAIL: could not read ${name}" >&2; exit 1; }
+  if [ "${got}" != "${want}" ]; then
+    echo "FAIL: ${name} is '${got}': CloudFormation writes the given text '${want}', not the number's" >&2
+    exit 1
+  fi
+done
+echo "    OK: Fn::Join / Fn::Sub write a Number parameter's given text"
+
 echo "==> Step 3d (LOAD-BEARING, #9391): a Conditions section CloudFormation refuses is refused, writing nothing"
 set +e
 CDKD_TEST_REFUSED_CONDITIONS=true node "${LOCAL_DIST}" deploy "${STACK}" \

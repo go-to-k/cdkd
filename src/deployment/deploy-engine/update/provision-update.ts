@@ -816,6 +816,7 @@ export async function provisionUpdate(
       ...createOnlyInputs,
       emptied,
       change,
+      stackName,
       templateProperties: desiredProps,
       judged: (key) =>
         ceilingKeys.has(key) ||

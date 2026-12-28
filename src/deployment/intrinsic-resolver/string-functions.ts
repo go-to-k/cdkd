@@ -38,6 +38,7 @@ import { markSecretCut, operandDisplayTainted } from './display-taint.js';
 import { maskedOperands, taintComputedResult } from './computed-taint.js';
 import { composedOfTemplateText } from '../secret-redaction/public-provenance.js';
 import { boundValueScope, cfnIndexOfText, isPublicIndexText } from '../scalar-spelling.js';
+import { givenNumberText, givenNumberTexts } from './number-text.js';
 import {
   splitOutsideDynamicReferences,
   standsForInheritedSecret,
@@ -104,6 +105,7 @@ export async function resolveJoin(
       noEcho === undefined
         ? items
         : await resolvePickedText(resolver, items, { held: true, noEcho }, context, source);
+    if (Array.isArray(values)) values = givenNumberTexts(context, rawValues, values) ?? values;
   }
 
   if (!Array.isArray(values)) {
@@ -165,12 +167,13 @@ export async function resolveJoin(
               noValue: true,
             };
           }
-          const resolved = String(raw);
+          const text = givenNumberText(context, v, raw);
+          const resolved = text ?? String(raw);
           return {
             result: resolved,
             twin: resolved,
             product: true,
-            raw: { value: raw },
+            raw: { value: text ?? raw },
             parameterSpans: literalList ? partParameterSpans(context, v, resolved) : [],
             ...nestedPartResolution(resolver, context, v, resolved),
           };

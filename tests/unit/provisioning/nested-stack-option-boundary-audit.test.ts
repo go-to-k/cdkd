@@ -77,6 +77,10 @@ const AUDITED_MEMBERS = [
   'passedHeldTexts',
   'earlier',
   'untrimmed',
+  // A comparison run's; a child deploys as today's cdkd.
+  'numbersAsBound',
+  // Set per child by its row: the texts its parent passes it.
+  'inheritedNumberRespellings',
   'inheritedProducerRegions',
   'replace',
   'forceStatefulRecreation',
@@ -214,6 +218,8 @@ describe('the parent→child option boundary audit stays complete (#2567)', () =
       'passedHeldTexts',
       'earlier',
       'untrimmed',
+      'numbersAsBound',
+      'inheritedNumberRespellings',
       'inheritedProducerRegions',
       'stackTags',
       'onApprovalSettled',

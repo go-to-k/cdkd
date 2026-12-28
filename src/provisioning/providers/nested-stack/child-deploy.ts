@@ -28,6 +28,7 @@ import {
 } from '../../../deployment/secret-redaction/cut-parameter-scope.js';
 import { earlierOptionsOf } from '../../../deployment/deploy-engine/earlier-run.js';
 import { untrimmedOptionsOf } from '../../../deployment/deploy-engine/untrimmed-run.js';
+import { numberRespellingsHandedTo } from '../../../deployment/number-spelling-refusal.js';
 import { passedHeldTextsOf } from '../../../deployment/held-noecho-references.js';
 import {
   markStackBoundary,
@@ -87,6 +88,8 @@ export async function runChildDeploy(
       passedHeldTexts: passedHeldTextsOf(inheritedSecrets),
       earlier: earlierOptionsOf(inheritedSecrets),
       untrimmed: untrimmedOptionsOf(inheritedSecrets),
+      numbersAsBound: undefined,
+      inheritedNumberRespellings: numberRespellingsHandedTo(inheritedSecrets),
       inheritedProducerRegions: getCurrentProducerRegions(),
       stackTags,
       onApprovalSettled: getNestedApprovalRelease(),
