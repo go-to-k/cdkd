@@ -190,6 +190,7 @@ export async function printRollbackPlanSegments(ctx: RollbackPlanPreviewContext)
           }
         }
         applyFailedPlanToPreview(failedPlan, planStateView, options.skipFinalSnapshot === true);
+        dropRevertedCustomRows(failedPlan, listedRows);
         failedPlanFails = failedPlan.some((item) =>
           plannedFailure(item, options.skipFinalSnapshot === true, item.op.attemptedProperties)
         );
@@ -385,6 +386,32 @@ function childListed(
   return listed;
 }
 
+/**
+ * A custom resource's failed-op revert may answer a listed copy's id, which the run's next step
+ * save drops (preview-holds.ts does the same for completed reverts).
+ */
+function dropRevertedCustomRows(
+  plan: readonly FailedOpPlanItem[],
+  listed: SupersededResourceRecord[]
+): void {
+  const types = new Set(
+    plan
+      .filter(
+        (item) =>
+          item.action === 'revert-failed-update' && isCustomResourceType(item.op.resourceType)
+      )
+      .map((item) => item.op.resourceType)
+  );
+  if (types.size === 0) return;
+  listed.splice(
+    0,
+    listed.length,
+    ...listed.filter(
+      (row) => row.heldForCredentialReaders !== undefined || !types.has(row.state.resourceType)
+    )
+  );
+}
+
 function rowsAtStart(
   rows: readonly SupersededResourceRecord[] | undefined,
   records: Record<string, ResourceState>
@@ -508,6 +535,10 @@ export async function previewNestedChildRevert(
         );
       }
       applyFailedPlanToPreview(failedPlan, view, skipFinalSnapshot);
+      dropRevertedCustomRows(
+        failedPlan,
+        childListed(childState.state.supersededResources, revisionMoves, childState.state.resources)
+      );
       const childPlan = planRollback(
         childOps.replay.map((op) => withRevisionReaderProperties(op, revisionMoves)),
         view,

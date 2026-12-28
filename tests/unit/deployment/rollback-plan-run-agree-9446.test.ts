@@ -709,6 +709,19 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(shown).not.toMatch(/keep +R\b/);
   });
 
+  it("a step in the same segment that puts a listed copy's record back leaves that row reading nothing after", async () => {
+    const ops = [
+      op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true }),
+      op('Q', 'UPDATE', 'q', { previousState: record('q-old', [], 'old'), wasReplaced: true }),
+    ];
+    const state = { R: record('r'), Q: record('q') };
+    const listed = [listedRow('Q', record('q-old', ['R']))];
+    const shown = await plan(ops, state, listed);
+    const deleted = await run(ops, state, listed);
+    expect(deleted).toContain('r');
+    expect(planDeletes(shown, 'R')).toBe(true);
+  });
+
   it('a listed copy a record holds at the start is dropped, so it reads nothing once that record goes', async () => {
     // Newer: Q's CREATE deletes the copy; older: R's delete-first reversal.
     const ops = [
@@ -758,12 +771,55 @@ describe('the plan and the run agree on a copy its readers still use (#9446)', (
     expect(child).toMatch(/reverse-replace R\b[^\n]*delete new/);
   });
 
+  it("a custom resource's --revert-failed revert may land on a listed copy's id too", async () => {
+    const failedX = { logicalId: 'X', changeType: 'UPDATE', resourceType: 'Custom::Q', provisionedBy: 'sdk', physicalId: 'x', attemptedProperties: {}, previousState: { ...record('x', [], 'old'), resourceType: 'Custom::Q' } };
+    const R = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true });
+    const info: string[] = [];
+    await printRollbackPlanSegments({
+      journal: { journalVersion: 1, stackName: 'S', region: 'us-east-1', segments: [{ timestamp: 1, operations: [R], failedOperations: [failedX], reason: 'no-rollback-failure', initialDeploy: false }] },
+      logger: { info: (m: unknown) => info.push(String(m)), warn: vi.fn(), debug: vi.fn() },
+      options: { revertFailed: true },
+      inSegmentScope: (_s: unknown, fn: () => Promise<unknown>) => fn(),
+      planStateView: { R: record('r'), X: { ...record('x'), resourceType: 'Custom::Q' } },
+      listedCopies: [listedRow('Q', { ...record('q-old', ['R']), resourceType: 'Custom::Q' })],
+      providerRegistry: {},
+      region: 'us-east-1',
+      setup: { stateBackend: {} },
+      stackName: 'S',
+      orphanLogicalIds: new Set(),
+    } as never);
+    expect(planDeletes(info.join('\n'), 'R')).toBe(true);
+    const child = (
+      await previewNestedChildRevert(
+        byName({
+          'P~C': {
+            resources: { R: record('r'), X: { ...record('x'), resourceType: 'Custom::Q' } },
+            segments: [{ timestamp: 1, runId: 'r1', operations: [R], failedOperations: [failedX], reason: 'no-rollback-failure', initialDeploy: false }],
+            listed: [listedRow('Q', { ...record('q-old', ['R']), resourceType: 'Custom::Q' })],
+          },
+        }) as never,
+        'P~C',
+        'us-east-1',
+        'r1',
+        false
+      )
+    ).join('\n');
+    expect(child).not.toMatch(/keep +R\b/);
+  });
+
   it("a custom resource's revert may land on a listed copy's id, which the run then drops: the plan keeps nothing for it", async () => {
     const X = { ...op('X', 'UPDATE', 'x', { previousState: { ...record('x', [], 'old'), resourceType: 'Custom::Q' } }), resourceType: 'Custom::Q' } as CompletedOperation;
     const R = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true });
     const shown = await plan([R, X], { R: record('r'), X: { ...record('x'), resourceType: 'Custom::Q' } }, [
       listedRow('Q', { ...record('q-old', ['R']), resourceType: 'Custom::Q' }),
     ]);
+    expect(planDeletes(shown, 'R')).toBe(true);
+  });
+
+  it("a type change's reversal re-creates the old custom resource, which may land on a listed copy's id too", async () => {
+    const X = op('X', 'UPDATE', 'x', { previousState: { ...record('x0', [], 'old'), resourceType: 'Custom::Q' }, wasReplaced: true });
+    const R = op('R', 'UPDATE', 'r', { previousState: record('r0', [], 'old'), wasReplaced: true, oldDeletedBeforeCreate: true });
+    const shown = await plan([R, X], { R: record('r'), X: record('x') }, [listedRow('Q', { ...record('q-old', ['R']), resourceType: 'Custom::Q' })]);
     expect(planDeletes(shown, 'R')).toBe(true);
   });
 
@@ -807,6 +863,18 @@ describe("the plan's inputs to the shared verdicts (#9446)", () => {
     const view = { U: { ...record('u'), resourceType: 'AWS::IAM::User' } };
     const row = { ...listedRow('K', record('k', ['U'])), heldForCredentialReaders: { readers: [] } } as never;
     expect(holds([user], view, [row]).U).toBe('runtime');
+  });
+
+  it("a custom resource's revert drops only listed rows of its own type, and never a row held for credential readers", () => {
+    const X = { ...op('X', 'UPDATE', 'x', { previousState: { ...record('x', [], 'old'), resourceType: 'Custom::Q' } }), resourceType: 'Custom::Q' } as CompletedOperation;
+    const view = { R: record('r'), Q: record('q'), X: { ...record('x'), resourceType: 'Custom::Q' } };
+    const other = listedRow('Q', record('q-old', ['R']));
+    expect(holds([reversal('R'), X], view, [other]).R).toBe(holds([reversal('R')], view, [other]).R);
+    expect(holds([reversal('R')], view, [other]).R).not.toBe('reverse-replacement');
+    // A row held for credential readers keeps an IAM user's reversal for the run to decide.
+    const user = { ...reversal('U'), resourceType: 'AWS::IAM::User' } as CompletedOperation;
+    const credential = { ...listedRow('Q', { ...record('q-old'), resourceType: 'Custom::Q' }), heldForCredentialReaders: { readers: [] } } as never;
+    expect(holds([user, X], { ...view, U: { ...record('u'), resourceType: 'AWS::IAM::User' } }, [credential]).U).toBe('runtime');
   });
 
   it('an --orphan reader refuses the reversal of the copy it reads (a transient holder)', () => {
