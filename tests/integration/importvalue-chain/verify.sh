@@ -301,5 +301,19 @@ fi
 echo "    exports index purged of ChainTopicArn + ChainDerivedValue (✓)"
 
 echo ""
+echo "==> Step 6: Destroy the rolled-back fresh-prefix record and sweep the prefix"
+CDKD_IMPORTCHAIN_FRESH_CONSUMER=1 ${CDKD} destroy ${STACK_C_FRESH} --region "${AWS_REGION}" \
+  --state-bucket "${STATE_BUCKET}" --state-prefix "${FRESH_PREFIX}" --force
+assert_gone "fresh-prefix C state still exists after destroy" aws s3api head-object --bucket "${STATE_BUCKET}" \
+  --key "${FRESH_PREFIX}/${STACK_C_FRESH}/${AWS_REGION}/state.json"
+aws s3 rm "s3://${STATE_BUCKET}/${FRESH_PREFIX}/" --recursive >/dev/null
+FRESH_LEFT=$(aws s3api list-objects-v2 --bucket "${STATE_BUCKET}" --prefix "${FRESH_PREFIX}/" --query 'length(Contents || `[]`)' --output text)
+if [[ "${FRESH_LEFT}" != "0" ]]; then
+  echo "FAIL: ${FRESH_LEFT} object(s) remain under s3://${STATE_BUCKET}/${FRESH_PREFIX}/"
+  exit 1
+fi
+echo "    fresh prefix ${FRESH_PREFIX} destroyed and empty (✓)"
+
+echo ""
 echo "==> All importvalue-chain smoke tests passed"
 trap - EXIT INT TERM
