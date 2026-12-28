@@ -534,12 +534,8 @@ nested-child-first-deploy-failure	2026-12-28T06:58:28Z	PASS	421	verify.sh	PR 954
 nested-cleanup-at-root	2026-12-28T06:34:28Z	PASS	210	verify.sh	PR 9546: rc ok, orph clean
 nested-old-copy-retry	2026-12-28T06:33:58Z	PASS	180	verify.sh	PR 9546: rc ok, orph clean
 nested-required-preflight	2026-12-15T05:43:09Z	PASS	55	verify.sh	us-east-1; fresh/deployed refusals name all seven Gateway blocks, guarded partial deploys; clean destroy and dedicated state versions removed
-nested-retained-child	2026-12-25T04:59:16Z	PASS	210	verify.sh	rc ok, orph clean
-nested-stack	2026-12-28T08:28:52Z	PASS	142	verify.sh	PR 9578 at ff92a73f97: rc ok, orph clean
-nested-stack-3level	2026-12-27T14:32:46Z	PASS	484	verify.sh	us-east-2, PR 9504 898c7f85bb; rc ok, orph clean
-nested-stack-deep	2026-11-29T20:15:47Z	PASS	165	verify.sh	#7330 2e217ae71 rc ok, orph clean
 nested-retained-child	2026-12-28T07:15:25Z	PASS	201	verify.sh	PR 9546: rc ok, orph clean
-nested-stack	2026-12-28T06:52:57Z	PASS	90	verify.sh	PR 9546: rc ok, orph clean
+nested-stack	2026-12-28T08:28:52Z	PASS	142	verify.sh	PR 9578 at ff92a73f97: rc ok, orph clean
 nested-stack-3level	2026-12-28T06:58:55Z	PASS	506	verify.sh	PR 9546: rc ok, orph clean
 nested-stack-deep	2026-12-28T07:00:33Z	PASS	95	verify.sh	PR 9546: rc ok, orph clean
 nested-stack-replace-guard	2026-12-23T18:18:05Z	PASS	75	verify.sh	#9050 shared diff walk, orph clean
